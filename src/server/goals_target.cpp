@@ -25,14 +25,6 @@ namespace {
 
 constexpr u32 kNone = entity::kNone;
 
-// The fields of TargetGoal and of the two classes of it.
-struct TargetState {
-    u64 target;        // NearestAttackableTargetGoal.target: whom findTarget found (an entity handle)
-    u64 target_mob;    // TargetGoal.targetMob (HurtByTargetGoal sets it)
-    i32 unseen_ticks;  // unseenTicks
-    i32 timestamp;     // HurtByTargetGoal.timestamp: the hit it last answered
-};
-
 ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, double z) {
     const double dx = self.x - x, dy = self.y - y, dz = self.z - z;
     return dx * dx + dy * dy + dz * dz;

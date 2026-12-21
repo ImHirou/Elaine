@@ -307,6 +307,9 @@ u32 monster_data(u32 type, u16 monster) {
         if (monster & cold::kConverting) mask |= bit_of(ed::skeleton::kStrayConversion);
     } else if (classes & mobs::kClassBogged) {
         if (monster & cold::kSheared) mask |= bit_of(ed::bogged::kSheared);
+    } else if (classes & mobs::kClassEnderman) {
+        if (monster & cold::kCreepy) mask |= bit_of(ed::enderman::kCreepy);
+        if (monster & cold::kStaredAt) mask |= bit_of(ed::enderman::kStaredAt);
     } else if (classes & mobs::kClassZoglin) {
         if (monster & cold::kBabyZombie) mask |= bit_of(ed::zoglin::kBaby);
     }
@@ -344,6 +347,7 @@ u32 Tracker::non_default(u32 e) const {
         } else if (entity_type::kInfo[s_.type[e]].mob) {
             if (c->bits & (cold::kNoAi | cold::kLeftHanded)) mask |= bit_of(ed::mob::kMobFlags);
             if (c->monster) mask |= monster_data(s_.type[e], c->monster);
+            if (UNLIKELY(c->carried != 0)) mask |= bit_of(ed::enderman::kCarryState);
             // AgeableMob.DATA_BABY_ID and AGE_LOCKED, and what a farm animal is one of where that is not what its
             // kind is made as (a variant, a sound variant, a sheep's wool).
             if (entity_type::kInfo[s_.type[e]].ageable) {
@@ -447,7 +451,7 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             // bogged that is shorn; a zoglin that is a baby.
             if (const u32 classes = classes_of(s_.type[e]);
                 UNLIKELY(classes & (mobs::kClassZombie | mobs::kClassCreeper | mobs::kClassSpider | mobs::kClassSkeleton |
-                                    mobs::kClassBogged | mobs::kClassZoglin))) {
+                                    mobs::kClassBogged | mobs::kClassZoglin | mobs::kClassEnderman))) {
                 if (classes & mobs::kClassZombie) {
                     if (mask & bit_of(ed::zombie::kBaby))
                         p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
@@ -470,6 +474,15 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 } else if (classes & mobs::kClassBogged) {
                     if (mask & bit_of(ed::bogged::kSheared))
                         p = cb::put_entity_bool(p, ed::bogged::kSheared, (c->monster & cold::kSheared) != 0);
+                } else if (classes & mobs::kClassEnderman) {
+                    // (EntityDataSerializers.OPTIONAL_BLOCK_STATE: "VarInt.write(output, Block.getId(state))", or 0
+                    // for none - air's id, which nothing carries.)
+                    if (mask & bit_of(ed::enderman::kCarryState))
+                        p = cb::put_entity_varint(p, ed::enderman::kCarryState, ed::serializer::kOptionalBlockState, c->carried);
+                    if (mask & bit_of(ed::enderman::kCreepy))
+                        p = cb::put_entity_bool(p, ed::enderman::kCreepy, (c->monster & cold::kCreepy) != 0);
+                    if (mask & bit_of(ed::enderman::kStaredAt))
+                        p = cb::put_entity_bool(p, ed::enderman::kStaredAt, (c->monster & cold::kStaredAt) != 0);
                 } else if (mask & bit_of(ed::zoglin::kBaby)) {
                     p = cb::put_entity_bool(p, ed::zoglin::kBaby, (c->monster & cold::kBabyZombie) != 0);
                 }

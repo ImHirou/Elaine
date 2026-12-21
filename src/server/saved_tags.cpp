@@ -27,6 +27,7 @@
 #include "proto/identifier.hpp"
 #include "server/goals.hpp"
 #include "server/persist.hpp"
+#include "server/tag_values.hpp"
 #include "text/component.hpp"
 
 #include PROTO_GEN_EFFECTS_HPP
@@ -39,10 +40,8 @@ namespace server {
 using namespace proto;
 namespace gp = proto::gen::physics;
 
-namespace {
-
-// BlockState.CODEC: a block's default state is its name; any other the block by name and its
-// properties by theirs.
+// BlockState.CODEC: a block's default state is its name; any other {id, properties} - the block by name and its
+// properties by theirs (StateHolder.codec; not a chunk palette's {Name, Properties}).
 void put_block_state(nbt::Writer& w, std::string_view name, world::BlockState state) {
     const u32 block = world::block_of(state);
     const world::BlockInfo& info = world::block_info(block);
@@ -51,9 +50,11 @@ void put_block_state(nbt::Writer& w, std::string_view name, world::BlockState st
         return;
     }
     w.begin_compound(name);
-    w.put_string("Name", world::block_name(block));
-    w.begin_compound("Properties");
-    for (u32 i = 0, n = world::block_property_count(block); i < n; ++i) {
+    w.put_string("id", world::block_name(block));
+    w.begin_compound("properties");
+    // (The last property first: StateDefinition.appendPropertyCodec pairs what it has with the next - by name - and
+    // a pair's second is put before its first. `/data get` shows a HashMap's order, which the order of arrival is part of.)
+    for (u32 i = world::block_property_count(block); i-- > 0;) {
         const world::BlockProperty p = world::block_property(block, i);
         w.put_string(p.name, p.values[(state - info.first_state) / p.stride % p.values.size()]);
     }
@@ -67,6 +68,8 @@ void put_uuid(nbt::Writer& w, std::string_view name, Uuid id) {
                           static_cast<i32>(id.lo)};
     w.put_int_array(name, parts);
 }
+
+namespace {
 
 // What the tag of a chest, a barrel or a furnace says: loadAdditional of BaseContainerBlockEntity,
 // ChestBlockEntity / BarrelBlockEntity and AbstractFurnaceBlockEntity, and BlockEntity.components.

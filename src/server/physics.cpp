@@ -376,7 +376,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     const bool put = UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kNoAi) && mvp->kind == gp::kMoverLiving;
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
-    const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
     // Standing still already? Then what it was is kept, to see whether this tick changes any of it.
     const bool still = (mvp->body.on_ground || put) && m.vel[0] == 0 && m.vel[2] == 0;
     phys::Motion motion_before;
@@ -403,6 +403,12 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 if (UNLIKELY((row = t.row) == kNone)) return;
                 mvp = &movers_[slot];
                 m.vel[0] = ents_.vx[row], m.vel[1] = ents_.vy[row], m.vel[2] = ents_.vz[row];
+                // (...and a thought that put it elsewhere - an enderman's - did so for good: it moves on from there,
+                // and there is where it was, too: Entity.snapTo, "setOldPosAndRot()".)
+                if (UNLIKELY(ents_.x[row] != m.pos[0] || ents_.y[row] != m.pos[1] || ents_.z[row] != m.pos[2])) {
+                    m.pos[0] = before[0] = ents_.x[row], m.pos[1] = before[1] = ents_.y[row];
+                    m.pos[2] = before[2] = ents_.z[row];
+                }
                 store_self(row, t.self);
                 wants = std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
                 yaw = t.self.yaw;

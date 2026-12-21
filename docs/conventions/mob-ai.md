@@ -37,7 +37,7 @@ A mob thinks as vanilla's does or not at all: a type has a mind when every class
 | `src/server/mobs.cpp` | the game's side: `think` and `think_at_rest`, a mind made and ended with its entity, who is near, line of sight, despawning, the ambient sound, what an operator is shown - and `Mob`'s part of a fight: its target (`set_target`, `target_of`), whom it may attack, who hurt it, its reach, its blow (`mob_attack`), how hard a place is. Whose turn it is, is `tick_living`'s (server/physics.cpp) |
 | `src/server/goals.hpp`, `goals_*.cpp` | a kind of goal as plain functions, by family (`goals_idle.cpp`: what is after nothing, and the table of every kind; `goals_animals.cpp`: breeding, a young one's following, a sheep's eating; `goals_target.cpp`: the target selector's - `TargetGoal` and the classes of it; `goals_attack.cpp`: melee, a creeper's swelling, a leap, a bow, keeping away, the sun); what a mob's classes keep behind its mind (`AnimalOwn`, `CreeperOwn` ...) |
 | `src/server/behaviors.hpp`, `behaviors_*.cpp`, `brains.cpp` | a kind of behaviour as plain functions, by family (`behaviors_core.cpp`: what moves and turns a mob, an animal's, and the table of every kind; `behaviors_fight.cpp`: a fight); `brains.cpp`: a brain made and ended with its mind, the engine's host, the sensors, position trackers, what `brains` tells an operator, what a brain saves |
-| `src/server/mob_<family>.cpp` | what a class does of its own - what it counts, what a player's hand does to it, what it is made as (`mob_animals.cpp`: `Animal`, `Sheep`, `Chicken`, `AbstractCow`, `MushroomCow`, `Pig`; `mob_monsters.cpp`: `Monster`, `Zombie`, `Husk`, `Creeper`, `Spider`, `AbstractSkeleton`, a `ConversionTracker`, and the sun on what is undead; `mob_armadillo.cpp`: `Armadillo` and the behaviours of `ArmadilloAi`; `mob_hoglins.cpp`: `Zoglin`, and `HoglinBase`'s blow and throw); an age is `ageable.cpp`'s |
+| `src/server/mob_<family>.cpp` | what a class does of its own - what it counts, what a player's hand does to it, what it is made as (`mob_animals.cpp`: `Animal`, `Sheep`, `Chicken`, `AbstractCow`, `MushroomCow`, `Pig`; `mob_monsters.cpp`: `Monster`, `Zombie`, `Husk`, `Creeper`, `Spider`, `AbstractSkeleton`, a `ConversionTracker`, and the sun on what is undead; `mob_armadillo.cpp`: `Armadillo` and the behaviours of `ArmadilloAi`; `mob_hoglins.cpp`: `Zoglin`, and `HoglinBase`'s blow and throw; `mob_enderman.cpp`: `Enderman` and its four goals, and `NeutralMob`); an age is `ageable.cpp`'s |
 | `src/server/interact.cpp` | the right button on an entity: `handleInteract`, `Player.interactOn`, `Mob.interact` and what comes before a mob's own answer (a name tag, the egg of its kind), an item's `interactLivingEntity` (a dye) |
 | `tools/mcgen/gen_mobs.py` | path types, a state's, the maluses of a type (`pathfinding.md`); `PORTED_MOBS` and `GOALS`, each held to the bytecode -> `mobs.hpp`: rows, a bit a ported class (`kClass*`), and what a class says of itself - its food, its young, its sounds, how large a young one is. To come: `NAVIGATIONS`, `CONTROLS`, with the first mob that has one of its own |
 | `tools/mcgen/gen_brains.py` | a brain as tables, each entry held to the bytecode -> `mobs.hpp` too: `MEMORIES`, `SENSORS`, `BEHAVIORS` (a kind), `BRAINS` (a mob class's activities, their rows in the order `Brain.tick` walks them) |
@@ -350,6 +350,24 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   zombie's into a drowned). A tracker that ticks before its class's tick (`Skeleton.tick`) asks what the last tick
   left - a skeleton loaded from a chunk is in no powder snow then, and stops converting on its first tick, here as in
   vanilla.
+- **What is neutral** (`NeutralMob`: an interface, so no class of a chain) keeps a `NeutralOwn` - until when it is
+  angry, at whom - **first in the own state of the class that implements it**, and `Game::neutral_of` says where:
+  a new neutral class is a line there. Its anger is one function each: `update_persistent_anger` (in `mob_before`,
+  where the class's `aiStep` calls it, and with the `stayAngryIfTargetPresent` it passes), `angry_at`,
+  `stop_being_angry`, `forgive_dead_player` (a player's death: `player_dies`). The game rules it asks -
+  `universal_anger`, `forgive_dead_players` - are as they are made. Its tag is `anger_end_time` and `angry_at`.
+- **A class whose `setTarget` or `hurtServer` is its own** has its part behind the one way: `Game::set_target` calls
+  it after `Mob`'s (an enderman's: by whether it was *given* a target, not by whether that became one), and
+  `Game::hurt` hands the hit to the class, which calls `hurt_living` (`LivingEntity.hurtServer`) where it says
+  `super`. What it changes that a thought reads from `MobTick::self` - its speed - is read again before the
+  controls (`enderman_step`).
+- **A mob that is elsewhere at once** (`Entity.teleportTo`: `snapTo`) is `Game::snap_mob` - not `/tp`'s teleport,
+  which stops it. In a thought, `tick_living` moves on from where it is now, and what the thought reads of its
+  place is set again (`moved` in `mob_enderman.cpp`).
+- **What water hurts** is a fact of the type (`water_sensitive`, held to `isSensitiveToWater`), asked in `mob_after`
+  - of one at rest too - by `Game::water_hurts`: in water, or in the rain at its feet or its head.
+- **What keeps a mob beside its tag** (`requiresCustomPersistence`: an enderman that carries a block) is
+  `Game::persistent(row)`: who is taken for being far away, and who counts for a category's cap, ask that.
 - **What a class does before and behind its tick** (`Creeper.tick`, `Monster.aiStep`, `Spider.tick`, `Mob.aiStep`'s
   sun) is `Game::mob_before` and `mob_after`, under one test of the type's classes - and of a mob at rest too.
   What a class counts tick by tick there (a creeper's `swell`) is behind its mind (`CreeperOwn`).
@@ -497,7 +515,13 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   tick it is scared, a peek, the tick it unrolls in to the tick it is itself -, hit by a sword twice, in fire, two fed
   and their young one, a brush; a zoglin with nobody it may attack, a player it may - the sound, its arms, the hit -
   and its walk there tick by tick to the hit, the player given everything, a creeper and a cow, a baby, one that is
-  hit: 18 steps, 0 differ, 2026-12-19). The other seven parts: 0 steps differ (2026-12-13) but for the paths of the
+  hit: 18 steps, 0 differ, 2026-12-19), `end` (an enderman: with nobody about; stared at from nine blocks - the
+  tick it is creepy in, its speed, that it stands, tick by tick -, the player looking away - its walk tick by tick
+  to the hit -, given everything; one that was hurt, tick by tick, and its target dead; stared at from three
+  blocks, an arrow, water - the trail, the puff, its health; the block it carries, as shown and as its tag has it,
+  and what it leaves; twenty-five among dirt - how many take a block - and by day - how many put one down, none
+  gone before its six-hundredth tick, one under a roof never: 12 steps, 0 differ five times over, 2026-12-21. What
+  a draw decides is counted or asked as "did it"; a step a stroll got into is played again). The other seven parts: 0 steps differ (2026-12-13) but for the paths of the
   mobs that do not think yet (a horse, an iron golem).
 - **...of a brain.** A dump names entities: a step puts the names it knows as who they are to it (`A`, `B`, `the
   cow` - the name `debug_name` makes of the UUID the client was shown) and says apart whether the mob's own name is
@@ -561,10 +585,12 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   and has the goal of what it holds (`a_skeleton_shoots`); `monsters_are_kept`; an armadillo is told as its Brain
   has it, comes to a spider eye, breeds, gives a scute to a brush (`an_armadillo_thinks_with_a_brain`), rolls up at
   a sprint and at a hit, unrolls, runs from fire (`an_armadillo_rolls_up`); a zoglin fights a survivor and a cow,
-  lets a creeper and a creative player be, a baby (`a_zoglin_fights`); `brains_are_kept`; `--slow`: a herd
+  lets a creeper and a creative player be, a baby (`a_zoglin_fights`); `brains_are_kept`; an enderman is after who
+  stares at it, stands, lets a creative player be, is elsewhere at an arrow and in water, carries a block
+  (`an_enderman_is_stared_at`); `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).
   Unit: what a farm animal is shown as (`Tracker.AFarmAnimalIsShownAsWhatItIsOneOf`) and a monster
-  (`Tracker.AMonsterIsShownAsWhatItsClassSays`), what shears and a hen give
+  (`Tracker.AMonsterIsShownAsWhatItsClassSays`, `Tracker.AnEndermanIsShownWithItsBlock`), what shears and a hen give
   (`Loot.WhatAMobGivesWhileItLives`), a place away from something, a wall climber's navigation, a path that
   ends where the sun begins and one that is lent (`Mind.*`), a spider's rise up a wall
   (`Physics.ASpiderGoesUpWhatItRanInto`).
@@ -602,7 +628,8 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    skeleton (a bow, goals that come and go) - each "in part": `gen_mobs.PORTED_MOBS` has every method with its
    word. Entered since: the husk (`ConversionTracker`: under water it becomes a zombie), the cave spider, the stray (and
    the skeleton's tracker that makes one), the bogged, the parched, the wither skeleton - every class below
-   `AbstractSkeleton` and `Spider` there is. *To do*: the rest of the
+   `AbstractSkeleton` and `Spider` there is - and the enderman (the first that is neutral, that teleports, that
+   carries a block; no splash of water hurts it yet: no potion is thrown). *To do*: the rest of the
    goal mobs by family (the drowned, the stray and the other classes of these four first: each is a class entered,
    a row or two, and what its class overrides), each navigation kind with its first mob; and of these four what is
    left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned, a

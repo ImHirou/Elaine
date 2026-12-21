@@ -134,6 +134,26 @@ struct ArmadilloOwn {    // Armadillo
     i32 scute_time;      // scuteTime: the ticks of its mind until it sheds a scute
     i32 in_state_ticks;  // inStateTicks: the ticks it has had since ARMADILLO_STATE last changed (Cold::state has that)
 };
+// What NeutralMob keeps (an interface: the class that implements it has this first in its own state -
+// Game::neutral_of): until when it is angry, and at whom.
+struct NeutralOwn {
+    i64 anger_end;  // persistentAngerEndTime: a game time; nought as it is made, -1 (NO_ANGER_END_TIME) once it is over
+    u64 angry_row;  // persistentAngerTarget, as the entity it was when it was set (a handle: whose row is asked first)
+    Uuid angry_at;  // ...and as what an EntityReference is: a UUID - "matches" is by it
+    bool has_angry_at;
+};
+struct EndermanOwn {  // Enderman
+    NeutralOwn anger;
+    i32 target_change_time;  // targetChangeTime: the tick of its own in which it last had a target set
+};
+// The fields of TargetGoal and of the classes of it (goals_target.cpp; an enderman's own class of it begins with
+// them: mob_enderman.cpp).
+struct TargetState {
+    u64 target;        // NearestAttackableTargetGoal.target: whom findTarget found (an entity handle)
+    u64 target_mob;    // TargetGoal.targetMob (HurtByTargetGoal sets it)
+    i32 unseen_ticks;  // unseenTicks
+    i32 timestamp;     // HurtByTargetGoal.timestamp: the hit it last answered
+};
 struct OwnState {
     u32 cls;  // gen::mobs::kClass*
     u16 size;
@@ -142,7 +162,8 @@ inline constexpr OwnState kOwnStates[] = {
     {mobs::kClassAgeableMob, sizeof(AgeableOwn)},  {mobs::kClassAnimal, sizeof(AnimalOwn)},
     {mobs::kClassChicken, sizeof(ChickenOwn)},     {mobs::kClassZombie, sizeof(ConversionOwn)},
     {mobs::kClassCreeper, sizeof(CreeperOwn)},     {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)},
-    {mobs::kClassSkeleton, sizeof(ConversionOwn)}, {mobs::kClassArmadillo, sizeof(ArmadilloOwn)}};
+    {mobs::kClassSkeleton, sizeof(ConversionOwn)}, {mobs::kClassArmadillo, sizeof(ArmadilloOwn)},
+    {mobs::kClassEnderman, sizeof(EndermanOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs.cpp).
 constexpr u32 own_offset(u32 classes, u32 cls = 0) {
@@ -265,6 +286,22 @@ struct Goals {
     static bool flee_sun_can_continue(T& t, const Row& row, void* state);
     static void flee_sun_start(T& t, const Row& row, void* state);
     static const u16 kTargetState, kMeleeState, kSwellState, kAvoidState, kLeapState, kBowState, kFleeSunState;
+    // ---- mob_enderman.cpp: an enderman's own, and the goal of what is neutral
+    static bool freeze_can_use(T& t, const Row& row, void* state);
+    static void freeze_start(T& t, const Row& row, void* state);
+    static void freeze_tick(T& t, const Row& row, void* state);
+    static bool leave_block_can_use(T& t, const Row& row, void* state);
+    static void leave_block_tick(T& t, const Row& row, void* state);
+    static bool take_block_can_use(T& t, const Row& row, void* state);
+    static void take_block_tick(T& t, const Row& row, void* state);
+    static bool look_for_player_can_use(T& t, const Row& row, void* state);
+    static bool look_for_player_can_continue(T& t, const Row& row, void* state);
+    static void look_for_player_start(T& t, const Row& row, void* state);
+    static void look_for_player_stop(T& t, const Row& row, void* state);
+    static void look_for_player_tick(T& t, const Row& row, void* state);
+    static bool reset_anger_can_use(T& t, const Row& row, void* state);
+    static bool anger_inducing(const T& t, u32 pi);
+    static const u16 kFreezeState, kLookForPlayerState;
 };
 
 }  // namespace server

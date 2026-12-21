@@ -1149,14 +1149,40 @@ class Game {
     void mob_stop_using(u32 row, ai::Mind& mind);
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
     void monster_made(ai::Mind& mind);
+    // ---- what is neutral, and an enderman (server/mob_enderman.cpp)
+    struct NeutralOwn* neutral_of(ai::Mind& mind);
+    const struct NeutralOwn* neutral_of(const ai::Mind& mind) const;
+    bool angry_at(u32 row, const ai::Mind& mind, u32 target) const;
+    void stop_being_angry(u32 row, ai::Mind& mind);
+    void update_persistent_anger(u32 row, ai::Mind& mind, bool stay_angry);
+    void forgive_dead_player(u32 pi);
+    void snap_mob(u32 row, double x, double y, double z);
+    void enderman_set_target(u32 row, ai::Mind& mind, bool some);
+    bool stared_at_by(u32 row, u32 pi) const;
+    bool enderman_teleport(u32 slot);
+    bool enderman_teleport_towards(u32 slot, u32 target);
+    bool enderman_teleport_to(u32 slot, double x, double y, double z);
+    void enderman_dodge(u32 slot);
+    void enderman_step(MobTick& t);
+    bool enderman_hurt(u32 row, const entity::DamageSource& source, float damage);
+    void enderman_drops(u32 row);
+    void write_enderman_tag(u32 row, const ai::Mind& mind, nbt::Writer& w, bool all) const;
+    void water_hurts(u32 row);
+    bool persistent(u32 row) const;
     // What a monster's class reads of its tag (EntityTag's, copied before the rest of it is taken).
     struct MonsterTag {
         u16 monster = 0;
         i16 creeper_fuse = 30;
         u8 creeper_radius = 3;
         i32 affliction_time = 0, conversion_time = -1;
+        // NeutralMob.readPersistentAngerSaveData's: `anger_end_time`, the old `AngerTime`, `angry_at`.
+        i64 anger_end = -1;
+        i32 anger_time = 0;
+        Uuid angry_at{};
+        bool has_anger_end = false, has_anger_time = false, has_angry_at = false;
     };
     void monster_loaded(u32 row, const MonsterTag& tag);
+    void enderman_loaded(u32 row, ai::Mind& mind, const MonsterTag& tag);
     void set_mob_item(u32 row, u32 slot, ItemStack stack);
     phys::Kind kind_of(u32 slot, u32 row) const;
     // How many there are of each entity type in the two grids the living are found in: whom nobody is after is
@@ -1282,6 +1308,7 @@ class Game {
     entity::Vitals& vitals_of(u32 row);
     void keep_untickable(u32 slot);
     bool hurt(u32 row, const DamageSource& source, float damage);
+    bool hurt_living(u32 row, const DamageSource& source, float damage);
     bool hurt_item(u32 row, const DamageSource& source, float damage);
     bool hurt_armor_stand(u32 row, const DamageSource& source, float damage);
     bool invulnerable_to_base(u32 row, const DamageSource& source) const;
@@ -1623,6 +1650,11 @@ class Game {
         u8 creeper_radius = 3;
         // A ConversionTracker's (a husk's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
         i32 affliction_time = 0, conversion_time = -1;
+        // What is neutral: NeutralMob's `anger_end_time` (or the old `AngerTime`) and `angry_at`.
+        i64 anger_end = -1;
+        i32 anger_time = 0;
+        Uuid angry_at{};
+        bool has_anger_end = false, has_anger_time = false, has_angry_at = false;
         bool has_love_cause = false, has_egg_time = false;
         Uuid love_cause{};
         std::vector<TagAttribute> attributes;  // `attributes`

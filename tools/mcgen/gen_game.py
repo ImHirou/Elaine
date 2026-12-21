@@ -1360,6 +1360,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (the monsters - server/mob_monsters.cpp - and what the tests hear of them)
           "entity.creeper.primed", "entity.skeleton.shoot", "entity.zombie.ambient", "entity.skeleton.ambient",
           "entity.spider.ambient", "entity.bogged.shear",
+          # (an enderman - server/mob_enderman.cpp)
+          "entity.enderman.teleport", "entity.enderman.scream", "entity.enderman.ambient",
           # (the mobs that think with a Brain - server/mob_armadillo.cpp, server/mob_hoglins.cpp)
           "entity.armadillo.eat", "entity.armadillo.hurt_reduced", "entity.armadillo.ambient", "entity.armadillo.roll",
           "entity.armadillo.land", "entity.armadillo.scute_drop", "entity.armadillo.unroll_finish", "entity.armadillo.peek",

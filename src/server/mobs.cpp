@@ -317,6 +317,8 @@ void Game::think(MobTick& t) {
         brain_tick(t);
         if (UNLIKELY(t.row == kNone)) return;
     }
+    // ...and of an enderman, the day that sends it off (server/mob_enderman.cpp).
+    if (UNLIKELY(t.type.classes & mobs::kClassEnderman)) enderman_step(t);
     ai::move_control(m, t.self, world_);
     ai::look_control(m, t.self);
     ai::jump_control(m);
@@ -387,6 +389,9 @@ void Game::ambient_sound(u32 row, ai::Mind& m) {
     const mobs::SoundSet* set = sound_set(row);
     u32 sound = set ? set->ambient : type.ambient_sound;
     if (UNLIKELY(m.bits & ai::kHasBrain)) sound = brain_ambient_sound(row, m, sound);
+    // Enderman.getAmbientSound: "isCreepy() ? SoundEvents.ENDERMAN_SCREAM : SoundEvents.ENDERMAN_AMBIENT"
+    if (UNLIKELY(type.classes & mobs::kClassEnderman) && ents_.monster(row, entity::cold::kCreepy))
+        sound = gen::sound::kEntityEndermanScream;
     if (sound != mobs::kNoSound) make_sound(row, sound);
 }
 
@@ -431,8 +436,8 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
         remove_entity(slot);
         return false;
     }
-    const entity::Cold* cold = ents_.cold(row);
-    const bool persistent = cold && (cold->bits & entity::cold::kPersistent);  // (requiresCustomPersistence: nothing rides)
+    // "isPersistenceRequired() || requiresCustomPersistence()" (nothing rides; an enderman that carries a block).
+    const bool persistent = this->persistent(row);
     // "getNearestPlayer(this, -1.0)": the nearest that is no spectator. Whoever is within 32 blocks is among the
     // players near its chunk; with none of those within 32, the nearest is further than that - and further than
     // 128 if none is within eight chunks. Only what may go asks how far exactly.
@@ -803,9 +808,10 @@ u32 Game::target_of(u32 row, const ai::Mind& m) const {
 void Game::set_target(u32 row, ai::Mind& m, u32 target) {
     if (target != kNone && ents_.type[target] == entity_type::kGoat && is_a(m, mobs::kClassCreeper)) return;
     m.target = 0;
-    if (target == kNone || !can_attack(row, target)) return;
-    if (target < players_.size() && players_[target].instabuild()) return;
-    m.target = ents_.handle(target);
+    if (target != kNone && can_attack(row, target) && !(target < players_.size() && players_[target].instabuild()))
+        m.target = ents_.handle(target);
+    // Enderman.setTarget, behind Mob's: by whether it was given one - not by whether that one is one it may be after.
+    if (UNLIKELY(is_a(m, mobs::kClassEnderman))) enderman_set_target(row, m, target != kNone);
 }
 
 // LivingEntity.resolveMobResponsibleForDamage: what lives and hurt it is remembered - "setLastHurtByMob" - unless

@@ -7,6 +7,7 @@
 
 #include "base/types.hpp"
 #include "nbt/nbt.hpp"
+#include "world/block.hpp"
 
 namespace server {
 
@@ -46,5 +47,12 @@ inline bool three_ints(nbt::Tag t, i32 out[3]) {
 inline bool in_spawnable_bounds(i32 x, i32 y, i32 z) {
     return y >= -20000000 && y < 20000000 && x >= -30000000 && z >= -30000000 && x < 30000000 && z < 30000000;
 }
+
+// BlockState.CODEC - a block's default state is its name, any other the block by name and its properties by theirs -
+// and UUIDUtil.CODEC, four ints: as a tag has them (server/saved_tags.cpp writes, server/entity_tags.cpp reads).
+void put_block_state(nbt::Writer& w, std::string_view name, world::BlockState state);
+void put_uuid(nbt::Writer& w, std::string_view name, Uuid id);
+bool block_state_of(nbt::Tag state, world::BlockState& out);  // false: no block of that name
+bool uuid_of(nbt::Tag tag, Uuid& out);                        // false: not four ints
 
 }  // namespace server

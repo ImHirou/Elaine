@@ -3196,6 +3196,7 @@ ENTITY_DATA_CLASSES = [
     ("spider", "net.minecraft.world.entity.monster.spider.Spider", "mob"),
     ("skeleton", "net.minecraft.world.entity.monster.skeleton.Skeleton", "mob"),
     ("bogged", "net.minecraft.world.entity.monster.skeleton.Bogged", "mob"),
+    ("enderman", "net.minecraft.world.entity.monster.Enderman", "mob"),
     # The mobs that think with a Brain.
     ("armadillo", "net.minecraft.world.entity.animal.armadillo.Armadillo", "ageable_mob"),
     ("zoglin", "net.minecraft.world.entity.monster.Zoglin", "mob"),

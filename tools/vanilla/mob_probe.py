@@ -50,6 +50,12 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             with nobody it may attack, with a player it may (it fights, and lets be one that is given everything),
             beside a creeper and a cow, a baby, and one that was hit. The name a debug screen shows of an entity is
             made of its UUID: the recording says whether that is the name it was told.
+  end       an enderman: what it is told to be with nobody about; stared at from nine blocks (after B three looks
+            later, creepy and faster, standing turned to B, tick by tick), B looking away (it comes, tick by tick, and
+            hits), B given everything (at ease, angry at nobody); one that B hurt, and B dead (forgiven); stared at
+            from three blocks, hit by an arrow, in water (elsewhere: the trail, the puff); the block it carries -
+            shown, kept, left as silk touch takes it; twenty-five among dirt (how many take a block up) and by day
+            (how many put one down, that none goes before its six-hundredth tick, and one under a roof not at all).
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -122,8 +128,9 @@ ASKERS = {
     "MoveTowardsTargetGoal": {"reach": 1, "target": True},      # moveTo(x, y, z, speed): createPath(x, y, z, 1)
 }
 START, GOAL = (2, 0, 8), (11, 0, 8)
-PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain"}
+PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end"}
 MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA, mc.ZOMBIE_DATA, mc.SPIDER_DATA
+ENDERMAN_DATA = mc.ENDERMAN_DATA
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
 # two words, drawn by a generator of its UUID's hash.
 NAMES_FIRST = ["Slim", "Far", "River", "Silly", "Fat", "Thin", "Fish", "Bat", "Dark", "Oak", "Sly", "Bush", "Zen", "Bark", "Cry",
@@ -1659,6 +1666,277 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("difficulty peaceful")
         return out
 
+    def end_part() -> list:
+        """An enderman, step by step: (name, {fact: value}). What a draw decides - where a teleport takes it, which
+        block it takes up, when it puts one down - is compared as whether it happened, or counted."""
+        out = []
+        ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name_b)))
+        HURT = ",OnGround:1b,last_hurt_by_mob:[I;%d,%d,%d,%d],ticks_since_last_hurt_by_mob:1" % ints
+        STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        TRAIL = 2018        # the level event of an enderman's teleport, from where it stood
+        (sx, sy, sz), (gx, gy, gz) = w(START), w(GOAL)
+
+        def begin(mode: str, time: int = 18000) -> None:
+            """A plot with nothing on it, B whole again at its end of it - its back to the other end -, by night
+            unless the step says."""
+            away()
+            clear_plot()
+            lock.console(f"time set {time}")
+            lock.console(f"gamemode creative {name_b}")
+            lock.console(f"effect clear {name_b}")
+            lock.console(f"tp {name_b} {gx + 0.5!r} {gy} {gz + 0.5!r} -90 0")
+            lock.console(f"gamemode {mode} {name_b}")
+            if mode == "survival":
+                lock.console(f"effect give {name_b} minecraft:instant_health 1 20 true")
+                lock.console(f"effect give {name_b} minecraft:saturation 1 20 true")
+            b.give(36, None)
+            b.select(0)
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            b.absorb()
+
+        def flag(eid: int, key: str):
+            return a.data.get(eid, {}).get(ENDERMAN_DATA[key])
+
+        def stare(x: float, y: float, z: float) -> None:
+            """B, at its end of the plot, looks at the eyes of an enderman that stands there (2.55 up; its own are
+            1.62 up). By the console: what `facing` would do a client does for itself."""
+            dx, dy, dz = x - (gx + 0.5), y + 2.55 - (gy + 1.62), z - (gz + 0.5)
+            yaw = math.degrees(math.atan2(-dx, dz))
+            pitch = -math.degrees(math.atan2(dy, math.hypot(dx, dz)))
+            lock.console(f"tp {name_b} {gx + 0.5!r} {gy} {gz + 0.5!r} {yaw!r} {pitch!r}")
+            lock.sync()
+
+        def goals(eid: int) -> list:
+            return [(priority, name) for priority, _, name in a.values.get((eid, GOALS)) or []]
+
+        def answer(command: str, key: str) -> str | None:
+            mark = len(a.log)
+            a.c.send("chat_command", mc.mc_str(command))
+            lock.sync()
+            for kind, data in a.log[mark:]:
+                if kind == "system_chat":
+                    said = mc.Reader(bytes.fromhex(data)).nbt()
+                    if isinstance(said, dict) and said.get("translate") == key:
+                        last = said["with"][-1]
+                        return _plain(last) if isinstance(last, (str, dict)) else repr(float(last))
+            return None
+
+        def speed(tag: str) -> str | None:
+            return answer(f"attribute @e[tag={tag},limit=1] minecraft:movement_speed get", "commands.attribute.value.get.success")
+
+        def shown(eid: int) -> dict:
+            return {"creepy": flag(eid, "kCreepy"), "stared at": flag(eid, "kStaredAt"), "carries": flag(eid, "kCarryState")}
+
+        def anger(tag: str) -> dict:
+            end = of_tag(tag, "anger_end_time")
+            return {"angry at": of_tag(tag, "angry_at"), "angry until": end if end in (None, "-1L") else "later"}
+
+        def walked(tag: str, ticks: int, to_the_hit: bool = False) -> dict:
+            """Tick by tick: where it is, how fast, how its body is turned, whether it stands - and the ticks B was
+            told it has less health in, with what the first took (no further than that one, `to_the_hit`)."""
+            states, health = [], []
+            b.absorb()
+            had = b.health
+            for tick in range(1, ticks + 1):
+                lock.run(1)
+                states.append(asked(tag))
+                b.absorb()
+                if b.health is not None and had is not None and b.health < had:
+                    health.append((tick, had - b.health) if not health else tick)
+                    if to_the_hit:
+                        break
+                had = b.health
+            facts = {f"tick {i + 1}": st and (tuple(st["pos"]), tuple(st["vel"]), tuple(st["rot"]), st["ground"])
+                     for i, st in enumerate(states)}
+            facts["B is hit"] = health
+            return facts
+
+        def went(eid: int, tag: str, since: int, start: tuple) -> dict:
+            """A teleport, as it was shown: the trail from where it stood - which says how far it went, in blocks, each
+            within 127 -, the puff (entity event 46), and that it is elsewhere."""
+            a.absorb()
+            st = asked(tag)
+            trails = [(pos, data) for kind, pos, data in a.level_events[since:] if kind == TRAIL]
+            facts = {"trails": len(trails) > 0, "puffs": (eid, 46) in a.events, "elsewhere": bool(st) and tuple(st["pos"]) != start}
+            if trails and st and len(trails) == 1:
+                pos, data = trails[0]
+                want = tuple(max(-127, min(127, math.floor(v) - p)) + 127 for v, p in zip(st["pos"], pos))
+                facts["the trail leads to it"] = (data >> 16 & 255, data >> 8 & 255, data & 255) == want
+            return facts
+
+        lock.console("difficulty normal")
+        lock.console("weather clear")
+        lock.run(40)
+        # ================================================================ an enderman, and nobody it may be after
+        begin("creative")
+        eid, tag = summon_even("enderman", sx + 0.5, float(sy), sz + 0.5, STILL)
+        lock.run(4)
+        a.absorb()
+        out.append(("an enderman", {"goals": goals(eid), **shown(eid), **anger(tag), "speed": speed(tag),
+                                    "its block": of_tag(tag, "carriedBlockState")}))
+        # ---- B stares at it from nine blocks: it is after B three looks later - creepy, faster - and stands, turned
+        # to B, for as long as B stares
+        begin("survival")
+        eid, tag = summon_even("enderman", sx + 0.5, float(sy), sz + 0.5, STILL)
+        stare(sx + 0.5, float(sy), sz + 0.5)
+        ticks = None
+        for tick in range(1, 31):
+            lock.run(1)
+            a.absorb()
+            if flag(eid, "kCreepy"):
+                ticks = tick
+                break
+        facts = {"creepy in tick": ticks, **shown(eid), "speed": speed(tag),
+                 "freezes": "EndermanFreezeWhenLookedAt" in running(eid), "looks for it": "EndermanLookForPlayerGoal" in running(eid)}
+        # (Where it stands, tick by tick - not how it is turned: nothing of what runs has the LOOK flag, and a draw
+        # has it look at A, or about.)
+        facts.update({key: st and (st[0], st[1], st[3]) if key.startswith("tick") else st for key, st in walked(tag, 20).items()})
+        facts.update(anger(tag))
+        out.append(("an enderman that is stared at", facts))
+        # ---- B looks away: it comes (as fast as the 0.15 of its anger make one that had no speed) and hits
+        lock.console(f"tp {name_b} {gx + 0.5!r} {gy} {gz + 0.5!r} -90 0")
+        lock.sync()
+        facts = {key: st and (st[0], st[1], st[2][0], st[3]) if key.startswith("tick") else st
+                 for key, st in walked(tag, 260, to_the_hit=True).items()}
+        a.absorb()
+        facts.update(shown(eid))
+        out.append(("...and no more: it comes", facts))
+        # ---- ...and lets be who has become somebody it may not be after: at ease, angry at nobody
+        lock.console(f"gamemode creative {name_b}")
+        lock.run(6)
+        a.absorb()
+        out.append(("its target has everything", {**shown(eid), **anger(tag), "speed": speed(tag),
+                                                  "attacks": "MeleeAttackGoal" in running(eid)}))
+        # ---- one that B hurt: it is after B at once, loses it to the goal that looks for players - which says it
+        # was stared at -, has it again three looks later, and comes: tick by tick
+        # (Its body's turn alone: while nothing of it has the LOOK flag, a draw has it look at B. And while it has
+        # no target - twenty ticks, until its attack looks again - a draw may have it stroll off, one time in seven:
+        # that is no recording, and the step is played again.)
+        for _ in range(12):
+            begin("survival")
+            eid, tag = summon_even("enderman", sx + 0.5, float(sy), sz + 0.5, HURT)
+            strolled = a.started.get((eid, "WaterAvoidingRandomStrollGoal"), 0)
+            facts = {key: st and (st[0], st[1], st[2][0], st[3]) if key.startswith("tick") else st
+                     for key, st in walked(tag, 120, to_the_hit=True).items()}
+            a.absorb()
+            if a.started.get((eid, "WaterAvoidingRandomStrollGoal"), 0) == strolled:
+                break
+        facts.update(shown(eid))
+        facts.update(anger(tag))
+        facts["speed"] = speed(tag)
+        out.append(("an enderman that was hurt", facts))
+        # ---- B dies: it is forgiven (the game rule forgive_dead_players, as it is made)
+        lock.console(f"kill {name_b}")
+        lock.run(4)
+        a.absorb()
+        out.append(("its target died", {**shown(eid), **anger(tag)}))
+        b.c.send("client_command", mc.varint(0))
+        lock.sync()
+        lock.run(2)
+        b.absorb()
+        # ---- stared at from three blocks: it is elsewhere
+        begin("survival")
+        x, z = gx - 3 + 0.5, gz + 0.5
+        eid, tag = summon_even("enderman", x, float(gy), z, STILL)
+        stare(x, float(gy), z)
+        a.absorb()
+        since = len(a.level_events)
+        for _ in range(60):
+            lock.run(1)
+            a.absorb()
+            if any(kind == TRAIL for kind, _, _ in a.level_events[since:]):
+                break
+        lock.console(f"gamemode creative {name_b}")     # (...and stays where it went)
+        lock.run(1)
+        out.append(("an enderman that is stared at from three blocks", went(eid, tag, since, (x, float(gy), z))))
+        # ---- an arrow: it is not hit - elsewhere, unhurt
+        begin("creative")
+        x, z = sx + 0.5, sz + 0.5
+        eid, tag = summon_even("enderman", x, float(sy), z, STILL)
+        lock.run(2)
+        a.absorb()
+        since = len(a.level_events)
+        lock.console(f"summon minecraft:arrow {x!r} {sy + 5.0!r} {z!r} {{Tags:[\"mp\"],Motion:[0.0d,-1.0d,0.0d]}}")
+        lock.run(12)
+        facts = went(eid, tag, since, (x, float(sy), z))
+        facts["health"] = of_tag(tag, "Health")
+        out.append(("an arrow at an enderman", facts))
+        # ---- water: it hurts, and sends it elsewhere
+        begin("creative")
+        eid, tag = summon_even("enderman", x, float(sy), z, STILL)
+        lock.run(2)
+        a.absorb()
+        since = len(a.level_events)
+        lock.console(f"setblock {at(START)} minecraft:water")
+        lock.run(16)
+        facts = went(eid, tag, since, (x, float(sy), z))
+        facts.pop("the trail leads to it", None)    # (it may have gone more than once)
+        facts["health"] = of_tag(tag, "Health")
+        out.append(("an enderman in water", facts))
+        # ---- the block it carries: shown, kept, and what it leaves when it dies - as a silk touch takes it
+        begin("creative")
+        eid, tag = summon_even("enderman", x, float(sy), z, STILL + ',carriedBlockState:"minecraft:grass_block"')
+        other, other_tag = summon_even("enderman", x, float(sy), z + 3.0,
+                                       STILL + ',carriedBlockState:{id:"minecraft:oak_stairs",properties:{facing:"east",half:"top"}}')
+        lock.run(2)
+        a.absorb()
+        facts = {"carries": flag(eid, "kCarryState"), "its block": of_tag(tag, "carriedBlockState"),
+                 "the other carries": flag(other, "kCarryState"), "the other's block": of_tag(other_tag, "carriedBlockState")}
+        known = len(a.added)
+        lock.console(f"kill @e[tag={tag}]")
+        lock.run(25)
+        a.absorb()
+        facts["leaves grass"] = "kGrassBlock" in items_of(known)
+        out.append(("an enderman that carries a block", facts))
+        # ---- twenty-five in holes of a floor of dirt: each takes up a block beside it (one look in ten, at one
+        # block near it), and a block is gone for each that carries one
+        begin("creative")
+        lock.console(f"fill {at((0, 0, 0))} {at((SIZE - 1, 0, SIZE - 1))} minecraft:dirt")
+        spots = [(1 + 3 * i, 0, 1 + 3 * j) for i in range(5) for j in range(5)]
+        known = len(a.added)
+        for i, spot in enumerate(spots):
+            hx, hy, hz = w(spot)
+            lock.console(f"setblock {at(spot)} minecraft:air")
+            lock.console(f'summon minecraft:enderman {hx + 0.5!r} {float(hy)!r} {hz + 0.5!r} {{Tags:["mp","et{i}"],PersistenceRequired:1b{STILL}}}')
+        lock.sync()
+        a.absorb()
+        herd = new_of("kEnderman", known)
+        lock.run(300)
+        a.absorb()
+        carried = [flag(eid, "kCarryState") for eid in herd]
+        air = sum(1 for lx in range(SIZE) for lz in range(SIZE) if a.block(*w((lx, 0, lz))) == 0)
+        out.append(("twenty-five endermen among dirt", {"endermen": len(herd), "carry": sum(1 for c in carried if c),
+                                                       "what": sorted({c for c in carried if c}), "blocks gone": air > len(spots)}))
+        # ---- by day, twenty-five that carry stone: some put it down (one look in a thousand); none goes anywhere
+        # until it has had six hundred ticks - then most do, but one under a roof
+        begin("creative", time=6000)
+        lock.console(f"fill {at((14, 4, 14))} {at((15, 4, 15))} minecraft:stone")
+        rx, ry, rz = w((15, 0, 15))
+        roofed, roofed_tag = summon_even("enderman", rx + 0.5, float(ry), rz + 0.5, STILL)
+        for i, spot in enumerate(spots):
+            hx, hy, hz = w(spot)
+            lock.console(f'summon minecraft:enderman {hx + 0.5!r} {float(hy)!r} {hz + 0.5!r} '
+                         f'{{Tags:["mp","es{i}"],PersistenceRequired:1b{STILL},carriedBlockState:"minecraft:stone"}}')
+        lock.sync()
+        a.absorb()
+        since = len(a.level_events)
+        lock.run(590)
+        a.absorb()
+        stone = mc.BLOCK["kStone"]
+        facts = {"put down": sum(1 for lx in range(-1, SIZE + 1) for lz in range(-1, SIZE + 1) for ly in (0, 1)
+                                 if a.block(*w((lx, ly, lz))) == stone),
+                 "trails before": sum(1 for kind, _, _ in a.level_events[since:] if kind == TRAIL)}
+        lock.run(200)
+        a.absorb()
+        st = asked(roofed_tag)
+        facts["most went"] = len({pos for kind, pos, _ in a.level_events[since:] if kind == TRAIL}) >= 15
+        facts["the one under a roof"] = st and tuple(st["pos"])
+        out.append(("endermen by day", facts))
+        away()
+        return out
+
     def brain_part() -> list:
         """The mobs that think with a Brain, step by step: (name, {fact: value}). What a draw decides - when a
         sensor has its turn, where a stroll goes - is not compared: a step waits for what must come, and says
@@ -2014,6 +2292,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         fought = fight_part()
         for name, facts in fought:
             print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
+    ended = []
+    if not only & PARTS or "end" in only:
+        ended = end_part()
+        for name, facts in ended:
+            print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
     if not only & PARTS or "goals" in only:
         lock.console("difficulty peaceful")
         told_goals = goals_part()
@@ -2060,7 +2343,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.sync()
     lock.close()
     json.dump({"plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
-               "fight": fought, "brain": thought},
+               "fight": fought, "brain": thought, "end": ended},
               open(out_path, "w"))
     print(f"{len(recorded)} scenarios, {sum(1 for s in recorded if s.get('path'))} with a path, {len(walked)} walks -> {out_path}")
 
@@ -2088,7 +2371,7 @@ def _normalise(rec: dict) -> dict[str, list]:
     # What runs when: a fact a row. A place is the plot's own on either server (the bots stand on the same block).
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
-    for part in ("breed", "farm", "fight", "brain"):
+    for part in ("breed", "farm", "fight", "brain", "end"):
         for name, facts in rec.get(part, []):
             out[f"{part}: {name}"] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     if rec.get("idle"):
@@ -2102,7 +2385,7 @@ def _normalise(rec: dict) -> dict[str, list]:
     return out
 
 
-ABOUT = {"strolls", "looks at a player", "looks about", "sounds", "eats", "bare"}     # counts of what is drawn
+ABOUT = {"strolls", "looks at a player", "looks about", "sounds", "eats", "bare", "carry", "put down"}     # counts of what is drawn
 ABOUT_WIDE = {"looks at a player"}      # ...and of what depends on where the herd went as well
 
 

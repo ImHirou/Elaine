@@ -31,7 +31,7 @@ net.minecraft.world.entity.SpawnPlacements --method 'static'` names it), enter i
 `spawn_rules.cpp` has - or a new kind, written there - and the same for a class's own answer; `mcgen.py generate`
 gives the digest to enter and says what is left. A rule is a kind and a block tag, never a type's name in C++.
 
-**What a biome lists and is not made is drawn all the same**, with its weight (an enderman, a witch, a slime): the
+**What a biome lists and is not made is drawn all the same**, with its weight (a witch, a slime): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
 with the types there are. A category none of whose types is made (the bats, the fish) is not tried at all: it would
 try in every chunk on every tick and never fill.

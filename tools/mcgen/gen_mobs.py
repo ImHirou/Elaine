@@ -173,6 +173,20 @@ GOALS = {
                             "digest": {"RangedBowAttackGoal": "59b00a62faa3"}},
     "RestrictSunGoal": {"flags": "", "declares": {"canUse", "start", "stop"}, "digest": {"RestrictSunGoal": "c7020df3e910"}},
     "FleeSunGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start"}, "digest": {"FleeSunGoal": "ea5fd539df7b"}},
+    # ---- an enderman's (server/mob_enderman.cpp)
+    "Enderman$EndermanFreezeWhenLookedAt": {"flags": "MOVE JUMP", "declares": {"canUse", "start", "tick"},
+                                            "digest": {ENTITY_ + "monster.Enderman$EndermanFreezeWhenLookedAt": "bf463f51e92c"}},
+    "Enderman$EndermanLeaveBlockGoal": {"flags": "", "declares": {"canUse", "tick"},
+                                        "digest": {ENTITY_ + "monster.Enderman$EndermanLeaveBlockGoal": "5abf231d3bf8"}},
+    "Enderman$EndermanTakeBlockGoal": {"flags": "", "declares": {"canUse", "tick"},
+                                       "digest": {ENTITY_ + "monster.Enderman$EndermanTakeBlockGoal": "fe4a17cd180f"}},
+    "Enderman$EndermanLookForPlayerGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
+                                           "digest": {ENTITY_ + "monster.Enderman$EndermanLookForPlayerGoal": "6ad2cffe3adc",
+                                                      "target.NearestAttackableTargetGoal": "038d5a069099",
+                                                      "target.TargetGoal": "49958e882dbb"}},
+    # (The game rule universal_anger is as it is made - off: its canUse answers no.)
+    "ResetUniversalAngerTargetGoal": {"flags": "", "declares": {"canUse", "start"},
+                                      "digest": {"target.ResetUniversalAngerTargetGoal": "a2c909b7ba3c"}},
     # ---- rows that are there and never run
     "SpearUseGoal": {"left_out": "no mob uses a spear yet"},
     "MoveThroughVillageGoal": {"left_out": "villages: there are no points of interest yet"},
@@ -209,6 +223,8 @@ PORTED_MIND = {
     "net.minecraft.world.entity.ai.util.GoalUtils": "b61e0a230ca4",
     "net.minecraft.world.entity.ai.targeting.TargetingConditions": "ecafc80a7a88",
     "net.minecraft.world.entity.ai.sensing.Sensing": "18ac0b1d465c",
+    # ...and the anger of what is neutral - an enderman (server/mob_enderman.cpp)
+    "net.minecraft.world.entity.NeutralMob": "4834fc8614ee",
     # ...and how a hoglin and a zoglin hit (server/mob_hoglins.cpp)
     "net.minecraft.world.entity.monster.hoglin.HoglinBase": "5988db80d3f6",
 }
@@ -526,6 +542,42 @@ PORTED_MOBS = {
             "spawnLingeringCloud": "left out: the cloud of its effects (area effect clouds)", "isIgnited": "ported", "ignite": "ported",
         },
     },
+    # server/mob_enderman.cpp - with NeutralMob's anger, which is an interface's and so no class of the chain: its
+    # default methods are held to their digest (PORTED_MIND).
+    "Enderman": {
+        "class": ENTITY + "monster.Enderman",
+        "ambient": "entity.enderman.ambient", "walk_value": "none", "water_sensitive": True,
+        "ambient_lines": ["if (!this.isCreepy()) goto L13;", "goto L16;  // carrying SoundEvents.ENDERMAN_SCREAM"],
+        "goals": [
+            ("goal", 0, "FloatGoal", "", {}),
+            ("goal", 1, "Enderman$EndermanFreezeWhenLookedAt", "", {}),
+            ("goal", 2, "MeleeAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
+            ("goal", 7, "WaterAvoidingRandomStrollGoal", "1, 0", {"speed": 1.0, "probability": 0.0}),
+            ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
+            ("goal", 8, "RandomLookAroundGoal", "", {}),
+            ("goal", 10, "Enderman$EndermanLeaveBlockGoal", "", {}),
+            ("goal", 11, "Enderman$EndermanTakeBlockGoal", "", {}),
+            ("target", 1, "Enderman$EndermanLookForPlayerGoal", "&NeutralMob.isAngryAt[this]",
+             {"target": "Player", "must_see": False}),
+            ("target", 2, "HurtByTargetGoal", "new Class[0]", {"alert": False}),
+            ("target", 3, "NearestAttackableTargetGoal", "Endermite.class, 1, 0", {"target": "Endermite", "must_see": True}),
+            ("target", 4, "ResetUniversalAngerTargetGoal", "0", {}),
+        ],
+        "declares": {
+            "registerGoals": "ported", "getWalkTargetValue": "engine", "createAttributes": "engine", "setTarget": "ported",
+            "defineSynchedData": "ported", "startPersistentAngerTimer": "ported", "setPersistentAngerEndTime": "ported",
+            "getPersistentAngerEndTime": "ported", "setPersistentAngerTarget": "ported", "getPersistentAngerTarget": "ported",
+            "playStareSound": "client", "onSyncedDataUpdated": "client", "addAdditionalSaveData": "ported",
+            "readAdditionalSaveData": "ported", "isBeingStaredBy": "ported", "aiStep": "ported", "isSensitiveToWater": "engine",
+            "customServerAiStep": "ported", "teleport": "ported", "teleportTowards": "ported", "canRandomlyTeleportTo": "ported",
+            "repeatedlyTryToTeleport": "ported", "getAmbientSound": "ported", "getHurtSound": "elsewhere",
+            "getDeathSound": "elsewhere", "dropCustomDeathLoot": "ported", "setCarriedBlock": "ported",
+            "getCarriedBlock": "ported", "hurtServer": "ported",
+            "hurtWithCleanWater": "left out: no potion is thrown yet (a splash of water would hurt it)",
+            "projectileReceivesSideEffectsOnHit": "elsewhere", "isCreepy": "ported", "hasBeenStaredAt": "ported",
+            "setBeingStaredAt": "ported", "requiresCustomPersistence": "ported",
+        },
+    },
     "Spider": {
         "class": ENTITY + "monster.spider.Spider",
         "ambient": "entity.spider.ambient", "nav": "wall_climber",
@@ -680,7 +732,8 @@ ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
 # What Mob itself answers where no class says otherwise.
 MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 1.0, "ambient": None,
                 "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10, "sounds": None, "sound_variants": False, "food": None,
-                "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground", "bow": None, "arrow": None}
+                "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground", "bow": None, "arrow": None,
+                "water_sensitive": False}
 WALK_VALUES = ["none", "animal", "mooshroom", "monster"]
 FALLS = ["mob", "creeper"]
 NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation"}
@@ -769,7 +822,9 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         lines = methods.get("getAmbientSound", [])
         sound = f"    return SoundEvents.{ambient.split('.', 1)[-1].replace('.', '_').upper()};"
         whole = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"]]), None, fields=False)
-        if lines != entry["ambient_lines"] or sound not in whole.splitlines():
+        # (...or as the one its last line carries behind the other: "return {SoundEvents.A | SoundEvents.B};")
+        either = "| " + sound.strip().removeprefix("return ").removesuffix(";") + "};"
+        if lines != entry["ambient_lines"] or not any(ln == sound or ln.endswith(either) for ln in whole.splitlines()):
             die(f"{where}.ambient_lines: {entry['class']}.getAmbientSound reads {lines}")
     elif "getAmbientSound" in methods and "sounds" not in entry:
         if first("getAmbientSound") != f"return SoundEvents.{ambient.split('.', 1)[-1].replace('.', '_').upper()};":
@@ -803,6 +858,10 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         die(f"{where}.max_head_y: {entry['class']}.getMaxHeadYRot reads {methods.get('getMaxHeadYRot')}")
     if ("fall" in entry) != ("getMaxFallDistance" in methods):
         die(f"{where}: `fall` and {entry['class']}.getMaxFallDistance - one is there without the other")
+    # isSensitiveToWater: "return 1" - water and rain hurt it (the tail of LivingEntity.aiStep: Game::mob_after).
+    if ("water_sensitive" in entry) != ("isSensitiveToWater" in methods) or (
+            "water_sensitive" in entry and (not entry["water_sensitive"] or first("isSensitiveToWater") != "return 1;")):
+        die(f"{where}.water_sensitive: {entry['class']}.isSensitiveToWater reads {methods.get('isSensitiveToWater')}")
     nav = NAVIGATIONS.get(entry.get("nav", ""))
     if ("nav" in entry) != ("createNavigation" in methods) or (nav and first("createNavigation") != f"return new {nav}(this, level);"):
         die(f"{where}.nav: {entry['class']}.createNavigation reads {first('createNavigation')!r}")
@@ -1172,6 +1231,9 @@ inline constexpr unsigned char kFloor[] = {
     if "minecraft:edible_for_sheep" not in block_tags:
         die("the block tag #edible_for_sheep is gone: EatBlockGoal asked it - read it again")
     edible = sorted(block_tags["minecraft:edible_for_sheep"])
+    holdable = sorted(block_tags["minecraft:enderman_holdable"])
+    no_teleport = sorted(block_tags["minecraft:enderman_does_not_teleport_to"])
+    disguise = sorted(item_tags.get("minecraft:gaze_disguise_equipment") or die("the item tag #gaze_disguise_equipment is gone"))
     unlockable = data.tags("entity_type").get("minecraft:cannot_be_age_locked")
     if not unlockable or any(not isinstance(v, str) or v.startswith("#") or v.split(":", 1)[1] not in entity_ids for v in unlockable):
         die(f"the entity type tag #cannot_be_age_locked is {unlockable}: gone, or with a tag or a type that is none in it")
@@ -1253,6 +1315,9 @@ inline constexpr unsigned char kFloor[] = {
             speed = params["speed"]
         if cls == "LookAtPlayerGoal":
             f[0] = params["distance"]
+        if cls == "WaterAvoidingRandomStrollGoal":
+            # WaterAvoidingRandomStrollGoal(mob, speedModifier, probability): PROBABILITY, 0.001f, where it is given none.
+            f[0] = params.get("probability", 0.001)
         if cls == "TemptGoal":
             item_first, item_count = item_list(params["items"], t["name"])
         if melee and params["follow_unseen"]:
@@ -1376,7 +1441,7 @@ inline constexpr unsigned char kFloor[] = {
         mobs_out.append(
             f"    {{{first['goal']}, {first['target']}, {count['goal']}, {count['target']}, {len(late)}, "
             f"kNav{''.join(p.capitalize() for p in facts['nav'].split('_'))}, kFall{facts['fall'].capitalize()}, "
-            f"{'true' if short in burns else 'false'}, {facts['max_head_x']}, "
+            f"{'true' if short in burns else 'false'}, {'true' if facts['water_sensitive'] else 'false'}, {facts['max_head_x']}, "
             f"{facts['max_head_y']}, {facts['head_rot_speed']}, {facts['interval']}, "
             f"{ambient_id if ambient_id is not None else 'kNoSound'}, {cfloat32(facts['volume'])}, "
             f"kWalkValue{facts['walk_value'].capitalize()}, {'true' if facts['stays'] else 'false'}, "
@@ -1445,6 +1510,12 @@ inline constexpr unsigned short kNoOffspring = 0xFFFF;
 inline constexpr unsigned char kNoArrowEffect = 0xFF;
 // BlockTags.EDIBLE_FOR_SHEEP: the blocks an EatBlockGoal eats where its mob stands in one (by block id).
 inline constexpr unsigned short kEdibleForSheep[] = {""" + ", ".join(str(b) for b in edible) + """};
+// BlockTags.ENDERMAN_HOLDABLE: the blocks an enderman takes up (Enderman.EndermanTakeBlockGoal), and
+// ENDERMAN_DOES_NOT_TELEPORT_TO: what it does not come to stand on or in (Enderman.teleport) - by block id, sorted.
+inline constexpr unsigned short kEndermanHoldable[] = {""" + ", ".join(str(b) for b in holdable) + """};
+inline constexpr unsigned short kEndermanDoesNotTeleportTo[] = {""" + ", ".join(str(b) for b in no_teleport) + """};
+// ItemTags.GAZE_DISGUISE_EQUIPMENT: on a player's head, an enderman is not stared at (LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM).
+inline constexpr unsigned short kGazeDisguise[] = {""" + ", ".join(str(i) for i in disguise) + """};
 // ItemTags.CREEPER_IGNITERS: what a hand lights a creeper with (Creeper.mobInteract).
 inline constexpr unsigned short kCreeperIgniters[] = {""" + ", ".join(str(i) for i in sorted(igniters)) + """};
 // EntityTypeTags.NO_ANGER_FROM_WIND_CHARGE: whom a charge of wind does not turn on who shot it
@@ -1477,6 +1548,7 @@ struct Mob {
     unsigned char nav;                       // kNav*: its PathNavigation
     unsigned char fall;                      // kFall*: Mob.getMaxFallDistance, or its class's
     bool burns;                              // #burn_in_daylight: Mob.aiStep sets it alight under the sun (burnUndead)
+    bool water_sensitive;                    // isSensitiveToWater: water and rain hurt it (the tail of LivingEntity.aiStep)
     unsigned char max_head_x, max_head_y, head_rot_speed;  // getMaxHeadXRot, getMaxHeadYRot, getHeadRotSpeed
     unsigned short ambient_interval;         // getAmbientSoundInterval
     unsigned short ambient_sound;            // getAmbientSound: a sound event, or kNoSound

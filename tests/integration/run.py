@@ -13918,13 +13918,13 @@ def spawn_eggs(srv: Server):
 
     # ---- a falling block's tag only an operator's egg puts on it: Bob's egg of floating stone
     # makes a block of sand that falls and lands; Alice's, the stone, and it floats.
-    stone = varint(mc.ENTITY_TYPE["kFallingBlock"]) + mc.nbt({"BlockState": {"Name": "minecraft:stone"}, "NoGravity": mc.Byte(1)})
+    stone = varint(mc.ENTITY_TYPE["kFallingBlock"]) + mc.nbt({"BlockState": "minecraft:stone", "NoGravity": mc.Byte(1)})
     b.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kPigSpawnEgg"], 1, {"kEntityData": stone}))
     seq[0] += 1
     click(b, (6, -61, 8), 1, seq=seq[0])
     landed = collect(b, ticks=5)
     assert landed.get((6, -60, 8)) == mc.BLOCK["kSand"], landed
-    egg('pig_spawn_egg[entity_data={id:"minecraft:falling_block",BlockState:{Name:"minecraft:stone"},NoGravity:1b}]')
+    egg('pig_spawn_egg[entity_data={id:"minecraft:falling_block",BlockState:"minecraft:stone",NoGravity:1b}]')
     fell = one(use(a, (10, -61, 6), 1))
     assert fell.type == mc.ENTITY_TYPE["kFallingBlock"] and fell.object_data == mc.BLOCK["kStone"], (fell.type, fell.object_data)
 
@@ -21391,7 +21391,8 @@ def monster_start(srv: Server, night: bool = True) -> Client:
     return a
 
 
-MONSTERS_THAT_SPAWN = ("kZombie", "kSkeleton", "kSpider", "kCreeper")
+COMMON_MONSTERS = ("kZombie", "kSkeleton", "kSpider", "kCreeper")
+MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman",)      # (...ten of the plain's 515: one, some nights)
 ANIMALS_THAT_SPAWN = ("kSheep", "kPig", "kChicken", "kCow")
 
 
@@ -21401,7 +21402,7 @@ def mobs_spawn_by_themselves(srv: Server):
     everybody, until there are seventy of them to the 289 chunks about a player - a cap that the tick which
     reaches it may overshoot by a pack or two; by day none does, and on one tick in four
     hundred the animals of the plain spawn on its grass, ten of them. Only what has a mind and its rules
-    entered: the slimes and endermen of the list are drawn and make nothing. The game rules spawn_mobs
+    entered: the slimes and witches of the list are drawn and make nothing. The game rules spawn_mobs
     and spawn_monsters, and peace. Ticks are counted: the game stands still and is stepped."""
     a = srv.client()
     join(a, "Alice", view=10)   # every chunk a mob may spawn in is one she is shown: within eight of hers
@@ -21447,7 +21448,7 @@ def mobs_spawn_by_themselves(srv: Server):
     # MobCategory.MONSTER: seventy - and the last pack, and whoever stands in a chunk whose middle is over 128
     # blocks from her: those count for the world's cap and not for hers, which is the one asked chunk by chunk.
     assert 70 <= sum(monsters.values()) <= 80, monsters
-    assert all(monsters.values()), monsters                   # of each: 100, 90, 100 and 100 of the plain's 515
+    assert all(monsters[kind] for kind in COMMON_MONSTERS), monsters    # of each: 100, 90, 100 and 100 of the plain's 515
     assert count(ANIMALS_THAT_SPAWN) == 0                     # (no tick of theirs was among these)
     step_game(a, 40)
     assert 70 <= count(MONSTERS_THAT_SPAWN) <= 80             # ...and no more: the cap holds
@@ -21651,6 +21652,104 @@ def a_husk_makes_hungry_and_drowns(srv: Server):
     assert small.data[mc.ZOMBIE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), small.data
     assert _entity_tag(a, "@e[tag=h,limit=1]", "CustomName") == '"Ra"'
     assert _entity_tag(a, "@e[type=husk,limit=1]", "InWaterTime") == "0"
+
+
+@test()
+def an_enderman_is_stared_at(srv: Server):
+    """An enderman (Enderman, NeutralMob): it is after a player who looks it in the eyes - three looks later, creepy,
+    faster by 0.15, angry at her - and stands for as long as she stares; given everything, she is let be. What flies
+    does not hit it and water hurts it: it is elsewhere, with a trail from where it stood. The block it carries is
+    shown, kept in its tag as BlockState.CODEC has it, and left when it dies as silk touch takes it."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    D, BOOL = mc.ENDERMAN_DATA, mc.SERIALIZER["kBoolean"]
+    TRAIL = 2018
+
+    def speed() -> float:
+        return float(run_command(a, "attribute @e[type=enderman,limit=1] minecraft:movement_speed get")["said"][0]["with"][-1])
+
+    quiet = _mob(a, "kEnderman", f"summon enderman {x + 6} {y} {z} {{{NO_SPEED}}}")
+    step_game(a, 3)
+    told = a.debug_values[(quiet.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+    assert [(priority, name) for priority, _, name in told] == [
+        (0, "FloatGoal"), (1, "EndermanFreezeWhenLookedAt"), (2, "MeleeAttackGoal"), (7, "WaterAvoidingRandomStrollGoal"),
+        (8, "LookAtPlayerGoal"), (8, "RandomLookAroundGoal"), (10, "EndermanLeaveBlockGoal"), (11, "EndermanTakeBlockGoal")], told
+    assert not quiet.data and _entity_tag(a, "@e[type=enderman,limit=1]", "anger_end_time") == "-1L"
+    # She looks at its eyes (2.55 up; hers are 1.62 up), six blocks off - a creative player is nobody it is after...
+    pitch = -math.degrees(math.atan2(2.55 - 1.62, 6.0))
+    look(a, -90.0, pitch)
+    settle(a)
+    step_game(a, 12)
+    assert not quiet.data, quiet.data
+    # ...a survivor is: after three looks it is creepy and was stared at, faster, and stands (its attack does not run).
+    change_mode(a, "gamemode survival")
+    look(a, -90.0, pitch)
+    settle(a)
+    step_game(a, 8)
+    assert quiet.data[D["kCreepy"]] == (BOOL, True) and quiet.data[D["kStaredAt"]] == (BOOL, True), quiet.data
+    running = _running(a, quiet)
+    assert "EndermanFreezeWhenLookedAt" in running and "MeleeAttackGoal" not in running, running
+    assert speed() == 0.15000000596046448
+    ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    assert _entity_tag(a, "@e[type=enderman,limit=1]", "angry_at") == "[I; %d, %d, %d, %d]" % ints
+    # She looks away: it comes.
+    look(a, 90.0, 0.0)
+    settle(a)
+    step_game(a, 4)
+    running = _running(a, quiet)
+    assert "MeleeAttackGoal" in running and "EndermanFreezeWhenLookedAt" not in running, running
+    # Given everything, she is let be: it is at ease, no faster, angry at nobody.
+    change_mode(a, "gamemode creative")
+    step_game(a, 6)
+    assert quiet.data[D["kCreepy"]] == (BOOL, False) and quiet.data[D["kStaredAt"]] == (BOOL, False), quiet.data
+    assert speed() == 0.0 and _entity_tag(a, "@e[type=enderman,limit=1]", "anger_end_time") == "-1L"
+    assert not run_command(a, "data get entity @e[type=enderman,limit=1] angry_at")["said"][0].get("translate", "").endswith("query")
+
+    # An arrow from above: it is not hit - elsewhere, whole, with a trail from the block it stood in.
+    events = len(a.level_events)
+    run_command(a, f"summon arrow {x + 6} {y + 5} {z} {{Motion:[0.0d,-1.0d,0.0d]}}")
+    step_game(a, 12)
+    trails = [e for e in a.level_events[events:] if e[0] == TRAIL]
+    assert len(trails) == 1 and trails[0][1] == (math.floor(x + 6), math.floor(y), math.floor(z)), a.level_events[events:]
+    assert _entity_tag(a, "@e[type=enderman,limit=1]", "Health") == "40.0f"
+    there = [float(v[:-1]) for v in _entity_tag(a, "@e[type=enderman,limit=1]", "Pos")[1:-1].split(", ")]
+    want = tuple(max(-127, min(127, math.floor(v) - math.floor(p))) + 127 for v, p in zip(there, (x + 6, y, z)))
+    assert (trails[0][2] >> 16 & 255, trails[0][2] >> 8 & 255, trails[0][2] & 255) == want, (trails, there)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # Water at its feet hurts it, a point - and it is gone from there.
+    wet = _mob(a, "kEnderman", f"summon enderman {x + 6} {y} {z} {{{NO_SPEED}}}")
+    step_game(a, 2)
+    events = len(a.level_events)
+    run_command(a, f"setblock {math.floor(x + 6)} {math.floor(y)} {math.floor(z)} water")
+    step_game(a, 30)
+    assert any(e[0] == TRAIL for e in a.level_events[events:]), "it stayed in the water"
+    assert float(_entity_tag(a, "@e[type=enderman,limit=1]", "Health")[:-1]) < 40.0
+    run_command(a, f"setblock {math.floor(x + 6)} {math.floor(y)} {math.floor(z)} air")
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # The block it carries: shown (the state's id), in its tag by name - a state that is not the block's own with
+    # its properties -, there for who comes to see it, and what it leaves.
+    grass = _mob(a, "kEnderman", f'summon enderman {x + 6} {y} {z} {{{NO_SPEED},Tags:["g"],carriedBlockState:"minecraft:grass_block"}}')
+    stairs = _mob(a, "kEnderman", f'summon enderman {x + 6} {y} {z + 3} {{{NO_SPEED},Tags:["s"],'
+                                  'carriedBlockState:{id:"minecraft:oak_stairs",properties:{facing:"east",half:"top"}}}')
+    OPT = mc.SERIALIZER["kOptionalBlockState"]
+    assert grass.data[D["kCarryState"]] == (OPT, mc.BLOCK["kGrassBlock"]), grass.data
+    assert stairs.data[D["kCarryState"]][0] == OPT and stairs.data[D["kCarryState"]][1] != mc.BLOCK["kOakStairs"]
+    assert _entity_tag(a, "@e[tag=g,limit=1]", "carriedBlockState") == '"minecraft:grass_block"'
+    assert _entity_tag(a, "@e[tag=s,limit=1]", "carriedBlockState") == \
+        '{id: "minecraft:oak_stairs", properties: {waterlogged: "false", half: "top", shape: "straight", facing: "east"}}'
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    settle(b)
+    assert b.entities[grass.id].data[D["kCarryState"]] == grass.data[D["kCarryState"]]
+    run_command(a, "kill @e[tag=g]")
+    step_game(a, 22)
+    items = [e.data[mc.ITEM_DATA["kItem"]][1][0] for e in of_type(a, "kItem").values() if mc.ITEM_DATA["kItem"] in e.data]
+    assert I["kGrassBlock"] in items, items
 
 
 @test()

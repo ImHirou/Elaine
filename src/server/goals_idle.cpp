@@ -212,7 +212,7 @@ void Goals::tempt_tick(T& t, const Row& row, void* state) {
 
 // ---------------------------------------------------------------------------- WaterAvoidingRandomStrollGoal
 
-bool Goals::stroll_can_use(T& t, const Row&, void* state) {
+bool Goals::stroll_can_use(T& t, const Row& row, void* state) {
     StrollState& s = *static_cast<StrollState*>(state);
     // RandomStrollGoal.canUse (nothing rides): not of a mob no player has been near for a hundred ticks, and one
     // time in sixty of the selector's - "nextInt(reducedTickDelay(interval)) != 0", of the 120 it is made with.
@@ -221,12 +221,13 @@ bool Goals::stroll_can_use(T& t, const Row&, void* state) {
         if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(120))) != 0) return false;
     }
     // WaterAvoidingRandomStrollGoal.getPosition: out of water, a place on land (or, one time in a thousand,
-    // anywhere: PROBABILITY); in water, land within fifteen blocks - or anywhere, if there is none.
+    // anywhere: PROBABILITY - of an enderman's, which is made with nought, never: the row's); in water, land
+    // within fifteen blocks - or anywhere, if there is none.
     const ai::PosAsk ask = pos_ask(t);
     bool found;
     if (t.self.in_water) {
         found = ai::land_random_pos(ask, 15, 7, s.wanted) || ai::default_random_pos(ask, 10, 7, s.wanted);
-    } else if (t.next_float() >= 0.001f) {
+    } else if (t.next_float() >= row.f[0]) {
         found = ai::land_random_pos(ask, 10, 7, s.wanted);
     } else {
         found = ai::default_random_pos(ask, 10, 7, s.wanted);
@@ -374,6 +375,18 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalFleeSun */
     {Goals::flee_sun_can_use, Goals::flee_sun_can_continue, Goals::flee_sun_start, nullptr, nullptr, Goals::kFleeSunState,
      nullptr},
+    // (mob_enderman.cpp)
+    /* kGoalEndermanFreezeWhenLookedAt */
+    {Goals::freeze_can_use, nullptr, Goals::freeze_start, nullptr, Goals::freeze_tick, Goals::kFreezeState, nullptr},
+    /* kGoalEndermanLeaveBlock */
+    {Goals::leave_block_can_use, nullptr, nullptr, nullptr, Goals::leave_block_tick, 0, nullptr},
+    /* kGoalEndermanTakeBlock */
+    {Goals::take_block_can_use, nullptr, nullptr, nullptr, Goals::take_block_tick, 0, nullptr},
+    /* kGoalEndermanLookForPlayer */
+    {Goals::look_for_player_can_use, Goals::look_for_player_can_continue, Goals::look_for_player_start,
+     Goals::look_for_player_stop, Goals::look_for_player_tick, Goals::kLookForPlayerState, nullptr},
+    /* kGoalResetUniversalAngerTarget */
+    {Goals::reset_anger_can_use, nullptr, nullptr, nullptr, nullptr, 0, nullptr},
     // (rows that are there and never run: gen_mobs.GOALS, `left_out`)
     /* kGoalSpearUse */ {},
     /* kGoalMoveThroughVillage */ {},
@@ -386,7 +399,9 @@ static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt
               mobs::kGoalMeleeAttack == 12 && mobs::kGoalZombieAttack == 13 && mobs::kGoalSpiderAttack == 14 &&
               mobs::kGoalSkeletonMelee == 15 && mobs::kGoalSwell == 16 && mobs::kGoalAvoidEntity == 17 &&
               mobs::kGoalLeapAtTarget == 18 && mobs::kGoalRangedBowAttack == 19 && mobs::kGoalRestrictSun == 20 &&
-              mobs::kGoalFleeSun == 21 && mobs::kGoalSpearUse == 22 && mobs::kGoalMoveThroughVillage == 23 &&
-              mobs::kGoalZombieAttackTurtleEgg == 24 && mobs::kGoalKinds == 25);
+              mobs::kGoalFleeSun == 21 && mobs::kGoalEndermanFreezeWhenLookedAt == 22 && mobs::kGoalEndermanLeaveBlock == 23 &&
+              mobs::kGoalEndermanTakeBlock == 24 && mobs::kGoalEndermanLookForPlayer == 25 &&
+              mobs::kGoalResetUniversalAngerTarget == 26 && mobs::kGoalSpearUse == 27 && mobs::kGoalMoveThroughVillage == 28 &&
+              mobs::kGoalZombieAttackTurtleEgg == 29 && mobs::kGoalKinds == 30);
 
 }  // namespace server

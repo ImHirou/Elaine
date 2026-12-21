@@ -734,6 +734,10 @@ bool Game::has_own_tag(u32 row) const {
         const CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
         return c.max_swell != 30 || c.radius != 3;
     }
+    if (m && is_a(*m, mobs::kClassEnderman)) {  // (anger_end_time, angry_at: write_enderman_tag)
+        const NeutralOwn& n = own<EndermanOwn>(*m, mobs::kClassEnderman).anger;
+        return n.anger_end != -1 || n.has_angry_at;
+    }
     // (A husk's tracker - InWaterTime, DrownedConversionTime - and a skeleton's are always written: write_monster_tag.)
     // (...and an armadillo's scute_time; and what a brain keeps of its memories.)
     return m && ((m->bits & ai::kInLove) ||

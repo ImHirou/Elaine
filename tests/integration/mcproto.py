@@ -96,6 +96,7 @@ SKELETON_DATA = _constants("entities.hpp", "skeleton")    # ...of a skeleton: SK
 BOGGED_DATA = _constants("entities.hpp", "bogged")        # ...of a bogged: BOGGED_DATA["kSheared"]
 ARMADILLO_DATA = _constants("entities.hpp", "armadillo")  # ...of an armadillo: ARMADILLO_DATA["kArmadilloState"] (0 idle, 1 rolling, 2 scared, 3 unrolling)
 ZOGLIN_DATA = _constants("entities.hpp", "zoglin")        # ...of a zoglin: ZOGLIN_DATA["kBaby"]
+ENDERMAN_DATA = _constants("entities.hpp", "enderman")    # ...of an enderman: the block it carries, whether it is creepy, stared at
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]
 ARROW_DATA = {**_constants("entities.hpp", "abstract_arrow"), **_constants("entities.hpp", "arrow")}   # ...of an arrow: ARROW_DATA["kInGround"]
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
@@ -1585,6 +1586,8 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = unpack_block_pos(r.u64())
         elif ser == SERIALIZER["kOptionalBlockPos"]:    # whether there is one, then the position (a sleeper's bed)
             value = unpack_block_pos(r.u64()) if r.bool() else None
+        elif ser == SERIALIZER["kOptionalBlockState"]:  # a block state's id - nought for none (an enderman's block)
+            value = r.varint() or None
         elif ser == SERIALIZER["kParticles"]:
             # ParticleTypes.STREAM_CODEC, a list of: the type, then its options - of the types an
             # effect shows, the coloured swirl alone has any (ColorParticleOption: an int, ARGB).

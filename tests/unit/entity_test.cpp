@@ -113,7 +113,8 @@ struct Client {
                 into[accessor] = item->count;
             } else if (ser == ed::serializer::kFloat)
                 into[accessor] = r.f32();
-            else if (ser == ed::serializer::kPose || ser == ed::serializer::kHumanoidArm || ser == ed::serializer::kInt)
+            else if (ser == ed::serializer::kPose || ser == ed::serializer::kHumanoidArm || ser == ed::serializer::kInt ||
+                     ser == ed::serializer::kOptionalBlockState)
                 into[accessor] = r.varint();
             // A farm animal's variant and sound variant: a registry id (CowVariant.STREAM_CODEC ...: holderRegistry) -
             // kept here with its serializer, so that a value under the wrong one is seen.
@@ -1509,6 +1510,34 @@ TEST(Tracker, AMonsterIsShownAsWhatItsClassSays) {
     EXPECT_TRUE(w.view(b, spider).data.empty());
     EXPECT_EQ(w.view(b, baby).data, (std::map<u32, double>{{ed::zombie::kBaby, 1.0}}));
     EXPECT_EQ(w.view(b, husk).data, (std::map<u32, double>{{ed::zombie::kDrownedConversion, 1.0}}));
+}
+
+TEST(Tracker, AnEndermanIsShownWithItsBlock) {
+    // Enderman.DATA_CARRY_STATE is an OPTIONAL_BLOCK_STATE - a VarInt: the state's id, nought for none - and
+    // DATA_CREEPY and DATA_STARED_AT are booleans: told when they change, and to who comes to see it.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 plain = w.add(et::kEnderman, 2, 64, 2), angry = w.add(et::kEnderman, 4, 64, 2);
+    w.store.set_carried(angry, 300);
+    w.store.set_monster(angry, cold::kCreepy, true, ed::enderman::kCreepy);
+    w.tick();
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_EQ(w.view(a, angry).data, (std::map<u32, double>{{ed::enderman::kCarryState, 300.0}, {ed::enderman::kCreepy, 1.0}}));
+    take(w.client(a).log);
+    w.store.set_carried(angry, 0);
+    w.store.set_monster(angry, cold::kStaredAt, true, ed::enderman::kStaredAt);
+    w.store.set_carried(plain, 9);
+    w.tick();
+    EXPECT_EQ(w.view(a, angry).data.at(ed::enderman::kCarryState), 0.0);
+    EXPECT_EQ(w.view(a, angry).data.at(ed::enderman::kStaredAt), 1.0);
+    // (A player's row is among the players': the entity that had it has another.)
+    const i32 plain_id = w.store.net_id(plain);
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_EQ(w.view(b, angry).data, (std::map<u32, double>{{ed::enderman::kCreepy, 1.0}, {ed::enderman::kStaredAt, 1.0}}));
+    EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data, (std::map<u32, double>{{ed::enderman::kCarryState, 9.0}}));
 }
 
 TEST(Tracker, AFarmAnimalIsShownAsWhatItIsOneOf) {

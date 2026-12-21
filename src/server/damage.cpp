@@ -325,6 +325,14 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
         return hurt_item(row, source, damage);
     }
     if (type == entity_type::kArmorStand) return hurt_armor_stand(row, source, damage);
+    // A class whose hurtServer is its own around LivingEntity's: an enderman's (server/mob_enderman.cpp).
+    if (UNLIKELY(type == entity_type::kEnderman)) return enderman_hurt(row, source, damage);
+    return hurt_living(row, source, damage);
+}
+
+// LivingEntity.hurtServer - and Player's and ServerPlayer's before it. True: it was hurt.
+bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
+    const u32 type = ents_.type[row];
     // Armadillo.hurtServer, before LivingEntity's: what one that hides takes of a hit.
     if (UNLIKELY(type == entity_type::kArmadillo)) damage = armadillo_damage(row, damage);
     const u32 np = static_cast<u32>(players_.size());
@@ -1145,6 +1153,8 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     send(pi, cb::PlayerCombatKill{ents_.net_id(pi), {text_scratch_.data, text_scratch_.len}});
     broadcast_system(message);
     stop_using(pi);  // LivingEntity.die
+    // "if (getGameRules().get(GameRules.FORGIVE_DEAD_PLAYERS)) tellNeutralMobsThatIDied()" - the rule is as it is made.
+    forgive_dead_player(pi);
     if (!players_[pi].spectator()) {
         drop_all(pi);  // dropAllDeathLoot: Player.dropEquipment...
         // ...and dropExperience: a player always leaves some (isAlwaysExperienceDropper) - seven points a

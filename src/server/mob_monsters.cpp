@@ -156,6 +156,8 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
         ents_.set_monster(row, cold::kConverting, tag.conversion_time != -1, ed::skeleton::kStrayConversion);
     } else if (is_a(*m, mobs::kClassBogged)) {
         if (tag.monster & cold::kSheared) ents_.dirty[row] |= 1u << ed::bogged::kSheared;
+    } else if (is_a(*m, mobs::kClassEnderman)) {
+        enderman_loaded(row, *m, tag);
     } else if (is_a(*m, mobs::kClassZoglin)) {  // Zoglin.readAdditionalSaveData: "setBaby(getBooleanOr("IsBaby", false))"
         if (tag.monster & cold::kBabyZombie) {
             ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBabyZombie);  // (set anew: its damage goes with it)
@@ -165,8 +167,8 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
     if (is_a(*m, mobs::kClassAbstractSkeleton)) reassess_weapon(row);
 }
 
-// Zombie, Creeper, Skeleton and Bogged.addAdditionalSaveData. `all`: every key, as a vanilla server writes them (what `/data get`
-// shows); else only what is not what the type is made as (a chunk's bytes - where a husk's tracker is always
+// Zombie, Creeper, Skeleton, Bogged, Zoglin and Enderman.addAdditionalSaveData. `all`: every key, as a vanilla server writes them
+// (what `/data get` shows); else only what is not what the type is made as (a chunk's bytes - where a husk's tracker is always
 // written: what it reads back without one is not what it was).
 void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
     const u32 slot = ents_.slot[row];
@@ -193,6 +195,8 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
         if (all || (bits & cold::kSheared)) w.put_byte("sheared", (bits & cold::kSheared) != 0);
     } else if (is_a(*m, mobs::kClassZoglin)) {  // Zoglin.addAdditionalSaveData: "IsBaby"
         if (all || (bits & cold::kBabyZombie)) w.put_byte("IsBaby", (bits & cold::kBabyZombie) != 0);
+    } else if (is_a(*m, mobs::kClassEnderman)) {
+        write_enderman_tag(row, *m, w, all);
     }
 }
 
@@ -206,6 +210,11 @@ bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
     // Skeleton.tick: "freezingTracker.tick(); super.tick()" - in powder snow, as its last tick left it.
     if (is_a(m, mobs::kClassSkeleton) && !conversion_tick(slot, row, m, kSkeletonFreezes, movers_[slot].body.in_powder_snow))
         return false;
+    // Enderman.aiStep, before the rest of it: "jumping = false; updatePersistentAnger(level, true)".
+    if (UNLIKELY(is_a(m, mobs::kClassEnderman))) {
+        m.steer.jumping = false;
+        update_persistent_anger(row, m, true);
+    }
     if ((row = ents_.by_slot(slot)) == kNone) return false;
     if (brightness_of(row) > 0.5f) m.no_action_time += 2;
     return true;
@@ -219,6 +228,12 @@ bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
 // whoever called asks for its slot again.)
 bool Game::mob_after(u32 slot, u32 row, ai::Mind& m) {
     const mobs::Mob& type = mob_of(m);
+    // (The tail of LivingEntity.aiStep, before Mob's own: water and rain hurt what is sensitive to them - and what is
+    // hurt is not at rest.)
+    if (UNLIKELY(type.water_sensitive)) {
+        water_hurts(row);
+        if ((row = ents_.by_slot(slot)) == kNone) return false;
+    }
     if (type.burns) burn_undead(row, m);
     if ((type.classes & mobs::kClassSpider) && (row = ents_.by_slot(slot)) != kNone)
         return spider_climbs(row, (ents_.flags[row] & entity::flag::kHorizontalCollision) != 0);

@@ -155,9 +155,11 @@ inline constexpr u16 kSleeping = 16384;       // LivingEntity.SLEEPING_POS_ID is
 // (canBreakDoors: saved, and nothing more yet); a creeper that is charged (DATA_IS_POWERED), lit by a hand
 // (DATA_IS_IGNITED) and swelling (DATA_SWELL_DIR is 1, not -1); a spider at a wall (Spider.DATA_FLAGS_ID's bit 1);
 // a zombie or a skeleton that is becoming another (ConversionTracker.isConverting: DATA_DROWNED_CONVERSION_ID,
-// DATA_STRAY_CONVERSION_ID - a client shakes it); a bogged that is shorn (Bogged.DATA_SHEARED).
+// DATA_STRAY_CONVERSION_ID - a client shakes it); a bogged that is shorn (Bogged.DATA_SHEARED); an enderman that is
+// after somebody (Enderman.DATA_CREEPY: its jaw is open) and one that was stared at (DATA_STARED_AT: a client that is
+// told both plays the stare).
 inline constexpr u16 kAggressive = 1, kBabyZombie = 2, kBreaksDoors = 4, kPowered = 8, kIgnited = 16, kSwelling = 32,
-                     kClimbing = 64, kConverting = 128, kSheared = 256;
+                     kClimbing = 64, kConverting = 128, kSheared = 256, kCreepy = 512, kStaredAt = 1024;
 }  // namespace cold
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
 inline constexpr i32 kFullAir = INT32_MIN;
@@ -183,6 +185,7 @@ struct Cold {
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
     u8 state = 0;     // Armadillo.ARMADILLO_STATE: an ArmadilloState's id (set_state)
+    u32 carried = 0;  // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     u64 sleeping_pos = 0;    // LivingEntity.SLEEPING_POS_ID as the wire packs a BlockPos, while cold::kSleeping says there is one
@@ -403,6 +406,16 @@ class Store {
         if (state(ei) == state_now) return;
         make_cold(ei).state = state_now;
         dirty[ei] |= 1u << data;
+    }
+    // The block an enderman carries (Enderman.getCarriedBlock / setCarriedBlock): a block state, 0 for none.
+    u32 carried(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c ? c->carried : 0;
+    }
+    void set_carried(u32 ei, u32 carried_state) {
+        if (carried(ei) == carried_state) return;
+        make_cold(ei).carried = carried_state;
+        dirty[ei] |= 1u << proto::gen::entity_data::enderman::kCarryState;
     }
     // LivingEntity.getSleepingPos / setSleepingPos / clearSleepingPos: the bed it sleeps in, if it sleeps.
     bool sleeping(u32 ei) const {

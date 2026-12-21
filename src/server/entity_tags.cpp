@@ -20,6 +20,7 @@
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
 #include "server/game.hpp"
+#include "server/tag_values.hpp"
 #include "text/component.hpp"
 
 #include PROTO_GEN_MOBS_HPP
@@ -33,6 +34,42 @@ namespace entity_type = proto::gen::entity_type;
 namespace mobs = proto::gen::mobs;
 namespace cold = entity::cold;
 namespace equip = item::equip;
+
+// BlockState.CODEC (26.3: "Codec.either(BLOCK.byNameCodec(), FULL_CODEC)"): the block's name alone - its default
+// state -, or {id, properties} (StateHolder.codec: a dispatch on "id", then lenientOptionalFieldOf("properties") - a
+// property that is not named, or named wrongly, is the default state's). Not the {Name, Properties} of a chunk's palette.
+bool block_state_of(nbt::Tag state, world::BlockState& out) {
+    const nbt::Tag name = state.type == nbt::kCompound ? state.get("id") : state;
+    if (name.type != nbt::kString) return false;
+    std::string id = nbt::to_utf8(name.str());
+    if (id.find(':') == std::string::npos) id.insert(0, "minecraft:");
+    const u32 block = world::find_block(id);
+    if (block == world::kNoId) return false;
+    const world::BlockInfo& bi = world::block_info(block);
+    world::BlockState s = bi.default_state;
+    if (const nbt::Tag given = state.get("properties"); given.type == nbt::kCompound) {
+        for (u32 i = 0, n = world::block_property_count(block); i < n; ++i) {
+            const world::BlockProperty p = world::block_property(block, i);
+            const nbt::Tag value = given.get(p.name);
+            if (value.type != nbt::kString) continue;
+            const auto it = std::find(p.values.begin(), p.values.end(), value.str());
+            if (it == p.values.end()) continue;
+            const i32 now = static_cast<i32>((s - bi.first_state) / p.stride % p.values.size());
+            s = static_cast<world::BlockState>(s + (static_cast<i32>(it - p.values.begin()) - now) * static_cast<i32>(p.stride));
+        }
+    }
+    out = s;
+    return true;
+}
+
+// UUIDUtil.CODEC: four ints, the most significant first.
+bool uuid_of(nbt::Tag tag, Uuid& out) {
+    if (tag.type != nbt::kIntArray || tag.size() != 4) return false;
+    u32 parts[4], i = 0;
+    for (const nbt::Tag part : tag.elements()) parts[i++] = static_cast<u32>(part.as_int());
+    out = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
+    return true;
+}
 
 namespace {
 
@@ -236,6 +273,16 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
         } else if (classes & mobs::kClassBogged) {  // Bogged.readAdditionalSaveData: "getBooleanOr("sheared", false)"
             if (flag(tag, "sheared")) c.monster |= cold::kSheared;
+        } else if (classes & mobs::kClassEnderman) {
+            // Enderman.readAdditionalSaveData: "carriedBlockState" (BlockState.CODEC; "filter(state -> !state.isAir())")
+            // and NeutralMob.readPersistentAngerSaveData: "anger_end_time" - else the old "AngerTime" -, "angry_at".
+            if (world::BlockState carried; block_state_of(tag.get("carriedBlockState"), carried) && !world::is_air(carried))
+                c.carried = carried;
+            if (const nbt::Tag end = tag.get("anger_end_time"); end.numeric())
+                out.anger_end = end.as_long(), out.has_anger_end = true;
+            else if (const nbt::Tag time = tag.get("AngerTime"); time.numeric())
+                out.anger_time = time.as_int(), out.has_anger_time = true;
+            out.has_angry_at = uuid_of(tag.get("angry_at"), out.angry_at);
         } else if (classes & mobs::kClassCreeper) {
             if (flag(tag, "powered")) c.monster |= cold::kPowered;
             if (flag(tag, "ignited")) c.monster |= cold::kIgnited;
@@ -286,31 +333,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     } else if (type == entity_type::kTnt) {
         out.fuse = number(tag, "fuse", 80);
     } else if (type == entity_type::kFallingBlock) {
-        // BlockState.CODEC: the block's name alone, or {Name, Properties}.
-        const nbt::Tag state = tag.get("BlockState");
-        const nbt::Tag name = state.type == nbt::kCompound ? state.get("Name") : state;
-        if (name.type == nbt::kString) {
-            std::string id = nbt::to_utf8(name.str());
-            if (id.find(':') == std::string::npos) id.insert(0, "minecraft:");
-            const u32 block = world::find_block(id);
-            if (block != world::kNoId) {
-                const world::BlockInfo& bi = world::block_info(block);
-                BlockState s = bi.default_state;
-                if (const nbt::Tag given = state.get("Properties"); given.type == nbt::kCompound) {
-                    for (u32 i = 0, n = world::block_property_count(block); i < n; ++i) {
-                        const world::BlockProperty p = world::block_property(block, i);
-                        const nbt::Tag value = given.get(p.name);
-                        if (value.type != nbt::kString) continue;
-                        const auto it = std::find(p.values.begin(), p.values.end(), value.str());
-                        if (it == p.values.end()) continue;
-                        const i32 now = static_cast<i32>((s - bi.first_state) / p.stride % p.values.size());
-                        s = static_cast<BlockState>(s +
-                                                    (static_cast<i32>(it - p.values.begin()) - now) * static_cast<i32>(p.stride));
-                    }
-                }
-                out.falling = s;
-                out.has_falling = true;
-            }
+        if (world::BlockState falling; block_state_of(tag.get("BlockState"), falling)) {
+            out.falling = falling;
+            out.has_falling = true;
         }
         out.falling_time = number(tag, "Time", 0);
         out.drop_item = !tag.get("DropItem") || flag(tag, "DropItem");
@@ -356,22 +381,16 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                     return false;
                 }
             }
-            // "inBlockState": BlockState.CODEC - the block's name alone, or {Name, Properties}; of its default state here.
-            const nbt::Tag state = tag.get("inBlockState");
-            const nbt::Tag name = state.type == nbt::kCompound ? state.get("Name") : state;
-            if (name.type == nbt::kString) {
-                std::string id = nbt::to_utf8(name.str());
-                if (id.find(':') == std::string::npos) id.insert(0, "minecraft:");
-                if (const u32 block = world::find_block(id); block != world::kNoId) {
-                    out.arrow_block = world::block_info(block).default_state;
-                    out.arrow_has_block = true;
-                }
+            // "inBlockState": BlockState.CODEC.
+            if (world::BlockState in; block_state_of(tag.get("inBlockState"), in)) {
+                out.arrow_block = in;
+                out.arrow_has_block = true;
             }
         }
     }
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
-                   c.sound || c.wool || c.monster || c.state || c.absorption != 0.0f ||
+                   c.sound || c.wool || c.monster || c.state || c.carried || c.absorption != 0.0f ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); });
     return true;
 }
@@ -436,7 +455,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
                     break;
                 }
     }
-    const MonsterTag monster{t.cold.monster, t.creeper_fuse, t.creeper_radius, t.affliction_time, t.conversion_time};
+    const MonsterTag monster{t.cold.monster, t.creeper_fuse, t.creeper_radius, t.affliction_time, t.conversion_time, t.anger_end,
+                             t.anger_time,   t.angry_at,     t.has_anger_end,  t.has_anger_time,  t.has_angry_at};
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {

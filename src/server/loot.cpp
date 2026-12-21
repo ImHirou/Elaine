@@ -892,9 +892,15 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
 
     // ---- Mob.dropCustomDeathLoot: what it holds and wears, each by its chance - if a player did it.
     if ((row = ents_.by_slot(self)) == kNone) return;
+    // ...and, behind it, its class's: Enderman.dropCustomDeathLoot - the block it carried (server/mob_enderman.cpp).
+    const auto of_its_class = [&] {
+        if (const u32 at = ents_.by_slot(self); at != kNone && UNLIKELY(ents_.type[at] == gen::entity_type::kEnderman))
+            enderman_drops(at);
+    };
     const entity::Cold* cold = ents_.cold(row);
-    if (!cold || !player_killed) return;  // ("killedByPlayer || preserve": nothing here is preserved - nothing picks anything up)
-    float chance = 0.085f;                // DropChances.DEFAULT_EQUIPMENT_DROP_CHANCE
+    // ("killedByPlayer || preserve": nothing here is preserved - nothing picks anything up)
+    if (!cold || !player_killed) return of_its_class();
+    float chance = 0.085f;                 // DropChances.DEFAULT_EQUIPMENT_DROP_CHANCE
     if (killer != kNone && killer < np) {  // EnchantmentHelper.processEquipmentDropChance: looting, in a player's main hand
         const ItemStack hand = players_[killer].menu.inv.selected_item();
         if (const u32 lv = hand.enchantment_level(rows::kDropsEnchantment); lv > 0)
@@ -925,11 +931,12 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
         now[slot] = ItemStack();
         changed = true;
     }
-    if (!changed || (row = ents_.by_slot(self)) == kNone) return;
+    if (!changed || (row = ents_.by_slot(self)) == kNone) return of_its_class();
     entity::Cold& c = ents_.make_cold(row);
     for (u32 slot = 0; slot < item::equip::kCount; ++slot) c.worn[slot] = now[slot];
     equipment_changed(row, before, c.worn);  // setItemSlot(slot, ItemStack.EMPTY)
     tracker_.show_equipment(row, c.worn, out_.data());
+    of_its_class();
 }
 
 // Block.dropResources: what the table gives is popped out of the block, and then the block's own
