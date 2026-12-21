@@ -21967,6 +21967,24 @@ def a_husk_makes_hungry_and_drowns(srv: Server):
     for _ in range(60):
         step_game(a, 1)
         if a.health < had:
+    # A component and the egg's tag of the same: the tag's ("Color" as Sheep reads it) - and a shorn sheep's colour,
+    # of a tag that says none, is finalizeSpawn's draw: not always white (one time in five in a temperate biome).
+    assert hatched('sheep_spawn_egg[sheep/color="red",entity_data={id:"minecraft:sheep",Color:5b}]', "sheep", "Color") == ("5b",)
+    # What the class's reader makes of the tag's key wins, not that it is there (as read in the jar): a variant the
+    # registry lacks leaves the component's ("ifPresent"); a mooshroom's Type that is none is red ("orElse(DEFAULT)");
+    # a sheep's Color is a byte of any number (Codec.BYTE), white where it is none of the sixteen or no number.
+    assert hatched('cow_spawn_egg[cow/variant="warm",cow/sound_variant="moody",entity_data={id:"minecraft:cow",'
+                   'variant:"minecraft:nope",sound_variant:"nope"}]', "cow", "variant", "sound_variant") == (
+        '"minecraft:warm"', '"minecraft:moody"')
+    assert hatched('mooshroom_spawn_egg[mooshroom/variant="brown",entity_data={id:"minecraft:mooshroom",Type:"nope"}]',
+                   "mooshroom", "Type") == ('"red"',)
+    for said, colour in (('"x"', "0b"), ("20b", "0b"), ("261", "5b"), ("-3b", "0b")):
+        assert hatched(f'sheep_spawn_egg[sheep/color="red",entity_data={{id:"minecraft:sheep",Color:{said}}}]', "sheep",
+                       "Color") == (colour,), said
+    shorn = [hatched('sheep_spawn_egg[entity_data={id:"minecraft:sheep",Sheared:1b}]', "sheep", "Sheared", "Color")
+             for _ in range(40)]
+    assert all(sheared == "1b" for sheared, _ in shorn), shorn
+    assert any(colour != "0b" for _, colour in shorn), shorn       # (forty whites: one time in three thousand)
             break
     assert a.health == had - 3.0, (a.health, had)
     hungry = [e for e in a.effect_log if e[0] == "update" and e[1] == a.entity_id and e[2] == mc.EFFECT["kHunger"]]
@@ -21977,6 +21995,16 @@ def a_husk_makes_hungry_and_drowns(srv: Server):
 
     # Three deep in water, on the bedrock: a husk, a young one, one that does not think.
     fx, fz = math.floor(x) + 3, math.floor(z) - 3
+    # ...and on a zombie, its custom data (Entity.applyImplicitComponents) on the young one. (The zombie hatched above
+    # may be a baby: one in twenty.)
+    run_command(a, "kill @e[type=zombie]")
+    zombie = _mob(a, "kZombie", f"summon zombie {x - 3} {y} {z} {{{NO_SPEED}}}")
+    run_command(a, "clear @s")
+    run_command(a, "give @s zombie_spawn_egg[custom_data={b:2b}]")
+    hold(a, 0)
+    a.send("interact", mc.interact(zombie.id))
+    settle(a)
+    assert _entity_tag(a, "@e[type=zombie,nbt={IsBaby:1b},limit=1]", "data") == "{b: 2b}"
     run_command(a, f"fill {fx} -63 {fz} {fx + 6} -61 {fz + 6} water")
     husk = _mob(a, "kHusk", f'summon husk {fx + 1.5} -63 {fz + 1.5} {{{NO_SPEED},Tags:["h"],CustomName:"Ra"}}')
     young = _mob(a, "kHusk", f"summon husk {fx + 4.5} -63 {fz + 1.5} {{{NO_SPEED},IsBaby:1b}}")

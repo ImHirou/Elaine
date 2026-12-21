@@ -148,8 +148,9 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     const u32 climate = biome < std::size(mobs::kClimate) ? mobs::kClimate[biome] : mobs::kTemperate;
     const entity::Cold* c = ents_.cold(row);
     if (mob->classes & mobs::kClassSheep) {
+        // (Drawn over what a tag left white, shorn or not: a tag's own white an egg puts back - take_stack_components.)
         const u8 color = random_sheep_color(climate);
-        if (!c || !c->wool) set_wool(row, color);
+        if (!c || !(c->wool & 15)) set_wool(row, static_cast<u8>((c ? c->wool & 16 : 0) | color));
     }
     if (mob->variants != mobs::kVariantsNone) {
         random_int(1);  // Util.getRandomSafe(selected, random)

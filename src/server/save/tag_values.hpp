@@ -3,6 +3,8 @@
 // where a number is asked for, the fallback where there is none - and BlockPos.CODEC, and where a position may be.
 #pragma once
 
+#include <span>
+#include <string>
 #include <string_view>
 
 #include "base/types.hpp"
@@ -25,6 +27,27 @@ inline i64 long_or(nbt::Tag in, std::string_view key, i64 fallback) {
 inline bool bool_or(nbt::Tag in, std::string_view key, bool fallback) {
     const nbt::Tag t = in.get(key);
     return t.numeric() ? static_cast<u8>(t.as_long()) != 0 : fallback;
+}
+// DyeColor.LEGACY_ID_CODEC: "Codec.BYTE.xmap(DyeColor::byId, ...)" - the byte of a number of any kind
+// (Number.byteValue: the low bits, of a fraction its int's), and byId is "ByIdMap.continuous(..., ZERO)": one that
+// is none of the sixteen is white. `fallback` where there is no number (the reader's orElse).
+inline i32 dye_or(nbt::Tag in, std::string_view key, i32 fallback) {
+    const nbt::Tag t = in.get(key);
+    if (!t.numeric()) return fallback;
+    const i32 id = static_cast<i8>(t.as_int());
+    return id >= 0 && id < 16 ? id : 0;
+}
+// An entry of a registry by its name (Identifier.CODEC, ResourceKey.codec: `ids` - "minecraft:" where no
+// namespace is said) or a constant of an enum by its (StringRepresentable): 1 + its index, 0 where the tag has none
+// that is one - a reader's empty Optional.
+inline u8 named_entry(nbt::Tag in, std::string_view key, std::span<const std::string_view> names, bool ids) {
+    const nbt::Tag t = in.get(key);
+    if (t.type != nbt::kString) return 0;
+    std::string id = nbt::to_utf8(t.str());
+    if (ids && id.find(':') == std::string::npos) id.insert(0, "minecraft:");
+    for (u32 i = 0; i < names.size(); ++i)
+        if (names[i] == id) return static_cast<u8>(i + 1);
+    return 0;
 }
 inline std::string_view str_or(nbt::Tag in, std::string_view key, std::string_view fallback) {
     const nbt::Tag t = in.get(key);

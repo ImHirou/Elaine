@@ -15,6 +15,7 @@
 
 #include "entity/variants.hpp"
 #include "item/codec.hpp"
+#include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -153,9 +154,13 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
 // caller's): Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", MushroomCow
 // "mooshroom/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not), Shulker "shulker/color"
 // ("setVariant(Optional.of(color))"). `over`: the egg's own tag, which EntityType's stack config loads after the
-// components (updateCustomEntityTag behind appendComponentsConfig) - a key it has that was read is its, and the
-// component's is not put on. A sheep's colour is put on here either way: finalize_spawn, which vanilla runs before
-// both, comes after the tag here and draws over a white one (no colour reads as none set).
+// components (updateCustomEntityTag behind appendComponentsConfig), merged over what the mob saves - so what its
+// reader makes of a key the egg's tag has wins: Cow's, Pig's, Chicken's "variant" and "sound_variant" where they name
+// an entry of the registry ("ifPresent": one that is not leaves the component's); MushroomCow's "Type" whatever it
+// says ("orElse(Variant.DEFAULT)": red); Sheep's "Color" whatever it holds (dye_or: white where it is no colour);
+// Shulker's "Color" (getByteOr, read_entity_tag's). The sheep's colour is put on here, the tag's included:
+// finalize_spawn, which vanilla runs before the tag, runs after it here and draws over a white one - it cannot tell
+// a tag's white from none.
 void Game::take_stack_components(u32 row, const ItemStack& stack, nbt::Tag over) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {
@@ -183,7 +188,7 @@ void Game::take_stack_components(u32 row, const ItemStack& stack, nbt::Tag over)
         case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
         case entity_type::kSheep: {
             i32 colour = value(co::kSheepColor, 16);
-            if (const nbt::Tag t = over.get("Color"); t.numeric()) colour = t.as_int() & 15;  // DyeColor.LEGACY_ID_CODEC
+            if (over.get("Color")) colour = dye_or(over, "Color", 0);  // "input.read(...).orElse(DEFAULT_COLOR)"
             if (colour >= 0) set_wool(row, static_cast<u8>(((c ? c->wool : 0) & 16) | colour));
             return;
         }
@@ -196,12 +201,12 @@ void Game::take_stack_components(u32 row, const ItemStack& stack, nbt::Tag over)
         }
         default: return;
     }
-    const bool mooshroom = ents_.type[row] == entity_type::kMooshroom;
-    if (const i32 v = value(variant, variants); v >= 0 && !(over.get(mooshroom ? "Type" : "variant") && c && c->variant))
-        set_variant(row, static_cast<u32>(v));
-    c = ents_.cold(row);
+    const entity::Variants vs = entity::variants_of(ents_.type[row]);
+    const bool told = ents_.type[row] == entity_type::kMooshroom ? static_cast<bool>(over.get("Type"))
+                                                                 : named_entry(over, "variant", vs.names, true) != 0;
+    if (const i32 v = value(variant, variants); v >= 0 && !told) set_variant(row, static_cast<u32>(v));
     if (sound != co::kCount)
-        if (const i32 v = value(sound, sounds); v >= 0 && !(over.get("sound_variant") && c && c->sound))
+        if (const i32 v = value(sound, sounds); v >= 0 && !named_entry(over, "sound_variant", vs.sound_names, true))
             set_sound_variant(row, static_cast<u32>(v));
 }
 

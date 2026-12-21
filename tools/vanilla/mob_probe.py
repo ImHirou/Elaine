@@ -1000,12 +1000,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         hatch_seq = [3000]
 
         def hatched(egg: str, entity: dict | None = None, same_sound: bool = True, given: str | None = None,
-                    ask: tuple = (), age_drawn: bool = False) -> dict:
+                    ask: tuple = (), age_drawn: bool = False, colour_drawn: bool = False) -> dict:
             """B, in creative, uses `egg` (with an entity_data of `entity`: {"id": ..., ...}; or what `/give` makes of
             `given`) on top of the grass: what is new - and of it the paths `ask` names -, and every sound B is told of
             then - which, at what place on the plot, how loud, how high. `same_sound`: whether which sound it is is
             compared (a cow's sound variant is drawn); `age_drawn`: whether it is young is drawn (Zombie.finalizeSpawn:
-            one in twenty), and the sound's pitch is compared as fitting its age or not."""
+            one in twenty), and the sound's pitch is compared as fitting its age or not; `colour_drawn`: a sheep's colour
+            is Sheep.finalizeSpawn's draw, compared as one of the colours a temperate biome's draw gives."""
             away()
             clear_plot()
             lock.console("time set 18000")
@@ -1043,6 +1044,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             if len(new) == 1:
                 one = str(uuid.UUID(bytes=a.uuids[new[0]]))
                 facts.update({path: query(one, path) for path in ask})
+                if colour_drawn and facts.get("Color") in ("0b", "15b", "7b", "8b", "12b", "6b"):
+                    facts["Color"] = "of the draw's set"
                 if age_drawn:
                     young = query(one, "IsBaby") == "1b"
                     for h in heard:
@@ -1070,6 +1073,27 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a white sheep hatches", hatched("", ask=("Color",), given='sheep_spawn_egg[sheep/color="white"]')))
         out.append(("a red sheep hatches", hatched("", ask=("Color",), given='sheep_spawn_egg[sheep/color="red"]')))
         out.append(("a white sheep's tag", hatched("kSheepSpawnEgg", {"id": "minecraft:sheep", "Color": mc.Byte(0)}, ask=("Color",))))
+        # ...where the egg's tag says a key, what the class's reader makes of it: a shorn sheep's colour is still
+        # finalizeSpawn's (the tag merged over what the sheep saved); a variant the registry has not leaves the
+        # component's ("ifPresent"); a mooshroom's Type that is none is red ("orElse(DEFAULT)"); a sheep's Color that is
+        # no number, or none of the sixteen as a byte, is white (DyeColor.LEGACY_ID_CODEC: Codec.BYTE, byId ZERO).
+        out.append(("a shorn sheep's egg", hatched("kSheepSpawnEgg", {"id": "minecraft:sheep", "Sheared": mc.Byte(1)},
+                                                    ask=("Sheared", "Color"), colour_drawn=True)))
+        out.append(("a shorn lime sheep's egg", hatched("kSheepSpawnEgg", {"id": "minecraft:sheep", "Sheared": mc.Byte(1),
+                                                                            "Color": mc.Byte(5)}, ask=("Sheared", "Color"))))
+        out.append(("a warm cow's egg whose tag names no variant", hatched("", same_sound=False, ask=("variant", "sound_variant"),
+                    given='cow_spawn_egg[cow/variant="warm",cow/sound_variant="moody",'
+                          'entity_data={id:"minecraft:cow",variant:"minecraft:nope",sound_variant:"nope"}]')))
+        out.append(("a brown mooshroom's egg whose tag names no Type", hatched("", ask=("Type",),
+                    given='mooshroom_spawn_egg[mooshroom/variant="brown",entity_data={id:"minecraft:mooshroom",Type:"nope"}]')))
+        out.append(("a red sheep's egg whose Color is a word", hatched("", ask=("Color",),
+                    given='sheep_spawn_egg[sheep/color="red",entity_data={id:"minecraft:sheep",Color:"x"}]')))
+        out.append(("a red sheep's egg whose Color is 20", hatched("", ask=("Color",),
+                    given='sheep_spawn_egg[sheep/color="red",entity_data={id:"minecraft:sheep",Color:20b}]')))
+        out.append(("a red sheep's egg whose Color is 261", hatched("", ask=("Color",),
+                    given='sheep_spawn_egg[sheep/color="red",entity_data={id:"minecraft:sheep",Color:261}]')))
+        out.append(("a red sheep's egg whose Color is -3", hatched("", ask=("Color",),
+                    given='sheep_spawn_egg[sheep/color="red",entity_data={id:"minecraft:sheep",Color:-3b}]')))
         out.append(("a brown mooshroom hatches", hatched("", ask=("Type",), given='mooshroom_spawn_egg[mooshroom/variant="brown"]')))
         out.append(("a lime shulker hatches", hatched("", ask=("Color",), given='shulker_spawn_egg[shulker/color="lime"]')))
         out.append(("a shulker's egg with no colour", hatched("kShulkerSpawnEgg", ask=("Color",))))

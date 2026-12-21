@@ -238,21 +238,12 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     // Cow, Pig, Chicken.readAdditionalSaveData: VariantUtils.readVariant - "variant", by name - and "sound_variant";
     // MushroomCow's: "Type", by its Variant's name. A name the registry has not is as none.
     if (const entity::Variants v = entity::variants_of(type); v.data != entity::kNoData) {
-        const auto named = [&](std::string_view key, std::span<const std::string_view> names, bool ids) -> u8 {
-            const nbt::Tag t = tag.get(key);
-            if (t.type != nbt::kString) return 0;
-            std::string id = nbt::to_utf8(t.str());
-            if (ids && id.find(':') == std::string::npos) id.insert(0, "minecraft:");
-            for (u32 i = 0; i < names.size(); ++i)
-                if (names[i] == id) return static_cast<u8>(i + 1);
-            return 0;
-        };
         const bool mooshroom = type == entity_type::kMooshroom;
-        c.variant = named(mooshroom ? "Type" : "variant", v.names, !mooshroom);
-        if (v.sound_data != entity::kNoData) c.sound = named("sound_variant", v.sound_names, true);
+        c.variant = named_entry(tag, mooshroom ? "Type" : "variant", v.names, !mooshroom);
+        if (v.sound_data != entity::kNoData) c.sound = named_entry(tag, "sound_variant", v.sound_names, true);
     }
-    if (type == entity_type::kSheep) {  // Sheep.readAdditionalSaveData: "Sheared", "Color" (DyeColor.LEGACY_ID_CODEC: a byte)
-        c.wool = static_cast<u8>((number(tag, "Color", 0) & 15) | (flag(tag, "Sheared") ? 16 : 0));
+    if (type == entity_type::kSheep) {  // Sheep.readAdditionalSaveData: "Sheared" (getBooleanOr), "Color" - or white
+        c.wool = static_cast<u8>(dye_or(tag, "Color", 0) | (bool_or(tag, "Sheared", false) ? 16 : 0));
     } else if (type == entity_type::kChicken) {  // Chicken's: "EggLayTime" (a jockey, "IsChickenJockey", there is none)
         if (const nbt::Tag lay = tag.get("EggLayTime"); lay.numeric()) out.egg_time = lay.as_int(), out.has_egg_time = true;
     } else if (type == entity_type::kArmadillo) {  // Armadillo's: "state" (ArmadilloState.CODEC: a name), "scute_time"
