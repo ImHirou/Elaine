@@ -318,6 +318,8 @@ u32 monster_data(u32 type, u16 monster) {
         if (monster & cold::kSheared) mask |= bit_of(ed::snow_golem::kPumpkin);
     } else if (classes & mobs::kClassPolarBear) {
         if (monster & cold::kStanding) mask |= bit_of(ed::polar_bear::kStanding);
+    } else if (classes & mobs::kClassIronGolem) {
+        if (monster & cold::kPlayerCreated) mask |= bit_of(ed::iron_golem::kFlags);
     }
     return mask;
 }
@@ -472,11 +474,11 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             }
             // A monster's own, by its class (their accessors begin where Mob's end): a zombie that is a baby, or
             // shakes; a creeper's swelling - 1 or -1 -, charge and fuse; a spider at a wall; a skeleton that shakes; a
-            // bogged that is shorn; a zoglin that is a baby; a snow golem's pumpkin.
+            // bogged that is shorn; a zoglin that is a baby; a snow golem's pumpkin; an iron golem a player built.
             if (const mobs::ClassMask classes = classes_of(s_.type[e]);
                 UNLIKELY(classes & (mobs::kClassZombie | mobs::kClassCreeper | mobs::kClassSpider | mobs::kClassSkeleton |
                                     mobs::kClassBogged | mobs::kClassZoglin | mobs::kClassEnderman | mobs::kClassBlaze |
-                                    mobs::kClassSnowGolem))) {
+                                    mobs::kClassSnowGolem | mobs::kClassIronGolem))) {
                 if (classes & mobs::kClassZombie) {
                     if (mask & bit_of(ed::zombie::kBaby))
                         p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
@@ -514,6 +516,9 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 } else if (classes & mobs::kClassSnowGolem) {  // SnowGolem.DATA_PUMPKIN_ID: 16 with its pumpkin, 0 without
                     if (mask & bit_of(ed::snow_golem::kPumpkin))
                         p = cb::put_entity_byte(p, ed::snow_golem::kPumpkin, (c->monster & cold::kSheared) ? 0 : 16);
+                } else if (classes & mobs::kClassIronGolem) {  // IronGolem.DATA_FLAGS_ID: 1 built by a player
+                    if (mask & bit_of(ed::iron_golem::kFlags))
+                        p = cb::put_entity_byte(p, ed::iron_golem::kFlags, (c->monster & cold::kPlayerCreated) ? 1 : 0);
                 } else if (mask & bit_of(ed::zoglin::kBaby)) {
                     p = cb::put_entity_bool(p, ed::zoglin::kBaby, (c->monster & cold::kBabyZombie) != 0);
                 }

@@ -341,10 +341,11 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     }
     if (type == entity_type::kArmorStand) return hurt_armor_stand(row, source, damage);
     // A class whose hurtServer is its own around LivingEntity's: an enderman's (server/mobs/mob_enderman.cpp), a
-    // silverfish's (server/mobs/mob_mites.cpp).
+    // silverfish's (server/mobs/mob_mites.cpp), an iron golem's.
     if (UNLIKELY(type == entity_type::kEnderman)) return enderman_hurt(row, source, damage);
     if (UNLIKELY(type == entity_type::kShulker)) return shulker_hurt(row, source, damage);  // (server/mobs/mob_shulker.cpp)
     if (UNLIKELY(type == entity_type::kSilverfish)) return silverfish_hurt(row, source, damage);
+    if (UNLIKELY(type == entity_type::kIronGolem)) return iron_golem_hurt(row, source, damage);  // (mob_iron_golem.cpp)
     return hurt_living(row, source, damage);
 }
 
@@ -872,15 +873,17 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
         if (air < most) ents_.set_air(row, std::min(air + 4, most));
         return;
     }
-    // decreaseAirSupply
-    // "getAttribute(OXYGEN_BONUS)": asked for, the instance is one it has from now on (and is told of).
-    double bonus = 0.0;
-    if (ents_.attrs.has(slot, attr::kOxygenBonus)) {
-        if (!((ents_.attrs.touched(slot) >> attr::kOxygenBonus) & 1))
-            change_attribute(row, attr::kOxygenBonus, [](entity::Attributes& at, u32 s) { at.touch(s, attr::kOxygenBonus); });
-        bonus = ents_.attrs.value(slot, attr::kOxygenBonus);
+    // decreaseAirSupply - an iron golem's is "return currentSupply" (kKeepsAir), and asks no attribute.
+    if (LIKELY(!(dmg::kEntity[ents_.type[row]].flags & dmg::kKeepsAir))) {
+        // "getAttribute(OXYGEN_BONUS)": asked for, the instance is one it has from now on (and is told of).
+        double bonus = 0.0;
+        if (ents_.attrs.has(slot, attr::kOxygenBonus)) {
+            if (!((ents_.attrs.touched(slot) >> attr::kOxygenBonus) & 1))
+                change_attribute(row, attr::kOxygenBonus, [](entity::Attributes& at, u32 s) { at.touch(s, attr::kOxygenBonus); });
+            bonus = ents_.attrs.value(slot, attr::kOxygenBonus);
+        }
+        if (!(bonus > 0.0) || random_double() < 1.0 / (bonus + 1.0)) air = air - 1;
     }
-    if (!(bonus > 0.0) || random_double() < 1.0 / (bonus + 1.0)) air = air - 1;
     ents_.set_air(row, air);
     if (air <= -20) {  // shouldTakeDrowningDamage
         ents_.set_air(row, 0);

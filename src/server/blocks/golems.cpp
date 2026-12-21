@@ -16,8 +16,7 @@
 //   * what vanilla does besides for the copper golem: the golem is as weathered as its block was
 //     (CopperGolem.spawn - data of its own, which nothing keeps of an entity here: it is new copper),
 //     and the block becomes a copper chest (replaceCopperBlockWithChest) - here it goes like the pumpkin;
-//   * IronGolem.setPlayerCreated: a golem's own data, which nothing keeps; nothing here reads it;
-//   * what a golem does (no mob has a brain): it stands where it was made;
+//   * a copper golem's mind (it has none here): it stands where it was made;
 //   * the advancement.
 #include <algorithm>
 
@@ -119,7 +118,10 @@ void Game::try_spawn_golem(BlockPos pos) {
                 level_event(kLevelEventDestroyBlock, at, was);
             }
         const BlockPos feet = cell(m, right, down);
-        summon(type, feet.x + 0.5, feet.y + 0.05, feet.z + 0.5, 0.0f);
+        const u32 slot = summon(type, feet.x + 0.5, feet.y + 0.05, feet.z + 0.5, 0.0f);
+        // trySpawnGolem: "ironGolem.setPlayerCreated(true)" - before it is in the world: what it is shown as first.
+        if (type == gen::entity_type::kIronGolem && slot != entity::kNone && ents_.by_slot(slot) != entity::kNone)
+            set_player_created(ents_.by_slot(slot), true);
         for (i32 x = 0; x < p.width; ++x)
             for (i32 y = 0; y < p.height; ++y) update_neighbors_at(cell(m, x, y), world::block_of(world::kAir));
         return true;

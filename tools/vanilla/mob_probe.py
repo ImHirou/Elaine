@@ -65,7 +65,11 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             (how many put one down, that none goes before its six-hundredth tick, and one under a roof not at all).
   golem     a snow golem: its goals; beside a cow (it is after none) and a zombie (the ticks of its snowballs from the
             start of its RangedAttackGoal, each heard); the snow it leaves where it stands; shears (the pumpkin that
-            drops, shown and in its tag, once); what a tag's "Pumpkin" says; its health in water, tick by tick.
+            drops, shown and in its tag, once); what a tag's "Pumpkin" says; its health in water, tick by tick. An iron
+            golem: its goals and tag; after a zombie, not a creeper; its blows (in ticks, within what they may take,
+            heard) and how high an endermite it hits rises, tick by tick; hurt by B (after B and angry, unless a player
+            built it); its cracks and an ingot (health, sounds); what a tag says of who built it and its anger; one of
+            blocks (a player's); its air under water; where no village is, that it strolls and never goes back to one.
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -536,7 +540,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         kind = mc.ENTITY_TYPE["k" + "".join(part.capitalize() for part in sc["mob"].split("_"))]
         made = [eid for eid, (etype, _) in a.mobs.items() if eid not in known and etype == kind]
         out = {"name": sc["name"], "mob": "minecraft:" + sc["mob"], "floats": mob["floats"], "start": [sx, float(sy), sz], "wet": sc["wet"],
-               "follow": sc["follow"],
+               "follow": sc["follow"], "attack": sc["attack"],
                "goal": [gx, gy, gz], "path": None, "asker": None, "ticks": 0, "blocks": []}
         if len(made) != 1 or list(a.mobs[made[0]][1]) != out["start"]:
             print(f"{sc['name']}: the mob was not shown where it was summoned ({[a.mobs[e] for e in made]})")
@@ -2842,6 +2846,197 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("difficulty peaceful")
         return out
 
+    def iron_golems(begin, flag, goals) -> list:
+        """An iron golem, step by step: (name, {fact: value}). What a draw decides - when it finds whom it is after,
+        how much a blow takes - is compared as whether it happened, or as within what the draw may give."""
+        out = []
+        ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name_b)))
+        uuid_b = "[I; %d, %d, %d, %d]" % ints     # (as a tag is printed)
+        STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        (sx, sy, sz), (gx, gy, gz) = w(START), w(GOAL)
+        FLAGS = mc.IRON_GOLEM_DATA["kFlags"]
+
+        def hurt_b(at: tuple) -> None:
+            """B in survival where a step wants it, whole and fed, and nothing hurts it much."""
+            begin("survival", at=at)
+            lock.console(f"effect give {name_b} minecraft:instant_health 1 20 true")
+            lock.console(f"effect give {name_b} minecraft:resistance 1000 4 true")
+            lock.run(2)
+            b.absorb()
+
+        def victim(x: float, z: float, resists: float) -> tuple:
+            """An endermite - an Enemy, after nobody but a player - that stands and has a thousand to lose."""
+            return summon_even("endermite", x, float(sy), z,
+                               ',Health:1000f,attributes:[{id:"minecraft:movement_speed",base:0d},'
+                               '{id:"minecraft:max_health",base:1000d},'
+                               f'{{id:"minecraft:knockback_resistance",base:{resists}d}}]')
+
+        def health(tag: str) -> float | None:
+            said = of_tag(tag, "Health")
+            return float(said.rstrip("f")) if said else None
+
+        # ---- its goals as IronGolem.registerGoals adds them, and its tag: not built by a player, angry at nobody
+        begin("creative")
+        eid, tag = summon_even("iron_golem", sx + 0.5, float(sy), sz + 0.5, STILL)
+        lock.run(4)
+        a.absorb()
+        out.append(("an iron golem", {"goals": goals(eid), "shown": flag(eid, mc.IRON_GOLEM_DATA, "kFlags"),
+                                      "PlayerCreated": of_tag(tag, "PlayerCreated"), "anger_end_time": of_tag(tag, "anger_end_time"),
+                                      "Air": of_tag(tag, "Air")}))
+        # ---- it is after what is an Enemy and no creeper: a creeper beside it it lets be, a zombie it goes for
+        begin("creative")
+        eid, tag = summon_even("iron_golem", sx + 0.5, float(sy), sz + 0.5, STILL)
+        summon_even("creeper", sx + 4.5, float(sy), sz + 0.5, STILL)
+        creeper = False
+        for _ in range(60):
+            lock.run(1)
+            a.absorb()
+            creeper = creeper or "MeleeAttackGoal" in running(eid)
+        summon_even("zombie", sx + 0.5, float(sy), sz + 4.5, STILL)
+        zombie = False
+        for _ in range(60):
+            lock.run(1)
+            a.absorb()
+            zombie = zombie or "MeleeAttackGoal" in running(eid)
+        out.append(("an iron golem, a creeper and a zombie", {"after the creeper": creeper, "after the zombie": zombie}))
+        # ---- its blows: one in twenty ticks, each heard and shown (event 4), each half its damage of fifteen and a
+        # whole draw below fifteen more (7.5 to 21.5 - on what has no armor); what cannot be thrown stays in reach
+        begin("creative")
+        eid, tag = summon_even("iron_golem", sx + 0.5, float(sy), sz + 0.5, STILL)
+        vid, vtag = victim(sx + 2.1, sz + 0.5, 1.0)
+        blows, losses, heard, had = [], [], 0, 1000.0
+        events, sounds = len(a.events), len(a.sounds)
+        for tick in range(1, 200):
+            lock.run(1)
+            a.absorb()
+            if any(e == (eid, 4) for e in a.events[events:]):
+                blows.append(tick)
+                now = health(vtag)
+                losses.append(None if now is None else had - now)
+                had = now if now is not None else had
+            heard += sum(1 for sound in a.sounds[sounds:] if sound == mc.SOUND["kEntityIronGolemAttack"])
+            events, sounds = len(a.events), len(a.sounds)
+            if len(blows) == 6:
+                break
+        out.append(("an iron golem's blows", {
+            "blows, in ticks from the first": [t - blows[0] for t in blows] if blows else None,
+            "each 7.5 and a whole number below 15 more": all(l is not None and 7.5 <= l <= 21.5 and (l - 7.5) == int(l - 7.5)
+                                                            for l in losses),
+            "not all the same": len(set(losses)) > 1, "heard": heard}))
+        # ---- what it hits it throws up - by 0.4 more than the hit does, as one that resists nothing: the height of the
+        # endermite tick by tick from the first it rose until it stands again (the same, whichever ticks first)
+        # (The endermite first, standing before the golem can hit it: one hit in the tick it was made, in the air,
+        # is thrown by the 0.4 alone.)
+        begin("creative")
+        vid, vtag = victim(sx + 2.1, sz + 0.5, 0.0)
+        lock.run(3)
+        st = asked(vtag)
+        before = st and (st["vel"][1], st["ground"])
+        eid, tag = summon_even("iron_golem", sx + 0.5, float(sy), sz + 0.5, STILL)
+        rise, events = [], len(a.events)
+        for tick in range(1, 200):
+            lock.run(1)
+            a.absorb()
+            st = asked(vtag)
+            if st is None:
+                break
+            if rise or any(e == (eid, 4) for e in a.events[events:]):
+                rise.append((st["pos"][1] - float(sy), st["vel"][1], st["ground"]))
+                if len(rise) > 1 and st["ground"]:
+                    break
+            if len(rise) > 40:
+                break
+        out.append(("an iron golem throws an endermite up", {"its height, how fast it rises, whether it stands, tick by tick": rise,
+                                                             "how fast it falls, whether it stands, before the golem": before}))
+        # ---- hurt by B, one that no player built is after B, and angry at B; one a player built lets B be
+        facts = {}
+        for built in (False, True):
+            hurt_b((4, 0, 4))
+            x, y, z = w((4, 0, 7))
+            eid, tag = summon_even("iron_golem", x + 0.5, float(y), z + 0.5, STILL + (",PlayerCreated:1b" if built else ""))
+            lock.run(2)
+            b.c.send("attack", mc.varint(eid))
+            b.c.send("punch", b"")
+            lock.sync()
+            after = False
+            for _ in range(30):
+                lock.run(1)
+                a.absorb()
+                after = after or "MeleeAttackGoal" in running(eid)
+            end = of_tag(tag, "anger_end_time")
+            facts["built by a player" if built else "not built"] = {
+                "shown": flag(eid, mc.IRON_GOLEM_DATA, "kFlags"), "after B": after, "angry at B": of_tag(tag, "angry_at") == uuid_b,
+                "angry until": end if end in (None, "0L", "-1L") else "later"}
+        out.append(("an iron golem hurt by B", facts))
+        # ---- its cracks: heard as its health falls below three quarters, a half, a quarter - not between; an iron
+        # ingot mends it by 25, heard, and one that is whole takes none
+        begin("creative", at=(4, 0, 4))
+        x, y, z = w((4, 0, 6))
+        eid, tag = summon_even("iron_golem", x + 0.5, float(y), z + 0.5, STILL)
+        facts, sounds = {}, len(a.sounds)
+        for i, blow in enumerate((20, 10, 25, 10, 15)):
+            lock.console(f"damage @e[tag={tag},limit=1] {blow}")
+            lock.run(12)
+            a.absorb()
+            facts[f"{i + 1}: {blow} more: health, heard"] = (health(tag), [s for s in a.sounds[sounds:]
+                                                                 if s in (mc.SOUND["kEntityIronGolemDamage"], mc.SOUND["kEntityIronGolemRepair"])])
+            sounds = len(a.sounds)
+        use_on(eid, "kIronIngot")
+        lock.run(2)
+        a.absorb()
+        facts["an ingot: health, heard"] = (health(tag), [s for s in a.sounds[sounds:] if s == mc.SOUND["kEntityIronGolemRepair"]])
+        sounds = len(a.sounds)
+        lock.console(f"effect give @e[tag={tag},limit=1] minecraft:instant_health 1 10 true")
+        lock.run(1)
+        use_on(eid, "kIronIngot")
+        lock.run(2)
+        a.absorb()
+        facts["an ingot, whole: health, heard"] = (health(tag), [s for s in a.sounds[sounds:] if s == mc.SOUND["kEntityIronGolemRepair"]])
+        out.append(("an iron golem cracks, and is mended", facts))
+        # ---- what a tag says of who built it and of its anger, as it is read back
+        hurt_b((4, 0, 4))
+        facts = {}
+        for i, said in enumerate(("PlayerCreated:1b", "PlayerCreated:256", "PlayerCreated:2.5f",
+                                  "anger_end_time:99999999L,angry_at:[I;%d,%d,%d,%d]" % ints)):
+            x, y, z = w((1 + 3 * i, 0, 9))
+            eid, tag = summon_even("iron_golem", x + 0.5, float(y), z + 0.5, STILL + "," + said)
+            lock.run(1)
+            a.absorb()
+            end = of_tag(tag, "anger_end_time")
+            facts[said.split(",")[0]] = (flag(eid, mc.IRON_GOLEM_DATA, "kFlags"), of_tag(tag, "PlayerCreated"),
+                                         of_tag(tag, "angry_at") == uuid_b, end if end in (None, "0L", "-1L") else "later")
+        out.append(("an iron golem's tag", facts))
+        # ---- built of blocks, it is a player's: shown so, and so in its tag
+        begin("creative")
+        lock.console(f"fill {at((3, 0, 5))} {at((3, 1, 5))} minecraft:iron_block")
+        lock.console(f"setblock {at((2, 1, 5))} minecraft:iron_block")
+        lock.console(f"setblock {at((4, 1, 5))} minecraft:iron_block")
+        known = len(a.added)
+        lock.console(f"setblock {at((3, 2, 5))} minecraft:carved_pumpkin")
+        lock.run(2)
+        a.absorb()
+        made = new_of("kIronGolem", known)
+        bx, by, bz = w((3, 0, 5))
+        near = f"@e[type=minecraft:iron_golem,x={bx + 0.5!r},y={by},z={bz + 0.5!r},distance=..3,limit=1]"   # (it has no tag)
+        out.append(("an iron golem of blocks", {"made": len(made), "shown": flag(made[0], mc.IRON_GOLEM_DATA, "kFlags") if made else None,
+                                                "PlayerCreated": query(near, "PlayerCreated")}))
+        # ---- under water it never runs out of air
+        begin("creative")
+        lock.console(f"fill {at((START[0] - 1, -1, START[2] - 1))} {at((START[0] + 1, -1, START[2] + 1))} minecraft:stone")
+        lock.console(f"fill {at((START[0] - 1, 0, START[2] - 1))} {at((START[0] + 1, 3, START[2] + 1))} minecraft:water")
+        eid, tag = summon_even("iron_golem", sx + 0.5, float(sy), sz + 0.5, STILL)
+        lock.run(30)
+        out.append(("an iron golem under water", {"Air": of_tag(tag, "Air"), "Health": of_tag(tag, "Health")}))
+        # ---- where no village is, it strolls (GolemRandomStrollInVillageGoal: anywhere) and never goes back to one
+        # (MoveBackToVillageGoal finds none to go to): in twelve hundred ticks it has walked (when is drawn)
+        begin("creative", at=(1, 0, 1), time=6000)
+        eid, tag = summon_even("iron_golem", gx - 3.5, float(gy), gz - 3.5)
+        lock.run(1200)
+        a.absorb()
+        out.append(("an iron golem where no village is", {"strolled": a.started.get((eid, "GolemRandomStrollInVillageGoal"), 0) > 0,
+                                                         "went back to a village": a.started.get((eid, "MoveBackToVillageGoal"), 0) > 0}))
+        return out
+
     def golem_part() -> list:
         """A snow golem, step by step: (name, {fact: value}). When it looks for whom it is after is drawn: compared
         are the ticks from the start of its RangedAttackGoal."""
@@ -3001,6 +3196,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.run(1)
             facts[f"tick {tick}"] = of_tag(tag, "Health")
         out.append(("a snow golem in water", facts))
+        out += iron_golems(begin, flag, goals)
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
         return out
@@ -4006,8 +4202,13 @@ def _normalise(rec: dict) -> dict[str, list]:
         if not path:
             out[sc["name"]] = [("path", "none")]
             continue
+        # (A walk towards a target goes to a place that is drawn, and which of the two asks first - its attack, in the
+        # tick it finds the target standing, or its walk - is drawn too, as when it finds the target is: what is the
+        # same is that one of the two did.)
+        if sc["asker"] in ("MeleeAttackGoal", "MoveTowardsTargetGoal") and not sc.get("attack", True):
+            out[sc["name"]] = [("asked by", "its attack or its walk towards the target")]
+            continue
         rows = [("asked by", sc["asker"]), ("target", f"{tuple(path['target'])} {'reached' if path['reached'] else 'not reached'}")]
-        # (A walk towards a target goes to a place that is drawn: what is the same is who asked.)
         if sc["asker"] != "MoveTowardsTargetGoal":
             rows += [("node", _node(n)) for n in path["nodes"]]
             rows += [("open", _node(n)) for n in path["open"]]

@@ -1059,6 +1059,7 @@ class Game {
         return c && (c->bits & entity::cold::kNoAi);
     }
     ai::Self self_of(u32 slot, u32 row, const phys::Kind& kind) const;
+    i32 max_fall_of(u32 slot, u32 row) const;
     ai::NavEnv nav_env();
     bool despawn_check(u32 slot, u32 row, ai::Mind& mind);
     void ambient_sound(u32 row, ai::Mind& mind);
@@ -1264,6 +1265,14 @@ class Game {
     void snow_golem_step(u32 slot, u32 row);
     void shear_snow_golem(u32 row, const ItemStack& tool);
     void write_snow_golem_tag(u32 row, nbt::Writer& w, bool all) const;
+    // ---- an iron golem (server/mobs/mob_iron_golem.cpp)
+    bool iron_golem_attack(MobTick& t, u32 target);
+    bool iron_golem_hurt(u32 row, const entity::DamageSource& source, float damage);
+    Used iron_golem_interact(u32 pi, u32 row, u32 hand, const ItemStack& held);
+    void iron_golem_pushes(u32 row, u32 other);
+    bool player_created(u32 row) const { return ents_.monster(row, entity::cold::kPlayerCreated); }
+    void set_player_created(u32 row, bool created);
+    void write_iron_golem_tag(u32 row, nbt::Writer& w, bool all) const;
     phys::Kind kind_of(u32 slot, u32 row) const;
     // How many there are of each entity type in the two grids the living are found in: whom nobody is after is
     // not looked for.

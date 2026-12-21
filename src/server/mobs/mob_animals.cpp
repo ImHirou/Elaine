@@ -654,6 +654,8 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         hurt_and_break(pi, hand, 1);  // (gameEvent SHEAR: nothing listens)
         return Used::kSuccess;
     }
+    // ---- IronGolem.mobInteract: an iron ingot mends it (mob_iron_golem.cpp; else nothing: it asks no class above it)
+    if (mob.classes & mobs::kClassIronGolem) return iron_golem_interact(pi, row, hand, held);
     // ---- Sheep.mobInteract: shears
     if ((mob.classes & mobs::kClassSheep) && item == it::kShears) {
         const entity::Cold* c = ents_.cold(row);

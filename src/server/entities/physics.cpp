@@ -473,8 +473,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     bool hurting = false;
     if (UNLIKELY(burnt.any() || mvp->body.hurts || mvp->body.landed || mvp->body.freezes || mvp->body.melted ||
                  mvp->body.stepped || !mvp->vitals.at_rest() || ents_.cold(row) != nullptr || ents_.effects.any(slot))) {
-        const bool holds_breath = (mvp->body.hurts & phys::kEyesInWater) &&
-                                  !(gen::damage::kEntity[ents_.type[row]].flags & gen::damage::kBreathesWater);
+        // (What keeps its air - an iron golem - and has all of it loses none: nothing to do.)
+        const bool holds_breath =
+            (mvp->body.hurts & phys::kEyesInWater) &&
+            !(gen::damage::kEntity[ents_.type[row]].flags & (gen::damage::kBreathesWater | gen::damage::kKeepsAir));
         hurting = burnt.any() || (mvp->body.hurts & ~phys::kEyesInWater) || mvp->body.landed || !mvp->vitals.at_rest() ||
                   holds_breath || ents_.air(row) != ents_.max_air(row) || dead_or_dying(row) || mvp->body.freezes ||
                   mvp->body.melted || mvp->body.stepped || ents_.frozen(row) > 0 || ents_.effects.any(slot);
@@ -494,9 +496,9 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     }
     // ...and Mob's own, of a monster: the sun on what burns in it; then what its class does behind its tick (a
     // spider is at a wall or is not; a husk under water counts towards a zombie - and may be one now, and gone; a
-    // snow golem, which is no monster, melts and leaves snow).
-    if (UNLIKELY(mind != nullptr) &&
-        UNLIKELY(mobs::kMobs[mobs::kMobOf[mind->type]].classes & (mobs::kClassMonster | mobs::kClassSnowGolem))) {
+    // snow golem, which is no monster, melts and leaves snow; an iron golem's anger runs out).
+    if (UNLIKELY(mind != nullptr) && UNLIKELY(mobs::kMobs[mobs::kMobOf[mind->type]].classes &
+                                              (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem))) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         wants |= mob_after(slot, row, *mind);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
@@ -640,6 +642,9 @@ bool Game::push_entities(u32 row, float width, float height) {
         const u32 slot = push_scratch_[i];
         const u32 other = ents_.by_slot(slot);
         if (other == kNone) continue;
+        // IronGolem.doPush, before Entity's: it may take what it pushes for its target (mob_iron_golem.cpp).
+        // (Setting a target makes and removes nothing: the rows stay.)
+        if (UNLIKELY(ents_.type[row] == entity_type::kIronGolem)) iron_golem_pushes(row, other);
         // Entity.push(Entity), as other.push(this) - and Shulker.push(Entity) is nothing: neither is pushed.
         if (UNLIKELY(ents_.type[other] == entity_type::kShulker)) continue;
         const double a[3] = {ents_.x[other], ents_.y[other], ents_.z[other]}, b[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};

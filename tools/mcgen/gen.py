@@ -3229,6 +3229,7 @@ ENTITY_DATA_CLASSES = [
     ("blaze", "net.minecraft.world.entity.monster.Blaze", "mob"),
     # (AbstractGolem, between PathfinderMob and it, defines nothing.)
     ("snow_golem", "net.minecraft.world.entity.animal.golem.SnowGolem", "mob"),
+    ("iron_golem", "net.minecraft.world.entity.animal.golem.IronGolem", "mob"),
     # The mobs that think with a Brain.
     ("armadillo", "net.minecraft.world.entity.animal.armadillo.Armadillo", "ageable_mob"),
     ("zoglin", "net.minecraft.world.entity.monster.Zoglin", "mob"),

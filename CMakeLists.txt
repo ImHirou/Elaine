@@ -274,6 +274,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_mites.cpp
   src/server/mobs/mob_shulker.cpp
   src/server/mobs/mob_snow_golem.cpp
+  src/server/mobs/mob_iron_golem.cpp
   src/server/mobs/mob_zombified_piglin.cpp
   src/server/mobs/mob_polar_bear.cpp
   src/server/mobs/interact.cpp

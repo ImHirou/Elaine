@@ -100,8 +100,8 @@ bool numbers(nbt::Tag t, u32 n, double* out) {
     return true;
 }
 
-// NeutralMob.readPersistentAngerSaveData, of an enderman, a zombified piglin and a polar bear: "anger_end_time" - else the old
-// "AngerTime" -, "angry_at".
+// NeutralMob.readPersistentAngerSaveData, of an enderman, a zombified piglin, a polar bear and an iron golem: "anger_end_time" -
+// else the old "AngerTime" -, "angry_at".
 template <class Tag>
 void read_anger(nbt::Tag tag, Tag& out) {
     if (const nbt::Tag end = tag.get("anger_end_time"); end.numeric())
@@ -270,6 +270,14 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             const bool real = t.type == nbt::kFloat || t.type == nbt::kDouble;
             if (((real ? static_cast<i64>(floor_int(t.as_double())) : t.as_long()) & 255) == 0) c.monster |= cold::kSheared;
         }
+    } else if (type == entity_type::kIronGolem) {
+        // IronGolem.readAdditionalSaveData: "setPlayerCreated(input.getBooleanOr("PlayerCreated", false))" - a number
+        // whose byteValue is not nought says yes -, then "readPersistentAngerSaveData".
+        if (const nbt::Tag t = tag.get("PlayerCreated"); t.numeric()) {
+            const bool real = t.type == nbt::kFloat || t.type == nbt::kDouble;
+            if (((real ? static_cast<i64>(floor_int(t.as_double())) : t.as_long()) & 255) != 0) c.monster |= cold::kPlayerCreated;
+        }
+        read_anger(tag, out);
     }
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
     // makeBrain(packed))" - of a kind that thinks with one.
@@ -506,6 +514,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (classes & mobs::kClassMonster) monster_loaded(ents_.by_slot(slot), monster);
         if (classes & mobs::kClassArmadillo) armadillo_loaded(ents_.by_slot(slot), has_scute_time, scute_time);
         if (classes & mobs::kClassPolarBear) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);
+        if (classes & mobs::kClassIronGolem) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);  // (IronGolem's)
     };
     if (!t.has_cold && !healthy) {
         if (!effects.empty()) load_effects(row, std::move(effects));
@@ -531,6 +540,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     }
     if (ents_.type[row] == entity_type::kSnowGolem && (c.monster & cold::kSheared))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::snow_golem::kPumpkin;
+    if (ents_.type[row] == entity_type::kIronGolem && (c.monster & cold::kPlayerCreated))
+        ents_.dirty[row] |= 1u << proto::gen::entity_data::iron_golem::kFlags;
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
     if (worn) {
@@ -625,6 +636,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_shulker_tag(row, w, false);
     write_snow_golem_tag(row, w, false);
     write_polar_bear_tag(row, w, false);
+    write_iron_golem_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);

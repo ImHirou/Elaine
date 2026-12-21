@@ -179,6 +179,9 @@ struct PolarBearOwn {  // PolarBear
     NeutralOwn anger;
     i32 warning_sound_ticks;  // warningSoundTicks: the ticks until it may be heard to warn again
 };
+struct IronGolemOwn {  // IronGolem (its attackAnimationTick and offerFlowerTick are counted for nobody on a server)
+    NeutralOwn anger;
+};
 struct OwnState {
     mobs::ClassMask cls;  // gen::mobs::kClass*
     u16 size;
@@ -191,7 +194,7 @@ inline constexpr OwnState kOwnStates[] = {
     {mobs::kClassEnderman, sizeof(EndermanOwn)},   {mobs::kClassEndermite, sizeof(EndermiteOwn)},
     {mobs::kClassShulker, sizeof(ShulkerOwn)},     {mobs::kClassSilverfish, sizeof(SilverfishOwn)},
     {mobs::kClassBlaze, sizeof(BlazeOwn)},         {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)},
-    {mobs::kClassPolarBear, sizeof(PolarBearOwn)}};
+    {mobs::kClassPolarBear, sizeof(PolarBearOwn)}, {mobs::kClassIronGolem, sizeof(IronGolemOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs/mobs.cpp).
 constexpr u32 own_offset(mobs::ClassMask classes, mobs::ClassMask cls = 0) {
@@ -320,7 +323,22 @@ struct Goals {
     static bool ranged_can_continue(T& t, const Row& row, void* state);
     static void ranged_stop(T& t, const Row& row, void* state);
     static void ranged_tick(T& t, const Row& row, void* state);
+    static bool move_towards_can_use(T& t, const Row& row, void* state);
+    static bool move_towards_can_continue(T& t, const Row& row, void* state);
+    static void move_towards_start(T& t, const Row& row, void* state);
+    static void move_towards_stop(T& t, const Row& row, void* state);
     static const u16 kTargetState, kMeleeState, kSwellState, kAvoidState, kLeapState, kBowState, kFleeSunState, kRangedState;
+    static const u16 kMoveTowardsState;
+    // ---- goals_idle.cpp: an iron golem's strolls (RandomStrollGoals: StrollState, and stroll_* beside these)
+    static bool move_back_to_village_can_use(T& t, const Row& row, void* state);
+    static bool golem_stroll_can_use(T& t, const Row& row, void* state);
+    // ---- mob_iron_golem.cpp: an iron golem's own
+    static bool offer_flower_can_use(T& t, const Row& row, void* state);
+    static bool offer_flower_can_continue(T& t, const Row& row, void* state);
+    static void offer_flower_start(T& t, const Row& row, void* state);
+    static void offer_flower_stop(T& t, const Row& row, void* state);
+    static void offer_flower_tick(T& t, const Row& row, void* state);
+    static const u16 kOfferFlowerState;
     // ---- mob_enderman.cpp: an enderman's own, and the goal of what is neutral
     static bool freeze_can_use(T& t, const Row& row, void* state);
     static void freeze_start(T& t, const Row& row, void* state);

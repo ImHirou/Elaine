@@ -241,6 +241,23 @@ GOALS = {
                                              "digest": {ENTITY_ + "animal.polarbear.PolarBear$PolarBearAttackPlayersGoal": "849f6b8a554b",
                                                         "target.NearestAttackableTargetGoal": "038d5a069099",
                                                         "target.TargetGoal": "49958e882dbb"}},
+    # ---- an iron golem's. MoveTowardsTargetGoal (goals_attack.cpp): it walks to a place towards whom it is after. The
+    # two strolls of a golem are RandomStrollGoals with a getPosition of their own (goals_idle.cpp), and each asks what
+    # there is no village to answer - how far a section is from one (sections_to_village), and a villager that wants a
+    # golem (it has no brain) -: "none", so MoveBackToVillageGoal draws and finds no place to go, and
+    # GolemRandomStrollInVillageGoal draws and goes anywhere. OfferFlowerGoal (mob_iron_golem.cpp): by day, now and
+    # then, it holds a poppy out to a villager or a copper golem beside it.
+    "MoveTowardsTargetGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                              "digest": {"MoveTowardsTargetGoal": "0759ee8b70bf"}},
+    "MoveBackToVillageGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                              "digest": {"MoveBackToVillageGoal": "19061e81407a", "RandomStrollGoal": "b004d4c2b2a8"}},
+    "GolemRandomStrollInVillageGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                       "digest": {"GolemRandomStrollInVillageGoal": "88fd3fddf177",
+                                                  "RandomStrollGoal": "b004d4c2b2a8"}},
+    "OfferFlowerGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
+                        "digest": {"OfferFlowerGoal": "2260af1fe14e"}},
+    "DefendVillageTargetGoal": {"left_out": "a villager's reputation of a player is its gossip, which is not kept here: "
+                                            "every reputation is nought, above -100, and canUse never finds anybody"},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -582,6 +599,50 @@ PORTED_MOBS = {
             "shear": "ported",  # (of a hand: a dispenser's shears are not ported, for no mob - server/redstone/dispensers.cpp)
             "readyForShearing": "ported", "hasPumpkin": "ported", "setPumpkin": "ported", "getAmbientSound": "engine",
             "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getLeashOffset": "left out: leashes",
+        },
+    },
+    # An iron golem (server/mobs/mob_iron_golem.cpp): neutral (NeutralMob, as an enderman is), after what is an Enemy and
+    # no creeper - and a player it is angry at -, it hits hard and throws what it hits up, cracks as it is hurt, mends with
+    # iron, does not drown, and one a player built lets players be. The village it would keep is not here (no points of
+    # interest, no villager that wants a golem or keeps gossip): its rows that ask one are as they are where there is none.
+    "IronGolem": {
+        "class": ENTITY + "animal.golem.IronGolem",
+        "goals": [
+            ("goal", 1, "MeleeAttackGoal", "1, 1", {"speed": 1.0, "follow_unseen": True}),
+            ("goal", 2, "MoveTowardsTargetGoal", "0.9d, 32.0f", {"speed": 0.9, "within": 32.0}),
+            ("goal", 2, "MoveBackToVillageGoal", "0.6d, 0", {"speed": 0.6, "check_no_action": False}),
+            ("goal", 4, "GolemRandomStrollInVillageGoal", "0.6d", {"speed": 0.6}),
+            ("goal", 5, "OfferFlowerGoal", "", {"tag": "candidate_for_iron_golem_gift"}),
+            ("goal", 7, "LookAtPlayerGoal", "Player.class, 6.0f", {"distance": 6.0}),
+            ("goal", 8, "RandomLookAroundGoal", "", {}),
+            ("target", 1, "DefendVillageTargetGoal", "", {}),
+            ("target", 2, "HurtByTargetGoal", "new Class[0]", {"alert": False}),
+            ("target", 3, "NearestAttackableTargetGoal", "Player.class, 10, 1, 0, &NeutralMob.isAngryAt[this]",
+             {"target": "Player", "interval": 10, "must_see": True, "selector": "NeutralMob.isAngryAt"}),
+            # ("target -> target instanceof Enemy && !(target instanceof Creeper)": `of` and `not`)
+            ("target", 3, "NearestAttackableTargetGoal", "Mob.class, 5, 0, 0, &IronGolem.lambda$registerGoals$0",
+             {"target": "Mob", "interval": 5, "must_see": False, "of": "Enemy", "not": "Creeper"}),
+            ("target", 4, "ResetUniversalAngerTargetGoal", "0", {}),
+        ],
+        "lambdas": {"lambda$registerGoals$0": ["if (!(target instanceof Enemy)) goto L18;", "if (target instanceof Creeper) goto L18;",
+                                               "goto L19;  // carrying 1"]},
+        "declares": {
+            "registerGoals": "ported", "defineSynchedData": "ported", "createAttributes": "engine",
+            "decreaseAirSupply": "ported",  # (gen_damage: kKeepsAir - Game::breathe)
+            "doPush": "ported", "aiStep": "ported",
+            # (a draw in Entity.baseTick for a particle a server's level does not make: Level.addParticle is nothing)
+            "canSpawnSprintParticle": "client",
+            "canAttack": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "startPersistentAngerTimer": "ported", "setPersistentAngerEndTime": "ported", "getPersistentAngerEndTime": "ported",
+            "setPersistentAngerTarget": "ported", "getPersistentAngerTarget": "ported", "getAttackDamage": "ported",
+            "doHurtTarget": "ported", "hurtServer": "ported", "getCrackiness": "ported", "handleEntityEvent": "client",
+            # (attackAnimationTick and offerFlowerTick: aiStep counts them, and nobody on a server reads them)
+            "getAttackAnimationTick": "client", "offerFlower": "ported", "getHurtSound": "elsewhere",
+            "getDeathSound": "elsewhere", "mobInteract": "ported", "playStepSound": "left out: footsteps",
+            "getOfferFlowerTick": "client", "isPlayerCreated": "ported", "setPlayerCreated": "ported",
+            "die": "engine",  # ("super.die(source)" and nothing more)
+            "checkSpawnObstruction": "elsewhere",  # (gen_spawning: OBSTRUCTION_KINDS)
+            "getLeashOffset": "left out: leashes",
         },
     },
     "Monster": {
@@ -1559,6 +1620,11 @@ inline constexpr unsigned char kFloor[] = {
     # The entity types of a class, by id: whom a goal that names a class is after, avoids, or calls.
     chains = {t["name"].split(":", 1)[1]: t["class"] for t in game["entities"]["types"]}
     interfaces = {t["name"].split(":", 1)[1]: set(t.get("interfaces", ())) for t in game["entities"]["types"]}
+    # IronGolem.doPush(entity): "entity instanceof Enemy && !(entity instanceof Creeper)" - of whatever it pushes. Every
+    # type whose class implements Enemy is a Mob: the same types as its target row's of Mob.class.
+    if any("Mob" not in chain for name, chain in chains.items() if "Enemy" in interfaces[name]):
+        die("a type that is an Enemy and no Mob: IronGolem.doPush asks of any entity - read gen::mobs::kGolemPushes' users")
+    golem_pushes = sorted(entity_ids[n] for n, chain in chains.items() if "Enemy" in interfaces[n] and "Creeper" not in chain)
     type_runs: dict[tuple, tuple] = {}
     type_ids: list[int] = []
 
@@ -1568,6 +1634,25 @@ inline constexpr unsigned char kFloor[] = {
             type_runs[key] = (len(type_ids), len(key))
             type_ids.extend(key)
         return type_runs[key]
+
+    def tagged_types(tag: str, who: str) -> list[str]:
+        """The entity types of an entity type tag, its tags within it flattened."""
+        tags = data.tags("entity_type")
+        out: list[str] = []
+
+        def walk(name: str) -> None:
+            values = tags.get("minecraft:" + name)
+            if not values:
+                die(f"{who}: the entity type tag #{name} is gone")
+            for v in values:
+                if not isinstance(v, str):
+                    die(f"{who}: #{name} has an entry that is no name ({v!r})")
+                if v.startswith("#"):
+                    walk(v[1:].split(":", 1)[1])
+                elif v.split(":", 1)[1] not in out:
+                    out.append(v.split(":", 1)[1])
+        walk(tag)
+        return out
 
     def of_class(cls: str, who: str) -> list[str]:
         members = [name for name, chain in chains.items() if cls in chain]
@@ -1630,8 +1715,16 @@ inline constexpr unsigned char kFloor[] = {
         melee = "MeleeAttackGoal" in kind.get("digest", {})
         targets = "target.NearestAttackableTargetGoal" in kind.get("digest", {})
         if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "RandomStrollGoal", "BreedGoal", "FollowParentGoal",
-                   "FleeSunGoal", "RangedBowAttackGoal", "RangedAttackGoal") or melee:
+                   "FleeSunGoal", "RangedBowAttackGoal", "RangedAttackGoal", "MoveTowardsTargetGoal", "MoveBackToVillageGoal",
+                   "GolemRandomStrollInVillageGoal") or melee:
             speed = params["speed"]
+        if cls == "MoveTowardsTargetGoal":
+            f[0] = params["within"]     # MoveTowardsTargetGoal(mob, speedModifier, within)
+        if cls == "MoveBackToVillageGoal":
+            f[0] = float(bool(params["check_no_action"]))     # MoveBackToVillageGoal(mob, speedModifier, checkNoActionTime)
+        if cls == "OfferFlowerGoal":
+            # getNearestEntity(EntityTypeTags.CANDIDATE_FOR_IRON_GOLEM_GIFT, ...): the types of the tag it asks.
+            type_first, type_count = type_list(tagged_types(params["tag"], t["name"]))
         if cls == "LookAtPlayerGoal":
             # LookAtPlayerGoal(mob, lookAtType, lookDistance, probability = 0.02f, onlyHorizontal = false)
             f[0], f[1], f[2] = params["distance"], params.get("probability", 0.02), float(bool(params.get("horizontal")))
@@ -1658,6 +1751,9 @@ inline constexpr unsigned char kFloor[] = {
                     members = [name for name in members if params["of"] in interfaces[name]]
                     if not members:
                         die(f"{t['name']}: no entity type is a {params['target']} that implements {params['of']}")
+                # ...and that is not of a class it names ("!(target instanceof Creeper)").
+                if "not" in params:
+                    members = [name for name in members if params["not"] not in chains[name]]
                 type_first, type_count = type_list(members)
             n = params.get("interval", 10)
             opts += ["kOptMustSee"] * bool(params["must_see"]) + ["kOptMustReach"] * bool(params.get("must_reach"))
@@ -1874,6 +1970,9 @@ inline constexpr unsigned short kCreeperIgniters[] = {""" + ", ".join(str(i) for
 // EntityTypeTags.NO_ANGER_FROM_WIND_CHARGE: whom a charge of wind does not turn on who shot it
 // (LivingEntity.resolveMobResponsibleForDamage).
 inline constexpr unsigned short kNoAngerFromWindCharge[] = {""" + ", ".join(str(t) for t in calm) + """};
+// The entity types whose class implements Enemy and is no Creeper, by id, sorted: what an iron golem that pushes one
+// may take for its target (IronGolem.doPush).
+inline constexpr unsigned short kGolemPushes[] = {""" + ", ".join(str(t) for t in golem_pushes) + """};
 // EnvironmentAttributes.MONSTERS_BURN, of the timeline `day`: the sun burns what Mob.burnUndead asks about from
 // kBurnFrom of a day of 24000 ticks, round its end, until kBurnUntil.
 inline constexpr int kBurnFrom = """ + str(burn_from) + """, kBurnUntil = """ + str(burn_until) + """;

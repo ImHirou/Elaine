@@ -8,6 +8,8 @@
 //   LookAtPlayerGoal                  now and then it looks at a player who is near
 //   RandomLookAroundGoal              ...or just about
 //   ClimbOnTopOfPowderSnowGoal        what walks on powder snow and is in it jumps until it is on top
+//   MoveBackToVillageGoal             out of a village, now and then it walks back towards one (an iron golem)
+//   GolemRandomStrollInVillageGoal    now and then it walks somewhere - by a villager or a point of interest, if any
 // and the table of every kind (kGoalOps). docs/conventions/mob-ai.md has the rules: a draw is made in the
 // form vanilla makes it and as often, and where in a function it is made is vanilla's place.
 #include <cmath>
@@ -59,6 +61,13 @@ ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, doub
 }
 
 constexpr u32 kNone = entity::kNone;
+
+// ServerLevel.sectionsToVillage(sectionPos): PoiManager's DistanceTracker - how many sections a section is from one
+// that is a village's centre (isVillageCenter: a point of interest of #village there), up to six; seven
+// ("levels.defaultReturnValue(7)") where none is that near. There are no points of interest here - no PoiManager,
+// no beds, bells or job sites that are any -: every section is seven sections from a village.
+constexpr i32 kNoVillageNear = 7;
+ALWAYS_INLINE i32 sections_to_village(i32, i32, i32) { return kNoVillageNear; }
 
 }  // namespace
 
@@ -264,6 +273,84 @@ void Goals::stroll_start(T& t, const Row& row, void* state) {
 }
 
 void Goals::stroll_stop(T& t, const Row&, void*) { ai::nav_stop(t.mind.nav, t.env.pool); }
+
+// ---------------------------------------------------------------------------- an iron golem's strolls
+
+// RandomStrollGoal.canUse, of an interval and whether it asks how long nobody was near (Goals::random_stroll_can_use
+// above is this of 120 and DefaultRandomPos): "if (!forceTrigger) { if
+// (checkNoActionTime && mob.getNoActionTime() >= 100) return false; if (mob.getRandom().nextInt(reducedTickDelay(
+// interval)) != 0) return false; }" - then its class's getPosition, and "forceTrigger = false".
+template <class Position>
+ALWAYS_INLINE bool random_stroll_draws(Game::MobTick& t, StrollState& s, i32 interval, bool check_no_action,
+                                       Position&& position) {
+    if (!s.force_trigger) {
+        if (check_no_action && t.mind.no_action_time >= 100) return false;
+        if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(interval))) != 0) return false;
+    }
+    if (!position()) return false;
+    s.force_trigger = false;
+    return true;
+}
+
+// MoveBackToVillageGoal (RandomStrollGoal of 10): "if (level.isVillage(mob.blockPosition())) return false" -
+// isCloseToVillage(pos, 1): within a section of one - then RandomStrollGoal's. getPosition: the section about it, of
+// those two or less off every way, that is nearer a village than its own ("BehaviorUtils.findSectionClosestToVillage(
+// level, sectionPos, 2)"), and a place drawn towards that one's middle - unless the answer is its own section ("==
+// sectionPos": none is nearer), and then no place. Where no section is near a village, it draws, and goes nowhere.
+bool Goals::move_back_to_village_can_use(T& t, const Row& row, void* state) {
+    StrollState& s = *static_cast<StrollState*>(state);
+    const i32 sx = floor_i(t.self.x) >> 4, sy = floor_i(t.self.y) >> 4, sz = floor_i(t.self.z) >> 4;
+    const i32 here = sections_to_village(sx, sy, sz);
+    if (here <= 1) return false;
+    return random_stroll_draws(t, s, 10, row.f[0] != 0.0f, [&] {
+        // "SectionPos.cube(center, radius).filter(s -> level.sectionsToVillage(s) < distToVillage).min(comparingInt(
+        // level::sectionsToVillage)).orElse(center)"
+        i32 best = here, bx = sx, by = sy, bz = sz;
+        for (i32 x = sx - 2; x <= sx + 2; ++x)
+            for (i32 y = sy - 2; y <= sy + 2; ++y)
+                for (i32 z = sz - 2; z <= sz + 2; ++z)
+                    if (const i32 d = sections_to_village(x, y, z); d < best) best = d, bx = x, by = y, bz = z;
+        if (bx == sx && by == sy && bz == sz) return false;
+        // "DefaultRandomPos.getPosTowards(mob, 10, 7, Vec3.atBottomCenterOf(optimalSectionPos.center()), PI / 2)"
+        const double towards[3] = {static_cast<double>(bx * 16 + 8) + 0.5, static_cast<double>(by * 16 + 8),
+                                   static_cast<double>(bz * 16 + 8) + 0.5};
+        return ai::default_random_pos_towards(pos_ask(t), 10, 7, towards, 1.5707963705062866, s.wanted);
+    });
+}
+
+// GolemRandomStrollInVillageGoal (RandomStrollGoal of 240, with no count of the time nobody was near). getPosition, by
+// the level's draws: three times in ten a place anywhere about it ("LandRandomPos.getPos(mob, 10, 7)"); else, seven
+// times in ten, towards a villager within 32 that wants a golem and else a point of interest of a village section
+// about it - the other way round the other three -, and anywhere where there is neither. Neither is here
+// (a villager's brain, sections_to_village): the two draws, and a place anywhere.
+bool Goals::golem_stroll_can_use(T& t, const Row&, void* state) {
+    StrollState& s = *static_cast<StrollState*>(state);
+    return random_stroll_draws(t, s, 240, false, [&] {
+        const ai::PosAsk ask = pos_ask(t);
+        if (t.next_float() < 0.3f) return ai::land_random_pos(ask, 10, 7, s.wanted);
+        // getPositionTowardsVillagerWhoWantsGolem: "level.getEntities(EntityType.VILLAGER, getBoundingBox().inflate(32),
+        // this::doesVillagerWantGolem)" - one of them by a draw, where there are any. Villager.wantsToSpawnGolem asks its
+        // brain whether it slept within a day (LAST_SLEPT), and a villager has no brain here: none wants one, and
+        // nothing is drawn.
+        const auto villager = [] { return false; };
+        // getPositionTowardsPoi: "SectionPos.cube(SectionPos.of(mob), 2).filter(s -> level.sectionsToVillage(s) == 0)" -
+        // one of them by a draw, where there are any, and a point of interest in it.
+        const auto poi = [&] {
+            const i32 sx = floor_i(t.self.x) >> 4, sy = floor_i(t.self.y) >> 4, sz = floor_i(t.self.z) >> 4;
+            for (i32 x = sx - 2; x <= sx + 2; ++x)
+                for (i32 y = sy - 2; y <= sy + 2; ++y)
+                    for (i32 z = sz - 2; z <= sz + 2; ++z)
+                        if (sections_to_village(x, y, z) == 0) return true;  // (none is)
+            return false;
+        };
+        if (t.next_float() < 0.7f) {
+            if (!villager()) poi();
+        } else if (!poi()) {
+            villager();
+        }
+        return ai::land_random_pos(ask, 10, 7, s.wanted);
+    });
+}
 
 // ---------------------------------------------------------------------------- LookAtPlayerGoal
 
@@ -472,6 +559,20 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalPolarBearAttackPlayers */
     {Goals::polar_bear_attack_players_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop,
      nullptr, Goals::kTargetState, nullptr},
+    // (an iron golem's: goals_attack.cpp, this file's strolls, mob_iron_golem.cpp - and a row of it that never runs)
+    /* kGoalMoveTowardsTarget */
+    {Goals::move_towards_can_use, Goals::move_towards_can_continue, Goals::move_towards_start, Goals::move_towards_stop, nullptr,
+     Goals::kMoveTowardsState, nullptr},
+    /* kGoalMoveBackToVillage */
+    {Goals::move_back_to_village_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr,
+     sizeof(StrollState), nullptr},
+    /* kGoalGolemRandomStrollInVillage */
+    {Goals::golem_stroll_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr,
+     sizeof(StrollState), nullptr},
+    /* kGoalOfferFlower */
+    {Goals::offer_flower_can_use, Goals::offer_flower_can_continue, Goals::offer_flower_start, Goals::offer_flower_stop,
+     Goals::offer_flower_tick, Goals::kOfferFlowerState, nullptr},
+    /* kGoalDefendVillageTarget */ {},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -489,6 +590,9 @@ static_assert(mobs::kGoalClimbOnTopOfPowderSnow == 34 && mobs::kGoalSilverfishWa
               mobs::kGoalSilverfishMergeWithStone == 36 && mobs::kGoalBlazeAttack == 37 &&
               mobs::kGoalMoveTowardsRestriction == 38 && mobs::kGoalRangedAttack == 39);
 static_assert(mobs::kGoalRandomStroll == 40 && mobs::kGoalPolarBearMeleeAttack == 41 && mobs::kGoalPolarBearHurtByTarget == 42 &&
-              mobs::kGoalPolarBearAttackPlayers == 43 && mobs::kGoalKinds == 44);
+              mobs::kGoalPolarBearAttackPlayers == 43);
+static_assert(mobs::kGoalMoveTowardsTarget == 44 && mobs::kGoalMoveBackToVillage == 45 &&
+              mobs::kGoalGolemRandomStrollInVillage == 46 && mobs::kGoalOfferFlower == 47 &&
+              mobs::kGoalDefendVillageTarget == 48 && mobs::kGoalKinds == 49);
 
 }  // namespace server

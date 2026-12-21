@@ -12,6 +12,7 @@
 //   RangedAttackGoal                  it walks to within reach of what it sees and throws, once an interval (a snow golem)
 //   RestrictSunGoal                   by day, bareheaded, its paths end where the sky begins
 //   FleeSunGoal                       alight under the sky by day, it runs for a place in the dark
+//   MoveTowardsTargetGoal             it walks to a place towards whom it is after, from up to `within` off (an iron golem)
 // docs/conventions/mob-ai.md has the rules: a draw is made in the form vanilla makes it and as often, and where
 // in a function it is made is vanilla's place.
 //
@@ -75,6 +76,10 @@ struct RangedState {
 struct FleeSunState {
     double wanted[3];
 };
+struct MoveTowardsState {
+    u64 target;        // target: whom it was after as canUse last asked (an entity handle)
+    double wanted[3];  // wantedX, wantedY, wantedZ
+};
 
 ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, double z) {
     const double dx = self.x - x, dy = self.y - y, dz = self.z - z;
@@ -97,6 +102,7 @@ const u16 Goals::kLeapState = sizeof(LeapState);
 const u16 Goals::kBowState = sizeof(BowState);
 const u16 Goals::kFleeSunState = sizeof(FleeSunState);
 const u16 Goals::kRangedState = sizeof(RangedState);
+const u16 Goals::kMoveTowardsState = sizeof(MoveTowardsState);
 
 // ---------------------------------------------------------------------------- MeleeAttackGoal
 
@@ -510,5 +516,41 @@ void Goals::flee_sun_start(T& t, const Row& row, void* state) {
     const FleeSunState& s = *static_cast<const FleeSunState*>(state);
     ai::nav_move_to(t.mind, t.self, t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, row.speed);
 }
+
+// ---------------------------------------------------------------------------- MoveTowardsTargetGoal
+
+// canUse: "target = mob.getTarget()"; within "(double)(within * within)" of it, a place drawn towards it -
+// "DefaultRandomPos.getPosTowards(mob, 16, 7, target.position(), 1.5707963705062866d)" - is where it goes.
+bool Goals::move_towards_can_use(T& t, const Row& row, void* state) {
+    MoveTowardsState& s = *static_cast<MoveTowardsState*>(state);
+    Game& g = t.g;
+    const u32 target = g.target_of(t.row, t.mind);
+    s.target = target == kNone ? 0 : g.ents_.handle(target);
+    if (target == kNone) return false;
+    const double within = static_cast<double>(row.f[0] * row.f[0]);
+    const double at[3] = {g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]};
+    const double dx = at[0] - t.self.x, dy = at[1] - t.self.y, dz = at[2] - t.self.z;  // target.distanceToSqr(mob)
+    if (!(dx * dx + dy * dy + dz * dz <= within)) return false;
+    return ai::default_random_pos_towards(pos_ask(t), 16, 7, at, 1.5707963705062866, s.wanted);
+}
+
+// canContinueToUse: "!mob.getNavigation().isDone() && target.isAlive() && target.distanceToSqr(mob) < (double)(within *
+// within)" - of whom canUse found, whether or not it is still the one it is after.
+bool Goals::move_towards_can_continue(T& t, const Row& row, void* state) {
+    const MoveTowardsState& s = *static_cast<const MoveTowardsState*>(state);
+    Game& g = t.g;
+    if (t.mind.nav.done()) return false;
+    const u32 target = s.target ? g.ents_.resolve(s.target) : kNone;
+    if (target == kNone || !g.alive(target)) return false;  // (one that is gone is not alive: isRemoved)
+    const double dx = g.ents_.x[target] - t.self.x, dy = g.ents_.y[target] - t.self.y, dz = g.ents_.z[target] - t.self.z;
+    return dx * dx + dy * dy + dz * dz < static_cast<double>(row.f[0] * row.f[0]);
+}
+
+void Goals::move_towards_start(T& t, const Row& row, void* state) {  // "getNavigation().moveTo(wantedX, wantedY, wantedZ, speed)"
+    const MoveTowardsState& s = *static_cast<const MoveTowardsState*>(state);
+    ai::nav_move_to(t.mind, t.self, t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, row.speed);
+}
+
+void Goals::move_towards_stop(T&, const Row&, void* state) { static_cast<MoveTowardsState*>(state)->target = 0; }
 
 }  // namespace server

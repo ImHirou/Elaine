@@ -25,7 +25,7 @@ from mcgen import die
 
 SOUND_EVENTS = "net.minecraft.sounds.SoundEvents"
 SOUND_METHODS = ("getHurtSound", "getDeathSound", "getFallSounds", "getSoundVolume", "getVoicePitch", "getMaxAirSupply",
-                 "canBreatheUnderwater", "canFreeze", "isSensitiveToWater")
+                 "canBreatheUnderwater", "canFreeze", "isSensitiveToWater", "decreaseAirSupply")
 
 # (method, class) -> what it answers here. A string: a field of SoundEvents. ("water", wet, dry): wet while
 # Entity.isInWater(); ("eyes", wet, dry): while isUnderWater(). ("variant", registry path, key): the sound a
@@ -97,6 +97,7 @@ ENTITY_FLAGS = [
     ("kWaterSensitive", "LivingEntity.isSensitiveToWater(): water hurts it"),
     ("kWetByEyes", "its sounds are the wet ones while isUnderWater(), not isInWater()"),
     ("kUndead", "#undead"),
+    ("kKeepsAir", "its decreaseAirSupply gives back what it is given: under water it never loses its breath (IronGolem)"),
 ]
 
 
@@ -301,6 +302,9 @@ namespace proto::gen::damage {
             die(f"{c}.canFreeze: read it, then gen_damage")
         if method == "isSensitiveToWater" and declared[(c, method)] not in (["iconst_0", "ireturn"], ["iconst_1", "ireturn"]):
             die(f"{c}.isSensitiveToWater is no constant")
+        # (LivingEntity's draws by its oxygen_bonus: Game::breathe. Any other is "return currentSupply" or is read.)
+        if method == "decreaseAirSupply" and c != "LivingEntity" and declared[(c, method)] != ["iload_1", "ireturn"]:
+            die(f"{c}.decreaseAirSupply is its own and not 'return currentSupply': read it, then Game::breathe")
 
     flag = {name: 1 << i for i, (name, _) in enumerate(ENTITY_FLAGS)}
     fall_immune, breathes, undead = tagged("fall_damage_immune"), tagged("can_breathe_under_water"), tagged("undead")
@@ -326,6 +330,7 @@ namespace proto::gen::damage {
         sensitive = next(declared[(c, "isSensitiveToWater")] for c in chain if (c, "isSensitiveToWater") in declared)
         f |= flag["kWaterSensitive"] if sensitive[0] == "iconst_1" else 0
         f |= flag["kWetByEyes"] if hurt[2] or death[2] else 0
+        f |= flag["kKeepsAir"] if next(c for c in chain if (c, "decreaseAirSupply") in declared) != "LivingEntity" else 0
         rows[eid] = (name, (hurt[0], hurt[1], death[0], death[1], small, big, volume, int(air), pitch, f))
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")

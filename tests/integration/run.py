@@ -23412,6 +23412,175 @@ def a_snow_golem_melts_in_the_nether(srv: Server):
     assert health("o") == "4.0f"
 
 
+def _health_of(a: Client, tag: str) -> float:
+    return float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f"))
+
+
+@test()
+def an_iron_golem_goes_for_what_is_an_enemy_and_not_a_creeper(srv: Server):
+    """An iron golem is after what is an Enemy and no creeper (its NearestAttackableTargetGoal of Mob.class: "target
+    instanceof Enemy && !(target instanceof Creeper)") - a zombie, not a creeper beside it. Its blow (IronGolem.doHurtTarget)
+    comes once in twenty ticks, shown (event 4) and heard, and takes half its damage of fifteen and a whole draw below
+    fifteen more: 7.5 to 21.5 of what has no armor. What it hits it throws up, by 0.4 more than the hit does, as one that
+    resists nothing (one that resists it all stays where it was). An operator is told its goals as registerGoals adds
+    them."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    golem = _mob(a, "kIronGolem", f"summon iron_golem {x + 4} {y} {z} {{{NO_SPEED}}}")
+    _mob(a, "kCreeper", f"summon creeper {x + 8} {y} {z} {{{NO_SPEED}}}")
+    after_the_creeper = False
+    for _ in range(60):
+        step_game(a, 1)
+        after_the_creeper = after_the_creeper or "MeleeAttackGoal" in _running(a, golem)
+    told = a.debug_values[(golem.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+    assert [(priority, name) for priority, _, name in told] == [
+        (1, "MeleeAttackGoal"), (2, "MoveTowardsTargetGoal"), (2, "MoveBackToVillageGoal"), (4, "GolemRandomStrollInVillageGoal"),
+        (5, "OfferFlowerGoal"), (7, "LookAtPlayerGoal"), (8, "RandomLookAroundGoal")], told
+    assert not after_the_creeper
+    # An endermite (an Enemy, after nobody but a player) beside it that resists every throw and has a thousand to lose.
+    still = f'{{Health:1000f,Tags:["v"],attributes:[{{id:"minecraft:movement_speed",base:0d}},{{id:"minecraft:max_health",base:1000d}},'
+    _mob(a, "kEndermite", f'summon endermite {x + 5.6} {y} {z} {still}{{id:"minecraft:knockback_resistance",base:1d}}]}}')
+    marks, mark = len(a.sounds), len(a.entity_log)
+    blows, losses, had = [], [], 1000.0
+    for tick in range(1, 200):
+        step_game(a, 1)
+        if any(p == "entity_event" and eid == golem.id and d == 4 for p, eid, d in a.entity_log[mark:]):
+            blows.append(tick)
+            now = _health_of(a, "v")
+            losses.append(had - now)
+            had = now
+        mark = len(a.entity_log)
+        if len(blows) == 4:
+            break
+    assert len(blows) == 4 and [t - blows[0] for t in blows] == [0, 20, 40, 60], blows
+    assert all(7.5 <= loss <= 21.5 and loss - 7.5 == int(loss - 7.5) for loss in losses), losses
+    assert [snd[0] for snd in a.sounds[marks:]].count(mc.SOUND["kEntityIronGolemAttack"]) == 4, a.sounds[marks:]
+    assert _entity_tag(a, "@e[tag=v,limit=1]", "Pos[1]") == f"{float(y)}d"
+    run_command(a, "kill @e[tag=v]")
+    step_game(a, 22)
+    # ...and one that resists nothing: up by the hit's 0.4 less what its fall had and the golem's 0.4 - over a block.
+    _mob(a, "kEndermite", f'summon endermite {x + 5.6} {y} {z} {still}{{id:"minecraft:knockback_resistance",base:0d}}],OnGround:1b}}')
+    top, mark = float(y), len(a.entity_log)
+    for _ in range(60):
+        step_game(a, 1)
+        if any(p == "entity_event" and eid == golem.id and d == 4 for p, eid, d in a.entity_log[mark:]):
+            break
+    for _ in range(8):
+        step_game(a, 1)
+        top = max(top, float(_entity_tag(a, "@e[tag=v,limit=1]", "Pos[1]").rstrip("d")))
+    assert top > y + 1.2, top
+
+
+@test()
+def an_iron_golem_hurt_by_a_player_is_angry_unless_a_player_built_it(srv: Server):
+    """An iron golem a player hurts is after her and angry at her (HurtByTargetGoal; NeutralMob.updatePersistentAnger, in
+    IronGolem.aiStep) - unless a player built it (IronGolem.canAttack: "isPlayerCreated() && target.is(PLAYER)" is no).
+    Built of a T of iron and a pumpkin it is a player's (CarvedPumpkinBlock.trySpawnGolem): shown so (DATA_FLAGS_ID 1) and
+    so in its tag, "PlayerCreated" - a byte's worth of a number (256 is no)."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    fx, fz = math.floor(x), math.floor(z)
+    ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    alice = "[I; %d, %d, %d, %d]" % ints
+    run_command(a, "effect give @s resistance 1000 4 true")
+    change_mode(a, "gamemode survival")
+    wild = _mob(a, "kIronGolem", f'summon iron_golem {x + 2.5} {y} {z} {{{NO_SPEED},Tags:["w"]}}')
+    built = _mob(a, "kIronGolem", f'summon iron_golem {x - 2.5} {y} {z} {{{NO_SPEED},PlayerCreated:1b,Tags:["b"]}}')
+    assert mc.IRON_GOLEM_DATA["kFlags"] not in wild.data and _entity_tag(a, "@e[tag=w,limit=1]", "PlayerCreated") == "0b"
+    assert built.data[mc.IRON_GOLEM_DATA["kFlags"]] == (mc.SERIALIZER["kByte"], 1), built.data
+    step_game(a, 2)
+    for golem in (wild, built):
+        a.send("attack", varint(golem.id))
+        a.send("punch")
+        settle(a)
+    step_game(a, 30)
+    assert "MeleeAttackGoal" in _running(a, wild) and _entity_tag(a, "@e[tag=w,limit=1]", "angry_at") == alice
+    assert "MeleeAttackGoal" not in _running(a, built)
+    assert run_command(a, "data get entity @e[tag=b,limit=1] angry_at")["said"] == [
+        failure(tr("arguments.nbtpath.nothing_found", "angry_at"))]
+    assert _entity_tag(a, "@e[tag=b,limit=1]", "PlayerCreated") == "1b"
+    change_mode(a, "gamemode creative")
+    run_command(a, "kill @e[type=iron_golem]")
+    step_game(a, 22)
+    for said, created in (("256", False), ("2.5f", True)):
+        e = _mob(a, "kIronGolem", f'summon iron_golem {x} {y} {z + 6} {{{NO_SPEED},PlayerCreated:{said},Tags:["t"]}}')
+        assert (mc.IRON_GOLEM_DATA["kFlags"] in e.data) == created, (said, e.data)
+        assert _entity_tag(a, "@e[tag=t,limit=1]", "PlayerCreated") == ("1b" if created else "0b"), said
+        run_command(a, "kill @e[tag=t]")
+        step_game(a, 22)
+    run_command(a, f"fill {fx + 3} {int(y)} {fz + 4} {fx + 3} {int(y) + 1} {fz + 4} iron_block")
+    run_command(a, f"setblock {fx + 2} {int(y) + 1} {fz + 4} iron_block")
+    run_command(a, f"setblock {fx + 4} {int(y) + 1} {fz + 4} iron_block")
+    before = set(of_type(a, "kIronGolem"))
+    run_command(a, f"setblock {fx + 3} {int(y) + 2} {fz + 4} carved_pumpkin")
+    step_game(a, 1)
+    (made,) = set(of_type(a, "kIronGolem")) - before
+    assert a.entities[made].data[mc.IRON_GOLEM_DATA["kFlags"]] == (mc.SERIALIZER["kByte"], 1), a.entities[made].data
+    assert _entity_tag(a, "@e[type=iron_golem,limit=1]", "PlayerCreated") == "1b"
+
+
+@test()
+def an_iron_golem_cracks_and_an_ingot_mends_it(srv: Server):
+    """An iron golem is heard to crack (IronGolem.hurtServer: IRON_GOLEM_DAMAGE) as a hit takes its health below three
+    quarters, a half, a quarter of its hundred - not by one that leaves it as cracked as it was. An iron ingot mends it by
+    25 (IronGolem.mobInteract), heard, and is used up - by one who is not creative; one that is whole takes none. Under
+    water it never loses its breath (decreaseAirSupply: "return currentSupply")."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    golem = _mob(a, "kIronGolem", f'summon iron_golem {x + 3} {y} {z} {{{NO_SPEED},Tags:["g"]}}')
+    cracks = []
+    for blow in (20, 10, 25, 10, 15):
+        marks = len(a.sounds)
+        run_command(a, f"damage @e[tag=g,limit=1] {blow}")
+        step_game(a, 12)
+        cracks.append([snd[0] for snd in a.sounds[marks:]].count(mc.SOUND["kEntityIronGolemDamage"]))
+    assert cracks == [0, 1, 1, 0, 1] and _health_of(a, "g") == 20.0, (cracks, _health_of(a, "g"))
+    give(a, 36, I["kIronIngot"], 2)
+    hold(a, 0)
+    settle(a)
+    change_mode(a, "gamemode survival")
+    marks = len(a.sounds)
+    _use_on(a, golem, None)
+    step_game(a, 1)
+    assert _health_of(a, "g") == 45.0
+    assert [snd[0] for snd in a.sounds[marks:]].count(mc.SOUND["kEntityIronGolemRepair"]) == 1, a.sounds[marks:]
+    assert server_menu(a)[36][:2] == (I["kIronIngot"], 1)
+    run_command(a, "effect give @e[tag=g] instant_health 1 10 true")
+    step_game(a, 1)
+    assert _health_of(a, "g") == 100.0
+    marks = len(a.sounds)
+    _use_on(a, golem, None)
+    step_game(a, 1)
+    assert mc.SOUND["kEntityIronGolemRepair"] not in [snd[0] for snd in a.sounds[marks:]]
+    assert server_menu(a)[36][:2] == (I["kIronIngot"], 1)
+    change_mode(a, "gamemode creative")
+    fx, fz = math.floor(x) - 6, math.floor(z) - 6
+    run_command(a, f"fill {fx - 1} -61 {fz - 1} {fx + 1} -57 {fz + 1} water")
+    _mob(a, "kIronGolem", f'summon iron_golem {fx + 0.5} -61 {fz + 0.5} {{{NO_SPEED},Tags:["u"]}}')
+    step_game(a, 40)
+    assert _entity_tag(a, "@e[tag=u,limit=1]", "Air") == "300s" and _health_of(a, "u") == 100.0
+
+
+@test()
+def an_iron_golem_strolls_where_no_village_is(srv: Server):
+    """Where no village is, an iron golem strolls all the same - GolemRandomStrollInVillageGoal goes anywhere when no
+    villager wants a golem and no section about it is a village's - and never goes back to one (MoveBackToVillageGoal:
+    every section is as far from a village, and it finds none nearer)."""
+    a = monster_start(srv, night=False)
+    x, y, z = SPAWN
+    golem = _mob(a, "kIronGolem", f"summon iron_golem {x + 3} {y} {z}")
+    started = {"GolemRandomStrollInVillageGoal": 0, "MoveBackToVillageGoal": 0}
+    was = []
+    for _ in range(80):
+        step_game(a, 20)
+        now = _running(a, golem)
+        for goal in started:
+            started[goal] += goal in now and goal not in was
+        was = now
+    assert started["GolemRandomStrollInVillageGoal"] > 0 and started["MoveBackToVillageGoal"] == 0, started
+    assert _flat_distance(golem, x + 3, z) > 1.0, golem.pos
+
+
 @test()
 def a_small_fireball_sets_fire_to_what_it_hits(srv: Server):
     """A small fireball flies faster every tick by its power - told with its velocity, the two in one bundle - and
@@ -23584,7 +23753,8 @@ def monsters_are_kept():
     """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
     charge and fuse, the bow a skeleton holds - and with it its bow goal - and the chances it drops what it holds by, a
     husk that is becoming a zombie and a skeleton a stray, a bogged that was shorn, how long an endermite has lived,
-    whom a zombified piglin - and a polar bear - is angry at and until when - and a snow golem without its pumpkin."""
+    whom a zombified piglin - and a polar bear - is angry at and until when - and a snow golem without its pumpkin, an
+    iron golem a player built and whom it is angry at."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -23621,11 +23791,16 @@ def monsters_are_kept():
         # ...and a polar bear (an animal: its anger is NeutralMob's all the same).
         run_command(a, f'summon polar_bear {x - 3} {y} {z - 3} {{{NO_SPEED},PersistenceRequired:1b,AngerTime:6000,'
                        'angry_at:[I;1,2,3,4],Tags:["pb"]}')
+        # ...an iron golem a player built, angry at somebody - one that does not think: one that does is after the
+        # monsters about it, and angry at them.
+        run_command(a, f'summon iron_golem {x + 6} {y} {z - 6} {{NoAI:1b,PlayerCreated:1b,AngerTime:6000,'
+                       'angry_at:[I;5,6,7,8],Tags:["i"]}')
         step_game(a, 5)
         until = _entity_tag(a, "@e[tag=p,limit=1]", "anger_end_time")
         assert until.endswith("L") and until != "-1L", until
         bear_until = _entity_tag(a, "@e[tag=pb,limit=1]", "anger_end_time")
         assert bear_until.endswith("L") and bear_until != "-1L", bear_until
+        golem_until = _entity_tag(a, "@e[tag=i,limit=1]", "anger_end_time")
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
 
@@ -23666,6 +23841,11 @@ def monsters_are_kept():
         (golem,) = of_type(c, "kSnowGolem").values()
         assert golem.data[mc.SNOW_GOLEM_DATA["kPumpkin"]] == (mc.SERIALIZER["kByte"], 0), golem.data
         assert _entity_tag(c, "@e[tag=w,limit=1]", "Pumpkin") == "0b"
+        (iron,) = of_type(c, "kIronGolem").values()
+        assert iron.data[mc.IRON_GOLEM_DATA["kFlags"]] == (mc.SERIALIZER["kByte"], 1), iron.data
+        assert _entity_tag(c, "@e[tag=i,limit=1]", "PlayerCreated") == "1b"
+        assert _entity_tag(c, "@e[tag=i,limit=1]", "angry_at") == "[I; 5, 6, 7, 8]"
+        assert _entity_tag(c, "@e[tag=i,limit=1]", "anger_end_time") == golem_until
         step_game(c, 3)
         assert [_entity_tag(c, "@e[tag=s,limit=1]", f"drop_chances.{slot}") for slot in ("mainhand", "head")] == ["2.0f", "0.0f"]
         none = run_command(c, "data get entity @e[tag=s,limit=1] drop_chances.feet")["said"]

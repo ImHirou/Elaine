@@ -198,6 +198,21 @@ void Game::end_mind(u32 slot) {
 
 // ---------------------------------------------------------------------------- what a mind reads of its mob
 
+// Mob.getMaxFallDistance: getComfortableFallDistance(0) - "Mth.floor(0 + 3.0f)" - of one that has no target;
+// after one it takes a fall that leaves it a third of its health, less by the difficulty - a creeper, one
+// that leaves it a point.
+i32 Game::max_fall_of(u32 slot, u32 row) const {
+    const ai::Mind* m = mind_of(slot);
+    if (LIKELY(!m || !(m->target != 0 || (m->bits & ai::kHasBrain)) || target_of(row, *m) == kNone)) return 3;
+    const float health_now = health(row);
+    if (mobs::kMobs[mobs::kMobOf[ents_.type[row]]].fall == mobs::kFallCreeper)
+        return static_cast<i32>(std::floor(health_now - 1.0f + 3.0f));
+    i32 sacrifice = static_cast<i32>(health_now - max_health(row) * 0.33f);
+    sacrifice -= (3 - static_cast<i32>(difficulty_)) * 4;
+    if (sacrifice < 0) sacrifice = 0;
+    return static_cast<i32>(std::floor(static_cast<float>(sacrifice) + 3.0f));
+}
+
 ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     const Mover& mv = movers_[slot];
     const u32 type = ents_.type[row];
@@ -212,22 +227,7 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.on_ground = mv.body.on_ground;
     s.in_water = mv.body.in_water;
     s.in_lava = !mv.body.first_tick && mv.body.lava_height > 0;  // Entity.isInLava
-    // Mob.getMaxFallDistance: getComfortableFallDistance(0) - "Mth.floor(0 + 3.0f)" - of one that has no target;
-    // after one it takes a fall that leaves it a third of its health, less by the difficulty - a creeper, one
-    // that leaves it a point.
-    s.max_fall = 3;
-    if (const ai::Mind* m = mind_of(slot);
-        UNLIKELY(m && (m->target != 0 || (m->bits & ai::kHasBrain))) && target_of(row, *m) != kNone) {
-        const float health_now = health(row);
-        if (mob.fall == mobs::kFallCreeper) {
-            s.max_fall = static_cast<i32>(std::floor(health_now - 1.0f + 3.0f));
-        } else {
-            i32 sacrifice = static_cast<i32>(health_now - max_health(row) * 0.33f);
-            sacrifice -= (3 - static_cast<i32>(difficulty_)) * 4;
-            if (sacrifice < 0) sacrifice = 0;
-            s.max_fall = static_cast<i32>(std::floor(static_cast<float>(sacrifice) + 3.0f));
-        }
-    }
+    s.max_fall = max_fall_of(slot, row);
     s.malus = mobs::kMalus[mobs::kMalusRow[type]];
     // CollisionContext.of(mob), of what a block asks of it (phys: who_of).
     s.who.somebody = true;
@@ -302,8 +302,12 @@ void Game::think(MobTick& t) {
     const u64 tick_count = entity_tick_ - movers_[t.slot].born + 1;
     const bool looks = ((tick_count + static_cast<u64>(t.slot + 1)) & 1) == 0 || tick_count <= 1;
     const Layout& lay = layout();
+    const u64 target_before = m.target;
     for (const u32 sel : {1u, 0u}) {
         const u32 first = sel ? t.type.targets : t.type.goals, count = sel ? t.type.target_count : t.type.goal_count;
+        // A target taken in this tick is one the goals' paths of this tick know of (getMaxFallDistance is asked
+        // when a path is made): a golem that finds one jumps off a drop of five to it at once.
+        if (sel == 0 && UNLIKELY(m.target != target_before)) t.self.max_fall = max_fall_of(t.slot, t.row);
         if (count == 0) continue;
         Host host{t, first, sel ? 0u : m.absent};
         const std::span<const ai::SelectorRow> rows{lay.rows + first, count};
@@ -369,7 +373,8 @@ bool Game::think_at_rest(u32 slot) {
     // stands in, a creeper's fuse, the sun (mob_before, mob_after).
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes;
     const bool monster = (classes & mobs::kClassMonster) != 0;
-    const bool after = (classes & (mobs::kClassMonster | mobs::kClassSnowGolem)) != 0;  // (a snow golem's: its snow)
+    // (a snow golem's: its snow; an iron golem's: its anger)
+    const bool after = (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem)) != 0;
     u32 at = row;
     if (UNLIKELY(monster) && !mob_before(slot, at, m)) return false;
     ambient_sound(at, m);
@@ -818,8 +823,12 @@ void Game::tell_minds() {
 
 // Mob.canAttack(target), with LivingEntity's and what it asks of its target (canBeSeenAsEnemy): no ghast, no
 // player while the game is peaceful or who cannot be hurt (Player.canBeSeenAsEnemy: its abilities), nothing a tag
-// made invulnerable, no spectator, nothing dead.
-bool Game::can_attack(u32, u32 target) const {
+// made invulnerable, no spectator, nothing dead. IronGolem.canAttack, before it: "if (isPlayerCreated() &&
+// target.is(EntityType.PLAYER)) return false; if (target.is(EntityType.CREEPER)) return false".
+bool Game::can_attack(u32 row, u32 target) const {
+    if (UNLIKELY(ents_.type[row] == entity_type::kIronGolem) &&
+        ((target < players_.size() && player_created(row)) || ents_.type[target] == entity_type::kCreeper))
+        return false;
     if (ents_.type[target] == entity_type::kGhast) return false;
     if (target < players_.size()) {
         if (difficulty_ == Difficulty::kPeaceful) return false;
@@ -926,7 +935,8 @@ void Game::perform_ranged_attack(MobTick& t, u32 target, float power) {
 // (What it holds does not wear: ItemStack.postHurtEnemy is a player's.)
 bool Game::mob_attack(MobTick& t, u32 target) {
     if (t.type.classes & mobs::kClassCreeper) return true;  // Creeper.doHurtTarget: "return true" - its blow is its blast
-    if (t.type.classes & mobs::kClassZoglin) return zoglin_attack(t, target);  // (its own: server/mobs/mob_hoglins.cpp)
+    if (t.type.classes & mobs::kClassZoglin) return zoglin_attack(t, target);         // (its own: server/mobs/mob_hoglins.cpp)
+    if (t.type.classes & mobs::kClassIronGolem) return iron_golem_attack(t, target);  // (its own: mob_iron_golem.cpp)
     const u32 slot = t.slot;
     const entity::Handle victim = ents_.handle(target);
     float damage = static_cast<float>(ents_.attrs.value(slot, attr::kAttackDamage));

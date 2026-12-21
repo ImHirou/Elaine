@@ -1554,6 +1554,26 @@ TEST(Tracker, APolarBearIsShownStanding) {
     EXPECT_TRUE(w.view(b, up).data.empty());
 }
 
+TEST(Tracker, AnIronGolemIsShownBuiltByAPlayer) {
+    // IronGolem.DATA_FLAGS_ID is a byte made with 0: one a player built is shown 1 - to who sees it, and to who comes
+    // to see it - and one that is not is told nothing.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 wild = w.add(et::kIronGolem, 2, 64, 2), built = w.add(et::kIronGolem, 5, 64, 2);
+    w.tick();
+    EXPECT_TRUE(w.view(a, wild).data.empty());
+    EXPECT_TRUE(w.view(a, built).data.empty());
+    w.store.set_monster(built, cold::kPlayerCreated, true, ed::iron_golem::kFlags);
+    w.tick();
+    EXPECT_EQ(w.view(a, built).data, (std::map<u32, double>{{ed::iron_golem::kFlags, 1.0}}));
+    EXPECT_TRUE(w.view(a, wild).data.empty());
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_EQ(w.view(b, built).data, (std::map<u32, double>{{ed::iron_golem::kFlags, 1.0}}));
+}
+
 TEST(Tracker, AnEndermanIsShownWithItsBlock) {
     // Enderman.DATA_CARRY_STATE is an OPTIONAL_BLOCK_STATE - a VarInt: the state's id, nought for none - and
     // DATA_CREEPY and DATA_STARED_AT are booleans: told when they change, and to who comes to see it.
