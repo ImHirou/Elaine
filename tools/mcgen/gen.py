@@ -1921,26 +1921,13 @@ inline constexpr unsigned char kFlowFace[kFlowTuples][6] = {
             die(f"unknown sound event {name}")
         return sound_ids[name]
 
-    # What a bed is for where it stands: the BedRule of the environment attribute its class names. An
-    # attribute's value may come from the dimension, a biome or a timeline: here it is the overworld's,
-    # and nothing else may speak of it.
     overworld_attributes = json.loads(vanilla.zip.read("data/minecraft/dimension_type/overworld.json"))["attributes"]
-    for path in vanilla.names:
-        if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"bed_rule" in vanilla.zip.read(path):
-            die(f"{path} changes a bed rule: a bed's rule is one for the whole overworld here (BlockInfo::alt)")
-    bed_rule_values = ["always", "when_dark", "never"]
 
+    # What a bed is for where it stands is the BedRule of the environment attribute its class names - which is the
+    # block's (bed_rule::kStraw), and what that rule says is its dimension's (dimension::Type::bed_rules).
     def bed_alt(name: str, gb: dict) -> list:
-        attribute, height = gen_game.BED_RULES[gb["class"][0]]
-        rule = dict(overworld_attributes[attribute])
-        sleep, spawn = bed_rule_values.index(rule.pop("can_sleep")), bed_rule_values.index(rule.pop("can_set_spawn"))
-        bits = sleep | spawn << 2 | (16 if rule.pop("destroy_on_use", False) else 0) | (32 if rule.pop("destroy_on_leave", False) else 0)
-        if bits & 16:
-            die(f"{name}: a click destroys it in the overworld (destroy_on_use: BedBlock's explodes) - server/beds.cpp has no such bed")
-        message = rule.pop("error_message", None)
-        if rule or message not in (None, {"translate": "block.minecraft.bed.no_sleep"}):
-            die(f"{name}: its bed rule has {sorted(rule)} or another error message than server/beds.cpp knows")
-        bits |= 64 if message else 0
+        attribute, height, destroyed = gen_game.BED_RULES[gb["class"][0]]
+        bits = BED_RULE_ATTRIBUTES.index(attribute) | (2 if destroyed == "blast" else 0)
         # AbstractBedBlock.getSleepHeight: the top of the shape. One height a block, in sixteenths.
         shapes, outline = game["states"]["shapes"], game["states"]["columns"]["outline_shape"]
         tops = {"head": set(), "foot": set()}
@@ -1993,7 +1980,8 @@ struct BlockInfo {
                                 // kBrushable: [0] the block it is once it is brushed out, [1] the sound of a brush on it,
                                 //   [2] of the last stroke (which nothing plays: BrushableBlock.getBrushCompletedSound)
                                 // kCampfire: [0] what a tick in it takes of what lives (fireDamage)
-                                // kBed: [0] its BedRule where it stands (bed_rule::*), [1] how high one lies in it, in
+                                // kBed: [0] which BedRule of its dimension's is its, and what its class does where that
+                                //   destroys it (bed_rule::kStraw, kBlasts), [1] how high one lies in it, in
                                 //   sixteenths of a block (getSleepHeight), [2] the level event its breaking is seen by
     unsigned short next_stage;  // WeatheringCopper.getNext() of a block that weathers: the first state of the block it
                                 // becomes, with the properties it has (+ state - first_state); 0: it does not
@@ -2023,8 +2011,8 @@ struct ItemInfo {
 inline constexpr unsigned short kNoBlock = 0xFFFF;
 inline constexpr unsigned short kOpensByHand = 1;  // BlockSetType.canOpenByHand
 inline constexpr unsigned short kOpensByWind = 2;  // BlockSetType.canOpenByWindCharge
-// BedRule, as BlockInfo::alt[0] of a bed has it: when one may sleep in it and when it becomes the
-// place its sleeper comes back to (BedRule.Rule, two bits each), and what becomes of it.
+// BedRule, as dimension::Type::bed_rules has it (a dimension's): when one may sleep in it and when it
+// becomes the place its sleeper comes back to (BedRule.Rule, two bits each), and what becomes of it.
 namespace bed_rule {
 inline constexpr unsigned short kAlways = 0, kWhenDark = 1, kNever = 2;  // BedRule.Rule
 inline constexpr unsigned short kSleepMask = 3;        // can_sleep
@@ -2032,6 +2020,11 @@ inline constexpr unsigned short kSpawnShift = 2;       // can_set_spawn, above i
 inline constexpr unsigned short kDestroyOnUse = 16;    // destroy_on_use: a click destroys it (BedBlock: and explodes)
 inline constexpr unsigned short kDestroyOnLeave = 32;  // destroy_on_leave: gone when its sleeper rises
 inline constexpr unsigned short kErrorMessage = 64;    // error_message: block.minecraft.bed.no_sleep
+// BlockInfo::alt[0] of a bed: which of the two rules is its (getBedEnvironmentAttribute), and what its
+// class does where that rule destroys it.
+inline constexpr unsigned short kStraw = 1;   // gameplay/straw_bed_rule, bed_rules[1]; else gameplay/bed_rule, [0]
+inline constexpr unsigned short kBlasts = 2;  // BedBlock: destroyOnUse blows up, destroyOnLeave is nothing; else
+                                              // StrawBedBlock: both are destroyBed - heard, and gone
 }  // namespace bed_rule
 inline constexpr unsigned char kNoBlockEntity = 0xFF;
 inline constexpr unsigned char kNoEquipSlot = 0xFF;
@@ -2915,6 +2908,22 @@ namespace proto::gen {
     return files
 
 
+# EnvironmentAttributes.BED_RULE and STRAW_BED_RULE, in the order of dimension::Type::bed_rules (bed_rule::kStraw).
+BED_RULE_ATTRIBUTES = ("minecraft:gameplay/bed_rule", "minecraft:gameplay/straw_bed_rule")
+
+
+def bed_rule_bits(where: str, rule: dict) -> int:
+    """A BedRule as its codec writes it, in the bits of bed_rule::*."""
+    values = ["always", "when_dark", "never"]  # BedRule.Rule
+    rule = dict(rule)
+    sleep, spawn = values.index(rule.pop("can_sleep")), values.index(rule.pop("can_set_spawn"))
+    bits = sleep | spawn << 2 | (16 if rule.pop("destroy_on_use", False) else 0) | (32 if rule.pop("destroy_on_leave", False) else 0)
+    message = rule.pop("error_message", None)
+    if rule or message not in (None, {"translate": "block.minecraft.bed.no_sleep"}):
+        die(f"{where}: its bed rule has {sorted(rule)} or another error message than server/beds.cpp knows")
+    return bits | (64 if message else 0)
+
+
 def emit_dimension_types(v: dict, regs: list[tuple[str, list[str]]], vanilla: "VanillaData") -> str:
     entries = dict(regs)["dimension_type"]
     out = [HEADER.format(id=v["id"], proto=v["protocol_version"]), """
@@ -2935,6 +2944,9 @@ struct Type {
     // DimensionType.logicalHeight: how far up a portal may be built and a chorus fruit may take one
     // (PortalForcer.createPortal: "level.getMinY() + level.getLogicalHeight() - 1")
     int logical_height;
+    // EnvironmentAttributes.BED_RULE and STRAW_BED_RULE: what a bed is for here (bed_rule::*; which of the two a
+    // bed's is, its BlockInfo::alt[0] says)
+    unsigned short bed_rules[2];
 };
 
 """]
@@ -2942,6 +2954,9 @@ struct Type {
         if path.startswith("data/minecraft/worldgen/biome/") and path.endswith(".json") and any(
                 key in vanilla.zip.read(path) for key in (b"gameplay/fast_lava", b"gameplay/water_evaporates")):
             die(f"{path}: a biome says how lava flows or whether water stays - Type's two flags are a dimension's")
+        # (An attribute's value may come from the dimension, a biome or a timeline: a bed's is the dimension's here.)
+        if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"bed_rule" in vanilla.zip.read(path):
+            die(f"{path} changes a bed rule: a bed's rule is its dimension's here (dimension::Type::bed_rules)")
     out.append(f"inline constexpr Type kTypes[{len(entries)}] = {{\n")
     for name in entries:
         j = json.loads(vanilla.zip.read(f"data/minecraft/dimension_type/{name.split(':', 1)[1]}.json"))
@@ -2958,8 +2973,12 @@ struct Type {
         logical = j["logical_height"]
         if not isinstance(logical, int) or not 0 <= logical <= j["height"]:  # ("logical_height cannot be higher than height")
             die(f"{name}: logical_height is {logical!r}")
+        attributes = j.get("attributes", {})
+        if any(key not in attributes for key in BED_RULE_ATTRIBUTES):
+            die(f"{name}: says nothing of a bed rule - the attribute's default is not read here")
+        beds = ", ".join(str(bed_rule_bits(f"{name} {key}", attributes[key])) for key in BED_RULE_ATTRIBUTES)
         out.append(f"    {{{j['min_y']}, {j['height']}, {str(j['has_skylight']).lower()}, {str(j['has_ceiling']).lower()}, "
-                   f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}, {logical}}},  // {name}\n")
+                   f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}, {logical}, {{{beds}}}}},  // {name}\n")
     out.append("};\n\n}  // namespace proto::gen::dimension\n")
     return "".join(out)
 

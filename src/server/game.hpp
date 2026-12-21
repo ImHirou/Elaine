@@ -2672,6 +2672,9 @@ class Game {
                                         world::BlockState neighbour);
     void bed_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
     bool bed_rule_allows(u32 rule) const;
+    u32 bed_rule(const world::BlockInfo& info) const;
+    void destroy_bed(proto::BlockPos pos);
+    void destroy_bed_on_use(proto::BlockPos head, world::BlockState state);
     const char* start_sleep_in_bed(u32 pi, proto::BlockPos head, world::BlockState state);
     bool start_sleeping(u32 pi, proto::BlockPos head);
     void stop_sleep_in_bed(u32 pi, bool forceful, bool update_list);
@@ -2868,6 +2871,7 @@ class Game {
         // What blows up lives, and is its own cause (Explosion.getIndirectSourceEntity of a LivingEntity: itself): the
         // damage is a player_explosion, by it (DamageSources.explosion(direct, causing)) - a creeper's.
         bool by_source = false;
+        bool from_centre = false;  // its damage comes from the centre (DamageSources.badRespawnPointExplosion(boomPos))
     };
     static Blast tnt_blast();
     void explode(double x, double y, double z, float radius, u32 source = kNone, const Blast* how = nullptr);

@@ -898,9 +898,10 @@ PORTED_BLOCKS = {
         "triggerEvent", "animateTick"}),
 }
 # AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
-# BedRule - the bed asks where it stands (there is one dimension here: the overworld's value) - and
+# BedRule - the bed asks where it stands (its dimension's value: dimension::Type::bed_rules) - and
 # getSleepHeight: the top of the state's own shape, or (StrawBedBlock) of the foot's whichever
-# half is asked.
+# half is asked - and what its destroyOnUse and destroyOnLeave do: "blast", BedBlock's (it blows up;
+# leaving does nothing), or "gone", StrawBedBlock's (destroyBed, both).
 # CropBlock, by class: getMaxAge(), whether its randomTick draws one in three before it does anything
 # (BeetrootBlock, TorchflowerCropBlock: "if (random.nextInt(3) != 0) super.randomTick"), and the
 # block getStateForAge(max) is where that is not a state of its own (the torchflower, whose crop
@@ -913,7 +914,8 @@ GROWING = {"KelpBlock": ("KelpPlantBlock", "water"), "TwistingVinesBlock": ("Twi
            "WeepingVinesBlock": ("WeepingVinesPlantBlock", "air"), "CaveVinesBlock": ("CaveVinesPlantBlock", "air")}
 CROPS = {"CropBlock": (7, False, None, 0), "CarrotBlock": (7, False, None, 0), "PotatoBlock": (7, False, None, 0),
          "BeetrootBlock": (3, True, None, 0x200), "TorchflowerCropBlock": (2, True, "minecraft:torchflower", 0x400)}
-BED_RULES = {"BedBlock": ("minecraft:gameplay/bed_rule", "own"), "StrawBedBlock": ("minecraft:gameplay/straw_bed_rule", "foot")}
+BED_RULES = {"BedBlock": ("minecraft:gameplay/bed_rule", "own", "blast"),
+             "StrawBedBlock": ("minecraft:gameplay/straw_bed_rule", "foot", "gone")}
 # The classes whose onExplosionHit is ported: an explosion that triggers blocks (a burst of wind)
 # opens and shuts them (Game::explosion_hit); any other takes them like every block.
 EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock", "AbstractCandleBlock", "LeverBlock", "ButtonBlock",

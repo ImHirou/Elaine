@@ -3,23 +3,25 @@
 // side by side, the foot where the bed is placed and the head beyond it, the way its player looked.
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
-//   AbstractBedBlock (getStateForPlacement, setPlacedBy, updateShape, playerWillDestroy)
+//   AbstractBedBlock (getStateForPlacement, setPlacedBy, updateShape, playerWillDestroy, useWithoutItem),
+//   BedBlock and StrawBedBlock (destroyOnUse, destroyOnLeave)
 //
 // What a bed is for is not its class's but its BedRule's - the value of an environment attribute
-// where it stands, which the generator reads for the overworld (BlockInfo::alt[0], bed_rule::*):
-// a coloured bed is slept in when it is dark and is where its sleeper comes back to; one of straw
-// is slept in when it is dark and is gone when its sleeper rises.
+// where it stands, which is its dimension's (dimension::Type::bed_rules; which of the two its class
+// asks, BlockInfo::alt[0] says): in the overworld a coloured bed is slept in when it is dark and is
+// where its sleeper comes back to, and one of straw is slept in when it is dark and is gone when
+// its sleeper rises; in the nether and the end a click destroys either - a coloured one blows up.
 //
 // In 26.x a bed has no block entity: its colour is its block.
 //
 // What is NOT here:
-//   * the bed that explodes (destroy_on_use: the rule of the nether and the end - there is one dimension);
 //   * a villager in a bed (kickVillagerOutOfBed), a piston (PushReaction.POPPED);
 //   * the statistics of it (time_since_rest: no phantom comes for who does not sleep), the advancement.
 #include <cmath>
 #include <limits>
 
 #include "phys/mth.hpp"
+#include "server/dimensions.hpp"
 #include "server/game.hpp"
 #include "text/text.hpp"
 
@@ -116,6 +118,35 @@ bool Game::bed_rule_allows(u32 rule) const {
     return rule == gen::bed_rule::kAlways || (rule == gen::bed_rule::kWhenDark && sky_darken_ >= 4);
 }
 
+// AbstractBedBlock.getBedRule: the value, where the bed stands, of the environment attribute its class
+// names - this game's dimension's (no biome and no timeline says anything of it: mcgen looks).
+u32 Game::bed_rule(const BlockInfo& info) const {
+    return type_of(kDimensions[dimension_]).bed_rules[info.alt[0] & gen::bed_rule::kStraw];
+}
+
+// StrawBedBlock.destroyBed: heard, and gone - "setBlockAndUpdate(pos, AIR)", the other half with it.
+void Game::destroy_bed(BlockPos pos) {
+    play_sound(gen::sound::kBlockStrawBedBreakLeave, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+    set_block(pos, world::kAir);
+}
+
+// destroyOnUse, of the head. BedBlock's: the head is taken away (Level.removeBlock - its foot breaks by its
+// shape), then the foot, if it is a bed still, and it blows up at the middle of where the head was:
+// "level.explode(null, damageSources().badRespawnPointExplosion(boomPos), null, boomPos, 5.0F, true,
+// ExplosionInteraction.BLOCK)". StrawBedBlock's is destroyBed.
+void Game::destroy_bed_on_use(BlockPos head, BlockState state) {
+    const BlockInfo& info = world::block_info_of(state);
+    if (!(info.alt[0] & gen::bed_rule::kBlasts)) return destroy_bed(head);
+    remove_block(head);
+    const BlockPos foot = step(head, world::opposite(bed_facing(state, info)));
+    if (world::block_of(state_for_client(foot)) == world::block_of(state)) remove_block(foot);
+    Blast blast = tnt_blast();
+    blast.damage_type = gen::damage::kBadRespawnPoint;
+    blast.from_centre = true;
+    blast.fire = true;
+    explode(head.x + 0.5, head.y + 0.5, head.z + 0.5, 5.0f, kNone, &blast);
+}
+
 // AbstractBedBlock.useWithoutItem: a click on either half is a click on the head.
 Game::Used Game::use_bed(u32 pi, BlockPos pos, BlockState state, u32 hand) {
     if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
@@ -126,7 +157,13 @@ Game::Used Game::use_bed(u32 pi, BlockPos pos, BlockState state, u32 hand) {
         pos = step(pos, bed_facing(state, info));
         state = other;
     }
-    // (destroy_on_use - the bed that explodes - is no rule of the overworld's: the generator looks.)
+    // Where its rule says a click destroys it (the nether's, the end's): what it says first, if it has a message.
+    if (const u32 rule = bed_rule(info); rule & gen::bed_rule::kDestroyOnUse) {
+        if (rule & gen::bed_rule::kErrorMessage)
+            system_message(pi, text::Text::translatable("block.minecraft.bed.no_sleep"), true);
+        destroy_bed_on_use(pos, state);
+        return Used::kSuccessServer;
+    }
     if (bed_occupied(state, info)) {  // (kickVillagerOutOfBed: there is none to kick)
         system_message(pi, text::Text::translatable("block.minecraft.bed.occupied"), true);
         return Used::kSuccessServer;
@@ -143,7 +180,7 @@ const char* Game::start_sleep_in_bed(u32 pi, BlockPos head, BlockState state) {
     const BlockInfo& info = world::block_info_of(state);
     const u32 back = world::opposite(bed_facing(state, info));
     if (sleeping(pi) || p.dead || !alive(pi)) return nullptr;  // OTHER_PROBLEM
-    const u32 rule = info.alt[0];
+    const u32 rule = bed_rule(info);
     const bool can_sleep = bed_rule_allows(rule & gen::bed_rule::kSleepMask);
     const bool can_set_spawn = bed_rule_allows((rule >> gen::bed_rule::kSpawnShift) & gen::bed_rule::kSleepMask);
     // bedInRange: within three blocks, and two up or down, of the middle of either half's floor.
@@ -221,13 +258,9 @@ void Game::stop_sleep_in_bed(u32 pi, bool forceful, bool update_list) {
     if (const BlockInfo& info = world::block_info_of(state); info.kind == block_kind::kBed) {
         const u32 facing = bed_facing(state, info);
         if (bed_occupied(state, info)) set_block(bed, static_cast<BlockState>(state + props::bed::kOccupiedStride));
-        // AbstractBedBlock.onStopSleeping -> StrawBedBlock.destroyBed: heard, and gone - the foot
-        // with the head, neither leaving anything.
-        if (info.alt[0] & gen::bed_rule::kDestroyOnLeave) {
-            play_sound(gen::sound::kBlockStrawBedBreakLeave, cb::Sound::kSourceBlocks, bed.x + 0.5, bed.y + 0.5, bed.z + 0.5,
-                       1.0f, 1.0f);
-            set_block(bed, world::kAir);
-        }
+        // AbstractBedBlock.onStopSleeping -> destroyOnLeave: StrawBedBlock's is destroyBed - the foot goes
+        // with the head, neither leaving anything; BedBlock's is nothing.
+        if ((bed_rule(info) & gen::bed_rule::kDestroyOnLeave) && !(info.alt[0] & gen::bed_rule::kBlasts)) destroy_bed(bed);
         double stand[3];
         if (!find_stand_up_position(bed, facing, ents_.yaw[pi], stand)) {
             stand[0] = static_cast<double>(bed.x) + 0.5;
@@ -259,7 +292,7 @@ void Game::tick_sleep(u32 pi) {
     // getInBlockState: the block it lies in, which is the head of its bed.
     const BlockState in = state_for_client({floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])});
     if (const BlockInfo& info = world::block_info_of(in);
-        info.kind == block_kind::kBed && !bed_rule_allows(info.alt[0] & gen::bed_rule::kSleepMask)) {
+        info.kind == block_kind::kBed && !bed_rule_allows(bed_rule(info) & gen::bed_rule::kSleepMask)) {
         stop_sleep_in_bed(pi, false, true);
         return;
     }
@@ -366,7 +399,7 @@ bool Game::find_respawn_place(const Player::Respawn& r, double out[3], float& ya
     const BlockState state = state_for_client(r.pos);
     const BlockInfo& info = world::block_info_of(state);
     if (info.kind == block_kind::kBed &&
-        bed_rule_allows((info.alt[0] >> gen::bed_rule::kSpawnShift) & gen::bed_rule::kSleepMask)) {
+        bed_rule_allows((bed_rule(info) >> gen::bed_rule::kSpawnShift) & gen::bed_rule::kSleepMask)) {
         if (!find_stand_up_position(r.pos, bed_facing(state, info), r.yaw, out)) return false;
         yaw = look_at_yaw(out, r.pos);
         pitch = 0.0f;

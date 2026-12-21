@@ -184,6 +184,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     entity::DamageSource blast = entity::damage_of(kind.damage_type == kNone ? gen::damage::kExplosion : kind.damage_type);
     blast.direct = source == kNone ? entity::kNoEntity : source;
     if (kind.by_source && source != kNone) blast.type = gen::damage::kPlayerExplosion, blast.cause = source;
+    if (kind.from_centre) blast.has_position = true, blast.pos[0] = x, blast.pos[1] = y, blast.pos[2] = z;
     // What lives is hurt when everything has been thrown: a hit may drop things, and what an
     // explosion finds is what was there when it began (the list of Level.getEntities).
     auto& struck = blast_struck_;

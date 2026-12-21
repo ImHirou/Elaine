@@ -5104,6 +5104,54 @@ def beds(srv: Server):
 
 
 @test(gamemode="survival")
+def a_bed_blows_up_in_the_nether_and_the_end(srv: Server):
+    """What a bed is for is its dimension's BedRule (dimension_type/*.json, gameplay/bed_rule): in the nether and in the
+    end a click on either half destroys it (destroy_on_use). A bed of straw in the nether is heard and is gone, both
+    halves, and nothing blows up; a coloured one's head and foot are gone and it blows up at the middle of where the head
+    was - one explosion of power 5, which leaves fire on the obsidian around and hurts whoever clicked as
+    bad_respawn_point from that place. Neither tells anything in the chat: no place to come back to is set, and
+    nobody is told it is no time to sleep. (A vanilla server's: tools/vanilla/command_probe.py, section bed_rule.)"""
+    a = srv.client()
+    ja = join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    ida = ja["login"]["entity_id"]
+    run_command(a, "effect give @s minecraft:resistance infinite 3 true")     # (a fifth of each blast: she lives on)
+    head, foot, centre = (8, 70, 9), (8, 70, 8), (8.5, 70.5, 9.5)
+    seq = 0
+
+    def bed_at(block: str) -> None:
+        run_command(a, f"setblock {foot[0]} {foot[1]} {foot[2]} {block}[facing=south]")
+        run_command(a, f"setblock {head[0]} {head[1]} {head[2]} {block}[facing=south,part=head]")
+
+    for dimension in ("the_nether", "the_end"):
+        cross_over(a, f"execute in minecraft:{dimension} run tp @s 8.5 70 4.5 0 0")
+        a.send("player_loaded")
+        settle(a)
+        run_command(a, "fill 0 69 0 16 69 16 minecraft:obsidian")
+        if dimension == "the_nether":
+            bed_at("straw_bed")
+            sounds, booms, chat = len(a.sounds), len(a.explosions), len(a.chat)
+            seq += 1
+            click(a, head, 1, seq=seq, cursor=(0.5, 0.5, 0.5))
+            got = collect(a)
+            assert shows(got, {head: AIR, foot: AIR}), got
+            assert [s[:3] for s in a.sounds[sounds:]] == [(mc.SOUND["kBlockStrawBedBreakLeave"], 4, centre)], a.sounds[sounds:]
+            assert len(a.explosions) == booms and a.chat[chat:] == [], (a.explosions[booms:], a.chat[chat:])
+        bed_at("red_bed")
+        booms, hits, health, chat = len(a.explosions), len(a.damage_events), a.health, len(a.chat)
+        seq += 1
+        click(a, foot, 1, seq=seq, cursor=(0.5, 0.5, 0.5))
+        got = collect(a)
+        assert all(got.get(p) == AIR or is_fire(got.get(p)) for p in (head, foot)), got     # (a fire may be where it was)
+        assert [(e["center"], e["radius"]) for e in a.explosions[booms:]] == [(centre, 5.0)], a.explosions[booms:]
+        assert any(is_fire(s) for s in got.values()), got
+        assert a.damage_events[hits] == (ida, mc.DAMAGE_TYPE["minecraft:bad_respawn_point"], None, None, centre), a.damage_events[hits:]
+        assert a.health < health and a.chat[chat:] == [], (a.health, a.chat[chat:])
+
+
+@test(gamemode="survival")
 def a_night_is_slept_through(srv: Server):
     """A bed is lain down in when it is dark: its sleeper is put on it, sleeping, and the bed is
     occupied - which everyone sees. It is where its sleeper comes back to from the first click on,

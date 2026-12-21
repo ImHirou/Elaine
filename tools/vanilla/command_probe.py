@@ -93,7 +93,7 @@ LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_s
           "set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
           "respawn", "set_entity_motion", "change_difficulty", "update_mob_effect", "remove_mob_effect", "animate",
           "set_experience", "set_default_spawn_position", "set_cursor_item", "swing_animation", "player_rotation", "transfer",
-          "set_chunk_cache_center", "container_set_content", "player_info_remove", "forget_level_chunk"}
+          "set_chunk_cache_center", "container_set_content", "player_info_remove", "forget_level_chunk", "explode"}
 # What this server tells whoever merely sees an entity of its attributes (entity::kShown): the ones a
 # client reads of what it sees. A vanilla server tells every viewer all of them: of another's
 # attributes the rest is left out of both recordings, on purpose.
@@ -144,7 +144,7 @@ class Prober(Actor):
 
 SECTIONS = ("basics", "locate", "blocks", "give", "clear", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking",
             "time", "tick", "gamemode", "attribute", "damage", "death", "sleep", "weather", "spawn", "difficulty", "food", "effect", "experience",
-            "dimension", "permissions")
+            "dimension", "bed_rule", "permissions")
 
 
 # ----------------------------------------------------------------------------- the sums of an attribute
@@ -2560,6 +2560,55 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         dimension, (x, y, z), yaw, pitch = world_spawn
         type_on_console(f"setworldspawn {x} {y} {z} {yaw!r} {pitch!r}")
 
+    # ---- a bed where its dimension's rule says a click destroys it (BedRule.destroy_on_use: the nether's and the end's,
+    # dimension_type/*.json). B - an operator for it, in creative mode but where it clicks - goes by itself and clicks:
+    # a bed of straw is heard and gone; a coloured one is gone and blows up at the middle of where its head was. What
+    # is left (a floor of barriers, which no blast breaks and no fire stands on: where a blast puts fire is drawn),
+    # what B is hurt by and how much (a resistance leaves it a fifth of a blast; it is healed whole before it goes
+    # on), and what it is shown of the blast. (A stays at home: chunks it has left are let go of by a vanilla server
+    # and kept by this one, and who comes back into them is shown in another order - see the section dimension.)
+    section("bed_rule")
+    if wanted():
+        type_on_console("difficulty normal")
+        type_on_console("gamerule minecraft:natural_health_regeneration false")
+        type_on_console(f"op {name_b}")
+    bed_clicks = [5000]
+
+    def bed_click(x: int, y: int, z: int) -> None:
+        bed_clicks[0] += 1
+        b.c.send("use_item_on", mc.varint(0) + mc.pack_block_pos(x, y, z) + mc.varint(1) + struct.pack(">fff", 0.5, 0.5, 0.5) +
+                 b"\x00\x00" + mc.varint(bed_clicks[0]))
+
+    def beds_in(dimension: str, x: int, y: int, z: int, beds: tuple) -> None:
+        """The foot at (x, y, z), the head south of it, and B four blocks north of the foot. `beds`: (block, the half B
+        clicks - 0 the foot, 1 the head - and what becomes of it)."""
+        cross(f"execute in minecraft:{dimension} run tp @s {x}.5 {y} {z - 4}.5 0 0", bots=(b,), by=b)
+        run(f"fill {x - 2} {y - 1} {z - 6} {x + 2} {y - 1} {z + 2} minecraft:barrier", b)
+        run("gamemode survival", b)
+        for block, half, what in beds:
+            run(f"setblock {x} {y} {z} minecraft:{block}[facing=south]", b)
+            run(f"setblock {x} {y} {z + 1} minecraft:{block}[facing=south,part=head]", b)
+            step(f"B clicks the {('foot', 'head')[half]} of {what} ({dimension})", lambda: bed_click(x, y, z + half))
+        run("effect give @s minecraft:instant_health 1 4 true", b)
+        run("gamemode creative", b)
+    (bx, by, bz), (ex, ey, ez) = _bed_places(origin)
+    run(f"gamemode creative {name_b}")
+    run(f"effect give {name_b} minecraft:resistance infinite 3 true")
+    beds_in("the_nether", bx, by, bz, (("straw_bed", 1, "a bed of straw: heard, and gone"), ("red_bed", 0, "a bed: it blows up")))
+    beds_in("the_end", ex, ey, ez, (("red_bed", 1, "a bed: it blows up"),))
+    # (Home with no word to the operators of what it did: who comes back into a level is shown to those there behind
+    # what they are told of it from the level it left - docs/conventions/dimensions.md, "Where this differs from vanilla".)
+    if wanted():
+        type_on_console("gamerule minecraft:send_command_feedback false")
+    cross(f"execute in minecraft:overworld run tp @s {home[b]}", bots=(b,), by=b)
+    if wanted():
+        type_on_console("gamerule minecraft:send_command_feedback true")
+    run(f"effect clear {name_b}")
+    if wanted():
+        type_on_console(f"deop {name_b}")
+        type_on_console("difficulty peaceful")
+        type_on_console("gamerule minecraft:natural_health_regeneration true")
+
     # ---- what is not a command, and who may run what
     section("permissions")
     run("nonsense")
@@ -2963,6 +3012,52 @@ def _nether_spot(origin) -> tuple:
     return (origin[0] // 8, 131, origin[2] // 8)
 
 
+def _bed_places(origin) -> tuple:
+    """Where the section bed_rule sets its beds, the foot of each: in the nether high over its roof, and in the end out
+    where nothing is - past the dragon's reach (EndDragonFight's players are within 192 blocks of the middle), short of
+    the islands (beyond a thousand) - so that no blast finds anything it could break or put fire on."""
+    nx, _, nz = _nether_spot(origin)
+    return (nx + 60, 150, nz + 40), (300 + origin[0] // 32 % 400, 100, 300 + origin[2] // 32 % 400)
+
+
+def _bed_rule_rows(name: str, hexdata: str, st: dict, origin, blocks: dict):
+    """Section bed_rule: the blocks about the beds, by where they are from the bed's foot (into `blocks`, the step's:
+    a /fill takes two chunks, whose packets come in either order); the blast, but for how many blocks its rays reached
+    (each a strength drawn); a block's event. None: the section dimension's way."""
+    r = mc.Reader(bytes.fromhex(hexdata))
+    places = _bed_places(origin)
+
+    def rel(pos) -> tuple | None:
+        for place in places:
+            if max(abs(p - o) for p, o in zip(pos, place)) <= 16:
+                return tuple(round(p - o, 6) for p, o in zip(pos, place))
+        return None
+    if name in ("block_update", "section_blocks_update"):
+        changed = dict([mc.parse_block_update(r)]) if name == "block_update" else mc.parse_section_blocks_update(r)
+        near = {at: state for pos, state in changed.items() if (at := rel(pos)) is not None}
+        # (Under where B stands, by itself, in a step that sets nothing: the block under a player, sent again - see
+        # _dimension_rows.)
+        if name == "block_update" and set(near) == {(0, -1, -4)} and not st["step"].startswith(("B: /fill", "B: /setblock")):
+            return [("  (not compared)", "the blocks under a player, sent again")], []
+        blocks.update(near)
+        return [], []
+    if name == "set_entity_motion" and st["step"].startswith("B clicks"):
+        # (A vanilla server adds the push of a blast to the motion of a player it hurt, and shows that to its viewers
+        # twice - hurt, and pushed. Game::explode puts a player's push in the packet of the blast alone.)
+        return [("  (not compared)", "the motion of a player that a blast pushed")], []
+    if name == "explode":
+        centre, radius, _count = rel((r.f64(), r.f64(), r.f64())), r.f32(), r.i32()
+        knocked = tuple(round(v, 6) for v in (r.f64(), r.f64(), r.f64())) if r.bool() else None
+        particle, sound = r.varint(), r.varint() - 1
+        shown = [(r.varint(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
+        return [(name, f"at {centre} radius {radius} knockback {knocked} particle {particle} sound {sound} "
+                       f"block particles {shown} heard {r.bool()} (how many blocks it reached: drawn)")], []
+    if name == "level_event":       # (elsewhere: what the terrain of vanilla's nether does by itself)
+        kind, at = r.i32(), rel(mc.unpack_block_pos(r.u64()))
+        return ([(name, f"{kind} at {at} data {r.i32()} global {r.bool()}")] if at is not None else []), []
+    return None
+
+
 # Section dimension: what this server refuses in words of its own where a vanilla server runs the line - of the
 # commands only /teleport reaches into another dimension, and of /execute there is `in` and `run`
 # (docs/conventions/dimensions.md, "Where this differs from vanilla"). Recorded on both; the answers are not compared.
@@ -3127,7 +3222,8 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
         blocks = {}
         if who == "C":      # (a third bot is there for one step, and is another one every time: so is its id)
             own_id = None
-        for name, hexdata in (_shown_once(st.get(who, [])) if st.get("section") == "dimension" else st.get(who, [])):
+        crossing = st.get("section") in ("dimension", "bed_rule")
+        for name, hexdata in (_shown_once(st.get(who, [])) if crossing else st.get(who, [])):
             if name == "(shown again)":
                 rows.append(("  (not compared)", "an entity taken away and shown again as the chunk it stands in came"))
                 continue
@@ -3137,7 +3233,10 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                 if uuid in letters:
                     bot_ids[eid] = letters[uuid] + "'s"
                 r = mc.Reader(bytes.fromhex(hexdata))
-            if st.get("section") == "dimension" and (made := _dimension_rows(name, hexdata, st, bots, origin)) is not None:
+            if st.get("section") == "bed_rule" and (made := _bed_rule_rows(name, hexdata, st, origin, blocks)) is not None:
+                rows.extend(made[0])
+                continue
+            if crossing and (made := _dimension_rows(name, hexdata, st, bots, origin)) is not None:
                 if name == "forget_level_chunk" and rows and rows[-1][0] == name:
                     rows[-1] = (name, f"{int(rows[-1][1].split()[0]) + 1} chunks")
                     continue
@@ -3152,7 +3251,7 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     whose(mc.Reader(bytes.fromhex(hexdata)).varint()) != "its own":
                 appeared.extend(_damage_rows(name, hexdata, st, whose, origin, bots)[0])
                 continue
-            if st.get("section") in ("damage", "death", "sleep", "spawn", "food", "effect", "experience", "dimension") and \
+            if st.get("section") in ("damage", "death", "sleep", "spawn", "food", "effect", "experience", "dimension", "bed_rule") and \
                     (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
                 for row in made[0]:     # (a hit's set_entity_motion comes twice from vanilla: once is enough)
                     if not (row[0] == "set_entity_motion" and rows and rows[-1] == row):
