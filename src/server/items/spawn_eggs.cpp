@@ -128,15 +128,38 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
         if (neutral_type(type)) w.put_long("anger_end_time", 0);
         w.end_compound();
     }
-    nbt::Doc base_doc, egg_doc, merged_doc;
+    nbt::Doc base_doc, egg_doc, merged_doc, lent_doc;
     if (base_doc.parse({given.data, given.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return Used::kPass;
     nbt::Tag tag = base_doc.root(), egg_tag;
     base::ByteBuf merged;
     if (!rest.empty() && (!info.op_only_data || players_[pi].level > 0) &&
         egg_doc.parse(rest, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && egg_doc.root().type == nbt::kCompound &&
         egg_doc.root().size() > 0) {
+        // What it wears and the chances it drops it by are put over what finalize_spawn made of it, as vanilla puts
+        // the whole tag (Game::put_tag_equipment): here the tag lends the rest, and those two wait. (One whose stacks
+        // hold what this server does not read is not made, as read_entity_tag would refuse it.)
+        nbt::Tag lent = egg_doc.root();
+        if (const nbt::Tag worn = lent.get("equipment"); worn.type == nbt::kCompound)
+            for (const nbt::Tag e : worn.entries()) {
+                ItemStack probe;
+                if (e.type == nbt::kCompound && item::stack_from_nbt(e, probe, true) == item::Verdict::kUnsupported) {
+                    LOG_DEBUG("%s: a spawn egg of items with components this server does not read", players_[pi].name.c_str());
+                    return Used::kPass;
+                }
+            }
+        base::ByteBuf rest_of_it;
+        if (lent.get("equipment") || lent.get("drop_chances")) {
+            nbt::Writer w(rest_of_it);
+            w.root(nbt::kCompound);
+            for (const nbt::Tag e : lent.entries())
+                if (e.name() != "equipment" && e.name() != "drop_chances") w.put_raw(e.name(), e.type, e.bytes());
+            w.end_compound();
+            if (lent_doc.parse({rest_of_it.data, rest_of_it.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
+                return Used::kPass;
+            lent = lent_doc.root();
+        }
         nbt::Writer(merged).root(nbt::kCompound);
-        nbt::merge(tag, egg_doc.root(), merged);
+        nbt::merge(tag, lent, merged);
         if (merged_doc.parse({merged.data, merged.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
             return Used::kPass;
         tag = merged_doc.root();
@@ -165,11 +188,14 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
         LOG_DEBUG("%s: a spawn egg of what this server cannot make: %s", players_[pi].name.c_str(), why.c_str());
         return Used::kPass;
     }
-    // EntityType.create: Mob.finalizeSpawn and its class's (Game::finalize_spawn) - before the
-    // stack's tag is put on it. (After, here: what the tag gave it stays.)
+    // EntityType.create: Mob.finalizeSpawn and its class's, then what its class takes of the stack's components
+    // (appendComponentsConfig), then the egg's tag put over all of it (appendCustomEntityStackConfig). Here the tag
+    // is read first - but for what it wears - and finalize_spawn then draws what it draws as on a new one, each
+    // component is taken where the tag has no key for it (take_stack_components), and what the tag says it wears and
+    // drops is put over the rest at the end (put_tag_equipment): vanilla's result, by another way to it.
     finalize_spawn(made);
-    // ...and then what its class takes of the stack's components (appendComponentsConfig), under the egg's tag.
     if (const u32 row = ents_.by_slot(made); row != kNone) take_stack_components(row, held, egg_tag);
+    if (egg_tag && !put_tag_equipment(made, egg_tag)) return Used::kSuccess;
     // EntityType.spawn: "level.addFreshEntityWithPassengers(entity); if (entity instanceof Mob mob)
     // mob.playAmbientSound()" - what its class says, of a type that thinks here (of one that does not,
     // nothing is known of its sound: it is silent). A sound at a place, which a client hears whether or

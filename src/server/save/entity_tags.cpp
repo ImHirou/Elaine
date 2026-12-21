@@ -74,8 +74,7 @@ bool uuid_of(nbt::Tag tag, Uuid& out) {
 
 namespace {
 
-// EquipmentSlot.getName, by ordinal.
-constexpr std::string_view kSlotNames[equip::kCount] = {"mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"};
+using equipment::kSlotNames;  // EquipmentSlot.getName, by ordinal
 // ArmorStand.ArmorStandPose.CODEC's fields, in the order of the six rotations a client is sent.
 constexpr std::string_view kPoseNames[6] = {"Head", "Body", "LeftArm", "RightArm", "LeftLeg", "RightLeg"};
 

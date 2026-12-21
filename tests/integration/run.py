@@ -21925,6 +21925,52 @@ def what_hatches_from_an_egg_is_heard(srv: Server):
 
 
 @test()
+def what_an_egg_says_a_zombie_wears_goes_over_what_it_is_made_with(srv: Server):
+    """EntityType.create makes a mob of an egg with Mob.finalizeSpawn first and puts the egg's tag over what that made
+    after (TypedEntityData.loadInto: the tag merged over the mob's save): on hard in an old world, a zombie's egg that
+    says it holds a stick makes one that always holds a stick - finalizeSpawn's iron weapon one time in twenty goes
+    under it, and is enchanted (and its stick with it) one time in a hundred or so, not the stick one time in five;
+    one that says it wears a leather helmet always wears it, enchanted one time in fifteen at the most - not in
+    two - and below its head what finalizeSpawn drew stays."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    ZOMBIE = mc.ENTITY_TYPE["kZombie"]
+    run_command(a, "difficulty hard")
+    run_command(a, "time set 1554000")
+    seq = [9000]
+
+    def hatched(data: dict, n: int) -> list:
+        """What the zombies that Alice's egg with `data` makes, used n times about her, are shown wearing."""
+        a.send("set_creative_mode_slot", struct.pack(">h", 36) +
+               mc.item_stack(I["kZombieSpawnEgg"], 1, {"kEntityData": varint(ZOMBIE) + mc.nbt(data)}))
+        hold(a, 0)
+        settle(a)
+        before = set(of_type(a, "kZombie"))
+        for i in range(n):
+            seq[0] += 1
+            click(a, (math.floor(x) + 2 + i % 4, math.floor(y) - 1, math.floor(z) - 2 + i // 4 % 5), 1, seq=seq[0])
+        collect(a)
+        made = [e for eid, e in of_type(a, "kZombie").items() if eid not in before]
+        assert len(made) == n, len(made)
+        run_command(a, "kill @e[type=zombie]")
+        step_game(a, 22)
+        return made
+
+    def enchanted(stack) -> bool:
+        return bool(stack and stack[2].get("kEnchantments"))
+
+    # (Of 60: 0.0109 of them enchanted - 0.7 - where enchanting the stick itself is 0.22 - 13.)
+    sticks = hatched({"equipment": {"mainhand": {"id": "minecraft:stick"}}}, 60)
+    assert all(e.equipment.get(0, (0,))[0] == I["kStick"] for e in sticks), [e.equipment.get(0) for e in sticks]
+    assert sum(enchanted(e.equipment.get(0)) for e in sticks) <= 5, [e.equipment.get(0) for e in sticks]
+    # (0.0574 - 3.4 - where enchanting the helmet itself is 0.44 - 26.)
+    heads = hatched({"equipment": {"head": {"id": "minecraft:leather_helmet"}}}, 60)
+    assert all(e.equipment.get(5, (0,))[0] == I["kLeatherHelmet"] for e in heads), [e.equipment.get(5) for e in heads]
+    assert sum(enchanted(e.equipment.get(5)) for e in heads) <= 12, [e.equipment.get(5) for e in heads]
+    assert all(4 in e.equipment or not any(s in e.equipment for s in (2, 3)) for e in heads), [e.equipment for e in heads]
+
+
+@test()
 def a_monsters_egg_makes_nothing_in_peace(srv: Server):
     """In peace a monster's egg on a block makes nothing and is not used (SpawnEggItem.useOn: "!type.canSpawn(level)":
     FAIL); a cow's makes a cow. On another difficulty the creeper's makes a creeper."""
@@ -23494,9 +23540,11 @@ def what_a_mob_wears_drops_by_its_chances(srv: Server):
     x, y, z = SPAWN
     gear = 'equipment:{head:{id:"minecraft:diamond_helmet"},chest:{id:"minecraft:diamond_chestplate"}}'
 
+    xp = []         # what each kill by Alice left in orbs as it died: ExperienceOrb.award's values, before she takes any
+
     def dies(chances: str, by_alice: bool) -> list:
         _mob(a, "kZombie", f'summon zombie {x + 3} {y} {z} {{{NO_SPEED},{gear},drop_chances:{{{chances}}},Tags:["d"]}}')
-        before = set(of_type(a, "kItem"))
+        before = set(of_type(a, "kItem")) | set(of_type(a, "kExperienceOrb"))
         run_command(a, "damage @e[tag=d,limit=1] 100 minecraft:player_attack by Alice" if by_alice else "kill @e[tag=d]")
         step_game(a, 3)
         left = []
@@ -23504,6 +23552,9 @@ def what_a_mob_wears_drops_by_its_chances(srv: Server):
             stack = e.data.get(D_ITEM, (0, None))[1]
             if eid not in before and stack and stack[0] in _ARMOUR:
                 left.append((stack[0], stack[2].get("kDamage", 0)))
+        if by_alice:
+            xp.append(sum(e.data.get(mc.ORB_DATA["kValue"], (0, 0))[1] for eid, e in of_type(a, "kExperienceOrb").items()
+                          if eid not in before))
         run_command(a, "kill @e[type=item]")
         run_command(a, "kill @e[type=experience_orb]")
         step_game(a, 2)
@@ -23514,6 +23565,9 @@ def what_a_mob_wears_drops_by_its_chances(srv: Server):
     assert dies("head:1.0f,chest:0.0f", False) == []
     assert dies("head:2.0f,chest:0.0f", False) == [(I["kDiamondHelmet"], 0)]
     assert dies("head:2.0f,chest:2.0f", True) == [(I["kDiamondHelmet"], 0), (I["kDiamondChestplate"], 0)]
+    # Mob.getBaseExperienceReward: a zombie's 5, and "1 + random.nextInt(3)" for each slot that holds something and
+    # drops by a chance of one at the most - both (7 to 11) where one is 1 and one 0, none (5) where both are 2.
+    assert 7 <= xp[0] <= 11 and xp[1] == 5, xp
 
     _mob(a, "kZombie", f'summon zombie {x + 3} {y} {z} {{{NO_SPEED},drop_chances:{{head:0.0f,mainhand:2.0f,feet:-1.0f,'
                        f'legs:0.085f,chest:0.5d,hat:1.0f}},Tags:["k"]}}')

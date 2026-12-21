@@ -1524,11 +1524,9 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             w.end_compound();
         } else if (std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); })) {
             // ...and anybody else's only if there is something (EquipmentSlot's names, in its order).
-            static constexpr std::string_view kSlots[] = {"mainhand", "offhand", "feet", "legs",
-                                                          "chest",    "head",    "body", "saddle"};
             w.begin_compound("equipment");
             for (u32 slot_i = 0; slot_i < item::equip::kCount; ++slot_i)
-                if (!c.worn[slot_i].empty()) stack(kSlots[slot_i], c.worn[slot_i]);
+                if (!c.worn[slot_i].empty()) stack(equipment::kSlotNames[slot_i], c.worn[slot_i]);
             w.end_compound();
         }
     }

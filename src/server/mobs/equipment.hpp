@@ -8,6 +8,7 @@
 #pragma once
 
 #include <ctime>
+#include <string_view>
 
 #include "base/types.hpp"
 #include "item/stack.hpp"
@@ -17,6 +18,9 @@
 namespace server::equipment {
 
 inline constexpr u32 kNoItem = ~0u;
+// EquipmentSlot.getName, by ordinal: the keys of a tag's "equipment" and "drop_chances".
+inline constexpr std::string_view kSlotNames[item::equip::kCount] = {"mainhand", "offhand", "feet", "legs",
+                                                                     "chest",    "head",    "body", "saddle"};
 inline constexpr u32 kTiers = 6;  // leather, copper, gold, chainmail, iron, diamond
 
 // Mob.getEquipmentForSlot(slot, tier): the piece of armour of a tier for one of the four slots of a body

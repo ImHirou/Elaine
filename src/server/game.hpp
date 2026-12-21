@@ -1144,7 +1144,8 @@ class Game {
     bool populate_equipment(u32 slot, const ai::Mind& mind, float special);
     bool enchant_spawn_equipment(u32 slot, const ai::Mind& mind, float special);
     bool halloween_head(u32 slot);
-    void look_at_the_date();  // halloween_, from the clock
+    bool put_tag_equipment(u32 slot, nbt::Tag over);  // a spawn egg's equipment and drop_chances, after finalize_spawn
+    void look_at_the_date();                          // halloween_, from the clock
     void zombie_attributes(u32 row, float special, SpawnReason reason);
     bool conversion_tick(u32 slot, u32 row, ai::Mind& mind, const Conversion& how, bool afflicted);
     void write_conversion(u32 row, const ai::Mind& mind, const Conversion& how, bool afflicted, nbt::Writer& w) const;
@@ -3211,7 +3212,7 @@ class Game {
     std::vector<u32> opaque_free_;
     std::vector<u16> update_pos_, update_state_;
     u64 tick_ = 0;  // MinecraftServer.tickCount: every tick, also one of a game that stands still
-    // SpecialDates.isHalloween, as the clock said when the loop last looked (once a second): what a zombie or a
+    // SpecialDates.isHalloween, as the clock said when the loop last looked (once a minute): what a zombie or a
     // skeleton is made with asks it, and is not to read the clock (server/mobs/equipment.cpp).
     bool halloween_ = false;
     // The passes over the entities there have been - one in every tick of a game that runs

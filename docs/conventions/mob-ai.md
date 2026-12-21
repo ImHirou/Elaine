@@ -425,8 +425,12 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   `finalize_monster` in the order its class's `finalizeSpawn` has them. A class that overrides one of them gets its
   branch there, and the draw order is the class's to the draw. What it drops is each slot's
   `entity::Cold::drop_chance` (`DropChances`: the tag's `drop_chances`), read by `loot::drop_death_loot`, the
-  experience of it and a conversion. The date is the clock's, looked at as the game starts and once a second
-  (`Game::look_at_the_date`), never as a mob is made.
+  experience of it and a conversion. The date is the clock's, looked at as the game starts and once a minute
+  (`Game::look_at_the_date`: `localtime_r` takes glibc's lock), never as a mob is made. A spawn egg's tag is put
+  over what `finalizeSpawn` made, as `EntityType.create` has it: the rest of the tag is read first, its `equipment`
+  and `drop_chances` are merged over what was drawn last (`Game::put_tag_equipment`, `CompoundTag.merge`: a slot it
+  names is its stack over the drawn one, a slot it does not name keeps what was drawn). Only an egg meets both: a
+  `/summon` with a tag and a spawner's entry with more than its id are not finished by `finalizeSpawn`.
 
 ## The Brain
 

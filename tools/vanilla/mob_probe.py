@@ -1131,6 +1131,71 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("its egg on a creeper", egg_on("creeper", "kCreeperSpawnEgg", "survival", 2)))
         out.append(("its egg on a skeleton", egg_on("skeleton", "kSkeletonSpawnEgg", "survival", 2)))
         out.append(("a creeper's egg on a zombie", egg_on("zombie", "kCreeperSpawnEgg", "survival", 2, after_use=True)))
+
+        # ---- what an egg's tag says a zombie wears, on hard in an old world (special 0.875 here, up to 1 on vanilla):
+        # EntityType.create runs finalizeSpawn first and puts the tag over what it made after (TypedEntityData.loadInto:
+        # the save, the tag merged over it by CompoundTag.merge, loaded) - so finalizeSpawn finds the slots empty, a slot
+        # the tag names is the tag's stack merged over what was drawn there (an enchanted iron weapon under {id:"stick"}
+        # is an enchanted stick), and one it does not name keeps what was drawn. Hatched a hundred times each (on 28
+        # blocks of the plot, three or four to one), compared as "within" mean +- 4 sd of its chance.
+        def hatched_many(entity: dict, n: int) -> list:
+            away()
+            clear_plot()
+            lock.console("difficulty hard")
+            lock.console("time set 1554000")
+            lock.console(f"gamemode creative {name_b}")
+            lock.console(f"tp {name_b} {bx + 0.5!r} {by} {bz + 0.5!r} 0 0")
+            lock.sync()
+            hold("kZombieSpawnEgg", 1, {"kEntityData": mc.varint(TYPE["kZombie"]) + mc.nbt(entity)}, None)
+            a.absorb()
+            known = len(a.added)
+            for i in range(n):
+                hatch_seq[0] += 1
+                bx_, bz_ = bx - 3 + i % 7, bz + 1 + i // 7 % 4
+                b.c.send("use_item_on", mc.varint(0) + mc.pack_block_pos(bx_, y1 - 1, bz_) + mc.varint(1) +
+                         struct.pack(">fff", 0.5, 1.0, 0.5) + b"\x00\x00" + mc.varint(hatch_seq[0]))
+                if i % 25 == 24:
+                    lock.sync()
+            lock.sync()
+            lock.run(1)
+            a.absorb()
+            got = [dict(a.worn.get(e, {})) for e in new_of("kZombie", known)]
+            b.give(36, None)
+            lock.console("difficulty easy")
+            lock.console("time set 18000")
+            away()
+            return got
+
+        def within(count: int, n: int, lo: float, hi: float) -> bool:
+            return n * lo - 4 * math.sqrt(n * lo * (1 - lo)) <= count <= n * hi + 4 * math.sqrt(n * hi * (1 - hi))
+
+        MAIN, HEAD = mc.EQUIPMENT_SLOT["kMainhand"], mc.EQUIPMENT_SLOT["kHead"]
+        BELOW = {mc.EQUIPMENT_SLOT[k] for k in ("kChest", "kLegs", "kFeet")}
+
+        def enchanted(stack) -> bool:
+            return bool(stack and (stack[2].get("kEnchantments") or {}))
+
+        # A stick in its hand: always a stick - enchanted only where finalizeSpawn drew a weapon ("nextFloat() < 0.05f"
+        # on hard) and enchanted it ("nextFloat() < 0.25f * special"): 0.0109 to 0.0125 (of 100: 0 to 5; one that
+        # enchants the tag's stick itself would be 0.22 - 22).
+        sticks = hatched_many({"equipment": {"mainhand": {"id": "minecraft:stick"}}}, 100)
+        out.append(("a zombie's egg with a stick in its tag, on hard", {
+            "made": len(sticks), "a stick each": all(w.get(MAIN, (0,))[0] == mc.ITEM["kStick"] for w in sticks),
+            "enchanted sticks within": within(sum(enchanted(w.get(MAIN)) for w in sticks), len(sticks), 0.05 * 0.25 * 0.875,
+                                              0.05 * 0.25)}))
+        # A leather helmet on its head: always that - enchanted where finalizeSpawn drew armour (0.15 * special) and
+        # enchanted the head of it (0.5 * special): 0.0574 to 0.075 (of 100: 0 to 18; one that enchants the tag's
+        # helmet itself: 0.44 - 44) -; below the head what was drawn, where it was ("from the head down": 0.9 of the
+        # dressed have a chest piece - 0.118 to 0.135).
+        heads = hatched_many({"equipment": {"head": {"id": "minecraft:leather_helmet"}}}, 100)
+        out.append(("a zombie's egg with a helmet in its tag, on hard", {
+            "made": len(heads), "the tag's helmet each": all(w.get(HEAD, (0,))[0] == mc.ITEM["kLeatherHelmet"] for w in heads),
+            "enchanted helmets within": within(sum(enchanted(w.get(HEAD)) for w in heads), len(heads), 0.15 * 0.875 * 0.5 * 0.875,
+                                               0.15 * 0.5),
+            "a chest piece within": within(sum(mc.EQUIPMENT_SLOT["kChest"] in w for w in heads), len(heads),
+                                           0.15 * 0.875 * 0.9, 0.15 * 0.9),
+            "worn below the head, a chest piece first": all(not (BELOW & set(w)) or mc.EQUIPMENT_SLOT["kChest"] in w
+                                                            for w in heads)}))
         away()
         clear_plot()
         return out
@@ -1839,18 +1904,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 return low <= count <= high
 
             def made(mob: str, n: int, difficulty: str) -> list:
-                """n of `mob` summoned with nothing said, at once: what each is shown holding and wearing."""
+                """n of `mob` summoned with nothing said, a hundred at a time (three or so to a block of the plot): what
+                each is shown holding and wearing."""
                 lock.console(f"difficulty {difficulty}")
-                begin("creative", time=1554000)
-                known = len(a.added)
-                for i in range(n):
-                    lock.console(f"summon minecraft:{mob} {sx + 0.5 + i % 6!r} {sy} {sz + 0.5 + i // 6 % 6!r}")
-                lock.sync()
-                lock.run(2)
-                a.absorb()
-                eids = new_of("k" + "".join(part.capitalize() for part in mob.split("_")), known)
-                got = [dict(a.worn.get(e, {})) for e in eids]
-                away()
+                got = []
+                for batch in range(0, n, 100):
+                    begin("creative", time=1554000)
+                    known = len(a.added)
+                    for i in range(min(100, n - batch)):
+                        lock.console(f"summon minecraft:{mob} {sx + 0.5 + i % 6!r} {sy} {sz + 0.5 + i // 6 % 6!r}")
+                    lock.sync()
+                    lock.run(2)
+                    a.absorb()
+                    eids = new_of("k" + "".join(part.capitalize() for part in mob.split("_")), known)
+                    got += [dict(a.worn.get(e, {})) for e in eids]
+                    away()
                 return got
 
             def armour(worn: dict) -> list:
@@ -1884,32 +1952,45 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 "made": len(skeletons), "a bow each": all(w.get(MAIN, (0,))[0] == mc.ITEM["kBow"] for w in skeletons),
                 "armour": sum(bool(armour(w)) for w in skeletons),
                 "enchanted": sum(enchanted(stack) for w in skeletons for stack in w.values())}))
-            # ---- on hard: armour by "random.nextFloat() < 0.15f * special" - 0.13125 to 0.15 (of 200: 8 to 50) -,
-            # each from the head down, of one tier, a full set where none of three "nextFloat() < 0.1f" stopped it
-            # (0.729 of those that wear any); a weapon one in twenty (of 200: 0 to 22, and one seen: none would be one
-            # run in thirty thousand); a piece enchanted by "nextFloat() < 0.5f * special" - none in so many, never;
-            # and a pumpkin only on the 31st of October.
-            zombies = made("zombie", 200, "hard")
-            dressed = [w for w in zombies if armour(w)]
+            # ---- on hard: armour by "random.nextFloat() < 0.15f * special" - 0.13125 to 0.15 -, each from the head down
+            # and of one tier; a weapon one in twenty (of 1200: 30 to 90); a piece enchanted by "nextFloat() < 0.5f *
+            # special" - none in so many, never; a pumpkin only on the 31st of October. What is drawn of the armour is
+            # counted over the zombies and the skeletons together (Mob's, the same in both), so many that the bounds
+            # bite: of 1500, about 200 dressed.
+            zombies = made("zombie", 1200, "hard")
             out.append(("zombies made on hard", {
                 "made": len(zombies),
-                "wearing within": within(len(dressed), len(zombies), 0.15 * SPECIAL[0], 0.15 * SPECIAL[1]),
+                "wearing within": within(sum(bool(armour(w)) for w in zombies), len(zombies), 0.15 * SPECIAL[0],
+                                         0.15 * SPECIAL[1]),
                 "from the head down, of one tier": all(from_the_head(w) for w in zombies),
-                "full sets within": within(sum(len(armour(w)) == 4 for w in dressed), len(dressed), 0.729, 0.729),
                 "weapons within": within(sum(MAIN in w for w in zombies), len(zombies), 0.05, 0.05),
-                "a weapon seen": any(MAIN in w for w in zombies),
                 "weapons": [name for name in held(zombies) if name not in ("kIronSword", "kIronSpear", "kIronShovel")],
-                "an enchanted piece seen": any(enchanted(w[s]) for w in dressed for s in ORDER if s in w),
+                "an enchanted piece seen": any(enchanted(w[s]) for w in zombies for s in ORDER if s in w),
                 "pumpkins": sum(w.get(HEAD, (0,))[0] in HALLOWEEN for w in zombies)}))
-            # ---- a skeleton: Mob's armour too (of 100: 0 to 29), and always a bow - enchanted by "nextFloat() < 0.25f *
-            # special" (0.21875 and more: none of 100 never)
-            skeletons = made("skeleton", 100, "hard")
+            # ---- a skeleton: Mob's armour too, and always a bow - enchanted by "nextFloat() < 0.25f * special" (0.21875
+            # and more: none of 300 never)
+            skeletons = made("skeleton", 300, "hard")
             out.append(("skeletons made on hard", {
                 "made": len(skeletons), "a bow each": all(w.get(MAIN, (0,))[0] == mc.ITEM["kBow"] for w in skeletons),
                 "wearing within": within(sum(bool(armour(w)) for w in skeletons), len(skeletons), 0.15 * SPECIAL[0],
                                          0.15 * SPECIAL[1]),
                 "from the head down, of one tier": all(from_the_head(w) for w in skeletons),
                 "an enchanted bow seen": any(enchanted(w.get(MAIN)) for w in skeletons)}))
+            # ---- of the dressed of both: a full set where none of the three "nextFloat() < 0.1f" after the head stopped
+            # it - 0.9 ** 3 = 0.729 of them (a port without the stop would dress them all: past the bound from 44
+            # dressed on). The tier: "random.nextInt(3)" and one more for each of three "random.nextFloat() < 0.1087f";
+            # with B of 0, 1, 2, 3 bumps at 0.70807, 0.25907, 0.03159, 0.00128, a tier is leather 0.23602, copper
+            # 0.32238, gold 0.33291, chainmail 0.09732, iron 0.01096 and diamond 0.00043 - of which chainmail and above
+            # is 0.10871: a port without the bumps has none (out of the bound from 132 dressed on), one of
+            # nextInt(6) half (from 11 on).
+            dressed = [w for w in zombies + skeletons if armour(w)]
+            tiers = [armour(w)[0][1] for w in dressed]
+            p_tier = (0.23602, 0.32238, 0.33291)
+            out.append(("what the dressed wear, on hard", {
+                "full sets within": within(sum(len(armour(w)) == 4 for w in dressed), len(dressed), 0.729, 0.729),
+                **{f"{TIERS[t].lower()} within": within(tiers.count(t), len(tiers), p_tier[t], p_tier[t]) for t in range(3)},
+                "chainmail or better within": within(sum(t >= 3 for t in tiers), len(tiers), 0.10871, 0.10871),
+                "132 dressed or more": len(dressed) >= 132}))
             # ---- a wither skeleton: a stone sword and nothing of Mob's, and nothing enchanted (its
             # populateDefaultEquipmentEnchantments is nothing)
             withers = made("wither_skeleton", 20, "hard")
