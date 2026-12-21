@@ -279,7 +279,9 @@ u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring youn
 // five minutes, their love is over, hearts, and between one and seven points of experience.
 void Game::breed(MobTick& t, u32 partner) {
     const mobs::Mob& mob = t.type;
-    if (mob.offspring == mobs::kNoOffspring || ents_.room() < 2) return;  // "offspring == null"
+    // "offspring == null": of none, or of one that may not be in peace (getBreedOffspring: EntityType.create's
+    // canSpawn) - and then nothing of finalizeSpawnChildFromBreeding either.
+    if (mob.offspring == mobs::kNoOffspring || !can_spawn(mob.offspring) || ents_.room() < 2) return;
     const u32 partner_slot = ents_.slot[partner];
     const double x = t.self.x, y = t.self.y, z = t.self.z;
     const Offspring young = offspring_of(t.row, partner);

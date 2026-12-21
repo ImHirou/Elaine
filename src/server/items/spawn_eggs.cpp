@@ -45,6 +45,12 @@ Game::EggType Game::egg_type(const ItemStack& held) {
     return egg;
 }
 
+// EntityType.canSpawn: "isEnabled(level.enabledFeatures())" - every type is, here - and "isAllowedInPeaceful() ||
+// level.getDifficulty() != PEACEFUL". What EntityType.create asks before it makes anything.
+bool Game::can_spawn(u32 type) const {
+    return (gen::spawning::kTypes[type].flags & gen::spawning::kPeaceful) || difficulty_ != Difficulty::kPeaceful;
+}
+
 // SpawnEggItem.useOn: kSuccess when something was made (the arm swings, as for a block placed).
 // What vanilla answers FAIL to is kPass here: neither swings, and nothing follows either.
 Game::Used Game::use_spawn_egg(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {

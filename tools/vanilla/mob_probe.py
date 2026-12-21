@@ -908,6 +908,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         bx, by, bz = w((6, 0, 5))
         STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
 
+        def told(line: str) -> float | str | None:
+            """What A is told of an attribute by `line` (/attribute ... get): the number, or the failure's key."""
+            mark = len(a.log)
+            a.c.send("chat_command", mc.mc_str(line))
+            lock.sync()
+            for kind, data in a.log[mark:]:
+                if kind == "system_chat":
+                    said = mc.Reader(bytes.fromhex(data)).nbt()
+                    if isinstance(said, dict) and str(said.get("translate", "")).startswith("commands.attribute"):
+                        return float(said["with"][-1]) if said["translate"].endswith(".success") else said["translate"]
+            return None
+
         def egg_on(mob: str, egg: str, mode: str, count: int = 1, components: dict | None = None,
                    after_use: bool = False) -> dict:
             """B, in `mode`, holds `count` of `egg` and uses it on a `mob` that stands still (and, `after_use`, sends
@@ -944,6 +956,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                               "CustomName": query(one, "CustomName"), "CanPickUpLoot": query(one, "CanPickUpLoot"),
                               "PersistenceRequired": query(one, "PersistenceRequired")})
                 shown = a.data.get(eid, {})
+                # What a finalizeSpawn would have left - it runs for no young one an egg makes of a mob - as /attribute
+                # tells it: Mob's "random_spawn_bonus" on the follow range (its value would not be its base), and of a
+                # zombie (handleAttributes) the reinforcements' chance drawn into its base, the knockback resistance's
+                # bonus, a longer sight. (Whether a young zombie picks up loot - onOffspringSpawnedFromEgg's draw - is not
+                # compared: 0.55 times a special multiplier of at most one is a chance under one on any difficulty,
+                # and nought on easy, where this runs.)
+                facts["follow range"] = (told(f"attribute {one} minecraft:follow_range get"),
+                                         told(f"attribute {one} minecraft:follow_range base get"))
                 if mob == "zoglin":
                     facts["shown young"] = shown.get(mc.ZOGLIN_DATA["kBaby"])
                     facts["damage"] = query(one, 'attributes[{id:"minecraft:attack_damage"}].base')
@@ -951,12 +971,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                     facts["shown young"] = shown.get(ZOMBIE_DATA["kBaby"])
                     facts["speed"] = query(one, 'attributes[{id:"minecraft:movement_speed"}]')
                     # (...where a transient modifier is not written: the value, as `/attribute` tells it.)
-                    mark = len(a.log)
-                    a.c.send("chat_command", mc.mc_str(f"attribute {one} minecraft:movement_speed get"))
-                    lock.sync()
-                    facts["speed told"] = [float(said["with"][-1]) for kind, data in a.log[mark:] if kind == "system_chat"
-                                           for said in [mc.Reader(bytes.fromhex(data)).nbt()]
-                                           if isinstance(said, dict) and said.get("translate") == "commands.attribute.value.get.success"]
+                    facts["speed told"] = told(f"attribute {one} minecraft:movement_speed get")
+                    facts["knockback resistance"] = told(f"attribute {one} minecraft:knockback_resistance get")
+                    facts["reinforcements"] = told(f"attribute {one} minecraft:spawn_reinforcements base get")
             lock.console(f"gamemode creative {name_b}")
             b.give(36, None)
             lock.sync()

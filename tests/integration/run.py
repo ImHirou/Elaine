@@ -21780,14 +21780,18 @@ def a_zombies_egg_on_a_zombie_makes_a_baby(srv: Server):
     (young,) = set(of_type(a, "kZoglin")) - before
     assert a.entities[young].data[mc.ZOGLIN_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True)
     # In peace no monster is made ("canSpawn(level)"; this server keeps the zombie there, which vanilla would not).
+    # A survivor's egg is not used for it.
     run_command(a, "difficulty peaceful")
-    give(a, 36, I["kZombieSpawnEgg"])
+    change_mode(a, "gamemode survival")
+    run_command(a, "clear @s")
+    run_command(a, "give @s zombie_spawn_egg 2")
     hold(a, 0)
     before = set(of_type(a, "kZombie"))
     assert zombie.id in before
     a.send("interact", mc.interact(zombie.id))
     settle(a)
     assert set(of_type(a, "kZombie")) == before, set(of_type(a, "kZombie")) - before
+    assert server_menu(a)[36] == (I["kZombieSpawnEgg"], 2, {}), server_menu(a)[36]
 
 
 @test()
