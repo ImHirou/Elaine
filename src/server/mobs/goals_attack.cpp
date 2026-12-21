@@ -4,6 +4,7 @@
 //     ZombieAttackGoal                ...with its arms up while the blow is near
 //     AbstractSkeleton's (anonymous)  ...with its arms up for as long as it runs
 //     Spider.SpiderAttackGoal         ...and by day, one time in a hundred it looks, it lets its target be
+//     PolarBear.PolarBearMeleeAttackGoal  ...standing up and heard to warn while its blow is near, with no swing
 //   SwellGoal                         a creeper within three blocks of its target stands, and its fuse burns
 //   AvoidEntityGoal                   it runs from the nearest of a class it sees within reach
 //   LeapAtTargetGoal                  from two to four blocks off, on the ground, it jumps at its target
@@ -141,7 +142,9 @@ void Goals::melee_start(T& t, const Row& row, void* state) {
     s.raise_arm_ticks = 0;  // ZombieAttackGoal.start
 }
 
-void Goals::melee_stop(T& t, const Row&, void*) {
+void Goals::melee_stop(T& t, const Row& row, void*) {
+    // PolarBear.PolarBearMeleeAttackGoal.stop: "setStanding(false); super.stop()".
+    if (row.kind == mobs::kGoalPolarBearMeleeAttack) t.g.set_standing(t.row, false);
     // ("if (!EntitySelector.NO_CREATIVE_OR_SPECTATOR.test(mob.getTarget())) mob.setTarget(null)": getTarget answers
     // no such player - nothing.)
     t.g.set_aggressive(t.row, false);
@@ -176,6 +179,10 @@ void Goals::melee_tick(T& t, const Row& row, void* state) {
         // (adjustedTickDelay: of a goal that asks for every tick, the count itself.)
     }
     s.until_attack = std::max(s.until_attack - 1, 0);
+    if (row.kind == mobs::kGoalPolarBearMeleeAttack) {
+        polar_bear_attack(t, s.until_attack, target);
+        return;
+    }
     // checkAndPerformAttack: "isTimeToAttack() && mob.isWithinMeleeAttackRange(target) && sensing.hasLineOfSight(target)"
     if (s.until_attack <= 0 && g.within_melee_range(t, target) && g.sees(t, target)) {
         s.until_attack = 20;  // resetAttackCooldown: adjustedTickDelay(20)

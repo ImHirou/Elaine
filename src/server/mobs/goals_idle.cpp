@@ -4,6 +4,7 @@
 //   PanicGoal                         hurt by what makes it panic, it runs - to water, if it burns
 //   TemptGoal                         it follows a player who holds what it likes
 //   WaterAvoidingRandomStrollGoal     now and then it walks somewhere (RandomStrollGoal), on land
+//   RandomStrollGoal                  ...wherever, water or land
 //   LookAtPlayerGoal                  now and then it looks at a player who is near
 //   RandomLookAroundGoal              ...or just about
 //   ClimbOnTopOfPowderSnowGoal        what walks on powder snow and is in it jumps until it is on top
@@ -121,13 +122,16 @@ bool Goals::look_for_water(T& t, bool wide, BlockPos& found) {
     return false;
 }
 
-bool Goals::panic_can_use(T& t, const Row&, void* state) {
+bool Goals::panic_can_use(T& t, const Row& row, void* state) {
     PanicState& s = *static_cast<PanicState*>(state);
-    // shouldPanic: "getLastDamageSource() != null && getLastDamageSource().is(DamageTypeTags.PANIC_CAUSES)" - what
-    // hurt it within the last forty ticks.
+    // shouldPanic: "getLastDamageSource() != null && getLastDamageSource().is(panicCausingDamageTypes.apply(mob))" - what
+    // hurt it within the last forty ticks, of the tag PANIC_CAUSES; of a polar bear's (the row's first float) a grown
+    // one's is PANIC_ENVIRONMENTAL_CAUSES ("bear.isBaby() ? PANIC_CAUSES : PANIC_ENVIRONMENTAL_CAUSES").
     const entity::Vitals& v = t.g.movers_[t.slot].vitals;
     if (!v.has_last_damage || t.g.time_ - v.last_damage_stamp > 40) return false;
-    if (!(dmg::kTypes[v.last_damage_type].tags & dmg::kTagPanicCauses)) return false;
+    const u64 causes =
+        UNLIKELY(row.f[0] != 0.0f) && t.g.age_of(t.row) >= 0 ? dmg::kTagPanicEnvironmentalCauses : dmg::kTagPanicCauses;
+    if (!(dmg::kTypes[v.last_damage_type].tags & causes)) return false;
     const phys::Body& body = t.g.movers_[t.slot].body;
     if (body.fire_ticks > 0 && !body.fire_immune) {  // isOnFire
         if (BlockPos water; look_for_water(t, false, water)) {
@@ -234,6 +238,20 @@ bool Goals::stroll_can_use(T& t, const Row& row, void* state) {
         found = ai::default_random_pos(ask, 10, 7, s.wanted);
     }
     if (!found) return false;
+    s.force_trigger = false;
+    return true;
+}
+
+// RandomStrollGoal.canUse, as WaterAvoidingRandomStrollGoal's above, with its own getPosition: "DefaultRandomPos.getPos(mob,
+// 10, 7)" - in water or out. (Every one that is built is made with DEFAULT_INTERVAL, 120, and checks the mob's no
+// action time.)
+bool Goals::random_stroll_can_use(T& t, const Row&, void* state) {
+    StrollState& s = *static_cast<StrollState*>(state);
+    if (!s.force_trigger) {
+        if (t.mind.no_action_time >= 100) return false;
+        if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(120))) != 0) return false;
+    }
+    if (!ai::default_random_pos(pos_ask(t), 10, 7, s.wanted)) return false;
     s.force_trigger = false;
     return true;
 }
@@ -440,6 +458,20 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalRangedAttack */
     {Goals::ranged_can_use, Goals::ranged_can_continue, nullptr, Goals::ranged_stop, Goals::ranged_tick, Goals::kRangedState,
      nullptr},
+    // (a RandomStrollGoal is WaterAvoidingRandomStrollGoal's but for where it goes)
+    /* kGoalRandomStroll */
+    {Goals::random_stroll_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr,
+     sizeof(StrollState), nullptr},
+    // (mob_polar_bear.cpp: a polar bear's - its MeleeAttackGoal is MeleeAttackGoal's functions, which ask the row's kind)
+    /* kGoalPolarBearMeleeAttack */
+    {Goals::melee_can_use, Goals::melee_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
+     Goals::kMeleeState, nullptr},
+    /* kGoalPolarBearHurtByTarget */
+    {Goals::hurt_by_can_use, Goals::target_can_continue, Goals::polar_bear_hurt_by_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    /* kGoalPolarBearAttackPlayers */
+    {Goals::polar_bear_attack_players_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop,
+     nullptr, Goals::kTargetState, nullptr},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -455,6 +487,8 @@ static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt
               mobs::kGoalMoveThroughVillage == 32 && mobs::kGoalZombieAttackTurtleEgg == 33);
 static_assert(mobs::kGoalClimbOnTopOfPowderSnow == 34 && mobs::kGoalSilverfishWakeUpFriends == 35 &&
               mobs::kGoalSilverfishMergeWithStone == 36 && mobs::kGoalBlazeAttack == 37 &&
-              mobs::kGoalMoveTowardsRestriction == 38 && mobs::kGoalRangedAttack == 39 && mobs::kGoalKinds == 40);
+              mobs::kGoalMoveTowardsRestriction == 38 && mobs::kGoalRangedAttack == 39);
+static_assert(mobs::kGoalRandomStroll == 40 && mobs::kGoalPolarBearMeleeAttack == 41 && mobs::kGoalPolarBearHurtByTarget == 42 &&
+              mobs::kGoalPolarBearAttackPlayers == 43 && mobs::kGoalKinds == 44);
 
 }  // namespace server

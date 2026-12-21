@@ -1382,7 +1382,9 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (a zombified piglin - server/mobs/mob_zombified_piglin.cpp)
           "entity.zombified_piglin.angry", "entity.zombified_piglin.ambient",
           # (a snow golem - server/mobs/mob_snow_golem.cpp)
-          "entity.snow_golem.shoot", "entity.snow_golem.shear", "entity.snow_golem.ambient"]
+          "entity.snow_golem.shoot", "entity.snow_golem.shear", "entity.snow_golem.ambient",
+          # (a polar bear - server/mobs/mob_polar_bear.cpp)
+          "entity.polar_bear.warning", "entity.polar_bear.ambient", "entity.polar_bear.ambient_baby"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth"]
 

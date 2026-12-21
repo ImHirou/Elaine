@@ -203,6 +203,7 @@ class Watcher(Actor):
         self.uuids: dict = {}       # entity id -> its UUID, sixteen bytes
         self.ran: dict = {}         # entity id -> every line `brains` told of a behaviour that runs
         self.heads: dict = {}       # entity id -> where its head was last told to be turned: a byte, 256 to the circle
+        self.swings: list = []      # (entity id, action): animate - 0 a swing of the main hand
 
     def absorb(self) -> None:
         """What was read since the last call, into what this bot knows of the world."""
@@ -245,6 +246,8 @@ class Watcher(Actor):
                 self.health = r.f32()
             elif name == "entity_event":
                 self.events.append((r.i32(), r.u8()))
+            elif name == "animate":
+                self.swings.append((r.varint(), r.u8()))
             elif name == "set_entity_data":
                 eid = r.varint()
                 self.data.setdefault(eid, {}).update({k: v[1] for k, v in mc.read_entity_data(r).items()})
@@ -1571,6 +1574,219 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             a.absorb()
             out.append(("a zombie killed by B beside a charged creeper", {"heads": heads(known), "dead": eid not in a.mobs}))
 
+        def polar_bears() -> None:
+            """A polar bear: it lets B be - unless B comes near a cub of its kind -, a grown one that B hurt fights back,
+            standing up and growling before its blow, and a cub that B hurt runs and calls the grown ones. What a draw
+            decides - which tick a target goal first looks in, where a panic runs to - is asked as whether, or by when."""
+            uuid_b = "[I; %d, %d, %d, %d]" % ints
+            standing = mc.POLAR_BEAR_DATA["kStanding"]
+            warning = mc.SOUND["kEntityPolarBearWarning"]
+
+            def anger(tag: str) -> dict:
+                end = of_tag(tag, "anger_end_time")
+                return {"angry at B": of_tag(tag, "angry_at") == uuid_b,
+                        "angry until": end if end in (None, "0L", "-1L") else "later"}
+
+            def fights(eid: int) -> list:
+                """Its target and attack goals that run (not the idle ones: they begin on a draw)."""
+                return [name for name in running(eid) if "Target" in name or "Attack" in name]
+
+            def after_b(eid: int, tag: str, ticks: int) -> dict:
+                """Whether, within `ticks`, it is after B - and by which of its goals."""
+                for tick in range(1, ticks + 1):
+                    lock.run(1)
+                    if of_tag(tag, "angry_at") == uuid_b:
+                        a.absorb()
+                        return {"after B": True, "by 100": tick <= 100, "running": fights(eid)}
+                a.absorb()
+                return {"after B": False, "running": fights(eid)}
+
+            # ---- with nobody about: its goals as registerGoals adds them, and its tag
+            begin("creative")
+            eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL)
+            lock.run(4)
+            a.absorb()
+            out.append(("a polar bear", {"goals": goals(eid), "standing": flag(eid, mc.POLAR_BEAR_DATA, "kStanding"),
+                                         "tag": {key: of_tag(tag, key) for key in ("Age", "anger_end_time", "angry_at")}}))
+            # ---- made with nothing said: grown (finalizeSpawn's group is its own, of which it is the first), and angry
+            # until -1 (SummonCommand.createEntity loads a tag of its id alone)
+            lock.console("kill @e[type=polar_bear]")
+            lock.sync()
+            known = len(a.added)
+            lock.console(f"summon minecraft:polar_bear {sx + 0.5!r} {sy} {sz + 0.5!r}")
+            lock.sync()
+            lock.run(4)
+            a.absorb()
+            selector = "@e[type=polar_bear,limit=1]"
+            made = new_of("kPolarBear", known)
+            out.append(("a polar bear made by a command", {
+                "made": len(made), "baby": made and a.data.get(made[0], {}).get(mc.AGEABLE_DATA["kBaby"]),
+                "angry until": query(selector, "anger_end_time"),
+                "its hit": answer(f"attribute {selector} minecraft:attack_damage base get", "commands.attribute.base_value.get.success"),
+                "its follow range": answer(f"attribute {selector} minecraft:follow_range base get",
+                                           "commands.attribute.base_value.get.success")}))
+            # ---- ...one of an egg, angry until 0 (TypedEntityData.loadInto), and the egg on it: a cub
+            # (SpawnEggItem.spawnOffspringFromSpawnEgg: its getBreedOffspring)
+            lock.console("kill @e[type=polar_bear]")
+            lock.sync()
+            known = len(a.added)
+            b.give(36, "kPolarBearSpawnEgg")
+            b.select(0)
+            lock.sync()
+            b.c.send("use_item_on", mc.varint(0) + mc.pack_block_pos(*w((GOAL[0] + 1, -1, GOAL[2]))) + mc.varint(1) +
+                     struct.pack(">fff", 0.5, 1.0, 0.5) + b"\x00\x00" + mc.varint(1))
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            hatched = new_of("kPolarBear", known)
+            facts = {"made": len(hatched), "angry until": query(selector, "anger_end_time")}
+            if hatched:
+                b.c.send("interact", mc.interact(hatched[0]))
+                lock.sync()
+                lock.run(2)
+                a.absorb()
+                young = [eid for eid in new_of("kPolarBear", known) if eid != hatched[0]]
+                facts["a cub of the egg on it"] = len(young)
+                facts["it is small"] = young and a.data.get(young[0], {}).get(mc.AGEABLE_DATA["kBaby"])
+            b.give(36, None)
+            out.append(("a polar bear of an egg", facts))
+            lock.console("kill @e[type=polar_bear]")
+            # ---- a survivor nine blocks off: a grown one lets B be
+            begin("survival")
+            eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL)
+            facts = after_b(eid, tag, 120)
+            out.append(("a polar bear and a player in sight", {**facts, **anger(tag)}))
+            # ---- ...with a cub beside it: it is after B (PolarBearAttackPlayersGoal - B within half its follow range)
+            begin("survival")
+            lock.console(f"effect give {name_b} minecraft:resistance 1000 4 true")
+            eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL)
+            cub, cub_tag = summon_even("polar_bear", sx + 0.5, float(sy), sz - 3.5, STILL + ",Age:-24000")
+            facts = after_b(eid, tag, 200)
+            facts["the cub"] = of_tag(cub_tag, "angry_at")
+            out.append(("a polar bear with a cub, and a player near", facts))
+            # ---- ...with B fifteen blocks off: out of half its follow range, it lets B be
+            begin("survival", at=(15, 0, 8))
+            eid, tag = summon_even("polar_bear", w((0, 0, 8))[0] + 0.5, float(sy), sz + 0.5, STILL)
+            summon_even("polar_bear", w((0, 0, 8))[0] + 0.5, float(sy), sz - 3.5, STILL + ",Age:-24000")
+            out.append(("a polar bear with a cub, and a player fifteen blocks off", after_b(eid, tag, 200)))
+            # ---- ...with the cub ten blocks from it: out of the box it looks in (8, 4, 8 wider than it), it lets B be
+            begin("survival")
+            eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL)
+            summon_even("polar_bear", sx + 0.5, float(sy), w((0, 0, 0))[2] + 0.5 - 2, STILL + ",Age:-24000")
+            out.append(("a polar bear with a cub ten blocks off", after_b(eid, tag, 200)))
+            # ---- one that B hurt: it comes - tick by tick -, stands up and is heard to warn in the ten ticks before its
+            # blow, and hits B: six, with no swing of its arm
+            begin("survival")
+            eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, HURT)
+            states, stood, warned, hit, swung = [], [], [], [], []
+            b.absorb()
+            had, heard, was, swings = b.health, len(a.sounds), None, len(a.swings)
+            touches = None
+            for tick in range(1, 131):
+                lock.run(1)
+                st = asked(tag)
+                # (Its path until it touches B - its box and B's, 0.7 and 0.3 to a side: from then on B and it push each
+                # other, and a player pushes with every loop of a game that stands still - nothing is the same twice.)
+                if st and touches is None and abs(st["pos"][0] - (gx + 0.5)) < 1.0 and abs(st["pos"][2] - (gz + 0.5)) < 1.0:
+                    touches = tick
+                if touches is None:
+                    states.append(st and (tuple(st["pos"]), tuple(st["vel"]), st["rot"][0], st["ground"]))
+                a.absorb()
+                b.absorb()
+                now = flag(eid, mc.POLAR_BEAR_DATA, "kStanding")
+                if now != was:
+                    stood.append((tick, now))
+                    was = now
+                if warning in a.sounds[heard:]:
+                    warned.append(tick)
+                heard = len(a.sounds)
+                if b.health is not None and had is not None and b.health < had:
+                    hit = [tick, had - b.health]
+                    break
+                had = b.health
+            facts = {f"tick {i + 1}": st for i, st in enumerate(states)}
+            facts.update({"touches B": touches, "stands": stood, "warns": warned, "B is hit": hit, **anger(tag), "running": fights(eid),
+                          "swings": (eid, 0) in a.swings[swings:]})
+            # (...and the tick behind its blow: down on all fours)
+            lock.run(1)
+            a.absorb()
+            facts["standing behind the blow"] = flag(eid, mc.POLAR_BEAR_DATA, "kStanding")
+            out.append(("a polar bear that was hurt", facts))
+            # ---- ...and B has everything: it lets B be, and is down on all fours
+            lock.console(f"gamemode creative {name_b}")
+            lock.run(6)
+            a.absorb()
+            out.append(("a polar bear's target has everything", {"running": fights(eid), **anger(tag),
+                                                      "standing": flag(eid, mc.POLAR_BEAR_DATA, "kStanding")}))
+            # ---- B hits a grown one: it is after B, and does not run (a grown one's panic is of what is about it alone)
+            begin("survival", at=(4, 0, 4))
+            lock.console(f"effect give {name_b} minecraft:resistance 1000 4 true")
+            (x1, y1, z1) = w((4, 0, 6))
+            hit_one, hit_tag = summon_even("polar_bear", x1 + 0.5, float(y1), z1 + 0.5, STILL)
+            near, near_tag = summon_even("polar_bear", x1 + 5.5, float(y1), z1 + 0.5, STILL)
+            lock.run(2)
+            b.c.send("attack", mc.varint(hit_one))
+            b.c.send("punch", b"")
+            lock.sync()
+            lock.run(10)
+            a.absorb()
+            out.append(("B hits a grown polar bear", {"it": of_tag(hit_tag, "angry_at") == uuid_b,
+                                                      "panics": started(hit_one, "PanicGoal"),
+                                                      "the one beside it": of_tag(near_tag, "angry_at")}))
+            # ---- B hits a cub: it runs, it is after nobody, and a grown one beside it is after B - not a cub beside it,
+            # nor a grown one twelve blocks above (out of the box it calls within: ten up and down)
+            begin("survival", at=(4, 0, 4))
+            lock.console(f"effect give {name_b} minecraft:resistance 1000 4 true")
+            lock.console(f"setblock {at((4, 11, 6))} minecraft:stone")
+            hit_one, hit_tag = summon_even("polar_bear", x1 + 0.5, float(y1), z1 + 0.5, ",Age:-24000")
+            near, near_tag = summon_even("polar_bear", x1 + 5.5, float(y1), z1 + 0.5, STILL)
+            small, small_tag = summon_even("polar_bear", x1 + 0.5, float(y1), z1 + 5.5, STILL + ",Age:-24000")
+            far, far_tag = summon_even("polar_bear", x1 + 0.5, float(y1 + 12), z1 + 0.5, STILL)
+            lock.run(2)
+            b.c.send("attack", mc.varint(hit_one))
+            b.c.send("punch", b"")
+            lock.sync()
+            lock.run(10)
+            a.absorb()
+            out.append(("B hits a cub", {"it panics": started(hit_one, "PanicGoal"), "it": of_tag(hit_tag, "angry_at"),
+                                         "the grown one beside it": of_tag(near_tag, "angry_at") == uuid_b,
+                                         "the cub beside it": of_tag(small_tag, "angry_at"),
+                                         "the one above": of_tag(far_tag, "angry_at")}))
+            lock.console(f"setblock {at((4, 11, 6))} minecraft:air")
+            # ---- a fox near a grown one: it is after the fox; near a cub, the cub is not
+            begin("creative", at=(15, 0, 15))
+            eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL)
+            summon_even("fox", gx + 0.5, float(gy), gz + 0.5, ",NoAI:1b")
+            lock.run(100)
+            a.absorb()
+            # (A target goal is not shown to run - the goal selector alone is -: its attack is, which begins when it has one.)
+            out.append(("a polar bear and a fox", {"after it": "PolarBearMeleeAttackGoal" in running(eid)}))
+            begin("creative", at=(15, 0, 15))
+            eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL + ",Age:-24000")
+            summon_even("fox", gx + 0.5, float(gy), gz + 0.5, ",NoAI:1b")
+            lock.run(100)
+            a.absorb()
+            out.append(("a cub and a fox", {"after it": "PolarBearMeleeAttackGoal" in running(eid)}))
+            # ---- anger that runs out: forty ticks of it from its tag ("AngerTime"), at somebody who is not here
+            begin("creative")
+            eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL + ",AngerTime:40,angry_at:[I;1,2,3,4]")
+            lock.run(2)
+            facts = {"angry": anger(tag), "at": of_tag(tag, "angry_at")}
+            ends = None
+            for tick in range(3, 60):
+                lock.run(1)
+                if of_tag(tag, "anger_end_time") == "-1L":
+                    ends = tick
+                    break
+            facts.update({"ends in tick": ends, "then": anger(tag), "at then": of_tag(tag, "angry_at")})
+            out.append(("a polar bear whose anger runs out", facts))
+            # ---- ...and NoAI: it thinks nothing, and its anger runs out all the same (PolarBear.tick)
+            begin("creative")
+            eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, ",NoAI:1b,AngerTime:20,angry_at:[I;1,2,3,4]")
+            lock.run(40)
+            out.append(("a polar bear that does not think, angry", {"angry until": of_tag(tag, "anger_end_time"),
+                                                                     "at": of_tag(tag, "angry_at")}))
+
         lock.console("difficulty normal")
         lock.console("weather clear")
         lock.run(40)        # (a MeleeAttackGoal looks for the first time when the game is twenty ticks old)
@@ -1580,9 +1796,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             begin("creative", time=1000)
             lock.console("difficulty peaceful")
             return out
-        # (-k fight -k piglin: a zombified piglin's steps alone)
-        if {word for word in only if word not in PARTS} & {"piglin"}:
-            zombified_piglins()
+        # (-k fight -k piglin: a zombified piglin's steps alone; -k fight -k polar: a polar bear's)
+        if {word for word in only if word not in PARTS} & {"piglin", "polar"}:
+            if "piglin" in only:
+                zombified_piglins()
+            if "polar" in only:
+                polar_bears()
             begin("creative", time=1000)
             lock.console("difficulty peaceful")
             return out
@@ -2333,6 +2552,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             facts[f"tick {tick}"] = st and (st["pos"][1], st["vel"][1])
         out.append(("a blaze below B", facts))
         zombified_piglins()
+        polar_bears()
 
         begin("creative", time=1000)
         lock.console("difficulty peaceful")

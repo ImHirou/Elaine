@@ -175,6 +175,10 @@ struct ZombifiedPiglinOwn {  // ZombifiedPiglin
     i32 first_anger_sound_in;  // playFirstAngerSoundIn: the ticks of its mind until it is heard to be angry; 0: it was
     i32 until_next_alert;      // ticksUntilNextAlert: ...and until it next calls its kind to whom it is after
 };
+struct PolarBearOwn {  // PolarBear
+    NeutralOwn anger;
+    i32 warning_sound_ticks;  // warningSoundTicks: the ticks until it may be heard to warn again
+};
 struct OwnState {
     mobs::ClassMask cls;  // gen::mobs::kClass*
     u16 size;
@@ -186,7 +190,8 @@ inline constexpr OwnState kOwnStates[] = {
     {mobs::kClassSkeleton, sizeof(ConversionOwn)}, {mobs::kClassArmadillo, sizeof(ArmadilloOwn)},
     {mobs::kClassEnderman, sizeof(EndermanOwn)},   {mobs::kClassEndermite, sizeof(EndermiteOwn)},
     {mobs::kClassShulker, sizeof(ShulkerOwn)},     {mobs::kClassSilverfish, sizeof(SilverfishOwn)},
-    {mobs::kClassBlaze, sizeof(BlazeOwn)},         {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)}};
+    {mobs::kClassBlaze, sizeof(BlazeOwn)},         {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)},
+    {mobs::kClassPolarBear, sizeof(PolarBearOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs/mobs.cpp).
 constexpr u32 own_offset(mobs::ClassMask classes, mobs::ClassMask cls = 0) {
@@ -244,6 +249,7 @@ struct Goals {
     static void tempt_stop(T& t, const Row& row, void* state);
     static void tempt_tick(T& t, const Row& row, void* state);
     static bool stroll_can_use(T& t, const Row& row, void* state);
+    static bool random_stroll_can_use(T& t, const Row& row, void* state);
     static bool stroll_can_continue(T& t, const Row& row, void* state);
     static void stroll_start(T& t, const Row& row, void* state);
     static void stroll_stop(T& t, const Row& row, void* state);
@@ -359,6 +365,10 @@ struct Goals {
     static void blaze_attack_stop(T& t, const Row& row, void* state);
     static void blaze_attack_tick(T& t, const Row& row, void* state);
     static const u16 kBlazeAttackState;
+    // ---- mob_polar_bear.cpp: a polar bear's own (its MeleeAttackGoal is goals_attack.cpp's, which asks the row's kind)
+    static void polar_bear_attack(T& t, i32& until_attack, u32 target);
+    static void polar_bear_hurt_by_start(T& t, const Row& row, void* state);
+    static bool polar_bear_attack_players_can_use(T& t, const Row& row, void* state);
 };
 
 }  // namespace server

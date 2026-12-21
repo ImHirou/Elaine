@@ -100,7 +100,7 @@ bool numbers(nbt::Tag t, u32 n, double* out) {
     return true;
 }
 
-// NeutralMob.readPersistentAngerSaveData, of an enderman and a zombified piglin: "anger_end_time" - else the old
+// NeutralMob.readPersistentAngerSaveData, of an enderman, a zombified piglin and a polar bear: "anger_end_time" - else the old
 // "AngerTime" -, "angry_at".
 template <class Tag>
 void read_anger(nbt::Tag tag, Tag& out) {
@@ -251,6 +251,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             c.state = static_cast<u8>(armadillo_state_named(nbt::to_utf8(state.str())));
         if (const nbt::Tag scute = tag.get("scute_time"); scute.numeric())
             out.scute_time = scute.as_int(), out.has_scute_time = true;
+    } else if (type == entity_type::kPolarBear) {  // PolarBear.readAdditionalSaveData: "readPersistentAngerSaveData"
+        read_anger(tag, out);
     } else if (type == entity_type::kShulker) {
         // Shulker.readAdditionalSaveData: "AttachFace" (Direction.LEGACY_ID_CODEC: "from3DDataValue", the byte folded
         // into the six), "Peek" and "Color" as they are - a colour that is none of the sixteen is none.
@@ -500,6 +502,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[m->type]].classes;
         if (classes & mobs::kClassMonster) monster_loaded(ents_.by_slot(slot), monster);
         if (classes & mobs::kClassArmadillo) armadillo_loaded(ents_.by_slot(slot), has_scute_time, scute_time);
+        if (classes & mobs::kClassPolarBear) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);
     };
     if (!t.has_cold && !healthy) {
         if (!effects.empty()) load_effects(row, std::move(effects));
@@ -618,6 +621,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_armadillo_tag(row, w, false);
     write_shulker_tag(row, w, false);
     write_snow_golem_tag(row, w, false);
+    write_polar_bear_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);

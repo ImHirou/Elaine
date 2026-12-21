@@ -8,10 +8,14 @@
 //   HurtByTargetGoal                  what hurt it is its target - and that of its kind about it, where its
 //                                     class says so (setAlertOthers)
 //   Spider.SpiderTargetGoal           a NearestAttackableTargetGoal that looks only in the dark
+//   PolarBear.PolarBearHurtByTargetGoal, PolarBearAttackPlayersGoal   a polar bear's (mob_polar_bear.cpp); the second
+//                                     looks half as far as its mob's follow range, and keeps a target as far
 // docs/conventions/mob-ai.md has the rules: a draw is made in the form vanilla makes it and as often.
 //
-// What is NOT here: TargetGoal.mustReach (canReach: a path to the target must end beside it) - no goal that is
-// built is made with it; the game rule universal_anger (HurtByTargetGoal: as it is made, off); teams.
+// What is NOT here: TargetGoal.mustReach (canReach: a path to the target must end beside it) - only TargetGoal.canAttack
+// asks it, which only HurtByTargetGoal.canUse calls, and no HurtByTargetGoal is made with it (a polar bear's two
+// NearestAttackableTargetGoals are: they never ask); the game rule universal_anger (HurtByTargetGoal: as it is made,
+// off); teams.
 #include <cmath>
 
 #include "server/mobs/goals.hpp"
@@ -44,11 +48,13 @@ bool Goals::target_can_continue(T& t, const Row& row, void* state) {
     if (target == kNone) return false;
     if (!g.can_attack(t.row, target)) return false;
     // (The mob's team and its target's: nobody is of one.)
-    const double within = g.ents_.attrs.value(t.slot, attr::kFollowRange);  // getFollowDistance
+    // getFollowDistance: FOLLOW_RANGE - and of PolarBearAttackPlayersGoal, "super.getFollowDistance() * 0.5".
+    double within = g.ents_.attrs.value(t.slot, attr::kFollowRange);
+    if (UNLIKELY(row.kind == mobs::kGoalPolarBearAttackPlayers)) within *= 0.5;
     if (distance_sqr(t.self, g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]) > within * within) return false;
     if (row.opts & mobs::kOptMustSee) {
         // unseenMemoryTicks: sixty - three hundred of a HurtByTargetGoal, from its first start on.
-        const i32 memory = row.kind == mobs::kGoalHurtByTarget ? 300 : 60;
+        const i32 memory = row.kind == mobs::kGoalHurtByTarget || row.kind == mobs::kGoalPolarBearHurtByTarget ? 300 : 60;
         if (g.sees(t, target))
             s.unseen_ticks = 0;
         else if (++s.unseen_ticks > ai::reduced_tick_delay(memory))
@@ -76,6 +82,7 @@ bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
     Game::Targeting how;
     how.combat = true;
     how.range = g.ents_.attrs.value(t.slot, attr::kFollowRange);
+    if (UNLIKELY(row.kind == mobs::kGoalPolarBearAttackPlayers)) how.range *= 0.5;  // (its getFollowDistance)
     u32 found;
     if (row.opts & mobs::kOptPlayers) {
         // kSelectAngryAt - a zombified piglin's "this::isAngryAt": only whom it is angry at (NeutralMob.isAngryAt).
@@ -88,6 +95,11 @@ bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
         world::Aabb area = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
         for (u32 a = 0; a < 3; ++a) area.min[a] -= how.range, area.max[a] += how.range;
         const bool baby_on_land = (row.opts & mobs::kSelectBabyOnLand) != 0;
+        // kSelectGrown - a polar bear's of a fox: "!this.isBaby()", of the mob itself, the same for every one it asks of.
+        if (UNLIKELY(row.opts & mobs::kSelectGrown) && g.age_of(t.row) < 0) {
+            s.target = 0;
+            return false;
+        }
         found = g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.eye_y(), t.self.z,
                              [&](u32 other) {
                                  if (!baby_on_land) return true;
@@ -146,10 +158,11 @@ void Goals::hurt_by_start(T& t, const Row& row, void* state) {
 
 // HurtByTargetGoal.alertOthers - and ZombifiedPiglin.alertOthers, which is the same walk: whoever of `types` is about -
 // within the follow range, ten blocks up and down - and is not this one, has no target yet and is no ally of `whom`
-// (there are no teams), is after `whom` too ("other.setTarget(...)": its class's setTarget). (Not here:
+// (there are no teams), is after `whom` too ("other.setTarget(...)": its class's setTarget). `grown_only`: a polar
+// bear's alertOther, "!other.isBaby()" - a cub is not called. (Not here:
 // HurtByTargetGoal's test of a TamableAnimal - one whose owner is not this one's is not called -, as no tamable
 // animal thinks; ZombifiedPiglin's walk has none.)
-void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom) {
+void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only) {
     if (count_of_types(types) <= 1) return;
     const double within = ents_.attrs.value(t.slot, attr::kFollowRange);
     // "AABB.unitCubeFromLowerCorner(mob.position()).inflate(within, 10.0, within)"
@@ -166,6 +179,7 @@ void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 w
                             for (const unsigned short type : types) of |= type == ents_.type[other];
                             if (!of || !world::intersects(area, box_of(other))) return;
                             if (target_of(other, *mind) != kNone) return;
+                            if (grown_only && age_of(other) < 0) return;
                             set_target(other, *mind, whom);
                         });
 }

@@ -160,10 +160,15 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
         if (!c || !c->sound) set_sound_variant(row, sound);
     }
     // AgeableMob.finalizeSpawn, behind its class's: of the animals that spawn together (AgeableMobGroupData),
-    // each one after the first is a young one on a draw in twenty.
-    if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kAgeable;
+    // each one after the first is a young one on a draw in twenty - of polar bears, every one after the first:
+    // PolarBear.finalizeSpawn, "if (groupData == null) groupData = new AgeableMobGroupData(1.0f)" (the draw is made
+    // all the same: "random.nextFloat() <= babySpawnChance").
+    if (group.kind == SpawnGroup::kNone) {
+        group.kind = SpawnGroup::kAgeable;
+        if (mob->classes & mobs::kClassPolarBear) group.baby_chance = 1.0f;
+    }
     if (group.kind == SpawnGroup::kAgeable) {
-        if (group.size > 0 && random_float() <= 0.05f) set_age(row, kBabyAge);
+        if (group.size > 0 && random_float() <= group.baby_chance) set_age(row, kBabyAge);
         if (group.size < 255) ++group.size;
     }
 }

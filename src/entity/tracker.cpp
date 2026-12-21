@@ -316,6 +316,8 @@ u32 monster_data(u32 type, u16 monster) {
         if (monster & cold::kCharged) mask |= bit_of(ed::blaze::kFlags);
     } else if (classes & mobs::kClassSnowGolem) {
         if (monster & cold::kSheared) mask |= bit_of(ed::snow_golem::kPumpkin);
+    } else if (classes & mobs::kClassPolarBear) {
+        if (monster & cold::kStanding) mask |= bit_of(ed::polar_bear::kStanding);
     }
     return mask;
 }
@@ -535,6 +537,9 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             // An armadillo's state: an id (Armadillo.ArmadilloState.STREAM_CODEC: ByteBufCodecs.idMapper).
             if ((mask & bit_of(ed::armadillo::kArmadilloState)) && s_.type[e] == entity_type::kArmadillo)
                 p = cb::put_entity_varint(p, ed::armadillo::kArmadilloState, ed::serializer::kArmadilloState, c->state);
+            // A polar bear that stands up: PolarBear.DATA_STANDING_ID.
+            if ((mask & bit_of(ed::polar_bear::kStanding)) && s_.type[e] == entity_type::kPolarBear)
+                p = cb::put_entity_bool(p, ed::polar_bear::kStanding, (c->monster & cold::kStanding) != 0);
             return p;
         }
     }

@@ -1570,6 +1570,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     write_armadillo_tag(row, w, true);   // ---- Armadillo: its state, its scute
     write_shulker_tag(row, w, true);     // ---- Shulker: its face, how far it is open, its colour
     write_snow_golem_tag(row, w, true);  // ---- SnowGolem: its pumpkin
+    write_polar_bear_tag(row, w, true);  // ---- PolarBear: its anger
     write_monster_tag(row, w, true);     // ---- Zombie, Creeper
     if (is_item) {                       // ---- ItemEntity
         const u32 k = item_of_slot_[slot];

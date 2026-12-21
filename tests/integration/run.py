@@ -22343,6 +22343,150 @@ def a_zombified_piglin_is_angered_and_calls_its_kind(srv: Server):
 
 
 @test()
+def a_polar_bear_minds_its_cubs(srv: Server):
+    """A polar bear (PolarBear, NeutralMob) lets a survivor be - until she comes within ten blocks with a cub of its
+    kind about it (PolarBearAttackPlayersGoal: half its follow range of twenty), or hurts it. After her, it hits at
+    once (six, and no swing of its arm), and ten ticks before its next blow it stands up (DATA_STANDING_ID) and growls
+    (POLAR_BEAR_WARNING); a blow and it is on all fours again. A cub she hits runs (PanicGoal of every cause a cub's)
+    and calls the grown ones about it - not another cub -, and is after nobody; a grown one she hits does not run. A
+    grown one is after a fox, a cub is not. A cub is heard as a cub (POLAR_BEAR_AMBIENT_BABY); an egg on a grown one
+    makes one. Anger its tag gives runs out - in one that does not think too. (That a grown one alone lets her be is
+    the refusal: it held before the bear thought, too.)"""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    fx, fy, fz = math.floor(x), math.floor(y), math.floor(z)
+    ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    alice = "[I; %d, %d, %d, %d]" % ints
+    D, BOOL = mc.POLAR_BEAR_DATA, mc.SERIALIZER["kBoolean"]
+    CUB = "Age:-24000"
+
+    def angry_at(tag: str) -> str | None:
+        said = run_command(a, f"data get entity @e[tag={tag},limit=1] angry_at")["said"][0]
+        return _entity_tag(a, f"@e[tag={tag},limit=1]", "angry_at") if said.get("translate", "").endswith("query") else None
+
+    def standing(e) -> bool:
+        return a.entities[e.id].data.get(D["kStanding"]) == (BOOL, True)
+
+    def kill_all() -> None:
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+
+    # Its goals, as registerGoals adds them; a survivor in sight is let be by a grown one alone.
+    change_mode(a, "gamemode survival")
+    grown = _mob(a, "kPolarBear", f'summon polar_bear {x + 3} {y} {z} {{{NO_SPEED},Tags:["g"]}}')
+    step_game(a, 3)
+    told = a.debug_values[(grown.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+    assert [(priority, name) for priority, _, name in told] == [
+        (0, "FloatGoal"), (1, "PolarBearMeleeAttackGoal"), (1, "PanicGoal"), (4, "FollowParentGoal"), (5, "RandomStrollGoal"),
+        (6, "LookAtPlayerGoal"), (7, "RandomLookAroundGoal")], told
+    step_game(a, 60)
+    assert angry_at("g") is None and "PolarBearMeleeAttackGoal" not in _running(a, grown)
+    # ...with a cub by it, it is after her within a hundred ticks (it looks one tick in ten); the cub is not.
+    _mob(a, "kPolarBear", f'summon polar_bear {x + 3} {y} {z + 3} {{{NO_SPEED},{CUB},Tags:["c"]}}')
+    after = None
+    for tick in range(1, 101):
+        step_game(a, 1)
+        if angry_at("g") == alice:
+            after = tick
+            break
+    assert after is not None and angry_at("c") is None, after
+    kill_all()
+
+    # One she hurt, beside her: a blow at once, then it stands up and growls, and twenty ticks after the first, the next.
+    sounds, swings = len(a.sounds), len(a.animations)
+    hurt = _mob(a, "kPolarBear", f'summon polar_bear {x + 1.5} {y} {z} {{{NO_SPEED},{_hurt_by("Alice")},Tags:["h"]}}')
+    hits, stood, had = [], [], a.health
+    for tick in range(1, 30):
+        step_game(a, 1)
+        if a.health < had:
+            hits.append((tick, had - a.health))
+        had = a.health
+        stood.append(standing(hurt))
+    assert [d for _, d in hits] == [6.0, 6.0] and hits[1][0] - hits[0][0] == 20, hits
+    first, second = hits[0][0], hits[1][0]
+    # (standing from ten ticks before the second blow, which puts it down again)
+    assert stood[first - 1:second - 11] == [False] * (second - 11 - first + 1), stood
+    assert all(stood[second - 11:second - 1]) and not stood[second - 1], stood
+    warned = [s for s in a.sounds[sounds:] if s[0] == mc.SOUND["kEntityPolarBearWarning"]]
+    assert len(warned) == 1 and abs(warned[0][2][0] - (x + 1.5)) < 0.2, a.sounds[sounds:]
+    assert not [s for s in a.animations[swings:] if s[0] == hurt.id], a.animations[swings:]
+    assert angry_at("h") == alice and _entity_tag(a, "@e[tag=h,limit=1]", "anger_end_time") != "-1L"
+    # ...given everything, she is let be, and it is on all fours.
+    change_mode(a, "gamemode creative")
+    step_game(a, 6)
+    assert angry_at("h") is None and "PolarBearMeleeAttackGoal" not in _running(a, hurt) and not standing(hurt)
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give Alice minecraft:instant_health 1 20 true")
+    kill_all()
+
+    # She hits a cub: it runs, after nobody; the grown one beside it is after her - not the cub beside it, nor the
+    # grown one twelve blocks up (HurtByTargetGoal.alertOthers: ten up and down).
+    run_command(a, f"setblock {fx + 2} {fy + 11} {fz} stone")
+    cub = _mob(a, "kPolarBear", f'summon polar_bear {x + 2} {y} {z} {{{CUB},Tags:["hc"]}}')
+    _mob(a, "kPolarBear", f'summon polar_bear {x + 2} {y} {z + 4} {{{NO_SPEED},Tags:["n"]}}')
+    _mob(a, "kPolarBear", f'summon polar_bear {x + 2} {y} {z - 4} {{{NO_SPEED},{CUB},Tags:["s"]}}')
+    _mob(a, "kPolarBear", f'summon polar_bear {fx + 2.5} {fy + 12} {fz + 0.5} {{{NO_SPEED},Tags:["f"]}}')
+    step_game(a, 3)
+    a.send_together(("attack", varint(cub.id)), ("punch",))
+    ran = set()
+    for _ in range(6):     # (a panic that reached where it ran to stops, and begins again on its next look)
+        step_game(a, 1)
+        ran.update(_running(a, cub))
+    assert "PanicGoal" in ran, ran
+    assert angry_at("hc") is None and angry_at("n") == alice and angry_at("s") is None and angry_at("f") is None
+    kill_all()
+    # ...and a grown one: it does not run (a grown one's panic is of fire and the like alone), and is after her.
+    bear = _mob(a, "kPolarBear", f'summon polar_bear {x + 2} {y} {z} {{{NO_SPEED},Tags:["hg"]}}')
+    step_game(a, 3)
+    a.send_together(("attack", varint(bear.id)), ("punch",))
+    ran = set()
+    for _ in range(6):
+        step_game(a, 1)
+        ran.update(_running(a, bear))
+    assert "PanicGoal" not in ran and angry_at("hg") == alice, ran
+    run_command(a, "effect give Alice minecraft:instant_health 1 20 true")
+    kill_all()
+
+    # A fox five blocks off: a grown one is after it, a cub is not.
+    change_mode(a, "gamemode creative")
+    for age, wants in (("", True), (CUB + ",", False)):
+        bear = _mob(a, "kPolarBear", f'summon polar_bear {x + 3} {y} {z} {{{age}{NO_SPEED}}}')
+        _mob(a, "kFox", f"summon fox {x + 3} {y} {z + 5} {{NoAI:1b}}")
+        step_game(a, 100)
+        assert ("PolarBearMeleeAttackGoal" in _running(a, bear)) == wants, (age, _running(a, bear))
+        kill_all()
+
+    # A cub is heard as a cub, a grown one as grown (each when a draw says: within three hundred ticks).
+    _mob(a, "kPolarBear", f'summon polar_bear {x + 3} {y} {z} {{{NO_SPEED}}}')
+    _mob(a, "kPolarBear", f'summon polar_bear {x - 3} {y} {z} {{{NO_SPEED},{CUB}}}')
+    heard = len(a.ambient_sounds)
+    step_game(a, 300)
+    ambient = {(s[0], s[2][0] > x) for s in a.ambient_sounds[heard:]}
+    assert {(mc.SOUND["kEntityPolarBearAmbient"], True), (mc.SOUND["kEntityPolarBearAmbientBaby"], False)} <= ambient, ambient
+    # The egg of its kind on a grown one: a cub where it stands.
+    (bear,) = [e for e in of_type(a, "kPolarBear").values() if e.pos[0] > x]
+    give(a, 36, I["kPolarBearSpawnEgg"])
+    hold(a, 0)
+    before = set(of_type(a, "kPolarBear"))
+    a.send("interact", mc.interact(bear.id))
+    settle(a)
+    (young,) = set(of_type(a, "kPolarBear")) - before
+    assert a.entities[young].data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True)
+    kill_all()
+
+    # Anger its tag gives, forty ticks of it: it ends in the fortieth tick - of one that does not think, too.
+    _mob(a, "kPolarBear", f'summon polar_bear {x + 3} {y} {z} {{{NO_SPEED},AngerTime:40,angry_at:[I;1,2,3,4],Tags:["t"]}}')
+    _mob(a, "kPolarBear", f'summon polar_bear {x - 3} {y} {z} {{NoAI:1b,AngerTime:40,angry_at:[I;1,2,3,4],Tags:["u"]}}')
+    step_game(a, 2)
+    assert angry_at("t") == "[I; 1, 2, 3, 4]" and angry_at("u") == "[I; 1, 2, 3, 4]"
+    step_game(a, 37)
+    assert _entity_tag(a, "@e[tag=t,limit=1]", "anger_end_time") != "-1L"
+    step_game(a, 2)
+    for tag in ("t", "u"):
+        assert _entity_tag(a, f"@e[tag={tag},limit=1]", "anger_end_time") == "-1L" and angry_at(tag) is None, tag
+
+
+@test()
 def a_shulker_sits_and_shoots(srv: Server):
     """A shulker (Shulker): made anywhere in a block it is in the middle of it, on the face of a block beside it, of
     the colour it was given - and goes nowhere. After a player it opens wide (its shell is twenty points of armor only
@@ -23237,8 +23381,8 @@ def a_small_fireball_sets_fire_to_what_it_hits(srv: Server):
 def monsters_are_kept():
     """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
     charge and fuse, the bow a skeleton holds - and with it its bow goal -, a husk that is becoming a zombie and a
-    skeleton a stray, a bogged that was shorn, how long an endermite has lived, whom a zombified piglin is angry at and
-    until when - and a snow golem without its pumpkin."""
+    skeleton a stray, a bogged that was shorn, how long an endermite has lived, whom a zombified piglin - and a polar
+    bear - is angry at and until when - and a snow golem without its pumpkin."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -23272,9 +23416,14 @@ def monsters_are_kept():
         run_command(a, f'summon zombified_piglin {x - 3} {y} {z} {{{NO_SPEED},PersistenceRequired:1b,AngerTime:6000,'
                        'angry_at:[I;1,2,3,4],Tags:["p"]}')
         run_command(a, f'summon snow_golem {x + 3} {y} {z - 3} {{{NO_SPEED},Pumpkin:0b,Tags:["w"]}}')
+        # ...and a polar bear (an animal: its anger is NeutralMob's all the same).
+        run_command(a, f'summon polar_bear {x - 3} {y} {z - 3} {{{NO_SPEED},PersistenceRequired:1b,AngerTime:6000,'
+                       'angry_at:[I;1,2,3,4],Tags:["pb"]}')
         step_game(a, 5)
         until = _entity_tag(a, "@e[tag=p,limit=1]", "anger_end_time")
         assert until.endswith("L") and until != "-1L", until
+        bear_until = _entity_tag(a, "@e[tag=pb,limit=1]", "anger_end_time")
+        assert bear_until.endswith("L") and bear_until != "-1L", bear_until
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
 
@@ -23309,6 +23458,8 @@ def monsters_are_kept():
         assert int(_entity_tag(c, "@e[tag=m,limit=1]", "Lifetime")) >= 105     # (and on: its chunk ticked before she froze it)
         assert _entity_tag(c, "@e[tag=p,limit=1]", "angry_at") == "[I; 1, 2, 3, 4]"
         assert _entity_tag(c, "@e[tag=p,limit=1]", "anger_end_time") == until
+        assert _entity_tag(c, "@e[tag=pb,limit=1]", "angry_at") == "[I; 1, 2, 3, 4]"
+        assert _entity_tag(c, "@e[tag=pb,limit=1]", "anger_end_time") == bear_until
         assert _entity_tag(c, "@e[tag=p,limit=1]", "DrownedConversionTime") == "-1"
         (golem,) = of_type(c, "kSnowGolem").values()
         assert golem.data[mc.SNOW_GOLEM_DATA["kPumpkin"]] == (mc.SERIALIZER["kByte"], 0), golem.data

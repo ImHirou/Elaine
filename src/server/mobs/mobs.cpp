@@ -290,8 +290,12 @@ void Game::think(MobTick& t) {
         m.steer.xxa = 0.0f, m.steer.zza = 0.0f;
         return;
     }
-    // Mob.isEffectiveAi: one whose tag says NoAI has its goals, and is not asked (nor moved: tick_living).
-    if (UNLIKELY(no_ai(t.row))) return;
+    // Mob.isEffectiveAi: one whose tag says NoAI has its goals, and is not asked (nor moved: tick_living). (What a
+    // polar bear's tick does behind its thought is done all the same: PolarBear.tick.)
+    if (UNLIKELY(no_ai(t.row))) {
+        if (UNLIKELY(t.type.classes & mobs::kClassPolarBear)) polar_bear_step(t);
+        return;
+    }
     ++m.no_action_time;
     // The two selectors, targets first: on the mob's even ticks - by its id - and on its first they look
     // (GoalSelector.tick), on the others only the goals that ask for every tick are ticked.
@@ -329,6 +333,8 @@ void Game::think(MobTick& t) {
     else
         ai::look_control(m, t.self);
     ai::jump_control(m);
+    // ...and what a polar bear's tick does behind the rest of it: its warning's count, its anger (mob_polar_bear.cpp).
+    if (UNLIKELY(t.type.classes & mobs::kClassPolarBear)) polar_bear_step(t);
     // Who follows a path is listed: a block that changes asks them (paths_near). (By what the list says: a path
     // may be gone since the last thought - a goal that was taken away stops its navigation.)
     if (const bool has_path = !m.nav.done(); UNLIKELY(has_path != (m.walker != ~0u))) {
@@ -420,6 +426,8 @@ void Game::play_ambient_sound(u32 row, const ai::Mind& m) {
     // ZombifiedPiglin.getAmbientSound: "isAngry() ? SoundEvents.ZOMBIFIED_PIGLIN_ANGRY : SoundEvents.ZOMBIFIED_PIGLIN_AMBIENT"
     if (UNLIKELY(type.classes & mobs::kClassZombifiedPiglin) && angry(*neutral_of(m)))
         sound = gen::sound::kEntityZombifiedPiglinAngry;
+    // PolarBear.getAmbientSound: "isBaby() ? SoundEvents.POLAR_BEAR_AMBIENT_BABY : SoundEvents.POLAR_BEAR_AMBIENT"
+    if (UNLIKELY(type.classes & mobs::kClassPolarBear) && age_of(row) < 0) sound = gen::sound::kEntityPolarBearAmbientBaby;
     if (sound != mobs::kNoSound) make_sound(row, sound);
 }
 

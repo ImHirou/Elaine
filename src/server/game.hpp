@@ -1116,7 +1116,7 @@ class Game {
     MobTick tick_of(u32 slot, u32 row, ai::Mind& mind, const phys::Kind& kind);
     u32 target_of(u32 row, const ai::Mind& mind) const;
     void set_target(u32 row, ai::Mind& mind, u32 target);
-    void alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom);
+    void alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only = false);
     bool can_attack(u32 row, u32 target) const;
     u32 last_hurt_by_mob(u32 row) const;
     void hurt_by_mob(u32 row, const entity::DamageSource& source);
@@ -1236,6 +1236,11 @@ class Game {
     // ---- a zombified piglin (server/mobs/mob_zombified_piglin.cpp)
     void zombified_piglin_set_target(u32 row, ai::Mind& mind, u32 target);
     void zombified_piglin_step(MobTick& t);
+    // ---- a polar bear (server/mobs/mob_polar_bear.cpp)
+    void polar_bear_step(MobTick& t);
+    void set_standing(u32 row, bool standing);
+    void polar_bear_warning(u32 row, ai::Mind& mind);
+    void write_polar_bear_tag(u32 row, nbt::Writer& w, bool all) const;
     // ---- a blaze, and what it shoots (server/mobs/mob_blaze.cpp)
     void blaze_step(MobTick& t);
     void set_charged(u32 row, bool charged);

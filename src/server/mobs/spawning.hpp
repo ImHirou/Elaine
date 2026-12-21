@@ -22,9 +22,10 @@ enum class SpawnReason : u8 {
 // a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's).
 struct SpawnGroup {
     enum Kind : u8 { kNone, kAgeable, kZombie, kSpider } kind = kNone;
-    u8 size = 0;        // AgeableMobGroupData.groupSize
-    bool baby = false;  // ZombieGroupData.isBaby (canSpawnJockey is true of every one finalizeSpawn makes)
-    i16 effect = -1;    // SpiderEffectsGroupData.effect: a mob effect's id, or none
+    u8 size = 0;                // AgeableMobGroupData.groupSize
+    float baby_chance = 0.05f;  // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1 (mob_animals.cpp)
+    bool baby = false;          // ZombieGroupData.isBaby (canSpawnJockey is true of every one finalizeSpawn makes)
+    i16 effect = -1;            // SpiderEffectsGroupData.effect: a mob effect's id, or none
 };
 
 // DistanceManager.naturalSpawnChunkCounter: the chunks within eight of the chunk a player is in, each with how

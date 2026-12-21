@@ -3216,6 +3216,8 @@ ENTITY_DATA_CLASSES = [
     ("mushroom_cow", "net.minecraft.world.entity.animal.cow.MushroomCow", "ageable_mob"),
     ("pig", "net.minecraft.world.entity.animal.pig.Pig", "ageable_mob"),
     ("sheep", "net.minecraft.world.entity.animal.sheep.Sheep", "ageable_mob"),
+    # A polar bear: whether it stands up (its client's stand animation).
+    ("polar_bear", "net.minecraft.world.entity.animal.polarbear.PolarBear", "ageable_mob"),
     # The monsters that think (Monster and AbstractSkeleton define nothing: ENTITY_DATA_NONE).
     ("zombie", "net.minecraft.world.entity.monster.zombie.Zombie", "mob"),
     ("creeper", "net.minecraft.world.entity.monster.Creeper", "mob"),

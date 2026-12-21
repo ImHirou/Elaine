@@ -222,6 +222,25 @@ GOALS = {
     "RangedAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                          "declares": {"canUse", "canContinueToUse", "stop", "requiresUpdateEveryTick", "tick"},
                          "digest": {"RangedAttackGoal": "4a2272b100af"}},
+    # ---- a stroll anywhere, water or not (goals_idle.cpp): WaterAvoidingRandomStrollGoal's functions, with
+    # DefaultRandomPos.getPos(mob, 10, 7) for its getPosition
+    "RandomStrollGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                         "digest": {"RandomStrollGoal": "b004d4c2b2a8"}},
+    # ---- a polar bear's (server/mobs/mob_polar_bear.cpp): a MeleeAttackGoal that stands up before its blow, a
+    # HurtByTargetGoal of which a cub calls the grown ones and is after nobody, and a NearestAttackableTargetGoal of a
+    # player that only a grown one with a cub about it runs
+    "PolarBear$PolarBearMeleeAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
+                                           "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                                           "digest": {ENTITY_ + "animal.polarbear.PolarBear$PolarBearMeleeAttackGoal": "e5b98b95def9",
+                                                      "MeleeAttackGoal": "2172e3a53d63"}},
+    "PolarBear$PolarBearHurtByTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                            "digest": {ENTITY_ + "animal.polarbear.PolarBear$PolarBearHurtByTargetGoal": "645b4dbfe782",
+                                                       "target.HurtByTargetGoal": "c367db0579e8",
+                                                       "target.TargetGoal": "49958e882dbb"}},
+    "PolarBear$PolarBearAttackPlayersGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                             "digest": {ENTITY_ + "animal.polarbear.PolarBear$PolarBearAttackPlayersGoal": "849f6b8a554b",
+                                                        "target.NearestAttackableTargetGoal": "038d5a069099",
+                                                        "target.TargetGoal": "49958e882dbb"}},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -944,6 +963,46 @@ PORTED_MOBS = {
             "isPreventingPlayerRest": "ported", "wantsToPickUp": PICKS,
         },
     },
+    # server/mobs/mob_polar_bear.cpp: an animal that is neutral (NeutralMob, as an enderman is) and eats nothing - it is
+    # never fed, never in love, and only an egg makes a cub of it -, stands up before it hits, is after a player who
+    # comes near a cub of its kind, and a cub that is hurt calls the grown ones.
+    "PolarBear": {
+        "class": ENTITY + "animal.polarbear.PolarBear",
+        "ambient": "entity.polar_bear.ambient", "food": "nothing", "offspring": "polar_bear", "baby": (0.7, 0.7, 0.34375),
+        "ambient_lines": ["if (!this.isBaby()) goto L11;", "return SoundEvents.POLAR_BEAR_AMBIENT_BABY;"],
+        "goals": [
+            ("goal", 0, "FloatGoal", "", {}),
+            ("goal", 1, "PolarBear$PolarBearMeleeAttackGoal", "", {"speed": 1.25, "follow_unseen": True}),
+            ("goal", 1, "PanicGoal", "2.0d, &PolarBear.lambda$registerGoals$0", {"speed": 2.0, "by_age": True}),
+            ("goal", 4, "FollowParentGoal", "1.25d", {"speed": 1.25}),
+            ("goal", 5, "RandomStrollGoal", "1", {"speed": 1.0}),
+            ("goal", 6, "LookAtPlayerGoal", "Player.class, 6.0f", {"distance": 6.0}),
+            ("goal", 7, "RandomLookAroundGoal", "", {}),
+            ("target", 1, "PolarBear$PolarBearHurtByTargetGoal", "", {"alert": False}),
+            # ("super(this$0, Player.class, 20, true, true, null)"; getFollowDistance: half the mob's)
+            ("target", 2, "PolarBear$PolarBearAttackPlayersGoal", "",
+             {"target": "Player", "interval": 20, "must_see": True, "must_reach": True}),
+            ("target", 3, "NearestAttackableTargetGoal", "Player.class, 10, 1, 0, &NeutralMob.isAngryAt[this]",
+             {"target": "Player", "interval": 10, "must_see": True, "selector": "NeutralMob.isAngryAt"}),
+            ("target", 4, "NearestAttackableTargetGoal", "Fox.class, 10, 1, 1, &PolarBear.lambda$registerGoals$1[this]",
+             {"target": "Fox", "interval": 10, "must_see": True, "must_reach": True, "selector": "grown"}),
+            ("target", 5, "ResetUniversalAngerTargetGoal", "0", {}),
+        ],
+        "lambdas": {"lambda$registerGoals$0": ["if (!bear.isBaby()) goto L13;", "goto L16;  // carrying DamageTypeTags.PANIC_CAUSES"],
+                    "lambda$registerGoals$1": ["if (this.isBaby()) goto L11;", "goto L12;  // carrying 1"]},
+        "declares": {
+            "getBreedOffspring": "ported", "isFood": "engine", "registerGoals": "ported", "createAttributes": "engine",
+            "checkPolarBearSpawnRules": "elsewhere", "readAdditionalSaveData": "ported", "addAdditionalSaveData": "ported",
+            "startPersistentAngerTimer": "ported", "setPersistentAngerEndTime": "ported", "getPersistentAngerEndTime": "ported",
+            "setPersistentAngerTarget": "ported", "getPersistentAngerTarget": "ported", "getAmbientSound": "ported",
+            "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "playStepSound": "left out: footsteps",
+            "playWarningSound": "ported", "defineSynchedData": "ported", "tick": "ported",
+            # (its client's stand animation is the client's: a server's polar bear is as large standing as not)
+            "getDefaultDimensions": "engine", "isStanding": "ported", "setStanding": "ported",
+            "getStandingAnimationScale": "client", "getWaterSlowDown": "elsewhere",     # (gen_physics.WATER_SLOW_DOWN)
+            "finalizeSpawn": "ported",
+        },
+    },
 }
 # The classes every mob's chain ends in: the engine's (server/mobs/mobs.cpp, src/ai, src/phys), not entered by class.
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
@@ -958,7 +1017,7 @@ NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNav
 # What a goal asks of whom it looks at, where its class was made with a selector: a word of the port for the
 # field or the lambda that is entered beside it.
 SELECTORS = {"Turtle.BABY_ON_LAND_SELECTOR": "kSelectBabyOnLand", "not scared": "kSelectNotScared",
-             "NeutralMob.isAngryAt": "kSelectAngryAt"}
+             "NeutralMob.isAngryAt": "kSelectAngryAt", "grown": "kSelectGrown"}
 # The keys of a sound variant's set (CowSoundVariant; PigSoundVariant.PigSoundSet has them all), in the order of
 # gen::mobs::SoundSet; and which biomes give a farm animal its warm and its cold variant (the `spawn_conditions`
 # of its variants: one of priority 1 a biome tag, the temperate one of priority 0 with no condition).
@@ -1029,7 +1088,8 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
             die(f"{where}.{key}: {entry['class']}.{method} reads {first(method)!r}, not {expected!r}")
 
     food = entry.get("food", "#")
-    says("food", "isFood", f"return itemStack.is(ItemTags.{food[1:].upper()});")
+    # ("nothing": "return 0;" - a polar bear eats nothing, and is never fed or in love.)
+    says("food", "isFood", "return 0;" if food == "nothing" else f"return itemStack.is(ItemTags.{food[1:].upper()});")
     young = entry.get("offspring", "")
     if ("offspring" in entry) != (f" EntityTypes.{young.upper()}.create(level, EntitySpawnReason.BREEDING);" in first("getBreedOffspring")):
         die(f"{where}.offspring: {entry['class']}.getBreedOffspring begins {first('getBreedOffspring')!r}")
@@ -1570,8 +1630,8 @@ inline constexpr unsigned char kFloor[] = {
         base = cls if "left_out" in kind else next(iter(kind["digest"])).rsplit(".", 1)[-1]
         melee = "MeleeAttackGoal" in kind.get("digest", {})
         targets = "target.NearestAttackableTargetGoal" in kind.get("digest", {})
-        if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "BreedGoal", "FollowParentGoal", "FleeSunGoal",
-                   "RangedBowAttackGoal", "RangedAttackGoal") or melee:
+        if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "RandomStrollGoal", "BreedGoal", "FollowParentGoal",
+                   "FleeSunGoal", "RangedBowAttackGoal", "RangedAttackGoal") or melee:
             speed = params["speed"]
         if cls == "LookAtPlayerGoal":
             # LookAtPlayerGoal(mob, lookAtType, lookDistance, probability = 0.02f, onlyHorizontal = false)
@@ -1581,6 +1641,10 @@ inline constexpr unsigned char kFloor[] = {
             f[0] = params.get("probability", 0.001)
         if cls == "TemptGoal":
             item_first, item_count = item_list(params["items"], t["name"])
+        if cls == "PanicGoal":
+            # PanicGoal(mob, speedModifier, panicCausingDamageTypes): a polar bear's lambda - "bear.isBaby() ?
+            # PANIC_CAUSES : PANIC_ENVIRONMENTAL_CAUSES" - is f[0] 1; the tag it is given else, PANIC_CAUSES, is 0.
+            f[0] = float(bool(params.get("by_age")))
         if melee and params["follow_unseen"]:
             opts.append("kOptFollowUnseen")
         if targets:
@@ -1598,7 +1662,7 @@ inline constexpr unsigned char kFloor[] = {
                 type_first, type_count = type_list(members)
             n = params.get("interval", 10)
             opts += ["kOptMustSee"] * bool(params["must_see"]) + ["kOptMustReach"] * bool(params.get("must_reach"))
-        if base == "HurtByTargetGoal":
+        if "target.HurtByTargetGoal" in kind.get("digest", {}):     # (and the classes of it)
             opts.append("kOptMustSee")      # "super(mob, true)"
             # toIgnoreDamage: the classes a hit of which it lets be - its own, of the one goal that names any.
             f[0] = float(bool(params.get("ignores_own")))
@@ -1696,7 +1760,7 @@ inline constexpr unsigned char kFloor[] = {
             ambient_id = sound_sets[sounds + sound_default * (2 if young_sounds else 1)][0]
             if not facts["sound_variants"]:     # (the classic one's, whatever the registry holds)
                 sounds, sound_default, sound_count = sounds + sound_default * (2 if young_sounds else 1), 0, 1
-        food = item_list(facts["food"], t["name"]) if facts["food"] else (0, 0)
+        food = item_list(facts["food"], t["name"]) if facts["food"] and facts["food"] != "nothing" else (0, 0)
         if facts["offspring"] and facts["offspring"] not in entity_ids:
             die(f"{t['name']}: its offspring, {facts['offspring']}, is no entity type")
         if ("Animal" in own) != bool(facts["food"] and facts["offspring"] and facts["baby"]):
@@ -1744,15 +1808,16 @@ inline constexpr unsigned char kFlagMove = 1, kFlagLook = 2, kFlagJump = 4, kFla
 inline constexpr unsigned char kRowEveryTick = 1;  // Goal.requiresUpdateEveryTick
 inline constexpr unsigned char kRowLeftOut = 2;    // its kind is not ported: the row is there, and never runs
 // GoalRow::opts: what a goal's constructor was told, of the kinds that fight.
-inline constexpr unsigned char kOptPlayers = 1;       // NearestAttackableTargetGoal of Player.class: EntityGetter.getNearestPlayer
-inline constexpr unsigned char kOptMustSee = 2;       // TargetGoal.mustSee
-inline constexpr unsigned char kOptMustReach = 4;     // ...mustReach
-inline constexpr unsigned char kOptAlert = 8;         // HurtByTargetGoal.setAlertOthers: `types` are whom it calls
-inline constexpr unsigned char kOptFollowUnseen = 16; // MeleeAttackGoal.followingTargetEvenIfNotSeen
-inline constexpr unsigned char kSelectBabyOnLand = 32; // Turtle.BABY_ON_LAND_SELECTOR: "e.isBaby() && !e.isInWater()"
-inline constexpr unsigned char kSelectNotScared = 64;  // Spider's of an armadillo: "!armadillo.isScared()"
-inline constexpr unsigned char kSelectAngryAt = 128;   // a neutral mob's "this::isAngryAt" (Game::angry_at)
-// (That is the last bit of the u8 opts: a ninth option or selector widens GoalRow::opts first.)
+inline constexpr unsigned short kOptPlayers = 1;       // NearestAttackableTargetGoal of Player.class: EntityGetter.getNearestPlayer
+inline constexpr unsigned short kOptMustSee = 2;       // TargetGoal.mustSee
+inline constexpr unsigned short kOptMustReach = 4;     // ...mustReach (asked only by TargetGoal.canAttack: of HurtByTargetGoal)
+inline constexpr unsigned short kOptAlert = 8;         // HurtByTargetGoal.setAlertOthers: `types` are whom it calls
+inline constexpr unsigned short kOptFollowUnseen = 16; // MeleeAttackGoal.followingTargetEvenIfNotSeen
+inline constexpr unsigned short kSelectBabyOnLand = 32; // Turtle.BABY_ON_LAND_SELECTOR: "e.isBaby() && !e.isInWater()"
+inline constexpr unsigned short kSelectNotScared = 64;  // Spider's of an armadillo: "!armadillo.isScared()"
+inline constexpr unsigned short kSelectAngryAt = 128;   // a neutral mob's "this::isAngryAt" (Game::angry_at)
+inline constexpr unsigned short kSelectGrown = 256;     // a polar bear's of a fox: "!this.isBaby()" - of the mob itself
+// (A sixteenth option or selector widens GoalRow::opts again.)
 // A goal of a mob type: GoalSelector.addGoal(priority, new <name>(mob, ...)), with what its constructor was given, by
 // kind. `speed`: the speed modifier - a double, as the classes have it (PanicGoal, TemptGoal,
 // WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal, MeleeAttackGoal, FleeSunGoal, RangedBowAttackGoal; of an
@@ -1769,7 +1834,7 @@ struct GoalRow {
     unsigned short items, item_count;
     unsigned short types, type_count;
     unsigned short n;
-    unsigned char opts;  // kOpt*, kSelect*
+    unsigned short opts;  // kOpt*, kSelect*
     const char* name;  // the class's simple name: what an operator is told (goal_selectors) - of an anonymous class, nothing
 };
 inline constexpr unsigned short kItems[] = {""" + ", ".join(str(i) for i in items) + """};

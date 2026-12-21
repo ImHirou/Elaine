@@ -1533,6 +1533,27 @@ TEST(Tracker, ASnowGolemIsShownWithoutItsPumpkin) {
     EXPECT_EQ(w.view(b, shorn).data, (std::map<u32, double>{{ed::snow_golem::kPumpkin, 0.0}}));
 }
 
+TEST(Tracker, APolarBearIsShownStanding) {
+    // PolarBear.DATA_STANDING_ID, a BOOLEAN of the accessor behind AgeableMob's two (kept in Cold::monster as a
+    // monster's bits are): told when it changes, and to who comes to see it only while it stands.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 plain = w.add(et::kPolarBear, 2, 64, 2), up = w.add(et::kPolarBear, 4, 64, 2);
+    EXPECT_EQ(ed::polar_bear::kStanding, 18u);
+    w.store.set_monster(up, cold::kStanding, true, ed::polar_bear::kStanding);
+    w.tick();
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_EQ(w.view(a, up).data, (std::map<u32, double>{{ed::polar_bear::kStanding, 1.0}}));
+    w.store.set_monster(up, cold::kStanding, false, ed::polar_bear::kStanding);
+    w.tick();
+    EXPECT_EQ(w.view(a, up).data.at(ed::polar_bear::kStanding), 0.0);
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_TRUE(w.view(b, up).data.empty());
+}
+
 TEST(Tracker, AnEndermanIsShownWithItsBlock) {
     // Enderman.DATA_CARRY_STATE is an OPTIONAL_BLOCK_STATE - a VarInt: the state's id, nought for none - and
     // DATA_CREEPY and DATA_STARED_AT are booleans: told when they change, and to who comes to see it.

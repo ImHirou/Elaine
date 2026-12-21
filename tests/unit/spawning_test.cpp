@@ -12,6 +12,7 @@
 #include "world/block.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
+#include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_SPAWNING_HPP
 
 namespace {
@@ -164,6 +165,10 @@ TEST(Spawning, ATypeIsPutWhereSpawnPlacementsPutsIt) {
     EXPECT_FALSE(sp::kTypes[entity_type::kCod].flags & sp::kNatural);
     EXPECT_FALSE(sp::kTypes[entity_type::kTropicalFish].flags & sp::kNatural);
     EXPECT_TRUE(sp::kTypes[entity_type::kBat].flags & sp::kNatural);
+    // A polar bear spawns now that it has a mind (spawning.cpp's `natural`: both): its rule,
+    // PolarBear.checkPolarBearSpawnRules, was entered before it.
+    EXPECT_TRUE(sp::kTypes[entity_type::kPolarBear].flags & sp::kNatural);
+    EXPECT_NE(proto::gen::mobs::kMobOf[entity_type::kPolarBear], proto::gen::mobs::kNoMob);
     // No Mob at all.
     EXPECT_EQ(sp::kTypes[entity_type::kItem].category, sp::kMisc);
     EXPECT_FALSE(sp::kTypes[entity_type::kItem].flags & (sp::kMob | sp::kNatural));
