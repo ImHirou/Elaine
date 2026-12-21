@@ -106,6 +106,15 @@ vanilla (`SpawnerState::next`): an egg on it changes both. Its tag is written fr
 (`write_spawner`), and its clients are sent it, less the potentials, whenever what it makes next is set
 (`setNextSpawnData`: `sendBlockUpdated`) - built as it is set, which in vanilla's order of a tick is as it is sent.
 
+## What a hurt zombie calls (`server/mobs/reinforcements.cpp`)
+
+`Zombie.hurtServer`, of whatever is a `Zombie` and thinks, on hard: fifty places drawn about it (nought, or seven to forty
+blocks off on each axis), each asked `spawn_position_ok`, `check_spawn_rules(type, kReinforcement)` - the light of a
+monster's place, and of a drowned's nothing more -, that no player who lives is within seven, and what
+`mob_may_spawn(..., rules = false)` asks of who and what stands there. It is made at the block's corner, not its middle. The
+rules `spawn_mobs` and `spawn_monsters` stop it as they stop a tick's. It is made **inside `Game::hurt`**: whoever hurts
+something holds no row, no record of a mover and no span over that call.
+
 ## What a mob is made as
 
 `finalize_spawn(slot, group)`: `SpawnGroup` is `SpawnGroupData` - the first of a group decides for the rest (a herd's

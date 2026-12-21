@@ -685,7 +685,7 @@ PORTED_MOBS = {
             "isUnderWaterConverting": "ported", "canBreakDoors": DOORS, "setCanBreakDoors": DOORS, "isBaby": "ported",
             "getBaseExperienceReward": "ported", "setBaby": "ported", "onSyncedDataUpdated": "ported", "convertsInWater": DROWNS,
             "tick": DROWNS, "convertVillagerToZombieVillager": "left out: villagers", "isSunSensitive": "engine",
-            "hurtServer": "left out: reinforcements (the rules of where a mob may spawn are natural spawning's)",
+            "hurtServer": "ported",
             "doHurtTarget": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "getStepSound": "left out: footsteps", "getConversionSound": DROWNS, "convertsToWhenDrowning": DROWNS,
             "playStepSound": "left out: footsteps", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",

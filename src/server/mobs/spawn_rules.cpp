@@ -186,7 +186,7 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
             if (!water_at(pos.y - 1) && !spawner) return false;
             const bool more = biome_in(sp::kMoreDrowned);  // ("level.getBiome(pos)", before anything is drawn)
             const bool can = !peaceful && dark_enough_to_spawn(pos) && (spawner || water_at(pos.y));
-            if (can && spawner) return true;  // (or a reinforcement)
+            if (can && (spawner || why == SpawnReason::kReinforcement)) return true;
             if (more) return random_int(15) == 0 && can;
             return random_int(40) == 0 && pos.y < sea - 5 && can;  // Drowned.isDeepEnoughToSpawn
         }

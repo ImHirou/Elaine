@@ -16,6 +16,7 @@ enum class SpawnReason : u8 {
     kSpawner,          // a spawner (SPAWNER): no light is asked of a monster's place but what the block gives
     kConversion,       // a mob that another became (CONVERSION: Mob.convertTo)
     kOther,            // a command, an egg, a block that makes one
+    kReinforcement,    // a zombie that another called when it was hurt (REINFORCEMENT: Zombie.hurtServer)
 };
 
 // SpawnGroupData: what the first mob of a group that spawns together decides for the others. One of a kind -

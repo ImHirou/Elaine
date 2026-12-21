@@ -2841,9 +2841,63 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         zombified_piglins()
         polar_bears()
         dressed()
+        out.extend(zombies_call(begin, answer))
 
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
+        return out
+
+    def zombies_call(begin, answer) -> list:
+        """Reinforcements (Zombie.hurtServer), step by step: (name, {fact: value}). Where the one that is called stands is
+        drawn: compared is that it is where one may be, and what both have paid. Mobs may spawn (the rules) for no longer
+        than the hit takes - the game stands still, and nothing comes up by itself."""
+        out = []
+        cx, cy, cz = w(START)
+        CHANCE = "minecraft:spawn_reinforcements"
+        ROOTED = (',attributes:[{id:"minecraft:movement_speed",base:0d},{id:"minecraft:knockback_resistance",base:1d},'
+                  '{id:"%s",base:%sd}]')
+
+        def paid(selector: str) -> dict:
+            return {whose: answer(f"attribute {selector} {CHANCE} modifier value get minecraft:reinforcement_{whose}_charge",
+                                  "commands.attribute.modifier.value.get.success") for whose in ("caller", "callee")}
+
+        def calls(mob: str, by: str, hits: int, chance: float = 5.0, rule: str = "true", damage: int = 1) -> dict:
+            """One of `mob` is hurt up to `hits` times, until another of its type is there: whether it came, where, and
+            what the two have paid."""
+            begin("creative")
+            lock.console(f"kill @e[type={mob}]")
+            lock.run(22)
+            _, tag = summon_even(mob, cx + 0.5, float(cy), cz + 0.5, ROOTED % (CHANCE, chance))
+            called = f"@e[type={mob},tag=!mp,limit=1]"
+            for _ in range(hits):
+                lock.console(f"gamerule minecraft:spawn_mobs {rule}")
+                lock.console(f"damage @e[tag={tag},limit=1] {damage} minecraft:player_attack{by}")
+                lock.console("gamerule minecraft:spawn_mobs false")
+                lock.sync()
+                told = query(called, "Pos")
+                if told:
+                    break
+                lock.run(11)
+            facts = {"came": told is not None}
+            if told:
+                off = [float(v.strip().rstrip("d")) - c for v, c in zip(told.strip("[]").split(","), (cx, cy, cz))]
+                facts["where"] = all(d == 0 or d == int(d) and 7 <= abs(d) <= 40 for d in off)
+                facts["the caller paid"] = paid(f"@e[tag={tag},limit=1]")
+                facts["the called one paid"] = paid(called)
+            lock.console(f"kill @e[type={mob}]")
+            lock.run(22)
+            return facts
+
+        by = f" by {name_b}"
+        lock.console("difficulty hard")
+        for mob in ("zombie", "husk", "zombified_piglin"):
+            out.append((f"a {mob} is hurt and calls another", calls(mob, by, 12)))
+        out.append(("a zombified_piglin is killed and calls another", calls("zombified_piglin", by, 1, damage=100)))
+        out.append(("a zombie is hurt by nobody", calls("zombie", "", 4)))
+        out.append(("a zombie has no chance of another", calls("zombie", by, 4, chance=0.0)))
+        out.append(("a zombie is hurt where no mobs spawn", calls("zombie", by, 4, rule="false")))
+        lock.console("difficulty normal")
+        out.append(("a zombie is hurt on normal", calls("zombie", by, 4)))
         return out
 
     def iron_golems(begin, flag, goals) -> list:

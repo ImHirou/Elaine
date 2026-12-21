@@ -1243,6 +1243,10 @@ class Game {
     // InfestedBlock.infestedStateByHost of a host, hostStateByInfested of what is infested; kAir: it is not one.
     static world::BlockState infested_by_host(world::BlockState host);
     static world::BlockState host_by_infested(world::BlockState infested);
+    // ---- what a hurt zombie calls (server/mobs/reinforcements.cpp)
+    bool zombie_hurt(u32 row, const entity::DamageSource& source, float damage);
+    void call_reinforcement(entity::Handle self, const entity::DamageSource& source);
+    bool alive_player_within(double x, double y, double z, double range) const;
     // ---- a zombified piglin (server/mobs/mob_zombified_piglin.cpp)
     void zombified_piglin_set_target(u32 row, ai::Mind& mind, u32 target);
     void zombified_piglin_step(MobTick& t);
