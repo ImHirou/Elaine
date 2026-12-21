@@ -136,7 +136,7 @@ src/server/   one namespace (`server`) in eight directories and what is left bes
               NearestAttackableTargetGoal, HurtByTargetGoal, a spider's) and goals_attack.cpp (MeleeAttackGoal and the
               classes of it, SwellGoal, AvoidEntityGoal, LeapAtTargetGoal, RangedBowAttackGoal, RestrictSunGoal,
               FleeSunGoal), mob_monsters.cpp (what a monster is beside its goals: the light and the sun, a zombie's
-              young and what one is made with, a creeper's fuse and blast, a spider at a wall, a skeleton's bow and
+              young and what one is made with, a creeper's fuse and blast and the head its charged blast takes, a spider at a wall, a skeleton's bow and
               the goal of what it holds), behaviors.hpp (a kind of behaviour as plain functions; what a behaviour
               keeps), behaviors_core.cpp (Swim, the two sinks, the cooldown counters, looking and strolling, an animal's
               panic, love, temptation and following; the table of kinds), behaviors_fight.cpp (StartAttacking, the walk

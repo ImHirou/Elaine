@@ -143,7 +143,7 @@ MOBS_PART = {
     "chicken": "Walks, flutters down, breeds and lays eggs. No jockey rides it yet.",
     "zombie": "Hunts players, golems and villagers, hits, burns in the sun; babies are small and fast. Does not break doors, call reinforcements, pick things up or drown into a drowned yet.",
     "husk": "Hunts as a zombie does and the sun does not burn it; its hit makes hungry, and under water it becomes a zombie. No camel husk carries it yet; like a zombie it does not break doors, call reinforcements or pick things up.",
-    "creeper": "Sneaks up, swells and blows up; flint and steel lights it, cats scare it. Lightning does not charge it yet.",
+    "creeper": "Sneaks up, swells and blows up; flint and steel lights it, cats scare it; a charged one's blast takes the head off what it kills. Lightning does not charge it yet.",
     "spider": "Hunts by night, climbs walls and leaps. No jockey rides it yet.",
     "cave_spider": "As a spider, and smaller; its bite poisons - seven seconds on normal, fifteen on hard. Nothing rides it yet.",
     "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves; in powder snow it becomes a stray. Spawns with a bare bow.",
@@ -533,6 +533,8 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-21", "Mobs", "A charged creeper's blast leaves the head of what it kills - a zombie's, a skeleton's, a "
+     "wither skeleton's, a creeper's or a piglin's - one head a blast.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "A zombie's spawn egg used on a zombie makes a baby zombie - so does a husk's on a husk and a "
      "zoglin's on a zoglin. And what hatches from an egg is heard as it appears - and is what the egg says it is: "
      "a warm cow, a brown mooshroom, a red sheep or a lime shulker from an egg given so. In peaceful nothing comes "
