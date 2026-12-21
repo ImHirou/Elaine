@@ -330,9 +330,11 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
         return hurt_item(row, source, damage);
     }
     if (type == entity_type::kArmorStand) return hurt_armor_stand(row, source, damage);
-    // A class whose hurtServer is its own around LivingEntity's: an enderman's (server/mob_enderman.cpp).
+    // A class whose hurtServer is its own around LivingEntity's: an enderman's (server/mob_enderman.cpp), a
+    // silverfish's (server/mob_mites.cpp).
     if (UNLIKELY(type == entity_type::kEnderman)) return enderman_hurt(row, source, damage);
     if (UNLIKELY(type == entity_type::kShulker)) return shulker_hurt(row, source, damage);  // (server/mob_shulker.cpp)
+    if (UNLIKELY(type == entity_type::kSilverfish)) return silverfish_hurt(row, source, damage);
     return hurt_living(row, source, damage);
 }
 

@@ -22265,6 +22265,68 @@ def an_endermite_climbs_out_of_powder_snow(srv: Server):
 
 
 @test()
+def a_hurt_silverfish_wakes_what_is_infested_about_it(srv: Server):
+    """A silverfish that a player hits tells its friends (Silverfish.hurtServer, SilverfishWakeUpFriendsGoal): twenty
+    ticks on - ten of its selector's - what is infested about it breaks and lets a silverfish out where it was. It looks
+    from where it is outwards, the near side of each axis first and up before down: of an infested stone a block west of
+    it and an infested cobblestone two east and one up, the stone breaks first - and the cobblestone with it, or never
+    (one time in two that is all). An operator is told its goals as Silverfish.registerGoals adds them."""
+    a = monster_start(srv)
+    change_mode(a, "gamemode survival")
+    x, y, z = SPAWN
+    fx, fy, fz = math.floor(x) + 2, math.floor(y), math.floor(z)
+    first, other = (fx - 1, fy, fz), (fx + 2, fy + 1, fz)
+    run_command(a, "setblock %d %d %d infested_stone" % first)
+    run_command(a, "setblock %d %d %d infested_cobblestone" % other)
+    fish = _mob(a, "kSilverfish", f"summon silverfish {fx + 0.5} {fy} {fz + 0.5} {{{NO_SPEED},PersistenceRequired:1b}}")
+    step_game(a, 3)
+    told = a.debug_values[(fish.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+    assert [(priority, name) for priority, _, name in told] == [
+        (1, "FloatGoal"), (1, "ClimbOnTopOfPowderSnowGoal"), (3, "SilverfishWakeUpFriendsGoal"), (4, "MeleeAttackGoal"),
+        (5, "SilverfishMergeWithStoneGoal")], told
+    before = set(of_type(a, "kSilverfish"))
+    a.send("attack", varint(fish.id))
+    a.send("punch")
+    broke = {}
+    for tick in range(1, 31):
+        for pos, state in step_game(a, 1).items():
+            if pos in (first, other) and state == mc.BLOCK["kAir"]:
+                broke.setdefault(pos, tick)
+    assert broke.get(first) in (20, 21), broke                    # (which of two ticks its selector looks in: its id's)
+    assert broke.get(other) in (None, broke[first]), broke
+    out = [eid for eid in of_type(a, "kSilverfish") if eid not in before]
+    assert len(out) == len(broke), (out, broke)
+    came = [tuple(pos) for name, eid, pos in a.entity_log if name == "add_entity" and eid in out]    # (and walks off)
+    assert (first[0] + 0.5, float(first[1]), first[2] + 0.5) in came, came
+
+
+@test()
+def a_silverfish_with_nothing_to_do_goes_into_stone(srv: Server):
+    """A silverfish that is after nobody and has nowhere to go goes into a stone beside it (SilverfishMergeWithStoneGoal:
+    a side drawn one look in five) - which is infested stone then - in a puff of smoke, and is gone: nothing is heard
+    of it dying. Shut in a cell of stone, it is one of the six."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    cx, cy, cz = math.floor(x) + 3, math.floor(y), math.floor(z)
+    run_command(a, f"fill {cx - 1} {cy - 1} {cz - 1} {cx + 1} {cy + 1} {cz + 1} stone")
+    run_command(a, f"setblock {cx} {cy} {cz} air")
+    fish = _mob(a, "kSilverfish", f"summon silverfish {cx + 0.5} {cy} {cz + 0.5} {{PersistenceRequired:1b}}")
+    a.entity_log.clear()
+    a.sounds.clear()
+    changed = {}
+    for _ in range(400):
+        changed.update(step_game(a, 1))
+        if fish.id not in of_type(a, "kSilverfish"):
+            break
+    assert fish.id not in of_type(a, "kSilverfish"), "four hundred ticks in a cell of stone"
+    six = [(cx, cy - 1, cz), (cx, cy + 1, cz), (cx, cy, cz - 1), (cx, cy, cz + 1), (cx - 1, cy, cz), (cx + 1, cy, cz)]
+    assert sorted(changed.get(p, mc.BLOCK["kStone"]) for p in six) == sorted([mc.BLOCK["kInfestedStone"]] + [mc.BLOCK["kStone"]] * 5), changed
+    events = [(name, details) for name, eid, details in a.entity_log if eid == fish.id]
+    assert events[-2:] == [("entity_event", 20), ("remove_entities", None)], events
+    assert not any(snd[0] == mc.SOUND["kEntitySilverfishDeath"] for snd in a.sounds), a.sounds
+
+
+@test()
 def monsters_are_kept():
     """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
     charge and fuse, the bow a skeleton holds - and with it its bow goal -, a husk that is becoming a zombie and a

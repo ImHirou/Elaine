@@ -210,6 +210,28 @@ TEST(Spawning, ABlockSaysWhoSpawnsOnItAndWhoMayStandInIt) {
     EXPECT_FALSE(bits(block::kStone) & sp::kLandPath);
 }
 
+// Blocks.<clinit>: "new InfestedBlock(STONE, p)", ... "new InfestedRotatedPillarBlock(DEEPSLATE, p)" - each infested
+// block and its host, by host (InfestedBlock.infestedStateByHost and hostStateByInfested go by these), and the two of a
+// pair have as many states.
+TEST(Spawning, AnInfestedBlockStandsForItsHost) {
+    const auto id = [](world::BlockState s) { return static_cast<u16>(world::block_of(s)); };
+    const std::vector<std::pair<u16, u16>> listed = {
+        {id(block::kStone), id(block::kInfestedStone)},
+        {id(block::kCobblestone), id(block::kInfestedCobblestone)},
+        {id(block::kStoneBricks), id(block::kInfestedStoneBricks)},
+        {id(block::kMossyStoneBricks), id(block::kInfestedMossyStoneBricks)},
+        {id(block::kCrackedStoneBricks), id(block::kInfestedCrackedStoneBricks)},
+        {id(block::kChiseledStoneBricks), id(block::kInfestedChiseledStoneBricks)},
+        {id(block::kDeepslate), id(block::kInfestedDeepslate)},
+    };
+    std::vector<std::pair<u16, u16>> table;
+    for (const sp::Infested& pair : sp::kInfested) table.emplace_back(pair.host, pair.infested);
+    EXPECT_EQ(table, listed);
+    for (const sp::Infested& pair : sp::kInfested)
+        EXPECT_EQ(world::block_info(pair.host).state_count, world::block_info(pair.infested).state_count) << pair.host;
+    EXPECT_EQ(world::block_info(id(block::kDeepslate)).state_count, 3u);  // axis
+}
+
 // data/minecraft/worldgen/biome/plains.json and mushroom_fields.json, as they stand in the jar.
 TEST(Spawning, ABiomeSpawnsWhatItsFileSays) {
     namespace biome = proto::gen::reg::worldgen_biome;

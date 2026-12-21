@@ -634,7 +634,16 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     o.append(f"inline constexpr unsigned short kBlocks[{max(len(lists), 1)}] = {{{', '.join(map(str, lists)) or '0'}}};  // block ids\n")
     o.append(f"inline constexpr Span kAnimalsOn = {{{animals[0]}, {animals[1]}}};  // #animals_spawnable_on, which a polar bear's rule falls back on\n")
     o.append(f"inline constexpr Span kLeaves = {{{leaves[0]}, {leaves[1]}}};  // #leaves, which an ocelot spawns on (or grass)\n")
-    o.append(f"inline constexpr Span kInfestedHosts = {{{hosts_span[0]}, {hosts_span[1]}}};  // InfestedBlock.isCompatibleHostBlock\n\n")
+    o.append(f"inline constexpr Span kInfestedHosts = {{{hosts_span[0]}, {hosts_span[1]}}};  // InfestedBlock.isCompatibleHostBlock\n")
+    # InfestedBlock.infestedStateByHost, hostStateByInfested: the other block, with the properties of this one
+    # (copyProperty) - which the two have alike, so that a state is as far from the first of the one as of the other.
+    pairs = sorted((block_ids[b["fields"]["hostBlock"]], b["id"], b["name"]) for b in blocks.values() if "InfestedBlock" in b["class"])
+    by_id = {b["id"]: b for b in blocks.values()}
+    for host, infested, name in pairs:
+        if by_id[host]["properties"] != by_id[infested]["properties"]:
+            die(f"gen_spawning: {name} has other properties than its host - a state is not as far from the first of each")
+    o.append("struct Infested {\n    unsigned short host, infested;  // block ids\n};\n")
+    o.append(f"inline constexpr Infested kInfested[{len(pairs)}] = {{" + ", ".join(f"{{{h}, {i}}}" for h, i, _ in pairs) + "};  // by host\n\n")
 
     o.append("// ---- a biome, by its id (its place among the names, sorted): what spawns there, a category at a time -\n"
              "// MobSpawnSettings.SpawnerData in the order of the biome's file, which is the order a draw walks them in.\n")

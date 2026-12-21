@@ -161,6 +161,10 @@ struct ShulkerOwn {  // Shulker
     float peek;      // currentPeekAmount: how far it is open, which follows what it shows (DATA_PEEK_ID) a twentieth a tick
     float peek_o;    // currentPeekAmountO
 };
+struct SilverfishOwn {     // Silverfish
+    i32 look_for_friends;  // friendsGoal.lookForFriends: the class tells its goal it was hurt (notifyHurt), so it is here
+    bool merged;           // its MergeWithStoneGoal put it in a stone: it is discarded behind its tick (mob_after)
+};
 struct OwnState {
     u32 cls;  // gen::mobs::kClass*
     u16 size;
@@ -171,7 +175,7 @@ inline constexpr OwnState kOwnStates[] = {
     {mobs::kClassCreeper, sizeof(CreeperOwn)},     {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)},
     {mobs::kClassSkeleton, sizeof(ConversionOwn)}, {mobs::kClassArmadillo, sizeof(ArmadilloOwn)},
     {mobs::kClassEnderman, sizeof(EndermanOwn)},   {mobs::kClassEndermite, sizeof(EndermiteOwn)},
-    {mobs::kClassShulker, sizeof(ShulkerOwn)}};
+    {mobs::kClassShulker, sizeof(ShulkerOwn)},     {mobs::kClassSilverfish, sizeof(SilverfishOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs.cpp).
 constexpr u32 own_offset(u32 classes, u32 cls = 0) {
@@ -325,6 +329,13 @@ struct Goals {
     // ---- goals_idle.cpp: what an endermite and a silverfish do beside the others
     static bool climb_snow_can_use(T& t, const Row& row, void* state);
     static void climb_snow_tick(T& t, const Row& row, void* state);
+    // ---- mob_mites.cpp: a silverfish's own
+    static bool wake_friends_can_use(T& t, const Row& row, void* state);
+    static void wake_friends_tick(T& t, const Row& row, void* state);
+    static bool merge_can_use(T& t, const Row& row, void* state);
+    static bool merge_can_continue(T& t, const Row& row, void* state);
+    static void merge_start(T& t, const Row& row, void* state);
+    static const u16 kMergeState;
 };
 
 }  // namespace server

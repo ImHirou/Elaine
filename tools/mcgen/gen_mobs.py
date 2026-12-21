@@ -206,6 +206,12 @@ GOALS = {
     # ---- what an endermite and a silverfish do beside the others' (goals_idle.cpp; server/mob_mites.cpp)
     "ClimbOnTopOfPowderSnowGoal": {"flags": "JUMP", "every_tick": True, "declares": {"canUse", "requiresUpdateEveryTick", "tick"},
                                    "digest": {"ClimbOnTopOfPowderSnowGoal": "aa28882b876a"}},
+    # (A silverfish's own: server/mob_mites.cpp.)
+    "Silverfish$SilverfishWakeUpFriendsGoal": {"flags": "", "declares": {"canUse", "tick"},
+                                               "digest": {ENTITY_ + "monster.Silverfish$SilverfishWakeUpFriendsGoal": "00e80a4eacf8"}},
+    "Silverfish$SilverfishMergeWithStoneGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                                "digest": {ENTITY_ + "monster.Silverfish$SilverfishMergeWithStoneGoal": "dec2cb64d0b8",
+                                                           "RandomStrollGoal": "b004d4c2b2a8"}},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -260,7 +266,7 @@ PORTED_MIND = {
 #     sounds      the registry of sound variants its sounds are of (getSoundSet), `sound_variants` True where an
 #                 entity has one of its own (DATA_SOUND_VARIANT_ID) and False where it is the classic one's
 #     interval    getAmbientSoundInterval          stays    removeWhenFarAway answers false
-#     walk_value  getWalkTargetValue: "animal" (grass below), "mooshroom" (mycelium below)
+#     walk_value  getWalkTargetValue: "animal" (grass below), "mooshroom" (mycelium below), "silverfish" (a host below)
 #     volume      getSoundVolume
 #     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes
 #     baby        its BABY_DIMENSIONS: (width, height, eye height)
@@ -771,6 +777,30 @@ PORTED_MOBS = {
             "aiStep": "ported", "checkEndermiteSpawnRules": "elsewhere",
         },
     },
+    # What lives in stone (server/mob_mites.cpp): one that is hurt wakes what is infested about it, and one that has
+    # nothing to do goes into a stone beside it - which is infested then. Its body is turned the way it is, and its
+    # steps are never heard (getMovementEmission: EVENTS).
+    "Silverfish": {
+        "class": ENTITY + "monster.Silverfish",
+        "ambient": "entity.silverfish.ambient", "walk_value": "silverfish",
+        "goals": [
+            ("goal", 1, "FloatGoal", "", {}),
+            ("goal", 1, "ClimbOnTopOfPowderSnowGoal", "this.level()", {}),
+            ("goal", 3, "Silverfish$SilverfishWakeUpFriendsGoal", "", {}),
+            ("goal", 4, "MeleeAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
+            ("goal", 5, "Silverfish$SilverfishMergeWithStoneGoal", "", {}),
+            ("target", 1, "HurtByTargetGoal", "new Class[0] .setAlertOthers()", {"alert": True}),
+            ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
+        ],
+        "declares": {
+            "registerGoals": "ported", "createAttributes": "engine", "getMovementEmission": "engine",
+            "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "playStepSound": "engine",      # (never called: what it emits of its steps is no sound)
+            "hurtServer": "ported", "tick": "ported",
+            "setYBodyRot": "ported",        # (nobody that sets a silverfish's body calls it: Entity.load, of its own yaw)
+            "getWalkTargetValue": "ported", "checkSilverfishSpawnRules": "elsewhere",
+        },
+    },
     # ---- the mobs that have a Brain (gen_brains.BRAINS has it: sensors, activities, behaviours)
     "Armadillo": {      # server/mob_armadillo.cpp
         "class": ENTITY + "animal.armadillo.Armadillo",
@@ -818,7 +848,7 @@ MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 
                 "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10, "sounds": None, "sound_variants": False, "food": None,
                 "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground", "bow": None, "arrow": None,
                 "water_sensitive": False}
-WALK_VALUES = ["none", "animal", "mooshroom", "monster"]
+WALK_VALUES = ["none", "animal", "mooshroom", "monster", "silverfish"]
 FALLS = ["mob", "creeper"]
 NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation"}
 # What a goal asks of whom it looks at, where its class was made with a selector: a word of the port for the
@@ -949,6 +979,10 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     if ("water_sensitive" in entry) != ("isSensitiveToWater" in methods) or (
             "water_sensitive" in entry and (not entry["water_sensitive"] or first("isSensitiveToWater") != "return 1;")):
         die(f"{where}.water_sensitive: {entry['class']}.isSensitiveToWater reads {methods.get('isSensitiveToWater')}")
+    # (A silverfish's: a host of an infested block below is worth ten - Game::walk_target_value - and the rest Monster's.)
+    if entry.get("walk_value") == "silverfish" and methods.get("getWalkTargetValue", [])[:2] != [
+            "if (!InfestedBlock.isCompatibleHostBlock(level.getBlockState(pos.below()))) goto L19;", "return 10.0f;"]:
+        die(f"{where}.walk_value: {entry['class']}.getWalkTargetValue reads {methods.get('getWalkTargetValue')}")
     nav = NAVIGATIONS.get(entry.get("nav", ""))
     if ("nav" in entry) != ("createNavigation" in methods) or (nav and first("createNavigation") != f"return new {nav}(this, level);"):
         die(f"{where}.nav: {entry['class']}.createNavigation reads {first('createNavigation')!r}")

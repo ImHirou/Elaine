@@ -1219,6 +1219,12 @@ class Game {
     // ---- an endermite (server/mob_mites.cpp)
     void mite_tick(u32 row, ai::Mind& mind);
     void endermite_ages(u32 slot, u32 row, ai::Mind& mind);
+    // ---- a silverfish (server/mob_mites.cpp)
+    bool silverfish_hurt(u32 row, const entity::DamageSource& source, float damage);
+    void wake_friends(MobTick& t);
+    // InfestedBlock.infestedStateByHost of a host, hostStateByInfested of what is infested; kAir: it is not one.
+    static world::BlockState infested_by_host(world::BlockState host);
+    static world::BlockState host_by_infested(world::BlockState infested);
     void set_mob_item(u32 row, u32 slot, ItemStack stack);
     phys::Kind kind_of(u32 slot, u32 row) const;
     // How many there are of each entity type in the two grids the living are found in: whom nobody is after is

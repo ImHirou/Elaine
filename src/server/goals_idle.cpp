@@ -425,6 +425,12 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalZombieAttackTurtleEgg */ {},
     // (an endermite's and a silverfish's)
     /* kGoalClimbOnTopOfPowderSnow */ {Goals::climb_snow_can_use, nullptr, nullptr, nullptr, Goals::climb_snow_tick, 0, nullptr},
+    // (mob_mites.cpp: a silverfish's - its MergeWithStoneGoal stops as a RandomStrollGoal does)
+    /* kGoalSilverfishWakeUpFriends */
+    {Goals::wake_friends_can_use, nullptr, nullptr, nullptr, Goals::wake_friends_tick, 0, nullptr},
+    /* kGoalSilverfishMergeWithStone */
+    {Goals::merge_can_use, Goals::merge_can_continue, Goals::merge_start, Goals::stroll_stop, nullptr, Goals::kMergeState,
+     nullptr},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -438,6 +444,7 @@ static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt
               mobs::kGoalResetUniversalAngerTarget == 26 && mobs::kGoalShulkerAttack == 27 && mobs::kGoalShulkerPeek == 28 &&
               mobs::kGoalShulkerNearestAttack == 29 && mobs::kGoalShulkerDefenseAttack == 30 && mobs::kGoalSpearUse == 31 &&
               mobs::kGoalMoveThroughVillage == 32 && mobs::kGoalZombieAttackTurtleEgg == 33);
-static_assert(mobs::kGoalClimbOnTopOfPowderSnow == 34 && mobs::kGoalKinds == 35);
+static_assert(mobs::kGoalClimbOnTopOfPowderSnow == 34 && mobs::kGoalSilverfishWakeUpFriends == 35 &&
+              mobs::kGoalSilverfishMergeWithStone == 36 && mobs::kGoalKinds == 37);
 
 }  // namespace server

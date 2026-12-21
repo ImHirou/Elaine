@@ -546,6 +546,10 @@ float Game::walk_target_value(u32 kind, BlockPos pos) const {
     if (kind == mobs::kWalkValueNone) return 0.0f;
     // Monster.getWalkTargetValue: "-level.getPathfindingCostFromLightLevels(pos)" - the darker, the better.
     if (kind == mobs::kWalkValueMonster) return -(light_magic(pos) - 0.5f);
+    // Silverfish.getWalkTargetValue: "InfestedBlock.isCompatibleHostBlock(level.getBlockState(pos.below())) ? 10" - else
+    // Monster's.
+    if (kind == mobs::kWalkValueSilverfish)
+        return infested_by_host(world_.block(pos.x, pos.y - 1, pos.z)) != world::kAir ? 10.0f : -(light_magic(pos) - 0.5f);
     // (MushroomCow.getWalkTargetValue: mycelium, where another animal has grass.)
     const world::BlockState good = kind == mobs::kWalkValueMooshroom ? gen::block::kMycelium : gen::block::kGrassBlock;
     if (world::block_of(world_.block(pos.x, pos.y - 1, pos.z)) == world::block_of(good)) return 10.0f;

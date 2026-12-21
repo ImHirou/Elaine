@@ -209,7 +209,7 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
 
 // What a monster's classes do before the rest of its tick. Creeper.tick: its fuse, and the end of it - false: it
 // is gone. Monster.aiStep: "updateNoActionTime()" - in the light it counts itself idle three times as fast,
-// and does not stroll. Endermite.tick: its body, the way it is turned (mob_mites.cpp).
+// and does not stroll. Endermite.tick, Silverfish.tick: its body, the way it is turned (mob_mites.cpp).
 bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
     if (is_a(m, mobs::kClassCreeper) && !creeper_tick(slot, row, m)) return false;
     // Skeleton.tick: "freezingTracker.tick(); super.tick()" - in powder snow, as its last tick left it.
@@ -222,14 +222,14 @@ bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
     }
     if ((row = ents_.by_slot(slot)) == kNone) return false;
     if (brightness_of(row) > 0.5f) m.no_action_time += 2;
-    if (is_a(m, mobs::kClassEndermite)) mite_tick(row, m);  // Endermite.tick: its body, before the rest of it
+    if (is_a(m, mobs::kClassEndermite | mobs::kClassSilverfish)) mite_tick(row, m);  // its body, before the rest of it
     return true;
 }
 
 // ...and behind it. Mob.aiStep: "if (is(EntityTypeTags.BURN_IN_DAYLIGHT)) burnUndead()"; Spider.tick:
 // "setClimbing(horizontalCollision)", as this tick's move left that; Zombie.tick: "if (convertsInWater())
 // drowningTracker.tick()", of a husk, its eyes in water as this tick last found them (a zombie's own is not: it
-// would make a drowned); Endermite.aiStep: its life (mob_mites.cpp).
+// would make a drowned); Endermite.aiStep: its life (mob_mites.cpp); a silverfish that went into a stone is discarded.
 // True: its next tick reads something this one did not - it is not at rest. (A husk that became a zombie is gone:
 // whoever called asks for its slot again.)
 bool Game::mob_after(u32 slot, u32 row, ai::Mind& m) {
@@ -247,6 +247,9 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m) {
         conversion_tick(slot, row, m, kHuskDrowns, movers_[slot].body.eyes_in_water);
     // Endermite.aiStep, behind Monster's: its life - it may be over, and the endermite gone.
     if ((type.classes & mobs::kClassEndermite) && (row = ents_.by_slot(slot)) != kNone) endermite_ages(slot, row, m);
+    if (UNLIKELY(type.classes & mobs::kClassSilverfish) && own<SilverfishOwn>(m, mobs::kClassSilverfish).merged &&
+        ents_.by_slot(slot) != kNone)
+        remove_entity(slot);
     return false;
 }
 

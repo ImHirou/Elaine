@@ -1732,6 +1732,81 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         a.absorb()
         out.append(("an endermite in powder snow under stone", {"climbs": started(eid, "ClimbOnTopOfPowderSnowGoal"),
                                                                 "at": st and tuple(st["pos"])}))
+
+        # ================================================================ a silverfish
+        begin("creative")
+        eid, tag = summon_even("silverfish", sx + 0.5, float(sy), sz + 0.5)
+        lock.run(4)
+        a.absorb()
+        out.append(("a silverfish", {"goals": goals(eid)}))
+        # ---- one that B hurt comes and hits
+        begin("survival")
+        eid, tag = summon_even("silverfish", sx + 0.5, float(sy), sz + 0.5, HURT)
+        facts = walked(tag, 100, to_the_hit=True)
+        a.absorb()
+        facts["running"] = running(eid)
+        out.append(("a silverfish that was hurt", facts))
+        # ---- one that B hits wakes what is infested about it: twenty ticks on, the first it finds breaks and lets one
+        # out - one a block west of it, which is looked at before one two blocks east and one up; that one breaks with
+        # it or never (one time in two the looking is over: a draw). (Not the puff it comes out in: this server shows
+        # a new entity with the tracker's next pass, and an event for it before then reaches nobody.)
+        begin("survival", at=(6, 0, 6))
+        first, other = (5, 0, 8), (8, 1, 8)
+        lock.console(f"setblock {at(first)} minecraft:infested_stone")
+        lock.console(f"setblock {at(other)} minecraft:infested_cobblestone")
+        fx, fy, fz = w((6, 0, 8))
+        eid, tag = summon_even("silverfish", fx + 0.5, float(fy), fz + 0.5, STILL)
+        lock.run(2)
+        a.absorb()
+        known, heard = len(a.added), len(a.level_events)
+        b.c.send("attack", mc.varint(eid))
+        b.c.send("punch", b"")
+        lock.sync()
+        gone = {}
+        for tick in range(1, 41):
+            lock.run(1)
+            a.absorb()
+            for name, place in (("first", first), ("other", other)):
+                if name not in gone and a.block(*w(place)) == 0:
+                    gone[name] = tick
+        out_of_it = new_of("kSilverfish", known)
+        first_at = w(first)
+        facts = {"the first is gone in tick": gone.get("first"),
+                 "the other with it, or never": gone.get("other") in (None, gone.get("first")),
+                 "as many come out as broke": len(out_of_it) == len(gone),
+                 "where the first was": [tuple(a.mobs[e][1]) for e in out_of_it if tuple(a.mobs[e][1]) == (first_at[0] + 0.5, float(first_at[1]), first_at[2] + 0.5)],
+                 "seen to break": [(kind, pos, data) for kind, pos, data in a.level_events[heard:] if pos == first_at],
+                 "running": running(eid)}
+        out.append(("a silverfish is hit, and what is infested about it wakes", facts))
+        # ---- with nothing to do it goes into a stone beside it, which is infested then: one in a cell of stone. (When,
+        # and into which of the six, is drawn: compared are that it went, in a puff, and that one of the six is.)
+        begin("creative")
+        lock.console(f"fill {at((7, -1, 7))} {at((9, 1, 9))} minecraft:stone")
+        lock.console(f"setblock {at((8, 0, 8))} minecraft:air")
+        cx, cy, cz = w((8, 0, 8))
+        events = len(a.events)
+        eid, tag = summon_even("silverfish", cx + 0.5, float(cy), cz + 0.5)
+        for _ in range(400):
+            lock.run(1)
+            a.absorb()
+            if eid not in a.mobs:
+                break
+        around = [a.block(cx + dx, cy + dy, cz + dz) for dx, dy, dz in ((0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0))]
+        out.append(("a silverfish in a cell of stone", {"gone": eid not in a.mobs, "in a puff": (eid, 20) in a.events[events:],
+                                                         "infested": around.count(mc.BLOCK["kInfestedStone"]),
+                                                         "stone": around.count(mc.BLOCK["kStone"])}))
+        # ---- what is infested and is broken lets one out, where it was (and its puff: see above)
+        begin("creative")
+        lock.console(f"setblock {at((8, 0, 8))} minecraft:infested_stone_bricks")
+        lock.run(1)
+        a.absorb()
+        known = len(a.added)
+        lock.console(f"setblock {at((8, 0, 8))} minecraft:air destroy")
+        lock.sync()
+        lock.run(1)
+        a.absorb()
+        made = new_of("kSilverfish", known)
+        out.append(("an infested block is broken", {"out": len(made), "at": [tuple(a.mobs[e][1]) for e in made]}))
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
         return out
