@@ -482,6 +482,7 @@ if(MC_TESTS)
       tests/unit/physics_test.cpp
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
+      tests/unit/amphibious_test.cpp
       tests/unit/enchanting_test.cpp
       tests/unit/mind_test.cpp
       tests/unit/brain_test.cpp

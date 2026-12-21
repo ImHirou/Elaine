@@ -132,12 +132,15 @@ BELOW, ABOVE = 3, 10    # how far down a fixture may dig (to the bedrock), how f
 #   lure    what B holds: an item of the tag its TemptGoal asks for
 #   prey    what stands at the target for it to attack
 #   floats  it has a FloatGoal, whose constructor says setCanFloat(true) to its navigation
+#   brain   it has no goals: what leads it is a behaviour of its Brain (FollowTemptation), once its TemptingSensor -
+#           which looks once in twenty ticks - has seen the lure; and it may have set off for somewhere else by then
 MOBS = {
     "cow": {"lure": "kWheat", "floats": True},                    # #cow_food
     "chicken": {"lure": "kWheatSeeds", "floats": True},           # #chicken_food
     "pig": {"lure": "kCarrot", "floats": True},                   # #pig_food
     "horse": {"lure": "kGoldenCarrot", "floats": True},           # #horse_tempt_items (AbstractHorse.addBehaviourGoals)
     "iron_golem": {"prey": "husk", "floats": False},              # NearestAttackableTargetGoal: an Enemy that is no creeper
+    "frog": {"lure": "kSlimeBall", "floats": False, "brain": True},     # #frog_food; AmphibiousPathNavigation never floats
 }
 # Who asks for a path, by the goal that runs when it is there: the reach it asks with, and whether the mob has
 # a target then (Mob.getMaxFallDistance: with one it takes falls it would not take without).
@@ -145,6 +148,8 @@ ASKERS = {
     "TemptGoal": {"reach": 1, "target": False},                 # navigation.moveTo(player, speed): createPath(entity, 1)
     "MeleeAttackGoal": {"reach": 0, "target": True},            # canUse: createPath(target, 0)
     "MoveTowardsTargetGoal": {"reach": 1, "target": True},      # moveTo(x, y, z, speed): createPath(x, y, z, 1)
+    # (a behaviour, of a mob with a Brain) tryComputePath: createPath(walkTarget.currentBlockPosition(), 0)
+    "MoveToTargetSink": {"reach": 0, "target": False},
 }
 START, GOAL = (2, 0, 8), (11, 0, 8)
 PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem", "eggs"}
@@ -408,6 +413,35 @@ def scenarios() -> list[dict]:
         attack=True, wet=True)
     add("a golem among blocks", ((5, 0, 5), "stone"), ((6, 0, 9), (6, 2, 9), "stone"), ((8, 0, 6), "stone_slab"), ((9, 0, 12), "stone"),
         ((7, -1, 3), air), ((4, 0, 9), "cactus"), ((4, -1, 9), "sand"), mob="iron_golem", start=(2, 0, 3), goal=(9, 0, 10), attack=True)
+    # A frog: what walks and swims (AmphibiousNodeEvaluator, with a frog's class of it). In water a cell is a node, and
+    # the ones right over and under it; beside a solid block it is dearer; on land every step costs six; over a lily
+    # pad and a big dripleaf there is nothing to stand on. `pool`: three deep, from edge to edge.
+    pool = lambda x0, x1: ((x0, -3, -1), (x1, -1, SIZE), "water")       # noqa: E731
+    add("a frog, flat", mob="frog")
+    add("a frog on land and a pond between", ((5, -2, -1), (8, -1, SIZE), "water"), mob="frog")
+    add("a frog and a pond it may go round", ((5, -2, 6), (7, -1, 10), "water"), mob="frog")
+    add("a frog and a block to jump, a gap beside it", across(6, 0, 0, "stone"), ((6, 0, 11), air), mob="frog")
+    add("a frog in deep water", pool(1, 13), mob="frog", start=(2, -3, 8), goal=(10, -1, 8), wet=True)
+    add("a frog in water, askew and down", pool(1, 13), mob="frog", start=(2, -1, 4), goal=(8, -3, 10), wet=True)
+    add("a frog in water and a wall to swim over", pool(1, 13), ((6, -3, -1), (6, -2, SIZE), "stone"), mob="frog", start=(2, -3, 8),
+        goal=(10, -3, 8), wet=True)
+    add("a frog in water and a wall to dive under", pool(1, 13), ((6, -2, -1), (6, 1, SIZE), "stone"), mob="frog", start=(2, -1, 8),
+        goal=(10, -1, 8), wet=True)
+    add("a frog in water comes ashore", pool(1, 6), mob="frog", start=(2, -2, 8), wet=True)
+    add("a frog on land after a lure in the water", pool(6, 13), mob="frog", goal=(10, -2, 8))
+    add("a frog in water among pillars", pool(1, 13), ((4, -3, 8), (4, -1, 8), "stone"), ((6, -3, 6), (6, -1, 7), "stone"),
+        ((7, -3, 9), (7, -1, 10), "stone"), ((8, -2, 8), "stone"), mob="frog", start=(2, -2, 8), goal=(10, -2, 8), wet=True)
+    add("a frog in water under lily pads", pool(1, 13), ((3, 0, 5), (8, 0, 11), "lily_pad"), mob="frog", start=(2, -1, 8),
+        goal=(10, 0, 8), wet=True)
+    add("a frog on land and lily pads over a pond", ((5, -2, -1), (8, -1, SIZE), "water"), ((5, 0, 7), (8, 0, 9), "lily_pad"), mob="frog")
+    add("a frog and a big dripleaf in the way", ((6, 0, 6), (6, 0, 10), "big_dripleaf"), mob="frog")
+    add("a frog in water and trapdoors: it does not go in", pool(1, 13),
+        ((6, -3, -1), (6, -1, SIZE), "oak_trapdoor[waterlogged=true,open=true]"), ((6, -3, 12), (6, -1, 12), "water"), mob="frog",
+        start=(2, -2, 8), goal=(10, -2, 8), wet=True)
+    add("a frog in water and slabs in it", pool(1, 13), ((5, -2, 6), (7, -2, 10), "stone_slab[waterlogged=true]"), mob="frog",
+        start=(2, -2, 8), goal=(10, -2, 8), wet=True)
+    add("a frog in a pit of water, the lure behind a wall: the search runs out", pool(1, 5), ((6, -3, -1), (6, 3, SIZE), "stone"),
+        mob="frog", start=(2, -3, 8), goal=(9, 0, 8), wet=True)
     return out
 
 
@@ -532,7 +566,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.sync()
         a.absorb()
         known = set(a.mobs)
-        lock.console(f'summon minecraft:{sc["mob"]} {sx!r} {sy} {sz!r} {{Tags:["mp"],PersistenceRequired:1b'
+        summoned[0] += 1
+        tag = f"mw{summoned[0]}"
+        lock.console(f'summon minecraft:{sc["mob"]} {sx!r} {sy} {sz!r} {{Tags:["mp","{tag}"],PersistenceRequired:1b'
                      + (",OnGround:1b" if sc["attack"] and not sc["wet"] else "")
                      + (f',attributes:[{{id:"minecraft:follow_range",base:{sc["follow"]}d}}]' if sc["follow"] else "") + "}")
         lock.sync()
@@ -546,6 +582,24 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             print(f"{sc['name']}: the mob was not shown where it was summoned ({[a.mobs[e] for e in made]})")
             return out
         eid = made[0]
+        if mob.get("brain"):
+            # The first way it is told to go: that has to be to the lure (its sensor looks once in twenty ticks, and an
+            # idle one may have set off before). In water it does not stand still meanwhile - it floats up: where it was
+            # as the tick began that it asked in is where its search began.
+            stood = asked(tag)
+            for tick in range(1, 40):
+                lock.run(1)
+                a.absorb()
+                path = a.values.get((eid, PATHS))
+                if path:
+                    if tuple(path["target"]) != (gx, gy, gz):
+                        return None
+                    out.update(ticks=tick, asker="MoveToTargetSink", path=path, start=list(stood["pos"]))
+                    out["blocks"] = [[x, y, z, a.block(x, y, z)] for x in range(w(lo)[0], w(hi)[0] + 1)
+                                     for y in range(w(lo)[1] - 1, w(hi)[1] + 1) for z in range(w(lo)[2], w(hi)[2] + 1) if a.block(x, y, z) != flat(y)]
+                    return out
+                stood = asked(tag) or stood
+            return None
         # A golem looks for its target one time in three, and asks for no path before it has one.
         for tick in range(1, 2 if sc["attack"] else 60 if "prey" in mob else 10):
             lock.run(1)
@@ -4168,7 +4222,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             if ("prey" in MOBS[sc["mob"]]) != hostile:      # (a peaceful world keeps no monster)
                 hostile = not hostile
                 lock.console("difficulty easy" if hostile else "difficulty peaceful")
-            for _ in range(24 if sc["attack"] else 4):
+            for _ in range(24 if sc["attack"] or MOBS[sc["mob"]].get("brain") else 4):
                 got = play(sc)
                 if got is not None:
                     break

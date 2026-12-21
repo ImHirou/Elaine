@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Following a path: net.minecraft.world.entity.ai.navigation of 26.3 - PathNavigation, and the kind
 // nearly every mob has, GroundPathNavigation, with a spider's WallClimberNavigation, which is that one and three
-// lines - as arithmetic over a mob's mind (ai::Nav). No object a kind: asking for a path, taking one, walking
+// lines, and what walks and swims, AmphibiousPathNavigation, with a frog's class of it - as arithmetic over a
+// mob's mind (ai::Nav). No object a kind: asking for a path, taking one, walking
 // along it, giving it up. (WallClimberNavigation.moveTo(entity, speed), which goes for an entity it has no path
 // to, is not here: no goal of a spider asks it - an attack's is moveTo(entity, reach, speed).)
 // docs/conventions/pathfinding.md, "A path, and whose it is" and "Following one", is the rule of this file.
@@ -26,7 +27,12 @@ struct NavEnv {
     // Level.canSeeSky(pos), for a navigation that avoids the sun (GroundPathNavigation.trimPath): the game's to answer.
     bool (*sees_sky)(void* ctx, proto::BlockPos pos) = nullptr;
     void* ctx = nullptr;
+    i32 sea_level = 0;  // Level.getSeaLevel(): what a frog calls deep is by it
 };
+// AmphibiousPathNavigation, or a class of it.
+ALWAYS_INLINE bool amphibious(const Nav& nav) {
+    return nav.kind == proto::gen::mobs::kNavAmphibious || nav.kind == proto::gen::mobs::kNavFrog;
+}
 
 // What a search is told of the mob (NodeEvaluator's fields): its body, and what its navigation allows.
 Walker walker_of(const Self& self, const Nav& nav);
@@ -52,7 +58,7 @@ ALWAYS_INLINE void nav_set_speed(Nav& nav, double speed_modifier) { nav.speed_mo
 // GroundPathNavigation.createPath(pos, reachRange) - and of an entity: of the block it is in. Null where the
 // target's chunk is not loaded, the mob is below the world, or it cannot ask now (in the air). The path it
 // has, where that is not done and leads there already - else a new one, the caller's to hand to nav_move_to
-// or to drop.
+// or to drop. (AmphibiousPathNavigation has PathNavigation's: it asks anywhere, of the very block it is given.)
 Path* nav_create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach);
 // moveTo(path, speedModifier): `path` is the navigation's from here on (or dropped). Null: it has none any more.
 bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double speed_modifier);
@@ -70,7 +76,8 @@ bool nav_should_recompute(const Nav& nav, const Self& self, proto::BlockPos pos)
 // goes on for the place it was last asked a path to (WallClimberNavigation.tick), up whatever is in its way -
 // and that is all of its tick then.
 void nav_tick(Mind& m, const Self& self, NavEnv& env);
-// isStableDestination(pos): "level.getBlockState(pos.below()).isSolidRender()".
-bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos);
+// isStableDestination(pos): "level.getBlockState(pos.below()).isSolidRender()" - of what walks and swims
+// "!level.getBlockState(pos.below()).isAir()".
+bool nav_stable_destination(const Nav& nav, const world::Dimension& blocks, proto::BlockPos pos);
 
 }  // namespace ai

@@ -446,7 +446,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             } else {
                 phys::living_move(w, kind, m, mvp->body, mind->steer, yaw);
                 wants |= mind->steer.moves() || mind->steer.jumping || mind->steer.no_jump_delay != 0 ||
-                         mind->move_op != ai::kMoveWait;
+                         !ai::move_control_idle(*mind, mobs::kMobs[mobs::kMobOf[mind->type]].smooth);
             }
         }
     } else if (put) {

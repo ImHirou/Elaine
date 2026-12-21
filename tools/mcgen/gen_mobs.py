@@ -68,9 +68,17 @@ PORTED = {
     "net.minecraft.world.entity.ai.control.LookControl": "4d337860f5fe",
     "net.minecraft.world.entity.ai.control.JumpControl": "27fdf17567c8",
     "net.minecraft.world.entity.ai.control.BodyRotationControl": "a25e69c0311e",
+    # ...of what walks and swims, and a frog's classes of it (walk_nodes.cpp, navigation.cpp, control.cpp)
+    "net.minecraft.world.level.pathfinder.AmphibiousNodeEvaluator": "c62b58f5f10a",
+    "net.minecraft.world.entity.ai.navigation.AmphibiousPathNavigation": "adfbfe308338",
+    "net.minecraft.world.entity.ai.control.SmoothSwimmingMoveControl": "bfaee3ed986c",
+    "net.minecraft.world.entity.animal.frog.Frog$FrogNodeEvaluator": "a622744a80ce",
+    "net.minecraft.world.entity.animal.frog.Frog$FrogPathNavigation": "9f0343768508",
+    "net.minecraft.world.entity.animal.frog.Frog$FrogLookControl": "fbf45ff0d5b8",
 }
-# What MoveControl.tick and PathNavigation.trimPath ask of the block a mob stands in or a node lies in: a bit a tag.
-WALK_TAGS = ("doors", "fences", "cauldrons")
+# What MoveControl.tick and PathNavigation.trimPath ask of the block a mob stands in or a node lies in: a bit a tag -
+# and Frog.FrogNodeEvaluator.getPathType of the block below a cell.
+WALK_TAGS = ("doors", "fences", "cauldrons", "frog_prefer_jump_to")
 
 # Mob.setPathfindingMalus as a class's constructor calls it: what a path type costs every mob of that class,
 # where that is not PathType's own. The class nearest the entity's own counts (a constructor runs after its
@@ -1072,10 +1080,14 @@ ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
 MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 1.0, "ambient": None,
                 "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10, "sounds": None, "sound_variants": False, "food": None,
                 "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground", "bow": None, "arrow": None,
-                "water_sensitive": False}
+                "water_sensitive": False,
+                # SmoothSwimmingMoveControl(mob, maxTurnX, maxTurnY, inWaterSpeedModifier, outsideWaterSpeedModifier,
+                # applyGravity), of a class that makes one; None: MoveControl.
+                "smooth_swim": None}
 WALK_VALUES = ["none", "animal", "mooshroom", "monster", "silverfish"]
 FALLS = ["mob", "creeper"]
-NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation"}
+NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation",
+               "amphibious": "AmphibiousPathNavigation", "frog": "Frog$FrogPathNavigation"}
 # What a goal asks of whom it looks at, where its class was made with a selector: a word of the port for the
 # field or the lambda that is entered beside it.
 SELECTORS = {"Turtle.BABY_ON_LAND_SELECTOR": "kSelectBabyOnLand", "not scared": "kSelectNotScared",
@@ -1213,6 +1225,14 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     nav = NAVIGATIONS.get(entry.get("nav", ""))
     if ("nav" in entry) != ("createNavigation" in methods) or (nav and first("createNavigation") != f"return new {nav}(this, level);"):
         die(f"{where}.nav: {entry['class']}.createNavigation reads {first('createNavigation')!r}")
+    # The control its constructor makes in the place of Mob's.
+    smooth = re.search(r"^    this\.moveControl = new SmoothSwimmingMoveControl\((.*)\);$", text, re.M)
+    said = None
+    if "smooth_swim" in entry:
+        turn_x, turn_y, wet, dry, gravity = entry["smooth_swim"]
+        said = f"this, {turn_x}, {turn_y}, {wet!r}f, {dry!r}f, {int(gravity)}"
+    if (smooth.group(1) if smooth else None) != said:
+        die(f"{where}.smooth_swim: {entry['class']} makes a SmoothSwimmingMoveControl({smooth.group(1) if smooth else None})")
     if "variants" in entry and "DATA_VARIANT_ID" not in text:
         die(f"{where}.variants: {entry['class']} has no DATA_VARIANT_ID")
     shots = (first("getHardAttackInterval"), first("getAttackInterval"))
@@ -1560,8 +1580,9 @@ inline constexpr unsigned char kFloor[] = {
 """)
     o.append(f"inline constexpr double kFloorTops[{len(tops)}] = {{" + ", ".join(repr(t) for t in tops) + "};\n")
     o.append("// ---- kWalk[state]: the tags of its block that following a path asks about (MoveControl.tick: a door or a\n"
-             "// fence is not jumped at; PathNavigation.trimPath: a node in a cauldron is the cell above it).\n"
-             + "".join(f"inline constexpr unsigned char kWalk{tag.capitalize()} = {1 << bit};  // #{tag}\n" for bit, tag in enumerate(WALK_TAGS))
+             "// fence is not jumped at; PathNavigation.trimPath: a node in a cauldron is the cell above it;\n"
+             "// Frog.FrogNodeEvaluator: the cell over a lily pad or a big dripleaf is open).\n"
+             + "".join(f"inline constexpr unsigned char kWalk{''.join(p.capitalize() for p in tag.split('_'))} = {1 << bit};  // #{tag}\n" for bit, tag in enumerate(WALK_TAGS))
              + "inline constexpr unsigned char kWalk[] = {\n#embed \"state_walk.bin\"\n};\n")
     o.append("\n}  // namespace proto::gen::path\n\nnamespace proto::gen::mobs {\n\n"
              "// ---- Mob.getPathfindingMalus: what each path type costs an entity type - kMalus[kMalusRow[type]] - as the\n"
@@ -1880,6 +1901,7 @@ inline constexpr unsigned char kFloor[] = {
             effect_ids = static_regs["minecraft:mob_effect"]["entries"]
             arrow_effect = effect_ids["minecraft:" + facts["arrow"][0]]["protocol_id"]
             arrow_ticks = facts["arrow"][1]
+        turns = facts["smooth_swim"] or (0, 0, 0.0, 0.0, False)
         mob_of[entity_ids[short]] = len(mobs_out)
         thinking.append(short + (" (in part)" if in_part else ""))
         mobs_out.append(
@@ -1895,7 +1917,8 @@ inline constexpr unsigned char kFloor[] = {
             f"{entity_ids[facts['offspring']] if facts['offspring'] else 'kNoOffspring'}, "
             f"{{{', '.join(cfloat32(v) for v in baby)}}}, {sounds}, {sound_count}, {sound_default}, "
             f"{'true' if young_sounds else 'false'}, {variants}, {bow[0]}, {bow[1]}, {arrow_effect}, {arrow_ticks}, "
-            f"{cfloat32(arrow_fire)}, {'kNoBrain' if brain is None else brain}}},  // {short}\n")
+            f"{cfloat32(arrow_fire)}, {'kNoBrain' if brain is None else brain}, "
+            f"{{{turns[0]}, {turns[1]}, {'true' if turns[4] else 'false'}, {cfloat32(turns[2])}, {cfloat32(turns[3])}}}}},  // {short}\n")
     o.append("""
 // ---- a kind of goal: a class of net.minecraft.world.entity.ai.goal (server/mobs/goals_*.cpp has its functions).
 """ + "".join(f"inline constexpr unsigned char kGoal{goal_id(name)} = {i};" + (f"  // (a row that never runs: {GOALS[name]['left_out']})" if "left_out" in GOALS[name] else "") + "\n"
@@ -1942,6 +1965,8 @@ inline constexpr GoalRow kRows[] = {
 // ---- a mob type that thinks: its rows, and what the engine asks of its classes.
 inline constexpr unsigned char kNavGround = 0;       // GroundPathNavigation
 inline constexpr unsigned char kNavWallClimber = 1;  // WallClimberNavigation: a spider's
+inline constexpr unsigned char kNavAmphibious = 2;   // AmphibiousPathNavigation: it walks and swims
+inline constexpr unsigned char kNavFrog = 3;         // ...Frog.FrogPathNavigation, with Frog.FrogNodeEvaluator
 """ + "".join(f"inline constexpr unsigned char kFall{name.capitalize()} = {i};\n" for i, name in enumerate(FALLS)) + """inline constexpr unsigned short kNoSound = 0xFFFF;
 """ + "".join(f"inline constexpr unsigned char kWalkValue{name.capitalize()} = {i};\n" for i, name in enumerate(WALK_VALUES)) + """
 // The mob classes that are ported (gen_mobs.PORTED_MOBS), a bit each in the order they are entered (a new one takes
@@ -1998,6 +2023,15 @@ inline constexpr unsigned char kDyeMix[16][16] = {
 """ + "".join("    {" + ", ".join("kNoMix" if c < 0 else str(c) for c in row) + "},\n" for row in dye_mix) + """};
 
 """ + brain_text + """
+// SmoothSwimmingMoveControl, as a class makes it: how far it turns a tick (up and down; about), what of its speed it
+// has in water and out of it, and whether it is lifted in water (applyGravity: 0.005 a tick - gen::physics has the
+// number, kEntity[type].control_in_water). max_turn_y 0: its mob has a MoveControl like any other.
+struct SmoothSwim {
+    unsigned char max_turn_x, max_turn_y;
+    bool gravity;
+    float in_water, outside_water;
+};
+
 struct Mob {
     unsigned short goals, targets;           // the first row of the goal selector, and of the target selector
     unsigned char goal_count, target_count;
@@ -2034,6 +2068,7 @@ struct Mob {
     unsigned short arrow_ticks;
     float arrow_fire;
     unsigned char brain;                     // kBrains[brain]: the Brain its class makes (makeBrain); kNoBrain
+    SmoothSwim smooth;                       // its MoveControl, of a class that makes a SmoothSwimmingMoveControl
 };
 inline constexpr Mob kMobs[] = {
 """ + "".join(mobs_out) + """};
