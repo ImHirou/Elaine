@@ -105,11 +105,14 @@ static_assert(offsetof(LookForPlayerState, base) == 0);
 
 // ---------------------------------------------------------------------------- NeutralMob
 
+// The two classes that implement it: an enderman, a zombified piglin (mob_zombified_piglin.cpp).
 NeutralOwn* Game::neutral_of(ai::Mind& m) {
-    return is_a(m, mobs::kClassEnderman) ? &own<EndermanOwn>(m, mobs::kClassEnderman).anger : nullptr;
+    if (is_a(m, mobs::kClassEnderman)) return &own<EndermanOwn>(m, mobs::kClassEnderman).anger;
+    if (is_a(m, mobs::kClassZombifiedPiglin)) return &own<ZombifiedPiglinOwn>(m, mobs::kClassZombifiedPiglin).anger;
+    return nullptr;
 }
 const NeutralOwn* Game::neutral_of(const ai::Mind& m) const {
-    return is_a(m, mobs::kClassEnderman) ? &own<EndermanOwn>(m, mobs::kClassEnderman).anger : nullptr;
+    return const_cast<Game*>(this)->neutral_of(const_cast<ai::Mind&>(m));
 }
 
 // NeutralMob.isAngryAt(entity, level): "if (!canAttack(entity)) return false; if (isValidPlayerTarget(entity) &&
@@ -121,6 +124,10 @@ bool Game::angry_at(u32 row, const ai::Mind& m, u32 target) const {
     if (!n || !can_attack(row, target)) return false;
     return n->has_angry_at && ents_.uuid[target] == n->angry_at;
 }
+
+// NeutralMob.isAngry: "endTime > 0 && endTime - level().getGameTime() > 0" (an end from a tag is above nought before
+// the time is taken from it: no sum wraps).
+bool Game::angry(const NeutralOwn& n) const { return n.anger_end > 0 && n.anger_end - static_cast<i64>(time_) > 0; }
 
 // NeutralMob.stopBeingAngry: "setLastHurtByMob(null); setPersistentAngerTarget(null); setTarget(null);
 // setPersistentAngerEndTime(-1)".
@@ -158,17 +165,15 @@ void Game::update_persistent_anger(u32 row, ai::Mind& m, bool stay_angry) {
     if (target != kNone) {
         const bool another = !had || !(ents_.uuid[target] == was);
         if (another) n.angry_at = ents_.uuid[target], n.angry_row = ents_.handle(target), n.has_angry_at = true;
-        // startPersistentAngerTimer: "setTimeToRemainAngry(PERSISTENT_ANGER_TIME.sample(random))" -
-        // TimeUtil.rangeOfSeconds(20, 39): UniformInt.of(400, 780), "random.nextInt(max - min + 1) + min".
+        // startPersistentAngerTimer: "setTimeToRemainAngry(PERSISTENT_ANGER_TIME.sample(random))" - the class's own,
+        // and both classes' is TimeUtil.rangeOfSeconds(20, 39): UniformInt.of(400, 780), Mth.randomBetweenInclusive.
         if (another || stay_angry) n.anger_end = static_cast<i64>(time_) + 400 + static_cast<i64>(random_int(381));
     }
     const auto valid_player = [&](u32 who) {  // NeutralMob.isValidPlayerTarget
         return who < players_.size() && !players_[who].instabuild() && !players_[who].spectator() &&
                difficulty_ != Difficulty::kPeaceful;
     };
-    // isAngry: "endTime > 0 && endTime - level().getGameTime() > 0"
-    const bool angry = n.anger_end > 0 && n.anger_end - static_cast<i64>(time_) > 0;
-    if (had && !angry && !(target != kNone && valid_player(target) && stay_angry)) stop_being_angry(row, m);
+    if (had && !angry(n) && !(target != kNone && valid_player(target) && stay_angry)) stop_being_angry(row, m);
     // "EntityReference.getLivingEntity(persistentAngerTarget, level)", of whom it was angry at as this began: a player
     // by the UUID - one who left and came back is the one - of what is in this level.
     if (!had) return;
@@ -188,7 +193,7 @@ void Game::update_persistent_anger(u32 row, ai::Mind& m, bool stay_angry) {
 // mob.playerDied(level, this))" - and playerDied, while the rule forgive_dead_players is on (as it is made): what was
 // angry at that player is angry no more.
 void Game::forgive_dead_player(u32 pi) {
-    static constexpr unsigned short kNeutral[] = {entity_type::kEnderman};
+    static constexpr unsigned short kNeutral[] = {entity_type::kEnderman, entity_type::kZombifiedPiglin};
     if (LIKELY(count_of_types(kNeutral) == 0)) return;
     const double bx = std::floor(ents_.x[pi]), by = std::floor(ents_.y[pi]), bz = std::floor(ents_.z[pi]);
     const world::Aabb area{{bx - 32.0, by - 10.0, bz - 32.0}, {bx + 1.0 + 32.0, by + 1.0 + 10.0, bz + 1.0 + 32.0}};
@@ -616,28 +621,38 @@ bool Goals::reset_anger_can_use(T&, const Row&, void*) { return false; }
 
 // ---------------------------------------------------------------------------- what is kept
 
-// Enderman.addAdditionalSaveData: "carriedBlockState" where it carries one, and NeutralMob.addPersistentAngerSaveData:
-// "anger_end_time", and "angry_at" where it is angry at somebody. `all`: every key (what `/data get` shows); else what
-// a chunk needs to make it again - a time of -1 is what one read without the key has.
-void Game::write_enderman_tag(u32 row, const ai::Mind& m, nbt::Writer& w, bool all) const {
-    if (const u32 carried = ents_.carried(row); carried != 0)
-        put_block_state(w, "carriedBlockState", static_cast<BlockState>(carried));
+// NeutralMob.addPersistentAngerSaveData: "anger_end_time", and "angry_at" where it is angry at somebody. `all`: every
+// key (what `/data get` shows); else what a chunk needs to make it again - a time of -1 is what one read without the
+// key has.
+void Game::write_anger_tag(const ai::Mind& m, nbt::Writer& w, bool all) const {
     const NeutralOwn& n = *neutral_of(m);
     if (all || n.anger_end != -1) w.put_long("anger_end_time", n.anger_end);
     if (n.has_angry_at) put_uuid(w, "angry_at", n.angry_at);
 }
 
-// Enderman.readAdditionalSaveData, once the entity is what its tag says (the block it carries is Cold's already):
+// Enderman.addAdditionalSaveData: "carriedBlockState" where it carries one, then the anger.
+void Game::write_enderman_tag(u32 row, const ai::Mind& m, nbt::Writer& w, bool all) const {
+    if (const u32 carried = ents_.carried(row); carried != 0)
+        put_block_state(w, "carriedBlockState", static_cast<BlockState>(carried));
+    write_anger_tag(m, w, all);
+}
+
+// Enderman.readAdditionalSaveData, once the entity is what its tag says: the block it carries is Cold's already, and
+// it is shown; then the anger.
+void Game::enderman_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
+    if (ents_.carried(row) != 0) ents_.dirty[row] |= 1u << ed::enderman::kCarryState;
+    anger_loaded(row, m, tag);
+}
+
 // NeutralMob.readPersistentAngerSaveData - "anger_end_time", else the old "AngerTime" from now, else -1; whom it is
 // angry at, and "setTarget(EntityReference.getLivingEntity(getPersistentAngerTarget(), level))": that one, if it is
-// here - a player first.
-void Game::enderman_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
+// here - a player first. (Its class's setTarget is asked: a zombified piglin's draws.)
+void Game::anger_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
     NeutralOwn& n = *neutral_of(m);
     n.anger_end = tag.has_anger_end    ? tag.anger_end
                   : tag.has_anger_time ? static_cast<i64>(time_) + static_cast<i64>(tag.anger_time)
                                        : -1;
     n.has_angry_at = tag.has_angry_at, n.angry_at = tag.angry_at, n.angry_row = 0;
-    if (ents_.carried(row) != 0) ents_.dirty[row] |= 1u << ed::enderman::kCarryState;
     u32 whom = kNone;
     if (tag.has_angry_at)
         for (u32 other = 0; other < ents_.size() && whom == kNone; ++other)

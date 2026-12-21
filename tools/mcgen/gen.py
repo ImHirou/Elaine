@@ -3326,8 +3326,8 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
             die(f"{cls}.canBeABaby: not `return false` - read it, and teach emit_entities what it means")
         no_baby.add(cls)
     # Monster.isPreventingPlayerRest: true - nobody sleeps with one near (ServerPlayer.startSleepInBed) - but
-    # for the classes that say otherwise: a zombified piglin only while it is angry at the player, and
-    # nothing here is angry at anybody.
+    # for the classes that say otherwise: a zombified piglin only while it is angry at the player - which is
+    # asked of its mind (beds.cpp: Game::angry_at), not of this table.
     MONSTER = "net.minecraft.world.entity.monster.Monster"
     below_monster = sorted({c for r in rows.values() if MONSTER in chain(r[8]) for c in chain(r[8])[:chain(r[8]).index(MONSTER)]})
     restful = set()

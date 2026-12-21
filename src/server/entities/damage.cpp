@@ -146,8 +146,10 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
 }
 
 // LivingEntity.makeSound: Entity.playSound(sound, getSoundVolume(), getVoicePitch()) - not of
-// what is silent, and a player does not hear its own (Player.playSound: its client makes it).
-void Game::make_sound(u32 row, u32 sound) {
+// what is silent, and a player does not hear its own (Player.playSound: its client makes it). `louder`, `higher`: what a
+// class that plays its sound itself multiplies the two by (ZombifiedPiglin.playAngerSound: "getSoundVolume() * 2,
+// getVoicePitch() * 1.8f").
+void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
     const u32 type = ents_.type[row];
     const dmg::Entity& e = dmg::kEntity[type];
     float pitch = 1.0f;
@@ -157,9 +159,10 @@ void Game::make_sound(u32 row, u32 sound) {
         pitch = (random_float() - random_float()) * 0.2f + (baby ? 1.5f : 1.0f);
         if (e.pitch == dmg::kPitchBat) pitch = pitch * 0.95f;
     }
+    pitch = pitch * higher;
     if (cold && (cold->bits & entity::cold::kSilent)) return;
     const bool player = row < players_.size();
-    play_sound(sound, gp::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], e.volume, pitch,
+    play_sound(sound, gp::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], e.volume * louder, pitch,
                player ? row : kNone);
 }
 

@@ -7,6 +7,8 @@
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   Monster (aiStep: updateNoActionTime; getProjectile), Mob.aiStep (burnUndead, isSunBurnTick),
 //   Zombie (setBaby, finalizeSpawn, handleAttributes, getBaseExperienceReward, tick, add / readAdditionalSaveData),
+//   ZombifiedPiglin (populateDefaultEquipmentSlots, randomizeReinforcementsChance, add / readAdditionalSaveData; the rest
+//   of it is server/mobs/mob_zombified_piglin.cpp),
 //   Husk (finalizeSpawn, convertsToWhenDrowning, getConversionSound; its doHurtTarget is mob_attack's),
 //   ConversionTracker (tick, startConversion, doConversion, add / readAdditionalSaveData),
 //   Creeper (tick, explodeCreeper, causeFallDamage, mobInteract, ignite, add / readAdditionalSaveData),
@@ -27,8 +29,8 @@
 //   * a zombie under water that becomes a drowned (the drowned does not think); a zombie's reinforcements, the
 //     doors it breaks, the villager it turns, its jockey - and a husk's, a camel husk with a parched on it (what
 //     decides it is drawn);
-//   * what a mob is made holding and wearing but a skeleton's bow (Mob.populateDefaultEquipmentSlots, the
-//     enchantments of it, a pumpkin on Halloween), and what it picks up;
+//   * what a mob is made holding and wearing but a skeleton's bow and a zombified piglin's golden sword or spear
+//     (Mob.populateDefaultEquipmentSlots, the enchantments of it, a pumpkin on Halloween), and what it picks up;
 //   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
 //     the decay of what its blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule
 //     mob_explosion_drop_decay lets one in `radius` of a block's drops be);
@@ -138,12 +140,15 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
         // ConversionTracker.readAdditionalSaveData: "afflictionTime = getIntOr(afflictionTimeTag, 0); conversionTime =
         // getIntOr(conversionTimeTag, -1); if (conversionTime != -1) startConversion(conversionTime); else
         // setConverting(false)".
-        if (is_a(*m, mobs::kClassHusk)) {
+        // (A zombified piglin has the tracker too, and never ticks it - convertsInWater: "return false" -: what its tag
+        // says stays, and one told it converts shakes for good.)
+        if (is_a(*m, mobs::kClassHusk | mobs::kClassZombifiedPiglin)) {
             ConversionOwn& c = own<ConversionOwn>(*m, mobs::kClassZombie);
             c.affliction = tag.affliction_time;
             if (tag.conversion_time != -1) c.conversion = tag.conversion_time;
             ents_.set_monster(row, cold::kConverting, tag.conversion_time != -1, ed::zombie::kDrownedConversion);
         }
+        if (is_a(*m, mobs::kClassZombifiedPiglin)) anger_loaded(row, *m, tag);  // ZombifiedPiglin's, behind Zombie's
     } else if (is_a(*m, mobs::kClassCreeper)) {
         CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
         c.max_swell = tag.creeper_fuse, c.radius = tag.creeper_radius;
@@ -169,9 +174,9 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
     if (is_a(*m, mobs::kClassAbstractSkeleton)) reassess_weapon(row);
 }
 
-// Zombie, Creeper, Skeleton, Bogged, Zoglin, Enderman and Endermite.addAdditionalSaveData. `all`: every key, as a vanilla server
-// writes them (what `/data get` shows); else only what is not what the type is made as (a chunk's bytes - where a husk's tracker
-// is always written: what it reads back without one is not what it was).
+// Zombie, ZombifiedPiglin, Creeper, Skeleton, Bogged, Zoglin, Enderman and Endermite.addAdditionalSaveData. `all`: every key, as
+// a vanilla server writes them (what `/data get` shows); else only what is not what the type is made as (a chunk's bytes - where
+// a husk's tracker is always written: what it reads back without one is not what it was).
 void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
     const u32 slot = ents_.slot[row];
     const ai::Mind* m = mind_of(slot);
@@ -181,10 +186,12 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
     if (is_a(*m, mobs::kClassZombie)) {
         if (all || (bits & cold::kBabyZombie)) w.put_byte("IsBaby", (bits & cold::kBabyZombie) != 0);
         if (all || (bits & cold::kBreaksDoors)) w.put_byte("CanBreakDoors", (bits & cold::kBreaksDoors) != 0);
-        if (is_a(*m, mobs::kClassHusk))
+        if (is_a(*m, mobs::kClassHusk | mobs::kClassZombifiedPiglin))
             write_conversion(row, *m, kHuskDrowns, movers_[slot].body.eyes_in_water, w);
         else if (all)  // (a zombie's tracker: it never converts here)
             w.put_int("DrownedConversionTime", -1), w.put_int("InWaterTime", -1);
+        // ZombifiedPiglin.addAdditionalSaveData, behind Zombie's: "addPersistentAngerSaveData(output)".
+        if (is_a(*m, mobs::kClassZombifiedPiglin)) write_anger_tag(*m, w, all);
     } else if (is_a(*m, mobs::kClassCreeper)) {
         const CreeperOwn& o = own<CreeperOwn>(*m, mobs::kClassCreeper);
         if (all || (bits & cold::kPowered)) w.put_byte("powered", (bits & cold::kPowered) != 0);
@@ -300,7 +307,9 @@ void Game::set_baby_zombie(u32 row, bool baby) {
 // a longer sight where the place is hard - and one in twenty of those places makes a leader: more reinforcements,
 // more health (all of it, but of one that another became) and the doors it breaks.
 void Game::zombie_attributes(u32 row, float special, SpawnReason reason) {
-    const double reinforcements = random_double() * 0.10000000149011612;  // randomizeReinforcementsChance
+    // randomizeReinforcementsChance - a zombified piglin's: "setBaseValue(0.0)", with no draw.
+    const ai::Mind* m = mind_of(ents_.slot[row]);
+    const double reinforcements = m && is_a(*m, mobs::kClassZombifiedPiglin) ? 0.0 : random_double() * 0.10000000149011612;
     change_attribute(row, attr::kSpawnReinforcements,
                      [&](entity::Attributes& a, u32 s) { a.set_base(s, attr::kSpawnReinforcements, reinforcements); });
     const double weight = random_double() * 0.05000000074505806;
@@ -352,7 +361,16 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
             if (!(static_cast<double>(random_float()) < 0.05)) (void)random_float();  // (the jockey that is not made)
         }
         if (random_float() < special * 0.1f) ents_.make_cold(row).monster |= cold::kBreaksDoors;
-        // (populateDefaultEquipmentSlots, populateDefaultEquipmentEnchantments, a pumpkin on Halloween: not made.)
+        // (Zombie's populateDefaultEquipmentSlots - and Mob's under it -, populateDefaultEquipmentEnchantments, a pumpkin
+        // on Halloween: not made.) ZombifiedPiglin.populateDefaultEquipmentSlots, which asks nothing of Mob's:
+        // "setItemSlot(MAINHAND, new ItemStack(random.nextInt(20) == 0 ? Items.GOLDEN_SPEAR : Items.GOLDEN_SWORD))" - and
+        // Mob.populateDefaultEquipmentEnchantments then asks of its hand ("enchantSpawnedEquipment": "random.nextFloat()
+        // < 0.25f * difficulty.getSpecialMultiplier()" - drawn; the enchantment is not made) and of nothing it wears.
+        if (is_a(*m, mobs::kClassZombifiedPiglin) && reason != SpawnReason::kConversion) {
+            set_mob_item(row, item::equip::kMainhand, ItemStack(random_int(20) == 0 ? it::kGoldenSpear : it::kGoldenSword, 1));
+            if ((row = ents_.by_slot(slot)) == kNone) return;
+            (void)random_float();
+        }
         zombie_attributes(row, special, reason);
         if (is_a(*m, mobs::kClassHusk)) {
             // Husk.finalizeSpawn, behind Zombie's: "setCanPickUpLoot(random.nextFloat() < 0.55f * difficultyModifier)"

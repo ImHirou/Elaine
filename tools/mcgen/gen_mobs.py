@@ -872,6 +872,39 @@ PORTED_MOBS = {
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
         },
     },
+    # server/mobs/mob_zombified_piglin.cpp: a zombie of the nether that is neutral (NeutralMob, as an enderman is), calls
+    # its kind when it is after somebody, is made with a golden sword - or one time in twenty a golden spear, whose use is
+    # SpearUseGoal's (left out) - and never drowns. Its rows are Zombie.registerGoals with its own addBehaviourGoals.
+    "ZombifiedPiglin": {
+        "class": ENTITY + "monster.zombie.ZombifiedPiglin",
+        "ambient": "entity.zombified_piglin.ambient", "baby": (0.49, 0.98, 0.78),
+        "ambient_lines": ["if (!this.isAngry()) goto L13;", "goto L16;  // carrying SoundEvents.ZOMBIFIED_PIGLIN_ANGRY"],
+        "goals": [
+            ("goal", 4, "Zombie$ZombieAttackTurtleEggGoal", "this, 1, 3", {}),
+            ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
+            ("goal", 8, "RandomLookAroundGoal", "", {}),
+            # (addBehaviourGoals)
+            ("goal", 1, "SpearUseGoal", "1, 1, 10.0f, 2", {}),
+            ("goal", 2, "ZombieAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
+            ("goal", 7, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
+            ("target", 1, "HurtByTargetGoal", "new Class[0] .setAlertOthers()", {"alert": True}),
+            ("target", 2, "NearestAttackableTargetGoal", "Player.class, 10, 1, 0, &NeutralMob.isAngryAt[this]",
+             {"target": "Player", "interval": 10, "must_see": True, "selector": "NeutralMob.isAngryAt"}),
+            ("target", 3, "ResetUniversalAngerTargetGoal", "1", {}),
+        ],
+        "declares": {
+            "addBehaviourGoals": "ported", "createAttributes": "engine", "getDefaultDimensions": "engine",
+            "convertsInWater": "ported", "customServerAiStep": "ported", "maybePlayFirstAngerSound": "ported",
+            "maybeAlertOthers": "ported", "alertOthers": "ported", "playAngerSound": "ported", "setTarget": "ported",
+            "startPersistentAngerTimer": "ported", "checkZombifiedPiglinSpawnRules": "elsewhere",
+            "checkSpawnObstruction": "elsewhere", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "setPersistentAngerEndTime": "ported", "getPersistentAngerEndTime": "ported",
+            "setPersistentAngerTarget": "ported", "getPersistentAngerTarget": "ported", "getAmbientSound": "ported",
+            "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "populateDefaultEquipmentSlots": "ported", "randomizeReinforcementsChance": "ported",
+            "isPreventingPlayerRest": "ported", "wantsToPickUp": PICKS,
+        },
+    },
 }
 # The classes every mob's chain ends in: the engine's (server/mobs/mobs.cpp, src/ai, src/phys), not entered by class.
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
@@ -885,7 +918,8 @@ FALLS = ["mob", "creeper"]
 NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation"}
 # What a goal asks of whom it looks at, where its class was made with a selector: a word of the port for the
 # field or the lambda that is entered beside it.
-SELECTORS = {"Turtle.BABY_ON_LAND_SELECTOR": "kSelectBabyOnLand", "not scared": "kSelectNotScared"}
+SELECTORS = {"Turtle.BABY_ON_LAND_SELECTOR": "kSelectBabyOnLand", "not scared": "kSelectNotScared",
+             "NeutralMob.isAngryAt": "kSelectAngryAt"}
 # The keys of a sound variant's set (CowSoundVariant; PigSoundVariant.PigSoundSet has them all), in the order of
 # gen::mobs::SoundSet; and which biomes give a farm animal its warm and its cold variant (the `spawn_conditions`
 # of its variants: one of priority 1 a biome tag, the temperate one of priority 0 with no condition).
@@ -1105,7 +1139,12 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
                 del classes[:]
             read.append((m.group(1), int(m.group(2)), m.group(3), args))
 
-    lines_of("registerGoals")
+    if "registerGoals" not in methods and "addBehaviourGoals" in methods:
+        # (A class that declares only what registerGoals above it calls - ZombifiedPiglin: Zombie's, with its own
+        # addBehaviourGoals in the place of Zombie's.)
+        lines_of("registerGoals", above(0))
+    else:
+        lines_of("registerGoals")
     _check_facts(version, die_at, entry, methods)
     entered = [(sel, prio, cls, args) for sel, prio, cls, args, _ in entry.get("goals", [])]
     if read != entered:
@@ -1542,8 +1581,10 @@ inline constexpr unsigned char kFloor[] = {
         facts = dict(MOB_DEFAULTS)
         for cls in reversed(own):           # (the class nearest the type's own says last)
             facts.update({k: v for k, v in PORTED_MOBS[cls].items() if k in MOB_DEFAULTS})
-        # Mob's constructor runs registerGoals once: the nearest class that declares it (none here calls super's).
-        goals = next((rows_by_class[c] for c in own if "registerGoals" in PORTED_MOBS[c]["declares"]), [])
+        # Mob's constructor runs registerGoals once: the nearest class that declares it - or that declares what it
+        # calls (a zombified piglin's addBehaviourGoals, in Zombie.registerGoals: _mob_rows read the two together).
+        goals = next((rows_by_class[c] for c in own
+                      if {"registerGoals", "addBehaviourGoals"} & set(PORTED_MOBS[c]["declares"])), [])
         # ...and behind them, what its classes add and take away while it lives (the outermost class's first).
         late = [(sel, prio, cls, args, params) for c in reversed(own) for sel, prio, cls, args, params, _ in PORTED_MOBS[c].get("late", [])]
         if any(sel != "goal" for sel, *_ in late):
@@ -1634,6 +1675,7 @@ inline constexpr unsigned char kOptAlert = 8;         // HurtByTargetGoal.setAle
 inline constexpr unsigned char kOptFollowUnseen = 16; // MeleeAttackGoal.followingTargetEvenIfNotSeen
 inline constexpr unsigned char kSelectBabyOnLand = 32; // Turtle.BABY_ON_LAND_SELECTOR: "e.isBaby() && !e.isInWater()"
 inline constexpr unsigned char kSelectNotScared = 64;  // Spider's of an armadillo: "!armadillo.isScared()"
+inline constexpr unsigned char kSelectAngryAt = 128;   // a neutral mob's "this::isAngryAt" (Game::angry_at)
 // A goal of a mob type: GoalSelector.addGoal(priority, new <name>(mob, ...)), with what its constructor was given, by
 // kind. `speed`: the speed modifier - a double, as the classes have it (PanicGoal, TemptGoal,
 // WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal, MeleeAttackGoal, FleeSunGoal, RangedBowAttackGoal; of an

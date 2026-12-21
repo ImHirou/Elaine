@@ -78,7 +78,10 @@ bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
     how.range = g.ents_.attrs.value(t.slot, attr::kFollowRange);
     u32 found;
     if (row.opts & mobs::kOptPlayers) {
-        found = g.nearest_player(t, how, t.self.x, t.self.eye_y(), t.self.z, [](u32) { return true; });
+        // kSelectAngryAt - a zombified piglin's "this::isAngryAt": only whom it is angry at (NeutralMob.isAngryAt).
+        const bool angry_at = (row.opts & mobs::kSelectAngryAt) != 0;
+        found = g.nearest_player(t, how, t.self.x, t.self.eye_y(), t.self.z,
+                                 [&](u32 who) { return !angry_at || g.angry_at(t.row, t.mind, who); });
     } else {
         // "getEntitiesOfClass(targetType, getTargetSearchArea(getFollowDistance()), e -> true)": its box, wider by the
         // follow range every way.
@@ -136,31 +139,33 @@ void Goals::hurt_by_start(T& t, const Row& row, void* state) {
     const u32 target = g.target_of(t.row, t.mind);
     s.target_mob = target == kNone ? 0 : g.ents_.handle(target);  // "targetMob = mob.getTarget()"
     s.timestamp = g.movers_[t.slot].vitals.by_mob_tick;
-    if ((row.opts & mobs::kOptAlert) && by != kNone) {
-        // alertOthers: whoever of its class is about - within the follow range, ten blocks up and down - has no
-        // target yet and is no ally of who did it, is after that one too (alertOther: "other.setTarget(hurtByMob)").
-        const double within = g.ents_.attrs.value(t.slot, attr::kFollowRange);
-        // "AABB.unitCubeFromLowerCorner(mob.position()).inflate(within, 10.0, within)"
-        const world::Aabb area{{t.self.x - within, t.self.y - 10.0, t.self.z - within},
-                               {t.self.x + 1.0 + within, t.self.y + 1.0 + 10.0, t.self.z + 1.0 + within}};
-        const std::span<const unsigned short> types{mobs::kTypes + row.types, row.type_count};
-        if (g.count_of_types(types) > 1) {
-            const double reach = static_cast<double>(g.push_half_width_);
-            g.push_grid_.for_each(g.push_cell_of(area.min[0] - reach), g.push_cell_of(area.min[2] - reach),
-                                  g.push_cell_of(area.max[0] + reach), g.push_cell_of(area.max[2] + reach), [&](u32 slot) {
-                                      if (slot == t.slot) return;
-                                      const u32 other = g.ents_.by_slot(slot);
-                                      ai::Mind* mind = g.mind_of(slot);
-                                      if (other == kNone || !mind) return;  // (what does not think is after nobody)
-                                      bool of = false;
-                                      for (const unsigned short type : types) of |= type == g.ents_.type[other];
-                                      if (!of || !world::intersects(area, g.box_of(other))) return;
-                                      if (g.target_of(other, *mind) != kNone) return;
-                                      g.set_target(other, *mind, by);
-                                  });
-        }
-    }
-    s.unseen_ticks = 0;  // TargetGoal.start
+    if ((row.opts & mobs::kOptAlert) && by != kNone)
+        g.alert_others(t, {mobs::kTypes + row.types, row.type_count}, by);  // alertOthers (the setAlertOthers it was made with)
+    s.unseen_ticks = 0;                                                     // TargetGoal.start
+}
+
+// HurtByTargetGoal.alertOthers - and ZombifiedPiglin.alertOthers, which is the same walk: whoever of `types` is about -
+// within the follow range, ten blocks up and down - and is not this one, has no target yet and is no ally of `whom`
+// (there are no teams), is after `whom` too ("other.setTarget(...)": its class's setTarget).
+void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom) {
+    if (count_of_types(types) <= 1) return;
+    const double within = ents_.attrs.value(t.slot, attr::kFollowRange);
+    // "AABB.unitCubeFromLowerCorner(mob.position()).inflate(within, 10.0, within)"
+    const world::Aabb area{{t.self.x - within, t.self.y - 10.0, t.self.z - within},
+                           {t.self.x + 1.0 + within, t.self.y + 1.0 + 10.0, t.self.z + 1.0 + within}};
+    const double reach = static_cast<double>(push_half_width_);
+    push_grid_.for_each(push_cell_of(area.min[0] - reach), push_cell_of(area.min[2] - reach), push_cell_of(area.max[0] + reach),
+                        push_cell_of(area.max[2] + reach), [&](u32 slot) {
+                            if (slot == t.slot) return;
+                            const u32 other = ents_.by_slot(slot);
+                            ai::Mind* mind = mind_of(slot);
+                            if (other == kNone || !mind) return;  // (what does not think is after nobody)
+                            bool of = false;
+                            for (const unsigned short type : types) of |= type == ents_.type[other];
+                            if (!of || !world::intersects(area, box_of(other))) return;
+                            if (target_of(other, *mind) != kNone) return;
+                            set_target(other, *mind, whom);
+                        });
 }
 
 }  // namespace server

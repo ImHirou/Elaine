@@ -21895,6 +21895,111 @@ def an_enderman_is_stared_at(srv: Server):
 
 
 @test()
+def a_zombified_piglin_is_angered_and_calls_its_kind(srv: Server):
+    """A zombified piglin (ZombifiedPiglin, NeutralMob) lets a survivor be until she hurts it: then it is angry at her
+    - faster by 0.05, heard to be angry (two times as loud, higher by 1.8) - and so is one of its kind beside it, but
+    not one twelve blocks above (HurtByTargetGoal.setAlertOthers: ten up and down). Nobody sleeps with one that is angry
+    at her near; given everything, she is let be, and may. Anger from its tag runs out, and so does the speed. Made
+    with nothing said, it holds a golden weapon."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    fx, fy, fz = math.floor(x), math.floor(y), math.floor(z)
+    ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    alice = "[I; %d, %d, %d, %d]" % ints
+
+    def speed(tag: str) -> float:
+        return float(run_command(a, f"attribute @e[tag={tag},limit=1] minecraft:movement_speed get")["said"][0]["with"][-1])
+
+    def drain() -> None:
+        """What the server sent so far, into the model - with no tick passing, what is on the action bar allowed, and
+        a teleport (out of a bed) accepted."""
+        a.send("ping_request", struct.pack(">q", 0x91C0))
+        while True:
+            name, r = a.recv()
+            if name == "pong_response":
+                return
+            if name == "player_position":
+                accept_teleport(a, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                                    "rot": (r.f32(), r.f32()), "relative": r.i32()})
+
+    def angry_at(tag: str) -> str | None:
+        said = run_command(a, f"data get entity @e[tag={tag},limit=1] angry_at")["said"][0]
+        return _entity_tag(a, f"@e[tag={tag},limit=1]", "angry_at") if said.get("translate", "").endswith("query") else None
+
+    # Its goals, as Zombie.registerGoals and its own addBehaviourGoals add them; a survivor in sight is let be.
+    change_mode(a, "gamemode survival")
+    quiet = _mob(a, "kZombifiedPiglin", f'summon zombified_piglin {x + 3} {y} {z} {{{NO_SPEED},Tags:["q"]}}')
+    step_game(a, 3)
+    told = a.debug_values[(quiet.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+    assert [(priority, name) for priority, _, name in told] == [
+        (4, "ZombieAttackTurtleEggGoal"), (8, "LookAtPlayerGoal"), (8, "RandomLookAroundGoal"), (1, "SpearUseGoal"),
+        (2, "ZombieAttackGoal"), (7, "WaterAvoidingRandomStrollGoal")], told
+    step_game(a, 60)
+    assert "ZombieAttackGoal" not in _running(a, quiet) and angry_at("q") is None
+    assert _entity_tag(a, "@e[tag=q,limit=1]", "anger_end_time") == "-1L"
+
+    # A bed by it: she may sleep there (it is no monster that keeps one awake while it is not angry at her).
+    foot, head = (fx, fy, fz - 2), (fx, fy, fz - 3)
+    run_command(a, f"setblock {foot[0]} {foot[1]} {foot[2]} red_bed[facing=north]")
+    run_command(a, f"setblock {head[0]} {head[1]} {head[2]} red_bed[facing=north,part=head]")
+    mark = len(a.chat)
+    click(a, foot, 1, seq=1, cursor=(0.5, 0.5, 0.5))
+    drain()
+    said = [m[1] for m in a.chat[mark:] if m[0] == "system" and m[2]]
+    assert said == [tr("sleep.skipping_night")], a.chat[mark:]     # (she lies down: the only one there is to)
+    a.send("player_command", varint(a.entity_id) + varint(0) + varint(0))     # (she leaves the bed: STOP_SLEEPING)
+    drain()     # (...and is put beside it)
+    run_command(a, "kill @e[tag=q]")
+    step_game(a, 22)
+
+    # One she has hurt, one beside it, one twelve blocks up on a stone.
+    run_command(a, f"setblock {fx + 3} {fy + 11} {fz + 3} stone")
+    sounds = len(a.sounds)
+    hurt = _mob(a, "kZombifiedPiglin", f'summon zombified_piglin {x + 3} {y} {z} {{{NO_SPEED},{_hurt_by("Alice")},Tags:["h"]}}')
+    _mob(a, "kZombifiedPiglin", f'summon zombified_piglin {x + 3} {y} {z + 3} {{{NO_SPEED},Tags:["n"]}}')
+    _mob(a, "kZombifiedPiglin", f'summon zombified_piglin {fx + 3.5} {fy + 12} {fz + 3.5} {{{NO_SPEED},Tags:["f"]}}')
+    step_game(a, 3)
+    assert "ZombieAttackGoal" in _running(a, hurt), _running(a, hurt)
+    assert angry_at("h") == alice and angry_at("n") == alice and angry_at("f") is None
+    assert _entity_tag(a, "@e[tag=h,limit=1]", "anger_end_time") != "-1L"
+    assert speed("h") == 0.05
+    step_game(a, 24)    # (it is first heard to be angry within twenty ticks of having her for its target)
+    heard = [s for s in a.sounds[sounds:] if s[0] == mc.SOUND["kEntityZombifiedPiglinAngry"]]
+    assert heard and all(v == 2.0 and 1.43 < p < 2.17 for *_, v, p in heard), a.sounds[sounds:]
+    assert angry_at("f") is None
+    # With them about she may not sleep; given everything, she is let be by all of them, as fast as they were.
+    mark = len(a.chat)
+    click(a, foot, 1, seq=2, cursor=(0.5, 0.5, 0.5))
+    drain()
+    assert [m[1] for m in a.chat[mark:] if m[0] == "system" and m[2]] == [tr("block.minecraft.bed.not_safe")], a.chat[mark:]
+    step_game(a, 1)     # (the click's acknowledgement)
+    change_mode(a, "gamemode creative")
+    step_game(a, 6)
+    assert angry_at("h") is None and angry_at("n") is None and speed("h") == 0.0
+    assert "ZombieAttackGoal" not in _running(a, hurt)
+    run_command(a, "kill @e[type=zombified_piglin]")
+    step_game(a, 22)
+
+    # Anger its tag gives, forty ticks of it: it ends in the fortieth tick, and with it the speed.
+    _mob(a, "kZombifiedPiglin", f'summon zombified_piglin {x + 3} {y} {z} {{{NO_SPEED},AngerTime:40,angry_at:[I;1,2,3,4],Tags:["t"]}}')
+    step_game(a, 2)
+    assert angry_at("t") == "[I; 1, 2, 3, 4]" and speed("t") == 0.05
+    step_game(a, 37)
+    assert _entity_tag(a, "@e[tag=t,limit=1]", "anger_end_time") != "-1L"
+    step_game(a, 2)
+    assert _entity_tag(a, "@e[tag=t,limit=1]", "anger_end_time") == "-1L" and angry_at("t") is None and speed("t") == 0.0
+    run_command(a, "kill @e[type=zombified_piglin]")
+    step_game(a, 22)
+
+    # Made with nothing said (finalizeSpawn): a golden sword, or one time in twenty a golden spear; five to a blow.
+    _mob(a, "kZombifiedPiglin", f"summon zombified_piglin {x + 3} {y} {z}")
+    held = _entity_tag(a, "@e[type=zombified_piglin,limit=1]", "equipment.mainhand.id")
+    assert held in ('"minecraft:golden_sword"', '"minecraft:golden_spear"'), held
+    base = run_command(a, "attribute @e[type=zombified_piglin,limit=1] minecraft:attack_damage base get")["said"][0]
+    assert float(base["with"][-1]) == 5.0, base
+
+
+@test()
 def a_shulker_sits_and_shoots(srv: Server):
     """A shulker (Shulker): made anywhere in a block it is in the middle of it, on the face of a block beside it, of
     the colour it was given - and goes nowhere. After a player it opens wide (its shell is twenty points of armor only
@@ -22547,7 +22652,8 @@ def a_small_fireball_sets_fire_to_what_it_hits(srv: Server):
 def monsters_are_kept():
     """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
     charge and fuse, the bow a skeleton holds - and with it its bow goal -, a husk that is becoming a zombie and a
-    skeleton a stray, a bogged that was shorn, how long an endermite has lived."""
+    skeleton a stray, a bogged that was shorn, how long an endermite has lived, whom a zombified piglin is angry at and
+    until when."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -22577,7 +22683,12 @@ def monsters_are_kept():
         run_command(a, f'summon bogged {x - 3} {y} {z + 3} {{{NO_SPEED},PersistenceRequired:1b,sheared:1b,Tags:["g"]}}')
         # ...an endermite that has lived a while (and lives on: nothing keeps it).
         run_command(a, f'summon endermite {x - 3} {y} {z - 3} {{{NO_SPEED},Lifetime:100,Tags:["m"]}}')
+        # ...a zombified piglin angry at somebody, until a tick of the game's.
+        run_command(a, f'summon zombified_piglin {x - 3} {y} {z} {{{NO_SPEED},PersistenceRequired:1b,AngerTime:6000,'
+                       'angry_at:[I;1,2,3,4],Tags:["p"]}')
         step_game(a, 5)
+        until = _entity_tag(a, "@e[tag=p,limit=1]", "anger_end_time")
+        assert until.endswith("L") and until != "-1L", until
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
 
@@ -22610,6 +22721,9 @@ def monsters_are_kept():
         assert bogged.data[mc.BOGGED_DATA["kSheared"]] == (mc.SERIALIZER["kBoolean"], True), bogged.data
         assert _entity_tag(c, "@e[tag=g,limit=1]", "sheared") == "1b"
         assert int(_entity_tag(c, "@e[tag=m,limit=1]", "Lifetime")) >= 105     # (and on: its chunk ticked before she froze it)
+        assert _entity_tag(c, "@e[tag=p,limit=1]", "angry_at") == "[I; 1, 2, 3, 4]"
+        assert _entity_tag(c, "@e[tag=p,limit=1]", "anger_end_time") == until
+        assert _entity_tag(c, "@e[tag=p,limit=1]", "DrownedConversionTime") == "-1"
         step_game(c, 3)
         told = c.debug_values[(skeleton.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
         assert (4, "RangedBowAttackGoal") in [(priority, name) for priority, _, name in told], told

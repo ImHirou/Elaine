@@ -100,6 +100,17 @@ bool numbers(nbt::Tag t, u32 n, double* out) {
     return true;
 }
 
+// NeutralMob.readPersistentAngerSaveData, of an enderman and a zombified piglin: "anger_end_time" - else the old
+// "AngerTime" -, "angry_at".
+template <class Tag>
+void read_anger(nbt::Tag tag, Tag& out) {
+    if (const nbt::Tag end = tag.get("anger_end_time"); end.numeric())
+        out.anger_end = end.as_long(), out.has_anger_end = true;
+    else if (const nbt::Tag time = tag.get("AngerTime"); time.numeric())
+        out.anger_time = time.as_int(), out.has_anger_time = true;
+    out.has_angry_at = uuid_of(tag.get("angry_at"), out.angry_at);
+}
+
 }  // namespace
 
 // Everything a tag can say of an entity of `type`, read: false and `why` where it asks for what
@@ -270,10 +281,11 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (classes & mobs::kClassZombie) {
             if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
             if (flag(tag, "CanBreakDoors")) c.monster |= cold::kBreaksDoors;
-            if (classes & mobs::kClassHusk) {  // ConversionTracker.readAdditionalSaveData: "getIntOr(..., 0)", "(..., -1)"
-                out.affliction_time = number(tag, "InWaterTime", 0);
+            if (classes & (mobs::kClassHusk | mobs::kClassZombifiedPiglin)) {  // ConversionTracker.readAdditionalSaveData:
+                out.affliction_time = number(tag, "InWaterTime", 0);           // "getIntOr(..., 0)", "(..., -1)"
                 out.conversion_time = number(tag, "DrownedConversionTime", -1);
             }
+            if (classes & mobs::kClassZombifiedPiglin) read_anger(tag, out);  // ZombifiedPiglin.readAdditionalSaveData
         } else if (classes & mobs::kClassSkeleton) {  // its freezingTracker's "FreezingTime", "StrayConversionTime"
             out.affliction_time = number(tag, "FreezingTime", 0);
             out.conversion_time = number(tag, "StrayConversionTime", -1);
@@ -286,11 +298,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             // and NeutralMob.readPersistentAngerSaveData: "anger_end_time" - else the old "AngerTime" -, "angry_at".
             if (world::BlockState carried; block_state_of(tag.get("carriedBlockState"), carried) && !world::is_air(carried))
                 c.carried = carried;
-            if (const nbt::Tag end = tag.get("anger_end_time"); end.numeric())
-                out.anger_end = end.as_long(), out.has_anger_end = true;
-            else if (const nbt::Tag time = tag.get("AngerTime"); time.numeric())
-                out.anger_time = time.as_int(), out.has_anger_time = true;
-            out.has_angry_at = uuid_of(tag.get("angry_at"), out.angry_at);
+            read_anger(tag, out);
         } else if (classes & mobs::kClassCreeper) {
             if (flag(tag, "powered")) c.monster |= cold::kPowered;
             if (flag(tag, "ignited")) c.monster |= cold::kIgnited;

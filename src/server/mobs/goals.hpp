@@ -169,6 +169,11 @@ struct BlazeOwn {                 // Blaze
     float allowed_height_offset;  // allowedHeightOffset: how far above the eyes of whom it is after it may be and not rise
     i32 next_change;              // nextHeightOffsetChangeTick: the ticks of its mind until that is drawn again
 };
+struct ZombifiedPiglinOwn {  // ZombifiedPiglin
+    NeutralOwn anger;
+    i32 first_anger_sound_in;  // playFirstAngerSoundIn: the ticks of its mind until it is heard to be angry; 0: it was
+    i32 until_next_alert;      // ticksUntilNextAlert: ...and until it next calls its kind to whom it is after
+};
 struct OwnState {
     u32 cls;  // gen::mobs::kClass*
     u16 size;
@@ -180,7 +185,7 @@ inline constexpr OwnState kOwnStates[] = {
     {mobs::kClassSkeleton, sizeof(ConversionOwn)}, {mobs::kClassArmadillo, sizeof(ArmadilloOwn)},
     {mobs::kClassEnderman, sizeof(EndermanOwn)},   {mobs::kClassEndermite, sizeof(EndermiteOwn)},
     {mobs::kClassShulker, sizeof(ShulkerOwn)},     {mobs::kClassSilverfish, sizeof(SilverfishOwn)},
-    {mobs::kClassBlaze, sizeof(BlazeOwn)}};
+    {mobs::kClassBlaze, sizeof(BlazeOwn)},         {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs/mobs.cpp).
 constexpr u32 own_offset(u32 classes, u32 cls = 0) {

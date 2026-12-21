@@ -881,7 +881,7 @@ PORTED_BLOCKS = {
     # (server/portals.cpp: what crosses); getCloneItemStack is nothing; getShape, animateTick, getRenderShape are the
     # client's.
     # NetherPortalBlock: a block no longer in a whole frame is air (updateShape). randomTick makes a zombified piglin
-    # - a mob with no mind here (gen_spawning): left out, as a mob that is not here is.
+    # - left out: the dimension's nether_portal_spawns_piglins, a mob made by a random tick, the portal cooldown.
     "NetherPortalBlock": ("kNetherPortal", None, {
         "entityInside", "getCloneItemStack", "getShape", "randomTick", "rotate", "updateShape", "animateTick",
         "createBlockStateDefinition"}),
@@ -1038,7 +1038,8 @@ SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045)
 # by the general rule, or of a ported one: what they would do waits for something else. Named
 # here so that a new one stops the generator.
 RANDOM_TICK_GAPS = {"IceBlock": "melts into water where a light is near: not ported, ice stays ice",
-                    "NetherPortalBlock": "makes a zombified piglin on its frame - a mob with no mind here: no portal makes one"}
+                    "NetherPortalBlock": "makes a zombified piglin on its frame - not yet: it asks the dimension's "
+                                         "nether_portal_spawns_piglins, and the mob it makes is set a portal cooldown"}
 
 # NoteBlockInstrument, in the order of its constants: the values of a note block's `instrument`, and what a state
 # is as the block over or under one (the gamedata column `instrument`). The first twenty are played by the block
@@ -1377,7 +1378,9 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "block.vault.insert_item", "block.vault.insert_item_fail", "block.vault.reject_rewarded_player",
           "block.vault.open_shutter", "block.vault.close_shutter", "block.vault.eject_item",
           # (the enchanting table; the bee nest and the beehive)
-          "block.enchantment_table.use", "block.beehive.shear", "block.beehive.exit", "block.beehive.work"]
+          "block.enchantment_table.use", "block.beehive.shear", "block.beehive.exit", "block.beehive.work",
+          # (a zombified piglin - server/mobs/mob_zombified_piglin.cpp)
+          "entity.zombified_piglin.angry", "entity.zombified_piglin.ambient"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth"]
 

@@ -272,6 +272,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_monsters.cpp
   src/server/mobs/mob_mites.cpp
   src/server/mobs/mob_shulker.cpp
+  src/server/mobs/mob_zombified_piglin.cpp
   src/server/mobs/interact.cpp
   src/server/players.cpp
   src/server/save/saved_tags.cpp

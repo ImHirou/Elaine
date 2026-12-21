@@ -318,9 +318,11 @@ void Game::think(MobTick& t) {
         if (UNLIKELY(t.row == kNone)) return;
     }
     // ...and of an enderman, the day that sends it off (server/mobs/mob_enderman.cpp); of a blaze, the height it keeps above
-    // whom it is after (server/mobs/mob_blaze.cpp).
+    // whom it is after (server/mobs/mob_blaze.cpp); of a zombified piglin, its anger and its kind called to it
+    // (server/mobs/mob_zombified_piglin.cpp).
     if (UNLIKELY(t.type.classes & mobs::kClassEnderman)) enderman_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassBlaze)) blaze_step(t);
+    if (UNLIKELY(t.type.classes & mobs::kClassZombifiedPiglin)) zombified_piglin_step(t);
     ai::move_control(m, t.self, world_);
     if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
@@ -406,6 +408,9 @@ void Game::ambient_sound(u32 row, ai::Mind& m) {
     // Enderman.getAmbientSound: "isCreepy() ? SoundEvents.ENDERMAN_SCREAM : SoundEvents.ENDERMAN_AMBIENT"
     if (UNLIKELY(type.classes & mobs::kClassEnderman) && ents_.monster(row, entity::cold::kCreepy))
         sound = gen::sound::kEntityEndermanScream;
+    // ZombifiedPiglin.getAmbientSound: "isAngry() ? SoundEvents.ZOMBIFIED_PIGLIN_ANGRY : SoundEvents.ZOMBIFIED_PIGLIN_AMBIENT"
+    if (UNLIKELY(type.classes & mobs::kClassZombifiedPiglin) && angry(*neutral_of(m)))
+        sound = gen::sound::kEntityZombifiedPiglinAngry;
     if (sound != mobs::kNoSound) make_sound(row, sound);
 }
 
@@ -825,6 +830,8 @@ u32 Game::target_of(u32 row, const ai::Mind& m) const {
 // Mob.setTarget(target): one it may attack, or none (kNone). (Creeper.setTarget: it is never after a goat.)
 void Game::set_target(u32 row, ai::Mind& m, u32 target) {
     if (target != kNone && ents_.type[target] == entity_type::kGoat && is_a(m, mobs::kClassCreeper)) return;
+    // ZombifiedPiglin.setTarget, before Mob's: by whom it was after until now.
+    if (UNLIKELY(is_a(m, mobs::kClassZombifiedPiglin))) zombified_piglin_set_target(row, m, target);
     m.target = 0;
     if (target != kNone && can_attack(row, target) && !(target < players_.size() && players_[target].instabuild()))
         m.target = ents_.handle(target);

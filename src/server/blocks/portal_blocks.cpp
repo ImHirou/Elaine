@@ -13,8 +13,9 @@
 //   isSpawning, isCoolingDown, triggerCooldown, triggerEvent).
 //
 // What is NOT here:
-//   * NetherPortalBlock.randomTick, a zombified piglin on the frame now and then: that mob has no mind here
-//     (gen_spawning), and a mob that is not here is not made (gen_game.RANDOM_TICK_GAPS);
+//   * NetherPortalBlock.randomTick, a zombified piglin on the frame now and then (that mob thinks:
+//     mob_zombified_piglin.cpp) - it asks the dimension's nether_portal_spawns_piglins and sets the mob a portal
+//     cooldown, neither of which is here (gen_game.RANDOM_TICK_GAPS);
 //   * Entity.canUsePortal, setAsInsidePortal and everything after it - and the end portal's credits for a player
 //     who has not seen them: server/portals.cpp;
 //   * a gateway's getPortalDestination, findExitPosition, findOrCreateValidTeleportPos: server/portals.cpp, which

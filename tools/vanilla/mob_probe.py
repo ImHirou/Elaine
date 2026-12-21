@@ -1118,9 +1118,161 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         def goals(eid: int) -> list:
             return [(priority, name) for priority, _, name in a.values.get((eid, GOALS)) or []]
 
+        def answer(command: str, key: str) -> str | None:
+            """What an operator is told of a command, as the last argument of the translation `key`."""
+            mark = len(a.log)
+            a.c.send("chat_command", mc.mc_str(command))
+            lock.sync()
+            for kind, data in a.log[mark:]:
+                if kind == "system_chat":
+                    said = mc.Reader(bytes.fromhex(data)).nbt()
+                    if isinstance(said, dict) and said.get("translate") == key:
+                        last = said["with"][-1]     # (a number is an argument of its own: a tag of its type)
+                        return _plain(last) if isinstance(last, (str, dict)) else repr(float(last))
+            return None
+
+        def zombified_piglins() -> None:
+            """A zombified piglin: it lets B be until B hurts it, and then it and its kind about it are after B. What
+            a draw decides - when it is first heard to be angry, when it next calls the others - is asked as "within"."""
+            uuid_b = "[I; %d, %d, %d, %d]" % ints     # (as a tag is printed)
+
+            def speed(tag: str) -> str | None:
+                return answer(f"attribute @e[tag={tag},limit=1] minecraft:movement_speed get",
+                              "commands.attribute.value.get.success")
+
+            def anger(tag: str) -> dict:
+                end = of_tag(tag, "anger_end_time")
+                return {"angry at": of_tag(tag, "angry_at"), "angry until": end if end in (None, "0L", "-1L") else "later"}
+
+            def kept(tag: str) -> dict:
+                return {key: of_tag(tag, key) for key in ("IsBaby", "CanBreakDoors", "DrownedConversionTime", "InWaterTime",
+                                                          "anger_end_time", "angry_at")}
+
+            # ---- with nobody about: its goals as Zombie.registerGoals and its own addBehaviourGoals add them, and its tag
+            begin("creative")
+            eid, tag = summon_even("zombified_piglin", sx + 0.5, float(sy), sz + 0.5, STILL)
+            lock.run(4)
+            a.absorb()
+            out.append(("a zombified piglin", {"goals": goals(eid), "running": running(eid), "tag": kept(tag),
+                                               "holds": of_tag(tag, "equipment.mainhand.id")}))
+            # ---- made with nothing said (finalizeSpawn): a golden sword - one time in twenty a golden spear -, a hit of
+            # five, and no chance of reinforcements
+            begin("creative")
+            lock.console("kill @e[type=zombified_piglin]")
+            lock.sync()
+            known = len(a.added)
+            lock.console(f"summon minecraft:zombified_piglin {sx + 0.5!r} {sy} {sz + 0.5!r}")
+            lock.sync()
+            lock.run(4)
+            a.absorb()
+            made = new_of("kZombifiedPiglin", known)
+            selector = "@e[type=zombified_piglin,limit=1]"
+            out.append(("a zombified piglin made by a command", {
+                "made": len(made),
+                "holds gold": (query(selector, "equipment.mainhand.id") or "").strip('"') in ("minecraft:golden_sword",
+                                                                                              "minecraft:golden_spear"),
+                "its hit": answer(f"attribute {selector} minecraft:attack_damage base get", "commands.attribute.base_value.get.success"),
+                "reinforcements": answer(f"attribute {selector} minecraft:spawn_reinforcements base get",
+                                         "commands.attribute.base_value.get.success")}))
+            lock.console("kill @e[type=zombified_piglin]")
+            # ---- a survivor it sees: it lets B be (its NearestAttackableTargetGoal is of whom it is angry at)
+            begin("survival")
+            eid, tag = summon_even("zombified_piglin", sx + 0.5, float(sy), sz + 0.5, STILL)
+            lock.run(100)
+            a.absorb()
+            # (not which goal runs: its two look goals begin on a draw of two in a hundred each tick)
+            out.append(("a zombified piglin and a player in sight", {"attacks": "ZombieAttackGoal" in running(eid),
+                                                                     "target": "ZombieAttackGoal" in running(eid) or
+                                                                               "NearestAttackableTargetGoal" in running(eid),
+                                                                     **anger(tag)}))
+            # ---- one that B hurt: it comes - tick by tick, faster by 0.05 from the tick behind the one it is angry in -
+            # and hits with its golden sword: five and three
+            begin("survival")
+            eid, tag = summon_even("zombified_piglin", sx + 0.5, float(sy), sz + 0.5,
+                                   HURT + ',equipment:{mainhand:{id:"minecraft:golden_sword"}}')
+            facts = walked(tag, 130, to_the_hit=True)
+            a.absorb()
+            facts.update(anger(tag))
+            facts["angry at B"] = of_tag(tag, "angry_at") == uuid_b
+            facts["speed"] = speed(tag)
+            facts["running"] = running(eid)
+            facts["arms"] = (flag(eid, MOB_DATA, "kMobFlags") or 0) & 4
+            out.append(("a zombified piglin that was hurt", facts))
+            # ---- ...and B has everything: at ease, angry at nobody, as fast as it was
+            lock.console(f"gamemode creative {name_b}")
+            lock.run(6)
+            a.absorb()
+            out.append(("its target has everything", {"attacks": "ZombieAttackGoal" in running(eid), **anger(tag),
+                                                      "speed": speed(tag)}))
+            # ---- a baby that B hurt: angry, and no faster for it than a baby is
+            begin("survival")
+            eid, tag = summon_even("zombified_piglin", sx + 0.5, float(sy), sz + 0.5, ",IsBaby:1b" + HURT)
+            lock.run(6)
+            a.absorb()
+            out.append(("a baby zombified piglin that was hurt", {**anger(tag), "speed": speed(tag),
+                                                                  "baby": flag(eid, ZOMBIE_DATA, "kBaby")}))
+            # ---- B hits one: one beside it is after B at once (HurtByTargetGoal.setAlertOthers), one twelve blocks
+            # above it - out of the box it calls within, ten up and down - is not, then or a hundred ticks on
+            begin("survival", at=(4, 0, 4))
+            lock.console(f"effect give {name_b} minecraft:resistance 1000 4 true")
+            (x1, y1, z1), (x2, _, z2) = w((4, 0, 6)), w((9, 0, 6))
+            lock.console(f"setblock {at((4, 11, 6))} minecraft:stone")
+            hit, hit_tag = summon_even("zombified_piglin", x1 + 0.5, float(y1), z1 + 0.5, STILL)
+            near, near_tag = summon_even("zombified_piglin", x2 + 0.5, float(y1), z2 + 0.5, STILL)
+            far, far_tag = summon_even("zombified_piglin", x1 + 0.5, float(y1 + 12), z1 + 0.5, STILL)
+            lock.run(2)
+            b.c.send("attack", mc.varint(hit))
+            b.c.send("punch", b"")
+            lock.sync()
+            lock.run(30)
+            a.absorb()
+            facts = {"the one hit": of_tag(hit_tag, "angry_at") == uuid_b, "the one beside it": of_tag(near_tag, "angry_at") == uuid_b,
+                     "the one above": of_tag(far_tag, "angry_at")}
+            lock.run(100)
+            facts["the one above, later"] = of_tag(far_tag, "angry_at")
+            out.append(("a zombified piglin is hit, and its kind hears of it", facts))
+            lock.console(f"setblock {at((4, 11, 6))} minecraft:air")
+            # ---- one that comes when the first is after B already is called by it in four to six seconds - eighty to a
+            # hundred and twenty ticks from the tick the first had B for a target (maybeAlertOthers: while it sees B)
+            begin("survival")
+            lock.console(f"effect give {name_b} minecraft:resistance 1000 4 true")
+            first, first_tag = summon_even("zombified_piglin", sx + 0.5, float(sy), sz + 0.5, HURT + STILL)
+            lock.run(1)
+            late, late_tag = summon_even("zombified_piglin", sx + 0.5, float(sy), sz + 2.5, STILL)
+            called = None
+            for tick in range(2, 140):
+                lock.run(1)
+                if of_tag(late_tag, "angry_at") == uuid_b:
+                    called = tick
+                    break
+            out.append(("a zombified piglin that comes later", {"the first": of_tag(first_tag, "angry_at") == uuid_b,
+                                                                "called after 79": called is not None and called >= 80,
+                                                                "called by 122": called is not None and called <= 122}))
+            # ---- anger that runs out: forty ticks of it from its tag ("AngerTime"), at somebody who is not here - faster
+            # by 0.05 while it lasts, and in the tick it ends at ease again
+            begin("creative")
+            eid, tag = summon_even("zombified_piglin", sx + 0.5, float(sy), sz + 0.5,
+                                   STILL + ",AngerTime:40,angry_at:[I;1,2,3,4]")
+            lock.run(2)
+            facts = {"angry": anger(tag), "speed": speed(tag)}
+            ends = None
+            for tick in range(3, 60):
+                lock.run(1)
+                if of_tag(tag, "anger_end_time") == "-1L":
+                    ends = tick
+                    break
+            facts.update({"ends in tick": ends, "then": anger(tag), "speed then": speed(tag)})
+            out.append(("a zombified piglin whose anger runs out", facts))
+
         lock.console("difficulty normal")
         lock.console("weather clear")
         lock.run(40)        # (a MeleeAttackGoal looks for the first time when the game is twenty ticks old)
+        # (-k fight -k piglin: a zombified piglin's steps alone)
+        if {word for word in only if word not in PARTS} & {"piglin"}:
+            zombified_piglins()
+            begin("creative", time=1000)
+            lock.console("difficulty peaceful")
+            return out
         # ================================================================ a zombie
         begin("creative")
         eid, tag = summon_even("zombie", sx + 0.5, float(sy), sz + 0.5)
@@ -1590,19 +1742,6 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         facts["again"] = items_of(known)
         out.append(("a bogged and shears", facts))
 
-        def answer(command: str, key: str) -> str | None:
-            """What an operator is told of a command, as the last argument of the translation `key`."""
-            mark = len(a.log)
-            a.c.send("chat_command", mc.mc_str(command))
-            lock.sync()
-            for kind, data in a.log[mark:]:
-                if kind == "system_chat":
-                    said = mc.Reader(bytes.fromhex(data)).nbt()
-                    if isinstance(said, dict) and said.get("translate") == key:
-                        last = said["with"][-1]     # (a number is an argument of its own: a tag of its type)
-                        return _plain(last) if isinstance(last, (str, dict)) else repr(float(last))
-            return None
-
         # ================================================================ a wither skeleton
         begin("creative")
         eid, tag = summon_even("wither_skeleton", sx + 0.5, float(sy), sz + 0.5)
@@ -1866,6 +2005,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             a.absorb()
             facts[f"tick {tick}"] = st and (st["pos"][1], st["vel"][1])
         out.append(("a blaze below B", facts))
+        zombified_piglins()
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
         return out

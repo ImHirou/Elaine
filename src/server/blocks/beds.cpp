@@ -23,6 +23,7 @@
 #include "phys/mth.hpp"
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
+#include "server/mobs/goals.hpp"
 #include "text/text.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -197,13 +198,18 @@ const char* Game::start_sleep_in_bed(u32 pi, BlockPos head, BlockState state) {
     if (can_set_spawn) set_respawn_position(pi, head, ents_.yaw[pi], ents_.pitch[pi], false, true);
     if (!can_sleep) return rule & gen::bed_rule::kErrorMessage ? "block.minecraft.bed.no_sleep" : nullptr;
     if (p.mode != GameType::kCreative) {
-        // A monster within eight blocks, five up or down (Monster.isPreventingPlayerRest).
+        // A monster within eight blocks, five up or down (Monster.isPreventingPlayerRest) - of a zombified piglin, one
+        // that is angry at the player (its own: "isAngryAt(player, level)").
         const world::Aabb near{{head.x + 0.5 - 8.0, static_cast<double>(head.y) - 5.0, head.z + 0.5 - 8.0},
                                {head.x + 0.5 + 8.0, static_cast<double>(head.y) + 5.0, head.z + 0.5 + 8.0}};
         living_in(near, sleep_scratch_);
-        for (const entity::Handle h : sleep_scratch_)
-            if (const u32 row = ents_.resolve(h); row != kNone && entity_type::kInfo[ents_.type[row]].prevents_rest)
+        for (const entity::Handle h : sleep_scratch_) {
+            const u32 row = ents_.resolve(h);
+            if (row == kNone) continue;
+            if (entity_type::kInfo[ents_.type[row]].prevents_rest) return "block.minecraft.bed.not_safe";
+            if (const ai::Mind* m = mind_of(ents_.slot[row]); m && is_a(*m, mobs::kClassZombifiedPiglin) && angry_at(row, *m, pi))
                 return "block.minecraft.bed.not_safe";
+        }
     }
     if (start_sleeping(pi, head)) players_[pi].sleep_counter = 0;  // Player.startSleepInBed
     if (!can_sleep_through_nights()) system_message(pi, text::Text::translatable("sleep.not_possible"), true);
