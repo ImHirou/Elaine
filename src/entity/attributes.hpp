@@ -16,7 +16,7 @@
 //
 // Nothing here is walked by a tick: a value is read by slot where it is used, and what the tick
 // reads of every entity - gravity, the height of a step - comes from its type unless a bit of the
-// game's says the entity has values of its own (server/attributes.cpp).
+// game's says the entity has values of its own (server/entities/attributes.cpp).
 //
 // What is not vanilla's: the bonus Mob.finalizeSpawn gives every mob's follow_range is not kept
 // as a modifier but made of the mob's UUID when it is asked for (`implicit_bonus`) - a mob that
@@ -144,12 +144,12 @@ class Attributes {
         if (const Instance* in = instance(slot, a))
             for (const Modifier& m : permanent_only ? in->permanent : in->by_id) f(m.id(), m.amount, static_cast<u32>(m.op));
     }
-    // Bytes of an entity's modifiers as a packet carries them: what the cap of server/attributes.cpp counts.
+    // Bytes of an entity's modifiers as a packet carries them: what the cap of server/entities/attributes.cpp counts.
     u32 weight(u32 slot) const;
 
     // ---- AttributeMap, written. Each makes the instance exist (getInstance), and what it leaves
     // dirty is in to_sync() afterwards. Only for attributes the entity has(); and only through
-    // the game's one way in (server/attributes.cpp), which is what tells the tracker and the tick.
+    // the game's one way in (server/entities/attributes.cpp), which is what tells the tracker and the tick.
     bool touch(u32 slot, u32 a);               // getInstance alone; true: it was made now
     void set_base(u32 slot, u32 a, double v);  // AttributeInstance.setBaseValue
     void reset_base(u32 slot, u32 a);          // AttributeMap.resetBaseValue: of an instance that exists

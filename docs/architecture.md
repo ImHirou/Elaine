@@ -217,7 +217,7 @@ The same once-only rule holds for pairing: the bundle that introduces an entity 
 first time someone needs it in a tick and copied after that (a player joining a crowd appears to
 everyone at once).
 
-### What a tag says of an entity (`entity::Cold`, `server/entity_tags.cpp`)
+### What a tag says of an entity (`entity::Cold`, `server/save/entity_tags.cpp`)
 
 Most entities are what their type makes them. A few are told more by a tag - `/summon pig ~ ~ ~
 {CustomName:"Bob",NoAI:1b}`: a name and whether it shows, tags
@@ -240,7 +240,7 @@ at all: what a class below those saves (a pig's variant, a villager's trades), `
 passengers. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of what moves here (a mob, a primed
 TNT, a falling block: `Entity.getGravity` is 0 for it), and stays with its chunk.
 
-### Wax and the axe (`server/transformers.cpp`)
+### Wax and the axe (`server/items/transformers.cpp`)
 
 Two ways an item makes the block it is used on another block. A honeycomb is a class
 (`HoneycombItem.useOn`, `PORTED_ITEMS`): copper becomes the block `WAXABLES` names for it, with
@@ -268,7 +268,7 @@ but a creative player's. Compared with a vanilla 26.3 server by
 difference is the second `swing_animation` vanilla sends for any successful `use_item_on`
 (`handleUseItemOn` holds the branch twice), as for a block that is placed.
 
-### Spawn eggs (`server/spawn_eggs.cpp`)
+### Spawn eggs (`server/items/spawn_eggs.cpp`)
 
 An egg is a `SpawnEggItem` (`ItemInfo::kind`, entered in `PORTED_ITEMS`), and what it makes is not
 in the item but in its `entity_data`: every egg has one of its own (`{id:"minecraft:pig"}`, the
@@ -380,7 +380,7 @@ and an adventurer using things). What differs:
   behind it; here it is shown as it is. A client ends with the same data. (Seen where a spectator
   turns creative right after a teleport brought it into view: `flags 32`, then `flags 0`.)
 
-### Mining (`server/mining.cpp`, `server/loot.cpp`, `item/tool.*`, `tools/mcgen/gen_mining.py`)
+### Mining (`server/blocks/mining.cpp`, `server/items/loot.cpp`, `item/tool.*`, `tools/mcgen/gen_mining.py`)
 
 Who breaks blocks at once says so and the block is gone. Everybody else mines, and mining is a
 conversation in which the client does the counting: it says where it began
@@ -392,7 +392,7 @@ field (`Game::Player::Mining`, `handle_block_break_action`, `tick_mining`, `dest
 
 - **The share of a block a tick** is `BlockBehaviour.getDestroyProgress`: `Player.getDestroySpeed`
   over the block's destroy time, over 30 with the right tool and 100 without - in float, as it
-  is written, because the client computes the same number (`server/mining.hpp`, pure functions).
+  is written, because the client computes the same number (`server/blocks/mining.hpp`, pure functions).
   The speed is the stack's (`Tool.getMiningSpeed`: the first rule of its TOOL component that has a
   speed and names the block), plus `mining_efficiency` if that is more than 1, times
   `block_break_speed`, times `submerged_mining_speed` with the eyes under water, a fifth off the
@@ -419,7 +419,7 @@ field (`Game::Player::Mining`, `handle_block_break_action`, `tick_mining`, `dest
 
 **What a block gives** is its loot table, all of it. `gen_mining.LootCompiler` turns the jar's
 1201 tables of blocks into rows - pools, entries, conditions, functions, each a kind
-`server/loot.cpp` has a case for, written from its class; a construct it has no word for stops
+`server/items/loot.cpp` has a case for, written from its class; a construct it has no word for stops
 the generator - and `server::loot::block_loot` runs them for a context: the state, the tool,
 whether an entity broke the block, the block above or below (the other half of a plant), the
 draws. A table of a block is pools of one roll over one entry, so nothing is drawn by weight:
@@ -444,7 +444,7 @@ holder is told (entity event 47 or 48). A mined block wears a tool by its `damag
 but not one that broke at once; shears wear on anything but fire; an axe by what its transform
 says, flint and steel by one a TNT. Never in a creative hand.
 
-**What enchantments give attributes** (`Game::equipment_changed`, in `server/attributes.cpp`): a
+**What enchantments give attributes** (`Game::equipment_changed`, in `server/entities/attributes.cpp`): a
 stack's enchantments with an ATTRIBUTES effect - efficiency, aqua affinity, depth strider and
 five more - put a transient modifier on whoever holds or wears the stack in a slot the
 enchantment is for, named after the effect and the slot, and take it off again when the stack
@@ -489,7 +489,7 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
 - A `player_action` with a negative sequence is passed over; vanilla acts on it first and then
   throws.
 
-### Attributes (`entity::Attributes`, `server/attributes.cpp`)
+### Attributes (`entity::Attributes`, `server/entities/attributes.cpp`)
 
 Every living entity has an `AttributeMap`: forty attributes in 26.3, of which its type's
 supplier gives it some thirty with a base each (`DefaultAttributes`), and on each a base that may
@@ -756,7 +756,7 @@ not:
 - **No prefix of awake mobs.** Which mobs tick is which chunks tick; how near a player is - what
   `checkDespawn` and most goals ask first - is a count a chunk.
 
-## Items (src/item/, src/server/inventory.*, inventory_actions.cpp, item_entities.cpp)
+## Items (src/item/, src/server/items/inventory.*, inventory_actions.cpp, item_entities.cpp)
 
 ### A stack is eight bytes; its components are somebody else's (`item::ItemStack`, `item::Patches`)
 
@@ -1042,7 +1042,7 @@ shown, with which hand and animation, comes out the same. What differs:
 names, lore, books, signs and custom data a client may spell in a hundred ways. Its results are
 under "A text component is read by a codec" below.
 
-## Blocks that do something (src/server/block_entities.cpp, block_entity.*, explosion.cpp, src/item/recipes.*, src/world/collide.*)
+## Blocks that do something (src/server/blocks/block_entities.cpp, block_entity.*, explosion.cpp, src/item/recipes.*, src/world/collide.*)
 
 Until here a block was a state: stored, lit, sent. Four blocks are more now - a chest, a
 furnace, a crafting table, TNT - and each is the first of a family; the chest's and the
@@ -1116,7 +1116,7 @@ pack's, or one of another kind that a command named - fills nothing, where vanil
 second; and nothing else reads a chest's slots yet (no hopper, no comparator), so nothing else
 fills one.
 
-**A map out of a loot table** (`server/maps.*`). Five tables make maps (`exploration_map`): a
+**A map out of a loot table** (`server/items/maps.*`). Five tables make maps (`exploration_map`): a
 shipwreck's and an ocean ruin's lead to a buried treasure, an abandoned camp's to other camps, a
 mansion, an ancient city. Vanilla looks for the structure while it fills the chest, on the
 server's thread - `ChunkGenerator.findNearestMapStructure`, which for a rare structure is seconds
@@ -1187,7 +1187,7 @@ see "Block updates". A tick's block events are a set in vanilla (`ServerLevel.bl
 a lid that is closed in the very tick of its recount is told to fall once; `Game::block_event`
 drops the second likewise.
 
-### Signs (`server/signs.cpp`)
+### Signs (`server/blocks/signs.cpp`)
 
 Four classes - `StandingSignBlock`, `WallSignBlock`, `CeilingHangingSignBlock`,
 `WallHangingSignBlock` - of every wood: 52 blocks, two items a wood. A standing sign and a wall
@@ -1295,7 +1295,7 @@ furnace asks for its recipe every tick it burns. Fuel is an item component in 26
 (`cooking_fuel`, a provider that asks whether the block cooks fast); `mcgen` evaluates it for
 the furnace and for the two fast ones (above).
 
-### TNT (`src/server/explosion.cpp`)
+### TNT (`src/server/entities/explosion.cpp`)
 
 A primed TNT is a row of the entity table that `Game::tick_tnt` ticks the way `PrimedTnt.tick`
 does: gravity, the move, drag, the hop off the ground (`phys::tnt_tick`, see "Physics"), then
@@ -1307,7 +1307,7 @@ The explosion is `ServerExplosion`: 1352 rays that the blocks wear down, the ent
 twice the radius by how much of them the centre can see (`world::clip_hits`, the collision
 shapes again), the blocks. What a block drops is its loot table, run for no tool and with what
 set the explosion off as the entity that broke it (stone: cobblestone; glass: nothing;
-glowstone: 2 to 4 dust; `server/loot.cpp`, "Mining"). TNT in the blast goes off on a short fuse instead of dropping;
+glowstone: 2 to 4 dust; `server/items/loot.cpp`, "Mining"). TNT in the blast goes off on a short fuse instead of dropping;
 players get their push in the `explode` packet, which is where a client takes it from; items,
 primed TNT and mobs get theirs as velocity (`Entity.push`), an item its damage first (five
 points of health), and an armor stand in reach breaks.
@@ -1400,7 +1400,7 @@ differs:
 - an explosion hurts what lives ("Health and damage") as nothing's: who lit a TNT is not kept, so
   it is never a `player_explosion`; an armor stand breaks with its sound but without its particles.
 
-## Block updates (src/server/block_updates.cpp, block_shapes.cpp, falling.cpp, src/world/ticks.*, dimension.*)
+## Block updates (src/server/blocks/block_updates.cpp, block_shapes.cpp, falling.cpp, src/world/ticks.*, dimension.*)
 
 A block that is set is the beginning of something. The blocks around it hear of it, and some
 change: a torch whose wall is gone breaks; sand with nothing under it asks to be looked at two
@@ -1581,7 +1581,7 @@ follow it yet: they tick wherever their chunk ticks (see "Physics"), where vanil
 chunk short of the scheduled ticks - `Chunk::sim_refs` is what its `inEntityTickingRange` would
 read here.
 
-### What falls (`server/falling.cpp`)
+### What falls (`server/blocks/falling.cpp`)
 
 Sand, red sand, gravel and the sixteen concrete powders (`FallingBlock`, `ColoredFallingBlock`,
 `ConcretePowderBlock`) ask, when they are placed or hear of a change, for a tick two game ticks
@@ -1597,10 +1597,10 @@ beside it, is concrete, and so is powder that water comes to lie beside.
 A client moves a falling block by itself and takes it away when told; the block it becomes is
 sent twice, as in vanilla - at once to those who see the entity (`block_update`, and
 `add_transient_block`: the client draws that block by itself for up to a second, a
-`TransientBlock`, whatever its chunk shows meanwhile), and with the chunk's changes to everyone. A falling block is saved with its chunk (`server/persist.cpp`,
+`TransientBlock`, whatever its chunk shows meanwhile), and with the chunk's changes to everyone. A falling block is saved with its chunk (`server/save/persist.cpp`,
 entity records version 2), and nothing can be built where one is.
 
-### A state that is a shape (`server/block_shapes.cpp`)
+### A state that is a shape (`server/blocks/block_shapes.cpp`)
 
 A slab, stairs, a fence, a pane, a wall: nothing of theirs ticks, and everything about them is
 which of their states they are in. That is asked twice - `Block.getStateForPlacement` when one
@@ -1615,7 +1615,7 @@ questions about the neighbours, so both live in one file, class by class:
   own item - from the side its free half is on when the slab itself was clicked, always when
   it is merely where the new block would go (`BlockPlaceContext.canPlace`) - and the placement
   then answers `type=double`. A double slab drops two: its loot table says so by state
-  (`MatchBlock`, like any other condition of a table: `server/loot.cpp`);
+  (`MatchBlock`, like any other condition of a table: `server/items/loot.cpp`);
 - **stairs** face the way their player looks, upside down under a block or on the upper half
   of a side, and `StairBlock.getStairsShape` turns the corner: outer where the stairs behind
   them stand across, inner where those in front do - unless the stairs beside them, on the side
@@ -1686,7 +1686,7 @@ is a property, and one more is placed *onto* the block - `canBeReplaced(state, c
 answers yes to its own item while there is room and the player does not sneak, the same
 question a slab answers for its other half, and `getStateForPlacement` counts one up. Their
 loot tables say "one a segment" as a slab's says "two for a double": a state, not a draw - a
-condition of the table like any other (`server/loot.cpp`), beside the ones that draw: short grass
+condition of the table like any other (`server/items/loot.cpp`), beside the ones that draw: short grass
 gives seeds one time in eight (`random_chance`), a dead bush up to two sticks.
 
 Nothing grows. Bone meal is an item's doing; saplings, crops and mushrooms have random ticks
@@ -1701,7 +1701,7 @@ layout a family, that is the next block's first state plus this state's offset
 (`BlockInfo::next_stage`). Weathering stopped being a kind of block for that - it is whatever
 has a next stage.
 
-### What opens, and what is two blocks (`server/openables.cpp`, `server/double_plants.cpp`)
+### What opens, and what is two blocks (`server/blocks/openables.cpp`, `server/blocks/double_plants.cpp`)
 
 **Fence gates, trapdoors and doors** are three classes with one life: a state from how they
 are placed, `open` flipped by a click (`useWithoutItem`), set by a signal (`neighborChanged`:
@@ -1756,7 +1756,7 @@ whose upper half was mined.
 An open trapdoor over a ladder that hangs on the wall the trapdoor is hinged to is something to
 climb (`LivingEntity.trapdoorUsableAsLadder`, in `Game::climbable`): a fall is over there.
 
-### Beds, sleep and the night (`server/beds.cpp`, `server/sleep.hpp`)
+### Beds, sleep and the night (`server/blocks/beds.cpp`, `server/blocks/sleep.hpp`)
 
 In 26.x a bed is `AbstractBedBlock` with two subclasses - `BedBlock`, the sixteen coloured ones, and
 `StrawBedBlock` - and neither has a block entity or an item class of its own. What a bed *does* is
@@ -1825,7 +1825,7 @@ Differences from vanilla: none that `block_probe.py` (section beds) or `command_
 advancement, villagers and their beds, pistons, the weather that sleep would clear and the storm
 one may sleep through by day.
 
-### Water and lava (`world/fluid.*`, `server/fluids.cpp`)
+### Water and lava (`world/fluid.*`, `server/blocks/fluids.cpp`)
 
 A fluid is nothing of its own in the world. A cell of water is the block `water` at one of
 sixteen levels, a waterlogged slab is a slab - and what either *holds*, which fluid and how
@@ -1877,7 +1877,7 @@ flat arrays on the stack - the search reaches five cells from where it starts, s
 eleven holds it. Everything that only reads is in `world/fluid.*`, as functions of the blocks
 named after `FlowingFluid`'s methods, so that the test can hold the search to the same search
 without its memory, on worlds thrown together at random; what a tick then does to the world is
-`server/fluids.cpp`.
+`server/blocks/fluids.cpp`.
 
 What gives way is washed away: it drops what its loot table gives an empty hand, with no sound
 and no particles of a block breaking (`WaterFluid.beforeDestroyingBlock`), and the water's
@@ -1933,7 +1933,7 @@ from the moment the chunk next ticks blocks. Where the chunks that tick end, wat
 block short of vanilla's: vanilla's water enters the chunk beyond and waits there, here a
 block is set only in chunks that tick.
 
-### Buckets, and the look that aims them (`server/buckets.cpp`, `world::clip`)
+### Buckets, and the look that aims them (`server/items/buckets.cpp`, `world::clip`)
 
 A bucket is used on no block (`use_item`: the hand, the sequence the client predicted with,
 and the way it looks - which the server takes, as vanilla does). Where it goes is the server's
@@ -2109,7 +2109,7 @@ tick queue under load and the random pass belong with the first claim that any o
 
 ### What is not there
 
-- **Of the fluids.** Ice does not melt by itself (frosted ice does: `server/ice.cpp`). A block of an imported world that holds water and is of a class that is not ported (a
+- **Of the fluids.** Ice does not melt by itself (frosted ice does: `server/blocks/ice.cpp`). A block of an imported world that holds water and is of a class that is not ported (a
   ladder, leaves, a candle) neither takes water nor gives any. Fire: lava's random tick sets fire to what burns around it, and there is no fire - a
   gap with a name (`RANDOM_TICK_GAPS`), so lava lights no block (what falls into it burns: see "Physics"). A block of an imported world that is not placeable here and
   gives way to water (a lever, a rail) goes without a drop: what a block drops is known for
@@ -2143,7 +2143,7 @@ tick queue under load and the random pass belong with the first claim that any o
 - Falling: a falling block's own tag from `/summon` (it is sand); what one that hurts - an anvil, a
   stalactite - is kept as on disk (it comes back as one that hurts nothing).
 
-## Redstone (src/server/signals.cpp, wire.cpp, diodes.cpp, switches.cpp, detectors.cpp, pistons.cpp, hoppers.cpp, dispensers.cpp, rails.cpp, redstone.hpp)
+## Redstone (src/server/redstone/signals.cpp, wire.cpp, diodes.cpp, switches.cpp, detectors.cpp, pistons.cpp, hoppers.cpp, dispensers.cpp, rails.cpp, redstone.hpp)
 
 The rules of the area are `docs/conventions/redstone.md`; this is why it is built so.
 
@@ -2207,7 +2207,7 @@ goes now is the update engine itself (a third: 42 calls a change, most to blocks
 vanilla's one list by age - two different kinds that act on each other in the same tick may do so in the other
 order; a block on a piston's way has no shape for entities.
 
-## Physics (src/phys/, src/world/collide.*, src/server/physics.cpp)
+## Physics (src/phys/, src/world/collide.*, src/server/entities/physics.cpp)
 
 What moves by itself - an item, a primed TNT, a living thing nobody steers - moves as on a
 vanilla server, and "as" is meant to the last bit of every coordinate. Not for its own sake: a
@@ -2504,7 +2504,7 @@ latter, and one cache miss an item was two thirds of the pass.
   `physics_snow.bin`). One that walks on it and is in it climbs out on a vanilla server - a goal,
   `ClimbOnTopOfPowderSnowGoal`: a brain - and stays in here. A player's client collides for it.
 
-## Health and damage (src/entity/damage.hpp, src/server/damage.cpp, tools/mcgen/gen_damage.py)
+## Health and damage (src/entity/damage.hpp, src/server/entities/damage.cpp, tools/mcgen/gen_damage.py)
 
 What lives has health, and everything that takes of it goes one way. This is vanilla 26.3's
 `LivingEntity.hurtServer` with `Player`'s and `ServerPlayer`'s in front of it - with what a
@@ -2662,7 +2662,7 @@ nothing keeps of a mob that a table asks for - a slime's size, a sheep's colour,
 rider, a raid's captain - which is as the mob is made; who lit a
 TNT; fire as a block, lightning, the world border, a wither's or a warden's own; statistics and advancements.
 
-## Combat (src/server/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
+## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
 
 A player hits something. This is `Player.attack` of 26.3 with what stands around it - the
 packet's checks before, the weapon's hooks and enchantments after, and on the victim's side what
@@ -2679,7 +2679,7 @@ component's codec filled in where the report leaves a field out. And it reads th
 their effects are data, any JSON could stand there, and the jar's own are a handful of shapes -
 a value added by level, for an entity of a type or damage of a tag; set alight; hurt and wear at
 a chance; a burst of wind; the four things lunge does - each of which is a row of its own kind
-and a few lines in `item/combat.cpp` or `server/combat.cpp`. An effect, a requirement or a field
+and a few lines in `item/combat.cpp` or `server/entities/combat.cpp`. An effect, a requirement or a field
 that is none of them stops the generator. Bane of arthropods' slowness is such a row too
 (`apply_mob_effect`: one of some effects, for a time and of a strength drawn between two values
 a level - `Game::add_effect`, "Mob effects"). What needs weather (channeling) is left out by name.
@@ -2692,7 +2692,7 @@ which a patch may say, are read from it.
 
 `Player.attackStrengthTicker` counts the player's own ticks since its arm last began to rest - a
 punch, a hit, another item in its hand. It is kept as the tick it was last nought in
-(`Player::attack_reset`), so nothing counts per tick. The arithmetic (`server/combat.hpp`: pure
+(`Player::attack_reset`), so nothing counts per tick. The arithmetic (`server/entities/combat.hpp`: pure
 functions, in float as vanilla has it) is a strength of `(ticks + 0.5) / (20 / attack_speed)`, a
 hit of `0.2 + 0.8 strength^2` of the arm's damage, and what enchantments add by the strength
 itself; from 0.9 on a hit is "full" and may be critical (coming down, off the ground: half as much
@@ -2774,12 +2774,12 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
   read for the crouch it carries, no more); the impulse context is not kept in a player's file;
   statistics and advancements.
 
-## Hunger and eating (src/server/food.hpp, eating.cpp, src/item/food.*, tools/mcgen/gen_food.py)
+## Hunger and eating (src/server/items/food.hpp, eating.cpp, src/item/food.*, tools/mcgen/gen_food.py)
 
 ### Four numbers, and one tick
 
 A player's hunger is `FoodData`'s four fields - food, saturation, exhaustion, a timer - and
-`server/food.hpp` is the class as pure functions over them: `food_add` (clamped as vanilla clamps,
+`server/items/food.hpp` is the class as pure functions over them: `food_add` (clamped as vanilla clamps,
 saturation never above the food), `food_exhaust` (no more than forty), `food_tick`, which says
 what the tick asks of the player (a heal of so much, a hit of starvation) and leaves doing it to
 the game. The expressions are vanilla's, in float; `tests/unit/food_test.cpp` walks every branch.
@@ -2810,7 +2810,7 @@ Hunger is all that asks it yet.
 
 ### An item that is used over time
 
-Eating was the first use of an item that lasts (`server/eating.cpp`). In 26.x no item class
+Eating was the first use of an item that lasts (`server/items/eating.cpp`). In 26.x no item class
 has a part in it: `Item.use` asks the stack's `consumable` component, which starts
 `LivingEntity`'s "using item" - a stack, a hand and a count of ticks - and when the count runs
 out the component's listeners hear of it, `food` among them. Here that state is three fields of
@@ -2866,7 +2866,7 @@ fruit with its teleport and cooldown - and what gives effects (below). No step d
 is told there. (Vanilla swings the arm twice for a slice
 of cake - the same branch stands twice in `handleUseItemOn` - which the diff counts as once.)
 
-## Mob effects (src/entity/effects.*, src/server/effects.cpp, tools/mcgen/gen_effects.py)
+## Mob effects (src/entity/effects.*, src/server/entities/effects.cpp, tools/mcgen/gen_effects.py)
 
 `LivingEntity.activeEffects`, `MobEffectInstance` and the classes of `net.minecraft.world.effect`,
 from the 26.3 jar.
@@ -2956,7 +2956,7 @@ none - which is all it does on a vanilla server in a world without one), hero of
 (no loot table here has bonus rolls: the generator stops at one), oozing (two slimes of a size; a
 slime has no size here, so none is made), and night vision, nausea, darkness, which only a client
 makes something of. Splash and lingering potions and tipped arrows want things that fly; the
-beacon is a block entity that is not ported (the conduit is: `server/conduits.cpp`); what a mob gives its victim wants
+beacon is a block entity that is not ported (the conduit is: `server/blocks/conduits.cpp`); what a mob gives its victim wants
 a brain.
 
 A player's body is not moved by the server (see "A player's body"): its levitation, its jump and
@@ -2982,7 +2982,7 @@ a potion of harming a vanilla server plays the footstep of the body it moves by 
 What the dead and the hurt leave - silverfish, cobwebs, a burst of wind - are draws of the
 server's, and held by a scenario of ours alone (`effects_of_the_dead_and_the_hurt`).
 
-## Experience (src/server/experience.*, src/phys/physics.*, tools/mcgen/gen_experience.py)
+## Experience (src/server/entities/experience.*, src/phys/physics.*, tools/mcgen/gen_experience.py)
 
 `Player`'s three numbers, `ExperienceOrb`, and the three places experience comes from (26.3). The
 rule of the port is the usual one: vanilla's expressions as they are written, the tables from the
@@ -2991,7 +2991,7 @@ held to a vanilla server.
 
 ### Three numbers
 
-`server/experience.hpp` is the arithmetic and nothing else: a level, how far into it (a float, 0
+`server/entities/experience.hpp` is the arithmetic and nothing else: a level, how far into it (a float, 0
 to 1) and all the points there ever were. `xp_give_points` is `Player.giveExperiencePoints` loop
 for loop - the bar is a float, a level is filled by dividing and multiplying by what it takes
 (`xp_needed`: 7 + 2 a level, 37 + 5 from the fifteenth, 112 + 9 from the thirtieth), and the
@@ -3116,7 +3116,7 @@ entity that is gone, and flies on to where it was; the rules `block_drops`, `mob
 (it is the smallest); what else *takes* levels - the enchanting table (an anvil does: `Game::anvil_taken`); bottles
 o' enchanting, fishing, breeding, trading; statistics and advancements.
 
-## Projectiles (src/server/projectiles.cpp, ageable.cpp, src/phys/physics.*)
+## Projectiles (src/server/entities/projectiles.cpp, ageable.cpp, src/phys/physics.*)
 
 `Projectile`, `ThrowableItemProjectile` (a snowball, an egg, an ender pearl) and `AbstractArrow` (an
 arrow, with a potion or without, and a spectral one), with the bow and the dispenser that shoot
@@ -3255,7 +3255,7 @@ the kernel: a crash of the process loses nothing, a crash of the machine may los
 A chunk's bytes (`world/chunk_io.hpp`) are its sections in the layout they have in memory, its
 biomes, its light layers as they are - a layer that stores nothing is saved as such - and three
 parts nobody in `world` reads: the game's block entities, the game's entities
-(`server/persist.cpp`), and whatever an import kept. Heightmaps, sky sources and counts are not
+(`server/save/persist.cpp`), and whatever an import kept. Heightmaps, sky sources and counts are not
 stored; the worker that reads a chunk derives them. Ids are this version's: `world.json` names
 the data version a world was saved by, and another version refuses it until there is a converter.
 
@@ -3315,7 +3315,7 @@ further.
 vanilla's kind of lock, so a world is run by one server of either kind. An empty `level-name` is
 a world that is not kept: nothing is written, and no chunk ever leaves memory.
 
-### Players (server/player_data.*, server/files.*)
+### Players (server/save/player_data.*, server/save/files.*)
 
 What is kept of a player is one small file, `<level-name>/playerstate/<uuid>.bin`: where it
 stood, how it looked about, whether it was on the ground or flying, its game mode and the one
@@ -3323,7 +3323,7 @@ before, the slot in hand and the inventory, its attributes, its health with what
 water left of it, its hunger - a version byte (5; the files of the versions before, each of which
 has less to say, are read: a player has all the health and food a new one has where its file
 says nothing of them), then the fields, the stacks in the form a client sends them in, the attributes as
-`entity::Attributes` writes them (`server/player_data.hpp` has the layout). Vanilla keeps its own under `players/`, which an
+`entity::Attributes` writes them (`server/save/player_data.hpp` has the layout). Vanilla keeps its own under `players/`, which an
 imported world brings along; this directory is ours alone.
 
 **Written** when the player leaves, whichever way (`Game::remove_player`: `PlayerList.remove`
@@ -3377,7 +3377,7 @@ frame a client would get recorded; then all of it saved, unloaded and read back 
 - and, twelve times over, random chunks unloaded and read back while their neighbours stay -
 and every frame compared byte for byte (`tests/unit/store_test.cpp`, `Persistence.*`).
 
-### A vanilla world, imported (`server/import.cpp`)
+### A vanilla world, imported (`server/save/import.cpp`)
 
 A directory with a `level.dat` and no `world.json` is a vanilla world, and is imported before
 the server starts to listen: every chunk of its region files is written into ours, by the
@@ -3906,7 +3906,7 @@ wall fans on the four sides by chance): `place_coral_tree` calls `Decorator::pla
 selector does. The big mushrooms are a stem and a cap whose blocks show their skin outside;
 which state that is, is a table of the cap's block by its five faces.
 
-The game's own `can_survive` (`server/block_updates.cpp`) is not touched by this: it goes by
+The game's own `can_survive` (`server/blocks/block_updates.cpp`) is not touched by this: it goes by
 tables of its own for the blocks it has. Where the two come to meet - a cactus that grows -
 the game should take the sets and rules from here.
 
@@ -4534,7 +4534,7 @@ tags that way, and `/data get` shows them that way.
   the coloured tag of `/data get`, one component a token, folded after 128 elements and 64
   levels. Its compounds come in the order of vanilla's `HashMap` (`nbt::map_order`:
   `String.hashCode`, the table's size, bucket by bucket in the order of arrival), so the order
-  our own writers put entries in is vanilla's order of `put` (server/saved_tags.cpp). Floats are
+  our own writers put entries in is vanilla's order of `put` (server/save/saved_tags.cpp). Floats are
   `Float.toString` (`base/java_number.*`: the shortest digits that read back, two at least,
   the exponent form below a thousandth and from ten million).
 - **Two tags** (`nbt/ops.*`): `equal` (`Tag.equals`), `matches` (`NbtUtils.compareNbt`: a
@@ -4611,7 +4611,7 @@ All of it is paid once, when a client hands the stack over (`set_creative_mode_s
 on the stack is the 8 bytes it always was, and its text is bytes to copy. A stack with a plain
 name costs what one with two plain components costs: the patch store, not the tag.
 
-## Commands (src/server/command.*, command_args.cpp, commands.cpp, console.*)
+## Commands (src/server/commands/command.*, command_args.cpp, commands.cpp, console.*)
 
 ### The tree is Brigadier's, because the client has a copy
 
@@ -4653,7 +4653,7 @@ script's function as `user`; adding or removing a command bumps `Registry::versi
 tick that sees it sends everyone their tree again.
 
 The server's own commands are written against exactly this (`Game::Commands`,
-`server/commands.cpp`), which is how the surface was found to be enough.
+`server/commands/commands.cpp`), which is how the surface was found to be enough.
 
 ### Who may, and who hears
 

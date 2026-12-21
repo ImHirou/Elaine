@@ -12,7 +12,7 @@
 //     player is on the ground before the client says so, and infers jumps (Player.jumpFromGround
 //     gives a velocity that viewers get as set_entity_motion). Here "on the ground" is the flag of
 //     the client's last movement packet, and a player's velocity stays zero.
-// (Its attributes are server/attributes.cpp's: who sprints has the modifier vanilla gives it.)
+// (Its attributes are server/entities/attributes.cpp's: who sprints has the modifier vanilla gives it.)
 #include <algorithm>
 #include <cmath>
 
@@ -407,7 +407,7 @@ void Game::on_teleport_to_entity(u32 pi, Uuid uuid) {
     }
     // "for (ServerLevel level : server.getAllLevels())": it may be in another dimension, where this game cannot
     // look. `/teleport <destination>` asks the games that could have it and sends the spectator there
-    // (server/errands.cpp) - run for it with nobody told (TeleportCommand.performTeleport and this packet's
+    // (server/commands/errands.cpp) - run for it with nobody told (TeleportCommand.performTeleport and this packet's
     // teleportTo differ in nothing a spectator would see: it flies, and the command takes a fall out of who does not).
     cmd::Source source = source_of(pi);
     source.silent = true;

@@ -9,11 +9,11 @@ a mind's, and is there too.
 | Where | What |
 |---|---|
 | `tools/mcgen/gen_spawning.py` -> `spawning.hpp`, `state_spawn.bin` | every table: the categories, a block state's bits, an entity type's row, a biome's lists - and the digests that hold the port to the jar |
-| `src/server/spawn_rules.cpp` | where a mob may spawn: `SpawnPlacements` (`spawn_position_ok`, `top_spawn_pos`, `check_spawn_rules`) and what its classes say of a place (`spawn_box_free`, `mob_may_spawn`) |
-| `src/server/spawning.cpp` | the cycle: who counts (`SpawnArea`, the players' grid), a tick (`tick_spawning`, `spawn_category_at`), a new chunk (`spawn_generation_mobs`) |
-| `src/server/spawning.hpp` | `SpawnReason`, `SpawnGroup`, `SpawnArea` |
+| `src/server/mobs/spawn_rules.cpp` | where a mob may spawn: `SpawnPlacements` (`spawn_position_ok`, `top_spawn_pos`, `check_spawn_rules`) and what its classes say of a place (`spawn_box_free`, `mob_may_spawn`) |
+| `src/server/mobs/spawning.cpp` | the cycle: who counts (`SpawnArea`, the players' grid), a tick (`tick_spawning`, `spawn_category_at`), a new chunk (`spawn_generation_mobs`) |
+| `src/server/mobs/spawning.hpp` | `SpawnReason`, `SpawnGroup`, `SpawnArea` |
 | `Game::finalize_spawn` (`attributes.cpp`), `finalize_animal`, `finalize_monster` | `Mob.finalizeSpawn` and its classes', with the group a mob spawns in |
-| `src/server/spawners.cpp` | the spawner (`BaseSpawner`), which asks the same rules of what it makes (`SpawnReason::kSpawner`) |
+| `src/server/blocks/spawners.cpp` | the spawner (`BaseSpawner`), which asks the same rules of what it makes (`SpawnReason::kSpawner`) |
 
 ## What spawns
 
@@ -92,7 +92,7 @@ Some things a rule asks are of the game a mob is new in: a strider is in no lava
 hoglin remembers no repellent, a turtle is not going home. Natural spawning still makes only what has a mind - a rule
 entered is not a type that spawns (`mob-ai.md`).
 
-## The spawner (`server/spawners.cpp`)
+## The spawner (`server/blocks/spawners.cpp`)
 
 `BaseSpawner.serverTick` with the same rules: its mob is put where its tag says or at a place drawn about it (two
 `nextDouble`s, a `nextInt(3)`, two more), asked for room among the blocks, then `check_spawn_rules(type, kSpawner)` -

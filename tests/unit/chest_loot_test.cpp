@@ -18,7 +18,7 @@
 #include "item/stack.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/snbt.hpp"
-#include "server/loot.hpp"
+#include "server/items/loot.hpp"
 #include "worldgen/random.hpp"
 
 using item::ItemStack;

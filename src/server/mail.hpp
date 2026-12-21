@@ -57,7 +57,7 @@ enum class MailKind : u16 {
     kSet,        // SetHeader + the value: a setting was changed here; from the hub: its word, to every game
     kLeft,       // Left (+ Bytes): a player is gone; what is kept of it, where that is not what its file holds
     kSave,       // Save + Bytes: what is kept of a player that stays (its autosave)
-    kWorld,      // a WorldState (server/world_info.hpp): what this game keeps in world.json, as it is now
+    kWorld,      // a WorldState (server/save/world_info.hpp): what this game keeps in world.json, as it is now
     kStopAsked,  // `/stop` was typed here: the server is to stop
     // This game has left its loop for good: it sends nobody on any more. (What it sent on is in the ring before this.)
     kQuiet,
@@ -85,7 +85,7 @@ enum class MailKind : u16 {
     // was between two games, and heard in neither - the game that has it says it to it alone. From a game, the
     // same record back, as a kick comes back: its player is not here.
     kFor,
-    // An Errand (server/errand.hpp): a command line on its way between two games, or what one of them answers. A
+    // An Errand (server/commands/errand.hpp): a command line on its way between two games, or what one of them answers. A
     // game to the hub, and the hub to the game the errand names.
     kErrand,
     kNote,  // a Note (server/note.hpp) and what follows it: a word between two games that is no command's
@@ -183,7 +183,7 @@ class Mail {
         void looped() { mail_->looped_[owner_].value.fetch_add(1, std::memory_order_relaxed); }
         u32 loops_of(u32 owner) const { return mail_->looped_[owner].value.load(std::memory_order_relaxed); }
         // ...and how many entities it has, its players among them, said once a loop: a command whose selector
-        // could name something of another game asks that game only if it has anything (server/errands.cpp).
+        // could name something of another game asks that game only if it has anything (server/commands/errands.cpp).
         void holds(u32 entities) { mail_->held_[owner_].value.store(entities, std::memory_order_relaxed); }
         u32 held_by(u32 owner) const { return mail_->held_[owner].value.load(std::memory_order_relaxed); }
 

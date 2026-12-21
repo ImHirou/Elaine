@@ -16,12 +16,12 @@
 #include "net/reactor.hpp"
 #include "server/everyone.hpp"
 #include "server/hub.hpp"
+#include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
-#include "server/prelogin.hpp"
+#include "server/save/world_info.hpp"
 #include "server/setting.hpp"
 #include "server/shared.hpp"
 #include "server/travel.hpp"
-#include "server/world_info.hpp"
 #include "temp_dir.hpp"
 
 #if !defined(_WIN32)

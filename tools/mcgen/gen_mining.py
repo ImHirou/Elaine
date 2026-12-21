@@ -8,7 +8,7 @@ Emitted files:
                       rows - the rules in their order, each over a set of blocks (a tag or a list, flattened into
                       bits by block id). Include through src/item/tool.hpp.
   loot.hpp            the loot table of every block, as rows: pools, entries, conditions, functions
-                      (LootCompiler). server/loot.cpp only.
+                      (LootCompiler). server/items/loot.cpp only.
 
 Inputs: gamedata/states.json and blocks.json, items.json (`mcgen.py gamedata`), reports/item_components
 (`mcgen.py reports`), the jar's block, item and enchantment tags, its loot tables and predicates.
@@ -162,14 +162,14 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placea
         kinds = {MINING_HOOKS[o] for o in own if o in MINING_HOOKS} - {"kNone"}
         if name in placeable and (own - set(MINING_HOOKS) or len(kinds) > 1):
             die(f"{name}: placeable, and a player's breaking it runs {sorted(own - set(MINING_HOOKS)) or sorted(own)} - port "
-                "the hook (gen_mining.MINING_HOOKS, server/mining.cpp) or say what it would take")
+                "the hook (gen_mining.MINING_HOOKS, server/blocks/mining.cpp) or say what it would take")
         hooks.append(kinds.pop() if kinds and not own - set(MINING_HOOKS) else "kNone")
 
     # ---- tools
     for name, it in game["items"].items():
         for h in ITEM_MINING_HOOKS:
             if it["hooks"].get(h, "Item") != "Item" and (h, it["hooks"][h]) not in ITEM_HOOKS:
-                die(f"{name}: {it['hooks'][h]}.{h} answers for itself - server/mining.cpp goes by the TOOL component")
+                die(f"{name}: {it['hooks'][h]}.{h} answers for itself - server/blocks/mining.cpp goes by the TOOL component")
     sets: list[tuple[int, ...]] = []
     set_names: list[str] = []
 
@@ -458,7 +458,7 @@ UNREAD_STATES: set = set()
 # ...and of the ones that are: the property goes into the stack's BLOCK_STATE as the state has it (kCopyState).
 READ_STATES = {"copper_golem_pose", "honey_level"}
 # LootPoolEntries that are made by the block entity (DynamicLoot): the sherds of a decorated pot - a drop that is
-# marked (loot::Drop::dynamic), which Game::block_drops makes of the pot (server/decorated_pots.cpp).
+# marked (loot::Drop::dynamic), which Game::block_drops makes of the pot (server/blocks/decorated_pots.cpp).
 READ_DYNAMIC = {"minecraft:sherds"}
 
 COND_KINDS = ["kAllOf", "kAnyOf", "kInverted", "kSurvivesExplosion", "kMatchBlock", "kMatchTool", "kTableBonus",
@@ -480,7 +480,7 @@ NAME_TARGETS = {"item_name": "minecraft:item_name", "custom_name": "minecraft:cu
 NESTED_TYPES = {"minecraft:entity": ("minecraft:entity", "minecraft:fishing"),     # (a guardian gives what is fished: a table of fish)
                 "minecraft:chest": ("minecraft:chest",)}
 # The tables the game's code names for what a mob gives while it lives (BuiltInLootTables: LivingEntity.
-# dropFromShearingLootTable, dropFromGiftLootTable), by the constant server/loot.hpp has them under: the table
+# dropFromShearingLootTable, dropFromGiftLootTable), by the constant server/items/loot.hpp has them under: the table
 # and its type - which is the type of a table it names, too.
 MOB_TABLES = {"kShearSheep": ("minecraft:shearing/sheep", "minecraft:shearing"),
               "kShearMooshroom": ("minecraft:shearing/mooshroom", "minecraft:shearing"),
@@ -531,7 +531,7 @@ def flatten_ordered(raw: dict, ids: dict, spec: str, where: str) -> list:
 
 
 class LootCompiler:
-    """The jar's loot tables of blocks as rows a small evaluator runs (server/loot.cpp): pools, entries,
+    """The jar's loot tables of blocks as rows a small evaluator runs (server/items/loot.cpp): pools, entries,
     conditions and functions keep their names and their order - which is the order the draws are made in -
     and every one of them is a kind the evaluator has a case for. Anything else stops the generator."""
 
@@ -562,7 +562,7 @@ class LootCompiler:
 
     def keys(self, obj: dict, allowed: set, what: str) -> None:
         if set(obj) - allowed:
-            die(f"{self.where}: {what} with {sorted(set(obj) - allowed)}, which server/loot.cpp has no word for")
+            die(f"{self.where}: {what} with {sorted(set(obj) - allowed)}, which server/items/loot.cpp has no word for")
 
     def intern(self, rows: list, row: tuple) -> int:
         if row not in rows:
@@ -666,7 +666,7 @@ class LootCompiler:
             biomes = self.vanilla.entries("worldgen/biome")
             spec = c["predicate"]["biomes"]
             if not isinstance(spec, str) or spec not in biomes:
-                die(f"{self.where}: a location_check of the biomes {spec}: one biome by its name is what server/loot.cpp reads")
+                die(f"{self.where}: a location_check of the biomes {spec}: one biome by its name is what server/items/loot.cpp reads")
             return self.intern(self.conds, ("kBiome", 0, biomes.index(spec), 0, 0))
         if kind == "minecraft:location_check":
             # LocationCheck: of the block so far up or down from where the block was - the other half of a plant.
@@ -718,14 +718,14 @@ class LootCompiler:
             if not terms:
                 die(f"{self.where}: a damage source predicate that asks nothing")
             return terms[0] if len(terms) == 1 else self.intern(self.conds, ("kAllOf", len(terms), self.run(self.refs, terms), 0, 0))
-        die(f"{self.where}: loot condition {kind} is not one server/loot.cpp knows")
+        die(f"{self.where}: loot condition {kind} is not one server/items/loot.cpp knows")
 
     def killers_enchantment(self, name: str) -> int:
         """An enchantment a table asks the killer for (EnchantmentHelper.getEnchantmentLevel: the most of it in the slots
         the enchantment works in) - which the evaluator reads off the main hand."""
         e = self.read("enchantment", name)
         if e.get("slots") != ["mainhand"]:
-            die(f"{self.where}: {name} works in {e.get('slots')}: server/loot.cpp asks the main hand")
+            die(f"{self.where}: {name} works in {e.get('slots')}: server/items/loot.cpp asks the main hand")
         return self.enchantment(name)
 
     def set_of(self, members) -> int:
@@ -917,7 +917,7 @@ class LootCompiler:
             # SetEnchantmentsFunction walks a Map.copyOf: of more than one enchantment, in an order that is the JVM's.
             self.keys(f, {"type", "enchantments", "add", "condition"}, kind)
             if len(f["enchantments"]) != 1 or not all(isinstance(v, int) for v in f["enchantments"].values()):
-                die(f"{self.where}: set_enchantments of {f['enchantments']}: one enchantment at a level is what server/loot.cpp reads")
+                die(f"{self.where}: set_enchantments of {f['enchantments']}: one enchantment at a level is what server/items/loot.cpp reads")
             (name, level), = f["enchantments"].items()
             row = ("kSetEnchantment", "kConstant", bool(f.get("add", False)), cond, self.enchantment(name), level, 0)
         elif kind == "minecraft:set_stew_effect":
@@ -941,7 +941,7 @@ class LootCompiler:
             self.keys(f, {"type", "name", "target", "condition"}, kind)
             name = f["name"]
             if f["target"] not in NAME_TARGETS or set(name) != {"translate"} or not isinstance(name["translate"], str):
-                die(f"{self.where}: set_name of {name} as {f['target']}: a translation key by itself is what server/loot.cpp reads")
+                die(f"{self.where}: set_name of {name} as {f['target']}: a translation key by itself is what server/items/loot.cpp reads")
             key = name["translate"].encode()
             # (the text as a tag - what ComponentSerialization.CODEC makes of it: a compound of its one string)
             tag = b"\x0a\x08" + struct.pack(">H", 9) + b"translate" + struct.pack(">H", len(key)) + key + b"\x00"
@@ -953,7 +953,7 @@ class LootCompiler:
             # FilteredFunction: the functions of on_pass for a stack the predicate holds for, of on_fail for another.
             self.keys(f, {"type", "item_filter", "on_pass", "on_fail", "condition"}, kind)
             if f["item_filter"] != {"predicates": {"minecraft:map_id": {}}}:
-                die(f"{self.where}: filtered by {f['item_filter']}: 'has a map id' is what server/loot.cpp reads")
+                die(f"{self.where}: filtered by {f['item_filter']}: 'has a map id' is what server/items/loot.cpp reads")
             lists = []
             for key in ("on_pass", "on_fail"):
                 m = f.get(key)
@@ -973,7 +973,7 @@ class LootCompiler:
                  bool(f.get("skip_existing_chunks", True)))
             row = ("kExplorationMap", "kConstant", False, cond, self.intern(self.maps, m), 0, 0)
         else:
-            die(f"{self.where}: loot function {kind} is not one server/loot.cpp knows")
+            die(f"{self.where}: loot function {kind} is not one server/items/loot.cpp knows")
         if not all(-32768 <= v <= 32767 for v in row[4:6]):
             die(f"{self.where}: {kind} with a number past 16 bits")
         return self.intern(self.funcs, row)
@@ -1124,7 +1124,7 @@ class LootCompiler:
             if t.get("type") not in types:
                 die(f"{self.where}: a table of type {t.get('type')}")
             if "minecraft:chest" in types and t.get("random_sequence") != name:
-                die(f"{self.where}: its random sequence is {t.get('random_sequence')}: server/loot.cpp takes it to be the table's name")
+                die(f"{self.where}: its random sequence is {t.get('random_sequence')}: server/items/loot.cpp takes it to be the table's name")
             self.table_ids[name] = self.pools_of(t)
         return self.table_ids[name]
 
@@ -1265,7 +1265,7 @@ class LootCompiler:
         hides = self.set_of(self.item_tags["minecraft:map_invisibility_equipment"])
         o = [hdr, """
 // The loot tables of blocks and of entities (data/minecraft/loot_table/blocks, entities), as rows for
-// server/loot.cpp: a table is pools, a pool so many rolls over its entries behind a condition, an entry an
+// server/items/loot.cpp: a table is pools, a pool so many rolls over its entries behind a condition, an entry an
 // item, another table, the items of a tag, nothing, or the first of its alternatives that holds, and functions
 // shape each stack - the entry's, then the pool's, then the table's. Source: the jar.
 namespace proto::gen::loot {
@@ -1450,7 +1450,7 @@ struct Chest {
                     die(f"{name}: prevent_equipment_drop with conditions")
                 keeps.append(eid)
         if len(drops) != 1 or not keeps:
-            die(f"equipment_drops is the effect of {len(drops)} enchantments, prevent_equipment_drop of {len(keeps)}: server/loot.cpp has one and some")
+            die(f"equipment_drops is the effect of {len(drops)} enchantments, prevent_equipment_drop of {len(keeps)}: server/items/loot.cpp has one and some")
         o.append("\n// Mob.dropCustomDeathLoot. The chance that something it wears drops (DropChances.DEFAULT_EQUIPMENT_DROP_CHANCE)\n"
                  "// is more by kDropsBase and kDropsPerLevel for each level past the first of enchantment kDropsEnchantment in a\n"
                  "// killing player's main hand (EQUIPMENT_DROPS); a stack with one of kNeverDrops stays (PREVENT_EQUIPMENT_DROP).\n"

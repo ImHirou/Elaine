@@ -1180,7 +1180,7 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
             self.need(kind, value, set())
             row = ("kMonsterRoom", 0, 0, 0)
         elif kind == "huge_fungus":
-            # HugeFungusFeature: the nether's, and what bone meal makes of a fungus on its nylium (server/trees.cpp).
+            # HugeFungusFeature: the nether's, and what bone meal makes of a fungus on its nylium (server/blocks/trees.cpp).
             self.need(kind, value, {"valid_base_block", "stem_state", "hat_state", "decor_state", "replaceable_blocks"}, {"planted"})
             replaceable, has = self.predicate(value["replaceable_blocks"])
             parts = parts and has

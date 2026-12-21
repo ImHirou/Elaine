@@ -36,7 +36,7 @@ were written before it existed.
 **Do this for every shared predicate, enum or struct field you add a case to or change the type of:**
 
 ```sh
-grep -n 'gadget_kind\|Menu::Kind::kBeacon\|numbers' src/server/*.cpp src/server/*.hpp
+grep -rn 'gadget_kind\|Menu::Kind::kBeacon\|numbers' src/server
 ```
 
 Read every hit and ask what it does for your block. The ones that were missed:
@@ -51,7 +51,7 @@ Read every hit and ask what it does for your block. The ones that were missed:
 - **A hand-over of a pointer.** If you change a field from one type to another (`Chest*` to `const i32*`), every
   reader of the old field assumed what the old type guaranteed. Find them all.
 - **Going away.** A block entity leaves by `set_block`, by an explosion, by a piston, by its chunk unloading
-  (`server/persist.cpp`). Whatever your block keeps beside its entry - an open screen, a sound, an entry in a list
+  (`server/save/persist.cpp`). Whatever your block keeps beside its entry - an open screen, a sound, an entry in a list
   walked every tick - is ended on each of those paths, or on the one they share.
 
 If a shared path has no room for what vanilla asks of your block (it does not know the player, it has no hook
@@ -67,7 +67,7 @@ a `double` is `1e300` or a NaN, a count is two thousand million.
 Before a value from a tag or a packet is used, decide which of these it is:
 
 - **Arithmetic.** Java's `int` wraps; C++'s signed overflow is undefined and the dev build stops on it. Do the sum
-  unsigned and cast back, as `wrapping()` in `server/hives.cpp` and `repaired()` in `item/recipes.cpp` do. Never
+  unsigned and cast back, as `wrapping()` in `server/blocks/hives.cpp` and `repaired()` in `item/recipes.cpp` do. Never
   `++x` or `a + b` on a signed value a tag supplied.
 - **A place.** A coordinate goes through the test `/summon` uses (`Level.isInSpawnableBounds`: `|x|`, `|z|` under
   30 000 000, `|y|` under 20 000 000) before anything counts cells from it. `static_cast<i32>(std::floor(v))` of a
@@ -147,8 +147,8 @@ again what the project already had. Before a small helper is written, look for i
 |---|---|
 | `floor_i`, a `(int)Math.floor` | `proto::floor_int` (`src/proto/entity_codec.hpp`), which saturates as Java does |
 | a state stride as a number (`* 6`, `kFacingStride = 6`) | `props::<block>::k<Property>Stride`, from `gen_game.py` - enter the block's layout there if it is missing |
-| `int_or` / `bool_or` / `double_or` over a tag | one set of them, where the first was written (`server/game_master.cpp`); move it to a header both files include, do not copy it |
-| `equalsIgnoreCase` | `same_name` in `server/commands.cpp` - move it, do not write a second that folds case another way |
+| `int_or` / `bool_or` / `double_or` over a tag | one set of them, where the first was written (`server/blocks/game_master.cpp`); move it to a header both files include, do not copy it |
+| `equalsIgnoreCase` | `same_name` in `server/commands/commands.cpp` - move it, do not write a second that folds case another way |
 | a reader's primitive inside a packet's `decode` (`readVarLong`) | on `proto::Reader` in `src/proto/wire.hpp`, beside its writer |
 
 And the small things the code around yours does not carry: a file-local function is in the anonymous namespace,

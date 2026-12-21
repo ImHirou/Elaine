@@ -8,7 +8,7 @@
 #include <map>
 #include <utility>
 
-#include "server/spawning.hpp"
+#include "server/mobs/spawning.hpp"
 #include "world/block.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP

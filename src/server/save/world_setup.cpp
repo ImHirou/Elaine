@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <yyjson.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <random>
+
+#include "base/log.hpp"
+#include "server/save/import.hpp"
+#include "server/save/world_info.hpp"
+#include "world/block.hpp"
+#include "worldgen/generator.hpp"
+#include "worldgen/random.hpp"
+#include "worldgen/terrain.hpp"
+
+namespace server {
+
+namespace {
+
+constexpr i64 kFormat = 1;  // of world.json and of the chunk bytes (world/chunk_io.hpp)
+
+// WorldOptions.randomSeed(): any 64 bits.
+i64 random_seed() {
+    std::random_device device;
+    return static_cast<i64>(static_cast<u64>(device()) << 32 | device());
+}
+
+// What generates a world that is made new: `level-type`, a world preset by name
+// (DedicatedServerProperties.WorldDimensionData.create).
+bool new_generator(const Settings& s, WorldInfo& out, std::string& err) {
+    const std::string type = s.level_type.find(':') == std::string::npos ? "minecraft:" + s.level_type : s.level_type;
+    // (WorldPresets: every preset has the nether and the end of a normal world beside its overworld.)
+    out.nether_and_end = s.generate_nether_and_end;
+    const u64 structures = s.generate_structures ? worldgen::ported_structures() : 0;
+    if (type == "minecraft:flat") {  // (as WorldInfo begins; the structures are its nether's and its end's)
+        if (out.nether_and_end) out.structures = structures;
+        return true;
+    }
+    for (const char* missing : {"minecraft:large_biomes", "minecraft:amplified", "minecraft:single_biome_surface",
+                                "minecraft:debug_all_block_states"}) {
+        if (type != missing) continue;
+        err = "level-type " + s.level_type +
+              ": this server has no generator for it yet (it has minecraft:normal and minecraft:flat)";
+        return false;
+    }
+    // Vanilla takes a name it does not know for the default, and says so.
+    if (type != "minecraft:normal")
+        LOG_WARN("Failed to parse level-type %s, defaulting to minecraft:normal", s.level_type.c_str());
+    out.flat = false;
+    out.noise = true;
+    out.sea_level = worldgen::settings::kPresets[worldgen::settings::preset::kOverworld].sea_level;
+    out.structures = structures;
+    return true;
+}
+
+// `seeded`: whether the file names the world's seed (one written before worlds had seeds does not).
+bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::string& err) {
+    yyjson_doc* doc = yyjson_read_file(path.c_str(), 0, nullptr, nullptr);
+    if (!doc) {
+        err = path + " cannot be read";
+        return false;
+    }
+    yyjson_val* root = yyjson_doc_get_root(doc);
+    const i64 format = yyjson_get_sint(yyjson_obj_get(root, "format"));
+    const i64 version = yyjson_get_sint(yyjson_obj_get(root, "data_version"));
+    bool ok = true;
+    if (format != kFormat) {
+        err = path + ": a world of format " + std::to_string(format) + ", this server reads " + std::to_string(kFormat);
+        ok = false;
+    } else if (version != proto::gen::kWorldVersion) {
+        // Chunks hold this version's ids of block states, biomes and items.
+        err = path + ": the world was saved by data version " + std::to_string(version) + ", this server is " +
+              std::to_string(proto::gen::kWorldVersion) + " (" + std::string(proto::gen::kVersionName) +
+              ") and cannot convert it yet";
+        ok = false;
+    }
+    if (ok) {
+        yyjson_val* seed = yyjson_obj_get(root, "seed");
+        seeded = yyjson_is_int(seed);
+        if (seeded) out.seed = yyjson_get_sint(seed);
+        yyjson_val* gen = yyjson_obj_get(root, "generator");
+        const char* type = yyjson_get_str(yyjson_obj_get(gen, "type"));
+        out.flat = !type || std::string_view(type) == "flat";
+        out.noise = type && std::string_view(type) == "noise";
+        out.sea_level = static_cast<i32>(yyjson_get_sint(yyjson_obj_get(gen, "sea_level")));
+        out.nether_and_end = yyjson_get_bool(yyjson_obj_get(gen, "nether_and_end"));  // (absent: a world from before them)
+        if (const char* biome = yyjson_get_str(yyjson_obj_get(gen, "biome"))) {
+            if (const u32 id = world::find_biome(biome); id != world::kNoId) out.biome = static_cast<u16>(id);
+        }
+        // The structures the world was made with. One this server does not make cannot be left
+        // out: the chunks that are there have it, the ones to come would not.
+        out.structures = 0;
+        yyjson_val* structure;
+        yyjson_arr_iter structures;
+        if (yyjson_arr_iter_init(yyjson_obj_get(gen, "structures"), &structures)) {
+            while (ok && (structure = yyjson_arr_iter_next(&structures))) {
+                std::string_view name = yyjson_is_str(structure) ? yyjson_get_str(structure) : "";
+                if (name.starts_with("minecraft:")) name.remove_prefix(10);
+                const u32 id = worldgen::find_structure(name);
+                if (id == ~0u || !(worldgen::ported_structures() >> id & 1)) {
+                    err = path + ": the world has the structure " + std::string(name) + ", which this server does not make";
+                    ok = false;
+                } else {
+                    out.structures |= u64{1} << id;
+                }
+            }
+        }
+        if (out.flat) {
+            out.layers.clear();
+            yyjson_val* layer;
+            yyjson_arr_iter it;
+            if (yyjson_arr_iter_init(yyjson_obj_get(gen, "layers"), &it)) {
+                while ((layer = yyjson_arr_iter_next(&it))) {
+                    const char* block = yyjson_get_str(yyjson_obj_get(layer, "block"));
+                    const u32 id = block ? world::find_block(block) : world::kNoId;
+                    const i64 height = yyjson_get_sint(yyjson_obj_get(layer, "height"));
+                    if (id == world::kNoId || height < 0 || height > 4064) {
+                        err = path + ": a layer of the generator names no block";
+                        ok = false;
+                        break;
+                    }
+                    out.layers.push_back({world::block_info(id).default_state, static_cast<u32>(height)});
+                }
+            }
+        }
+        yyjson_val* spawn = yyjson_obj_get(root, "spawn");
+        if (yyjson_arr_size(spawn) == 3) {
+            for (usize i = 0; i < 3; ++i) out.spawn.pos[i] = static_cast<i32>(yyjson_get_sint(yyjson_arr_get(spawn, i)));
+            out.spawn.has = true;
+            // The way one faces there: absent in a world from before /setworldspawn, which faces south.
+            yyjson_val* angle = yyjson_obj_get(root, "spawn_angle");
+            const double yaw = yyjson_get_num(yyjson_arr_get(angle, 0)), pitch = yyjson_get_num(yyjson_arr_get(angle, 1));
+            if (yyjson_arr_size(angle) == 2 && yaw >= -180.0 && yaw <= 180.0 && pitch >= -90.0 && pitch <= 90.0) {
+                out.spawn.yaw = static_cast<float>(yaw);
+                out.spawn.pitch = static_cast<float>(pitch);
+            }
+            // The dimension it is in: absent in a world from before there was more than one.
+            if (yyjson_val* in = yyjson_obj_get(root, "spawn_dimension"); yyjson_is_str(in)) {
+                const u32 d = dimension_named({yyjson_get_str(in), yyjson_get_len(in)});
+                if (d < kDimensionCount) out.spawn.dimension = static_cast<u8>(d);
+            }
+        }
+        out.imported = yyjson_get_bool(yyjson_obj_get(root, "imported"));
+        // The time: absent in a world saved before there was any, which then begins at 0. A
+        // clock is taken whole or left as new (ClockState.CODEC: a rate is positive).
+        yyjson_val* time = yyjson_obj_get(root, "time");
+        out.kept.time.game_time = std::max<i64>(0, yyjson_get_sint(yyjson_obj_get(time, "game")));
+        // ...and of the other dimensions' games, each its own count: absent - in a world from
+        // before they ticked by themselves - one begins at the overworld's.
+        yyjson_val* games = yyjson_obj_get(time, "games");
+        for (u32 d = 0; d < kDimensionCount; ++d) {
+            if (d == kOverworldDimension) continue;
+            yyjson_val* t = yyjson_obj_getn(games, kDimensions[d].name.data(), kDimensions[d].name.size());
+            if (yyjson_is_int(t)) out.kept.other_time[d] = std::max<i64>(0, yyjson_get_sint(t));
+        }
+        yyjson_val* clocks = yyjson_obj_get(time, "clocks");
+        for (u32 i = 0; i < kClocks; ++i) {
+            yyjson_val* c = yyjson_obj_getn(clocks, clock_name(i).data(), clock_name(i).size());
+            if (!yyjson_is_obj(c)) continue;
+            Clock read;
+            read.total_ticks = yyjson_get_sint(yyjson_obj_get(c, "total_ticks"));
+            read.partial_tick = static_cast<float>(yyjson_get_num(yyjson_obj_get(c, "partial_tick")));
+            yyjson_val* rate = yyjson_obj_get(c, "rate");
+            read.rate = rate ? static_cast<float>(yyjson_get_num(rate)) : 1.0f;
+            read.paused = yyjson_get_bool(yyjson_obj_get(c, "paused"));
+            if (read.total_ticks >= 0 && read.partial_tick >= 0.0f && read.partial_tick < 1.0f && read.rate > 0.0f &&
+                std::isfinite(read.rate))
+                out.kept.time.clocks[i] = read;
+        }
+        // The weather (WeatherData.CODEC's names): absent in a world from before there was any, which is
+        // then clear with a cycle that begins anew. Taken whole or not at all - a timer is no less than 0.
+        if (yyjson_val* weather = yyjson_obj_get(root, "weather"); yyjson_is_obj(weather)) {
+            const i64 clear = yyjson_get_sint(yyjson_obj_get(weather, "clear_weather_time"));
+            const i64 rain = yyjson_get_sint(yyjson_obj_get(weather, "rain_time"));
+            const i64 thunder = yyjson_get_sint(yyjson_obj_get(weather, "thunder_time"));
+            constexpr i64 kMost = 0x7fffffff;
+            if (clear >= 0 && clear <= kMost && rain >= 0 && rain <= kMost && thunder >= 0 && thunder <= kMost)
+                out.kept.time.weather = {static_cast<i32>(clear), static_cast<i32>(rain), static_cast<i32>(thunder),
+                                         yyjson_get_bool(yyjson_obj_get(weather, "raining")),
+                                         yyjson_get_bool(yyjson_obj_get(weather, "thundering"))};
+        }
+    }
+    if (ok) {  // the maps: how many there are, and where they led
+        if (yyjson_val* last = yyjson_obj_get(root, "last_map"); yyjson_is_int(last))
+            out.kept.last_map = static_cast<i32>(std::max<i64>(-1, yyjson_get_sint(last)));
+        usize at, count;
+        yyjson_val* start;
+        yyjson_arr_foreach(yyjson_obj_get(root, "map_starts"), at, count, start) {
+            yyjson_val* name = yyjson_arr_get(start, 0);
+            if (yyjson_arr_size(start) != 3 || !yyjson_is_str(name)) continue;
+            out.kept.map_starts.push_back({std::string(yyjson_get_str(name), yyjson_get_len(name)),
+                                           static_cast<i32>(yyjson_get_sint(yyjson_arr_get(start, 1))),
+                                           static_cast<i32>(yyjson_get_sint(yyjson_arr_get(start, 2)))});
+        }
+    }
+    if (ok) {  // a sequence is two numbers, or it is not kept: it begins anew when it is asked for
+        yyjson_val* sequences = yyjson_obj_get(root, "random_sequences");
+        usize at, count;
+        yyjson_val *name, *words;
+        yyjson_obj_foreach(sequences, at, count, name, words) {
+            yyjson_val* lo = yyjson_arr_get(words, 0);
+            yyjson_val* hi = yyjson_arr_get(words, 1);
+            if (yyjson_arr_size(words) != 2 || !yyjson_is_int(lo) || !yyjson_is_int(hi)) continue;
+            out.kept.sequences.push_back({std::string(yyjson_get_str(name), yyjson_get_len(name)),
+                                          static_cast<u64>(yyjson_get_sint(lo)), static_cast<u64>(yyjson_get_sint(hi))});
+        }
+    }
+    yyjson_doc_free(doc);
+    return ok;
+}
+
+bool write_meta(const std::string& path, const WorldInfo& info, std::string& err) {
+    // Written beside it and moved into place: a world.json is whole or not there.
+    const std::string tmp = path + ".tmp", json = world_json(info, info.spawn, info.kept);
+    FILE* f = std::fopen(tmp.c_str(), "wb");
+    bool ok = f && std::fwrite(json.data(), 1, json.size(), f) == json.size();
+    if (f) ok = std::fclose(f) == 0 && ok;
+    if (ok) ok = base::replace_file(tmp.c_str(), path.c_str());
+    if (!ok) err = "cannot write " + path;
+    return ok;
+}
+
+}  // namespace
+
+std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldKept& kept) {
+    const WorldTime& now = kept.time;
+    yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
+    yyjson_mut_val* root = yyjson_mut_obj(doc);
+    yyjson_mut_doc_set_root(doc, root);
+    yyjson_mut_obj_add_int(doc, root, "format", kFormat);
+    yyjson_mut_obj_add_int(doc, root, "data_version", proto::gen::kWorldVersion);
+    yyjson_mut_obj_add_strcpy(doc, root, "version", std::string(proto::gen::kVersionName).c_str());
+    yyjson_mut_obj_add_sint(doc, root, "seed", info.seed);
+    yyjson_mut_val* gen = yyjson_mut_obj_add_obj(doc, root, "generator");
+    yyjson_mut_obj_add_str(doc, gen, "type", info.flat ? "flat" : info.noise ? "noise" : "void");
+    yyjson_mut_obj_add_strcpy(doc, gen, "biome", std::string(world::biome_name(info.biome)).c_str());
+    yyjson_mut_obj_add_int(doc, gen, "sea_level", info.sea_level);
+    if (info.nether_and_end) yyjson_mut_obj_add_bool(doc, gen, "nether_and_end", true);
+    if (info.noise || info.nether_and_end) {
+        yyjson_mut_val* structures = yyjson_mut_obj_add_arr(doc, gen, "structures");
+        for (u32 i = 0; i < worldgen::structure_count(); ++i)
+            if (info.structures >> i & 1)
+                yyjson_mut_arr_add_strcpy(doc, structures, ("minecraft:" + std::string(worldgen::structure_name(i))).c_str());
+    }
+    if (info.flat) {
+        yyjson_mut_val* layers = yyjson_mut_obj_add_arr(doc, gen, "layers");
+        for (const world::FlatGenerator::Layer& l : info.layers) {
+            yyjson_mut_val* layer = yyjson_mut_arr_add_obj(doc, layers);
+            yyjson_mut_obj_add_strcpy(doc, layer, "block", std::string(world::block_name(world::block_of(l.state))).c_str());
+            yyjson_mut_obj_add_int(doc, layer, "height", l.height);
+        }
+    }
+    if (at.has) {
+        yyjson_mut_val* spawn = yyjson_mut_obj_add_arr(doc, root, "spawn");
+        for (const i32 v : at.pos) yyjson_mut_arr_add_int(doc, spawn, v);
+        yyjson_mut_val* angle = yyjson_mut_obj_add_arr(doc, root, "spawn_angle");
+        yyjson_mut_arr_add_real(doc, angle, static_cast<double>(at.yaw));
+        yyjson_mut_arr_add_real(doc, angle, static_cast<double>(at.pitch));
+        const std::string_view in = kDimensions[at.dimension].name;
+        yyjson_mut_obj_add_strncpy(doc, root, "spawn_dimension", in.data(), in.size());
+    }
+    yyjson_mut_obj_add_bool(doc, root, "imported", info.imported);
+    yyjson_mut_val* time = yyjson_mut_obj_add_obj(doc, root, "time");
+    yyjson_mut_obj_add_sint(doc, time, "game", now.game_time);
+    yyjson_mut_val* games = yyjson_mut_obj_add_obj(doc, time, "games");
+    for (u32 d = 0; d < kDimensionCount; ++d) {
+        if (d == kOverworldDimension) continue;
+        const std::string_view name = kDimensions[d].name;
+        yyjson_mut_obj_add(games, yyjson_mut_strncpy(doc, name.data(), name.size()), yyjson_mut_sint(doc, kept.game_time(d)));
+    }
+    yyjson_mut_val* clocks = yyjson_mut_obj_add_obj(doc, time, "clocks");
+    for (u32 i = 0; i < kClocks; ++i) {
+        const Clock& c = now.clocks[i];
+        yyjson_mut_val* clock = yyjson_mut_obj(doc);
+        yyjson_mut_obj_add_sint(doc, clock, "total_ticks", c.total_ticks);
+        yyjson_mut_obj_add_real(doc, clock, "partial_tick", static_cast<double>(c.partial_tick));
+        yyjson_mut_obj_add_real(doc, clock, "rate", static_cast<double>(c.rate));
+        yyjson_mut_obj_add_bool(doc, clock, "paused", c.paused);
+        yyjson_mut_obj_add(clocks, yyjson_mut_strncpy(doc, clock_name(i).data(), clock_name(i).size()), clock);
+    }
+    yyjson_mut_val* weather = yyjson_mut_obj_add_obj(doc, root, "weather");
+    yyjson_mut_obj_add_int(doc, weather, "clear_weather_time", now.weather.clear_time);
+    yyjson_mut_obj_add_int(doc, weather, "rain_time", now.weather.rain_time);
+    yyjson_mut_obj_add_int(doc, weather, "thunder_time", now.weather.thunder_time);
+    yyjson_mut_obj_add_bool(doc, weather, "raining", now.weather.raining);
+    yyjson_mut_obj_add_bool(doc, weather, "thundering", now.weather.thundering);
+    if (!kept.sequences.empty()) {  // (a word as the long it is in vanilla's file)
+        yyjson_mut_val* sequences = yyjson_mut_obj_add_obj(doc, root, "random_sequences");
+        for (const RandomSequence& s : kept.sequences) {
+            yyjson_mut_val* words = yyjson_mut_arr(doc);
+            yyjson_mut_arr_add_sint(doc, words, static_cast<i64>(s.lo));
+            yyjson_mut_arr_add_sint(doc, words, static_cast<i64>(s.hi));
+            yyjson_mut_obj_add(sequences, yyjson_mut_strncpy(doc, s.name.data(), s.name.size()), words);
+        }
+    }
+    if (kept.last_map >= 0) yyjson_mut_obj_add_int(doc, root, "last_map", kept.last_map);
+    if (!kept.map_starts.empty()) {
+        yyjson_mut_val* starts = yyjson_mut_obj_add_arr(doc, root, "map_starts");
+        for (const MapStart& s : kept.map_starts) {
+            yyjson_mut_val* start = yyjson_mut_arr_add_arr(doc, starts);
+            yyjson_mut_arr_add_strcpy(doc, start, s.structure.c_str());
+            yyjson_mut_arr_add_int(doc, start, s.cx);
+            yyjson_mut_arr_add_int(doc, start, s.cz);
+        }
+    }
+    char* text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY, nullptr);
+    std::string out = text ? text : "";
+    std::free(text);
+    yyjson_mut_doc_free(doc);
+    return out;
+}
+
+WorldInfo::~WorldInfo() {
+    if (lock_fd >= 0) base::close_file(lock_fd);
+}
+
+bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::string& err) {
+    out.biome = static_cast<u16>(proto::reg::worldgen_biome::kPlains);
+    if (s.level_name.empty()) {
+        if (!worldgen::parse_seed(s.level_seed, out.seed)) out.seed = random_seed();
+        if (!new_generator(s, out, err)) return false;
+        LOG_INFO("level-name is empty: the world is not kept");
+        return true;
+    }
+    out.dir = s.level_name;
+    std::error_code ec;
+    std::filesystem::create_directories(out.dir, ec);
+    if (ec) {
+        err = "cannot make " + out.dir + ": " + ec.message();
+        return false;
+    }
+    // DirectoryLock: vanilla's file and vanilla's lock (FileChannel.tryLock; base::lock_file), so
+    // that a world is run by one server, whichever kind.
+    const std::string lock = out.dir + "/session.lock";
+    out.lock_fd = base::open_file(lock.c_str(), base::kOpenRead | base::kOpenWrite | base::kOpenCreate);
+    if (out.lock_fd < 0 || !base::lock_file(out.lock_fd)) {
+        err = "the world in " + out.dir + " is in use by another server (" + lock + " is locked)";
+        return false;
+    }
+    // Where players' files are (server/save/player_data.hpp). Without it nothing of a player is kept.
+    out.player_dir = out.dir + "/playerstate";
+    std::filesystem::create_directories(out.player_dir, ec);
+    if (ec) {
+        LOG_ERROR("cannot make %s: %s - nothing of a player will be kept", out.player_dir.c_str(), ec.message().c_str());
+        out.player_dir.clear();
+    }
+
+    const std::string meta = out.dir + "/world.json";
+    if (std::filesystem::exists(meta, ec)) {
+        bool seeded = false;
+        if (!read_meta(meta, out, seeded, err)) return false;
+        LOG_INFO("world %s: %s generator%s", out.dir.c_str(),
+                 out.flat    ? "flat"
+                 : out.noise ? "noise"
+                             : "void",
+                 out.imported ? ", imported from vanilla" : "");
+        if (!seeded) out.seed = random_seed();  // a world from before worlds had seeds: it has this one from now on
+        // (A world of terrain from before such worlds had a spawn gets one when the game begins: Game::find_spawn.)
+        if (seeded) return true;
+        return write_meta(meta, out, err);
+    }
+    // A world that is made here has the seed the settings name; one that vanilla made has its own.
+    if (!worldgen::parse_seed(s.level_seed, out.seed)) out.seed = random_seed();
+    if (std::filesystem::exists(out.dir + "/level.dat", ec)) {
+        if (!import_world(out.dir, workers, out, err)) return false;
+    } else {
+        if (!new_generator(s, out, err)) return false;
+        LOG_INFO("world %s: a new %s world", out.dir.c_str(), out.flat ? "flat" : "noise");
+    }
+    return write_meta(meta, out, err);
+}
+
+}  // namespace server

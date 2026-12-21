@@ -598,7 +598,7 @@ GROW_FLAGS = [
     ("kMushroomGround", "#overrides_mushroom_light_requirement: a mushroom stands on it in any light (MushroomBlock.canSurvive)"),
 ]
 
-# proto::gen::state::kHolds: what a state is to what grows on it, beside it or into it (server/growers.cpp) - a tag
+# proto::gen::state::kHolds: what a state is to what grows on it, beside it or into it (server/blocks/growers.cpp) - a tag
 # of blocks ("#name"), or a rule gen.py has a word for.
 HOLD_FLAGS = [
     ("kSupportsSugarCane", "#supports_sugar_cane", "sugar cane stands on it (SugarCaneBlock.canSurvive)"),
@@ -612,7 +612,7 @@ HOLD_FLAGS = [
     ("kSupportsCocoa", "#supports_cocoa", "cocoa hangs on it (CocoaBlock.canSurvive)"),
 ]
 
-# proto::gen::state::kTree: what a state is to a tree in the live world (server/trees.cpp) - rules as HOLD_FLAGS has them.
+# proto::gen::state::kTree: what a state is to a tree in the live world (server/blocks/trees.cpp) - rules as HOLD_FLAGS has them.
 TREE_FLAGS = [
     ("kPreventsLeafDecay", "#prevents_nearby_leaf_decay", "leaves beside it are one away from a log (LeavesBlock.getOptionalDistanceAt)"),
     ("kHasDistance", "leaves", "...and it has leaves' `distance` itself: one more than it is further (props::leaves)"),
@@ -737,7 +737,7 @@ def placement_kind(block: dict, item: dict | None, ported: tuple | None = None) 
     """`ported`: (kind, placement, item class) from gen_game.PORTED_BLOCKS when the block's own class is one
     the server implements in full - then its hooks are simulated, whatever they are."""
     # (A block of a game master is placed only where its class is ported: GameMasterBlockItem asks the placer -
-    # server/game_master.cpp.)
+    # server/blocks/game_master.cpp.)
     if item is None or (block["game_master"] and not (ported and ported[1])):
         return 0
     if ported and ported[1]:
@@ -1048,7 +1048,7 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
     reactions = game["states"]["legend"]["push_reaction"]
     if reactions != ["PUSH_PULL", "PUSH", "POPPED", "IMMOVEABLE", "IGNORE_ENTITY"] or len(cols["push_reaction"]) != n or \
             len(cols["destroy_speed"]) != n:
-        die(f"PushReaction is {reactions}: server/pistons.cpp knows it by other names")
+        die(f"PushReaction is {reactions}: server/redstone/pistons.cpp knows it by other names")
     push = bytes(cols["push_reaction"][i] | (8 if cols["destroy_speed"][i] == -1.0 else 0) for i in range(n))
     # BlockState.instrument(): what a state is to a note block over or under it, and what each instrument sounds like.
     instruments = game["enums"]["net.minecraft.world.level.block.state.properties.NoteBlockInstrument"]
@@ -1648,7 +1648,7 @@ namespace proto::gen::fluid {
     for f in game["fluids"]["fluids"]:
         if f["name"] != "minecraft:empty" and f.get("pickup_sound") != \
                 ("minecraft:item.bucket.fill_lava" if "lava" in f["name"] else "minecraft:item.bucket.fill"):
-            die(f"{f['name']}: its pickup sound is {f.get('pickup_sound')} - server/buckets.cpp takes item.bucket.fill(_lava)")
+            die(f"{f['name']}: its pickup sound is {f.get('pickup_sound')} - server/items/buckets.cpp takes item.bucket.fill(_lava)")
     fl.append("// Fluid.getBucket(): the item that holds it, 0 for the fluid that is none\n"
               "inline constexpr unsigned short kBucket[kCount] = {" +
               ", ".join(str(item_ids.get(f["bucket"], 0) if f["bucket"] != "minecraft:air" else 0)
@@ -1740,7 +1740,7 @@ inline constexpr unsigned char kRedstone[] = {
 };
 // What a state gives of a signal: BlockState.getSignal(level, pos, direction) is the nibble `direction` of
 // kSignalRows[kSignalRow[state]].weak, getDirectSignal the same of .strong - but for a state whose row is
-// kSignalDynamic, which asks the level too (dust, a comparator, a trapped chest: server/signals.cpp). Row 0: nothing.
+// kSignalDynamic, which asks the level too (dust, a comparator, a trapped chest: server/redstone/signals.cpp). Row 0: nothing.
 inline constexpr unsigned char kSignalDynamic = 0xFF;
 inline constexpr unsigned char kSignalRow[] = {
 #embed "state_signal.bin"
@@ -2084,10 +2084,10 @@ namespace block_flag {
     registry = game["statics"]["net.minecraft.world.level.block.DispenserBlock"]["DISPENSER_REGISTRY"]
     special = sorted(item_ids[name] for name in registry)
     if len(special) < 40 or "minecraft:tnt" not in registry or "minecraft:bucket" not in registry:
-        die("DispenserBlock.DISPENSER_REGISTRY: not what server/dispensers.cpp takes it for")
+        die("DispenserBlock.DISPENSER_REGISTRY: not what server/redstone/dispensers.cpp takes it for")
     # ProjectileDispenseBehavior, of the items whose projectile the server has (gen_game.DISPENSER_SHOTS): how hard
     # and how wide (ProjectileItem.DispenseConfig). Where it leaves (positionFunction) and what is heard
-    # (overrideDispenseEvent) are the default's, which server/dispensers.cpp is written to: an item that says
+    # (overrideDispenseEvent) are the default's, which server/redstone/dispensers.cpp is written to: an item that says
     # otherwise - or a class that makes a config of its own - stops the generator.
     shots = []
     for name in sorted(registry, key=item_ids.get):
@@ -2101,14 +2101,14 @@ namespace block_flag {
             continue
         config = behaviour["dispenseConfig"]
         if set(config) != {"uncertainty", "power"} or behaviour["projectileItem"] != name:
-            die(f"{name}: its DispenseConfig is {config} - server/dispensers.cpp knows the default's position and event only")
+            die(f"{name}: its DispenseConfig is {config} - server/redstone/dispensers.cpp knows the default's position and event only")
         shots.append((item_ids[name], gen_game.DISPENSER_SHOTS[kind], config["power"], config["uncertainty"], name))
     if {k for _, k, _, _, _ in shots} != set(gen_game.DISPENSER_SHOTS.values()):
         die("gen_game.DISPENSER_SHOTS: a kind of item there is shot by no dispenser")
     info.append("// DispenserBlock.DISPENSER_REGISTRY: the items with a dispense behaviour of their own, in id order.\n"
                 f"namespace dispenser {{\ninline constexpr unsigned short kSpecial[{len(special)}] = {{" +
                 ", ".join(map(str, special)) + "};\n"
-                "// ProjectileDispenseBehavior of what flies here: the item, what it is shot as (server/dispensers.cpp),\n"
+                "// ProjectileDispenseBehavior of what flies here: the item, what it is shot as (server/redstone/dispensers.cpp),\n"
                 "// and its DispenseConfig - power and uncertainty; in id order.\n"
                 "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg };\n"
                 "struct Shot {\n    unsigned short item;\n    unsigned char what;\n    float power, uncertainty;\n};\n"
@@ -2281,7 +2281,7 @@ namespace proto::gen {
             # layout (props::sulfur_spike, props::pointed_dripstone).
             classed = {x["id"] for x in ext_blocks if "SpeleothemBlock" in game["blocks"][x["name"]]["class"]}
             if tagged("speleothems") != classed or len(classed) != 2:
-                die(f"{name}: #speleothems is not the sulfur spike and the pointed dripstone - server/speleothems.cpp names the two")
+                die(f"{name}: #speleothems is not the sulfur spike and the pointed dripstone - server/blocks/speleothems.cpp names the two")
             length, event = gen_game.SPELEOTHEMS[gb["class"][0]]
             alt = [gb["fields"]["blockToGrowOn"]["state"], length, event]
         elif own_kind in ("kStem", "kAttachedStem"):
@@ -2338,9 +2338,9 @@ namespace proto::gen {
             alt = [default_of("minecraft:dirt"), 0, 0]
         elif own_kind == "kRespawnAnchor":
             # RespawnAnchorBlock.canSetSpawn: where anchors work a click sets a spawn point; in the overworld it
-            # blows up, and that is all server/clicked.cpp has.
+            # blows up, and that is all server/blocks/clicked.cpp has.
             if overworld_attributes.get("minecraft:gameplay/respawn_anchor_works") is not False:
-                die(f"{name}: anchors work in the overworld - server/clicked.cpp has no such anchor")
+                die(f"{name}: anchors work in the overworld - server/blocks/clicked.cpp has no such anchor")
         elif own_kind == "kCandle":
             # CandleCakeBlock.byCandle: alt = [the cake with this candle on it, as it is made - not lit].
             cakes = [x["name"] for x in game["blocks"].values() if x["class"][0] == "CandleCakeBlock" and x["fields"]["candleBlock"] == name]
@@ -2481,7 +2481,7 @@ namespace proto::gen {
                  f"// {name.split(':', 1)[1]}\n")
     kinds_of_meal = list(dict.fromkeys(gen_game.MEALS.values()))
     meal_table = ["// BoneMealItem.growCrop of the blocks whose kind does not say what bone meal does to them (gen_game.MEALS):\n"
-                  "// the first state of the block, what its class does (server/bone_meal.cpp), and the state the class names.\n"
+                  "// the first state of the block, what its class does (server/blocks/bone_meal.cpp), and the state the class names.\n"
                   "namespace meal {\nenum : unsigned char { kNone, " + ", ".join(kinds_of_meal) + " };\n"
                   "struct Row {\n    unsigned short first_state;\n    unsigned char how;\n    unsigned short to;\n};\n"
                   f"inline constexpr Row kRows[{len(meals)}] = {{\n"]
@@ -2515,7 +2515,7 @@ namespace proto::gen {
                       ", ".join(str(i) for i in coral_biomes) + "};\n}  // namespace water_meal\n\n")
     # BubbleColumnBlock.getColumnState / canSurvive, LiquidBlock.tryScheduleBubbleBlockColumn: the blocks a column
     # of bubbles stands on - and which way it goes over each. What it takes the place of is a source of water
-    # (#bubble_column_can_occupy, a fluid tag: server/fluids.cpp takes it for that).
+    # (#bubble_column_can_occupy, a fluid tag: server/blocks/fluids.cpp takes it for that).
     if fluid_tags.get("minecraft:bubble_column_can_occupy") != [fluid_ids["minecraft:water"]]:
         die("fluid tag #bubble_column_can_occupy is not minecraft:water alone: read BubbleColumnBlock.canOccupy again")
     meal_table.append("// What a column of bubbles stands on (block ids): #enables_bubble_column_push_up, #enables_bubble_column_drag_down.\n"
@@ -2594,7 +2594,7 @@ namespace proto::gen {
                               for n, f, st, e, d, sz in tests) + "};\n}  // namespace test_instance\n\n")
     # FireBlock: the two maps its bootStrap fills (setFlammable puts a block into both), and what else a block is
     # to a fire - by block id. getIgniteOdds / getBurnOdds answer nothing for a state that is waterlogged: of the
-    # blocks that burn that is "it holds a fluid", which server/fire.cpp asks (checked here).
+    # blocks that burn that is "it holds a fluid", which server/blocks/fire.cpp asks (checked here).
     fire_block = game["blocks"]["minecraft:fire"]
     ignite, burn = fire_block["fields"]["igniteOdds"], fire_block["fields"]["burnOdds"]
     if set(ignite) != set(burn) or not ignite or any(not 0 < v <= 255 for v in list(ignite.values()) + list(burn.values())):
@@ -2602,10 +2602,10 @@ namespace proto::gen {
     if tagged("fire") != {block_ids["minecraft:fire"], block_ids["minecraft:soul_fire"]} or \
             game["blocks"]["minecraft:soul_fire"]["fields"]["fireDamage"] != 2.0 or fire_block["fields"]["fireDamage"] != 1.0:
         die("#fire is not fire and soul fire, or they hurt by other than one and two points: read BaseFireBlock")
-    # PortalShape.FRAME is "state.is(BlockTags.NETHER_PORTAL_FRAME)": obsidian alone, which server/portal_blocks.cpp
+    # PortalShape.FRAME is "state.is(BlockTags.NETHER_PORTAL_FRAME)": obsidian alone, which server/blocks/portal_blocks.cpp
     # names; its isEmpty asks #fire - the two fires - and the portal itself.
     if tagged("nether_portal_frame") != {block_ids["minecraft:obsidian"]}:
-        die("#nether_portal_frame is not obsidian alone: server/portal_blocks.cpp names the block")
+        die("#nether_portal_frame is not obsidian alone: server/blocks/portal_blocks.cpp names the block")
     for name in ignite:
         for s in blocks[name]["states"]:
             if (s.get("properties", {}).get("waterlogged") == "true") != (cols["fluid_state"][s["id"]] != 0):
@@ -2617,7 +2617,7 @@ namespace proto::gen {
                  ("kSoulBase", tagged("soul_fire_base_blocks"), "#soul_fire_base_blocks: a fire on it is soul fire"),
                  ("kInfiniburn", tagged(infiniburn[11:]), f"{infiniburn}, the dimension type's: a fire on it does not go out"),
                  ("kStopsLavaFire", tagged("blocks_lava_fire_spread"), "#blocks_lava_fire_spread: lava under it sets fire to nothing above"))
-    meal_table.append("// What a block is to a fire (server/fire.cpp): FireBlock's igniteOdds and burnOdds - how readily fire takes to a\n"
+    meal_table.append("// What a block is to a fire (server/blocks/fire.cpp): FireBlock's igniteOdds and burnOdds - how readily fire takes to a\n"
                       "// place beside it, how readily it burns away - and the tags and settings a fire or lava asks, by block id.\n"
                       "namespace fire {\nstruct Odds {\n    unsigned char ignite, burn, flags;\n};\n")
     for i, (cname, _, why) in enumerate(fire_tags):
@@ -2641,7 +2641,7 @@ namespace proto::gen {
     meal_table.append("};\n// The biomes whose gameplay/increased_fire_burnout is true: a fire there burns out sooner and spreads less.\n"
                       f"inline constexpr unsigned short kBurnoutBiomes[{len(burnout)}] = {{" + ", ".join(map(str, burnout)) +
                       "};\n}  // namespace fire\n\n")
-    # SculkSpreader, SculkBlock, SculkVeinBlock (server/sculk.cpp): the tags a charge asks, as block ids, and what
+    # SculkSpreader, SculkBlock, SculkVeinBlock (server/blocks/sculk.cpp): the tags a charge asks, as block ids, and what
     # grows on sculk - a sensor, a shrieker that summons nothing - dry and in water.
     grown = {}
     for cname, name in (("kSensor", "minecraft:sculk_sensor"), ("kShrieker", "minecraft:sculk_shrieker")):
@@ -2652,7 +2652,7 @@ namespace proto::gen {
         if len(wet) != 1:
             die(f"{name}: no one state that is its default with water in it")
         grown[cname] = (default_of(name), wet[0])
-    meal_table.append("// What a charge of sculk asks of the blocks around it (server/sculk.cpp), by block id: #sculk_replaceable -\n"
+    meal_table.append("// What a charge of sculk asks of the blocks around it (server/blocks/sculk.cpp), by block id: #sculk_replaceable -\n"
                       "// what a vein turns into sculk - and #sculk_growth_inhibitors, which keep sensors from growing near them.\n"
                       "// And what grows on sculk, as SculkBlock.getRandomGrowthState makes it: dry, and with water in it.\n"
                       "namespace sculk {\n")
@@ -2699,14 +2699,14 @@ namespace proto::gen {
         # SolidBucketItem: the server takes it for the bucket of powder snow - its block, its sound.
         if kind == "kSolidBucket" and game["items"][name]["fields"] != {
                 "block": "minecraft:powder_snow", "placeSound": "minecraft:item.bucket.empty_powder_snow"}:
-            die(f"{name}: a SolidBucketItem of {game['items'][name]['fields']} - server/block_actions.cpp knows the one of powder snow")
+            die(f"{name}: a SolidBucketItem of {game['items'][name]['fields']} - server/blocks/block_actions.cpp knows the one of powder snow")
         # SpawnEggItem.getType: the type its ENTITY_DATA names - which the server reads from the
         # item's default components, a patch's where it has one. SpawnEggItem.byId is the other
         # way round: every egg whose default names a type, so one egg a type at most.
         spawns = comps.get("minecraft:entity_data")
         if (kind == "kSpawnEgg") != (spawns is not None):
             die(f"{name}: a {it['class']} {'without' if spawns is None else 'with'} a default entity_data - "
-                "server/spawn_eggs.cpp takes an egg's type from there, and only an egg's")
+                "server/items/spawn_eggs.cpp takes an egg's type from there, and only an egg's")
         if spawns is not None:
             if set(spawns) != {"id"} or spawns["id"] not in type_ids:
                 die(f"{name}: its default entity_data is {spawns}, not the id of an entity type alone")
@@ -2920,7 +2920,7 @@ def bed_rule_bits(where: str, rule: dict) -> int:
     bits = sleep | spawn << 2 | (16 if rule.pop("destroy_on_use", False) else 0) | (32 if rule.pop("destroy_on_leave", False) else 0)
     message = rule.pop("error_message", None)
     if rule or message not in (None, {"translate": "block.minecraft.bed.no_sleep"}):
-        die(f"{where}: its bed rule has {sorted(rule)} or another error message than server/beds.cpp knows")
+        die(f"{where}: its bed rule has {sorted(rule)} or another error message than server/blocks/beds.cpp knows")
     return bits | (64 if message else 0)
 
 

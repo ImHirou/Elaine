@@ -356,7 +356,7 @@ void Game::run() {
         // DedicatedServer.tickConnection: the console's lines after the connections' tick - so
         // what a line changes is shown by the next tick, and a `/tick` typed there is that tick's.
         run_console();
-        run_errands();  // (the lines other dimensions sent, and their answers to this one's: server/errands.cpp)
+        run_errands();  // (the lines other dimensions sent, and their answers to this one's: server/commands/errands.cpp)
         if (UNLIKELY(!notes_in_.empty())) run_notes();
         if (UNLIKELY(!copies_.empty())) tend_copies();
         if (UNLIKELY(!watched_.empty() || !map_gone_.empty())) tend_watched();
@@ -1859,7 +1859,7 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
                 kick(pi, "Invalid container click");
             break;
         }
-        // What the screens of a game master's blocks send (server/game_master.cpp): one that does not decode - a name that
+        // What the screens of a game master's blocks send (server/blocks/game_master.cpp): one that does not decode - a name that
         // is no identifier, an enum out of range, bytes left over - closes the connection, as vanilla's decoder does.
         case sbid::kSetJigsawBlock: {
             const auto j = sb::SetJigsawBlock::decode(rd);
@@ -1876,7 +1876,7 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kSetCommandBlock: {
             const auto c = sb::SetCommandBlock::decode(rd);
             if (!rd.done()) return kick(pi, "Invalid command block");
-            on_set_command_block(pi, c);  // server/command_blocks.cpp
+            on_set_command_block(pi, c);  // server/blocks/command_blocks.cpp
             break;
         }
         case sbid::kSetCommandMinecart: {

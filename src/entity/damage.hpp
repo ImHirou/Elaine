@@ -2,7 +2,7 @@
 // Being hurt, the arithmetic: what a hit takes of a living entity's health, by the rules of
 // vanilla 26.3 (LivingEntity.hurtServer, calculateFallDamage, ServerExplosion's damage), as pure
 // functions over what LivingEntity keeps about its hits - no entity table, no packets. Whose
-// health it is, who is told and what dies is the game's (server/damage.cpp), which is the only
+// health it is, who is told and what dies is the game's (server/entities/damage.cpp), which is the only
 // caller; a unit test holds these to what a vanilla server recorded (tests/unit/damage_test.cpp,
 // and physics_test.cpp for everything that comes of a tick).
 //

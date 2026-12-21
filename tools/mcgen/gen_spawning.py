@@ -33,7 +33,7 @@ CATEGORIES = ["monster", "creature", "ambient", "axolotls", "underground_water_c
 PLACEMENTS = ["NO_RESTRICTIONS", "IN_WATER", "IN_LAVA", "ON_GROUND"]
 HEIGHTMAPS = {"MOTION_BLOCKING_NO_LEAVES": "kMotionBlockingNoLeaves", "MOTION_BLOCKING": "kMotionBlocking"}
 
-# The classes src/server/spawning.cpp and spawn_rules.cpp are ports of, whole: a digest of each (gen_mobs._digest).
+# The classes src/server/mobs/spawning.cpp and spawn_rules.cpp are ports of, whole: a digest of each (gen_mobs._digest).
 PORTED = {
     "net.minecraft.world.level.NaturalSpawner": "e71c8a2da685",
     "net.minecraft.world.level.NaturalSpawner$SpawnState": "854e8eb16354",
@@ -44,7 +44,7 @@ PORTED = {
     "net.minecraft.world.entity.MobCategory": "0d073152b531",
     "net.minecraft.world.entity.AgeableMob$AgeableMobGroupData": "4fa8057f0fa4",
     "net.minecraft.world.entity.monster.spider.Spider$SpiderEffectsGroupData": "32dd1f86f162",
-    # the spawner (server/spawners.cpp), which asks the same rules
+    # the spawner (server/blocks/spawners.cpp), which asks the same rules
     "net.minecraft.world.level.BaseSpawner": "17b0d50c05f8",
     "net.minecraft.world.level.block.entity.SpawnerBlockEntity": "6a0c2569d997",
     "net.minecraft.world.level.block.entity.SpawnerBlockEntity$1": "172772f40b1f",

@@ -27,7 +27,7 @@ BEHAVIOR = AI + "behavior."
 SENSING = AI + "sensing."
 ENTITY = "net.minecraft.world.entity."
 
-# ---- what src/ai/brain.hpp and server/brains.cpp are ports of, whole: a class that reads otherwise stops `generate`.
+# ---- what src/ai/brain.hpp and server/mobs/brains.cpp are ports of, whole: a class that reads otherwise stops `generate`.
 PORTED = {
     AI + "Brain": "e457471f471c",
     AI + "Brain$Provider": "6a4bd6e54422",
@@ -111,7 +111,7 @@ STATUS = {P: "VALUE_PRESENT", A: "VALUE_ABSENT", R: "REGISTERED"}
 
 # ---- a brain's sensors, by the field of SensorType: the class it makes, how often it looks (Sensor's scanRate:
 # twenty ticks, where its constructor says nothing), and the memory types it says it needs (requires()). The order
-# is the id of a kind in C++ (gen::mobs::kSensor*; server/brains.cpp has its function).
+# is the id of a kind in C++ (gen::mobs::kSensor*; server/mobs/brains.cpp has its function).
 SENSORS = {
     "NEAREST_LIVING_ENTITIES": {"class": "NearestLivingEntitySensor", "rate": 20, "digest": "8a62eb153a9b",
                                 "requires": ["nearest_living_entities", "nearest_visible_living_entities"]},
@@ -129,7 +129,7 @@ SENSORS = {
 
 # ---- a kind of behaviour: its class - or, of one that a static method makes (BehaviorBuilder.create), the class
 # that method is of - its shape, its entry condition, how long it runs, and the digest of the bytecode
-# server/behaviors_*.cpp was written from. The order is the id of a kind in C++ (gen::mobs::kBehavior*).
+# server/mobs/behaviors_*.cpp was written from. The order is the id of a kind in C++ (gen::mobs::kBehavior*).
 #   shape     "behavior"   a class of Behavior: checkExtraStartConditions, start, canStillUse, tick, stop - and a
 #                          time it runs for, drawn between its two bounds
 #             "oneshot"    BehaviorBuilder.create: memory conditions, then a trigger - started and stopped in one tick
@@ -563,7 +563,7 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
             f"     {{{', '.join('kNoSlot' if s is None else str(s) for s in slots)}}}}},  // {name}\n")
 
     o = ["""
-// ---- a Brain (net.minecraft.world.entity.ai.Brain): the engine is ai/brain.hpp, the game's side server/brains.cpp.
+// ---- a Brain (net.minecraft.world.entity.ai.Brain): the engine is ai/brain.hpp, the game's side server/mobs/brains.cpp.
 // A memory type that is ported (MemoryModuleType), by its id here, and the kind of value it keeps.
 """]
     o += [f"inline constexpr unsigned char kMemory{camel(name)} = {i};\n" for i, name in enumerate(memories)]
@@ -595,11 +595,11 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
              "// Brain.activeActivities is walked in - by bucket, and within one as they were added.\n"
              "inline constexpr unsigned char kActivityBucket[kActivities] = {"
              + ", ".join(str(bucket_of(name)) for name in activities) + "};\n\n"
-             "// A sensor (SensorType): server/brains.cpp has its function. A row: the kind, and Sensor.scanRate.\n")
+             "// A sensor (SensorType): server/mobs/brains.cpp has its function. A row: the kind, and Sensor.scanRate.\n")
     o += [f"inline constexpr unsigned char kSensor{camel(name.lower())} = {i};\n" for i, name in enumerate(sensor_kinds)]
     o.append(f"inline constexpr unsigned kSensorKinds = {len(sensor_kinds)};\n"
              "struct SensorRow {\n    unsigned char kind, rate;\n};\ninline constexpr SensorRow kSensorRows[] = {\n" + "".join(sensors_out) + "};\n\n"
-             "// A kind of behaviour: a class of net.minecraft.world.entity.ai.behavior (server/behaviors_*.cpp has its functions).\n")
+             "// A kind of behaviour: a class of net.minecraft.world.entity.ai.behavior (server/mobs/behaviors_*.cpp has its functions).\n")
     o += [f"inline constexpr unsigned char kBehavior{kind_id(name)} = {i};\n" for i, name in enumerate(kinds)]
     o.append(f"inline constexpr unsigned kBehaviorKinds = {len(kinds)};\n" + """// What a behaviour is to Brain.tick.
 inline constexpr unsigned char kShapeBehavior = 0;  // a class of Behavior: it runs until it times out or cannot go on

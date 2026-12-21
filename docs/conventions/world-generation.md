@@ -133,7 +133,7 @@ chunk is asked as vanilla's `StructureCheck` asks it - the set's frequency and e
 has a place to start at there (`StartContext::point_only`: `findValidGenerationPoint`, no pieces; a structure whose pieces cost, a jigsaw's,
 answers before it makes them, and a new one of that kind should) - and then the chunk's starts are made as a world's are, all its sets
 through the one sampler, and looked at: the search finds what the chunk will have, by the code that will make it. A search is a record
-taken a step at a time, any step by any worker, and never reads the world; `server/locate.cpp` hands it out and answers. What vanilla
+taken a step at a time, any step by any worker, and never reads the world; `server/commands/locate.cpp` hands it out and answers. What vanilla
 answers out of a chunk it has saved - an imported world's starts - is not asked: such a world has no structures of this generator.
 Compared with a vanilla server by `structure_probe.py locate <exe>` (`-k village`): an operator on each server, taken to a few places
 far apart, asks for every structure and every tag, and what it is told is compared as the tag it is sent as.

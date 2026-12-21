@@ -14,7 +14,7 @@ scripts (`docs/conventions/dimensions.md`, "Plugins"). Constraints this puts on 
 - Never call into Lua from a reactor or worker thread, and never let a Lua error unwind through C++
   frames (we compile without exceptions): every entry goes through `lua_pcall`.
 - A plugin's command is registered like the server's own: `Game::commands().add(syntax, level, handler,
-  user)` with a C function and a pointer (`server/command.hpp`). The handler reads its arguments by name
+  user)` with a C function and a pointer (`server/commands/command.hpp`). The handler reads its arguments by name
   from a `cmd::Invocation` - numbers and strings as they are, entities as handles - so the Lua binding is
   one trampoline; nothing in the tree, the parsers or the `commands` packet knows who registered a node.
 

@@ -13,7 +13,7 @@ Inputs: gamedata/registries.json (the effects and potions as the game built them
 chains), statics.json; the jar's classes for what no dump has - the particle an effect is constructed with,
 which entity classes say no to which effect - and its entity tags.
 
-What an effect DOES is code (server/effects.cpp), written from its class: a class that is new stops this
+What an effect DOES is code (server/entities/effects.cpp), written from its class: a class that is new stops this
 generator, and so does a field of one that it has no column for.
 """
 from __future__ import annotations
@@ -171,7 +171,7 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
         if set(f) - FIELDS:
             die(f"{e['name']}: fields the table has no column for: {sorted(set(f) - FIELDS)}")
         if cls not in KINDS or e["class"][-1] != "MobEffect":
-            die(f"{e['name']}: a {cls} - read the class, give server/effects.cpp a case and KINDS a word")
+            die(f"{e['name']}: a {cls} - read the class, give server/entities/effects.cpp a case and KINDS a word")
         kind = KINDS[cls] or ("kKindHarm" if f["isHarm"] else "kKindHeal")
         instantaneous = "InstantaneousMobEffect" in e["class"]
         if f["category"] not in CATEGORIES:
@@ -264,7 +264,7 @@ namespace proto::gen::effect {
 """]
     for name, i in sorted(ids.items(), key=lambda x: x[1]):
         o.append(f"inline constexpr unsigned {_ident(name)} = {i};\n")
-    o.append(f"inline constexpr unsigned kCount = {len(ids)};\n\n// The class of an effect: what its tick, its beginning and its holder's end do (server/effects.cpp)\n")
+    o.append(f"inline constexpr unsigned kCount = {len(ids)};\n\n// The class of an effect: what its tick, its beginning and its holder's end do (server/entities/effects.cpp)\n")
     for i, k in enumerate(KIND_ORDER):
         o.append(f"inline constexpr unsigned char {k} = {i};\n")
     o.append("// MobEffectCategory, by ordinal\n")

@@ -24,7 +24,7 @@
 //
 // The functions here are pure: a Motion (position and velocity, which the entity table holds
 // in its columns), a Body (everything else Entity keeps about how it moves) and the blocks.
-// No entity table, no packets, no clock - server/physics.cpp is the caller - so they run in a
+// No entity table, no packets, no clock - server/entities/physics.cpp is the caller - so they run in a
 // unit test against recordings of a vanilla server (tools/vanilla/physics_probe.py), and what
 // comes out is compared bit for bit. To keep that true: no -ffast-math (the build has it off),
 // no reordering of an expression, and where vanilla computes in float, float here. Things that
@@ -354,7 +354,7 @@ Fate item_tick(World& w, Motion& m, Body& b, u32 tick_count, i32 id, float (*ran
 void tnt_tick(World& w, Motion& m, Body& b);
 // FallingBlockEntity.tick, the part before it looks where it is: gravity, the move, and what the
 // blocks it passed do to it. What follows - landing, or the drag of the air - is the caller's
-// (server/falling.cpp): it depends on the block the entity is.
+// (server/blocks/falling.cpp): it depends on the block the entity is.
 void falling_move(World& w, Motion& m, Body& b);
 // ExperienceOrb.tick, the part that decides where it is: under water it rises, in the open it falls,
 // lava throws it up; it is drawn to whom it follows - `toward`: that player's place, half its eye
@@ -496,7 +496,7 @@ Fate arrow_tick(World& w, Motion& m, Body& b, Arrow& a, float rot[2], float (*ra
 // at all (a tick leaves every bit of it as it was), an item a round of four ticks - gravity
 // adds to its fall three times, the fourth it tries the ground, is stopped, and what is left of
 // its sideways velocity (under 1e-7: not enough to move it) shrinks by the ground's friction.
-// Knowing that, a tick of either costs next to nothing; see server/physics.cpp for who wakes
+// Knowing that, a tick of either costs next to nothing; see server/entities/physics.cpp for who wakes
 // them. What is at rest is decided by running the real ticks, never by reasoning about blocks.
 
 // What the tick in which an item at rest tries the ground does to its sideways velocity:

@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "phys/mth.hpp"
-#include "server/maps.hpp"
+#include "server/items/maps.hpp"
 #include "worldgen/locate.hpp"
 
 using server::MapData;

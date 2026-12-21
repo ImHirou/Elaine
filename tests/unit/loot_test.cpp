@@ -11,7 +11,7 @@
 #include "item/components.hpp"
 #include "item/stack.hpp"
 #include "proto/varint.hpp"
-#include "server/loot.hpp"
+#include "server/items/loot.hpp"
 #include "states.hpp"
 #include "world/block.hpp"
 

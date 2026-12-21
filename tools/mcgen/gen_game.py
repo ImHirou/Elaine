@@ -56,7 +56,7 @@ _SEGMENTS = _PLANT | {"canBeReplaced(BlockState,BlockPlaceContext)", "getShape",
 _SIGN = {"canSurvive", "getFluidState", "getMenuProvider", "getShape", "mirror", "rotate", "triggerEvent", "updateShape",
          "useItemOn", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement", "isPossibleToRespawnInThis",
          "setPlacedBy"}
-# What opens: a state from how it is placed, a click, a signal, a burst of wind (server/openables.cpp).
+# What opens: a state from how it is placed, a click, a signal, a burst of wind (server/blocks/openables.cpp).
 _GATE = {"getBlockSupportShape", "getCollisionShape", "getOcclusionShape", "getShape", "isPathfindable", "mirror",
          "neighborChanged", "onExplosionHit", "rotate", "updateShape", "useWithoutItem", "createBlockStateDefinition",
          "getStateForPlacement"}
@@ -65,14 +65,14 @@ _TRAPDOOR = {"getFluidState", "getShape", "isPathfindable", "mirror", "neighborC
 _DOOR = {"canSurvive", "getSeed", "getShape", "isPathfindable", "mirror", "neighborChanged", "onExplosionHit", "rotate",
          "updateShape", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy",
          "setPlacedBy"}
-# DoublePlantBlock: a plant of two blocks, each half gone with the other (server/double_plants.cpp).
+# DoublePlantBlock: a plant of two blocks, each half gone with the other (server/blocks/double_plants.cpp).
 _DOUBLE_PLANT = {"canSurvive", "getSeed", "isPathfindable", "propagatesSkylightDown", "updateShape",
                  "createBlockStateDefinition", "getStateForPlacement", "playerDestroy", "playerWillDestroy", "setPlacedBy"}
 # AbstractBedBlock: two blocks side by side, the foot where it is placed and the head beyond it
-# (server/beds.cpp). getSeed is the client's, isPathfindable a mob's.
+# (server/blocks/beds.cpp). getSeed is the client's, isPathfindable a mob's.
 _BED = {"getSeed", "getShape", "isPathfindable", "mirror", "rotate", "updateShape", "useWithoutItem",
         "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy", "setPlacedBy"}
-# CropBlock: a plant on farmland that grows by its random tick (server/crops.cpp). entityInside is a
+# CropBlock: a plant on farmland that grows by its random tick (server/blocks/crops.cpp). entityInside is a
 # ravager's (gen_physics.PORTED_ENTITY_HOOKS), getCloneItemStack the seed - which is the block's item.
 _CROP = _PLANT | {"entityInside", "getCloneItemStack", "getShape", "isRandomlyTicking", "randomTick", "createBlockStateDefinition"}
 _GROW_HEAD = {"canSurvive", "createBlockStateDefinition", "getShape", "getStateForPlacement", "isRandomlyTicking", "randomTick",
@@ -113,7 +113,7 @@ PORTED_BLOCKS = {
         "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getMenuProvider", "hasAnalogOutputSignal", "mirror",
         "rotate", "tick", "triggerEvent", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement"}),
     "CraftingTableBlock": ("kCraftingTable", "kPlaceDefault", {"getMenuProvider", "useWithoutItem"}),
-    # The menus without a block entity (server/stations.cpp): a click opens the menu, and that is all the block does.
+    # The menus without a block entity (server/blocks/stations.cpp): a click opens the menu, and that is all the block does.
     # A grindstone is placed as a lever is - on the first face its placer looks at - and stays whatever holds it
     # (GrindstoneBlock.canSurvive: true, so FaceAttachedHorizontalDirectionalBlock.updateShape never breaks it).
     "StonecutterBlock": ("kStonecutter", "kPlaceHorizontal", {
@@ -126,8 +126,8 @@ PORTED_BLOCKS = {
         "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement"}),
     "SmithingTableBlock": ("kSmithingTable", "kPlaceDefault", {"getMenuProvider", "useWithoutItem"}),
     "CartographyTableBlock": ("kCartographyTable", "kPlaceDefault", {"getMenuProvider", "useWithoutItem"}),
-    # Eaten a slice at a click (server/block_entities.cpp: CakeBlock.eat), on what is solid. A candle on a whole
-    # one makes the cake of that candle (CandleCakeBlock: server/candles.cpp).
+    # Eaten a slice at a click (server/blocks/block_entities.cpp: CakeBlock.eat), on what is solid. A candle on a whole
+    # one makes the cake of that candle (CandleCakeBlock: server/blocks/candles.cpp).
     "CakeBlock": ("kCake", "kPlaceDefault", {
         "canSurvive", "getAnalogOutputSignal", "getShape", "hasAnalogOutputSignal", "isPathfindable", "updateShape",
         "useItemOn", "useWithoutItem", "createBlockStateDefinition"}),
@@ -158,17 +158,17 @@ PORTED_BLOCKS = {
     "ConcretePowderBlock": ("kConcretePowder", "kPlaceConcretePowder", {
         "onPlace", "tick", "updateShape", "animateTick", "getStateForPlacement"}),
     # The anvil: a FallingBlock that hurts what it comes down on (falling: setHurtsEntities) and may chip of it, is
-    # heard to land or to break, and opens an AnvilMenu (server/anvil.cpp), which may chip it too. Turned a quarter
+    # heard to land or to break, and opens an AnvilMenu (server/blocks/anvil.cpp), which may chip it too. Turned a quarter
     # from the way its placer looks.
     "AnvilBlock": ("kAnvil", "kPlaceRedstone", {
         "getMenuProvider", "getShape", "isPathfindable", "onPlace", "rotate", "tick", "updateShape", "useWithoutItem",
         "animateTick", "createBlockStateDefinition", "getStateForPlacement"}),
-    # Suspicious sand and gravel (server/brushing.cpp): a block entity with one stack, or the table it is drawn from,
+    # Suspicious sand and gravel (server/blocks/brushing.cpp): a block entity with one stack, or the table it is drawn from,
     # which a brush brings out; `dusted` is how far that is. It falls as sand does and is gone where it lands
     # (disableDrop). getMenuProvider and triggerEvent are BaseEntityBlock's (it has neither).
     "BrushableBlock": ("kBrushable", "kPlaceDefault", {
         "getMenuProvider", "onPlace", "tick", "triggerEvent", "updateShape", "animateTick", "createBlockStateDefinition"}),
-    # ---- signs: a block entity that holds text (SignBlockEntity; server/signs.cpp). Standing and on a
+    # ---- signs: a block entity that holds text (SignBlockEntity; server/blocks/signs.cpp). Standing and on a
     # wall they are one item's two blocks, as a torch's; hanging from a ceiling and from a wall too.
     "StandingSignBlock": ("kSign", "kPlaceSign", _SIGN, "StandingAndWallBlockItem"),
     "WallSignBlock": ("kWallSign", "kPlaceSign", _SIGN, "StandingAndWallBlockItem"),
@@ -176,7 +176,7 @@ PORTED_BLOCKS = {
     "WallHangingSignBlock": ("kWallHangingSign", "kPlaceHangingSign",
                              (_SIGN - {"canSurvive"}) | {"getBlockSupportShape", "getCollisionShape", "isPathfindable"},
                              "HangingSignItem"),
-    # ---- shapes: a state from how the block is placed and what stands beside it (server/block_shapes.cpp).
+    # ---- shapes: a state from how the block is placed and what stands beside it (server/blocks/block_shapes.cpp).
     # `waterlogged` is in most of them: getFluidState answers water, and updateShape asks for the
     # water's tick. A class whose updateShape does nothing else has a shape hook for its wet states
     # alone (NO_SHAPE_HOOK).
@@ -227,17 +227,17 @@ PORTED_BLOCKS = {
     # SegmentableBlock: up to four of it in one block, each placed onto the ones that are there.
     "FlowerBedBlock": ("kSegmented", "kPlaceSegment", _SEGMENTS),
     "LeafLitterBlock": ("kSegmented", "kPlaceSegment", _SEGMENTS),
-    # ---- fluids: the block a fluid is by itself (server/fluids.cpp; the flow is world/fluid.*). No
+    # ---- fluids: the block a fluid is by itself (server/blocks/fluids.cpp; the flow is world/fluid.*). No
     # item places it - a bucket empties the fluid, /setblock sets the block (ITEMLESS_PORTED).
     # Its block tick is the bubble column's (BubbleColumnBlock below); its random tick is lava's, which sets
-    # fire to what burns around it (server/fire.cpp); its collision shape is empty for whatever cannot stand
+    # fire to what burns around it (server/blocks/fire.cpp); its collision shape is empty for whatever cannot stand
     # on a fluid.
     "LiquidBlock": ("kLiquid", None, {
         "getCollisionShape", "getDrops", "getFluidState", "getRenderShape", "getShape", "isPathfindable", "isRandomlyTicking",
         "neighborChanged", "onPlace", "randomTick", "tick", "updateShape", "propagatesSkylightDown", "skipRendering",
         "createBlockStateDefinition"}),
     # A column of bubbles: the water over soul sand or magma, as long as it is sources all the way (LiquidBlock
-    # asks for the tick that makes it, the column for the one that keeps it true: server/fluids.cpp). It is a
+    # asks for the tick that makes it, the column for the one that keeps it true: server/blocks/fluids.cpp). It is a
     # source of water to everything else; a bucket takes it whole. What it does to what is in it is physics'
     # (gen_physics.HURTS_INSIDE). No item; animateTick is the client's.
     "BubbleColumnBlock": ("kBubbleColumn", None, {
@@ -245,7 +245,7 @@ PORTED_BLOCKS = {
         "createBlockStateDefinition"}),
     # Frosted ice (what the frost walker leaves; no item): four ages, older every second or two where it is light
     # and few of its kind are around, and water at the end - or at once, when the ice beside it went and too
-    # little is left (server/ice.cpp). IceBlock.randomTick is not its own: it does not tick at random.
+    # little is left (server/blocks/ice.cpp). IceBlock.randomTick is not its own: it does not tick at random.
     "FrostedIceBlock": ("kFrostedIce", None, {
         "getCloneItemStack", "neighborChanged", "onPlace", "randomTick", "skipRendering", "tick", "createBlockStateDefinition",
         "playerDestroy"}),
@@ -257,13 +257,13 @@ PORTED_BLOCKS = {
         "fallOn"}, "SolidBucketItem"),
     # The conduit: wet where it is placed in water that fills its place; its updateShape asks for the tick of
     # that water and no more (NO_SHAPE_HOOK). What it does is its block entity's (ConduitBlockEntity:
-    # server/conduits.cpp). getMenuProvider and triggerEvent are BaseEntityBlock's, which ask the block entity:
+    # server/blocks/conduits.cpp). getMenuProvider and triggerEvent are BaseEntityBlock's, which ask the block entity:
     # it has no menu and takes no block event.
     "ConduitBlock": ("kConduit", "kPlaceCoral", {
         "getFluidState", "getMenuProvider", "getShape", "isPathfindable", "triggerEvent", "updateShape",
         "createBlockStateDefinition", "getStateForPlacement"}),
     # ---- the sponge: it takes up the water around it when it is placed and when a block beside it
-    # changes (SpongeBlock.tryAbsorbWater: server/fluids.cpp). A wet one dries where water does not stay.
+    # changes (SpongeBlock.tryAbsorbWater: server/blocks/fluids.cpp). A wet one dries where water does not stay.
     "SpongeBlock": ("kSponge", "kPlaceDefault", {"neighborChanged", "onPlace"}),
     "WetSpongeBlock": ("kWetSponge", "kPlaceDefault", {"onPlace", "animateTick"}),
     # ---- what opens. The sounds are its BlockSetType's (a gate's its WoodType's), and so is whether
@@ -286,7 +286,7 @@ PORTED_BLOCKS = {
     "SmallDripleafBlock": ("kSmallDripleaf", "kPlaceDripleaf",
                            _DOUBLE_PLANT | {"getFluidState", "getMaxVerticalOffset", "getShape", "mirror", "rotate"},
                            "DoubleHighBlockItem"),
-    # ---- what grows on farmland, and the farmland (server/crops.cpp). A crop is its `age`: how old it gets and
+    # ---- what grows on farmland, and the farmland (server/blocks/crops.cpp). A crop is its `age`: how old it gets and
     # what it is then is CROPS below. Farmland is wet near water, dries, and is dirt again under what is
     # solid, when it has dried out with nothing growing on it, and under what lands on it.
     "FarmlandBlock": ("kFarmland", "kPlaceFarmland", {
@@ -311,14 +311,14 @@ PORTED_BLOCKS = {
     "StemBlock": ("kStem", "kPlaceDefault", _PLANT | {"getCloneItemStack", "getShape", "randomTick", "createBlockStateDefinition"}),
     "AttachedStemBlock": ("kAttachedStem", None, _PLANT | {
         "getCloneItemStack", "getShape", "mirror", "rotate", "createBlockStateDefinition"}),
-    # Shears make a carved pumpkin of it, turned to who did it, and the seeds fall out (server/block_entities.cpp).
+    # Shears make a carved pumpkin of it, turned to who did it, and the seeds fall out (server/blocks/block_entities.cpp).
     "PumpkinBlock": ("kPumpkin", "kPlaceDefault", {"useItemOn"}),
     # A carved pumpkin and a jack o'lantern: turned to who places it, and - on two blocks of snow, or on
-    # the T of iron - the golem those make (server/golems.cpp: CarvedPumpkinBlock.trySpawnGolem). The
+    # the T of iron - the golem those make (server/blocks/golems.cpp: CarvedPumpkinBlock.trySpawnGolem). The
     # copper golem it makes of a block of copper is not made: see the file.
     "CarvedPumpkinBlock": ("kCarvedPumpkin", "kPlaceHorizontal", {
         "mirror", "onPlace", "rotate", "createBlockStateDefinition", "getStateForPlacement"}),
-    # ---- what grows by itself (server/growers.cpp). Sugar cane and the cactus: a column of up to three, the top one
+    # ---- what grows by itself (server/blocks/growers.cpp). Sugar cane and the cactus: a column of up to three, the top one
     # older by a random tick until it puts the next on itself; gone, a tick on, where it cannot stand.
     # CactusBlock.entityInside pricks (gen_physics.HURTS_INSIDE); isPathfindable is a mob's question.
     "SugarCaneBlock": ("kSugarCane", "kPlaceDefault", {
@@ -368,7 +368,7 @@ PORTED_BLOCKS = {
     "ChorusPlantBlock": ("kChorusPlant", "kPlaceChorusPlant", {
         "canSurvive", "createBlockStateDefinition", "getShape", "getStateForPlacement", "isPathfindable",
         "propagatesSkylightDown", "tick", "updateShape"}),
-    # ---- trees in the live world (server/trees.cpp). A sapling: a stage older by a random tick or bone meal, and
+    # ---- trees in the live world (server/blocks/trees.cpp). A sapling: a stage older by a random tick or bone meal, and
     # at its second the tree its TreeGrower names (a field of the block: gen_features makes the tables), four
     # of a kind in a square the big one. The mangrove's hangs under leaves first, five ages, and stands in water.
     "SaplingBlock": ("kSapling", "kPlaceDefault", _PLANT | {"getShape", "randomTick", "createBlockStateDefinition"}),
@@ -384,12 +384,12 @@ PORTED_BLOCKS = {
     "HangingRootsBlock": ("kHangingRoots", "kPlaceWaterlogged", {
         "canSurvive", "getFluidState", "getShape", "updateShape", "createBlockStateDefinition", "getStateForPlacement"}),
     # A flower pot, and the forty it is with a plant in it: a click with the plant's item pots it, an empty-handed
-    # click on a potted one gives it back (server/pots.cpp). Its updateShape asks canSurvive, which is Block's:
+    # click on a potted one gives it back (server/blocks/pots.cpp). Its updateShape asks canSurvive, which is Block's:
     # yes. An eyeblossom in a pot opens and shuts with the time of day (its random tick).
     "FlowerPotBlock": ("kFlowerPot", "kPlaceDefault", {
         "getCloneItemStack", "getShape", "isPathfindable", "isRandomlyTicking", "randomTick", "updateShape", "useItemOn",
         "useWithoutItem"}),
-    # ---- of the sea (server/water_plants.cpp). A coral lives while water touches it - in it, or on one of its six
+    # ---- of the sea (server/blocks/water_plants.cpp). A coral lives while water touches it - in it, or on one of its six
     # sides - and is its dead block (a field: BlockInfo::alt[2]) a few seconds after the last of it went. The
     # plant and the fan stand on a whole face, the wall fan hangs on one; a fan's item places either.
     "CoralBlock": ("kCoralBlock", "kPlaceCoralBlock", {"tick", "updateShape", "getStateForPlacement"}),
@@ -406,7 +406,7 @@ PORTED_BLOCKS = {
     "SeaPickleBlock": ("kSeaPickle", "kPlaceSeaPickle", {
         "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "getFluidState", "getShape", "isPathfindable",
         "propagatesSkylightDown", "updateShape", "createBlockStateDefinition", "getStateForPlacement"}),
-    # ---- what lies on a block, hangs from one or clings to one (server/attached.cpp). A carpet lies on anything
+    # ---- what lies on a block, hangs from one or clings to one (server/blocks/attached.cpp). A carpet lies on anything
     # but air.
     "WoolCarpetBlock": ("kCarpet", "kPlaceDefault", {"canSurvive", "getShape", "updateShape"}),
     "CarpetBlock": ("kCarpet", "kPlaceDefault", {"canSurvive", "getShape", "updateShape"}),
@@ -429,7 +429,7 @@ PORTED_BLOCKS = {
         "getCollisionShape", "getShadeBrightness", "getShape", "getStateForPlacement", "getVisualShape", "isPathfindable",
         "randomTick", "updateShape", "useShapeForLightOcclusion"}),
     # A MultifaceBlock: a face on every side that holds one, one more onto the block of it that is there. The
-    # lichen spreads by bone meal (MultifaceSpreader); the sculk vein by the charge of a catalyst (server/sculk.cpp).
+    # lichen spreads by bone meal (MultifaceSpreader); the sculk vein by the charge of a catalyst (server/blocks/sculk.cpp).
     "MultifaceBlock": ("kMultiface", "kPlaceMultiface", {
         "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition", "getFluidState", "getShape",
         "getStateForPlacement", "mirror", "rotate", "updateShape"}),
@@ -455,7 +455,7 @@ PORTED_BLOCKS = {
         "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition", "getCollisionShape",
         "getFluidState", "getInteractionShape", "getShape", "getStateForPlacement", "onPlace", "tick", "updateShape"},
         "ScaffoldingBlockItem"),
-    # ---- what answers a click, a hit or a step with a change of itself (server/clicked.cpp).
+    # ---- what answers a click, a hit or a step with a change of itself (server/blocks/clicked.cpp).
     # The dragon's egg: a FallingBlock (five ticks after it is placed) that is somewhere else when it is touched.
     "DragonEggBlock": ("kDragonEgg", "kPlaceDefault", {
         "animateTick", "attack", "getShape", "isPathfindable", "onPlace", "tick", "updateShape", "useWithoutItem"}),
@@ -464,7 +464,7 @@ PORTED_BLOCKS = {
     "ComposterBlock": ("kComposter", "kPlaceDefault", {
         "createBlockStateDefinition", "getAnalogOutputSignal", "getCollisionShape", "getInteractionShape", "getShape",
         "hasAnalogOutputSignal", "isPathfindable", "onPlace", "tick", "useItemOn", "useWithoutItem"}),
-    # ---- cauldrons (server/cauldrons.cpp): what is used on one fills it, empties it or is washed in it
+    # ---- cauldrons (server/blocks/cauldrons.cpp): what is used on one fills it, empties it or is washed in it
     # (CauldronInteractions, a table by what it holds); rain and snow fill one under the sky, a stalactite one
     # under its tip (tick: PointedDripstoneBlock asks for it); what burns in one is put out, and lava burns
     # (gen_physics: kInsideCauldron, kInsideLavaCauldron); a comparator reads how full it is. The four have one
@@ -479,7 +479,7 @@ PORTED_BLOCKS = {
         "entityInside", "getAnalogOutputSignal", "getEntityInsideCollisionShape", "getInteractionShape", "getShape",
         "hasAnalogOutputSignal", "isPathfindable", "tick", "useItemOn"}),
     # The frame of the end's portal: turned to who places it, without an eye. (The eye is its item's to put in:
-    # EnderEyeItem.useOn, server/portal_blocks.cpp.)
+    # EnderEyeItem.useOn, server/blocks/portal_blocks.cpp.)
     "EndPortalFrameBlock": ("kEndPortalFrame", "kPlaceEndPortalFrame", {
         "createBlockStateDefinition", "getAnalogOutputSignal", "getShape", "getStateForPlacement", "hasAnalogOutputSignal",
         "isPathfindable", "mirror", "rotate", "useShapeForLightOcclusion"}),
@@ -498,7 +498,7 @@ PORTED_BLOCKS = {
     "LightBlock": ("kLight", "kPlaceWet", {
         "createBlockStateDefinition", "getCloneItemStack", "getFluidState", "getRenderShape", "getShadeBrightness", "getShape",
         "propagatesSkylightDown", "updateShape", "useWithoutItem"}),
-    # ---- candles (server/candles.cpp): up to four in a block, each placed onto the ones that are there; lit by
+    # ---- candles (server/blocks/candles.cpp): up to four in a block, each placed onto the ones that are there; lit by
     # flint and steel or a fire charge, put out by an empty hand, by water and by a burst of wind. On a whole
     # cake one is a cake with a candle (no item of its own: ITEMLESS_PORTED), which is eaten as a cake is.
     "CandleBlock": ("kCandle", "kPlaceCandle", {
@@ -516,11 +516,11 @@ PORTED_BLOCKS = {
     "StrawBedBlock": ("kBed", "kPlaceBed", _BED | {"spawnDestroyParticles"}),
     # The wither rose: a flower on what #supports_wither_rose has, and what lives withers in it (entityInside).
     "WitherRoseBlock": ("kPlant", "kPlaceDefault", _PLANT | {"getShape", "animateTick", "entityInside"}),
-    # The eyeblossom (server/dripleaf.cpp): a flower that is open while gameplay/eyeblossom_open says so where it
+    # The eyeblossom (server/blocks/dripleaf.cpp): a flower that is open while gameplay/eyeblossom_open says so where it
     # stands - at a random tick, heard at length; and the ones around it follow, each at a tick it is asked for,
     # heard shortly. entityInside poisons a bee: no bee flies here. animateTick is the client's.
     "EyeblossomBlock": ("kEyeblossom", "kPlaceDefault", _PLANT | {"getShape", "animateTick", "entityInside", "randomTick", "tick"}),
-    # The big dripleaf and its stem (server/dripleaf.cpp): a leaf on a column of stems on what #supports_big_dripleaf
+    # The big dripleaf and its stem (server/blocks/dripleaf.cpp): a leaf on a column of stems on what #supports_big_dripleaf
     # has, turned as what it is put on or to its placer, wet in a source of water. What stands on the leaf tilts it
     # (entityInside: the block is told, gen_physics), tick by tick until it holds nothing (getCollisionShape, by its
     # tilt: gen_physics), and it comes up again; what flies tilts it at once; a signal holds it up. A leaf with a
@@ -531,7 +531,7 @@ PORTED_BLOCKS = {
     "BigDripleafStemBlock": ("kBigDripleafStem", None, {
         "canSurvive", "getCloneItemStack", "getFluidState", "getShape", "mirror", "rotate", "tick", "updateShape",
         "createBlockStateDefinition"}),
-    # The decorated pot (server/decorated_pots.cpp): turned as its placer looks, wet in water; a block entity that
+    # The decorated pot (server/blocks/decorated_pots.cpp): turned as its placer looks, wet in water; a block entity that
     # holds one stack - a click puts one more of the hand's item in, and the pot wobbles; a hopper fills and empties
     # it, a comparator reads it - and the four sherds its item had (POT_DECORATIONS). Broken by what #breaks_decorated_pots
     # has, or hit by what flies, it is cracked first and drops its sherds (loot: DynamicLoot), else itself with them.
@@ -543,7 +543,7 @@ PORTED_BLOCKS = {
         "rotate", "triggerEvent", "updateShape", "useItemOn", "useWithoutItem", "createBlockStateDefinition",
         "getStateForPlacement", "playerWillDestroy"}),
     # ---- redstone (docs/conventions/redstone.md). What a state gives of a signal is a table (SIGNALS below),
-    # and what the class does when it hears of a change is server/wire.cpp, diodes.cpp, switches.cpp.
+    # and what the class does when it hears of a change is server/redstone/wire.cpp, diodes.cpp, switches.cpp.
     # Dust: its sides by what stands around it, its power by what arrives (RedstoneWireBlock + DefaultRedstoneWireEvaluator).
     "RedstoneWireBlock": ("kWire", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "animateTick", "canSurvive", "createBlockStateDefinition", "getDirectSignal", "getShape",
@@ -565,7 +565,7 @@ PORTED_BLOCKS = {
         "setPlacedBy", "shouldRedstoneWireConnectTo", "tick", "updateShape", "useWithoutItem"}),
     # FaceAttachedHorizontalDirectionalBlock: on a floor, a wall or a ceiling; a lever stays as it is pulled, a button
     # comes back after its ticks. entityInside is an arrow's (gen_physics.PORTED_ENTITY_HOOKS): one in a wooden
-    # button holds it in (ButtonBlock.checkPressed: server/switches.cpp).
+    # button holds it in (ButtonBlock.checkPressed: server/redstone/switches.cpp).
     "LeverBlock": ("kLever", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "animateTick", "canSurvive", "createBlockStateDefinition", "getDirectSignal", "getShape",
         "getStateForPlacement", "isSignalSource", "mirror", "onExplosionHit", "ownSignal", "rotate", "updateShape",
@@ -575,13 +575,13 @@ PORTED_BLOCKS = {
         "getStateForPlacement", "isSignalSource", "mirror", "onExplosionHit", "ownSignal", "rotate", "tick", "updateShape",
         "useWithoutItem"}),
     # ComparatorBlock: what it reads at its back - a signal, or what a container holds - against its sides; its
-    # output is its block entity's (server/diodes.cpp).
+    # output is its block entity's (server/redstone/diodes.cpp).
     "ComparatorBlock": ("kComparator", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "getDirectSignal", "getShape", "getSignal",
         "getStateForPlacement", "isSignalSource", "mirror", "neighborChanged", "onPlace", "ownSignal", "rotate", "setPlacedBy",
         "tick", "triggerEvent", "updateShape", "useWithoutItem"}),
     # BasePressurePlateBlock: down while something is on it, looked at again every twenty ticks (ten for the
-    # weighted ones, whose power is how many are on it); what counts is its BlockSetType's (server/detectors.cpp).
+    # weighted ones, whose power is how many are on it); what counts is its BlockSetType's (server/redstone/detectors.cpp).
     "PressurePlateBlock": ("kPlate", "kPlaceDefault", {
         "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "entityInside", "getDirectSignal", "getShape",
         "isPossibleToRespawnInThis", "isSignalSource", "ownSignal", "tick", "updateShape"}),
@@ -596,7 +596,7 @@ PORTED_BLOCKS = {
         "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "getDirectSignal", "getShape",
         "getStateForPlacement", "isSignalSource", "mirror", "ownSignal", "rotate", "setPlacedBy", "tick", "updateShape"}),
     # DaylightDetectorBlock: its power is the sky's light where it stands, by the hour - looked at every twentieth tick
-    # of the game by its block entity; a click turns it over (server/detectors.cpp).
+    # of the game by its block entity; a click turns it over (server/redstone/detectors.cpp).
     "DaylightDetectorBlock": ("kDaylightDetector", "kPlaceDefault", {
         "createBlockStateDefinition", "getMenuProvider", "getShape", "isSignalSource", "ownSignal", "triggerEvent",
         "useShapeForLightOcclusion", "useWithoutItem"}),
@@ -624,7 +624,7 @@ PORTED_BLOCKS = {
         "affectNeighborsAfterRemoval", "animateTick", "createBlockStateDefinition", "getDirectSignal", "getFluidState", "getShape",
         "getStateForPlacement", "isPathfindable", "isSignalSource", "mirror", "onPlace", "ownSignal", "rotate", "tick",
         "updateShape"} | _WEATHERS),
-    # Pistons (server/pistons.cpp): the base asks for a block event when its signal comes or goes; the event moves
+    # Pistons (server/redstone/pistons.cpp): the base asks for a block event when its signal comes or goes; the event moves
     # the blocks before it - each a moving_piston with a block entity for the two ticks it takes - and the head is
     # the arm of one that is out. Neither the head nor a block on its way has an item.
     "PistonBaseBlock": ("kPiston", "kPlaceRedstone", {
@@ -638,8 +638,8 @@ PORTED_BLOCKS = {
         "getRenderShape", "getShape", "isPathfindable", "mirror", "rotate", "triggerEvent", "useWithoutItem"}),
     # The containers of redstone: their stacks are a Chest's (Game::chests_), behind a menu of their own size.
     # HopperBlock: it takes from what is over it and gives to what it points at, a stack every eighth tick, unless a
-    # signal holds it (server/hoppers.cpp). DispenserBlock, DropperBlock: a signal that arrives sends one stack out -
-    # dropped, used, or put into the container before it (server/dispensers.cpp).
+    # signal holds it (server/redstone/hoppers.cpp). DispenserBlock, DropperBlock: a signal that arrives sends one stack out -
+    # dropped, used, or put into the container before it (server/redstone/dispensers.cpp).
     "HopperBlock": ("kHopper", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "createBlockStateDefinition", "entityInside", "getAnalogOutputSignal",
         "getInteractionShape", "getMenuProvider", "getShape", "getStateForPlacement", "hasAnalogOutputSignal", "isPathfindable",
@@ -653,12 +653,12 @@ PORTED_BLOCKS = {
         "getStateForPlacement", "hasAnalogOutputSignal", "mirror", "neighborChanged", "rotate", "tick", "triggerEvent",
         "useWithoutItem"}),
     # CrafterBlock: a signal that arrives makes what its nine stacks make, four ticks on, and sends it out as a
-    # dropper does (server/dispensers.cpp); a slot of it can be shut (CrafterBlockEntity).
+    # dropper does (server/redstone/dispensers.cpp); a slot of it can be shut (CrafterBlockEntity).
     "CrafterBlock": ("kCrafter", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getMenuProvider",
         "getStateForPlacement", "hasAnalogOutputSignal", "mirror", "neighborChanged", "rotate", "setPlacedBy", "tick",
         "triggerEvent", "useWithoutItem"}),
-    # Rails (server/rails.cpp): a rail takes the shape that joins it to the rails around it (RailState); a powered one
+    # Rails (server/redstone/rails.cpp): a rail takes the shape that joins it to the rails around it (RailState); a powered one
     # is on while a signal reaches it along at most eight of its kind; a detector is pressed by a minecart - and
     # nothing rides here: it lies as it was laid.
     "RailBlock": ("kRail", "kPlaceRedstone", {
@@ -671,7 +671,7 @@ PORTED_BLOCKS = {
         "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "entityInside", "getAnalogOutputSignal",
         "getDirectSignal", "getFluidState", "getShape", "getStateForPlacement", "hasAnalogOutputSignal", "isSignalSource",
         "mirror", "neighborChanged", "onPlace", "ownSignal", "rotate", "tick", "updateShape"}),
-    # ---- heads and banners (server/heads.cpp): a block entity that is what its item was - whose head it is, what
+    # ---- heads and banners (server/blocks/heads.cpp): a block entity that is what its item was - whose head it is, what
     # it sounds like on a note block, its name; a banner's patterns and name. A head is `powered` under a signal
     # (a client moves a dragon's jaw by it) and stands anywhere; a banner stands on, or hangs against, what is
     # solid. getMenuProvider and triggerEvent are BaseEntityBlock's, which ask the block entity: it has neither.
@@ -691,7 +691,7 @@ PORTED_BLOCKS = {
     "ShelfMushroomBlock": ("kShelfMushroom", "kPlaceShelfMushroom", {
         "bounceOn", "canSurvive", "createBlockStateDefinition", "getShape", "getStateForPlacement", "isPathfindable", "mirror",
         "rotate", "updateShape"}),
-    # ---- eggs (server/eggs.cpp). A turtle's: up to four in a block, cracking on sand by random ticks - at night
+    # ---- eggs (server/blocks/eggs.cpp). A turtle's: up to four in a block, cracking on sand by random ticks - at night
     # nearly always, by day one time in five hundred - until each is a small turtle; broken by what steps or falls
     # on them, and one at a time by who mines them. A sniffer's cracks twice by its own ticks and is a small sniffer
     # at the third, in half the time on moss. Frogspawn lies on still water with nothing wet over it and is two to
@@ -707,7 +707,7 @@ PORTED_BLOCKS = {
     "ObserverBlock": ("kObserver", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getDirectSignal", "getSignal", "getStateForPlacement",
         "isSignalSource", "mirror", "onPlace", "ownSignal", "rotate", "shouldRedstoneWireConnectTo", "tick", "updateShape"}),
-    # ShelfBlock (server/shelves.cpp): three stacks that are seen, swapped with the hand that clicks one - and, under
+    # ShelfBlock (server/blocks/shelves.cpp): three stacks that are seen, swapped with the hand that clicks one - and, under
     # a signal, with the hotbar, three shelves in a row at most (SideChainPartBlock). Its stacks are a Chest's: a
     # hopper fills and empties it. getMenuProvider and triggerEvent are BaseEntityBlock's (it has neither); its
     # updateShape only asks for the tick of its water (NO_SHAPE_HOOK).
@@ -715,7 +715,7 @@ PORTED_BLOCKS = {
         "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getFluidState",
         "getMenuProvider", "getShape", "getStateForPlacement", "hasAnalogOutputSignal", "isPathfindable", "mirror",
         "neighborChanged", "onPlace", "rotate", "triggerEvent", "updateShape", "useItemOn", "useShapeForLightOcclusion"}),
-    # ---- what holds a few stacks and shows them (server/bookshelves.cpp, ender_chests.cpp, jukeboxes.cpp,
+    # ---- what holds a few stacks and shows them (server/blocks/bookshelves.cpp, ender_chests.cpp, jukeboxes.cpp,
     # campfires.cpp). Their stacks are a Chest's, like a shelf's; getMenuProvider and triggerEvent are
     # BaseEntityBlock's, which ask a block entity that has neither.
     # ChiseledBookShelfBlock: six books, each put into and taken out of the sixth of its front that is clicked -
@@ -740,36 +740,36 @@ PORTED_BLOCKS = {
         "entityInside", "getFluidState", "getMenuProvider", "getShape", "isPathfindable", "mirror", "onProjectileHit",
         "rotate", "triggerEvent", "updateShape", "useItemOn", "animateTick", "createBlockStateDefinition",
         "getStateForPlacement"}),
-    # BrewingStandBlock (server/brewing.cpp): three bottles, a reagent and fuel behind a BrewingStandMenu; what the
+    # BrewingStandBlock (server/blocks/brewing.cpp): three bottles, a reagent and fuel behind a BrewingStandMenu; what the
     # reagent makes of the bottles is recipes (gen_game.Recipes: `brewing`). Its state says which bottles stand.
     "BrewingStandBlock": ("kBrewingStand", "kPlaceDefault", {
         "affectNeighborsAfterRemoval", "animateTick", "createBlockStateDefinition", "getAnalogOutputSignal", "getMenuProvider",
         "getShape", "hasAnalogOutputSignal", "isPathfindable", "triggerEvent", "useWithoutItem"}),
-    # LecternBlock (server/lecterns.cpp): one book, read where it lies - a LecternMenu, whose buttons turn its page
+    # LecternBlock (server/blocks/lecterns.cpp): one book, read where it lies - a LecternMenu, whose buttons turn its page
     # and take it; a page that turns is a signal for two ticks (tick), and a comparator reads the page.
     "LecternBlock": ("kLectern", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getCollisionShape",
         "getDirectSignal", "getMenuProvider", "getOcclusionShape", "getShape", "getStateForPlacement", "hasAnalogOutputSignal",
         "isPathfindable", "isSignalSource", "mirror", "ownSignal", "rotate", "tick", "triggerEvent", "useItemOn",
         "useShapeForLightOcclusion", "useWithoutItem"}),
-    # ShulkerBoxBlock (server/shulker_boxes.cpp): a chest's 27 stacks that stay in it when it is broken (its item
+    # ShulkerBoxBlock (server/blocks/shulker_boxes.cpp): a chest's 27 stacks that stay in it when it is broken (its item
     # carries them: gen_mining.READ_COPIES), behind a lid that takes ten ticks to open - its shape is its block
     # entity's (gen_physics.MOVING_SHAPE), what is in the lid's way is pushed, and while it is not shut only the
     # face opposite the lid holds anything (Game::face_sturdy). On the clicked face.
-    # ---- the copper golem's statue (server/statues.cpp): turned to who places it, wet in water, in the pose its
+    # ---- the copper golem's statue (server/blocks/statues.cpp): turned to who places it, wet in water, in the pose its
     # item names (BLOCK_STATE) - the next of the four at a click, which a comparator reads. Its block entity keeps
     # the name; it stays through wax, an axe and the weather (shouldChangedStateKeepBlockEntity). An axe on one
     # that has not weathered makes the golem of it again. getMenuProvider and triggerEvent are BaseEntityBlock's
     # (it has neither); its updateShape only asks for the tick of its water (NO_SHAPE_HOOK).
     "CopperGolemStatueBlock": ("kGolemStatue", "kPlaceRedstone", _STATUE),
     "WeatheringCopperGolemStatueBlock": ("kGolemStatue", "kPlaceRedstone", _STATUE | _WEATHERS),
-    # ---- the dried ghast (server/statues.cpp): turned to who places it; in water it soaks, a level every 5000
+    # ---- the dried ghast (server/blocks/statues.cpp): turned to who places it; in water it soaks, a level every 5000
     # ticks or so (a random tick asks for the tick), and at the fourth is a small happy ghast; out of water it
     # dries again. Its updateShape only asks for the tick of its water. animateTick is the client's.
     "DriedGhastBlock": ("kDriedGhast", "kPlaceRedstone", {
         "getFluidState", "getShape", "isPathfindable", "mirror", "randomTick", "rotate", "tick", "updateShape", "animateTick",
         "createBlockStateDefinition", "getStateForPlacement", "setPlacedBy"}),
-    # ---- the sulfur spike (server/speleothems.cpp): SpeleothemBlock - a column that points up from what holds it
+    # ---- the sulfur spike (server/blocks/speleothems.cpp): SpeleothemBlock - a column that points up from what holds it
     # or down, each block as thick as its place in the column says; one that hangs falls when what holds it
     # goes, and hurts what it lands on; one that hangs under its block of sulfur grows, and grows the one under
     # it. onProjectileHit: a trident breaks it - nothing here throws one. Its shape is moved by where it stands
@@ -789,31 +789,31 @@ PORTED_BLOCKS = {
         "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getBlockSupportShape", "getDrops", "getMenuProvider",
         "getShape", "hasAnalogOutputSignal", "mirror", "propagatesSkylightDown", "rotate", "triggerEvent",
         "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy"}),
-    # ---- fire (server/fire.cpp). Neither has an item (ITEMLESS_PORTED): flint and steel, a fire charge, lava, an
+    # ---- fire (server/blocks/fire.cpp). Neither has an item (ITEMLESS_PORTED): flint and steel, a fire charge, lava, an
     # explosion and a command set it - as soul fire on what is of #soul_fire_base_blocks, as fire anywhere else
     # (BaseFireBlock.getState). Fire ages at a tick it asks for itself, burns what burns around it (the two maps
     # FireBlock.bootStrap fills: gen.py's fire::kOdds), spreads, and goes out - in the rain too; soul fire only
     # stands. What either does to who is in it is physics' (gen_physics.HURTS_INSIDE); playerWillDestroy is heard
     # (level event 1009: gen_mining.MINING_HOOKS). onPlace lights a portal in a frame of obsidian
-    # (server/portal_blocks.cpp). animateTick and spawnDestroyByEntityParticles (which does nothing) are the client's.
+    # (server/blocks/portal_blocks.cpp). animateTick and spawnDestroyByEntityParticles (which does nothing) are the client's.
     "FireBlock": ("kFire", None, {
         "canSurvive", "entityInside", "getShape", "onPlace", "tick", "updateShape", "animateTick",
         "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy", "spawnDestroyByEntityParticles"}),
     "SoulFireBlock": ("kSoulFire", None, {
         "canSurvive", "entityInside", "getShape", "onPlace", "updateShape", "animateTick", "getStateForPlacement",
         "playerWillDestroy", "spawnDestroyByEntityParticles"}),
-    # ---- the sculk catalyst (server/sculk.cpp): it blooms where something dies within eight blocks of it that
+    # ---- the sculk catalyst (server/blocks/sculk.cpp): it blooms where something dies within eight blocks of it that
     # would have left experience, and what that was worth spreads from there as sculk (SculkSpreader, in its block
     # entity: the cursors a Gadget keeps). Its tick ends the bloom. getMenuProvider and triggerEvent are
     # BaseEntityBlock's (it has neither); spawnAfterBreak: experience (gen_mining.MINING_HOOKS).
     "SculkCatalystBlock": ("kSculkCatalyst", "kPlaceDefault", {
         "getMenuProvider", "spawnAfterBreak", "tick", "triggerEvent", "createBlockStateDefinition"}),
-    # ---- potent sulfur (server/geysers.cpp): under water it is wet, and over magma (#causes_periodic_geyser_eruptions)
+    # ---- potent sulfur (server/blocks/geysers.cpp): under water it is wet, and over magma (#causes_periodic_geyser_eruptions)
     # a geyser that sleeps and erupts by turns, over lava a geyser that erupts without end (validBlockState: its
     # placement and its updateShape). Its block entity ticks by its state: what is in the gas over its water is
     # made sick, what is in the column of an eruption is thrown up, a countdown turns the one state into the other.
     # onPlace: an eruption that starts is heard and shown (a block event: triggerEvent). animateTick is the client's.
-    # ---- the bell (server/bells.cpp): on the floor, under a ceiling, on a wall or between two (getStateForPlacement,
+    # ---- the bell (server/blocks/bells.cpp): on the floor, under a ceiling, on a wall or between two (getStateForPlacement,
     # canSurvive, updateShape); it rings - a block event of its block entity, triggerEvent - for a click on its side
     # (useWithoutItem), what flies into its side (onProjectileHit), a signal that comes (neighborChanged) and a burst
     # of wind (onExplosionHit: EXPLOSION_HIT_PORTED). Its shapes are tables; it is no path (isPathfindable).
@@ -821,7 +821,7 @@ PORTED_BLOCKS = {
         "canSurvive", "getCollisionShape", "getMenuProvider", "getShape", "isPathfindable", "mirror", "neighborChanged",
         "onExplosionHit", "onProjectileHit", "rotate", "triggerEvent", "updateShape", "useWithoutItem",
         "createBlockStateDefinition", "getStateForPlacement"}),
-    # ---- the blocks of a game master (server/game_master.cpp): a block entity that holds names and numbers, a screen its
+    # ---- the blocks of a game master (server/blocks/game_master.cpp): a block entity that holds names and numbers, a screen its
     # client opens by itself for a game master in creative mode (useWithoutItem), a packet that screen sends back.
     # JigsawBlock: its orientation is the face that was clicked and the way its placer looks (getStateForPlacement).
     "JigsawBlock": ("kJigsaw", "kPlaceRedstone", {
@@ -837,20 +837,20 @@ PORTED_BLOCKS = {
         "createBlockStateDefinition", "getStateForPlacement"}, "GameMasterBlockItem"),
     "TestInstanceBlock": ("kTestInstance", "kPlaceRedstone", {"getMenuProvider", "triggerEvent", "useWithoutItem"},
                           "GameMasterBlockItem"),
-    # ---- the beacon (server/beacons.cpp): its menu (useWithoutItem), its beam, its pyramid and what it gives - its block
+    # ---- the beacon (server/blocks/beacons.cpp): its menu (useWithoutItem), its beam, its pyramid and what it gives - its block
     # entity's tick. getMenuProvider and triggerEvent are BaseEntityBlock's.
     "BeaconBlock": ("kBeacon", "kPlaceDefault", {"getMenuProvider", "triggerEvent", "useWithoutItem"}),
-    # ---- the vault (server/vaults.cpp): its front to its placer; awake, it takes its key for a reward (useItemOn), which
+    # ---- the vault (server/blocks/vaults.cpp): its front to its placer; awake, it takes its key for a reward (useItemOn), which
     # its block entity's tick throws out. getMenuProvider and triggerEvent are BaseEntityBlock's.
     "VaultBlock": ("kVault", "kPlaceRedstone", {
         "getMenuProvider", "mirror", "rotate", "triggerEvent", "useItemOn", "createBlockStateDefinition", "getStateForPlacement"}),
     "PotentSulfurBlock": ("kPotentSulfur", "kPlaceRedstone", {
         "getMenuProvider", "onPlace", "triggerEvent", "updateShape", "animateTick", "createBlockStateDefinition",
         "getStateForPlacement"}),
-    # ---- the enchanting table (server/enchanting.cpp): its menu (useWithoutItem: EnchantmentMenu), whose offers are
+    # ---- the enchanting table (server/blocks/enchanting.cpp): its menu (useWithoutItem: EnchantmentMenu), whose offers are
     # drawn from its player's seed and the bookshelves around it. Its block entity holds its name; the book that
     # turns is the client's (getTicker). getMenuProvider and triggerEvent are BaseEntityBlock's.
-    # ---- the command blocks (server/command_blocks.cpp): placed by a game master alone, facing away from where it
+    # ---- the command blocks (server/blocks/command_blocks.cpp): placed by a game master alone, facing away from where it
     # looks most (getStateForPlacement, setPlacedBy); a signal that comes runs one (neighborChanged, tick), a repeating
     # one runs every tick while it is powered or automatic, and each runs the chain command blocks ahead of it; a
     # comparator reads whether its last command succeeded; a game master's click is its screen (useWithoutItem).
@@ -858,7 +858,7 @@ PORTED_BLOCKS = {
         "getAnalogOutputSignal", "getMenuProvider", "hasAnalogOutputSignal", "mirror", "neighborChanged", "rotate", "tick",
         "triggerEvent", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement", "setPlacedBy"},
         "GameMasterBlockItem"),
-    # ---- the bee nest and the beehive (server/hives.cpp): turned to who places them; full of honey, shears give its
+    # ---- the bee nest and the beehive (server/blocks/hives.cpp): turned to who places them; full of honey, shears give its
     # combs and a bottle its honey (useItemOn) - and the bees come out, angry, unless a campfire smokes under it; the
     # bees in it come out when it is broken (playerDestroy, getDrops of an explosion), when fire is beside it
     # (updateShape), and on their own when their time is up (its block entity's tick) - once a bee has a mind. A
@@ -870,12 +870,12 @@ PORTED_BLOCKS = {
     "EnchantingTableBlock": ("kEnchantingTable", "kPlaceDefault", {
         "getMenuProvider", "getShape", "isPathfindable", "triggerEvent", "useShapeForLightOcclusion", "useWithoutItem",
         "animateTick"}),
-    # ---- the spawner (server/spawners.cpp): its block entity makes what its tag says while a player is near
-    # (BaseSpawner.serverTick), asking the spawn rules of what it makes (server/spawn_rules.cpp); block event 1 is
+    # ---- the spawner (server/blocks/spawners.cpp): its block entity makes what its tag says while a player is near
+    # (BaseSpawner.serverTick), asking the spawn rules of what it makes (server/mobs/spawn_rules.cpp); block event 1 is
     # its clients' (triggerEvent: BaseEntityBlock's, to SpawnerBlockEntity); broken, it drops experience
     # (spawnAfterBreak: gen_mining.MINING_HOOKS). getMenuProvider is BaseEntityBlock's (none: it is no menu).
     "SpawnerBlock": ("kSpawner", "kPlaceDefault", {"getMenuProvider", "spawnAfterBreak", "triggerEvent"}),
-    # ---- the portals (server/portal_blocks.cpp). None has an item (ITEMLESS_PORTED): a fire in a frame of obsidian lights
+    # ---- the portals (server/blocks/portal_blocks.cpp). None has an item (ITEMLESS_PORTED): a fire in a frame of obsidian lights
     # a nether portal (BaseFireBlock.onPlace: PortalShape), twelve eyes in their frames make an end portal
     # (EnderEyeItem.useOn), a command sets any. entityInside of each hands what is in it to Game::set_inside_portal
     # (server/portals.cpp: what crosses); getCloneItemStack is nothing; getShape, animateTick, getRenderShape are the
@@ -1225,7 +1225,7 @@ FAMILY_LAYOUTS = {
                       [("facing", ["north", "east", "south", "west", "up", "down"]), ("powered", _BOOL), _WET]),
 }
 
-# ---- redstone signals: what a state gives, as tables (state::kSignalRow -> kSignalRows; server/signals.cpp).
+# ---- redstone signals: what a state gives, as tables (state::kSignalRow -> kSignalRows; server/redstone/signals.cpp).
 # A block's answer to BlockState.getSignal(level, pos, direction) and getDirectSignal is its class's - the classes
 # that declare ownSignal, getSignal and getDirectSignal for it (gamedata's hooks), read in the jar and written
 # here as a function of the state's properties: (own, weak, strong), weak and strong a predicate of the
@@ -1289,7 +1289,7 @@ WIRE_CONNECTS = {
 }
 
 # Sounds and particles the server sends by id (static registries: sound_event, particle_type).
-SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_table.take_result",   # (server/stations.cpp)
+SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_table.take_result",   # (server/blocks/stations.cpp)
           "block.piston.extend", "block.piston.contract", "block.comparator.click", "block.tripwire.click_on", "block.tripwire.click_off", "block.tripwire.attach",
           "block.tripwire.detach", "block.copper_bulb.turn_on", "block.copper_bulb.turn_off",
           "block.stone_pressure_plate.click_on", "block.wooden_pressure_plate.click_off", "block.note_block.harp",
@@ -1355,18 +1355,18 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "block.chiseled_bookshelf.pickup.enchanted", "block.ender_chest.open", "block.ender_chest.close",
           # (a book laid on a lectern)
           "item.book.put",
-          # (the farm animals: what a hand does to one - server/mob_animals.cpp - and what the tests hear of them)
+          # (the farm animals: what a hand does to one - server/mobs/mob_animals.cpp - and what the tests hear of them)
           "entity.cow.milk", "entity.sheep.shear", "entity.sheep.ambient", "entity.mooshroom.shear", "entity.mooshroom.milk",
           "entity.chicken.egg", "entity.chicken.ambient", "entity.baby_chicken.ambient", "entity.pig.eat",
           "item.golden_dandelion.use", "item.golden_dandelion.unuse",
-          # (the monsters - server/mob_monsters.cpp - and what the tests hear of them)
+          # (the monsters - server/mobs/mob_monsters.cpp - and what the tests hear of them)
           "entity.creeper.primed", "entity.skeleton.shoot", "entity.zombie.ambient", "entity.skeleton.ambient",
           "entity.spider.ambient", "entity.bogged.shear",
-          # (an enderman - server/mob_enderman.cpp)
+          # (an enderman - server/mobs/mob_enderman.cpp)
           "entity.enderman.teleport", "entity.enderman.scream", "entity.enderman.ambient",
           "entity.shulker.ambient", "entity.shulker.open", "entity.shulker.close", "entity.shulker.shoot", "entity.shulker.teleport",
           "entity.shulker.hurt", "entity.shulker.hurt_closed", "entity.shulker_bullet.hit", "entity.shulker_bullet.hurt",
-          # (the mobs that think with a Brain - server/mob_armadillo.cpp, server/mob_hoglins.cpp)
+          # (the mobs that think with a Brain - server/mobs/mob_armadillo.cpp, server/mobs/mob_hoglins.cpp)
           "entity.armadillo.eat", "entity.armadillo.hurt_reduced", "entity.armadillo.ambient", "entity.armadillo.roll",
           "entity.armadillo.land", "entity.armadillo.scute_drop", "entity.armadillo.unroll_finish", "entity.armadillo.peek",
           "entity.armadillo.unroll_start", "entity.armadillo.brush", "entity.zoglin.ambient", "entity.zoglin.angry",
@@ -1434,28 +1434,28 @@ ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMea
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
               "kEmptyMap", "kEnderEye"]
 PORTED_ITEMS = {
-    # A hit that comes down on its victim (server/combat.cpp): getItemDamageSource - mace_smash where it can
+    # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
     # ground shakes, what stands about is thrown - postHurtEnemy - and has not fallen.
     "MaceItem": ("kMace", {"getAttackDamageBonus", "getItemDamageSource", "hurtEnemy", "postHurtEnemy"}),
-    # use: the bucket emptied where its holder looks, or filled (server/buckets.cpp). What it
+    # use: the bucket emptied where its holder looks, or filled (server/items/buckets.cpp). What it
     # holds is BucketItem.content - the fluid whose bucket it is (fluid::kBucket).
     "BucketItem": ("kBucket", {"use"}),
     # useOn: BlockItem's - its block is placed, with the bucket's own sound (a field: gen.py holds it to the one the
-    # server plays) - and the bucket is empty then (server/block_actions.cpp). The other three are BlockItem's:
+    # server plays) - and the bucket is empty then (server/blocks/block_actions.cpp). The other three are BlockItem's:
     # what a container item may hold, what an item entity leaves when it is destroyed, the client's tooltip.
     "SolidBucketItem": ("kSolidBucket", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "useOn"}),
-    # useOn: the egg on a block (server/spawn_eggs.cpp). use: thrown into the air or at water far
+    # useOn: the egg on a block (server/items/spawn_eggs.cpp). use: thrown into the air or at water far
     # away - not ported yet (world::clip is there for it). shouldPrintOpWarning: the client's tooltip.
     "SpawnEggItem": ("kSpawnEgg", {"useOn", "use", "shouldPrintOpWarning"}),
-    # useOn: copper waxed (server/transformers.cpp; the table is HoneycombItem.WAXABLES). What it
-    # does to a sign is the sign's (SignApplicator: server/signs.cpp).
+    # useOn: copper waxed (server/items/transformers.cpp; the table is HoneycombItem.WAXABLES). What it
+    # does to a sign is the sign's (SignApplicator: server/blocks/signs.cpp).
     "HoneycombItem": ("kHoneycomb", {"useOn"}),
-    # useOn: growCrop - what the block it is used on makes of it (BONEMEAL below; server/crops.cpp) - and
-    # growWaterPlant: seagrass, and corals where the biome has them, on the ground under water (server/water_plants.cpp).
+    # useOn: growCrop - what the block it is used on makes of it (BONEMEAL below; server/blocks/crops.cpp) - and
+    # growWaterPlant: seagrass, and corals where the biome has them, on the ground under water (server/blocks/water_plants.cpp).
     "BoneMealItem": ("kBoneMeal", {"useOn"}),
     # inventoryTick: whoever carries a map is on it, is told what it shows, and - with it in a hand - draws
-    # what is around (server/maps.cpp). onCraftedPostProcess: a map made larger or locked at a cartography
+    # what is around (server/items/maps.cpp). onCraftedPostProcess: a map made larger or locked at a cartography
     # table (Game::map_crafted). useOn - a banner's mark - is not done.
     "MapItem": ("kMap", {"inventoryTick", "onCraftedPostProcess", "useOn"}),
     # use: a map of where its holder stands (Game::use_empty_map).
@@ -1465,26 +1465,26 @@ PORTED_ITEMS = {
     "PlaceOnWaterBlockItem": ("kPlaceOnWater", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "use",
                                                 "useOn"}),
     # updatePlacementContext: used on scaffolding, the piece goes to the end of the row, the way its holder looks
-    # (or up); mustSurvive is false - one that nothing holds is placed, and falls (server/attached.cpp).
+    # (or up); mustSurvive is false - one that nothing holds is placed, and falls (server/blocks/attached.cpp).
     "ScaffoldingBlockItem": ("kScaffolding", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "useOn"}),
-    # useOn: a candle, or a cake's, is lit (server/candles.cpp). The fire they put where nothing is lit - and the
+    # useOn: a candle, or a cake's, is lit (server/blocks/candles.cpp). The fire they put where nothing is lit - and the
     # campfire - wait for fire: FireBlock goes out in the rain, and there is no weather.
     "FlintAndSteelItem": ("kFlintAndSteel", {"useOn"}),
     "FireChargeItem": ("kFireCharge", {"useOn"}),
-    # useOn: an eye into an end portal frame, and the portal where twelve make a ring (server/portal_blocks.cpp). use -
+    # useOn: an eye into an end portal frame, and the portal where twelve make a ring (server/blocks/portal_blocks.cpp). use -
     # thrown, it flies to the nearest stronghold (EyeOfEnder) - is not done: nothing; nor its getUseDuration, which is
     # "return 0".
     "EnderEyeItem": ("kEnderEye", {"getUseDuration", "use", "useOn"}),
-    # use: thrown the way its holder looks (server/projectiles.cpp: Game::throw_item) - a snowball, an egg of any
+    # use: thrown the way its holder looks (server/entities/projectiles.cpp: Game::throw_item) - a snowball, an egg of any
     # colour, a pearl. Each is a ProjectileItem too but the pearl (asProjectile: what a dispenser makes of it).
     "SnowballItem": ("kSnowball", {"use"}),
     "EggItem": ("kEgg", {"use"}),
     "EnderpearlItem": ("kEnderPearl", {"use"}),
     # use: drawn, for as long as the button is down (getUseDuration: an hour of ticks) - releaseUsing: and shot, as
-    # hard as it was drawn (server/projectiles.cpp: Game::release_bow). getUseAnimation: its client's.
+    # hard as it was drawn (server/entities/projectiles.cpp: Game::release_bow). getUseAnimation: its client's.
     "BowItem": ("kBow", {"getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
     # useOn: held to a block, for ten seconds at the most (getUseDuration) - onUseTick: every tenth tick of that the
-    # block it is held to is brushed: heard, and a BrushableBlock gives a little more (server/brushing.cpp).
+    # block it is held to is brushed: heard, and a BrushableBlock gives a little more (server/blocks/brushing.cpp).
     # getUseAnimation: its client's.
     "BrushItem": ("kBrush", {"getUseAnimation", "getUseDuration", "onUseTick", "useOn"}),
     # What a bow shoots and a dispenser shoots (ArrowItem.createArrow, asProjectile: no hook of Item's). The one
@@ -1505,7 +1505,7 @@ BONEMEAL = {"CropBlock", "CarrotBlock", "PotatoBlock", "BeetrootBlock", "Torchfl
             "WeepingVinesPlantBlock", "CaveVinesBlock", "CaveVinesPlantBlock", "SweetBerryBushBlock", "CocoaBlock",
             "BambooSaplingBlock", "BambooStalkBlock", "SaplingBlock", "MangrovePropaguleBlock", "MangroveLeavesBlock"}
 # ...and the classes Game::use_bone_meal has no kind of its own for: what the class does with bone meal
-# (proto::gen::meal::k*, server/bone_meal.cpp), by class - the first of a block's classes that is here.
+# (proto::gen::meal::k*, server/blocks/bone_meal.cpp), by class - the first of a block's classes that is here.
 MEALS = {
     "GrassBlock": "kGrass",                        # short grass and the biome's flowers around it: placed features
     "NyliumBlock": "kNylium",                      # the nether's vegetation around it: a feature
@@ -1537,7 +1537,7 @@ UNPORTED_BONEMEAL = {}
 
 # Item.useOn of an item with a BLOCK_TRANSFORMER component (26.x: an axe is no class any more, it
 # is this component naming data/minecraft/block_transformer/axe.json): the transformers whose
-# every transform the server has a word for (block_transforms below, server/transformers.cpp).
+# every transform the server has a word for (block_transforms below, server/items/transformers.cpp).
 PORTED_TRANSFORMERS = {"minecraft:axe", "minecraft:hoe", "minecraft:shovel"}
 # ...and the ones it leaves alone, with what they would take.
 UNPORTED_TRANSFORMERS: dict = {}
@@ -1567,7 +1567,7 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
                  for c in game["enums"]["net.minecraft.core.component.BlockTransformer$TransformParticle"]}
     types = {c["serialized"] for c in game["enums"]["net.minecraft.core.component.BlockTransformer$TransformType"]}
     if types != {"single_block", "copper_chest"}:
-        die(f"BlockTransformer.TransformType is {sorted(types)}: server/transformers.cpp knows single_block and copper_chest")
+        die(f"BlockTransformer.TransformType is {sorted(types)}: server/items/transformers.cpp knows single_block and copper_chest")
     faces = ["down", "up", "north", "south", "west", "east"]  # Direction, by ordinal
 
     def same_properties(a: str, b: str, what: str) -> int:
@@ -1592,7 +1592,7 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
             extra = set(tr) - {"block_state_provider", "item_damage_per_use", "sound", "particle", "transform_type",
                                "update_from_neighbors", "disallowed_faces", "loot", "drop_strategy"}
             if extra:  # consume_on_use
-                die(f"{where}: {sorted(extra)} - server/transformers.cpp has no word for that")
+                die(f"{where}: {sorted(extra)} - server/items/transformers.cpp has no word for that")
             provider = tr["block_state_provider"]
             if provider.get("type") != "minecraft:rule_based" or set(provider) != {"type", "rules"}:
                 die(f"{where}: its provider is not rules alone")
@@ -1616,7 +1616,7 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
                 elif test.get("type") == "minecraft:matching_block_tag" and set(test) == {"type", "tag"}:
                     sources = tagged(test["tag"])
                 else:
-                    die(f"{where}: a test server/transformers.cpp has no word for: {test}")
+                    die(f"{where}: a test server/items/transformers.cpp has no word for: {test}")
                 for source in sources:
                     if then.get("type") == "minecraft:copy_properties" and set(then) == {"type", "source"} and isinstance(
                             then["source"], dict) and set(then["source"]) <= {"id", "properties"}:
@@ -2101,7 +2101,7 @@ class Recipes:
                     # BrewingRecipe: `input` and `reagent` are PotionIngredients - an item, and for the input the one
                     # potion its contents must be (PotionsPredicate.potions) - and `output` an ItemStackTemplate
                     # whose one component is the potion it holds. Every recipe of the jar is of that shape, and
-                    # server/brewing.cpp knows no other.
+                    # server/blocks/brewing.cpp knows no other.
                     inp, reagent, output = r["input"], r["reagent"], r["output"]
                     if (set(r) != {"type", "input", "reagent", "output"} or set(inp) != {"item", "potion_contents"} or
                             set(inp["potion_contents"]) != {"potions"} or not isinstance(inp["potion_contents"]["potions"], str) or

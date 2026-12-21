@@ -9,7 +9,7 @@
 
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
-#include "server/inventory.hpp"
+#include "server/items/inventory.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 

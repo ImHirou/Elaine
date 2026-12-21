@@ -39,7 +39,7 @@ the jar, not memory, the source of every byte.
    Note anything that differs from 1.21.x in a comment on the field, e.g. `// 26.x: VarInt (was a byte)`.
 
 3. **Send or handle it.**
-   - Pre-play (handshake/status/login/configuration): `src/server/prelogin.cpp`, on the reactor thread, via
+   - Pre-play (handshake/status/login/configuration): `src/server/login/prelogin.cpp`, on the reactor thread, via
      `r.send(c, pkt)`. Check `rd.ok` and the expected stage before acting; on violation `r.close(c)`.
    - Play: `src/server/game.cpp`, on the tick thread. Inbound: add a `case` in `Game::on_packet`, check `rd.ok`,
      ignore or kick on bad values (never abort). Outbound: `send(pi, pkt)` to one player, `broadcast(pkt)` to all —

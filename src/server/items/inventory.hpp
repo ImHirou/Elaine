@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A player's inventory and the menus over it: what is in which slot, what a click does, and
+// what the client has been told.
+//
+// A port of vanilla's (26.3) Inventory, AbstractContainerMenu, and the menus the server opens -
+// InventoryMenu (the player's own), ChestMenu, FurnaceMenu, CraftingMenu, AnvilMenu (an ItemCombinerMenu:
+// server/blocks/anvil.cpp), and the menus of the other blocks that keep nothing (StonecutterMenu, LoomMenu,
+// GrindstoneMenu, SmithingMenu, CartographyTableMenu: "stations" here) - with their slot classes (ResultSlot,
+// FurnaceFuelSlot, FurnaceResultSlot, ArmorSlot) and the
+// ContainerSynchronizer of ServerPlayer folded in. Plain data and functions over it - no game
+// state, no packets beyond its own synchronisation - so that all of it runs in a unit test.
+// What a click does *outside* the menu (an item thrown into the world, the sound of armour
+// going on, a crafting result shown at once) is returned as a list of Effects for the caller to
+// act on, in order.
+//
+// A player has two menus at any time, as in vanilla: its own (container id 0, always there) and
+// the one that is open - which is its own unless a chest, a furnace or a crafting table was
+// clicked. One Menu object holds both: the inventory they share, each one's cursor and
+// crafting grid, and what the client is known to hold of each.
+//
+// Numberings, all vanilla's:
+//   inventory index   Inventory's own: 0..8 hotbar, 9..35 the rest, 36..39 feet/legs/chest/head,
+//                     40 off hand (41 body, 42 saddle: no player can fill them). Used by
+//                     set_player_inventory and by "swap with hotbar key N" clicks.
+//   menu slot         by menu, used by every container packet:
+//     own (46)        0 crafting result, 1..4 crafting grid, 5..8 head/chest/legs/feet,
+//                     9..35 inventory, 36..44 hotbar, 45 off hand
+//     chest (63, 90)  0..26 (0..53 for a double one) the chest, then inventory, then hotbar
+//     furnace (39)    0 input, 1 fuel, 2 result, 3..29 inventory, 30..38 hotbar
+//     crafting (46)   0 result, 1..9 the grid, 10..36 inventory, 37..45 hotbar
+//     anvil (39)      0 what is worked on, 1 what is added, 2 result, 3..29 inventory, 30..38 hotbar
+//     stonecutter (38)  0 input, 1 result, then inventory and hotbar
+//     loom (40)         0 banner, 1 dye, 2 pattern, 3 result, ...
+//     grindstone (39)   0, 1 the two to grind, 2 result, ...
+//     smithing (40)     0 template, 1 base, 2 addition, 3 result, ...
+//     cartography (39)  0 map, 1 paper / empty map / glass pane, 2 result, ...
+//     brewing (41)    0..2 the bottles, 3 the reagent, 4 the fuel, 5..31 inventory, 32..40 hotbar
+//     lectern (1)     0 the book
+//
+// Not here yet: what items do when clicked onto each other (bundles) - such a click is handled
+// like any other, and the slot packets that follow put the client right; the recipe book
+// (place_recipe).
+#pragma once
+
+#include <algorithm>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/buf.hpp"
+#include "item/recipes.hpp"
+#include "item/stack.hpp"
+#include "item/stations.hpp"
+#include "server/blocks/block_entity.hpp"
+
+namespace server {
+
+namespace inv {  // inventory indices
+inline constexpr u32 kHotbarSize = 9, kItems = 36;
+inline constexpr u32 kFeet = 36, kLegs = 37, kChest = 38, kHead = 39, kOffhand = 40, kBody = 41, kSaddle = 42;
+inline constexpr u32 kSize = 43;
+}  // namespace inv
+
+namespace menu_slot {  // of the player's own menu
+inline constexpr i32 kResult = 0, kCraftFirst = 1, kCraftEnd = 5, kArmorFirst = 5, kArmorEnd = 9;
+inline constexpr i32 kInvFirst = 9, kInvEnd = 36, kHotbarFirst = 36, kHotbarEnd = 45, kOffhand = 45, kCount = 46;
+inline constexpr i32 kOutside = -999;  // AbstractContainerMenu.SLOT_CLICKED_OUTSIDE
+inline constexpr i32 kMax = 90;        // the largest menu: a double chest, 54 + 36
+}  // namespace menu_slot
+
+// Something a menu operation asks of the world.
+struct Effect {
+    enum Kind : u8 {
+        kDrop,           // LivingEntity.drop(stack, thrown, prediction)
+        kEquipSound,     // LivingEntity.onEquipItem: armour or a shield went on
+        kInventorySlot,  // Inventory.createInventoryUpdatePacket: tell the client this slot (set_player_inventory)
+        kSetSlot,        // CraftingMenu.slotChangedCraftingGrid: the result slot, sent the moment the grid changes
+        // FurnaceResultSlot.checkTakeAchievements: something was taken out of the furnace that is open - the
+        // experience its recipes have earned lies at the taker's feet (awardUsedRecipesAndPopExperience)
+        kFurnaceTaken,
+        // AnvilMenu.onTake: the result was taken off the anvil that is open - the levels it cost go, and the
+        // anvil is heard, or is the worse for it (ContainerLevelAccess.execute)
+        kAnvilTaken,
+        // A station's result was taken (StonecutterMenu / LoomMenu / CartographyTableMenu's result slot, onTake):
+        // "level.playSound(null, pos, <its sound>, BLOCKS, 1, 1)" at its block - once a tick for one menu.
+        kTakeSound,
+        kLevelEvent,  // SmithingMenu.onTake: "level.levelEvent(1044, pos, 0)" at its block
+        // GrindstoneMenu's result slot, onTake: experience for what was ground off (`value`: what the enchantments
+        // cost - half of it and up to as much again lies at the block), and level event 1042
+        kGrindstoneTaken,
+    };
+    Kind kind;
+    bool thrown = false;     // kDrop: thrown from the hand (the item remembers who threw it)
+    bool predicted = false;  // kDrop: the client has already swung its arm (Prediction.PREDICTED)
+    u8 slot = 0;             // kInventorySlot: inventory index. kSetSlot: container id
+    // kEquipSound, kTakeSound: sound_event id. kSetSlot: the menu's new state id. kAnvilTaken: the levels.
+    // kLevelEvent: which. kGrindstoneTaken: what was ground off cost
+    u16 value = 0;
+    ItemStack stack;  // kDrop: what; kInventorySlot, kSetSlot: what the slot holds at that moment
+
+    static Effect drop(ItemStack s, bool thrown_from_hand, bool client_predicted) {
+        return {kDrop, thrown_from_hand, client_predicted, 0, 0, std::move(s)};
+    }
+    static Effect equip_sound(u32 sound_event) { return {kEquipSound, false, false, 0, static_cast<u16>(sound_event), {}}; }
+    static Effect inventory_slot(u32 index, ItemStack now) {
+        return {kInventorySlot, false, false, static_cast<u8>(index), 0, std::move(now)};
+    }
+    static Effect furnace_taken() { return {kFurnaceTaken, false, false, 0, 0, {}}; }
+    static Effect anvil_taken(i32 cost) {
+        return {kAnvilTaken, false, false, 0, static_cast<u16>(std::clamp(cost, 0, 0xFFFF)), {}};
+    }
+    static Effect station(Kind kind, u32 value) { return {kind, false, false, 0, static_cast<u16>(value), {}}; }
+    static Effect set_slot(u32 container, u32 state, ItemStack now) {
+        return {kSetSlot, false, false, static_cast<u8>(container), static_cast<u16>(state), std::move(now)};
+    }
+};
+using Effects = std::vector<Effect>;
+
+// net.minecraft.world.entity.player.Inventory
+struct Inventory {
+    ItemStack items[inv::kSize];
+    u8 selected = 0;  // hotbar slot in the main hand
+
+    ItemStack& selected_item() { return items[selected]; }
+    const ItemStack& selected_item() const { return items[selected]; }
+    i32 free_slot() const;                                    // getFreeSlot: among 0..35, -1 if none
+    i32 slot_with_remaining_space(const ItemStack& s) const;  // getSlotWithRemainingSpace
+    i32 find_matching(const ItemStack& s) const;              // findSlotMatchingItem
+    i32 suitable_hotbar_slot() const;                         // getSuitableHotbarSlot
+    // add(slot, stack): into `slot`, or wherever it fits for slot -1. Takes what it placed off
+    // `stack`. `infinite` is Player.hasInfiniteMaterials(): what does not fit is destroyed.
+    bool add(i32 slot, ItemStack& stack, bool infinite);
+    // placeItemBackInInventory(stack, Prediction.SERVER_ONLY): all of it, dropping what does not fit.
+    void place_back(ItemStack stack, bool infinite, Effects& fx);
+    void pick_slot(i32 slot);        // pickSlot
+    void add_and_pick(ItemStack s);  // addAndPickItem
+};
+
+// The containers behind the menu that is open - resolved by the caller for each operation,
+// never kept: a chest's stacks live in a store that grows.
+struct Containers {
+    ItemStack* chest[2] = {nullptr, nullptr};  // ChestMenu: 27 stacks each; [1] is the second half of a double chest
+    Furnace* furnace = nullptr;                // FurnaceMenu
+    Chest* crafter = nullptr;                  // CrafterMenu: the crafter whose nine stacks chest[0] is
+    // BrewingStandMenu, LecternMenu, BeaconMenu: the numbers the menu shows - of the block entity whose stacks chest[0]
+    // is (Chest::num: a brewing stand's four, a lectern's page), of a beacon (Beacon::data: its levels and effects).
+    const i32* numbers = nullptr;
+    const item::CraftWorld* world = nullptr;  // CrafterMenu: the level whose maps a crafter's grid may extend
+};
+
+// What a menu asks of the world it is in (ContainerLevelAccess.execute): the maps of a cartography table and of a
+// crafting grid. item::CraftWorld's map_facts is MapItem.getSavedData(stack, level): false for a stack whose map there
+// is none of.
+struct MenuWorld : item::CraftWorld {
+    // Item.onCraftedBy(stack, player) - MapItem's: the map a stack was marked to become (MAP_POST_PROCESSING).
+    void (*crafted)(void* game, ItemStack& stack) = nullptr;
+};
+
+class Menu {
+  public:
+    static constexpr u32 kContainerId = 0;  // of the player's own menu
+
+    // Which menu is open (AbstractContainerMenu's subclasses).
+    enum class Kind : u8 {
+        kInventory,
+        kChest,
+        kFurnace,
+        kCrafting,
+        kAnvil,
+        kBrewing,
+        kLectern,  // (LecternMenu: one slot, the book, and no slots of the inventory at all)
+        kBeacon,   // (BeaconMenu: the payment - the menu's own, as a station's inputs are - and the beacon's three numbers)
+        // (EnchantmentMenu: the item and the lapis - the menu's own - and ten numbers of its own: server/blocks/enchanting.hpp)
+        kEnchantment,
+        kStonecutter,
+        kLoom,
+        kGrindstone,
+        kSmithing,
+        kCartography
+    };
+    static constexpr bool station(Kind k) { return k >= Kind::kStonecutter; }
+
+    struct Ctx {
+        bool creative;  // hasInfiniteMaterials() / isCreative()
+        Effects& fx;
+        Containers c = {};
+        i32 level = 0;  // Player.experienceLevel: what an anvil's result may cost
+        const MenuWorld* w = nullptr;
+        u32 shelves = 0;  // of an open EnchantmentMenu: the bookshelves around its table (Game::enchanting_shelves)
+    };
+
+    Inventory inv;
+    ItemStack craft[4];  // the 2x2 grid of the player's own menu, row by row
+    ItemStack carried;   // on the cursor of the menu that is open
+
+    Kind kind() const { return kind_; }
+    u32 container_id() const { return kind_ == Kind::kInventory ? kContainerId : container_id_; }
+    i32 slot_count() const;
+    u32 chest_rows() const { return rows_; }
+
+    // The stack in a slot of the open menu. For a slot of a chest or a furnace: through the
+    // Containers the last operation was given, so only while those still stand.
+    ItemStack& at(i32 slot);
+    const ItemStack& at(i32 slot) const { return const_cast<Menu*>(this)->at(slot); }
+    // The slot of the player's own menu showing an inventory index, -1 for 41 and 42
+    // (AbstractContainerMenu.findSlot).
+    static i32 slot_of(u32 inventory_index);
+
+    // ---- opening and closing
+    // ServerPlayer.openMenu's new menu: a ChestMenu of `rows` rows, a FurnaceMenu, a
+    // CraftingMenu. The player's own menu must be the one open (close() first).
+    // (`slots`: of a ChestMenu's kin whose container is no rows of nine - a hopper's five.)
+    // (`shulker`: a ShulkerBoxMenu - ShulkerBoxSlot.mayPlace: no shulker box goes into its 27.)
+    void open(Kind kind, u32 container_id, u32 rows = 0, u32 slots = 0, bool crafter = false, bool shulker = false);
+    // CrafterMenu: a ChestMenu of nine slots in all but a slot behind the inventory's that shows what the nine make,
+    // slots that can be shut, and ten numbers (CrafterBlockEntity.containerData).
+    bool crafter() const { return kind_ == Kind::kChest && crafter_; }
+    // How many of Containers::numbers' numbers the open menu shows (ContainerData.getCount).
+    u32 numbers_shown() const {
+        return kind_ == Kind::kBrewing ? 4 : kind_ == Kind::kLectern ? 1 : kind_ == Kind::kBeacon ? 3 : 0;
+    }
+    // BeaconMenu.paymentSlot: what was paid with, while the menu is open.
+    ItemStack& payment() { return table_[0]; }
+    // An EnchantmentMenu that opens: its seed is the player's, and nothing is offered yet (its costs 0, its clues
+    // -1: the DataSlots as the constructor leaves them).
+    void open_enchantment(i32 seed);
+    // ...its two slots (the item, the lapis) and its ten numbers (enchanting::kCost ..).
+    ItemStack& enchant_slot(u32 i) { return table_[i]; }
+    i32* enchant_numbers() { return enchant_; }
+    // Container.setItem of its two: the stack, then slotsChanged.
+    void set_enchant_slot(u32 i, ItemStack s, const Ctx& cx) {
+        table_[i] = std::move(s);
+        enchant_changed(cx);
+    }
+    // EnchantmentMenu.slotsChanged: what the item in it is offered now (server/blocks/enchanting.hpp).
+    void enchant_changed(const Ctx& cx);
+    static constexpr u32 kCrafterData = 10;
+    // ServerPlayer.doCloseContainer: AbstractContainerMenu.removed of the open menu - the cursor
+    // (and a crafting grid) go back into the inventory, or out into the world - after which the
+    // player's own menu is the open one again and knows what the client holds of the inventory.
+    void close(const Ctx& cx);
+    // Player.remove, of a player who has disconnected: inventoryMenu.removed, then
+    // doCloseContainer. Nothing goes back into the inventory - that has been saved by now
+    // (PlayerList.remove) - so both cursors and the crafting grids are dropped
+    // (dropOrPlaceInInventory), and the player's own menu is what is left.
+    void leave(Effects& fx);
+    // InventoryMenu.removed, of a player that stays one - it changes dimension (Player.remove(CHANGED_DIMENSION),
+    // before doCloseContainer): the cursor of its own menu and its crafting grid go back into the inventory,
+    // whichever menu is open (dropOrPlaceInInventory: placed, and what does not fit dropped).
+    void own_removed(const Ctx& cx);
+    // AbstractContainerMenu.stateId of the player's own menu: its client counts along, across a change of
+    // dimension too (the same InventoryMenu).
+    u32 own_state_id() const { return own_.state_id; }
+    void set_own_state_id(u32 id) { own_.state_id = id; }
+
+    // ---- what packets do
+    // AbstractContainerMenu.clicked. False where vanilla's code runs into an exception (a slot
+    // index it never checked): the sender is to be disconnected.
+    bool click(i32 slot, i32 button, u32 input, const Ctx& cx);
+    // AbstractContainerMenu.clickMenuButton: a recipe of the stonecutter, a pattern of the loom. True if the menu
+    // took it (and is to say what changed).
+    bool button(i32 id, const Ctx& cx);
+    // handleSetCreativeModeSlot: Slot.setByPlayer on a slot of the player's own menu, whichever
+    // menu is open; the client has the stack already.
+    void set_creative(i32 slot, ItemStack stack, const Ctx& cx);
+    // ServerPlayer.drop(all): one of, or all of, the stack in hand; the client predicted the loss.
+    ItemStack take_from_hand(bool all);
+    // handlePlayerAction SWAP_ITEM_WITH_OFFHAND
+    void swap_hands(const Ctx& cx);
+    // ServerGamePacketListenerImpl.tryPickItem: bring `stack` into the hand - by selecting or
+    // moving the one already in the inventory, else (creative) by making it.
+    void pick(const ItemStack& stack, bool creative);
+    // Inventory.clearOrCountMatchingItems(predicate, countingOnly, amountToRemove, inventoryMenu.getCraftSlots()):
+    // of the stacks `matches` takes - in the inventory's 43 slots in their order, in the 2x2 grid of the player's
+    // own menu, on the cursor of the menu that is open - how many items there are, or (unless `counting`) that
+    // many taken away, `limit` at the most (-1: all of them). A cell of the grid that this empties says so
+    // at once (TransientCraftingContainer.setItem): the grid's result goes out as fx.
+    template <class Matches>
+    u32 clear_matching(const Matches& matches, bool counting, i32 limit, const Ctx& cx);
+    // InventoryMenu.slotsChanged: what the player's own grid makes now, into its result slot and to the client at
+    // once - whichever menu is open.
+    void own_grid_changed(const Ctx& cx);
+
+    // AnvilMenu.setItemName, of the anvil that is open: the name its result is to have (what the client's text
+    // field says; nothing: the item's own). False: one that is too long, or the name it had already.
+    bool rename(std::string_view name, const Ctx& cx);
+    i32 anvil_cost() const { return anvil_cost_; }  // AnvilMenu.cost: the levels the result costs, 0 for no result
+    static constexpr u32 kMaxNameLength = 50;       // AnvilMenu.MAX_NAME_LENGTH, in UTF-16 units
+
+    // ---- what the client knows (ContainerSynchronizer, RemoteSlot), of the open menu
+    // sendAllDataToRemote: container_set_content with everything, then the data values.
+    void send_all(base::ByteBuf& out, i32 threshold, const Containers& c = {});
+    // broadcastChanges: container_set_slot / set_cursor_item / container_set_data for what
+    // differs from what the client is known to hold.
+    void send_changes(base::ByteBuf& out, i32 threshold, const Containers& c = {});
+    // The same for the player's own menu while another one is open (handleSetCreativeModeSlot).
+    void send_own_changes(base::ByteBuf& out, i32 threshold);
+    // RemoteSlot.force / receive: the client now holds `stack` there - or, after a click it
+    // predicted, something this server could not verify.
+    void remote_is(i32 slot, const ItemStack& stack);
+    void remote_is_unknown(i32 slot);
+    void remote_carried_is(const ItemStack& stack);
+    void remote_carried_is_unknown();
+    void own_remote_is_unknown(i32 slot);  // a slot of the player's own menu
+    u32 state_id() const { return sync().state_id; }
+
+  private:
+    // The kinds of slot there are (Slot and its subclasses).
+    // (kShown: NonInteractiveResultSlot - what a crafter would make, to look at.)
+    // (kCombine, kCombined: an ItemCombinerMenu's input slots, whose every change makes the result anew, and its
+    // result slot, which gives only what its taker can pay for.)
+    // (kStationIn, kStationOut: what a station is given, and what it makes of that.)
+    // (kBottle, kReagent, kBrewFuel: BrewingStandMenu's PotionSlot, IngredientsSlot and FuelSlot. kBook: a lectern's.)
+    enum class SlotKind : u8 {
+        kResult,
+        kCraft,
+        kArmor,
+        kPlain,
+        kOffhand,
+        kInput,
+        kFuel,
+        kOutput,
+        kShown,
+        kCombine,
+        kCombined,
+        kStationIn,
+        kStationOut,
+        kBottle,
+        kReagent,
+        kBrewFuel,
+        kBook,
+        kPayment,      // BeaconMenu.PaymentSlot
+        kEnchantItem,  // EnchantmentMenu's first slot: one item - its container's setChanged is the menu's slotsChanged
+        kLapis         // ...and its second: lapis lazuli
+    };
+
+    // What one AbstractContainerMenu has of its own: what its client holds, where it is in a
+    // drag.
+    struct Sync {
+        ItemStack remote[menu_slot::kMax];
+        ItemStack remote_carried;
+        u64 known[2] = {0, 0};  // bit = slot: remote[slot] is what the client holds
+        bool carried_known = false;
+        u32 state_id = 0;
+        i32 remote_data[kCrafterData] = {};  // (a furnace's four, a crafter's ten)
+        // A drag over several slots (QUICK_CRAFT) arrives as start, one click per slot, end.
+        u64 quickcraft_slots[2] = {0, 0};
+        u8 quickcraft_status = 0;
+        i8 quickcraft_type = -1;
+    };
+
+    Sync& sync() { return kind_ == Kind::kInventory ? own_ : open_; }
+    const Sync& sync() const { return kind_ == Kind::kInventory ? own_ : open_; }
+    SlotKind kind_of(i32 slot) const;
+    i32 inventory_base() const;  // the first slot of the 27 + 9 inventory slots every menu ends with (own: 9)
+
+    // Slot behaviour.
+    u32 slot_limit(i32 slot) const;                                                          // Slot.getMaxStackSize()
+    u32 max_for(i32 slot, const ItemStack& s) const;                                         // Slot.getMaxStackSize(stack)
+    bool may_place(i32 slot, const ItemStack& s) const;                                      // Slot.mayPlace
+    bool may_pickup(i32 slot, const Ctx& cx) const;                                          // Slot.mayPickup
+    void set(i32 slot, ItemStack s, const Ctx& cx);                                          // Slot.set: Container.setItem
+    void set_by_player(i32 slot, ItemStack s, const Ctx& cx);                                // Slot.setByPlayer(stack)
+    ItemStack remove(i32 slot, u32 amount, const Ctx& cx);                                   // Slot.remove: Container.removeItem
+    bool try_remove(i32 slot, u32 amount, u32 max_amount, const Ctx& cx, ItemStack& taken);  // Slot.tryRemove
+    ItemStack safe_take(i32 slot, u32 amount, u32 max_amount, const Ctx& cx);                // Slot.safeTake
+    ItemStack safe_insert(i32 slot, ItemStack input, u32 amount, const Ctx& cx);             // Slot.safeInsert
+    void on_take(i32 slot, const Ctx& cx, ItemStack* taken = nullptr);                       // Slot.onTake(player, taken)
+    bool quick_replace(i32 slot, const ItemStack& s) const;  // canItemQuickReplace(slot, stack, true)
+    void equip_hook(u32 equip_slot, const ItemStack& old, const ItemStack& now, const Ctx& cx);  // LivingEntity.onEquipItem
+    void grid_changed(const Ctx& cx);   // slotsChanged(craftSlots): CraftingMenu.slotChangedCraftingGrid
+    void anvil_changed(const Ctx& cx);  // slotsChanged(inputSlots): AnvilMenu.createResult (server/blocks/anvil.cpp)
+    void anvil_taken(const Ctx& cx);    // AnvilMenu.onTake
+    // The slotsChanged of a station: what its inputs make now.
+    void station_changed(const Ctx& cx);
+    void loom_changed();
+    void cartography_changed(const Ctx& cx);
+    void stonecutter_result();  // StonecutterMenu.setupResultSlot(selectedRecipeIndex)
+    bool has_data() const { return kind_ == Kind::kStonecutter || kind_ == Kind::kLoom || kind_ == Kind::kSmithing; }
+
+    bool move_to(ItemStack& stack, i32 first, i32 end, bool backwards, const Ctx& cx);  // moveItemStackTo
+    ItemStack quick_move(i32 slot, const Ctx& cx);                                      // quickMoveStack
+    void reset_quickcraft() {
+        sync().quickcraft_status = 0;
+        sync().quickcraft_slots[0] = sync().quickcraft_slots[1] = 0;
+    }
+    u32 next_state_id() { return sync().state_id = (sync().state_id + 1) & 32767; }  // incrementStateId
+
+    Kind kind_ = Kind::kInventory;
+    u8 container_id_ = 0;
+    u8 rows_ = 0;   // ChestMenu.containerRows
+    u8 slots_ = 0;  // ...and how many slots its container has: rows of nine, or a hopper's five
+    bool crafter_ = false;
+    bool shulker_ = false;
+    ItemStack shown_;         // the last slot of a CrafterMenu
+    Containers c_;            // of the operation in progress, or of the last one
+    ItemStack result_;        // slot 0 of the player's own menu
+    ItemStack table_[9];      // the 3x3 grid of an open CraftingMenu, row by row - or what a station was given
+    ItemStack table_result_;  // ...and its result slot
+    // An open AnvilMenu: inputSlots, resultSlots, cost, repairItemCountCost, onlyRenaming, itemName (null until
+    // the client names one).
+    ItemStack anvil_[2];
+    ItemStack anvil_result_;
+    i32 anvil_cost_ = 0;
+    u32 anvil_repair_count_ = 0;
+    bool anvil_only_renaming_ = false, anvil_named_ = false;
+    std::string anvil_name_;
+    // A station's one DataSlot: the recipe chosen at a stonecutter, the pattern at a loom (-1: none), whether a
+    // smithing table's three make nothing (hasRecipeError). A DataSlot begins at 0.
+    i32 data_ = 0;
+    i32 enchant_[10] = {};                       // an open EnchantmentMenu's ten DataSlots (enchanting::kCost ..)
+    u16 station_item_ = 0;                       // StonecutterMenu.input: the item its recipes were listed for
+    u16 patterns_[item::kMaxLoomPatterns] = {};  // LoomMenu.selectablePatterns
+    u8 pattern_count_ = 0;
+    ItemStack own_carried_;  // the cursor of the player's own menu while another one is open
+    Sync own_;               // of the player's own menu
+    Sync open_;              // of the chest, furnace or crafting menu that is open
+};
+
+template <class Matches>
+u32 Menu::clear_matching(const Matches& matches, bool counting, i32 limit, const Ctx& cx) {
+    u32 count = 0;
+    // ContainerHelper.clearOrCountMatchingItems(stack, ...): all of a stack, or what is still to be taken
+    // ("amountToRemove - count": a limit of -1 stays below zero however many were taken). What it
+    // empties is EMPTY from then on (Container.setItem, setCarried).
+    const auto take = [&](ItemStack& s) -> u32 {
+        if (s.empty() || !matches(s)) return 0;
+        if (counting) return s.count();
+        const i64 left = static_cast<i64>(limit) - count;
+        const u32 n = left < 0 ? s.count() : static_cast<u32>(std::min<i64>(left, s.count()));
+        s.shrink(n);
+        if (s.empty()) s = {};
+        return n;
+    };
+    for (ItemStack& s : inv.items) count += take(s);
+    for (ItemStack& cell : craft) {
+        const u32 n = take(cell);
+        count += n;
+        if (n > 0 && cell.empty()) own_grid_changed(cx);
+    }
+    return count + take(carried);
+}
+
+}  // namespace server

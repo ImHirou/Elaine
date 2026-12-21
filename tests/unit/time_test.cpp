@@ -11,7 +11,7 @@
 
 #include "proto/packets.hpp"
 #include "server/clock.hpp"
-#include "server/command.hpp"
+#include "server/commands/command.hpp"
 
 #include PROTO_GEN_COMMAND_DATA_HPP
 

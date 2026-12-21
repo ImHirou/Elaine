@@ -117,7 +117,7 @@ MALUS_ELSEWHERE = {
 
 # ---- a kind of goal (docs/conventions/mob-ai.md, "Goals are rows"): its class, the flags its constructor sets
 # (Goal.setFlags), whether it asks for every tick (requiresUpdateEveryTick), and the methods of Goal it and its
-# superclasses below Goal declare - with the digest of the bytecode server/goals_*.cpp was written from. The
+# superclasses below Goal declare - with the digest of the bytecode server/mobs/goals_*.cpp was written from. The
 # order is the id of a kind in C++ (gen::mobs::kGoal*); `left_out`: no kind of its own yet, and why.
 GOAL = "net.minecraft.world.entity.ai.goal."
 ENTITY_ = "net.minecraft.world.entity."
@@ -173,7 +173,7 @@ GOALS = {
                             "digest": {"RangedBowAttackGoal": "59b00a62faa3"}},
     "RestrictSunGoal": {"flags": "", "declares": {"canUse", "start", "stop"}, "digest": {"RestrictSunGoal": "c7020df3e910"}},
     "FleeSunGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start"}, "digest": {"FleeSunGoal": "ea5fd539df7b"}},
-    # ---- an enderman's (server/mob_enderman.cpp)
+    # ---- an enderman's (server/mobs/mob_enderman.cpp)
     "Enderman$EndermanFreezeWhenLookedAt": {"flags": "MOVE JUMP", "declares": {"canUse", "start", "tick"},
                                             "digest": {ENTITY_ + "monster.Enderman$EndermanFreezeWhenLookedAt": "bf463f51e92c"}},
     "Enderman$EndermanLeaveBlockGoal": {"flags": "", "declares": {"canUse", "tick"},
@@ -187,7 +187,7 @@ GOALS = {
     # (The game rule universal_anger is as it is made - off: its canUse answers no.)
     "ResetUniversalAngerTargetGoal": {"flags": "", "declares": {"canUse", "start"},
                                       "digest": {"target.ResetUniversalAngerTargetGoal": "a2c909b7ba3c"}},
-    # ---- a shulker's (server/mob_shulker.cpp). Its ShulkerNearestAttackGoal is a NearestAttackableTargetGoal of a
+    # ---- a shulker's (server/mobs/mob_shulker.cpp). Its ShulkerNearestAttackGoal is a NearestAttackableTargetGoal of a
     # player in a game that is not peaceful (its getTargetSearchArea is asked of no search for a player).
     "Shulker$ShulkerAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                                   "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
@@ -203,16 +203,16 @@ GOALS = {
     "SpearUseGoal": {"left_out": "no mob uses a spear yet"},
     "MoveThroughVillageGoal": {"left_out": "villages: there are no points of interest yet"},
     "Zombie$ZombieAttackTurtleEggGoal": {"left_out": "no turtle egg is trampled yet (RemoveBlockGoal)"},
-    # ---- what an endermite and a silverfish do beside the others' (goals_idle.cpp; server/mob_mites.cpp)
+    # ---- what an endermite and a silverfish do beside the others' (goals_idle.cpp; server/mobs/mob_mites.cpp)
     "ClimbOnTopOfPowderSnowGoal": {"flags": "JUMP", "every_tick": True, "declares": {"canUse", "requiresUpdateEveryTick", "tick"},
                                    "digest": {"ClimbOnTopOfPowderSnowGoal": "aa28882b876a"}},
-    # (A silverfish's own: server/mob_mites.cpp.)
+    # (A silverfish's own: server/mobs/mob_mites.cpp.)
     "Silverfish$SilverfishWakeUpFriendsGoal": {"flags": "", "declares": {"canUse", "tick"},
                                                "digest": {ENTITY_ + "monster.Silverfish$SilverfishWakeUpFriendsGoal": "00e80a4eacf8"}},
     "Silverfish$SilverfishMergeWithStoneGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                                 "digest": {ENTITY_ + "monster.Silverfish$SilverfishMergeWithStoneGoal": "dec2cb64d0b8",
                                                            "RandomStrollGoal": "b004d4c2b2a8"}},
-    # ---- a blaze's (server/mob_blaze.cpp), and a row it has that never runs: no mob has a home here (Mob.homeRadius
+    # ---- a blaze's (server/mobs/mob_blaze.cpp), and a row it has that never runs: no mob has a home here (Mob.homeRadius
     # is -1, so isWithinHome answers yes, and MoveTowardsRestrictionGoal.canUse no)
     "Blaze$BlazeAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                               "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
@@ -233,9 +233,9 @@ def goal_told(cls: str) -> str:
     name = cls.rsplit("$", 1)[-1]
     return "" if name.isdigit() else name
 # What reads a place to go to (src/ai/random_pos.cpp), the conditions a target is held to and how a selector
-# picks (src/ai/selector.hpp, server/mobs.cpp): held to their bytecode like PORTED.
+# picks (src/ai/selector.hpp, server/mobs/mobs.cpp): held to their bytecode like PORTED.
 PORTED_MIND = {
-    # ...and what an animal is made of where it spawns and is bred (server/mob_animals.cpp)
+    # ...and what an animal is made of where it spawns and is bred (server/mobs/mob_animals.cpp)
     "net.minecraft.world.entity.animal.sheep.SheepColorSpawnRules": "ea5f2163e11c",
     "net.minecraft.world.entity.variant.VariantUtils": "34787242b5c0",
     "net.minecraft.world.entity.variant.PriorityProvider": "b28dc73ad141",
@@ -250,9 +250,9 @@ PORTED_MIND = {
     "net.minecraft.world.entity.ai.util.GoalUtils": "b61e0a230ca4",
     "net.minecraft.world.entity.ai.targeting.TargetingConditions": "ecafc80a7a88",
     "net.minecraft.world.entity.ai.sensing.Sensing": "18ac0b1d465c",
-    # ...and the anger of what is neutral - an enderman (server/mob_enderman.cpp)
+    # ...and the anger of what is neutral - an enderman (server/mobs/mob_enderman.cpp)
     "net.minecraft.world.entity.NeutralMob": "4834fc8614ee",
-    # ...and how a hoglin and a zoglin hit (server/mob_hoglins.cpp)
+    # ...and how a hoglin and a zoglin hit (server/mobs/mob_hoglins.cpp)
     "net.minecraft.world.entity.monster.hoglin.HoglinBase": "5988db80d3f6",
 }
 
@@ -315,7 +315,7 @@ PORTED_MOBS = {
             "whenLeashedTo": "left out: leashes", "followLeashSpeed": "left out: leashes",
         },
     },
-    "AgeableMob": {     # server/ageable.cpp
+    "AgeableMob": {     # server/mobs/ageable.cpp
         "class": ENTITY + "AgeableMob",
         "declares": {
             # (finalizeSpawn: a baby is drawn only into a group that spawns together - Game::finalize_animal's end.)
@@ -329,7 +329,7 @@ PORTED_MOBS = {
             "getForcedAgeTimer": "ported", "isAgeLocked": "ported",
         },
     },
-    "Animal": {         # server/mob_animals.cpp
+    "Animal": {         # server/mobs/mob_animals.cpp
         "class": ENTITY + "animal.Animal",
         "interval": 120, "stays": True, "walk_value": "animal",
         "declares": {
@@ -481,7 +481,7 @@ PORTED_MOBS = {
             "setChickenJockey": "left out: a jockey",
         },
     },
-    # ---- monsters (server/mob_monsters.cpp; their goals: goals_target.cpp, goals_attack.cpp)
+    # ---- monsters (server/mobs/mob_monsters.cpp; their goals: goals_target.cpp, goals_attack.cpp)
     # What a golem is before it is one (a shulker is one): it says nothing by itself, every six seconds at the most,
     # and is not taken for being far away.
     "AbstractGolem": {
@@ -490,7 +490,7 @@ PORTED_MOBS = {
         "declares": {"getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
                      "getAmbientSoundInterval": "engine", "removeWhenFarAway": "engine"},
     },
-    # A shulker (server/mob_shulker.cpp): it is where it is put, on a face of a block, and never moves; it opens to
+    # A shulker (server/mobs/mob_shulker.cpp): it is where it is put, on a face of a block, and never moves; it opens to
     # look and to shoot, and is elsewhere when it cannot stay or is badly hurt.
     "Shulker": {
         "class": ENTITY + "monster.Shulker",
@@ -614,7 +614,7 @@ PORTED_MOBS = {
             "spawnLingeringCloud": "left out: the cloud of its effects (area effect clouds)", "isIgnited": "ported", "ignite": "ported",
         },
     },
-    # server/mob_enderman.cpp - with NeutralMob's anger, which is an interface's and so no class of the chain: its
+    # server/mobs/mob_enderman.cpp - with NeutralMob's anger, which is an interface's and so no class of the chain: its
     # default methods are held to their digest (PORTED_MIND).
     "Enderman": {
         "class": ENTITY + "monster.Enderman",
@@ -703,7 +703,7 @@ PORTED_MOBS = {
             "readAdditionalSaveData": "ported", "onEquipItem": "ported", "isShaking": "client", "wantsToPickUp": PICKS,
         },
     },
-    # Its freezingTracker (ConversionTracker): in powder snow it becomes a stray (server/mob_monsters.cpp).
+    # Its freezingTracker (ConversionTracker): in powder snow it becomes a stray (server/mobs/mob_monsters.cpp).
     # (startFreezeConversion: no class of the server calls it; what it starts is ported.)
     "Skeleton": {
         "class": ENTITY + "monster.skeleton.Skeleton",
@@ -759,7 +759,7 @@ PORTED_MOBS = {
             "getAttackInterval": "ported", "shear": "ported", "spawnShearedMushrooms": "ported", "readyForShearing": "ported",
         },
     },
-    # What an ender pearl leaves behind (server/mob_mites.cpp): it lives two minutes unless something keeps it, and its
+    # What an ender pearl leaves behind (server/mobs/mob_mites.cpp): it lives two minutes unless something keeps it, and its
     # body is turned the way it is. Its steps are never heard (getMovementEmission: EVENTS) - as no mob's are here.
     "Endermite": {
         "class": ENTITY + "monster.Endermite",
@@ -783,7 +783,7 @@ PORTED_MOBS = {
             "aiStep": "ported", "checkEndermiteSpawnRules": "elsewhere",
         },
     },
-    # What lives in stone (server/mob_mites.cpp): one that is hurt wakes what is infested about it, and one that has
+    # What lives in stone (server/mobs/mob_mites.cpp): one that is hurt wakes what is infested about it, and one that has
     # nothing to do goes into a stone beside it - which is infested then. Its body is turned the way it is, and its
     # steps are never heard (getMovementEmission: EVENTS).
     "Silverfish": {
@@ -807,7 +807,7 @@ PORTED_MOBS = {
             "getWalkTargetValue": "ported", "checkSilverfishSpawnRules": "elsewhere",
         },
     },
-    # What burns in the nether (server/mob_blaze.cpp): it keeps above whom it is after and shoots three fireballs at
+    # What burns in the nether (server/mobs/mob_blaze.cpp): it keeps above whom it is after and shoots three fireballs at
     # a time, hits what is near, falls slowly; water hurts it and fire does not. Its light is its own (1: as bright
     # as can be), so it counts itself idle three times as fast and does not stroll for long.
     "Blaze": {
@@ -834,7 +834,7 @@ PORTED_MOBS = {
         },
     },
     # ---- the mobs that have a Brain (gen_brains.BRAINS has it: sensors, activities, behaviours)
-    "Armadillo": {      # server/mob_armadillo.cpp
+    "Armadillo": {      # server/mobs/mob_armadillo.cpp
         "class": ENTITY + "animal.armadillo.Armadillo",
         "ambient": "entity.armadillo.ambient", "ambient_lines": ["if (!this.isScared()) goto L9;", "return null;"],
         "food": "#armadillo_food", "offspring": "armadillo", "baby": ("scale", 0.6, 0.21875), "max_head_y": 32,
@@ -852,7 +852,7 @@ PORTED_MOBS = {
             "createBodyControl": "ported",
         },
     },
-    "Zoglin": {         # server/mob_hoglins.cpp
+    "Zoglin": {         # server/mobs/mob_hoglins.cpp
         "class": ENTITY + "monster.Zoglin",
         "ambient": "entity.zoglin.ambient", "baby": (0.75, 0.85, 0.625),
         "ambient_lines": ["if (!this.level().isClientSide()) goto L12;", "return null;"],
@@ -873,7 +873,7 @@ PORTED_MOBS = {
         },
     },
 }
-# The classes every mob's chain ends in: the engine's (server/mobs.cpp, src/ai, src/phys), not entered by class.
+# The classes every mob's chain ends in: the engine's (server/mobs/mobs.cpp, src/ai, src/phys), not entered by class.
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
 # What Mob itself answers where no class says otherwise.
 MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 1.0, "ambient": None,
@@ -1619,7 +1619,7 @@ inline constexpr unsigned char kFloor[] = {
             f"{'true' if young_sounds else 'false'}, {variants}, {bow[0]}, {bow[1]}, {arrow_effect}, {arrow_ticks}, "
             f"{cfloat32(arrow_fire)}, {'kNoBrain' if brain is None else brain}}},  // {short}\n")
     o.append("""
-// ---- a kind of goal: a class of net.minecraft.world.entity.ai.goal (server/goals_*.cpp has its functions).
+// ---- a kind of goal: a class of net.minecraft.world.entity.ai.goal (server/mobs/goals_*.cpp has its functions).
 """ + "".join(f"inline constexpr unsigned char kGoal{goal_id(name)} = {i};" + (f"  // (a row that never runs: {GOALS[name]['left_out']})" if "left_out" in GOALS[name] else "") + "\n"
               for i, name in enumerate(kinds)) + f"inline constexpr unsigned kGoalKinds = {len(kinds)};\n" + """
 // Goal.Flag, a bit each in its order (GoalRow::flags), and GoalRow::bits.

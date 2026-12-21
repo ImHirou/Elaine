@@ -1,0 +1,649 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// An enderman (docs/conventions/mob-ai.md, "A class's own code"), and the anger of what is neutral.
+//
+// The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
+//   NeutralMob (isAngry, isAngryAt, updatePersistentAnger, stopBeingAngry, playerDied, add / readPersistentAngerSaveData) -
+//     an interface, so no class of a mob's chain: whoever implements it keeps a NeutralOwn first in its own state;
+//   Enderman (setTarget, isBeingStaredBy, aiStep, customServerAiStep, teleport, teleportTowards,
+//     canRandomlyTeleportTo, repeatedlyTryToTeleport, hurtServer, dropCustomDeathLoot, getAmbientSound,
+//     requiresCustomPersistence, add / readAdditionalSaveData);
+//   Enderman.EndermanFreezeWhenLookedAt, EndermanLeaveBlockGoal, EndermanTakeBlockGoal, EndermanLookForPlayerGoal,
+//   ResetUniversalAngerTargetGoal;
+//   LivingEntity (isLookingAtMe, hasLineOfSight of a height, randomTeleport, checkPositionAndTeleport, and the tail of
+//     aiStep: isSensitiveToWater), Entity (teleportTo: snapTo), Mob.lookAt.
+//
+// What an enderman shows - that it is after somebody, that it was stared at, the block it carries - is the entity's
+// (entity::Cold::monster's kCreepy and kStaredAt, Cold::carried).
+//
+// What is NOT here:
+//   * a splash of water (Enderman.hurtWithCleanWater): no potion is thrown yet;
+//   * the game rules mob_griefing, universal_anger and forgive_dead_players: as they are made - on, off, on;
+//   * a world border to hold a teleport within, and what stands in the way of one that is no block (a shulker, a boat:
+//     CollisionGetter.noCollision asks the entities that can be collided with; nothing is one yet);
+//   * the stare's sound: a client plays it by itself, of the two flags it is told.
+#include <algorithm>
+#include <cmath>
+
+#include "server/mobs/goals.hpp"
+
+#include "ai/control.hpp"
+#include "item/food.hpp"
+#include "phys/mth.hpp"
+#include "server/items/loot.hpp"
+#include "server/save/tag_values.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+using world::BlockState;
+namespace entity_type = proto::gen::entity_type;
+namespace gp = proto::gen::physics;
+namespace cold = entity::cold;
+namespace attr = entity::attr;
+namespace ed = proto::gen::entity_data;
+namespace dmg = proto::gen::damage;
+
+namespace {
+
+constexpr u32 kNone = entity::kNone;
+
+// Enderman.SPEED_MODIFIER_ATTACKING: "new AttributeModifier(Identifier.withDefaultNamespace("attacking"),
+// 0.15000000596046448, ADD_VALUE)".
+constexpr std::string_view kAttacking = "minecraft:attacking";
+constexpr double kAttackingSpeed = 0.15000000596046448;
+
+struct FreezeState {
+    u64 target;  // target: the player it was after as it was last asked
+};
+// (An EndermanLookForPlayerGoal is a NearestAttackableTargetGoal: TargetGoal's functions read the fields they know.)
+struct LookForPlayerState {
+    TargetState base;
+    u64 pending;        // pendingTarget: the player who stares, for the ticks before it is after them
+    i32 aggro_time;     // aggroTime
+    i32 teleport_time;  // teleportTime
+};
+
+template <usize N>
+bool one_of(const unsigned short (&sorted)[N], u32 id) {
+    return std::binary_search(std::begin(sorted), std::end(sorted), static_cast<unsigned short>(id));
+}
+
+// Vec3.normalize: "dist < 1.0E-5f ? ZERO : new Vec3(x / dist, y / dist, z / dist)" (the float, as a double).
+void normalize(double v[3]) {
+    const double dist = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (dist < 9.999999747378752E-6) {
+        v[0] = v[1] = v[2] = 0.0;
+        return;
+    }
+    v[0] = v[0] / dist, v[1] = v[1] / dist, v[2] = v[2] / dist;
+}
+
+// Mob.rotlerp(a, b, max)
+float rotlerp(float a, float b, float max) {
+    float diff = wrap_degrees(b - a);
+    if (diff > max) diff = max;
+    if (diff < -max) diff = -max;
+    return a + diff;
+}
+
+// What a thought that moved its mob reads of it from then on (a teleport: the controls look from where it is now).
+void moved(Game::MobTick& t, const entity::Store& e) {
+    if (t.row == kNone) return;
+    t.self.x = e.x[t.row], t.self.y = e.y[t.row], t.self.z = e.z[t.row];
+    t.self.who.bottom = t.self.y;
+}
+
+}  // namespace
+
+const u16 Goals::kFreezeState = sizeof(FreezeState);
+const u16 Goals::kLookForPlayerState = sizeof(LookForPlayerState);
+static_assert(offsetof(LookForPlayerState, base) == 0);
+
+// ---------------------------------------------------------------------------- NeutralMob
+
+NeutralOwn* Game::neutral_of(ai::Mind& m) {
+    return is_a(m, mobs::kClassEnderman) ? &own<EndermanOwn>(m, mobs::kClassEnderman).anger : nullptr;
+}
+const NeutralOwn* Game::neutral_of(const ai::Mind& m) const {
+    return is_a(m, mobs::kClassEnderman) ? &own<EndermanOwn>(m, mobs::kClassEnderman).anger : nullptr;
+}
+
+// NeutralMob.isAngryAt(entity, level): "if (!canAttack(entity)) return false; if (isValidPlayerTarget(entity) &&
+// isAngryAtAllPlayers(level)) return true; return persistentAngerTarget != null && persistentAngerTarget.matches(entity)"
+// - isAngryAtAllPlayers asks the rule universal_anger, which is off. (Not whether it is angry still: whom it was
+// last angry at.)
+bool Game::angry_at(u32 row, const ai::Mind& m, u32 target) const {
+    const NeutralOwn* n = neutral_of(m);
+    if (!n || !can_attack(row, target)) return false;
+    return n->has_angry_at && ents_.uuid[target] == n->angry_at;
+}
+
+// NeutralMob.stopBeingAngry: "setLastHurtByMob(null); setPersistentAngerTarget(null); setTarget(null);
+// setPersistentAngerEndTime(-1)".
+void Game::stop_being_angry(u32 row, ai::Mind& m) {
+    NeutralOwn* n = neutral_of(m);
+    if (!n) return;
+    if (const u32 slot = ents_.slot[row]; slot < movers_.size()) {
+        entity::Vitals& v = movers_[slot].vitals;
+        v.by_mob = 0;
+        v.by_mob_tick = tick_count(row);  // setLastHurtByMob: "lastHurtByMobTimestamp = tickCount"
+    }
+    n->has_angry_at = false, n->angry_row = 0;
+    set_target(row, m, kNone);
+    n->anger_end = -1;
+}
+
+// NeutralMob.updatePersistentAnger(level, stayAngryIfTargetPresent), at the head of its class's aiStep: whom it is
+// after is whom it is angry at, for twenty to thirty-nine seconds from now (PERSISTENT_ANGER_TIME, drawn anew for
+// every tick it has a target while `stay_angry`); anger that has run out is over - unless it is after a player it
+// may be after and stays angry - and so is anger at a player who is given everything, or in a peaceful game.
+void Game::update_persistent_anger(u32 row, ai::Mind& m, bool stay_angry) {
+    NeutralOwn& n = *neutral_of(m);
+    if (LIKELY(m.target == 0 && !n.has_angry_at)) return;  // (nobody it is after, nobody it was angry at: nothing is asked)
+    const bool had = n.has_angry_at;
+    const Uuid was = n.angry_at;
+    const u64 was_row = n.angry_row;
+    // "previousTarget = getTargetUnchecked()": whom it is after, whether or not it still may be.
+    const u32 previous = m.target ? ents_.resolve(m.target) : kNone;
+    if (previous != kNone && living(previous) && dead_or_dying(previous) && had && ents_.uuid[previous] == was &&
+        previous >= players_.size() && entity_type::kInfo[ents_.type[previous]].mob) {  // "previousTarget instanceof Mob"
+        stop_being_angry(row, m);
+        return;
+    }
+    const u32 target = target_of(row, m);
+    if (target != kNone) {
+        const bool another = !had || !(ents_.uuid[target] == was);
+        if (another) n.angry_at = ents_.uuid[target], n.angry_row = ents_.handle(target), n.has_angry_at = true;
+        // startPersistentAngerTimer: "setTimeToRemainAngry(PERSISTENT_ANGER_TIME.sample(random))" -
+        // TimeUtil.rangeOfSeconds(20, 39): UniformInt.of(400, 780), "random.nextInt(max - min + 1) + min".
+        if (another || stay_angry) n.anger_end = static_cast<i64>(time_) + 400 + static_cast<i64>(random_int(381));
+    }
+    const auto valid_player = [&](u32 who) {  // NeutralMob.isValidPlayerTarget
+        return who < players_.size() && !players_[who].instabuild() && !players_[who].spectator() &&
+               difficulty_ != Difficulty::kPeaceful;
+    };
+    // isAngry: "endTime > 0 && endTime - level().getGameTime() > 0"
+    const bool angry = n.anger_end > 0 && n.anger_end - static_cast<i64>(time_) > 0;
+    if (had && !angry && !(target != kNone && valid_player(target) && stay_angry)) stop_being_angry(row, m);
+    // "EntityReference.getLivingEntity(persistentAngerTarget, level)", of whom it was angry at as this began: a player
+    // by the UUID - one who left and came back is the one - of what is in this level.
+    if (!had) return;
+    u32 whom = was_row ? ents_.resolve(was_row) : kNone;
+    if (whom == kNone || !(ents_.uuid[whom] == was)) {
+        whom = kNone;
+        for (u32 pi = 0; pi < players_.size() && whom == kNone; ++pi)
+            if (ents_.uuid[pi] == was && !(ents_.flags[pi] & entity::flag::kGone)) whom = pi;
+    }
+    if (whom != kNone && whom < players_.size() &&
+        (players_[whom].instabuild() || players_[whom].spectator() || difficulty_ == Difficulty::kPeaceful))
+        stop_being_angry(row, m);
+}
+
+// ServerPlayer.tellNeutralMobsThatIDied: "level().getEntitiesOfClass(Mob.class, new AABB(blockPosition()).inflate(32.0,
+// 10.0, 32.0), EntitySelector.NO_SPECTATORS).stream().filter(mob -> mob instanceof NeutralMob).forEach(mob ->
+// mob.playerDied(level, this))" - and playerDied, while the rule forgive_dead_players is on (as it is made): what was
+// angry at that player is angry no more.
+void Game::forgive_dead_player(u32 pi) {
+    static constexpr unsigned short kNeutral[] = {entity_type::kEnderman};
+    if (LIKELY(count_of_types(kNeutral) == 0)) return;
+    const double bx = std::floor(ents_.x[pi]), by = std::floor(ents_.y[pi]), bz = std::floor(ents_.z[pi]);
+    const world::Aabb area{{bx - 32.0, by - 10.0, bz - 32.0}, {bx + 1.0 + 32.0, by + 1.0 + 10.0, bz + 1.0 + 32.0}};
+    const Uuid who = ents_.uuid[pi];
+    const auto look = [&](u32 slot) {
+        const u32 row = ents_.by_slot(slot);
+        ai::Mind* m = mind_of(slot);
+        if (row == kNone || !m) return;
+        const NeutralOwn* n = neutral_of(*m);
+        if (!n || !n->has_angry_at || !(n->angry_at == who) || !world::intersects(area, box_of(row))) return;
+        stop_being_angry(row, *m);
+    };
+    const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
+    const i32 x0 = push_cell_of(area.min[0] - reach), z0 = push_cell_of(area.min[2] - reach);
+    const i32 x1 = push_cell_of(area.max[0] + reach), z1 = push_cell_of(area.max[2] + reach);
+    push_grid_.for_each(x0, z0, x1, z1, look);
+    still_grid_.for_each(x0, z0, x1, z1, look);
+}
+
+// ---------------------------------------------------------------------------- what every mob may ask
+
+// Mob.isPersistenceRequired or requiresCustomPersistence: an enderman that carries a block is not taken for being
+// far from everybody, and is none of those a place has enough of.
+bool Game::persistent(u32 row) const {
+    const entity::Cold* c = ents_.cold(row);
+    return c && ((c->bits & cold::kPersistent) || c->carried != 0);
+}
+
+// Entity.teleportTo(x, y, z), of a mob: "snapTo(x, y, z, getYRot(), getXRot())" - there at once, turned and moving as
+// it was, and its last place is this one too (setOldPosAndRot).
+void Game::snap_mob(u32 row, double x, double y, double z) {
+    ents_.x[row] = x, ents_.y[row] = y, ents_.z[row] = z;
+    ents_.flags[row] |= entity::flag::kMoved;
+    const u32 slot = ents_.slot[row];
+    wake(slot);
+    const PoseSize size = size_of(row);
+    wake_touching(world::entity_box(x, y, z, size.width, size.height), slot);
+    if (slot < movers_.size()) {
+        const Mover& mv = movers_[slot];
+        if (mv.in_grid) move_in_push_grid(slot, x, z);
+        if (mv.in_still_grid) move_in_still_grid(slot, x, z);
+    }
+}
+
+// The tail of LivingEntity.aiStep: "if (isSensitiveToWater() && isInWaterOrRain()) hurtServer(level,
+// damageSources().drown(), 1.0f)" - Entity.isInRain: where its feet are, or the top of its box.
+void Game::water_hurts(u32 row) {
+    const u32 slot = ents_.slot[row];
+    bool wet = movers_[slot].body.in_water;
+    if (!wet && UNLIKELY(raining())) {
+        const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+        const BlockPos feet{floor_int(x), floor_int(y), floor_int(z)};
+        wet = raining_at(feet) || raining_at({feet.x, floor_int(y + static_cast<double>(size_of(row).height)), feet.z});
+    }
+    if (wet) hurt(row, entity::damage_of(dmg::kDrown), 1.0f);
+}
+
+// ---------------------------------------------------------------------------- an enderman
+
+// Enderman.setTarget(target), behind Mob's: with none, it is at ease - "targetChangeTime = 0", neither creepy nor
+// stared at, no faster; with one - whether or not Mob took it for a target - "targetChangeTime = tickCount", it is
+// creepy, and faster by 0.15.
+void Game::enderman_set_target(u32 row, ai::Mind& m, bool some) {
+    EndermanOwn& o = own<EndermanOwn>(m, mobs::kClassEnderman);
+    const u32 slot = ents_.slot[row];
+    if (!some) {
+        o.target_change_time = 0;
+        ents_.set_monster(row, cold::kCreepy, false, ed::enderman::kCreepy);
+        ents_.set_monster(row, cold::kStaredAt, false, ed::enderman::kStaredAt);
+        if (UNLIKELY(ents_.attrs.has_modifier(slot, attr::kMovementSpeed, kAttacking)))
+            change_attribute(row, attr::kMovementSpeed,
+                             [](entity::Attributes& a, u32 s) { a.remove_modifier(s, attr::kMovementSpeed, kAttacking); });
+        return;
+    }
+    o.target_change_time = tick_count(row);
+    ents_.set_monster(row, cold::kCreepy, true, ed::enderman::kCreepy);
+    if (!ents_.attrs.has_modifier(slot, attr::kMovementSpeed, kAttacking))
+        change_attribute(row, attr::kMovementSpeed, [](entity::Attributes& a, u32 s) {
+            a.add_modifier(s, attr::kMovementSpeed, entity::make_modifier(kAttacking, kAttackingSpeed, attr::kAddValue), false);
+        });
+}
+
+// Enderman.isBeingStaredBy(player): one with nothing on its head that hides a gaze (#gaze_disguise_equipment: a
+// carved pumpkin) whose look - LivingEntity.isLookingAtMe(player, 0.025, true, false, getEyeY()) - is within a cone
+// about the enderman's eyes that narrows with the distance, with no block's collision shape between the two pairs of
+// eyes (hasLineOfSight(this, COLLIDER, NONE, gazeHeight): and not further than 128).
+bool Game::stared_at_by(u32 row, u32 pi) const {
+    if (const ItemStack& head = equipment(pi, item::equip::kHead);
+        UNLIKELY(!head.empty()) && one_of(mobs::kGazeDisguise, head.item()))
+        return false;
+    // Entity.calculateViewVector(getViewXRot(1), getViewYRot(1)): a living entity's is by its head.
+    const float x_rot = ents_.pitch[pi] * 0.017453292f, y_rot = -ents_.head_yaw[pi] * 0.017453292f;
+    const float y_cos = phys::mth_cos(static_cast<double>(y_rot)), y_sin = phys::mth_sin(static_cast<double>(y_rot));
+    const float x_cos = phys::mth_cos(static_cast<double>(x_rot)), x_sin = phys::mth_sin(static_cast<double>(x_rot));
+    double look[3] = {static_cast<double>(y_sin * x_cos), static_cast<double>(-x_sin), static_cast<double>(y_cos * x_cos)};
+    normalize(look);
+    const double gaze = ents_.y[row] + static_cast<double>(size_of(row).eyes);
+    const double from[3] = {ents_.x[pi], eye_y(pi), ents_.z[pi]};
+    const double to[3] = {ents_.x[row], gaze, ents_.z[row]};
+    double dir[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+    const double dist = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    normalize(dir);
+    const double dot = look[0] * dir[0] + look[1] * dir[1] + look[2] * dir[2];
+    if (!(dot > 1.0 - 0.025 / dist)) return false;
+    if (dist > 128.0) return false;
+    return !world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
+}
+
+// Enderman.teleport(x, y, z): LivingEntity.randomTeleport(x, y, z, true, #enderman_does_not_teleport_to) - down from
+// there to the first block that can be stood on (#entities_can_teleport_to), and onto it if that is none of the tag,
+// its body fits in with no liquid and none of the tag in it, and what it would stand on holds no water
+// (canRandomlyTeleportTo) - then the trail from where it was, and the sound, twice, where it is. True: it went.
+bool Game::enderman_teleport_to(u32 slot, double x, double y, double z) {
+    constexpr u8 kEventTeleport = 46;          // EntityEvent.TELEPORT
+    constexpr u32 kLevelEventTeleport = 2018;  // "level.levelEvent(2018, oldBlockPos, packedDiff)"
+    const u32 row = ents_.by_slot(slot);
+    if (row == kNone) return false;
+    const double x0 = ents_.x[row], y0 = ents_.y[row], z0 = ents_.z[row];
+    // (BlockPos.containing of a place a tag may have put it at: floor_int saturates, and a chunk that far is not there.)
+    const i32 bx = floor_int(x), bz = floor_int(z);
+    if (!world_.find(bx >> 4, bz >> 4)) return false;  // "level.hasChunkAt(pos)"
+    BlockState onto = world::kAir;
+    bool found = false;
+    for (i32 by = floor_int(y); by > world_.min_y(); y = y - 1.0) {
+        --by;
+        onto = world_.block(bx, by, bz);
+        if (item::teleports_onto(world::block_of(onto))) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) return false;
+    // checkPositionAndTeleport
+    if (one_of(mobs::kEndermanDoesNotTeleportTo, world::block_of(onto))) return false;
+    const PoseSize size = size_of(row);
+    const world::Aabb box = world::entity_box(x, y, z, size.width, size.height);
+    if (!world::no_collision(world_, box)) return false;
+    // "level.containsAnyLiquid(aabb)", and "level.findBlocksIn(aabb).filterState(isInvalidPosition).anyMatched()".
+    for (i32 cy = floor_int(box.min[1]); cy <= floor_int(box.max[1]); ++cy)
+        for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]); ++cz)
+            for (i32 cx = floor_int(box.min[0]); cx <= floor_int(box.max[0]); ++cx) {
+                const BlockState in = world_.block(cx, cy, cz);
+                if (world::fluid_of(in) != 0 || one_of(mobs::kEndermanDoesNotTeleportTo, world::block_of(in))) return false;
+            }
+    // Enderman.canRandomlyTeleportTo: "!level().getBlockState(BlockPos.containing(x, y, z).below()).getFluidState().is(WATER)"
+    if (world::holds_water(world_.block(bx, floor_int(y) - 1, bz))) return false;
+    snap_mob(row, x, y, z);
+    entity_event(row, kEventTeleport);  // "if (showParticles) level.broadcastEntityEvent(this, 46)"
+    if (ai::Mind* m = mind_of(slot)) ai::nav_stop(m->nav, path_pool_);  // "pathfinderMob.getNavigation().stop()"
+    if (const entity::Cold* c = ents_.cold(row); c && (c->bits & cold::kSilent)) return true;
+    // BlockUtil.clampedPackDifferenceInPosition(oldBlockPos, blockPosition(), 127, 127, 127)
+    const BlockPos origin{floor_int(x0), floor_int(y0), floor_int(z0)};
+    const auto packed = [](i32 from, i32 to) { return (std::clamp(to - from, -127, 127) + 127) & 255; };
+    level_event(kLevelEventTeleport, origin,
+                packed(origin.x, floor_int(x)) << 16 | packed(origin.y, floor_int(y)) << 8 | packed(origin.z, floor_int(z)));
+    // "level.playSound(null, xo, yo, zo, ENDERMAN_TELEPORT, getSoundSource(), 1.0f, 1.0f); playSound(ENDERMAN_TELEPORT,
+    // 1.0f, 1.0f)" - and xo, yo, zo are where it is now (snapTo: setOldPosAndRot): both are heard there.
+    for (u32 i = 0; i < 2; ++i)
+        play_sound(gen::sound::kEntityEndermanTeleport, gp::kEntity[entity_type::kEnderman].sound_source, x, y, z, 1.0f, 1.0f);
+    return true;
+}
+
+// Enderman.teleport(): to somewhere within 32 blocks, if it lives.
+bool Game::enderman_teleport(u32 slot) {
+    const u32 row = ents_.by_slot(slot);
+    if (row == kNone || !(health(row) > 0.0f)) return false;  // isAlive
+    const double x = ents_.x[row] + (random_double() - 0.5) * 64.0;
+    const double y = ents_.y[row] + static_cast<double>(static_cast<i32>(random_int(64)) - 32);
+    const double z = ents_.z[row] + (random_double() - 0.5) * 64.0;
+    return enderman_teleport_to(slot, x, y, z);
+}
+
+// Enderman.teleportTowards(entity): sixteen blocks nearer its eyes, off by up to four.
+bool Game::enderman_teleport_towards(u32 slot, u32 target) {
+    const u32 row = ents_.by_slot(slot);
+    if (row == kNone) return false;
+    const PoseSize size = size_of(row);
+    const double eye = target < players_.size() ? eye_y(target) : ents_.y[target] + static_cast<double>(size_of(target).eyes);
+    // "new Vec3(getX() - entity.getX(), getY(0.5) - entity.getEyeY(), getZ() - entity.getZ()).normalize()"
+    double dir[3] = {ents_.x[row] - ents_.x[target], ents_.y[row] + static_cast<double>(size.height) * 0.5 - eye,
+                     ents_.z[row] - ents_.z[target]};
+    normalize(dir);
+    const double x = ents_.x[row] + (random_double() - 0.5) * 8.0 - dir[0] * 16.0;
+    const double y = ents_.y[row] + static_cast<double>(static_cast<i32>(random_int(16)) - 8) - dir[1] * 16.0;
+    const double z = ents_.z[row] + (random_double() - 0.5) * 8.0 - dir[2] * 16.0;
+    return enderman_teleport_to(slot, x, y, z);
+}
+
+// Enderman.repeatedlyTryToTeleport: sixty-four tries at somewhere.
+void Game::enderman_dodge(u32 slot) {
+    for (u32 i = 0; i < 64; ++i)
+        if (enderman_teleport(slot)) return;
+}
+
+// Enderman.customServerAiStep: by day, under the sky, one that has had no target set for six hundred of its ticks
+// forgets whom it was after and is elsewhere - by a draw the light makes likelier.
+void Game::enderman_step(MobTick& t) {
+    // (A goal of this thought that set its target made it faster, or took that back - Enderman.setTarget -, and the
+    // move control behind this asks its speed: as it is now.)
+    t.self.movement_speed = ents_.attrs.value(t.slot, attr::kMovementSpeed);
+    if (!bright_outside()) return;
+    const EndermanOwn& o = own<EndermanOwn>(t.mind, mobs::kClassEnderman);
+    if (tick_count(t.row) < o.target_change_time + 600) return;
+    const float br = brightness_of(t.row);
+    if (!(br > 0.5f)) return;
+    if (!sees_sky({floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)})) return;
+    if (!(random_float() * 30.0f < (br - 0.4f) * 2.0f)) return;
+    set_target(t.row, t.mind, kNone);
+    enderman_teleport(t.slot);
+    moved(t, ents_);
+}
+
+// Enderman.hurtServer: what flies does not hit it - it is elsewhere, by sixty-four tries - and what hurt it that was
+// nobody's doing sends it somewhere nine times in ten.
+bool Game::enderman_hurt(u32 row, const DamageSource& source, float damage) {
+    if (invulnerable_to_base(row, source) || immune_to(row, source)) return false;  // isInvulnerableTo
+    const u32 slot = ents_.slot[row];
+    // (An AbstractThrownPotion - hurtWithCleanWater - there is none of.)
+    if (source.is(dmg::kTagIsProjectile)) {  // "&& !isPassenger()": nothing rides
+        enderman_dodge(slot);
+        return false;
+    }
+    const bool result = hurt_living(row, source, damage);
+    // "if (!(source.getEntity() instanceof LivingEntity) && random.nextInt(10) != 0) teleport()"
+    const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    if (!(by != kNone && living(by)) && random_int(10) != 0) enderman_teleport(slot);
+    return result;
+}
+
+// Enderman.dropCustomDeathLoot, behind Mob's: what the block it carries gives to a diamond axe with silk touch
+// (VanillaEnchantmentProviders.ENDERMAN_LOOT_DROP: "minecraft:single", silk_touch 1) - each stack where it stood.
+void Game::enderman_drops(u32 row) {
+    const BlockState carried = static_cast<BlockState>(ents_.carried(row));
+    if (carried == world::kAir) return;
+    ItemStack tool(gen::item::kDiamondAxe, 1);
+    loot::enchant_stack(tool, gen::reg::enchantment::kSilkTouch, 1);
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    std::vector<ItemStack> drops;
+    block_drops(carried, {floor_int(x), floor_int(y), floor_int(z)}, tool, true, drops);
+    for (ItemStack& stack : drops) spawn_item(std::move(stack), x, y, z, 10);  // spawnAtLocation: setDefaultPickUpDelay
+}
+
+// ---------------------------------------------------------------------------- Enderman.EndermanFreezeWhenLookedAt
+
+// It stands - MOVE and JUMP are its own - for as long as the player it is after stares at it from within sixteen blocks.
+bool Goals::freeze_can_use(T& t, const Row&, void* state) {
+    FreezeState& s = *static_cast<FreezeState*>(state);
+    Game& g = t.g;
+    const u32 target = g.target_of(t.row, t.mind);
+    s.target = target == kNone ? 0 : g.ents_.handle(target);
+    if (target == kNone || target >= g.players_.size()) return false;  // "target instanceof Player"
+    const double dx = g.ents_.x[target] - t.self.x, dy = g.ents_.y[target] - t.self.y, dz = g.ents_.z[target] - t.self.z;
+    if (dx * dx + dy * dy + dz * dz > 256.0) return false;
+    return g.stared_at_by(t.row, target);
+}
+
+void Goals::freeze_start(T& t, const Row&, void*) { ai::nav_stop(t.mind.nav, t.env.pool); }
+
+void Goals::freeze_tick(T& t, const Row&, void* state) {
+    Game& g = t.g;
+    const u64 whom = static_cast<const FreezeState*>(state)->target;
+    const u32 target = whom ? g.ents_.resolve(whom) : kNone;
+    if (target == kNone || target >= g.players_.size()) return;
+    // "enderman.getLookControl().setLookAt(target.getX(), target.getEyeY(), target.getZ())"
+    ai::set_look_at(t.mind, t.self, g.ents_.x[target], g.eye_y(target), g.ents_.z[target]);
+}
+
+// ---------------------------------------------------------------------------- EndermanLeaveBlockGoal, EndermanTakeBlockGoal
+
+// One look in a thousand of one that carries a block (the rule mob_griefing is as it is made: on) - and in the tick
+// it starts in it tries one place beside it: air over what is no air, no bedrock and a whole block, where the block
+// may be and nothing else stands.
+bool Goals::leave_block_can_use(T& t, const Row&, void*) {
+    if (LIKELY(t.g.ents_.carried(t.row) == 0)) return false;
+    return t.next_int(static_cast<u32>(ai::reduced_tick_delay(2000))) == 0;
+}
+
+void Goals::leave_block_tick(T& t, const Row&, void*) {
+    Game& g = t.g;
+    const u32 slot = t.slot;
+    const i32 xt = floor_int(t.self.x - 1.0 + t.next_double() * 2.0);
+    const i32 yt = floor_int(t.self.y + t.next_double() * 2.0);
+    const i32 zt = floor_int(t.self.z - 1.0 + t.next_double() * 2.0);
+    const BlockPos pos{xt, yt, zt};
+    const BlockState there = g.world_.block(pos.x, pos.y, pos.z);
+    const BlockState below = g.world_.block(pos.x, pos.y - 1, pos.z);
+    BlockState carried = static_cast<BlockState>(g.ents_.carried(t.row));
+    if (carried == world::kAir) return;
+    carried = g.update_from_neighbour_shapes(carried, pos);  // Block.updateFromNeighbourShapes(carried, level, pos)
+    // canPlaceBlock: "targetState.isAir() && !belowState.isAir() && !belowState.is(Blocks.BEDROCK) &&
+    // belowState.isCollisionShapeFullBlock(level, below) && carried.canSurvive(level, pos) && level.getEntities(enderman,
+    // AABB.unitCubeFromLowerCorner(Vec3.atLowerCornerOf(pos))).isEmpty()"
+    if (!world::is_air(there) || world::is_air(below) || world::block_of(below) == world::block_of(gen::block::kBedrock)) return;
+    if ((gp::kState[below] & gp::kShapeMask) != gp::kShapeCube || world::is_air(carried) || !g.can_survive(carried, pos)) return;
+    g.entities_touching({{static_cast<double>(xt), static_cast<double>(yt), static_cast<double>(zt)},
+                         {static_cast<double>(xt) + 1.0, static_cast<double>(yt) + 1.0, static_cast<double>(zt) + 1.0}},
+                        false);
+    for (const u32 other : g.geyser_rows_)
+        if (other != t.row) return;
+    g.set_block(pos, carried);  // setBlockAndUpdate
+    if ((t.row = g.ents_.by_slot(slot)) == kNone) return;
+    g.ents_.set_carried(t.row, 0);
+}
+
+// One look in ten of one that carries nothing - and in the tick it starts in it looks at one block near it, and
+// takes it up if it is one it holds (#enderman_holdable) and nothing is in the way from the middle of its column.
+bool Goals::take_block_can_use(T& t, const Row&, void*) {
+    if (t.g.ents_.carried(t.row) != 0) return false;
+    return t.next_int(static_cast<u32>(ai::reduced_tick_delay(20))) == 0;
+}
+
+void Goals::take_block_tick(T& t, const Row&, void*) {
+    Game& g = t.g;
+    const u32 slot = t.slot;
+    const i32 xt = floor_int(t.self.x - 2.0 + t.next_double() * 4.0);
+    const i32 yt = floor_int(t.self.y + t.next_double() * 3.0);
+    const i32 zt = floor_int(t.self.z - 2.0 + t.next_double() * 4.0);
+    const BlockState state = g.world_.block(xt, yt, zt);
+    // "level.clip(new ClipContext(from, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, enderman))": a look
+    // that meets nothing ends in the block it was aimed at.
+    const double from[3] = {static_cast<double>(floor_int(t.self.x)) + 0.5, static_cast<double>(yt) + 0.5,
+                            static_cast<double>(floor_int(t.self.z)) + 0.5};
+    const double to[3] = {static_cast<double>(xt) + 0.5, static_cast<double>(yt) + 0.5, static_cast<double>(zt) + 0.5};
+    const world::ClipHit hit = world::clip(g.world_, from, to, world::ClipBlock::kOutline, world::ClipFluid::kNone);
+    const bool reachable = !hit.hit || (hit.x == xt && hit.y == yt && hit.z == zt);
+    if (!one_of(mobs::kEndermanHoldable, world::block_of(state)) || !reachable) return;
+    // "level.removeBlock(pos, false)": what its fluid leaves - none of these holds one.
+    g.set_block({xt, yt, zt}, world::kAir);
+    if ((t.row = g.ents_.by_slot(slot)) == kNone) return;
+    g.ents_.set_carried(t.row, world::block_info(world::block_of(state)).default_state);
+}
+
+// ---------------------------------------------------------------------------- EndermanLookForPlayerGoal
+
+// isAngerInducing: "enderman.isBeingStaredBy((Player) target) || enderman.isAngryAt(target, level)" (and
+// "!enderman.hasIndirectPassenger(target)": nothing rides).
+bool Goals::anger_inducing(const T& t, u32 pi) { return t.g.stared_at_by(t.row, pi) || t.g.angry_at(t.row, t.mind, pi); }
+
+// Every look: the nearest player it may attack and sees, within its follow range, who stares at it or whom it is
+// angry at ("startAggroTargetConditions.range(getFollowDistance())": forCombat, with the selector).
+bool Goals::look_for_player_can_use(T& t, const Row&, void* state) {
+    LookForPlayerState& s = *static_cast<LookForPlayerState*>(state);
+    Game& g = t.g;
+    Game::Targeting how;
+    how.combat = true;
+    how.range = g.ents_.attrs.value(t.slot, attr::kFollowRange);
+    const double within = how.range * how.range;
+    const u32 found = g.nearest_player(t, how, t.self.x, t.self.y, t.self.z, [&](u32 pi) {
+        // (Who is further than the range is nobody's target: asked before the look is worked out.)
+        const double dx = g.ents_.x[pi] - t.self.x, dy = g.ents_.y[pi] - t.self.y, dz = g.ents_.z[pi] - t.self.z;
+        return dx * dx + dy * dy + dz * dz <= within && anger_inducing(t, pi);
+    });
+    s.pending = found == kNone ? 0 : g.ents_.handle(found);
+    return found != kNone;
+}
+
+void Goals::look_for_player_start(T& t, const Row&, void* state) {
+    LookForPlayerState& s = *static_cast<LookForPlayerState*>(state);
+    s.aggro_time = ai::adjusted_tick_delay(5, false);
+    s.teleport_time = 0;
+    t.g.ents_.set_monster(t.row, cold::kStaredAt, true, ed::enderman::kStaredAt);  // setBeingStaredAt
+}
+
+void Goals::look_for_player_stop(T& t, const Row& row, void* state) {
+    static_cast<LookForPlayerState*>(state)->pending = 0;
+    target_stop(t, row, state);  // "super.stop()": TargetGoal's
+}
+
+bool Goals::look_for_player_can_continue(T& t, const Row& row, void* state) {
+    LookForPlayerState& s = *static_cast<LookForPlayerState*>(state);
+    Game& g = t.g;
+    if (s.pending) {
+        const u32 pi = g.ents_.resolve(s.pending);
+        if (pi == kNone || pi >= g.players_.size() || !anger_inducing(t, pi)) return false;
+        // "enderman.lookAt(pendingTarget, 10.0f, 10.0f)" - Mob.lookAt: it turns itself, by ten degrees at the most.
+        const double xd = g.ents_.x[pi] - t.self.x, zd = g.ents_.z[pi] - t.self.z;
+        const double yd = g.eye_y(pi) - t.self.eye_y();
+        const double sd = std::sqrt(xd * xd + zd * zd);
+        const float y_rot = static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f;
+        const float x_rot = static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875));
+        t.self.pitch = rotlerp(t.self.pitch, x_rot, 10.0f);
+        t.self.yaw = rotlerp(t.self.yaw, y_rot, 10.0f);
+        return true;
+    }
+    if (const u32 target = s.base.target ? g.ents_.resolve(s.base.target) : kNone; target != kNone) {
+        // "continueAggroTargetConditions.test(level, enderman, target)": forCombat().ignoreLineOfSight(), of any range.
+        Game::Targeting how;
+        how.combat = true, how.line_of_sight = false;
+        if (g.can_target(t, target, how)) return true;
+    }
+    return target_can_continue(t, row, state);
+}
+
+void Goals::look_for_player_tick(T& t, const Row& row, void* state) {
+    LookForPlayerState& s = *static_cast<LookForPlayerState*>(state);
+    Game& g = t.g;
+    if (g.target_of(t.row, t.mind) == kNone) s.base.target = 0;  // "super.setTarget(null)"
+    if (s.pending) {
+        if (--s.aggro_time <= 0) {
+            s.base.target = s.pending;
+            s.pending = 0;
+            nearest_target_start(t, row, state);  // "super.start()": the mob's target, from now
+        }
+        return;
+    }
+    const u32 target = s.base.target ? g.ents_.resolve(s.base.target) : kNone;
+    if (target == kNone || target >= g.players_.size()) return;
+    const double dx = g.ents_.x[target] - t.self.x, dy = g.ents_.y[target] - t.self.y, dz = g.ents_.z[target] - t.self.z;
+    const double far = dx * dx + dy * dy + dz * dz;
+    if (g.stared_at_by(t.row, target)) {
+        // Stared at from within four blocks, it is elsewhere.
+        if (far < 16.0) g.enderman_teleport(t.slot);
+        s.teleport_time = 0;
+    } else if (far > 256.0 && s.teleport_time++ >= ai::adjusted_tick_delay(30, false) &&
+               g.enderman_teleport_towards(t.slot, target)) {
+        // ...and further than sixteen from one that does not look, after fifteen looks it comes nearer.
+        s.teleport_time = 0;
+    }
+    moved(t, g.ents_);
+}
+
+// ResetUniversalAngerTargetGoal.canUse: "getGameRules().get(GameRules.UNIVERSAL_ANGER) && wasHurtByPlayer()" - the
+// rule is as it is made, off.
+bool Goals::reset_anger_can_use(T&, const Row&, void*) { return false; }
+
+// ---------------------------------------------------------------------------- what is kept
+
+// Enderman.addAdditionalSaveData: "carriedBlockState" where it carries one, and NeutralMob.addPersistentAngerSaveData:
+// "anger_end_time", and "angry_at" where it is angry at somebody. `all`: every key (what `/data get` shows); else what
+// a chunk needs to make it again - a time of -1 is what one read without the key has.
+void Game::write_enderman_tag(u32 row, const ai::Mind& m, nbt::Writer& w, bool all) const {
+    if (const u32 carried = ents_.carried(row); carried != 0)
+        put_block_state(w, "carriedBlockState", static_cast<BlockState>(carried));
+    const NeutralOwn& n = *neutral_of(m);
+    if (all || n.anger_end != -1) w.put_long("anger_end_time", n.anger_end);
+    if (n.has_angry_at) put_uuid(w, "angry_at", n.angry_at);
+}
+
+// Enderman.readAdditionalSaveData, once the entity is what its tag says (the block it carries is Cold's already):
+// NeutralMob.readPersistentAngerSaveData - "anger_end_time", else the old "AngerTime" from now, else -1; whom it is
+// angry at, and "setTarget(EntityReference.getLivingEntity(getPersistentAngerTarget(), level))": that one, if it is
+// here - a player first.
+void Game::enderman_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
+    NeutralOwn& n = *neutral_of(m);
+    n.anger_end = tag.has_anger_end    ? tag.anger_end
+                  : tag.has_anger_time ? static_cast<i64>(time_) + static_cast<i64>(tag.anger_time)
+                                       : -1;
+    n.has_angry_at = tag.has_angry_at, n.angry_at = tag.angry_at, n.angry_row = 0;
+    if (ents_.carried(row) != 0) ents_.dirty[row] |= 1u << ed::enderman::kCarryState;
+    u32 whom = kNone;
+    if (tag.has_angry_at)
+        for (u32 other = 0; other < ents_.size() && whom == kNone; ++other)
+            if (ents_.uuid[other] == tag.angry_at && other != row && living(other)) whom = other;
+    if (whom != kNone) n.angry_row = ents_.handle(whom);
+    set_target(row, m, whom);
+}
+
+}  // namespace server

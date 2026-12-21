@@ -17,7 +17,7 @@
 //   per light section sky, then block: u8 0 absent | 1 no array (u8 value) | 2 folded (u8 value)
 //                     | 3 (2048 bytes). What is saved is the layer as it is, empty ones included:
 //                     a chunk comes back with the light it left with
-//   u32 n + bytes     block entities: the game's records (server/persist.cpp)
+//   u32 n + bytes     block entities: the game's records (server/save/persist.cpp)
 //   u32 n + bytes     entities: the same
 //   u32 n + bytes     what an import kept and nobody reads (world/anvil.hpp)
 //   u32 n + bytes     its scheduled ticks (world/ticks.hpp), as delays from the moment it is saved
@@ -42,7 +42,7 @@
 namespace world {
 
 // What is kept with a chunk as bytes of somebody else's making: the game's two parts
-// (server/persist.cpp), and the chunk's scheduled ticks, of its blocks and of its fluids - which
+// (server/save/persist.cpp), and the chunk's scheduled ticks, of its blocks and of its fluids - which
 // Dimension::save writes itself.
 struct ChunkParts {
     std::span<const u8> block_entities = {}, entities = {}, ticks = {}, fluid_ticks = {};

@@ -1010,7 +1010,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         console("gamerule minecraft:mob_griefing true")
         idle(2)
 
-    # ---- what grows by itself (server/growers.cpp). Both servers have the rule: what is compared tick by tick is
+    # ---- what grows by itself (server/blocks/growers.cpp). Both servers have the rule: what is compared tick by tick is
     # compared in a game without random ticks, and what grows is compared by what comes of it. What is drawn
     # where a hand is at work - the age of a head that is planted, how many berries, how far bone meal goes -
     # is left out by naming the places that are no chance (`about`).
@@ -1155,7 +1155,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-4, -2, 1), at(5, -1, 5), "minecraft:dirt"), console("kill @e[type=minecraft:item]")))
         speed(rest_speed)
 
-    # ---- trees in the live world (server/trees.cpp): leaves and their log, saplings, the mangrove's propagule. Which
+    # ---- trees in the live world (server/blocks/trees.cpp): leaves and their log, saplings, the mangrove's propagule. Which
     # tree a sapling grows into, and after how much bone meal, is drawn: what is compared of a tree is that the
     # block over its sapling is its trunk - the tree itself is world generation's, and held to the jar there.
     section("trees")
@@ -1231,7 +1231,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         clear()
         speed(rest_speed)
 
-    # ---- bone meal on the blocks that have their own way with it (server/bone_meal.cpp). What is a feature - grass and
+    # ---- bone meal on the blocks that have their own way with it (server/blocks/bone_meal.cpp). What is a feature - grass and
     # flowers on grass, the nether's plants on nylium, a patch of moss - is drawn: of those the places that are no
     # chance are compared, and the rest by counting what the two recordings hold (see docs/status.md).
     section("meal")
@@ -1307,7 +1307,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
             clear()
         speed(rest_speed)
 
-    # ---- flower pots (server/pots.cpp), and the roots a hand hangs.
+    # ---- flower pots (server/blocks/pots.cpp), and the roots a hand hangs.
     section("pots")
     if console and wanted():
         at = place(45)
@@ -1339,7 +1339,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- of the sea (server/water_plants.cpp): corals that die out of water - when is drawn, so a step waits for
+    # ---- of the sea (server/blocks/water_plants.cpp): corals that die out of water - when is drawn, so a step waits for
     # it - seagrass, sea pickles, and bone meal on each and on the ground under water.
     section("sea")
     if console and wanted():
@@ -1397,7 +1397,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-6, -1, 1), at(6, -1, 5), "minecraft:dirt"), console("kill @e[type=minecraft:item]")))
         speed(rest_speed)
 
-    # ---- columns of bubbles (server/fluids.cpp): tick by tick - a second until the water over soul sand is one,
+    # ---- columns of bubbles (server/blocks/fluids.cpp): tick by tick - a second until the water over soul sand is one,
     # five ticks until it is what a new block under it makes it - and an item that one carries.
     section("bubbles")
     if console and wanted():
@@ -1429,7 +1429,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-6, 0, 1), at(6, 0, 9), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- frosted ice (server/ice.cpp): when it is an age older is drawn, so the steps wait for the water it ends as;
+    # ---- frosted ice (server/blocks/ice.cpp): when it is an age older is drawn, so the steps wait for the water it ends as;
     # what a change beside it does at once is compared tick by tick.
     section("ice")
     if console and wanted():
@@ -1452,7 +1452,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (fill(at(-6, 0, 1), at(6, 0, 9), "minecraft:grass_block"), fill(at(-6, -1, 1), at(6, -1, 9), "minecraft:dirt")))
         speed(rest_speed)
 
-    # ---- a conduit (server/conduits.cpp): it looks around every fortieth tick of the game - which tick that is
+    # ---- a conduit (server/blocks/conduits.cpp): it looks around every fortieth tick of the game - which tick that is
     # is the server's - so a step runs eighty and what is compared is what was heard of it in them: that it woke,
     # that it hit its prey twice, that it went to sleep. (Its hum is left out: _normalise.)
     section("conduit")
@@ -1490,7 +1490,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-4, 1, 2), at(4, 9, 10), "minecraft:air")))
         speed(rest_speed)
 
-    # ---- what lies on a block, hangs from one or clings to one (server/attached.cpp).
+    # ---- what lies on a block, hangs from one or clings to one (server/blocks/attached.cpp).
     section("attached")
     if console and wanted():
         at = place(50)
@@ -1551,7 +1551,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- candles, and a candle on a cake (server/candles.cpp).
+    # ---- candles, and a candle on a cake (server/blocks/candles.cpp).
     section("candles")
     if console and wanted():
         at = place(51)
@@ -1582,7 +1582,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- what answers a click (server/clicked.cpp). (The dragon's egg goes where chance takes it: not here.)
+    # ---- what answers a click (server/blocks/clicked.cpp). (The dragon's egg goes where chance takes it: not here.)
     section("clicked")
     if console and wanted():
         at = place(52)
@@ -1609,7 +1609,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- heads and banners (server/heads.cpp), the shelf mushroom, infested deepslate.
+    # ---- heads and banners (server/blocks/heads.cpp), the shelf mushroom, infested deepslate.
     section("heads")
     if console and wanted():
         at = place(62)
@@ -1669,7 +1669,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", action=clear, ticks=6, loose=True)
         speed(rest_speed)
 
-    # ---- eggs (server/eggs.cpp). When a turtle's egg cracks is a random tick, and how long the others take is
+    # ---- eggs (server/blocks/eggs.cpp). When a turtle's egg cracks is a random tick, and how long the others take is
     # drawn: what comes of them is compared, not when.
     section("eggs")
     if console and wanted():
@@ -1702,7 +1702,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- shelves (server/shelves.cpp): three stacks that are seen - what the bots are shown of them is compared.
+    # ---- shelves (server/blocks/shelves.cpp): three stacks that are seen - what the bots are shown of them is compared.
     section("shelves")
     if console and wanted():
         at = place(64)
@@ -2168,7 +2168,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(6, 4, 10), "minecraft:air")))
 
-    # ---- the pitcher crop (server/crops.cpp): one block until its third age, two from there
+    # ---- the pitcher crop (server/blocks/crops.cpp): one block until its third age, two from there
     section("pitcher")
     if console and wanted():
         at = place(67)
@@ -2201,7 +2201,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- the copper golem's statue and the dried ghast (server/statues.cpp)
+    # ---- the copper golem's statue and the dried ghast (server/blocks/statues.cpp)
     section("statues")
     if console and wanted():
         at = place(68)
@@ -2254,7 +2254,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 1, 1), at(5, 4, 6), "minecraft:air"), fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- the sulfur spike (server/speleothems.cpp): how thick each block of a column is, what breaks and what falls
+    # ---- the sulfur spike (server/blocks/speleothems.cpp): how thick each block of a column is, what breaks and what falls
     section("spikes")
     if console and wanted():
         at = place(70)
@@ -2293,7 +2293,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- cauldrons (server/cauldrons.cpp): what is used on one, what burns in one, what a comparator reads, the rain
+    # ---- cauldrons (server/blocks/cauldrons.cpp): what is used on one, what burns in one, what a comparator reads, the rain
     section("cauldrons")
     if console and wanted():
         at = place(71)
@@ -2354,7 +2354,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 1, 1), at(5, 4, 6), "minecraft:air")))
         speed(rest_speed)
 
-    # ---- the pointed dripstone (server/speleothems.cpp): a speleothem as the sulfur spike is, and what it drips
+    # ---- the pointed dripstone (server/blocks/speleothems.cpp): a speleothem as the sulfur spike is, and what it drips
     section("dripstone")
     if console and wanted():
         at = place(72)
@@ -2402,7 +2402,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 0), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- fire and soul fire (server/fire.cpp). The steps that are tick by tick stand under a rule that says nobody
+    # ---- fire and soul fire (server/blocks/fire.cpp). The steps that are tick by tick stand under a rule that says nobody
     # is near enough for a fire to burn on (fire_spread_radius_around_player 0: it neither ages nor spreads nor goes
     # out); what a fire does by itself is chance, and compared by what comes of it.
     section("fire")
@@ -2468,7 +2468,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         near(128)
         speed(rest_speed)
 
-    # ---- the sculk catalyst (server/sculk.cpp). A charge of one point is told step by step: it takes no draw that
+    # ---- the sculk catalyst (server/blocks/sculk.cpp). A charge of one point is told step by step: it takes no draw that
     # shows. What a death leaves is drawn (a pig's experience), and where a larger charge goes is chance.
     section("sculk")
     if console and wanted():
@@ -2498,7 +2498,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-6, 0, 1), at(5, 0, 8), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- the big dripleaf and the eyeblossom (server/dripleaf.cpp)
+    # ---- the big dripleaf and the eyeblossom (server/blocks/dripleaf.cpp)
     section("dripleaf")
     if console and wanted():
         at = place(75)
@@ -2548,7 +2548,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (speed(0), console("time set 6000"), console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 4, 6), "minecraft:air")))
         speed(rest_speed)
 
-    # ---- the decorated pot (server/decorated_pots.cpp)
+    # ---- the decorated pot (server/blocks/decorated_pots.cpp)
     section("decorated")
     if console and wanted():
         at = place(77)
@@ -2581,7 +2581,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- anvils (server/falling.cpp, server/anvil.cpp; what its menu makes is container_probe's)
+    # ---- anvils (server/blocks/falling.cpp, server/blocks/anvil.cpp; what its menu makes is container_probe's)
     section("anvils")
     if console and wanted():
         at = place(78)
@@ -2604,7 +2604,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- suspicious sand and gravel, and the brush (server/brushing.cpp)
+    # ---- suspicious sand and gravel, and the brush (server/blocks/brushing.cpp)
     section("brush")
     if console and wanted():
         at = place(79)
@@ -2870,7 +2870,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", action=clear, ticks=6)
         speed(rest_speed)
 
-    # ---- potent sulfur (server/geysers.cpp): dry, wet, a geyser over magma that sleeps and erupts by turns, one over
+    # ---- potent sulfur (server/blocks/geysers.cpp): dry, wet, a geyser over magma that sleeps and erupts by turns, one over
     # lava that erupts without end - what it throws up, who breathes its gas. When a countdown runs out is the world
     # seed's (geyserPositional), and each server makes a world of its own seed: a step about one compares what came
     # of it, not when - and the gas is breathed every tenth tick of the game, whichever that is.
@@ -2905,7 +2905,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (fill(at(-1, 1, 2), at(1, 7, 4), "minecraft:air"), fill(at(-1, 0, 2), at(1, 0, 4), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- the bell (server/bells.cpp): how it hangs - on the floor, on a wall, between two, under a ceiling - what it
+    # ---- the bell (server/blocks/bells.cpp): how it hangs - on the floor, on a wall, between two, under a ceiling - what it
     # goes with, and what rings it: a click on its side, a signal that comes, an arrow.
     section("bells")
     if console and wanted():
@@ -2947,7 +2947,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-3, 1, 1), at(3, 5, 5), "minecraft:air")))
         speed(rest_speed)
 
-    # ---- the blocks of a game master (server/game_master.cpp): placed by an operator, what their screens send, what
+    # ---- the blocks of a game master (server/blocks/game_master.cpp): placed by an operator, what their screens send, what
     # they show and say. B is made an operator for the section.
     section("technical")
     if console and wanted():
@@ -2996,7 +2996,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-3, 0, 1), at(5, 0, 10), "minecraft:grass_block")))
         speed(rest_speed)
 
-    # ---- the vault (server/vaults.cpp): it wakes for B, refuses what is not its key, takes its key and opens. (What it
+    # ---- the vault (server/blocks/vaults.cpp): it wakes for B, refuses what is not its key, takes its key and opens. (What it
     # shows and what it gives are drawn - the one from the level's source, the other from the world's sequence of its
     # table, of each server's seed - and not compared: its block entity's data is not shown here.)
     section("vaults")
@@ -3179,7 +3179,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              console("kill @e[type=minecraft:zombie]"), console("kill @e[type=minecraft:pig]")))
         speed(rest_speed)
 
-    # ---- the portals as blocks (server/portal_blocks.cpp): a fire in a frame of obsidian, the frame broken, a portal a
+    # ---- the portals as blocks (server/blocks/portal_blocks.cpp): a fire in a frame of obsidian, the frame broken, a portal a
     # command sets with no frame; an eye into a frame, the twelfth into a ring of them; a gateway that cools down.
     section("portal")
     if console and wanted():

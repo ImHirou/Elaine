@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The world a server runs: where it is kept and what it is made of.
+//
+//   <level-name>/                      the world's directory
+//     session.lock                     held (fcntl) while a server runs the world: vanilla's file, and
+//                                      vanilla's kind of lock - neither takes a world the other has
+//     world.json                       what this server knows of the world: the format and data
+//                                      version it was saved by, its seed, its generator, its spawn -
+//                                      and what time it is and how far its random sequences have
+//                                      been drawn: written again with every autosave
+//     chunks/minecraft/<dimension>/    region files of this server's own format (world/region.hpp):
+//                                      overworld, the_nether, the_end (server/dimensions.hpp)
+//     playerstate/<uuid>.bin           what is kept of a player (server/save/player_data.hpp)
+//
+// A directory that holds a vanilla world (level.dat) and no world.json is imported: every chunk of
+// its region files - the overworld's, the nether's, the end's - is written into ours, once, before
+// the server starts to listen (server/save/import.cpp). The vanilla files are not changed and not read again.
+//
+// An empty level-name is a world that is not kept: nothing is written, and no chunk ever leaves
+// memory.
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "base/platform.hpp"
+#include "base/workers.hpp"
+#include "server/clock.hpp"
+#include "server/dimensions.hpp"
+#include "server/mail.hpp"
+#include "server/settings.hpp"
+#include "world/generator.hpp"
+
+namespace server {
+
+// Where players appear: a block position, and the middle of that block is where they stand.
+// Without one it is (8, top of the generator's ground, 8). The way a newcomer faces there
+// (LevelData.RespawnData: yaw within [-180, 180), pitch within [-90, 90]) - /setworldspawn's.
+// It is a place in one dimension (RespawnData.globalPos): where a world begins, the overworld - or
+// wherever /setworldspawn was typed. The hub's; each game has a copy (docs/conventions/dimensions.md,
+// "Who owns what").
+struct WorldSpawn {
+    bool has = false;
+    u8 dimension = kOverworldDimension;
+    i32 pos[3] = {0, 0, 0};
+    float yaw = 0.0f, pitch = 0.0f;
+};
+
+// RandomSequences: a source of numbers the world keeps by name - a loot table's, for a container
+// that names no seed - as far as it has been drawn from (a XoroshiroRandomSource's two words).
+// One is begun when it is first asked for.
+struct RandomSequence {
+    std::string name;
+    u64 lo = 0, hi = 0;
+};
+// A structure a map was made to (StructureStart.references, which is one at most): by its name and
+// the chunk it starts in. The next map of the kind leads elsewhere.
+struct MapStart {
+    std::string structure;
+    i32 cx = 0, cz = 0;
+};
+
+// What world.json keeps of a world that runs: what time it is - each game's count of ticks, the
+// clocks, the weather - how far the random sequences have been drawn, the number of the map that
+// was made last (MapIndex.lastMapId; -1 before there was one) and where maps have led.
+struct WorldKept {
+    WorldTime time;  // (its game_time is the overworld's)
+    // ...and the game time of every other dimension's game, which counts for itself
+    // (docs/conventions/dimensions.md, "Time"); below 0: the file says none, and it begins at the overworld's.
+    i64 other_time[kDimensionCount] = {-1, -1, -1};
+    std::vector<RandomSequence> sequences;
+    i32 last_map = -1;
+    std::vector<MapStart> map_starts;
+
+    i64 game_time(u32 dimension) const {
+        return dimension == kOverworldDimension || other_time[dimension] < 0 ? time.game_time : other_time[dimension];
+    }
+    void set_game_time(u32 dimension, i64 t) { (dimension == kOverworldDimension ? time.game_time : other_time[dimension]) = t; }
+};
+static_assert(kDimensionCount == 3, "WorldKept::other_time's initializer");
+// What one game keeps there, as it hands it to the hub, which writes the file (MailKind::kWorld):
+// its count of ticks, the clocks as it has them - the hub keeps those it owns (clock_owner) - and,
+// of the game that has any, the weather.
+struct WorldState final : Parcel {
+    u32 dimension = 0;
+    i64 game_time = 0;
+    Clock clocks[kClocks];
+    Weather weather;
+};
+
+// What the server was started with. Nothing here changes once the threads run: what does change of a
+// world - its spawn, what it keeps - is copied out of it by whoever owns that.
+struct WorldInfo {
+    std::string dir;         // empty: nothing is kept
+    std::string player_dir;  // where players' files are; empty: nothing of a player is kept
+    // The generator. Flat: `layers` from the bottom of the world up, in `biome`. Noise: the
+    // overworld's terrain, from the seed (worldgen::NoiseGenerator). Neither: nothing
+    // (world::EmptyGenerator) - what lies beyond the chunks of an imported vanilla world.
+    bool flat = true;
+    bool noise = false;
+    // The nether and the end have their terrain (worldgen::NoiseGenerator of their presets, from the same seed),
+    // whatever makes the overworld's. Not so: they are the void - a world from before this server made them, an
+    // imported one, one made with generate-nether-and-end=false.
+    bool nether_and_end = false;
+    std::vector<world::FlatGenerator::Layer> layers = world::FlatGenerator::default_layers();
+    u16 biome = 0;
+    i32 sea_level = -63;  // ChunkGenerator.getSeaLevel(): -63 for a flat world, 63 for the overworld's noise
+    // WorldOptions.seed: what everything a generator draws comes from, and - hashed - what a
+    // client zooms biomes with. A world has one from the day it is made: `level-seed`, or a
+    // random one; an imported world has vanilla's.
+    i64 seed = 0;
+    // The structures a world of terrain has - the overworld's, the nether's and the end's - a bit each
+    // (worldgen/structure.hpp): the ones this
+    // server made when the world was made (`generate-structures`), and those ever after - a
+    // structure that came to the server later would end at the edge of what was there before it.
+    // None in a world from before there were any.
+    u64 structures = 0;
+    WorldSpawn spawn;       // as the world was opened with it
+    bool imported = false;  // made from a vanilla world
+    WorldKept kept;         // what it kept when it was last saved
+    using Sequence = RandomSequence;
+    using MapStart = server::MapStart;
+    base::File lock_fd = base::kNoFile;
+
+    // A dimension's regions; empty with `dir`.
+    std::string chunk_dir(u32 dimension) const {
+        return dir.empty() ? std::string() : dir + "/chunks/minecraft/" + std::string(kDimensions[dimension].path);
+    }
+
+    WorldInfo() = default;
+    WorldInfo(const WorldInfo&) = delete;
+    WorldInfo& operator=(const WorldInfo&) = delete;
+    ~WorldInfo();
+};
+
+// world.json as text: what `info` says of the world, with the spawn it has now and what it keeps.
+std::string world_json(const WorldInfo& info, const WorldSpawn& spawn, const WorldKept& kept);
+
+// Open the world `s.level_name` names: lock it, read what is known of it - or import the vanilla
+// world that is there, or begin a new one. False with `err` when the world cannot be used: it is
+// in use, was saved by another version, or its import failed.
+bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::string& err);
+
+}  // namespace server

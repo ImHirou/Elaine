@@ -1,7 +1,7 @@
 # Attributes
 
 An entity's attributes are `entity::Attributes`' (`ents_.attrs`), which anybody reads - and nobody
-writes but through `Game::change_attribute` / `attribute_changed` (`server/attributes.cpp`): a write that goes
+writes but through `Game::change_attribute` / `attribute_changed` (`server/entities/attributes.cpp`): a write that goes
 another way tells no client, wakes nothing that rests on the old value, and leaves the tick with a `Kind` that
 is not the entity's. What reads an attribute reads its value there, never a number of its own - and a new
 reader on the tick's path is a field of `phys::AttributeValues`, a name in `PHYSICS_ATTRIBUTES` (gen_physics.py,
@@ -14,5 +14,5 @@ attribute this server would only half honour is refused where it is asked for (`
 scale, a player's `max_health`), never stored and ignored. Who is told what is `entity::kShown`: an attribute
 joins it when a client comes to read it of an entity it merely sees - read the client's jar for that
 (`mcgen.py find --client`), and name the reader in the comment. A new writer of vanilla's (an effect, equipment,
-a mob's own draw) is a function in `server/attributes.cpp`, with its cases in the section `attribute` of
+a mob's own draw) is a function in `server/entities/attributes.cpp`, with its cases in the section `attribute` of
 `command_probe.py` before it is called done.

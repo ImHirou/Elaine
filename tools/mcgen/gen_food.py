@@ -16,7 +16,7 @@ Emitted file:
 An item is consumed by its `consumable` component (Item.use -> Consumable.startConsuming), and what that
 does when it is done is the component's listeners - `food`, and the three that give effects by what the
 STACK says: `potion_contents`, `suspicious_stew_effects`, `ominous_bottle_amplifier` (a flag each: the
-effects are read off the stack, server/eating.cpp) - and then its on_consume_effects, as rows. A consume
+effects are read off the stack, server/items/eating.cpp) - and then its on_consume_effects, as rows. A consume
 effect of a type that is new needs a column and a case there, and the generator stops at it.
 """
 from __future__ import annotations
@@ -88,7 +88,7 @@ class Consumed:
                     die(f"{name}: play_sound of {e.get('sound')!r}")
                 made.append(("kPlaySound", (), 1.0, 0, self.sounds[e["sound"]]))
             else:
-                die(f"{name}: the consume effect {kind} - a column here and a case in server/eating.cpp")
+                die(f"{name}: the consume effect {kind} - a column here and a case in server/items/eating.cpp")
         key = tuple(made)
         if not key:
             return 0, 0
@@ -209,7 +209,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     if "minecraft:entities_can_teleport_to" not in block_tags:
         die("gen_food: #entities_can_teleport_to is gone: read LivingEntity.randomTeleport again")
     if "minecraft:consumable_does_not_teleport_to" in block_tags:
-        die("gen_food: #consumable_does_not_teleport_to has blocks now: give server/eating.cpp the set")
+        die("gen_food: #consumable_does_not_teleport_to has blocks now: give server/items/eating.cpp the set")
     words = (len(block_ids) + 63) // 64
     lands = [0] * words
     for block in block_tags["minecraft:entities_can_teleport_to"]:
@@ -250,7 +250,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     dousers = sorted(item_tags["minecraft:douses_campfires"])
     # ---- BrewingFuel: the items that have the component, and how many brews one of them is good for. Its two
     # numbers name providers (context_int_provider, context_float_provider) that are plain numbers in the jar: the
-    # uses, and a speed of one - server/brewing.cpp brews at no other.
+    # uses, and a speed of one - server/blocks/brewing.cpp brews at no other.
     fuels = []
     for name in sorted(item_ids, key=item_ids.get):
         fuel = components_of(name).get("minecraft:brewing_fuel")
@@ -261,7 +261,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
         uses = json.loads(vanilla.zip.read("data/minecraft/context_int_provider/" + fuel["uses"].split(":", 1)[1] + ".json"))
         speed = json.loads(vanilla.zip.read("data/minecraft/context_float_provider/" + fuel["speed_multiplier"].split(":", 1)[1] + ".json"))
         if not isinstance(uses, int) or isinstance(uses, bool) or not 0 < uses < 0x10000 or speed != 1.0:
-            die(f"{name}: brewing fuel of {uses!r} uses at a speed of {speed!r} - not the plain numbers server/brewing.cpp reads")
+            die(f"{name}: brewing fuel of {uses!r} uses at a speed of {speed!r} - not the plain numbers server/blocks/brewing.cpp reads")
         fuels.append((item_ids[name], uses, name))
     if not fuels:
         die("gen_food: no item is brewing fuel: read BrewingStandBlockEntity.serverTick again")

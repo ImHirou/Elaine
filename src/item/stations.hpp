@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the menus without a block entity make of the stacks in them: the stonecutter, the loom, the
-// grindstone, the smithing table (the cartography table's maps are the game's: server/maps.cpp).
+// grindstone, the smithing table (the cartography table's maps are the game's: server/items/maps.cpp).
 //
 // The rules are vanilla's (26.3), each function names the method it is:
 //   StonecutterMenu (setupRecipeList, setupResultSlot), SelectableRecipe.SingleInputSet

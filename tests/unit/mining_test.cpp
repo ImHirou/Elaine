@@ -11,7 +11,7 @@
 #include "item/components.hpp"
 #include "item/stack.hpp"
 #include "item/tool.hpp"
-#include "server/mining.hpp"
+#include "server/blocks/mining.hpp"
 #include "world/block.hpp"
 
 #include PROTO_GEN_ITEMS_HPP

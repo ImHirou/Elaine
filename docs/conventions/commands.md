@@ -2,11 +2,11 @@
 
 One `Registry::add` line per way of writing the command, in the words and the order of
 vanilla's class in `net.minecraft.server.commands` (the client reads the tree too); the handler is a
-static function of `Game::Commands` (`server/commands.cpp`) and answers only through `Invocation::success`
+static function of `Game::Commands` (`server/commands/commands.cpp`) and answers only through `Invocation::success`
 / `fail` with `Text::translatable(<vanilla's key>)`. An argument type vanilla has and this server lacks is
 a parser in `command_args.cpp` written from its class, error keys and cursors included. What a command
 cannot do yet is refused in words of our own, never half done. **A handler is run by one dimension's game on
-what is there - and a line may be run by several** (`dimensions.md`, "Commands"; `server/errands.cpp`): whom a
+what is there - and a line may be run by several** (`dimensions.md`, "Commands"; `server/commands/errands.cpp`): whom a
 selector names may be in any dimension, so a handler takes its targets only from `Commands::entities`, `players`,
 `entity`, `one_player` (those of them that are here, as slots) and `self`; reads somebody it is not about - a
 destination, what somebody is turned to face - with `Commands::entity_read` (a `cmd::Named`: where it stands, how it
@@ -41,7 +41,7 @@ Who runs a line is a `cmd::Source`; what it is told is `Game::command_success` /
 `CommandSourceStack.sendSuccess` / `sendFailure` and the game rules they ask (`send_command_feedback`,
 `command_block_output`, `log_admin_commands`) - or `Game::command_message`, `sendSystemMessage`, which asks none
 (`/version`). A source that is a command block (`Source::block` and where it stands)
-has what it is told written into the block's `LastOutput` (server/command_blocks.cpp); a `silent` source is told
+has what it is told written into the block's `LastOutput` (server/blocks/command_blocks.cpp); a `silent` source is told
 nothing (`CommandSource.NULL`). `Game::run_command` returns whether the line succeeded: a handler that called
 `Invocation::fail` did not (vanilla's CommandSyntaxException) - a command block counts that; a line that was held
 or sent on for another dimension has not succeeded yet when it returns, and is counted as none. A game rule that is a field

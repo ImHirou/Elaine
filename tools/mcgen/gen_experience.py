@@ -42,7 +42,7 @@ XP_REWARD_ALSO = {"Hoglin", "Zombie"}
 #   kCube     SulfurCube's: "isBaby() ? 0 : 1 + random.nextInt(2)"
 #   None      as its superclass: Chicken (10 for a jockey: nothing rides here), Zombie (a baby's is two and a
 #             half times as much: there are no babies here), LivingEntity (nothing), Player (the game's own:
-#             server/experience.hpp)
+#             server/entities/experience.hpp)
 REWARD_KINDS = ["kNone", "kFixed", "kPlain", "kAnimal", "kCube"]
 REWARD_METHOD = {
     "LivingEntity": "kNone", "Mob": "kFixed", "Animal": "kAnimal", "WaterAnimal": "kAnimal", "AgeableWaterCreature": "kAnimal",

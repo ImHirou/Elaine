@@ -353,7 +353,7 @@ bool same_double(double here, double recorded) { return bits(here) == bits(recor
 // one world (what leaves its own platform lands on a neighbour's), every entity ticked in the
 // order of its id. `diffs`: per scenario what first differs, empty if nothing does.
 //
-// `at_rest`: with what lies still not ticked in full (as server/physics.cpp does it): an item
+// `at_rest`: with what lies still not ticked in full (as server/entities/physics.cpp does it): an item
 // that phys::item_rests() gets phys::item_rest_tick(), a living entity whose tick changed
 // nothing is passed by - until a block within reach is set, or something pushes it. `rested`
 // counts the ticks done that way: the recording is the same either way, or the rest is wrong.
@@ -377,7 +377,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
         i32 health = 5;          // ItemEntity.health, ExperienceOrb.health
         bool following = false;  // ExperienceOrb.followingPlayer: the bot, or nobody
         // What lives: its health, the breath it holds, the hits it counts down - as the game
-        // keeps them (server/damage.cpp), and deals a tick's hurts out to them (Game::tick_health).
+        // keeps them (server/entities/damage.cpp), and deals a tick's hurts out to them (Game::tick_health).
         float life = 0, most = 0;
         i32 air = 300;
         i32 frozen = 0;  // Entity.ticksFrozen

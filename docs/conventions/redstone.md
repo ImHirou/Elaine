@@ -4,7 +4,7 @@
 that the generator makes from the class's own `ownSignal` / `getSignal` / `getDirectSignal` (`SIGNALS` in gen_game.py:
 one rule a class tuple; a placeable block with signal hooks and no rule stops the generator). Three blocks ask the
 level and are code (`Game::dynamic_signal`): dust, a comparator, a trapped chest. What arrives at a block is
-`SignalGetter`, method for method (`server/signals.cpp`): the sides in its order, stopping where it stops. Nothing
+`SignalGetter`, method for method (`server/redstone/signals.cpp`): the sides in its order, stopping where it stops. Nothing
 else reads a signal - not "is there a block of redstone beside me". What dust joins is a bit a state
 (`state::kWireConnect`, `WIRE_CONNECTS`), what a diode stands on and what stops a hopper likewise (`state::kRedstone`).
 
@@ -14,15 +14,15 @@ behind a feature flag this server does not set): a piece that changes tells the 
 buckets - held to a run of the JDK in `tests/unit/redstone_test.cpp`); a piston's blocks leave in a `HashMap`'s order
 (`java_hash_bucket`). Which of two pistons a row of dust sets off first is that order. The one thing left out is work
 whose answer is known: a piece of dust that is asked again before anything a signal is read from has changed
-(`Game::wire_memo_`, `signal_serial_` - "asked again" in server/wire.cpp). Whatever a signal is read from that is no
+(`Game::wire_memo_`, `signal_serial_` - "asked again" in server/redstone/wire.cpp). Whatever a signal is read from that is no
 block state moves that counter where it changes (a comparator's output); the `dev` build asks all the same and stops
 on another answer. A shortcut that changes which update runs, or when, is not taken, whatever it saves.
 
-**Where things are.** A hook of a redstone block is a case in the dispatchers that `server/block_updates.cpp` falls
+**Where things are.** A hook of a redstone block is a case in the dispatchers that `server/blocks/block_updates.cpp` falls
 through to: `redstone_*` (diodes.cpp: torch, repeater, comparator, observer), then `detector_*` (detectors.cpp: plates,
 tripwire, note block, bulb, daylight detector, target, rod, and the hooks of pistons, hoppers, droppers, the crafter and
 rails, whose bodies are in pistons.cpp, hoppers.cpp, dispensers.cpp, rails.cpp). How each keeps its properties in its
-state is `server/redstone.hpp` (arithmetic on the layout the generator checks: `STATE_LAYOUTS` / `FAMILY_LAYOUTS`) -
+state is `server/redstone/redstone.hpp` (arithmetic on the layout the generator checks: `STATE_LAYOUTS` / `FAMILY_LAYOUTS`) -
 no property is read anywhere else. `Level.setBlock`'s parts are `Game::set_block`'s: `affectNeighborsAfterRemoval`
 (`kHookRemoved`, with `movedByPiston`), `updateIndirectNeighbourShapes` (dust), `updateNeighbourForOutputSignal` (a
 block with an analog output, and a container that changed: `Game::container_changed`). A command that sets blocks is

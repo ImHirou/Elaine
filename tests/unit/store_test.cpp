@@ -17,8 +17,8 @@
 #include "nbt_bytes.hpp"
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
-#include "server/import.hpp"
-#include "server/persist.hpp"
+#include "server/save/import.hpp"
+#include "server/save/persist.hpp"
 #include "temp_dir.hpp"
 #include "world/chunk_codec.hpp"
 #include "world/chunk_io.hpp"
@@ -989,7 +989,7 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
     ASSERT_TRUE(ch.block[25].has_array());
     EXPECT_EQ(ch.block[25].array()[100], 0x33);
 
-    // Block entities: the layout of server/persist.cpp, read by hand.
+    // Block entities: the layout of server/save/persist.cpp, read by hand.
     proto::Reader r(lc.parts.block_entities.data(), lc.parts.block_entities.size());
     // (the version that knows what redstone, a sculk catalyst and a jukebox keep; the import writes none of it)
     EXPECT_EQ(r.u8v(), 7);

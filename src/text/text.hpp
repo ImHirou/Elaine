@@ -94,7 +94,7 @@ class Text {
         return std::move(*this);
     }
     // A count among the arguments that is not known when the text is made - other dimensions add to it
-    // (server/errands.cpp): written as kHole, and filled in when it is. kSumHole: a second number that is the sum
+    // (server/commands/errands.cpp): written as kHole, and filled in when it is. kSumHole: a second number that is the sum
     // of what each dimension counted, beside how many there were (ClearInventoryCommands: the items, and the players
     // they were found on).
     static constexpr i32 kHole = -2147483641;

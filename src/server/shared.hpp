@@ -25,7 +25,7 @@
 #include <vector>
 
 #include "base/types.hpp"
-#include "server/world_info.hpp"
+#include "server/save/world_info.hpp"
 #include "worldgen/random.hpp"
 
 namespace server {

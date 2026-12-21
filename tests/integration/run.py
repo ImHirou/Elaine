@@ -11165,7 +11165,7 @@ def give_stack(c: Client, slot: int, item: str, components: dict) -> None:
 
 @test()
 def what_a_mined_block_gives(srv: Server):
-    """Block.getDrops for the tool in the miner's hand (server/loot.cpp runs the jar's tables): silk
+    """Block.getDrops for the tool in the miner's hand (server/items/loot.cpp runs the jar's tables): silk
     touch takes the block as it is, shears the grass, the wrong tool nothing; a double slab is two,
     a chest keeps its name - and the classes with a word of their own to say when a player has
     broken them: ice leaves water, an infested stone a silverfish."""
@@ -12554,7 +12554,7 @@ def a_player_hungers(srv: Server):
 
 @test(gamemode="survival")
 def what_is_eaten_and_drunk_gives_effects(srv: Server):
-    """The effects an item gives who consumes it (server/eating.cpp, Consumable.onConsume): a golden
+    """The effects an item gives who consumes it (server/items/eating.cpp, Consumable.onConsume): a golden
     apple's own, a potion's by what the stack holds - the potion of the registry, then its custom
     effects, an instant one at once - a stew's, an ominous bottle's; honey takes poison off and milk
     everything. A totem in a hand keeps its holder from dying, and gives what it gives; bane of
@@ -12725,7 +12725,7 @@ def effects_of_the_dead_and_the_hurt(srv: Server):
 
 @test(gamemode="survival")
 def a_player_eats(srv: Server):
-    """An item with a `consumable` component is used over time (server/eating.cpp: LivingEntity's
+    """An item with a `consumable` component is used over time (server/items/eating.cpp: LivingEntity's
     "using item", Consumable, FoodProperties): begun by use_item if its holder may eat it, shown
     to the others - the hand state, the munching - and after its thirty-two ticks eaten: entity
     event 9 to the eater, the last bite and the burp to everyone, the food to its FoodData, one off
@@ -12920,7 +12920,7 @@ def a_cake_is_eaten(srv: Server):
 
 @test(gamemode="survival")
 def hunger_is_kept(srv: Server):
-    """What a player has eaten and spent is in its file (server/player_data.hpp, version 5): one
+    """What a player has eaten and spent is in its file (server/save/player_data.hpp, version 5): one
     that leaves and comes back has the exhaustion it left with."""
     a, b, ida, idb = hurt_start(srv)
     bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
@@ -13302,7 +13302,7 @@ def frost():
 @test()
 def a_mob_leaves_something(srv: Server):
     """What dies drops what its type's loot table gives (LivingEntity.dropFromLootTable: the
-    jar's tables, run by server/loot.cpp), where it died, the moment it dies: a pig its
+    jar's tables, run by server/items/loot.cpp), where it died, the moment it dies: a pig its
     porkchops - cooked if it burned - a sheep its wool too; what a table gives a player's kill
     alone only then; and what a mob holds stays with it unless a player did it. Which of a
     table's draws come up is tests/unit/loot_test.cpp's to say."""
@@ -15096,7 +15096,7 @@ CROSSING = ["respawn", "change_difficulty", "entity_event", "commands", "player_
 
 
 def reaches(c: Client, line: str, others: tuple = (), answers: int = 1) -> list:
-    """A command whose answer may come some loops later - it reached into another dimension (server/errands.cpp):
+    """A command whose answer may come some loops later - it reached into another dimension (server/commands/errands.cpp):
     what `c` is told of it, when `answers` system messages have come. Everybody's packets are taken meanwhile."""
     return reaching(c, line, others, answers)[0]
 
@@ -15112,7 +15112,7 @@ def reaching(c: Client, line: str, others: tuple = (), answers: int = 1) -> tupl
 @test()
 def a_command_reaches_into_another_dimension(srv: Server):
     """EntitySelector.findEntities looks in every level, and `execute in` makes another level the command's: a
-    line is run where those it is about are and where its level is, by mail (server/errand.hpp), and whoever
+    line is run where those it is about are and where its level is, by mail (server/commands/errand.hpp), and whoever
     typed it is told what vanilla tells - of one by its name, of several, wherever they are, by their number."""
     a, b = srv.client(), srv.client()
     join(a, "Alice"), join(b, "Bob")
@@ -15281,7 +15281,7 @@ def a_spectator_follows_into_another_dimension(srv: Server):
 def a_map_is_shown_in_another_dimension(srv: Server):
     """MapItem.inventoryTick: whoever carries a map is told what is on it, in any level (tickCarriedBy) - it is
     drawn only in its own ("level.dimension() == data.dimension"). The game of the dimension a holder is in keeps a
-    copy, which the map's own game keeps up to date (server/maps.cpp); the holder's own mark stays where it was
+    copy, which the map's own game keeps up to date (server/items/maps.cpp); the holder's own mark stays where it was
     when it left the map's dimension."""
     a, b = srv.client(), srv.client()
     join(a, "Alice"), join(b, "Bob")
@@ -17153,7 +17153,7 @@ def block_start(srv: Server) -> tuple:
 def what_lies_on_a_block_and_hangs_from_one(srv: Server):
     """Carpets, the ladder, layers of snow, glow lichen, hanging moss, the spore blossom, the dirt path, the pale
     moss carpet, the lily pad: each is placed where its class says it may be, as the state its class says, and
-    goes - or changes - with what held it (server/attached.cpp)."""
+    goes - or changes - with what held it (server/blocks/attached.cpp)."""
     a, put, hit, hold = block_start(srv)
     B = mc.BLOCK
     # A carpet lies on anything but air, and goes with it.
@@ -17287,7 +17287,7 @@ def fire_is_lit_and_put_out(srv: Server):
     """BaseFireBlock: flint and steel and a fire charge light a fire in the block the clicked face looks into, if
     one can be there - soul fire on soul sand, fire with a side towards what burns where nothing holds it from
     below - and nowhere else; it goes with what held it; a punch puts it out, which is heard and not seen. Where
-    nobody is near enough (the game rule) a fire stands as it is (server/fire.cpp)."""
+    nobody is near enough (the game rule) a fire stands as it is (server/blocks/fire.cpp)."""
     a, put, hit, hold = block_start(srv)
     B, S = mc.BLOCK, mc.SOUND
     fire = B["kFire"]       # age (x 32), then east, north, south, up, west - true, false: the default has no side
@@ -17794,7 +17794,7 @@ def block_data(srv: Server, pos: tuple, path: str = "") -> str:
 def chiseled_bookshelf(srv: Server):
     """Six books in a chiseled bookshelf: a click with a book puts it into the sixth of the front that was hit, an
     empty hand takes it; the block says which sixths hold one, a comparator reads the one touched last, a hopper
-    fills it with books and nothing else (server/bookshelves.cpp)."""
+    fills it with books and nothing else (server/blocks/bookshelves.cpp)."""
     a, put, hit, hold = block_start(srv)
     B, S = mc.BLOCK, mc.SOUND
     look(a, 0.0, 0.0)       # south: what is placed faces north, its front is face 2
@@ -17851,7 +17851,7 @@ def chiseled_bookshelf(srv: Server):
 @test()
 def ender_chest(srv: Server):
     """An ender chest shows its opener's own 27 stacks, whichever chest it is: what Alice puts into one she finds in
-    another, Bob finds nothing of it, and it is hers still when she comes back (server/ender_chests.cpp)."""
+    another, Bob finds nothing of it, and it is hers still when she comes back (server/blocks/ender_chests.cpp)."""
     a, put, hit, hold = block_start(srv)
     S = mc.SOUND
     first, second = (8, -60, 11), (10, -60, 11)
@@ -17921,7 +17921,7 @@ def ender_chest(srv: Server):
 def jukebox(srv: Server):
     """A jukebox plays the disc that is put into it: every client near is told the song, the block gives a signal
     while it plays and a comparator reads which song; a click throws the disc out and the song is over
-    (server/jukeboxes.cpp)."""
+    (server/blocks/jukeboxes.cpp)."""
     a, put, hit, hold = block_start(srv)
     B = mc.BLOCK
     box, lamp = (8, -60, 11), (9, -60, 11)
@@ -17962,7 +17962,7 @@ def jukebox(srv: Server):
 def campfire(srv: Server):
     """A campfire cooks what lies on it, each thing for itself, and drops it when its time is up; what lives is
     burnt in one that is lit - twice as much by a soul campfire; a shovel puts it out and what burns lights it
-    (server/campfires.cpp)."""
+    (server/blocks/campfires.cpp)."""
     a, put, hit, hold = block_start(srv)
     B, BE = mc.BLOCK, mc.BLOCK_ENTITY
     lit = B["kCampfire"]            # facing north, lit, no signal fire, dry; out: + 4; signal fire: - 2; wet: - 1
@@ -18037,7 +18037,7 @@ def campfire(srv: Server):
 def brewing_stand(srv: Server):
     """A brewing stand brews what its reagent makes of its bottles - four hundred ticks, a brew of its fuel - and is
     heard when it is done; its menu shows the brew and the fuel, takes a bottle a place, reagents and fuel each
-    into its own slot, and its block says which bottles stand (server/brewing.cpp)."""
+    into its own slot, and its block says which bottles stand (server/blocks/brewing.cpp)."""
     a, put, hit, hold = block_start(srv)
     B = mc.BLOCK
     stand = (8, -60, 11)
@@ -18093,7 +18093,7 @@ def brewing_stand(srv: Server):
 @test()
 def lectern(srv: Server):
     """A lectern holds a book and shows it: a click lays one on it, its screen is the book and a page, whose buttons
-    turn the page - a signal for two ticks - and take the book; a comparator reads the page (server/lecterns.cpp)."""
+    turn the page - a signal for two ticks - and take the book; a comparator reads the page (server/blocks/lecterns.cpp)."""
     a, put, hit, hold = block_start(srv)
     B, S = mc.BLOCK, mc.SOUND
     look(a, 0.0, 0.0)       # south: what is placed faces north
@@ -18167,7 +18167,7 @@ def shelves(srv: Server):
     """A shelf holds three stacks that are seen: a click on its front swaps the third it hits with the main hand;
     under a signal it is `powered`, joins the powered shelves beside it - three at most - and a click swaps the
     row with the hotbar. A comparator behind it reads which thirds are full, a hopper fills it, and it spills
-    what it held (server/shelves.cpp)."""
+    what it held (server/blocks/shelves.cpp)."""
     a, put, hit, hold = block_start(srv)
     B, BE, S = mc.BLOCK, mc.BLOCK_ENTITY, mc.SOUND
     look(a, 0.0, 0.0)       # south: what is placed faces north, its front is face 2
@@ -18294,7 +18294,7 @@ def heads_and_banners(srv: Server):
     """A head stands turned as its placer looks, or against the block it is put on, and is `powered` under a
     signal; a banner stands on, or hangs against, what is solid. Each is what its tag - or its item - says: a
     client is shown it, a note block under a head plays the sound the head names, and the block drops as an
-    item that has it all again (server/heads.cpp)."""
+    item that has it all again (server/blocks/heads.cpp)."""
     a, put, hit, hold = block_start(srv)
     B, BE = mc.BLOCK, mc.BLOCK_ENTITY
     look(a, 0.0, 0.0)       # south
@@ -18416,7 +18416,7 @@ def a_shelf_mushroom_and_infested_deepslate(srv: Server):
 @test(random_tick_speed=4096, simulation_distance=2)
 def turtle_eggs(srv: Server):
     """Up to four of a turtle's eggs in a block; who mines them takes one. On sand, in the hour before dawn,
-    they crack twice and then each is a small turtle (server/eggs.cpp)."""
+    they crack twice and then each is a small turtle (server/blocks/eggs.cpp)."""
     a, put, hit, hold = block_start(srv)
     B, S = mc.BLOCK, mc.SOUND
     egg = B["kTurtleEgg"]           # `eggs` 1..4 (x 3), `hatch` 0..2
@@ -18501,7 +18501,7 @@ def a_sniffer_egg_and_frogspawn(srv: Server):
 def blocks_that_answer_a_click(srv: Server):
     """The composter fills, is ready a second later and gives bone meal; redstone ore lights up; a respawn
     anchor takes glowstone and, in the overworld, blows up; the dragon's egg is somewhere else; the light block
-    is a level more at an operator's click; the portal frame turns to who places it (server/clicked.cpp)."""
+    is a level more at an operator's click; the portal frame turns to who places it (server/blocks/clicked.cpp)."""
     a, put, hit, hold = block_start(srv)
     B, S = mc.BLOCK, mc.SOUND
     # Seven pies fill it (a pie always adds a layer: LevelEvent 1500 says so), and then it is ready.
@@ -20266,7 +20266,7 @@ def eyeblossoms_follow_each_other(srv: Server):
 def an_anvil(srv: Server):
     """An anvil stands a quarter turn from the way its placer looks. With nothing under it it falls, is heard to
     land, and hurts what it comes down on; from high enough it is chipped where it lands, and a damaged one is no
-    more. Its menu mends a tool with what it is made of and names it, for levels (server/anvil.cpp)."""
+    more. Its menu mends a tool with what it is made of and names it, for levels (server/blocks/anvil.cpp)."""
     a, put, hit, hold = block_start(srv)
     B = mc.BLOCK
     anvil, chipped = B["kAnvil"], B["kChippedAnvil"]        # (`facing`: north, south, west, east)
@@ -20387,7 +20387,7 @@ def a_brush(srv: Server):
     """Suspicious sand holds a stack, or names the table it is drawn from. Held to it, a brush strokes it every tenth
     tick: the first, the third and the sixth stroke show (`dusted`), the tenth brings the stack out before the side
     that was brushed, and sand is left. Left alone it settles again; with nothing under it it falls, and is gone
-    where it lands (server/brushing.cpp)."""
+    where it lands (server/blocks/brushing.cpp)."""
     a, put, hit, hold = block_start(srv)
     B, BE = mc.BLOCK, mc.BLOCK_ENTITY
     sand, gravel = B["kSuspiciousSand"], B["kSuspiciousGravel"]      # (`dusted` 0..3)
@@ -20514,7 +20514,7 @@ def a_decorated_pot(srv: Server):
     """A decorated pot is turned as its placer looks and has its item's sherds - four bricks, of a plain one. A click
     puts one of the hand's item in, and the pot wobbles, heard; an empty hand makes it wobble the other way. Broken
     by hand it drops as itself, with its sherds; by a tool, or hit by what flies, as its sherds alone; what it held
-    lies there either way (server/decorated_pots.cpp)."""
+    lies there either way (server/blocks/decorated_pots.cpp)."""
     a, put, hit, hold = block_start(srv)
     B, BE, S = mc.BLOCK, mc.BLOCK_ENTITY, mc.SOUND
     look(a, 0.0, 0.0)       # south
@@ -20591,7 +20591,7 @@ def a_decorated_pot(srv: Server):
 
 # ----------------------------------------------------------------------------- the menus without a block entity
 #
-# StonecutterMenu, LoomMenu, GrindstoneMenu, SmithingMenu (server/stations.cpp, server/inventory.cpp "stations").
+# StonecutterMenu, LoomMenu, GrindstoneMenu, SmithingMenu (server/blocks/stations.cpp, server/items/inventory.cpp "stations").
 # A station's window: its inputs, its result, then the inventory's 27 and the hotbar's 9 - `inv(w, slot)` is the
 # window's slot for a slot of the player's own menu.
 
@@ -22590,7 +22590,7 @@ def a_shulker_and_its_bullet_are_kept():
         shutil.rmtree(world, ignore_errors=True)
 
 
-# ---- mobs that think with a Brain (server/brains.cpp; what a vanilla server tells of the same is compared by
+# ---- mobs that think with a Brain (server/mobs/brains.cpp; what a vanilla server tells of the same is compared by
 # tools/vanilla/mob_probe.py, part brain)
 
 def brain_start(srv: Server) -> Client:

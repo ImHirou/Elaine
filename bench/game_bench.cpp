@@ -7,7 +7,7 @@
 #include "item/recipes.hpp"
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
-#include "server/block_entity.hpp"
+#include "server/blocks/block_entity.hpp"
 #include "world/collide.hpp"
 #include "world/generator.hpp"
 

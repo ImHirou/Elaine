@@ -2479,7 +2479,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     through("tp @s 100.5 49 2.5", "into the end's portal home, having seen the credits")
     run(f"tp @s {home_a(8)}")
 
-    # ---- commands that reach into another dimension (server/errands.cpp): whom a selector names may be anywhere
+    # ---- commands that reach into another dimension (server/commands/errands.cpp): whom a selector names may be anywhere
     # (EntitySelector.findEntities), and `execute in` makes another level the command's. A is in the nether, B at
     # home in the overworld; a line of A's is answered when the other game has said its part - within the step.
     def reach(line: str, ticks: int = 10) -> None:
@@ -2776,7 +2776,7 @@ def _plain(v) -> str:
 PARTLY = {"data",        # `data get` alone: no merge, modify, remove
           "execute"}     # `in` and `run` alone (docs/conventions/dimensions.md)
 
-# What an entity saves, of the entries this server writes too (server/saved_tags.cpp) - but for
+# What an entity saves, of the entries this server writes too (server/save/saved_tags.cpp) - but for
 # those that are chance on vanilla (a mob is left-handed one time in twenty, its attributes come
 # in the order of a map of objects, with a bonus drawn at random) or each server's own (the UUID
 # of what was summoned).

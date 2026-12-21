@@ -140,13 +140,13 @@ if(WIN32)
   set(OPENSSL_USE_STATIC_LIBS TRUE)
   set(MC_SYSTEM_LIBS ws2_32 mswsock winhttp synchronization winmm)
   set(MC_CRYPTO_LIBS bcrypt)  # what a static libcrypto takes its random bytes from
-  set(MC_PLATFORM_SOURCES src/base/platform_win.cpp src/server/session_auth_winhttp.cpp)
+  set(MC_PLATFORM_SOURCES src/base/platform_win.cpp src/server/login/session_auth_winhttp.cpp)
 else()
   mc_pkg(URING liburing>=2.4 REQUIRED)
   find_package(CURL REQUIRED)
   set(MC_SYSTEM_LIBS pkg::URING)
   set(MC_HTTP_LIBS CURL::libcurl)
-  set(MC_PLATFORM_SOURCES src/base/platform_linux.cpp src/server/session_auth_curl.cpp)
+  set(MC_PLATFORM_SOURCES src/base/platform_linux.cpp src/server/login/session_auth_curl.cpp)
 endif()
 mc_pkg(DEFLATE libdeflate REQUIRED)
 mc_pkg(YYJSON yyjson REQUIRED)
@@ -183,108 +183,108 @@ endfunction()
 # precompiled header - 2.7 s -> 1.1 s for chat.cpp, 2.1 s -> 0.5 s for time.cpp (gcc 16.2, 2026-11-22).
 # The other files of the core compile without it, as they would without the option.
 set(MC_GAME_SOURCES
-  src/server/block_actions.cpp
-  src/server/block_entities.cpp
-  src/server/block_shapes.cpp
-  src/server/openables.cpp
-  src/server/signals.cpp
-  src/server/wire.cpp
-  src/server/diodes.cpp
-  src/server/switches.cpp
-  src/server/shelves.cpp
-  src/server/stations.cpp
-  src/server/bookshelves.cpp
-  src/server/ender_chests.cpp
-  src/server/jukeboxes.cpp
-  src/server/campfires.cpp
-  src/server/brewing.cpp
-  src/server/lecterns.cpp
-  src/server/shulker_boxes.cpp
-  src/server/speleothems.cpp
-  src/server/geysers.cpp
-  src/server/bells.cpp
-  src/server/game_master.cpp
-  src/server/beacons.cpp
-  src/server/vaults.cpp
-  src/server/enchanting.cpp
-  src/server/hives.cpp
-  src/server/command_blocks.cpp
-  src/server/cauldrons.cpp
-  src/server/anvil.cpp
-  src/server/brushing.cpp
-  src/server/statues.cpp
-  src/server/fire.cpp
-  src/server/sculk.cpp
-  src/server/dripleaf.cpp
-  src/server/decorated_pots.cpp
-  src/server/detectors.cpp
-  src/server/pistons.cpp
-  src/server/rails.cpp
-  src/server/hoppers.cpp
-  src/server/dispensers.cpp
-  src/server/double_plants.cpp
-  src/server/crops.cpp
-  src/server/attached.cpp
-  src/server/candles.cpp
-  src/server/clicked.cpp
-  src/server/growers.cpp
-  src/server/conduits.cpp
-  src/server/ice.cpp
-  src/server/water_plants.cpp
-  src/server/trees.cpp
-  src/server/bone_meal.cpp
-  src/server/pots.cpp
-  src/server/golems.cpp
-  src/server/heads.cpp
-  src/server/eggs.cpp
-  src/server/beds.cpp
-  src/server/block_updates.cpp
+  src/server/blocks/block_actions.cpp
+  src/server/blocks/block_entities.cpp
+  src/server/blocks/block_shapes.cpp
+  src/server/blocks/openables.cpp
+  src/server/redstone/signals.cpp
+  src/server/redstone/wire.cpp
+  src/server/redstone/diodes.cpp
+  src/server/redstone/switches.cpp
+  src/server/blocks/shelves.cpp
+  src/server/blocks/stations.cpp
+  src/server/blocks/bookshelves.cpp
+  src/server/blocks/ender_chests.cpp
+  src/server/blocks/jukeboxes.cpp
+  src/server/blocks/campfires.cpp
+  src/server/blocks/brewing.cpp
+  src/server/blocks/lecterns.cpp
+  src/server/blocks/shulker_boxes.cpp
+  src/server/blocks/speleothems.cpp
+  src/server/blocks/geysers.cpp
+  src/server/blocks/bells.cpp
+  src/server/blocks/game_master.cpp
+  src/server/blocks/beacons.cpp
+  src/server/blocks/vaults.cpp
+  src/server/blocks/enchanting.cpp
+  src/server/blocks/hives.cpp
+  src/server/blocks/command_blocks.cpp
+  src/server/blocks/cauldrons.cpp
+  src/server/blocks/anvil.cpp
+  src/server/blocks/brushing.cpp
+  src/server/blocks/statues.cpp
+  src/server/blocks/fire.cpp
+  src/server/blocks/sculk.cpp
+  src/server/blocks/dripleaf.cpp
+  src/server/blocks/decorated_pots.cpp
+  src/server/redstone/detectors.cpp
+  src/server/redstone/pistons.cpp
+  src/server/redstone/rails.cpp
+  src/server/redstone/hoppers.cpp
+  src/server/redstone/dispensers.cpp
+  src/server/blocks/double_plants.cpp
+  src/server/blocks/crops.cpp
+  src/server/blocks/attached.cpp
+  src/server/blocks/candles.cpp
+  src/server/blocks/clicked.cpp
+  src/server/blocks/growers.cpp
+  src/server/blocks/conduits.cpp
+  src/server/blocks/ice.cpp
+  src/server/blocks/water_plants.cpp
+  src/server/blocks/trees.cpp
+  src/server/blocks/bone_meal.cpp
+  src/server/blocks/pots.cpp
+  src/server/blocks/golems.cpp
+  src/server/blocks/heads.cpp
+  src/server/blocks/eggs.cpp
+  src/server/blocks/beds.cpp
+  src/server/blocks/block_updates.cpp
   src/server/chat.cpp
   src/server/chunks.cpp
-  src/server/commands.cpp
-  src/server/entity_tags.cpp
-  src/server/explosion.cpp
-  src/server/buckets.cpp
-  src/server/falling.cpp
-  src/server/fluids.cpp
+  src/server/commands/commands.cpp
+  src/server/save/entity_tags.cpp
+  src/server/entities/explosion.cpp
+  src/server/items/buckets.cpp
+  src/server/blocks/falling.cpp
+  src/server/blocks/fluids.cpp
   src/server/game.cpp
   src/server/travel.cpp
   src/server/portals.cpp
-  src/server/errands.cpp
-  src/server/portal_blocks.cpp
-  src/server/inventory_actions.cpp
-  src/server/item_entities.cpp
-  src/server/persist.cpp
-  src/server/physics.cpp
-  src/server/mobs.cpp
-  src/server/goals_idle.cpp
-  src/server/goals_animals.cpp
-  src/server/goals_attack.cpp
-  src/server/goals_target.cpp
-  src/server/mob_animals.cpp
-  src/server/mob_armadillo.cpp
-  src/server/mob_blaze.cpp
-  src/server/mob_enderman.cpp
-  src/server/mob_hoglins.cpp
-  src/server/brains.cpp
-  src/server/behaviors_core.cpp
-  src/server/behaviors_fight.cpp
-  src/server/mob_monsters.cpp
-  src/server/mob_mites.cpp
-  src/server/mob_shulker.cpp
-  src/server/interact.cpp
+  src/server/commands/errands.cpp
+  src/server/blocks/portal_blocks.cpp
+  src/server/items/inventory_actions.cpp
+  src/server/entities/item_entities.cpp
+  src/server/save/persist.cpp
+  src/server/entities/physics.cpp
+  src/server/mobs/mobs.cpp
+  src/server/mobs/goals_idle.cpp
+  src/server/mobs/goals_animals.cpp
+  src/server/mobs/goals_attack.cpp
+  src/server/mobs/goals_target.cpp
+  src/server/mobs/mob_animals.cpp
+  src/server/mobs/mob_armadillo.cpp
+  src/server/mobs/mob_blaze.cpp
+  src/server/mobs/mob_enderman.cpp
+  src/server/mobs/mob_hoglins.cpp
+  src/server/mobs/brains.cpp
+  src/server/mobs/behaviors_core.cpp
+  src/server/mobs/behaviors_fight.cpp
+  src/server/mobs/mob_monsters.cpp
+  src/server/mobs/mob_mites.cpp
+  src/server/mobs/mob_shulker.cpp
+  src/server/mobs/interact.cpp
   src/server/players.cpp
-  src/server/saved_tags.cpp
-  src/server/signs.cpp
-  src/server/spawn_eggs.cpp
-  src/server/spawn_rules.cpp
-  src/server/spawners.cpp
-  src/server/spawning.cpp
-  src/server/transformers.cpp
+  src/server/save/saved_tags.cpp
+  src/server/blocks/signs.cpp
+  src/server/items/spawn_eggs.cpp
+  src/server/mobs/spawn_rules.cpp
+  src/server/blocks/spawners.cpp
+  src/server/mobs/spawning.cpp
+  src/server/items/transformers.cpp
   src/server/time.cpp
   src/server/weather.cpp
-  src/server/locate.cpp
-  src/server/maps.cpp
+  src/server/commands/locate.cpp
+  src/server/items/maps.cpp
 )
 add_library(core STATIC
   ${MC_GAME_SOURCES}
@@ -305,7 +305,7 @@ add_library(core STATIC
   src/crypto/auth.cpp
   src/net/reactor.cpp
   src/server/settings.cpp
-  src/server/session_auth.cpp
+  src/server/login/session_auth.cpp
   src/world/block.cpp
   src/world/section.cpp
   src/world/light.cpp
@@ -367,28 +367,28 @@ add_library(core STATIC
   src/item/combat.cpp
   src/entity/attributes.cpp
   src/entity/effects.cpp
-  src/server/attributes.cpp
-  src/server/damage.cpp
-  src/server/combat.cpp
-  src/server/mining.cpp
-  src/server/eating.cpp
-  src/server/experience.cpp
-  src/server/projectiles.cpp
-  src/server/ageable.cpp
-  src/server/effects.cpp
-  src/server/loot.cpp
+  src/server/entities/attributes.cpp
+  src/server/entities/damage.cpp
+  src/server/entities/combat.cpp
+  src/server/blocks/mining.cpp
+  src/server/items/eating.cpp
+  src/server/entities/experience.cpp
+  src/server/entities/projectiles.cpp
+  src/server/mobs/ageable.cpp
+  src/server/entities/effects.cpp
+  src/server/items/loot.cpp
   src/entity/store.cpp
   src/entity/tracker.cpp
-  src/server/prelogin.cpp
-  src/server/block_entity.cpp
-  src/server/import.cpp
-  src/server/files.cpp
-  src/server/player_data.cpp
-  src/server/world_setup.cpp
-  src/server/inventory.cpp
+  src/server/login/prelogin.cpp
+  src/server/blocks/block_entity.cpp
+  src/server/save/import.cpp
+  src/server/save/files.cpp
+  src/server/save/player_data.cpp
+  src/server/save/world_setup.cpp
+  src/server/items/inventory.cpp
   src/server/clock.cpp
-  src/server/command.cpp
-  src/server/command_args.cpp
+  src/server/commands/command.cpp
+  src/server/commands/command_args.cpp
   src/server/console.cpp
   src/server/hub.cpp
   src/server/mail.cpp

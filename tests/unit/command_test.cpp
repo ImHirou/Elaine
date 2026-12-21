@@ -14,7 +14,7 @@
 #include "nbt_bytes.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/packets.hpp"
-#include "server/command.hpp"
+#include "server/commands/command.hpp"
 #include "text/text.hpp"
 
 #include PROTO_GEN_COMMAND_DATA_HPP

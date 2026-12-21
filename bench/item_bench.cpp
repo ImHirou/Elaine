@@ -10,7 +10,7 @@
 #include "entity/grid.hpp"
 #include "entity/store.hpp"
 #include "item/stack.hpp"
-#include "server/inventory.hpp"
+#include "server/items/inventory.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What is kept of a player: its file's bytes, written out by hand from the layout in
-// server/player_data.hpp and never by the code under test - and the small files such bytes
+// server/save/player_data.hpp and never by the code under test - and the small files such bytes
 // travel in, between the tick thread and the workers.
 #include <gtest/gtest.h>
 
@@ -13,8 +13,8 @@
 #include "base/workers.hpp"
 #include "entity/store.hpp"
 #include "proto/wire.hpp"
-#include "server/files.hpp"
-#include "server/player_data.hpp"
+#include "server/save/files.hpp"
+#include "server/save/player_data.hpp"
 #include "temp_dir.hpp"
 
 #include PROTO_GEN_ITEMS_HPP

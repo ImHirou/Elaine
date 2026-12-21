@@ -250,10 +250,10 @@ class Store {
     }
     Cold& make_cold(u32 ei);
     // ...and what every living entity has, most of them only as their type has it: attributes,
-    // by slot too. Read them freely; write them through the game (server/attributes.cpp).
+    // by slot too. Read them freely; write them through the game (server/entities/attributes.cpp).
     Attributes attrs{*this};
     // ...and what few of them have at a time: mob effects, by slot. Read them freely; write
-    // them through the game (server/effects.cpp).
+    // them through the game (server/entities/effects.cpp).
     Effects effects;
 
     Handle handle(u32 ei) const { return (static_cast<u64>(slot_gen_[slot[ei]]) << kSlotBits) | slot[ei]; }
@@ -356,7 +356,7 @@ class Store {
         make_cold(ei).ticks_frozen = v;
         dirty[ei] |= 1u << proto::gen::entity_data::entity::kTicksFrozen;
     }
-    // LivingEntity.setHealth, the value as it is to be (the game clamps it: server/damage.cpp):
+    // LivingEntity.setHealth, the value as it is to be (the game clamps it: server/entities/damage.cpp):
     // kept with what a tag said of the entity, and its viewers told (DATA_HEALTH_ID).
     void set_health(u32 ei, float v) {
         Cold& c = make_cold(ei);
@@ -459,7 +459,7 @@ class Store {
         dirty[ei] |= 1u << proto::gen::entity_data::item_entity::kItem;
     }
 
-    // ---- what flies (Projectile; server/projectiles.cpp keeps the rest of it)
+    // ---- what flies (Projectile; server/entities/projectiles.cpp keeps the rest of it)
     // ThrowableItemProjectile.setItem: the stack a snowball, an egg, a pearl is shown as (DATA_ITEM_STACK) - in the
     // column an item entity's stack has, and as that always dirty. An arrow keeps the stack it is picked up as
     // there, which nobody is told.

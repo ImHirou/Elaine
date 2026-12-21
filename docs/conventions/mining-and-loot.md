@@ -1,11 +1,11 @@
 # Mining and loot
 
-`server/mining.cpp` is `ServerPlayerGameMode`, and it is right when a client that counts by itself
-agrees: keep vanilla's fields, its order and its float expressions (`server/mining.hpp`), its oddities too (the delayed
+`server/blocks/mining.cpp` is `ServerPlayerGameMode`, and it is right when a client that counts by itself
+agrees: keep vanilla's fields, its order and its float expressions (`server/blocks/mining.hpp`), its oddities too (the delayed
 destroy counts with the tick a block began at). How fast and with what is asked of `item/tool.*` - a block's destroy
 time, the stack's TOOL rules - never of a list of blocks or items in code; what a block gives is `Game::block_drops` and
 nothing else: the jar's table, compiled by `gen_mining.LootCompiler` (a condition, a function or an entry it has no word
-for stops the generator - give it a row and a case in `server/loot.cpp`, written from its class, with a table of the jar
+for stops the generator - give it a row and a case in `server/items/loot.cpp`, written from its class, with a table of the jar
 that uses it in `tests/unit/loot_test.cpp`, its draws written down). The tables of entities are run by the same evaluator and compiled by
 the same compiler (`entity_table`): what one asks about who died and who killed it is a field of `loot::Who`, filled in
 `Game::drop_death_loot` - and what nothing here keeps of a mob is as the mob is made, said in the generator. **The tables of
@@ -23,7 +23,7 @@ forget; what reads a container's slots and is new (a hopper, a comparator) calls
 server by `tools/vanilla/compare.py loot_probe` (half a minute: every table by a seed in a chest a bot opens, a double chest, a barrel, a
 chest broken unopened; `-k tables|seeds|double|barrel|break`), and what the jar says a container holds is written into a scenario by hand
 (`WORLDGEN_LOOT_AT="<table> <seed>"` has the golden script say it: `a_chest_is_filled_from_its_loot_table`, `a_structure_is_in_the_world`).
-**A map out of a table** (`exploration_map`: `server/maps.*`) is made where vanilla makes it, in the filling - but where it leads is a
+**A map out of a table** (`exploration_map`: `server/items/maps.*`) is made where vanilla makes it, in the filling - but where it leads is a
 search (`worldgen::Search`, the one `/locate` runs, with what a map asks besides: a radius, the starts earlier maps were made to, the
 start the container stands in), and a search is a worker's: `unpack_loot` runs the table dry to learn which maps it makes, answers false,
 and the container is filled - and opens for who clicked, or spills where it stood - when the answers are back (`Game::MapWork`). Nothing

@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Natural spawning: what it keeps between its steps (server/mobs/spawning.cpp, server/mobs/spawn_rules.cpp;
+// docs/conventions/spawning.md).
+#pragma once
+
+#include <vector>
+
+#include "base/types.hpp"
+
+namespace server {
+
+// EntitySpawnReason, of the reasons a rule or a class asks about.
+enum class SpawnReason : u8 {
+    kNatural,          // NaturalSpawner, a tick of a chunk
+    kChunkGeneration,  // ...and what a chunk is made with
+    kSpawner,          // a spawner (SPAWNER): no light is asked of a monster's place but what the block gives
+    kConversion,       // a mob that another became (CONVERSION: Mob.convertTo)
+    kOther,            // a command, an egg, a block that makes one
+};
+
+// SpawnGroupData: what the first mob of a group that spawns together decides for the others. One of a kind -
+// a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's).
+struct SpawnGroup {
+    enum Kind : u8 { kNone, kAgeable, kZombie, kSpider } kind = kNone;
+    u8 size = 0;        // AgeableMobGroupData.groupSize
+    bool baby = false;  // ZombieGroupData.isBaby (canSpawnJockey is true of every one finalizeSpawn makes)
+    i16 effect = -1;    // SpiderEffectsGroupData.effect: a mob effect's id, or none
+};
+
+// DistanceManager.naturalSpawnChunkCounter: the chunks within eight of the chunk a player is in, each with how
+// many players have it so - loaded or not: their number is what the caps are measured by. An open-addressing
+// table by chunk (a chunk is looked up for every mob that is counted), counted a player at a time when one
+// crosses into another chunk.
+class SpawnArea {
+  public:
+    struct Cell {
+        i32 x = 0, z = 0;
+        u32 players = 0;  // 0: the slot is free
+        // The players near enough for it to spawn (ChunkMap.getPlayersCloseForSpawning), found once a tick
+        // it is asked in: rows of Game::spawn_near_.
+        u32 near_first = 0, near_count = 0;
+        u64 near_tick = ~0ull;
+    };
+
+    u32 size() const { return count_; }  // getNaturalSpawnChunkCount
+    std::vector<Cell>& cells() { return cells_; }
+
+    Cell* find(i32 x, i32 z) {
+        if (cells_.empty()) return nullptr;
+        for (u32 i = hash(x, z) & mask_;; i = (i + 1) & mask_) {
+            Cell& c = cells_[i];
+            if (!c.players) return nullptr;
+            if (c.x == x && c.z == z) return &c;
+        }
+    }
+
+    void add(i32 x, i32 z) {
+        if ((count_ + 1) * 2 > cells_.size()) grow();
+        u32 i = hash(x, z) & mask_;
+        for (; cells_[i].players; i = (i + 1) & mask_) {
+            if (cells_[i].x == x && cells_[i].z == z) {
+                ++cells_[i].players;
+                return;
+            }
+        }
+        cells_[i] = Cell{x, z, 1};
+        ++count_;
+    }
+
+    void remove(i32 x, i32 z) {
+        Cell* c = find(x, z);
+        if (!c || --c->players) return;
+        // Linear probing without tombstones: what stands behind the hole and belongs before it moves up.
+        u32 hole = static_cast<u32>(c - cells_.data());
+        for (u32 j = (hole + 1) & mask_; cells_[j].players; j = (j + 1) & mask_) {
+            const u32 home = hash(cells_[j].x, cells_[j].z) & mask_;
+            const bool stays = hole <= j ? (home > hole && home <= j) : (home > hole || home <= j);
+            if (stays) continue;
+            cells_[hole] = cells_[j];
+            cells_[j].players = 0;
+            hole = j;
+        }
+        --count_;
+    }
+
+  private:
+    static u32 hash(i32 x, i32 z) {
+        u32 h = static_cast<u32>(x) * 0x9E3779B1u ^ static_cast<u32>(z) * 0x85EBCA6Bu;
+        return h ^ h >> 15;
+    }
+    void grow() {
+        std::vector<Cell> old;
+        old.swap(cells_);
+        cells_.resize(old.empty() ? 1024 : old.size() * 2);
+        mask_ = static_cast<u32>(cells_.size() - 1);
+        for (const Cell& c : old) {
+            if (!c.players) continue;
+            u32 i = hash(c.x, c.z) & mask_;
+            while (cells_[i].players) i = (i + 1) & mask_;
+            cells_[i] = c;
+        }
+    }
+
+    std::vector<Cell> cells_;
+    u32 count_ = 0, mask_ = 0;
+};
+
+}  // namespace server

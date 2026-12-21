@@ -33,12 +33,13 @@
 #define PROTO_GEN_COMBAT_HPP "proto/gen/v777/combat.hpp"    // what a hit reads of the stacks in it (through item/combat.hpp)
 #define PROTO_GEN_EFFECTS_HPP "proto/gen/v777/effects.hpp"  // mob effects: what each is, who is immune, what a potion holds
 #define PROTO_GEN_EXPERIENCE_HPP \
-    "proto/gen/v777/experience.hpp"  // what a mob that dies leaves, what a block that breaks gives (server/experience.cpp only)
+    "proto/gen/v777/experience.hpp"  // what a mob that dies leaves, what a block that breaks gives
+                                     // (server/entities/experience.cpp only)
 #define PROTO_GEN_MOBS_HPP \
     "proto/gen/v777/mobs.hpp"  // what a mob's pathfinder reads off a block state and off its own type (world/chunk.cpp, src/ai)
 #define PROTO_GEN_SPAWNING_HPP \
     "proto/gen/v777/spawning.hpp"  // what natural spawning reads: categories, rules, what a biome spawns (server/spawn*.cpp)
-#define PROTO_GEN_LOOT_HPP "proto/gen/v777/loot.hpp"  // the loot tables of blocks (server/loot.cpp only)
+#define PROTO_GEN_LOOT_HPP "proto/gen/v777/loot.hpp"  // the loot tables of blocks (server/items/loot.cpp only)
 #define PROTO_GEN_WORLDGEN_HPP \
     "proto/gen/v777/worldgen.hpp"  // the overworld's generator: noises, density functions (src/worldgen only)
 #define PROTO_GEN_WORLDGEN_CLIMATE_HPP \

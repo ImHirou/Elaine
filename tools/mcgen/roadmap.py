@@ -18,7 +18,7 @@ in PORTED_BLOCKS, `mcgen.py generate`, and run this. What is curated here is the
 milestones below group the block classes by the system they wait for.
 
 Reads the caches of `mcgen.py blockdata`, `gamedata` and `reports`, and for the commands the lines
-src/server/commands.cpp registers; runs nothing.
+src/server/commands/commands.cpp registers; runs nothing.
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ SITE = ROOT / "site" / "data.js"
 SITE_AREAS = ROOT / "site" / "areas.js"
 README = ROOT / "README.md"
 ROADMAP_HTML = ROOT / "site" / "roadmap.html"
-COMMANDS_CPP = ROOT / "src" / "server" / "commands.cpp"
+COMMANDS_CPP = ROOT / "src" / "server" / "commands" / "commands.cpp"
 # What this script writes into a file that is otherwise written by hand lies between these two lines.
 BEGIN = "<!-- Written by tools/mcgen/roadmap.py from tools/mcgen/site_areas.py: change those, not this. -->"
 END = "<!-- End of what roadmap.py writes. -->"
@@ -59,7 +59,7 @@ MILESTONES = [
      r"^(ChestBlock|FurnaceBlock|CraftingTableBlock|TntBlock)$"),
     ("Shapes: a state from how the block is placed and what stands beside it",
      "BlockPlaceContext - the clicked face and where on it, the player's look, a block replaced by more of itself - and "
-     "`updateShape` for every neighbour change are there (`server/block_shapes.cpp`: slabs, stairs, fences, panes, walls, "
+     "`updateShape` for every neighbour change are there (`server/blocks/block_shapes.cpp`: slabs, stairs, fences, panes, walls, "
      "lanterns, chains). What is left has a rule of its own: a path that turns to dirt, a pumpkin that makes a golem, "
      "what grows on the faces of other blocks.",
      r"^(SnowyBlock|SlabBlock|StairBlock|WallBlock|FenceBlock|IronBarsBlock|StainedGlassPaneBlock|GlazedTerracottaBlock|ChainBlock|"

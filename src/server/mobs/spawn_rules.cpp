@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Where a mob may spawn (docs/conventions/spawning.md): SpawnPlacements - where a type is put and the rule
+// it is registered with - and what a mob's classes say of a place before it is made there
+// (Mob.checkSpawnRules, checkSpawnObstruction). A rule and a class are tables of the type
+// (proto::gen::spawning, tools/mcgen/gen_spawning.py): nothing here knows a mob by name. Asked by natural
+// spawning (server/mobs/spawning.cpp) and by whatever else makes a mob where the rules hold.
+#include <cmath>
+
+#include "server/game.hpp"
+
+#include "world/block.hpp"
+
+#include PROTO_GEN_BLOCK_DATA_HPP
+#include PROTO_GEN_MOBS_HPP
+#include PROTO_GEN_SPAWNING_HPP
+
+namespace server {
+
+using namespace proto;
+namespace sp = proto::gen::spawning;
+namespace mobs = proto::gen::mobs;
+
+// Game::walk_target_value is asked with gen_mobs's kinds, a type's row here with gen_spawning's: the same words.
+static_assert(sp::kWalkNone == mobs::kWalkValueNone && sp::kWalkAnimal == mobs::kWalkValueAnimal &&
+              sp::kWalkMooshroom == mobs::kWalkValueMooshroom && sp::kWalkMonster == mobs::kWalkValueMonster);
+
+namespace {
+
+ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
+
+ALWAYS_INLINE bool listed(u32 first, u32 count, world::BlockState s) {
+    const u32 block = world::block_of(s);
+    for (u32 i = first; i < first + count; ++i)
+        if (sp::kBlocks[i] == block) return true;
+    return false;
+}
+
+// BlockState.isValidSpawn(level, pos, type): the predicate its block was given.
+bool valid_spawn(world::BlockState s, u32 type) {
+    const u32 set = sp::kState[s] & sp::kSpawnSet;
+    if (set == sp::kSetNone) return false;
+    if (set == sp::kSetAll) return true;
+    const sp::Span span = sp::kSpawnSets[set];
+    for (u32 i = span.first; i < static_cast<u32>(span.first + span.count); ++i)
+        if (sp::kSetTypes[i] == type) return true;
+    return false;
+}
+
+// NaturalSpawner.isValidEmptySpawnBlock: no whole block, no signal source, no fluid, nothing of
+// #prevent_mob_spawning_inside - and nothing that hurts the type (EntityType.isBlockDangerous: what burns one
+// that fire hurts, a wither rose, a berry bush, a cactus, powder snow - less what it is immune to).
+// EntityType.isBlockDangerous, less what the type is immune to.
+bool not_dangerous(world::BlockState s, const sp::Type& t) {
+    const u8 bits = sp::kState[s];
+    if (LIKELY(!(bits & (sp::kBurning | sp::kHurting)))) return true;
+    if (listed(t.immune, t.immune_count, s)) return true;
+    if (!(t.flags & sp::kFireImmune) && (bits & sp::kBurning)) return false;
+    return !(bits & sp::kHurting);
+}
+
+bool empty_for(world::BlockState s, const sp::Type& t) { return (sp::kState[s] & sp::kEmpty) && not_dangerous(s, t); }
+
+}  // namespace
+
+// SpawnPlacements.isSpawnPositionOk: the type's placement - on the ground (a block below that lets it spawn,
+// room for it in the two cells over it), in water, in lava, anywhere. (The world's border is not asked: there
+// is none short of where coordinates end.)
+bool Game::spawn_position_ok(u32 type, BlockPos pos) const {
+    const sp::Type& t = sp::kTypes[type];
+    switch (t.placement) {
+        case sp::kOnGround:
+            if (!valid_spawn(world_.block(pos.x, pos.y - 1, pos.z), type)) return false;
+            return empty_for(world_.block(pos.x, pos.y, pos.z), t) && empty_for(world_.block(pos.x, pos.y + 1, pos.z), t);
+        case sp::kInWater:
+            return (world::fluid::kFlags[world::fluid_of(world_.block(pos.x, pos.y, pos.z))] & world::fluid::kInWater) &&
+                   !(sp::kState[world_.block(pos.x, pos.y + 1, pos.z)] & sp::kConductor);
+        case sp::kInLava: return world::fluid::kFlags[world::fluid_of(world_.block(pos.x, pos.y, pos.z))] & world::fluid::kInLava;
+        default: return true;
+    }
+}
+
+// NaturalSpawner.getTopNonCollidingPos, of a world without a ceiling: the first free cell of the column by the
+// heightmap the type spawns on - and one lower where what is under it can be walked through
+// (SpawnPlacementTypes.ON_GROUND.adjustSpawnPosition: grass, snow).
+BlockPos Game::top_spawn_pos(u32 type, const world::Chunk& c, i32 x, i32 z) const {
+    const sp::Type& t = sp::kTypes[type];
+    const world::ColumnMap& map = t.heightmap == sp::kMotionBlocking ? c.motion_blocking : c.motion_blocking_no_leaves;
+    const BlockPos top{
+        x, world_.min_y() + static_cast<i32>(map.get((static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4)), z};
+    if (t.placement == sp::kOnGround && (sp::kState[world_.block(x, top.y - 1, z)] & sp::kLandPath)) return {x, top.y - 1, z};
+    return top;
+}
+
+// Monster.isDarkEnoughToSpawn: a draw against the sky's light, none of a block's (the overworld's limit), and
+// a draw against what there is of both - in a thunderstorm the sky counts ten less.
+bool Game::dark_enough_to_spawn(BlockPos pos) {
+    const world::LightEngine& light = world_.light();
+    const u32 sky = world_.has_skylight() ? light.light(world::LightEngine::kSky, pos.x, pos.y, pos.z) : 0;
+    if (sky > random_int(32)) return false;
+    if (sp::kMonsterBlockLightLimit < 15 &&
+        static_cast<i32>(light.light(world::LightEngine::kBlock, pos.x, pos.y, pos.z)) > sp::kMonsterBlockLightLimit)
+        return false;
+    const i32 brightness = static_cast<i32>(thundering() ? raw_brightness(pos, 10) : raw_brightness(pos));
+    return brightness <= sp::kMonsterLightMin + static_cast<i32>(random_int(sp::kMonsterLightMax - sp::kMonsterLightMin + 1));
+}
+
+// LevelReader.canSeeSkyFromBelowWater: at the sea's level or over, the sky; under it, the sky seen from the sea's
+// level and nothing but what lets light through, or is a liquid, between.
+bool Game::sees_sky_from_below_water(BlockPos pos) const {
+    const i32 sea = sea_level_;
+    if (pos.y >= sea) return sees_sky(pos);
+    if (!sees_sky({pos.x, sea, pos.z})) return false;
+    for (i32 y = sea - 1; y > pos.y; --y) {
+        const world::BlockState s = world_.block(pos.x, y, pos.z);
+        if (world::dampening(s) > 0 && !(world::state::kHolds[s] & world::state::kLiquid)) return false;
+    }
+    return true;
+}
+
+// EntityGetter.getNearestPlayer(x, y, z, range, true) != null: a player within the range that is neither in
+// creative nor a spectator (EntitySelector.NO_CREATIVE_OR_SPECTATOR).
+bool Game::survival_player_within(double x, double y, double z, double range) const {
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        if (players_[pi].spectator() || players_[pi].instabuild()) continue;
+        const double dx = ents_.x[pi] - x, dy = ents_.y[pi] - y, dz = ents_.z[pi] - z;
+        if (dx * dx + dy * dy + dz * dz < range * range) return true;
+    }
+    return false;
+}
+
+// SpawnPlacements.checkSpawnRules: nothing that peace forbids, and the rule the type is registered with.
+// (A rule draws from the level's random: a monster's, for the light - and the others' own draws, in their order.)
+bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
+    const sp::Type& t = sp::kTypes[type];
+    const bool peaceful = difficulty_ == Difficulty::kPeaceful;
+    if (!(t.flags & sp::kPeaceful) && peaceful) return false;
+    const bool spawner = why == SpawnReason::kSpawner;  // (EntitySpawnReason.isSpawner; a trial spawner is not here)
+    const world::BlockState below = world_.block(pos.x, pos.y - 1, pos.z);
+    const i32 sea = sea_level_;
+    // Animal.isBrightEnoughToSpawn: "level.getRawBrightness(pos, 0) > 8" - the sky's light at noon, whatever the hour.
+    const auto bright = [&] { return raw_brightness(pos, 0) > 8; };
+    // Mob.checkMobSpawnRules: a spawner asks nothing of the block.
+    const auto mob = [&] { return spawner || valid_spawn(below, type); };
+    // Monster.checkMonsterSpawnRules: dark enough (only a trial spawner does not ask), and a mob's. (Peace is not
+    // its question - check_spawn_rules has asked by now - and is asked again here, to no effect.)
+    const auto monster = [&] { return !peaceful && dark_enough_to_spawn(pos) && mob(); };
+    const auto water_at = [&](i32 y) {
+        return (world::fluid::kFlags[world::fluid_of(world_.block(pos.x, y, pos.z))] & world::fluid::kInWater) != 0;
+    };
+    const auto water_block_above = [&] {
+        return world::block_of(world_.block(pos.x, pos.y + 1, pos.z)) == world::block_of(gen::block::kWater);
+    };
+    const auto biome_in = [&](const unsigned long long* bits) {
+        const u32 biome = biome_at(pos.x, pos.y, pos.z);
+        return biome < sp::kBiomes && (bits[biome >> 6] >> (biome & 63) & 1);
+    };
+    const auto wart_below = [&] { return world::block_of(below) == world::block_of(gen::block::kNetherWartBlock); };
+    // WaterAnimal.checkSurfaceWaterAnimalSpawnRules (and AgeableWaterCreature's, the same lines)
+    const auto surface_water = [&] { return pos.y >= sea - 13 && pos.y <= sea && water_at(pos.y - 1) && water_block_above(); };
+    switch (t.rule) {
+        case sp::kRuleNone: return true;
+        case sp::kRuleBrightOn: return listed(t.on, t.on_count, below) && bright();
+        case sp::kRulePolarBear:
+            if (biome_in(sp::kPolarBearAlternate)) return bright() && listed(t.on, t.on_count, below);
+            return listed(sp::kAnimalsOn.first, sp::kAnimalsOn.count, below) && bright();
+        case sp::kRuleTurtle: return pos.y < sea + 4 && listed(t.on, t.on_count, below) && bright();
+        case sp::kRuleMonster: return dark_enough_to_spawn(pos) && mob();
+        case sp::kRuleSurfaceMonster: return dark_enough_to_spawn(pos) && mob() && (spawner || sees_sky(pos));
+        case sp::kRuleMob: return mob();
+        case sp::kRuleOn: return listed(t.on, t.on_count, below);
+        case sp::kRuleBat: {
+            // under the surface (the heightmap WORLD_SURFACE: the first block over the top), a coin, darker than a
+            // draw of four, on what lets a bat spawn
+            const world::Chunk* c = world_.find(pos.x >> 4, pos.z >> 4);
+            if (!c) return false;
+            const i32 top = world_.min_y() + static_cast<i32>(c->world_surface.get((static_cast<u32>(pos.x) & 15) |
+                                                                                   (static_cast<u32>(pos.z) & 15) << 4));
+            if (pos.y >= top) return false;
+            if (random() >> 63) return false;  // "random.nextBoolean()"
+            if (static_cast<i32>(raw_brightness(pos)) > static_cast<i32>(random_int(4))) return false;
+            return listed(t.on, t.on_count, below) && mob();
+        }
+        case sp::kRuleSurfaceWater: return surface_water();
+        case sp::kRuleNautilus: return pos.y >= sea - 25 && pos.y <= sea - 5 && water_at(pos.y - 1) && water_block_above();
+        case sp::kRuleDrowned: {
+            if (!water_at(pos.y - 1) && !spawner) return false;
+            const bool more = biome_in(sp::kMoreDrowned);  // ("level.getBiome(pos)", before anything is drawn)
+            const bool can = !peaceful && dark_enough_to_spawn(pos) && (spawner || water_at(pos.y));
+            if (can && spawner) return true;  // (or a reinforcement)
+            if (more) return random_int(15) == 0 && can;
+            return random_int(40) == 0 && pos.y < sea - 5 && can;  // Drowned.isDeepEnoughToSpawn
+        }
+        case sp::kRuleAloneMonster:  // Endermite, Silverfish: checkAnyLightMonsterSpawnRules, then nobody near
+            if (peaceful || !mob()) return false;
+            return spawner || !survival_player_within(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 5.0);
+        case sp::kRuleGhast: return !peaceful && random_int(20) == 0 && mob();
+        case sp::kRuleGlowSquid:
+            return pos.y <= sea - 33 && raw_brightness(pos, 0) == 0 &&
+                   world::block_of(world_.block(pos.x, pos.y, pos.z)) == world::block_of(gen::block::kWater);
+        case sp::kRuleGuardian:
+            if (random_int(20) != 0 && sees_sky_from_below_water(pos)) return false;
+            if (peaceful || (!spawner && !water_at(pos.y))) return false;
+            return water_at(pos.y - 1);
+        case sp::kRuleNotOnWart: return !wart_below();
+        case sp::kRuleNotPeaceful: return !peaceful;
+        case sp::kRuleOcelot: return random_int(3) != 0;
+        case sp::kRulePatrolling:  // "level.getBrightness(LightLayer.BLOCK, pos) <= 8", then any light's monster
+            return world_.light().light(world::LightEngine::kBlock, pos.x, pos.y, pos.z) <= 8 && !peaceful && mob();
+        case sp::kRuleSkeletonHorse:
+            if (spawner) return bright();
+            return listed(sp::kAnimalsOn.first, sp::kAnimalsOn.count, below) && bright();  // Animal.checkAnimalSpawnRules
+        case sp::kRuleSlime: {
+            if (peaceful) return false;
+            if (spawner) return mob();
+            if (biome_in(sp::kSurfaceSlimes) && pos.y > 50 && pos.y < 70) {
+                if (random_float() < slime_surface_chance() &&
+                    static_cast<i32>(raw_brightness(pos)) <= static_cast<i32>(random_int(8)))
+                    return mob();
+            }
+            // WorldgenRandom.seedSlimeChunk: java.util.Random of the seed and the chunk - its products in int but one
+            const i32 cx = pos.x >> 4, cz = pos.z >> 4;
+            const i32 xx = static_cast<i32>(static_cast<u32>(cx) * static_cast<u32>(cx) * 4987142u);
+            const i32 x1 = static_cast<i32>(static_cast<u32>(cx) * 5947611u);
+            const i32 zz = static_cast<i32>(static_cast<u32>(cz) * static_cast<u32>(cz));
+            const i32 z1 = static_cast<i32>(static_cast<u32>(cz) * 389711u);
+            const i64 seed = static_cast<i64>(
+                static_cast<u64>(info_.seed) + static_cast<u64>(static_cast<i64>(xx)) + static_cast<u64>(static_cast<i64>(x1)) +
+                static_cast<u64>(static_cast<i64>(zz) * 4392871ll) + static_cast<u64>(static_cast<i64>(z1)));
+            worldgen::LegacyRandom chunk(seed ^ 987234911ll);
+            const bool slime_chunk = chunk.next_int(10) == 0;
+            return random_int(10) == 0 && slime_chunk && pos.y < 40 && mob();
+        }
+        case sp::kRuleStray: {  // up through powder snow first, then a monster's
+            i32 y = pos.y + 1;
+            while (world::block_of(world_.block(pos.x, y, pos.z)) == world::block_of(gen::block::kPowderSnow)) ++y;
+            return monster() && (spawner || sees_sky({pos.x, y - 1, pos.z}));
+        }
+        case sp::kRuleStrider: {
+            i32 y = pos.y + 1;
+            while (world::fluid::kFlags[world::fluid_of(world_.block(pos.x, y, pos.z))] & world::fluid::kInLava) ++y;
+            return world::is_air(world_.block(pos.x, y, pos.z));
+        }
+        case sp::kRuleTropicalFish:
+            if (!water_at(pos.y - 1) || !water_block_above()) return false;
+            return biome_in(sp::kTropicalFishAnywhere) || surface_water();
+        case sp::kRuleZombifiedPiglin: return !peaceful && !wart_below();
+        default: return false;  // (a rule that is not entered: the type spawns nowhere)
+    }
+}
+
+// EnvironmentAttributes.SURFACE_SLIME_SPAWN_CHANCE in the overworld: the timeline `moon`'s, by the day of its period.
+float Game::slime_surface_chance() const {
+    const i64 total = clocks_[reg::world_clock::kOverworld].total_ticks;
+    const i64 at = ((total % sp::kMoonPeriod) + sp::kMoonPeriod) % sp::kMoonPeriod;
+    return sp::kSurfaceSlimeChance[at / sp::kMoonDay];
+}
+
+// "level.noCollision(type.getSpawnAABB(x, y, z))": room among the blocks for a box of the type's size.
+bool Game::spawn_box_free(u32 type, double x, double y, double z) const {
+    const sp::Type& t = sp::kTypes[type];
+    const float half = t.scale * t.width / 2.0f, height = t.scale * t.height;
+    const double w = static_cast<double>(half);
+    return world::no_collision(world_, world::Aabb{{x - w, y, z - w}, {x + w, y + static_cast<double>(height), z + w}});
+}
+
+// PathfinderMob.getWalkTargetValue(pos) of a new mob of the type, by the class that says it.
+float Game::spawn_walk_value(u32 type, BlockPos at) const {
+    const sp::Type& t = sp::kTypes[type];
+    const world::BlockState here = world_.block(at.x, at.y, at.z), below = world_.block(at.x, at.y - 1, at.z);
+    const auto in = [&](u8 fluid) { return (world::fluid::kFlags[world::fluid_of(here)] & fluid) != 0; };
+    const float cost = light_magic(at) - 0.5f;  // LevelReader.getPathfindingCostFromLightLevels
+    switch (t.walk) {
+        // Turtle's, of one that is not going home: water, or sand under it, is ten.
+        case sp::kWalkTurtle: return in(world::fluid::kInWater) || listed(t.on, t.on_count, below) ? 10.0f : cost;
+        case sp::kWalkBee: return world::is_air(here) ? 10.0f : 0.0f;
+        case sp::kWalkHappyGhast:
+            if (!world::is_air(here)) return 0.0f;  // ("level.isEmptyBlock")
+            return world::is_air(below) && !world::is_air(world_.block(at.x, at.y - 2, at.z)) ? 10.0f : 5.0f;
+        case sp::kWalkGiant: return cost;
+        case sp::kWalkGuardian: return in(world::fluid::kInWater) ? 10.0f + cost : -cost;
+        case sp::kWalkSilverfish: return listed(sp::kInfestedHosts.first, sp::kInfestedHosts.count, below) ? 10.0f : -cost;
+        case sp::kWalkStrider: return in(world::fluid::kInLava) ? 10.0f : 0.0f;
+        case sp::kWalkHoglin: return world::block_of(below) == world::block_of(gen::block::kCrimsonNylium) ? 10.0f : 0.0f;
+        default: return walk_target_value(t.walk, at);  // none, an animal's, a mooshroom's, a monster's
+    }
+}
+
+// EntityGetter.isUnobstructed(mob): nobody in its box that blocksBuilding - a player that is no spectator,
+// whatever lives. (A boat, a minecart: there are none. Primed TNT and a block that falls are not asked.)
+bool Game::spawn_unobstructed(const world::Aabb& box) {
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        if (players_[pi].spectator() || (ents_.flags[pi] & entity::flag::kGone)) continue;
+        if (world::intersects(box, box_of(pi))) return false;
+    }
+    bool free = true;
+    const auto look = [&](u32 slot) {
+        const u32 row = ents_.by_slot(slot);
+        if (row != kNone && free && living(row) && world::intersects(box, box_of(row))) free = false;
+    };
+    const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
+    const i32 x0 = push_cell_of(box.min[0] - reach), z0 = push_cell_of(box.min[2] - reach);
+    const i32 x1 = push_cell_of(box.max[0] + reach), z1 = push_cell_of(box.max[2] + reach);
+    push_grid_.for_each(x0, z0, x1, z1, look);
+    still_grid_.for_each(x0, z0, x1, z1, look);
+    return free;
+}
+
+// What the mob itself says of the place it was put, before it is finished and added - asked of its type, and
+// so before one is made: Mob.checkSpawnRules (a PathfinderMob: a place it would walk to - an animal anywhere,
+// a monster only in the dark; `rules` false: a spawner's custom rules stand for it) and Mob.checkSpawnObstruction
+// of its classes (no liquid in its box, nobody in it that a block could not be built through - asked of the
+// world, which a chunk that is being made is not in yet).
+bool Game::mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules) {
+    const sp::Type& t = sp::kTypes[type];
+    const BlockPos at{floor_i(x), floor_i(y), floor_i(z)};
+    if (rules && (t.flags & sp::kPathfinder) && spawn_walk_value(type, at) < 0.0f) return false;
+    const world::Aabb box = world::entity_box(x, y, z, t.width, t.height);
+    // LevelReader.containsAnyLiquid: a cell the box reaches into that holds a fluid.
+    const auto liquid = [&] {
+        for (i32 by = floor_i(box.min[1]); by <= floor_i(box.max[1]); ++by)
+            for (i32 bz = floor_i(box.min[2]); bz <= floor_i(box.max[2]); ++bz)
+                for (i32 bx = floor_i(box.min[0]); bx <= floor_i(box.max[0]); ++bx)
+                    if (world::fluid_of(world_.block(bx, by, bz)) != 0) return true;
+        return false;
+    };
+    // A chunk that is generated asks a WorldGenRegion, which has no entities: its herd may stand in itself.
+    const auto unobstructed = [&] { return why == SpawnReason::kChunkGeneration || spawn_unobstructed(box); };
+    switch (t.obstruction) {
+        case sp::kObstructUnobstructed: return unobstructed();
+        case sp::kObstructNoLiquid: return !liquid();
+        case sp::kObstructOcelot: {
+            if (!unobstructed() || liquid() || at.y < sea_level_) return false;
+            const world::BlockState below = world_.block(at.x, at.y - 1, at.z);
+            return world::block_of(below) == world::block_of(gen::block::kGrassBlock) ||
+                   listed(sp::kLeaves.first, sp::kLeaves.count, below);
+        }
+        case sp::kObstructIronGolem: {
+            // BlockState.entityCanStandOn: the top of its collision shape is whole
+            if (!world::collision_face_full(world_.block(at.x, at.y - 1, at.z), world::kUp)) return false;
+            for (i32 i = 1; i < 3; ++i)
+                if (!empty_for(world_.block(at.x, at.y + i, at.z), t)) return false;
+            // its own block as if it held no fluid ("Fluids.EMPTY.defaultFluidState()")
+            const world::BlockState own = world_.block(at.x, at.y, at.z);
+            if (!(sp::kEmptyIfDry[own >> 6] >> (own & 63) & 1) || !not_dangerous(own, t)) return false;
+            return unobstructed();
+        }
+        case sp::kObstructWarden:  // Mob's, and "level.noCollision(this, dimensions.makeBoundingBox(position))"
+            return !liquid() && unobstructed() && world::no_collision(world_, box);
+        default: return !liquid() && unobstructed();  // Mob's (ZombifiedPiglin's asks the two the other way round)
+    }
+}
+
+}  // namespace server

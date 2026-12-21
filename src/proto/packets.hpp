@@ -2413,7 +2413,7 @@ struct TestInstanceBlockAction {
         p.ignore_entities = r.boolean();
         p.status = r.varint();
         if (p.status >= 3) p.status = 0;
-        if (r.boolean()) {  // (how long the tag is, its reader says: server/game_master.cpp takes it, all that is left)
+        if (r.boolean()) {  // (how long the tag is, its reader says: server/blocks/game_master.cpp takes it, all that is left)
             p.error = {r.p, r.remaining()};
             if (p.error.empty()) r.ok = false;
             r.p = r.end;

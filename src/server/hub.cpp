@@ -10,9 +10,9 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "proto/packets.hpp"
-#include "server/errand.hpp"
+#include "server/commands/errand.hpp"
 #include "server/note.hpp"
-#include "server/player_data.hpp"
+#include "server/save/player_data.hpp"
 #include "text/text.hpp"
 
 namespace server {

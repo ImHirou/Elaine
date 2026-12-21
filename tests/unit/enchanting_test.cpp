@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// An enchanting table's offers against those a vanilla server made: server/enchanting.hpp.
+// An enchanting table's offers against those a vanilla server made: server/blocks/enchanting.hpp.
 //
 // tests/unit/data/enchanting.bin is what tools/vanilla/container_probe.py recorded on a vanilla 26.3 server
 // (`compare.py container_probe -k enchanting --keep <dir>`, then `container_probe.py emit-enchanting`): a bot whose
@@ -22,7 +22,7 @@
 #include <vector>
 
 #include "item/stack.hpp"
-#include "server/enchanting.hpp"
+#include "server/blocks/enchanting.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 

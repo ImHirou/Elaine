@@ -9,7 +9,7 @@
 //                    command finds it in the other level already. Its row stays until the loop ends, and
 //                    what its connection sends behind the mark is kept for where it arrives (keep_for_arrival).
 //   leave_marked     where the loop ends, before its flush: what is kept of the player is written as a
-//                    file is (server/player_data.hpp), the bytes of this loop are encrypted by themselves
+//                    file is (server/save/player_data.hpp), the bytes of this loop are encrypted by themselves
 //                    and posted - the last this game writes to the stream - and behind them the Route.
 //   finish_departures  behind the flush: the reactor's records are read on until it has said that the
 //                    connection is the other game's (InKind::Routed); what the connection sent until then

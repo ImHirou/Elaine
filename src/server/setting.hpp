@@ -41,7 +41,7 @@ enum class Setting : u8 {
     kMaxCommandSequenceLength,
     kTickRate,  // `/tick rate`: a float's bits
     // ---- more than a number
-    kWorldSpawn,  // SetHeader, then a WorldSpawn (server/world_info.hpp): `/setworldspawn`, a new world's first
+    kWorldSpawn,  // SetHeader, then a WorldSpawn (server/save/world_info.hpp): `/setworldspawn`, a new world's first
     kOperator,    // SetHeader with the profile's UUID as its key, then an OpValue and the name: `/op`, `/deop`
     kPace,        // SetHeader, then a Pace: `/tick freeze | unfreeze | step | sprint` and their `stop`s
     // A world clock, with its index as the key: SetHeader, then a ClockWord - `/time`, a night that

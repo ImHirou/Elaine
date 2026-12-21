@@ -1,0 +1,749 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What an animal is beside its goals (docs/conventions/mob-ai.md, "A class's own code"): love and what
+// comes of it, what a hand does to one, what one is made as where it spawns, what it sounds like, and
+// what the farm animals do of their own - a sheep's wool, a chicken's eggs, a cow's milk, a mooshroom.
+//
+// The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
+//   Animal (mobInteract, setInLove, canFallInLove, isInLove, resetLove, canMate, aiStep, customServerAiStep,
+//   actuallyHurt, spawnChildFromBreeding, finalizeSpawnChildFromBreeding, usePlayerItem),
+//   AgeableMob.mobInteract (the golden dandelion: canUseGoldenDandelion, setAgeLocked, setAgeLockedData),
+//   PathfinderMob.isPanicking, Mob.convertTo with ConversionType.SINGLE,
+//   Sheep (mobInteract, shear, readyForShearing, ate, getBreedOffspring, finalizeSpawn), SheepColorSpawnRules,
+//   DyeColor.getMixedColor, Chicken (aiStep: the eggs; getBreedOffspring, finalizeSpawn),
+//   AbstractCow.mobInteract (milk), Cow and Pig (getBreedOffspring, finalizeSpawn, getSoundSet),
+//   MushroomCow (mobInteract, shear, getOffspringVariant), VariantUtils.selectVariantToSpawn,
+//   LivingEntity.dropFromShearingLootTable / dropFromGiftLootTable
+//
+// What an animal keeps of its own - Animal.inLove, Chicken.eggTime - is behind its mind (goals.hpp: AnimalOwn,
+// ChickenOwn), and a count that goes down a tick at a time is kept as the pass over the entities in which it
+// is over: nothing is counted for an animal that only stands. (Vanilla counts where an entity ticks; here one in
+// a chunk that is loaded and does not tick is counted all the same, as a baby that grows up is.) What is shown
+// of it - a variant, a sheep's wool - is the entity's (entity::Cold), and goes with it to whoever sees it.
+//
+// What is NOT here:
+//   * a brown mooshroom that is fed a flower (its stew is a plain one), lightning (a mooshroom's colour, a pig
+//     that becomes a zombified piglin);
+//   * a pig's saddle and whoever rides it; a chicken's jockey; leashes and what shears cut of them;
+//   * the statistics and the advancements of whoever bred two (Animal.finalizeSpawnChildFromBreeding);
+//   * the effects of what is converted (Mob.convertTo: its absorption and its tags go over, its effects do not);
+//   * the game rules mob_drops and mob_griefing: as they are made, on.
+#include <algorithm>
+#include <cmath>
+
+#include "server/mobs/goals.hpp"
+
+#include "entity/variants.hpp"
+#include "item/codec.hpp"
+#include "server/items/loot.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_LOOT_HPP
+#include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+namespace entity_type = proto::gen::entity_type;
+namespace ed = proto::gen::entity_data;
+namespace gp = proto::gen::physics;
+namespace it = proto::gen::item;
+
+namespace {
+
+constexpr i32 kBabyAge = -24000;                  // AgeableMob.BABY_START_AGE
+constexpr i32 kParentAge = 6000;                  // Animal.PARENT_AGE_AFTER_BREEDING
+constexpr i32 kLoveTime = 600;                    // Animal.setInLove
+constexpr u8 kWoolColor = 15, kWoolSheared = 16;  // Sheep.DATA_WOOL_ID
+// DyeColor, of what SheepColorSpawnRules names.
+constexpr u8 kWhite = 0, kPink = 6, kGray = 7, kLightGray = 8, kBrown = 12, kBlack = 15;
+
+const mobs::Mob* mob_of(u32 type) {
+    const u8 mi = mobs::kMobOf[type];
+    return mi == mobs::kNoMob ? nullptr : &mobs::kMobs[mi];
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------- what it is one of
+
+// Cow.setVariant ..., Sheep.setColor / setSheared: the synchronized value, told to whoever sees it where it is
+// another than it was.
+void Game::set_variant(u32 row, u32 id) {
+    const entity::Variants v = entity::variants_of(ents_.type[row]);
+    if (v.data == entity::kNoData) return;
+    const entity::Cold* had = ents_.cold(row);
+    if ((had && had->variant ? had->variant - 1u : v.standard) == id) return;
+    ents_.make_cold(row).variant = static_cast<u8>(id + 1);
+    ents_.dirty[row] |= 1u << v.data;
+}
+
+void Game::set_sound_variant(u32 row, u32 id) {
+    const entity::Variants v = entity::variants_of(ents_.type[row]);
+    if (v.sound_data == entity::kNoData) return;
+    const entity::Cold* had = ents_.cold(row);
+    if ((had && had->sound ? had->sound - 1u : v.sound_standard) == id) return;
+    ents_.make_cold(row).sound = static_cast<u8>(id + 1);
+    ents_.dirty[row] |= 1u << v.sound_data;
+}
+
+void Game::set_wool(u32 row, u8 wool) {
+    const entity::Cold* had = ents_.cold(row);
+    if ((had ? had->wool : 0) == wool) return;
+    ents_.make_cold(row).wool = wool;
+    ents_.dirty[row] |= 1u << ed::sheep::kWool;
+}
+
+// What a table asks of an entity that only the entity knows (LootContext's THIS_ENTITY: a sheep's colour and
+// whether it is shorn, a chicken's variant, a mooshroom's).
+void Game::loot_who(u32 row, loot::Who& who) const {
+    const entity::Cold* c = ents_.cold(row);
+    who.sheep_color = c ? c->wool & kWoolColor : 0;
+    who.sheared = c && (c->wool & kWoolSheared);
+    const entity::Variants v = entity::variants_of(ents_.type[row]);
+    who.variant = v.data == entity::kNoData ? 0 : c && c->variant ? static_cast<u8>(c->variant - 1) : v.standard;
+}
+
+// AbstractCow.getSoundSet, Pig's, Chicken's: the sounds of the sound variant it has - of a young one where
+// the variant has others for it. None: its class names its sounds itself.
+const mobs::SoundSet* Game::sound_set(u32 row) const {
+    const mobs::Mob* mob = mob_of(ents_.type[row]);
+    if (!mob || mob->sound_count == 0) return nullptr;
+    const entity::Cold* c = ents_.cold(row);
+    u32 variant = mob->sound_default;
+    if (c && c->sound && mob->sound_count > 1) variant = std::min<u32>(c->sound - 1u, mob->sound_count - 1u);
+    const u32 per = mob->young_sounds ? 2 : 1;
+    return &mobs::kSoundSets[mob->sounds + variant * per + (mob->young_sounds && c && c->age < 0 ? 1 : 0)];
+}
+
+// SheepColorSpawnRules.getSheepColor: by the biome - four colours in eighteen of a hundred, and else the common
+// one of its climate, but pink one time in five hundred (two draws of a WeightedList: nextInt of its weights).
+u8 Game::random_sheep_color(u32 climate) {
+    struct Colors {
+        u8 rare[4];  // weights 5, 5, 5, 3
+        u8 common;   // 82 - of which pink is one part in five hundred
+    };
+    static constexpr Colors kColors[3] = {
+        /* temperate */ {{kBlack, kGray, kLightGray, kBrown}, kWhite},
+        /* warm */ {{kGray, kLightGray, kWhite, kBlack}, kBrown},
+        /* cold */ {{kLightGray, kGray, kWhite, kBrown}, kBlack},
+    };
+    const Colors& c = kColors[climate];
+    const u32 drawn = random_int(100);
+    if (drawn < 5) return c.rare[0];
+    if (drawn < 10) return c.rare[1];
+    if (drawn < 15) return c.rare[2];
+    if (drawn < 18) return c.rare[3];
+    return random_int(500) < 499 ? c.common : kPink;
+}
+
+// The finalizeSpawn of a farm animal's class, before Mob's: a sheep's colour by the biome it stands in; a
+// cow's, a pig's, a chicken's variant by it (VariantUtils.selectVariantToSpawn: of the variants whose
+// conditions hold, those of the highest priority - which is one, drawn all the same) and a sound variant
+// drawn from all there are. (What a tag said of it stays: a spawn egg's tag is on the entity already.)
+void Game::finalize_animal(u32 row, SpawnGroup& group) {
+    const mobs::Mob* mob = mob_of(ents_.type[row]);
+    if (!mob || !(mob->classes & mobs::kClassAnimal)) return;
+    const u16 biome = biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
+    const u32 climate = biome < std::size(mobs::kClimate) ? mobs::kClimate[biome] : mobs::kTemperate;
+    const entity::Cold* c = ents_.cold(row);
+    if (mob->classes & mobs::kClassSheep) {
+        const u8 color = random_sheep_color(climate);
+        if (!c || !c->wool) set_wool(row, color);
+    }
+    if (mob->variants != mobs::kVariantsNone) {
+        random_int(1);  // Util.getRandomSafe(selected, random)
+        if (!c || !c->variant) set_variant(row, mobs::kVariantOf[climate]);
+        const u32 sound = random_int(mob->sound_count);  // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
+        c = ents_.cold(row);
+        if (!c || !c->sound) set_sound_variant(row, sound);
+    }
+    // AgeableMob.finalizeSpawn, behind its class's: of the animals that spawn together (AgeableMobGroupData),
+    // each one after the first is a young one on a draw in twenty.
+    if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kAgeable;
+    if (group.kind == SpawnGroup::kAgeable) {
+        if (group.size > 0 && random_float() <= 0.05f) set_age(row, kBabyAge);
+        if (group.size < 255) ++group.size;
+    }
+}
+
+// ---------------------------------------------------------------------------- love
+
+// Animal.isInLove - "inLove > 0", of an animal whose age is nought (customServerAiStep and aiStep: "if (getAge()
+// != 0) inLove = 0").
+bool Game::in_love(u32 row) {
+    ai::Mind* m = mind_of(ents_.slot[row]);
+    if (!m || !(m->bits & ai::kInLove)) return false;
+    if (entity_tick_ < own<AnimalOwn>(*m, mobs::kClassAnimal).love_until && age_of(row) == 0) return true;
+    reset_love(row);
+    return false;
+}
+
+// Animal.getInLoveTime: the ticks of love it has left.
+i32 Game::love_time(u32 row) const {
+    const ai::Mind* m = mind_of(ents_.slot[row]);
+    if (!m || !(m->bits & ai::kInLove)) return 0;
+    const u64 until = own<AnimalOwn>(*m, mobs::kClassAnimal).love_until, next = next_pass();
+    return until > next ? static_cast<i32>(std::min<u64>(until - next, 0x7FFFFFFF)) : 0;
+}
+
+// Animal.loveCause: whose hand it was that fed it, if anybody's. (Kept as vanilla keeps it: also when the love is over.)
+bool Game::love_cause(u32 row, Uuid& cause) const {
+    const ai::Mind* m = mind_of(ents_.slot[row]);
+    if (!m || !is_a(*m, mobs::kClassAnimal) || !own<AnimalOwn>(*m, mobs::kClassAnimal).has_cause) return false;
+    cause = own<AnimalOwn>(*m, mobs::kClassAnimal).love_cause;
+    return true;
+}
+
+// Animal.setInLoveTime, and what a tag says of who it was that fed it (loveCause).
+void Game::set_love_time(u32 row, i32 ticks, const Uuid* cause) {
+    ai::Mind* m = mind_of(ents_.slot[row]);
+    if (!m || !is_a(*m, mobs::kClassAnimal)) return;
+    AnimalOwn& own_ = own<AnimalOwn>(*m, mobs::kClassAnimal);
+    own_.love_until = ticks > 0 ? next_pass() + static_cast<u64>(ticks) : 0;
+    m->bits = static_cast<u8>(ticks > 0 ? m->bits | ai::kInLove : m->bits & ~ai::kInLove);
+    if (cause) own_.love_cause = *cause, own_.has_cause = true;
+}
+
+// Animal.resetLove
+void Game::reset_love(u32 row) {
+    ai::Mind* m = mind_of(ents_.slot[row]);
+    if (!m || !is_a(*m, mobs::kClassAnimal)) return;
+    own<AnimalOwn>(*m, mobs::kClassAnimal).love_until = 0;
+    m->bits &= static_cast<u8>(~ai::kInLove);
+}
+
+// Animal.setInLove(player): six hundred ticks of it, and its hearts to whoever sees it (entity event 18).
+void Game::set_in_love(u32 row, u32 pi) {
+    const Uuid cause = pi != kNone ? ents_.uuid[pi] : Uuid{};
+    set_love_time(row, kLoveTime, pi != kNone ? &cause : nullptr);
+    entity_event(row, 18);
+}
+
+// PathfinderMob.isPanicking: its brain remembers that it does, or a PanicGoal of it runs.
+bool Game::panicking(u32 row) const {
+    const ai::Mind* m = mind_of(ents_.slot[row]);
+    // "if (!brain.isBrainDead() && brain.hasMemoryValue(MemoryModuleType.IS_PANICKING)) return true"
+    if (m && UNLIKELY(m->bits & ai::kHasBrain) && brain_panicking(*m)) return true;
+    if (!m || !m->running[0]) return false;
+    const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[m->type]];
+    for (u32 left = m->running[0]; left; left &= left - 1)
+        if (mobs::kRows[mob.goals + static_cast<u32>(std::countr_zero(left))].kind == mobs::kGoalPanic) return true;
+    return false;
+}
+
+// <Class>.getBreedOffspring(level, partner), of what it draws: what the young one of the two is one of.
+Game::Offspring Game::offspring_of(u32 row, u32 partner) {
+    const mobs::Mob& mob = *mob_of(ents_.type[row]);
+    const entity::Cold* mine = ents_.cold(row);
+    const entity::Cold* theirs = ents_.cold(partner);
+    Offspring young;
+    if (mob.variants != mobs::kVariantsNone) {
+        // Cow, Pig, Chicken: "baby.setVariant(random.nextBoolean() ? getVariant() : partner.getVariant())"
+        young.variant = random_int(2) != 0 ? (mine ? mine->variant : 0) : (theirs ? theirs->variant : 0);
+    } else if (mob.classes & mobs::kClassMushroomCow) {
+        // getOffspringVariant: of two alike, one time in 1024, the other colour; else that of one of them.
+        const u8 a = mine && mine->variant ? static_cast<u8>(mine->variant - 1) : entity::kMooshroomRed;
+        const u8 b = theirs && theirs->variant ? static_cast<u8>(theirs->variant - 1) : entity::kMooshroomRed;
+        u8 baby;
+        if (a == b && random_int(1024) == 0)
+            baby = a == entity::kMooshroomBrown ? entity::kMooshroomRed : entity::kMooshroomBrown;
+        else
+            baby = random_int(2) != 0 ? a : b;
+        young.variant = static_cast<u8>(baby + 1);
+    } else if (mob.classes & mobs::kClassSheep) {
+        // "sheep.setColor(DyeColor.getMixedColor(level, parent1DyeColor, parent2DyeColor))": what a recipe makes of
+        // the two dyes, else one of the two.
+        const u8 a = mine ? mine->wool & kWoolColor : 0, b = theirs ? theirs->wool & kWoolColor : 0;
+        const u8 mixed = mobs::kDyeMix[a][b];
+        young.wool = mixed != mobs::kNoMix ? mixed : random_int(2) != 0 ? a : b;
+    }
+    return young;
+}
+
+// "offspring.setBaby(true); offspring.snapTo(x, y, z, 0.0f, 0.0f); level.addFreshEntityWithPassengers(offspring)":
+// the young one, in the level. Its slot.
+u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring young) {
+    const u32 slot = summon(type, x, y, z, 0.0f);
+    const u32 baby = ents_.by_slot(slot);
+    if (young.variant || young.wool) {
+        entity::Cold& c = ents_.make_cold(baby);
+        c.variant = young.variant, c.wool = young.wool;
+    }
+    set_age(baby, kBabyAge);
+    return slot;
+}
+
+// Animal.spawnChildFromBreeding(level, partner): the young one its class makes of the two (getBreedOffspring) -
+// a baby where its parent stands - and finalizeSpawnChildFromBreeding: the two are not to be bred again for
+// five minutes, their love is over, hearts, and between one and seven points of experience.
+void Game::breed(MobTick& t, u32 partner) {
+    const mobs::Mob& mob = t.type;
+    if (mob.offspring == mobs::kNoOffspring || ents_.room() < 2) return;  // "offspring == null"
+    const u32 partner_slot = ents_.slot[partner];
+    const double x = t.self.x, y = t.self.y, z = t.self.z;
+    const Offspring young = offspring_of(t.row, partner);
+    // finalizeSpawnChildFromBreeding. (Of the six thousand ticks, this tick's is counted for whichever of the two has
+    // its aiStep still before it in this pass: the one whose goal this is, and the other if it ticks behind it.)
+    set_age(t.row, kParentAge);
+    --ents_.make_cold(t.row).grows_at;
+    set_age(partner, kParentAge);
+    if (movers_[partner_slot].order > movers_[t.slot].order) --ents_.make_cold(partner).grows_at;
+    reset_love(t.row);
+    reset_love(partner);
+    entity_event(t.row, 18);
+    spawn_orb(x, y, z, static_cast<i32>(random_int(7)) + 1);
+    spawn_offspring(mob.offspring, x, y, z, young);
+    t.row = ents_.by_slot(t.slot);
+    wake(partner_slot);
+}
+
+// Mob.ate, of a sheep: its wool is back, and a young one is a minute older.
+void Game::mob_ate(u32 row) {
+    const mobs::Mob* mob = mob_of(ents_.type[row]);
+    if (!mob || !(mob->classes & mobs::kClassSheep)) return;
+    if (const entity::Cold* c = ents_.cold(row); c && (c->wool & kWoolSheared)) set_wool(row, c->wool & kWoolColor);
+    if (can_age_up(row)) age_up(row, 60, false);
+}
+
+// ---------------------------------------------------------------------------- what its classes count
+
+// Mob's constructor, of a type whose classes keep something (make_mind): a chicken's first egg is between five
+// and ten minutes away ("eggTime = random.nextInt(6000) + 6000").
+void Game::mob_made(ai::Mind& m) {
+    if (is_a(m, mobs::kClassMonster)) return monster_made(m);      // (server/mobs/mob_monsters.cpp)
+    if (is_a(m, mobs::kClassArmadillo)) return armadillo_made(m);  // (server/mobs/mob_armadillo.cpp)
+    if (!is_a(m, mobs::kClassChicken)) return;
+    ChickenOwn& c = own<ChickenOwn>(m, mobs::kClassChicken);
+    c.egg_at = kNever;
+    set_egg_time(ents_.by_slot(m.slot), static_cast<i32>(random_int(6000)) + 6000);
+}
+
+// Chicken.eggTime: the ticks until it lays, counted while it is grown ("isAlive() && !isBaby() &&
+// !isChickenJockey() && --eggTime <= 0").
+void Game::set_egg_time(u32 row, i32 ticks) {
+    ai::Mind* m = mind_of(ents_.slot[row]);
+    if (!m || !is_a(*m, mobs::kClassChicken)) return;
+    ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
+    const entity::Cold* cold = ents_.cold(row);
+    c.egg_time = ticks;
+    c.egg_at = kNever;
+    if (cold && cold->age < 0) return;  // (a young one: counted from the tick it is grown - age_changed)
+    c.egg_at = next_pass() + static_cast<u64>(std::max(ticks, 1)) - 1;
+    laying_.push_back({c.egg_at, ents_.handle(row)});
+    std::push_heap(laying_.begin(), laying_.end(), [](const Due& a, const Due& b) { return a.at > b.at; });
+}
+
+i32 Game::egg_time(u32 row) const {
+    const ai::Mind* m = mind_of(ents_.slot[row]);
+    if (!m || !is_a(*m, mobs::kClassChicken)) return 0;
+    const ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
+    if (c.egg_at == kNever) return c.egg_time;
+    const u64 next = next_pass();
+    return c.egg_at >= next ? static_cast<i32>(std::min<u64>(c.egg_at + 1 - next, 0x7FFFFFFF)) : 0;
+}
+
+// AgeableMob.setAge across nought (ageBoundaryReached and what else follows from it): a chicken that is grown
+// counts towards its egg from here, one that is young again does not.
+void Game::age_changed(u32 row, bool was_baby) {
+    ai::Mind* m = mind_of(ents_.slot[row]);
+    if (!m || !is_a(*m, mobs::kClassChicken)) return;
+    ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
+    if (was_baby) {
+        set_egg_time(row, c.egg_time);
+    } else {
+        c.egg_time = egg_time(row);
+        c.egg_at = kNever;
+    }
+}
+
+// The chickens whose time has come, as a pass over the entities begins (Chicken.aiStep): what the table of a
+// laying chicken gives (BuiltInLootTables.CHICKEN_LAY: an egg of its variant's colour) where it stands, heard,
+// and the next one five to ten minutes away.
+void Game::lay_eggs_due() {
+    const auto later = [](const Due& a, const Due& b) { return a.at > b.at; };
+    while (!laying_.empty() && laying_.front().at <= entity_tick_) {
+        const Due due = laying_.front();
+        std::pop_heap(laying_.begin(), laying_.end(), later);
+        laying_.pop_back();
+        u32 row = ents_.resolve(due.who);
+        if (row == kNone) continue;
+        ai::Mind* m = mind_of(ents_.slot[row]);
+        if (!m || !is_a(*m, mobs::kClassChicken) || own<ChickenOwn>(*m, mobs::kClassChicken).egg_at != due.at) continue;
+        if (dead_or_dying(row)) continue;  // "isAlive()"
+        const u32 slot = ents_.slot[row];
+        const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+        loot::Drop drops[loot::kMaxDrops];
+        const u32 n = mob_loot(row, gen::loot::kChickenLay, nullptr, drops);
+        bool any = false;
+        for (u32 i = 0; i < n; ++i) {
+            if (drops[i].count <= 0) continue;
+            any = true;
+            // "this::spawnAtLocation": an item where it stands, that can be picked up in ten ticks.
+            const ItemStack stack = loot::stack_of(drops[i]);
+            spawn_item(stack.with_count(static_cast<u32>(drops[i].count)), x, y, z, 10);
+        }
+        if ((row = ents_.by_slot(slot)) == kNone) continue;
+        // "playSound(SoundEvents.CHICKEN_EGG, 1.0f, (random.nextFloat() - random.nextFloat()) * 0.2f + 1.0f)"
+        if (any) {
+            const float pitch = (random_float() - random_float()) * 0.2f + 1.0f;
+            const entity::Cold* cold = ents_.cold(row);
+            if (!(cold && (cold->bits & entity::cold::kSilent)))
+                play_sound(gen::sound::kEntityChickenEgg, gp::kEntity[ents_.type[row]].sound_source, x, y, z, 1.0f, pitch);
+        }
+        set_egg_time(row, static_cast<i32>(random_int(6000)) + 6000);
+    }
+}
+
+// AgeableMob.aiStep, of what it counts tick by tick for forty ticks at a time (the mind's kOwnStep says there is
+// something): a baby that was fed sparkles every fourth tick, and one a golden dandelion was used on shows
+// every other tick whether it is kept from growing now (makeAgeLockedParticle).
+void Game::own_step(u32 row, ai::Mind& m) {
+    AgeableOwn& a = own<AgeableOwn>(m, mobs::kClassAgeableMob);
+    const PoseSize size = size_of(row);
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    const auto random_x = [&](double mid) {
+        return mid + static_cast<double>(size.width) * ((2.0 * random_double() - 1.0) * 1.0);
+    };
+    if (a.forced_age_timer > 0) {
+        if (a.forced_age_timer % 4 == 0) {
+            // "sendParticles(HAPPY_VILLAGER, getRandomX(1.0), getRandomY() + 0.5, getRandomZ(1.0), 1, 0.0, 0.0, 0.0, 0.0)"
+            const double px = random_x(x), py = y + static_cast<double>(size.height) * random_double() + 0.5, pz = random_x(z);
+            send_particles(gen::particle::kHappyVillager, px, py, pz, 1, 0.0, 0.0, 0.0, 0.0);
+        }
+        --a.forced_age_timer;
+    }
+    if (a.age_lock_timer > 0) {
+        if (a.age_lock_timer % 2 == 0) {
+            const entity::Cold* c = ents_.cold(row);
+            const bool locked = c && (c->bits & entity::cold::kAgeLocked);
+            // "new Vec3(getRandomX(1.0), getRandomY(0.2) + getBbHeight() + yParticleOffset, getRandomZ(1.0))"
+            const double px = random_x(x);
+            const double py = y + static_cast<double>(size.height) * ((2.0 * random_double() - 1.0) * 0.2) +
+                              static_cast<double>(size.height) + static_cast<double>(locked ? 0.2f : 0.0f);
+            const double pz = random_x(z);
+            send_particles(locked ? gen::particle::kPauseMobGrowth : gen::particle::kResetMobGrowth, px, py, pz, 1, 0.0, 0.0, 0.0,
+                           0.0);
+        }
+        --a.age_lock_timer;
+    }
+    if (a.forced_age_timer == 0 && a.age_lock_timer == 0) m.bits &= static_cast<u8>(~ai::kOwnStep);
+}
+
+// ---------------------------------------------------------------------------- a table of its own
+
+// LivingEntity.dropFromLootTable(level, key, params, consumer), of a table the game names for what a mob gives
+// while it lives (LootContextParamSets.SHEARING: the entity, the place, the tool; GIFT: the entity, the place).
+u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loot::kMaxDrops]) {
+    static const ItemStack kNoTool;
+    struct Asked {
+        Game* game;
+    } asked{this};
+    loot::Context ctx{world::kAir,
+                      tool ? tool : &kNoTool,
+                      true,
+                      &asked,
+                      [](void*, i32) { return world::kAir; },
+                      [](void* user) { return static_cast<Asked*>(user)->game->random_float(); },
+                      [](void* user, u32 bound) { return static_cast<Asked*>(user)->game->random_int(bound); }};
+    loot::Who who;
+    who.type = ents_.type[row];
+    who.living = true;
+    const entity::Cold* c = ents_.cold(row);
+    who.baby = c && c->age < 0;
+    loot_who(row, who);
+    ctx.who[0] = &who;
+    return loot::table_loot(ctx, table, out);
+}
+
+// ---------------------------------------------------------------------------- one mob becomes another
+
+// Mob.convertTo(type, ConversionParams.single(this, keep, keep), ...): a new mob of `type` where this one is,
+// turned and moving as it does, with what ConversionType.SINGLE.convert and convertCommon carry over - how far it
+// fell, how it was last hurt, its absorption and its effects, how old it is (a zombie that is a baby is one still),
+// its name, what its tag said of it, a zombie's doors; with `keep` what it holds and wears (keepEquipment: its drop
+// chances are everybody's here) and whether it picks things up (preserveCanPickUpLoot) - and this one is gone.
+// kNone: none could be made, and this one stays. (Not carried: the flag of a fire that is not its, which its first
+// tick puts out - setSharedFlagOnFire -, and Entity.invulnerableTime, which nothing that lives counts.)
+u32 Game::convert_mob(u32 row, u32 type, bool keep) {
+    namespace cold = entity::cold;
+    if (ents_.full()) return kNone;
+    const u32 old_slot = ents_.slot[row];
+    const double fall = old_slot < movers_.size() ? movers_[old_slot].body.fall_distance : 0.0;
+    const bool on_ground = (ents_.flags[row] & entity::flag::kOnGround) != 0;
+    const bool no_gravity = (ents_.flags[row] & entity::flag::kNoGravity) != 0;
+    const float body_yaw = mind_of(old_slot) ? mind_of(old_slot)->body_yaw : ents_.yaw[row];
+    const u32 slot = summon(type, ents_.x[row], ents_.y[row], ents_.z[row], ents_.yaw[row]);
+    row = ents_.by_slot(old_slot);
+    u32 made = ents_.by_slot(slot);
+    ents_.pitch[made] = ents_.pitch[row], ents_.head_yaw[made] = ents_.head_yaw[row];
+    ents_.vx[made] = ents_.vx[row], ents_.vy[made] = ents_.vy[row], ents_.vz[made] = ents_.vz[row];
+    if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
+        movers_[slot].body.fall_distance = fall;
+        movers_[slot].body.on_ground = on_ground;
+        movers_[slot].body.no_gravity = no_gravity;
+        // "to.lastHurtByPlayerMemoryTime = from.lastHurtByPlayerMemoryTime; to.hurtTime = from.hurtTime"
+        movers_[slot].vitals.hurt_time = movers_[old_slot].vitals.hurt_time;
+        movers_[slot].vitals.by_player_time = movers_[old_slot].vitals.by_player_time;
+    }
+    if (on_ground) ents_.flags[made] |= entity::flag::kOnGround;
+    if (no_gravity) ents_.set_no_gravity(made, true);
+    if (ai::Mind* m = mind_of(slot)) m->body_yaw = body_yaw;
+    // keepEquipment: "to.setItemSlot(slot, itemStack.copyAndClear())" in EquipmentSlot's order - what it holds is a
+    // weapon for a skeleton to choose its goal by (onEquipItem).
+    if (keep && ents_.cold(row) != nullptr) {
+        for (u32 s = 0; s < item::equip::kCount; ++s) {
+            const ItemStack held = ents_.cold(ents_.by_slot(old_slot))->worn[s];
+            if (held.empty()) continue;
+            set_mob_item(ents_.by_slot(slot), s, held);
+        }
+        row = ents_.by_slot(old_slot), made = ents_.by_slot(slot);
+    }
+    // "to.addEffect(new MobEffectInstance(effect))" of each it has - none of what lies under one.
+    if (ents_.effects.any(old_slot)) {
+        std::vector<entity::Effect> had;
+        for (const entity::Active& a : ents_.effects.list(old_slot)) had.push_back(a.now);
+        for (const entity::Effect& e : had) add_effect(ents_.by_slot(slot), e, kNone);
+        row = ents_.by_slot(old_slot), made = ents_.by_slot(slot);
+    }
+    if (const entity::Cold* from = ents_.cold(row)) {
+        const i32 age = age_of(row);
+        const bool baby_zombie = (from->monster & cold::kBabyZombie) != 0, doors = (from->monster & cold::kBreaksDoors) != 0;
+        entity::Cold& to = ents_.make_cold(made);
+        from = ents_.cold(row);  // (a cold record that is made may move the others)
+        to.name = from->name, to.data = from->data, to.tags = from->tags;
+        // ("to.setAbsorptionAmount(from.getAbsorptionAmount())" comes before the effects and is clamped to what the
+        // new mob may hold, which is nothing yet: what it has is what its absorption effect gave it above, in full.)
+        to.forced_age = from->forced_age, to.portal_cooldown = from->portal_cooldown;
+        to.bits |= from->bits & (cold::kNameVisible | cold::kSilent | cold::kInvulnerable | cold::kNoAi | cold::kPersistent |
+                                 cold::kLeftHanded | (keep ? cold::kPickUpLoot : 0));
+        if (!to.name.empty()) ents_.dirty[made] |= 1u << ed::entity::kCustomName;
+        if (entity_type::kInfo[type].ageable && age != 0) set_age(made, age);
+        // "if (from.isBaby()) to.setBaby(true)", of a zombie; and "if (from instanceof Zombie && fromZombie.canBreakDoors()
+        // && to instanceof Zombie) toZombie.setCanBreakDoors(true)".
+        const u8 mob = mobs::kMobOf[type];
+        if (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZombie)) {
+            if (baby_zombie) set_baby_zombie(made, true);
+            if (doors) ents_.make_cold(ents_.by_slot(slot)).monster |= cold::kBreaksDoors;
+        }
+    }
+    remove_entity(old_slot);  // "if (params.type().shouldDiscardAfterConversion()) discard()"
+    return slot;
+}
+
+// ---------------------------------------------------------------------------- a hand on an animal
+
+namespace {
+
+// Animal.isFood: the item is of its class's tag (gen::mobs::Mob::food).
+bool is_food(const mobs::Mob& mob, u32 item) {
+    for (u32 i = 0; i < mob.food_count; ++i)
+        if (mobs::kItems[mob.food + i] == item) return true;
+    return false;
+}
+
+}  // namespace
+
+// AgeableMob.canAgeUp: "isBaby() && !isAgeLocked()"
+bool Game::can_age_up(u32 row) const {
+    const entity::Cold* c = ents_.cold(row);
+    return c && c->age < 0 && !(c->bits & entity::cold::kAgeLocked);
+}
+
+// Sheep.shear: it is heard, what the table of a shorn sheep gives - one to three of its wool - lies about it,
+// each thrown a little its own way, and it is shorn.
+void Game::shear_sheep(u32 row, const ItemStack& tool) {
+    const u32 slot = ents_.slot[row];
+    entity_sound(slot, gen::sound::kEntitySheepShear, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    loot::Drop drops[loot::kMaxDrops];
+    const u32 n = mob_loot(row, gen::loot::kShearSheep, &tool, drops);
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    for (u32 i = 0; i < n; ++i) {
+        const ItemStack stack = loot::stack_of(drops[i]);
+        for (i32 k = 0; k < drops[i].count; ++k) {
+            // "spawnAtLocation(level, drop.copyWithCount(1), 1.0f)" - an ItemEntity as its constructor throws it -
+            // and "getDeltaMovement().add((nextFloat() - nextFloat()) * 0.1f, nextFloat() * 0.05f, (nextFloat() -
+            // nextFloat()) * 0.1f)".
+            double vx = random_double() * 0.2 - 0.1, vy = 0.2, vz = random_double() * 0.2 - 0.1;
+            vx = vx + static_cast<double>((random_float() - random_float()) * 0.1f);
+            vy = vy + static_cast<double>(random_float() * 0.05f);
+            vz = vz + static_cast<double>((random_float() - random_float()) * 0.1f);
+            spawn_item(stack.with_count(1), x, y + 1.0, z, vx, vy, vz, 10);
+        }
+    }
+    if ((row = ents_.by_slot(slot)) == kNone) return;
+    const entity::Cold* c = ents_.cold(row);
+    set_wool(row, static_cast<u8>((c ? c->wool : 0) | kWoolSheared));
+}
+
+// MushroomCow.shear: it is heard, and is a cow from here on (Mob.convertTo) - with a puff where it stood and
+// five of its mushrooms at its head.
+void Game::shear_mooshroom(u32 row, const ItemStack& tool) {
+    const u32 slot = ents_.slot[row];
+    // (Told now, to whoever sees it: when the tick's sounds go out there is no mooshroom any more.)
+    entity_sound_now(row, gen::sound::kEntityMooshroomShear, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    const PoseSize size = size_of(row);
+    loot::Drop drops[loot::kMaxDrops];
+    const u32 n = mob_loot(row, gen::loot::kShearMooshroom, &tool, drops);  // (asked of the mooshroom: its colour)
+    if ((row = ents_.by_slot(slot)) == kNone || convert_mob(row, entity_type::kCow) == kNone) return;
+    // "level.sendParticles(ParticleTypes.EXPLOSION, getX(), getY(0.5), getZ(), 1, 0.0, 0.0, 0.0, 0.0)"
+    send_particles(gen::particle::kExplosion, x, y + static_cast<double>(size.height) * 0.5, z, 1, 0.0, 0.0, 0.0, 0.0);
+    for (u32 i = 0; i < n; ++i) {
+        const ItemStack stack = loot::stack_of(drops[i]);
+        // "new ItemEntity(level(), getX(), getY(1.0), getZ(), drop.copyWithCount(1))" - and no delay but an item's own.
+        for (i32 k = 0; k < drops[i].count; ++k) spawn_item(stack.with_count(1), x, y + static_cast<double>(size.height), z, 0);
+    }
+}
+
+// Mob.mobInteract, down the classes of the mob (each "return super.mobInteract(player, hand)" is the next
+// paragraph): what the stack in the hand does to it.
+Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
+    const mobs::Mob* mob_ptr = mob_of(ents_.type[row]);
+    if (!mob_ptr) return Used::kPass;
+    const mobs::Mob& mob = *mob_ptr;
+    Player& p = players_[pi];
+    const ItemStack held =
+        hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];  // (a copy: the hand changes)
+    const u32 item = held.empty() ? 0 : held.item();
+    const u32 slot = ents_.slot[row];
+    const i32 age = age_of(row);
+    const bool baby = age < 0;
+
+    // ---- Creeper.mobInteract: what lights one (#creeper_igniters) lights its fuse for good - heard by the others,
+    // and worn by it, or used up.
+    if ((mob.classes & mobs::kClassCreeper) && !held.empty()) {
+        bool lights = false;
+        for (const unsigned short igniter : mobs::kCreeperIgniters) lights |= igniter == item;
+        if (lights) {
+            play_sound(item == it::kFireCharge ? gen::sound::kItemFirechargeUse : gen::sound::kItemFlintandsteelUse,
+                       gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
+                       random_float() * 0.4f + 0.8f, pi);
+            ents_.set_monster(row, entity::cold::kIgnited, true, ed::creeper::kIsIgnited);  // ignite()
+            wake(slot);
+            if (held.damageable())
+                hurt_and_break(pi, hand, 1);
+            else
+                consume(pi, hand);
+            return Used::kSuccess;
+        }
+    }
+    // ---- Bogged.mobInteract: shears take its mushrooms - once ("readyForShearing: !isSheared()"; else Mob's: nothing)
+    if ((mob.classes & mobs::kClassBogged) && item == it::kShears && !ents_.monster(row, entity::cold::kSheared)) {
+        shear_bogged(row, held);
+        hurt_and_break(pi, hand, 1);  // (gameEvent SHEAR: nothing listens)
+        return Used::kSuccess;
+    }
+    // ---- Sheep.mobInteract: shears
+    if ((mob.classes & mobs::kClassSheep) && item == it::kShears) {
+        const entity::Cold* c = ents_.cold(row);
+        if ((c && (c->wool & kWoolSheared)) || baby) return Used::kConsume;  // readyForShearing
+        shear_sheep(row, held);
+        hurt_and_break(pi, hand, 1);
+        return Used::kSuccessServer;
+    }
+    if (mob.classes & mobs::kClassMushroomCow) {
+        // ---- MushroomCow.mobInteract: a bowl is filled with its stew, shears make a cow of it
+        if (item == it::kBowl && !baby) {
+            filled_result(pi, hand, ItemStack(it::kMushroomStew, 1), false);
+            const entity::Cold* c = ents_.cold(row);
+            if (!(c && (c->bits & entity::cold::kSilent)))  // "playSound(SoundEvents.MOOSHROOM_MILK, 1.0f, 1.0f)"
+                play_sound(gen::sound::kEntityMooshroomMilk, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row],
+                           ents_.y[row], ents_.z[row], 1.0f, 1.0f);
+            return Used::kSuccess;
+        }
+        if (item == it::kShears && !baby) {
+            shear_mooshroom(row, held);
+            hurt_and_break(pi, hand, 1);
+            return Used::kSuccess;
+        }
+    }
+    // ---- AbstractCow.mobInteract: a bucket is filled with its milk
+    if ((mob.classes & mobs::kClassAbstractCow) && item == it::kBucket && !baby) {
+        // "player.playSound(SoundEvents.COW_MILK, 1.0f, 1.0f)": heard by everybody else - the player's client makes its own.
+        play_sound(gen::sound::kEntityCowMilk, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
+        filled_result(pi, hand, ItemStack(it::kMilkBucket, 1));
+        return Used::kSuccess;
+    }
+    // ---- Armadillo.mobInteract: a brush; and one that hides takes nothing from a hand (server/mobs/mob_armadillo.cpp)
+    const bool armadillo = (mob.classes & mobs::kClassArmadillo) != 0;
+    if (armadillo)
+        if (const Used used = armadillo_interact(pi, row, hand, held); used != Used::kPass) return used;
+    // (playEatingSound: its sound variant's - an armadillo's is its class's.)
+    const auto eats = [&](u32 who) {
+        if (armadillo) return make_sound(who, gen::sound::kEntityArmadilloEat);
+        if (const mobs::SoundSet* set = sound_set(who); set && set->eat != mobs::kNoSound) make_sound(who, set->eat);
+    };
+    // ---- Animal.mobInteract: its food - a grown one falls in love, a young one grows by a tenth of what it lacks
+    if ((mob.classes & mobs::kClassAnimal) && !held.empty() && is_food(mob, item)) {
+        const bool loving = love_time(row) > 0;
+        if (age == 0 && !loving) {  // "age == 0 && canFallInLove()" (an armadillo that hides is not asked: above)
+            consume(pi, hand);      // usePlayerItem (none of these foods leaves anything behind)
+            set_in_love(row, pi);
+            eats(row);
+            return Used::kSuccessServer;
+        }
+        if (can_age_up(row)) {
+            consume(pi, hand);
+            // "ageUp(getSpeedUpSecondsWhenFeeding(-age), true)": "(int) ((float) (ticksUntilAdult / 20) * 0.1f)"
+            age_up(row, static_cast<i32>(static_cast<float>(-age / 20) * 0.1f), true);
+            if ((row = ents_.by_slot(slot)) == kNone) return Used::kSuccess;
+            eats(row);
+            return Used::kSuccess;
+        }
+    }
+    // ---- AgeableMob.mobInteract: a golden dandelion keeps a young one young, or lets it grow again
+    if ((mob.classes & mobs::kClassAgeableMob) && item == it::kGoldenDandelion && baby) {
+        ai::Mind* m = mind_of(slot);
+        bool refused =
+            !m || own<AgeableOwn>(*m, mobs::kClassAgeableMob).age_lock_timer != 0;  // canUseGoldenDandelion: its cooldown
+        for (const unsigned short type : mobs::kCannotBeAgeLocked) refused |= type == ents_.type[row];
+        if (!refused) {
+            // setAgeLockedData: "setAgeLocked(!isAgeLocked()); setAge(getBabyStartAge()); ageLockParticleTimer = 40"
+            entity::Cold& c = ents_.make_cold(row);
+            c.bits ^= entity::cold::kAgeLocked;
+            const bool locked = (c.bits & entity::cold::kAgeLocked) != 0;
+            ents_.dirty[row] |= 1u << ed::ageable_mob::kAgeLocked;
+            set_age(row, kBabyAge);
+            own<AgeableOwn>(*m, mobs::kClassAgeableMob).age_lock_timer = 40;
+            m->bits |= ai::kOwnStep;
+            wake(slot);
+            // AgeableMob.setAgeLocked(mob, ...): the flower is used up, one that is kept young is kept (setPersistenceRequired),
+            // and it is heard - at the block it stands in, by everybody.
+            consume(pi, hand);
+            if (locked) ents_.make_cold(row).bits |= entity::cold::kPersistent;
+            play_sound(locked ? gen::sound::kItemGoldenDandelionUse : gen::sound::kItemGoldenDandelionUnuse,
+                       cb::Sound::kSourcePlayers, static_cast<double>(floor_int(ents_.x[row])) + 0.5,
+                       static_cast<double>(floor_int(ents_.y[row])) + 0.5, static_cast<double>(floor_int(ents_.z[row])) + 0.5,
+                       1.0f, 1.0f);
+            return Used::kSuccess;
+        }
+    }
+    return Used::kPass;
+}
+
+// Animal.actuallyHurt: "resetLove()" - what is hurt is in love no more.
+void Game::animal_hurt(u32 row) {
+    if (ai::Mind* m = mind_of(ents_.slot[row]); m && (m->bits & ai::kInLove)) reset_love(row);
+}
+
+// What of an entity is behind its mind and is saved with it (write_cold_tag: InLove, EggLayTime) - is there any?
+bool Game::has_own_tag(u32 row) const {
+    const ai::Mind* m = mind_of(ents_.slot[row]);
+    if (m && is_a(*m, mobs::kClassCreeper)) {  // (Fuse, ExplosionRadius: write_monster_tag)
+        const CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
+        return c.max_swell != 30 || c.radius != 3;
+    }
+    if (m && is_a(*m, mobs::kClassEnderman)) {  // (anger_end_time, angry_at: write_enderman_tag)
+        const NeutralOwn& n = own<EndermanOwn>(*m, mobs::kClassEnderman).anger;
+        return n.anger_end != -1 || n.has_angry_at;
+    }
+    if (m && is_a(*m, mobs::kClassEndermite) && own<EndermiteOwn>(*m, mobs::kClassEndermite).life != 0) return true;  // Lifetime
+    // (A husk's tracker - InWaterTime, DrownedConversionTime - and a skeleton's are always written: write_monster_tag.)
+    // (...and an armadillo's scute_time; and what a brain keeps of its memories.)
+    return m && ((m->bits & ai::kInLove) ||
+                 is_a(*m, mobs::kClassChicken | mobs::kClassHusk | mobs::kClassSkeleton | mobs::kClassArmadillo) ||
+                 has_brain_tag(row));
+}
+
+}  // namespace server

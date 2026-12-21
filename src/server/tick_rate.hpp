@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // How fast the game ticks, and whether it does: TickRateManager and what ServerTickRateManager
-// adds to it (26.3), as plain state. `/tick` sets it (server/commands.cpp), the loop reads it
+// adds to it (26.3), as plain state. `/tick` sets it (server/commands/commands.cpp), the loop reads it
 // (Game::run), and whatever tells the clients is the game's (server/time.cpp).
 //
 //   rate      ticks a second: a tick lasts a second over the rate, taken as a long of

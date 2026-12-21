@@ -99,7 +99,20 @@ src/entity/   store.* (the entity table: SoA columns, slots, handles), tracker.*
               show, what they say of how it moves),
               damage.hpp (what a hit takes of health: the cooldown of hits, a fall's points - pure arithmetic over what
               LivingEntity keeps about being hit; a damage source)
-src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang auth; the request itself: session_http.hpp, session_auth_curl.cpp / _winhttp.cpp), game.* (tick thread),
+src/server/   one namespace (`server`) in eight directories and what is left beside them - a file is named below without
+              its directory: login/ (prelogin.*, session_*: a connection before it plays), commands/ (command*, errand*,
+              locate.cpp), save/ (what is kept on disk and how a tag is read: persist.*, files.*, player_data.*,
+              world_info.hpp, world_setup.cpp, import.*, saved_tags.cpp, entity_tags.cpp, tag_values.hpp), blocks/ (a block
+              class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
+              to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp,
+              transformers.cpp, spawn_eggs.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp,
+              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*), mobs/
+              (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, interact.cpp, spawning.*,
+              spawn_rules.cpp); beside them what a game and the server are made of (game.*, players.cpp, chunks.cpp,
+              chat.cpp, portals.cpp, the clocks and the weather, hub.*, mail.*, travel.*, settings and the small headers).
+              A new file goes into the directory of its kind, and into the list of CMakeLists.txt. No directory here is named as
+              one of src/ is (items/, not item/): an include in quotes is looked for beside the file first.
+              prelogin.* (handshake/status/login/config), session_auth.* (Mojang auth; the request itself: session_http.hpp, session_auth_curl.cpp / _winhttp.cpp), game.* (tick thread),
               players.cpp (a player's packets and tick as an entity; whether it swims), block_actions.cpp (break/place/pick, the state a
               placed block takes), block_updates.cpp (Game::set_block and what follows a change: the neighbour updater,
               every block hook, scheduled and random ticks), block_shapes.cpp (the blocks whose state is their shape: slabs, stairs,

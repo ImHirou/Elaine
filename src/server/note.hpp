@@ -15,7 +15,7 @@
 //   kMapWatch   the players of game `from` that carry map `map`, which is not that game's to draw: their names
 //               follow, each ended by a 0 (none: nobody there carries it any more). The game whose map it is
 //               sends what changes on it from then on.
-//   kMapPart    ...which is this: a MapPart and its bytes (server/maps.hpp), for the game that watches.
+//   kMapPart    ...which is this: a MapPart and its bytes (server/items/maps.hpp), for the game that watches.
 #include "base/types.hpp"
 
 namespace server {

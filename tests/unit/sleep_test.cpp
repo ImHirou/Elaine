@@ -4,7 +4,7 @@
 // areEnoughDeepSleeping, update; ServerLevel.canSleepThroughNights), worked out by hand.
 #include <gtest/gtest.h>
 
-#include "server/sleep.hpp"
+#include "server/blocks/sleep.hpp"
 
 namespace {
 

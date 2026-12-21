@@ -9,7 +9,7 @@
 #include "item/combat.hpp"
 #include "item/components.hpp"
 #include "item/stack.hpp"
-#include "server/combat.hpp"
+#include "server/entities/combat.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_DAMAGE_HPP

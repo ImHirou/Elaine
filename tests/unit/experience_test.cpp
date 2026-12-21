@@ -13,7 +13,7 @@
 #include "item/tool.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/varint.hpp"
-#include "server/experience.hpp"
+#include "server/entities/experience.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 

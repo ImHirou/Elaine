@@ -127,7 +127,7 @@ crosses; no entity, no portal, no command's reach yet), and where it differs fro
 11. **A chunk enters and leaves the world through `world::Dimension`** (`request` / `pump`, `save`, `unload`; `forget`
     for one that was asked for and is wanted no more), and
     the game is told (`adopted()`, `ready()`, `stopped()`): what it keeps per chunk - block entities, entities -
-    is written and read in `server/persist.cpp` and nowhere else. Whatever makes a chunk differ from its bytes on
+    is written and read in `server/save/persist.cpp` and nowhere else. Whatever makes a chunk differ from its bytes on
     disk marks it (`Chunk::dirty`, `Dimension::mark_dirty`): a chunk that is not marked is not written again.
     Chunks arrive in the order they were asked for, whichever worker was done first.
 12. **A generated chunk is a function of the seed and its place** - not of who asked, when, in which order, or how

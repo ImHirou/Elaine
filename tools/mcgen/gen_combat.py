@@ -12,7 +12,7 @@ Emitted file:
 
 An enchantment's effect is data in vanilla, and any JSON could stand there; the jar's own are a handful of
 shapes, and this reads exactly those. An effect, a requirement or a field that is none of them stops the
-generator: it wants a row here and a case in src/item/combat.cpp or src/server/combat.cpp, written from its class
+generator: it wants a row here and a case in src/item/combat.cpp or src/server/entities/combat.cpp, written from its class
 (net.minecraft.world.item.enchantment.effects). What needs weather is left out by name (LEFT_OUT).
 
 Inputs: reports/item_components (`mcgen.py reports`), the jar's enchantments and its item, entity type and
@@ -36,7 +36,7 @@ NOT_SHOT = {
     "minecraft:projectile_spread": "multishot: ...ten degrees apart",
     "minecraft:projectile_piercing": "piercing: a crossbow's arrow goes through what it hits",
 }
-# Item's methods that a hit goes through, and the classes whose own are ported (src/server/combat.cpp).
+# Item's methods that a hit goes through, and the classes whose own are ported (src/server/entities/combat.cpp).
 ITEM_COMBAT_HOOKS = ("hurtEnemy", "postHurtEnemy", "getAttackDamageBonus", "getItemDamageSource")
 HOOKED_ITEMS = ("MaceItem",)
 # Entity.isAttackable of the classes that have their own (read off the jar, 26.3): never - and AbstractArrow's,
@@ -84,7 +84,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     for name, it in game["items"].items():
         for h in ITEM_COMBAT_HOOKS:
             if it["hooks"].get(h, "Item") not in ("Item", *HOOKED_ITEMS):
-                die(f"{name}: {it['hooks'][h]}.{h} answers for itself - read it, then server/combat.cpp and HOOKED_ITEMS")
+                die(f"{name}: {it['hooks'][h]}.{h} answers for itself - read it, then server/entities/combat.cpp and HOOKED_ITEMS")
     ranges: list[tuple] = []
     kinetics: list[tuple] = []
     piercings: list[tuple] = []
@@ -371,7 +371,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                                  sound(what["sound"], where), particles[small["type"]], particles[large["type"]],
                                  sorted(block_tags[immune[1:]]), name))
             else:
-                die(f"{where}: the effect {what['type']} - a row here and a case in src/server/combat.cpp, or LEFT_OUT")
+                die(f"{where}: the effect {what['type']} - a row here and a case in src/server/entities/combat.cpp, or LEFT_OUT")
         for effect in effects.get("minecraft:post_piercing_attack", []):
             # Lunge: wear, exhaustion, a push the way its dealer looks, a sound - for one that is on its feet, out
             # of the water, and fed.

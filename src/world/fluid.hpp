@@ -2,7 +2,7 @@
 // A fluid that flows: what FlowingFluid (26.3) asks of the world before it moves.
 //
 // Water and lava are one algorithm with different numbers (FluidRules). A cell of fluid is ticked
-// (server/fluids.cpp: FlowingFluid.tick), and these are its questions - what should this cell
+// (server/blocks/fluids.cpp: FlowingFluid.tick), and these are its questions - what should this cell
 // hold, by what stands around it (getNewLiquid); may the fluid leave through that side
 // (canPassThroughWall, canHoldAnyFluid); which of the four ways leads down soonest (getSpread,
 // getSlopeDistance, isWaterHole). They only read: everything here is a function of the blocks,

@@ -13,11 +13,11 @@
 // draws the sky from them. When "it rains" (above a fifth) begins or ends it is told that too - at
 // which it puts its rain at none, or at all of it - and so both numbers once more.
 //
-// Where rain falls is Level.isRainingAt (raining_at): fire asks it (server/fire.cpp), and whatever
+// Where rain falls is Level.isRainingAt (raining_at): fire asks it (server/blocks/fire.cpp), and whatever
 // burns and stands in the rain (Entity.isInRain, through phys::World).
 //
 // What is NOT here, and waits for the blocks and entities it is about: snow and ice
-// (tickPrecipitation - of which what a cauldron is told is server/cauldrons.cpp), lightning
+// (tickPrecipitation - of which what a cauldron is told is server/blocks/cauldrons.cpp), lightning
 // (tickThunder), and the others that ask whether they are in the rain - farmland, a trident's
 // riptide, an enderman.
 #include "server/game.hpp"

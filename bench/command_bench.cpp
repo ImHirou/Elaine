@@ -6,7 +6,7 @@
 
 #include "bench.hpp"
 
-#include "server/command.hpp"
+#include "server/commands/command.hpp"
 #include "text/text.hpp"
 
 namespace benchmark {

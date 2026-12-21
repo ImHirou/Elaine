@@ -1,0 +1,1031 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A mob's mind, the game's side of it (docs/conventions/mob-ai.md): a mind made and ended with its entity,
+// its thought in vanilla's place in the entity's tick, who is near, what a place is worth, whom it may take
+// for a target, when it is gone for being far from everybody, what it says, and what an operator is told.
+//
+// The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
+//   LivingEntity.aiStep (applyInput, isImmobile), Mob.serverAiStep, Mob.baseTick (the ambient sound),
+//   Mob.checkDespawn, EntityGetter.getNearestPlayer / getNearestEntity, TargetingConditions.test,
+//   LivingEntity.hasLineOfSight / getVisibilityPercent, Animal.getWalkTargetValue,
+//   ServerLevel.sendBlockUpdated (the paths near a block that changed),
+//   LevelDebugSynchronizers, TrackingDebugSynchronizer, ServerDebugSubscribers (what an operator is told)
+// The engine itself - the selector, the controls, the navigation, the search - is src/ai, pure and tested
+// with no game; the goals are server/mobs/goals_*.cpp. Whose turn it is, is server/entities/physics.cpp's (tick_living).
+//
+//   Mob.setTarget / getTarget (asValidTarget), Mob.canAttack and LivingEntity's, LivingEntity.setLastHurtByMob /
+//   getLastHurtByMob (resolveMobResponsibleForDamage), Sensing.hasLineOfSight, Mob.isWithinMeleeAttackRange,
+//   Mob.doHurtTarget, Mob.getMaxFallDistance, DifficultyInstance (a fight: the last part of this file)
+//
+// What is NOT here:
+//   * a mob that rides or is ridden, or is on a leash (Mob.updateControlFlags disables nothing; no home);
+//   * Sensing as a set: whether a target is seen is kept for the tick of the one last asked about;
+//   * teams (Entity.isAlliedTo: nobody is anybody's ally);
+//   * what a mob picks up (Mob.aiStep: canPickUpLoot), and a weapon's reach in a mob's hand (ATTACK_RANGE: a
+//     spear's - it reaches as a fist does);
+//   * a chunk's inhabited time, of how hard a place is (DifficultyInstance: nought);
+//   * minds packed in the order of creation: a mind takes the place of one of its type that is gone.
+//
+// A mob whose tag says NoAI has a mind like any other - its goals are told to an operator, it is heard, it
+// may be gone for being far away - and is never asked what it wants (Mob.isEffectiveAi), nor moved.
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "server/mobs/behaviors.hpp"
+#include "server/mobs/goals.hpp"
+
+#include "ai/control.hpp"
+#include "base/aligned.hpp"
+#include "world/block.hpp"
+
+#include "item/combat.hpp"
+#include "phys/mth.hpp"
+#include "server/entities/combat.hpp"
+
+#include PROTO_GEN_BLOCK_DATA_HPP
+#include PROTO_GEN_COMBAT_HPP
+#include PROTO_GEN_DAMAGE_HPP
+#include PROTO_GEN_EFFECTS_HPP
+#include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+namespace attr = entity::attr;
+namespace gp = proto::gen::physics;
+namespace dmg = proto::gen::damage;
+
+namespace {
+
+ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
+
+// What the rows are to a selector, and where a mind keeps the state of each: made once from the generated
+// rows and the size of each kind's state (kGoalOps).
+struct Layout {
+    static constexpr usize kRows = std::size(mobs::kRows);
+    static constexpr usize kTypes = std::size(mobs::kMobs);
+    ai::SelectorRow rows[kRows];
+    u16 offset[kRows];  // of the row's state behind its mind
+    u16 size[kTypes];   // of a mind of the type, with its rows' states
+    Layout() {
+        for (usize i = 0; i < kRows; ++i) {
+            const mobs::GoalRow& r = mobs::kRows[i];
+            rows[i] = {r.priority, r.flags, (r.bits & mobs::kRowEveryTick) != 0, true, (r.bits & mobs::kRowLeftOut) != 0};
+        }
+        for (usize t = 0; t < kTypes; ++t) {
+            const mobs::Mob& m = mobs::kMobs[t];
+            usize at = own_offset(m.classes);  // (behind what its classes keep of their own: goals.hpp)
+            if (m.brain != mobs::kNoBrain) at += brain_def(m.brain).size;  // (...and its Brain: behaviors.hpp)
+            const auto lay = [&](u32 first, u32 count) {
+                for (u32 i = first; i < first + count; ++i) {
+                    offset[i] = static_cast<u16>(at);
+                    at += (kGoalOps[mobs::kRows[i].kind].state_size + 7u) & ~7u;
+                }
+            };
+            lay(m.goals, m.goal_count);
+            lay(m.targets, m.target_count);
+            size[t] = static_cast<u16>((sizeof(ai::Mind) + at + 63u) & ~63u);  // (a mind begins on a cache line)
+        }
+    }
+};
+const Layout& layout() {
+    static const Layout made;
+    return made;
+}
+
+// Whose goals a selector's rows are: the functions of each row's kind, over its state.
+struct Host {
+    Game::MobTick& t;
+    u32 first;       // of the selector's rows in gen::mobs::kRows
+    u32 absent = 0;  // the rows that are not there now (Mind::absent, of the goal selector)
+    ALWAYS_INLINE const mobs::GoalRow& row(u32 r) const { return mobs::kRows[first + r]; }
+    ALWAYS_INLINE void* state(u32 r) const { return t.mind.state() + layout().offset[first + r]; }
+    bool can_use(u32 r) {
+        if (UNLIKELY(absent >> r & 1)) return false;  // (a goal that was taken away is not asked)
+        return kGoalOps[row(r).kind].can_use(t, row(r), state(r));
+    }
+    bool can_continue(u32 r) {
+        const GoalOps& ops = kGoalOps[row(r).kind];
+        return (ops.can_continue ? ops.can_continue : ops.can_use)(t, row(r), state(r));
+    }
+    void start(u32 r) {
+        if (const auto fn = kGoalOps[row(r).kind].start) fn(t, row(r), state(r));
+    }
+    void stop(u32 r) {
+        if (const auto fn = kGoalOps[row(r).kind].stop) fn(t, row(r), state(r));
+    }
+    void tick(u32 r) {
+        if (const auto fn = kGoalOps[row(r).kind].tick) fn(t, row(r), state(r));
+    }
+};
+
+constexpr usize kMindBlock = 64 * 1024;
+
+}  // namespace
+
+// ---------------------------------------------------------------------------- a mind is made, and ended
+
+// Mob's constructor, for a type that thinks: the two selectors with nothing running, the controls with
+// nothing wanted, a navigation that may look at sixteen nodes a block of the follow range the type is made
+// with - and what making each goal does to it (registerGoals).
+void Game::make_mind(u32 slot) {
+    const u32 row = ents_.by_slot(slot);
+    const u8 mi = mobs::kMobOf[ents_.type[row]];
+    DCHECK(mi != mobs::kNoMob);
+    if (slot >= mind_of_slot_.size()) mind_of_slot_.resize(std::max<usize>(ents_.slot_count(), slot + 1), nullptr);
+    if (mind_of_slot_[slot]) return;
+    const usize size = layout().size[mi];
+    if (mind_free_.size() <= mi) mind_free_.resize(Layout::kTypes);
+    void* at;
+    if (!mind_free_[mi].empty()) {
+        at = mind_free_[mi].back();
+        mind_free_[mi].pop_back();
+    } else {
+        // Blocks that never move: a goal may make a mob in the middle of a pass, and with it a mind.
+        if (mind_blocks_.empty() || mind_block_used_ + size > kMindBlock) {
+            mind_blocks_.push_back(static_cast<u8*>(base::aligned_new(64, kMindBlock)));
+            if (!mind_blocks_.back()) std::abort();
+            mind_block_used_ = 0;
+        }
+        at = mind_blocks_.back() + mind_block_used_;
+        mind_block_used_ += size;
+    }
+    ai::Mind* m = new (at) ai::Mind{};
+    std::memset(m->state(), 0, size - sizeof(ai::Mind));
+    m->type = ents_.type[row];
+    m->size = static_cast<u16>(size);
+    m->slot = slot;
+    m->body_yaw = ents_.yaw[row];  // (Entity.load: "setYBodyRot(getYRot())" - apply_entity_tag says it again)
+    ai::nav_init(m->nav, ents_.attrs.base(slot, attr::kFollowRange));
+    const mobs::Mob& type = mobs::kMobs[mi];
+    m->nav.kind = type.nav;  // Mob.createNavigation
+    // The goals its classes add and take away are not there until one of them says so (mob_made).
+    m->absent = ((1u << type.late) - 1u) << (type.goal_count - type.late);
+    const auto made = [&](u32 first, u32 count) {
+        for (u32 i = first; i < first + count; ++i)
+            if (const auto fn = kGoalOps[mobs::kRows[i].kind].made) fn(*m, mobs::kRows[i]);
+    };
+    made(type.goals, type.goal_count);
+    made(type.targets, type.target_count);
+    m->index = static_cast<u32>(minds_.size());
+    minds_.push_back(m);
+    mind_of_slot_[slot] = m;
+    make_brain(*m);  // (LivingEntity's constructor: "brain = makeBrain(Brain.Packed.EMPTY)" - before its classes')
+    mob_made(*m);    // (what its classes' constructors do: server/mobs/mob_animals.cpp)
+    wake(slot);
+}
+
+void Game::end_mind(u32 slot) {
+    ai::Mind* m = mind_of(slot);
+    if (!m) return;
+    if (m->walker != ~0u) {
+        walkers_[m->walker] = walkers_.back();
+        mind_of_slot_[walkers_[m->walker]]->walker = m->walker;
+        walkers_.pop_back();
+    }
+    ai::nav_stop(m->nav, path_pool_);
+    end_brain(*m);
+    minds_[m->index] = minds_.back();
+    minds_[m->index]->index = m->index;
+    minds_.pop_back();
+    mind_of_slot_[slot] = nullptr;
+    if (slot < mind_debug_.size()) mind_debug_[slot] = {};
+    mind_free_[mobs::kMobOf[m->type]].push_back(m);
+    wake(slot);
+}
+
+// ---------------------------------------------------------------------------- what a mind reads of its mob
+
+ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
+    const Mover& mv = movers_[slot];
+    const u32 type = ents_.type[row];
+    const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[type]];
+    ai::Self s{};
+    s.x = ents_.x[row], s.y = ents_.y[row], s.z = ents_.z[row];
+    s.yaw = ents_.yaw[row], s.pitch = ents_.pitch[row], s.head_yaw = ents_.head_yaw[row];
+    s.width = kind.width, s.height = kind.height, s.eye_height = kind.eye_height;
+    s.max_up_step = kind.max_up_step;
+    s.follow_range = static_cast<float>(ents_.attrs.value(slot, attr::kFollowRange));
+    s.movement_speed = ents_.attrs.value(slot, attr::kMovementSpeed);
+    s.on_ground = mv.body.on_ground;
+    s.in_water = mv.body.in_water;
+    s.in_lava = !mv.body.first_tick && mv.body.lava_height > 0;  // Entity.isInLava
+    // Mob.getMaxFallDistance: getComfortableFallDistance(0) - "Mth.floor(0 + 3.0f)" - of one that has no target;
+    // after one it takes a fall that leaves it a third of its health, less by the difficulty - a creeper, one
+    // that leaves it a point.
+    s.max_fall = 3;
+    if (const ai::Mind* m = mind_of(slot);
+        UNLIKELY(m && (m->target != 0 || (m->bits & ai::kHasBrain))) && target_of(row, *m) != kNone) {
+        const float health_now = health(row);
+        if (mob.fall == mobs::kFallCreeper) {
+            s.max_fall = static_cast<i32>(std::floor(health_now - 1.0f + 3.0f));
+        } else {
+            i32 sacrifice = static_cast<i32>(health_now - max_health(row) * 0.33f);
+            sacrifice -= (3 - static_cast<i32>(difficulty_)) * 4;
+            if (sacrifice < 0) sacrifice = 0;
+            s.max_fall = static_cast<i32>(std::floor(static_cast<float>(sacrifice) + 3.0f));
+        }
+    }
+    s.malus = mobs::kMalus[mobs::kMalusRow[type]];
+    // CollisionContext.of(mob), of what a block asks of it (phys: who_of).
+    s.who.somebody = true;
+    s.who.bottom = s.y;
+    s.who.snow = mv.body.fall_distance > 2.5                 ? world::Who::kSnowFalling
+                 : kind.snow_walker || mv.body.leather_boots ? world::Who::kSnowAbove
+                                                             : world::Who::kSnowNone;
+    s.max_head_x = mob.max_head_x, s.max_head_y = mob.max_head_y, s.head_rot_speed = mob.head_rot_speed;
+    // Armadillo.getMaxHeadYRot: "isScared() ? 0 : 32"
+    if (UNLIKELY(mob.classes & mobs::kClassArmadillo) && ents_.state(row) != 0) s.max_head_y = 0;
+    return s;
+}
+
+ai::NavEnv Game::nav_env() {
+    return {world_,
+            path_scratch_,
+            path_pool_,
+            static_cast<i64>(time_),
+            (debug_enabled_ >> gen::debug_subscription::kEntityPaths & 1) != 0,
+            [](void* game, BlockPos pos) { return static_cast<const Game*>(game)->sees_sky(pos); },
+            this};
+}
+
+// The body a living entity is now, to the physics and to its mind: its type's - a Kind that was made once - or,
+// of one whose attributes are its own or that is a young one, its own.
+phys::Kind Game::kind_of(u32 slot, u32 row) const {
+    phys::Kind kind =
+        movers_[slot].own_physics ? phys::living_kind(ents_.type[row], physics_values(slot)) : phys::living_kind(ents_.type[row]);
+    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && is_small(row, *cold)) {
+        const PoseSize size = size_of_ageable(row);
+        kind.width = size.width, kind.height = size.height, kind.eye_height = size.eyes;
+    }
+    return kind;
+}
+
+// One mob's tick, to its mind: who it is and what it reads of its body now.
+Game::MobTick Game::tick_of(u32 slot, u32 row, ai::Mind& mind, const phys::Kind& kind) {
+    MobTick t{*this, slot, row, mind, mobs::kMobs[mobs::kMobOf[ents_.type[row]]], self_of(slot, row, kind), nav_env()};
+    if (UNLIKELY(mind.bits & ai::kHasBrain)) {
+        t.brain = brain_of(mind);
+        t.def = &brain_def(t.brain->def);
+    }
+    return t;
+}
+
+// What a mind turned, onto the entity: its yRot, its pitch, its head.
+void Game::store_self(u32 row, const ai::Self& self) {
+    ents_.yaw[row] = self.yaw, ents_.pitch[row] = self.pitch, ents_.head_yaw[row] = self.head_yaw;
+}
+
+// ---------------------------------------------------------------------------- the thought
+
+// LivingEntity.aiStep from applyInput to the controls: Mob.serverAiStep. Its place in the entity's tick, and
+// what moves the body by what it leaves in the mind's Steer, is tick_living's.
+void Game::think(MobTick& t) {
+    ai::Mind& m = t.mind;
+    m.steer.xxa *= 0.98f, m.steer.zza *= 0.98f;  // applyInput
+    if (UNLIKELY(dead_or_dying(t.row))) {        // isImmobile: what dies wants nothing
+        m.steer.jumping = false;
+        m.steer.xxa = 0.0f, m.steer.zza = 0.0f;
+        return;
+    }
+    // Mob.isEffectiveAi: one whose tag says NoAI has its goals, and is not asked (nor moved: tick_living).
+    if (UNLIKELY(no_ai(t.row))) return;
+    ++m.no_action_time;
+    // The two selectors, targets first: on the mob's even ticks - by its id - and on its first they look
+    // (GoalSelector.tick), on the others only the goals that ask for every tick are ticked.
+    const u64 tick_count = entity_tick_ - movers_[t.slot].born + 1;
+    const bool looks = ((tick_count + static_cast<u64>(t.slot + 1)) & 1) == 0 || tick_count <= 1;
+    const Layout& lay = layout();
+    for (const u32 sel : {1u, 0u}) {
+        const u32 first = sel ? t.type.targets : t.type.goals, count = sel ? t.type.target_count : t.type.goal_count;
+        if (count == 0) continue;
+        Host host{t, first, sel ? 0u : m.absent};
+        const std::span<const ai::SelectorRow> rows{lay.rows + first, count};
+        if (looks)
+            ai::selector_tick(m.running[sel], m.locked[sel], sel ? u8{0} : m.disabled, rows, host);
+        else if (m.running[sel])
+            ai::selector_tick_running(m.running[sel], rows, false, host);
+    }
+    // (A goal may have hit something, and what a hit makes or removes moves rows: its own, by its slot again.)
+    if (UNLIKELY((t.row = ents_.by_slot(t.slot)) == kNone)) return;
+    ai::nav_tick(m, t.self, t.env);
+    // customServerAiStep: of a class that thinks with a Brain, the brain's tick and what its class does behind it
+    // (server/mobs/brains.cpp). (An Animal's is "if (getAge() != 0) inLove = 0" - asked where its love is: Game::in_love.)
+    if (UNLIKELY(t.brain != nullptr)) {
+        brain_tick(t);
+        if (UNLIKELY(t.row == kNone)) return;
+    }
+    // ...and of an enderman, the day that sends it off (server/mobs/mob_enderman.cpp); of a blaze, the height it keeps above
+    // whom it is after (server/mobs/mob_blaze.cpp).
+    if (UNLIKELY(t.type.classes & mobs::kClassEnderman)) enderman_step(t);
+    if (UNLIKELY(t.type.classes & mobs::kClassBlaze)) blaze_step(t);
+    ai::move_control(m, t.self, world_);
+    if (UNLIKELY(t.type.classes & mobs::kClassShulker))
+        shulker_look(t);  // Shulker.ShulkerLookControl
+    else
+        ai::look_control(m, t.self);
+    ai::jump_control(m);
+    // Who follows a path is listed: a block that changes asks them (paths_near). (By what the list says: a path
+    // may be gone since the last thought - a goal that was taken away stops its navigation.)
+    if (const bool has_path = !m.nav.done(); UNLIKELY(has_path != (m.walker != ~0u))) {
+        if (has_path) {
+            m.walker = static_cast<u32>(walkers_.size());
+            walkers_.push_back(t.slot);
+        } else {
+            walkers_[m.walker] = walkers_.back();
+            mind_of_slot_[walkers_[m.walker]]->walker = m.walker;
+            walkers_.pop_back();
+            m.walker = ~0u;
+        }
+    }
+}
+
+// A mob at rest still thinks (docs/conventions/mob-ai.md, "At rest, with a mind"): its tick is the thought
+// alone - the selectors, the controls, the body's rotation - and its body is as it was. True: the mind gave
+// an input that moves, a jump, or another yRot, and the rest of this tick is the body's (tick_living).
+bool Game::think_at_rest(u32 slot) {
+    const u32 row = ents_.by_slot(slot);
+    ai::Mind& m = *mind_of_slot_[slot];
+    const Mover& mv = movers_[slot];
+    phys::Kind own;
+    const phys::Kind* kind = &phys::living_kind(ents_.type[row]);
+    if (UNLIKELY(mv.own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot)), kind = &own;
+    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && is_small(row, *cold)) {
+        if (kind != &own) own = *kind, kind = &own;
+        const PoseSize size = size_of_ageable(row);
+        own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
+    }
+    // What a monster's class does before and behind its tick is done of one that stands too: the light it
+    // stands in, a creeper's fuse, the sun (mob_before, mob_after).
+    const bool monster = (mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes & mobs::kClassMonster) != 0;
+    u32 at = row;
+    if (UNLIKELY(monster) && !mob_before(slot, at, m)) return false;
+    ambient_sound(at, m);
+    MobTick t = tick_of(slot, at, m, *kind);
+    const float yaw = t.self.yaw;
+    const double vel[3] = {ents_.vx[at], ents_.vy[at], ents_.vz[at]};
+    think(t);
+    if (UNLIKELY(t.row == kNone)) return false;
+    // (A goal that set its velocity - a leap - moved it.)
+    if (UNLIKELY(ents_.vx[t.row] != vel[0] || ents_.vy[t.row] != vel[1] || ents_.vz[t.row] != vel[2])) wake(slot);
+    // (...or its class counts something down that is shown: that is its tick's, behind the move. Or something
+    // woke it while it thought - a blow that threw it back.)
+    bool wakes = m.steer.moves() || m.steer.jumping || m.steer.no_jump_delay != 0 || m.move_op != ai::kMoveWait ||
+                 std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw) || (m.bits & ai::kOwnStep) || !movers_[slot].asleep;
+    const bool shulker = UNLIKELY(t.type.classes & mobs::kClassShulker);
+    if (!wakes && !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)
+        ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move)
+    store_self(t.row, t.self);
+    // (The tail of Shulker.tick is run of one that rests too: it asks every tick whether it can stay. One that has
+    // more to do - it is opening - is ticked in full from the next tick on.)
+    if (shulker && !wakes) {
+        if (shulker_step(slot, t.row, m)) wake(slot);
+        return false;
+    }
+    // (What the sun does to one that stands - it is set alight - wakes it for its next tick; this one is over.)
+    if (UNLIKELY(monster) && !wakes) mob_after(slot, t.row, m);
+    return wakes;
+}
+
+// Mob.baseTick: now and then it is heard - a draw in a thousand against a count that goes up from minus its
+// class's interval ("random.nextInt(1000) < ambientSoundTime++").
+void Game::ambient_sound(u32 row, ai::Mind& m) {
+    if (UNLIKELY(dead_or_dying(row))) return;
+    const i32 drawn = static_cast<i32>(random_int(1000));
+    if (LIKELY(drawn >= m.ambient_sound_time++)) return;
+    const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
+    m.ambient_sound_time = -static_cast<i32>(type.ambient_interval);  // resetAmbientSoundTime
+    // Shulker.playAmbientSound: "if (!isClosed()) super.playAmbientSound()"
+    if (UNLIKELY(type.classes & mobs::kClassShulker) && ents_.state(row) == 0) return;
+    // getAmbientSound: its class's - or its sound variant's, a young one's where the variant has those.
+    const mobs::SoundSet* set = sound_set(row);
+    u32 sound = set ? set->ambient : type.ambient_sound;
+    if (UNLIKELY(m.bits & ai::kHasBrain)) sound = brain_ambient_sound(row, m, sound);
+    // Enderman.getAmbientSound: "isCreepy() ? SoundEvents.ENDERMAN_SCREAM : SoundEvents.ENDERMAN_AMBIENT"
+    if (UNLIKELY(type.classes & mobs::kClassEnderman) && ents_.monster(row, entity::cold::kCreepy))
+        sound = gen::sound::kEntityEndermanScream;
+    if (sound != mobs::kNoSound) make_sound(row, sound);
+}
+
+// ---------------------------------------------------------------------------- who is near
+
+// The players within two chunks of a chunk, and whether any is within eight: one walk over the players a
+// chunk that asks in a tick, however many mobs of it ask.
+Game::Near Game::players_near(i32 cx, i32 cz) {
+    if (UNLIKELY(near_tick_ != tick_)) {
+        near_tick_ = tick_;
+        near_players_.clear();
+        if (near_cells_.empty()) near_cells_.resize(kNearCells);
+        // (EntitySelector.NO_SPECTATORS, of the players that are in the level: is there one at all?)
+        near_anybody_ = false;
+        for (u32 pi = 0; pi < players_.size() && !near_anybody_; ++pi)
+            near_anybody_ = !players_[pi].spectator() && !(ents_.flags[pi] & entity::flag::kGone);
+    }
+    NearCell& cell =
+        near_cells_[(static_cast<u32>(cx) * 0x9E3779B1u ^ static_cast<u32>(cz) * 0x85EBCA6Bu) >> 22 & (kNearCells - 1)];
+    if (cell.tick != tick_ || cell.cx != cx || cell.cz != cz) {
+        cell.cx = cx, cell.cz = cz, cell.tick = tick_;
+        cell.first = static_cast<u32>(near_players_.size());
+        cell.within8 = false;
+        const u32 np = static_cast<u32>(players_.size());
+        for (u32 pi = 0; pi < np; ++pi) {
+            const i32 dx = std::abs(chunk_of(ents_.x[pi]) - cx), dz = std::abs(chunk_of(ents_.z[pi]) - cz);
+            const i32 far = std::max(dx, dz);
+            if (far <= 8) cell.within8 = true;
+            if (far <= 2) near_players_.push_back(pi);
+        }
+        cell.count = static_cast<u16>(near_players_.size() - cell.first);
+    }
+    return {{near_players_.data() + cell.first, cell.count}, cell.within8};
+}
+
+// Mob.checkDespawn. False: it is gone. A mob nobody has been near for a while stops strolling (noActionTime),
+// and one that is not to stay goes: at once beyond its category's despawn distance, and by one draw in 800 a
+// tick after 600 ticks beyond the distance it is safe within.
+bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
+    const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
+    if (UNLIKELY(difficulty_ == Difficulty::kPeaceful && !type.peaceful)) {
+        remove_entity(slot);
+        return false;
+    }
+    // "isPersistenceRequired() || requiresCustomPersistence()" (nothing rides; an enderman that carries a block).
+    const bool persistent = this->persistent(row);
+    // "getNearestPlayer(this, -1.0)": the nearest that is no spectator. Whoever is within 32 blocks is among the
+    // players near its chunk; with none of those within 32, the nearest is further than that - and further than
+    // 128 if none is within eight chunks. Only what may go asks how far exactly.
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    const Near near = players_near(chunk_of(x), chunk_of(z));
+    if (!near_anybody_) return true;  // "player == null": nothing more
+    double nearest = std::numeric_limits<double>::infinity();
+    const auto look = [&](u32 pi) {
+        if (players_[pi].spectator() || (ents_.flags[pi] & entity::flag::kGone)) return;
+        const double dx = ents_.x[pi] - x, dy = ents_.y[pi] - y, dz = ents_.z[pi] - z;
+        nearest = std::min(nearest, dx * dx + dy * dy + dz * dz);
+    };
+    for (const u32 pi : near.players) look(pi);
+    const bool may_go = !persistent && !type.stays;
+    const double safe = static_cast<double>(type.no_despawn_distance * type.no_despawn_distance);
+    if (UNLIKELY(may_go) && !(nearest < safe) && near.within8) {
+        const u32 np = static_cast<u32>(players_.size());
+        for (u32 pi = 0; pi < np; ++pi) look(pi);
+    }
+    if (UNLIKELY(may_go) && nearest > static_cast<double>(type.despawn_distance * type.despawn_distance)) {
+        remove_entity(slot);
+        return false;
+    }
+    if (!persistent && m.no_action_time > 600 && random_int(800) == 0 && nearest > safe && !type.stays) {
+        remove_entity(slot);
+        return false;
+    }
+    if (nearest < safe) m.no_action_time = 0;
+    return true;
+}
+
+// ---------------------------------------------------------------------------- whom it may take, what a place is worth
+
+// LivingEntity.getVisibilityPercent(targetingEntity): how much of the range it is seen over - four fifths of it
+// sneaking, and invisible seven tenths of what of its armor it wears (a tenth, at the least).
+double Game::visibility_percent(u32 target, u32 by_type) const {
+    double percent = 1.0;
+    if (ents_.shared_flags[target] >> entity::shared_flag::kShiftKeyDown & 1) percent = percent * 0.8;  // isDiscrete
+    if (ents_.shared_flags[target] >> entity::shared_flag::kInvisible & 1) {
+        // getArmorCoverPercentage: of the four slots of a humanoid's armor, how many hold something.
+        u32 worn = 0;
+        for (u32 slot = item::equip::kFeet; slot <= item::equip::kHead; ++slot) worn += !equipment(target, slot).empty();
+        float cover = static_cast<float>(worn) / 4.0f;
+        if (cover < 0.1f) cover = 0.1f;
+        percent = percent * (0.7 * static_cast<double>(cover));
+    }
+    // A head that is worn halves it to the mob it is the head of (the stack's MOB_VISIBILITY, in the slot its
+    // EQUIPPABLE names: a skull to a skeleton, a zombie's head, a creeper's, a piglin's - and a carved pumpkin to
+    // an enderman, which is not asked here).
+    if (const ItemStack& head = equipment(target, item::equip::kHead); UNLIKELY(!head.empty())) {
+        const u32 worn = head.item();
+        if ((worn == gen::item::kSkeletonSkull && by_type == entity_type::kSkeleton) ||
+            (worn == gen::item::kZombieHead && by_type == entity_type::kZombie) ||
+            (worn == gen::item::kCreeperHead && by_type == entity_type::kCreeper))
+            percent = percent * 0.5;
+    }
+    return std::clamp(percent, 0.0, 10.0);
+}
+
+// LivingEntity.hasLineOfSight(target): from eye to eye, no block's collision shape in the way, and not
+// further than 128.
+bool Game::has_line_of_sight(const MobTick& t, u32 target) {
+    const double from[3] = {t.self.x, t.self.eye_y(), t.self.z};
+    const double eye = target < players_.size()
+                           ? eye_y(target)
+                           : ents_.y[target] + static_cast<double>(entity_type::kInfo[ents_.type[target]].eye_height);
+    const double to[3] = {ents_.x[target], eye, ents_.z[target]};
+    const double dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
+    if (std::sqrt(dx * dx + dy * dy + dz * dz) > 128.0) return false;
+    return !world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
+}
+
+// TargetingConditions.test(level, targeter, target), behind its selector: not itself, somebody that can be
+// seen at all (no spectator, alive), within the range times how visible it is - never under two blocks - and
+// in sight. (Of what is no fight: forNonCombat - the goals that fight come with their mobs.)
+bool Game::can_target(const MobTick& t, u32 target, const Targeting& how) {
+    if (target == t.row) return false;
+    if (target < players_.size() && (players_[target].spectator() || (ents_.flags[target] & entity::flag::kGone))) return false;
+    if (!alive(target)) return false;  // canBeSeenByAnyone
+    // Of a fight: "targeter.canAttack(target) && !targeter.isAlliedTo(target)" (there are no teams).
+    if (how.combat && !can_attack(t.row, target)) return false;
+    if (how.range > 0.0) {
+        const double seen = how.test_invisible ? visibility_percent(target, t.mind.type) : 1.0;
+        const double reach = std::max(how.range * seen, 2.0);
+        const double dx = t.self.x - ents_.x[target], dy = t.self.y - ents_.y[target], dz = t.self.z - ents_.z[target];
+        if (dx * dx + dy * dy + dz * dz > reach * reach) return false;
+    }
+    return !how.line_of_sight || has_line_of_sight(t, target);
+}
+
+// PathfinderMob.getWalkTargetValue(pos): what a place is worth to a mob that looks for one. An Animal's: grass
+// below is ten, and else the light there ("level.getPathfindingCostFromLightLevels(pos)").
+float Game::walk_target_value(u32 kind, BlockPos pos) const {
+    if (kind == mobs::kWalkValueNone) return 0.0f;
+    // Monster.getWalkTargetValue: "-level.getPathfindingCostFromLightLevels(pos)" - the darker, the better.
+    if (kind == mobs::kWalkValueMonster) return -(light_magic(pos) - 0.5f);
+    // Silverfish.getWalkTargetValue: "InfestedBlock.isCompatibleHostBlock(level.getBlockState(pos.below())) ? 10" - else
+    // Monster's.
+    if (kind == mobs::kWalkValueSilverfish)
+        return infested_by_host(world_.block(pos.x, pos.y - 1, pos.z)) != world::kAir ? 10.0f : -(light_magic(pos) - 0.5f);
+    // (MushroomCow.getWalkTargetValue: mycelium, where another animal has grass.)
+    const world::BlockState good = kind == mobs::kWalkValueMooshroom ? gen::block::kMycelium : gen::block::kGrassBlock;
+    if (world::block_of(world_.block(pos.x, pos.y - 1, pos.z)) == world::block_of(good)) return 10.0f;
+    return light_magic(pos) - 0.5f;
+}
+
+// LevelReader.getLightLevelDependentMagicValue(pos): "v = getMaxLocalRawBrightness(pos) / 15f; curved = v / (4 - 3 *
+// v); Mth.lerp(dimensionType().ambientLight(), curved, 1)" - the overworld's ambient light is nought.
+float Game::light_magic(BlockPos pos) const {
+    const float v = static_cast<float>(raw_brightness(pos)) / 15.0f;
+    return v / (4.0f - 3.0f * v);
+}
+
+// ---------------------------------------------------------------------------- what the game tells a mind
+
+// LivingEntity.hurtServer: "noActionTime = 0" - a mob that is hit is one something happens to.
+void Game::mind_hurt(u32 row) {
+    if (ai::Mind* m = mind_of(ents_.slot[row])) m->no_action_time = 0;
+}
+
+// Mob.onAttributeUpdated, of FOLLOW_RANGE and TEMPT_RANGE (at the end of its tick: refresh_attributes): its
+// navigation may look at sixteen nodes a block of the longest path it now takes.
+void Game::mind_attributes(u32 row) {
+    const u32 slot = ents_.slot[row];
+    ai::Mind* m = mind_of(slot);
+    if (!m) return;
+    const float follow = static_cast<float>(ents_.attrs.value(slot, attr::kFollowRange));
+    m->nav.max_visited = static_cast<i32>(std::floor(std::max(follow, m->nav.required_path_length) * 16.0f));
+}
+
+// ServerLevel.sendBlockUpdated: a block changed, and its collision shape is another - every navigation in
+// progress that it is near enough to (PathNavigation.shouldRecomputePath) looks for its way again: now, if
+// it last did more than twenty ticks ago, else with its next tick.
+void Game::paths_near(BlockPos pos, world::BlockState old, world::BlockState now) {
+    namespace st = proto::gen::state;
+    // (Two states of one shape in the tables are one shape; one that is its block entity's may be any.)
+    if (st::collision_of(old) == st::collision_of(now) && gen::path::kFloor[old] != gen::path::kFloorAsk &&
+        gen::path::kFloor[now] != gen::path::kFloorAsk)
+        return;
+    walker_scratch_.assign(walkers_.begin(), walkers_.end());  // (a recomputation may end a path: the list moves)
+    for (const u32 slot : walker_scratch_) {
+        const u32 row = ents_.by_slot(slot);
+        ai::Mind* m = mind_of(slot);
+        if (row == kNone || !m) continue;
+        ai::Self near{};
+        near.x = ents_.x[row], near.y = ents_.y[row], near.z = ents_.z[row];
+        if (!ai::nav_should_recompute(m->nav, near, pos)) continue;
+        const Mover& mv = movers_[slot];
+        const phys::Kind kind =
+            mv.own_physics ? phys::living_kind(ents_.type[row], physics_values(slot)) : phys::living_kind(ents_.type[row]);
+        const ai::Self self = self_of(slot, row, kind);
+        ai::NavEnv env = nav_env();
+        ai::nav_recompute(*m, self, env);
+        if (m->nav.done()) {  // (no way any more: it follows none)
+            walkers_[m->walker] = walkers_.back();
+            mind_of_slot_[walkers_[m->walker]]->walker = m->walker;
+            walkers_.pop_back();
+            m->walker = ~0u;
+        }
+        wake(slot);
+    }
+}
+
+// ---------------------------------------------------------------------------- what an operator is told
+
+// handleDebugSubscriptionRequest: what the player wants to be told from now on. Whether it is told is asked
+// with every use (ServerPlayer.debugSubscriptions: an operator's alone).
+void Game::on_debug_subscription_request(u32 pi, const sb::DebugSubscriptionRequest& r) {
+    players_[pi].debug_subscriptions = r.subscriptions;
+    debug_asked_ = true;
+}
+
+// ClientboundDebugEntityValuePacket of one subscription's value of a mind, to one player: goal_selectors - every
+// goal of the goal selector, with its priority, whether it runs and its class's name - or entity_paths - the
+// path its navigation has, as the search left it (Path.DEBUG_STREAM_CODEC). `value` false: it has none any more.
+void Game::tell_mind(u32 pi, u32 row, const ai::Mind& mind, u32 subscription, bool value) {
+    namespace sub = gen::debug_subscription;
+    base::ByteBuf& bytes = debug_scratch_;
+    bytes.clear();
+    if (value && subscription == sub::kBrains) {
+        brain_dump(row, mind, bytes);  // (DebugBrainDump.STREAM_CODEC: server/mobs/brains.cpp)
+    } else if (value && subscription == sub::kGoalSelectors) {
+        const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[mind.type]];
+        cb::DebugGoal goals[32];
+        u32 n = 0;
+        for (u32 i = 0; i < type.goal_count; ++i) {
+            if (UNLIKELY(mind.absent >> i & 1)) continue;  // (one its class took away: GoalSelector.getAvailableGoals)
+            const mobs::GoalRow& r = mobs::kRows[type.goals + i];
+            goals[n++] = {r.priority, (mind.running[0] >> i & 1) != 0, r.name};
+        }
+        const std::span<const cb::DebugGoal> list{goals, n};
+        bytes.commit(cb::put_debug_goals(bytes.reserve(cb::debug_goals_bound(list)), list));
+    } else if (value) {
+        const ai::Path& p = *mind.nav.path;
+        const ai::PathDebug& d = *p.debug;
+        std::vector<cb::DebugNode> nodes;
+        const auto add = [&](const std::vector<ai::DebugNode>& from) {
+            const usize first = nodes.size();
+            for (const ai::DebugNode& n : from) nodes.push_back({n.x, n.y, n.z, n.walked, n.malus, n.closed, n.type, n.f});
+            return first;
+        };
+        const usize path_at = add(d.nodes), open_at = add(d.open), closed_at = add(d.closed), targets_at = nodes.size();
+        // (A Target is a Node that was never part of a search: its type and costs are a new node's.)
+        for (const BlockPos t : d.targets) nodes.push_back({t.x, t.y, t.z, 0.0f, 0.0f, false, gen::path::kBlocked, 0.0f});
+        // What the navigation did to the path since - a node in a cauldron is the cell over it (trimPath) - is in
+        // the nodes it is told with: vanilla's list is the path's own.
+        for (u32 i = 0; i < p.count && path_at + i < open_at; ++i) {
+            const ai::PathNode& n = p.nodes()[i];
+            cb::DebugNode& told = nodes[path_at + i];
+            told.x = n.x, told.y = n.y, told.z = n.z, told.type = n.type;
+        }
+        const std::span<const cb::DebugNode> all{nodes};
+        const cb::DebugPath packed{p.reached,
+                                   static_cast<i32>(p.next),
+                                   p.target.x,
+                                   p.target.y,
+                                   p.target.z,
+                                   all.subspan(path_at, open_at - path_at),
+                                   all.subspan(open_at, closed_at - open_at),
+                                   all.subspan(closed_at, targets_at - closed_at),
+                                   all.subspan(targets_at),
+                                   mind.nav.max_distance_to_waypoint};
+        bytes.commit(packed.encode(bytes.reserve(packed.bound())));
+    }
+    send(pi, cb::DebugEntityValue{ents_.net_id(row), subscription, value, {bytes.data, bytes.len}});
+}
+
+// LevelDebugSynchronizers.tick, then ServerDebugSubscribers.tick: of every mind that somebody sees, what
+// changed since it was last told goes to whoever sees it and has asked. One test a loop while nobody asks.
+void Game::tell_minds() {
+    namespace sub = gen::debug_subscription;
+    constexpr u32 kTold = 1u << sub::kGoalSelectors | 1u << sub::kEntityPaths | 1u << sub::kBrains;
+    const u32 np = static_cast<u32>(players_.size());
+    const bool awake = debug_enabled_ != 0;
+    if (UNLIKELY(awake != debug_awake_)) {
+        debug_awake_ = awake;
+        mind_debug_.clear();
+        if (awake) {  // wakeUp: whatever a player sees is registered
+            mind_debug_.resize(ents_.slot_count());
+            for (const ai::Mind* m : minds_) {
+                MindDebug& d = mind_debug_[m->slot];
+                d.viewers = static_cast<u16>(tracker_.viewers(ents_.by_slot(m->slot)));
+                d.registered = d.viewers > 0;
+            }
+        } else {
+            for (u32 pi = 0; pi < np; ++pi) players_[pi].debug_told = 0;
+        }
+    }
+    if (UNLIKELY(awake)) {
+        if (mind_debug_.size() < ents_.slot_count()) mind_debug_.resize(ents_.slot_count());
+        // TrackingDebugSynchronizer.tick: who is subscribed now - an operator, asked with every use - and was
+        // not, is told what was last told of everything it sees (addSubscriber: sendInitialEntity).
+        u32 subscribed = 0;
+        for (u32 pi = 0; pi < np; ++pi) {
+            Player& p = players_[pi];
+            const u32 wants = find_op(ents_.uuid[pi]) != kNone ? p.debug_subscriptions & kTold : 0;
+            const u32 fresh = wants & ~p.debug_told;
+            p.debug_told = wants;
+            subscribed |= wants;
+            if (LIKELY(!fresh)) continue;
+            for (const ai::Mind* m : minds_) {
+                const u32 row = ents_.by_slot(m->slot);
+                const MindDebug& d = mind_debug_[m->slot];
+                if (!d.registered || !tracker_.sees(pi, row)) continue;
+                if ((fresh >> sub::kGoalSelectors & 1) && d.goals_told) tell_mind(pi, row, *m, sub::kGoalSelectors, true);
+                if ((fresh >> sub::kEntityPaths & 1) && d.path != 0 && m->nav.path && m->nav.path->debug)
+                    tell_mind(pi, row, *m, sub::kEntityPaths, true);
+                if ((fresh >> sub::kBrains & 1) && d.brain_told) tell_mind(pi, row, *m, sub::kBrains, true);
+            }
+        }
+        // pollAndSendUpdates: a value that is not the one last told is told. An entity is registered anew when a
+        // player comes to see it - then it is told again, whatever was told - and no more once one stops seeing it
+        // (ChunkMap.TrackedEntity.updatePlayer, removePlayer: registerEntity, dropEntity).
+        for (const ai::Mind* m : minds_) {
+            const u32 row = ents_.by_slot(m->slot);
+            MindDebug& d = mind_debug_[m->slot];
+            const u16 viewers = static_cast<u16>(tracker_.viewers(row));
+            if (viewers > d.viewers)
+                d = {.registered = true};
+            else if (viewers < d.viewers)
+                d.registered = false;
+            d.viewers = viewers;
+            if (!d.registered || !subscribed) continue;
+            u32 changed = 0;
+            if ((subscribed >> sub::kGoalSelectors & 1) && (!d.goals_told || d.goals != m->running[0] || d.absent != m->absent)) {
+                d.goals = m->running[0], d.absent = m->absent, d.goals_told = true;
+                changed |= 1u << sub::kGoalSelectors;
+            }
+            bool has_path = false;
+            if (subscribed >> sub::kEntityPaths & 1) {
+                // Mob.registerDebugValues: "path != null && path.debugData() != null ? new DebugPathInfo(path.copy(),
+                // getMaxDistanceToWaypoint()) : null" - and Path.equals: the same search, as far along.
+                const ai::Path* p = m->nav.path;
+                has_path = p && p->debug;
+                const u64 id = has_path ? p->debug->id : 0;
+                const u32 next = has_path ? p->next : 0;
+                const float distance = has_path ? m->nav.max_distance_to_waypoint : 0.0f;
+                if (id != d.path || next != d.path_next || distance != d.path_distance) {
+                    d.path = id, d.path_next = next, d.path_distance = distance;
+                    changed |= 1u << sub::kEntityPaths;
+                }
+            }
+            // Mob.registerDebugValues: "if (!brain.isBrainDead()) register(BRAINS, () -> DebugBrainDump.takeBrainDump(...))"
+            // - a record of strings, another whenever any of them is (a memory that runs out is told with the game's
+            // time: every tick).
+            if ((subscribed >> sub::kBrains & 1) && (m->bits & ai::kHasBrain)) {
+                debug_scratch_.clear();
+                brain_dump(row, *m, debug_scratch_);
+                u64 hash = 0xcbf29ce484222325ull;  // (FNV-1a)
+                for (usize i = 0; i < debug_scratch_.len; ++i) hash = (hash ^ debug_scratch_.data[i]) * 0x100000001b3ull;
+                if (!d.brain_told || hash != d.brain) {
+                    d.brain = hash, d.brain_told = true;
+                    changed |= 1u << sub::kBrains;
+                }
+            }
+            if (LIKELY(!changed)) continue;
+            for (u32 pi = 0; pi < np; ++pi) {
+                const u32 told = players_[pi].debug_told & changed;
+                if (!told || !tracker_.sees(pi, row)) continue;
+                if (told >> sub::kGoalSelectors & 1) tell_mind(pi, row, *m, sub::kGoalSelectors, true);
+                if (told >> sub::kEntityPaths & 1) tell_mind(pi, row, *m, sub::kEntityPaths, has_path);
+                if (told >> sub::kBrains & 1) tell_mind(pi, row, *m, sub::kBrains, true);
+            }
+        }
+    }
+    // ServerDebugSubscribers.tick, behind the level's: what anybody is subscribed to, for the next loop - and for
+    // a search, which keeps what it looked at only while somebody is told of paths (PathFinder.captureDebug).
+    // (Asked again every loop for as long as a player has asked for anything: one that is made an operator later
+    // is told from then on.)
+    u32 enabled = 0;
+    bool asked = false;
+    for (u32 pi = 0; pi < np; ++pi) {
+        if (LIKELY(players_[pi].debug_subscriptions == 0)) continue;
+        asked = true;
+        if (find_op(ents_.uuid[pi]) != kNone) enabled |= players_[pi].debug_subscriptions;
+    }
+    debug_enabled_ = enabled;
+    debug_asked_ = asked;
+}
+
+// ---------------------------------------------------------------------------- a fight: whom it is after
+
+// Mob.canAttack(target), with LivingEntity's and what it asks of its target (canBeSeenAsEnemy): no ghast, no
+// player while the game is peaceful or who cannot be hurt (Player.canBeSeenAsEnemy: its abilities), nothing a tag
+// made invulnerable, no spectator, nothing dead.
+bool Game::can_attack(u32, u32 target) const {
+    if (ents_.type[target] == entity_type::kGhast) return false;
+    if (target < players_.size()) {
+        if (difficulty_ == Difficulty::kPeaceful) return false;
+        const Player& p = players_[target];
+        if ((p.abilities().flags & Abilities::kInvulnerable) || p.spectator() || (ents_.flags[target] & entity::flag::kGone))
+            return false;
+    }
+    if (const entity::Cold* c = ents_.cold(target); UNLIKELY(c != nullptr) && (c->bits & entity::cold::kInvulnerable))
+        return false;
+    return living(target) && health(target) > 0.0f;  // isAlive
+}
+
+// Mob.getTarget: "asValidTarget(target)" with every asking - one that is gone, dead, or has become somebody it
+// may not attack (a player who is given everything) is no target any more. kNone: none.
+u32 Game::target_of(u32 row, const ai::Mind& m) const {
+    // (Of a class whose getTarget is getTargetFromBrain - a zoglin's: the one its brain is after.)
+    const u64 after = UNLIKELY(m.bits & ai::kHasBrain) ? brain_target(m) : m.target;
+    if (LIKELY(after == 0)) return kNone;
+    const u32 target = ents_.resolve(after);
+    if (target == kNone || !can_attack(row, target)) return kNone;
+    if (target < players_.size() && players_[target].instabuild()) return kNone;  // "player.isCreative() || isSpectator()"
+    return target;
+}
+
+// Mob.setTarget(target): one it may attack, or none (kNone). (Creeper.setTarget: it is never after a goat.)
+void Game::set_target(u32 row, ai::Mind& m, u32 target) {
+    if (target != kNone && ents_.type[target] == entity_type::kGoat && is_a(m, mobs::kClassCreeper)) return;
+    m.target = 0;
+    if (target != kNone && can_attack(row, target) && !(target < players_.size() && players_[target].instabuild()))
+        m.target = ents_.handle(target);
+    // Enderman.setTarget, behind Mob's: by whether it was given one - not by whether that one is one it may be after.
+    if (UNLIKELY(is_a(m, mobs::kClassEnderman))) enderman_set_target(row, m, target != kNone);
+}
+
+// LivingEntity.resolveMobResponsibleForDamage: what lives and hurt it is remembered - "setLastHurtByMob" - unless
+// the damage is of a kind that angers nobody, or a charge of wind on one it does not turn against who shot it.
+void Game::hurt_by_mob(u32 row, const DamageSource& source) {
+    if (source.cause == entity::kNoEntity) return;
+    const u32 by = ents_.by_slot(source.cause);
+    if (by == kNone || !living(by) || source.is(dmg::kTagNoAnger)) return;
+    if (UNLIKELY(source.type == dmg::kWindCharge)) {
+        for (const unsigned short calm : mobs::kNoAngerFromWindCharge)
+            if (calm == ents_.type[row]) return;
+    }
+    entity::Vitals& v = vitals_of(row);
+    v.by_mob = ents_.handle(by);
+    v.by_mob_tick = tick_count(row);
+}
+
+// LivingEntity.getLastHurtByMob: who hurt it last, for a hundred of its ticks and for as long as that lives
+// (baseTick: "if (!hurtByMob.isAlive() || tickCount - lastHurtByMobTimestamp > 100) setLastHurtByMob(null)").
+u32 Game::last_hurt_by_mob(u32 row) const {
+    const u32 slot = ents_.slot[row];
+    if (slot >= movers_.size()) return kNone;
+    const entity::Vitals& v = movers_[slot].vitals;
+    if (LIKELY(v.by_mob == 0)) return kNone;
+    const u32 by = ents_.resolve(v.by_mob);
+    if (by == kNone || !living(by) || !(health(by) > 0.0f)) return kNone;
+    return tick_count(row) - v.by_mob_tick > 100 ? kNone : by;
+}
+
+// Sensing.hasLineOfSight(target): asked once a tick of each it is asked of - of the one last asked about, here.
+bool Game::sees(MobTick& t, u32 target) {
+    const u32 slot = ents_.slot[target];
+    if (t.seen_slot == slot) return t.seen;
+    t.seen_slot = slot;
+    return t.seen = has_line_of_sight(t, target);
+}
+
+// Mob.isWithinMeleeAttackRange(target): its box, wider all round by DEFAULT_ATTACK_REACH ("Math.sqrt(2.04f) -
+// 0.6f"), touches the target's (getAttackBoundingBox; nothing rides).
+bool Game::within_melee_range(const MobTick& t, u32 target) const {
+    static const double kReach = std::sqrt(2.0399999618530273) - 0.6000000238418579;
+    world::Aabb own = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
+    own.min[0] -= kReach, own.max[0] += kReach, own.min[2] -= kReach, own.max[2] += kReach;
+    return world::intersects(own, box_of(target));
+}
+
+// Mob.setAggressive: the bit of DATA_MOB_FLAGS_ID a client raises its arms for.
+void Game::set_aggressive(u32 row, bool on) {
+    ents_.set_monster(row, entity::cold::kAggressive, on, gen::entity_data::mob::kMobFlags);
+}
+
+// Mob.swingForAttack(MAIN_HAND): "swing(hand, getItemInHand(hand).getAttackAnimation(), false)" - whoever sees it
+// is told, unless the arm is in the first half of a swing (a mob hits once a second: one that `/swing` began).
+void Game::mob_swing(u32 row) {
+    swing(row, cb::SwingAnimation::kMainHand, equipment(row, item::equip::kMainhand).attack_swing(), false);
+}
+
+// Mob.doHurtTarget(level, target): its ATTACK_DAMAGE, as what it holds leaves it, by the damage type of what it
+// holds or as a mob's attack; a hit that came through throws the target the way the mob faces by half its
+// ATTACK_KNOCKBACK - and slows the mob - and sets off what the enchantments of either side do about a hit. Then
+// its class's: a zombie that burns may set alight what it hits with an empty hand. True: the hit came through.
+// (What it holds does not wear: ItemStack.postHurtEnemy is a player's.)
+bool Game::mob_attack(MobTick& t, u32 target) {
+    if (t.type.classes & mobs::kClassCreeper) return true;  // Creeper.doHurtTarget: "return true" - its blow is its blast
+    if (t.type.classes & mobs::kClassZoglin) return zoglin_attack(t, target);  // (its own: server/mobs/mob_hoglins.cpp)
+    const u32 slot = t.slot;
+    const entity::Handle victim = ents_.handle(target);
+    float damage = static_cast<float>(ents_.attrs.value(slot, attr::kAttackDamage));
+    const ItemStack weapon = equipment(t.row, item::equip::kMainhand);  // getWeaponItem (a copy: a hit may move what holds it)
+    // ItemStack.getDamageSource(mob): its DAMAGE_TYPE, else "damageSources().mobAttack(mob)".
+    DamageSource source;
+    const u32 of_item = item::damage_type_of(weapon);
+    source.type = of_item != gen::combat::kNone ? of_item : dmg::kMobAttack;
+    source.cause = source.direct = slot;
+    const item::Hit who{ents_.type[target], t.mind.type, t.mind.type};
+    damage = item::enchanted_damage(weapon, who, damage);  // EnchantmentHelper.modifyDamage
+    // (Item.getAttackDamageBonus: a mace's, for the fall behind it - no mob comes down on what it hits.)
+    const bool was_hurt = hurt(target, source, damage);
+    if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return was_hurt;
+    target = ents_.resolve(victim);
+    if (!was_hurt) return false;
+    // causeExtraKnockback(target, getKnockback(target, source), ...)
+    const float thrown =
+        item::enchanted_knockback(weapon, who, static_cast<float>(ents_.attrs.value(slot, attr::kAttackKnockback))) / 2.0f;
+    if (thrown > 0.0f && target != kNone && living(target)) {
+        const double yaw = static_cast<double>(t.self.yaw * 0.017453292f);
+        knockback(target, static_cast<double>(thrown), static_cast<double>(phys::mth_sin(yaw)),
+                  static_cast<double>(-phys::mth_cos(yaw)));
+        ents_.vx[t.row] = ents_.vx[t.row] * 0.6, ents_.vz[t.row] = ents_.vz[t.row] * 0.6;
+    }
+    // "EnchantmentHelper.doPostAttackEffects(level, target, damageSource)": thorns, a weapon that sets alight.
+    post_attack_effects(victim, source, &weapon);
+    if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return true;
+    // Zombie.doHurtTarget: "if (getMainHandItem().isEmpty() && isOnFire() && random.nextFloat() < difficulty * 0.3f)
+    // target.igniteForSeconds(2 * (int) difficulty)" - by how hard the place it stands in is.
+    if ((t.type.classes & mobs::kClassZombie) && weapon.empty()) {
+        const phys::Body& body = movers_[slot].body;
+        const BlockPos at{floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)};
+        if (body.fire_ticks > 0 && !body.fire_immune) {
+            const float hard = effective_difficulty(at);
+            if (random_float() < hard * 0.3f && (target = ents_.resolve(victim)) != kNone)
+                ignite(target, static_cast<float>(2 * static_cast<i32>(hard)));
+        }
+        // Husk.doHurtTarget, behind Zombie's: "if (result && getMainHandItem().isEmpty() && target instanceof LivingEntity)
+        // livingEntity.addEffect(new MobEffectInstance(MobEffects.HUNGER, 140 * (int) difficulty), this)" - seven seconds
+        // a whole step of the difficulty of where it stands (none at all where that is under one).
+        if ((t.type.classes & mobs::kClassHusk) && (target = ents_.resolve(victim)) != kNone && living(target)) {
+            const i32 ticks = 140 * static_cast<i32>(effective_difficulty(at));
+            add_effect(target, entity::Effect{ticks, static_cast<u8>(gen::effect::kHunger), 0}, slot);
+        }
+    }
+    // WitherSkeleton.doHurtTarget, behind Mob's: "if (target instanceof LivingEntity) livingEntity.addEffect(new
+    // MobEffectInstance(MobEffects.WITHER, 200), this)".
+    if ((t.type.classes & mobs::kClassWitherSkeleton) && (target = ents_.resolve(victim)) != kNone && living(target))
+        add_effect(target, entity::Effect{200, static_cast<u8>(gen::effect::kWither), 0}, slot);
+    // CaveSpider.doHurtTarget: "if (target instanceof LivingEntity) { poisonTime = NORMAL ? 7 : HARD ? 15 : 0; if
+    // (poisonTime > 0) addEffect(new MobEffectInstance(MobEffects.POISON, poisonTime * 20, 0), this) }" - by the
+    // world's difficulty, not the place's.
+    if ((t.type.classes & mobs::kClassCaveSpider) && (target = ents_.resolve(victim)) != kNone && living(target)) {
+        const i32 seconds = difficulty_ == Difficulty::kNormal ? 7 : difficulty_ == Difficulty::kHard ? 15 : 0;
+        if (seconds > 0) add_effect(target, entity::Effect{seconds * 20, static_cast<u8>(gen::effect::kPoison), 0}, slot);
+    }
+    return true;
+}
+
+// GoalSelector.removeGoal, of a goal its class takes away while it lives: stopped if it runs, and not there.
+void Game::remove_goal(MobTick& t, u32 goal) {
+    ai::Mind& m = t.mind;
+    if (m.running[0] >> goal & 1) {
+        m.running[0] &= ~(1u << goal);
+        const mobs::GoalRow& row = mobs::kRows[t.type.goals + goal];
+        if (const auto fn = kGoalOps[row.kind].stop) fn(t, row, m.state() + layout().offset[t.type.goals + goal]);
+    }
+    m.absent |= 1u << goal;
+}
+
+// ---------------------------------------------------------------------------- the light, the sky, how hard a place is
+
+// Entity.getLightLevelDependentMagicValue: of the block its eyes are in (nought where its chunk is not there). A
+// blaze's is its own: "return 1.0f".
+float Game::brightness_of(u32 row) const {
+    if (UNLIKELY(ents_.type[row] == entity_type::kBlaze)) return 1.0f;
+    const PoseSize size = size_of(row);
+    const BlockPos eyes{floor_i(ents_.x[row]), floor_i(ents_.y[row] + static_cast<double>(size.eyes)), floor_i(ents_.z[row])};
+    return world_.find(eyes.x >> 4, eyes.z >> 4) ? light_magic(eyes) : 0.0f;
+}
+
+// BlockAndLightGetter.canSeeSky(pos): "getBrightness(LightLayer.SKY, pos) >= 15".
+bool Game::sees_sky(BlockPos pos) const {
+    return world_.has_skylight() && world_.light().light(world::LightEngine::kSky, pos.x, pos.y, pos.z) >= 15;
+}
+
+// Level.isBrightOutside: "!dimensionType().hasFixedTime() && skyDarken < 4".
+bool Game::bright_outside() const { return sky_darken_ < 4; }
+
+// EnvironmentAttributes.MONSTERS_BURN where there is a day: what its timeline says (gen::mobs::kBurnFrom).
+bool Game::monsters_burn() const {
+    const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
+    return day >= mobs::kBurnFrom || day < mobs::kBurnUntil;
+}
+
+// ServerLevel.getCurrentDifficultyAt(pos).getEffectiveDifficulty() - DifficultyInstance.calculateDifficulty: the
+// difficulty's number times a scale that grows with the age of the world (from its third day to its sixtieth)
+// and with the moon, and - not here: a chunk's inhabited time is not counted, and is nought - with how long
+// players have been about the place.
+float Game::effective_difficulty(BlockPos) const {
+    if (difficulty_ == Difficulty::kPeaceful) return 0.0f;
+    const i64 total = clocks_[reg::world_clock::kOverworld].total_ticks;
+    float scale = 0.75f;
+    const float global = hit::clamp((static_cast<float>(total) + -72000.0f) / 1440000.0f, 0.0f, 1.0f) * 0.25f;
+    scale = scale + global;
+    float local = 0.0f;
+    local = local + hit::clamp(0.0f / 3600000.0f, 0.0f, 1.0f) * (difficulty_ == Difficulty::kHard ? 1.0f : 0.75f);
+    // DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first.
+    static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
+    const float moon = kMoon[((total % 192000) + 192000) % 192000 / 24000];
+    local = local + hit::clamp(moon * 0.25f, 0.0f, global);
+    if (difficulty_ == Difficulty::kEasy) local = local * 0.5f;
+    scale = scale + local;
+    return static_cast<float>(static_cast<i32>(difficulty_)) * scale;
+}
+
+// DifficultyInstance.getSpecialMultiplier: nought below an effective difficulty of two, one above four.
+float Game::special_multiplier(BlockPos pos) const {
+    const float hard = effective_difficulty(pos);
+    if (hard < 2.0f) return 0.0f;
+    if (hard > 4.0f) return 1.0f;
+    return (hard - 2.0f) / 2.0f;
+}
+
+// How many there are of these entity types, of what a search over the living would find at all: whom nobody
+// is after - no golem, no turtle anywhere - is not looked for.
+u32 Game::count_of_types(std::span<const unsigned short> types) const {
+    u32 n = 0;
+    for (const unsigned short type : types) n += type < type_counts_.size() ? type_counts_[type] : 0;
+    return n;
+}
+
+}  // namespace server

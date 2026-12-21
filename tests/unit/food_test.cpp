@@ -5,7 +5,7 @@
 
 #include "item/food.hpp"
 #include "proto/gen/current.hpp"
-#include "server/food.hpp"
+#include "server/items/food.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 

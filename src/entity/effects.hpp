@@ -10,7 +10,7 @@
 // under it, the weaker ones that will outlast it (hiddenEffect, a chain: a potion of strength II
 // for a minute over one of strength I for eight leaves strength I when it ends). The functions
 // here are that class's, expression for expression (the 26.3 jar): the game calls them
-// (server/effects.cpp) and decides what follows - whose attributes change, who is told.
+// (server/entities/effects.cpp) and decides what follows - whose attributes change, who is told.
 //
 // The order of an entity's effects is the order they came in. Vanilla's is that of a HashMap of
 // objects that hash by where the JVM put them: another every run, for the tick, the tag, the
@@ -110,7 +110,7 @@ class Effects {
     // What the entity's data shows of them, as update_particles left it.
     std::span<const EffectParticle> particles(u32 slot) const;
 
-    // ---- written: by the game alone (server/effects.cpp), which is where what follows from it follows
+    // ---- written: by the game alone (server/entities/effects.cpp), which is where what follows from it follows
     Active* find(u32 slot, u32 effect);
     Active& put(u32 slot, const Effect& e);             // activeEffects.put of one it has not
     bool take(u32 slot, u32 effect, Active& out);       // activeEffects.remove; false: it had none

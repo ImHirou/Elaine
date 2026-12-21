@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The shape rules of a few block families as pure functions of block states - for the two that
-// ask them: the game, when a block beside one of these changes (server/block_shapes.cpp), and
+// ask them: the game, when a block beside one of these changes (server/blocks/block_shapes.cpp), and
 // world generation, when a tree or a template grows against a structure (worldgen/shape.hpp).
 // Each function names the method of the 26.3 jar it follows:
 //   StairBlock (getStairsShape, canTakeShape, isStairs)

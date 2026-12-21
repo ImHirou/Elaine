@@ -18,11 +18,11 @@
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
 #include "server/hub.hpp"
+#include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
-#include "server/prelogin.hpp"
+#include "server/save/world_info.hpp"
 #include "server/settings.hpp"
 #include "server/shared.hpp"
-#include "server/world_info.hpp"
 
 namespace {
 std::atomic<bool> g_stop{false};

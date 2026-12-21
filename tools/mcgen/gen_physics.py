@@ -177,7 +177,7 @@ SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderp
 SHOT_DECLARES = {
     "AbstractArrow": {"getAirDrag", "getDefaultGravity", "isPushedByFluid", "move", "push"},
     "ThrowableProjectile": {"getAirDrag", "getDefaultGravity"},
-    # (Its tick is its own - it steers, and falls only when it is after nobody: server/mob_shulker.cpp.)
+    # (Its tick is its own - it steers, and falls only when it is after nobody: server/mobs/mob_shulker.cpp.)
     "ShulkerBullet": {"getDefaultGravity", "getSoundSource"},
     # (Its fire goes out unheard - "playEntityOnFireExtinguishedSound() {}" - and its tick is its own: AbstractHurtingProjectile's,
     # phys::hurting_*.)

@@ -222,7 +222,7 @@ ITEM_CLASSES = {
     "LingeringPotionItem": ("todo", "Is not thrown yet."),
     "ExperienceBottleItem": ("todo", "Is not thrown yet."),
     "WindChargeItem": ("todo", "Is not thrown yet."),
-    # useOn is ported (server/portal_blocks.cpp); use - the eye thrown to a stronghold (EyeOfEnder) - is not.
+    # useOn is ported (server/blocks/portal_blocks.cpp); use - the eye thrown to a stronghold (EyeOfEnder) - is not.
     "EnderEyeItem": ("part", "Goes into an end portal frame, and twelve make the portal; is not thrown yet."),
     "TridentItem": ("part", "Is not thrown yet."),
     "CrossbowItem": ("todo", "No crossbow yet."),
@@ -252,15 +252,15 @@ QUIET_COMPONENTS = {
 # ...and the components that are the item's to run: what each leaves it at. (equippable and block_transformer are
 # decided in item_state; what is made for a block, by MADE_FOR.)
 ITEM_COMPONENTS = {
-    # eaten and drunk (server/eating.cpp, gen_food.py)
+    # eaten and drunk (server/items/eating.cpp, gen_food.py)
     "food": ("done", ""), "consumable": ("done", ""), "use_remainder": ("done", ""), "use_cooldown": ("done", ""),
     "suspicious_stew_effects": ("done", ""), "ominous_bottle_amplifier": ("done", ""),
-    # mining, and what wears (server/mining.cpp)
+    # mining, and what wears (server/blocks/mining.cpp)
     "tool": ("done", ""), "damage": ("done", ""), "max_damage": ("done", ""),
-    # a hit and what keeps it off (server/combat.cpp, gen_combat.py)
+    # a hit and what keeps it off (server/entities/combat.cpp, gen_combat.py)
     "weapon": ("done", ""), "damage_type": ("done", ""), "attack_range": ("done", ""), "kinetic_weapon": ("done", ""),
     "piercing_weapon": ("done", ""), "minimum_attack_charge": ("done", ""), "blocks_attacks": ("done", ""),
-    "death_protection": ("done", ""),   # a totem (server/effects.cpp)
+    "death_protection": ("done", ""),   # a totem (server/entities/effects.cpp)
     "damage_resistant": ("done", ""),   # what does not burn, or survives an explosion, as an item on the ground
     "glider": ("part", "Nobody glides with it yet."),  # handlePlayerCommand: no fall flying
 }

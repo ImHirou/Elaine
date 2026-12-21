@@ -63,7 +63,7 @@ TEST(TextComponent, ATranslationThatCameAsBytesIsSaidWithItsArguments) {
     EXPECT_EQ(text::Text::encoded(short_of).plain(), "%s and %s");
 }
 
-// A count that is not known when the sentence is made (server/errands.cpp: other dimensions add to it).
+// A count that is not known when the sentence is made (server/commands/errands.cpp: other dimensions add to it).
 TEST(TextComponent, ACountIsFilledInLater) {
     text::Text t = text::Text::translatable("commands.clear.success.multiple").arg(text::Text::kSumHole).arg(text::Text::kHole);
     t.fill(2, 6);

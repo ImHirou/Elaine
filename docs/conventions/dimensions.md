@@ -224,7 +224,7 @@ A `Traveller` is one thing that goes from one owner to another, whole: an entity
 There is one function that makes one and one that takes one (`Game::pack_traveller` / `unpack_traveller`,
 `server/travel.cpp`), and nothing else moves anything between games.
 
-**An entity crosses as the bytes a chunk keeps of it** - the writer and the reader of `server/persist.cpp`, the
+**An entity crosses as the bytes a chunk keeps of it** - the writer and the reader of `server/save/persist.cpp`, the
 only ones. That is vanilla's own way (`Entity.teleportCrossDimension`: a new entity, `restoreFrom` the old one's
 saved tag, plus `portalCooldown` and the portal it is in), so what survives a save survives a portal, and what a
 tick works out again is worked out again. What rides it and what it rides cross in the same traveller (when
@@ -233,7 +233,7 @@ there is riding).
 **A player crosses as its file's bytes and its session.**
 
 - Its body - where it is, its health, food, experience, attributes, effects, inventory, ender chest, pearls - is
-  `write_player`'s bytes (`server/player_data.*`). The same bytes are what the hub reads at a join, writes at a
+  `write_player`'s bytes (`server/save/player_data.*`). The same bytes are what the hub reads at a join, writes at a
   leave and at an autosave: a player in transit, on disk and on its way in are one form.
 - Its session is the cold `Player` as it is, moved, and the few columns that are its connection's (the view it
   asked for, the chat count and visibility, the chunk sender's pace, skin parts, main hand). What the client
@@ -356,7 +356,7 @@ is put.
 - Built of the table: all of it. `After` is two bits of `Placed` (the portal's sound, the portal's ticket); what
   a command says behind an arrival travels as the packets themselves.
 
-### By a portal (built, step 6: `server/portals.cpp`; the blocks: `server/portal_blocks.cpp`)
+### By a portal (built, step 6: `server/portals.cpp`; the blocks: `server/blocks/portal_blocks.cpp`)
 
 - **`Entity.setAsInsidePortal` and `handlePortal` are `Game::set_inside_portal` and `handle_portals`.** A portal's
   block tells whoever is in it (`portal_entity_inside`); the process - which portal, where, for how long - is a row
@@ -582,7 +582,7 @@ A command runs in the game of its source: a player's dimension, a command block'
 console (the hub reads the console and hands the line on). `cmd::Source` has the dimension (built:
 `Source::dimension`, `CommandSourceStack.getLevel` - the game it is read in, until an `execute in` says another).
 
-**Built** (step 7: `server/errand.hpp` says what an errand is, `server/errands.cpp` is the game's side). A line is
+**Built** (step 7: `server/commands/errand.hpp` says what an errand is, `server/commands/errands.cpp` is the game's side). A line is
 run by one game, and vanilla runs it for the whole server; no game reads another's entities, so the line travels -
 as itself: every game has the same commands, reads the same line and comes to the same handler.
 
@@ -631,7 +631,7 @@ as itself: every game has the same commands, reads the same line and comes to th
   vanilla's); the parts that are not here (`as`, `at`, `if`, `store`...) are refused in words of our own, which to
   a client's eye are no command at all.
 
-## A map held where it is not drawn (built, step 8: `server/maps.cpp`)
+## A map held where it is not drawn (built, step 8: `server/items/maps.cpp`)
 
 Vanilla has one `MapItemSavedData` a map for the whole server: whoever carries the stack is told what is on it,
 in any level (`MapItem.inventoryTick`: `tickCarriedBy` always), and it is drawn only by who holds it in the map's

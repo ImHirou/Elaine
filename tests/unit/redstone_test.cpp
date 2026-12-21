@@ -4,7 +4,7 @@
 // (tests/integration/run.py) and by a vanilla server (tools/vanilla/block_probe.py).
 #include <gtest/gtest.h>
 
-#include "server/redstone.hpp"
+#include "server/redstone/redstone.hpp"
 #include "states.hpp"
 
 namespace {

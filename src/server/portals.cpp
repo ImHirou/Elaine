@@ -8,7 +8,7 @@
 //   what a TeleportTransition needs of the level it leads to   ->  find_place()
 //   Entity.setAsInsidePortal, handlePortal, PortalProcessor    ->  set_inside_portal(), ...
 //
-// An entity crosses as the record a chunk keeps of it (server/persist.cpp: write_entity, read_entity): vanilla
+// An entity crosses as the record a chunk keeps of it (server/save/persist.cpp: write_entity, read_entity): vanilla
 // makes a new entity in the other level and loads it from the old one's saved tag ("newEntity.restoreFrom(this)"),
 // so what survives a save survives a crossing, and what a tick works out again is worked out again. It is out of
 // this world where that is decided - whoever saw it is told that it is gone - and in the other one a loop later:
@@ -16,7 +16,7 @@
 // which reads none of it: a server that stops knows so of everything that is between two games.
 //
 // The blocks themselves - what a portal is made of, how one is lit and how it breaks - are
-// server/portal_blocks.cpp; their entityInside ends here.
+// server/blocks/portal_blocks.cpp; their entityInside ends here.
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -25,7 +25,7 @@
 #include "phys/mth.hpp"
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
-#include "server/persist.hpp"
+#include "server/save/persist.hpp"
 #include "world/collide.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -474,7 +474,7 @@ void Game::set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos) {
         }
     }
     // EndGatewayBlock.entityInside, behind setAsInsidePortal - whatever that did: "TheEndGatewayBlockEntity.
-    // triggerCooldown(level, pos, state, endGatewayBlockEntity)" (server/portal_blocks.cpp).
+    // triggerCooldown(level, pos, state, endGatewayBlockEntity)" (server/blocks/portal_blocks.cpp).
     if (kind == PortalKind::kGateway) trigger_cooldown(pos);
 }
 
@@ -1188,7 +1188,7 @@ void Game::place_locals() {
 }
 
 // EndGatewayBlock.getPortalDestination: where the gateway's block entity says (TheEndGatewayBlockEntity.
-// getPortalPosition, of what server/portal_blocks.cpp keeps of it). One that keeps no exit leads nowhere - but in
+// getPortalPosition, of what server/blocks/portal_blocks.cpp keeps of it). One that keeps no exit leads nowhere - but in
 // the end, where vanilla finds an island for it and builds the gateway back there (findOrCreateValidTeleportPos,
 // spawnGatewayPortal): NOT here - the end has no islands yet (docs/status.md), and such a gateway takes nothing.
 void Game::go_through_gateway(u32 row, const InPortal& st) {

@@ -36,7 +36,7 @@ struct Settings {
     // one cannot yet - the log says so at startup.
     bool enforce_secure_profile = true;
     std::string ops_file = "ops.json";  // ops-file: the operators (vanilla's ops.json)
-    // level-name: the world's directory (server/world_info.hpp). Empty: the world is not kept -
+    // level-name: the world's directory (server/save/world_info.hpp). Empty: the world is not kept -
     // nothing is written and no chunk leaves memory.
     std::string level_name = "world";
     // level-seed: the seed of a world that is made new (WorldOptions.parseSeed: a number is

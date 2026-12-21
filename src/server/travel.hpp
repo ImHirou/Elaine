@@ -220,7 +220,7 @@ struct Traveller final : Parcel {
 };
 
 // An entity that is no player on its way from one dimension to another (MailKind::kCross to the hub, kCrossed
-// from it): the record a chunk keeps of it (server/persist.cpp: Game::write_entity, of the version it names) - as
+// from it): the record a chunk keeps of it (server/save/persist.cpp: Game::write_entity, of the version it names) - as
 // Entity.teleportCrossDimension makes the new entity of the old one's saved tag - and how it comes. Several that
 // leave one game for another in one loop go in one parcel, in the order they left.
 struct Crossers final : Parcel {

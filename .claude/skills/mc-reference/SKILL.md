@@ -283,7 +283,7 @@ How to read it:
 ## A saved world
 
 What a vanilla server writes to disk is read by `Codec`s and by hand-written loaders, like everything else; what
-was read for 26.3 when the import was written (`src/server/import.*`, `tools/vanilla/world_probe.py`):
+was read for 26.3 when the import was written (`src/server/save/import.*`, `tools/vanilla/world_probe.py`):
 
 | In the jar | On disk |
 |---|---|

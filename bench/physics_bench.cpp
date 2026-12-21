@@ -155,7 +155,7 @@ void scenarios(const char* where, std::initializer_list<const char*> blocks) {
     run(kScenarios[7] + at, f.scatter(1.0, 0.5, 0.0, 0.0), 100, 200, stand);
     run(kScenarios[8] + at, f.scatter(200.0, 40.0, 0.1, 0.0), 0, 30, stand);
 
-    // What lies still is not ticked in full (server/physics.cpp): once phys::item_rests() has
+    // What lies still is not ticked in full (server/entities/physics.cpp): once phys::item_rests() has
     // said so, an item's tick is phys::item_rest_tick() - and a living entity's is nothing.
     if (selected((kScenarios[9] + at).c_str())) {
         std::vector<Thing> things = f.scatter(1.0, 0.5, 0.0, 0.0);

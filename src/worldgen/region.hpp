@@ -80,7 +80,7 @@ class Region {
     // Pack what was written; the chunks are their owner's again.
     void commit();
     // ...or leave them as they came: what was written is forgotten, no section of theirs is touched. (For
-    // chunks that are copies of the live world's, whose sections are not theirs to pack: server/trees.cpp.)
+    // chunks that are copies of the live world's, whose sections are not theirs to pack: server/blocks/trees.cpp.)
     void discard() {
         for (u32 slot = 0; slot < width_ * depth_; ++slot) dirty_[slot] = 0;
         used_ = 0;
@@ -187,7 +187,7 @@ class Region {
     // ...and written down one by one - x, y, z, state - for whoever looks for where two decorations part.
     void set_trace(std::vector<i32>* trace) { trace_ = trace; }
     // ...with, of each, the flags it was set with - and kDestroyed where it was not set but broken
-    // (destroy_block). For whoever sets them again in a level (server/trees.cpp).
+    // (destroy_block). For whoever sets them again in a level (server/blocks/trees.cpp).
     static constexpr u32 kDestroyed = 1u << 31;
     void set_trace_flags(std::vector<u32>* flags) { trace_flags_ = flags; }
     // Level.destroyBlock(pos, true): the block gives way to the fluid it held. A chunk in the making has
