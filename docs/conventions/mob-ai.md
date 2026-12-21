@@ -683,8 +683,8 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    (an age above nought, the golden dandelion), cow, mooshroom, pig, sheep, chicken; the hand on an entity
    (`interact.cpp`); variants and sound variants; a chicken's fall and its eggs. Each of the five is still "in
    part": leashes and footsteps (every mob's), a pig's saddle, a chicken's jockey, lightning, a brown
-   mooshroom's flower, a variant off a spawn egg's components - `gen_mobs.PORTED_MOBS` has each method with a
-   word. Natural spawning is another area (`spawning.md`).
+   mooshroom's flower, a stack made of a mob (`get` of its components: no path asks) - `gen_mobs.PORTED_MOBS` has
+   each method with a word. Natural spawning is another area (`spawning.md`).
 6. **Monsters**: *the core and the four that bring a mechanism are done* - the target goals
    (`NearestAttackableTargetGoal`, `HurtByTargetGoal`), melee, `mob_attack`, the sun; the zombie (a baby, what it
    is made with), the creeper (its fuse and its blast), the spider (the wall climber, out of `OWN_MOVEMENT`), the

@@ -23,7 +23,8 @@
 //   * a world border to hold a teleport within; a shulker that rides (a boat, a minecart);
 //   * the blocks an open shulker's lid is in, where it does not sit on a floor: the physics asks the blocks of a box
 //     that stands on its place (a fluid, a fire);
-//   * a spawn egg's shulker_color; the scale attribute (its box is of the size it is made with).
+//   * the scale attribute (its box is of the size it is made with). (A spawn egg's shulker_color is put on by
+//     Game::take_stack_components, server/mobs/interact.cpp.)
 #include <algorithm>
 #include <array>
 #include <cmath>

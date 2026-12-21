@@ -439,11 +439,11 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
             continue;
         }
         // EntityType.loadEntityRecursive: what cannot be made of the tag is no entity - and it waits again. (Its
-        // EntitySpawnRequest does not ignore the checks: EntityType.create makes nothing that may not be in peace.)
+        // EntityType.create would make none of a monster in peace, but none comes here: the rules above refused it -
+        // the custom ones' "!isFriendly() && difficulty == PEACEFUL", SpawnPlacements.checkSpawnRules' own.)
         EntityTag read;
         std::string why;
-        if (!parsed || !world::summonable(type) || !can_spawn(type) || !read_entity_tag(type, doc.root(), read, why) ||
-            ents_.full()) {
+        if (!parsed || !world::summonable(type) || !read_entity_tag(type, doc.root(), read, why) || ents_.full()) {
             LOG_DEBUG("a spawner at %d %d %d makes what this server cannot: %s", pos.x, pos.y, pos.z, why.c_str());
             spawner_delay(s, pos);
             return;

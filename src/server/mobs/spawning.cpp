@@ -307,10 +307,9 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
             if (!spawn_position_ok(type, pos) || !check_spawn_rules(type, SpawnReason::kNatural, pos)) continue;
             if (!spawn_box_free(type, xx, yy, zz)) continue;
             // getMobForSpawn, "mob.snapTo(xx, y, zz, random.nextFloat() * 360, 0)", and isValidPositionForMob -
-            // what the mob says of its place is asked of its type, and the mob made only where it stays. (Where
-            // getMobForSpawn makes none - "type.create(level, NATURAL)": a monster in peace, whose rules let it -
-            // spawnCategoryForPosition returns: isSpawningMonsters asks the game rules, not the difficulty.)
-            if (!can_spawn(type)) return;
+            // what the mob says of its place is asked of its type, and the mob made only where it stays. (Its
+            // "type.create(level, NATURAL)" makes one in peace too: a monster was refused by the rules above -
+            // SpawnPlacements.checkSpawnRules: "!type.isAllowedInPeaceful() && difficulty == PEACEFUL -> false".)
             const float yaw = random_float() * 360.0f;
             if (nearest > far * far && !mobs::kMobs[mobs::kMobOf[type]].stays) continue;  // removeWhenFarAway
             if (!mob_may_spawn(type, SpawnReason::kNatural, xx, yy, zz)) continue;
