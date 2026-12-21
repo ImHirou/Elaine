@@ -69,6 +69,21 @@ constexpr u32 kNone = entity::kNone;
 constexpr i32 kNoVillageNear = 7;
 ALWAYS_INLINE i32 sections_to_village(i32, i32, i32) { return kNoVillageNear; }
 
+// RandomStrollGoal.canUse, of an interval and whether it asks how long nobody was near: "if (!forceTrigger) { if
+// (checkNoActionTime && mob.getNoActionTime() >= 100) return false; if (mob.getRandom().nextInt(reducedTickDelay(
+// interval)) != 0) return false; }" - then its class's getPosition, and "forceTrigger = false".
+template <class Position>
+ALWAYS_INLINE bool random_stroll_draws(Game::MobTick& t, StrollState& s, i32 interval, bool check_no_action,
+                                       Position&& position) {
+    if (!s.force_trigger) {
+        if (check_no_action && t.mind.no_action_time >= 100) return false;
+        if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(interval))) != 0) return false;
+    }
+    if (!position()) return false;
+    s.force_trigger = false;
+    return true;
+}
+
 }  // namespace
 
 // What a place is worth to the mob that looks for one (PathfinderMob.getWalkTargetValue), and the question a
@@ -256,13 +271,7 @@ bool Goals::stroll_can_use(T& t, const Row& row, void* state) {
 // action time.)
 bool Goals::random_stroll_can_use(T& t, const Row&, void* state) {
     StrollState& s = *static_cast<StrollState*>(state);
-    if (!s.force_trigger) {
-        if (t.mind.no_action_time >= 100) return false;
-        if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(120))) != 0) return false;
-    }
-    if (!ai::default_random_pos(pos_ask(t), 10, 7, s.wanted)) return false;
-    s.force_trigger = false;
-    return true;
+    return random_stroll_draws(t, s, 120, true, [&] { return ai::default_random_pos(pos_ask(t), 10, 7, s.wanted); });
 }
 
 bool Goals::stroll_can_continue(T& t, const Row&, void*) { return !t.mind.nav.done(); }
@@ -275,22 +284,6 @@ void Goals::stroll_start(T& t, const Row& row, void* state) {
 void Goals::stroll_stop(T& t, const Row&, void*) { ai::nav_stop(t.mind.nav, t.env.pool); }
 
 // ---------------------------------------------------------------------------- an iron golem's strolls
-
-// RandomStrollGoal.canUse, of an interval and whether it asks how long nobody was near (Goals::random_stroll_can_use
-// above is this of 120 and DefaultRandomPos): "if (!forceTrigger) { if
-// (checkNoActionTime && mob.getNoActionTime() >= 100) return false; if (mob.getRandom().nextInt(reducedTickDelay(
-// interval)) != 0) return false; }" - then its class's getPosition, and "forceTrigger = false".
-template <class Position>
-ALWAYS_INLINE bool random_stroll_draws(Game::MobTick& t, StrollState& s, i32 interval, bool check_no_action,
-                                       Position&& position) {
-    if (!s.force_trigger) {
-        if (check_no_action && t.mind.no_action_time >= 100) return false;
-        if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(interval))) != 0) return false;
-    }
-    if (!position()) return false;
-    s.force_trigger = false;
-    return true;
-}
 
 // MoveBackToVillageGoal (RandomStrollGoal of 10): "if (level.isVillage(mob.blockPosition())) return false" -
 // isCloseToVillage(pos, 1): within a section of one - then RandomStrollGoal's. getPosition: the section about it, of

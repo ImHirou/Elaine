@@ -40,11 +40,12 @@ namespace {
 constexpr u32 kNone = entity::kNone;
 
 // Crackiness.GOLEM.byFraction(getHealth() / getMaxHealth()): "new Crackiness(0.75f, 0.5f, 0.25f)" - under a quarter
-// HIGH (3), under a half MEDIUM, under three quarters LOW, else NONE (0). (What no comparison holds of - NaN - is HIGH.)
+// HIGH (3), under a half MEDIUM, under three quarters LOW, else NONE (0). ("fcmpg; ifge" at each: a NaN takes every
+// jump, and is NONE.)
 u8 crackiness(float fraction) {
-    if (!(fraction >= 0.25f)) return 3;
-    if (!(fraction >= 0.5f)) return 2;
-    if (!(fraction >= 0.75f)) return 1;
+    if (fraction < 0.25f) return 3;
+    if (fraction < 0.5f) return 2;
+    if (fraction < 0.75f) return 1;
     return 0;
 }
 
@@ -79,8 +80,7 @@ bool Game::iron_golem_attack(MobTick& t, u32 target) {
         if ((target = ents_.resolve(victim)) != kNone) {
             // "target instanceof LivingEntity ? getAttributeValue(KNOCKBACK_RESISTANCE) : 0"
             const double resists = living(target) ? ents_.attrs.value(ents_.slot[target], attr::kKnockbackResistance) : 0.0;
-            ents_.vy[target] = ents_.vy[target] + 0.4000000059604645 * std::max(0.0, 1.0 - resists);  // setDeltaMovement
-            wake(ents_.slot[target]);
+            add_delta_movement(target, 0.0, 0.4000000059604645 * std::max(0.0, 1.0 - resists), 0.0);
         }
         post_attack_effects(victim, source, &weapon);  // EnchantmentHelper.doPostAttackEffects
         if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return true;

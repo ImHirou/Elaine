@@ -342,6 +342,17 @@ void Game::push(u32 row, double x, double y, double z) {
     ents_.flags[row] |= flag::kNeedsSync;
 }
 
+// "setDeltaMovement(getDeltaMovement().add(x, y, z))" of another entity: a push without its "needsSync = true" -
+// viewers hear of it when its tracker would anyway (a hit that came through has marked it hurt) - and without
+// Entity.push's test of the numbers (setDeltaMovement has none). (Shulker.setDeltaMovement: nothing.)
+void Game::add_delta_movement(u32 row, double x, double y, double z) {
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return;
+    wake(ents_.slot[row]);
+    ents_.vx[row] = ents_.vx[row] + x;
+    ents_.vy[row] = ents_.vy[row] + y;
+    ents_.vz[row] = ents_.vz[row] + z;
+}
+
 // ---------------------------------------------------------------------------- the living
 
 // LivingEntity.tick: aiStep - with what its mind wants, if it has one (Mob.serverAiStep: Game::think) - then

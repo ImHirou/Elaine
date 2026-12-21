@@ -990,6 +990,7 @@ class Game {
     void wake_touching(const world::Aabb& box, u32 but);
     void wake_at_players();
     void push(u32 row, double x, double y, double z);
+    void add_delta_movement(u32 row, double x, double y, double z);
     phys::Motion motion_of(u32 row) const;
     void store_motion(u32 row, const phys::Motion& m, phys::Body& b);
     void enter_push_grid(u32 slot, double x, double z, float width);

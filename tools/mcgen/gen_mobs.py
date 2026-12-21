@@ -630,8 +630,10 @@ PORTED_MOBS = {
             "registerGoals": "ported", "defineSynchedData": "ported", "createAttributes": "engine",
             "decreaseAirSupply": "ported",  # (gen_damage: kKeepsAir - Game::breathe)
             "doPush": "ported", "aiStep": "ported",
-            # (a draw in Entity.baseTick for a particle a server's level does not make: Level.addParticle is nothing)
-            "canSpawnSprintParticle": "client",
+            "canSpawnSprintParticle": "left out: Entity.baseTick asks it with no client test, and an iron golem's draws "
+                                      "random.nextInt(5) each tick it moves, for a particle a server's level does not make - "
+                                      "of its own random, whose sequence here is this server's own and never vanilla's: "
+                                      "nothing observable",
             "canAttack": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "startPersistentAngerTimer": "ported", "setPersistentAngerEndTime": "ported", "getPersistentAngerEndTime": "ported",
             "setPersistentAngerTarget": "ported", "getPersistentAngerTarget": "ported", "getAttackDamage": "ported",

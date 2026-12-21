@@ -687,8 +687,8 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   nether (`a_snow_golem_melts_in_the_nether`: on a stone beside a player who went there), and one
   without its pumpkin is kept (`monsters_are_kept`); an iron golem goes for a zombie and not a creeper, hits once a
   second for what its draw may take and throws what it hits up (`an_iron_golem_goes_for_what_is_an_enemy_and_not_a_creeper`),
-  is angry at a player who hurts it unless a player built it - of blocks or by its tag's `PlayerCreated`
-  (`an_iron_golem_hurt_by_a_player_is_angry_unless_a_player_built_it`) -, cracks and is mended by an ingot and keeps its
+  is angry at a player who hurts it unless a player built it - of blocks or by its tag's `PlayerCreated` - and
+  throws her up by what she does not resist (`an_iron_golem_hurt_by_a_player_is_angry_unless_a_player_built_it`) -, cracks and is mended by an ingot and keeps its
   breath under water (`an_iron_golem_cracks_and_an_ingot_mends_it`), strolls where no village is
   (`an_iron_golem_strolls_where_no_village_is`), and one a player built and angry is kept (`monsters_are_kept`); `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).

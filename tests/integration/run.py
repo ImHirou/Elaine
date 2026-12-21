@@ -23476,7 +23476,10 @@ def an_iron_golem_hurt_by_a_player_is_angry_unless_a_player_built_it(srv: Server
     """An iron golem a player hurts is after her and angry at her (HurtByTargetGoal; NeutralMob.updatePersistentAnger, in
     IronGolem.aiStep) - unless a player built it (IronGolem.canAttack: "isPlayerCreated() && target.is(PLAYER)" is no).
     Built of a T of iron and a pumpkin it is a player's (CarvedPumpkinBlock.trySpawnGolem): shown so (DATA_FLAGS_ID 1) and
-    so in its tag, "PlayerCreated" - a byte's worth of a number (256 is no)."""
+    so in its tag, "PlayerCreated" - a byte's worth of a number (256 is no). Its blow throws her up (IronGolem.doHurtTarget:
+    "0.4 * Math.max(0, 1 - knockbackResistance)" more than the hit's knockback did): of a half that she resists, she is
+    told 0.1608 of the hit (LivingEntity.knockback on the ground: "Math.min(0.4, dy / 2 + 0.2)", of the -0.0784 she stands
+    with) and 0.2 of the golem, in the tick of the blow."""
     a = monster_start(srv)
     x, y, z = SPAWN
     fx, fz = math.floor(x), math.floor(z)
@@ -23484,7 +23487,8 @@ def an_iron_golem_hurt_by_a_player_is_angry_unless_a_player_built_it(srv: Server
     alice = "[I; %d, %d, %d, %d]" % ints
     run_command(a, "effect give @s resistance 1000 4 true")
     change_mode(a, "gamemode survival")
-    wild = _mob(a, "kIronGolem", f'summon iron_golem {x + 2.5} {y} {z} {{{NO_SPEED},Tags:["w"]}}')
+    run_command(a, "attribute @s minecraft:knockback_resistance base set 0.5")
+    wild = _mob(a, "kIronGolem", f'summon iron_golem {x + 1.5} {y} {z} {{{NO_SPEED},Tags:["w"]}}')     # (in reach of her)
     built = _mob(a, "kIronGolem", f'summon iron_golem {x - 2.5} {y} {z} {{{NO_SPEED},PlayerCreated:1b,Tags:["b"]}}')
     assert mc.IRON_GOLEM_DATA["kFlags"] not in wild.data and _entity_tag(a, "@e[tag=w,limit=1]", "PlayerCreated") == "0b"
     assert built.data[mc.IRON_GOLEM_DATA["kFlags"]] == (mc.SERIALIZER["kByte"], 1), built.data
@@ -23493,8 +23497,13 @@ def an_iron_golem_hurt_by_a_player_is_angry_unless_a_player_built_it(srv: Server
         a.send("attack", varint(golem.id))
         a.send("punch")
         settle(a)
+    a.send("move_player_rot", struct.pack(">ffB", -90.0, 0.0, 1))     # (she stands: her client says so)
+    settle(a)
+    mark, hits = len(a.entity_log), len(a.damage_events)
     step_game(a, 30)
     assert "MeleeAttackGoal" in _running(a, wild) and _entity_tag(a, "@e[tag=w,limit=1]", "angry_at") == alice
+    assert any(e[0] == a.entity_id and e[2] == wild.id for e in a.damage_events[hits:]), a.damage_events[hits:]
+    assert round(thrown(a, a.entity_id, mark)[1], 4) == 0.3608, thrown(a, a.entity_id, mark)
     assert "MeleeAttackGoal" not in _running(a, built)
     assert run_command(a, "data get entity @e[tag=b,limit=1] angry_at")["said"] == [
         failure(tr("arguments.nbtpath.nothing_found", "angry_at"))]
@@ -23565,7 +23574,8 @@ def an_iron_golem_cracks_and_an_ingot_mends_it(srv: Server):
 def an_iron_golem_strolls_where_no_village_is(srv: Server):
     """Where no village is, an iron golem strolls all the same - GolemRandomStrollInVillageGoal goes anywhere when no
     villager wants a golem and no section about it is a village's - and never goes back to one (MoveBackToVillageGoal:
-    every section is as far from a village, and it finds none nearer)."""
+    every section is as far from a village, and it finds none nearer). (That it never starts holds of a row that is
+    never run too: the draws it makes to find no place are seen by nobody.)"""
     a = monster_start(srv, night=False)
     x, y, z = SPAWN
     golem = _mob(a, "kIronGolem", f"summon iron_golem {x + 3} {y} {z}")
