@@ -23062,6 +23062,13 @@ def an_endermite_lives_two_minutes(srv: Server):
     mite = _mob(a, "kEndermite", f'summon endermite {x + 4} {y} {z} {{{NO_SPEED},Lifetime:2390,Tags:["m"]}}')
     kept = _mob(a, "kEndermite", f'summon endermite {x + 4} {y} {z + 3} {{{NO_SPEED},Lifetime:2390,PersistenceRequired:1b,Tags:["k"]}}')
     old = _mob(a, "kEndermite", f"summon endermite {x + 4} {y} {z - 3} {{{NO_SPEED},Lifetime:2400,PersistenceRequired:1b}}")
+    # What one that dies cries, learnt from one that is killed: a mite says what it says now and then while it lives
+    # (Mob.baseTick: about one run in twenty over these ten ticks), and that is not the cry asked about below.
+    slain = _mob(a, "kEndermite", f'summon endermite {x - 4} {y} {z} {{{NO_SPEED},PersistenceRequired:1b,Tags:["s"]}}')
+    a.sounds.clear()
+    run_command(a, "kill @e[tag=s]")
+    cry = {s[0] for s in a.sounds if math.dist(s[2], slain.pos) < 2}
+    assert cry, a.sounds
     a.sounds.clear()
     step_game(a, 1)
     assert old.id not in of_type(a, "kEndermite")
@@ -23070,7 +23077,7 @@ def an_endermite_lives_two_minutes(srv: Server):
     step_game(a, 1)
     assert mite.id not in of_type(a, "kEndermite") and kept.id in of_type(a, "kEndermite")
     assert _entity_tag(a, "@e[tag=k,limit=1]", "Lifetime") == "2390"
-    assert not [s for s in a.sounds if math.dist(s[2], mite.pos) < 2], a.sounds    # (no cry of one that dies)
+    assert not [s for s in a.sounds if math.dist(s[2], mite.pos) < 2 and s[0] in cry], a.sounds    # (no cry of one that dies)
 
 
 @test()
@@ -23621,14 +23628,16 @@ def an_iron_golem_strolls_where_no_village_is(srv: Server):
     golem = _mob(a, "kIronGolem", f"summon iron_golem {x + 3} {y} {z}")
     started = {"GolemRandomStrollInVillageGoal": 0, "MoveBackToVillageGoal": 0}
     was = []
+    far = 0.0       # (the farthest it has been: a stroll may end where another began)
     for _ in range(80):
         step_game(a, 20)
         now = _running(a, golem)
         for goal in started:
             started[goal] += goal in now and goal not in was
         was = now
+        far = max(far, _flat_distance(golem, x + 3, z))
     assert started["GolemRandomStrollInVillageGoal"] > 0 and started["MoveBackToVillageGoal"] == 0, started
-    assert _flat_distance(golem, x + 3, z) > 1.0, golem.pos
+    assert far > 1.0, (far, golem.pos)
 
 
 @test()
@@ -23759,11 +23768,12 @@ def what_a_mob_wears_drops_by_its_chances(srv: Server):
     x, y, z = SPAWN
     gear = 'equipment:{head:{id:"minecraft:diamond_helmet"},chest:{id:"minecraft:diamond_chestplate"}}'
 
-    xp = []         # what each kill by Alice left in orbs as it died: ExperienceOrb.award's values, before she takes any
+    xp = []         # what each kill by Alice gave: the points she has more when she has taken every orb of it
 
     def dies(chances: str, by_alice: bool) -> list:
         _mob(a, "kZombie", f'summon zombie {x + 3} {y} {z} {{{NO_SPEED},{gear},drop_chances:{{{chances}}},Tags:["d"]}}')
         before = set(of_type(a, "kItem")) | set(of_type(a, "kExperienceOrb"))
+        had = (a.xp or (0.0, 0, 0))[1]
         run_command(a, "damage @e[tag=d,limit=1] 100 minecraft:player_attack by Alice" if by_alice else "kill @e[tag=d]")
         step_game(a, 3)
         left = []
@@ -23771,10 +23781,16 @@ def what_a_mob_wears_drops_by_its_chances(srv: Server):
             stack = e.data.get(D_ITEM, (0, None))[1]
             if eid not in before and stack and stack[0] in _ARMOUR:
                 left.append((stack[0], stack[2].get("kDamage", 0)))
-        if by_alice:
-            xp.append(sum(e.data.get(mc.ORB_DATA["kValue"], (0, 0))[1] for eid, e in of_type(a, "kExperienceOrb").items()
-                          if eid not in before))
         run_command(a, "kill @e[type=item]")
+        if by_alice:
+            # She takes them all, and what she has more is what the kill gave: an orb awarded beside one of its worth
+            # is one time in forty that orb once more (ExperienceOrb.tryMergeToExisting: a count no client is told).
+            for _ in range(400):
+                if not set(of_type(a, "kExperienceOrb")) - before:
+                    break
+                step_game(a, 1)
+            assert not set(of_type(a, "kExperienceOrb")) - before
+            xp.append((a.xp or (0.0, 0, 0))[1] - had)
         run_command(a, "kill @e[type=experience_orb]")
         step_game(a, 2)
         return sorted(left)
@@ -23784,9 +23800,12 @@ def what_a_mob_wears_drops_by_its_chances(srv: Server):
     assert dies("head:1.0f,chest:0.0f", False) == []
     assert dies("head:2.0f,chest:0.0f", False) == [(I["kDiamondHelmet"], 0)]
     assert dies("head:2.0f,chest:2.0f", True) == [(I["kDiamondHelmet"], 0), (I["kDiamondChestplate"], 0)]
-    # Mob.getBaseExperienceReward: a zombie's 5, and "1 + random.nextInt(3)" for each slot that holds something and
-    # drops by a chance of one at the most - both (7 to 11) where one is 1 and one 0, none (5) where both are 2.
-    assert 7 <= xp[0] <= 11 and xp[1] == 5, xp
+    # Mob.getBaseExperienceReward: a zombie's 5, and "1 + random.nextInt(3)" for each slot that still holds something
+    # and drops by a chance of one at the most. It is asked after the loot (LivingEntity.dropAllDeathLoot:
+    # dropCustomDeathLoot, then dropExperience), and what dropped is worn no more ("setItemSlot(slot, ItemStack.EMPTY)"):
+    # where the helmet's chance is 1 it has dropped and the chestplate, whose chance is 0, is the one slot left
+    # (6 to 8); where both are 2 both have dropped, and would not have counted (5).
+    assert 6 <= xp[0] <= 8 and xp[1] == 5, xp
 
     _mob(a, "kZombie", f'summon zombie {x + 3} {y} {z} {{{NO_SPEED},drop_chances:{{head:0.0f,mainhand:2.0f,feet:-1.0f,'
                        f'legs:0.085f,chest:0.5d,hat:1.0f}},Tags:["k"]}}')
