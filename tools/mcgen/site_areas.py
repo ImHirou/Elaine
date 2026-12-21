@@ -153,6 +153,7 @@ MOBS_PART = {
     "wither_skeleton": "Hunts players, golems and piglins with a stone sword; what it hits withers, what it shoots burns. Picks nothing up yet.",
     "armadillo": "Strolls, follows spider eyes, breeds, sheds scutes and gives one to a brush; rolls up when something undead, a sprinting player or whoever hit it is near. Cannot be leashed yet.",
     "zoglin": "Attacks everything alive but creepers and its own kind, and throws what it hits; a baby is small and weak. No hoglin becomes one yet.",
+    "endermite": "Bites, calls its kind when hit, climbs out of powder snow, and is gone after two minutes; endermen hunt it.",
     "enderman": "Attacks who looks it in the eyes, freezes while stared at, teleports - from arrows, water and daylight too - and carries blocks about; forgives a player who dies. A splash of water does not hurt it yet.",
 }
 
@@ -527,7 +528,7 @@ ROADMAP_NOTES = {
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
     ("2026-12-21", "Mobs", "Endermen: look one in the eyes and it comes for you, teleporting away from arrows, water "
-     "and daylight - and they carry blocks about.", "area.html?a=mobs"),
+     "and daylight - and they carry blocks about. Endermites bite, and live two minutes.", "area.html?a=mobs"),
     ("2026-12-20", "Nether", "The nether and the end are generated from the world's seed as vanilla makes them: the "
      "nether's five biomes with fortresses, bastion remnants, fossils and ruined portals, the end's islands with their "
      "obsidian spikes, chorus plants and end cities - ships and elytra included.", ""),

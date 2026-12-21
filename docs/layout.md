@@ -131,7 +131,8 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               the engine's host, the sensors, position trackers, what `brains` tells an operator, a brain in a tag),
               mob_armadillo.cpp (Armadillo and the behaviours of ArmadilloAi: rolling up, the scute, the brush),
               mob_hoglins.cpp (Zoglin, and HoglinBase's blow and throw), mob_enderman.cpp (Enderman - its stare, its
-              teleports, the block it carries, its four goals - and NeutralMob's anger), mob_animals.cpp (what an
+              teleports, the block it carries, its four goals - and NeutralMob's anger), mob_mites.cpp (Endermite: its
+              body's turn, its life of two minutes), mob_animals.cpp (what an
               animal is beside its goals: love and breeding, what a hand does to one, what it is one of and sounds like,
               a sheep's wool, a chicken's eggs, milk, a mooshroom; one mob that becomes another), interact.cpp (the right
               button on an entity: a name tag, the egg of a mob's kind, a dye - and then the mob's own answer), attributes.cpp (the one way an attribute is written, and what follows from it; the

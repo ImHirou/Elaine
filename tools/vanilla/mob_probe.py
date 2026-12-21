@@ -52,7 +52,8 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             made of its UUID: the recording says whether that is the name it was told.
   end       an enderman: what it is told to be with nobody about; stared at from nine blocks (after B three looks
             later, creepy and faster, standing turned to B, tick by tick), B looking away (it comes, tick by tick, and
-            hits), B given everything (at ease, angry at nobody); one that B hurt, and B dead (forgiven); stared at
+            hits), B given everything (at ease, angry at nobody); one that B hurt, and B dead (forgiven); an endermite
+            beside it (it is after it); stared at
             from three blocks, hit by an arrow, in water (elsewhere: the trail, the puff); the block it carries -
             shown, kept, left as silk touch takes it; twenty-five among dirt (how many take a block up) and by day
             (how many put one down, that none goes before its six-hundredth tick, and one under a roof not at all).
@@ -1901,6 +1902,19 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.sync()
         lock.run(2)
         b.absorb()
+        # ---- an endermite it sees: it is after it (one look in ten)
+        begin("creative")
+        eid, tag = summon_even("enderman", sx + 0.5, float(sy), sz + 0.5, STILL)
+        lock.console(f'summon minecraft:endermite {sx + 4.5!r} {float(sy)!r} {sz + 0.5!r} {{Tags:["mp"],PersistenceRequired:1b,NoAI:1b}}')
+        lock.sync()
+        for _ in range(20):
+            lock.run(10)
+            a.absorb()
+            if flag(eid, "kCreepy"):
+                break
+        angry = anger(tag)      # (at an endermite: a UUID of its own on either server)
+        out.append(("an enderman and an endermite", {**shown(eid), "angry": angry["angry at"] is not None,
+                                                     "angry until": angry["angry until"]}))
         # ---- stared at from three blocks: it is elsewhere
         begin("survival")
         x, z = gx - 3 + 0.5, gz + 0.5
