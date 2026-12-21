@@ -1024,8 +1024,9 @@ bool Game::sees_sky(BlockPos pos) const {
     return world_.has_skylight() && world_.light().light(world::LightEngine::kSky, pos.x, pos.y, pos.z) >= 15;
 }
 
-// Level.isBrightOutside: "!dimensionType().hasFixedTime() && skyDarken < 4".
-bool Game::bright_outside() const { return sky_darken_ < 4; }
+// Level.isBrightOutside: "!dimensionType().hasFixedTime() && skyDarken < 4" - never in the nether nor the end, whatever
+// the clock they share with the overworld says.
+bool Game::bright_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && sky_darken_ < 4; }
 
 // EnvironmentAttributes.MONSTERS_BURN where there is a day: what its timeline says (gen::mobs::kBurnFrom).
 bool Game::monsters_burn() const {

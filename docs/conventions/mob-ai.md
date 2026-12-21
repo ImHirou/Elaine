@@ -672,7 +672,8 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   a sprint and at a hit, unrolls, runs from fire (`an_armadillo_rolls_up`); a zoglin fights a survivor and a cow,
   lets a creeper and a creative player be, a baby (`a_zoglin_fights`); `brains_are_kept`; an enderman is after who
   stares at it, stands, lets a creative player be, is elsewhere at an arrow and in water, carries a block
-  (`an_enderman_is_stared_at`); an endermite bites and calls its kind, lives two minutes, climbs out of powder
+  (`an_enderman_is_stared_at`), and in the end is never out by day where one in the overworld is
+  (`an_enderman_in_the_end_knows_no_day`); an endermite bites and calls its kind, lives two minutes, climbs out of powder
   snow (`an_endermite_bites_and_calls_its_kind`, `an_endermite_lives_two_minutes`,
   `an_endermite_climbs_out_of_powder_snow`); a silverfish that is hurt wakes what is infested about it, and one with
   nothing to do goes into stone (`a_hurt_silverfish_wakes_what_is_infested_about_it`,

@@ -2950,6 +2950,9 @@ struct Type {
     // EnvironmentAttributes.SNOW_GOLEM_MELTS of the dimension: a snow golem here melts (a biome that says yes says it
     // too: gen::mobs::kSnowGolemMeltsBiomes)
     bool snow_golem_melts;
+    // DimensionType.hasFixedTime ("has_fixed_time", false where it is not said): Level.isBrightOutside is never true
+    // here, nor isDarkOutside - whatever the overworld's sky does
+    bool fixed_time;
 };
 
 """]
@@ -2983,9 +2986,12 @@ struct Type {
         melts = attributes.get("minecraft:gameplay/snow_golem_melts", False)
         if not isinstance(melts, bool):
             die(f"{name}: snow_golem_melts is {melts!r}, not a plain boolean - read EnvironmentAttributes again")
+        fixed = j.get("has_fixed_time", False)
+        if not isinstance(fixed, bool):
+            die(f"{name}: has_fixed_time is {fixed!r}, not a plain boolean - read DimensionType.DIRECT_CODEC again")
         out.append(f"    {{{j['min_y']}, {j['height']}, {str(j['has_skylight']).lower()}, {str(j['has_ceiling']).lower()}, "
                    f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}, {logical}, {{{beds}}}, "
-                   f"{str(melts).lower()}}},  // {name}\n")
+                   f"{str(melts).lower()}, {str(fixed).lower()}}},  // {name}\n")
     out.append("};\n\n}  // namespace proto::gen::dimension\n")
     return "".join(out)
 

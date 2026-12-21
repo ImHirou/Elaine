@@ -23412,6 +23412,46 @@ def a_snow_golem_melts_in_the_nether(srv: Server):
     assert health("o") == "4.0f"
 
 
+@test()
+def an_enderman_in_the_end_knows_no_day(srv: Server):
+    """Level.isBrightOutside is "!dimensionType().hasFixedTime() && skyDarken < 4", and the end's time is fixed
+    (dimension_type/the_end: has_fixed_time): an enderman there, under the open sky while the overworld's clock says
+    day, never goes off as one does by day (Enderman.customServerAiStep: "if (level.isBrightOutside() && tickCount >=
+    targetChangeTime + 600)" - a draw the light makes likelier, then a teleport). One on the overworld's plains does,
+    within those ticks. Bob goes to the end and stands on a stone; each enderman stands (its speed nought) and is
+    after nobody (both players are in creative)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    run_command(a, "time set 1000")
+    settle(a, b)
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp Bob 8.5 120 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    settle(a, b)
+    make_op(srv, b, "Bob")
+    run_command(b, "fill 4 119 4 12 119 12 stone")
+    run_command(b, f'summon enderman 10.5 120 10.5 {{{NO_SPEED},Tags:["e"]}}', ticks=8)
+    run_command(a, f'summon enderman {SPAWN[0] + 3} {SPAWN[1]} {SPAWN[2]} {{{NO_SPEED},Tags:["o"]}}')
+    run_command(a, "tick freeze")
+    def at(c: Client, tag: str) -> str:
+        # (What one operator does the other is told of: the answer is the one that is a query's.)
+        said = [m for m in run_command(c, f"data get entity @e[tag={tag},limit=1] Pos", ticks=8)["said"]
+                if m.get("translate") == "commands.data.entity.query"]
+        assert len(said) == 1, said
+        return shown(said[0]["with"][-1])
+
+    end, overworld = at(b, "e"), at(a, "o")
+    step_game(a, 1400)
+    assert at(a, "o") != overworld                      # (it went, by day)
+    assert at(b, "e") == end, (end, at(b, "e"))
+
+
 def _health_of(a: Client, tag: str) -> float:
     return float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f"))
 
