@@ -2379,6 +2379,20 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         facts["none in peace"] = asked("sb4") is None
         lock.console("difficulty normal")
         out.append(("a bullet is hurt, and a peaceful game", facts))
+        # ---- what flies can hit one: an arrow from above bursts it, and is gone with it
+        begin("creative")
+        heard, known_fx = len(a.sounds), len(a.particles)
+        lock.console(f'summon minecraft:shulker_bullet {tx!r} {sy + 2.0!r} {tz!r} {{Tags:["mp","sb6"],NoGravity:1b}}')
+        lock.console(f'summon minecraft:arrow {tx!r} {sy + 4.0!r} {tz!r} {{Tags:["mp","sa6"],Motion:[0.0d,-1.0d,0.0d]}}')
+        lock.sync()
+        facts = {}
+        for tick in range(1, 5):
+            lock.run(1)
+            facts[f"tick {tick}"] = (asked("sb6") is not None, asked("sa6") is not None)
+        a.absorb()
+        facts["sparks"] = sum(1 for p in a.particles[known_fx:] if p == mc.PARTICLE["kCrit"])
+        facts["heard"] = mc.SOUND["kEntityShulkerBulletHurt"] in a.sounds[heard:]
+        out.append(("an arrow at a bullet", facts))
         # ---- a bullet turns: its steps up, not along the axis it flew - down, here, to its target's height - and
         # level with its target there, towards it
         begin("survival")

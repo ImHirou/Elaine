@@ -122,6 +122,7 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
     s.index = static_cast<u32>(shot_slots_.size());
     s.old_pos[0] = x, s.old_pos[1] = y, s.old_pos[2] = z;
     shot_slots_.push_back(slot);
+    if (UNLIKELY(kind == kShotBullet)) bullets_.push_back(slot);
     start_ticking(slot, gp::kMoverShot);
     return slot;
 }
@@ -134,6 +135,7 @@ void Game::remove_shot(u32 slot) {
         const u32 filler = arrow_grid_.remove(s.gx, s.gz, s.cell);
         if (filler != ~0u) shots_[filler].cell = s.cell;
     }
+    if (UNLIKELY(s.kind == kShotBullet)) std::erase(bullets_, slot);
     shot_slots_[s.index] = shot_slots_.back();
     shots_[shot_slots_.back()].index = s.index;
     shot_slots_.pop_back();
@@ -349,7 +351,7 @@ void Game::pickable_in(const world::Aabb& area, std::vector<u32>& rows) {
     };
     in_grid(push_grid_, push_half_width_);
     if (still_grid_.size() != 0) in_grid(still_grid_, still_half_width_);
-    for (const std::vector<u32>* slots : {&tnt_, &falling_slots_})
+    for (const std::vector<u32>* slots : {&tnt_, &falling_slots_, &bullets_})
         for (const u32 slot : *slots)
             if (const u32 row = ents_.by_slot(slot); row != kNone && world::intersects(area, box_of(row))) rows.push_back(row);
 }
@@ -388,6 +390,7 @@ u32 Game::shot_meets(u32 slot, u32 row, const double from[3], const double to[3]
     u32 found = kNone;
     double nearest = 1.7976931348623157e308;
     for (const u32 target : shot_scratch_) {
+        if (UNLIKELY(target == row)) continue;  // (Level.getEntities(shot, ...): all but itself - a bullet is in that list)
         if (!shot_can_hit(slot, target, owner)) continue;
         const world::Aabb box = box_of(target);
         const world::Aabb wide =

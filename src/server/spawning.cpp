@@ -50,7 +50,8 @@ constexpr u32 kNaturalCategories = [] {
 
 // MobSpawnSettings.getMobsToSpawn(category) of the biome at a place. (ChunkGenerator.getMobsAt asks the
 // structures there first - a witch's hut, a monument, an ancient city where nothing spawns: not built, the
-// world keeps no starts. NaturalSpawner.mobsAt's nether fortress: there is no nether.)
+// world keeps no starts. NaturalSpawner.mobsAt's nether fortress is not built for the same reason: on a fortress's
+// bricks nothing of its own list comes by itself - a blaze is its spawner's, a wither skeleton nobody's yet.)
 ALWAYS_INLINE const sp::List* spawns_of(u32 biome, u32 category) {
     return biome < sp::kBiomes ? &sp::kSpawns[biome][category] : nullptr;
 }

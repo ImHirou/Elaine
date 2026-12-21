@@ -3333,6 +3333,9 @@ class Game {
 
     // Primed TNT, by slot: what an explosion looks through for others to push.
     std::vector<u32> tnt_;
+    // The shulkers' bullets there are: of all that flies, what something else that flies can hit (ShulkerBullet.
+    // isPickable) - few, and looked through as the primed TNT is (pickable_in).
+    std::vector<u32> bullets_;
 
     // Everything that ticks, in the order it was created (EntityTickList): entity slots, kNone
     // where one was removed. movers_ is by entity slot.

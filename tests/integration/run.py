@@ -13365,6 +13365,19 @@ def a_mob_leaves_something(srv: Server):
             assert tipped and all(count == 1 and "kPotionContents" in comps for count, comps in tipped), got
         clear()
 
+    # ---- a blaze: a rod or none to a player's kill, and to nobody's none (its table is one pool, a player's)
+    for by in ("", " minecraft:player_attack by Alice"):
+        for i in range(12):
+            run_command(a, f'summon blaze ~ ~ ~4 {{NoAI:1b,Tags:["b{i}"]}}', ticks=1)
+            assert run_command(a, f"damage @e[tag=b{i},limit=1] 100{by}", ticks=1)["said"][0]["translate"] == "commands.damage.success"
+        settle(a)
+        got = lying()
+        if not by:
+            assert not got, got
+        else:
+            assert set(got) == {I["kBlazeRod"]} and all(count == 1 for count, _ in got[I["kBlazeRod"]]), got
+        clear()
+
     # ---- what it holds stays in its hand unless a player killed it
     for i in range(8):
         run_command(a, f'summon zombie ~ ~ ~4 {{NoAI:1b,Tags:["z"],equipment:{{mainhand:{{id:"minecraft:iron_sword"}}}}}}', ticks=1)
