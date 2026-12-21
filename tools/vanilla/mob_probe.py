@@ -1556,6 +1556,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             facts = blast([("zombie", ""), ("skeleton", ""), ("creeper", "")])
             facts["heads"] = [len(facts["heads"]), all(n in ("kZombieHead", "kSkeletonSkull", "kCreeperHead") for n in facts["heads"])]
             out.append(("a charged creeper's blast, a zombie, a skeleton and a creeper", facts))
+            # ---- a kill that gave nothing does not use the head up, whichever of the two is hurt first
+            out.append(("a charged creeper's blast, two husks and a zombie", blast([("zombie", ""), ("husk", ""), ("husk", "")])))
             out.append(("a creeper's blast and a zombie", blast([("zombie", "")], creeper="")))
             # ---- a zombie that B kills beside a charged creeper which does not go off
             begin("survival")

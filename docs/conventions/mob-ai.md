@@ -536,8 +536,8 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   and the tick it is a zombie, where, a young one's, a husk that does not think; a creeper: its walk, its swelling,
   the tick it is gone in and what the blast leaves of the player's health - to the float -, a fuse that burns back, a flint and
   steel, a charged one, the heads a charged one's blast leaves of what it kills - `-k fight -k heads` alone: of each
-  of the five types, a baby zombie, two zombies and three kinds in one blast, a husk, an uncharged one, a zombie a
-  player kills beside one -, a cat; a spider: by day, its walk, a wall - how fast it rises - and a leap; a cave
+  of the five types, a baby zombie, two zombies, three kinds and two husks with a zombie in one blast, a husk, an
+  uncharged one, a zombie a player kills beside one -, a cat; a spider: by day, its walk, a wall - how fast it rises - and a leap; a cave
   spider: its goals, its walk and the poison of its bite, a wall, and what a command makes of it with nothing said;
   a skeleton:
   its goals with a bow and without, its approach, the tick of its first arrow and how many follow, its melee,

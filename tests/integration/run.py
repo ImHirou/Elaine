@@ -22507,7 +22507,8 @@ def a_charged_creeper_takes_the_head_of_what_it_kills(srv: Server):
                       if eid not in before and D_ITEM in e.data and e.data[D_ITEM][1][0] in HEADS)
 
     # (Fourteen blocks apart, a crater from the next; and near enough to her to be shown.)
-    places = iter([(14, 0), (14, 14), (14, -14), (-14, 0), (-14, 14), (-14, -14), (0, 14), (0, -14), (26, 0), (-26, 0)])
+    places = iter([(14, 0), (14, 14), (14, -14), (-14, 0), (-14, 14), (-14, -14), (0, 14), (0, -14), (26, 0), (-26, 0),
+                   (0, 28)])
 
     def blast(victims: list, charged: bool = True) -> list:
         """The victims about a creeper that is lit with a fuse of one tick: the heads that lie there afterwards."""
@@ -22525,7 +22526,8 @@ def a_charged_creeper_takes_the_head_of_what_it_kills(srv: Server):
         return heads(before)
 
     assert blast([("zombie", "")]) == [I["kZombieHead"]]
-    assert blast([("zombie", ",IsBaby:1b")]) == [I["kZombieHead"]]      # (a baby's own table gives nothing: shouldDropLoot)
+    # (The table asks the type alone, and the shouldDropLoot that is asked is the creeper's - Monster's: mob_drops.)
+    assert blast([("zombie", ",IsBaby:1b")]) == [I["kZombieHead"]]
     assert blast([("skeleton", "")]) == [I["kSkeletonSkull"]]
     assert blast([("wither_skeleton", "")]) == [I["kWitherSkeletonSkull"]]
     assert blast([("creeper", "")]) == [I["kCreeperHead"]]
@@ -22534,6 +22536,9 @@ def a_charged_creeper_takes_the_head_of_what_it_kills(srv: Server):
     assert blast([("zombie", ""), ("zombie", "")]) == [I["kZombieHead"]]
     got = blast([("zombie", ""), ("skeleton", ""), ("creeper", "")])
     assert len(got) == 1 and got[0] in (I["kZombieHead"], I["kSkeletonSkull"], I["kCreeperHead"]), got
+    # A kill that gave nothing does not use the head up: two husks and a zombie, in whichever order the blast hurts them.
+    # (Here the zombie, east of the creeper, is hurt after the husk to its west.)
+    assert blast([("zombie", ""), ("husk", ""), ("husk", "")]) == [I["kZombieHead"]]
     # The type, not its kin; and a creeper that is not charged takes nothing.
     assert blast([("husk", "")]) == []
     assert blast([("zombie", "")], charged=False) == []

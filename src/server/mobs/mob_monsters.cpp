@@ -520,8 +520,8 @@ void Game::explode_creeper(u32 slot) {
 // left out): "if (shouldDropLoot(level) && isPowered() && !droppedSkulls) entity.dropFromLootTable(level, source,
 // false, BuiltInLootTables.CHARGED_CREEPER, itemStack -> { entity.spawnAtLocation(level, itemStack); droppedSkulls =
 // true; })" - a charged creeper's blast gives the head of the first it kills whose type the table names, and no
-// other. (Its shouldDropLoot: a creeper is never a baby, and mob_drops is as it is made. Every killedEntity here
-// answers true: the death goes on.)
+// other. (Its shouldDropLoot is Monster's: "return level.getGameRules().get(GameRules.MOB_DROPS)" - and mob_drops is
+// as it is made here. Every killedEntity here answers true: the death goes on.)
 void Game::killed_entity(u32 row, const DamageSource& source) {
     if (source.cause == entity::kNoEntity) return;
     const ai::Mind* m = mind_of(source.cause);
