@@ -72,5 +72,9 @@ bool nav_should_recompute(const Nav& nav, const Self& self, proto::BlockPos pos)
 void nav_tick(Mind& m, const Self& self, NavEnv& env);
 // isStableDestination(pos): "level.getBlockState(pos.below()).isSolidRender()".
 bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos);
+// PathNavigation.createPath(pos, reachRange, maxPathLength): a path no longer than that - to the block itself:
+// GroundPathNavigation overrides only the one without a length, and looks for no ground under this one's. Whose the
+// path is, is as with nav_create_path's.
+Path* nav_create_path_within(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, i32 max_length);
 
 }  // namespace ai

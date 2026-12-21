@@ -892,6 +892,7 @@ class Game {
     // ---- what is not grown up (server/mobs/ageable.cpp): AgeableMob's age, of the kinds that can be a baby here
     static bool can_be_baby(u32 type);
     PoseSize size_of_ageable(u32 row) const;
+    PoseSize size_by_age(u32 row) const;
     PoseSize size_of(u32 row) const;  // Entity.getDimensions of anything: a player's pose, a young one's size, its type's
     // The pass over the entities that what is set now is first counted in: this one's, if none is under way.
     u64 next_pass() const { return entity_tick_ + (entities_ticked_ ? 1 : 0); }
@@ -1157,6 +1158,13 @@ class Game {
         return (cold.age < 0 && proto::gen::entity_type::kInfo[ents_.type[row]].ageable) ||
                (cold.monster & entity::cold::kBabyZombie);
     }
+    // Goat.getDefaultDimensions: in the middle of a long jump (Pose.LONG_JUMPING) it is seven tenths of its size.
+    bool jumps_small(u32 row) const {
+        return UNLIKELY(ents_.pose[row] == proto::gen::pose::kLongJumping) && ents_.type[row] == proto::gen::entity_type::kGoat;
+    }
+    // Is its body another than its type's: a young one's, or one its pose makes smaller?
+    bool own_size(u32 row, const entity::Cold& cold) const { return is_small(row, cold) || jumps_small(row); }
+    PoseSize long_jump_size(u32 row) const;  // Entity.getDimensions(Pose.LONG_JUMPING), whatever its pose is now
     void set_baby_zombie(u32 row, bool baby);
     bool creeper_tick(u32 slot, u32 row, ai::Mind& mind);
     void explode_creeper(u32 slot);

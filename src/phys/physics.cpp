@@ -1559,6 +1559,13 @@ void travel(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float y
         y += (0.05 * static_cast<double>(b.levitation) - m.vel[1]) * 0.2;
     else
         y -= effective_gravity(k, b, m.vel[1]);
+    // "if (shouldDiscardFriction()) setDeltaMovement(movement.x, movementY, movement.z)": nothing slows it, on the ground
+    // neither (what is in the middle of a long jump).
+    if (UNLIKELY(b.discard_friction)) {
+        m.vel[1] = y;
+        apply_effects_from_blocks(w, k, m, b, old_pos);
+        return;
+    }
     const float drag_modifier = static_cast<float>(k.air_drag_modifier);
     const float air_drag = modified_friction(0.91f, drag_modifier);
     const float friction = block_friction * air_drag;

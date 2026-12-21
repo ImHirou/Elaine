@@ -51,12 +51,23 @@ PoseSize Game::size_of(u32 row) const {
     if (row < players_.size()) return pose_size(ents_.pose[row]);
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return shulker_size(row);
-    if (const entity::Cold* c = ents_.cold(row); UNLIKELY(c != nullptr) && is_small(row, *c)) return size_of_ageable(row);
+    if (const entity::Cold* c = ents_.cold(row); UNLIKELY(c != nullptr) && own_size(row, *c)) return size_of_ageable(row);
     return {info.width, info.height, info.eye_height};
 }
 
+// Entity.getDimensions(Pose.LONG_JUMPING): Goat.getDefaultDimensions has its own - a young one's too - "scale(0.7f)" in
+// that pose; to anything else that jumps far (a frog) it is a pose like any other.
+PoseSize Game::long_jump_size(u32 row) const {
+    if (ents_.type[row] != entity_type::kGoat) return size_of(row);
+    const PoseSize its = size_by_age(row);
+    return {its.width * 0.7f, its.height * 0.7f, its.eyes * 0.7f};
+}
+
 // Entity.getDimensions of what can be a baby: the size it is now.
-PoseSize Game::size_of_ageable(u32 row) const {
+PoseSize Game::size_of_ageable(u32 row) const { return jumps_small(row) ? long_jump_size(row) : size_by_age(row); }
+
+// ...as large as it is for its age, whatever its pose.
+PoseSize Game::size_by_age(u32 row) const {
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     const entity::Cold* c = ents_.cold(row);
     if (c && is_small(row, *c)) {

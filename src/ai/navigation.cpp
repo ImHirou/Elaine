@@ -85,13 +85,13 @@ void trim_path(Path& p, const world::Dimension& blocks) {
 }
 
 // PathNavigation.createPath(targets, radiusOffset, above, reachRange, maxPathLength), of one target.
-Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach) {
+Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, float max_length) {
     Nav& nav = m.nav;
     if (self.y < static_cast<double>(env.blocks.min_y())) return nullptr;
     if (!can_update_path(self)) return nullptr;
     if (nav.path && !nav.path->done() && nav.has_target && nav.target == pos) return nav.path;
     const Walker who = walker_of(self, nav);
-    const PathAsk ask{max_path_length(nav, self), reach, nav.max_visited, nav.visited_multiplier};
+    const PathAsk ask{max_length, reach, nav.max_visited, nav.visited_multiplier};
     PathDebug* debug = env.capture ? new PathDebug : nullptr;
     if (debug) debug->id = env.pool.next_debug_id();
     Path* found = find_path(env.blocks, who, {&pos, 1}, ask, env.scratch, env.pool, debug);
@@ -217,7 +217,11 @@ Path* nav_create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos po
     if (UNLIKELY(m.nav.kind == mobs::kNavWallClimber)) m.nav.path_to = pos, m.nav.has_path_to = true;
     if (!env.blocks.find(pos.x >> 4, pos.z >> 4)) return nullptr;  // getChunkNow
     if (!m.nav.below_surface) pos = surface_position(env.blocks, pos);
-    return create_path(m, self, env, pos, reach);
+    return create_path(m, self, env, pos, reach, max_path_length(m.nav, self));
+}
+
+Path* nav_create_path_within(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, i32 max_length) {
+    return create_path(m, self, env, pos, reach, static_cast<float>(max_length));
 }
 
 bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double speed_modifier) {

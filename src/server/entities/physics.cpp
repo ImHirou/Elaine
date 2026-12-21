@@ -368,7 +368,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (UNLIKELY(mvp->own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot));
     const entity::Cold* const cold = ents_.cold(row);
     // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions: a small sniffer).
-    const bool small = UNLIKELY(cold != nullptr) && is_small(row, *cold);
+    const bool small = UNLIKELY(cold != nullptr) && own_size(row, *cold);
     if (UNLIKELY(small)) {
         if (!mvp->own_physics) own = phys::living_kind(ents_.type[row]);
         const PoseSize size = size_of_ageable(row);
@@ -383,7 +383,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         own.height = size.height, own.eye_height = size.eyes;
         ents_.vx[row] = ents_.vy[row] = ents_.vz[row] = 0.0;
     }
-    const phys::Kind& kind = UNLIKELY(mvp->own_physics || small || shulker) ? own : phys::living_kind(ents_.type[row]);
+    // (A goat's thought may change how large it is: what it is the body of is its own to change, below.)
+    const bool goat = UNLIKELY(ents_.type[row] == entity_type::kGoat);
+    if (goat && !mvp->own_physics && !small) own = phys::living_kind(ents_.type[row]);
+    const phys::Kind& kind = UNLIKELY(mvp->own_physics || small || shulker || goat) ? own : phys::living_kind(ents_.type[row]);
     const bool first_tick = mvp->body.first_tick;
     // What its effects say of how it moves (levitation, slow falling...): as this tick's turn at
     // the effects - which comes after the move here, before it in vanilla - will leave them.
@@ -435,6 +438,12 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 if (UNLIKELY(ents_.x[row] != m.pos[0] || ents_.y[row] != m.pos[1] || ents_.z[row] != m.pos[2])) {
                     m.pos[0] = before[0] = ents_.x[row], m.pos[1] = before[1] = ents_.y[row];
                     m.pos[2] = before[2] = ents_.z[row];
+                }
+                // (...and a goat that begins a long jump, or ends one, is another size at once: Entity.setPose is
+                // refreshDimensions, and the rest of this tick is that body's.)
+                if (goat) {
+                    const PoseSize size = size_of(row);
+                    own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
                 }
                 store_self(row, t.self);
                 wants = std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
