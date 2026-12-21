@@ -1810,14 +1810,14 @@ inline constexpr unsigned char kRowLeftOut = 2;    // its kind is not ported: th
 // GoalRow::opts: what a goal's constructor was told, of the kinds that fight.
 inline constexpr unsigned short kOptPlayers = 1;       // NearestAttackableTargetGoal of Player.class: EntityGetter.getNearestPlayer
 inline constexpr unsigned short kOptMustSee = 2;       // TargetGoal.mustSee
-inline constexpr unsigned short kOptMustReach = 4;     // ...mustReach (asked only by TargetGoal.canAttack: of HurtByTargetGoal)
+inline constexpr unsigned short kOptMustReach = 4;     // ...mustReach (asked only by TargetGoal.canAttack: of the goals ported, HurtByTargetGoal's)
 inline constexpr unsigned short kOptAlert = 8;         // HurtByTargetGoal.setAlertOthers: `types` are whom it calls
 inline constexpr unsigned short kOptFollowUnseen = 16; // MeleeAttackGoal.followingTargetEvenIfNotSeen
 inline constexpr unsigned short kSelectBabyOnLand = 32; // Turtle.BABY_ON_LAND_SELECTOR: "e.isBaby() && !e.isInWater()"
 inline constexpr unsigned short kSelectNotScared = 64;  // Spider's of an armadillo: "!armadillo.isScared()"
 inline constexpr unsigned short kSelectAngryAt = 128;   // a neutral mob's "this::isAngryAt" (Game::angry_at)
 inline constexpr unsigned short kSelectGrown = 256;     // a polar bear's of a fox: "!this.isBaby()" - of the mob itself
-// (A sixteenth option or selector widens GoalRow::opts again.)
+// (Nine of its sixteen bits are used: a seventeenth option or selector widens GoalRow::opts again.)
 // A goal of a mob type: GoalSelector.addGoal(priority, new <name>(mob, ...)), with what its constructor was given, by
 // kind. `speed`: the speed modifier - a double, as the classes have it (PanicGoal, TemptGoal,
 // WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal, MeleeAttackGoal, FleeSunGoal, RangedBowAttackGoal; of an

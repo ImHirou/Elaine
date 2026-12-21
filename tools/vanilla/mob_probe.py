@@ -1591,13 +1591,28 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 """Its target and attack goals that run (not the idle ones: they begin on a draw)."""
                 return [name for name in running(eid) if "Target" in name or "Attack" in name]
 
-            def after_b(eid: int, tag: str, ticks: int) -> dict:
-                """Whether, within `ticks`, it is after B - and by which of its goals."""
+            def attacks(eid: int, ticks: int) -> int | None:
+                """The tick, within `ticks`, its attack is first seen to run. (MeleeAttackGoal.canUse asks once in twenty
+                game ticks, whether or not it has a target: it begins within twenty-one ticks of its having one.)"""
                 for tick in range(1, ticks + 1):
                     lock.run(1)
+                    a.absorb()
+                    if "PolarBearMeleeAttackGoal" in running(eid):
+                        return tick
+                return None
+
+            def after_b(eid: int, tag: str, ticks: int = 400) -> dict:
+                """Whether it comes to be after B - waited for, with a bound no draw meets (a target goal of
+                PolarBearAttackPlayersGoal's draws one look in ten, and looks on every second tick) -, whether its
+                attack begins within twenty-one ticks of that, and which of its goals run five ticks later. (Which
+                tick it is after B in is the draw's, and so is the tick its attack begins in: neither is asked.)"""
+                for _ in range(ticks):
+                    lock.run(1)
                     if of_tag(tag, "angry_at") == uuid_b:
+                        begins = attacks(eid, 21)
+                        lock.run(5)
                         a.absorb()
-                        return {"after B": True, "by 100": tick <= 100, "running": fights(eid)}
+                        return {"after B": True, "attacks": begins is not None, "running": fights(eid)}
                 a.absorb()
                 return {"after B": False, "running": fights(eid)}
 
@@ -1654,26 +1669,26 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             # ---- a survivor nine blocks off: a grown one lets B be
             begin("survival")
             eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL)
-            facts = after_b(eid, tag, 120)
+            facts = after_b(eid, tag)
             out.append(("a polar bear and a player in sight", {**facts, **anger(tag)}))
             # ---- ...with a cub beside it: it is after B (PolarBearAttackPlayersGoal - B within half its follow range)
             begin("survival")
             lock.console(f"effect give {name_b} minecraft:resistance 1000 4 true")
             eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL)
             cub, cub_tag = summon_even("polar_bear", sx + 0.5, float(sy), sz - 3.5, STILL + ",Age:-24000")
-            facts = after_b(eid, tag, 200)
+            facts = after_b(eid, tag)
             facts["the cub"] = of_tag(cub_tag, "angry_at")
             out.append(("a polar bear with a cub, and a player near", facts))
             # ---- ...with B fifteen blocks off: out of half its follow range, it lets B be
             begin("survival", at=(15, 0, 8))
             eid, tag = summon_even("polar_bear", w((0, 0, 8))[0] + 0.5, float(sy), sz + 0.5, STILL)
             summon_even("polar_bear", w((0, 0, 8))[0] + 0.5, float(sy), sz - 3.5, STILL + ",Age:-24000")
-            out.append(("a polar bear with a cub, and a player fifteen blocks off", after_b(eid, tag, 200)))
+            out.append(("a polar bear with a cub, and a player fifteen blocks off", after_b(eid, tag)))
             # ---- ...with the cub ten blocks from it: out of the box it looks in (8, 4, 8 wider than it), it lets B be
             begin("survival")
             eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL)
             summon_even("polar_bear", sx + 0.5, float(sy), w((0, 0, 0))[2] + 0.5 - 2, STILL + ",Age:-24000")
-            out.append(("a polar bear with a cub ten blocks off", after_b(eid, tag, 200)))
+            out.append(("a polar bear with a cub ten blocks off", after_b(eid, tag)))
             # ---- one that B hurt: it comes - tick by tick -, stands up and is heard to warn in the ten ticks before its
             # blow, and hits B: six, with no swing of its arm
             begin("survival")
@@ -1718,7 +1733,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             a.absorb()
             out.append(("a polar bear's target has everything", {"running": fights(eid), **anger(tag),
                                                       "standing": flag(eid, mc.POLAR_BEAR_DATA, "kStanding")}))
-            # ---- B hits a grown one: it is after B, and does not run (a grown one's panic is of what is about it alone)
+            # ---- B hits a grown one: it is after B, and does not run (a grown one's panic is of #panic_environmental_causes alone)
             begin("survival", at=(4, 0, 4))
             lock.console(f"effect give {name_b} minecraft:resistance 1000 4 true")
             (x1, y1, z1) = w((4, 0, 6))
@@ -1733,13 +1748,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             out.append(("B hits a grown polar bear", {"it": of_tag(hit_tag, "angry_at") == uuid_b,
                                                       "panics": started(hit_one, "PanicGoal"),
                                                       "the one beside it": of_tag(near_tag, "angry_at")}))
-            # ---- B hits a cub: it runs, it is after nobody, and a grown one beside it is after B - not a cub beside it,
-            # nor a grown one twelve blocks above (out of the box it calls within: ten up and down)
+            # ---- B hits a cub: it runs, it is after nobody, and a grown one nine blocks from it is after B - one eleven
+            # blocks from B, out of half its follow range: only the cub's call can be why -, not a cub beside it, nor a
+            # grown one twelve blocks above (out of the box it calls within: ten up and down)
             begin("survival", at=(4, 0, 4))
             lock.console(f"effect give {name_b} minecraft:resistance 1000 4 true")
             lock.console(f"setblock {at((4, 11, 6))} minecraft:stone")
             hit_one, hit_tag = summon_even("polar_bear", x1 + 0.5, float(y1), z1 + 0.5, ",Age:-24000")
-            near, near_tag = summon_even("polar_bear", x1 + 5.5, float(y1), z1 + 0.5, STILL)
+            near, near_tag = summon_even("polar_bear", x1 + 0.5, float(y1), z1 + 9.5, STILL)
             small, small_tag = summon_even("polar_bear", x1 + 0.5, float(y1), z1 + 5.5, STILL + ",Age:-24000")
             far, far_tag = summon_even("polar_bear", x1 + 0.5, float(y1 + 12), z1 + 0.5, STILL)
             lock.run(2)
@@ -1749,7 +1765,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.run(10)
             a.absorb()
             out.append(("B hits a cub", {"it panics": started(hit_one, "PanicGoal"), "it": of_tag(hit_tag, "angry_at"),
-                                         "the grown one beside it": of_tag(near_tag, "angry_at") == uuid_b,
+                                         "the grown one it calls": of_tag(near_tag, "angry_at") == uuid_b,
                                          "the cub beside it": of_tag(small_tag, "angry_at"),
                                          "the one above": of_tag(far_tag, "angry_at")}))
             lock.console(f"setblock {at((4, 11, 6))} minecraft:air")
@@ -1757,16 +1773,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             begin("creative", at=(15, 0, 15))
             eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL)
             summon_even("fox", gx + 0.5, float(gy), gz + 0.5, ",NoAI:1b")
-            lock.run(100)
-            a.absorb()
-            # (A target goal is not shown to run - the goal selector alone is -: its attack is, which begins when it has one.)
-            out.append(("a polar bear and a fox", {"after it": "PolarBearMeleeAttackGoal" in running(eid)}))
+            # (A target goal is not shown to run - the goal selector alone is -: its attack is, which begins within
+            # twenty-one ticks of its having a target; one look in five of every second tick finds the fox.)
+            out.append(("a polar bear and a fox", {"after it": attacks(eid, 400) is not None}))
             begin("creative", at=(15, 0, 15))
             eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL + ",Age:-24000")
             summon_even("fox", gx + 0.5, float(gy), gz + 0.5, ",NoAI:1b")
-            lock.run(100)
-            a.absorb()
-            out.append(("a cub and a fox", {"after it": "PolarBearMeleeAttackGoal" in running(eid)}))
+            out.append(("a cub and a fox", {"after it": attacks(eid, 400) is not None}))
             # ---- anger that runs out: forty ticks of it from its tag ("AngerTime"), at somebody who is not here
             begin("creative")
             eid, tag = summon_even("polar_bear", sx + 0.5, float(sy), sz + 0.5, STILL + ",AngerTime:40,angry_at:[I;1,2,3,4]")

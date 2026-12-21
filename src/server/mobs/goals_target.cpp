@@ -13,7 +13,8 @@
 // docs/conventions/mob-ai.md has the rules: a draw is made in the form vanilla makes it and as often.
 //
 // What is NOT here: TargetGoal.mustReach (canReach: a path to the target must end beside it) - only TargetGoal.canAttack
-// asks it, which only HurtByTargetGoal.canUse calls, and no HurtByTargetGoal is made with it (a polar bear's two
+// asks it, which of the goals ported here only HurtByTargetGoal.canUse calls (OwnerHurtByTargetGoal.canUse and
+// OwnerHurtTargetGoal.canUse do too), and no HurtByTargetGoal is made with it (a polar bear's two
 // NearestAttackableTargetGoals are: they never ask); the game rule universal_anger (HurtByTargetGoal: as it is made,
 // off); teams.
 #include <cmath>
@@ -74,7 +75,8 @@ void Goals::target_stop(T& t, const Row&, void* state) {
 bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
     TargetState& s = *static_cast<TargetState*>(state);
     Game& g = t.g;
-    // "randomInterval = reducedTickDelay(randomInterval)": one look in five of its selector's, of the ten it is made with.
+    // "randomInterval = reducedTickDelay(randomInterval)": one look of its selector's in half the row's number (in five
+    // of a goal made with ten, in ten of a polar bear's of players, made with twenty).
     const i32 interval = ai::reduced_tick_delay(row.n);
     if (interval > 0 && t.next_int(static_cast<u32>(interval)) != 0) return false;
     // findTarget: "TargetingConditions.forCombat().range(getFollowDistance()).selector(selector)" - in sight, whether

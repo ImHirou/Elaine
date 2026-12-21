@@ -132,7 +132,8 @@ Null for a mob that is made alone (`/summon`, an egg).
   with the rule off**): the caps (seventy monsters and ten animals for one player, and the pack or two a tick may
   go over), the distance, day and night, the rules, peace.
 - `a_new_chunk_has_its_animals`: seven cows recorded on a vanilla server, each where it is here - and a restart
-  that makes none twice.
+  that makes none twice. `a_herd_of_polar_bears_has_its_cubs`: a herd of two of the same seed (found by asking
+  ours), the second a cub - what a herd's group makes of each after the first.
 - `a_spawner_spawns` (run.py) and `tools/vanilla/block_probe.py`, section `spawners` (`compare.py block_probe -k
   spawners`): spawners whose mob is put where its tag says - the dark of a box, the light, peace, grass and stone, a
   spawner's own rules, how many are near, a player's range, an egg; no step differs (2026-12-14). The probe's servers

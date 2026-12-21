@@ -14,8 +14,9 @@
 // What is NOT here:
 //   * its footsteps (playStepSound: no mob's are heard yet);
 //   * the game rule universal_anger: as it is made, off (ResetUniversalAngerTargetGoal never runs);
-//   * TargetGoal.mustReach of its two goals that are made with it: only TargetGoal.canAttack asks it, which only a
-//     HurtByTargetGoal calls - of which a polar bear's is made without it. It changes nothing in vanilla either.
+//   * TargetGoal.mustReach of its two goals that are made with it: only TargetGoal.canAttack asks it, which of a
+//     polar bear's goals only a HurtByTargetGoal calls (elsewhere OwnerHurtByTargetGoal and OwnerHurtTargetGoal) - and
+//     a polar bear's is made without it. It changes nothing in vanilla either.
 #include "server/mobs/goals.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP

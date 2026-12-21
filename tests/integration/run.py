@@ -897,6 +897,27 @@ def a_new_chunk_has_its_animals():
         shutil.rmtree(world, ignore_errors=True)
 
 
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false", spawn_mobs="true")
+def a_herd_of_polar_bears_has_its_cubs(srv: Server):
+    """Of the polar bears a chunk is generated with, every one after the first of a herd is a cub
+    (PolarBear.finalizeSpawn: "new AgeableMobGroupData(1.0f)" - of other animals one in twenty). This seed has a
+    herd of two in the snow at (4076, -3095): one grown, and a cub beside it, nothing else within thirty blocks.
+    (Where the herd is and how big is the seed's, as a_new_chunk_has_its_animals holds of cows; that it is a cub
+    is this.)"""
+    at = (4076, -3095)
+    srv.console("tick freeze")
+    srv.wait_log("The game is frozen")
+    c = srv.client()
+    j = join(c, "Alice")
+    c.send("player_loaded")
+    c.send("move_player_pos", struct.pack(">dddB", at[0] + 0.5, 200.0, at[1] + 0.5, 0))
+    c.sync_chunks(j["view"], (at[0] >> 4, at[1] >> 4))
+    collect(c, ticks=4)
+    bears = sorted((e.pos, e.data.get(mc.AGEABLE_DATA["kBaby"])) for e in of_type(c, "kPolarBear").values()
+                   if math.hypot(e.pos[0] - at[0], e.pos[2] - at[1]) <= 30)
+    assert bears == [((4075.0, 63.0, -3097.0), (mc.SERIALIZER["kBoolean"], True)), ((4076.0, 63.0, -3095.0), None)], bears
+
+
 @test()
 def join_offline_compressed(srv: Server):
     c = srv.client()
@@ -22381,10 +22402,11 @@ def a_polar_bear_minds_its_cubs(srv: Server):
         (6, "LookAtPlayerGoal"), (7, "RandomLookAroundGoal")], told
     step_game(a, 60)
     assert angry_at("g") is None and "PolarBearMeleeAttackGoal" not in _running(a, grown)
-    # ...with a cub by it, it is after her within a hundred ticks (it looks one tick in ten); the cub is not.
+    # ...with a cub by it, it is after her - waited for: PolarBearAttackPlayersGoal looks on every second tick and
+    # passes one look in ten (four hundred ticks: a miss is one run in 10^9); the cub is not.
     _mob(a, "kPolarBear", f'summon polar_bear {x + 3} {y} {z + 3} {{{NO_SPEED},{CUB},Tags:["c"]}}')
     after = None
-    for tick in range(1, 101):
+    for tick in range(1, 401):
         step_game(a, 1)
         if angry_at("g") == alice:
             after = tick
@@ -22419,11 +22441,12 @@ def a_polar_bear_minds_its_cubs(srv: Server):
     run_command(a, "effect give Alice minecraft:instant_health 1 20 true")
     kill_all()
 
-    # She hits a cub: it runs, after nobody; the grown one beside it is after her - not the cub beside it, nor the
-    # grown one twelve blocks up (HurtByTargetGoal.alertOthers: ten up and down).
+    # She hits a cub: it runs, after nobody; a grown one fourteen blocks off is after her - beyond half its follow range
+    # from her, so that the cub's call is the only reason (alert_others: twenty across) -, not the cub beside it, nor
+    # the grown one twelve blocks up (HurtByTargetGoal.alertOthers: ten up and down).
     run_command(a, f"setblock {fx + 2} {fy + 11} {fz} stone")
     cub = _mob(a, "kPolarBear", f'summon polar_bear {x + 2} {y} {z} {{{CUB},Tags:["hc"]}}')
-    _mob(a, "kPolarBear", f'summon polar_bear {x + 2} {y} {z + 4} {{{NO_SPEED},Tags:["n"]}}')
+    _mob(a, "kPolarBear", f'summon polar_bear {x + 2} {y} {z + 14} {{{NO_SPEED},Tags:["n"]}}')
     _mob(a, "kPolarBear", f'summon polar_bear {x + 2} {y} {z - 4} {{{NO_SPEED},{CUB},Tags:["s"]}}')
     _mob(a, "kPolarBear", f'summon polar_bear {fx + 2.5} {fy + 12} {fz + 0.5} {{{NO_SPEED},Tags:["f"]}}')
     step_game(a, 3)
@@ -22435,7 +22458,7 @@ def a_polar_bear_minds_its_cubs(srv: Server):
     assert "PanicGoal" in ran, ran
     assert angry_at("hc") is None and angry_at("n") == alice and angry_at("s") is None and angry_at("f") is None
     kill_all()
-    # ...and a grown one: it does not run (a grown one's panic is of fire and the like alone), and is after her.
+    # ...and a grown one: it does not run (a grown one's panic is of #panic_environmental_causes alone), and is after her.
     bear = _mob(a, "kPolarBear", f'summon polar_bear {x + 2} {y} {z} {{{NO_SPEED},Tags:["hg"]}}')
     step_game(a, 3)
     a.send_together(("attack", varint(bear.id)), ("punch",))
@@ -22447,13 +22470,19 @@ def a_polar_bear_minds_its_cubs(srv: Server):
     run_command(a, "effect give Alice minecraft:instant_health 1 20 true")
     kill_all()
 
-    # A fox five blocks off: a grown one is after it, a cub is not.
+    # A fox five blocks off: a grown one is after it, a cub is not - its attack waited for, four hundred ticks (its
+    # target goal looks on every second tick and passes one look in five; the attack asks once in twenty ticks).
     change_mode(a, "gamemode creative")
     for age, wants in (("", True), (CUB + ",", False)):
         bear = _mob(a, "kPolarBear", f'summon polar_bear {x + 3} {y} {z} {{{age}{NO_SPEED}}}')
         _mob(a, "kFox", f"summon fox {x + 3} {y} {z + 5} {{NoAI:1b}}")
-        step_game(a, 100)
-        assert ("PolarBearMeleeAttackGoal" in _running(a, bear)) == wants, (age, _running(a, bear))
+        attacks = False
+        for _ in range(400):
+            step_game(a, 1)
+            if "PolarBearMeleeAttackGoal" in _running(a, bear):
+                attacks = True
+                break
+        assert attacks == wants, (age, _running(a, bear))
         kill_all()
 
     # A cub is heard as a cub, a grown one as grown (each when a draw says: within three hundred ticks).
