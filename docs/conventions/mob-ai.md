@@ -162,6 +162,10 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   ticks of particles - is behind the mind, before the states of its rows: a struct a class (`goals.hpp`:
   `AgeableOwn`, `AnimalOwn`, `ChickenOwn`, in `kOwnStates`), laid out by the ported classes of the type's chain
   (`gen::mobs::Mob::classes`, a bit a class: `kClass*`), reached by `own<AnimalOwn>(mind, mobs::kClassAnimal)`.
+  A class mask is a `mobs::ClassMask` - sixty-four bits, a class's bit by the order `PORTED_MOBS` enters it (a new
+  class takes the next) - wherever it is held or passed (`own`, `is_a`, `own_offset`, `OwnState`, a local): never a
+  `u32`, which would drop the classes past the thirty-second unseen. Past sixty-four the generator stops and says
+  what to change. No mask is saved or sent: it is what this build calls a type's classes, nothing more.
   A tick with nothing to do must not go and read it: what such a tick would ask is a bit of the mind's first
   line (`Mind::bits`: `kInLove` - `BreedGoal.canUse` is one test for an animal that is not in love - and
   `kOwnStep`). What a class **shows** is not the mind's: a variant, a sheep's wool, whether it is a baby are the

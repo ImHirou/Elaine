@@ -175,7 +175,7 @@ struct ZombifiedPiglinOwn {  // ZombifiedPiglin
     i32 until_next_alert;      // ticksUntilNextAlert: ...and until it next calls its kind to whom it is after
 };
 struct OwnState {
-    u32 cls;  // gen::mobs::kClass*
+    mobs::ClassMask cls;  // gen::mobs::kClass*
     u16 size;
 };
 inline constexpr OwnState kOwnStates[] = {
@@ -188,7 +188,7 @@ inline constexpr OwnState kOwnStates[] = {
     {mobs::kClassBlaze, sizeof(BlazeOwn)},         {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs/mobs.cpp).
-constexpr u32 own_offset(u32 classes, u32 cls = 0) {
+constexpr u32 own_offset(mobs::ClassMask classes, mobs::ClassMask cls = 0) {
     u32 at = 0;
     for (const OwnState& s : kOwnStates) {
         if (s.cls == cls) return at;
@@ -197,15 +197,17 @@ constexpr u32 own_offset(u32 classes, u32 cls = 0) {
     return at;
 }
 template <class T>
-ALWAYS_INLINE T& own(ai::Mind& mind, u32 cls) {
+ALWAYS_INLINE T& own(ai::Mind& mind, mobs::ClassMask cls) {
     return *reinterpret_cast<T*>(mind.state() + own_offset(mobs::kMobs[mobs::kMobOf[mind.type]].classes, cls));
 }
 template <class T>
-ALWAYS_INLINE const T& own(const ai::Mind& mind, u32 cls) {
+ALWAYS_INLINE const T& own(const ai::Mind& mind, mobs::ClassMask cls) {
     return own<T>(const_cast<ai::Mind&>(mind), cls);
 }
 // Whether a mind is one of a type that has this class in its chain.
-ALWAYS_INLINE bool is_a(const ai::Mind& mind, u32 cls) { return (mobs::kMobs[mobs::kMobOf[mind.type]].classes & cls) != 0; }
+ALWAYS_INLINE bool is_a(const ai::Mind& mind, mobs::ClassMask cls) {
+    return (mobs::kMobs[mobs::kMobOf[mind.type]].classes & cls) != 0;
+}
 
 struct GoalOps {
     using Row = mobs::GoalRow;

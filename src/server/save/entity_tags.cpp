@@ -277,7 +277,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     // drowningTracker's "InWaterTime" and "DrownedConversionTime" -; Skeleton's tracker; Bogged's "sheared"; Creeper's
     // "powered", "ignited", "Fuse" and "ExplosionRadius"; Endermite's "Lifetime".
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassMonster)) {
-        const u32 classes = mobs::kMobs[mob].classes;
+        const mobs::ClassMask classes = mobs::kMobs[mob].classes;
         if (classes & mobs::kClassZombie) {
             if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
             if (flag(tag, "CanBreakDoors")) c.monster |= cold::kBreaksDoors;
@@ -499,7 +499,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const auto of_its_class = [&] {
         const ai::Mind* m = mind_of(slot);
         if (!m) return;
-        const u32 classes = mobs::kMobs[mobs::kMobOf[m->type]].classes;
+        const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[m->type]].classes;
         if (classes & mobs::kClassMonster) monster_loaded(ents_.by_slot(slot), monster);
         if (classes & mobs::kClassArmadillo) armadillo_loaded(ents_.by_slot(slot), has_scute_time, scute_time);
     };

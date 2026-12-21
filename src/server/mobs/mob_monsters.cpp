@@ -72,7 +72,7 @@ const mobs::Mob& mob_of(const ai::Mind& m) { return mobs::kMobs[mobs::kMobOf[m.t
 
 // A ConversionTracker, as the constructor of its class makes it.
 struct Game::Conversion {
-    u32 cls;                 // the class it is of: its state is behind the mind (ConversionOwn)
+    mobs::ClassMask cls;     // the class it is of: its state is behind the mind (ConversionOwn)
     i32 afflicted_for;       // totalAfflictionTime: the ticks it is afflicted for before it begins to convert
     i32 converts_for;        // totalConversionTime: ...and the ticks it converts for, shaking
     u32 into;                // convertsTo: the entity type it becomes

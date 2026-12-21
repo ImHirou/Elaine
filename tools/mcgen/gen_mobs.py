@@ -1421,8 +1421,11 @@ inline constexpr unsigned char kFloor[] = {
     kinds = list(GOALS)
     rows_by_class = {name: _mob_rows(version, name, entry) for name, entry in PORTED_MOBS.items()}
     class_names = list(PORTED_MOBS)
-    if len(class_names) > 32:
-        die("gen::mobs::Mob::classes is thirty-two bits")
+    if len(class_names) > 64:
+        die(f"gen_mobs.PORTED_MOBS has {len(class_names)} classes and gen::mobs::ClassMask is sixty-four bits: make it "
+            "two words (Mob::classes, kClass*, and every ClassMask in server/mobs/goals.hpp, entity/tracker.cpp, "
+            "save/entity_tags.cpp, mobs/brains.cpp, mob_monsters.cpp's Conversion), or give the classes that only "
+            "one type has no bit of their own")
     colors = [c["serialized"] for c in game["enums"]["net.minecraft.world.item.DyeColor"]]
     if len(colors) != 16 or [c["id"] for c in game["enums"]["net.minecraft.world.item.DyeColor"]] != list(range(16)):
         die("DyeColor is not sixteen colours by id: a sheep keeps its wool's in four bits")
@@ -1705,8 +1708,10 @@ inline constexpr unsigned char kNavGround = 0;       // GroundPathNavigation
 inline constexpr unsigned char kNavWallClimber = 1;  // WallClimberNavigation: a spider's
 """ + "".join(f"inline constexpr unsigned char kFall{name.capitalize()} = {i};\n" for i, name in enumerate(FALLS)) + """inline constexpr unsigned short kNoSound = 0xFFFF;
 """ + "".join(f"inline constexpr unsigned char kWalkValue{name.capitalize()} = {i};\n" for i, name in enumerate(WALK_VALUES)) + """
-// The mob classes that are ported (gen_mobs.PORTED_MOBS), a bit each: Mob::classes has those of a type's chain.
-""" + "".join(f"inline constexpr unsigned kClass{name} = 1u << {i};\n" for i, name in enumerate(class_names)) + """
+// The mob classes that are ported (gen_mobs.PORTED_MOBS), a bit each in the order they are entered (a new one takes
+// the next): Mob::classes has those of a type's chain. Sixty-four of them at most - the generator stops past that.
+using ClassMask = unsigned long long;
+""" + "".join(f"inline constexpr ClassMask kClass{name} = 1ull << {i};\n" for i, name in enumerate(class_names)) + """
 // What a mob sounds like, where a sound variant says (CowSoundVariant; PigSoundVariant.PigSoundSet): sound events,
 // kNoSound for one the set has not.
 struct SoundSet {
@@ -1768,7 +1773,7 @@ struct Mob {
     bool peaceful;                           // EntityType.isAllowedInPeaceful
     int despawn_distance, no_despawn_distance;  // its MobCategory's
     bool in_part;                            // a goal or a method of its classes is left out (gen_mobs.PORTED_MOBS)
-    unsigned classes;                        // kClass*: the ported classes of its chain
+    ClassMask classes;                       // kClass*: the ported classes of its chain
     unsigned short food, food_count;         // Animal.isFood: kItems[food .. food + food_count)
     unsigned short offspring;                // getBreedOffspring: the entity type of its young; kNoOffspring
     float baby[3];                           // its BABY_DIMENSIONS: width, height, eye height

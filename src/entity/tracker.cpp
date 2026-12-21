@@ -286,14 +286,14 @@ namespace {
 namespace mobs = proto::gen::mobs;
 
 // The ported classes of a mob type's chain (gen::mobs::kClass*); none of a type that does not think.
-ALWAYS_INLINE u32 classes_of(u32 type) {
+ALWAYS_INLINE mobs::ClassMask classes_of(u32 type) {
     const u8 mob = mobs::kMobOf[type];
     return mob == mobs::kNoMob ? 0 : mobs::kMobs[mob].classes;
 }
 // Which synchronized values are not what a monster is made with: Cold::monster, by its class.
 u32 monster_data(u32 type, u16 monster) {
     u32 mask = (monster & cold::kAggressive) ? bit_of(ed::mob::kMobFlags) : 0;
-    const u32 classes = classes_of(type);
+    const mobs::ClassMask classes = classes_of(type);
     if (classes & mobs::kClassZombie) {
         if (monster & cold::kBabyZombie) mask |= bit_of(ed::zombie::kBaby);
         if (monster & cold::kConverting) mask |= bit_of(ed::zombie::kDrownedConversion);
@@ -469,7 +469,7 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             // A monster's own, by its class (their accessors begin where Mob's end): a zombie that is a baby, or
             // shakes; a creeper's swelling - 1 or -1 -, charge and fuse; a spider at a wall; a skeleton that shakes; a
             // bogged that is shorn; a zoglin that is a baby.
-            if (const u32 classes = classes_of(s_.type[e]);
+            if (const mobs::ClassMask classes = classes_of(s_.type[e]);
                 UNLIKELY(classes & (mobs::kClassZombie | mobs::kClassCreeper | mobs::kClassSpider | mobs::kClassSkeleton |
                                     mobs::kClassBogged | mobs::kClassZoglin | mobs::kClassEnderman | mobs::kClassBlaze))) {
                 if (classes & mobs::kClassZombie) {

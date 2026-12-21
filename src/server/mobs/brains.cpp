@@ -180,7 +180,7 @@ bool Game::brain_panicking(const ai::Mind& mind) const {
 // getAmbientSound, of the classes that say by their brain: a zoglin that is after somebody is angry; an armadillo
 // that hides is not heard.
 u32 Game::brain_ambient_sound(u32 row, const ai::Mind& mind, u32 sound) const {
-    const u32 classes = mobs::kMobs[mobs::kMobOf[mind.type]].classes;
+    const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[mind.type]].classes;
     if (classes & mobs::kClassZoglin) return brain_target(mind) != 0 ? u32{gen::sound::kEntityZoglinAngry} : sound;
     if (classes & mobs::kClassArmadillo) return ents_.state(row) != 0 ? u32{mobs::kNoSound} : sound;
     return sound;
