@@ -469,7 +469,7 @@ u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loo
 // tick puts out - setSharedFlagOnFire -, and Entity.invulnerableTime, which nothing that lives counts.)
 u32 Game::convert_mob(u32 row, u32 type, bool keep) {
     namespace cold = entity::cold;
-    if (ents_.full()) return kNone;
+    if (!can_spawn(type) || ents_.full()) return kNone;  // Mob.convertTo: "entityType.create(level(), spawnReason)" - null
     const u32 old_slot = ents_.slot[row];
     const double fall = old_slot < movers_.size() ? movers_[old_slot].body.fall_distance : 0.0;
     const bool on_ground = (ents_.flags[row] & entity::flag::kOnGround) != 0;

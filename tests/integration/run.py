@@ -11254,6 +11254,11 @@ def what_a_mined_block_gives(srv: Server):
     # (What silk touch takes of it is the stone it looks like.)
     assert gave("infested_stone", SILK, 17) == [(I["kStone"], 1)] and not of_type(a, "kSilverfish")
     assert gave("infested_stone", HAND, 17) == [] and len(of_type(a, "kSilverfish")) == 1
+    # ...and in peace none ("EntityTypes.SILVERFISH.create(level, TRIGGERED)": null) - nothing is shown at all.
+    run_command(a, "difficulty peaceful")
+    assert gave("infested_stone", HAND, 17) == []
+    assert [e for name, e, _ in a.entity_log[mark[0]:] if name == "add_entity"] == [], a.entity_log[mark[0]:]
+    run_command(a, "difficulty easy")
 
     # What breaks at once wears no tool but shears (Item.mineBlock, ShearsItem.mineBlock); what does
     # not wear at all does not (UNBREAKABLE); and a tool at its last point is gone with the block.

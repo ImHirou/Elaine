@@ -507,6 +507,9 @@ void Game::on_mob_hurt(u32 row) {
     if (LIKELY(!ents_.effects.has(slot, fx::kInfested))) return;
     if (random_float() > fx::kInfestedChance) return;  // "if (mob.getRandom().nextFloat() <= chanceToSpawn)"
     const u32 count = 1 + random_int(2);               // Mth.randomBetweenInclusive(random, 1, 2)
+    // spawnSilverfish begins "EntityTypes.SILVERFISH.create(level, TRIGGERED)" and returns where that is null - in
+    // peace (EntityType.canSpawn), before its draws and its sound: the two above are all that is drawn then.
+    if (!can_spawn(entity_type::kSilverfish)) return;
     const entity::Handle self = ents_.handle(row);
     for (u32 i = 0; i < count; ++i) {
         if ((row = ents_.resolve(self)) == kNone) return;
