@@ -1764,9 +1764,10 @@ no longer its class's or its dimension's: it asks an environment attribute where
 (`gameplay/bed_rule`, `gameplay/straw_bed_rule`) for a `BedRule` - when one may sleep in it
 (`always`, `when_dark`, `never`), when it becomes the place its sleeper comes back to, whether a
 click destroys it (the nether's and the end's: `BedBlock` explodes then) and whether it is gone
-when its sleeper rises (straw). There is one dimension here, so the generator reads the
-overworld's two rules into the block (`BlockInfo::alt[0]`), looks that no biome and no timeline
-changes them, and stops at a rule the code has no word for. Beside it: how high one lies in the
+when its sleeper rises (straw). The generator reads each dimension type's two rules
+(`dimension::Type::bed_rules`), looks that no biome and no timeline changes them, and stops at a
+rule the code has no word for; the block says which of the two it asks and what its class does
+where the rule destroys it (`BlockInfo::alt[0]`: `bed_rule::kStraw`, `kBlasts`). Beside it: how high one lies in the
 bed, in sixteenths (`getSleepHeight`: the top of the shape, a bed of straw's of its foot), and
 the level event its breaking is seen by.
 
