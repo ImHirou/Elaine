@@ -114,10 +114,11 @@ struct ChickenOwn {  // Chicken
     u64 egg_at;      // eggTime, as the pass over the entities in which it lays; kNever while it is not counted (a baby)
     i32 egg_time;    // ...and what was left of it when the count stopped
 };
-struct CreeperOwn {  // Creeper
-    i16 swell;       // swell: how far its fuse has burnt
-    i16 max_swell;   // maxSwell (`Fuse`): at which it goes off
-    u8 radius;       // explosionRadius
+struct CreeperOwn {       // Creeper
+    i16 swell;            // swell: how far its fuse has burnt
+    i16 max_swell;        // maxSwell (`Fuse`): at which it goes off
+    u8 radius;            // explosionRadius
+    bool dropped_skulls;  // droppedSkulls: what it killed gave a head (Creeper.killedEntity) - not saved, as vanilla's
 };
 struct SkeletonOwn {     // AbstractSkeleton
     u8 attack_interval;  // RangedBowAttackGoal.attackIntervalMin, as reassessWeaponGoal last set it: by the difficulty then

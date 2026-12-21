@@ -352,6 +352,38 @@ TEST(Loot, WhatAMobGivesWhileItLives) {
     EXPECT_EQ(gives(rows::kChickenLay, hen, {}), (Drops{{it::kBlueEgg, 1}}));
 }
 
+TEST(Loot, AChargedCreeperTakesTheHeadOfWhatItKills) {
+    // Creeper.killedEntity's table (BuiltInLootTables.CHARGED_CREEPER, charged_creeper/root): the head of five types,
+    // asked of the type alone ("minecraft:entity_type" of one type - no tag: a husk is no zombie, a baby zombie is
+    // one), with no draw; of every other type nothing.
+    const auto head = [](u32 type, bool baby = false) {
+        static const ItemStack nothing;
+        World w;
+        server::loot::Context ctx{world::kAir, &nothing, true, &w, block_above, next_float, next_int};
+        Who who;
+        who.type = type, who.living = true, who.baby = baby;
+        ctx.who[0] = &who;
+        Drop out[server::loot::kMaxDrops];
+        const u32 n = server::loot::table_loot(ctx, proto::gen::loot::kChargedCreeper, out);
+        Drops drops;
+        for (u32 i = 0; i < n; ++i)
+            if (out[i].count > 0) drops.emplace_back(out[i].item, out[i].count);
+        return drops;
+    };
+    EXPECT_EQ(head(et::kZombie), (Drops{{it::kZombieHead, 1}}));
+    EXPECT_EQ(head(et::kZombie, true), (Drops{{it::kZombieHead, 1}}));
+    EXPECT_EQ(head(et::kSkeleton), (Drops{{it::kSkeletonSkull, 1}}));
+    EXPECT_EQ(head(et::kWitherSkeleton), (Drops{{it::kWitherSkeletonSkull, 1}}));
+    EXPECT_EQ(head(et::kCreeper), (Drops{{it::kCreeperHead, 1}}));
+    EXPECT_EQ(head(et::kPiglin), (Drops{{it::kPiglinHead, 1}}));
+    EXPECT_EQ(head(et::kHusk), Drops{});
+    EXPECT_EQ(head(et::kStray), Drops{});
+    EXPECT_EQ(head(et::kPiglinBrute), Drops{});
+    EXPECT_EQ(head(et::kZombifiedPiglin), Drops{});
+    EXPECT_EQ(head(et::kPig), Drops{});
+    EXPECT_EQ(head(et::kPlayer), Drops{});
+}
+
 TEST(Loot, WhoKilledItDecidesWhatAMobGives) {
     Who player;
     player.type = et::kPlayer, player.living = true;

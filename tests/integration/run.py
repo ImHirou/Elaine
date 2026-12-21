@@ -22492,6 +22492,65 @@ def a_creeper_goes_off(srv: Server):
 
 
 @test()
+def a_charged_creeper_takes_the_head_of_what_it_kills(srv: Server):
+    """A charged creeper's blast leaves the head of a zombie it kills - of a baby one too -, of a skeleton, a wither
+    skeleton, a creeper and a piglin (Creeper.killedEntity: the table charged_creeper/root), and one head a blast
+    however many of them it kills; none of a husk, none of what an uncharged creeper kills, and none of a zombie a
+    player kills beside a charged creeper."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    I = mc.ITEM
+    HEADS = {I["kZombieHead"], I["kSkeletonSkull"], I["kWitherSkeletonSkull"], I["kCreeperHead"], I["kPiglinHead"]}
+
+    def heads(before: set) -> list:
+        return sorted(e.data[D_ITEM][1][0] for eid, e in of_type(a, "kItem").items()
+                      if eid not in before and D_ITEM in e.data and e.data[D_ITEM][1][0] in HEADS)
+
+    # (Fourteen blocks apart, a crater from the next; and near enough to her to be shown.)
+    places = iter([(14, 0), (14, 14), (14, -14), (-14, 0), (-14, 14), (-14, -14), (0, 14), (0, -14), (26, 0), (-26, 0)])
+
+    def blast(victims: list, charged: bool = True) -> list:
+        """The victims about a creeper that is lit with a fuse of one tick: the heads that lie there afterwards."""
+        dx, dz = next(places)
+        bx, bz = x + dx, z + dz
+        before, kinds = set(of_type(a, "kItem")), {}
+        for (ox, oz), (mob, more) in zip(((2, 0), (-2, 0), (0, 2)), victims):
+            kind = "k" + "".join(p.capitalize() for p in mob.split("_"))
+            kinds.setdefault(kind, set()).add(_mob(a, kind, f"summon {mob} {bx + ox} {y} {bz + oz} {{NoAI:1b{more}}}").id)
+        run_command(a, f"summon creeper {bx} {y} {bz} {{{NO_SPEED},ignited:1b,Fuse:1s{',powered:1b' if charged else ''}}}")
+        step_game(a, 30)
+        settle(a)
+        for kind, ids in kinds.items():     # (dead, and gone: a death lasts twenty ticks)
+            assert not ids & set(of_type(a, kind)), (victims, kind)
+        return heads(before)
+
+    assert blast([("zombie", "")]) == [I["kZombieHead"]]
+    assert blast([("zombie", ",IsBaby:1b")]) == [I["kZombieHead"]]      # (a baby's own table gives nothing: shouldDropLoot)
+    assert blast([("skeleton", "")]) == [I["kSkeletonSkull"]]
+    assert blast([("wither_skeleton", "")]) == [I["kWitherSkeletonSkull"]]
+    assert blast([("creeper", "")]) == [I["kCreeperHead"]]
+    assert blast([("piglin", "")]) == [I["kPiglinHead"]]
+    # One a blast: whichever of them died first.
+    assert blast([("zombie", ""), ("zombie", "")]) == [I["kZombieHead"]]
+    got = blast([("zombie", ""), ("skeleton", ""), ("creeper", "")])
+    assert len(got) == 1 and got[0] in (I["kZombieHead"], I["kSkeletonSkull"], I["kCreeperHead"]), got
+    # The type, not its kin; and a creeper that is not charged takes nothing.
+    assert blast([("husk", "")]) == []
+    assert blast([("zombie", "")], charged=False) == []
+
+    # A zombie that she kills beside a charged creeper which does not go off gives no head.
+    change_mode(a, "gamemode survival")
+    run_command(a, f"summon creeper {x} {y} {z + 3} {{NoAI:1b,powered:1b}}")
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 1.5} {y} {z} {{NoAI:1b,Health:0.1f}}")
+    before = set(of_type(a, "kItem"))
+    a.send("attack", varint(zombie.id))
+    a.send("punch")
+    step_game(a, 30)
+    settle(a)
+    assert zombie.id not in a.entities and heads(before) == []
+
+
+@test()
 def a_spider_goes_up_a_wall(srv: Server):
     """A spider goes for its target the straight way (WallClimberNavigation), up what is in it (Spider.onClimbable:
     what it ran into) - shown at the wall, a twelfth of a block a tick - and over. By day it is after nobody it was

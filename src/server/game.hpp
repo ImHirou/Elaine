@@ -1405,6 +1405,8 @@ class Game {
     void ignite(u32 row, float seconds);
     void die(u32 row, const DamageSource& source);
     void drop_death_loot(u32 row, const DamageSource& source);
+    u32 drop_from_loot_table(u32 row, const DamageSource& source, bool player_killed, u32 table);
+    void killed_entity(u32 row, const DamageSource& source);
     void player_dies(u32 pi, const DamageSource& source);
     void player_gone(u32 pi);
     bool end_death(u32& row);

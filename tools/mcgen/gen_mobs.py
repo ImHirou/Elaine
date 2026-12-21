@@ -647,7 +647,7 @@ PORTED_MOBS = {
             "registerGoals": "ported", "createAttributes": "engine", "getMaxFallDistance": "engine", "causeFallDamage": "ported",
             "defineSynchedData": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "tick": "ported",
             "setTarget": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "killedEntity": "left out: the head of what a charged creeper kills", "doHurtTarget": "ported", "isPowered": "ported",
+            "killedEntity": "ported", "doHurtTarget": "ported", "isPowered": "ported",
             "getSwelling": "client", "getSwellDir": "ported", "setSwellDir": "ported", "thunderHit": "left out: lightning",
             "mobInteract": "ported", "explodeCreeper": "ported",
             "spawnLingeringCloud": "left out: the cloud of its effects (area effect clouds)", "isIgnited": "ported", "ignite": "ported",

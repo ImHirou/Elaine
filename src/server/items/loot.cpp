@@ -836,59 +836,15 @@ void Game::name_after_block_entity(ItemStack& stack, BlockPos pos) {
 // What nothing here keeps is as an entity is made: a slime is the smallest, a frog temperate;
 // nothing rides, nobody leads a raid; a chance to drop is the default's.
 void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
-    namespace dmg = gen::damage;
     const u32 np = static_cast<u32>(players_.size());
     if (row < np) return;  // (a player's table is of nothing, and what it carried is Game::drop_all's)
-    const entity::Vitals& vitals = vitals_of(row);
-    const bool player_killed = vitals.by_player_time > 0;  // "lastHurtByPlayerMemoryTime > 0"
-    const u32 killer_player = vitals.by_player ? ents_.resolve(vitals.by_player) : kNone;
+    const bool player_killed = vitals_of(row).by_player_time > 0;  // "lastHurtByPlayerMemoryTime > 0"
     // shouldDropLoot: "!isBaby() && mob_drops" (the rule as it is made)
     if (const entity::Cold* c = ents_.cold(row); c && c->age < 0) return;
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const u32 self = ents_.slot[row];  // (what drops are entities: the row is found again after them)
     const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
-    const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
-
-    // ---- dropFromLootTable
-    ItemStack held[3];
-    loot::Who who[3];
-    const auto fill = [&](u32 i, u32 r) -> const loot::Who* {
-        if (r == kNone) return nullptr;
-        loot::Who& w = who[i];
-        w.type = ents_.type[r];
-        w.living = living(r);
-        const entity::Cold* c = ents_.cold(r);
-        w.on_fire = fire_of(r) > 0 && !gen::physics::kEntity[w.type].fire_immune;  // Entity.isOnFire
-        w.baby = c && c->age < 0;
-        loot_who(r, w);  // (a sheep's colour and whether it is shorn, a chicken's variant, a mooshroom's)
-        held[i] = r < np ? players_[r].menu.inv.selected_item() : c ? c->worn[item::equip::kMainhand] : ItemStack();
-        w.mainhand = &held[i];
-        return &w;
-    };
-    static const ItemStack kNoTool;
-    struct Asked {
-        Game* game;
-    } asked{this};
-    loot::Context ctx{world::kAir,
-                      &kNoTool,
-                      true,
-                      &asked,
-                      [](void*, i32) { return world::kAir; },
-                      [](void* user) { return static_cast<Asked*>(user)->game->random_float(); },
-                      [](void* user, u32 bound) { return static_cast<Asked*>(user)->game->random_int(bound); }};
-    ctx.who[0] = fill(0, row), ctx.who[1] = fill(1, killer), ctx.who[2] = fill(2, direct);
-    ctx.damage_tags = dmg::kTypes[source.type].tags;
-    ctx.by_player = player_killed && killer_player != kNone;  // LootContextParams.LAST_DAMAGE_PLAYER
-    loot::Drop drops[loot::kMaxDrops];
-    const u32 n = loot::entity_loot(ctx, drops);
-    for (u32 i = 0; i < n; ++i) {
-        if (drops[i].count <= 0) continue;
-        const ItemStack stack = loot::stack_of(drops[i]);
-        // LootTable.createStackSplitter, and Entity.spawnAtLocation of each: setDefaultPickUpDelay.
-        const i32 most = static_cast<i32>(stack.max_stack());
-        for (i32 left = drops[i].count; left > 0; left -= most)
-            spawn_item(stack.with_count(static_cast<u32>(std::min(left, most))), x, y, z, 10);
-    }
+    drop_from_loot_table(row, source, player_killed, kNone);
 
     // ---- Mob.dropCustomDeathLoot: what it holds and wears, each by its chance - if a player did it.
     if ((row = ents_.by_slot(self)) == kNone) return;
@@ -937,6 +893,61 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     equipment_changed(row, before, c.worn);  // setItemSlot(slot, ItemStack.EMPTY)
     tracker_.show_equipment(row, c.worn, out_.data());
     of_its_class();
+}
+
+// LivingEntity.dropFromLootTable(level, source, playerKilled, lootTable, ...), with Entity.spawnAtLocation for what is
+// done with each stack: what `table` (a row of gen::loot::kTables; kNone: the table of the entity's type,
+// EntityType.getDefaultLootTable) gives, as items where the entity is. `player_killed`: LAST_DAMAGE_PLAYER is the player
+// whose hit it remembers, if there is one. How many stacks there were. (They are entities: the row is found again after.)
+u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool player_killed, u32 table) {
+    namespace dmg = gen::damage;
+    const u32 np = static_cast<u32>(players_.size());
+    const entity::Vitals& vitals = vitals_of(row);
+    const u32 killer_player = vitals.by_player ? ents_.resolve(vitals.by_player) : kNone;
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
+    ItemStack held[3];
+    loot::Who who[3];
+    const auto fill = [&](u32 i, u32 r) -> const loot::Who* {
+        if (r == kNone) return nullptr;
+        loot::Who& w = who[i];
+        w.type = ents_.type[r];
+        w.living = living(r);
+        const entity::Cold* c = ents_.cold(r);
+        w.on_fire = fire_of(r) > 0 && !gen::physics::kEntity[w.type].fire_immune;  // Entity.isOnFire
+        w.baby = c && c->age < 0;
+        loot_who(r, w);  // (a sheep's colour and whether it is shorn, a chicken's variant, a mooshroom's)
+        held[i] = r < np ? players_[r].menu.inv.selected_item() : c ? c->worn[item::equip::kMainhand] : ItemStack();
+        w.mainhand = &held[i];
+        return &w;
+    };
+    static const ItemStack kNoTool;
+    struct Asked {
+        Game* game;
+    } asked{this};
+    loot::Context ctx{world::kAir,
+                      &kNoTool,
+                      true,
+                      &asked,
+                      [](void*, i32) { return world::kAir; },
+                      [](void* user) { return static_cast<Asked*>(user)->game->random_float(); },
+                      [](void* user, u32 bound) { return static_cast<Asked*>(user)->game->random_int(bound); }};
+    ctx.who[0] = fill(0, row), ctx.who[1] = fill(1, killer), ctx.who[2] = fill(2, direct);
+    ctx.damage_tags = dmg::kTypes[source.type].tags;
+    ctx.by_player = player_killed && killer_player != kNone;  // LootContextParams.LAST_DAMAGE_PLAYER
+    loot::Drop drops[loot::kMaxDrops];
+    const u32 n = table == kNone ? loot::entity_loot(ctx, drops) : loot::table_loot(ctx, table, drops);
+    u32 made = 0;
+    for (u32 i = 0; i < n; ++i) {
+        if (drops[i].count <= 0) continue;
+        const ItemStack stack = loot::stack_of(drops[i]);
+        // LootTable.createStackSplitter, and Entity.spawnAtLocation of each: setDefaultPickUpDelay.
+        const i32 most = static_cast<i32>(stack.max_stack());
+        for (i32 left = drops[i].count; left > 0; left -= most, ++made)
+            spawn_item(stack.with_count(static_cast<u32>(std::min(left, most))), x, y, z, 10);
+    }
+    return made;
 }
 
 // Block.dropResources: what the table gives is popped out of the block, and then the block's own

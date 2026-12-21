@@ -480,15 +480,17 @@ NAME_TARGETS = {"item_name": "minecraft:item_name", "custom_name": "minecraft:cu
 NESTED_TYPES = {"minecraft:entity": ("minecraft:entity", "minecraft:fishing"),     # (a guardian gives what is fished: a table of fish)
                 "minecraft:chest": ("minecraft:chest",)}
 # The tables the game's code names for what a mob gives while it lives (BuiltInLootTables: LivingEntity.
-# dropFromShearingLootTable, dropFromGiftLootTable), by the constant server/items/loot.hpp has them under: the table
-# and its type - which is the type of a table it names, too.
+# dropFromShearingLootTable, dropFromGiftLootTable) - and for what it gives to who killed it (Creeper.killedEntity:
+# CHARGED_CREEPER, the head) - by the constant server/items/loot.hpp has them under: the table and its type - which is
+# the type of a table it names, too.
 MOB_TABLES = {"kShearSheep": ("minecraft:shearing/sheep", "minecraft:shearing"),
               "kShearMooshroom": ("minecraft:shearing/mooshroom", "minecraft:shearing"),
               "kShearBogged": ("minecraft:shearing/bogged", "minecraft:shearing"),
               "kShearSnowGolem": ("minecraft:shearing/snow_golem", "minecraft:shearing"),
               "kChickenLay": ("minecraft:gameplay/chicken_lay", "minecraft:gift"),
               "kArmadilloShed": ("minecraft:gameplay/armadillo_shed", "minecraft:gift"),
-              "kArmadilloBrush": ("minecraft:brush/armadillo", "minecraft:entity_interact")}
+              "kArmadilloBrush": ("minecraft:brush/armadillo", "minecraft:entity_interact"),
+              "kChargedCreeper": ("minecraft:charged_creeper/root", "minecraft:entity")}
 # The tables a block entity names and is filled from: a container's, and what a brush brings out of a
 # BrushableBlock (LootContextParamSets.ARCHAEOLOGY: one stack, of a table that asks nothing).
 CONTAINER_TYPES = ("minecraft:chest", "minecraft:archaeology")

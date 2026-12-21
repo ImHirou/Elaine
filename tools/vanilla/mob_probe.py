@@ -1514,9 +1514,70 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             facts.update({"ends in tick": ends, "then": anger(tag), "speed then": speed(tag)})
             out.append(("a zombified piglin whose anger runs out", facts))
 
+        def charged_heads() -> None:
+            """What a charged creeper's blast takes off what it kills (Creeper.killedEntity, the table charged_creeper/root):
+            the heads that lie there afterwards, and whether what stood about it died. (Only heads are counted: what
+            the dead give of their own tables, and the blocks the blast breaks, are drawn.)"""
+            NOAI = ",NoAI:1b"
+            CHARGED = ",powered:1b"
+
+            def heads(known: int) -> list:
+                return [n for n in items_of(known) if n and ("Head" in n or "Skull" in n)]
+
+            def blast(victims: list, creeper: str = CHARGED) -> dict:
+                """The victims about START, not thinking, and a creeper lit at START with a fuse of one tick."""
+                begin("creative")
+                mark = len(a.added)
+                for i, (mob, more) in enumerate(victims):
+                    dx, dz = ((2, 0), (-2, 0), (0, 2), (0, -2))[i]
+                    lock.console(f'summon minecraft:{mob} {sx + 0.5 + dx!r} {sy} {sz + 0.5 + dz!r} '
+                                 f'{{Tags:["mp"],PersistenceRequired:1b{NOAI}{more}}}')
+                lock.sync()
+                a.absorb()
+                stood = [eid for eid in a.added[mark:] if eid in a.mobs]
+                known = len(a.added)
+                lock.console(f'summon minecraft:creeper {sx + 0.5!r} {sy} {sz + 0.5!r} '
+                             f'{{Tags:["mp"],PersistenceRequired:1b,ignited:1b,Fuse:1s{creeper}{STILL}}}')
+                lock.sync()
+                lock.run(30)
+                a.absorb()
+                return {"heads": heads(known), "victims": len(stood), "still there": sum(1 for eid in stood if eid in a.mobs)}
+
+            out.append(("a charged creeper's blast and a zombie", blast([("zombie", "")])))
+            out.append(("a charged creeper's blast and a baby zombie", blast([("zombie", ",IsBaby:1b")])))
+            out.append(("a charged creeper's blast and a skeleton", blast([("skeleton", "")])))
+            out.append(("a charged creeper's blast and a wither skeleton", blast([("wither_skeleton", "")])))
+            out.append(("a charged creeper's blast and a creeper", blast([("creeper", "")])))
+            out.append(("a charged creeper's blast and a piglin", blast([("piglin", "")])))
+            out.append(("a charged creeper's blast and a husk", blast([("husk", "")])))
+            out.append(("a charged creeper's blast and two zombies", blast([("zombie", ""), ("zombie", "")])))
+            # (Which of the three gives it is whom the blast hurts first, the order of ServerExplosion.hurtEntities' list -
+            # not compared here: the count is, and that it is one of theirs.)
+            facts = blast([("zombie", ""), ("skeleton", ""), ("creeper", "")])
+            facts["heads"] = [len(facts["heads"]), all(n in ("kZombieHead", "kSkeletonSkull", "kCreeperHead") for n in facts["heads"])]
+            out.append(("a charged creeper's blast, a zombie, a skeleton and a creeper", facts))
+            out.append(("a creeper's blast and a zombie", blast([("zombie", "")], creeper="")))
+            # ---- a zombie that B kills beside a charged creeper which does not go off
+            begin("survival")
+            known = len(a.added)
+            lock.console(f'summon minecraft:creeper {gx + 0.5!r} {gy} {gz + 2.5!r} {{Tags:["mp"],PersistenceRequired:1b{NOAI}{CHARGED}}}')
+            eid, tag = summon_even("zombie", gx + 1.5, float(gy), gz + 0.5, NOAI + ",Health:0.1f")
+            b.c.send("attack", mc.varint(eid))
+            b.c.send("punch", b"")
+            lock.sync()
+            lock.run(30)
+            a.absorb()
+            out.append(("a zombie killed by B beside a charged creeper", {"heads": heads(known), "dead": eid not in a.mobs}))
+
         lock.console("difficulty normal")
         lock.console("weather clear")
         lock.run(40)        # (a MeleeAttackGoal looks for the first time when the game is twenty ticks old)
+        # (-k fight -k heads: what a charged creeper's blast takes off what it kills, alone)
+        if {word for word in only if word not in PARTS} & {"heads"}:
+            charged_heads()
+            begin("creative", time=1000)
+            lock.console("difficulty peaceful")
+            return out
         # (-k fight -k piglin: a zombified piglin's steps alone)
         if {word for word in only if word not in PARTS} & {"piglin"}:
             zombified_piglins()
@@ -1728,6 +1789,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         a.absorb()
         facts.update({"gone": eid not in a.mobs, "health": query(name_b, "Health")})
         out.append(("a charged creeper", facts))
+        charged_heads()
         # ---- it keeps away from a cat
         begin("creative")
         cx, cy, cz = w((7, 0, 8))

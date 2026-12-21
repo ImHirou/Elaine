@@ -515,6 +515,25 @@ void Game::explode_creeper(u32 slot) {
     if (ents_.by_slot(slot) != kNone) remove_entity(slot);
 }
 
+// Entity.killedEntity of who killed a mob ("source.getEntity()", which LivingEntity.die asks before the gameEvent
+// ENTITY_DIE and the mob's own loot) - of the classes here only Creeper's does anything (Zombie's, of villagers, is
+// left out): "if (shouldDropLoot(level) && isPowered() && !droppedSkulls) entity.dropFromLootTable(level, source,
+// false, BuiltInLootTables.CHARGED_CREEPER, itemStack -> { entity.spawnAtLocation(level, itemStack); droppedSkulls =
+// true; })" - a charged creeper's blast gives the head of the first it kills whose type the table names, and no
+// other. (Its shouldDropLoot: a creeper is never a baby, and mob_drops is as it is made. Every killedEntity here
+// answers true: the death goes on.)
+void Game::killed_entity(u32 row, const DamageSource& source) {
+    if (source.cause == entity::kNoEntity) return;
+    const ai::Mind* m = mind_of(source.cause);
+    if (LIKELY(!m || !is_a(*m, mobs::kClassCreeper))) return;
+    const u32 creeper = ents_.by_slot(source.cause);
+    if (creeper == kNone || !ents_.monster(creeper, cold::kPowered) || own<CreeperOwn>(*m, mobs::kClassCreeper).dropped_skulls)
+        return;
+    if (drop_from_loot_table(row, source, false, gen::loot::kChargedCreeper) == 0) return;
+    if (ai::Mind* now = mind_of(source.cause); now && is_a(*now, mobs::kClassCreeper))  // (the stacks are entities)
+        own<CreeperOwn>(*now, mobs::kClassCreeper).dropped_skulls = true;
+}
+
 // Creeper.causeFallDamage, behind LivingEntity's: a fall shortens its fuse - "swell += (int) (fallDistance *
 // 1.5)", to five ticks before the end at the most.
 void Game::creeper_fell(u32 row, double distance) {
