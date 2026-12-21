@@ -1514,6 +1514,25 @@ TEST(Tracker, AMonsterIsShownAsWhatItsClassSays) {
     EXPECT_EQ(w.view(b, husk).data, (std::map<u32, double>{{ed::zombie::kDrownedConversion, 1.0}}));
 }
 
+TEST(Tracker, ASnowGolemIsShownWithoutItsPumpkin) {
+    // SnowGolem.DATA_PUMPKIN_ID is a byte made with 16 (its pumpkin on): one that was shorn is shown 0 - to who sees
+    // it, and to who comes to see it - and one that has it is told nothing.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 plain = w.add(et::kSnowGolem, 2, 64, 2), shorn = w.add(et::kSnowGolem, 4, 64, 2);
+    w.tick();
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_TRUE(w.view(a, shorn).data.empty());
+    w.store.set_monster(shorn, cold::kSheared, true, ed::snow_golem::kPumpkin);
+    w.tick();
+    EXPECT_EQ(w.view(a, shorn).data, (std::map<u32, double>{{ed::snow_golem::kPumpkin, 0.0}}));
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_EQ(w.view(b, shorn).data, (std::map<u32, double>{{ed::snow_golem::kPumpkin, 0.0}}));
+}
+
 TEST(Tracker, AnEndermanIsShownWithItsBlock) {
     // Enderman.DATA_CARRY_STATE is an OPTIONAL_BLOCK_STATE - a VarInt: the state's id, nought for none - and
     // DATA_CREEPY and DATA_STARED_AT are booleans: told when they change, and to who comes to see it.

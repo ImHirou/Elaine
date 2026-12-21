@@ -309,7 +309,11 @@ struct Goals {
     static bool flee_sun_can_use(T& t, const Row& row, void* state);
     static bool flee_sun_can_continue(T& t, const Row& row, void* state);
     static void flee_sun_start(T& t, const Row& row, void* state);
-    static const u16 kTargetState, kMeleeState, kSwellState, kAvoidState, kLeapState, kBowState, kFleeSunState;
+    static bool ranged_can_use(T& t, const Row& row, void* state);
+    static bool ranged_can_continue(T& t, const Row& row, void* state);
+    static void ranged_stop(T& t, const Row& row, void* state);
+    static void ranged_tick(T& t, const Row& row, void* state);
+    static const u16 kTargetState, kMeleeState, kSwellState, kAvoidState, kLeapState, kBowState, kFleeSunState, kRangedState;
     // ---- mob_enderman.cpp: an enderman's own, and the goal of what is neutral
     static bool freeze_can_use(T& t, const Row& row, void* state);
     static void freeze_start(T& t, const Row& row, void* state);

@@ -2947,6 +2947,9 @@ struct Type {
     // EnvironmentAttributes.BED_RULE and STRAW_BED_RULE: what a bed is for here (bed_rule::*; which of the two a
     // bed's is, its BlockInfo::alt[0] says)
     unsigned short bed_rules[2];
+    // EnvironmentAttributes.SNOW_GOLEM_MELTS of the dimension: a snow golem here melts (a biome that says yes says it
+    // too: gen::mobs::kSnowGolemMeltsBiomes)
+    bool snow_golem_melts;
 };
 
 """]
@@ -2977,8 +2980,12 @@ struct Type {
         if any(key not in attributes for key in BED_RULE_ATTRIBUTES):
             die(f"{name}: says nothing of a bed rule - the attribute's default is not read here")
         beds = ", ".join(str(bed_rule_bits(f"{name} {key}", attributes[key])) for key in BED_RULE_ATTRIBUTES)
+        melts = attributes.get("minecraft:gameplay/snow_golem_melts", False)
+        if not isinstance(melts, bool):
+            die(f"{name}: snow_golem_melts is {melts!r}, not a plain boolean - read EnvironmentAttributes again")
         out.append(f"    {{{j['min_y']}, {j['height']}, {str(j['has_skylight']).lower()}, {str(j['has_ceiling']).lower()}, "
-                   f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}, {logical}, {{{beds}}}}},  // {name}\n")
+                   f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}, {logical}, {{{beds}}}, "
+                   f"{str(melts).lower()}}},  // {name}\n")
     out.append("};\n\n}  // namespace proto::gen::dimension\n")
     return "".join(out)
 
@@ -3218,6 +3225,8 @@ ENTITY_DATA_CLASSES = [
     ("enderman", "net.minecraft.world.entity.monster.Enderman", "mob"),
     ("shulker", "net.minecraft.world.entity.monster.Shulker", "mob"),
     ("blaze", "net.minecraft.world.entity.monster.Blaze", "mob"),
+    # (AbstractGolem, between PathfinderMob and it, defines nothing.)
+    ("snow_golem", "net.minecraft.world.entity.animal.golem.SnowGolem", "mob"),
     # The mobs that think with a Brain.
     ("armadillo", "net.minecraft.world.entity.animal.armadillo.Armadillo", "ageable_mob"),
     ("zoglin", "net.minecraft.world.entity.monster.Zoglin", "mob"),
@@ -3233,7 +3242,8 @@ ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.min
                     "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",
                     "net.minecraft.world.entity.animal.cow.AbstractCow", "net.minecraft.world.entity.monster.Monster",
                     "net.minecraft.world.entity.monster.skeleton.AbstractSkeleton",
-                    "net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile"]
+                    "net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile",
+                    "net.minecraft.world.entity.animal.golem.AbstractGolem"]
 # Entity.isPickable - what a look, and what flies, can hit (Entity.canBeHitByProjectile): the classes that say,
 # as of the version the port was written against, and what each says. A class that appears here or goes stops
 # the generator: read it. (An armor stand that is a marker and a player that is a spectator are not: the game

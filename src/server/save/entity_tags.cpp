@@ -268,6 +268,13 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         c.state = static_cast<u8>(number(tag, "Peek", 0));
         const i32 colour = static_cast<i8>(number(tag, "Color", 16));
         c.variant = colour >= 0 && colour <= 15 ? static_cast<u8>(colour + 1) : u8{0};
+    } else if (type == entity_type::kSnowGolem) {
+        // SnowGolem.readAdditionalSaveData: "setPumpkin(input.getBooleanOr("Pumpkin", true))" - a number whose
+        // byteValue is nought says no (NumericTag.byteValue: the low eight bits, of a float or a double Mth.floor's).
+        if (const nbt::Tag t = tag.get("Pumpkin"); t.numeric()) {
+            const bool real = t.type == nbt::kFloat || t.type == nbt::kDouble;
+            if (((real ? static_cast<i64>(floor_int(t.as_double())) : t.as_long()) & 255) == 0) c.monster |= cold::kSheared;
+        }
     }
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
     // makeBrain(packed))" - of a kind that thinks with one.
@@ -525,6 +532,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (now.sound && v.sound_data != entity::kNoData) ents_.dirty[row] |= 1u << v.sound_data;
         if (now.wool) ents_.dirty[row] |= 1u << proto::gen::entity_data::sheep::kWool;
     }
+    if (ents_.type[row] == entity_type::kSnowGolem && (c.monster & cold::kSheared))
+        ents_.dirty[row] |= 1u << proto::gen::entity_data::snow_golem::kPumpkin;
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
     if (worn) {
@@ -617,6 +626,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (has_own_tag(row) && ents_.type[row] == entity_type::kChicken) w.put_int("EggLayTime", egg_time(row));
     write_armadillo_tag(row, w, false);
     write_shulker_tag(row, w, false);
+    write_snow_golem_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);

@@ -436,6 +436,10 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     {Goals::blaze_attack_can_use, nullptr, Goals::blaze_attack_start, Goals::blaze_attack_stop, Goals::blaze_attack_tick,
      Goals::kBlazeAttackState, nullptr},
     /* kGoalMoveTowardsRestriction */ {},
+    // (goals_attack.cpp: a snow golem's; what it throws, mob_snow_golem.cpp)
+    /* kGoalRangedAttack */
+    {Goals::ranged_can_use, Goals::ranged_can_continue, nullptr, Goals::ranged_stop, Goals::ranged_tick, Goals::kRangedState,
+     nullptr},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -451,6 +455,6 @@ static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt
               mobs::kGoalMoveThroughVillage == 32 && mobs::kGoalZombieAttackTurtleEgg == 33);
 static_assert(mobs::kGoalClimbOnTopOfPowderSnow == 34 && mobs::kGoalSilverfishWakeUpFriends == 35 &&
               mobs::kGoalSilverfishMergeWithStone == 36 && mobs::kGoalBlazeAttack == 37 &&
-              mobs::kGoalMoveTowardsRestriction == 38 && mobs::kGoalKinds == 39);
+              mobs::kGoalMoveTowardsRestriction == 38 && mobs::kGoalRangedAttack == 39 && mobs::kGoalKinds == 40);
 
 }  // namespace server

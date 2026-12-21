@@ -493,8 +493,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         wants = true;
     }
     // ...and Mob's own, of a monster: the sun on what burns in it; then what its class does behind its tick (a
-    // spider is at a wall or is not; a husk under water counts towards a zombie - and may be one now, and gone).
-    if (UNLIKELY(mind != nullptr) && UNLIKELY(mobs::kMobs[mobs::kMobOf[mind->type]].classes & mobs::kClassMonster)) {
+    // spider is at a wall or is not; a husk under water counts towards a zombie - and may be one now, and gone; a
+    // snow golem, which is no monster, melts and leaves snow).
+    if (UNLIKELY(mind != nullptr) &&
+        UNLIKELY(mobs::kMobs[mobs::kMobOf[mind->type]].classes & (mobs::kClassMonster | mobs::kClassSnowGolem))) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         wants |= mob_after(slot, row, *mind);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;

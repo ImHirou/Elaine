@@ -4029,7 +4029,8 @@ def golems_are_built(srv: Server):
     events = len(a.level_events)
     click(a, (8, -59, 6), 1, seq=1)
     changes = collect(a)
-    assert all(changes.get((8, y, 6)) == AIR for y in (-60, -59, -58)), changes
+    # (...and where the golem stands, from its first tick on, it leaves snow: SnowGolem.aiStep.)
+    assert all(changes.get((8, y, 6)) == AIR for y in (-59, -58)) and changes.get((8, -60, 6)) in (AIR, mc.BLOCK["kSnow"]), changes
     broke = sorted(e[1] for e in a.level_events[events:] if e[0] == 2001)
     assert broke == [(8, -60, 6), (8, -59, 6), (8, -58, 6)], a.level_events[events:]
     # (Where each is made - `spawned`, as add_entity said - not where it is by now: it falls from there,
@@ -4061,7 +4062,8 @@ def golems_are_built(srv: Server):
     put((4, -60, 12), "snow_block")
     put((5, -60, 12), "snow_block")
     changes = put((6, -60, 12), "carved_pumpkin")
-    assert all(changes.get((x, -60, 12)) == AIR for x in (4, 5, 6)), changes
+    assert all(changes.get((x, -60, 12)) in (AIR, mc.BLOCK["kSnow"]) for x in (4, 5, 6)), changes
+    assert sum(1 for x in (4, 5, 6) if changes.get((x, -60, 12)) == AIR) >= 2, changes
     assert len(golems("kSnowGolem")) == 2
 
 
@@ -4517,7 +4519,7 @@ def a_pumpkin_is_carved(srv: Server):
     put((8, -58, 10), "pumpkin")
     click(a, (8, -58, 10), 2, seq=4, cursor=(0.5, 0.5, 0.0))
     changes = collect(a)
-    assert all(changes.get((8, y, 10)) == AIR for y in (-60, -59, -58)), changes
+    assert all(changes.get((8, y, 10)) == AIR for y in (-59, -58)) and changes.get((8, -60, 10)) in (AIR, mc.BLOCK["kSnow"]), changes
     assert [e for e in a.entities.values() if e.type == mc.ENTITY_TYPE["kSnowGolem"]]
 
 
@@ -22628,6 +22630,122 @@ def a_blaze_falls_slowly_and_rises_to_whom_it_is_after(srv: Server):
 
 
 @test()
+def a_snow_golem_throws_snowballs_at_what_is_an_enemy(srv: Server):
+    """A snow golem is after what is an Enemy (its NearestAttackableTargetGoal: "target instanceof Enemy") - a zombie,
+    not a cow - and its RangedAttackGoal throws a snowball at it on its twenty-first tick and every twenty from there,
+    each the golem's and heard (SnowGolem.performRangedAttack). An operator is told its goals as registerGoals adds
+    them."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    golem = _mob(a, "kSnowGolem", f"summon snow_golem {x + 4} {y} {z} {{{NO_SPEED}}}")
+    _mob(a, "kCow", f"summon cow {x + 8} {y} {z} {{{NO_SPEED}}}")
+    after_the_cow = False
+    for _ in range(60):
+        step_game(a, 1)
+        after_the_cow = after_the_cow or "RangedAttackGoal" in _running(a, golem)
+    told = a.debug_values[(golem.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+    assert [(priority, name) for priority, _, name in told] == [
+        (1, "RangedAttackGoal"), (2, "WaterAvoidingRandomStrollGoal"), (3, "LookAtPlayerGoal"), (4, "RandomLookAroundGoal")], told
+    assert not after_the_cow
+    _mob(a, "kZombie", f"summon zombie {x + 9} {y} {z + 2} {{{NO_SPEED}}}")
+    marks, mark = len(a.sounds), len(a.entity_log)
+    began, throws = None, []
+    # (When it first looks for one is drawn: sixty-five ticks of its goal, however late that begins.)
+    for tick in range(1, 400):
+        if began is not None and tick - began > 65:
+            break
+        step_game(a, 1)
+        if began is None and "RangedAttackGoal" in _running(a, golem):
+            began = tick
+        for packet, eid, _ in a.entity_log[mark:]:
+            e = a.entities.get(eid)
+            if packet == "add_entity" and e is not None and e.type == mc.ENTITY_TYPE["kSnowball"]:
+                assert e.object_data == golem.id, e.object_data
+                throws.append(tick - began)
+        mark = len(a.entity_log)
+    assert began is not None and throws == [20, 40, 60], (began, throws)
+    assert [snd[0] for snd in a.sounds[marks:]].count(mc.SOUND["kEntitySnowGolemShoot"]) == len(throws)
+
+
+@test()
+def a_snow_golem_leaves_snow_and_its_pumpkin_to_shears(srv: Server):
+    """Where a snow golem stands it leaves snow - in each of the four cells a quarter of a block off its middle that is
+    air and where snow stays (SnowGolem.aiStep) -; shears take its pumpkin, once: a carved one drops at its eyes, it is
+    shown without (DATA_PUMPKIN_ID 0) and is so in its tag, "Pumpkin" - which a number whose low eight bits are nought
+    says too. Water hurts it, a point at a time."""
+    a = monster_start(srv)
+    snow = mc.BLOCK["kSnow"]
+    golem = _mob(a, "kSnowGolem", f'summon snow_golem 5.0 -60 5.0 {{{NO_SPEED},Tags:["w"]}}')
+    changes = step_game(a, 1)
+    # (...and the grass under it is snowy: GrassBlock's updateShape, of what is on it.)
+    snowy = mc.BLOCK["kGrassBlock"] - 1  # (snowy=true comes before the default snowy=false)
+    assert changes == {**{(x, -60, z): snow for x in (4, 5) for z in (4, 5)},
+                       **{(x, -61, z): snowy for x in (4, 5) for z in (4, 5)}}, changes
+    assert mc.SNOW_GOLEM_DATA["kPumpkin"] not in golem.data and _entity_tag(a, "@e[tag=w,limit=1]", "Pumpkin") == "1b"
+    marks = len(a.entity_sounds)
+    _use_on(a, golem, I["kShears"])
+    step_game(a, 2)
+    drops = [e for e in of_type(a, "kItem").values()]
+    assert [e.data[mc.ITEM_DATA["kItem"]][1][:2] for e in drops] == [(I["kCarvedPumpkin"], 1)], drops
+    # (At its eyes: getEyeHeight, the float 1.7 of its 1.9.)
+    assert drops[0].spawned[0] == (5.0, -60 + struct.unpack(">f", struct.pack(">f", 1.7))[0], 5.0), drops[0].spawned
+    assert golem.data[mc.SNOW_GOLEM_DATA["kPumpkin"]] == (mc.SERIALIZER["kByte"], 0), golem.data
+    assert _entity_tag(a, "@e[tag=w,limit=1]", "Pumpkin") == "0b"
+    assert [snd[:3] for snd in a.entity_sounds[marks:]] == [(mc.SOUND["kEntitySnowGolemShear"], 7, golem.id)], a.entity_sounds  # (players')
+    _use_on(a, golem, I["kShears"])
+    step_game(a, 2)
+    assert len(of_type(a, "kItem")) == 1
+    run_command(a, "kill @e[type=snow_golem]")
+    run_command(a, "kill @e[type=item]")
+    step_game(a, 22)
+    # What a tag says: "Pumpkin" is a byte's worth of a number (NumericTag.byteValue) - 256 none, 2.5 one.
+    for said, has in (("256", False), ("2.5f", True), ('"no"', True)):
+        e = _mob(a, "kSnowGolem", f'summon snow_golem 12.5 -60 4.5 {{{NO_SPEED},Pumpkin:{said},Tags:["t"]}}')
+        step_game(a, 1)
+        assert (mc.SNOW_GOLEM_DATA["kPumpkin"] in e.data) == (not has), (said, e.data)
+        assert _entity_tag(a, "@e[tag=t,limit=1]", "Pumpkin") == ("1b" if has else "0b"), said
+        run_command(a, "kill @e[tag=t]")
+        step_game(a, 22)
+    # In water: hurt, by a point (LivingEntity.aiStep: "isSensitiveToWater() && isInWaterOrRain()").
+    run_command(a, "fill 2 -61 12 4 -60 14 water")
+    wet = _mob(a, "kSnowGolem", f"summon snow_golem 3.5 -61 13.5 {{{NO_SPEED}}}")
+    step_game(a, 1)
+    assert wet.data.get(mc.DATA["kHealth"]) == (mc.SERIALIZER["kFloat"], 3.0), wet.data
+
+
+@test()
+def a_snow_golem_melts_in_a_desert():
+    """Where it is too warm a snow golem burns - a point every half a second (EnvironmentAttributes.SNOW_GOLEM_MELTS:
+    the desert says so, the plains do not). The world is made again a desert: a flat world's biome is its world.json's."""
+    world = tempfile.mkdtemp(prefix="world-desert-")
+    srv = None
+    try:
+        Server(EXE, world=world).stop()
+        with open(os.path.join(world, "world.json")) as f:
+            meta = json.load(f)
+        assert meta["generator"]["biome"] == "minecraft:plains", meta["generator"]
+        meta["generator"]["biome"] = "minecraft:desert"
+        for name in os.listdir(world):
+            path = os.path.join(world, name)
+            if name != "world.json":
+                shutil.rmtree(path) if os.path.isdir(path) else os.unlink(path)
+        with open(os.path.join(world, "world.json"), "w") as f:
+            json.dump(meta, f)
+        srv = Server(EXE, world=world)
+        a = wet_start(srv)
+        golem = _mob(a, "kSnowGolem", f"summon snow_golem {SPAWN[0] + 3} {SPAWN[1]} {SPAWN[2]} {{{NO_SPEED}}}")
+        health = []
+        for _ in range(21):
+            step_game(a, 1)
+            health.append(golem.data.get(mc.DATA["kHealth"], (0, 4.0))[1])
+        assert health == [3.0] * 10 + [2.0] * 10 + [1.0], health
+    finally:
+        if srv is not None:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
 def a_small_fireball_sets_fire_to_what_it_hits(srv: Server):
     """A small fireball flies faster every tick by its power - told with its velocity, the two in one bundle - and
     slower by the air (AbstractHurtingProjectile.tick). One a command made shows the fire charge it is (its tag was read:
@@ -22676,7 +22794,7 @@ def monsters_are_kept():
     """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
     charge and fuse, the bow a skeleton holds - and with it its bow goal -, a husk that is becoming a zombie and a
     skeleton a stray, a bogged that was shorn, how long an endermite has lived, whom a zombified piglin is angry at and
-    until when."""
+    until when - and a snow golem without its pumpkin."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -22704,11 +22822,12 @@ def monsters_are_kept():
         # after its first tick, here as in vanilla -; a bogged that was shorn.
         run_command(a, f'summon skeleton {hx + 5.5} -60 {hz + 1.5} {{NoAI:1b,PersistenceRequired:1b,StrayConversionTime:6000,Tags:["f"]}}')
         run_command(a, f'summon bogged {x - 3} {y} {z + 3} {{{NO_SPEED},PersistenceRequired:1b,sheared:1b,Tags:["g"]}}')
-        # ...an endermite that has lived a while (and lives on: nothing keeps it).
+        # ...an endermite that has lived a while (and lives on: nothing keeps it); a snow golem without its pumpkin.
         run_command(a, f'summon endermite {x - 3} {y} {z - 3} {{{NO_SPEED},Lifetime:100,Tags:["m"]}}')
         # ...a zombified piglin angry at somebody, until a tick of the game's.
         run_command(a, f'summon zombified_piglin {x - 3} {y} {z} {{{NO_SPEED},PersistenceRequired:1b,AngerTime:6000,'
                        'angry_at:[I;1,2,3,4],Tags:["p"]}')
+        run_command(a, f'summon snow_golem {x + 3} {y} {z - 3} {{{NO_SPEED},Pumpkin:0b,Tags:["w"]}}')
         step_game(a, 5)
         until = _entity_tag(a, "@e[tag=p,limit=1]", "anger_end_time")
         assert until.endswith("L") and until != "-1L", until
@@ -22747,6 +22866,9 @@ def monsters_are_kept():
         assert _entity_tag(c, "@e[tag=p,limit=1]", "angry_at") == "[I; 1, 2, 3, 4]"
         assert _entity_tag(c, "@e[tag=p,limit=1]", "anger_end_time") == until
         assert _entity_tag(c, "@e[tag=p,limit=1]", "DrownedConversionTime") == "-1"
+        (golem,) = of_type(c, "kSnowGolem").values()
+        assert golem.data[mc.SNOW_GOLEM_DATA["kPumpkin"]] == (mc.SERIALIZER["kByte"], 0), golem.data
+        assert _entity_tag(c, "@e[tag=w,limit=1]", "Pumpkin") == "0b"
         step_game(c, 3)
         told = c.debug_values[(skeleton.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
         assert (4, "RangedBowAttackGoal") in [(priority, name) for priority, _, name in told], told

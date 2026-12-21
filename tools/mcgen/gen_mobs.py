@@ -218,6 +218,10 @@ GOALS = {
                               "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
                               "digest": {ENTITY_ + "monster.Blaze$BlazeAttackGoal": "04403e0722b7"}},
     "MoveTowardsRestrictionGoal": {"left_out": "no mob has a home yet (isWithinHome answers yes, and canUse no)"},
+    # ---- a snow golem's (goals_attack.cpp; what it throws, server/mobs/mob_snow_golem.cpp)
+    "RangedAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
+                         "declares": {"canUse", "canContinueToUse", "stop", "requiresUpdateEveryTick", "tick"},
+                         "digest": {"RangedAttackGoal": "4a2272b100af"}},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -525,6 +529,36 @@ PORTED_MOBS = {
             "getColor": "ported", "get": "left out: a shulker's colour off a spawn egg's components",
             "applyImplicitComponents": "left out: a shulker's colour off a spawn egg's components",
             "applyImplicitComponent": "left out: a shulker's colour off a spawn egg's components",
+        },
+    },
+    # A snow golem (server/mobs/mob_snow_golem.cpp): it throws snowballs at what is an Enemy, leaves snow where it
+    # walks, melts where it is too warm and in water, and shears take its pumpkin off. (The game rule mob_griefing, which
+    # its aiStep asks before it lays snow: as it is made, on - there are no rules of griefing here yet.)
+    "SnowGolem": {
+        "class": ENTITY + "animal.golem.SnowGolem",
+        "ambient": "entity.snow_golem.ambient", "water_sensitive": True,
+        "goals": [
+            ("goal", 1, "RangedAttackGoal", "1.25d, 20, 10.0f", {"speed": 1.25, "interval": 20, "radius": 10.0}),
+            ("goal", 2, "WaterAvoidingRandomStrollGoal", "1, 1.0000001E-5f", {"speed": 1.0, "probability": 1.0000001e-05}),
+            ("goal", 3, "LookAtPlayerGoal", "Player.class, 6.0f", {"distance": 6.0}),
+            ("goal", 4, "RandomLookAroundGoal", "", {}),
+            # ("target -> target instanceof Enemy": `of`, the interface the class of whom it is after implements)
+            ("target", 1, "NearestAttackableTargetGoal", "Mob.class, 10, 1, 0, &SnowGolem.lambda$registerGoals$0",
+             {"target": "Mob", "must_see": True, "of": "Enemy"}),
+        ],
+        "lambdas": {
+            "lambda$registerGoals$0": "return target instanceof Enemy;",
+            "lambda$performRangedAttack$0": "projectile.shoot(xd, (yd + yo) - projectile.getY(), zd, 1.6f, "
+                                            "this.rangedAttackUncertainty(serverLevel));",
+            "lambda$shear$0": "this.spawnAtLocation(l, drop, this.getEyeHeight());",
+        },
+        "declares": {
+            "registerGoals": "ported", "createAttributes": "engine", "defineSynchedData": "ported",
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "isSensitiveToWater": "engine",
+            "aiStep": "ported", "performRangedAttack": "ported", "rangedAttackUncertainty": "ported", "mobInteract": "ported",
+            "shear": "ported",  # (of a hand: a dispenser's shears are not ported, for no mob - server/redstone/dispensers.cpp)
+            "readyForShearing": "ported", "hasPumpkin": "ported", "setPumpkin": "ported", "getAmbientSound": "engine",
+            "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getLeashOffset": "left out: leashes",
         },
     },
     "Monster": {
@@ -1460,6 +1494,7 @@ inline constexpr unsigned char kFloor[] = {
 
     # The entity types of a class, by id: whom a goal that names a class is after, avoids, or calls.
     chains = {t["name"].split(":", 1)[1]: t["class"] for t in game["entities"]["types"]}
+    interfaces = {t["name"].split(":", 1)[1]: set(t.get("interfaces", ())) for t in game["entities"]["types"]}
     type_runs: dict[tuple, tuple] = {}
     type_ids: list[int] = []
 
@@ -1500,6 +1535,21 @@ inline constexpr unsigned char kFloor[] = {
            for n in data.names if n.startswith("data/minecraft/dimension_type/")):
         die("a dimension type says gameplay/monsters_burn of itself: Game::monsters_burn asks the day alone")
 
+    # EnvironmentAttributes.SNOW_GOLEM_MELTS (SnowGolem.aiStep): false where nothing says otherwise; a dimension type
+    # says it of itself (dimension::Type::snow_golem_melts, gen.py), a biome overrides that - asked of the biome of the
+    # cell of four blocks the golem is in (no interpolator: getNoiseBiomeAtPosition). Every biome that says it says
+    # yes; no timeline says anything.
+    melts_key = "minecraft:gameplay/snow_golem_melts"
+    melt_biomes = []
+    for i, biome in enumerate(biome_names):
+        said = json.loads(data.zip.read(f"data/minecraft/worldgen/biome/{biome.split(':', 1)[1]}.json")).get("attributes", {})
+        if melts_key in said and said[melts_key] is not True:
+            die(f"biome {biome}: gameplay/snow_golem_melts is {said[melts_key]!r} - Game::snow_golem_melts knows biomes that say yes")
+        if said.get(melts_key):
+            melt_biomes.append(i)
+    if not melt_biomes or any(melts_key.encode() in data.zip.read(n) for n in data.names if n.startswith("data/minecraft/timeline/")):
+        die("gameplay/snow_golem_melts: no biome says it, or a timeline does - read EnvironmentAttributeSystem again")
+
     def row_of(t: dict, prio: int, cls: str, params: dict) -> str:
         """A goal as a GoalRow: what its constructor was given, by kind."""
         short = t["name"].split(":", 1)[1]
@@ -1516,7 +1566,7 @@ inline constexpr unsigned char kFloor[] = {
         melee = "MeleeAttackGoal" in kind.get("digest", {})
         targets = "target.NearestAttackableTargetGoal" in kind.get("digest", {})
         if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "BreedGoal", "FollowParentGoal", "FleeSunGoal",
-                   "RangedBowAttackGoal") or melee:
+                   "RangedBowAttackGoal", "RangedAttackGoal") or melee:
             speed = params["speed"]
         if cls == "LookAtPlayerGoal":
             # LookAtPlayerGoal(mob, lookAtType, lookDistance, probability = 0.02f, onlyHorizontal = false)
@@ -1533,7 +1583,14 @@ inline constexpr unsigned char kFloor[] = {
             if params["target"] == "Player":
                 opts.append("kOptPlayers")
             else:
-                type_first, type_count = type_list(of_class(params["target"], t["name"]))
+                members = of_class(params["target"], t["name"])
+                # A selector that asks no more than what the class of the other implements ("target instanceof Enemy"):
+                # the types of the class that do, by what the jar says each type implements (gamedata `interfaces`).
+                if "of" in params:
+                    members = [name for name in members if params["of"] in interfaces[name]]
+                    if not members:
+                        die(f"{t['name']}: no entity type is a {params['target']} that implements {params['of']}")
+                type_first, type_count = type_list(members)
             n = params.get("interval", 10)
             opts += ["kOptMustSee"] * bool(params["must_see"]) + ["kOptMustReach"] * bool(params.get("must_reach"))
         if base == "HurtByTargetGoal":
@@ -1552,7 +1609,9 @@ inline constexpr unsigned char kFloor[] = {
             f[0], speed, speed2 = params["distance"], params["walk"], params["sprint"]
         if cls == "LeapAtTargetGoal":
             f[0] = params["yd"]
-        if cls == "RangedBowAttackGoal":
+        if cls in ("RangedBowAttackGoal", "RangedAttackGoal"):
+            # (RangedAttackGoal(mob, speedModifier, attackInterval, attackRadius): its least and its most interval are
+            # the one it is given.)
             n, f[0] = params["interval"], params["radius"]
         if "selector" in params:
             opts.append(SELECTORS[params["selector"]])
@@ -1740,6 +1799,9 @@ inline constexpr unsigned short kNoAngerFromWindCharge[] = {""" + ", ".join(str(
 // EnvironmentAttributes.MONSTERS_BURN, of the timeline `day`: the sun burns what Mob.burnUndead asks about from
 // kBurnFrom of a day of 24000 ticks, round its end, until kBurnUntil.
 inline constexpr int kBurnFrom = """ + str(burn_from) + """, kBurnUntil = """ + str(burn_until) + """;
+// EnvironmentAttributes.SNOW_GOLEM_MELTS of a biome: where it says yes, by worldgen/biome's id (the dimension's own
+// is dimension::Type::snow_golem_melts, which a biome overrides; none says no).
+inline constexpr unsigned short kSnowGolemMeltsBiomes[] = {""" + ", ".join(str(b) for b in melt_biomes) + """};
 // EntityTypeTags.CANNOT_BE_AGE_LOCKED: the types a golden dandelion does nothing to (AgeableMob.canUseGoldenDandelion).
 inline constexpr unsigned short kCannotBeAgeLocked[] = {""" + ", ".join(str(t) for t in unlockable) + """};
 // Which registry a type's model variant is of (Cow.DATA_VARIANT_ID ...): the three hold a cold, a temperate and a

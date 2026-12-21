@@ -634,6 +634,14 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         hurt_and_break(pi, hand, 1);  // (gameEvent SHEAR: nothing listens)
         return Used::kSuccess;
     }
+    // ---- SnowGolem.mobInteract: shears take its pumpkin - while it has one ("readyForShearing: hasPumpkin()"; else
+    // nothing: it asks no class above it)
+    if (mob.classes & mobs::kClassSnowGolem) {
+        if (item != it::kShears || ents_.monster(row, entity::cold::kSheared)) return Used::kPass;
+        shear_snow_golem(row, held);
+        hurt_and_break(pi, hand, 1);  // (gameEvent SHEAR: nothing listens)
+        return Used::kSuccess;
+    }
     // ---- Sheep.mobInteract: shears
     if ((mob.classes & mobs::kClassSheep) && item == it::kShears) {
         const entity::Cold* c = ents_.cold(row);

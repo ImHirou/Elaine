@@ -361,7 +361,9 @@ bool Game::think_at_rest(u32 slot) {
     }
     // What a monster's class does before and behind its tick is done of one that stands too: the light it
     // stands in, a creeper's fuse, the sun (mob_before, mob_after).
-    const bool monster = (mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes & mobs::kClassMonster) != 0;
+    const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes;
+    const bool monster = (classes & mobs::kClassMonster) != 0;
+    const bool after = (classes & (mobs::kClassMonster | mobs::kClassSnowGolem)) != 0;  // (a snow golem's: its snow)
     u32 at = row;
     if (UNLIKELY(monster) && !mob_before(slot, at, m)) return false;
     ambient_sound(at, m);
@@ -387,7 +389,7 @@ bool Game::think_at_rest(u32 slot) {
         return false;
     }
     // (What the sun does to one that stands - it is set alight - wakes it for its next tick; this one is over.)
-    if (UNLIKELY(monster) && !wakes) mob_after(slot, t.row, m);
+    if (UNLIKELY(after) && !wakes) mob_after(slot, t.row, m);
     return wakes;
 }
 

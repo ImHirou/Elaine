@@ -314,6 +314,8 @@ u32 monster_data(u32 type, u16 monster) {
         if (monster & cold::kBabyZombie) mask |= bit_of(ed::zoglin::kBaby);
     } else if (classes & mobs::kClassBlaze) {
         if (monster & cold::kCharged) mask |= bit_of(ed::blaze::kFlags);
+    } else if (classes & mobs::kClassSnowGolem) {
+        if (monster & cold::kSheared) mask |= bit_of(ed::snow_golem::kPumpkin);
     }
     return mask;
 }
@@ -468,10 +470,11 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             }
             // A monster's own, by its class (their accessors begin where Mob's end): a zombie that is a baby, or
             // shakes; a creeper's swelling - 1 or -1 -, charge and fuse; a spider at a wall; a skeleton that shakes; a
-            // bogged that is shorn; a zoglin that is a baby.
+            // bogged that is shorn; a zoglin that is a baby; a snow golem's pumpkin.
             if (const mobs::ClassMask classes = classes_of(s_.type[e]);
                 UNLIKELY(classes & (mobs::kClassZombie | mobs::kClassCreeper | mobs::kClassSpider | mobs::kClassSkeleton |
-                                    mobs::kClassBogged | mobs::kClassZoglin | mobs::kClassEnderman | mobs::kClassBlaze))) {
+                                    mobs::kClassBogged | mobs::kClassZoglin | mobs::kClassEnderman | mobs::kClassBlaze |
+                                    mobs::kClassSnowGolem))) {
                 if (classes & mobs::kClassZombie) {
                     if (mask & bit_of(ed::zombie::kBaby))
                         p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
@@ -506,6 +509,9 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 } else if (classes & mobs::kClassBlaze) {  // Blaze.DATA_FLAGS_ID: 1 charged
                     if (mask & bit_of(ed::blaze::kFlags))
                         p = cb::put_entity_byte(p, ed::blaze::kFlags, (c->monster & cold::kCharged) ? 1 : 0);
+                } else if (classes & mobs::kClassSnowGolem) {  // SnowGolem.DATA_PUMPKIN_ID: 16 with its pumpkin, 0 without
+                    if (mask & bit_of(ed::snow_golem::kPumpkin))
+                        p = cb::put_entity_byte(p, ed::snow_golem::kPumpkin, (c->monster & cold::kSheared) ? 0 : 16);
                 } else if (mask & bit_of(ed::zoglin::kBaby)) {
                     p = cb::put_entity_bool(p, ed::zoglin::kBaby, (c->monster & cold::kBabyZombie) != 0);
                 }

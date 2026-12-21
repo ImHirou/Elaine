@@ -57,6 +57,9 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             from three blocks, hit by an arrow, in water (elsewhere: the trail, the puff); the block it carries -
             shown, kept, left as silk touch takes it; twenty-five among dirt (how many take a block up) and by day
             (how many put one down, that none goes before its six-hundredth tick, and one under a roof not at all).
+  golem     a snow golem: its goals; beside a cow (it is after none) and a zombie (the ticks of its snowballs from the
+            start of its RangedAttackGoal, each heard); the snow it leaves where it stands; shears (the pumpkin that
+            drops, shown and in its tag, once); what a tag's "Pumpkin" says; its health in water, tick by tick.
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -131,7 +134,7 @@ ASKERS = {
     "MoveTowardsTargetGoal": {"reach": 1, "target": True},      # moveTo(x, y, z, speed): createPath(x, y, z, 1)
 }
 START, GOAL = (2, 0, 8), (11, 0, 8)
-PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end"}
+PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem"}
 MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA, mc.ZOMBIE_DATA, mc.SPIDER_DATA
 ENDERMAN_DATA = mc.ENDERMAN_DATA
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
@@ -2028,6 +2031,119 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             facts[f"tick {tick}"] = st and (st["pos"][1], st["vel"][1])
         out.append(("a blaze below B", facts))
         zombified_piglins()
+
+        begin("creative", time=1000)
+        lock.console("difficulty peaceful")
+        return out
+
+    def golem_part() -> list:
+        """A snow golem, step by step: (name, {fact: value}). When it looks for whom it is after is drawn: compared
+        are the ticks from the start of its RangedAttackGoal."""
+        out = []
+        STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        (sx, sy, sz), (gx, gy, gz) = w(START), w(GOAL)
+
+        def begin(mode: str, at: tuple = GOAL, time: int = 18000) -> None:
+            """A plot with nothing on it, B where a step wants it, by night unless it says."""
+            away()
+            clear_plot()
+            lock.console(f"time set {time}")
+            x, y, z = w(at)
+            lock.console(f"tp {name_b} {x + 0.5!r} {y} {z + 0.5!r}")
+            lock.console(f"gamemode {mode} {name_b}")
+            b.give(36, None)
+            b.select(0)
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            b.absorb()
+
+        def flag(eid: int, ids: dict, key: str):
+            return a.data.get(eid, {}).get(ids[key])
+
+        def goals(eid: int) -> list:
+            return [(priority, name) for priority, _, name in a.values.get((eid, GOALS)) or []]
+
+        lock.console("difficulty normal")
+        lock.console("weather clear")
+        lock.run(40)
+        PUMPKIN = mc.SNOW_GOLEM_DATA["kPumpkin"]
+        begin("creative")
+        eid, tag = summon_even("snow_golem", sx + 0.5, float(sy), sz + 0.5, STILL)
+        lock.run(4)
+        a.absorb()
+        out.append(("a snow golem", {"goals": goals(eid), "shown": flag(eid, mc.SNOW_GOLEM_DATA, "kPumpkin"),
+                                     "its tag": of_tag(tag, "Pumpkin")}))
+        # ---- what it is after is an Enemy: a cow it lets be; a zombie it throws at - once in twenty ticks from the
+        # twenty-first of its RangedAttackGoal, each snowball its own and heard (when it looks for one is drawn:
+        # compared are the ticks from the goal's start)
+        begin("creative")
+        eid, tag = summon_even("snow_golem", sx + 0.5, float(sy), sz + 0.5, STILL)
+        summon_even("cow", sx + 5.5, float(sy), sz + 0.5, STILL)
+        cow_goal = False
+        for _ in range(60):
+            lock.run(1)
+            a.absorb()
+            cow_goal = cow_goal or "RangedAttackGoal" in running(eid)
+        summon_even("zombie", sx + 6.5, float(sy), sz + 2.5, STILL)
+        known, heard = len(a.added), len(a.sounds)
+        began, throws = None, []
+        # (...for a hundred and five ticks of its goal: when that begins is drawn.)
+        for tick in range(1, 300):
+            lock.run(1)
+            a.absorb()
+            if began is None and "RangedAttackGoal" in running(eid):
+                began = tick
+            for e, kind in zip(a.added[known:], a.kinds[known:]):
+                if kind == TYPE["kSnowball"]:
+                    throws.append(tick - (began or tick))
+            known = len(a.added)
+            if began is not None and tick - began >= 105:
+                break
+        out.append(("a snow golem, a cow and a zombie", {
+            "after the cow": cow_goal, "after the zombie": began is not None, "throws, in ticks of its goal": throws,
+            "heard": sum(1 for sound in a.sounds[heard:] if sound == mc.SOUND["kEntitySnowGolemShoot"])}))
+        # ---- where it stands it leaves snow: in the four cells a quarter of a block off its middle
+        begin("creative")
+        eid, tag = summon_even("snow_golem", float(sx), float(sy), float(sz), STILL)
+        lock.run(3)
+        a.absorb()
+        out.append(("a snow golem leaves snow", {f"{dx} {dz}": a.block(sx + dx, sy, sz + dz) == mc.BLOCK["kSnow"]
+                                                 for dx in (-1, 0, 1) for dz in (-1, 0, 1)}))
+        # ---- shears take its pumpkin, once: a carved one drops, it is shown without, and is so in its tag
+        begin("creative")
+        eid, tag = summon_even("snow_golem", gx - 1.5, float(gy), gz + 0.5, STILL)
+        known, heard = len(a.added), len(a.sounds)
+        use_on(eid, "kShears")
+        lock.run(2)
+        a.absorb()
+        facts = {"drops": items_of(known), "shown": flag(eid, mc.SNOW_GOLEM_DATA, "kPumpkin"), "its tag": of_tag(tag, "Pumpkin"),
+                 "heard": mc.SOUND["kEntitySnowGolemShear"] in a.sounds[heard:]}
+        known = len(a.added)
+        use_on(eid, "kShears")
+        lock.run(2)
+        a.absorb()
+        facts["again"] = items_of(known)
+        out.append(("a snow golem and shears", facts))
+        # ---- what a tag says of its pumpkin: a number whose low eight bits are nought is none (NumericTag.byteValue)
+        begin("creative")
+        facts = {}
+        for i, said in enumerate(("0b", "1b", "256", "2.5f", "-0.5d", '"no"')):
+            eid, tag = summon_even("snow_golem", sx + 0.5 + 2 * i, float(sy), sz + 0.5, STILL + f",Pumpkin:{said}")
+            lock.run(1)
+            a.absorb()
+            facts[said] = (a.data.get(eid, {}).get(PUMPKIN), of_tag(tag, "Pumpkin"))
+        out.append(("a snow golem's Pumpkin in a tag", facts))
+        # ---- water hurts it: its health, tick by tick
+        begin("creative")
+        lock.console(f"fill {at((START[0] - 1, -1, START[2] - 1))} {at((START[0] + 1, -1, START[2] + 1))} minecraft:stone")
+        lock.console(f"fill {at((START[0] - 1, 0, START[2] - 1))} {at((START[0] + 1, 1, START[2] + 1))} minecraft:water")
+        eid, tag = summon_even("snow_golem", sx + 0.5, float(sy), sz + 0.5, STILL)
+        facts = {}
+        for tick in range(1, 25):
+            lock.run(1)
+            facts[f"tick {tick}"] = of_tag(tag, "Health")
+        out.append(("a snow golem in water", facts))
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
         return out
@@ -2953,6 +3069,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         fought = fight_part()
         for name, facts in fought:
             print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
+    golems = []
+    if not only & PARTS or "golem" in only:
+        golems = golem_part()
+        for name, facts in golems:
+            print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
     ended = []
     if not only & PARTS or "end" in only:
         ended = end_part()
@@ -3004,7 +3125,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.sync()
     lock.close()
     json.dump({"plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
-               "fight": fought, "brain": thought, "end": ended},
+               "fight": fought, "brain": thought, "end": ended, "golem": golems},
               open(out_path, "w"))
     print(f"{len(recorded)} scenarios, {sum(1 for s in recorded if s.get('path'))} with a path, {len(walked)} walks -> {out_path}")
 
@@ -3032,7 +3153,7 @@ def _normalise(rec: dict) -> dict[str, list]:
     # What runs when: a fact a row. A place is the plot's own on either server (the bots stand on the same block).
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
-    for part in ("breed", "farm", "fight", "brain", "end"):
+    for part in ("breed", "farm", "fight", "brain", "end", "golem"):
         for name, facts in rec.get(part, []):
             out[f"{part}: {name}"] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     if rec.get("idle"):

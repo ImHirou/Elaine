@@ -8,6 +8,7 @@
 //   AvoidEntityGoal                   it runs from the nearest of a class it sees within reach
 //   LeapAtTargetGoal                  from two to four blocks off, on the ground, it jumps at its target
 //   RangedBowAttackGoal               it draws on what it sees, shoots, and circles it
+//   RangedAttackGoal                  it walks to within reach of what it sees and throws, once an interval (a snow golem)
 //   RestrictSunGoal                   by day, bareheaded, its paths end where the sky begins
 //   FleeSunGoal                       alight under the sky by day, it runs for a place in the dark
 // docs/conventions/mob-ai.md has the rules: a draw is made in the form vanilla makes it and as often, and where
@@ -65,6 +66,11 @@ struct BowState {
     i32 see_time;               // seeTime
     bool clockwise, backwards;  // strafingClockwise, strafingBackwards
 };
+struct RangedState {
+    u64 target;        // target: whom canUse last found it after (an entity handle), kept while its way is walked
+    i32 attack_time1;  // attackTime + 1: -1 as it is made
+    i32 see_time;      // seeTime
+};
 struct FleeSunState {
     double wanted[3];
 };
@@ -89,6 +95,7 @@ const u16 Goals::kAvoidState = sizeof(AvoidState);
 const u16 Goals::kLeapState = sizeof(LeapState);
 const u16 Goals::kBowState = sizeof(BowState);
 const u16 Goals::kFleeSunState = sizeof(FleeSunState);
+const u16 Goals::kRangedState = sizeof(RangedState);
 
 // ---------------------------------------------------------------------------- MeleeAttackGoal
 
@@ -393,6 +400,67 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
             const ItemStack& main = g.equipment(t.row, item::equip::kMainhand);
             g.mob_start_using(t.row, t.mind, !main.empty() && main.item() == gen::item::kBow ? 0 : 1);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------- RangedAttackGoal
+
+// "LivingEntity target = mob.getTarget(); if (target == null || !target.isAlive()) return false; this.target = target"
+bool Goals::ranged_can_use(T& t, const Row&, void* state) {
+    const u32 target = t.g.target_of(t.row, t.mind);
+    if (target == kNone) return false;
+    static_cast<RangedState*>(state)->target = t.g.ents_.handle(target);
+    return true;
+}
+
+// "canUse() || target.isAlive() && !mob.getNavigation().isDone()": the one it was after, while it walks on.
+bool Goals::ranged_can_continue(T& t, const Row& row, void* state) {
+    if (ranged_can_use(t, row, state)) return true;
+    const u64 handle = static_cast<const RangedState*>(state)->target;
+    const u32 target = handle ? t.g.ents_.resolve(handle) : kNone;
+    return target != kNone && !t.g.dead_or_dying(target) && !t.mind.nav.done();
+}
+
+void Goals::ranged_stop(T&, const Row&, void* state) {
+    RangedState& s = *static_cast<RangedState*>(state);
+    s.target = 0;
+    s.see_time = 0;
+    s.attack_time1 = 0;  // attackTime = -1
+}
+
+void Goals::ranged_tick(T& t, const Row& row, void* state) {
+    RangedState& s = *static_cast<RangedState*>(state);
+    Game& g = t.g;
+    const u32 target = s.target ? g.ents_.resolve(s.target) : kNone;
+    if (target == kNone) return;
+    const double tx = g.ents_.x[target], ty = g.ents_.y[target], tz = g.ents_.z[target];
+    const double far = distance_sqr(t.self, tx, ty, tz);
+    const bool sees = g.sees(t, target);
+    s.see_time = sees ? s.see_time + 1 : 0;
+    const float radius = row.f[0];
+    if (far > static_cast<double>(radius * radius) || s.see_time < 5)  // attackRadiusSqr
+        // "mob.getNavigation().moveTo(target, speedModifier)": a reach of one.
+        ai::nav_move_to_entity(t.mind, t.self, t.env, block_of(g.ents_, target), 1, row.speed);
+    else
+        ai::nav_stop(t.mind.nav, t.env.pool);
+    ai::set_look_at(t.mind, tx, ty + static_cast<double>(g.size_of(target).eyes), tz, 30.0f, 30.0f);
+    // attackIntervalMin and attackIntervalMax: the one interval the four-argument constructor is given
+    const i32 least = static_cast<i32>(row.n), most = static_cast<i32>(row.n);
+    const i32 attack_time = s.attack_time1 - 1 - 1;  // "--attackTime"
+    s.attack_time1 = attack_time + 1;
+    if (attack_time == 0) {
+        if (!sees) return;
+        const float dist = static_cast<float>(std::sqrt(far)) / radius;
+        const float power = dist < 0.1f ? 0.1f : (dist > 1.0f ? 1.0f : dist);  // Mth.clamp(dist, 0.1f, 1.0f)
+        g.snow_golem_throw(t, target, power);
+        if (t.row == kNone) return;
+        s.attack_time1 =
+            proto::floor_int(static_cast<double>(dist * static_cast<float>(most - least) + static_cast<float>(least))) + 1;
+    } else if (attack_time < 0) {
+        // Mth.lerp(Math.sqrt(targetDistSqr) / (double)attackRadius, (double)attackIntervalMin, (double)attackIntervalMax)
+        const double delta = std::sqrt(far) / static_cast<double>(radius);
+        s.attack_time1 =
+            proto::floor_int(static_cast<double>(least) + delta * (static_cast<double>(most) - static_cast<double>(least))) + 1;
     }
 }
 

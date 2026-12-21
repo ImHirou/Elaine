@@ -1243,6 +1243,12 @@ class Game {
     void fireball_hit_entity(u32 slot, u32 victim);
     void fireball_hit_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
     void set_mob_item(u32 row, u32 slot, ItemStack stack);
+    // ---- a snow golem (server/mobs/mob_snow_golem.cpp)
+    void snow_golem_throw(MobTick& t, u32 target, float power);
+    bool snow_golem_melts(u32 row) const;
+    void snow_golem_step(u32 slot, u32 row);
+    void shear_snow_golem(u32 row, const ItemStack& tool);
+    void write_snow_golem_tag(u32 row, nbt::Writer& w, bool all) const;
     phys::Kind kind_of(u32 slot, u32 row) const;
     // How many there are of each entity type in the two grids the living are found in: whom nobody is after is
     // not looked for.

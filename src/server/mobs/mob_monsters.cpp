@@ -236,7 +236,8 @@ bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
 // ...and behind it. Mob.aiStep: "if (is(EntityTypeTags.BURN_IN_DAYLIGHT)) burnUndead()"; Spider.tick:
 // "setClimbing(horizontalCollision)", as this tick's move left that; Zombie.tick: "if (convertsInWater())
 // drowningTracker.tick()", of a husk, its eyes in water as this tick last found them (a zombie's own is not: it
-// would make a drowned); Endermite.aiStep: its life (mob_mites.cpp); a silverfish that went into a stone is discarded.
+// would make a drowned); Endermite.aiStep: its life (mob_mites.cpp); a silverfish that went into a stone is discarded;
+// SnowGolem.aiStep - which is no monster's, and has its water and its own behind Mob's all the same.
 // True: its next tick reads something this one did not - it is not at rest. (A husk that became a zombie is gone:
 // whoever called asks for its slot again.)
 bool Game::mob_after(u32 slot, u32 row, ai::Mind& m) {
@@ -257,6 +258,8 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m) {
     if (UNLIKELY(type.classes & mobs::kClassSilverfish) && own<SilverfishOwn>(m, mobs::kClassSilverfish).merged &&
         ents_.by_slot(slot) != kNone)
         remove_entity(slot);
+    // SnowGolem.aiStep, behind Mob's: it melts, and leaves snow (mob_snow_golem.cpp).
+    if (UNLIKELY(type.classes & mobs::kClassSnowGolem) && (row = ents_.by_slot(slot)) != kNone) snow_golem_step(slot, row);
     return false;
 }
 

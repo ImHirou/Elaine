@@ -1567,10 +1567,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_byte("IsChickenJockey", 0);
         w.put_int("EggLayTime", egg_time(row));
     }
-    write_armadillo_tag(row, w, true);  // ---- Armadillo: its state, its scute
-    write_shulker_tag(row, w, true);    // ---- Shulker: its face, how far it is open, its colour
-    write_monster_tag(row, w, true);    // ---- Zombie, Creeper
-    if (is_item) {                      // ---- ItemEntity
+    write_armadillo_tag(row, w, true);   // ---- Armadillo: its state, its scute
+    write_shulker_tag(row, w, true);     // ---- Shulker: its face, how far it is open, its colour
+    write_snow_golem_tag(row, w, true);  // ---- SnowGolem: its pumpkin
+    write_monster_tag(row, w, true);     // ---- Zombie, Creeper
+    if (is_item) {                       // ---- ItemEntity
         const u32 k = item_of_slot_[slot];
         const u64 age = std::min<u64>(entity_tick_ - item_age_from_[k], 32766);
         const u64 delay = item_pickup_[k] == kNever        ? record::kNeverPickUp
