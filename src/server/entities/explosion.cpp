@@ -18,7 +18,6 @@
 //     only thrown;
 //   * a player's own velocity is not kept, so its knock-back is the client's alone;
 //   * blocks that give experience when blown up by a player's TNT give none (who lit a TNT is not kept);
-//   * the wind charge's block triggers beyond what opens: a button, a bell.
 // (Its fire - Explosion.fire: a respawn anchor's - is server/blocks/fire.cpp's, explosion_fire.)
 #include <algorithm>
 #include <bit>
@@ -336,7 +335,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     for (const world::BlockAt at : blown_) {
         const BlockPos pos{at.x, at.y, at.z};
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
-        if (!kind.breaks) {  // TRIGGER_BLOCK: what opens is opened and shut (a button, a bell would answer too - neither is here)
+        if (!kind.breaks) {  // TRIGGER_BLOCK: what opens is opened and shut, a button pressed, a bell rung, a candle put out
             explosion_hit(state, pos);
             continue;
         }

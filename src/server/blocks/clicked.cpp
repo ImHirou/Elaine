@@ -9,8 +9,8 @@
 //   RedStoneOreBlock (interact, attack, stepOn, useItemOn, randomTick), LightBlock.useWithoutItem
 //
 // What is NOT here:
-//   * the composter as a container (WorldlyContainerHolder): it waits for hoppers - as its signal for a
-//     comparator does, and the anchor's, and the portal frame's;
+//   * the composter as a container (WorldlyContainerHolder): it waits for hoppers (what a comparator reads of
+//     the composter, the anchor and the portal frame is Game::analog_output_signal, server/redstone/diodes.cpp);
 //   * an anchor that works (EnvironmentAttributes.RESPAWN_ANCHOR_WORKS, the nether's): it blows up there too, as in
 //     the overworld and the end (mcgen stops if the overworld's changes) - where it would be a place to come back to;
 //   * experience of a redstone ore that is mined; statistics.

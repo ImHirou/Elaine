@@ -1445,8 +1445,8 @@ PORTED_ITEMS = {
     # server plays) - and the bucket is empty then (server/blocks/block_actions.cpp). The other three are BlockItem's:
     # what a container item may hold, what an item entity leaves when it is destroyed, the client's tooltip.
     "SolidBucketItem": ("kSolidBucket", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "useOn"}),
-    # useOn: the egg on a block (server/items/spawn_eggs.cpp). use: thrown into the air or at water far
-    # away - not ported yet (world::clip is there for it). shouldPrintOpWarning: the client's tooltip.
+    # useOn: the egg on a block (server/items/spawn_eggs.cpp). use: in the liquid its holder looks at, by
+    # world::clip (spawn_eggs.cpp, SpawnEggItem.use). shouldPrintOpWarning: the client's tooltip.
     "SpawnEggItem": ("kSpawnEgg", {"useOn", "use", "shouldPrintOpWarning"}),
     # useOn: copper waxed (server/items/transformers.cpp; the table is HoneycombItem.WAXABLES). What it
     # does to a sign is the sign's (SignApplicator: server/blocks/signs.cpp).
@@ -1460,6 +1460,11 @@ PORTED_ITEMS = {
     "MapItem": ("kMap", {"inventoryTick", "onCraftedPostProcess", "useOn"}),
     # use: a map of where its holder stands (Game::use_empty_map).
     "EmptyMapItem": ("kEmptyMap", {"use"}),
+    # interactLivingEntity: what the item does to something that lives, asked by the entity's handler for the item in
+    # the hand (server/mobs/interact.cpp, Game::interact_on) - a name tag names it (name_with_tag), a dye dyes a sheep
+    # (dye_sheep; what a dye does to a sign is the sign's, SignApplicator). No kind of their own: nothing else asks.
+    "NameTagItem": ("kPlain", {"interactLivingEntity"}),
+    "DyeItem": ("kPlain", {"interactLivingEntity"}),
     # use: its block is placed on the water its holder looks at - a source, nothing wet above (the lily pad,
     # frogspawn). useOn: nothing ("PASS"): it is not placed against a block.
     "PlaceOnWaterBlockItem": ("kPlaceOnWater", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "use",

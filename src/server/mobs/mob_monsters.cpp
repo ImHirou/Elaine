@@ -32,7 +32,7 @@
 //   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
 //     the decay of what its blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule
 //     mob_explosion_drop_decay lets one in `radius` of a block's drops be);
-//   * a spider's jockey and the effect one is made with on hard;
+//   * a spider's jockey (the effect a group is made with on hard is here: Game::finalize_monster);
 //   * the game rules mob_griefing and universal_anger: as they are made.
 #include <algorithm>
 #include <cmath>

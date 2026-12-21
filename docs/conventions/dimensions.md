@@ -6,7 +6,8 @@ to a place that is in another dimension - **and so does an entity, and both by a
 the end's, an end gateway). **A command reaches into every dimension** (step 7): whom it names may be anywhere,
 and `execute in` makes any of the three its level. A
 player is in the dimension its file says, a newcomer in the one the world's spawn is in, and the nether and the end
-have no terrain of their own - they are what an import brought, over nothing. This file is what the three are built to. Build it in the order of "The order to build it in", and
+have the terrain of their own generators (`generate-nether-and-end`; a world from before that, or an import, keeps
+what it had, over nothing). This file is what the three are built to. Build it in the order of "The order to build it in", and
 keep the file true as the work changes it - the names of things that do not exist yet (a `Traveller` that is an
 entity, `Pull`...) are proposals, the rules are not. What is built is marked **(built)** where it is described, with
 the file it is in; what was built otherwise than first written here says so, and why.
@@ -394,8 +395,9 @@ is put.
   (`go_through_gateway`, `arrive_here` for the same game: `locals_`, placed by the loop as arrivals are).
 - `ServerLevel.globalLevelEvent` (the end portal that opens) is told to the other games' players where each
   stands: `Tell::kLevelEvent`.
-- **Left out**: a gateway that has no exit yet and stands in the end (it makes one of the end's terrain, which
-  is not generated here); the world border as anything but its default; an import's portals, which the index
+- **Left out**: a gateway that has no exit yet and stands in the end (vanilla finds an island of the end's
+  terrain for it and builds a gateway back there - `findOrCreateValidTeleportPos`, `spawnGatewayPortal` - which is
+  not ported: such a gateway takes nothing); the world border as anything but its default; an import's portals, which the index
   learns as their chunks are first read (`index_portals`) - until then a portal that leads there builds a new
   one.
 - **The list of who is online has one order for every game** (built: `Player::listed_ns`, `RosterWord::listed_ns`

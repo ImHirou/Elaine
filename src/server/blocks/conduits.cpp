@@ -13,7 +13,8 @@
 // gone further - and takes four points of magic every look, heard to. Whom it hunts is what a client is told of
 // it (its update tag: `Target`), and what it saves.
 //
-// What is NOT here: rain (isInWaterOrRain: it rains on nothing yet); its particles (the client's own, animationTick).
+// What is NOT here: rain (isInWaterOrRain: only the water is asked - Game::raining_at is not); its particles (the client's own,
+// animationTick).
 #include "server/game.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP

@@ -100,7 +100,7 @@ def enchantments(vanilla) -> list:
 
 # What being placeable does not say of a block entity type: (state, or None for the computed one; what is missing).
 BLOCK_ENTITY_NOTES = {
-    "dispenser": ("part", "Shoots arrows, snowballs and eggs, primes TNT, fills an empty bucket; other special items fail with a click."),
+    "dispenser": ("part", "Shoots arrows, snowballs and eggs, primes TNT, fills an empty bucket, lights with flint and steel, places a shulker box; other special items fail with a click."),
 }
 
 
@@ -207,7 +207,6 @@ ITEM_CLASSES = {
     "FoodOnAStickItem": ("todo", "Nothing is ridden yet."),
     "BundleItem": ("todo", "Nothing goes in or out yet."),
     "CushionItem": ("todo", "Places no cushion yet."),
-    "DyeItem": ("part", "Dyes a sign, not a sheep yet."),
     "MobBucketItem": ("todo", "Is not emptied yet."),
     "ItemFrameItem": ("todo", "No item frames yet."),
     "HangingEntityItem": ("todo", "No paintings yet."),
@@ -231,7 +230,6 @@ ITEM_CLASSES = {
     "WritableBookItem": ("todo", "Is not written in yet."),
     "WrittenBookItem": ("todo", "Does not open yet."),
     "LeadItem": ("todo", "Leashes nothing yet."),
-    "NameTagItem": ("todo", "Names nothing yet."),
     "KnowledgeBookItem": ("todo", "No recipe book yet."),
     "DebugStickItem": ("todo", "Changes no block yet."),
     "InstrumentItem": ("todo", "Is not played yet."),
@@ -449,7 +447,7 @@ AREAS: list = [
          ("Crossbow", "todo", "The crossbow is not there yet."),
          ("Trident", "todo", "The trident is not there yet."),
          ("Splash and lingering potions", "todo", "Potions cannot be thrown yet."),
-         ("Fireballs and wind charges", "todo", "Neither flies yet."),
+         ("Fireballs and wind charges", "part", "A blaze's small fireball flies, burns and lights a fire where it hits; a ghast's fireball, the wither's skulls and wind charges do not fly yet."),
          ("Fireworks", "todo", "Fireworks are not there yet."),
          ("Bottle o' enchanting and fishing rod", "todo", "Neither is there yet."),
      ])]),

@@ -18,8 +18,9 @@
 //   * what else flies (potions, fire charges, wind charges, fireworks, bottles o' enchanting), boats and
 //     minecarts: there are no such entities. (A pearl is no ProjectileItem: it is dropped, as in vanilla.)
 //   * a full bucket, bone meal, a spawn egg, an armor stand, armor put on who stands before
-//     it, shears, a carved pumpkin, a head, a shulker box, glowstone, a glass bottle, a brush, honeycomb, a
-//     potion of water: each is a behaviour of its own that is not ported yet. Which items have one is the
+//     it, shears, a carved pumpkin, a head, glowstone, a glass bottle, a brush, honeycomb, a potion of
+//     water: each is a behaviour of its own that is not ported yet. (A shulker box is:
+//     ShulkerBoxDispenseBehavior, below - dispense_shulker_box.) Which items have one is the
 //     jar's (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial).
 #include <algorithm>
 #include <iterator>

@@ -7,9 +7,10 @@
 // names an entry of the registry data/minecraft/block_transformer/ - a list of transforms, each a
 // state provider, a sound and a particle. The tables are generated from those files (gen_game.py,
 // block_transforms; world::block_transform reads them): every rule of the axe is "this block becomes that one with its
-// properties", and that is all the code below can run. The hoe and the shovel are not ported (they
-// have no transforms here), and a rule whose result is a block the server cannot simulate - a
-// bulb, a lightning rod, a golem statue - does nothing. A door's transforms say that the new
+// properties" - or, the hoe's, "a block of this tag with air on it becomes this state" - and that is
+// all the code below can run: the axe, the hoe and the shovel (gen_game.PORTED_TRANSFORMERS). A rule
+// whose result is a block the server cannot simulate (none is, today: gen_game.block_transforms keeps
+// such a rule with nothing to become) does nothing. A door's transforms say that the new
 // state is not to be asked of its neighbours first (update_from_neighbors: false - it would be
 // made the other half's old block again): the half that was clicked is set, and the other
 // half takes after it (DoorBlock.updateShape).
