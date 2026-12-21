@@ -119,9 +119,13 @@ inline constexpr u32 kOnFire = 0, kShiftKeyDown = 1, kSprinting = 3, kSwimming =
 
 inline constexpr u8 kMainHandLeft = 0, kMainHandRight = 1;  // HumanoidArm ids; right is Avatar.DEFAULT_MAIN_HAND
 
-// Store::shot_flags, of an arrow: AbstractArrow.FLAG_CRIT and FLAG_NOPHYSICS as ID_FLAGS has them, and IN_GROUND.
+// Store::shot_flags, of an arrow: AbstractArrow.FLAG_CRIT and FLAG_NOPHYSICS as ID_FLAGS has them, and IN_GROUND; of a
+// small fireball, whether its item was set.
 namespace shot {
 inline constexpr u8 kCritical = 1, kNoPhysics = 2, kInGround = 4;
+// A small fireball's Fireball.DATA_ITEM_STACK was set (setItem: by a tag it was read from) - and is no longer the
+// default its viewers know; one a blaze shot never was.
+inline constexpr u8 kItemSet = 8;
 inline constexpr i32 kNoColor = -1;  // Arrow.NO_EFFECT_COLOR: ID_EFFECT_COLOR of an arrow that carries no potion
 }  // namespace shot
 
@@ -157,9 +161,9 @@ inline constexpr u16 kSleeping = 16384;       // LivingEntity.SLEEPING_POS_ID is
 // a zombie or a skeleton that is becoming another (ConversionTracker.isConverting: DATA_DROWNED_CONVERSION_ID,
 // DATA_STRAY_CONVERSION_ID - a client shakes it); a bogged that is shorn (Bogged.DATA_SHEARED); an enderman that is
 // after somebody (Enderman.DATA_CREEPY: its jaw is open) and one that was stared at (DATA_STARED_AT: a client that is
-// told both plays the stare).
+// told both plays the stare); a blaze that is charged (Blaze.DATA_FLAGS_ID's bit 1: its client shows it burning).
 inline constexpr u16 kAggressive = 1, kBabyZombie = 2, kBreaksDoors = 4, kPowered = 8, kIgnited = 16, kSwelling = 32,
-                     kClimbing = 64, kConverting = 128, kSheared = 256, kCreepy = 512, kStaredAt = 1024;
+                     kClimbing = 64, kConverting = 128, kSheared = 256, kCreepy = 512, kStaredAt = 1024, kCharged = 2048;
 }  // namespace cold
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
 inline constexpr i32 kFullAir = INT32_MIN;
@@ -196,6 +200,9 @@ struct Cold {
     i16 fire = 0;
     u16 bits = 0;
     u8 posed = 0;  // which of the six poses a tag set (bit = index)
+    // AbstractHurtingProjectile.accelerationPower, of a small fireball that is not as it is made (a tag said so, or it
+    // was deflected): what it speeds up by a tick, and what its viewers are told behind its velocity.
+    double power = 0.1;
 };
 
 class Store {

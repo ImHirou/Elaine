@@ -1808,6 +1808,64 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         made = new_of("kSilverfish", known)
         out.append(("an infested block is broken", {"out": len(made), "at": [tuple(a.mobs[e][1]) for e in made],
                                                     "in a puff": [(e, 20) in a.events[events:] for e in made]}))
+
+        # ================================================================ a blaze
+        begin("creative")
+        eid, tag = summon_even("blaze", sx + 0.5, float(sy), sz + 0.5)
+        lock.run(4)
+        a.absorb()
+        out.append(("a blaze", {"goals": goals(eid)}))
+        # ---- one that B hurt burns, shoots three small fireballs a third of a second apart, rests, and burns again
+        # (Blaze$BlazeAttackGoal). (Where they fly is the spread's draw, and how far below B it may stay is drawn too:
+        # compared are the ticks, the count, and that a blaze's fireball shows no item of its own.)
+        begin("survival")
+        lock.console(f"effect give {name_b} minecraft:resistance 1000 4 true")
+        lock.console(f"effect give {name_b} minecraft:fire_resistance 1000 0 true")
+        lock.sync()
+        eid, tag = summon_even("blaze", sx + 0.5, float(sy), sz + 0.5, HURT + STILL)
+        known, heard = len(a.added), len(a.level_events)
+        charged, was, shots, items = [], 0, [], []
+        for tick in range(1, 200):
+            lock.run(1)
+            a.absorb()
+            now = (flag(eid, mc.BLAZE_DATA, "kFlags") or 0) & 1
+            if now != was:
+                charged.append((tick, now))
+                was = now
+            for e, kind in zip(a.added[known:], a.kinds[known:]):
+                if kind == TYPE["kSmallFireball"]:
+                    shots.append(tick)
+                    items.append(mc.FIREBALL_DATA["kItemStack"] in a.data.get(e, {}))
+            known = len(a.added)
+        out.append(("a blaze that was hurt", {"charged (tick, 1) and not (tick, 0)": charged, "fireballs in ticks": shots,
+                                              "an item shown": items,
+                                              "heard shooting": sum(1 for kind, _, _ in a.level_events[heard:] if kind == 1018)}))
+        # ---- in the air it falls slowly: as each of its ticks begins it keeps six tenths of how fast it fell (Blaze.aiStep)
+        begin("creative")
+        eid, tag = summon_even("blaze", sx + 0.5, float(sy + 8), sz + 0.5, STILL)
+        facts = {}
+        for tick in range(1, 16):
+            lock.run(1)
+            st = asked(tag)
+            a.absorb()
+            facts[f"tick {tick}"] = st and (st["pos"][1], st["vel"][1], st["ground"])
+        out.append(("a blaze in the air", facts))
+        # ---- one below B rises towards B (Blaze.customServerAiStep: how far below it may stay is drawn - from half a
+        # block to seven and a half; B's eyes are ten above its own, and twenty ticks of rising leave them eight)
+        begin("survival")
+        lock.console(f"effect give {name_b} minecraft:resistance 1000 4 true")
+        lock.console(f"effect give {name_b} minecraft:fire_resistance 1000 0 true")
+        lock.console(f"setblock {at((GOAL[0], 9, GOAL[2]))} minecraft:stone")
+        lock.console(f"tp {name_b} {gx + 0.5!r} {gy + 10} {gz + 0.5!r}")
+        lock.sync()
+        eid, tag = summon_even("blaze", sx + 0.5, float(sy), sz + 0.5, HURT + STILL)
+        facts = {}
+        for tick in range(1, 21):
+            lock.run(1)
+            st = asked(tag)
+            a.absorb()
+            facts[f"tick {tick}"] = st and (st["pos"][1], st["vel"][1])
+        out.append(("a blaze below B", facts))
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
         return out

@@ -3217,6 +3217,7 @@ ENTITY_DATA_CLASSES = [
     ("bogged", "net.minecraft.world.entity.monster.skeleton.Bogged", "mob"),
     ("enderman", "net.minecraft.world.entity.monster.Enderman", "mob"),
     ("shulker", "net.minecraft.world.entity.monster.Shulker", "mob"),
+    ("blaze", "net.minecraft.world.entity.monster.Blaze", "mob"),
     # The mobs that think with a Brain.
     ("armadillo", "net.minecraft.world.entity.animal.armadillo.Armadillo", "ageable_mob"),
     ("zoglin", "net.minecraft.world.entity.monster.Zoglin", "mob"),
@@ -3225,11 +3226,14 @@ ENTITY_DATA_CLASSES = [
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),
     ("abstract_arrow", "net.minecraft.world.entity.projectile.arrow.AbstractArrow", "entity"),
     ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
+    # (AbstractHurtingProjectile, between Projectile and it, defines nothing.)
+    ("fireball", "net.minecraft.world.entity.projectile.hurtingprojectile.Fireball", "entity"),
 ]
 ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
                     "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",
                     "net.minecraft.world.entity.animal.cow.AbstractCow", "net.minecraft.world.entity.monster.Monster",
-                    "net.minecraft.world.entity.monster.skeleton.AbstractSkeleton"]
+                    "net.minecraft.world.entity.monster.skeleton.AbstractSkeleton",
+                    "net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile"]
 # Entity.isPickable - what a look, and what flies, can hit (Entity.canBeHitByProjectile): the classes that say,
 # as of the version the port was written against, and what each says. A class that appears here or goes stops
 # the generator: read it. (An armor stand that is a marker and a player that is a spectator are not: the game

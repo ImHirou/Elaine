@@ -905,6 +905,17 @@ struct SetEntityMotion {
     u8* encode(u8* p) const { return put_lp_vec3(put_varint(p, static_cast<u32>(id)), vx, vy, vz); }
 };
 
+// projectile_power (ClientboundProjectilePowerPacket): what an AbstractHurtingProjectile speeds up by a tick - its
+// accelerationPower, which a client moves it with between updates. ServerEntity sends it behind every velocity of
+// one, the two in a bundle.
+struct ProjectilePower {
+    static constexpr u32 kId = ids::play::cb::kProjectilePower;
+    i32 id;
+    double power;
+    usize bound() const { return 5 + 8; }
+    u8* encode(u8* p) const { return put_f64(put_varint(p, static_cast<u32>(id)), power); }
+};
+
 // set_entity_data: entries [u8 accessor][VarInt serializer][value], closed by 0xFF. The writers
 // below cover the value types the server sets itself; `entries` is their concatenation.
 inline constexpr usize kEntityDataEntryMax = 1 + 1 + 5;

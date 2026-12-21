@@ -173,12 +173,15 @@ MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorS
 #   getDefaultGravity: 0.03 of what is thrown, 0.05 of an arrow     getAirDrag: 0.99 of both
 #   AbstractArrow.isPushedByFluid: not while it is in the ground - and then it has no base tick to look at a fluid
 #   AbstractArrow.move, push: one in the ground falls when something else moves it, and is not pushed
-SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet"}
+SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball"}
 SHOT_DECLARES = {
     "AbstractArrow": {"getAirDrag", "getDefaultGravity", "isPushedByFluid", "move", "push"},
     "ThrowableProjectile": {"getAirDrag", "getDefaultGravity"},
     # (Its tick is its own - it steers, and falls only when it is after nobody: server/mob_shulker.cpp.)
     "ShulkerBullet": {"getDefaultGravity", "getSoundSource"},
+    # (Its fire goes out unheard - "playEntityOnFireExtinguishedSound() {}" - and its tick is its own: AbstractHurtingProjectile's,
+    # phys::hurting_*.)
+    "Fireball": {"playEntityOnFireExtinguishedSound"},
 }
 # The attributes a living entity's tick reads (LivingEntity.getAttributeValue in travel, move and what they
 # call): src/phys takes them as values, of the entity's own instances. The methods that read them are among
@@ -262,11 +265,11 @@ SOUND_AS_ENTITY = {"Rabbit"}
 EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
 FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the fluid methods, and move as LivingEntity does)
 # Classes that move in a way of their own - by one of the methods above, or by writing their
-# velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop, Blaze
-# and the wither fall slowly, a bat hangs, a vex passes through walls, a spider climbs what it
-# runs into). Their types are left where they are put, as before there was physics.
+# velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop, the wither
+# falls slowly, a bat hangs, a vex passes through walls, a spider climbs what it runs into).
+# Their types are left where they are put, as before there was physics.
 OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Camel", "Creaking", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
-                "SulfurCube", "AbstractFish", "Blaze", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss",
+                "SulfurCube", "AbstractFish", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss",
                 "Strider", "Turtle", "Player"}
 # ...and the one that climbs what it runs into, which is ported with its mind (gen_mobs.PORTED_MOBS: Spider).
 # Spider.onClimbable answers by a flag of its own - "setClimbing(horizontalCollision)" at the end of its tick - where
@@ -280,6 +283,12 @@ WALL_CLIMBERS = {"Spider"}
 # chicken's walks off a drop and down stairs (mob_probe.py walks() -> tests/unit/data/walks.bin), and its fall tick
 # by tick on both servers (mob_probe.py, the part `farm`).
 FALL_KEPT = {"Chicken": 0.6}
+# ...and the one whose line is at the head of its aiStep, before LivingEntity's - which it is ported with
+# (gen_mobs.PORTED_MOBS: Blaze). Blaze.aiStep: "if (!onGround() && getDeltaMovement().y < 0.0)
+# setDeltaMovement(getDeltaMovement().multiply(1.0, 0.6, 1.0))", then super.aiStep(): the fall the last tick left, as
+# the base tick left it, is cut before the velocity under 0.003 is dropped and before it thinks (a blaze rises
+# towards whom it is after: Game::blaze_step). Its fall is compared tick by tick (mob_probe.py, the part `fight`).
+FALL_KEPT_FIRST = {"Blaze": 0.6}
 # ...and the one that has no way at all, which is ported with its mind (gen_mobs.PORTED_MOBS: Shulker): its
 # getDeltaMovement answers Vec3.ZERO and its setDeltaMovement does nothing, so whatever would move it - its travel, a
 # blow, a current, a fall - moves it nowhere; its setPos puts it in the middle of a block; its makeBoundingBox is by
@@ -688,7 +697,8 @@ struct Shape {
         # Entity.getFluidJumpThreshold: (double) eyeHeight >= 0.4 ? 0.4 : 0.0 - Breeze's: its eye height
         threshold = float(eye) if set(chain) & EYE_HIGH_JUMP_THRESHOLD else (0.4 if float(eye) >= 0.4 else 0.0)
         control = next((MOVE_CONTROL[c] for c in chain if c in MOVE_CONTROL), (0.0, 0.0))
-        kept = next((FALL_KEPT[c] for c in chain if c in FALL_KEPT), 1.0)
+        kept = (next((FALL_KEPT[c] for c in chain if c in FALL_KEPT), 1.0),
+                next((FALL_KEPT_FIRST[c] for c in chain if c in FALL_KEPT_FIRST), 1.0))
         climber = bool(set(chain) & WALL_CLIMBERS)
         stays = bool(set(chain) & NEVER_MOVES)
         splash = next((SPLASH[c] for c in chain if c in SPLASH), "kSplashGeneric")
@@ -722,6 +732,7 @@ struct Shape {
     double control_in_water;    // ...while it is in water (a frog floats up)
     double control_off_ground;  // ...while it is not on the ground (a drowned sinks, and falls faster)
     double fall_kept;      // what its aiStep leaves of the speed it falls with, a tick (a chicken: 0.6); 1: all of it
+    double fall_kept_first;  // ...and what the head of its aiStep leaves, before LivingEntity's (a blaze: 0.6)
     bool wall_climber;     // a Spider: it climbs what it ran into (its own onClimbable), and no cobweb holds it
     bool never_moves;      // a Shulker: it has no velocity (getDeltaMovement is nought), and is where it is put
     // ---- what is heard of it
@@ -734,7 +745,7 @@ struct Shape {
         name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays = rows[i]
         o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
-                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept)}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {splash}, {source}}},  "
+                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     # PowderSnowBlock.canEntityWalkOnPowderSnow: the types of #powder_snow_walkable_mobs.
     with zipfile.ZipFile(jar_for(version, client=False)) as z:

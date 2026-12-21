@@ -1265,6 +1265,31 @@ Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], F
     return shot_base_tick(w, k, m, b);
 }
 
+void hurting_begin(World& w, const Kind& k, Motion& m, Body& b, double power, Flight& f) {
+    // applyInertia, in water as of its last base tick: faster along the way it goes by its power, then the drag.
+    double way[3] = {m.vel[0], m.vel[1], m.vel[2]};
+    normalize(way);  // Vec3.normalize
+    const double inertia = static_cast<double>(b.in_water ? 0.8f : 0.95f);
+    for (u32 a = 0; a < 3; ++a) m.vel[a] = (m.vel[a] + way[a] * power) * inertia;
+    look_around(w, k, m);  // (for the velocity it moves by: the power has added to it)
+    look_along(w, m, m.vel, f);
+}
+
+void hurting_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]) {
+    // rotateTowardsMovement, of a velocity that is anything at all: turned the way it goes - "(float) (Mth.atan2(z, x) *
+    // 57.2957763671875) + 90.0f" and "(float) (Mth.atan2(horizontalDistance, y) * 57.2957763671875) - 90.0f" - then a
+    // fifth of the way there from where it was turned as the tick began (xRotO, yRotO: where it is turned still).
+    if (m.vel[0] * m.vel[0] + m.vel[1] * m.vel[1] + m.vel[2] * m.vel[2] != 0.0) {
+        const double sd = std::sqrt(m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2]);
+        float to[2] = {rot[0], rot[1]};
+        set_rot(to, static_cast<float>(mth_atan2(m.vel[2], m.vel[0]) * kDegrees) + 90.0f,
+                static_cast<float>(mth_atan2(sd, m.vel[1]) * kDegrees) - 90.0f);
+        set_rot(rot, lerp_rotation(rot[0], to[0]), lerp_rotation(rot[1], to[1]));
+    }
+    m.pos[0] = at[0], m.pos[1] = at[1], m.pos[2] = at[2];
+    apply_effects_from_blocks(w, k, m, b, from);
+}
+
 ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flight& f, float (*random_float)(void*), void* rng) {
     look_around(w, kArrow, m);
     const double movement[3] = {m.vel[0], m.vel[1], m.vel[2]};
@@ -1565,6 +1590,10 @@ Fate living_begin(World& w, const Kind& k, Motion& m, Body& b) {
     // the look at the fluids just now found them (what follows looks again, where it has moved to).
     if (UNLIKELY(!w.open) && in_wall(w, k, m, b)) b.hurts |= kHurtInWall;
     if (UNLIKELY(b.eyes_in_water)) b.hurts |= kEyesInWater;
+    // Blaze.aiStep, before LivingEntity's: "if (!onGround() && getDeltaMovement().y < 0.0)
+    // setDeltaMovement(getDeltaMovement().multiply(1.0, 0.6, 1.0))" - of the fall its last tick and this base tick left.
+    if (UNLIKELY(k.fall_kept_first != 1.0) && !b.on_ground && m.vel[1] < 0.0)
+        m.vel[0] = m.vel[0] * 1.0, m.vel[1] = m.vel[1] * k.fall_kept_first, m.vel[2] = m.vel[2] * 1.0;
     // LivingEntity.aiStep: what is left of a velocity under 0.003 a tick is dropped.
     if (std::fabs(m.vel[0]) < 0.003) m.vel[0] = 0;
     if (std::fabs(m.vel[2]) < 0.003) m.vel[2] = 0;
@@ -1733,6 +1762,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.control_in_water = how.control_in_water;
     k.control_off_ground = how.control_off_ground;
     k.fall_kept = how.fall_kept;
+    k.fall_kept_first = how.fall_kept_first;
     k.wall_climber = how.wall_climber;
     k.never_moves = how.never_moves;
     k.friction_modifier = v.friction_modifier;

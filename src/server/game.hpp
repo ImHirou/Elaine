@@ -806,7 +806,7 @@ class Game {
 
     // ---- what flies (server/projectiles.cpp): an arrow, and what is thrown
     // Projectile's kinds here, by entity type (shot_kind): the classes whose tick this server runs.
-    enum : u8 { kNoShot, kShotArrow, kShotSpectral, kShotSnowball, kShotEgg, kShotPearl, kShotBullet };
+    enum : u8 { kNoShot, kShotArrow, kShotSpectral, kShotSnowball, kShotEgg, kShotPearl, kShotBullet, kShotSmallFireball };
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     // What a Projectile has beyond its row of the entity table - where the stack it is shown as (a snowball) or
@@ -1225,6 +1225,14 @@ class Game {
     // InfestedBlock.infestedStateByHost of a host, hostStateByInfested of what is infested; kAir: it is not one.
     static world::BlockState infested_by_host(world::BlockState host);
     static world::BlockState host_by_infested(world::BlockState infested);
+    // ---- a blaze, and what it shoots (server/mob_blaze.cpp)
+    void blaze_step(MobTick& t);
+    void set_charged(u32 row, bool charged);
+    void shoot_small_fireball(MobTick& t, const double direction[3]);
+    double fireball_power(u32 row) const;
+    void tick_fireball(u32 slot, u32 row);
+    void fireball_hit_entity(u32 slot, u32 victim);
+    void fireball_hit_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
     void set_mob_item(u32 row, u32 slot, ItemStack stack);
     phys::Kind kind_of(u32 slot, u32 row) const;
     // How many there are of each entity type in the two grids the living are found in: whom nobody is after is
@@ -1717,8 +1725,9 @@ class Game {
         world::BlockState falling = 0;  // a falling block's state, the ticks it has fallen, whether it drops
         bool has_falling = false, drop_item = true, cancel_drop = false;
         i32 falling_time = 0;
-        // What flies. Projectile's: Owner, LeftOwner, HasBeenShot; what is thrown has its Item in `item`; an
-        // arrow's: item (in `item` too), weapon, inGround, crit, shake, life, pickup, damage, inBlockState.
+        // What flies. Projectile's: Owner, LeftOwner, HasBeenShot; what is thrown has its Item in `item`, and so has
+        // a fireball (its acceleration_power is cold); an arrow's: item (in `item` too), weapon, inGround, crit, shake,
+        // life, pickup, damage, inBlockState.
         bool shot_has_owner = false, shot_left_owner = false, shot_has_been_shot = false;
         Uuid shot_owner{};
         bool arrow_in_ground = false, arrow_crit = false, arrow_has_block = false;

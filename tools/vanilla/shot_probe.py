@@ -61,11 +61,11 @@ MOVES = {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_po
 LOGGED = MOVES | {"add_entity", "remove_entities", "set_entity_data", "entity_event", "take_item_entity", "swing_animation",
                   "damage_event", "hurt_animation", "sound", "level_event", "cooldown", "set_health", "player_position",
                   "container_set_slot", "container_set_content", "game_event", "update_mob_effect", "remove_mob_effect",
-                  "block_update", "section_blocks_update", "disconnect"}
+                  "block_update", "section_blocks_update", "disconnect", "projectile_power"}
 # The entities a recording is about, by type: what flies, who throws, and what is hit.
 KINDS = {mc.ENTITY_TYPE[k]: label for k, label in (
     ("kArrow", "arrow"), ("kSpectralArrow", "spectral"), ("kSnowball", "ball"), ("kEgg", "egg"), ("kEnderPearl", "pearl"),
-    ("kPig", "pig"), ("kItem", "item"), ("kPlayer", "player"), ("kTnt", "tnt"))}
+    ("kPig", "pig"), ("kItem", "item"), ("kPlayer", "player"), ("kTnt", "tnt"), ("kSmallFireball", "fireball"))}
 ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
 EAST = -90.0    # the yaw of who looks east
 
@@ -180,6 +180,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("a snowball that nothing pulls down flies on", lambda: summon("snowball", 0, 2, 2, "Motion:[0.0d,0.0d,0.2d],NoGravity:1b"),
          run=12)
     step("...and is taken away", clear)
+    # (A small fireball: faster every tick by its power, slower by the air - AbstractHurtingProjectile.tick.)
+    step("a small fireball south: it speeds up", lambda: summon("small_fireball", 0, 2, 2, "Motion:[0.0d,0.0d,0.1d]"), run=12)
+    step("one of half the power", lambda: (clear(), summon("small_fireball", 0, 2, 2, "Motion:[0.0d,0.0d,0.1d],acceleration_power:0.05d")),
+         run=12)
+    step("one that falls: a fire where it lands", lambda: (clear(), summon("small_fireball", 0, 1.5, 3, "Motion:[0.0d,-0.2d,0.0d]")),
+         run=8)
+    step("a small fireball at a pig: alight, and five of its ten", lambda: (
+        lock.console(f"setblock {block(0, 0, 3)} minecraft:air"),
+        summon("pig", 0, 0, 5, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'),
+        summon("small_fireball", 0, 0.4, 2, "Motion:[0.0d,0.0d,0.3d]")), run=6)
+    step("...and both are taken away", clear)
 
     # ---- thrown by B: a creative player first.
     section[0] = "throw"
@@ -479,6 +490,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 last.append(("told", f"{names[eid]} health " + ("(drawn)" if drawn else f"{health:g}")))
                 continue
             where = "" if drawn else f" at {told_at(e.pos)} turned {e.yaw:g} {e.pitch:g} moving {e.velocity!r}"
+            if e.power is not None:     # (a fireball's: ClientboundProjectilePowerPacket, bundled with its velocity)
+                where += f" power {e.power!r}"
             last.append(("told", f"{names[eid]}{where} data {_data(e.data)}"))
         if drawn:
             # Of two things in the air, which lands first is drawn: their entity events in one order.

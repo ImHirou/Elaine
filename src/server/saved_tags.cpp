@@ -1600,6 +1600,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         if (shot.has_owner) put_uuid(w, "Owner", shot.owner_uuid);
         if (shot.left_owner) w.put_byte("LeftOwner", 1);
         w.put_byte("HasBeenShot", shot.has_been_shot);
+        if (shot.kind == kShotSmallFireball)
+            w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
         if (shot.kind == kShotBullet) {
             write_bullet_tag(slot, w);
         } else if (!arrow_kind(shot.kind)) {

@@ -22331,6 +22331,126 @@ def a_silverfish_with_nothing_to_do_goes_into_stone(srv: Server):
 
 
 @test()
+def a_blaze_charges_and_shoots_three_fireballs(srv: Server):
+    """A blaze after somebody it sees, farther off than two blocks, burns for three seconds (shown: Blaze.DATA_FLAGS_ID),
+    shoots three fireballs a third of a second apart - each heard (level event 1018), the blaze's, flying the way it
+    aimed at a tenth of a block a tick, and of an item nobody is told - and rests for five seconds before it burns again
+    (Blaze$BlazeAttackGoal). An operator is told its goals as Blaze.registerGoals adds them, the one that never runs
+    without a home among them."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    blaze = _mob(a, "kBlaze", f"summon blaze {x + 8} {y} {z} {{{NO_SPEED}}}")
+    step_game(a, 3)
+    told = a.debug_values[(blaze.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+    assert [(priority, name) for priority, _, name in told] == [
+        (4, "BlazeAttackGoal"), (5, "MoveTowardsRestrictionGoal"), (7, "WaterAvoidingRandomStrollGoal"),
+        (8, "LookAtPlayerGoal"), (8, "RandomLookAroundGoal")], told
+    run_command(a, "kill @e[type=blaze]")
+    step_game(a, 22)
+
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 1000 4 true")
+    run_command(a, "effect give @s fire_resistance 1000 0 true")
+    blaze = _mob(a, "kBlaze", f"summon blaze {x + 8} {y} {z} {{{NO_SPEED},{_hurt_by('Alice')}}}")
+    charged = lambda: blaze.data.get(mc.BLAZE_DATA["kFlags"], (0, 0))[1] & 1
+    a.level_events.clear()
+    mark, ons, offs, shots, was = len(a.entity_log), [], [], [], 0
+    for tick in range(1, 179):
+        step_game(a, 1)
+        if charged() != was:
+            (ons if charged() else offs).append(tick)
+            was = charged()
+        for packet, eid, _ in a.entity_log[mark:]:
+            e = a.entities.get(eid)
+            if packet == "add_entity" and e is not None and e.type == mc.ENTITY_TYPE["kSmallFireball"]:
+                shots.append((tick, e))
+        mark = len(a.entity_log)
+    # (Charged with its first tick; the shots on its 61st, 67th and 73rd; at rest from its 79th, a hundred ticks.)
+    assert ons == [1] and offs == [79] and [tick for tick, _ in shots] == [61, 67, 73], (ons, offs, shots)
+    for _, e in shots:
+        speed = math.hypot(*e.spawned[1])
+        assert e.object_data == blaze.id and abs(speed - 0.1) < 0.002 and e.spawned[1][0] < 0, (e.object_data, e.spawned)
+        assert mc.FIREBALL_DATA["kItemStack"] not in e.data, e.data
+    # (Where it is: it may have risen - after whose eyes are above its own by more than it drew.)
+    heard = [pos for kind, pos, _, _ in a.level_events if kind == 1018]
+    assert [(bx, bz) for bx, _, bz in heard] == [(math.floor(x + 8), math.floor(z))] * 3, a.level_events
+    step_game(a, 1)
+    assert charged(), "it burns again a hundred ticks after it rested"
+
+
+@test()
+def a_blaze_falls_slowly_and_rises_to_whom_it_is_after(srv: Server):
+    """A blaze in the air falls - but keeps six tenths of the speed it fell with as each of its ticks begins (Blaze.aiStep),
+    and so no faster than a fifth of a block a tick, where anything else falls three times as fast. One below whom it is
+    after rises towards them (Blaze.customServerAiStep)."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    fx, fz = math.floor(x), math.floor(z)
+    _mob(a, "kBlaze", f'summon blaze {x + 4} {y + 12} {z} {{{NO_SPEED},Tags:["f"]}}')
+    _mob(a, "kZombie", f'summon zombie {x - 4} {y + 12} {z} {{{NO_SPEED},Tags:["z"]}}')
+    step_game(a, 12)
+    fall = lambda tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Motion[1]").rstrip("d"))
+    # (Its steady fall: v = (0.6 v - 0.08) * 0.98, a tick - one that is not cut goes on to 3.9.)
+    assert abs(fall("f") + 0.19) < 0.005 and fall("z") < -0.6, (fall("f"), fall("z"))
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    run_command(a, f"setblock {fx} -51 {fz} stone")
+    run_command(a, f"tp @s {x} -50 {z}")
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 1000 4 true")
+    run_command(a, "effect give @s fire_resistance 1000 0 true")
+    _mob(a, "kBlaze", f'summon blaze {x + 4} {y} {z} {{{NO_SPEED},{_hurt_by("Alice")},Tags:["r"]}}')
+    step_game(a, 20)
+    height = float(_entity_tag(a, "@e[tag=r,limit=1]", "Pos[1]").rstrip("d"))
+    assert height > y + 1.5, height
+
+
+@test()
+def a_small_fireball_sets_fire_to_what_it_hits(srv: Server):
+    """A small fireball flies faster every tick by its power - told with its velocity, the two in one bundle - and
+    slower by the air (AbstractHurtingProjectile.tick). One a command made shows the fire charge it is (its tag was read:
+    Fireball.setItem). What it hits is alight for five seconds and five points the worse for it (SmallFireball.onHitEntity);
+    where it hits a block, a fire is lit on the face it came to (onHitBlock); and it is gone."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    fx, fz = math.floor(x), math.floor(z)
+    flying = _mob(a, "kSmallFireball", f'summon small_fireball {x + 2} {y + 6} {z} {{Motion:[0.0d,0.0d,0.05d],Tags:["l"]}}')
+    assert flying.data[mc.FIREBALL_DATA["kItemStack"]][1][0] == I["kFireCharge"], flying.data
+    assert _entity_tag(a, "@e[tag=l,limit=1]", "acceleration_power") == "0.1d"
+    mark = len(a.entity_log)
+    step_game(a, 12)
+    told = [(packet, details) for packet, eid, details in a.entity_log[mark:] if eid in (None, flying.id)]
+    motion = next(i for i, (packet, _) in enumerate(told) if packet == "set_entity_motion")
+    assert [packet for packet, _ in told[motion - 1:motion + 3]] == [
+        "bundle_delimiter", "set_entity_motion", "projectile_power", "bundle_delimiter"], told
+    assert told[motion + 1][1] == 0.1 and told[motion][1][2] > 0.1, told
+    run_command(a, "kill @e[type=small_fireball]")
+    step_game(a, 2)
+
+    # On a pig: it burns, and has five of its ten points. (It comes from the side: one that falls onto it from where its
+    # first ticks leave it inside the pig's box, grown by the margin, would go through - AABB.clip, as vanilla's.)
+    run_command(a, f'summon pig {x - 3} {y} {z + 4} {{NoAI:1b,Tags:["p"]}}')
+    shot = _mob(a, "kSmallFireball", f"summon small_fireball {x - 6} {y + 0.2} {z + 4} {{Motion:[0.3d,0.0d,0.0d]}}")
+    for _ in range(10):
+        step_game(a, 1)
+        if shot.id not in of_type(a, "kSmallFireball"):
+            break
+    assert shot.id not in of_type(a, "kSmallFireball")
+    assert _entity_tag(a, "@e[tag=p,limit=1]", "Health") == "5.0f"
+    assert int(_entity_tag(a, "@e[tag=p,limit=1]", "Fire").rstrip("s")) > 90
+
+    # On the ground: a fire on top of the block it hit.
+    ground = _mob(a, "kSmallFireball", f"summon small_fireball {fx + 2.5} {y + 2} {fz + 4.5} {{Motion:[0.0d,-0.2d,0.0d]}}")
+    changed = {}
+    for _ in range(10):
+        changed.update(step_game(a, 1))
+        if ground.id not in of_type(a, "kSmallFireball"):
+            break
+    assert ground.id not in of_type(a, "kSmallFireball") and is_fire(changed.get((fx + 2, -60, fz + 4))), changed
+
+
+@test()
 def monsters_are_kept():
     """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
     charge and fuse, the bow a skeleton holds - and with it its bow goal -, a husk that is becoming a zombie and a

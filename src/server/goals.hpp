@@ -165,6 +165,10 @@ struct SilverfishOwn {     // Silverfish
     i32 look_for_friends;  // friendsGoal.lookForFriends: the class tells its goal it was hurt (notifyHurt), so it is here
     bool merged;           // its MergeWithStoneGoal put it in a stone: it is discarded behind its tick (mob_after)
 };
+struct BlazeOwn {                 // Blaze
+    float allowed_height_offset;  // allowedHeightOffset: how far above the eyes of whom it is after it may be and not rise
+    i32 next_change;              // nextHeightOffsetChangeTick: the ticks of its mind until that is drawn again
+};
 struct OwnState {
     u32 cls;  // gen::mobs::kClass*
     u16 size;
@@ -175,7 +179,8 @@ inline constexpr OwnState kOwnStates[] = {
     {mobs::kClassCreeper, sizeof(CreeperOwn)},     {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)},
     {mobs::kClassSkeleton, sizeof(ConversionOwn)}, {mobs::kClassArmadillo, sizeof(ArmadilloOwn)},
     {mobs::kClassEnderman, sizeof(EndermanOwn)},   {mobs::kClassEndermite, sizeof(EndermiteOwn)},
-    {mobs::kClassShulker, sizeof(ShulkerOwn)},     {mobs::kClassSilverfish, sizeof(SilverfishOwn)}};
+    {mobs::kClassShulker, sizeof(ShulkerOwn)},     {mobs::kClassSilverfish, sizeof(SilverfishOwn)},
+    {mobs::kClassBlaze, sizeof(BlazeOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs.cpp).
 constexpr u32 own_offset(u32 classes, u32 cls = 0) {
@@ -336,6 +341,12 @@ struct Goals {
     static bool merge_can_continue(T& t, const Row& row, void* state);
     static void merge_start(T& t, const Row& row, void* state);
     static const u16 kMergeState;
+    // ---- mob_blaze.cpp: a blaze's own
+    static bool blaze_attack_can_use(T& t, const Row& row, void* state);
+    static void blaze_attack_start(T& t, const Row& row, void* state);
+    static void blaze_attack_stop(T& t, const Row& row, void* state);
+    static void blaze_attack_tick(T& t, const Row& row, void* state);
+    static const u16 kBlazeAttackState;
 };
 
 }  // namespace server

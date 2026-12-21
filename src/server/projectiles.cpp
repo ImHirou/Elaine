@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What flies: an arrow, a spectral arrow, a snowball, an egg, an ender pearl. Ports of (26.3):
+// What flies: an arrow, a spectral arrow, a snowball, an egg, an ender pearl - and a blaze's small fireball, whose own
+// is server/mob_blaze.cpp. Ports of (26.3):
 //   Projectile (tick, checkLeftOwner, isOutsideOwnerCollisionRange, canHitEntity, hitTargetOrDeflectSelf, deflect,
 //   onHit, onHitBlock, getAddEntityPacket's owner), ProjectileUtil (getHitResultOnMoveVector, getEntityHitResult,
 //   getManyEntityHitResult, computeMargin), ThrowableProjectile.tick, ThrowableItemProjectile,
@@ -16,7 +17,7 @@
 // Every one is made by add_shot, whoever asks: a hand, a bow, a dispenser, a command, a chunk that comes back.
 //
 // What is NOT here:
-//   * the other projectiles - a trident, a fireball, a potion, a firework, a hook: they stay where they are put;
+//   * the other projectiles - a trident, a ghast's fireball, a potion, a firework, a hook: they stay where they are put;
 //   * an arrow that pierces (a crossbow's): none is shot, and a tag that asks for one is refused;
 //   * the world border, vehicles (who rides with whom), game events.
 #include <algorithm>
@@ -66,15 +67,18 @@ u8 Game::shot_kind(u32 type) {
         case entity_type::kEgg: return kShotEgg;
         case entity_type::kEnderPearl: return kShotPearl;
         case entity_type::kShulkerBullet: return kShotBullet;
+        case entity_type::kSmallFireball: return kShotSmallFireball;
         default: return kNoShot;
     }
 }
 
-// ThrowableItemProjectile.getDefaultItem, AbstractArrow.getDefaultPickupItem: one of the item its class is of -
-// what a projectile is shown or picked up as when nothing says otherwise.
+// ThrowableItemProjectile.getDefaultItem, AbstractArrow.getDefaultPickupItem, Fireball.getDefaultItem: one of the
+// item its class is of - what a projectile is shown or picked up as when nothing says otherwise.
 ItemStack Game::default_shot_item(u8 kind) {
     static constexpr u32 kItems[] = {
-        0, gen::item::kArrow, gen::item::kSpectralArrow, gen::item::kSnowball, gen::item::kEgg, gen::item::kEnderPearl};
+        0, gen::item::kArrow,     gen::item::kSpectralArrow, gen::item::kSnowball, gen::item::kEgg, gen::item::kEnderPearl,
+        0, gen::item::kFireCharge};
+    static_assert(std::size(kItems) == kShotSmallFireball + 1 && kShotBullet == 6);
     if (kind == kShotBullet) return {};  // (a ShulkerBullet is no item's)
     return ItemStack(kItems[kind], 1);
 }
@@ -83,7 +87,9 @@ ItemStack Game::default_shot_item(u8 kind) {
 
 // A projectile with everything about it said, as it is after Projectile.shoot - `velocity`, and turned that way
 // (`yaw`, `pitch`) - and Level.addFreshEntity: a new one, one out of a tag, one that comes back with its chunk.
-// `stack`: what it is shown as (ThrowableItemProjectile.setItem: one of it) or, an arrow, picked up as.
+// `stack`: what it is shown as (ThrowableItemProjectile.setItem: one of it) or, an arrow, picked up as - of a
+// fireball, as what reads its tag sets it (Fireball.readAdditionalSaveData: "setItem(...)"), which its viewers are
+// told of; what a blaze shoots is told of nothing (Game::shoot_small_fireball).
 // `owner`: the row of who shot it, kNone for nobody. Returns its slot.
 u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const double velocity[3], float yaw, float pitch,
                    ItemStack stack, u32 owner) {
@@ -101,7 +107,10 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
         ents_.item[row] = std::move(stack);
         ents_.fuse[row] = shot::kNoColor;  // Arrow.ID_EFFECT_COLOR as a client assumes it: any other is sent
     } else if (kind != kShotBullet) {
+        static_assert(proto::gen::entity_data::fireball::kItemStack ==
+                      proto::gen::entity_data::throwable_item_projectile::kItemStack);
         ents_.set_thrown_item(row, std::move(stack));
+        if (kind == kShotSmallFireball) ents_.shot_flags[row] |= shot::kItemSet;
     }
     const u32 slot = ents_.slot[row];
     if (slot >= shots_.size()) shots_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
@@ -423,7 +432,8 @@ void Game::tick_shot(u32 slot, u32 row) {
     ++s.ticks;
     s.has_been_shot = true;  // (Projectile.tick; the game event of it is nobody's here)
     s.old_pos[0] = ents_.x[row], s.old_pos[1] = ents_.y[row], s.old_pos[2] = ents_.z[row];
-    if (UNLIKELY(s.kind == kShotBullet)) return tick_bullet(slot, row);  // (server/mob_shulker.cpp)
+    if (UNLIKELY(s.kind == kShotBullet)) return tick_bullet(slot, row);           // (server/mob_shulker.cpp)
+    if (UNLIKELY(s.kind == kShotSmallFireball)) return tick_fireball(slot, row);  // (server/mob_blaze.cpp)
     if (arrow_kind(s.kind))
         tick_arrow(slot, row);
     else
@@ -431,11 +441,16 @@ void Game::tick_shot(u32 slot, u32 row) {
 }
 
 // What a tick said of fire and lava, taken (Game::took_fire): a tick of burning and lava hurt nothing that flies
-// (Projectile.hurtServer: "markHurt(); return false") - its viewers are told how it moves.
+// (Projectile.hurtServer: "markHurt(); return false") - its viewers are told how it moves. (A fireball's is
+// AbstractHurtingProjectile's, "return false" alone: they are not; and its fire goes out unheard - Fireball's
+// playEntityOnFireExtinguishedSound is empty.)
 void Game::shot_took_fire(u32 slot, const double began[3]) {
     const u32 row = ents_.by_slot(slot);
     phys::Body& body = movers_[slot].body;
-    if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any())) ents_.flags[row] |= flag::kSyncVelocity;
+    const bool fireball = shots_[slot].kind == kShotSmallFireball;
+    if (UNLIKELY(fireball)) body.extinguished = false;
+    if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any()) && !fireball)
+        ents_.flags[row] |= flag::kSyncVelocity;
     // PowderSnowBlock.entityInside: what burns in it melts it - "entity.mayInteract(level, pos)", which is the
     // game rule mob_griefing's to say for what a mob shot, and that rule is as it is made here.
     if (UNLIKELY(body.melted)) {
@@ -619,7 +634,8 @@ void Game::pick_up_arrows(u32 pi) {
 // ---------------------------------------------------------------------------- what it hit
 
 // Projectile.deflect(REVERSE, by, newOwner, false, power): back the way it came, at half of `power` its speed
-// and turned about - and it is `new_owner`'s (kNone: nobody's).
+// and turned about - and it is `new_owner`'s (kNone: nobody's). onDeflection(false), of a fireball: it speeds up by
+// half as much from now on ("accelerationPower *= 0.5").
 void Game::deflect_shot(u32 slot, double power, u32 new_owner) {
     const u32 row = ents_.by_slot(slot);
     phys::Motion m = motion_of(row);
@@ -629,6 +645,7 @@ void Game::deflect_shot(u32 slot, double power, u32 new_owner) {
     ents_.yaw[row] = rot[0];
     ents_.flags[row] |= flag::kNeedsSync;
     set_shot_owner(slot, new_owner);
+    if (UNLIKELY(shots_[slot].kind == kShotSmallFireball)) ents_.make_cold(row).power *= 0.5;
 }
 
 // Projectile.hitTargetOrDeflectSelf, of an entity: what deflects (Entity.deflection: #deflects_projectiles - a
@@ -652,6 +669,7 @@ void Game::shot_hit_entity(u32 slot, entity::Handle target, const double[3]) {
     if (shot_deflected(slot, row)) return;
     const u8 kind = shots_[slot].kind;
     if (arrow_kind(kind)) return arrow_hit_entity(slot, target);
+    if (kind == kShotSmallFireball) return fireball_hit_entity(slot, row);  // (server/mob_blaze.cpp)
     // Snowball / ThrownEgg / ThrownEnderpearl.onHitEntity: "entity.hurt(damageSources().thrown(this, getOwner()), 0)"
     // - a snowball three points to a blaze.
     const u32 owner = shot_owner(slot);
@@ -750,6 +768,7 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     // (AbstractArrow.onHitBlock: "lastState = level().getBlockState(pos)" - before the block hears of it.)
     const BlockState state = world_.block(hit.x, hit.y, hit.z);
     if (world::is_air(state)) return;
+    if (shots_[slot].kind == kShotSmallFireball) return fireball_hit_block(slot, hit, state);  // (server/mob_blaze.cpp)
     shot_hits_block(slot, hit, state);
     if (!is_shot(slot)) return;
     if (arrow_kind(shots_[slot].kind)) return arrow_hit_block(slot, hit, state);

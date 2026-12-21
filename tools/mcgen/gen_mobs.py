@@ -212,6 +212,12 @@ GOALS = {
     "Silverfish$SilverfishMergeWithStoneGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                                 "digest": {ENTITY_ + "monster.Silverfish$SilverfishMergeWithStoneGoal": "dec2cb64d0b8",
                                                            "RandomStrollGoal": "b004d4c2b2a8"}},
+    # ---- a blaze's (server/mob_blaze.cpp), and a row it has that never runs: no mob has a home here (Mob.homeRadius
+    # is -1, so isWithinHome answers yes, and MoveTowardsRestrictionGoal.canUse no)
+    "Blaze$BlazeAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
+                              "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                              "digest": {ENTITY_ + "monster.Blaze$BlazeAttackGoal": "04403e0722b7"}},
+    "MoveTowardsRestrictionGoal": {"left_out": "no mob has a home yet (isWithinHome answers yes, and canUse no)"},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -799,6 +805,32 @@ PORTED_MOBS = {
             "hurtServer": "ported", "tick": "ported",
             "setYBodyRot": "ported",        # (nobody that sets a silverfish's body calls it: Entity.load, of its own yaw)
             "getWalkTargetValue": "ported", "checkSilverfishSpawnRules": "elsewhere",
+        },
+    },
+    # What burns in the nether (server/mob_blaze.cpp): it keeps above whom it is after and shoots three fireballs at
+    # a time, hits what is near, falls slowly; water hurts it and fire does not. Its light is its own (1: as bright
+    # as can be), so it counts itself idle three times as fast and does not stroll for long.
+    "Blaze": {
+        "class": ENTITY + "monster.Blaze",
+        "ambient": "entity.blaze.ambient", "water_sensitive": True,
+        "goals": [
+            ("goal", 4, "Blaze$BlazeAttackGoal", "", {}),
+            ("goal", 5, "MoveTowardsRestrictionGoal", "1", {}),
+            ("goal", 7, "WaterAvoidingRandomStrollGoal", "1, 0", {"speed": 1.0, "probability": 0.0}),
+            ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
+            ("goal", 8, "RandomLookAroundGoal", "", {}),
+            ("target", 1, "HurtByTargetGoal", "new Class[0] .setAlertOthers()", {"alert": True}),
+            ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
+        ],
+        "declares": {
+            "registerGoals": "ported", "createAttributes": "engine", "defineSynchedData": "ported",
+            "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "getLightLevelDependentMagicValue": "ported",  # (Game::brightness_of)
+            "aiStep": "ported",  # (its fall: gen_physics.FALL_KEPT_FIRST; its sound and its smoke are its client's)
+            "isSensitiveToWater": "engine", "customServerAiStep": "ported",
+            "isOnFire": "left out: it is its charge - powder snow and a cauldron of water ask a blaze in them for its "
+                        "fire here, which it never has (a charged one would melt the snow and lower the water)",
+            "isCharged": "ported", "setCharged": "ported",
         },
     },
     # ---- the mobs that have a Brain (gen_brains.BRAINS has it: sensors, activities, behaviours)

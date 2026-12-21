@@ -312,6 +312,8 @@ u32 monster_data(u32 type, u16 monster) {
         if (monster & cold::kStaredAt) mask |= bit_of(ed::enderman::kStaredAt);
     } else if (classes & mobs::kClassZoglin) {
         if (monster & cold::kBabyZombie) mask |= bit_of(ed::zoglin::kBaby);
+    } else if (classes & mobs::kClassBlaze) {
+        if (monster & cold::kCharged) mask |= bit_of(ed::blaze::kFlags);
     }
     return mask;
 }
@@ -390,6 +392,9 @@ u32 Tracker::non_default(u32 e) const {
     } else if (is_thrown_item(s_.type[e])) {
         // (The stack it is shown as is never the default's: ItemStack has no equals, and SynchedEntityData asks.)
         mask |= bit_of(ed::throwable_item_projectile::kItemStack);
+    } else if (s_.type[e] == entity_type::kSmallFireball) {
+        // (...and a fireball's is only where a tag set it: one a blaze shot has the stack it was made with.)
+        if (s_.shot_flags[e] & shot::kItemSet) mask |= bit_of(ed::fireball::kItemStack);
     }
     return mask;
 }
@@ -466,7 +471,7 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             // bogged that is shorn; a zoglin that is a baby.
             if (const u32 classes = classes_of(s_.type[e]);
                 UNLIKELY(classes & (mobs::kClassZombie | mobs::kClassCreeper | mobs::kClassSpider | mobs::kClassSkeleton |
-                                    mobs::kClassBogged | mobs::kClassZoglin | mobs::kClassEnderman))) {
+                                    mobs::kClassBogged | mobs::kClassZoglin | mobs::kClassEnderman | mobs::kClassBlaze))) {
                 if (classes & mobs::kClassZombie) {
                     if (mask & bit_of(ed::zombie::kBaby))
                         p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
@@ -498,6 +503,9 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                         p = cb::put_entity_bool(p, ed::enderman::kCreepy, (c->monster & cold::kCreepy) != 0);
                     if (mask & bit_of(ed::enderman::kStaredAt))
                         p = cb::put_entity_bool(p, ed::enderman::kStaredAt, (c->monster & cold::kStaredAt) != 0);
+                } else if (classes & mobs::kClassBlaze) {  // Blaze.DATA_FLAGS_ID: 1 charged
+                    if (mask & bit_of(ed::blaze::kFlags))
+                        p = cb::put_entity_byte(p, ed::blaze::kFlags, (c->monster & cold::kCharged) ? 1 : 0);
                 } else if (mask & bit_of(ed::zoglin::kBaby)) {
                     p = cb::put_entity_bool(p, ed::zoglin::kBaby, (c->monster & cold::kBabyZombie) != 0);
                 }
@@ -555,6 +563,10 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
     if (is_thrown_item(s_.type[e])) {
         if (mask & bit_of(ed::throwable_item_projectile::kItemStack))
             p = cb::put_entity_item(p, ed::throwable_item_projectile::kItemStack, item::view(s_.item[e]));
+        return p;
+    }
+    if (s_.type[e] == entity_type::kSmallFireball) {
+        if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, item::view(s_.item[e]));
         return p;
     }
     if (mask & bit_of(ed::avatar::kPlayerMainHand))
@@ -740,7 +752,8 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
         u32 data = 0;
         if (s_.type[e] == entity_type::kFallingBlock) {
             data = s_.block_state[e];
-        } else if (UNLIKELY(is_arrow(s_.type[e]) || is_thrown_item(s_.type[e]) || s_.type[e] == entity_type::kShulkerBullet)) {
+        } else if (UNLIKELY(is_arrow(s_.type[e]) || is_thrown_item(s_.type[e]) || s_.type[e] == entity_type::kShulkerBullet ||
+                            s_.type[e] == entity_type::kSmallFireball)) {
             if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone) data = static_cast<u32>(s_.net_id(owner));
         }
         write_packet(bundles_, threshold_,
@@ -924,7 +937,16 @@ HOT void Tracker::send_changes(u32 e) {
                 t.mx = vx;
                 t.my = vy;
                 t.mz = vz;
-                write_packet(arena_, threshold_, cb::SetEntityMotion{id, vx, vy, vz});
+                // "if (entity instanceof AbstractHurtingProjectile projectile)": with what it speeds up by, in one bundle.
+                if (UNLIKELY(s_.type[e] == entity_type::kSmallFireball)) {
+                    const Cold* c = s_.cold(e);
+                    write_packet(arena_, threshold_, cb::BundleDelimiter{});
+                    write_packet(arena_, threshold_, cb::SetEntityMotion{id, vx, vy, vz});
+                    write_packet(arena_, threshold_, cb::ProjectilePower{id, c ? c->power : 0.1});
+                    write_packet(arena_, threshold_, cb::BundleDelimiter{});
+                } else {
+                    write_packet(arena_, threshold_, cb::SetEntityMotion{id, vx, vy, vz});
+                }
             }
         }
         switch (kind) {

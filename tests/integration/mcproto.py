@@ -100,6 +100,8 @@ ENDERMAN_DATA = _constants("entities.hpp", "enderman")    # ...of an enderman: t
 SHULKER_DATA = _constants("entities.hpp", "shulker")      # ...of a shulker: the face it sits on, how far it is open, its colour
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]
 ARROW_DATA = {**_constants("entities.hpp", "abstract_arrow"), **_constants("entities.hpp", "arrow")}   # ...of an arrow: ARROW_DATA["kInGround"]
+BLAZE_DATA = _constants("entities.hpp", "blaze")          # ...of a blaze: BLAZE_DATA["kFlags"] (1 charged)
+FIREBALL_DATA = _constants("entities.hpp", "fireball")    # ...of a fireball: FIREBALL_DATA["kItemStack"]
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
@@ -1099,7 +1101,8 @@ class Client:
 
 ENTITY_PACKETS = {"bundle_delimiter", "add_entity", "remove_entities", "set_entity_data", "update_attributes", "move_entity_pos",
                   "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head", "set_entity_motion",
-                  "set_equipment", "take_item_entity", "swing_animation", "entity_event", "teleport_entity"}
+                  "set_equipment", "take_item_entity", "swing_animation", "entity_event", "teleport_entity",
+                  "projectile_power"}
 CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_with_light", "chunk_batch_finished",
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
@@ -1621,6 +1624,7 @@ class Entity:
         self.steps: list[int] = []   # tick counts of the path steps received, in order
         self.equipment: dict[int, tuple] = {}   # EquipmentSlot ordinal -> stack, for the slots that hold something
         self.attributes: dict[int, tuple] = {}  # attribute id -> (base, [(modifier id, amount, operation)]), as last told
+        self.power = None        # projectile_power: what a client speeds the fireball up by, as last told
 
     def delta(self, xa: int, ya: int, za: int) -> None:
         """VecDeltaCodec.decode, then the result becomes the new base."""
@@ -1783,6 +1787,11 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
     elif name == "set_entity_motion":
         e.velocity = read_lp_vec3(r)
         log.append((name, eid, e.velocity))
+    elif name == "projectile_power":
+        # handleProjectilePowerPacket: "if (entity instanceof AbstractHurtingProjectile projectile)
+        # projectile.accelerationPower = packet.getAccelerationPower()" - a double after the id.
+        e.power = r.f64()
+        log.append((name, eid, e.power))
     elif name == "teleport_entity":
         # ClientPacketListener.setValuesFromPositionPacket: a PositionMoveRotation (position,
         # velocity, angles) and which of its parts are offsets from what the entity has - a set

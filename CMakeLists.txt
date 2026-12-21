@@ -263,6 +263,7 @@ set(MC_GAME_SOURCES
   src/server/goals_target.cpp
   src/server/mob_animals.cpp
   src/server/mob_armadillo.cpp
+  src/server/mob_blaze.cpp
   src/server/mob_enderman.cpp
   src/server/mob_hoglins.cpp
   src/server/brains.cpp

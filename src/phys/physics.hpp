@@ -71,6 +71,8 @@ struct Kind {
     double control_off_ground = 0.0;  // ...while it is not on the ground (a drowned: down)
     // What its class's aiStep, behind LivingEntity's, leaves of the speed it falls with (a chicken: 0.6 - it flutters).
     double fall_kept = 1.0;
+    // ...and what it leaves at its head, before LivingEntity's (a blaze: 0.6 - of the fall its last tick left).
+    double fall_kept_first = 1.0;
     // A Spider: Body::climbs is its onClimbable (LivingEntity's asks the block, of which nothing is ported), and
     // a cobweb does not hold it (Spider.makeStuckInBlock).
     bool wall_climber = false;
@@ -124,6 +126,13 @@ inline constexpr Kind kThrown = [] {
 }();
 // ...ENDER_PEARL, the same but in a column of bubbles: ThrownEnderpearl has Entity's way with one back -
 inline constexpr Kind kPearl{0.25f, 0.25f, 0.0f, 0.03, 0.500001f, false};
+// ...SMALL_FIREBALL (AbstractHurtingProjectile: no gravity - its tick has none - and Projectile's way with a column of
+// bubbles) -
+inline constexpr Kind kHurting = [] {
+    Kind k{0.3125f, 0.3125f, 0.0f, 0.0, 0.500001f, false};
+    k.bubbles = kBubblesShot;
+    return k;
+}();
 // ...ARROW, SPECTRAL_ARROW (AbstractArrow: gravity 0.05) - and one that is in the ground, which no current
 // carries (isPushedByFluid) and no column of bubbles moves.
 inline constexpr Kind kArrow = [] {
@@ -439,6 +448,15 @@ void throwable_move(World& w, const Kind& k, Motion& m, Body& b, const double fr
 Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b);
 // ...of one with nobody about: where a block is in the way, it ends there (Flight::block, for whoever asks).
 Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], Flight& f);
+// AbstractHurtingProjectile.tick, of a small fireball:
+//   hurting_begin     applyInertia - "movement.add(movement.normalize().scale(accelerationPower)).scale(inertia)",
+//                     0.95, in water 0.8 (getInertia, getLiquidInertia) - and the look along its way
+//   hurting_move      ProjectileUtil.rotateTowardsMovement(0.2f), setPos(`at`), applyEffectsFromBlocks
+//   shot_base_tick    Projectile.tick -> Entity.baseTick
+// Between begin and move the game asks whether it is gone (no chunk where it is) and who is in its way; between
+// move and the base tick Projectile.checkLeftOwner is the game's, and after them igniteForSeconds(1) and the hit.
+void hurting_begin(World& w, const Kind& k, Motion& m, Body& b, double power, Flight& f);
+void hurting_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]);
 
 // What AbstractArrow keeps that its tick reads and writes.
 struct Arrow {

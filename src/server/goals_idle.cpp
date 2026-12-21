@@ -431,6 +431,11 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalSilverfishMergeWithStone */
     {Goals::merge_can_use, Goals::merge_can_continue, Goals::merge_start, Goals::stroll_stop, nullptr, Goals::kMergeState,
      nullptr},
+    // (mob_blaze.cpp: a blaze's - and a row of it that never runs, gen_mobs.GOALS `left_out`)
+    /* kGoalBlazeAttack */
+    {Goals::blaze_attack_can_use, nullptr, Goals::blaze_attack_start, Goals::blaze_attack_stop, Goals::blaze_attack_tick,
+     Goals::kBlazeAttackState, nullptr},
+    /* kGoalMoveTowardsRestriction */ {},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -445,6 +450,7 @@ static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt
               mobs::kGoalShulkerNearestAttack == 29 && mobs::kGoalShulkerDefenseAttack == 30 && mobs::kGoalSpearUse == 31 &&
               mobs::kGoalMoveThroughVillage == 32 && mobs::kGoalZombieAttackTurtleEgg == 33);
 static_assert(mobs::kGoalClimbOnTopOfPowderSnow == 34 && mobs::kGoalSilverfishWakeUpFriends == 35 &&
-              mobs::kGoalSilverfishMergeWithStone == 36 && mobs::kGoalKinds == 37);
+              mobs::kGoalSilverfishMergeWithStone == 36 && mobs::kGoalBlazeAttack == 37 &&
+              mobs::kGoalMoveTowardsRestriction == 38 && mobs::kGoalKinds == 39);
 
 }  // namespace server

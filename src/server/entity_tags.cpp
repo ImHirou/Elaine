@@ -375,6 +375,11 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             }
             out.bullet_has_target = uuid_of(tag.get("Target"), out.bullet_target);
         }
+        // AbstractHurtingProjectile: "accelerationPower = input.getDoubleOr("acceleration_power", 0.1)" - what is no
+        // number is 0.1 here (vanilla would have it fly to nowhere).
+        if (kind == kShotSmallFireball)
+            if (const nbt::Tag power = tag.get("acceleration_power"); power.numeric() && std::isfinite(power.as_double()))
+                c.power = power.as_double();
         // ThrowableItemProjectile: "Item" - AbstractArrow: "item", the stack it is picked up as.
         if (const nbt::Tag stack = tag.get(arrow_kind(kind) ? "item" : "Item")) {
             const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
@@ -414,7 +419,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
-                   c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f ||
+                   c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f || c.power != 0.1 ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); });
     return true;
 }
@@ -622,6 +627,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (c->air != entity::kFullAir) w.put_int("Air", c->air);
     if (c->portal_cooldown) w.put_int("PortalCooldown", c->portal_cooldown);
     if (c->ticks_frozen) w.put_int("TicksFrozen", c->ticks_frozen);
+    if (c->power != 0.1) w.put_double("acceleration_power", c->power);
     if (!c->tags.empty()) {
         w.begin_list("Tags", nbt::kString, static_cast<u32>(c->tags.size()));
         for (const std::string& t : c->tags) w.put_string(t);

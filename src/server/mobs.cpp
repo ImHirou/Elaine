@@ -317,8 +317,10 @@ void Game::think(MobTick& t) {
         brain_tick(t);
         if (UNLIKELY(t.row == kNone)) return;
     }
-    // ...and of an enderman, the day that sends it off (server/mob_enderman.cpp).
+    // ...and of an enderman, the day that sends it off (server/mob_enderman.cpp); of a blaze, the height it keeps above
+    // whom it is after (server/mob_blaze.cpp).
     if (UNLIKELY(t.type.classes & mobs::kClassEnderman)) enderman_step(t);
+    if (UNLIKELY(t.type.classes & mobs::kClassBlaze)) blaze_step(t);
     ai::move_control(m, t.self, world_);
     if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
@@ -966,8 +968,10 @@ void Game::remove_goal(MobTick& t, u32 goal) {
 
 // ---------------------------------------------------------------------------- the light, the sky, how hard a place is
 
-// Entity.getLightLevelDependentMagicValue: of the block its eyes are in (nought where its chunk is not there).
+// Entity.getLightLevelDependentMagicValue: of the block its eyes are in (nought where its chunk is not there). A
+// blaze's is its own: "return 1.0f".
 float Game::brightness_of(u32 row) const {
+    if (UNLIKELY(ents_.type[row] == entity_type::kBlaze)) return 1.0f;
     const PoseSize size = size_of(row);
     const BlockPos eyes{floor_i(ents_.x[row]), floor_i(ents_.y[row] + static_cast<double>(size.eyes)), floor_i(ents_.z[row])};
     return world_.find(eyes.x >> 4, eyes.z >> 4) ? light_magic(eyes) : 0.0f;

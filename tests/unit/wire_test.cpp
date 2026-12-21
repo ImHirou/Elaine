@@ -126,6 +126,21 @@ TEST(Packets, PlayerInfoGameModeLayout) {
     EXPECT_TRUE(r.done());
 }
 
+// ClientboundProjectilePowerPacket: "output.writeVarInt(id); output.writeDouble(accelerationPower)" - a small
+// fireball's 0.1 (AbstractHurtingProjectile.INITAL_ACCELERATION_POWER), and half of it after a deflection.
+TEST(Packets, ProjectilePowerLayout) {
+    for (const double power : {0.1, 0.05}) {
+        const cb::ProjectilePower pkt{300, power};
+        u8 buf[32];
+        const u8* end = pkt.encode(buf);
+        ASSERT_LE(static_cast<usize>(end - buf), pkt.bound());
+        Reader r(buf, static_cast<usize>(end - buf));
+        EXPECT_EQ(r.varint(), 300u);
+        EXPECT_EQ(r.f64(), power);
+        EXPECT_TRUE(r.done());
+    }
+}
+
 // ServerboundRenameItemPacket: readUtf - a VarInt of bytes and the name, 32767 characters at the most.
 TEST(Packets, RenameItemLayout) {
     const u8 bytes[] = {0x06, 'P', 'i', 'c', 'k', 0xC3, 0xA9};
@@ -796,6 +811,7 @@ TEST(Packets, EntityLayoutsAreWhatVanillaSent) {
     EXPECT_EQ(body_hex(cb::EntityPositionSync{14, 2, 10.5, -59.5, 3.0, 165.0f, -20.0f, false}),
               "0e01014025000000000000c04dc0000000000040080000000000000243250000c1a0000000");
     EXPECT_EQ(body_hex(cb::SetEntityMotion{14, 0, 0.42f, 0}), "0ef9ff7fff6b81");
+    EXPECT_EQ(body_hex(cb::ProjectilePower{14, 0.1}), "0e3fb999999999999a");  // (not in the capture: from the jar's codec)
     EXPECT_EQ(body_hex(cb::RemoveEntity{14}), "010e");
     EXPECT_EQ(body_hex(cb::BundleDelimiter{}), "");
 
