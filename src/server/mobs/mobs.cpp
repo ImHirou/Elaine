@@ -401,6 +401,13 @@ void Game::ambient_sound(u32 row, ai::Mind& m) {
     if (LIKELY(drawn >= m.ambient_sound_time++)) return;
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
     m.ambient_sound_time = -static_cast<i32>(type.ambient_interval);  // resetAmbientSoundTime
+    play_ambient_sound(row, m);
+}
+
+// Mob.playAmbientSound: "makeSound(getAmbientSound())" - of a mob that has one, with its volume and a pitch drawn
+// (Game::make_sound). It does not touch ambientSoundTime: what Mob.baseTick counts is reset there, not here.
+void Game::play_ambient_sound(u32 row, const ai::Mind& m) {
+    const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
     // Shulker.playAmbientSound: "if (!isClosed()) super.playAmbientSound()"
     if (UNLIKELY(type.classes & mobs::kClassShulker) && ents_.state(row) == 0) return;
     // getAmbientSound: its class's - or its sound variant's, a young one's where the variant has those.

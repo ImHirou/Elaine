@@ -1062,6 +1062,7 @@ class Game {
     ai::NavEnv nav_env();
     bool despawn_check(u32 slot, u32 row, ai::Mind& mind);
     void ambient_sound(u32 row, ai::Mind& mind);
+    void play_ambient_sound(u32 row, const ai::Mind& mind);
     void think(MobTick& t);
     bool think_at_rest(u32 slot);
     // ---- what an animal is beside its goals (server/mobs/mob_animals.cpp): love, breeding, what a hand does to one,

@@ -21791,6 +21791,51 @@ def a_zombies_egg_on_a_zombie_makes_a_baby(srv: Server):
 
 
 @test()
+def what_hatches_from_an_egg_is_heard(srv: Server):
+    """A mob an egg makes on a block says what it says now and then as it appears (EntityType.spawn:
+    Mob.playAmbientSound): a zombie its ambient sound - hostile, where it stands, as loud as it is and about as
+    high, a baby's half as high again. A zombie that is silent says nothing, nor does a creeper (it has no such
+    sound); nor does the baby an egg makes of a zombie it is used on (EntityType.create: no sound)."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    ground = (math.floor(x) + 2, math.floor(y) - 1, math.floor(z))
+    ZOMBIE = mc.ENTITY_TYPE["kZombie"]
+    seq = [7000]
+
+    def hatched(item: str, data: dict | None = None) -> list:
+        """What Alice hears as she uses `item` (with an entity_data of `data`) on top of the grass."""
+        comps = {"kEntityData": varint(ZOMBIE) + mc.nbt(data)} if data is not None else None
+        a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I[item], 1, comps))
+        hold(a, 0)
+        settle(a)
+        del a.ambient_sounds[:]
+        del a.sounds[:]
+        seq[0] += 1
+        click(a, ground, 1, seq=seq[0])
+        collect(a)
+        return a.ambient_sounds + a.sounds
+
+    (heard,) = hatched("kZombieSpawnEgg")
+    sound, source, at, volume, pitch = heard
+    assert sound == mc.SOUND["kEntityZombieAmbient"] and source == 5 and volume == 1.0 and 0.8 <= pitch <= 1.2, heard
+    assert at == (ground[0] + 0.5, ground[1] + 1.0, ground[2] + 0.5), heard
+    (heard,) = hatched("kZombieSpawnEgg", {"IsBaby": mc.Byte(1)})
+    assert heard[0] == mc.SOUND["kEntityZombieAmbient"] and 1.3 <= heard[4] <= 1.7, heard
+    assert hatched("kZombieSpawnEgg", {"Silent": mc.Byte(1)}) == []
+    assert hatched("kCreeperSpawnEgg") == []
+    # The egg of its kind on a zombie: a baby, and nothing heard.
+    zombie = _mob(a, "kZombie", f"summon zombie {x - 3} {y} {z} {{{NO_SPEED}}}")
+    give(a, 36, I["kZombieSpawnEgg"])
+    hold(a, 0)
+    settle(a)
+    del a.ambient_sounds[:]
+    before = set(of_type(a, "kZombie"))
+    a.send("interact", mc.interact(zombie.id))
+    settle(a)
+    assert len(set(of_type(a, "kZombie")) - before) == 1 and a.ambient_sounds == [], a.ambient_sounds
+
+
+@test()
 def the_sun_burns_what_is_undead(srv: Server):
     """By day, under the sky, a zombie is set alight (Mob.burnUndead: a draw a tick, in the light) - unless it wears
     something on its head, which wears for it; a skeleton burns too, a spider, a creeper and a husk (not in

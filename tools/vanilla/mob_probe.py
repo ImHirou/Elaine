@@ -43,7 +43,8 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             EntityType.create, then setBaby): on a zombie, by a player in survival and in creative, with a name, on a
             husk, on a zoglin - a young one where the mob stands, and what it is; on a creeper and a skeleton, whose
             setBaby does nothing - nothing; another type's egg on a zombie - nothing, and nothing either of the
-            use_item a client sends behind it. What is left in the hand.
+            use_item a client sends behind it. What is left in the hand. And what is heard as an egg on the grass
+            hatches a cow, a zombie (young, silent) or a creeper (EntityType.spawn: Mob.playAmbientSound).
   farm      what the farm animals do of their own and to a hand: a sheep shorn and dyed, the lamb of a red and a
             yellow one, how often twelve lambs eat; a chicken's fall tick by tick, its egg in the tick it is due;
             a bucket on a cow, a bowl and shears on a mooshroom; what spawns in a plain; a name tag.
@@ -961,6 +962,64 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.sync()
             return facts
 
+        def pitch_of(pitch: float) -> str:
+            """LivingEntity.getVoicePitch: "(nextFloat() - nextFloat()) * 0.2f + (isBaby() ? 1.5f : 1.0f)" - a draw,
+            compared as the range it is in."""
+            return "1 +- 0.2" if 0.8 <= pitch <= 1.2 else "1.5 +- 0.2" if 1.3 <= pitch <= 1.7 else repr(pitch)
+
+        hatch_seq = [3000]
+
+        def hatched(egg: str, entity: dict | None = None, same_sound: bool = True) -> dict:
+            """B, in creative, uses `egg` (with an entity_data of `entity`: {"id": ..., ...}) on top of the grass: what
+            is new, and every sound B is told of then - which, at what place on the plot, how loud, how high.
+            `same_sound`: whether which sound it is is compared (a cow's sound variant is drawn)."""
+            away()
+            clear_plot()
+            lock.console("time set 18000")
+            lock.console(f"gamemode creative {name_b}")
+            lock.console(f"tp {name_b} {bx + 0.5!r} {by} {bz + 0.5!r} 0 0")
+            lock.sync()
+            comps = None
+            if entity:
+                kind = TYPE["k" + "".join(p.capitalize() for p in entity["id"].split(":")[1].split("_"))]
+                comps = {"kEntityData": mc.varint(kind) + mc.nbt({k: v for k, v in entity.items() if k != "id"})}
+            b.give(36, egg, 1, comps)
+            b.select(0)
+            lock.sync()
+            a.absorb()
+            b.absorb()
+            known = len(a.added)
+            hatch_seq[0] += 1
+            b.c.send("use_item_on", mc.varint(0) + mc.pack_block_pos(x1, y1 - 1, z1) + mc.varint(1) +
+                     struct.pack(">fff", 0.5, 1.0, 0.5) + b"\x00\x00" + mc.varint(hatch_seq[0]))
+            lock.sync()
+            heard = []
+            for name, data in b.log:
+                if name != "sound":
+                    continue
+                r = mc.Reader(bytes.fromhex(data))
+                holder = r.varint()
+                sound = holder - 1 if holder else r.str()
+                source = r.varint()
+                at = (r.i32() / 8 - ox, r.i32() / 8, r.i32() / 8 - oz)
+                volume, pitch = r.f32(), r.f32()
+                heard.append({"sound": sound if same_sound else "drawn", "source": source, "at": at, "volume": volume,
+                              "pitch": pitch_of(pitch)})
+            a.absorb()
+            b.absorb()
+            new = sorted(eid for eid in set(a.added[known:]) if eid in a.mobs)
+            facts = {"new": sorted(TYPE_NAME.get(a.mobs[eid][0], a.mobs[eid][0]) for eid in new), "heard": heard}
+            b.give(36, None)
+            lock.sync()
+            return facts
+
+        out.append(("a cow hatches", hatched("kCowSpawnEgg", same_sound=False)))
+        out.append(("a cow of the classic sound hatches", hatched("kCowSpawnEgg", {"id": "minecraft:cow",
+                                                                                  "sound_variant": "minecraft:classic"})))
+        out.append(("a zombie hatches", hatched("kZombieSpawnEgg")))
+        out.append(("a baby zombie hatches", hatched("kZombieSpawnEgg", {"id": "minecraft:zombie", "IsBaby": mc.Byte(1)})))
+        out.append(("a silent zombie hatches", hatched("kZombieSpawnEgg", {"id": "minecraft:zombie", "Silent": mc.Byte(1)})))
+        out.append(("a creeper hatches", hatched("kCreeperSpawnEgg")))
         out.append(("its egg on a zombie, in survival", egg_on("zombie", "kZombieSpawnEgg", "survival", 2)))
         out.append(("its egg on a zombie, in creative", egg_on("zombie", "kZombieSpawnEgg", "creative", 2)))
         out.append(("a named egg on a zombie", egg_on("zombie", "kZombieSpawnEgg", "survival", 1,

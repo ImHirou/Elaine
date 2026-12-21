@@ -6,9 +6,12 @@
 // it makes nothing. What appears is what /summon makes of the same tag (server/save/entity_tags.cpp),
 // finished by Game::finalize_spawn (what of Mob.finalizeSpawn and its class's is done there).
 //
-// Not here: an egg on a trial spawner, whose block entity is the tag it came with; the sound a mob
-// makes as it hatches (EntityType.spawn: "mob.playAmbientSound()"). An egg on a spawner is
-// server/blocks/spawners.cpp's, an egg on a mob of its own kind server/mobs/interact.cpp's.
+// What hatches is heard (EntityType.spawn: "mob.playAmbientSound()") - of a type that has a mind here.
+//
+// Not here: an egg on a trial spawner, whose block entity is the tag it came with; the sound of a mob
+// of a type that has no mind (nothing here knows its getAmbientSound); a dispenser's egg. An egg on a
+// spawner is server/blocks/spawners.cpp's, an egg on a mob of its own kind server/mobs/interact.cpp's
+// (SpawnEggItem.spawnOffspringFromSpawnEgg: EntityType.create, so no sound).
 #include <cmath>
 
 #include "base/log.hpp"
@@ -161,6 +164,11 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
     // EntityType.create: Mob.finalizeSpawn and its class's (Game::finalize_spawn) - before the
     // stack's tag is put on it. (After, here: what the tag gave it stays.)
     finalize_spawn(made);
+    // EntityType.spawn: "level.addFreshEntityWithPassengers(entity); if (entity instanceof Mob mob)
+    // mob.playAmbientSound()" - what its class says, of a type that thinks here (of one that does not,
+    // nothing is known of its sound: it is silent). A sound at a place, which a client hears whether or
+    // not it has been shown the mob yet: vanilla's comes behind the add_entity, this one ahead of it.
+    if (const ai::Mind* m = mind_of(made); m && ents_.by_slot(made) != kNone) play_ambient_sound(ents_.by_slot(made), *m);
     // (Level.gameEvent ENTITY_PLACE: there is nothing that listens. ItemStack.consume is the
     // caller's: a creative player keeps the egg.)
     return Used::kSuccess;

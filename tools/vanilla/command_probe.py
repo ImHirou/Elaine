@@ -829,7 +829,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # goal of vanilla's moves or turns it before it is asked where it is (data get) and killed.
     # (Nor one that does something while it dies, as vanilla's do for twenty ticks: a snow golem
     # leaves snow.) What Mob.finalizeSpawn draws - its variant, whether it is left-handed - and the
-    # sound a mob makes as it appears are vanilla's only (docs/architecture.md, "Spawn eggs").
+    # sound a mob makes as it appears are not compared here (docs/architecture.md, "Spawn eggs"; the
+    # sound is, in mob_probe.py's part eggs).
     section("eggs")
     run("tp @s ~ ~ ~ 0 0")
     egg_seq = [2000]
@@ -3414,7 +3415,8 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     if holder - 1 in SIGN_SOUNDS:
                         sound, pitch_free = SIGN_SOUNDS[holder - 1], False
                     elif st.get("section") == "eggs":
-                        # Mob.playAmbientSound as an egg's mob appears: vanilla's, not this server's.
+                        # Mob.playAmbientSound as an egg's mob appears: a draw of pitch, and of a mob that
+                        # may have no mind here (compared in mob_probe.py, part eggs).
                         rows.append(("  (not compared)", f"sound {holder - 1}: what a mob says as it appears"))
                         continue
                     elif holder - 1 != mc.SOUND["kEntityItemPickup"]:
