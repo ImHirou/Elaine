@@ -328,7 +328,10 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   The egg of its kind (`egg_on_mob`, `SpawnEggItem.spawnOffspringFromSpawnEgg`) makes a young one of an
   `AgeableMob` by its offspring (`getBreedOffspring`) and of any other by its class's `setBaby`, which
   `egg_on_mob` names class by class (Zombie and what extends it, Zoglin): a class ported later whose `setBaby`
-  makes one young (Piglin's) is entered there, and nothing of `finalizeSpawn` is run for it.
+  makes one young (Piglin's) is entered there, and nothing of `finalizeSpawn` is run for it. What the egg's
+  components give it (`applyComponentsFromItemStack`) comes after: a class ported later whose
+  `applyImplicitComponent` takes one (a wolf's variant, a frog's) is a case of `Game::take_stack_components`,
+  which an egg on the ground asks too - and so, when they are ported, a mob's bucket (`MobBucketItem.spawn`).
 - **What a class counts over minutes is a tick, not a count**: `inLove`, an age above nought, `eggTime` are kept
   as the pass over the entities in which they are over (`Game::next_pass()`), and asked for as the difference -
   an animal that stands costs nothing for being in love or about to lay. What happens when such a count is over

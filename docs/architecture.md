@@ -291,6 +291,20 @@ make an entity of (a baby, a small armor stand) makes nothing, as it makes `/sum
 three types `EntityType.onlyOpCanSetNbt` names - a falling block, the command block and spawner
 minecarts - the tag counts for an operator only: whoever else gets a falling block of sand.
 
+What its class takes of the stack (`applyImplicitComponents` of Cow, Pig, Chicken, MushroomCow, Sheep, Shulker:
+a variant, a sound variant, a colour) vanilla applies before the tag too, but behind `finalizeSpawn`, which here
+comes after the tag: `Game::take_stack_components` puts it on once the mob is finished, and leaves a key the
+egg's tag set (`variant`, `sound_variant`, `Type`, `Color`) as the tag said it. The components are held as their
+wire bytes (an id of a registry or of an enum, decoded and held to its range when the stack was made), so a value
+is one varint. The same is done for a young one an egg makes of a mob of its kind (`egg_on_mob`), after what
+`getBreedOffspring` gave it. The other direction - `Entity.get` of these components, which `copyFrom` asks when
+an entity becomes a stack (a bucket of a fish, an axolotl) - has no path here: `Mob.getPickResult` gives a bare
+egg. `MobBucketItem`, `ArmorStandItem`, `BoatItem`, `MinecartItem`, `HangingEntityItem`, `CushionItem` and a
+dispensed boat call `applyComponentsFromItemStack` too, and none of them makes its entity here yet; an arrow
+does (`AbstractArrow`'s constructor, of the stack it is picked up as: a name, custom data, `Projectile`'s
+`can_break`), and a lingering potion's cloud (`AreaEffectCloud`: the potion's contents and duration scale) -
+those two are not done: a named arrow flies nameless here.
+
 The middle click on a mob (`pick_item_from_entity`, `Mob.getPickResult`) gives its egg -
 `SpawnEggItem.byId`, which the generator turns round into `kSpawnEggOf` - and on an armor stand
 its item, into the hand as a picked block goes (`tryPickItem`). `use_item`, the right click on no

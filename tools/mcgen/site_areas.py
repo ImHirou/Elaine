@@ -534,7 +534,9 @@ ROADMAP_NOTES = {
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
     ("2026-12-21", "Mobs", "A zombie's spawn egg used on a zombie makes a baby zombie - so does a husk's on a husk and a "
-     "zoglin's on a zoglin. And what hatches from an egg is heard as it appears.", "area.html?a=mobs"),
+     "zoglin's on a zoglin. And what hatches from an egg is heard as it appears - and is what the egg says it is: "
+     "a warm cow, a brown mooshroom, a red sheep or a lime shulker from an egg given so. In peaceful nothing comes "
+     "out of infested stone.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Zombified piglins: they leave you alone until you hit one - then it and every one of its "
      "kind about it come for you with their golden swords, angry for half a minute, and you cannot sleep while they "
      "are near.", "area.html?a=mobs"),
