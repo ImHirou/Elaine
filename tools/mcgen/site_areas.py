@@ -157,6 +157,8 @@ MOBS_PART = {
     "blaze": "Burns, shoots three small fireballs and rests; hits what comes close; rises to whom it is after and falls slowly. Does not spawn on a nether fortress by itself yet - its spawners there make it.",
     "silverfish": "Bites and calls its kind; hurt, it wakes what is infested about it, and with nothing to do it goes into stone.",
     "shulker": "Sits on a block's face and never moves; opens to shoot bullets that home in and leave their target floating, hides in its shell, teleports when it is hurt or cannot stay, and becomes two when a bullet hits it open. Is not solid to the server yet, and defends no team.",
+    "zombified_piglin": "Lets you be until you hit it - then it and its kind about it come for you, angry for twenty to "
+                        "forty seconds; carries a golden sword. Does not pick things up, use its spear or come out of a portal yet.",
     "enderman": "Attacks who looks it in the eyes, freezes while stared at, teleports - from arrows, water and daylight too - and carries blocks about; forgives a player who dies. A splash of water does not hurt it yet.",
 }
 
@@ -528,6 +530,9 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-21", "Mobs", "Zombified piglins: they leave you alone until you hit one - then it and every one of its "
+     "kind about it come for you with their golden swords, angry for half a minute, and you cannot sleep while they "
+     "are near.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Shulkers: they sit on a block's face, open to shoot bullets that home in and leave you "
      "floating, hide in their shell and teleport when hurt - and the ones in end cities do all of it. Silverfish wake "
      "their friends out of infested stone, and go back into it. Blazes burn, shoot volleys of three fireballs that "
