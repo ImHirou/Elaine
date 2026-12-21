@@ -1815,7 +1815,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.run(40)
             out.append(("a polar bear that does not think, angry", {"angry until": of_tag(tag, "anger_end_time"),
                                                                      "at": of_tag(tag, "angry_at")}))
-        def worn() -> None:
+        def dressed() -> None:
             """What a monster is made holding and wearing where nothing is said (finalizeSpawn: Mob's armour and its
             enchantments, a zombie's weapon, a skeleton's bow, a wither skeleton's sword, a zombified piglin's gold), what
             a tag gives and keeps of it, what armour takes off a blow and what is left of it when it dies. What is drawn
@@ -2003,7 +2003,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             return out
         # (-k fight -k worn: what a monster is made holding and wearing, alone)
         if {word for word in only if word not in PARTS} & {"worn"}:
-            worn()
+            dressed()
             begin("creative", time=1000)
             lock.console("difficulty peaceful")
             return out
@@ -2755,7 +2755,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a blaze below B", facts))
         zombified_piglins()
         polar_bears()
-        worn()
+        dressed()
 
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
