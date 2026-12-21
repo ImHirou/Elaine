@@ -359,7 +359,8 @@ How a class's own code is built (`mob_animals.cpp` is the model):
 - **A class whose `setTarget` or `hurtServer` is its own** has its part behind the one way: `Game::set_target` calls
   it after `Mob`'s (an enderman's: by whether it was *given* a target, not by whether that became one), and
   `Game::hurt` hands the hit to the class, which calls `hurt_living` (`LivingEntity.hurtServer`) where it says
-  `super`. What it changes that a thought reads from `MobTick::self` - its speed - is read again before the
+  `super` (`enderman_hurt`, `shulker_hurt`, `silverfish_hurt` - whose goal is told it was hurt: what a class tells
+  its goal is behind the mind with the class's state, `SilverfishOwn::look_for_friends`). What it changes that a thought reads from `MobTick::self` - its speed - is read again before the
   controls (`enderman_step`).
 - **A mob that is elsewhere at once** (`Entity.teleportTo`: `snapTo`) is `Game::snap_mob` - not `/tp`'s teleport,
   which stops it. In a thought, `tick_living` moves on from where it is now, and what the thought reads of its
@@ -368,6 +369,8 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   - of one at rest too - by `Game::water_hurts`: in water, or in the rain at its feet or its head.
 - **What keeps a mob beside its tag** (`requiresCustomPersistence`: an enderman that carries a block) is
   `Game::persistent(row)`: who is taken for being far away, and who counts for a category's cap, ask that.
+- **A goal that removes its own mob** does it behind the tick, not in the goal: the selector goes on with the mob's
+  other rows, as vanilla's does with one that is discarded (`SilverfishOwn::merged`, taken in `mob_after`).
 - **A mob that never moves** (a shulker: its `getDeltaMovement` is nought, its `setDeltaMovement`, `push` and `move`
   nothing) is a fact of the type (`gen_physics.NEVER_MOVES` -> `EntityPhysics::never_moves`, `phys::Kind`): its tick
   is that of a mob that stays where it is put - no travel, no push, no knockback (`Game::push`, `knockback`) - with
@@ -604,7 +607,9 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   stares at it, stands, lets a creative player be, is elsewhere at an arrow and in water, carries a block
   (`an_enderman_is_stared_at`); an endermite bites and calls its kind, lives two minutes, climbs out of powder
   snow (`an_endermite_bites_and_calls_its_kind`, `an_endermite_lives_two_minutes`,
-  `an_endermite_climbs_out_of_powder_snow`); a shulker sits on a face, is elsewhere with nothing to sit on, opens
+  `an_endermite_climbs_out_of_powder_snow`); a silverfish that is hurt wakes what is infested about it, and one with
+  nothing to do goes into stone (`a_hurt_silverfish_wakes_what_is_infested_about_it`,
+  `a_silverfish_with_nothing_to_do_goes_into_stone`); a shulker sits on a face, is elsewhere with nothing to sit on, opens
   and shoots what finds the player, has its shell when it is shut (`a_shulker_sits_and_shoots`), and is kept with
   its bullet (`a_shulker_and_its_bullet_are_kept`); `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).
@@ -651,7 +656,8 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    `AbstractSkeleton` and `Spider` there is - and the enderman (the first that is neutral, that teleports, that
    carries a block; no splash of water hurts it yet: no potion is thrown) and the endermite (a life of two
    minutes, `ClimbOnTopOfPowderSnowGoal`), and the shulker (the first that never moves, whose box and look are
-   its own, and that shoots a projectile with a mind: `ShulkerBullet`). *To do*: the rest of the
+   its own, and that shoots a projectile with a mind: `ShulkerBullet`), and the silverfish (goals that break and
+   set blocks, one that ends its own mob). *To do*: the rest of the
    goal mobs by family (the drowned, the stray and the other classes of these four first: each is a class entered,
    a row or two, and what its class overrides), each navigation kind with its first mob; and of these four what is
    left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned, a
