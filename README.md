@@ -27,7 +27,7 @@ is compared with a real vanilla server before it is called done.
 | Anvil worldtype import | Enchantments (32/43, 2 in part)   |          | World border                          |
 | Physics                | Projectiles (5/14, 4 in part)     |          | Movement checks                       |
 | Entity tracking        | Weather (11/15)                   |          | Whitelist & bans                      |
-| Inventory              | Mobs (0/90, 25 in part)           |          | RCON                                  |
+| Inventory              | Mobs (0/90, 26 in part)           |          | RCON                                  |
 | Fluids                 |                                   |          | Proxy support                         |
 | Game modes             |                                   |          | Secure chat                           |
 | Combat                 |                                   |          | 500 players in online mode            |

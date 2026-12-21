@@ -85,7 +85,8 @@ that cannot move a step gets the node it stands in.
 - **`Walker`** is what `NodeEvaluator` reads of its `mob`, as plain numbers made by whoever asks, for this one
   search: where it is, its box, whether it stands, whether it is in a fluid it floats in, its width and height
   (`entityWidth = floor(width + 1)`: a zombie is one cell by two, a spider two by one by two), `maxUpStep` (its
-  attribute), `getMaxFallDistance()` (its health, its target and the difficulty are in that number), its malus for
+  attribute), `getMaxFallDistance()` (its health, its target and the difficulty are in that number - asked again after the
+  target goals of a tick, `Game::max_fall_of`, so a target taken in that tick is in the paths its goals ask for), its malus for
   each path type (a row of `gen::mobs::kMalus` - what its classes' constructors set - or the mind's own, once a
   goal has changed one), `canFloat` / `canOpenDoors` / `canPassDoors` / `canWalkOverFences`, `canStandOnFluid`
   (a strider's, of lava), and who it is to a shape that asks (`world::Who`).

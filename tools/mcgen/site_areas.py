@@ -164,6 +164,9 @@ MOBS_PART = {
                   "a hurt cub runs and calls the grown ones; hunts foxes. Its footsteps are not heard yet.",
     "enderman": "Attacks who looks it in the eyes, freezes while stared at, teleports - from arrows, water and daylight too - and carries blocks about; forgives a player who dies. A splash of water does not hurt it yet.",
     "snow_golem": "Throws snowballs at monsters, leaves snow where it walks, melts where it is too warm and in water; shears take its pumpkin. Cannot be leashed yet, and the game rule mob_griefing does not stop its snow.",
+    "iron_golem": "Hunts monsters (never creepers), hits hard and throws what it hits into the air, turns on whoever hurts "
+                  "it - unless a player built it -, cracks as it is hurt and is mended with iron ingots; strolls about. "
+                  "Has no village to keep yet, gives no poppy to a copper golem, and cannot be leashed.",
 }
 
 
@@ -550,6 +553,9 @@ RECENT = [
     ("2026-12-21", "Mobs", "Zombified piglins: they leave you alone until you hit one - then it and every one of its "
      "kind about it come for you with their golden swords, angry for half a minute, and you cannot sleep while they "
      "are near.", "area.html?a=mobs"),
+    ("2026-12-21", "Mobs", "Iron golems: they hunt monsters but leave creepers alone, hit hard enough to throw you "
+     "into the air, turn on whoever hurts them - unless that player built them -, crack as they are hurt and are "
+     "mended with iron ingots.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Snow golems: they throw snowballs at monsters, leave a trail of snow, melt in deserts, "
      "badlands, savannas and the nether, are hurt by water and rain, and shears take their pumpkin off.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Shulkers: they sit on a block's face, open to shoot bullets that home in and leave you "

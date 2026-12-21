@@ -363,9 +363,9 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   vanilla.
 - **What is neutral** (`NeutralMob`: an interface, so no class of a chain) keeps a `NeutralOwn` - until when it is
   angry, at whom - **first in the own state of the class that implements it**, and `Game::neutral_of` says where:
-  a new neutral class is a line there (three: the enderman, the zombified piglin, the polar bear), and one in
+  a new neutral class is a line there (four: the enderman, the zombified piglin, the polar bear, the iron golem), and one in
   `forgive_dead_player`'s list and `neutral_type`'s - and where its class is no monster, its tag's two keys in
-  `read_entity_tag`, `apply_entity_tag` and its own writer (a polar bear's: `write_polar_bear_tag`). Its anger is one function each: `update_persistent_anger` (where the class's `aiStep` or
+  `read_entity_tag`, `apply_entity_tag` and its own writer (a polar bear's: `write_polar_bear_tag`; an iron golem's, `write_iron_golem_tag`, with its `PlayerCreated`). Its anger is one function each: `update_persistent_anger` (where the class's `aiStep` or
   `customServerAiStep` calls it, and with the `stayAngryIfTargetPresent` it passes), `angry` (is it, now),
   `angry_at`, `stop_being_angry`, `forgive_dead_player` (a player's death: `player_dies`). The game rules it asks -
   `universal_anger`, `forgive_dead_players` - are as they are made. Its tag is `anger_end_time` and `angry_at`:
@@ -597,9 +597,17 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   shown and in its tag, a second time -; what a tag's `Pumpkin` says, byte by byte; its health in water tick by tick;
   the first snowball - where it is made, to the bit, and whether its speed and way are within what an uncertainty of
   twelve allows -; a wall between it and the zombie when a throw is due, gone 25 ticks later - the throws, by their
-  ticks: 8 steps, 0 differ, and 0 with `--noise`, 2026-12-21. What
-  a draw decides is counted or asked as "did it"; a step a stroll got into is played again). The other seven parts: 0 steps differ (2026-12-13) but for the paths of the
-  mobs that do not think yet (a horse, an iron golem).
+  ticks: 8 steps, 0 differ, and 0 with `--noise`, 2026-12-21; an iron golem: its goals, what it shows and its tag
+  says; a creeper beside it - after none - and a zombie; six blows on an endermite that resists every throw - their
+  ticks from the first, each within 7.5 and a whole number below fifteen more, not all the same, how many are
+  heard -; one that resists none thrown up - its height, how fast it rises and whether it stands, tick by tick -;
+  hurt by B, one not built and one built by a player - after B, angry at B, until when -; its cracks at each quarter
+  and an ingot, whole and not; what a tag's `PlayerCreated` says, byte by byte, and an anger in its tag; one built
+  of blocks - shown and in its tag -; under water - its air -; twelve hundred ticks where no village is - whether it
+  strolled, whether it went back to a village: 10 steps, 0 differ, 2026-12-21. What
+  a draw decides is counted or asked as "did it"; a step a stroll got into is played again). The other seven parts: 0 steps differ (2026-12-13) but for the paths of
+  the mob that does not think yet (a horse); the paths of an iron golem: 0 differ, 2026-12-21 (of the two that are
+  not its attack's, which of its attack and its walk towards the target asks first is drawn: compared is that one did).
 - **...of a brain.** A dump names entities: a step puts the names it knows as who they are to it (`A`, `B`, `the
   cow` - the name `debug_name` makes of the UUID the client was shown) and says apart whether the mob's own name is
   the one its UUID makes. A memory that runs out is told with the game time it runs out at: left out. When a sensor
@@ -677,11 +685,17 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   `Pumpkin` byte by byte, and water hurts it (`a_snow_golem_leaves_snow_and_its_pumpkin_to_shears`), melts in a
   desert (`a_snow_golem_melts_in_a_desert`: a world made again with the flat biome of its `world.json`) and in the
   nether (`a_snow_golem_melts_in_the_nether`: on a stone beside a player who went there), and one
-  without its pumpkin is kept (`monsters_are_kept`); `--slow`: a herd
+  without its pumpkin is kept (`monsters_are_kept`); an iron golem goes for a zombie and not a creeper, hits once a
+  second for what its draw may take and throws what it hits up (`an_iron_golem_goes_for_what_is_an_enemy_and_not_a_creeper`),
+  is angry at a player who hurts it unless a player built it - of blocks or by its tag's `PlayerCreated`
+  (`an_iron_golem_hurt_by_a_player_is_angry_unless_a_player_built_it`) -, cracks and is mended by an ingot and keeps its
+  breath under water (`an_iron_golem_cracks_and_an_ingot_mends_it`), strolls where no village is
+  (`an_iron_golem_strolls_where_no_village_is`), and one a player built and angry is kept (`monsters_are_kept`); `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).
   Unit: what a farm animal is shown as (`Tracker.AFarmAnimalIsShownAsWhatItIsOneOf`) and a monster
   (`Tracker.AMonsterIsShownAsWhatItsClassSays`, `Tracker.AnEndermanIsShownWithItsBlock`,
-  `Tracker.AShulkerIsShownWithItsFaceItsLidAndItsColour`, `Tracker.ASnowGolemIsShownWithoutItsPumpkin`), what shears and a hen give
+  `Tracker.AShulkerIsShownWithItsFaceItsLidAndItsColour`, `Tracker.ASnowGolemIsShownWithoutItsPumpkin`,
+  `Tracker.AnIronGolemIsShownBuiltByAPlayer`), what shears and a hen give
   (`Loot.WhatAMobGivesWhileItLives`), a place away from something, a wall climber's navigation, a path that
   ends where the sun begins and one that is lent (`Mind.*`), a spider's rise up a wall
   (`Physics.ASpiderGoesUpWhatItRanInto`).
@@ -730,7 +744,12 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    and the snow golem (the first that is no monster and has an aiStep of its own behind Mob's - `mob_after` is run
    of it too -, `RangedAttackGoal`, a target that is an `Enemy` - the types of a class that implement an interface,
    from the jar: a row's `of` -, an environment attribute: `SNOW_GOLEM_MELTS` as a dimension's flag and a list of
-   biomes; the game rule `mob_griefing` it asks is not there, as it is made, on). A goal that ends in
+   biomes; the game rule `mob_griefing` it asks is not there, as it is made, on), and the iron golem (neutral and no
+   monster, as the polar bear; a target row's `not` - "&& !(target instanceof Creeper)" -, a class's
+   `doPush`, `MoveTowardsTargetGoal`, and the goals that ask a village - `MoveBackToVillageGoal`,
+   `GolemRandomStrollInVillageGoal`, both RandomStrollGoals, draw as vanilla's do and are answered where no village is
+   in one place, `sections_to_village` in goals_idle.cpp: there are no points of interest; `DefendVillageTargetGoal` is
+   a row that never runs, as nobody keeps gossip). A goal that ends in
    `RangedAttackMob.performRangedAttack` (`RangedAttackGoal`, `RangedBowAttackGoal`) calls `Game::perform_ranged_attack`,
    which calls the class's own: a mob entered with one of them has a class in `gen_mobs.RANGED_ATTACKERS` that ported
    it, or the generator stops (a witch, a wither); and the polar bear (an animal that is neutral and eats nothing - `food:

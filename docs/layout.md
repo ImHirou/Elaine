@@ -156,6 +156,7 @@ src/server/   one namespace (`server`) in eight directories and what is left bes
               mob_snow_golem.cpp (SnowGolem - its snowball, the snow it leaves, where it melts, its pumpkin and shears),
               mob_polar_bear.cpp (PolarBear - standing up and growling before its blow, its three goals, its tick, its
               anger in its tag),
+              mob_iron_golem.cpp (IronGolem - its blow, its cracks, an ingot, whom it pushes, who built it; OfferFlowerGoal),
               mob_animals.cpp (what an
               animal is beside its goals: love and breeding, what a hand does to one, what it is one of and sounds like,
               a sheep's wool, a chicken's eggs, milk, a mooshroom; one mob that becomes another), interact.cpp (the right
