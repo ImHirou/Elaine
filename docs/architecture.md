@@ -293,8 +293,11 @@ minecarts - the tag counts for an operator only: whoever else gets a falling blo
 
 What its class takes of the stack (`applyImplicitComponents` of Cow, Pig, Chicken, MushroomCow, Sheep, Shulker:
 a variant, a sound variant, a colour) vanilla applies before the tag too, but behind `finalizeSpawn`, which here
-comes after the tag: `Game::take_stack_components` puts it on once the mob is finished, and leaves a key the
-egg's tag set (`variant`, `sound_variant`, `Type`, `Color`) as the tag said it. The components are held as their
+comes after the tag: `Game::take_stack_components` puts it on once the mob is finished, and leaves a key of the
+egg's tag as its class's reader makes it (`variant` and `sound_variant` that name an entry - one that does not
+leaves the component's -, any `Type`: red where it names none, any `Color`: white where it is no colour). A sheep's
+colour that no tag says is drawn by `finalize_spawn` shorn or not (it cannot tell a tag's white from none, so a
+tag's white is put back here). The components are held as their
 wire bytes (an id of a registry or of an enum, decoded and held to its range when the stack was made), so a value
 is one varint. The same is done for a young one an egg makes of a mob of its kind (`egg_on_mob`), after what
 `getBreedOffspring` gave it. The other direction - `Entity.get` of these components, which `copyFrom` asks when
