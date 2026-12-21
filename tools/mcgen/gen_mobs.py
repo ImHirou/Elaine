@@ -258,6 +258,10 @@ GOALS = {
                         "digest": {"OfferFlowerGoal": "2260af1fe14e"}},
     "DefendVillageTargetGoal": {"left_out": "a villager's reputation of a player is its gossip, which is not kept here: "
                                             "every reputation is nought, above -100, and canUse never finds anybody"},
+    # ---- a zombie at a door (goals_doors.cpp; DoorInteractGoal is the class of it). A row that comes and goes: `late`.
+    "BreakDoorGoal": {"flags": "", "every_tick": True,
+                      "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                      "digest": {"BreakDoorGoal": "ad2f701c90a3", "DoorInteractGoal": "0ad2b0cf3957"}},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -335,7 +339,6 @@ ENTITY = "net.minecraft.world.entity."
 TO_STACK = "left out: what a stack takes of the mob (DataComponentGetter.get, for copyFrom: no path here makes a stack of a mob)"
 DROWNS = ("left out: a zombie under water does not become a drowned yet - the drowned does not think (its ConversionTracker "
           "is ported for a husk, which becomes a zombie)")
-DOORS = "left out: doors are not broken (BreakDoorGoal)"
 PICKS = "left out: a mob picks nothing up"
 # AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
 SKELETON_GOALS = [
@@ -678,11 +681,14 @@ PORTED_MOBS = {
             ("target", 5, "NearestAttackableTargetGoal", "Turtle.class, 10, 1, 0, Turtle.BABY_ON_LAND_SELECTOR",
              {"target": "Turtle", "must_see": True, "selector": "Turtle.BABY_ON_LAND_SELECTOR"}),
         ],
+        # setCanBreakDoors: "goalSelector.addGoal(1, breakDoorGoal)" of one that may, and "removeGoal(breakDoorGoal)".
+        "late": [("goal", 1, "BreakDoorGoal", "DOOR_BREAKING_PREDICATE", {"difficulties": ("HARD",)}, "breakDoorGoal")],
+        "lambdas": {"lambda$static$0": ["if (d != Difficulty.HARD) goto L11;", "goto L12;  // carrying 1"]},
         "declares": {
             "registerGoals": "ported", "addBehaviourGoals": "ported", "createAttributes": "engine", "defineSynchedData": "ported",
             # (isUnderWaterConverting, setInWaterTime, setConversionTime: no class of the server calls them; the
             # tracker's state they read and write is ported, a husk's.)
-            "isUnderWaterConverting": "ported", "canBreakDoors": DOORS, "setCanBreakDoors": DOORS, "isBaby": "ported",
+            "isUnderWaterConverting": "ported", "canBreakDoors": "ported", "setCanBreakDoors": "ported", "isBaby": "ported",
             "getBaseExperienceReward": "ported", "setBaby": "ported", "onSyncedDataUpdated": "ported", "convertsInWater": DROWNS,
             "tick": DROWNS, "convertVillagerToZombieVillager": "left out: villagers", "isSunSensitive": "engine",
             "hurtServer": "left out: reinforcements (the rules of where a mob may spawn are natural spawning's)",
@@ -691,7 +697,7 @@ PORTED_MOBS = {
             "playStepSound": "left out: footsteps", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",
             "populateDefaultEquipmentSlots": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "killedEntity": "left out: villagers", "getDefaultDimensions": "engine", "canHoldItem": PICKS, "wantsToPickUp": PICKS,
-            "finalizeSpawn": "left out: a jockey, and that it breaks doors",
+            "finalizeSpawn": "left out: a jockey",
             "onOffspringSpawnedFromEgg": PICKS, "setInWaterTime": "ported", "setConversionTime": "ported",
             "getSpawnAsBabyOdds": "ported", "handleAttributes": "ported", "randomizeReinforcementsChance": "ported",
         },
@@ -1779,6 +1785,11 @@ inline constexpr unsigned char kFloor[] = {
             # (RangedAttackGoal(mob, speedModifier, attackInterval, attackRadius): its least and its most interval are
             # the one it is given.)
             n, f[0] = params["interval"], params["radius"]
+        if "BreakDoorGoal" in kind.get("digest", {}):
+            # BreakDoorGoal(mob, validDifficulties): the difficulties of its predicate, a bit each by Difficulty's id, and
+            # the ticks a door takes - "Math.max(240, doorBreakTime)", which is -1 where none is given (getDoorBreakTime).
+            n = sum(1 << ("PEACEFUL", "EASY", "NORMAL", "HARD").index(d) for d in params["difficulties"])
+            f[0] = 240.0
         if "selector" in params:
             opts.append(SELECTORS[params["selector"]])
         return (f"    {{kGoal{goal_id(cls)}, {prio}, {flag_bits}, {bits}, {{{', '.join(cfloat32(v) for v in f)}}}, "
@@ -1923,7 +1934,8 @@ inline constexpr unsigned short kSelectGrown = 256;     // a polar bear's of a f
 // it leaps (LeapAtTargetGoal). `items`: what a TemptGoal follows, kItems[items .. items + item_count). `types`:
 // kTypes[types .. types + type_count), the entity types of the class it is after (NearestAttackableTargetGoal),
 // keeps away from (AvoidEntityGoal) or calls to its side (HurtByTargetGoal). `n`: how seldom it looks for a
-// target (randomInterval), the ticks between two shots (attackIntervalMin).
+// target (randomInterval), the ticks between two shots (attackIntervalMin) - or, of a BreakDoorGoal, the difficulties
+// it breaks a door on, a bit each by Difficulty's id (`f`: the ticks that takes).
 struct GoalRow {
     unsigned char kind, priority, flags, bits;
     float f[3];

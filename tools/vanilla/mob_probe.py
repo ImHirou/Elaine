@@ -70,6 +70,10 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             heard) and how high an endermite it hits rises, tick by tick; hurt by B (after B and angry, unless a player
             built it); its cracks and an ingot (health, sounds); what a tag says of who built it and its anger; one of
             blocks (a player's); its air under water; where no village is, that it strolls and never goes back to one.
+  doors     a zombie at a door that is all of the way to B: whose goals have a BreakDoorGoal; the tick its first crack
+            shows in, the ticks of the others, what is told as the door gives way and what is left of it; no crack on
+            normal, and the ticks in which it begins and ends when the game gets harder and easier again; none on a
+            door of iron, nor of a zombie that does not break doors.
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -118,7 +122,9 @@ LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_updat
           # (...and where a shulker looks: its head is all of it that turns)
           "rotate_head",
           # (...and what a mob is made holding and wearing)
-          "set_equipment"}
+          "set_equipment",
+          # (...and the cracks of a door it breaks)
+          "block_destruction"}
 PATHS, GOALS = mc.DEBUG_SUBSCRIPTION["kEntityPaths"], mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
 BRAINS = mc.DEBUG_SUBSCRIPTION["kBrains"]
 PATH_TYPE_NAME = {v: k[1:] for k, v in mc.PATH_TYPE.items() if k != "kTypeCount"}
@@ -147,7 +153,7 @@ ASKERS = {
     "MoveTowardsTargetGoal": {"reach": 1, "target": True},      # moveTo(x, y, z, speed): createPath(x, y, z, 1)
 }
 START, GOAL = (2, 0, 8), (11, 0, 8)
-PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem", "eggs"}
+PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem", "eggs", "doors"}
 MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA, mc.ZOMBIE_DATA, mc.SPIDER_DATA
 ENDERMAN_DATA = mc.ENDERMAN_DATA
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
@@ -208,6 +214,7 @@ class Watcher(Actor):
         self.level_events: list = []    # (type, (x, y, z), data): level_event
         self.uuids: dict = {}       # entity id -> its UUID, sixteen bytes
         self.ran: dict = {}         # entity id -> every line `brains` told of a behaviour that runs
+        self.cracks: list = []      # (entity id, (x, y, z), stage as a byte): block_destruction
         self.heads: dict = {}       # entity id -> where its head was last told to be turned: a byte, 256 to the circle
         self.swings: list = []      # (entity id, action): animate - 0 a swing of the main hand
         self.worn: dict = {}        # entity id -> {EquipmentSlot ordinal: (item id, count, components)}: set_equipment
@@ -278,6 +285,9 @@ class Watcher(Actor):
                         worn.pop(slot & 0x7F, None)
                     if not slot & 0x80:
                         break
+            elif name == "block_destruction":   # who breaks it, BlockPos, the stage of its cracks as a byte
+                eid = r.varint()
+                self.cracks.append((eid, mc.unpack_block_pos(r.u64()), r.u8()))
             elif name == "rotate_head":         # the entity, and its head's yaw as a byte
                 eid = r.varint()
                 self.heads[eid] = r.u8()
@@ -4100,6 +4110,116 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("difficulty peaceful")
         return out
 
+    def doors_part() -> list:
+        """A zombie at a door, step by step: (name, {fact: value}). One B has hurt is after B with its first look and
+        draws nothing for it; what a draw decides - when it beats on the door - is compared as whether it did."""
+        out = []
+        ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name_b)))
+        HURT = ",OnGround:1b,last_hurt_by_mob:[I;%d,%d,%d,%d],ticks_since_last_hurt_by_mob:1" % ints
+        BREAKS = ",CanBreakDoors:1b"
+        door = (6, 1, 8)        # (the upper half: what a BreakDoorGoal is at)
+        (x, sy, sz), (gx, gy, gz) = w((9, 0, 8)), w((3, 0, 8))
+
+        def begin(difficulty: str, kind: str = "oak_door", mode: str = "survival") -> None:
+            """A cell of stone with a door for its only way out, and B before the door."""
+            away()
+            clear_plot()
+            lock.console("time set 18000")
+            lock.console(f"difficulty {difficulty}")
+            lock.console(f"fill {at((6, 0, 7))} {at((11, 3, 9))} minecraft:stone")
+            lock.console(f"fill {at((7, 0, 8))} {at((10, 2, 8))} minecraft:air")
+            lock.console(f"fill {at((6, 0, 8))} {at((6, 1, 8))} minecraft:air")
+            for y, half in ((0, "lower"), (1, "upper")):
+                lock.console(f"setblock {at((6, y, 8))} minecraft:{kind}[facing=west,half={half}]")
+            lock.console(f"gamemode {mode} {name_b}")
+            lock.console(f"tp {name_b} {gx + 0.5!r} {gy} {gz + 0.5!r}")
+            if mode == "survival":
+                lock.console(f"effect give {name_b} minecraft:resistance 1000 4 true")
+                lock.console(f"effect give {name_b} minecraft:saturation 1000 4 true")
+            b.give(36, None)
+            b.select(0)
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            b.absorb()
+
+        def goals(eid: int) -> list:
+            return [(priority, name) for priority, _, name in a.values.get((eid, GOALS)) or []]
+
+        def zombie(more: str, mob: str = "zombie") -> tuple:
+            return summon_even(mob, x + 0.5, float(sy), sz + 0.5, more)
+
+        def cracks(eid: int, ticks: int, until=lambda: False) -> list:
+            """(tick, half of the door - None: another block -, stage) of every crack that is told in so many ticks."""
+            told = []
+            mark = len(a.cracks)
+            for tick in range(1, ticks + 1):
+                lock.run(1)
+                a.absorb()
+                told += [(tick, {w(door): "upper", w((6, 0, 8)): "lower"}.get(pos), stage)
+                         for who, pos, stage in a.cracks[mark:] if who == eid]
+                mark = len(a.cracks)
+                if until():
+                    break
+            return told
+
+        # ---- whose goals have one: it is behind the others where the tag says so, and nowhere else
+        facts = {}
+        for mob in ("zombie", "husk", "zombified_piglin"):
+            for more in ("", BREAKS):
+                begin("normal", mode="creative")
+                eid, tag = zombie(more, mob)
+                lock.run(3)
+                a.absorb()
+                facts[f"{mob}{more}"] = (goals(eid), of_tag(tag, "CanBreakDoors"))
+        out.append(("who breaks doors", facts))
+        # ---- on hard: every crack in its tick, and the door gone - with what is told of it and what it leaves
+        begin("hard")
+        eid, tag = zombie(BREAKS + HURT)
+        known, events = len(a.added), len(a.level_events)
+        told = cracks(eid, 300, until=lambda: any(kind == 1021 for kind, *_ in a.level_events[events:]))
+        names = _state_names()
+        halves = {w((6, y, 8)): half for y, half in ((0, "lower"), (1, "upper"))}
+        facts = {"cracks": told, "it stands at": (asked(tag) or {}).get("pos"),
+                 "the door": [a.block(*w((6, y, 8))) for y in (0, 1)],
+                 "events": [(kind, halves.get(pos), names.get(data, data)) for kind, pos, data in a.level_events[events:] if kind != 1019],
+                 "it beat on the door": any(kind == 1019 and pos == w(door) for kind, pos, _ in a.level_events[events:]),
+                 "leaves": items_of(known)}
+        facts["cracks behind that"] = cracks(eid, 6)
+        out.append(("a zombie breaks a door", facts))
+        # ---- on normal it stands there; harder, it begins - easier again, it ends
+        begin("normal")
+        eid, tag = zombie(BREAKS + HURT)
+        facts = {"on normal": cracks(eid, 60), "it stands at": (asked(tag) or {}).get("pos")}
+        lock.console("difficulty hard")
+        facts["on hard"] = cracks(eid, 30)
+        lock.console("difficulty normal")
+        facts["on normal again"] = cracks(eid, 6)
+        lock.console("difficulty hard")
+        facts["on hard again"] = cracks(eid, 30)    # (from the beginning: "breakTime = 0")
+        lock.console(f"data merge entity @e[tag={tag},limit=1] {{CanBreakDoors:0b}}")
+        facts["told to break none"] = cracks(eid, 6)
+        facts["goals"] = goals(eid)
+        out.append(("a zombie at a door, as the difficulty changes", facts))
+        # ---- a door of iron, and a zombie that does not break doors: no way to B, and no crack
+        for name, kind, more in (("a door of iron", "iron_door", BREAKS), ("a zombie that breaks no doors", "oak_door", "")):
+            begin("hard", kind)
+            eid, tag = zombie(more + HURT)
+            path = None
+            for _ in range(4):
+                lock.run(1)
+                a.absorb()
+                path = path or a.values.get((eid, PATHS))
+            out.append((name, {"its way": path and (path["reached"], [tuple(v - o for v, o in zip(n["pos"], w((0, 0, 0)))) for n in path["nodes"]]),
+                               "cracks": cracks(eid, 60)}))
+        begin("normal", mode="creative")
+        lock.console(f"effect clear {name_b}")
+        away()
+        clear_plot()
+        lock.console("time set 1000")
+        lock.console("difficulty peaceful")
+        return out
+
     recorded, walked, fought = [], [], []
     told_goals, idle = [], {}
     bred, farm = [], []
@@ -4134,6 +4254,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         golems = golem_part()
         for name, facts in golems:
             print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
+    doors = []
+    if not only & PARTS or "doors" in only:
+        doors = doors_part()
+        for name, facts in doors:
+            print(f"{name}: {facts if len(str(facts)) < 900 else str(facts)[:900] + ' ...'}")
     ended = []
     if not only & PARTS or "end" in only:
         ended = end_part()
@@ -4185,7 +4310,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.sync()
     lock.close()
     json.dump({"plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
-               "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs},
+               "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs,
+               "doors": doors},
               open(out_path, "w"))
     print(f"{len(recorded)} scenarios, {sum(1 for s in recorded if s.get('path'))} with a path, {len(walked)} walks -> {out_path}")
 
@@ -4218,7 +4344,7 @@ def _normalise(rec: dict) -> dict[str, list]:
     # What runs when: a fact a row. A place is the plot's own on either server (the bots stand on the same block).
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
-    for part in ("breed", "farm", "fight", "brain", "end", "golem", "eggs"):
+    for part in ("breed", "farm", "fight", "brain", "end", "golem", "eggs", "doors"):
         for name, facts in rec.get(part, []):
             out[f"{part}: {name}"] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     if rec.get("idle"):

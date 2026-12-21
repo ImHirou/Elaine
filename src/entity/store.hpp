@@ -156,7 +156,7 @@ inline constexpr u16 kEffectAmbience = 8192;  // LivingEntity.DATA_EFFECT_AMBIEN
 inline constexpr u16 kSleeping = 16384;       // LivingEntity.SLEEPING_POS_ID is present: Cold::sleeping_pos is the bed it lies in
 // Cold::monster: what a monster's class shows of it, or a tag says and saves. kAggressive is Mob's (the bit 4 of
 // DATA_MOB_FLAGS_ID: its arms are up); a zombie that is a baby (Zombie.DATA_BABY_ID) and one that breaks doors
-// (canBreakDoors: saved, and nothing more yet); a creeper that is charged (DATA_IS_POWERED), lit by a hand
+// (canBreakDoors: Game::set_can_break_doors); a creeper that is charged (DATA_IS_POWERED), lit by a hand
 // (DATA_IS_IGNITED) and swelling (DATA_SWELL_DIR is 1, not -1); a spider at a wall (Spider.DATA_FLAGS_ID's bit 1);
 // a zombie or a skeleton that is becoming another (ConversionTracker.isConverting: DATA_DROWNED_CONVERSION_ID,
 // DATA_STRAY_CONVERSION_ID - a client shakes it); a bogged that is shorn (Bogged.DATA_SHEARED) and a snow golem whose

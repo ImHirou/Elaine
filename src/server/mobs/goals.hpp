@@ -387,6 +387,13 @@ struct Goals {
     static void polar_bear_attack(T& t, i32& until_attack, u32 target);
     static void polar_bear_hurt_by_start(T& t, const Row& row, void* state);
     static bool polar_bear_attack_players_can_use(T& t, const Row& row, void* state);
+    // ---- goals_doors.cpp: a door it breaks down
+    static bool break_door_can_use(T& t, const Row& row, void* state);
+    static bool break_door_can_continue(T& t, const Row& row, void* state);
+    static void break_door_start(T& t, const Row& row, void* state);
+    static void break_door_stop(T& t, const Row& row, void* state);
+    static void break_door_tick(T& t, const Row& row, void* state);
+    static const u16 kBreakDoorState;
 };
 
 }  // namespace server

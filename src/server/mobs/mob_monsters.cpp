@@ -27,7 +27,7 @@
 //
 // What is NOT here:
 //   * a zombie under water that becomes a drowned (the drowned does not think); a zombie's reinforcements, the
-//     doors it breaks, the villager it turns, its jockey - and a husk's, a camel husk with a parched on it (what
+//     villager it turns, its jockey - and a husk's, a camel husk with a parched on it (what
 //     decides it is drawn);
 //   * what a mob picks up (what it is made holding and wearing is server/mobs/equipment.cpp);
 //   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
@@ -136,6 +136,7 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
             ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBabyZombie);  // (set anew: the speed goes with it)
             set_baby_zombie(row, true);
         }
+        set_can_break_doors(row, (tag.monster & cold::kBreaksDoors) != 0);
         // ConversionTracker.readAdditionalSaveData: "afflictionTime = getIntOr(afflictionTimeTag, 0); conversionTime =
         // getIntOr(conversionTimeTag, -1); if (conversionTime != -1) startConversion(conversionTime); else
         // setConverting(false)".
@@ -343,7 +344,7 @@ void Game::zombie_attributes(u32 row, float special, SpawnReason reason) {
                        entity::make_modifier("minecraft:leader_zombie_bonus", health_more, attr::kAddMultipliedTotal), true);
     });
     if (reason != SpawnReason::kConversion) set_health(row, max_health(row));  // (nor LOAD, DIMENSION_TRAVEL: not here)
-    ents_.make_cold(row).monster |= cold::kBreaksDoors;
+    set_can_break_doors(row, true);
 }
 
 // The finalizeSpawn of a monster's class, behind Mob's (Game::finalize_spawn): what one is made as where
@@ -365,7 +366,7 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
             set_baby_zombie(row, true);
             if (!(static_cast<double>(random_float()) < 0.05)) (void)random_float();  // (the jockey that is not made)
         }
-        if (random_float() < special * 0.1f) ents_.make_cold(row).monster |= cold::kBreaksDoors;
+        if (random_float() < special * 0.1f) set_can_break_doors(row, true);
         // "if (spawnReason != CONVERSION) { populateDefaultEquipmentSlots(random, difficulty);
         // populateDefaultEquipmentEnchantments(level, random, difficulty); }" - the class's (a zombified piglin's is
         // its golden weapon alone), then the pumpkin of Halloween, then handleAttributes (server/mobs/equipment.cpp).

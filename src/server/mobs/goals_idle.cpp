@@ -566,6 +566,10 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     {Goals::offer_flower_can_use, Goals::offer_flower_can_continue, Goals::offer_flower_start, Goals::offer_flower_stop,
      Goals::offer_flower_tick, Goals::kOfferFlowerState, nullptr},
     /* kGoalDefendVillageTarget */ {},
+    // (goals_doors.cpp)
+    /* kGoalBreakDoor */
+    {Goals::break_door_can_use, Goals::break_door_can_continue, Goals::break_door_start, Goals::break_door_stop,
+     Goals::break_door_tick, Goals::kBreakDoorState, nullptr},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -586,6 +590,7 @@ static_assert(mobs::kGoalRandomStroll == 40 && mobs::kGoalPolarBearMeleeAttack =
               mobs::kGoalPolarBearAttackPlayers == 43);
 static_assert(mobs::kGoalMoveTowardsTarget == 44 && mobs::kGoalMoveBackToVillage == 45 &&
               mobs::kGoalGolemRandomStrollInVillage == 46 && mobs::kGoalOfferFlower == 47 &&
-              mobs::kGoalDefendVillageTarget == 48 && mobs::kGoalKinds == 49);
+              mobs::kGoalDefendVillageTarget == 48);
+static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalKinds == 50);
 
 }  // namespace server

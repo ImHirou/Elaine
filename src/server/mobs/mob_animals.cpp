@@ -536,7 +536,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep) {
         const u8 mob = mobs::kMobOf[type];
         if (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZombie)) {
             if (baby_zombie) set_baby_zombie(made, true);
-            if (doors) ents_.make_cold(ents_.by_slot(slot)).monster |= cold::kBreaksDoors;
+            if (doors) set_can_break_doors(ents_.by_slot(slot), true);
         }
     }
     remove_entity(old_slot);  // "if (params.type().shouldDiscardAfterConversion()) discard()"

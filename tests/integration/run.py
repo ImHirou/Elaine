@@ -21807,6 +21807,135 @@ def a_zombie_comes_and_hits(srv: Server):
     assert a.health < had and tick < 25, (tick, a.health)
 
 
+def _door_cell(a: Client, kind: str = "oak_door") -> tuple:
+    """A cell of stone four blocks long beside Alice, roofed, with one way out: a shut door two blocks from her. What is
+    in it goes to her through the door or not at all. The two halves of the door, as (place, state)."""
+    x, y, z = (math.floor(v) for v in SPAWN)
+    run_command(a, f"fill {x + 3} {y} {z - 1} {x + 8} {y + 3} {z + 1} stone")
+    run_command(a, f"fill {x + 4} {y} {z} {x + 7} {y + 2} {z} air")
+    return _hang_door(a, kind)
+
+
+def _hang_door(a: Client, kind: str) -> tuple:
+    x, y, z = (math.floor(v) for v in SPAWN)
+    run_command(a, f"fill {x + 3} {y} {z} {x + 3} {y + 1} {z} air")     # (half a door beside one of another is of that one)
+    for dy, half in ((0, "lower"), (1, "upper")):
+        run_command(a, f"setblock {x + 3} {y + dy} {z} {kind}[facing=west,half={half}]")
+    name = "k" + "".join(part.capitalize() for part in kind.split("_"))
+    return tuple(((x + 3, y + dy, z), door(name, facing="west", half=half)) for dy, half in ((0, "lower"), (1, "upper")))
+
+
+BREAKS_DOORS = (1, "BreakDoorGoal")
+
+
+def _goals_told(a: Client, e) -> list:
+    return [(priority, name) for priority, _, name in a.debug_values[(e.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]]
+
+
+@test()
+def a_zombie_breaks_a_door_down(srv: Server):
+    """A zombie whose tag says CanBreakDoors has a goal more (Zombie.setCanBreakDoors: BreakDoorGoal, behind the others),
+    finds its way through a shut door a hand could open, and where the game is hard breaks it in 240 ticks: the cracks
+    grow a stage each 24 of them - told to who is near by the zombie's id -, it is heard to beat on the door
+    (level event 1019) and swings its arm; then the upper half is removed, the lower one breaks and leaves the door,
+    1021 and an empty 2001 are told, the cracks go, and the zombie comes through."""
+    a = monster_start(srv)
+    run_command(a, "difficulty hard")
+    (lower, lower_state), (upper, upper_state) = _door_cell(a)
+    change_mode(a, "gamemode survival")
+    x, y, z = SPAWN
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{CanBreakDoors:1b,{_hurt_by('Alice')}}}")
+    events = len(a.level_events)
+    # Two blocks to the door at under a fifth of a block a tick; it begins when it runs against it with a look of its own.
+    for tick in range(60):
+        step_game(a, 1)
+        if a.crack_log:
+            break
+    assert _goals_told(a, zombie)[-1] == BREAKS_DOORS, _goals_told(a, zombie)
+    assert {"BreakDoorGoal", "ZombieAttackGoal"} <= set(_running(a, zombie)), _running(a, zombie)
+    assert a.crack_log == [(zombie.id, upper, 0)], a.crack_log     # (breakTime 1: "(int)(1 / 240f * 10f)", which is not -1)
+    # 238 ticks on, breakTime is 239: nine stages more were told, and the door stands.
+    assert not set(step_game(a, 238)) & {lower, upper}
+    assert a.crack_log == [(zombie.id, upper, stage) for stage in range(10)], a.crack_log
+    # (Nought beats in 239 ticks: 0.95 ** 239, once in 200,000.)
+    beats = [e for e in a.level_events[events:] if e[0] == 1019]
+    assert beats and set(beats) == {(1019, upper, 0, False)}, beats
+    assert any(name == "swing_animation" and eid == zombie.id for name, eid, _ in a.entity_log), "its arm did not swing"
+    events = len(a.level_events)
+    got = step_game(a, 1)
+    assert got.get(lower) == AIR and got.get(upper) == AIR, got
+    assert [e for e in a.level_events[events:] if e[0] != 1019] == [
+        (DESTROY_BLOCK, lower, lower_state, False), (1021, upper, 0, False), (DESTROY_BLOCK, upper, AIR, False)], a.level_events[events:]
+    assert len(items_of(a, "kOakDoor")) == 1
+    # Its next look finds the time over: the cracks are taken away.
+    step_game(a, 3)
+    assert a.crack_log[10:] == [(zombie.id, upper, 10), (zombie.id, upper, 255)], a.crack_log[10:]
+    assert "BreakDoorGoal" not in _running(a, zombie)
+    had = a.health
+    for tick in range(60):
+        step_game(a, 1)
+        if a.health < had:
+            break
+    assert a.health < had and zombie.pos[0] < upper[0], (a.health, zombie.pos)
+
+
+@test()
+def a_door_stands_where_a_zombie_may_not_break_it(srv: Server):
+    """A door is let be by a zombie that does not break doors - it finds no way through one, and has no such goal -, by
+    one that does while the game is not hard (Zombie.DOOR_BREAKING_PREDICATE), and one of iron by any. What a tag
+    changes while it lives counts at once: CanBreakDoors given to it, it begins; taken from it in the middle of a door,
+    the goal is gone and so are the cracks (GoalSelector.removeGoal stops it) - as they are when the game gets easier."""
+    a = monster_start(srv)
+    run_command(a, "difficulty hard")
+    (lower, _), (upper, _) = _door_cell(a)
+    change_mode(a, "gamemode survival")
+    x, y, z = SPAWN
+
+    def begins(zombie, ticks: int) -> bool:
+        for _ in range(ticks):
+            if "BreakDoorGoal" in _running(a, zombie):
+                return True
+            step_game(a, 1)
+        return "BreakDoorGoal" in _running(a, zombie)
+
+    # ---- one that does not: no way through, no goal, no cracks.
+    zombie = _mob(a, "kZombie", f'summon zombie {x + 6} {y} {z} {{Tags:["z"],{_hurt_by("Alice")}}}')
+    step_game(a, 30)
+    assert BREAKS_DOORS not in _goals_told(a, zombie) and not a.crack_log, a.crack_log
+    # ---- ...and then does. (Its attack looks for a way again twenty ticks after it last did.)
+    run_command(a, "data merge entity @e[tag=z,limit=1] {CanBreakDoors:1b}")
+    assert begins(zombie, 60), _running(a, zombie)
+    assert a.crack_log[0] == (zombie.id, upper, 0) and zombie.id in a.cracks, a.crack_log
+    run_command(a, "data merge entity @e[tag=z,limit=1] {CanBreakDoors:0b}")
+    assert a.crack_log[-1] == (zombie.id, upper, 255) and zombie.id not in a.cracks, a.crack_log
+    step_game(a, 2)
+    assert BREAKS_DOORS not in _goals_told(a, zombie), _goals_told(a, zombie)
+    run_command(a, "kill @e[type=zombie]")
+    step_game(a, 22)
+
+    # ---- on normal it stands at the door and beats on nothing; on hard it begins; on normal again it stops.
+    run_command(a, "difficulty normal")
+    told = len(a.crack_log)
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{CanBreakDoors:1b,{_hurt_by('Alice')}}}")
+    step_game(a, 40)
+    assert BREAKS_DOORS in _goals_told(a, zombie) and "BreakDoorGoal" not in _running(a, zombie), _running(a, zombie)
+    assert zombie.pos[0] < upper[0] + 1.35 and len(a.crack_log) == told, (zombie.pos, a.crack_log[told:])  # (shut, one that faces west is the east side of its block: 1 + 0.3)
+    run_command(a, "difficulty hard")
+    assert begins(zombie, 4), _running(a, zombie)
+    run_command(a, "difficulty normal")
+    step_game(a, 3)
+    assert "BreakDoorGoal" not in _running(a, zombie) and a.crack_log[-1] == (zombie.id, upper, 255), a.crack_log[told:]
+    run_command(a, "kill @e[type=zombie]")
+    step_game(a, 22)
+
+    # ---- a door of iron is no door to it, however hard the game is.
+    run_command(a, "difficulty hard")
+    _hang_door(a, "iron_door")
+    told = len(a.crack_log)
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{CanBreakDoors:1b,{_hurt_by('Alice')}}}")
+    assert not begins(zombie, 40) and len(a.crack_log) == told, a.crack_log[told:]
+
+
 @test()
 def a_zombies_egg_on_a_zombie_makes_a_baby(srv: Server):
     """The egg of its kind used on a mob that is no AgeableMob (SpawnEggItem.spawnOffspringFromSpawnEgg: a new one,
@@ -23820,10 +23949,10 @@ def what_a_mob_wears_drops_by_its_chances(srv: Server):
 @test()
 def monsters_are_kept():
     """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
-    charge and fuse, the bow a skeleton holds - and with it its bow goal - and the chances it drops what it holds by, a
-    husk that is becoming a zombie and a skeleton a stray, a bogged that was shorn, how long an endermite has lived,
-    whom a zombified piglin - and a polar bear - is angry at and until when - and a snow golem without its pumpkin, an
-    iron golem a player built and whom it is angry at."""
+    charge and fuse, the bow a skeleton holds - and with it its bow goal, as a zombie that breaks doors has the goal
+    that does - and the chances it drops what it holds by, a husk that is becoming a zombie and a skeleton a stray, a
+    bogged that was shorn, how long an endermite has lived, whom a zombified piglin - and a polar bear - is angry at and
+    until when - and a snow golem without its pumpkin, an iron golem a player built and whom it is angry at."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -23921,6 +24050,7 @@ def monsters_are_kept():
         assert none[0]["extra"][0].get("translate") == "arguments.nbtpath.nothing_found", none
         told = c.debug_values[(skeleton.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
         assert (4, "RangedBowAttackGoal") in [(priority, name) for priority, _, name in told], told
+        assert _goals_told(c, zombie)[-1] == BREAKS_DOORS, _goals_told(c, zombie)     # (...and the zombie's, of its tag)
     finally:
         if srv is not None:
             srv.stop()

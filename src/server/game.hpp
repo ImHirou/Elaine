@@ -1172,6 +1172,9 @@ class Game {
     void mob_stop_using(u32 row, ai::Mind& mind);
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
     void monster_made(ai::Mind& mind);
+    // ---- a door a mob breaks down (server/mobs/goals_doors.cpp)
+    void set_can_break_doors(u32 row, bool on);
+    bool mob_swinging(u32 row) const;
     // ---- what is neutral, and an enderman (server/mobs/mob_enderman.cpp)
     struct NeutralOwn* neutral_of(ai::Mind& mind);
     const struct NeutralOwn* neutral_of(const ai::Mind& mind) const;
@@ -3004,7 +3007,7 @@ class Game {
     // ---- mining (server/blocks/mining.cpp)
     bool has_correct_tool(u32 pi, world::BlockState state) const;
     float destroy_progress(u32 pi, world::BlockState state);
-    void destroy_block_progress(u32 pi, proto::BlockPos pos, i32 progress);
+    void destroy_block_progress(u32 row, proto::BlockPos pos, i32 progress);
     void handle_block_break_action(u32 pi, const proto::sb::PlayerAction& a);
     void abort_destroy_block(u32 pi, proto::BlockPos pos);
     float increment_destroy_progress(u32 pi, world::BlockState state, proto::BlockPos pos, i32 ticks);
