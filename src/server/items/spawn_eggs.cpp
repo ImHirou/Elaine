@@ -38,9 +38,8 @@ Game::EggType Game::egg_type(const ItemStack& held) {
     Reader r(data.value);
     egg.type = r.varint();
     egg.rest = r.bytes(r.remaining());
-    // EntityType.canSpawn: every type is enabled here, and there is no difficulty - so no
-    // peaceful, where a monster's egg makes nothing. EntityType.create: what has no factory
-    // (a player) makes nothing; here that is what /summon may not make.
+    // EntityType.create: what has no factory (a player) makes nothing; here that is what /summon
+    // may not make. (EntityType.canSpawn, which in peace is no monster's: the callers', can_spawn.)
     egg.ok = r.ok && world::summonable(egg.type);
     return egg;
 }
@@ -55,19 +54,16 @@ bool Game::can_spawn(u32 type) const {
 // What vanilla answers FAIL to is kPass here: neither swings, and nothing follows either.
 Game::Used Game::use_spawn_egg(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     const EggType egg = egg_type(held);
-    if (!egg.ok) return Used::kPass;
+    // "if (type == null || !type.canSpawn(level)) return FAIL": in peace a monster's egg does nothing - on a
+    // spawner too, before it is asked whether it is one.
+    if (!egg.ok || !can_spawn(egg.type)) return Used::kPass;
 
     const BlockPos pos = u.pos;
     const BlockState clicked = world_.block(pos.x, pos.y, pos.z);
     const u32 holds = world::block_info_of(clicked).block_entity;
-    // A spawner takes the egg's type (BaseSpawner.setEntityId: server/blocks/spawners.cpp) - after EntityType.canSpawn, which
-    // in peace is no monster's. A trial spawner's block entity is the tag it came with, which nothing here reads:
-    // nothing happens, rather than a mob beside it.
-    if (holds == gen::block_entity_type::kMobSpawner) {
-        if (!(gen::spawning::kTypes[egg.type].flags & gen::spawning::kPeaceful) && difficulty_ == Difficulty::kPeaceful)
-            return Used::kPass;
-        return use_egg_on_spawner(pi, pos, egg);
-    }
+    // A spawner takes the egg's type (BaseSpawner.setEntityId: server/blocks/spawners.cpp). A trial spawner's block
+    // entity is the tag it came with, which nothing here reads: nothing happens, rather than a mob beside it.
+    if (holds == gen::block_entity_type::kMobSpawner) return use_egg_on_spawner(pi, pos, egg);
     if (holds == gen::block_entity_type::kTrialSpawner) return Used::kPass;
 
     // Into the clicked block if nothing in it stops a body (getCollisionShape is empty; a shape
@@ -89,7 +85,7 @@ Game::Used Game::use_spawn_egg(u32 pi, const ItemStack& held) {
     const world::ClipHit hit = pov_hit(pi, world::ClipFluid::kSourceOnly);
     if (!hit.hit) return Used::kPass;
     const EggType egg = egg_type(held);
-    if (!egg.ok) return Used::kPass;
+    if (!egg.ok || !can_spawn(egg.type)) return Used::kPass;  // "!type.canSpawn(level)": FAIL
     if (world::block_info_of(world_.block(hit.x, hit.y, hit.z)).kind != gen::block_kind::kLiquid) return Used::kPass;
     // (Level.mayInteract, Player.mayUseItemAt: no spawn protection here, and everyone may build.)
     return hatch_egg(pi, held, egg, {hit.x, hit.y, hit.z}, false, false);

@@ -21779,7 +21779,8 @@ def a_zombies_egg_on_a_zombie_makes_a_baby(srv: Server):
     settle(a)
     (young,) = set(of_type(a, "kZoglin")) - before
     assert a.entities[young].data[mc.ZOGLIN_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True)
-    # In peace no monster is made ("canSpawn(level)"; this server keeps the zombie there, which vanilla would not).
+    # In peace no monster is made ("canSpawn(level)"; the zombie, which a tick in peace would take away, is there: the
+    # game stands still).
     # A survivor's egg is not used for it.
     run_command(a, "difficulty peaceful")
     change_mode(a, "gamemode survival")
@@ -21837,6 +21838,35 @@ def what_hatches_from_an_egg_is_heard(srv: Server):
     a.send("interact", mc.interact(zombie.id))
     settle(a)
     assert len(set(of_type(a, "kZombie")) - before) == 1 and a.ambient_sounds == [], a.ambient_sounds
+
+
+@test()
+def a_monsters_egg_makes_nothing_in_peace(srv: Server):
+    """In peace a monster's egg on a block makes nothing and is not used (SpawnEggItem.useOn: "!type.canSpawn(level)":
+    FAIL); a cow's makes a cow. On another difficulty the creeper's makes a creeper."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    ground = (math.floor(x) + 2, math.floor(y) - 1, math.floor(z))
+    run_command(a, "difficulty peaceful")
+    change_mode(a, "gamemode survival")
+    seq = [8000]
+
+    def used(item: str, kind: str) -> int:
+        """How many of `kind` there are after Alice uses one of her two `item`s on top of the grass."""
+        run_command(a, "clear @s")
+        run_command(a, f"give @s {item} 2")
+        hold(a, 0)
+        seq[0] += 1
+        click(a, ground, 1, seq=seq[0])
+        collect(a)
+        return len(of_type(a, "k" + "".join(p.capitalize() for p in kind.split("_"))))
+
+    assert used("creeper_spawn_egg", "creeper") == 0
+    assert server_menu(a)[36] == (I["kCreeperSpawnEgg"], 2, {}), server_menu(a)[36]
+    assert used("cow_spawn_egg", "cow") == 1
+    assert server_menu(a)[36] == (I["kCowSpawnEgg"], 1, {}), server_menu(a)[36]
+    run_command(a, "difficulty easy")
+    assert used("creeper_spawn_egg", "creeper") == 1
 
 
 @test()

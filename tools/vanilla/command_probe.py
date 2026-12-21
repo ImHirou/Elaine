@@ -888,11 +888,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     hatch("an egg that names another type", None, 0, -1, 3, 1, "iron_golem")
     given("polar_bear_spawn_egg[!entity_data]")
     hatch("an egg that names none", None, 0, -1, 3, 1, "polar_bear")
-    if wanted():    # (vanilla's is peaceful, where a monster's egg makes nothing; this server has no difficulty)
+    if wanted():    # (the world is peaceful, where a monster's egg makes nothing: EntityType.canSpawn)
         type_on_console("difficulty easy")
     hatch("a creeper's egg", "kCreeperSpawnEgg", 0, -1, 3, 1, "creeper")
     if wanted():
         type_on_console("difficulty peaceful")
+    hatch("a creeper's egg in peace", "kCreeperSpawnEgg", 0, -1, 3, 1, "creeper")
     # An egg used on no block (use_item -> SpawnEggItem.use): a look that a source of water stops
     # makes the mob in the water, at the block's bottom; one that meets a block holding water makes none.
     def egg_at(yaw: float, pitch: float) -> None:
@@ -904,7 +905,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     for path in ("Pos", "Rotation[1]"):
         run(f"data get entity @e[type=polar_bear,limit=1,sort=nearest] {path}", ticks=0)
     run("kill @e[type=polar_bear]", ticks=0)
-    step("...and into the air", lambda: egg_at(0.0, -60.0), ticks=0)
+    step("a creeper's egg at a source of water, in peace", lambda: (a.give(36, "kCreeperSpawnEgg"), egg_at(0.0, 20.0)),
+         ticks=0)
+    run("data get entity @e[type=creeper,limit=1,sort=nearest] Pos", ticks=0)
+    step("...and into the air", lambda: (a.give(36, "kPolarBearSpawnEgg"), egg_at(0.0, -60.0)), ticks=0)
     run("data get entity @e[type=polar_bear,limit=1,sort=nearest] Pos", ticks=0)
     run("setblock ~ ~ ~2 oak_slab[waterlogged=true]", ticks=0)
     step("...at a slab that holds water", lambda: egg_at(0.0, 20.0), ticks=0)

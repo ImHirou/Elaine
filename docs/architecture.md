@@ -310,8 +310,8 @@ middle click - the same bytes. What differs, and why:
   behind the add_entity, this one ahead of it: it is a sound at a place, which a client plays
   whether it knows the mob or not. Compared in `tools/vanilla/mob_probe.py`, part `eggs` (this
   section's mobs are compared without it).
-- There is no difficulty: a monster's egg makes the monster, as vanilla's does on any difficulty but
-  peaceful.
+- In peace a monster's egg makes nothing (`SpawnEggItem.useOn` and `use`: "!type.canSpawn(level)" is FAIL;
+  `Game::can_spawn`), on a spawner neither.
 - An egg used on no block (`use_item` -> `SpawnEggItem.use`) looks as a bucket does
   (`Game::pov_hit`: `getPlayerPOVHitResult`, a source of fluid stopping the look) and makes its mob only
   where that meets a liquid's own block - not a block that holds water - in that block, at its
