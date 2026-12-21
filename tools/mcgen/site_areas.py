@@ -154,6 +154,7 @@ MOBS_PART = {
     "armadillo": "Strolls, follows spider eyes, breeds, sheds scutes and gives one to a brush; rolls up when something undead, a sprinting player or whoever hit it is near. Cannot be leashed yet.",
     "zoglin": "Attacks everything alive but creepers and its own kind, and throws what it hits; a baby is small and weak. No hoglin becomes one yet.",
     "endermite": "Bites, calls its kind when hit, climbs out of powder snow, and is gone after two minutes; endermen hunt it.",
+    "blaze": "Burns, shoots three small fireballs and rests; hits what comes close; rises to whom it is after and falls slowly. Does not spawn on a nether fortress by itself yet - its spawners there make it.",
     "silverfish": "Bites and calls its kind; hurt, it wakes what is infested about it, and with nothing to do it goes into stone.",
     "shulker": "Sits on a block's face and never moves; opens to shoot bullets that home in and leave their target floating, hides in its shell, teleports when it is hurt or cannot stay, and becomes two when a bullet hits it open. Is not solid to the server yet, and defends no team.",
     "enderman": "Attacks who looks it in the eyes, freezes while stared at, teleports - from arrows, water and daylight too - and carries blocks about; forgives a player who dies. A splash of water does not hurt it yet.",
@@ -531,7 +532,8 @@ ROADMAP_NOTES = {
 RECENT = [
     ("2026-12-21", "Mobs", "Shulkers: they sit on a block's face, open to shoot bullets that home in and leave you "
      "floating, hide in their shell and teleport when hurt - and the ones in end cities do all of it. Silverfish wake "
-     "their friends out of infested stone, and go back into it.", "area.html?a=mobs"),
+     "their friends out of infested stone, and go back into it. Blazes burn, shoot volleys of three fireballs that "
+     "set you and the ground alight, and leave their rods.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Endermen: look one in the eyes and it comes for you, teleporting away from arrows, water "
      "and daylight - and they carry blocks about. Endermites bite, and live two minutes.", "area.html?a=mobs"),
     ("2026-12-20", "Nether", "The nether and the end are generated from the world's seed as vanilla makes them: the "

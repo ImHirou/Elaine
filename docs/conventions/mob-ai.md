@@ -540,7 +540,7 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   the shot nineteen ticks after it opened, the hit, its armor open and shut -, where its head looks from each of
   the six faces, one that is hurt shut - a blow, an arrow - and one that is hurt badly, a bullet after a player
   tick by tick, one that turns - down, then towards its target - tick by tick, one after nobody, one that is
-  hit, a peaceful game, an open shulker that a bullet hits - the other one, its colour: 12 steps, 0 differ,
+  hit, a peaceful game, an arrow at one, an open shulker that a bullet hits - the other one, its colour: 13 steps, 0 differ,
   2026-12-21. What
   a draw decides is counted or asked as "did it"; a step a stroll got into is played again). The other seven parts: 0 steps differ (2026-12-13) but for the paths of the
   mobs that do not think yet (a horse, an iron golem).
@@ -612,7 +612,9 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   snow (`an_endermite_bites_and_calls_its_kind`, `an_endermite_lives_two_minutes`,
   `an_endermite_climbs_out_of_powder_snow`); a silverfish that is hurt wakes what is infested about it, and one with
   nothing to do goes into stone (`a_hurt_silverfish_wakes_what_is_infested_about_it`,
-  `a_silverfish_with_nothing_to_do_goes_into_stone`); a shulker sits on a face, is elsewhere with nothing to sit on, opens
+  `a_silverfish_with_nothing_to_do_goes_into_stone`); a blaze charges and shoots three fireballs, falls slowly and
+  rises to whom it is after (`a_blaze_charges_and_shoots_three_fireballs`,
+  `a_blaze_falls_slowly_and_rises_to_whom_it_is_after`); a shulker sits on a face, is elsewhere with nothing to sit on, opens
   and shoots what finds the player, has its shell when it is shut (`a_shulker_sits_and_shoots`), and is kept with
   its bullet (`a_shulker_and_its_bullet_are_kept`); `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).
@@ -660,7 +662,9 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    carries a block; no splash of water hurts it yet: no potion is thrown) and the endermite (a life of two
    minutes, `ClimbOnTopOfPowderSnowGoal`), and the shulker (the first that never moves, whose box and look are
    its own, and that shoots a projectile with a mind: `ShulkerBullet`), and the silverfish (goals that break and
-   set blocks, one that ends its own mob). *To do*: the rest of the
+   set blocks, one that ends its own mob), and the blaze (a class step behind its navigation's, a fall cut at the
+   head of its tick - `gen_physics.FALL_KEPT_FIRST` - and a projectile of a new kind; `MoveTowardsRestrictionGoal`
+   is a row that never runs until a mob has a home). *To do*: the rest of the
    goal mobs by family (the drowned, the stray and the other classes of these four first: each is a class entered,
    a row or two, and what its class overrides), each navigation kind with its first mob; and of these four what is
    left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned, a

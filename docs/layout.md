@@ -133,7 +133,9 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               mob_hoglins.cpp (Zoglin, and HoglinBase's blow and throw), mob_enderman.cpp (Enderman - its stare, its
               teleports, the block it carries, its four goals - and NeutralMob's anger), mob_mites.cpp (Endermite: its
               body's turn, its life of two minutes; Silverfish: the friends it wakes, the stone it goes into, and
-              InfestedBlock's pairs), mob_shulker.cpp (Shulker - the face it sits on, its lid and its
+              InfestedBlock's pairs), mob_blaze.cpp (Blaze - the height it keeps, its charge,
+              BlazeAttackGoal - and SmallFireball, what it shoots: AbstractHurtingProjectile's tick, its hit and its
+              fire), mob_shulker.cpp (Shulker - the face it sits on, its lid and its
               box, its teleports, its look, its three goals - and ShulkerBullet, what it shoots), mob_animals.cpp (what an
               animal is beside its goals: love and breeding, what a hand does to one, what it is one of and sounds like,
               a sheep's wool, a chicken's eggs, milk, a mooshroom; one mob that becomes another), interact.cpp (the right
