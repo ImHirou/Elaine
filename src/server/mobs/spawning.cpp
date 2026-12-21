@@ -178,7 +178,7 @@ void Game::tick_spawning() {
     // NaturalSpawner.getFilteredSpawningCategories: no enemy where the rules keep them out, what is persistent
     // (the animals) on one tick in four hundred, and nothing that is at its cap - seventy monsters to 289
     // chunks, as many more or fewer as there are chunks about the players.
-    const bool enemies = spawn_monsters_;  // ServerLevel.isSpawningMonsters: spawn_mobs and spawn_monsters
+    const bool enemies = spawning_monsters();
     const bool persistent = time_ % 400 == 0;
     u32 open = 0;
     for (u32 c = 0; c < sp::kCategories; ++c) {

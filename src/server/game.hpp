@@ -1319,6 +1319,7 @@ class Game {
     std::vector<u16> spawn_local_;           // LocalMobCapCalculator: [player][category], of the categories that are open
     // The game rules spawn_mobs and spawn_monsters (/gamerule).
     bool spawn_mobs_ = true, spawn_monsters_ = true;
+    bool spawning_monsters() const { return spawn_mobs_ && spawn_monsters_; }  // ServerLevel.isSpawningMonsters
     template <class Selector>
     u32 nearest_of(const MobTick& t, std::span<const unsigned short> types, const world::Aabb& area, const Targeting& how,
                    double x, double y, double z, Selector&& selector);

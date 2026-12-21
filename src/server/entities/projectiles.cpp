@@ -699,8 +699,9 @@ void Game::egg_hit(u32 slot) {
 
 // ThrownEnderpearl.onHit: who threw it is where the pearl was as this tick began - if that one is here, alive
 // and awake - turned as it is, with no fall behind it, and five points the worse for it; one time in twenty an
-// endermite is left where it stood (not in a peaceful world). An owner in another dimension comes here too, if
-// it lives (isAllowedToTeleportOwner: "owner.canUsePortal(true)") - its game is asked for it (pull_owner).
+// endermite is left where it stood ("random.nextFloat() < 0.05f && level.isSpawningMonsters()" - the game rules
+// spawn_mobs and spawn_monsters - "&& difficulty != PEACEFUL": the draw is made either way). An owner in another dimension comes
+// here too, if it lives (isAllowedToTeleportOwner: "owner.canUsePortal(true)") - its game is asked for it (pull_owner).
 void Game::pearl_hit(u32 slot) {
     const double to[3] = {shots_[slot].old_pos[0], shots_[slot].old_pos[1], shots_[slot].old_pos[2]};
     const u32 owner = shot_owner(slot);
@@ -708,7 +709,7 @@ void Game::pearl_hit(u32 slot) {
     if (owner >= players_.size()) return;                            // (nothing but a player throws one here)
     if (dead_or_dying(owner) || sleeping(owner)) return;             // isAllowedToTeleportOwner
     const bool cooldown = portal_cooldown(ents_.by_slot(slot)) > 0;  // "if (this.isOnPortalCooldown())"
-    pearl_takes(owner, to, random_float() < 0.05f && difficulty_ != Difficulty::kPeaceful, cooldown);
+    pearl_takes(owner, to, random_float() < 0.05f && spawning_monsters() && difficulty_ != Difficulty::kPeaceful, cooldown);
 }
 
 // ...the rest of it, for an owner that is in this level: `mite` - the endermite was drawn; `cooldown` - the pearl
@@ -760,7 +761,7 @@ void Game::pull_owner(u32 slot, const double to[3]) {
     note.home = static_cast<u8>(dimension_);
     note.who_hi = s.owner_uuid.hi, note.who_lo = s.owner_uuid.lo;
     note.x = to[0], note.y = to[1], note.z = to[2];
-    note.mite = random_float() < 0.05f && difficulty_ != Difficulty::kPeaceful;
+    note.mite = random_float() < 0.05f && spawning_monsters() && difficulty_ != Difficulty::kPeaceful;
     note.cooldown = portal_cooldown(ents_.by_slot(slot)) > 0;
     send_note(note, {});
 }
