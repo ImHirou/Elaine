@@ -559,9 +559,10 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   on one, a survivor let be by one alone, after her with a cub beside it - not fifteen blocks off, nor with the cub
   ten blocks from it -, its walk to who hurt it tick by tick until it touches her, the ticks it stands and growls in,
   the tick of its blow and its six, no swing, the target given everything, a grown one hit that does not run, a cub
-  hit that runs and calls the grown one beside it - not a cub, nor one twelve blocks up -, a fox, anger that runs out
-  in one that thinks and one that does not: 15 steps, 12 the same and the walk to the bit until it touches her, the
-  walk's cut there and the fox's two not run again, 2026-12-21), `brain` (what `brains` tells of a mob with a Brain after each thing done
+  hit that runs and calls the grown one it is near - not a cub, nor one twelve blocks up; the grown one beyond half
+  its follow range from B, so that only the call makes it angry -, a fox, anger that runs out in one that thinks and
+  one that does not. What a draw decides is asked as whether it happened in a bound: whom it is after within 400 ticks,
+  its attack within 21 of that, the goals five ticks on. 15 steps, 0 differ four times and with `--noise`, 2026-12-21), `brain` (what `brains` tells of a mob with a Brain after each thing done
   to it - the activities, the behaviours that run, the memories a step names: an armadillo with nobody about, led by
   what it eats and the way it comes tick by tick, with something undead beside it - the tick it rolls up in to the
   tick it is scared, a peek, the tick it unrolls in to the tick it is itself -, hit by a sword twice, in fire, two fed
