@@ -415,9 +415,18 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   `gen_physics.OWN_MOVEMENT` (`WALL_CLIMBERS`), `phys::Body::climbs` is its `onClimbable` - the game sets it
   behind every tick from what the tick ran into (`spider_climbs`) - and what `LivingEntity.travel` does of it is
   `src/phys`'s.
-- **A method that is ported in part** is entered `left out: <what is missing>`: what a monster is made holding and
-  wearing (`Mob.populateDefaultEquipmentSlots`, but a skeleton's bow), what it picks up, a zombie's reinforcements
-  and its drowning, lightning - each in its entry, and the type is "in part".
+- **A method that is ported in part** is entered `left out: <what is missing>`: what a monster picks up, a zombie's
+  reinforcements and its drowning, lightning - each in its entry, and the type is "in part".
+- **What a mob is made holding and wearing** is one path, `server/mobs/equipment.cpp`: `Game::populate_equipment`
+  (`populateDefaultEquipmentSlots` - Mob's armour, then what the class adds or puts in its place: a zombie's weapon, a
+  skeleton's bow, a wither skeleton's sword, a zombified piglin's gold), `Game::enchant_spawn_equipment`
+  (`populateDefaultEquipmentEnchantments`, of the provider `mob_spawn_equipment`, read from the jar by
+  `gen_mining.emit_enchantments`) and `Game::halloween_head`, each a branch by the class the mind is of, called from
+  `finalize_monster` in the order its class's `finalizeSpawn` has them. A class that overrides one of them gets its
+  branch there, and the draw order is the class's to the draw. What it drops is each slot's
+  `entity::Cold::drop_chance` (`DropChances`: the tag's `drop_chances`), read by `loot::drop_death_loot`, the
+  experience of it and a conversion. The date is the clock's, looked at as the game starts and once a second
+  (`Game::look_at_the_date`), never as a mob is made.
 
 ## The Brain
 
@@ -725,7 +734,7 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    a herd all cubs after the first). *To do*: the rest of the
    goal mobs by family (the drowned, the stray and the other classes of these four first: each is a class entered,
    a row or two, and what its class overrides), each navigation kind with its first mob; and of these four what is
-   left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned, a
+   left out - what a mob picks up, a zombie's conversion into a drowned, a
    zombie's reinforcements and doors (`BreakDoorGoal`: a row that comes and goes),
    `SpearUseGoal`, `MoveThroughVillageGoal`, `RemoveBlockGoal`.
 7. **Brains**: *the engine and the two first mobs are done* - `ai/brain.hpp`, `gen_brains.py`, the sensors, 22

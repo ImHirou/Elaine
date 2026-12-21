@@ -129,15 +129,17 @@ src/server/   one namespace (`server`) in eight directories and what is left bes
               physics.cpp (the entities' own tick in vanilla's order, what is at rest and what wakes it, who pushes whom,
               what a tick said of fire), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
               who is near, whom it may take, despawning, its ambient sound, what an operator is told of it - and a
-              fight: its target, whom it may attack, who hurt it, its reach and its blow, how hard a place is), goals.hpp
+              fight: its target, whom it may attack, who hurt it, its reach and its blow, how hard a place is), equipment.*
+              (what a mob is made holding and wearing, its enchantments and a Halloween pumpkin; the drop chances of
+              its slots in a tag), goals.hpp
               (a kind of goal as plain functions over a MobTick; what a mob's classes keep behind its mind), goals_idle.cpp
               (FloatGoal, PanicGoal, TemptGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal; the
               table of kinds), goals_animals.cpp (BreedGoal, FollowParentGoal, EatBlockGoal), goals_target.cpp (TargetGoal,
               NearestAttackableTargetGoal, HurtByTargetGoal, a spider's) and goals_attack.cpp (MeleeAttackGoal and the
               classes of it, SwellGoal, AvoidEntityGoal, LeapAtTargetGoal, RangedBowAttackGoal, RestrictSunGoal,
               FleeSunGoal), mob_monsters.cpp (what a monster is beside its goals: the light and the sun, a zombie's
-              young and what one is made with, a creeper's fuse and blast and the head its charged blast takes, a spider at a wall, a skeleton's bow and
-              the goal of what it holds), behaviors.hpp (a kind of behaviour as plain functions; what a behaviour
+              young and what one is made with, a creeper's fuse and blast and the head its charged blast takes, a spider at a
+              wall, the goal of what a skeleton holds), behaviors.hpp (a kind of behaviour as plain functions; what a behaviour
               keeps), behaviors_core.cpp (Swim, the two sinks, the cooldown counters, looking and strolling, an animal's
               panic, love, temptation and following; the table of kinds), behaviors_fight.cpp (StartAttacking, the walk
               to a target, MeleeAttack, StopAttackingIfTargetInvalid), brains.cpp (a brain made and ended with its mind,

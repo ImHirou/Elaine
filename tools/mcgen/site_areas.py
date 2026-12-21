@@ -141,15 +141,15 @@ MOBS_PART = {
     "pig": "Walks, strolls, follows a carrot, breeds. Cannot be saddled or ridden yet.",
     "sheep": "Walks, strolls, breeds, eats grass; can be shorn and dyed, and a lamb has its parents' colours. Cannot be leashed yet.",
     "chicken": "Walks, flutters down, breeds and lays eggs. No jockey rides it yet.",
-    "zombie": "Hunts players, golems and villagers, hits, burns in the sun; babies are small and fast. Does not break doors, call reinforcements, pick things up or drown into a drowned yet.",
+    "zombie": "Hunts players, golems and villagers, hits, burns in the sun; babies are small and fast; it may come in armour or with an iron weapon. Does not break doors, call reinforcements, pick things up or drown into a drowned yet.",
     "husk": "Hunts as a zombie does and the sun does not burn it; its hit makes hungry, and under water it becomes a zombie. No camel husk carries it yet; like a zombie it does not break doors, call reinforcements or pick things up.",
     "creeper": "Sneaks up, swells and blows up; flint and steel lights it, cats scare it; a charged one's blast takes the head off what it kills. Lightning does not charge it yet.",
     "spider": "Hunts by night, climbs walls and leaps. No jockey rides it yet.",
     "cave_spider": "As a spider, and smaller; its bite poisons - seven seconds on normal, fifteen on hard. Nothing rides it yet.",
-    "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves; in powder snow it becomes a stray. Spawns with a bare bow.",
-    "stray": "Shoots as a skeleton does, and its arrows slow. Spawns with a bare bow.",
-    "bogged": "Shoots more slowly than a skeleton, and its arrows poison; shears take two mushrooms off it. Spawns with a bare bow.",
-    "parched": "Shoots more slowly than a skeleton, and its arrows weaken; weakness does nothing to it. Spawns with a bare bow.",
+    "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves; in powder snow it becomes a stray. Spawns with a bow, as the world grows older and harder sometimes enchanted and in armour.",
+    "stray": "Shoots as a skeleton does, and its arrows slow. Spawns dressed as a skeleton.",
+    "bogged": "Shoots more slowly than a skeleton, and its arrows poison; shears take two mushrooms off it. Spawns dressed as a skeleton.",
+    "parched": "Shoots more slowly than a skeleton, and its arrows weaken; weakness does nothing to it. Spawns dressed as a skeleton.",
     "wither_skeleton": "Hunts players, golems and piglins with a stone sword; what it hits withers, what it shoots burns. Picks nothing up yet.",
     "armadillo": "Strolls, follows spider eyes, breeds, sheds scutes and gives one to a brush; rolls up when something undead, a sprinting player or whoever hit it is near. Cannot be leashed yet.",
     "zoglin": "Attacks everything alive but creepers and its own kind, and throws what it hits; a baby is small and weak. No hoglin becomes one yet.",
@@ -535,6 +535,9 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-21", "Mobs", "Zombies and skeletons are made dressed: as the world grows older and harder, now and then in a set of armour from leather "
+     "to diamond, sometimes enchanted, a zombie with an iron sword, spear or shovel, a skeleton with an enchanted bow - "
+     "and a pumpkin on the head on Halloween. What a mob wears drops by the chance its tag gives it.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "A charged creeper's blast leaves the head of what it kills - a zombie's, a skeleton's, a "
      "wither skeleton's, a creeper's or a piglin's - one head a blast.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "A zombie's spawn egg used on a zombie makes a baby zombie - so does a husk's on a husk and a "
