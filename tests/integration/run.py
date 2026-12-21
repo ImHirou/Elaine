@@ -22307,10 +22307,14 @@ def a_zombified_piglin_is_angered_and_calls_its_kind(srv: Server):
     assert _entity_tag(a, "@e[tag=h,limit=1]", "anger_end_time") != "-1L"
     assert speed("h") == 0.05
     step_game(a, 24)    # (it is first heard to be angry within twenty ticks of having her for its target)
-    # playAngerSound: once for each that became angry, twice as loud and higher by 1.8. (Its ambient sound is the same
-    # event while it is angry, at its own volume and pitch - getAmbientSound -, heard when a draw says: let be.)
+    # playAngerSound: at most once for each that became angry, twice as loud and higher by 1.8 - and not at all where
+    # setTarget drew 0 (playFirstAngerSoundIn = FIRST_ANGER_SOUND_DELAY.sample: UniformInt.of(0, 20), and
+    # maybePlayFirstAngerSound counts down only from above 0): one time in twenty-one each, so neither is required.
+    # (Its ambient sound is the same event while it is angry, at its own volume and pitch - getAmbientSound -, heard
+    # when a draw says: let be.)
     heard = [s for s in a.sounds[sounds:] if s[0] == mc.SOUND["kEntityZombifiedPiglinAngry"] and s[3] == 2.0]
-    assert len(heard) == 2 and all(1.43 < p < 2.17 for *_, p in heard), a.sounds[sounds:]
+    by = sorted(round(s[2][2] - z) for s in heard)
+    assert by in ([], [0], [3], [0, 3]) and all(1.43 < p < 2.17 for *_, p in heard), a.sounds[sounds:]
     assert angry_at("f") is None
     # With them about she may not sleep; given everything, she is let be by all of them, as fast as they were.
     mark = len(a.chat)
