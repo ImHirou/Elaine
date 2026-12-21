@@ -387,7 +387,7 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
                 float power = static_cast<float>(pulled) / 20.0f;
                 power = (power * power + power * 2.0f) / 3.0f;
                 if (power > 1.0f) power = 1.0f;
-                g.ranged_attack(t, target, power);
+                g.perform_ranged_attack(t, target, power);
                 if (t.row == kNone) return;
                 s.attack_time1 = static_cast<i32>(own_state.attack_interval) + 1;  // attackTime = attackIntervalMin
             }
@@ -452,7 +452,7 @@ void Goals::ranged_tick(T& t, const Row& row, void* state) {
         if (!sees) return;
         const float dist = static_cast<float>(std::sqrt(far)) / radius;
         const float power = dist < 0.1f ? 0.1f : (dist > 1.0f ? 1.0f : dist);  // Mth.clamp(dist, 0.1f, 1.0f)
-        g.snow_golem_throw(t, target, power);
+        g.perform_ranged_attack(t, target, power);
         if (t.row == kNone) return;
         s.attack_time1 =
             proto::floor_int(static_cast<double>(dist * static_cast<float>(most - least) + static_cast<float>(least))) + 1;

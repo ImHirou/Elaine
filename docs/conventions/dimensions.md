@@ -819,11 +819,12 @@ its generator and whatever is its own - not a search through the code.
 **What a game still takes for the overworld's** - each a place where step 5 puts a player who can tell: the
 dimension type's attributes beyond the ones `world::Dimension` reads already (`min_y`, `height`, the sky's light,
 lava's speed, water that evaporates). A bed's rule and a respawn anchor's (`bed_rule`, `respawn_anchor_works`),
-the sky's light for mobs and the light monsters spawn at, a snow golem that melts, piglins that zombify, what
+the sky's light for mobs and the light monsters spawn at, piglins that zombify, what
 burns for ever (`infiniburn`), the timelines a dimension has, the ambient light a client is told by its type
 alone: all are read as the overworld's wherever they are read at all. Nothing spawns naturally in a dimension
 without terrain; what a player builds there behaves as it would in the overworld. Enter each in the table, or
-read it from the generated type, when the nether's first inhabitant needs it.
+read it from the generated type, when the nether's first inhabitant needs it. (A snow golem's melting is read
+from its own dimension's type already: `dimension::Type::snow_golem_melts`.)
 
 What the count is bound by:
 

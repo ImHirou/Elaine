@@ -1154,6 +1154,7 @@ class Game {
     bool spider_climbs(u32 row, bool climbing);
     void reassess_weapon(u32 row);
     void shear_bogged(u32 row, const ItemStack& tool);
+    void perform_ranged_attack(MobTick& t, u32 target, float power);
     void ranged_attack(MobTick& t, u32 target, float power);
     bool mob_holds(u32 row, u32 item) const;
     void mob_start_using(u32 row, ai::Mind& mind, u32 hand);
@@ -1244,7 +1245,7 @@ class Game {
     void fireball_hit_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
     void set_mob_item(u32 row, u32 slot, ItemStack stack);
     // ---- a snow golem (server/mobs/mob_snow_golem.cpp)
-    void snow_golem_throw(MobTick& t, u32 target, float power);
+    void snow_golem_throw(MobTick& t, u32 target);
     bool snow_golem_melts(u32 row) const;
     void snow_golem_step(u32 slot, u32 row);
     void shear_snow_golem(u32 row, const ItemStack& tool);

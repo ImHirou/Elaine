@@ -227,6 +227,12 @@ GOALS = {
 # `left_out` and why in the place of its digest.)
 
 
+# The goals that end in RangedAttackMob.performRangedAttack, and the classes whose own Game::perform_ranged_attack
+# calls (server/mobs/mobs.cpp): a mob with one of the goals has one of the classes, or the generator stops.
+RANGED_GOALS = {"RangedAttackGoal", "RangedBowAttackGoal"}
+RANGED_ATTACKERS = {"AbstractSkeleton", "SnowGolem"}
+
+
 def goal_id(cls: str) -> str:
     """The name of a kind in C++ (gen::mobs::kGoal<id>): its class's, less what it is an inner class of."""
     return GOALS[cls].get("id") or cls.rsplit("$", 1)[-1].removesuffix("Goal")
@@ -1653,6 +1659,15 @@ inline constexpr unsigned char kFloor[] = {
             die(f"{t['name']}: a goal of the target selector that comes and goes - Mind::absent is the goal selector's")
         in_part = any(w.startswith("left out") for c in own for w in PORTED_MOBS[c]["declares"].values()) or any(
             "left_out" in GOALS[cls] for _, _, cls, _, _ in goals)
+        # A goal that ends in RangedAttackMob.performRangedAttack calls the class's own (Game::perform_ranged_attack,
+        # by its class): the nearest class that declares it has ported it, and that is a class the dispatch knows.
+        if any(cls in RANGED_GOALS for _, _, cls, _, _ in goals + late):
+            shooter = next((c for c in own if "performRangedAttack" in PORTED_MOBS[c]["declares"]), None)
+            if shooter is None or PORTED_MOBS[shooter]["declares"]["performRangedAttack"] != "ported" or \
+                    shooter not in RANGED_ATTACKERS:
+                die(f"{t['name']}: a goal of it calls performRangedAttack, which {shooter or 'none of its classes'} has not "
+                    f"ported or Game::perform_ranged_attack does not call - port it, give the dispatch its class, enter "
+                    f"the class in gen_mobs.RANGED_ATTACKERS")
         first = {"goal": len(rows_out)}
         count = {"goal": 0, "target": 0}
         for selector in ("goal", "target"):

@@ -4029,8 +4029,9 @@ def golems_are_built(srv: Server):
     events = len(a.level_events)
     click(a, (8, -59, 6), 1, seq=1)
     changes = collect(a)
-    # (...and where the golem stands, from its first tick on, it leaves snow: SnowGolem.aiStep.)
-    assert all(changes.get((8, y, 6)) == AIR for y in (-59, -58)) and changes.get((8, -60, 6)) in (AIR, mc.BLOCK["kSnow"]), changes
+    # (...and where the golem stands it leaves snow, from its first tick on - which the three ticks collect lets
+    # pass hold: SnowGolem.aiStep.)
+    assert all(changes.get((8, y, 6)) == AIR for y in (-59, -58)) and changes.get((8, -60, 6)) == mc.BLOCK["kSnow"], changes
     broke = sorted(e[1] for e in a.level_events[events:] if e[0] == 2001)
     assert broke == [(8, -60, 6), (8, -59, 6), (8, -58, 6)], a.level_events[events:]
     # (Where each is made - `spawned`, as add_entity said - not where it is by now: it falls from there,
@@ -4059,12 +4060,17 @@ def golems_are_built(srv: Server):
     (golem,) = golems("kCopperGolem")
     assert golem.spawned[0] == (12.5, -58.95, 10.5), golem.spawned
     # Lying down: the pattern may be turned any way.
+    standing = {e.id for e in golems("kSnowGolem")}
     put((4, -60, 12), "snow_block")
     put((5, -60, 12), "snow_block")
     changes = put((6, -60, 12), "carved_pumpkin")
-    assert all(changes.get((x, -60, 12)) in (AIR, mc.BLOCK["kSnow"]) for x in (4, 5, 6)), changes
-    assert sum(1 for x in (4, 5, 6) if changes.get((x, -60, 12)) == AIR) >= 2, changes
-    assert len(golems("kSnowGolem")) == 2
+    (lying,) = [e for e in golems("kSnowGolem") if e.id not in standing]
+    # (...and the golem made there leaves its snow where it stands from its first tick on: the three ticks of
+    # collect hold that one, whichever the command's answer held.)
+    changes.update(collect(a))
+    stands = math.floor(lying.spawned[0][0])
+    assert [changes.get((x, -60, 12)) for x in (4, 5, 6)] == [mc.BLOCK["kSnow"] if x == stands else AIR for x in (4, 5, 6)], (
+        stands, changes)
 
 
 @test()
@@ -4519,7 +4525,7 @@ def a_pumpkin_is_carved(srv: Server):
     put((8, -58, 10), "pumpkin")
     click(a, (8, -58, 10), 2, seq=4, cursor=(0.5, 0.5, 0.0))
     changes = collect(a)
-    assert all(changes.get((8, y, 10)) == AIR for y in (-59, -58)) and changes.get((8, -60, 10)) in (AIR, mc.BLOCK["kSnow"]), changes
+    assert all(changes.get((8, y, 10)) == AIR for y in (-59, -58)) and changes.get((8, -60, 10)) == mc.BLOCK["kSnow"], changes
     assert [e for e in a.entities.values() if e.type == mc.ENTITY_TYPE["kSnowGolem"]]
 
 
@@ -22629,12 +22635,19 @@ def a_blaze_falls_slowly_and_rises_to_whom_it_is_after(srv: Server):
     assert height > y + 1.5, height
 
 
+def _f32(v: float) -> float:
+    return struct.unpack(">f", struct.pack(">f", v))[0]
+
+
 @test()
 def a_snow_golem_throws_snowballs_at_what_is_an_enemy(srv: Server):
     """A snow golem is after what is an Enemy (its NearestAttackableTargetGoal: "target instanceof Enemy") - a zombie,
     not a cow - and its RangedAttackGoal throws a snowball at it on its twenty-first tick and every twenty from there,
-    each the golem's and heard (SnowGolem.performRangedAttack). An operator is told its goals as registerGoals adds
-    them."""
+    each the golem's and heard (SnowGolem.performRangedAttack): made a tenth below its eyes, thrown at 1.6 at the
+    zombie's eyes less 1.1 and a fifth of the distance higher, off by what an uncertainty of twelve allows. A wall
+    between them when a throw is due: none, and the next time is drawn anew (RangedAttackGoal.tick: "if
+    (!hasLineOfSight) return", then attackTime below nought) - twenty ticks on, the wall gone, it throws. An operator
+    is told its goals as registerGoals adds them."""
     a = monster_start(srv)
     x, y, z = SPAWN
     golem = _mob(a, "kSnowGolem", f"summon snow_golem {x + 4} {y} {z} {{{NO_SPEED}}}")
@@ -22647,12 +22660,14 @@ def a_snow_golem_throws_snowballs_at_what_is_an_enemy(srv: Server):
     assert [(priority, name) for priority, _, name in told] == [
         (1, "RangedAttackGoal"), (2, "WaterAvoidingRandomStrollGoal"), (3, "LookAtPlayerGoal"), (4, "RandomLookAroundGoal")], told
     assert not after_the_cow
-    _mob(a, "kZombie", f"summon zombie {x + 9} {y} {z + 2} {{{NO_SPEED}}}")
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 9} {y} {z + 2} {{{NO_SPEED}}}")
+    wall = f"{math.floor(x) + 7} {int(y)} {math.floor(z) - 1} {math.floor(x) + 7} {int(y) + 2} {math.floor(z) + 4}"
     marks, mark = len(a.sounds), len(a.entity_log)
-    began, throws = None, []
-    # (When it first looks for one is drawn: sixty-five ticks of its goal, however late that begins.)
-    for tick in range(1, 400):
-        if began is not None and tick - began > 65:
+    began, throws, shots = None, [], []
+    # (When it first looks for one is drawn: a hundred and five ticks of its goal, however late that begins. The
+    # wall goes up behind the throw of its 60th, when the next is due in its 80th, and down in its 90th.)
+    for tick in range(1, 500):
+        if began is not None and tick - began > 105:
             break
         step_game(a, 1)
         if began is None and "RangedAttackGoal" in _running(a, golem):
@@ -22662,9 +22677,23 @@ def a_snow_golem_throws_snowballs_at_what_is_an_enemy(srv: Server):
             if packet == "add_entity" and e is not None and e.type == mc.ENTITY_TYPE["kSnowball"]:
                 assert e.object_data == golem.id, e.object_data
                 throws.append(tick - began)
+                shots.append(e.spawned)
         mark = len(a.entity_log)
-    assert began is not None and throws == [20, 40, 60], (began, throws)
+        if began is not None and tick - began in (65, 90):
+            said = run_command(a, f"fill {wall} {'stone' if tick - began == 65 else 'air'}")["said"]
+            assert said and said[0]["translate"] == "commands.fill.success", said
+    assert began is not None and throws == [20, 40, 60, 101], (began, throws)
     assert [snd[0] for snd in a.sounds[marks:]].count(mc.SOUND["kEntitySnowGolemShoot"]) == len(throws)
+    # The first: where it was made, to the bit; its way, within the spread (Projectile.getMovementToShoot: each part
+    # of it off by a triangle of 0.0172275 * 12 at the most; LpVec3 carries it to a little less than that).
+    (px, py, pz), vel = shots[0]
+    assert (px, py, pz) == (x + 4, y + _f32(1.7) - 0.10000000149011612, z), shots[0]
+    eyes = (zombie.spawned[0][0], zombie.spawned[0][1] + _f32(1.74), zombie.spawned[0][2])
+    xd, zd = eyes[0] - px, eyes[2] - pz
+    yd = (eyes[1] - 1.100000023841858) + math.sqrt(xd * xd + zd * zd) * 0.20000000298023224 - py
+    length = math.sqrt(xd * xd + yd * yd + zd * zd)
+    spread = 0.0172275 * 12.0
+    assert all(abs(v / 1.6 - d / length) <= spread + 1e-3 for v, d in zip(vel, (xd, yd, zd))), (vel, (xd, yd, zd))
 
 
 @test()
@@ -22743,6 +22772,45 @@ def a_snow_golem_melts_in_a_desert():
         if srv is not None:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_snow_golem_melts_in_the_nether(srv: Server):
+    """The nether is too warm for a snow golem by its dimension type (dimension_type/the_nether: SNOW_GOLEM_MELTS), in
+    any of its biomes: it burns a point at a time - and on the overworld's plains it does not. Bob goes there and
+    stands on a stone; the golem is summoned beside him."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    run_command(a, f'summon snow_golem {SPAWN[0] + 3} {SPAWN[1]} {SPAWN[2]} {{{NO_SPEED},Tags:["o"]}}')
+    collect(b)                                          # (its snow, before Bob goes)
+    settle(a, b)
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    settle(a, b)
+    make_op(srv, b, "Bob")
+    # (From here every command is Bob's: what an operator types the other is told of.)
+    run_command(b, "fill 4 69 4 12 69 12 stone")
+    run_command(b, 'summon snow_golem 10.5 70 10.5 {Tags:["n"]}')
+    def health(tag: str) -> str:
+        # (Of an entity in another dimension than the operator's the answer comes a loop later: eight ticks.)
+        said = run_command(b, f"data get entity @e[tag={tag},limit=1] Health", ticks=8)["said"]
+        assert len(said) == 1 and said[0].get("translate") == "commands.data.entity.query", said
+        return shown(said[0]["with"][-1])
+
+    now = None
+    for _ in range(40):
+        now = health("n")
+        if now != "4.0f":
+            break
+    assert now in ("3.0f", "2.0f"), now
+    assert health("o") == "4.0f"
 
 
 @test()

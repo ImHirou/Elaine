@@ -974,16 +974,19 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         random_ticks(False)
         idle(4)
 
-    # ---- golems out of blocks. A vanilla golem has a mind of its own and a snow golem leaves snow where it
-    # stands: what is compared is the tick that makes one - the blocks that go, each seen to break, and
-    # the golem that is there - and then it is taken away again.
+    # ---- golems out of blocks. A golem has a mind of its own, and a snow golem leaves snow where it stands from
+    # its first tick (the game rule mob_griefing, which vanilla asks first, is on: ours has no such rule, and lays
+    # it always): what is compared is the tick that makes one - the blocks that go, each seen to break, the snow
+    # under it, and the golem that is there - and then it is taken away again.
     section("golems")
     if console and wanted():
         at = place(40)
         hotbar("kSnowBlock", "kCarvedPumpkin", "kIronBlock", "kJackOLantern", "kPumpkin")
         b.give(36 + 5, "kShears", 1)                           # (a tool comes one at a time)
         b.give(36 + 6, "kCopperBlock", 64)
-        console("gamerule minecraft:mob_griefing false")       # (vanilla's: no snow under the golem. Ours has no such rule)
+        # (Snow is stood on stone here: grass under a block of snow dies on a random tick, which ours has 4096 of
+        # a tick here and vanilla three - and the snow a golem leaves makes what lives under it snowy.)
+        setblock(at(2, 0, 1), "minecraft:stone"), setblock(at(3, 0, 1), "minecraft:stone")
         idle(2)
         step("B stands two blocks of snow on each other", lambda: (b.select(0), b.use(at(2, 0, 1)), b.use(at(2, 1, 1))))
         step("...and a carved pumpkin on them: a snow golem", lambda: (b.select(1), b.use(at(2, 2, 1))), ticks=1)
@@ -1007,7 +1010,6 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console takes it away", ticks=4, loose=True,
              action=lambda: (console("tp @e[type=minecraft:copper_golem] ~ -200 ~"), setblock(at(1, 1, 1), "minecraft:air")))
         console("kill @e[type=minecraft:item]")
-        console("gamerule minecraft:mob_griefing true")
         idle(2)
 
     # ---- what grows by itself (server/blocks/growers.cpp). Both servers have the rule: what is compared tick by tick is

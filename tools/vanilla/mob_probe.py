@@ -180,6 +180,7 @@ class Watcher(Actor):
         self.chunks: dict = {}      # (cx, cz) -> the packet, parsed when a block of it is asked for
         self.changed: dict = {}     # (x, y, z) -> state, since the chunk was sent
         self.mobs: dict = {}        # entity id -> (type, (x, y, z))
+        self.motion: dict = {}      # entity id -> how fast it was made moving (add_entity's LpVec3)
         self.values: dict = {}      # (entity id, subscription) -> its last value
         self.started: dict = {}     # (entity id, the goal's name) -> how often it was told to have begun running
         self.sounds: list = []      # the ids of the sounds heard
@@ -213,6 +214,7 @@ class Watcher(Actor):
                 eid = r.varint()
                 self.uuids[eid] = bytes(r.take(16))
                 self.mobs[eid] = (r.varint(), (r.f64(), r.f64(), r.f64()))
+                self.motion[eid] = mc.read_lp_vec3(r)
                 self.added.append(eid)
                 self.kinds.append(self.mobs[eid][0])
                 self.data.pop(eid, None)
@@ -2041,6 +2043,20 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         are the ticks from the start of its RangedAttackGoal."""
         out = []
         STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        ZOMBIE_EYES = struct.unpack(">f", struct.pack(">f", 1.74))[0]      # (EntityType.ZOMBIE's eyeHeight, a float)
+        SPREAD = 0.0172275 * 12.0           # (each part of the way, at the most: Projectile.getMovementToShoot)
+
+        def aimed(pos: tuple, vel: tuple, eyes: tuple) -> dict:
+            """Whether a snowball made at `pos` moving `vel` was thrown as SnowGolem.performRangedAttack throws at
+            `eyes`: at 1.6 off by the spread, along the way it aims (LpVec3 carries the velocity to 1/32767 of its
+            largest part: a little more is allowed)."""
+            xd, zd = eyes[0] - pos[0], eyes[2] - pos[2]
+            yd = (eyes[1] - 1.100000023841858) + math.sqrt(xd * xd + zd * zd) * 0.20000000298023224 - pos[1]
+            length = math.sqrt(xd * xd + yd * yd + zd * zd)
+            aim = (xd / length, yd / length, zd / length)
+            off = [v / 1.6 - u for v, u in zip(vel, aim)]
+            return {"each part within the spread": all(abs(d) <= SPREAD + 1e-3 for d in off),
+                    "speed": 1.6 * (1 - SPREAD * math.sqrt(3)) - 1e-3 <= math.sqrt(sum(v * v for v in vel)) <= 1.6 * (1 + SPREAD * math.sqrt(3)) + 1e-3}
         (sx, sy, sz), (gx, gy, gz) = w(START), w(GOAL)
 
         def begin(mode: str, at: tuple = GOAL, time: int = 18000) -> None:
@@ -2085,9 +2101,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.run(1)
             a.absorb()
             cow_goal = cow_goal or "RangedAttackGoal" in running(eid)
-        summon_even("zombie", sx + 6.5, float(sy), sz + 2.5, STILL)
+        zx, zy, zz = sx + 6.5, float(sy), sz + 2.5
+        summon_even("zombie", zx, zy, zz, STILL)
         known, heard = len(a.added), len(a.sounds)
-        began, throws = None, []
+        began, throws, first = None, [], None
         # (...for a hundred and five ticks of its goal: when that begins is drawn.)
         for tick in range(1, 300):
             lock.run(1)
@@ -2097,12 +2114,48 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             for e, kind in zip(a.added[known:], a.kinds[known:]):
                 if kind == TYPE["kSnowball"]:
                     throws.append(tick - (began or tick))
+                    if first is None and e in a.mobs:     # (as it was made: by the next look it may be gone)
+                        first = (a.mobs[e][1], a.motion[e])
             known = len(a.added)
             if began is not None and tick - began >= 105:
                 break
         out.append(("a snow golem, a cow and a zombie", {
             "after the cow": cow_goal, "after the zombie": began is not None, "throws, in ticks of its goal": throws,
             "heard": sum(1 for sound in a.sounds[heard:] if sound == mc.SOUND["kEntitySnowGolemShoot"])}))
+        # ---- the first snowball: made a tenth below the golem's eyes, and thrown at 1.6 towards the zombie's eyes less
+        # 1.1 and a fifth of the distance higher, off by as much as an uncertainty of twelve allows - each of the three
+        # parts of the way by a triangle of 0.0172275 * 12 at the most (Projectile.getMovementToShoot): compared are
+        # where it was made, to the bit, and whether its speed and its way are within that.
+        facts = {"thrown": first is not None}
+        if first is not None:
+            pos, vel = first
+            facts["made, from the golem"] = (pos[0] - (sx + 0.5), pos[1] - float(sy), pos[2] - (sz + 0.5))
+            facts.update(aimed(pos, vel, (zx, zy + ZOMBIE_EYES, zz)))
+        out.append(("a snow golem's first snowball", facts))
+        # ---- a wall between it and the zombie when it has thrown: when its time comes it sees nothing and throws
+        # nothing, and draws its next time anew; the wall gone, it throws then (the ticks from its first throw)
+        begin("creative")
+        eid, tag = summon_even("snow_golem", sx + 0.5, float(sy), sz + 0.5, STILL)
+        summon_even("zombie", zx, zy, zz, STILL)
+        known = len(a.added)
+        throws, walled = [], None
+        for tick in range(1, 400):
+            lock.run(1)
+            a.absorb()
+            for e, kind in zip(a.added[known:], a.kinds[known:]):
+                if kind == TYPE["kSnowball"]:
+                    throws.append(tick)
+            known = len(a.added)
+            if throws and walled is None:
+                walled = tick
+                lock.console(f"fill {at((START[0] + 3, 0, START[2] - 1))} {at((START[0] + 3, 2, START[2] + 4))} minecraft:stone")
+                lock.sync()
+            if walled is not None and tick == walled + 25:
+                lock.console(f"fill {at((START[0] + 3, 0, START[2] - 1))} {at((START[0] + 3, 2, START[2] + 4))} minecraft:air")
+                lock.sync()
+            if walled is not None and tick >= walled + 60:
+                break
+        out.append(("a snow golem and a wall", {"throws, in ticks from the first": [t - throws[0] for t in throws]}))
         # ---- where it stands it leaves snow: in the four cells a quarter of a block off its middle
         begin("creative")
         eid, tag = summon_even("snow_golem", float(sx), float(sy), float(sz), STILL)

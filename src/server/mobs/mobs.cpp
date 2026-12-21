@@ -896,6 +896,14 @@ void Game::mob_swing(u32 row) {
     swing(row, cb::SwingAnimation::kMainHand, equipment(row, item::equip::kMainhand).attack_swing(), false);
 }
 
+// RangedAttackMob.performRangedAttack(target, power), the class's own - what a RangedAttackGoal and a
+// RangedBowAttackGoal end in. (gen_mobs.RANGED_ATTACKERS: a mob with one of those goals is of one of these classes.)
+void Game::perform_ranged_attack(MobTick& t, u32 target, float power) {
+    if (t.type.classes & mobs::kClassSnowGolem) return snow_golem_throw(t, target);  // (server/mobs/mob_snow_golem.cpp)
+    if (t.type.classes & mobs::kClassAbstractSkeleton) return ranged_attack(t, target, power);  // (mob_monsters.cpp)
+    DCHECK(false);
+}
+
 // Mob.doHurtTarget(level, target): its ATTACK_DAMAGE, as what it holds leaves it, by the damage type of what it
 // holds or as a mob's attack; a hit that came through throws the target the way the mob faces by half its
 // ATTACK_KNOCKBACK - and slows the mob - and sets off what the enchantments of either side do about a hit. Then

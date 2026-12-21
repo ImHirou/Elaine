@@ -536,7 +536,7 @@ RECENT = [
      "kind about it come for you with their golden swords, angry for half a minute, and you cannot sleep while they "
      "are near.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Snow golems: they throw snowballs at monsters, leave a trail of snow, melt in deserts, "
-     "the nether and the rain, and shears take their pumpkin off.", "area.html?a=mobs"),
+     "badlands, savannas and the nether, are hurt by water and rain, and shears take their pumpkin off.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Shulkers: they sit on a block's face, open to shoot bullets that home in and leave you "
      "floating, hide in their shell and teleport when hurt - and the ones in end cities do all of it. Silverfish wake "
      "their friends out of infested stone, and go back into it. Blazes burn, shoot volleys of three fireballs that "

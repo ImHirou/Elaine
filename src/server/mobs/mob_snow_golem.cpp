@@ -41,8 +41,8 @@ constexpr u32 kNone = entity::kNone;
 // SnowGolem.performRangedAttack(target, power): a snowball made where its eyes are, a tenth lower ("owner.getEyeY() -
 // 0.10000000149011612"), shot "xd, yd + yo - projectile.getY(), zd, 1.6f, rangedAttackUncertainty" - at the target's
 // eyes less 1.1, a fifth of the distance higher, off by twelve (SnowGolem.rangedAttackUncertainty, whatever the
-// difficulty) - and then it is heard. (`power` is not asked.)
-void Game::snow_golem_throw(MobTick& t, u32 target, float) {
+// difficulty) - and then it is heard. (Its power is not asked: Game::perform_ranged_attack does not hand it on.)
+void Game::snow_golem_throw(MobTick& t, u32 target) {
     const u32 slot = t.slot;
     const double xd = ents_.x[target] - t.self.x;
     const double yd = ents_.y[target] + static_cast<double>(size_of(target).eyes) - 1.100000023841858;
