@@ -368,6 +368,15 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   - of one at rest too - by `Game::water_hurts`: in water, or in the rain at its feet or its head.
 - **What keeps a mob beside its tag** (`requiresCustomPersistence`: an enderman that carries a block) is
   `Game::persistent(row)`: who is taken for being far away, and who counts for a category's cap, ask that.
+- **A mob that never moves** (a shulker: its `getDeltaMovement` is nought, its `setDeltaMovement`, `push` and `move`
+  nothing) is a fact of the type (`gen_physics.NEVER_MOVES` -> `EntityPhysics::never_moves`, `phys::Kind`): its tick
+  is that of a mob that stays where it is put - no travel, no push, no knockback (`Game::push`, `knockback`) - with
+  its class's own tail behind it (`shulker_step`: can it stay, how far it is open by now), which one at rest has
+  too. Whatever would put it elsewhere goes through its `setPos` (`shulker_set_pos`: the middle of a block - a
+  summon, `/tp`, a piston, a load) or asks it to go (`shulker_teleport`: a lid). Its box is not its type's
+  (`Game::box_of`, `size_of`: by the face it sits on and how far it is open), and its look control is its own
+  (`ai::look_control_on_face`: the head turns about the line out of that face; the frames are JOML's arithmetic in
+  floats, and where it looks from each of the six faces is compared with vanilla).
 - **What a class does before and behind its tick** (`Creeper.tick`, `Monster.aiStep`, `Spider.tick`, `Mob.aiStep`'s
   sun) is `Game::mob_before` and `mob_after`, under one test of the type's classes - and of a mob at rest too.
   What a class counts tick by tick there (a creeper's `swell`) is behind its mind (`CreeperOwn`).
@@ -520,7 +529,13 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   to the hit -, given everything; one that was hurt, tick by tick, and its target dead; stared at from three
   blocks, an arrow, water - the trail, the puff, its health; the block it carries, as shown and as its tag has it,
   and what it leaves; twenty-five among dirt - how many take a block - and by day - how many put one down, none
-  gone before its six-hundredth tick, one under a roof never: 12 steps, 0 differ five times over, 2026-12-21. What
+  gone before its six-hundredth tick, one under a roof never: 12 steps, 0 differ five times over, 2026-12-21; a
+  shulker: made off the middle of a block, by a wall and with the wall gone - the trail -, a player it is after -
+  the shot nineteen ticks after it opened, the hit, its armor open and shut -, where its head looks from each of
+  the six faces, one that is hurt shut - a blow, an arrow - and one that is hurt badly, a bullet after a player
+  tick by tick, one that turns - down, then towards its target - tick by tick, one after nobody, one that is
+  hit, a peaceful game, an open shulker that a bullet hits - the other one, its colour: 12 steps, 0 differ,
+  2026-12-21. What
   a draw decides is counted or asked as "did it"; a step a stroll got into is played again). The other seven parts: 0 steps differ (2026-12-13) but for the paths of the
   mobs that do not think yet (a horse, an iron golem).
 - **...of a brain.** A dump names entities: a step puts the names it knows as who they are to it (`A`, `B`, `the
@@ -589,10 +604,13 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   stares at it, stands, lets a creative player be, is elsewhere at an arrow and in water, carries a block
   (`an_enderman_is_stared_at`); an endermite bites and calls its kind, lives two minutes, climbs out of powder
   snow (`an_endermite_bites_and_calls_its_kind`, `an_endermite_lives_two_minutes`,
-  `an_endermite_climbs_out_of_powder_snow`); `--slow`: a herd
+  `an_endermite_climbs_out_of_powder_snow`); a shulker sits on a face, is elsewhere with nothing to sit on, opens
+  and shoots what finds the player, has its shell when it is shut (`a_shulker_sits_and_shoots`), and is kept with
+  its bullet (`a_shulker_and_its_bullet_are_kept`); `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).
   Unit: what a farm animal is shown as (`Tracker.AFarmAnimalIsShownAsWhatItIsOneOf`) and a monster
-  (`Tracker.AMonsterIsShownAsWhatItsClassSays`, `Tracker.AnEndermanIsShownWithItsBlock`), what shears and a hen give
+  (`Tracker.AMonsterIsShownAsWhatItsClassSays`, `Tracker.AnEndermanIsShownWithItsBlock`,
+  `Tracker.AShulkerIsShownWithItsFaceItsLidAndItsColour`), what shears and a hen give
   (`Loot.WhatAMobGivesWhileItLives`), a place away from something, a wall climber's navigation, a path that
   ends where the sun begins and one that is lent (`Mind.*`), a spider's rise up a wall
   (`Physics.ASpiderGoesUpWhatItRanInto`).
@@ -632,7 +650,8 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    the skeleton's tracker that makes one), the bogged, the parched, the wither skeleton - every class below
    `AbstractSkeleton` and `Spider` there is - and the enderman (the first that is neutral, that teleports, that
    carries a block; no splash of water hurts it yet: no potion is thrown) and the endermite (a life of two
-   minutes, `ClimbOnTopOfPowderSnowGoal`). *To do*: the rest of the
+   minutes, `ClimbOnTopOfPowderSnowGoal`), and the shulker (the first that never moves, whose box and look are
+   its own, and that shoots a projectile with a mind: `ShulkerBullet`). *To do*: the rest of the
    goal mobs by family (the drowned, the stray and the other classes of these four first: each is a class entered,
    a row or two, and what its class overrides), each navigation kind with its first mob; and of these four what is
    left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned, a
