@@ -320,7 +320,10 @@ void Game::think(MobTick& t) {
     // ...and of an enderman, the day that sends it off (server/mob_enderman.cpp).
     if (UNLIKELY(t.type.classes & mobs::kClassEnderman)) enderman_step(t);
     ai::move_control(m, t.self, world_);
-    ai::look_control(m, t.self);
+    if (UNLIKELY(t.type.classes & mobs::kClassShulker))
+        shulker_look(t);  // Shulker.ShulkerLookControl
+    else
+        ai::look_control(m, t.self);
     ai::jump_control(m);
     // Who follows a path is listed: a block that changes asks them (paths_near). (By what the list says: a path
     // may be gone since the last thought - a goal that was taken away stops its navigation.)
@@ -369,9 +372,16 @@ bool Game::think_at_rest(u32 slot) {
     // woke it while it thought - a blow that threw it back.)
     bool wakes = m.steer.moves() || m.steer.jumping || m.steer.no_jump_delay != 0 || m.move_op != ai::kMoveWait ||
                  std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw) || (m.bits & ai::kOwnStep) || !movers_[slot].asleep;
-    if (!wakes && !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)))
+    const bool shulker = UNLIKELY(t.type.classes & mobs::kClassShulker);
+    if (!wakes && !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)
         ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move)
     store_self(t.row, t.self);
+    // (The tail of Shulker.tick is run of one that rests too: it asks every tick whether it can stay. One that has
+    // more to do - it is opening - is ticked in full from the next tick on.)
+    if (shulker && !wakes) {
+        if (shulker_step(slot, t.row, m)) wake(slot);
+        return false;
+    }
     // (What the sun does to one that stands - it is set alight - wakes it for its next tick; this one is over.)
     if (UNLIKELY(monster) && !wakes) mob_after(slot, t.row, m);
     return wakes;
@@ -385,6 +395,8 @@ void Game::ambient_sound(u32 row, ai::Mind& m) {
     if (LIKELY(drawn >= m.ambient_sound_time++)) return;
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
     m.ambient_sound_time = -static_cast<i32>(type.ambient_interval);  // resetAmbientSoundTime
+    // Shulker.playAmbientSound: "if (!isClosed()) super.playAmbientSound()"
+    if (UNLIKELY(type.classes & mobs::kClassShulker) && ents_.state(row) == 0) return;
     // getAmbientSound: its class's - or its sound variant's, a young one's where the variant has those.
     const mobs::SoundSet* set = sound_set(row);
     u32 sound = set ? set->ambient : type.ambient_sound;

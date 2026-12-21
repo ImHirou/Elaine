@@ -1568,6 +1568,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_int("EggLayTime", egg_time(row));
     }
     write_armadillo_tag(row, w, true);  // ---- Armadillo: its state, its scute
+    write_shulker_tag(row, w, true);    // ---- Shulker: its face, how far it is open, its colour
     write_monster_tag(row, w, true);    // ---- Zombie, Creeper
     if (is_item) {                      // ---- ItemEntity
         const u32 k = item_of_slot_[slot];
@@ -1599,7 +1600,9 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         if (shot.has_owner) put_uuid(w, "Owner", shot.owner_uuid);
         if (shot.left_owner) w.put_byte("LeftOwner", 1);
         w.put_byte("HasBeenShot", shot.has_been_shot);
-        if (!arrow_kind(shot.kind)) {
+        if (shot.kind == kShotBullet) {
+            write_bullet_tag(slot, w);
+        } else if (!arrow_kind(shot.kind)) {
             stack("Item", ents_.item[row]);
         } else {
             w.put_short("life", static_cast<i16>(shot.arrow.life));

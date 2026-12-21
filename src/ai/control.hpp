@@ -28,6 +28,9 @@ ALWAYS_INLINE void set_look_at(Mind& m, double x, double y, double z, float yaw_
 ALWAYS_INLINE void set_look_at(Mind& m, const Self& self, double x, double y, double z) {
     set_look_at(m, x, y, z, static_cast<float>(self.head_rot_speed), static_cast<float>(self.max_head_x));
 }
+// Shulker.ShulkerLookControl's tick: the head turns in the plane of the face its mob sits on - `forward` and `right`
+// of that plane, as its getYRotD has them - never up or down, and is not held to the body.
+void look_control_on_face(Mind& m, Self& self, const float forward[3], const float right[3]);
 ALWAYS_INLINE void jump(Mind& m) { m.bits |= kJumpWish; }  // JumpControl.jump
 
 // Mob.setSpeed: LivingEntity's speed, and the input ahead.

@@ -270,6 +270,7 @@ set(MC_GAME_SOURCES
   src/server/behaviors_fight.cpp
   src/server/mob_monsters.cpp
   src/server/mob_mites.cpp
+  src/server/mob_shulker.cpp
   src/server/interact.cpp
   src/server/players.cpp
   src/server/saved_tags.cpp

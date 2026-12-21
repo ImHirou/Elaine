@@ -252,7 +252,7 @@ void Goals::stroll_stop(T& t, const Row&, void*) { ai::nav_stop(t.mind.nav, t.en
 // (Of Player.class, which is every one that is built: another class looks through the entities about.)
 bool Goals::look_at_player_can_use(T& t, const Row& row, void* state) {
     LookAtState& s = *static_cast<LookAtState*>(state);
-    if (t.next_float() >= 0.02f) return false;  // DEFAULT_PROBABILITY
+    if (t.next_float() >= row.f[1]) return false;  // probability: DEFAULT_PROBABILITY, 0.02f, where a goal is given none
     // ("if (mob.getTarget() != null) lookAt = mob.getTarget()" - and then the nearest player takes its place.)
     // "getNearestPlayer(lookAtContext, mob, mob.getX(), mob.getEyeY(), mob.getZ())": forNonCombat().range(lookDistance),
     // and nobody that rides the mob (nothing rides).
@@ -280,12 +280,14 @@ void Goals::look_at_player_start(T& t, const Row& row, void* state) {
 
 void Goals::look_at_player_stop(T&, const Row&, void* state) { static_cast<LookAtState*>(state)->look_at = 0; }
 
-void Goals::look_at_player_tick(T& t, const Row&, void* state) {
+void Goals::look_at_player_tick(T& t, const Row& row, void* state) {
     LookAtState& s = *static_cast<LookAtState*>(state);
     const u32 at = t.g.ents_.resolve(s.look_at);
     if (at == kNone || !t.g.alive(at)) return;
-    // (onlyHorizontal: of no goal that is built.) "getLookControl().setLookAt(lookAt.getX(), lookAt.getEyeY(), lookAt.getZ())"
-    const double eye = at < t.g.players_.size()
+    // "double y = onlyHorizontal ? mob.getEyeY() : lookAt.getEyeY(); getLookControl().setLookAt(lookAt.getX(), y,
+    // lookAt.getZ())" - onlyHorizontal: a shulker's (the row's third float).
+    const double eye = row.f[2] != 0.0f ? t.self.eye_y()
+                       : at < t.g.players_.size()
                            ? t.g.eye_y(at)
                            : t.g.ents_.y[at] + static_cast<double>(entity_type::kInfo[t.g.ents_.type[at]].eye_height);
     ai::set_look_at(t.mind, t.self, t.g.ents_.x[at], eye, t.g.ents_.z[at]);
@@ -406,7 +408,18 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
      Goals::look_for_player_stop, Goals::look_for_player_tick, Goals::kLookForPlayerState, nullptr},
     /* kGoalResetUniversalAngerTarget */
     {Goals::reset_anger_can_use, nullptr, nullptr, nullptr, nullptr, 0, nullptr},
+    // (mob_shulker.cpp)
+    /* kGoalShulkerAttack */
+    {Goals::shulker_attack_can_use, nullptr, Goals::shulker_attack_start, Goals::shulker_attack_stop, Goals::shulker_attack_tick,
+     Goals::kShulkerAttackState, nullptr},
+    /* kGoalShulkerPeek */
+    {Goals::shulker_peek_can_use, Goals::shulker_peek_can_continue, Goals::shulker_peek_start, Goals::shulker_peek_stop,
+     Goals::shulker_peek_tick, Goals::kShulkerPeekState, nullptr},
+    /* kGoalShulkerNearestAttack */
+    {Goals::shulker_nearest_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
     // (rows that are there and never run: gen_mobs.GOALS, `left_out`)
+    /* kGoalShulkerDefenseAttack */ {},
     /* kGoalSpearUse */ {},
     /* kGoalMoveThroughVillage */ {},
     /* kGoalZombieAttackTurtleEgg */ {},
@@ -422,8 +435,9 @@ static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt
               mobs::kGoalLeapAtTarget == 18 && mobs::kGoalRangedBowAttack == 19 && mobs::kGoalRestrictSun == 20 &&
               mobs::kGoalFleeSun == 21 && mobs::kGoalEndermanFreezeWhenLookedAt == 22 && mobs::kGoalEndermanLeaveBlock == 23 &&
               mobs::kGoalEndermanTakeBlock == 24 && mobs::kGoalEndermanLookForPlayer == 25 &&
-              mobs::kGoalResetUniversalAngerTarget == 26 && mobs::kGoalSpearUse == 27 && mobs::kGoalMoveThroughVillage == 28 &&
-              mobs::kGoalZombieAttackTurtleEgg == 29);
-static_assert(mobs::kGoalClimbOnTopOfPowderSnow == 30 && mobs::kGoalKinds == 31);
+              mobs::kGoalResetUniversalAngerTarget == 26 && mobs::kGoalShulkerAttack == 27 && mobs::kGoalShulkerPeek == 28 &&
+              mobs::kGoalShulkerNearestAttack == 29 && mobs::kGoalShulkerDefenseAttack == 30 && mobs::kGoalSpearUse == 31 &&
+              mobs::kGoalMoveThroughVillage == 32 && mobs::kGoalZombieAttackTurtleEgg == 33);
+static_assert(mobs::kGoalClimbOnTopOfPowderSnow == 34 && mobs::kGoalKinds == 35);
 
 }  // namespace server

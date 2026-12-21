@@ -122,6 +122,8 @@ struct Client {
                      ser == ed::serializer::kPigVariant || ser == ed::serializer::kPigSoundVariant ||
                      ser == ed::serializer::kChickenVariant || ser == ed::serializer::kChickenSoundVariant)
                 into[accessor] = ser * 100.0 + r.varint();
+            else if (ser == ed::serializer::kDirection)  // Direction.STREAM_CODEC: its id (kept with its serializer too)
+                into[accessor] = ser * 100.0 + r.varint();
             else
                 FAIL() << "serializer " << ser;
         }
@@ -1538,6 +1540,40 @@ TEST(Tracker, AnEndermanIsShownWithItsBlock) {
     w.ticks(2);
     EXPECT_EQ(w.view(b, angry).data, (std::map<u32, double>{{ed::enderman::kCreepy, 1.0}, {ed::enderman::kStaredAt, 1.0}}));
     EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data, (std::map<u32, double>{{ed::enderman::kCarryState, 9.0}}));
+}
+
+TEST(Tracker, AShulkerIsShownWithItsFaceItsLidAndItsColour) {
+    // Shulker.DATA_ATTACH_FACE_ID is a DIRECTION - Direction.STREAM_CODEC: its id, a VarInt - and DATA_PEEK_ID and
+    // DATA_COLOR_ID are bytes (the colour a DyeColor's id; sixteen, as it is made, is none). Told when they change,
+    // and to who comes to see it; of one as it is made - on a floor, shut, of no colour - nothing is told.
+    const double kFace = ed::serializer::kDirection * 100.0;
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 plain = w.add(et::kShulker, 2, 64, 2), wall = w.add(et::kShulker, 4, 64, 2);
+    w.store.set_attach(wall, 3);
+    w.store.set_state(wall, 30, ed::shulker::kPeek);
+    w.store.make_cold(wall).variant = 14 + 1;  // red
+    w.tick();
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_EQ(w.view(a, wall).data,
+              (std::map<u32, double>{
+                  {ed::shulker::kAttachFace, kFace + 3.0}, {ed::shulker::kPeek, 30.0}, {ed::shulker::kColor, 14.0}}));
+    take(w.client(a).log);
+    w.store.set_state(wall, 100, ed::shulker::kPeek);
+    w.store.set_attach(plain, 1);
+    w.tick();
+    EXPECT_EQ(w.view(a, wall).data.at(ed::shulker::kPeek), 100.0);
+    EXPECT_EQ(w.view(a, plain).data, (std::map<u32, double>{{ed::shulker::kAttachFace, kFace + 1.0}}));
+    // (A player's row is among the players': the entity that had it has another.)
+    const i32 plain_id = w.store.net_id(plain), wall_id = w.store.net_id(wall);
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data, (std::map<u32, double>{{ed::shulker::kAttachFace, kFace + 1.0}}));
+    EXPECT_EQ(w.view(b, w.store.by_net_id(wall_id)).data,
+              (std::map<u32, double>{
+                  {ed::shulker::kAttachFace, kFace + 3.0}, {ed::shulker::kPeek, 100.0}, {ed::shulker::kColor, 14.0}}));
 }
 
 TEST(Tracker, AFarmAnimalIsShownAsWhatItIsOneOf) {

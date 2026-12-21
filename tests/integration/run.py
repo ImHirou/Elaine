@@ -21801,6 +21801,98 @@ def an_enderman_is_stared_at(srv: Server):
 
 
 @test()
+def a_shulker_sits_and_shoots(srv: Server):
+    """A shulker (Shulker): made anywhere in a block it is in the middle of it, on the face of a block beside it, of
+    the colour it was given - and goes nowhere. After a player it opens wide (its shell is twenty points of armor only
+    while it is shut) and shoots: what it shoots (ShulkerBullet) is its own - it begins inside who shot it and does
+    not hit it - finds the player, takes four points and has her float. Shut, an arrow does not hurt it; and with
+    nothing to sit on it is elsewhere, seen to go from where it sat. (What is a draw in it is waited for: a look at
+    the player shuts it for a moment, a bullet whose steps are up turns where it will.)"""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    D, BYTE, DIRECTION = mc.SHULKER_DATA, mc.SERIALIZER["kByte"], mc.SERIALIZER["kDirection"]
+    MOVED = 2016
+    GOALS = mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
+
+    def stepped(done, ticks: int) -> None:
+        for _ in range(ticks):
+            step_game(a, 1)
+            if done():
+                return
+        raise AssertionError("never happened")
+
+    def armor() -> float:
+        return float(run_command(a, "attribute @e[type=shulker,limit=1] minecraft:armor get")["said"][0]["with"][-1])
+
+    # ---- beside a block, off the middle of its own: on that block's face (north of it: 2), in the middle
+    bx, by, bz = math.floor(x + 4), math.floor(y) + 3, math.floor(z)
+    run_command(a, f"setblock {bx} {by} {bz - 1} stone")
+    high = _mob(a, "kShulker", f"summon shulker {bx + 0.3} {by + 0.2} {bz + 0.9} {{Color:3b}}")
+    step_game(a, 3)
+    assert high.spawned[0] == (bx + 0.5, float(by), bz + 0.5), high.spawned
+    assert high.data[D["kAttachFace"]] == (DIRECTION, 2) and high.data[D["kColor"]] == (BYTE, 3), high.data
+    assert [_entity_tag(a, "@e[type=shulker,limit=1]", key) for key in ("AttachFace", "Color")] == ["2b", "3b"]
+    assert [(priority, name) for priority, _, name in a.debug_values[(high.id, GOALS)]] == [
+        (1, "LookAtPlayerGoal"), (4, "ShulkerAttackGoal"), (7, "ShulkerPeekGoal"), (8, "RandomLookAroundGoal")]
+    # ...and with the block gone it is elsewhere - on the ground, there is nothing else - and was seen to go.
+    events = len(a.level_events)
+    run_command(a, f"setblock {bx} {by} {bz - 1} air")
+    stepped(lambda: any(e[0] == MOVED for e in a.level_events[events:]), 200)
+    (trail,) = [e for e in a.level_events[events:] if e[0] == MOVED]
+    there = [float(v[:-1]) for v in _entity_tag(a, "@e[type=shulker,limit=1]", "Pos")[1:-1].split(", ")]
+    assert trail[1] == (bx, by, bz) and there[1] == y and there[0] % 1.0 == 0.5 and there[2] % 1.0 == 0.5, (trail, there)
+    assert (trail[2] >> 16 & 255, trail[2] >> 8 & 255, trail[2] & 255) == tuple(
+        math.floor(v) - p + 8 for v, p in zip(there, (bx, by, bz))), (trail, there)
+    assert high.data[D["kAttachFace"]] == (DIRECTION, 0) and _entity_tag(a, "@e[type=shulker,limit=1]", "AttachFace") == "0b"
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # ---- on the ground, four blocks from a survivor: it opens wide and has no armor; what it shoots is its own
+    low = _mob(a, "kShulker", f"summon shulker {x + 4} {y} {z}")
+    step_game(a, 2)
+    assert D["kAttachFace"] not in low.data and D["kColor"] not in low.data, low.data     # (down, and no colour: as made)
+    change_mode(a, "gamemode survival")
+    stepped(lambda: low.data.get(D["kPeek"]) == (BYTE, 100), 200)
+    assert "ShulkerAttackGoal" in _running(a, low) and armor() == 0.0
+    heard = len(a.sounds)
+    stepped(lambda: of_type(a, "kShulkerBullet"), 600)
+    (bullet,) = of_type(a, "kShulkerBullet").values()
+    # (From the middle of its box, which is two blocks high when it is open: 0.95 of the way, the tick it shoots.)
+    bx, by, bz = bullet.spawned[0]
+    assert bullet.object_data == low.id and (bx, bz) == (x + 4, z) and y + 0.99 < by <= y + 1.0, (bullet.object_data, bullet.spawned)
+    assert [s[0] for s in a.sounds[heard:]].count(mc.SOUND["kEntityShulkerShoot"]) == 1, a.sounds[heard:]
+    step_game(a, 3)
+    assert bullet.id in of_type(a, "kShulkerBullet") and _entity_tag(a, "@e[type=shulker,limit=1]", "Health") == "30.0f"
+    # ...one finds her: four points, and she floats for ten seconds.
+    stepped(lambda: a.health < 20.0, 2400)
+    assert a.health == 16.0 and a.effects[a.entity_id][mc.EFFECT["kLevitation"]][:2] == (0, 200), (a.health, a.effects)
+    # Let be, it shuts: twenty points of armor, and an arrow from above does nothing to it.
+    change_mode(a, "gamemode creative")
+    run_command(a, "kill @e[type=shulker_bullet]")
+    stepped(lambda: low.data.get(D["kPeek"]) == (BYTE, 0), 200)
+    assert armor() == 20.0
+    had = _entity_tag(a, "@e[type=shulker,limit=1]", "Health")
+    run_command(a, f"summon arrow {x + 4} {y + 1.4} {z} {{Motion:[0.0d,-1.0d,0.0d]}}")
+    step_game(a, 3)
+    if low.data[D["kPeek"]] == (BYTE, 0):       # (it opens a little when it will: one tick in forty)
+        assert _entity_tag(a, "@e[type=shulker,limit=1]", "Health") == had
+
+    # ---- a bullet after nobody falls and bursts on the ground; none is left in a peaceful game
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    run_command(a, f"summon shulker_bullet {x + 3} {y + 2} {z}")
+    heard = len(a.sounds)
+    step_game(a, 20)
+    assert not of_type(a, "kShulkerBullet") and mc.SOUND["kEntityShulkerBulletHit"] in [s[0] for s in a.sounds[heard:]]
+    run_command(a, f"summon shulker_bullet {x + 3} {y + 2} {z} {{NoGravity:1b}}")
+    step_game(a, 2)
+    assert len(of_type(a, "kShulkerBullet")) == 1
+    run_command(a, "difficulty peaceful")
+    step_game(a, 2)
+    assert not of_type(a, "kShulkerBullet")
+
+
+@test()
 def a_creeper_goes_off(srv: Server):
     """A creeper goes to its target, stands within three blocks of it and swells (SwellGoal) - heard, and shown - for
     thirty ticks, and is gone in a blast that breaks the ground and hurts who stands there; its fuse burns back when
@@ -22242,6 +22334,57 @@ def monsters_are_kept():
         step_game(c, 3)
         told = c.debug_values[(skeleton.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
         assert (4, "RangedBowAttackGoal") in [(priority, name) for priority, _, name in told], told
+    finally:
+        if srv is not None:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_shulker_and_its_bullet_are_kept():
+    """A shulker's face, how far it is open and its colour are there when the server starts again (AttachFace, Peek,
+    Color) - and so is what a bullet is after, the way it flies and where it steers (Target, Dir, Steps, TXD ..):
+    it stays where it was, which one after nobody would not - that one falls."""
+    world = tempfile.mkdtemp(prefix="world-shulker-")
+    srv = None
+    D, BYTE, DIRECTION = mc.SHULKER_DATA, mc.SERIALIZER["kByte"], mc.SERIALIZER["kDirection"]
+    ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    x, y, z = SPAWN[0] + 4, SPAWN[1] + 2, SPAWN[2]
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice", view=3)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        run_command(a, "difficulty normal")
+        run_command(a, f"setblock {math.floor(x)} {math.floor(y)} {math.floor(z) + 1} stone")
+        # (One that does not think: it does not open and shut as it will. South of it is the block it sits on: 3.)
+        run_command(a, f"summon shulker {x} {y} {z} {{NoAI:1b,AttachFace:3b,Peek:100b,Color:7b}}")
+        run_command(a, f"summon shulker_bullet {x + 4} {y + 4} {z} "
+                       "{Target:[I;%d,%d,%d,%d],Dir:1b,Steps:1000,TXD:0.0d,TYD:0.0d,TZD:0.0d}" % ints)
+        step_game(a, 2)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice", view=3)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        (shulker,) = of_type(a, "kShulker").values()
+        assert shulker.data[D["kAttachFace"]] == (DIRECTION, 3) and shulker.data[D["kPeek"]] == (BYTE, 100), shulker.data
+        assert shulker.data[D["kColor"]] == (BYTE, 7)
+        assert [_entity_tag(a, "@e[type=shulker,limit=1]", key) for key in ("AttachFace", "Peek", "Color")] == ["3b", "100b", "7b"]
+        (bullet,) = of_type(a, "kShulkerBullet").values()
+        assert bullet.pos == (x + 4, y + 4, z), bullet.pos
+        asked = "@e[type=shulker_bullet,limit=1]"
+        assert _entity_tag(a, asked, "Target") == "[I; %d, %d, %d, %d]" % ints and _entity_tag(a, asked, "Dir") == "1b"
+        assert 900 < int(_entity_tag(a, asked, "Steps")) < 1000
+        assert [_entity_tag(a, asked, key) for key in ("TXD", "TYD", "TZD")] == ["0.0d"] * 3
     finally:
         if srv is not None:
             srv.stop()

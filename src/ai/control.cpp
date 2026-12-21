@@ -108,6 +108,30 @@ void look_control(Mind& m, Self& self) {
     if (!m.nav.done()) self.head_yaw = rotate_if_necessary(self.head_yaw, m.body_yaw, static_cast<float>(self.max_head_y));
 }
 
+void look_control_on_face(Mind& m, Self& self, const float forward[3], const float right[3]) {
+    self.pitch = 0.0f;  // resetXRotOnTick
+    if (m.look_cooldown > 0) {
+        --m.look_cooldown;
+        // getYRotD: "out = new Vector3f((float) xd, (float) yd, (float) zd); deltaRight = right.dot(out); deltaForward =
+        // forward.dot(out)" (Vector3f.dot: "Math.fma(x, v.x, Math.fma(y, v.y, z * v.z))") - none for what is on its axis.
+        const float out[3] = {static_cast<float>(m.look[0] - self.x), static_cast<float>(m.look[1] - self.eye_y()),
+                              static_cast<float>(m.look[2] - self.z)};
+        const float delta_right = std::fma(right[0], out[0], std::fma(right[1], out[1], right[2] * out[2]));
+        const float delta_forward = std::fma(forward[0], out[0], std::fma(forward[1], out[1], forward[2] * out[2]));
+        if (std::fabs(delta_right) > 1.0E-5f || std::fabs(delta_forward) > 1.0E-5f) {
+            const float wanted = static_cast<float>(
+                phys::mth_atan2(static_cast<double>(-delta_right), static_cast<double>(delta_forward)) * kDegrees);
+            self.head_yaw = rotate_towards(self.head_yaw, wanted, m.look_yaw_speed);
+        }
+        // getXRotD: "Optional.of(0.0f)"
+        const float pitch = rotate_towards(self.pitch, 0.0f, m.look_pitch_max);
+        if (std::isfinite(pitch)) self.pitch = phys::clamp_pitch(pitch);
+    } else {
+        self.head_yaw = rotate_towards(self.head_yaw, m.body_yaw, 10.0f);
+    }
+    // (clampHeadRotationToBody: nothing.)
+}
+
 void body_rotation(Mind& m, Self& self, double xo, double zo) {
     const double xd = self.x - xo, zd = self.z - zo;
     const float most = static_cast<float>(self.max_head_y);

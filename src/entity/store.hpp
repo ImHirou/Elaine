@@ -184,7 +184,11 @@ struct Cold {
     u8 variant = 0, sound = 0, wool = 0;
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
-    u8 state = 0;     // Armadillo.ARMADILLO_STATE: an ArmadilloState's id (set_state)
+    // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100 (set_state)
+    u8 state = 0;
+    // A shulker's: Shulker.DATA_ATTACH_FACE_ID, a Direction (down, as it is made) - and its colour is `variant`,
+    // a DyeColor and one (DATA_COLOR_ID; 0: none, which the wire has as 16).
+    u8 attach = 0;
     u32 carried = 0;  // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
@@ -406,6 +410,16 @@ class Store {
         if (state(ei) == state_now) return;
         make_cold(ei).state = state_now;
         dirty[ei] |= 1u << data;
+    }
+    // The face of a block a shulker sits on (Shulker.getAttachFace / setAttachFace): a Direction.
+    u32 attach(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c ? c->attach : 0;
+    }
+    void set_attach(u32 ei, u32 face) {
+        if (attach(ei) == face) return;
+        make_cold(ei).attach = static_cast<u8>(face);
+        dirty[ei] |= 1u << proto::gen::entity_data::shulker::kAttachFace;
     }
     // The block an enderman carries (Enderman.getCarriedBlock / setCarriedBlock): a block state, 0 for none.
     u32 carried(u32 ei) const {

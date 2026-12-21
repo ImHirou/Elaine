@@ -162,6 +162,8 @@ void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
     // CaveSpider.finalizeSpawn: "return groupData" - nothing of Spider's, nor of Mob's.
     if (const u8 mob = mobs::kMobOf[ents_.type[row]]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassCaveSpider))
         return;
+    // Shulker.finalizeSpawn: "setYRot(0.0f); yHeadRot = getYRot(); setOldPosAndRot()" - before Mob's.
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) ents_.yaw[row] = 0.0f, ents_.head_yaw[row] = 0.0f;
     SpawnGroup alone;  // "groupData == null": the first of its group, or the only one
     if (!group) group = &alone;
     // (The finalizeSpawn of its class - a variant, a sheep's colour, the young of a herd - before Mob's.)

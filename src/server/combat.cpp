@@ -70,6 +70,8 @@ world::Aabb Game::box_of(u32 row) const {
         return world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], size.width, size.height);
     }
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
+    // (A shulker's is by the face it sits on and how far it is open: Shulker.makeBoundingBox.)
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return shulker_box(row);
     // (A baby is smaller: AgeableMob.DATA_BABY_ID, Zombie.DATA_BABY_ID -> refreshDimensions.)
     if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && is_small(row, *cold)) {
         const PoseSize size = size_of_ageable(row);

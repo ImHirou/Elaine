@@ -114,6 +114,9 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     // Armadillo.getHurtSound: "isScared() ? SoundEvents.ARMADILLO_HURT_REDUCED : SoundEvents.ARMADILLO_HURT"
     if (UNLIKELY(type == entity_type::kArmadillo) && !death && ents_.state(row) != 0)
         return gen::sound::kEntityArmadilloHurtReduced;
+    // Shulker.getHurtSound: "isClosed() ? SoundEvents.SHULKER_HURT_CLOSED : SoundEvents.SHULKER_HURT"
+    if (UNLIKELY(type == entity_type::kShulker) && !death)
+        return ents_.state(row) == 0 ? gen::sound::kEntityShulkerHurtClosed : gen::sound::kEntityShulkerHurt;
     bool wet = false;
     if (e.hurt_wet != e.hurt || e.death_wet != e.death) {
         const u32 slot = ents_.slot[row];
@@ -180,7 +183,8 @@ void Game::knockback(u32 row, double power, double xd, double zd) {
     if (!(power > 0.0)) return;
     if (row < players_.size()) rest_velocity(row);
     ents_.flags[row] |= flag::kNeedsSync;
-    while (xd * xd + zd * zd < 9.999999747378752E-6) {  // from nowhere: any way
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return;  // (Shulker.setDeltaMovement: nothing)
+    while (xd * xd + zd * zd < 9.999999747378752E-6) {               // from nowhere: any way
         xd = (random_double() - random_double()) * 0.01;
         zd = (random_double() - random_double()) * 0.01;
     }
@@ -321,12 +325,14 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     const u32 type = ents_.type[row];
     if (!living(row)) {
         if (type == entity_type::kExperienceOrb) return hurt_orb(row, source, damage);
+        if (UNLIKELY(type == entity_type::kShulkerBullet)) return hurt_bullet(row);         // ShulkerBullet.hurtServer
         if (type != entity_type::kItem || invulnerable_to_base(row, source)) return false;  // (a falling block, a TNT: nothing)
         return hurt_item(row, source, damage);
     }
     if (type == entity_type::kArmorStand) return hurt_armor_stand(row, source, damage);
     // A class whose hurtServer is its own around LivingEntity's: an enderman's (server/mob_enderman.cpp).
     if (UNLIKELY(type == entity_type::kEnderman)) return enderman_hurt(row, source, damage);
+    if (UNLIKELY(type == entity_type::kShulker)) return shulker_hurt(row, source, damage);  // (server/mob_shulker.cpp)
     return hurt_living(row, source, damage);
 }
 

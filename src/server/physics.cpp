@@ -330,6 +330,11 @@ void Game::store_motion(u32 row, const phys::Motion& m, phys::Body& b) {
 // Entity.push(x, y, z): an impulse from outside - an explosion, another entity.
 void Game::push(u32 row, double x, double y, double z) {
     if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z))) return;
+    // (Shulker.setDeltaMovement: nothing. "needsSync = true" is all that is left of a push.)
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) {
+        ents_.flags[row] |= flag::kNeedsSync;
+        return;
+    }
     wake(ents_.slot[row]);
     ents_.vx[row] = ents_.vx[row] + x;
     ents_.vy[row] = ents_.vy[row] + y;
@@ -358,7 +363,16 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         const PoseSize size = size_of_ageable(row);
         own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
     }
-    const phys::Kind& kind = UNLIKELY(mvp->own_physics || small) ? own : phys::living_kind(ents_.type[row]);
+    // A shulker is the body of how far it is open (Shulker.getDefaultDimensions), and has no velocity: whatever gave
+    // it one gave it none ("getDeltaMovement() { return Vec3.ZERO; }").
+    const bool shulker = UNLIKELY(ents_.type[row] == entity_type::kShulker);
+    if (shulker) {
+        if (!mvp->own_physics && !small) own = phys::living_kind(ents_.type[row]);
+        const PoseSize size = shulker_size(row);
+        own.height = size.height, own.eye_height = size.eyes;
+        ents_.vx[row] = ents_.vy[row] = ents_.vz[row] = 0.0;
+    }
+    const phys::Kind& kind = UNLIKELY(mvp->own_physics || small || shulker) ? own : phys::living_kind(ents_.type[row]);
     const bool first_tick = mvp->body.first_tick;
     // What its effects say of how it moves (levitation, slow falling...): as this tick's turn at
     // the effects - which comes after the move here, before it in vanilla - will leave them.
@@ -373,7 +387,9 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (UNLIKELY(cold != nullptr)) mvp->body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
     // A Mob whose tag says NoAI is not moved (LivingEntity.aiStep travels what "isEffectiveAi"): it stays where
     // it is put - in the air too - and the blocks it is in still do to it what they do.
-    const bool put = UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kNoAi) && mvp->kind == gp::kMoverLiving;
+    // ...and so is what never moves at all (gen::physics: a shulker).
+    const bool put = (UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kNoAi) && mvp->kind == gp::kMoverLiving) ||
+                     UNLIKELY(kind.never_moves);
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
@@ -415,6 +431,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             }
             if (UNLIKELY(put)) {
                 phys::living_stay(w, kind, m, mvp->body);
+                if (UNLIKELY(kind.never_moves)) m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
             } else {
                 phys::living_move(w, kind, m, mvp->body, mind->steer, yaw);
                 wants |= mind->steer.moves() || mind->steer.jumping || mind->steer.no_jump_delay != 0 ||
@@ -439,7 +456,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         self.x = m.pos[0], self.z = m.pos[2];
         self.yaw = ents_.yaw[row], self.head_yaw = ents_.head_yaw[row];
         self.max_head_y = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].max_head_y;
-        if (!(UNLIKELY(mind->bits & ai::kHasBrain) && turn_body(row, *mind, self)))
+        // (Shulker.ShulkerBodyRotationControl.clientTick: nothing - its body is turned as it was made.)
+        if (!(UNLIKELY(mind->bits & ai::kHasBrain) && turn_body(row, *mind, self)) && LIKELY(!kind.never_moves))
             ai::body_rotation(*mind, self, before[0], before[2]);
         ents_.head_yaw[row] = self.head_yaw;
     }
@@ -479,6 +497,12 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (UNLIKELY(mind != nullptr) && UNLIKELY(mobs::kMobs[mobs::kMobOf[mind->type]].classes & mobs::kClassMonster)) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         wants |= mob_after(slot, row, *mind);
+        if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
+    }
+    // ...and the tail of Shulker.tick: where it can stay, and how far it is open by now.
+    if (UNLIKELY(mind != nullptr) && UNLIKELY(kind.never_moves)) {
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+        wants |= shulker_step(slot, row, *mind);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
     }
     // A tick that left every bit of it as it was, nobody pushing, nothing hurting and nothing wanted: the next
@@ -614,7 +638,8 @@ bool Game::push_entities(u32 row, float width, float height) {
         const u32 slot = push_scratch_[i];
         const u32 other = ents_.by_slot(slot);
         if (other == kNone) continue;
-        // Entity.push(Entity), as other.push(this).
+        // Entity.push(Entity), as other.push(this) - and Shulker.push(Entity) is nothing: neither is pushed.
+        if (UNLIKELY(ents_.type[other] == entity_type::kShulker)) continue;
         const double a[3] = {ents_.x[other], ents_.y[other], ents_.z[other]}, b[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
         double xa, za;
         if (!phys::push_impulse(a, b, xa, za)) continue;

@@ -670,6 +670,14 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
                 p = put_f64(p, s.base_damage);
                 out.commit(put_varint(p, s.arrow.last_state));
                 item::write_untrusted(out, s.weapon);
+            } else if (s.kind == kShotBullet) {
+                // A ShulkerBullet: whom it is after, the way it goes, its steps, what it steers for.
+                p = out.reserve(1 + 16 + 1 + 4 + 24);
+                p = put_u8(p, static_cast<u8>((s.has_target ? 1 : 0) | (s.dir != kNoBulletDir ? 2 : 0)));
+                if (s.has_target) p = put_uuid(p, s.target_uuid);
+                p = put_u8(p, s.dir);
+                p = put_be32(p, static_cast<u32>(s.steps));
+                out.commit(put_f64(put_f64(put_f64(p, s.steer[0]), s.steer[1]), s.steer[2]));
             }
         } else if (type == entity_type::kTnt) {
             out.commit(put_be16(out.reserve(2), static_cast<u16>(ents_.fuse[row])));
@@ -726,6 +734,10 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot) {
             yaw = head = at->yaw, pitch = at->pitch;  // (teleportSetPosition: "setYHeadRot(yRot)")
             if (!at->keep_ground) flags = static_cast<u8>((flags & ~kOnGround) | (at->on_ground ? kOnGround : 0));
         }
+        // Shulker.setPos, which a load goes through too: the middle of a block's floor, wherever its record has it (one
+        // that was kept before a shulker had a mind).
+        if (UNLIKELY(type == entity_type::kShulker))
+            x = std::floor(x) + 0.5, y = std::floor(y + 0.5), z = std::floor(z) + 0.5, vx = vy = vz = 0.0;
         const double fall = r.f64();
         ItemStack stack;
         u16 age = 0, delay = 0, fuse = 0;
@@ -739,6 +751,10 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot) {
         double shot_damage = 2.0;
         u32 shot_state = 0;
         ItemStack weapon;
+        u8 bullet_flags = 0, bullet_dir = kNoBulletDir;
+        Uuid bullet_target{};
+        i32 bullet_steps = 0;
+        double bullet_steer[3] = {0, 0, 0};
         if (record == kShot) {
             shot_flags = r.u8v();
             if (shot_flags & kShotOwner) shot_owner = r.uuid();
@@ -749,6 +765,12 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot) {
                 shot_damage = r.f64();
                 shot_state = r.varint();
                 if (item::read_untrusted(r, weapon) != item::Verdict::kOk) weapon = {};
+            } else if (type == entity_type::kShulkerBullet) {
+                bullet_flags = r.u8v();
+                if (bullet_flags & 1) bullet_target = r.uuid();
+                bullet_dir = r.u8v();
+                bullet_steps = static_cast<i32>(r.be32());
+                for (double& d : bullet_steer) d = r.f64();
             }
         } else if (record == kItem) {
             const item::Verdict v = item::read_untrusted(r, stack);
@@ -820,6 +842,12 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot) {
                 s.weapon = std::move(weapon);
                 ents_.set_arrow_flag(row, entity::shot::kInGround, s.arrow.in_ground);
                 ents_.set_arrow_flag(row, entity::shot::kCritical, (shot_flags & kShotCritical) != 0);
+            } else if (s.kind == kShotBullet) {
+                // (What its numbers say is held to what they can be: a way that is one, a steering that is a number.)
+                s.has_target = (bullet_flags & 1) != 0, s.target_uuid = bullet_target;
+                s.dir = (bullet_flags & 2) && bullet_dir < 6 ? bullet_dir : static_cast<u8>(kNoBulletDir);
+                s.steps = bullet_steps;
+                for (u32 a = 0; a < 3; ++a) s.steer[a] = std::isfinite(bullet_steer[a]) ? bullet_steer[a] : 0.0;
             }
         } else {
             entity::Store::Moves moved;

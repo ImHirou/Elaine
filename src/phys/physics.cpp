@@ -1734,6 +1734,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.control_off_ground = how.control_off_ground;
     k.fall_kept = how.fall_kept;
     k.wall_climber = how.wall_climber;
+    k.never_moves = how.never_moves;
     k.friction_modifier = v.friction_modifier;
     k.air_drag_modifier = v.air_drag_modifier;
     k.bounciness = v.bounciness;

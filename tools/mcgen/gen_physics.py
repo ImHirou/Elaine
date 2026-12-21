@@ -173,10 +173,12 @@ MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorS
 #   getDefaultGravity: 0.03 of what is thrown, 0.05 of an arrow     getAirDrag: 0.99 of both
 #   AbstractArrow.isPushedByFluid: not while it is in the ground - and then it has no base tick to look at a fluid
 #   AbstractArrow.move, push: one in the ground falls when something else moves it, and is not pushed
-SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl"}
+SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet"}
 SHOT_DECLARES = {
     "AbstractArrow": {"getAirDrag", "getDefaultGravity", "isPushedByFluid", "move", "push"},
     "ThrowableProjectile": {"getAirDrag", "getDefaultGravity"},
+    # (Its tick is its own - it steers, and falls only when it is after nobody: server/mob_shulker.cpp.)
+    "ShulkerBullet": {"getDefaultGravity", "getSoundSource"},
 }
 # The attributes a living entity's tick reads (LivingEntity.getAttributeValue in travel, move and what they
 # call): src/phys takes them as values, of the entity's own instances. The methods that read them are among
@@ -255,7 +257,7 @@ WATER_SLOW_DOWN = {"PolarBear": 0.98, "SkeletonHorse": 0.96}
 # hostile; an item is AMBIENT, a rabbit HOSTILE only as the killer rabbit, a variant nothing here is).
 SPLASHES = ["kSplashGeneric", "kSplashHostile", "kSplashAxolotl"]     # entity.generic.splash, entity.hostile.splash, entity.axolotl.splash
 SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl"}
-SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "AbstractCubeMob": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7}
+SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "AbstractCubeMob": 5, "Shulker": 5, "ShulkerBullet": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7}
 SOUND_AS_ENTITY = {"Rabbit"}
 EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
 FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the fluid methods, and move as LivingEntity does)
@@ -263,7 +265,7 @@ FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the
 # velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop, Blaze
 # and the wither fall slowly, a bat hangs, a vex passes through walls, a spider climbs what it
 # runs into). Their types are left where they are put, as before there was physics.
-OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Camel", "Creaking", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Shulker", "Squid",
+OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Camel", "Creaking", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
                 "SulfurCube", "AbstractFish", "Blaze", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss",
                 "Strider", "Turtle", "Player"}
 # ...and the one that climbs what it runs into, which is ported with its mind (gen_mobs.PORTED_MOBS: Spider).
@@ -278,6 +280,12 @@ WALL_CLIMBERS = {"Spider"}
 # chicken's walks off a drop and down stairs (mob_probe.py walks() -> tests/unit/data/walks.bin), and its fall tick
 # by tick on both servers (mob_probe.py, the part `farm`).
 FALL_KEPT = {"Chicken": 0.6}
+# ...and the one that has no way at all, which is ported with its mind (gen_mobs.PORTED_MOBS: Shulker): its
+# getDeltaMovement answers Vec3.ZERO and its setDeltaMovement does nothing, so whatever would move it - its travel, a
+# blow, a current, a fall - moves it nowhere; its setPos puts it in the middle of a block; its makeBoundingBox is by
+# how far it is open (Game::box_of) and its push does nothing (nobody pushes it). It stays where it is, as a mob whose
+# tag says NoAI does (phys::living_stay), and thinks.
+NEVER_MOVES = {"Shulker"}
 # Entity.getMoveSimulationType(): the classes that declare it, and those of them that answer
 # SERVER_AND_CLIENT - what a client moves by itself between the server's updates. (The dragon
 # does while it dies; a player answers AUTHORITATIVE_SIDE_AND_SERVER.)
@@ -682,11 +690,12 @@ struct Shape {
         control = next((MOVE_CONTROL[c] for c in chain if c in MOVE_CONTROL), (0.0, 0.0))
         kept = next((FALL_KEPT[c] for c in chain if c in FALL_KEPT), 1.0)
         climber = bool(set(chain) & WALL_CLIMBERS)
+        stays = bool(set(chain) & NEVER_MOVES)
         splash = next((SPLASH[c] for c in chain if c in SPLASH), "kSplashGeneric")
         source = next((SOUND_SOURCE[c] for c in chain if c in SOUND_SOURCE), 6)
         rows[entity_ids[name.split(":", 1)[1]]] = (name, mover, bool(set(chain) & CLIENT_SIMULATED),
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
-                                                   control, splash, source, kept, climber)
+                                                   control, splash, source, kept, climber, stays)
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("""
@@ -714,6 +723,7 @@ struct Shape {
     double control_off_ground;  // ...while it is not on the ground (a drowned sinks, and falls faster)
     double fall_kept;      // what its aiStep leaves of the speed it falls with, a tick (a chicken: 0.6); 1: all of it
     bool wall_climber;     // a Spider: it climbs what it ran into (its own onClimbable), and no cobweb holds it
+    bool never_moves;      // a Shulker: it has no velocity (getDeltaMovement is nought), and is where it is put
     // ---- what is heard of it
     unsigned char splash;        // kSplash*: Entity.getSwimSplashSound()
     unsigned char sound_source;  // Entity.getSoundSource(): a SoundSource, by ordinal
@@ -721,10 +731,10 @@ struct Shape {
 """)
     o.append(f"inline constexpr EntityPhysics kEntity[entity_type::kCount] = {{\n")
     for i in range(len(rows)):
-        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber = rows[i]
+        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays = rows[i]
         o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
-                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept)}, {'true' if climber else 'false'}, {splash}, {source}}},  "
+                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept)}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     # PowderSnowBlock.canEntityWalkOnPowderSnow: the types of #powder_snow_walkable_mobs.
     with zipfile.ZipFile(jar_for(version, client=False)) as z:

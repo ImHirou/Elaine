@@ -100,7 +100,9 @@ LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_updat
           # (the parts of what an animal is: hearts, what is shown of it, what it drops and gives)
           "entity_event", "set_entity_data", "level_particles", "sound_entity", "container_set_slot",
           # (...and of a monster: what its blow gives, what a level event says - a husk that became a zombie)
-          "update_mob_effect", "level_event"}
+          "update_mob_effect", "level_event",
+          # (...and where a shulker looks: its head is all of it that turns)
+          "rotate_head"}
 PATHS, GOALS = mc.DEBUG_SUBSCRIPTION["kEntityPaths"], mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
 BRAINS = mc.DEBUG_SUBSCRIPTION["kBrains"]
 PATH_TYPE_NAME = {v: k[1:] for k, v in mc.PATH_TYPE.items() if k != "kTypeCount"}
@@ -189,8 +191,7 @@ class Watcher(Actor):
         self.level_events: list = []    # (type, (x, y, z), data): level_event
         self.uuids: dict = {}       # entity id -> its UUID, sixteen bytes
         self.ran: dict = {}         # entity id -> every line `brains` told of a behaviour that runs
-        self.uuids: dict = {}       # entity id -> its UUID, sixteen bytes
-        self.ran: dict = {}         # entity id -> every line `brains` told of a behaviour that runs
+        self.heads: dict = {}       # entity id -> where its head was last told to be turned: a byte, 256 to the circle
 
     def absorb(self) -> None:
         """What was read since the last call, into what this bot knows of the world."""
@@ -242,6 +243,9 @@ class Watcher(Actor):
             elif name == "level_event":         # int type, BlockPos, int data, boolean globalEvent
                 kind = r.i32()
                 self.level_events.append((kind, mc.unpack_block_pos(r.u64()), r.i32()))
+            elif name == "rotate_head":         # the entity, and its head's yaw as a byte
+                eid = r.varint()
+                self.heads[eid] = r.u8()
             elif name == "container_set_slot":
                 window, _, slot = r.varint(), r.varint(), r.i16()
                 if window == 0:
@@ -1912,6 +1916,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             a.absorb()
             if flag(eid, "kCreepy"):
                 break
+        # (Its anger is its next tick's: Enderman.aiStep asks whom it is after before its goals have their turn.)
+        lock.run(2)
         angry = anger(tag)      # (at an endermite: a UUID of its own on either server)
         out.append(("an enderman and an endermite", {**shown(eid), "angry": angry["angry at"] is not None,
                                                      "angry until": angry["angry until"]}))
@@ -2013,6 +2019,272 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         facts["most went"] = len({pos for kind, pos, _ in a.level_events[since:] if kind == TRAIL}) >= 15
         facts["the one under a roof"] = st and tuple(st["pos"])
         out.append(("endermen by day", facts))
+        # ================================================================ a shulker
+        SD = mc.SHULKER_DATA
+        MOVED = 2016        # the level event of a shulker that is elsewhere, from where it sat
+
+        def armor(tag: str) -> str | None:
+            return answer(f"attribute @e[tag={tag},limit=1] minecraft:armor get", "commands.attribute.value.get.success")
+
+        def peek(eid: int):
+            return a.data.get(eid, {}).get(SD["kPeek"]) or 0
+
+        def until(what, ticks: int):
+            """Tick by tick until `what` says so: the tick it did in, or None."""
+            for tick in range(1, ticks + 1):
+                lock.run(1)
+                a.absorb()
+                b.absorb()
+                if what():
+                    return tick
+            return None
+
+        def layers() -> None:
+            """Two floors of glass over the plot: more places for a shulker to go to than the ground alone."""
+            lock.console(f"fill {at((-1, 3, -1))} {at((SIZE, 3, SIZE))} minecraft:glass")
+            lock.console(f"fill {at((-1, 6, -1))} {at((SIZE, 6, SIZE))} minecraft:glass")
+
+        # ---- made off the middle of a block, it is in the middle of one; it has no armor until it has shut once
+        begin("creative")
+        hx, hy, hz = w((5, 0, 5))
+        eid, tag = summon_even("shulker", hx + 0.3, hy + 0.2, hz + 0.9)
+        lock.run(2)
+        a.absorb()
+        st = asked(tag)
+        out.append(("a shulker is made", {
+            "where": st and tuple(st["pos"]), "moves": st and tuple(st["vel"]), "turned": st and tuple(st["rot"]),
+            "on the ground": st and st["ground"], "face": of_tag(tag, "AttachFace"), "color": of_tag(tag, "Color"),
+            # (It may have begun to peek: one look in twenty.)
+            "peek": of_tag(tag, "Peek") in ("0b", "30b"), "health": of_tag(tag, "Health"), "armor": armor(tag),
+            "shown": (a.data.get(eid, {}).get(SD["kAttachFace"]), a.data.get(eid, {}).get(SD["kColor"]))}))
+        # ---- in the air beside a block it sits on that block's face; with the block gone it is elsewhere - on the
+        # ground, which is all there is - and seen to go
+        begin("creative")
+        hx, hy, hz = w((5, 3, 5))
+        lock.console(f"setblock {at((5, 3, 4))} minecraft:stone")
+        eid, tag = summon_even("shulker", hx + 0.5, float(hy), hz + 0.5, ",Color:3b")
+        lock.run(3)
+        a.absorb()
+        st = asked(tag)
+        facts = {"where": st and tuple(st["pos"]), "face": of_tag(tag, "AttachFace"), "color": of_tag(tag, "Color"),
+                 "shown": (a.data.get(eid, {}).get(SD["kAttachFace"]), a.data.get(eid, {}).get(SD["kColor"]))}
+        since, heard = len(a.level_events), len(a.sounds)
+        lock.console(f"setblock {at((5, 3, 4))} minecraft:air")
+        went_after = until(lambda: any(kind == MOVED for kind, _, _ in a.level_events[since:]), 200)
+        st = asked(tag)
+        trails = [(pos, data) for kind, pos, data in a.level_events[since:] if kind == MOVED]
+        facts["goes"] = went_after is not None
+        facts["heard to"] = mc.SOUND["kEntityShulkerTeleport"] in a.sounds[heard:]
+        facts["on the ground"] = bool(st) and st["pos"][1] == float(sy)
+        facts["face then"] = of_tag(tag, "AttachFace")
+        if trails and st:
+            pos, data = trails[0]
+            facts["from where it sat"] = pos == (hx, hy, hz)
+            facts["the trail leads to it"] = (data >> 16 & 255, data >> 8 & 255, data & 255) == tuple(
+                int(math.floor(st["pos"][i])) - (hx, hy, hz)[i] + 8 for i in range(3))
+        facts["shown then"] = a.data.get(eid, {}).get(SD["kAttachFace"]) or 0
+        out.append(("a shulker by a wall, and with nothing to sit on", facts))
+        # ---- a player it may be after: it opens wide, and shoots nineteen ticks after it last did (a look at the
+        # player may shut it in between: a draw); what it shot finds the player - four points, and it floats - if
+        # no turn it takes leads it elsewhere; with nobody to be after it shuts, and its shell is twenty points of armor
+        begin("survival")
+        eid, tag = summon_even("shulker", sx + 3.5, float(sy), sz + 0.5)
+        a.absorb()
+        heard, known = len(a.sounds), len(a.added)
+        opened, shot, before = None, None, peek(eid)
+        for tick in range(1, 601):
+            lock.run(1)
+            a.absorb()
+            if peek(eid) == 100 and before != 100:
+                opened = tick
+            before = peek(eid)
+            if new_of("kShulkerBullet", known):
+                shot = tick
+                break
+        facts = {"opens": opened is not None, "heard to open": mc.SOUND["kEntityShulkerOpen"] in a.sounds[heard:],
+                 "shoots": shot is not None, "after it opened": shot and opened and shot - opened,
+                 "attacks": "ShulkerAttackGoal" in running(eid), "armor open": armor(tag),
+                 "heard to shoot": mc.SOUND["kEntityShulkerShoot"] in a.sounds[heard:]}
+        b.absorb()
+        had = b.health
+        hit = until(lambda: b.health is not None and had is not None and b.health < had, 1200)
+        facts["B is hit"] = hit is not None and had - b.health
+        facts["B floats"] = "minecraft:levitation" in (query(name_b, "active_effects") or "")
+        until(lambda: peek(eid) == 100, 400)
+        lock.console(f"gamemode creative {name_b}")
+        heard = len(a.sounds)
+        shut = until(lambda: peek(eid) == 0, 200)
+        facts["shuts"] = shut is not None
+        facts["heard to shut"] = mc.SOUND["kEntityShulkerClose"] in a.sounds[heard:]
+        facts["armor shut"] = armor(tag)
+        out.append(("a shulker and a player", facts))
+        # ---- where it looks, by the face it sits on: its head turns about the line out of that face, towards whom
+        # it is after (a floor, a ceiling, the four walls - from the east wall the player stands on its other side)
+        facts = {}
+        for face, off in enumerate(((0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0))):
+            begin("survival")
+            if face == 5:
+                lock.console("tp %s %r %d %r 90 0" % (name_b, sx + 1.5, sy, sz - 3.5))
+            hx, hy, hz = w((7, 3, 6))
+            lock.console(f"setblock {at((7 + off[0], 3 + off[1], 6 + off[2]))} minecraft:stone")
+            head = None
+            for _ in range(6):
+                eid, tag = summon_even("shulker", hx + 0.5, float(hy), hz + 0.5)
+                if until(lambda: peek(eid) == 100, 300) is not None:
+                    lock.run(2)
+                    a.absorb()
+                    if "ShulkerAttackGoal" in running(eid):
+                        head = a.heads.get(eid)
+                        break
+                lock.console(f"tp @e[tag={tag}] {ox} -300 {oz}")
+            facts[f"on face {face}"] = (of_tag(tag, "AttachFace"), head)
+        out.append(("where a shulker looks", facts))
+        # ---- shut, a blow takes little of it (its shell) and an arrow nothing; under half its health a blow sends
+        # it elsewhere, one time in four
+        begin("creative")
+        layers()
+        # (Made a little open: it has its shell from when it first shuts. And it opens a little now and then: a
+        # blow as soon as it is shut.)
+        eid, tag = summon_even("shulker", sx + 3.5, float(sy), sz + 0.5, ",Peek:30b")
+        lock.console(f"tp {name_b} {sx + 5.5!r} {sy} {sz + 0.5!r} 90 0")
+        lock.sync()
+        lock.run(2)
+        a.absorb()
+        until(lambda: peek(eid) == 0, 600)
+        heard = len(a.sounds)
+        b.c.send("attack", mc.varint(eid))
+        b.c.send("punch", b"")
+        lock.sync()
+        lock.run(1)
+        a.absorb()
+        facts = {"health after a blow": of_tag(tag, "Health"), "heard": mc.SOUND["kEntityShulkerHurtClosed"] in a.sounds[heard:],
+                 "not as one that is open": mc.SOUND["kEntityShulkerHurt"] not in a.sounds[heard:]}
+        until(lambda: peek(eid) == 0, 200)
+        lock.console(f'summon minecraft:arrow {sx + 3.5!r} {sy + 1.4!r} {sz + 0.5!r} {{Tags:["mp"],Motion:[0.0d,-1.0d,0.0d]}}')
+        lock.run(3)
+        facts["health after an arrow"] = of_tag(tag, "Health")
+        # (One of two hundred points that has ninety-nine: a blow is a point of one that never shut, and one blow in
+        # four sends it off - it is not dead before that.)
+        weak, weak_tag = summon_even("shulker", sx + 3.5, float(sy), sz + 2.5,
+                                     ',attributes:[{id:"minecraft:max_health",base:200d}],Health:99.0f')
+        lock.console(f"tp {name_b} {sx + 5.5!r} {sy} {sz + 2.5!r} 90 0")
+        lock.sync()
+        lock.run(12)
+        a.absorb()
+        since = len(a.level_events)
+        blows = 0
+        while blows < 45 and not any(kind == MOVED for kind, _, _ in a.level_events[since:]):
+            b.c.send("attack", mc.varint(weak))
+            b.c.send("punch", b"")
+            lock.sync()
+            lock.run(12)
+            a.absorb()
+            blows += 1
+        facts["hurt badly, it goes"] = any(kind == MOVED for kind, _, _ in a.level_events[since:])
+        facts["it lives"] = weak in a.mobs
+        out.append(("a shulker that is hurt", facts))
+        # ---- what it shoots: after a player it is drawn that way, a fifth of the difference a tick, faster and
+        # faster - tick by tick - until it is there; after nobody it falls
+        begin("survival")
+        tx, ty, tz = sx + 0.5, sy + 1.0, sz + 0.5
+        lock.console(f'summon minecraft:shulker_bullet {tx!r} {ty!r} {tz!r} '
+                     '{Tags:["mp","sb1"],Target:[I;%d,%d,%d,%d],Steps:1000,TXD:0.15d,TYD:0.0d,TZD:0.0d}' % ints)
+        lock.sync()
+        a.absorb()
+        b.absorb()
+        had, known_fx = b.health, len(a.particles)
+        facts = {}
+        for tick in range(1, 13):
+            lock.run(1)
+            st = asked("sb1")
+            facts[f"tick {tick}"] = st and (tuple(st["pos"]), tuple(st["vel"]), tuple(st["rot"]))
+        hit = until(lambda: b.health is not None and had is not None and b.health < had, 120)
+        facts["B is hit after"] = hit
+        facts["by"] = hit is not None and had - b.health
+        facts["B floats"] = "minecraft:levitation" in (query(name_b, "active_effects") or "")
+        facts["and it is gone"] = asked("sb1") is None
+        out.append(("a bullet after a player", facts))
+        begin("creative")
+        heard, known_fx = len(a.sounds), len(a.particles)
+        lock.console(f'summon minecraft:shulker_bullet {tx!r} {sy + 4.0!r} {tz!r} {{Tags:["mp","sb2"]}}')
+        lock.sync()
+        facts = {}
+        gone = None
+        for tick in range(1, 41):
+            lock.run(1)
+            st = asked("sb2")
+            if st is None:
+                gone = tick
+                break
+            facts[f"tick {tick}"] = (tuple(st["pos"]), tuple(st["vel"]), tuple(st["rot"]))
+        a.absorb()
+        facts["gone after"] = gone
+        facts["puffs"] = sum(1 for p in a.particles[known_fx:] if p == mc.PARTICLE["kExplosion"])
+        facts["heard"] = mc.SOUND["kEntityShulkerBulletHit"] in a.sounds[heard:]
+        out.append(("a bullet after nobody", facts))
+        # ---- a blow bursts one; in a peaceful game there is none
+        begin("creative")
+        known, heard, known_fx = len(a.added), len(a.sounds), len(a.particles)
+        lock.console(f'summon minecraft:shulker_bullet {gx - 1.5!r} {gy + 1.0!r} {gz + 0.5!r} {{Tags:["mp","sb3"],NoGravity:1b}}')
+        lock.sync()
+        a.absorb()
+        bullets = new_of("kShulkerBullet", known)
+        facts = {"made": len(bullets)}
+        if bullets:
+            b.c.send("attack", mc.varint(bullets[0]))
+            b.c.send("punch", b"")
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+        facts["a blow bursts it"] = asked("sb3") is None
+        facts["sparks"] = sum(1 for p in a.particles[known_fx:] if p == mc.PARTICLE["kCrit"])
+        facts["heard"] = mc.SOUND["kEntityShulkerBulletHurt"] in a.sounds[heard:]
+        lock.console(f'summon minecraft:shulker_bullet {tx!r} {sy + 4.0!r} {tz!r} {{Tags:["mp","sb4"]}}')
+        lock.console("difficulty peaceful")
+        lock.run(2)
+        facts["none in peace"] = asked("sb4") is None
+        lock.console("difficulty normal")
+        out.append(("a bullet is hurt, and a peaceful game", facts))
+        # ---- a bullet turns: its steps up, not along the axis it flew - down, here, to its target's height - and
+        # level with its target there, towards it
+        begin("survival")
+        lock.console(f'summon minecraft:shulker_bullet {gx + 4.5!r} {gy + 1.5!r} {gz + 0.5!r} '
+                     '{Tags:["mp","sb5"],Target:[I;%d,%d,%d,%d],Dir:5b,Steps:1,TXD:0.15d,TYD:0.0d,TZD:0.0d}' % ints)
+        lock.sync()
+        facts = {}
+        for tick in range(1, 17):
+            lock.run(1)
+            text = query("@e[tag=sb5,limit=1]")
+            st = text and _state(text)
+            way = text and re.search(r"Dir: (-?\d+)b", text)
+            facts[f"tick {tick}"] = st and (tuple(st["pos"]), tuple(st["vel"]), tuple(st["rot"]), way and way.group(1))
+        out.append(("a bullet turns", facts))
+        # ---- an open shulker that a bullet hits is elsewhere - if it finds where - and leaves another of its colour
+        # where it sat
+        facts = {"another": False}
+        for _ in range(8):
+            begin("creative")
+            layers()
+            hx, hy, hz = w((7, 0, 7))
+            eid, tag = summon_even("shulker", hx + 0.5, float(hy), hz + 0.5, ",Color:5b,Peek:100b")
+            own = struct.unpack(">iiii", a.uuids[eid])
+            known = len(a.added)
+            # (From three blocks off: what flies has a margin about what it may hit that grows for its first eight
+            # ticks, faster than a bullet gathers speed - one that begins beside its target is inside that margin
+            # before it has crossed it, and flies through.)
+            lock.console(f'summon minecraft:shulker_bullet {hx + 3.5!r} {hy + 0.5!r} {hz + 0.5!r} '
+                         '{Tags:["mp"],Target:[I;%d,%d,%d,%d],Steps:1000,TXD:-0.15d,TYD:0.0d,TZD:0.0d}' % own)
+            lock.run(24)
+            a.absorb()
+            young = new_of("kShulker", known)
+            if young:
+                st = asked(tag)
+                facts = {"another": True, "of its colour": a.data.get(young[0], {}).get(SD["kColor"]),
+                         "where it sat": a.mobs[young[0]][1] == (hx + 0.5, float(hy), hz + 0.5),
+                         "the first is elsewhere": bool(st) and tuple(st["pos"]) != (hx + 0.5, float(hy), hz + 0.5),
+                         "and was hurt": of_tag(tag, "Health")}
+                break
+        out.append(("a bullet hits an open shulker", facts))
         away()
         return out
 

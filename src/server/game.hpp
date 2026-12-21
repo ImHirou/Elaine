@@ -806,7 +806,8 @@ class Game {
 
     // ---- what flies (server/projectiles.cpp): an arrow, and what is thrown
     // Projectile's kinds here, by entity type (shot_kind): the classes whose tick this server runs.
-    enum : u8 { kNoShot, kShotArrow, kShotSpectral, kShotSnowball, kShotEgg, kShotPearl };
+    enum : u8 { kNoShot, kShotArrow, kShotSpectral, kShotSnowball, kShotEgg, kShotPearl, kShotBullet };
+    static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     // What a Projectile has beyond its row of the entity table - where the stack it is shown as (a snowball) or
     // picked up as (an arrow) is, and who shot it, as a handle: by entity slot.
@@ -824,6 +825,15 @@ class Game {
         double base_damage = 2.0;         // AbstractArrow.baseDamage (ARROW_BASE_DAMAGE)
         double old_pos[3] = {0, 0, 0};    // Entity.oldPosition: where it was as its tick began (where a pearl takes its owner)
         ItemStack weapon;                 // AbstractArrow.firedFromWeapon
+        // ShulkerBullet: whom it is after (finalTarget, an EntityReference: the entity it has, else by the UUID), the
+        // way it goes now (currentMoveDirection, a Direction; kNoBulletDir: none) and for how many ticks more
+        // (flightSteps), and what its velocity is drawn towards (targetDeltaX, Y, Z).
+        entity::Handle target = 0;
+        Uuid target_uuid{};
+        bool has_target = false;
+        u8 dir = kNoBulletDir;
+        i32 steps = 0;
+        double steer[3] = {0, 0, 0};
         // An arrow in the ground is where a player's reach may find it (arrow_grid_): its place in its cell.
         bool in_grid = false;
         u32 cell = 0;
@@ -1184,6 +1194,28 @@ class Game {
     };
     void monster_loaded(u32 row, const MonsterTag& tag);
     void enderman_loaded(u32 row, ai::Mind& mind, const MonsterTag& tag);
+    // ---- a shulker, and what it shoots (server/mob_shulker.cpp)
+    static world::Aabb shulker_progress_box(u32 dir, float from, float to, const double at[3]);
+    world::Aabb shulker_box(u32 row) const;
+    PoseSize shulker_size(u32 row) const;
+    void shulker_sound(u32 row, u32 sound, float volume, float pitch);
+    void set_raw_peek(u32 row, i32 amount);
+    bool shulker_touches(const world::Aabb& box, u32 but) const;
+    bool shulker_can_stay(u32 row, proto::BlockPos target, u32 face) const;
+    u32 shulker_surface(u32 row, proto::BlockPos target) const;
+    void shulker_set_pos(u32 row, double x, double y, double z);
+    bool shulker_teleport(u32 row);
+    bool shulker_step(u32 slot, u32 row, ai::Mind& mind);
+    void shulker_look(MobTick& t);
+    bool shulker_hurt(u32 row, const entity::DamageSource& source, float damage);
+    void shulker_hit_by_bullet(u32 row);
+    void write_shulker_tag(u32 row, nbt::Writer& w, bool all) const;
+    u32 shoot_bullet(u32 owner, u32 target, u32 avoid_axis);
+    u32 bullet_target(u32 slot);
+    void bullet_selects(u32 slot, u32 avoid_axis, u32 target);
+    void tick_bullet(u32 slot, u32 row);
+    bool hurt_bullet(u32 row);
+    void write_bullet_tag(u32 slot, nbt::Writer& w) const;
     // ---- an endermite (server/mob_mites.cpp)
     void mite_tick(u32 row, ai::Mind& mind);
     void endermite_ages(u32 slot, u32 row, ai::Mind& mind);
@@ -1196,6 +1228,7 @@ class Game {
         if (type_counts_.size() <= type) type_counts_.resize(proto::gen::entity_type::kCount);
         type_counts_[type] += static_cast<u32>(by);
     }
+    u32 type_count(u32 type) const { return type < type_counts_.size() ? type_counts_[type] : 0; }
     void store_self(u32 row, const ai::Self& self);
     void mind_hurt(u32 row);
     void mind_attributes(u32 row);
@@ -1687,6 +1720,12 @@ class Game {
         double arrow_damage = 2.0;
         world::BlockState arrow_block = 0;
         ItemStack arrow_weapon;
+        // A ShulkerBullet's: `Target`, `Dir`, `Steps`, `TXD`, `TYD`, `TZD`.
+        Uuid bullet_target{};
+        bool bullet_has_target = false;
+        u8 bullet_dir = kNoBulletDir;
+        i32 bullet_steps = 0;
+        double bullet_steer[3] = {0, 0, 0};
     };
     static bool read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);
     void apply_entity_tag(u32 slot, EntityTag&& tag);

@@ -251,8 +251,15 @@ void Game::shulker_move_collided(const Chest& box, BlockState state) {
                          (slice.max[2] - slice.min[2] + 0.01) * world::kStepZ[direction]};
     // (A copy: what a move sets off may ask for entities of its own.)
     const std::vector<entity::Handle> touched = piston_entities_;
-    for (const entity::Handle h : touched)
-        if (const u32 row = ents_.resolve(h); row != kNone) move_entity(row, d[0], d[1], d[2], false);
+    for (const entity::Handle h : touched) {
+        const u32 row = ents_.resolve(h);
+        if (row == kNone) continue;
+        // Shulker.move: "if (moverType == MoverType.SHULKER_BOX) teleportSomewhere()"
+        if (UNLIKELY(ents_.type[row] == entity_type::kShulker))
+            shulker_teleport(row);
+        else
+            move_entity(row, d[0], d[1], d[2], false);
+    }
 }
 
 // ---------------------------------------------------------------------------- a player breaks one

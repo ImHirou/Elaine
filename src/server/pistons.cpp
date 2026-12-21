@@ -751,6 +751,11 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
     const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
     phys::move(w, kind, m, mv.body, dx, dy, dz);
     if (effects) phys::apply_effects_from_blocks(w, kind, m, mv.body, before);
+    // (Entity.move puts it there by setPos - and a shulker's is the middle of a block: Shulker.setPos.)
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) {
+        mv.body.on_ground = false;
+        return shulker_set_pos(row, m.pos[0], m.pos[1], m.pos[2]);
+    }
     // (Entity.move sets no hasImpulse: who watches hears of it when the tracker next looks, as of any move.)
     store_motion(row, m, mv.body);
     if (mv.kind == gp::kMoverItem)

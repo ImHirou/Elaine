@@ -113,13 +113,15 @@ bool Goals::spider_target_can_use(T& t, const Row& row, void* state) {
 
 // ---------------------------------------------------------------------------- HurtByTargetGoal
 
-bool Goals::hurt_by_can_use(T& t, const Row&, void* state) {
+bool Goals::hurt_by_can_use(T& t, const Row& row, void* state) {
     const TargetState& s = *static_cast<const TargetState*>(state);
     Game& g = t.g;
     const i32 timestamp = g.movers_[t.slot].vitals.by_mob_tick;  // getLastHurtByMobTimestamp
     const u32 by = g.last_hurt_by_mob(t.row);
     if (timestamp == s.timestamp || by == kNone) return false;
-    // (A player's hit while the rule universal_anger is on: not here. toIgnoreDamage: empty, of every one that is built.)
+    // (A player's hit while the rule universal_anger is on: not here.) toIgnoreDamage: "if (ignore.isAssignableFrom(
+    // lastHurtByMob.getClass())) return false" - a shulker's is its own class (the row's first float).
+    if (UNLIKELY(row.f[0] != 0.0f) && g.ents_.type[by] == g.ents_.type[t.row]) return false;
     // "canAttack(lastHurtByMob, HURT_BY_TARGETING)": forCombat().ignoreLineOfSight().ignoreInvisibilityTesting().
     Game::Targeting how;
     how.combat = true, how.line_of_sight = false, how.test_invisible = false;

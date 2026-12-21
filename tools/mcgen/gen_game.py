@@ -1364,6 +1364,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.spider.ambient", "entity.bogged.shear",
           # (an enderman - server/mob_enderman.cpp)
           "entity.enderman.teleport", "entity.enderman.scream", "entity.enderman.ambient",
+          "entity.shulker.ambient", "entity.shulker.open", "entity.shulker.close", "entity.shulker.shoot", "entity.shulker.teleport",
+          "entity.shulker.hurt", "entity.shulker.hurt_closed", "entity.shulker_bullet.hit", "entity.shulker_bullet.hurt",
           # (the mobs that think with a Brain - server/mob_armadillo.cpp, server/mob_hoglins.cpp)
           "entity.armadillo.eat", "entity.armadillo.hurt_reduced", "entity.armadillo.ambient", "entity.armadillo.roll",
           "entity.armadillo.land", "entity.armadillo.scute_drop", "entity.armadillo.unroll_finish", "entity.armadillo.peek",
@@ -1376,7 +1378,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "block.vault.open_shutter", "block.vault.close_shutter", "block.vault.eject_item",
           # (the enchanting table; the bee nest and the beehive)
           "block.enchantment_table.use", "block.beehive.shear", "block.beehive.exit", "block.beehive.work"]
-PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
+PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth"]
 
 

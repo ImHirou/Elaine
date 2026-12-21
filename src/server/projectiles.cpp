@@ -65,6 +65,7 @@ u8 Game::shot_kind(u32 type) {
         case entity_type::kSnowball: return kShotSnowball;
         case entity_type::kEgg: return kShotEgg;
         case entity_type::kEnderPearl: return kShotPearl;
+        case entity_type::kShulkerBullet: return kShotBullet;
         default: return kNoShot;
     }
 }
@@ -74,6 +75,7 @@ u8 Game::shot_kind(u32 type) {
 ItemStack Game::default_shot_item(u8 kind) {
     static constexpr u32 kItems[] = {
         0, gen::item::kArrow, gen::item::kSpectralArrow, gen::item::kSnowball, gen::item::kEgg, gen::item::kEnderPearl};
+    if (kind == kShotBullet) return {};  // (a ShulkerBullet is no item's)
     return ItemStack(kItems[kind], 1);
 }
 
@@ -98,7 +100,7 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
     if (arrow_kind(kind)) {
         ents_.item[row] = std::move(stack);
         ents_.fuse[row] = shot::kNoColor;  // Arrow.ID_EFFECT_COLOR as a client assumes it: any other is sent
-    } else {
+    } else if (kind != kShotBullet) {
         ents_.set_thrown_item(row, std::move(stack));
     }
     const u32 slot = ents_.slot[row];
@@ -421,6 +423,7 @@ void Game::tick_shot(u32 slot, u32 row) {
     ++s.ticks;
     s.has_been_shot = true;  // (Projectile.tick; the game event of it is nobody's here)
     s.old_pos[0] = ents_.x[row], s.old_pos[1] = ents_.y[row], s.old_pos[2] = ents_.z[row];
+    if (UNLIKELY(s.kind == kShotBullet)) return tick_bullet(slot, row);  // (server/mob_shulker.cpp)
     if (arrow_kind(s.kind))
         tick_arrow(slot, row);
     else

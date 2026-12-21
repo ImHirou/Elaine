@@ -361,6 +361,11 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->wool && s_.type[e] == entity_type::kSheep) mask |= bit_of(ed::sheep::kWool);
             }
             if (c->state && s_.type[e] == entity_type::kArmadillo) mask |= bit_of(ed::armadillo::kArmadilloState);
+            if (UNLIKELY(s_.type[e] == entity_type::kShulker)) {
+                if (c->attach) mask |= bit_of(ed::shulker::kAttachFace);
+                if (c->state) mask |= bit_of(ed::shulker::kPeek);
+                if (c->variant) mask |= bit_of(ed::shulker::kColor);
+            }
         }
     }
     if (UNLIKELY(!s_.effects.particles(s_.slot[e]).empty())) mask |= bit_of(ed::living_entity::kEffectParticles);
@@ -446,6 +451,16 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                     p, ed::mob::kMobFlags,
                     static_cast<u8>(((c->bits & cold::kNoAi) ? 1 : 0) | ((c->bits & cold::kLeftHanded) ? 2 : 0) |
                                     ((c->monster & cold::kAggressive) ? 4 : 0)));
+            // A shulker's: the face it sits on (EntityDataSerializers.DIRECTION: Direction.STREAM_CODEC, an id), how far
+            // it is open, its colour - a DyeColor's id, or 16 for none.
+            if (UNLIKELY(s_.type[e] == entity_type::kShulker)) {
+                if (mask & bit_of(ed::shulker::kAttachFace))
+                    p = cb::put_entity_varint(p, ed::shulker::kAttachFace, ed::serializer::kDirection, c->attach);
+                if (mask & bit_of(ed::shulker::kPeek)) p = cb::put_entity_byte(p, ed::shulker::kPeek, c->state);
+                if (mask & bit_of(ed::shulker::kColor))
+                    p = cb::put_entity_byte(p, ed::shulker::kColor, c->variant ? static_cast<u8>(c->variant - 1) : u8{16});
+                return p;
+            }
             // A monster's own, by its class (their accessors begin where Mob's end): a zombie that is a baby, or
             // shakes; a creeper's swelling - 1 or -1 -, charge and fuse; a spider at a wall; a skeleton that shakes; a
             // bogged that is shorn; a zoglin that is a baby.
@@ -725,7 +740,7 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
         u32 data = 0;
         if (s_.type[e] == entity_type::kFallingBlock) {
             data = s_.block_state[e];
-        } else if (UNLIKELY(is_arrow(s_.type[e]) || is_thrown_item(s_.type[e]))) {
+        } else if (UNLIKELY(is_arrow(s_.type[e]) || is_thrown_item(s_.type[e]) || s_.type[e] == entity_type::kShulkerBullet)) {
             if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone) data = static_cast<u32>(s_.net_id(owner));
         }
         write_packet(bundles_, threshold_,

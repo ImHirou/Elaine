@@ -249,6 +249,14 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             c.state = static_cast<u8>(armadillo_state_named(nbt::to_utf8(state.str())));
         if (const nbt::Tag scute = tag.get("scute_time"); scute.numeric())
             out.scute_time = scute.as_int(), out.has_scute_time = true;
+    } else if (type == entity_type::kShulker) {
+        // Shulker.readAdditionalSaveData: "AttachFace" (Direction.LEGACY_ID_CODEC: "from3DDataValue", the byte folded
+        // into the six), "Peek" and "Color" as they are - a colour that is none of the sixteen is none.
+        const i32 face = static_cast<i8>(number(tag, "AttachFace", 0)) % 6;
+        c.attach = static_cast<u8>(face < 0 ? -face : face);
+        c.state = static_cast<u8>(number(tag, "Peek", 0));
+        const i32 colour = static_cast<i8>(number(tag, "Color", 16));
+        c.variant = colour >= 0 && colour <= 15 ? static_cast<u8>(colour + 1) : u8{0};
     }
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
     // makeBrain(packed))" - of a kind that thinks with one.
@@ -353,6 +361,20 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         }
         out.shot_left_owner = flag(tag, "LeftOwner");
         out.shot_has_been_shot = flag(tag, "HasBeenShot");
+        if (kind == kShotBullet) {
+            // ShulkerBullet.readAdditionalSaveData: "Steps", "TXD", "TYD", "TZD" - nought where there is none -, "Dir"
+            // (Direction.LEGACY_ID_CODEC; none: no way), "Target" (EntityReference.read: a UUID).
+            out.bullet_steps = number(tag, "Steps", 0);
+            static constexpr std::string_view kSteer[3] = {"TXD", "TYD", "TZD"};
+            for (u32 a = 0; a < 3; ++a)
+                if (const nbt::Tag d = tag.get(kSteer[a]); d.numeric() && std::isfinite(d.as_double()))
+                    out.bullet_steer[a] = d.as_double();
+            if (const nbt::Tag dir = tag.get("Dir"); dir.numeric()) {
+                const i32 face = static_cast<i8>(dir.as_int()) % 6;
+                out.bullet_dir = static_cast<u8>(face < 0 ? -face : face);
+            }
+            out.bullet_has_target = uuid_of(tag.get("Target"), out.bullet_target);
+        }
         // ThrowableItemProjectile: "Item" - AbstractArrow: "item", the stack it is picked up as.
         if (const nbt::Tag stack = tag.get(arrow_kind(kind) ? "item" : "Item")) {
             const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
@@ -392,7 +414,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
-                   c.sound || c.wool || c.monster || c.state || c.carried || c.absorption != 0.0f ||
+                   c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); });
     return true;
 }
@@ -509,6 +531,13 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
     s.has_owner = t.shot_has_owner, s.owner_uuid = t.shot_owner;
     s.left_owner = t.shot_left_owner, s.has_been_shot = t.shot_has_been_shot;
     shot_owner(slot);  // (found now, if it is here: who comes to see the projectile is told whose it is)
+    if (s.kind == kShotBullet) {
+        s.has_target = t.bullet_has_target, s.target_uuid = t.bullet_target, s.target = 0;
+        s.dir = t.bullet_dir, s.steps = t.bullet_steps;
+        for (u32 a = 0; a < 3; ++a) s.steer[a] = t.bullet_steer[a];
+        t.item = {};
+        return;
+    }
     if (!arrow_kind(s.kind)) {
         // "setItem(input.read("Item", ItemStack.CODEC).orElseGet(() -> new ItemStack(getDefaultItem())))"
         if (!t.item.empty()) ents_.set_thrown_item(row, t.item.with_count(1));
@@ -574,6 +603,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     }
     if (has_own_tag(row) && ents_.type[row] == entity_type::kChicken) w.put_int("EggLayTime", egg_time(row));
     write_armadillo_tag(row, w, false);
+    write_shulker_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);

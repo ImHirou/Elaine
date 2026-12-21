@@ -50,6 +50,7 @@ bool Game::can_be_baby(u32 type) {
 PoseSize Game::size_of(u32 row) const {
     if (row < players_.size()) return pose_size(ents_.pose[row]);
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return shulker_size(row);
     if (const entity::Cold* c = ents_.cold(row); UNLIKELY(c != nullptr) && is_small(row, *c)) return size_of_ageable(row);
     return {info.width, info.height, info.eye_height};
 }

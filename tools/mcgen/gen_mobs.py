@@ -187,7 +187,19 @@ GOALS = {
     # (The game rule universal_anger is as it is made - off: its canUse answers no.)
     "ResetUniversalAngerTargetGoal": {"flags": "", "declares": {"canUse", "start"},
                                       "digest": {"target.ResetUniversalAngerTargetGoal": "a2c909b7ba3c"}},
+    # ---- a shulker's (server/mob_shulker.cpp). Its ShulkerNearestAttackGoal is a NearestAttackableTargetGoal of a
+    # player in a game that is not peaceful (its getTargetSearchArea is asked of no search for a player).
+    "Shulker$ShulkerAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
+                                  "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                                  "digest": {ENTITY_ + "monster.Shulker$ShulkerAttackGoal": "bf16b8071730"}},
+    "Shulker$ShulkerPeekGoal": {"flags": "", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
+                                "digest": {ENTITY_ + "monster.Shulker$ShulkerPeekGoal": "45e90db7717b"}},
+    "Shulker$ShulkerNearestAttackGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                         "digest": {ENTITY_ + "monster.Shulker$ShulkerNearestAttackGoal": "01789ef6c0c4",
+                                                    "target.NearestAttackableTargetGoal": "038d5a069099",
+                                                    "target.TargetGoal": "49958e882dbb"}},
     # ---- rows that are there and never run
+    "Shulker$ShulkerDefenseAttackGoal": {"left_out": "no entity is of a team yet (its canUse asks the shulker's)"},
     "SpearUseGoal": {"left_out": "no mob uses a spear yet"},
     "MoveThroughVillageGoal": {"left_out": "villages: there are no points of interest yet"},
     "Zombie$ZombieAttackTurtleEggGoal": {"left_out": "no turtle egg is trampled yet (RemoveBlockGoal)"},
@@ -458,6 +470,51 @@ PORTED_MOBS = {
         },
     },
     # ---- monsters (server/mob_monsters.cpp; their goals: goals_target.cpp, goals_attack.cpp)
+    # What a golem is before it is one (a shulker is one): it says nothing by itself, every six seconds at the most,
+    # and is not taken for being far away.
+    "AbstractGolem": {
+        "class": ENTITY + "animal.golem.AbstractGolem",
+        "ambient": None, "interval": 120, "stays": True,
+        "declares": {"getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+                     "getAmbientSoundInterval": "engine", "removeWhenFarAway": "engine"},
+    },
+    # A shulker (server/mob_shulker.cpp): it is where it is put, on a face of a block, and never moves; it opens to
+    # look and to shoot, and is elsewhere when it cannot stay or is badly hurt.
+    "Shulker": {
+        "class": ENTITY + "monster.Shulker",
+        "ambient": "entity.shulker.ambient", "max_head_x": 180, "max_head_y": 180,
+        "goals": [
+            ("goal", 1, "LookAtPlayerGoal", "Player.class, 8.0f, 0.02f, 1", {"distance": 8.0, "probability": 0.02, "horizontal": True}),
+            ("goal", 4, "Shulker$ShulkerAttackGoal", "", {}),
+            ("goal", 7, "Shulker$ShulkerPeekGoal", "", {}),
+            ("goal", 8, "RandomLookAroundGoal", "", {}),
+            ("target", 1, "HurtByTargetGoal", "this.getClass() .setAlertOthers()", {"alert": True, "ignores_own": True}),
+            ("target", 2, "Shulker$ShulkerNearestAttackGoal", "this", {"target": "Player", "must_see": True}),
+            ("target", 3, "Shulker$ShulkerDefenseAttackGoal", "", {}),
+        ],
+        "declares": {
+            "registerGoals": "ported", "getMovementEmission": "elsewhere", "getSoundSource": "elsewhere",
+            "getAmbientSound": "engine", "playAmbientSound": "ported", "getDeathSound": "elsewhere", "getHurtSound": "ported",
+            "defineSynchedData": "ported", "createAttributes": "engine", "createBodyControl": "ported",
+            "readAdditionalSaveData": "ported", "addAdditionalSaveData": "ported", "tick": "ported",
+            "findNewAttachment": "ported", "makeBoundingBox": "ported", "getPhysicalPeek": "ported",
+            "getDefaultDimensions": "ported", "updatePeekAmount": "ported", "onPeekAmountChange": "ported",
+            "getProgressAabb": "ported", "getProgressDeltaAabb": "ported",
+            "startRiding": "left out: nothing rides", "stopRiding": "left out: nothing rides",
+            "finalizeSpawn": "ported", "move": "ported", "getDeltaMovement": "engine", "setDeltaMovement": "engine",
+            "setPos": "ported", "findAttachableSurface": "ported", "canStayAt": "ported", "isPositionBlocked": "ported",
+            "teleportSomewhere": "ported", "createInterpolationHandler": "client", "hurtServer": "ported",
+            "isClosed": "ported", "hitByShulkerBullet": "ported",
+            "canBeCollidedWith": "left out: nothing collides with an entity yet (a shulker is stood on and walked into)",
+            "getAttachFace": "ported", "setAttachFace": "ported", "onSyncedDataUpdated": "client",
+            "getRawPeekAmount": "ported", "setRawPeekAmount": "ported", "getClientPeekAmount": "client",
+            "recreateFromPacket": "client", "getMaxHeadXRot": "engine", "getMaxHeadYRot": "engine", "push": "engine",
+            "getRenderPosition": "client", "sanitizeScale": "engine", "setVariant": "ported", "getVariant": "ported",
+            "getColor": "ported", "get": "left out: a shulker's colour off a spawn egg's components",
+            "applyImplicitComponents": "left out: a shulker's colour off a spawn egg's components",
+            "applyImplicitComponent": "left out: a shulker's colour off a spawn egg's components",
+        },
+    },
     "Monster": {
         "class": ENTITY + "monster.Monster",
         "walk_value": "monster",
@@ -853,6 +910,9 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         either = "| " + sound.strip().removeprefix("return ").removesuffix(";") + "};"
         if lines != entry["ambient_lines"] or not any(ln == sound or ln.endswith(either) for ln in whole.splitlines()):
             die(f"{where}.ambient_lines: {entry['class']}.getAmbientSound reads {lines}")
+    elif "getAmbientSound" in methods and "ambient" in entry and entry["ambient"] is None:
+        if first("getAmbientSound") != "return null;":      # (AbstractGolem: it says nothing, unless a class below it does)
+            die(f"{where}.ambient: {entry['class']}.getAmbientSound reads {first('getAmbientSound')!r}")
     elif "getAmbientSound" in methods and "sounds" not in entry:
         if first("getAmbientSound") != f"return SoundEvents.{ambient.split('.', 1)[-1].replace('.', '_').upper()};":
             die(f"{where}.ambient: {entry['class']}.getAmbientSound reads {first('getAmbientSound')!r}")
@@ -924,6 +984,7 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
     read = []
     kept: dict[str, tuple] = {}     # a goal the class keeps in a field: the field -> (its class, its arguments)
     classes: list[str] = []         # "new Class[1][0] = ZombifiedPiglin.class;": the array the next call is given
+    own_class: list[str] = []       # "new Class[1][0] = this.getClass();": the array the next constructor is given
 
     # The classes a call may reach, the class itself first and then those above it as a "super." call reaches them
     # (each entered too): "super.registerGoals()" reads the next one's, "this.addBehaviourGoals()" the nearest to the
@@ -957,6 +1018,9 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
             if m := re.fullmatch(r"new Class\[\d+\]\[\d+\] = (\w+)\.class;", line):
                 classes.append(m.group(1))
                 continue
+            if line == "new Class[1][0] = this.getClass();":    # (a shulker's: whom its HurtByTargetGoal lets be)
+                own_class[:] = ["this.getClass()"]
+                continue
             if (m := re.fullmatch(r"this\.(\w+)\(\);", line)) and any(m.group(1) in c for _, c in chain):    # (addBehaviourGoals)
                 lines_of(m.group(1))
                 continue
@@ -965,6 +1029,11 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
             if not m:
                 die(f"{entry['class']}.registerGoals has a line gen_mobs cannot read: {line}")
             args = m.group(4) or ""
+            if own_class:
+                if args != "new Class[1]":
+                    die(f"{entry['class']}.registerGoals: an array of its own class, and a goal that is not given it: {line}")
+                args = "this.getClass()"
+                del own_class[:]
             if m.group(5):
                 args += f" .setAlertOthers({', '.join(classes)})"
                 del classes[:]
@@ -1260,6 +1329,7 @@ inline constexpr unsigned char kFloor[] = {
     edible = sorted(block_tags["minecraft:edible_for_sheep"])
     holdable = sorted(block_tags["minecraft:enderman_holdable"])
     no_teleport = sorted(block_tags["minecraft:enderman_does_not_teleport_to"])
+    shulker_no_teleport = sorted(block_tags["minecraft:shulker_does_not_teleport_to"])
     disguise = sorted(item_tags.get("minecraft:gaze_disguise_equipment") or die("the item tag #gaze_disguise_equipment is gone"))
     unlockable = data.tags("entity_type").get("minecraft:cannot_be_age_locked")
     if not unlockable or any(not isinstance(v, str) or v.startswith("#") or v.split(":", 1)[1] not in entity_ids for v in unlockable):
@@ -1341,7 +1411,8 @@ inline constexpr unsigned char kFloor[] = {
                    "RangedBowAttackGoal") or melee:
             speed = params["speed"]
         if cls == "LookAtPlayerGoal":
-            f[0] = params["distance"]
+            # LookAtPlayerGoal(mob, lookAtType, lookDistance, probability = 0.02f, onlyHorizontal = false)
+            f[0], f[1], f[2] = params["distance"], params.get("probability", 0.02), float(bool(params.get("horizontal")))
         if cls == "WaterAvoidingRandomStrollGoal":
             # WaterAvoidingRandomStrollGoal(mob, speedModifier, probability): PROBABILITY, 0.001f, where it is given none.
             f[0] = params.get("probability", 0.001)
@@ -1359,6 +1430,8 @@ inline constexpr unsigned char kFloor[] = {
             opts += ["kOptMustSee"] * bool(params["must_see"]) + ["kOptMustReach"] * bool(params.get("must_reach"))
         if base == "HurtByTargetGoal":
             opts.append("kOptMustSee")      # "super(mob, true)"
+            # toIgnoreDamage: the classes a hit of which it lets be - its own, of the one goal that names any.
+            f[0] = float(bool(params.get("ignores_own")))
             # setAlertOthers: whoever is of the mob's own class - or of one below it - but of exactly these.
             if params["alert"]:
                 opts.append("kOptAlert")
@@ -1541,6 +1614,8 @@ inline constexpr unsigned short kEdibleForSheep[] = {""" + ", ".join(str(b) for 
 // ENDERMAN_DOES_NOT_TELEPORT_TO: what it does not come to stand on or in (Enderman.teleport) - by block id, sorted.
 inline constexpr unsigned short kEndermanHoldable[] = {""" + ", ".join(str(b) for b in holdable) + """};
 inline constexpr unsigned short kEndermanDoesNotTeleportTo[] = {""" + ", ".join(str(b) for b in no_teleport) + """};
+// #shulker_does_not_teleport_to: the blocks a shulker does not go to sit on (Shulker.teleportSomewhere).
+inline constexpr unsigned short kShulkerDoesNotTeleportTo[] = {""" + ", ".join(str(b) for b in shulker_no_teleport) + """};
 // ItemTags.GAZE_DISGUISE_EQUIPMENT: on a player's head, an enderman is not stared at (LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM).
 inline constexpr unsigned short kGazeDisguise[] = {""" + ", ".join(str(i) for i in disguise) + """};
 // ItemTags.CREEPER_IGNITERS: what a hand lights a creeper with (Creeper.mobInteract).
