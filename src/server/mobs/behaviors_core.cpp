@@ -492,6 +492,10 @@ const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds] = {
     {Behaviors::ball_up_can_start, Behaviors::ball_up_start, Behaviors::ball_up_can_still_use, Behaviors::ball_up_tick,
      Behaviors::ball_up_stop, sizeof(BallUpState)},
     /* kBehaviorArmadilloRollOut */ {Behaviors::roll_out_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    // (behaviors_away.cpp)
+    /* kBehaviorBecomePassiveIfMemoryPresent */ {Behaviors::become_passive_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    /* kBehaviorSetWalkTargetAwayFrom */ {Behaviors::walk_away_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    /* kBehaviorEraseMemoryIf */ {Behaviors::erase_memory_trigger, nullptr, nullptr, nullptr, nullptr, 0},
 };
 static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 && mobs::kBehaviorMoveToTargetSink == 2 &&
               mobs::kBehaviorCountDownCooldownTicks == 3 && mobs::kBehaviorSetEntityLookTargetSometimes == 4 &&
@@ -502,6 +506,8 @@ static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 &
               mobs::kBehaviorSetWalkTargetFromAttackTargetIfTargetOutOfReach == 15 && mobs::kBehaviorMeleeAttack == 16 &&
               mobs::kBehaviorStopAttackingIfTargetInvalid == 17 && mobs::kBehaviorArmadilloPanic == 18 &&
               mobs::kBehaviorArmadilloMoveToTargetSink == 19 && mobs::kBehaviorArmadilloBallUp == 20 &&
-              mobs::kBehaviorArmadilloRollOut == 21 && mobs::kBehaviorKinds == 22);
+              mobs::kBehaviorArmadilloRollOut == 21);
+static_assert(mobs::kBehaviorBecomePassiveIfMemoryPresent == 22 && mobs::kBehaviorSetWalkTargetAwayFrom == 23 &&
+              mobs::kBehaviorEraseMemoryIf == 24 && mobs::kBehaviorKinds == 25);
 
 }  // namespace server

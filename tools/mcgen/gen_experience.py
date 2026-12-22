@@ -31,7 +31,7 @@ XP_REWARD = {
 # ...and where it is no constant: "xpReward = actualSize" of a cube, which is made the smallest here (its size
 # is entity data nothing sets).
 XP_REWARD_BY_HAND = {"Slime": 1, "MagmaCube": 1}
-# ...and the classes that set it again later, for what there is none of here: a hoglin that is a baby (3), a
+# ...and the classes that set it again later: a hoglin that is a baby (3: Game::experience_reward asks its age), a
 # zombie that is one (two and a half times its own, as it is asked).
 XP_REWARD_ALSO = {"Hoglin", "Zombie"}
 # The classes with a getBaseExperienceReward of their own, and what each answers:
@@ -49,7 +49,7 @@ REWARD_METHOD = {
     "SulfurCube": "kCube", "Hoglin": "kPlain", "Piglin": "kPlain", "Chicken": None, "Zombie": None, "Player": "kNone",
 }
 # LivingEntity.shouldDropExperience ("!isBaby()") and the classes with their own: a monster and a hoglin leave
-# theirs as babies too (there are none here), a tadpole never.
+# theirs as babies too (Game::should_drop_experience), a tadpole never.
 SHOULD_DROP = {"LivingEntity": True, "Monster": True, "Hoglin": True, "Tadpole": False}
 
 # The classes whose spawnAfterBreak drops experience (Block.tryDropExperience over a range - which an enchantment

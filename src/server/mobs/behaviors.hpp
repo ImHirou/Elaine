@@ -135,6 +135,23 @@ struct Behaviors {
     static void ball_up_tick(T& t, const Row& row, void* state);
     static void ball_up_stop(T& t, const Row& row, void* state);
     static bool roll_out_trigger(T& t, const Row& row, void* state);
+    // ---- behaviors_away.cpp: what a memory drives it from, and what makes it forget
+    static ai::Remembered remember(Game& g, u32 row);
+    static u32 refresh(Game& g, ai::Remembered& who);
+    static bool become_passive_trigger(T& t, const Row& row, void* state);
+    static bool walk_away_trigger(T& t, const Row& row, void* state);
+    static bool erase_memory_trigger(T& t, const Row& row, void* state);
+    // ---- mob_hoglins.cpp: HoglinSpecificSensor, and what HoglinAi asks and does of any hoglin's brain - its own, or that
+    // of one it sees
+    static void sense_hoglins(T& t);
+    static bool much_further_than_target(const Game& g, u32 row, const ai::Brain& b, const ai::BrainDef& d, u32 other);
+    static bool near_repellent(const T& t, proto::BlockPos pos);
+    static bool piglins_outnumber(const Game& g, u32 row, const ai::Brain& b, const ai::BrainDef& d);
+    static void hoglin_avoids(Game& g, ai::Brain& b, const ai::BrainDef& d, const ai::Remembered& whom);
+    static void hoglin_retreats(Game& g, u32 row, ai::Brain& b, const ai::BrainDef& d, u32 from);
+    static void hoglin_attacks(ai::Brain& b, const ai::BrainDef& d, u64 whom);
+    static void tell_hoglins_to_attack(Game& g, ai::Brain& b, const ai::BrainDef& d, u32 whom);
+    static void tell_hoglins_to_retreat(Game& g, ai::Brain& b, const ai::BrainDef& d, u32 from);
 };
 
 // NearestVisibleLivingEntities.findClosest(filter): the nearest of them the filter takes and that is seen. kNone: none.

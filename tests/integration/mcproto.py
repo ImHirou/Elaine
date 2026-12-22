@@ -96,6 +96,7 @@ SKELETON_DATA = _constants("entities.hpp", "skeleton")    # ...of a skeleton: SK
 BOGGED_DATA = _constants("entities.hpp", "bogged")        # ...of a bogged: BOGGED_DATA["kSheared"]
 ARMADILLO_DATA = _constants("entities.hpp", "armadillo")  # ...of an armadillo: ARMADILLO_DATA["kArmadilloState"] (0 idle, 1 rolling, 2 scared, 3 unrolling)
 ZOGLIN_DATA = _constants("entities.hpp", "zoglin")        # ...of a zoglin: ZOGLIN_DATA["kBaby"]
+HOGLIN_DATA = _constants("entities.hpp", "hoglin")        # ...of a hoglin: HOGLIN_DATA["kImmuneToZombification"]
 ENDERMAN_DATA = _constants("entities.hpp", "enderman")    # ...of an enderman: the block it carries, whether it is creepy, stared at
 SHULKER_DATA = _constants("entities.hpp", "shulker")      # ...of a shulker: the face it sits on, how far it is open, its colour
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]

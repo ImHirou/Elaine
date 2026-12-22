@@ -399,9 +399,9 @@ void Game::tick_catalyst(BlockState state, BlockPos pos) {
         set_block(pos, static_cast<BlockState>(state + props::sculk_catalyst::kBloomStride));
 }
 
-// LivingEntity.shouldDropExperience: not a baby.
+// LivingEntity.shouldDropExperience: not a baby - but Hoglin.shouldDropExperience: "return true".
 bool Game::should_drop_experience(u32 row) const {
-    return row < players_.size() || !(can_be_baby(ents_.type[row]) && age_of(row) < 0);
+    return row < players_.size() || !(can_be_baby(ents_.type[row]) && age_of(row) < 0) || ents_.type[row] == entity_type::kHoglin;
 }
 
 // LivingEntity.getExperienceReward: a mob's by its kind; a player's seven points a level, a hundred at most -

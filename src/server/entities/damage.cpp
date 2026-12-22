@@ -485,6 +485,8 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     if (UNLIKELY(success && ents_.effects.any(slot)) && (row = ents_.by_slot(slot)) != kNone) on_mob_hurt(row);
     // Zoglin.hurtServer, behind LivingEntity's: of a hit that came through, who dealt it.
     if (UNLIKELY(success && type == entity_type::kZoglin) && (row = ents_.by_slot(slot)) != kNone) zoglin_hurt(row, source);
+    // Hoglin.hurtServer: likewise (HoglinAi.wasHurtBy).
+    if (UNLIKELY(success && type == entity_type::kHoglin) && (row = ents_.by_slot(slot)) != kNone) hoglin_hurt(row, source);
     return success;
 }
 
@@ -538,6 +540,8 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
         // (Zoglin.blockedByItem is its own: "if (!isBaby()) HoglinBase.throwTarget(this, defender)".)
         if (UNLIKELY(ents_.type[direct] == entity_type::kZoglin)) {
             if (!baby_zombie(direct)) hoglin_throw(direct, pi);
+        } else if (UNLIKELY(ents_.type[direct] == entity_type::kHoglin)) {  // Hoglin.blockedByItem: "if (isAdult()) ..."
+            if (age_of(direct) >= 0) hoglin_throw(direct, pi);
         } else if (!(kept_off >= damage)) {
             knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct]);
         }

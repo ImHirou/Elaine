@@ -28,6 +28,7 @@
 
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <span>
@@ -71,6 +72,14 @@ struct EntityList {
     u8* seen;
     u32 count, cap;
 };
+// An entity a memory may outlive, of one whose place is asked for (AVOID_TARGET): with where it was when it was last
+// asked for - vanilla's memory holds the object, which has its place also once it is gone. Its handle stands where that
+// of any other memory of an entity does (MemoryValue::entity), so whoever asks only who it is need not know.
+struct Remembered {
+    u64 entity;
+    double at[3];
+};
+static_assert(offsetof(Remembered, entity) == 0);
 union MemoryValue {
     bool flag;
     i32 number;
@@ -80,6 +89,8 @@ union MemoryValue {
     WalkTarget walk;
     Hurt hurt;
     EntityList list;
+    proto::BlockPos pos;
+    Remembered who;
 };
 // MemorySlot
 struct Memory {
@@ -179,6 +190,12 @@ ALWAYS_INLINE void set_time(Brain& b, const BrainDef& d, u32 memory, i64 value) 
 }
 ALWAYS_INLINE void set_entity(Brain& b, const BrainDef& d, u32 memory, u64 handle, i64 ttl = kNeverExpires) {
     if (Memory* m = set_memory(b, d, memory, ttl)) m->v.entity = handle;
+}
+ALWAYS_INLINE void set_remembered(Brain& b, const BrainDef& d, u32 memory, const Remembered& who, i64 ttl = kNeverExpires) {
+    if (Memory* m = set_memory(b, d, memory, ttl)) m->v.who = who;
+}
+ALWAYS_INLINE void set_pos(Brain& b, const BrainDef& d, u32 memory, proto::BlockPos pos) {
+    if (Memory* m = set_memory(b, d, memory)) m->v.pos = pos;
 }
 // Brain.getTimeUntilExpiry
 ALWAYS_INLINE i64 time_until_expiry(const Brain& b, const BrainDef& d, u32 memory) {

@@ -2953,6 +2953,9 @@ struct Type {
     // DimensionType.hasFixedTime ("has_fixed_time", false where it is not said): Level.isBrightOutside is never true
     // here, nor isDarkOutside - whatever the overworld's sky does
     bool fixed_time;
+    // EnvironmentAttributes.PIGLINS_ZOMBIFY of the dimension: a hoglin becomes a zoglin here (Hoglin.isConverting) - true
+    // where a dimension type says nothing (the attribute's default), and no biome or timeline says anything
+    bool piglins_zombify;
 };
 
 """]
@@ -2960,6 +2963,8 @@ struct Type {
         if path.startswith("data/minecraft/worldgen/biome/") and path.endswith(".json") and any(
                 key in vanilla.zip.read(path) for key in (b"gameplay/fast_lava", b"gameplay/water_evaporates")):
             die(f"{path}: a biome says how lava flows or whether water stays - Type's two flags are a dimension's")
+        if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"piglins_zombify" in vanilla.zip.read(path):
+            die(f"{path} says where piglins become zombified: that is the dimension's here (dimension::Type::piglins_zombify)")
         # (An attribute's value may come from the dimension, a biome or a timeline: a bed's is the dimension's here.)
         if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"bed_rule" in vanilla.zip.read(path):
             die(f"{path} changes a bed rule: a bed's rule is its dimension's here (dimension::Type::bed_rules)")
@@ -2986,12 +2991,15 @@ struct Type {
         melts = attributes.get("minecraft:gameplay/snow_golem_melts", False)
         if not isinstance(melts, bool):
             die(f"{name}: snow_golem_melts is {melts!r}, not a plain boolean - read EnvironmentAttributes again")
+        zombify = attributes.get("minecraft:gameplay/piglins_zombify", True)
+        if not isinstance(zombify, bool):
+            die(f"{name}: piglins_zombify is {zombify!r}, not a plain boolean - read EnvironmentAttributes again")
         fixed = j.get("has_fixed_time", False)
         if not isinstance(fixed, bool):
             die(f"{name}: has_fixed_time is {fixed!r}, not a plain boolean - read DimensionType.DIRECT_CODEC again")
         out.append(f"    {{{j['min_y']}, {j['height']}, {str(j['has_skylight']).lower()}, {str(j['has_ceiling']).lower()}, "
                    f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}, {logical}, {{{beds}}}, "
-                   f"{str(melts).lower()}, {str(fixed).lower()}}},  // {name}\n")
+                   f"{str(melts).lower()}, {str(fixed).lower()}, {str(zombify).lower()}}},  // {name}\n")
     out.append("};\n\n}  // namespace proto::gen::dimension\n")
     return "".join(out)
 
@@ -3239,6 +3247,7 @@ ENTITY_DATA_CLASSES = [
     # The mobs that think with a Brain.
     ("armadillo", "net.minecraft.world.entity.animal.armadillo.Armadillo", "ageable_mob"),
     ("zoglin", "net.minecraft.world.entity.monster.Zoglin", "mob"),
+    ("hoglin", "net.minecraft.world.entity.monster.hoglin.Hoglin", "ageable_mob"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),

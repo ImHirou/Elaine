@@ -314,11 +314,13 @@ PORTED_MIND = {
 #               "left out: ..." not done, and why - a type with one of these thinks "in part"
 #               "client"        nothing a server does
 #   and of a class that says them (each held to the method it is read from):
-#     ambient     its ambient sound (getAmbientSound: a field of SoundEvents)
+#     ambient     its ambient sound (getAmbientSound: a field of SoundEvents); `ambient_class`: the class whose method
+#                 names it, where that is not the mob's own (a hoglin's: HoglinAi.getSoundForActivity)
 #     sounds      the registry of sound variants its sounds are of (getSoundSet), `sound_variants` True where an
 #                 entity has one of its own (DATA_SOUND_VARIANT_ID) and False where it is the classic one's
 #     interval    getAmbientSoundInterval          stays    removeWhenFarAway answers false
-#     walk_value  getWalkTargetValue: "animal" (grass below), "mooshroom" (mycelium below), "silverfish" (a host below)
+#     walk_value  getWalkTargetValue: "animal" (grass below), "mooshroom" (mycelium below), "silverfish" (a host below),
+#                 "hoglin" (crimson nylium below, and less than nothing near what repels it: Goals::walk_value)
 #     volume      getSoundVolume
 #     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes
 #     baby        its BABY_DIMENSIONS: (width, height, eye height)
@@ -1065,6 +1067,31 @@ PORTED_MOBS = {
             "finalizeSpawn": "ported",
         },
     },
+    # server/mobs/mob_hoglins.cpp: an Animal that is an Enemy - it is bred and grows up as one, and is a monster to where it
+    # spawns, how it despawns (removeWhenFarAway) and what it is worth. It has a Brain (gen_brains.BRAINS).
+    "Hoglin": {
+        "class": ENTITY + "monster.hoglin.Hoglin",
+        "ambient": "entity.hoglin.ambient", "ambient_class": ENTITY + "monster.hoglin.HoglinAi",
+        "ambient_lines": ["if (!this.level().isClientSide()) goto L12;", "return null;"],
+        "food": "#hoglin_food", "offspring": "hoglin", "baby": (0.75, 0.85, 0.625), "stays": False, "walk_value": "hoglin",
+        "declares": {
+            "setTimeInOverworld": "elsewhere", "canBeLeashed": "left out: leashes", "createAttributes": "engine",
+            "doHurtTarget": "ported", "blockedByItem": "ported", "hurtServer": "ported", "makeBrain": "ported",
+            "getBrain": "engine", "customServerAiStep": "ported", "aiStep": "client", "getDefaultDimensions": "engine",
+            "ageBoundaryReached": "ported", "checkHoglinSpawnRules": "elsewhere", "finalizeSpawn": "ported",
+            "removeWhenFarAway": "engine", "getWalkTargetValue": "ported", "mobInteract": "ported",
+            "handleEntityEvent": "client", "getAttackAnimationRemainingTicks": "client", "shouldDropExperience": "elsewhere",
+            "getBaseExperienceReward": "elsewhere", "finishConversion": "ported", "isFood": "engine", "isAdult": "ported",
+            "defineSynchedData": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "setImmuneToZombification": "ported", "isImmuneToZombification": "ported", "isConverting": "ported",
+            "setCannotBeHunted": "ported",
+            "canBeHunted": "left out: nobody hunts it yet (StartHuntingHoglin is a piglin's, which does not think)",
+            "getBreedOffspring": "ported", "canFallInLove": "ported", "getSoundSource": "elsewhere",     # (gen_physics.SOUND_SOURCE)
+            "getAmbientSound": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "getSwimSound": "elsewhere", "getSwimSplashSound": "elsewhere", "playStepSound": "left out: footsteps",
+            "getTarget": "ported",
+        },
+    },
 }
 # The classes every mob's chain ends in: the engine's (server/mobs/mobs.cpp, src/ai, src/phys), not entered by class.
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
@@ -1073,7 +1100,7 @@ MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 
                 "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10, "sounds": None, "sound_variants": False, "food": None,
                 "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground", "bow": None, "arrow": None,
                 "water_sensitive": False}
-WALK_VALUES = ["none", "animal", "mooshroom", "monster", "silverfish"]
+WALK_VALUES = ["none", "animal", "mooshroom", "monster", "silverfish", "hoglin"]
 FALLS = ["mob", "creeper"]
 NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation"}
 # What a goal asks of whom it looks at, where its class was made with a selector: a word of the port for the
@@ -1162,7 +1189,7 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         # (_methods has a body down to its first label: the sound it ends with is looked for in the class.)
         lines = methods.get("getAmbientSound", [])
         sound = f"    return SoundEvents.{ambient.split('.', 1)[-1].replace('.', '_').upper()};"
-        whole = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"]]), None, fields=False)
+        whole = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry.get("ambient_class", entry["class"])]), None, fields=False)
         # (...or as the one its last line carries behind the other: "return {SoundEvents.A | SoundEvents.B};")
         either = "| " + sound.strip().removeprefix("return ").removesuffix(";") + "};"
         if lines != entry["ambient_lines"] or not any(ln == sound or ln.endswith(either) for ln in whole.splitlines()):
@@ -1209,6 +1236,11 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     # (A silverfish's: a host of an infested block below is worth ten - Game::walk_target_value - and the rest Monster's.)
     if entry.get("walk_value") == "silverfish" and methods.get("getWalkTargetValue", [])[:2] != [
             "if (!InfestedBlock.isCompatibleHostBlock(level.getBlockState(pos.below()))) goto L19;", "return 10.0f;"]:
+        die(f"{where}.walk_value: {entry['class']}.getWalkTargetValue reads {methods.get('getWalkTargetValue')}")
+    # (A hoglin's: near what repels it less than nothing, on crimson nylium ten, else nought - Goals::walk_value,
+    # Game::walk_target_value.)
+    if entry.get("walk_value") == "hoglin" and methods.get("getWalkTargetValue", [])[:2] != [
+            "if (!HoglinAi.isPosNearNearestRepellent(this, pos)) goto L11;", "return -1.0f;"]:
         die(f"{where}.walk_value: {entry['class']}.getWalkTargetValue reads {methods.get('getWalkTargetValue')}")
     nav = NAVIGATIONS.get(entry.get("nav", ""))
     if ("nav" in entry) != ("createNavigation" in methods) or (nav and first("createNavigation") != f"return new {nav}(this, level);"):
@@ -1599,6 +1631,7 @@ inline constexpr unsigned char kFloor[] = {
     holdable = sorted(block_tags["minecraft:enderman_holdable"])
     no_teleport = sorted(block_tags["minecraft:enderman_does_not_teleport_to"])
     shulker_no_teleport = sorted(block_tags["minecraft:shulker_does_not_teleport_to"])
+    repellents = sorted(block_tags.get("minecraft:hoglin_repellents") or die("the block tag #hoglin_repellents is gone (HoglinSpecificSensor)"))
     disguise = sorted(item_tags.get("minecraft:gaze_disguise_equipment") or die("the item tag #gaze_disguise_equipment is gone"))
     unlockable = data.tags("entity_type").get("minecraft:cannot_be_age_locked")
     if not unlockable or any(not isinstance(v, str) or v.startswith("#") or v.split(":", 1)[1] not in entity_ids for v in unlockable):
@@ -1965,6 +1998,8 @@ inline constexpr unsigned short kEndermanHoldable[] = {""" + ", ".join(str(b) fo
 inline constexpr unsigned short kEndermanDoesNotTeleportTo[] = {""" + ", ".join(str(b) for b in no_teleport) + """};
 // #shulker_does_not_teleport_to: the blocks a shulker does not go to sit on (Shulker.teleportSomewhere).
 inline constexpr unsigned short kShulkerDoesNotTeleportTo[] = {""" + ", ".join(str(b) for b in shulker_no_teleport) + """};
+// BlockTags.HOGLIN_REPELLENTS: what a hoglin keeps away from, and is passive for (HoglinSpecificSensor).
+inline constexpr unsigned short kHoglinRepellents[] = {""" + ", ".join(str(b) for b in repellents) + """};
 // ItemTags.GAZE_DISGUISE_EQUIPMENT: on a player's head, an enderman is not stared at (LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM).
 inline constexpr unsigned short kGazeDisguise[] = {""" + ", ".join(str(i) for i in disguise) + """};
 // ItemTags.CREEPER_IGNITERS: what a hand lights a creeper with (Creeper.mobInteract).

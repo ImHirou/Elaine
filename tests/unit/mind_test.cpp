@@ -7,6 +7,8 @@
 // compared by tools/vanilla/mob_probe.py, and the walks by tests/unit/walk_test.cpp.
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -320,6 +322,75 @@ TEST(Mind, APlaceAwayLiesAwayFromWhatItIsRunFrom) {
     EXPECT_EQ(out[0], -15.5);
     EXPECT_EQ(out[1], -60.0);
     EXPECT_EQ(out[2], 0.5);
+}
+
+// LandRandomPos.getPosAway: the draws of the other, but a place in the ground is the first cell over it and none is in
+// water; and one that stands right in what it is to be away from goes a way that is drawn - "nextDouble() - 0.5", twice.
+TEST(Mind, ALandPlaceAwayIsMovedUpOutOfTheGround) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 cx = -3; cx <= 3; ++cx)
+        for (i32 cz = -3; cz <= 3; ++cz) dim.ticking(cx, cz);
+    ai::Mind mind;
+    ai::Self self{};
+    self.x = 0.5, self.y = -60.0, self.z = 0.5;
+    self.malus = proto::gen::mobs::kMalus[0];
+    const std::vector<u32> two_below(10, 5);  // (of fifteen heights, the sixth: -2 - in the dirt)
+    double out[3];
+    const double cat[3] = {3.5, -60.0, 0.5};  // three blocks east of it
+    Draws draws;
+    draws.ints = two_below;
+    const ai::PosAsk ask{dim, self, mind.nav, draws.random(), grass_is_best, &dim};
+    ASSERT_TRUE(ai::land_random_pos_away(ask, 16, 7, cat, out));
+    EXPECT_EQ(draws.asked, 10u);
+    EXPECT_EQ(out[0], -15.5);  // (as far as DefaultRandomPos goes with these draws: the case above)
+    EXPECT_EQ(out[1], -60.0) << "on the grass, not in the dirt under it";
+    EXPECT_EQ(out[2], 0.5);
+    Draws same;
+    same.ints = two_below;
+    const ai::PosAsk ask2{dim, self, mind.nav, same.random(), grass_is_best, &dim};
+    ASSERT_TRUE(ai::default_random_pos_away(ask2, 16, 7, cat, out));
+    EXPECT_EQ(out[1], -62.0) << "DefaultRandomPos leaves it where it was drawn";
+
+    // Right in it: the way is drawn before the ten tries, x and then z - 0.0 and 0.5 are straight west.
+    struct Doubles {
+        std::vector<double> said;
+        u32 asked = 0;
+        static u32 next_int(void*, u32) { return 7; }
+        static float next_float(void*) { return 0.5f; }
+        static double next_double(void* self) {
+            Doubles& d = *static_cast<Doubles*>(self);
+            const u32 at = d.asked++;
+            return at < d.said.size() ? d.said[at] : 0.5;
+        }
+    };
+    Doubles way{{0.0, 0.5}};
+    const ai::PosAsk ask3{dim,           self, mind.nav, {&way, Doubles::next_int, Doubles::next_float, Doubles::next_double},
+                          grass_is_best, &dim};
+    const double here[3] = {0.5, -60.0, 0.5};
+    ASSERT_TRUE(ai::land_random_pos_away(ask3, 16, 7, here, out));
+    EXPECT_EQ(way.asked, 12u) << "two of the way, and a distance a try";
+    EXPECT_EQ(out[0], -15.5);
+    EXPECT_EQ(out[2], 0.5);
+
+    // Water on the grass where all ten tries lead: there is no place.
+    dim.set_block(-16, -60, 0, state_of("minecraft:water"));
+    dim.update_light();
+    dim.end_tick();
+    Draws wet;
+    wet.ints = two_below;
+    const ai::PosAsk ask4{dim, self, mind.nav, wet.random(), grass_is_best, &dim};
+    EXPECT_FALSE(ai::land_random_pos_away(ask4, 16, 7, cat, out));
+}
+
+// BlockTags.HOGLIN_REPELLENTS, as the generator read it: what a hoglin's sensor looks for (mob_hoglins.cpp).
+TEST(Mind, AHoglinIsRepelledByFourBlocks) {
+    const std::vector<u32> had(std::begin(proto::gen::mobs::kHoglinRepellents), std::end(proto::gen::mobs::kHoglinRepellents));
+    std::vector<u32> want;
+    for (const world::BlockState s : {blk::kWarpedFungus, blk::kPottedWarpedFungus, blk::kNetherPortal, blk::kRespawnAnchor})
+        want.push_back(block_of(s));
+    std::sort(want.begin(), want.end());
+    EXPECT_EQ(had, want);
 }
 
 // WallClimberNavigation: a spider whose path is done goes on for the place it was asked a path to - the corner of

@@ -14,7 +14,7 @@
 // form vanilla makes it and as often, and where in a function it is made is vanilla's place.
 #include <cmath>
 
-#include "server/mobs/goals.hpp"
+#include "server/mobs/behaviors.hpp"
 
 #include "ai/control.hpp"
 #include "world/block.hpp"
@@ -90,6 +90,9 @@ ALWAYS_INLINE bool random_stroll_draws(Game::MobTick& t, StrollState& s, i32 int
 // place is asked with.
 float Goals::walk_value(void* ctx, BlockPos pos) {
     const T& t = *static_cast<const T*>(ctx);
+    // Hoglin.getWalkTargetValue: "if (HoglinAi.isPosNearNearestRepellent(this, pos)) return -1.0f" - of its brain, not
+    // of the place.
+    if (UNLIKELY(t.type.walk_value == mobs::kWalkValueHoglin) && Behaviors::near_repellent(t, pos)) return -1.0f;
     return t.g.walk_target_value(t.type.walk_value, pos);
 }
 ai::PosAsk Goals::pos_ask(T& t) { return {t.env.blocks, t.self, t.mind.nav, t.random(), walk_value, &t}; }

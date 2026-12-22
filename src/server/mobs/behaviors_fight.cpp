@@ -39,6 +39,15 @@ bool Behaviors::start_attacking_trigger(T& t, const Row& row, void*) {
                 return type != gen::entity_type::kZoglin && type != gen::entity_type::kCreeper && attackable(t, who);
             });
             break;
+        case mobs::kFinderHoglin:
+            // HoglinAi.findNearestValidAttackTarget: nobody while it is passive or breeds, else the nearest player it may
+            // attack, as its sensor last found them (NEAREST_VISIBLE_ATTACKABLE_PLAYER).
+            if (ai::has_memory(*t.brain, *t.def, mobs::kMemoryPacified) ||
+                ai::has_memory(*t.brain, *t.def, mobs::kMemoryBreedTarget))
+                break;
+            if (const ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryNearestVisibleAttackablePlayer))
+                target = g.ents_.resolve(m->v.entity);
+            break;
         default: break;
     }
     if (target == kNone || !g.can_attack(t.row, target)) return false;

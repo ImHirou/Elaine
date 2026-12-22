@@ -1554,6 +1554,25 @@ TEST(Tracker, APolarBearIsShownStanding) {
     EXPECT_TRUE(w.view(b, up).data.empty());
 }
 
+TEST(Tracker, AHoglinIsShownImmuneToZombification) {
+    // Hoglin.DATA_IMMUNE_TO_ZOMBIFICATION, a BOOLEAN of the accessor behind AgeableMob's two: its client shakes one that
+    // is not and that is outside the nether, so one that is is told so - and one that is not, nothing.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 plain = w.add(et::kHoglin, 2, 64, 2), safe = w.add(et::kHoglin, 5, 64, 2);
+    EXPECT_EQ(ed::hoglin::kImmuneToZombification, 18u);
+    w.store.set_monster(safe, cold::kImmuneToZombification, true, ed::hoglin::kImmuneToZombification);
+    w.tick();
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_EQ(w.view(a, safe).data, (std::map<u32, double>{{ed::hoglin::kImmuneToZombification, 1.0}}));
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_TRUE(w.view(b, plain).data.empty());
+    EXPECT_EQ(w.view(b, safe).data, (std::map<u32, double>{{ed::hoglin::kImmuneToZombification, 1.0}}));
+}
+
 TEST(Tracker, AnIronGolemIsShownBuiltByAPlayer) {
     // IronGolem.DATA_FLAGS_ID is a byte made with 0: one a player built is shown 1 - to who sees it, and to who comes
     // to see it - and one that is not is told nothing.

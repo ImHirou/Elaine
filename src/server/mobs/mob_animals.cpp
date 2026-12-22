@@ -146,6 +146,9 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     if (!mob || !(mob->classes & mobs::kClassAnimal)) return;
     const u16 biome = biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
     const u32 climate = biome < std::size(mobs::kClimate) ? mobs::kClimate[biome] : mobs::kTemperate;
+    // Hoglin.finalizeSpawn, before AgeableMob's: "if (level.getRandom().nextFloat() < 0.2f) setBaby(true)"
+    // (PROBABILITY_OF_SPAWNING_AS_BABY).
+    if ((mob->classes & mobs::kClassHoglin) && random_float() < 0.2f) set_age(row, kBabyAge);
     const entity::Cold* c = ents_.cold(row);
     if (mob->classes & mobs::kClassSheep) {
         // (Drawn over what a tag left white, shorn or not: a tag's own white an egg puts back - take_stack_components.)
@@ -276,6 +279,8 @@ u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring youn
         entity::Cold& c = ents_.make_cold(baby);
         c.variant = young.variant, c.wool = young.wool;
     }
+    // Hoglin.getBreedOffspring: "if (offspring != null) offspring.setPersistenceRequired()"
+    if (type == entity_type::kHoglin) ents_.make_cold(baby).bits |= entity::cold::kPersistent;
     set_age(baby, kBabyAge);
     return slot;
 }
@@ -354,6 +359,7 @@ i32 Game::egg_time(u32 row) const {
 // AgeableMob.setAge across nought (ageBoundaryReached and what else follows from it): a chicken that is grown
 // counts towards its egg from here, one that is young again does not.
 void Game::age_changed(u32 row, bool was_baby) {
+    if (ents_.type[row] == entity_type::kHoglin) return hoglin_age_changed(row, !was_baby);  // (server/mobs/mob_hoglins.cpp)
     ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
@@ -470,10 +476,11 @@ u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loo
 // turned and moving as it does, with what ConversionType.SINGLE.convert and convertCommon carry over - how far it
 // fell, how it was last hurt, its absorption and its effects, how old it is (a zombie that is a baby is one still),
 // its name, what its tag said of it, a zombie's doors; with `keep` what it holds and wears and the chance it drops each
-// (keepEquipment) and whether it picks things up (preserveCanPickUpLoot) - and this one is gone.
+// (keepEquipment) and whether it picks things up (preserveCanPickUpLoot: with `keep_pick_up` too - a hoglin's conversion
+// keeps the one and not the other) - and this one is gone.
 // kNone: none could be made, and this one stays. (Not carried: the flag of a fire that is not its, which its first
 // tick puts out - setSharedFlagOnFire -, and Entity.invulnerableTime, which nothing that lives counts.)
-u32 Game::convert_mob(u32 row, u32 type, bool keep) {
+u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     namespace cold = entity::cold;
     if (!can_spawn(type) || ents_.full()) return kNone;  // Mob.convertTo: "entityType.create(level(), spawnReason)" - null
     const u32 old_slot = ents_.slot[row];
@@ -521,6 +528,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep) {
     if (const entity::Cold* from = ents_.cold(row)) {
         const i32 age = age_of(row);
         const bool baby_zombie = (from->monster & cold::kBabyZombie) != 0, doors = (from->monster & cold::kBreaksDoors) != 0;
+        const bool baby = is_small(row, *from);
         entity::Cold& to = ents_.make_cold(made);
         from = ents_.cold(row);  // (a cold record that is made may move the others)
         to.name = from->name, to.data = from->data, to.tags = from->tags;
@@ -528,7 +536,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep) {
         // new mob may hold, which is nothing yet: what it has is what its absorption effect gave it above, in full.)
         to.forced_age = from->forced_age, to.portal_cooldown = from->portal_cooldown;
         to.bits |= from->bits & (cold::kNameVisible | cold::kSilent | cold::kInvulnerable | cold::kNoAi | cold::kPersistent |
-                                 cold::kLeftHanded | (keep ? cold::kPickUpLoot : 0));
+                                 cold::kLeftHanded | (keep && keep_pick_up ? cold::kPickUpLoot : 0));
         if (!to.name.empty()) ents_.dirty[made] |= 1u << ed::entity::kCustomName;
         if (entity_type::kInfo[type].ageable && age != 0) set_age(made, age);
         // "if (from.isBaby()) to.setBaby(true)", of a zombie; and "if (from instanceof Zombie && fromZombie.canBreakDoors()
@@ -538,6 +546,8 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep) {
             if (baby_zombie) set_baby_zombie(made, true);
             if (doors) ents_.make_cold(ents_.by_slot(slot)).monster |= cold::kBreaksDoors;
         }
+        // (...and of a young hoglin, which is one by its age: a zoglin that is a baby for good.)
+        if (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZoglin) && baby) set_baby_zoglin(made, true);
     }
     remove_entity(old_slot);  // "if (params.type().shouldDiscardAfterConversion()) discard()"
     return slot;
@@ -699,8 +709,9 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     // ---- Animal.mobInteract: its food - a grown one falls in love, a young one grows by a tenth of what it lacks
     if ((mob.classes & mobs::kClassAnimal) && !held.empty() && is_food(mob, item)) {
         const bool loving = love_time(row) > 0;
-        if (age == 0 && !loving) {  // "age == 0 && canFallInLove()" (an armadillo that hides is not asked: above)
-            consume(pi, hand);      // usePlayerItem (none of these foods leaves anything behind)
+        // "age == 0 && canFallInLove()" (an armadillo that hides is not asked: above; Hoglin.canFallInLove: "!isPacified")
+        if (age == 0 && !loving && !((mob.classes & mobs::kClassHoglin) && hoglin_pacified(row))) {
+            consume(pi, hand);  // usePlayerItem (none of these foods leaves anything behind)
             set_in_love(row, pi);
             eats(row);
             return Used::kSuccessServer;
@@ -759,6 +770,10 @@ bool Game::has_own_tag(u32 row) const {
     if (const NeutralOwn* n = m ? neutral_of(*m) : nullptr; n && (n->anger_end != -1 || n->has_angry_at))
         return true;  // (anger_end_time, angry_at: write_anger_tag)
     if (m && is_a(*m, mobs::kClassEndermite) && own<EndermiteOwn>(*m, mobs::kClassEndermite).life != 0) return true;  // Lifetime
+    if (m && is_a(*m, mobs::kClassHoglin)) {  // (TimeInOverworld, CannotBeHunted: write_hoglin_tag)
+        const HoglinOwn& h = own<HoglinOwn>(*m, mobs::kClassHoglin);
+        if (h.time_in_overworld != 0 || h.cannot_be_hunted) return true;
+    }
     // (A husk's tracker - InWaterTime, DrownedConversionTime -, a zombified piglin's and a skeleton's are always
     // written: write_monster_tag.) (...and an armadillo's scute_time; and what a brain keeps of its memories.)
     return m && ((m->bits & ai::kInLove) ||

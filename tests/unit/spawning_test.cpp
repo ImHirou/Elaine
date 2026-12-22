@@ -174,6 +174,31 @@ TEST(Spawning, ATypeIsPutWhereSpawnPlacementsPutsIt) {
     EXPECT_FALSE(sp::kTypes[entity_type::kItem].flags & (sp::kMob | sp::kNatural));
 }
 
+// Hoglin.checkHoglinSpawnRules ("!level.getBlockState(pos.below()).is(Blocks.NETHER_WART_BLOCK)"), and what the crimson
+// forest's row says of it: weight 9 in groups of three and four.
+TEST(Spawning, AHoglinSpawnsInTheCrimsonForest) {
+    const sp::Type& hoglin = sp::kTypes[entity_type::kHoglin];
+    EXPECT_NE(proto::gen::mobs::kMobOf[entity_type::kHoglin], proto::gen::mobs::kNoMob);  // it has a mind ...
+    EXPECT_TRUE(hoglin.flags & sp::kNatural);                                             // ... and its rule is entered
+    EXPECT_EQ(hoglin.rule, sp::kRuleNotOnWart);
+    EXPECT_EQ(hoglin.walk, sp::kWalkHoglin);
+    EXPECT_EQ(hoglin.category, sp::kMonster);
+    EXPECT_FALSE(hoglin.flags & sp::kPeaceful);
+    EXPECT_FALSE(hoglin.flags & sp::kFar);
+    EXPECT_EQ(hoglin.cluster, 4);
+    const sp::List& list = sp::kSpawns[proto::reg::worldgen_biome::kCrimsonForest][sp::kMonster];
+    u32 found = 0;
+    for (u32 i = 0; i < list.count; ++i) {
+        const sp::Entry& e = sp::kEntries[list.first + i];
+        if (e.type != entity_type::kHoglin) continue;
+        ++found;
+        EXPECT_EQ(e.weight, 9);
+        EXPECT_EQ(e.min, 3);
+        EXPECT_EQ(e.max, 4);
+    }
+    EXPECT_EQ(found, 1u);
+}
+
 TEST(Spawning, ABlockSaysWhoSpawnsOnItAndWhoMayStandInIt) {
     const auto bits = [](world::BlockState s) { return sp::kState[s]; };
     // The default: a sturdy top that gives little light - stone, grass. Bedrock, glass: "isValidSpawn(Blocks::never)".

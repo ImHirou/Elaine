@@ -278,6 +278,12 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             if (((real ? static_cast<i64>(floor_int(t.as_double())) : t.as_long()) & 255) != 0) c.monster |= cold::kPlayerCreated;
         }
         read_anger(tag, out);
+    } else if (type == entity_type::kHoglin) {
+        // Hoglin.readAdditionalSaveData: "getBooleanOr("IsImmuneToZombification", false)", "getIntOr("TimeInOverworld", 0)",
+        // "getBooleanOr("CannotBeHunted", false)".
+        if (bool_or(tag, "IsImmuneToZombification", false)) c.monster |= cold::kImmuneToZombification;
+        out.time_in_overworld = number(tag, "TimeInOverworld", 0);
+        out.cannot_be_hunted = bool_or(tag, "CannotBeHunted", false);
     }
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
     // makeBrain(packed))" - of a kind that thinks with one.
@@ -491,6 +497,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (t.has_brain) load_brain(row, t.memories);
     const bool has_scute_time = t.has_scute_time;
     const i32 scute_time = t.scute_time;
+    const i32 time_in_overworld = t.time_in_overworld;
+    const bool cannot_be_hunted = t.cannot_be_hunted;
     // Who hurt it (LivingEntity.lastHurtByMob), if that is here - found by its UUID, a player first - and since when,
     // in its own ticks: of which it has had none (Entity.tickCount is nought as it is read).
     if (entity_type::kInfo[ents_.type[row]].living && slot < movers_.size()) {
@@ -515,6 +523,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (classes & mobs::kClassArmadillo) armadillo_loaded(ents_.by_slot(slot), has_scute_time, scute_time);
         if (classes & mobs::kClassPolarBear) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);
         if (classes & mobs::kClassIronGolem) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);  // (IronGolem's)
+        if (classes & mobs::kClassHoglin) hoglin_loaded(ents_.by_slot(slot), time_in_overworld, cannot_be_hunted);
     };
     if (!t.has_cold && !healthy) {
         if (!effects.empty()) load_effects(row, std::move(effects));
@@ -542,6 +551,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         ents_.dirty[row] |= 1u << proto::gen::entity_data::snow_golem::kPumpkin;
     if (ents_.type[row] == entity_type::kIronGolem && (c.monster & cold::kPlayerCreated))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::iron_golem::kFlags;
+    if (ents_.type[row] == entity_type::kHoglin && (c.monster & cold::kImmuneToZombification))
+        ents_.dirty[row] |= 1u << proto::gen::entity_data::hoglin::kImmuneToZombification;
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
     if (worn) {
@@ -637,6 +648,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_snow_golem_tag(row, w, false);
     write_polar_bear_tag(row, w, false);
     write_iron_golem_tag(row, w, false);
+    write_hoglin_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);

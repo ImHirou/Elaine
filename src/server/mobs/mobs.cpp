@@ -579,6 +579,11 @@ float Game::walk_target_value(u32 kind, BlockPos pos) const {
     // Monster's.
     if (kind == mobs::kWalkValueSilverfish)
         return infested_by_host(world_.block(pos.x, pos.y - 1, pos.z)) != world::kAir ? 10.0f : -(light_magic(pos) - 0.5f);
+    // Hoglin.getWalkTargetValue: "level.getBlockState(pos.below()).is(Blocks.CRIMSON_NYLIUM) ? 10.0f : 0.0f" - behind what
+    // its brain says of the place (Goals::walk_value).
+    if (kind == mobs::kWalkValueHoglin)
+        return world::block_of(world_.block(pos.x, pos.y - 1, pos.z)) == world::block_of(gen::block::kCrimsonNylium) ? 10.0f
+                                                                                                                     : 0.0f;
     // (MushroomCow.getWalkTargetValue: mycelium, where another animal has grass.)
     const world::BlockState good = kind == mobs::kWalkValueMooshroom ? gen::block::kMycelium : gen::block::kGrassBlock;
     if (world::block_of(world_.block(pos.x, pos.y - 1, pos.z)) == world::block_of(good)) return 10.0f;
@@ -936,6 +941,7 @@ void Game::perform_ranged_attack(MobTick& t, u32 target, float power) {
 bool Game::mob_attack(MobTick& t, u32 target) {
     if (t.type.classes & mobs::kClassCreeper) return true;  // Creeper.doHurtTarget: "return true" - its blow is its blast
     if (t.type.classes & mobs::kClassZoglin) return zoglin_attack(t, target);         // (its own: server/mobs/mob_hoglins.cpp)
+    if (t.type.classes & mobs::kClassHoglin) return hoglin_attack(t, target);         // (likewise)
     if (t.type.classes & mobs::kClassIronGolem) return iron_golem_attack(t, target);  // (its own: mob_iron_golem.cpp)
     const u32 slot = t.slot;
     const entity::Handle victim = ents_.handle(target);

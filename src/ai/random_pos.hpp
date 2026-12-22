@@ -44,5 +44,8 @@ bool default_random_pos_towards(const PosAsk& ask, i32 horizontal, i32 vertical,
 // LandRandomPos.getPos(mob, horizontalDist, verticalDist): likewise, but a place inside solid blocks is the
 // first cell over them, and none in water.
 bool land_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out[3]);
+// LandRandomPos.getPosAway(mob, horizontalDist, verticalDist, avoidPos): likewise, of places that lie away from `from` -
+// within a quarter turn of the way from it to the mob, or, of a mob that stands right in it, of a way that is drawn.
+bool land_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const double from[3], double out[3]);
 
 }  // namespace ai

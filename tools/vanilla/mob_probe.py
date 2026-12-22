@@ -56,6 +56,10 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             with nobody it may attack, with a player it may (it fights, and lets be one that is given everything),
             beside a creeper and a cow, a baby, and one that was hit. The name a debug screen shows of an entity is
             made of its UUID: the recording says whether that is the name it was told.
+            A hoglin (-k brain -k hoglin: its steps alone): what it is told to be; with a player it may attack, and the
+            way it comes, tick by tick; warped fungus (passive, no fight, no love, how far it looks and which of two it
+            finds, the ticks it stays passive); two fed; a young one hurt; one hurt beside another; a piglin, and two;
+            the tick it becomes a zoglin in, and what that has of it; one that is immune, and one that does not think.
   end       an enderman: what it is told to be with nobody about; stared at from nine blocks (after B three looks
             later, creepy and faster, standing turned to B, tick by tick), B looking away (it comes, tick by tick, and
             hits), B given everything (at ease, angry at nobody); one that B hurt, and B dead (forgiven); an endermite
@@ -3869,8 +3873,259 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             st = _state(query(f"@e[tag=mp,limit=1,sort=nearest,x={x},y={FLOOR},z={z}]") or "")
             return math.hypot(st["pos"][0] - x, st["pos"][2] - z) if st else -1.0
 
+        def hoglin_steps() -> None:
+            """A hoglin (HoglinAi, HoglinSpecificSensor), each step into `out`."""
+            KNOWS = {"attack_target", "attack_cooling_down", "avoid_target", "breed_target", "is_panicking", "mobs", "visible_mobs",
+                     "nearest_players", "nearest_repellent", "nearest_visible_adult", "nearest_visible_adult_hoglins",
+                     "nearest_visible_adult_piglin", "nearest_visible_player", "nearest_visible_targetable_player",
+                     "nearest_visible_targetable_players", "pacified", "visible_adult_hoglin_count", "visible_adult_piglin_count"}
+            IMMUNE = ",OnGround:1b,IsImmuneToZombification:1b"
+            FLAG = mc.HOGLIN_DATA["kImmuneToZombification"]
+
+            def does(eid: int) -> list | None:
+                return dump(eid).get("activities")
+
+            def arms_up(eid: int) -> bool:
+                return bool((a.data.get(eid, {}).get(MOB_DATA["kMobFlags"]) or 0) & 4)
+
+            def repellent(eid: int) -> tuple | None:
+                """Where what repels it is, on the plot (the plots of two servers may lie elsewhere)."""
+                m = re.fullmatch(r"BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}", memories(eid, {}).get("nearest_repellent", "-"))
+                return m and (int(m[1]) - ox, int(m[2]) - FLOOR, int(m[3]) - oz)
+
+            begin()
+            eid, tag = summon_even("hoglin", sx + 0.5, float(sy), sz + 0.5, STILL + IMMUNE)
+            lock.run(25)
+            a.absorb()
+            out.append(("a hoglin", {**about(eid), "memories": memories(eid, {}, KNOWS), "arms up": arms_up(eid),
+                                     "immune": a.data.get(eid, {}).get(FLAG),
+                                     "tag": [of_tag(tag, key) for key in ("IsImmuneToZombification", "TimeInOverworld", "CannotBeHunted")],
+                                     "speed": of_tag(tag, 'attributes[{id:"minecraft:movement_speed"}].base')}))
+            # ---- a player it may attack: angry, its arms up, it comes and hits; one given everything it lets be
+            begin("survival", at=GOAL)
+            eid, tag = summon_even("hoglin", sx + 0.5, float(sy), sz + 0.5, IMMUNE)
+            del a.sounds[:]
+            del a.events[:]
+            fights = wait(lambda: "fight" in (does(eid) or []), 30)
+            facts = {"fights within 30": fights is not None, "activities": does(eid), "after": memories(eid, {}, {"attack_target"}),
+                     "angry": heard("kEntityHoglinAngry", "kEntityHoglinRetreat"), "arms up": arms_up(eid)}
+            b.absorb()
+            whole = b.health
+            hit = wait(lambda: b.health is not None and whole is not None and b.health < whole, 160)
+            facts.update({"hits within 160": hit is not None, "heard": heard("kEntityHoglinAttack"), "shown": (eid, 4) in a.events,
+                          "takes": hit is not None and 2.5 <= whole - b.health <= 5.0,     # (3 to 8, and easy: "min(damage / 2 + 1, damage)")
+                          "cools down": memories(eid, {}, {"attack_cooling_down"})})
+            out.append(("a hoglin and a player it may attack", facts))
+            lock.console(f"gamemode creative {name_b}")
+            lock.sync()
+            lets = wait(lambda: "fight" not in (does(eid) or ["fight"]), 10)
+            out.append(("the player of a hoglin given everything", {"lets be within 10": lets is not None, "activities": does(eid),
+                                                                    "arms up": arms_up(eid)}))
+            # ---- ...and the way it comes, tick by tick, to the tick it hits in
+            begin("survival", at=GOAL)
+            eid, tag = summon_even("hoglin", sx + 0.5, float(sy), sz + 0.5, STILL + IMMUNE)
+            wait(lambda: "fight" in (does(eid) or []), 30)
+            lock.run(5)
+            a.absorb()
+            b.absorb()
+            whole = b.health
+            facts = {"memories": memories(eid, {}, {"attack_target", "walk_target", "look_target", "path", "cant_reach_walk_target_since"})}
+            facts.update(walked(tag, 80, lambda: b.health is not None and whole is not None and b.health < whole))
+            out.append(("a hoglin comes, tick by tick", facts))
+            # ---- warped fungus: it is passive, and lets the player be; it is not fed into love; and how long it stays so
+            begin("survival", at=GOAL)
+            (fx, fy, fz) = w((5, 0, 8))
+            eid, tag = summon_even("hoglin", sx + 0.5, float(sy), sz + 0.5, STILL + IMMUNE)
+            wait(lambda: "fight" in (does(eid) or []), 30)
+            lock.console(f"setblock {fx} {fy - 1} {fz} minecraft:warped_nylium")
+            lock.console(f"setblock {fx} {fy} {fz} minecraft:warped_fungus")
+            lock.sync()
+            passive = wait(lambda: memories(eid, {}).get("pacified") == "true (ttl)", 25)
+            facts = {"passive within 25": passive is not None, "it": repellent(eid), "activities": does(eid),
+                     "after": memories(eid, {}, {"attack_target"})}
+            seen = []
+            for _ in range(30):
+                lock.run(1)
+                a.absorb()
+                seen.append(memories(eid, {})["attack_target"])
+            facts["after nobody"] = seen
+            # (B beside it, in reach, and given everything while its hand is filled: no tick is run.) Then a blow, which
+            # makes it forget that it is passive until it thinks again: the same hand, and it is fed.
+            lock.console(f"gamemode creative {name_b}")
+            lock.console(f"tp {name_b} {sx + 0.5!r} {sy} {sz + 3.5!r}")
+            lock.sync()
+            use_on(eid, "kCrimsonFungus")
+            fed = lambda: [of_tag(tag, "InLove"), of_tag(tag, "PersistenceRequired"), (eid, 18) in a.events]
+            facts["fed"] = fed()
+            lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:player_attack by {name_b}")
+            use_on(eid, "kCrimsonFungus")
+            facts["fed after a blow"] = fed()
+            lock.console(f"gamemode survival {name_b}")
+            lock.console(f"tp {name_b} {gx + 0.5!r} {gy} {gz + 0.5!r}")
+            lock.sync()
+            out.append(("a hoglin and warped fungus", facts))
+            lock.console(f"setblock {fx} {fy} {fz} minecraft:air")
+            lock.sync()
+            wait(lambda: repellent(eid) is None, 21)
+            fights = wait(lambda: "fight" in (does(eid) or []), 205)
+            out.append(("the fungus gone", {"fights within 205": fights is not None, "memories": memories(eid, {}, {"pacified", "attack_target"})}))
+            # ---- what it finds: a box of eight to a side and four up and down, and in it the nearest by steps - of two as
+            # near, the one the walk of the box comes to first
+            begin()
+            eid, tag = summon_even("hoglin", w((7, 0, 7))[0] + 0.5, float(sy), w((7, 0, 7))[2] + 0.5, STILL + IMMUNE)
+            facts = {}
+            for name, cells in (("out of its reach", [(-2, 0, 7), (7, 5, 7), (9, 0, 9)]),        # (the last is a crimson fungus)
+                                ("a corner of it", [(15, 0, 15)]), ("nearer, up", [(8, 4, 7)]), ("as near, west", [(3, 1, 7)]),
+                                ("as near, to both sides", [(7, 0, 9), (7, 0, 5)]), ("nearer, east", [(8, 0, 7)])):
+                for x, y, z in cells:
+                    bx, by, bz = w((x, y, z))
+                    kind = "crimson_fungus" if (x, z) == (9, 9) else "potted_warped_fungus" if y == 4 else "respawn_anchor"
+                    if kind == "crimson_fungus":
+                        lock.console(f"setblock {bx} {by - 1} {bz} minecraft:crimson_nylium")
+                    lock.console(f"setblock {bx} {by} {bz} minecraft:{kind}")
+                lock.run(21)
+                a.absorb()
+                facts[name] = repellent(eid)
+            bx, by, bz = w((-2, 0, 7))
+            lock.console(f"setblock {bx} {by} {bz} minecraft:air")      # (beyond what clear_plot clears)
+            out.append(("what repels a hoglin", facts))
+            # ---- ...and it goes from it: eight blocks, in a time a stroll takes it no four in
+            begin()
+            lock.console(f"setblock {fx} {fy - 1} {fz} minecraft:warped_nylium")
+            lock.console(f"setblock {fx} {fy} {fz} minecraft:warped_fungus")
+            eid, tag = summon_even("hoglin", fx + 2.5, float(fy), fz + 0.5, IMMUNE)
+            farthest = 0.0
+            for _ in range(12):
+                lock.run(10)
+                farthest = max(farthest, far(eid, fx + 0.5, fz + 0.5))
+            out.append(("a hoglin goes from warped fungus", {"over 7 within 120": farthest > 7.0}))
+            # ---- two of them, fed
+            begin(at=(6, 0, 5))
+            (x1, y1, z1), (x2, _, z2) = w((4, 0, 8)), w((9, 0, 8))
+            one, tag1 = summon_even("hoglin", x1 + 0.5, float(y1), z1 + 0.5, IMMUNE)
+            two, tag2 = summon_even("hoglin", x2 + 0.5, float(y1), z2 + 0.5, IMMUNE)
+            del a.events[:]
+            a.ran.clear()
+            use_on(one, "kCrimsonFungus")
+            use_on(two, "kCrimsonFungus")
+            facts = {"hearts": sorted(e in (one, two) and event for e, event in a.events)}
+            known = len(a.added)
+            born = wait(lambda: bool(new_of("kHoglin", known)), 300)
+            young = new_of("kHoglin", known)
+            of_child = lambda path: query("@e[type=hoglin,tag=!mp,limit=1]", path)
+            facts.update({"a young one within 300": born is not None, "young": len(young), "orbs": len(new_of("kExperienceOrb", known)),
+                          "went": any("AnimalMakeLove" in line for mob in (one, two) for line in a.ran.get(mob, ())),
+                          "small": bool(young) and a.data.get(young[0], {}).get(mc.AGEABLE_DATA["kBaby"]),
+                          "its tag": [of_child(key) for key in ("Age", "PersistenceRequired", "IsImmuneToZombification", "TimeInOverworld",
+                                                                'attributes[{id:"minecraft:attack_damage"}].base')],
+                          "in love": [of_tag(tag1, "InLove"), of_tag(tag2, "InLove")]})
+            out.append(("two hoglins fed", facts))
+            # ---- a young one that is hurt: it flees from who did it
+            begin(at=(START[0] + 2, 0, START[2]))
+            eid, tag = summon_even("hoglin", sx + 0.5, float(sy), sz + 0.5, STILL + IMMUNE + ",Age:-24000")
+            lock.run(5)
+            facts = {"hits for": of_tag(tag, 'attributes[{id:"minecraft:attack_damage"}].base')}
+            a.absorb()
+            del a.sounds[:]
+            lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:player_attack by {name_b}")
+            lock.run(1)
+            a.absorb()
+            facts.update({"activities": does(eid), "memories": memories(eid, {}, {"avoid_target", "attack_target"}),
+                          "heard": heard("kEntityHoglinRetreat", "kEntityHoglinAngry")})
+            lock.run(98)
+            a.absorb()
+            facts["flees still"] = does(eid)
+            idle = wait(lambda: does(eid) == ["core", "idle"], 310)
+            facts["at ease within 310"] = idle is not None
+            out.append(("a young hoglin a player hurts", facts))
+            # ---- one hurt beside another and a young one: by one of its own, by a cow
+            begin()
+            one, tag1 = summon_even("hoglin", sx + 3.5, float(sy), sz + 0.5, STILL + IMMUNE)
+            two, tag2 = summon_even("hoglin", sx + 3.5, float(sy), sz + 3.5, STILL + IMMUNE)
+            three, tag3 = summon_even("hoglin", sx + 3.5, float(sy), sz - 2.5, STILL + IMMUNE + ",Age:-24000")
+            known = len(a.added)
+            lock.console(f'summon minecraft:cow {sx + 5.0!r} {sy} {sz + 0.5!r} {{Tags:["mp","prey"],PersistenceRequired:1b,NoAI:1b}}')
+            lock.run(25)
+            a.absorb()
+            cows = new_of("kCow", known)
+            who = {named(one): "one", named(two): "two", named(three): "the young one", **({named(cows[0]): "the cow"} if cows else {})}
+            after = lambda: [memories(eid, who, {"attack_target"}) for eid in (one, two, three)]
+            facts = {"sees": [memories(eid, who, {"nearest_visible_adult", "nearest_visible_adult_hoglins", "visible_adult_hoglin_count"})
+                              for eid in (one, two, three)]}
+            lock.console(f"damage @e[tag={tag1},limit=1] 1 minecraft:mob_attack by @e[tag={tag2},limit=1]")
+            lock.run(25)
+            a.absorb()
+            facts["hurt by its own"] = after()
+            lock.console(f"damage @e[tag={tag1},limit=1] 1 minecraft:mob_attack by @e[tag=prey,limit=1]")
+            lock.run(1)
+            a.absorb()
+            facts["hurt by the cow"] = after()
+            facts["activities"] = [does(eid) for eid in (one, two, three)]
+            hurt = wait(lambda: (of_tag("prey", "Health") or "10.0f") != "10.0f", 60)
+            facts["the cow is hit within 60"] = hurt is not None
+            out.append(("a hoglin hurt beside others", facts))
+            # ---- a piglin hurts it: it hits back; a second is there: it flees with its next blow, until they are gone
+            begin()
+            eid, tag = summon_even("hoglin", sx + 3.5, float(sy), sz + 0.5, STILL + IMMUNE)
+            known = len(a.added)
+            lock.console(f'summon minecraft:piglin {sx + 4.8!r} {sy} {sz + 0.5!r} {{Tags:["mp","p"],PersistenceRequired:1b,NoAI:1b,Health:1000f,'
+                         'attributes:[{id:"minecraft:max_health",base:1000d}]}')
+            lock.run(25)
+            a.absorb()
+            first = new_of("kPiglin", known)
+            who = {named(first[0]): "the piglin"} if first else {}
+            PIGLINS = {"nearest_visible_adult_piglin", "visible_adult_piglin_count", "attack_target", "avoid_target"}
+            facts = {"sees": memories(eid, who, PIGLINS)}
+            whole = of_tag("p", "Health")
+            lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:mob_attack by @e[tag=p,limit=1]")
+            hit = wait(lambda: of_tag("p", "Health") != whole, 10)
+            facts.update({"hits back within 10": hit is not None, "after its blow": memories(eid, who, PIGLINS)})
+            lock.console(f'summon minecraft:piglin {sx + 3.5!r} {sy} {sz + 3.5!r} {{Tags:["mp","p"],PersistenceRequired:1b,NoAI:1b}}')
+            lock.sync()
+            a.absorb()
+            del a.sounds[:]
+            flees = wait(lambda: memories(eid, who).get("avoid_target") != "-", 100)
+            facts.update({"flees within 100": flees is not None, "of two": memories(eid, who, PIGLINS - {"nearest_visible_adult_piglin"}),
+                          "activities": does(eid), "heard": heard("kEntityHoglinRetreat")})
+            lock.console("tp @e[tag=p] %d -300 %d" % (ox, oz))
+            lock.sync()
+            idle = wait(lambda: does(eid) == ["core", "idle"], 45)
+            facts["at ease within 45"] = idle is not None
+            out.append(("a hoglin and piglins", facts))
+            # ---- outside the nether: the tick it is a zoglin in, and what that has of it
+            begin()
+            known = len(a.added)
+            HELD = ',CustomName:"Ham",CanPickUpLoot:1b,equipment:{mainhand:{id:"minecraft:stick"}}'
+            made = {name: summon_even("hoglin", sx + 0.5 + dx, float(sy), sz + 0.5, STILL + ",OnGround:1b,TimeInOverworld:290" + more)
+                    for name, dx, more in (("grown", 0, HELD), ("young", 4, ",Age:-24000"), ("immune", 8, ",IsImmuneToZombification:1b"),
+                                           ("no mind", 12, ",NoAI:1b"))}
+            lock.run(10)
+            a.absorb()
+            facts = {"counted": {name: of_tag(tag, "TimeInOverworld") for name, (_, tag) in made.items()}}
+            del a.sounds[:]
+            lock.run(1)
+            a.absorb()
+            # (Those of an odd id that summon_even threw out of the world live there for a hundred ticks, and turn too.)
+            zoglins = [e for e in new_of("kZoglin", known) if a.mobs[e][1][1] > FLOOR - 8]
+            facts.update({"zoglins": len(zoglins), "at": sorted(a.mobs[e][1][0] - ox for e in zoglins),
+                          "small": sorted(bool(a.data.get(e, {}).get(mc.ZOGLIN_DATA["kBaby"])) for e in zoglins),
+                          "heard": heard("kEntityHoglinConvertedToZombified"),
+                          "hoglins left": {name: made[name][0] in a.mobs for name in made}})
+            tag = made["grown"][1]
+            facts["the grown one"] = {key: of_tag(tag, key) for key in ("id", "CustomName", "IsBaby", "CanPickUpLoot", "PersistenceRequired",
+                                                                        "equipment.mainhand.id", "active_effects", "Health")}
+            facts["the young one"] = {key: of_tag(made["young"][1], key) for key in ("IsBaby", 'attributes[{id:"minecraft:attack_damage"}].base')}
+            out.append(("a hoglin becomes a zoglin", facts))
+
         lock.console("difficulty easy")
         lock.console("weather clear")
+        # (-k brain -k hoglin: a hoglin's steps alone)
+        if "hoglin" in {word for word in only if word not in PARTS}:
+            hoglin_steps()
+            begin()
+            lock.console("time set 1000")
+            lock.console("difficulty peaceful")
+            return out
         # ================================================================ an armadillo
         NOTHING_DRAWN = {"breed_target", "danger_detected_recently", "hurt_by", "hurt_by_entity", "is_panicking", "mobs",
                          "visible_mobs", "nearest_visible_adult", "tempting_player", "temptation_cooldown_ticks"}
@@ -4095,6 +4350,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         a.absorb()
         facts["after a hit"] = memories(eid, {}, {"attack_target"})
         out.append(("a zoglin a player hits", facts))
+        # ================================================================ a hoglin
+        hoglin_steps()
         begin()
         lock.console("time set 1000")
         lock.console("difficulty peaceful")
