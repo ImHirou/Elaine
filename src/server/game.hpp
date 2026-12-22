@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -3249,6 +3250,7 @@ class Game {
     // `by`: the player that opens it or breaks it, whose the maps are that the table makes (MapThrottle); kNone: nobody.
     bool unpack_loot(u32 chest, bool spilling = false, u32 slots = 0, u32 by = kNone);
     void loot_will_spill(u32 pi, proto::BlockPos pos);
+    void begin_waiting_loot();
     Used cannot_watch(u32 pi);
     u16 biome_at(i32 x, i32 y, i32 z) const;  // LevelReader.getBiome, as worldgen/biome's id
     u16 noise_biome_at(i32 x, i32 y, i32 z) const;
@@ -3657,6 +3659,7 @@ class Game {
     // through and not every map there ever was (leave_maps).
     std::vector<u32> carried_maps_;
     MapThrottle crafter_maps_, chest_maps_;                      // the maps that crafters made of late, and loot tables
+    std::deque<u32> loot_waits_;                                 // containers that are to be filled when those have room
     std::vector<proto::cb::MapItemData::Decoration> map_marks_;  // send_map: the marks being sent
     bool copies_changed_ = false;
     u32 copies_wait_ = 0;  // bits of dimensions: whose game stands and is to be told who carries its maps when it ticks again

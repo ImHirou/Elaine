@@ -398,6 +398,7 @@ void Game::run() {
         run_console();
         run_errands();  // (the lines other dimensions sent, and their answers to this one's: server/commands/errands.cpp)
         if (UNLIKELY(!notes_in_.empty())) run_notes();
+        if (UNLIKELY(!loot_waits_.empty())) begin_waiting_loot();
         if (UNLIKELY(!copies_.empty())) tend_copies();
         if (UNLIKELY(!watched_.empty())) tend_watched();
         autosave_players();
