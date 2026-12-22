@@ -34665,7 +34665,8 @@ def some_monsters_come_on_others(srv: Server):
 def a_chicken_that_is_ridden_is_no_hen(srv: Server):
     """A chicken that a young zombie came on (IsChickenJockey) lays nothing and counts towards nothing (Chicken.aiStep) - until a tag says it is
     a hen again -, is worth ten points to who kills it, and is gone where nobody is near (removeWhenFarAway), as no other is. The young
-    zombie on it leaves an egg where it lies (Zombie.canHoldItem), and takes it once it is on its feet."""
+    zombie on it leaves a disc to who kills it there, leaves an egg where it lies (Zombie.canHoldItem), and takes it once it is on
+    its feet."""
     a = wet_start(srv)
     run_command(a, "difficulty normal")
     run_command(a, "time set 18000")
@@ -34697,6 +34698,16 @@ def a_chicken_that_is_ridden_is_no_hen(srv: Server):
     run_command(a, f"damage {MOUNT} 100 minecraft:player_attack by @s")
     step_game(a, 24)
     assert orbs_worth(a) == 10
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 2)
+
+    # Who kills the young zombie on its chicken has a disc of it (entities/zombie.json: this one, is_baby, minecraft:vehicle).
+    _mob(a, "kChicken", f"summon chicken {x + 6} {y} {z} " + _on(f"{NO_SPEED},IsChickenJockey:1b,", "zombie", f"IsBaby:1b,{NO_SPEED}"))
+    run_command(a, f"damage {RIDER} 100 minecraft:player_attack by @s")
+    step_game(a, 2)
+    assert len(items_of(a, "kMusicDiscLavaChicken")) == 1, [e.data for e in of_type(a, "kItem").values()]
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 24)
     run_command(a, "kill @e[type=!player]")
     step_game(a, 2)
 

@@ -938,8 +938,9 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
         w.living = living(r);
         const entity::Cold* c = ents_.cold(r);
         w.on_fire = fire_of(r) > 0 && !gen::physics::kEntity[w.type].fire_immune;  // Entity.isOnFire
-        w.baby = c && c->age < 0 && gen::entity_type::kInfo[w.type].ageable;
-        loot_who(r, w);  // (a sheep's colour and whether it is shorn, a chicken's variant, a mooshroom's, a frog's)
+        // (Whether it is young, what it sits on, a sheep's colour and whether it is shorn, a chicken's variant, a mooshroom's, a
+        // frog's.)
+        loot_who(r, w);
         held[i] = r < np ? players_[r].menu.inv.selected_item() : c ? c->worn[item::equip::kMainhand] : ItemStack();
         w.mainhand = &held[i];
         return &w;

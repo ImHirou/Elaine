@@ -94,10 +94,12 @@ void Game::set_wool(u32 row, u8 wool) {
     ents_.dirty[row] |= 1u << ed::sheep::kWool;
 }
 
-// What a table asks of an entity that only the entity knows (LootContext's THIS_ENTITY: a sheep's colour and
-// whether it is shorn, a chicken's variant, a mooshroom's; its ATTACKING_ENTITY: a frog's).
+// What a table asks of an entity that only the entity knows (LootContext's THIS_ENTITY: whether it is young -
+// LivingEntity.isBaby, a zombie's too -, what it sits on, a sheep's colour and whether it is shorn, a chicken's variant, a
+// mooshroom's; its ATTACKING_ENTITY: a frog's).
 void Game::loot_who(u32 row, loot::Who& who) const {
     const entity::Cold* c = ents_.cold(row);
+    who.baby = c && is_small(row, *c);
     who.sheep_color = c ? c->wool & kWoolColor : 0;
     who.sheared = c && (c->wool & kWoolSheared);
     if (const u32 on = vehicle_of(row); UNLIKELY(on != kNone)) who.vehicle = ents_.type[on];
@@ -531,8 +533,6 @@ u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loo
     loot::Who who;
     who.type = ents_.type[row];
     who.living = true;
-    const entity::Cold* c = ents_.cold(row);
-    who.baby = c && c->age < 0;
     loot_who(row, who);
     ctx.who[0] = &who;
     return loot::table_loot(ctx, table, out);

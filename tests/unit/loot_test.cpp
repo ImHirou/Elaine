@@ -330,6 +330,17 @@ TEST(Loot, WhoComesOnAMountHasSomethingWithIt) {
     mounted.dead.vehicle = et::kZombieHorse;
     EXPECT_EQ(dies(et::kZombie, drawn({1, 1}), mounted).drops.size(), 2u);
     EXPECT_EQ(dies(et::kHusk, drawn({1}), mounted), (Drops{{it::kRottenFlesh, 1}}));
+    // ...and a young one that a player kills on its chicken a disc, for certain: neither a grown one, nor on its feet, nor by a
+    // fall.
+    Death jockey;
+    jockey.dead.vehicle = et::kChicken, jockey.dead.baby = true, jockey.by_player = true;
+    EXPECT_EQ(dies(et::kZombie, drawn({1}, {0.5f}), jockey), (Drops{{it::kRottenFlesh, 1}, {it::kMusicDiscLavaChicken, 1}}));
+    jockey.by_player = false;
+    EXPECT_EQ(dies(et::kZombie, drawn({1}), jockey), (Drops{{it::kRottenFlesh, 1}}));
+    jockey.by_player = true, jockey.dead.baby = false;
+    EXPECT_EQ(dies(et::kZombie, drawn({1}, {0.5f}), jockey), (Drops{{it::kRottenFlesh, 1}}));
+    jockey.dead.baby = true, jockey.dead.vehicle = ~0u;
+    EXPECT_EQ(dies(et::kZombie, drawn({1}, {0.5f}), jockey), (Drops{{it::kRottenFlesh, 1}}));
 }
 
 TEST(Loot, WhatAFrogEatsGivesWhatTheFrogIs) {
