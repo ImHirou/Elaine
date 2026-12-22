@@ -735,8 +735,11 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         const u32 type = r.varint();
         const Uuid uuid = r.uuid();
         double x = r.f64(), y = r.f64(), z = r.f64(), vx = r.f64(), vy = r.f64(), vz = r.f64();
+        // Entity.load (apply_entity_tag, "Rotation"): its yaw is what whole turns leave of the one it was kept with - its head
+        // and its body are turned by all of that, below -, and an angle that is no number turns it nowhere.
         float yaw = r.f32(), pitch = r.f32();
-        const float kept_yaw = yaw;
+        const float kept_yaw = std::isfinite(yaw) ? yaw : 0.0f;
+        yaw = std::fmod(kept_yaw, 360.0f), pitch = std::isfinite(pitch) ? phys::clamp_pitch(pitch) : 0.0f;
         r.f32();  // (which way its head was turned: nothing asks, below)
         u8 flags = r.u8v();
         if (at) {
@@ -930,6 +933,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         if (at) set_head_yaw(row, yaw);
         tracker_.created_turned(row);
         if (flags & kOnGround) ents_.flags[row] |= entity::flag::kOnGround;
+        tracker_.created_on_ground(row);
         if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
             movers_[slot].body.fall_distance = fall;
             movers_[slot].body.on_ground = (flags & kOnGround) != 0;

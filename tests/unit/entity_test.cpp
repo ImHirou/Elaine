@@ -1002,8 +1002,9 @@ TEST(Tracker, MobsAreSteppedEveryThirdTickWithVelocityItemsArePlain) {
 
 TEST(Tracker, WhatWasChangedBeforeAnybodySawItIsAddedAsItIs) {
     // ServerLevel.addFreshEntity -> ChunkMap.addEntity: "new ServerEntity(...)" takes the entity's place, its angles, its
-    // head's and its velocity as they are then. A pig that is turned, moved and thrown between spawn() and the tick is told of
-    // in one add_entity, and nothing of it again; one of which the tracker is not told is added where it was, and catches up.
+    // head's and its velocity as they are then, and whether it is on the ground. A pig that is turned, moved, thrown and set
+    // down between spawn() and the tick is told of in one add_entity, and nothing of it again; one of which the tracker is not
+    // told is added where it was, and catches up.
     World w;
     const u32 a = w.add_player(0.5, 64, 0.5, 10);
     w.ticks(2);
@@ -1013,6 +1014,7 @@ TEST(Tracker, WhatWasChangedBeforeAnybodySawItIsAddedAsItIs) {
         w.move(pig, 40.5, 70.25, -3.5);  // (another section, too)
         w.store.yaw[pig] = 90.0f, w.store.pitch[pig] = 45.0f, w.store.head_yaw[pig] = -90.0f;
         w.store.vx[pig] = 0.5;
+        w.store.flags[pig] |= flag::kOnGround;
     }
     w.tracker.created_as_it_is(told);
     w.tick();
@@ -1032,6 +1034,36 @@ TEST(Tracker, WhatWasChangedBeforeAnybodySawItIsAddedAsItIs) {
     }
     EXPECT_EQ(of_told, (Log{"add " + id, "pos " + id}));  // (the position every entity's first tick forces)
     EXPECT_GT(of_other.size(), 2u);
+}
+
+TEST(Tracker, WhatIsMadeOnTheGroundIsNotSyncedForIt) {
+    // ServerEntity's constructor: "wasOnGround = entity.onGround()". createMovePacket sends the whole place of what has come to
+    // the ground since, or left it. Of what stood there from the first the first update is, as every entity's, a move of nothing.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 stands = w.add(et::kPig, 4.5, 64, 0.5), untold = w.add(et::kPig, 4.5, 64, 4.5),
+              hangs = w.add(et::kPig, 4.5, 70, 8.5);
+    for (const u32 pig : {stands, untold}) w.store.flags[pig] |= flag::kOnGround;
+    w.tracker.created_on_ground(stands);
+    w.tracker.created_on_ground(hangs);
+    const auto told = [&](u32 pig) {
+        const std::string id = " " + std::to_string(w.store.net_id(pig));
+        Log of;
+        for (const std::string& line : w.client(a).log)
+            if (line.ends_with(id)) of.push_back(line.substr(0, line.size() - id.size()));
+        return of;
+    };
+    w.tick();
+    EXPECT_EQ(told(stands), (Log{"add", "pos"}));
+    EXPECT_TRUE(w.view(a, stands).on_ground);
+    EXPECT_EQ(told(untold), (Log{"add", "sync"}));
+    EXPECT_EQ(told(hangs), (Log{"add", "pos"}));
+    w.store.flags[stands] &= static_cast<u16>(~flag::kOnGround);
+    w.ticks(et::kInfo[et::kPig].update_interval);
+    EXPECT_EQ(told(stands), (Log{"add", "pos", "sync"}));
+    EXPECT_FALSE(w.view(a, stands).on_ground);
 }
 
 TEST(Tracker, DespawnTellsViewersAndRowsKeepTheirPairs) {

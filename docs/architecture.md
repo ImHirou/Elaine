@@ -289,9 +289,10 @@ new one and finished (`Game::finalize_spawn`); it takes what the stack's compone
 of Cow, Pig, Chicken, MushroomCow, Sheep and Shulker take: a variant, a sound variant, a colour); and the egg's own tag
 is loaded over that (`TypedEntityData.loadInto`: `Game::load_over`): what the mob saves - every key, as `/data get` shows
 them -, the tag merged over it (`nbt::merge`: two `data` compounds become one, `{id:"stick"}` over an enchanted sword is an
-enchanted stick), read as `/summon` reads a tag, `Pos` included, and put onto the mob. So the tag has the last word on
-every key it names, whatever was drawn, and none on what it does not name. Every egg has a tag, so a mob is saved and
-loaded with nothing in it too, and what does not come back as it was is another then, as in vanilla: a camel says that
+enchanted stick), read as `/summon` reads a tag, `Pos` included (held to the world's edges; with a number in it that is none
+the mob is nowhere, where vanilla throws: nothing is made), and put onto the mob. So the tag has the last word on
+every key this server reads, whatever was drawn, and none on what it does not name. Every egg has a tag, so a mob is saved
+and loaded with nothing in it too, and what does not come back as it was is another then, as in vanilla: a camel says that
 it is tame, and is shown so. (What a mob is made as and saves is kept: an enderman's anger ends at 0, where
 `/summon`'s `{id}` reads as -1.)
 

@@ -414,6 +414,21 @@ TEST(PlayerData, AnOlderFileHasNoPearls) {
     EXPECT_FALSE(with(Bytes{0, 0})) << "something behind it";
 }
 
+// Which way one was turned. "player.snapTo(spawnPosition, spawnAngle.x, spawnAngle.y)" (PrepareSpawnTask): a player as its file
+// has it, after Entity.load. A pearl is what that makes of it: "setRot(getYRot(), getXRot())", without its whole turns.
+TEST(PlayerData, APearlLosesItsWholeTurnsAndAPlayerDoesNot) {
+    PlayerData d;
+    d.yaw = 725.0f;
+    PlayerData::Pearl& pearl = d.pearls.emplace_back();
+    pearl.yaw = -725.0f;
+    pearl.item = item::ItemStack(it::kEnderPearl, 1);
+    PlayerData back;
+    ASSERT_TRUE(read_player(written(d), back));
+    EXPECT_EQ(back.yaw, 725.0f);
+    ASSERT_EQ(back.pearls.size(), 1u);
+    EXPECT_EQ(back.pearls[0].yaw, -5.0f);
+}
+
 // A file of before there was experience says nothing of it: the player has none. And what is no
 // experience is no file.
 TEST(PlayerData, AnOlderFileHasNoExperience) {

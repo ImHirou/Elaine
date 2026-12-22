@@ -89,15 +89,18 @@ i32 number(nbt::Tag tag, std::string_view name, i32 fallback) {  // getIntOr / g
     const nbt::Tag t = tag.get(name);
     return t.numeric() ? t.as_int() : fallback;
 }
-// A list of exactly `n` numbers (Vec3.CODEC, Vec2.CODEC, Rotations.CODEC).
+// A list of `n` numbers (Vec3.CODEC, Vec2.CODEC, Rotations.CODEC), as TagValueInput.read takes one: where the codec complains
+// it takes what the codec got all the same ("error.partialValue()") - without what of the list is no number (ListCodec), and
+// of more than `n` the first (Util.fixedSize). False: there are fewer.
 bool numbers(nbt::Tag t, u32 n, double* out) {
-    if (!t.collection() || t.size() != n) return false;
+    if (!t.collection()) return false;
     u32 i = 0;
     for (const nbt::Tag e : t.elements()) {
-        if (!e.numeric()) return false;
-        out[i++] = e.as_double();
+        if (!e.numeric()) continue;
+        out[i] = e.as_double();
+        if (++i == n) return true;
     }
-    return true;
+    return false;
 }
 
 // NeutralMob.readPersistentAngerSaveData, of an enderman, a zombified piglin, a polar bear and an iron golem: "anger_end_time" -
@@ -121,13 +124,17 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     entity::Cold& c = out.cold;
     // ---- Entity.load
     double v[3];
-    if (numbers(tag.get("Motion"), 3, v)) {  // more than ten blocks a tick is none
+    // (More than ten blocks a tick is none; and "setDeltaMovement" takes nothing of three one of which is no number.)
+    if (numbers(tag.get("Motion"), 3, v) && !std::isnan(v[0]) && !std::isnan(v[1]) && !std::isnan(v[2])) {
         for (u32 i = 0; i < 3; ++i) out.motion[i] = std::fabs(v[i]) <= 10.0 ? v[i] : 0.0;
         out.has_motion = true;
     }
-    if (numbers(tag.get("Rotation"), 2, v)) {
+    // "read("Rotation", Vec2.CODEC).orElse(Vec2.ZERO)" - and neither setYRot nor setXRot takes a float that is not finite
+    // ("logAndPauseIfInIde(..); return"): that way the entity stays turned as it was, the other way as the tag says.
+    if (const nbt::Tag turned = tag.get("Rotation")) {
+        if (!numbers(turned, 2, v)) v[0] = v[1] = 0.0;
         out.yaw = static_cast<float>(v[0]), out.pitch = static_cast<float>(v[1]);
-        out.has_rotation = std::isfinite(out.yaw) && std::isfinite(out.pitch);
+        out.has_yaw = std::isfinite(out.yaw), out.has_pitch = std::isfinite(out.pitch);
     }
     if (const nbt::Tag t = tag.get("fall_distance"); t.numeric()) out.fall_distance = t.as_double();
     out.on_ground = flag(tag, "OnGround");
@@ -362,6 +369,10 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (const nbt::Tag pose = tag.get("Pose"); pose.type == nbt::kCompound) {
             for (u32 i = 0; i < 6; ++i) {
                 if (!numbers(pose.get(kPoseNames[i]), 3, v)) continue;
+                for (double& d : v) {  // Rotations' constructor: "Float.isInfinite(x) || Float.isNaN(x) ? 0.0f : x % 360.0f"
+                    const float f = static_cast<float>(d);
+                    d = std::isfinite(f) ? std::fmod(f, 360.0f) : 0.0f;
+                }
                 // (A rotation that is the one a stand has anyway is no news to anybody.)
                 if (static_cast<float>(v[0]) == kDefaultPose[i][0] && static_cast<float>(v[1]) == kDefaultPose[i][1] &&
                     static_cast<float>(v[2]) == kDefaultPose[i][2])
@@ -484,14 +495,19 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         ents_.vx[row] = t.motion[0], ents_.vy[row] = t.motion[1], ents_.vz[row] = t.motion[2];
         tracker_.created_with_velocity(row);
     }
-    if (t.has_rotation) {
-        ents_.yaw[row] = t.yaw, ents_.pitch[row] = t.pitch;
-        set_head_yaw(row, t.yaw);  // (before its body is: a goat's head goes only so far from where that was)
-        tracker_.created_turned(row);
+    // Entity.load: "setYRot(rotation.x); setXRot(rotation.y)" - whose pitch is held to a quarter turn -, "setYHeadRot(getYRot());
+    // setYBodyRot(getYRot())" - in this order: a goat's head goes only so far from where its body was - and in the end
+    // "setRot(getYRot(), getXRot())": of its own yaw what whole turns leave of it.
+    if (t.has_pitch) ents_.pitch[row] = phys::clamp_pitch(t.pitch);
+    if (t.has_yaw) {
+        ents_.yaw[row] = t.yaw;
+        set_head_yaw(row, t.yaw);
     }
-    // A mob that thinks: its body is turned as it is (Entity.load: "setYBodyRot(getYRot())").
     if (ai::Mind* mind = mind_of(slot)) mind->body_yaw = ents_.yaw[row];
+    if (t.has_yaw) ents_.yaw[row] = std::fmod(t.yaw, 360.0f);
+    if (t.has_yaw || t.has_pitch) tracker_.created_turned(row);
     if (t.on_ground) ents_.flags[row] |= entity::flag::kOnGround;
+    tracker_.created_on_ground(row);
     if (t.no_gravity) {  // ...and for what moves here, its body: Entity.getGravity is 0 for it
         ents_.set_no_gravity(row, true);
         if (slot < movers_.size() && movers_[slot].kind != proto::gen::physics::kMoverNone) movers_[slot].body.no_gravity = true;
@@ -678,14 +694,16 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
     return slot;
 }
 
-// Entity.load's "Pos": three finite numbers, held to the world ("Mth.clamp(pos.x, -3.0000512E7, 3.0000512E7)", y to
-// 2.0E7) - `at` where the tag has it, and as it was where it has none. False: it names no place. (Vanilla reads what is no
-// Vec3 as (0, 0, 0) and throws at a number that is none; here nothing is made of either.)
+// Entity.load's "Pos": "read("Pos", Vec3.CODEC).orElse(Vec3.ZERO)" - what has no three numbers is (0, 0, 0) - held to
+// the world: "Mth.clamp(pos.x, -3.0000512E7, 3.0000512E7)", y to 2.0E7, an infinite one at its edge. `at` is where the tag has
+// it, and as it was where the tag has none. False: one of the three is no number, which no clamp makes one ("throw new
+// IllegalStateException("Entity has invalid position")") - it is nowhere, and nothing is made.
 bool Game::place_in_tag(nbt::Tag tag, double at[3]) {
     const nbt::Tag pos = tag.get("Pos");
     if (!pos) return true;
     double v[3];
-    if (!numbers(pos, 3, v) || !std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) return false;
+    if (!numbers(pos, 3, v)) v[0] = v[1] = v[2] = 0.0;
+    if (std::isnan(v[0]) || std::isnan(v[1]) || std::isnan(v[2])) return false;
     at[0] = std::clamp(v[0], -3.0000512E7, 3.0000512E7), at[1] = std::clamp(v[1], -2.0E7, 2.0E7);
     at[2] = std::clamp(v[2], -3.0000512E7, 3.0000512E7);
     return true;
@@ -714,13 +732,11 @@ bool Game::load_over(u32 slot, nbt::Tag over, std::string& why) {
     }
     EntityTag read;
     if (!read_entity_tag(type, tag, read, why)) return false;
-    // "Rotation": Vec2.CODEC, "orElse(Vec2.ZERO)" - and of two numbers one of which is none, an exception.
-    double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]}, turned[2];
-    if (!place_in_tag(tag, at) || (!read.has_rotation && numbers(tag.get("Rotation"), 2, turned))) {
-        why = "Entities that are nowhere, or turned nowhere";
+    double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
+    if (!place_in_tag(tag, at)) {
+        why = "Entities that are nowhere";
         return false;
     }
-    read.has_rotation = true;
     if (at[0] != ents_.x[row] || at[1] != ents_.y[row] || at[2] != ents_.z[row]) {
         if (type == entity_type::kShulker)
             shulker_set_pos(row, at[0], at[1], at[2]);  // (reapplyPosition: the middle of a block's floor)

@@ -569,7 +569,8 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         // (...and of a young hoglin, which is one by its age: a zoglin that is a baby for good.)
         if (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZoglin) && baby) set_baby_zoglin(made, true);
     }
-    remove_entity(old_slot);  // "if (params.type().shouldDiscardAfterConversion()) discard()"
+    tracker_.created_as_it_is(ents_.by_slot(slot));  // "serverLevel.addFreshEntity(newMob)", behind all of that
+    remove_entity(old_slot);                         // "if (params.type().shouldDiscardAfterConversion()) discard()"
     return slot;
 }
 

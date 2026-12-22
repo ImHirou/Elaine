@@ -7189,13 +7189,15 @@ def a_spawner_spawns(srv: Server):
     collect(a, ticks=4)
     assert len(of_type(a, "kZombie")) == 1
     assert 390 <= int(block_data(srv, (10, -61, 17), "Delay")[:-1]) <= 400
-    # A pig on grass; and one on stone, which makes none.
-    put((12, -61, 12), tag('{id:"minecraft:pig",Pos:[13.5d,-60.0d,12.5d]}'))
+    # A pig on grass; and one on stone, which makes none. (It looks a way that is drawn, and level, over its tag's Rotation -
+    # "snapTo(getX(), getY(), getZ(), random.nextFloat() * 360.0f, 0)" -, but for its head, which the tag turned.)
+    put((12, -61, 12), tag('{id:"minecraft:pig",Pos:[13.5d,-60.0d,12.5d],Rotation:[90f,45f]}'))
     put((13, -61, 9), "stone")
     put((12, -61, 9), tag('{id:"minecraft:pig",Pos:[13.5d,-60.0d,9.5d]}'))
     collect(a, ticks=5)
     pigs = of_type(a, "kPig")
     assert [tuple(p.spawned[0]) for p in pigs.values()] == [(13.5, -60.0, 12.5)], [p.spawned for p in pigs.values()]
+    assert [p.faced[1:] for p in pigs.values()] == [(0, 64)], [p.faced for p in pigs.values()]
     # An egg on a spawner: its mob is the egg's.
     put((9, -61, 12), "spawner{RequiredPlayerRange:1s}")
     run_command(a, "gamerule minecraft:spawner_blocks_work false")
@@ -14327,14 +14329,18 @@ def spawn_eggs(srv: Server):
     egg('pig_spawn_egg[entity_data={id:"minecraft:pig",Pos:[12.5d,-60d,6.5d]}]')
     assert one(use(a, (8, -61, 11), 1)).spawned[0] == (12.5, -60.0, 6.5)
     run_command(a, "kill @e[type=pig]")
+    # ...of which the first three numbers count, and fewer are none ("read("Pos", Vec3.CODEC).orElse(Vec3.ZERO)": what a codec
+    # got of a list it complains of is taken).
+    for told, where in (('["x",12.5d,-60d,6.5d,1d]', (12.5, -60.0, 6.5)), ("[1d,2d]", (0.0, 0.0, 0.0))):
+        egg(f'pig_spawn_egg[entity_data={{id:"minecraft:pig",Pos:{told}}}]')
+        assert one(use(a, (8, -61, 11), 1)).spawned[0] == where, told
+        run_command(a, "kill @e[type=pig]")
     # ...another type.
     egg('pig_spawn_egg[entity_data={id:"minecraft:cow"}]')
     assert one(use(a, (8, -61, 11), 1)).type == mc.ENTITY_TYPE["kCow"]
     run_command(a, "kill @e[type=cow]")
-    # ...none at all, a baby of a kind whose young there are none of (another body to the physics), no place:
-    # nothing, and no swing.
-    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:horse",Age:-100}]',
-                 'pig_spawn_egg[entity_data={id:"minecraft:pig",Pos:[1d,2d]}]'):
+    # ...none at all, a baby of a kind whose young there are none of (another body to the physics): nothing, and no swing.
+    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:horse",Age:-100}]'):
         egg(line)
         mark = len(b.entity_log)
         assert use(a, (8, -61, 11), 1) == {}, line
@@ -21965,7 +21971,8 @@ def a_cow_is_milked(srv: Server):
 def a_mob_comes_back_looking_ahead():
     """Which way a head was turned nothing keeps (Entity.load: "setYHeadRot(getYRot())"): a cow that looked at who held wheat
     looks the way it is turned when the server starts again, and a goat's head is as far round as a goat turns it from
-    nought (Goat.setYHeadRot), which its body is at until then. So they are shown to whoever sees them first."""
+    nought (Goat.setYHeadRot), which its body is at until then. So they are shown to whoever sees them first. Of a pig that
+    was turned about twice and a little more the whole turns are gone ("setRot(getYRot(), getXRot())")."""
     world = tempfile.mkdtemp(prefix="world-heads-")
     srv = None
     try:
@@ -21987,6 +21994,9 @@ def a_mob_comes_back_looking_ahead():
         run_command(a, "rotate @e[tag=goat,limit=1] 90 0")
         step_game(a, 24)
         run_command(a, "rotate @e[tag=goat,limit=1] 90 0")
+        _mob(a, "kPig", f'summon pig {x - 4} {y} {z + 4} {{NoAI:1b,OnGround:1b}}')
+        run_command(a, "rotate @e[type=pig,limit=1] 725 0")
+        assert _entity_tag(a, "@e[type=pig,limit=1]", "Rotation") == "[725.0f, 0.0f]"
         settle(a)
         looks = packed_degrees(math.degrees(math.atan2(-0.7, -2.0)) - 90.0)
         assert (cow.yaw, cow.head) == (0.0, looks) and (goat.yaw, goat.head) == (90.0, packed_degrees(30.0)), \
@@ -22006,6 +22016,10 @@ def a_mob_comes_back_looking_ahead():
         assert (cow.faced[0], cow.faced[2]) == (0, 0) and cow.head == 0, (cow.faced, cow.head)
         assert (goat.faced[0], goat.faced[2]) == (packed_degrees(90.0), packed_degrees(15.0)), goat.faced
         assert goat.head == packed_degrees(15.0), goat.head
+        (pig,) = of_type(c, "kPig").values()
+        assert pig.faced == (packed_degrees(5.0), 0, packed_degrees(5.0)), pig.faced
+        make_op(srv, c, "Carol")
+        assert _entity_tag(c, "@e[type=pig,limit=1]", "Rotation") == "[5.0f, 0.0f]"
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
     finally:
@@ -22948,6 +22962,13 @@ def _dashed(e) -> str:
     return "-".join((e.uuid[:8], e.uuid[8:12], e.uuid[12:16], e.uuid[16:20], e.uuid[20:]))
 
 
+def _moves_told(c: Client, e) -> set:
+    """The kinds of packets that told `c` where an entity is, since it was shown it. (An id is another's once its own is gone.)"""
+    told = [name for name, _ in log_of(c, e.id)]
+    since = len(told) - told[::-1].index("add_entity")
+    return set(told[since:]) & {"move_entity_pos", "move_entity_pos_rot", "entity_position_sync"}
+
+
 def _attribute(a: Client, made: list, what: str) -> list:
     """What /attribute tells of `what` ("movement_speed get") of each of these."""
     return [float(said["with"][-1]) for said in _ask_all(a, [f"attribute {_dashed(e)} minecraft:{what}" for e in made])]
@@ -23047,8 +23068,9 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     stays: the attributes that were drawn, where the tag names others - one it names has its base and its modifier, put over
     those of the same id -, the health it was made with, though the most is twice that now, and its UUID, whatever the tag
     says that is. A camel lies whose tag says so, and stands of an egg that says nothing; a skeleton whose tag gives it a
-    sword goes for its enemies with that. A tag that turns it nowhere, or puts it nowhere, or asks for a young horse makes
-    nothing: nobody is shown anything, nor hears it, and no arm swings."""
+    sword goes for its enemies with that. It is turned as its tag says, whole turns taken off, and no way that is no number;
+    it is held to the world's edge where the tag puts it beyond. A tag that puts it nowhere, or asks for a young horse, makes
+    nothing: nobody is shown anything, nor hears it, and no arm swings. One that is on the ground is told of as one that is."""
     a, b = monster_start(srv), srv.client()
     join(b, "Bob")
     b.send("player_loaded")
@@ -23087,24 +23109,51 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
         step_game(a, 3)
         told = [name for priority, name in _goals_told(a, skeleton) if priority == 4]
         assert told == [goal], (tag, _goals_told(a, skeleton))
+    # "setRot(getYRot(), getXRot())": what whole turns leave of the one, and the other held to a quarter - of a tag of /summon's
+    # as of an egg's. The first update of what stands on the ground (ServerEntity: "wasOnGround = entity.onGround()") says that
+    # it has not moved, and syncs nothing.
+    turned = "NoAI:1b,OnGround:1b,Rotation:[725f,100f]"
+    made = _brood(a, "pig", "," + turned, 1, 11150) + [_mob(a, "kPig", f"summon pig {x + 5} {y} {z} {{{turned}}}")]
+    assert [_entity_tag(a, _dashed(pig), "Rotation") for pig in made] == ["[5.0f, 90.0f]"] * 2
+    assert [pig.faced for pig in made] == [(packed_degrees(5.0), packed_degrees(90.0), packed_degrees(5.0))] * 2, [pig.faced for pig in made]
+    step_game(a, 3)
+    assert [_moves_told(a, pig) for pig in made] == [{"move_entity_pos"}] * 2, [_moves_told(a, pig) for pig in made]
 
-    # ---- nothing - and, last, what an egg of the same makes that is turned somewhere: heard once, and the arm swings.
+    # ---- what no command can write - numbers that are none, and none that is too large -, as a creative client sends it.
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
-    turned = {"Rotation": [mc.Float(float("nan")), mc.Float(0.0)]}
-    for i, (kind, tag) in enumerate((("kPig", turned), ("kPig", {"Pos": [mc.Double(x), mc.Double(float("inf")), mc.Double(z)]}),
-                                     ("kHorse", {"Age": -100}), ("kPig", {"Rotation": [mc.Float(90.0), mc.Float(0.0)]}))):
+
+    def hatch(kind: str, tag: dict, seq: int) -> tuple:
+        """An egg of a pig that says it is one of `kind`: what Bob was shown, whether he saw an arm swing, what was heard."""
         a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(
             I["kPigSpawnEgg"], 1, {"kEntityData": varint(mc.ENTITY_TYPE[kind]) + mc.nbt(tag)}))
         hold(a, 0)
         settle(a, b)
-        mark, before = len(b.entity_log), len(a.heard)
-        click(a, (math.floor(x) + 2, math.floor(y) - 1, math.floor(z)), 1, seq=11200 + i)
+        mark, before, known = len(b.entity_log), len(a.heard), set(b.entities)
+        click(a, (math.floor(x) + 2, math.floor(y) - 1, math.floor(z)), 1, seq=seq)
         collect(a)
         settle(b)
-        made, heard = of_type(b, kind), a.heard[before:]        # (which of three voices a pig has is drawn)
-        swung = any(n == "swing_animation" for n, _, _ in b.entity_log[mark:])
-        assert (len(made), swung, len(heard)) == ((1, True, 1) if i == 3 else (0, False, 0)), (kind, tag, made, swung, heard)
+        return ([e for eid, e in b.entities.items() if eid not in known],
+                any(n == "swing_animation" for n, _, _ in b.entity_log[mark:]), len(a.heard) - before)
+
+    # Nothing: it is nowhere ("Entity has invalid position"), or young as none of its kind is here.
+    NONE, FAR = float("nan"), float("inf")
+    at = lambda *pos: {"Pos": [mc.Double(v) for v in pos]}       # noqa: E731
+    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE)), ("kHorse", {"Age": -100}))):
+        assert hatch(kind, tag, 11200 + i) == ([], False, 0), (kind, tag)
+    # Beyond the world's edge it is at it ("Mth.clamp(pos.y, -2.0E7, 2.0E7)"). (Beside the world nobody would be shown it.)
+    (far,), swung, heard = hatch("kPig", at(x, FAR, z), 11210)
+    assert (far.spawned[0], swung, heard) == ((x, 2.0e7, z), True, 0), (far.spawned, swung, heard)      # (heard by nobody, up there)
+    # "setYRot": "if (!Float.isFinite(yRot)) { ..; return; }", and setXRot so of its own: a way that is no number, or too large to
+    # be one, leaves it turned as it was drawn - each of ten another way (all of ten the same: never) - and takes the other.
+    for i, none in enumerate((NONE, FAR)):
+        turned = [hatch("kPig", {"Rotation": [mc.Float(none), mc.Float(30.0)]}, 11220 + 20 * i + n)[0][0].faced for n in range(10)]
+        assert len({yaw for yaw, _, _ in turned}) > 1 and {pitch for _, pitch, _ in turned} == {packed_degrees(30.0)}, turned
+        assert all(head == yaw for yaw, _, head in turned), turned
+    (pig,), swung, heard = hatch("kPig", {"Rotation": [mc.Float(90.0), mc.Float(NONE)]}, 11260)
+    assert (pig.faced, swung, heard) == ((64, 0, 64), True, 1), (pig.faced, swung, heard)
+
+
 @test()
 def what_counts_from_a_tag_goes_round_as_javas_ints_do(srv: Server):
     """A tag says any int, and what counts on from it goes past the last of them to the first: how long ago a mob was hurt, when

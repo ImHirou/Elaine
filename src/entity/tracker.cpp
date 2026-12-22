@@ -193,6 +193,7 @@ void Tracker::created_as_it_is(u32 e) {
     t.bx = s_.x[e], t.by = s_.y[e], t.bz = s_.z[e];
     created_turned(e);
     created_with_velocity(e);
+    created_on_ground(e);
 }
 
 // A non-player entity crossed into another section: keep it in the Grid cell it stands in.

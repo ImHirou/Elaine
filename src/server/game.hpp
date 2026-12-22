@@ -1891,7 +1891,7 @@ class Game {
         bool has_health = false;               // `Health`, as the tag has it: what it may be is the attribute's to say
         float health = 0;
         double motion[3] = {0, 0, 0};
-        bool has_motion = false, has_rotation = false;
+        bool has_motion = false, has_yaw = false, has_pitch = false;  // (of `Rotation`, each that is a number)
         float yaw = 0, pitch = 0;
         double fall_distance = 0;
         bool on_ground = false, no_gravity = false, glowing = false, invisible = false;
