@@ -563,7 +563,7 @@ void crossbow_way(float x_rot, float y_rot, float angle, float way[3]);
 void crossbow_way_to(const double to[3], float x_rot, float y_rot, float angle, float way[3]);
 // ProjectileDeflection.REVERSE: back the way it came at half of `power` its speed, turned about by 170 to 190
 // degrees. `drawn`: RandomSource.nextFloat().
-void deflect_reverse(Motion& m, float rot[2], double power, float drawn);
+float deflect_reverse(Motion& m, float rot[2], double power, float drawn);  // the turn: 170 degrees, and up to 20 more
 
 // The way a projectile is about to go: from where it is to where its velocity takes it, or to where a block
 // stops it (BlockGetter.clip: ClipContext.Block.COLLIDER, Fluid.NONE).

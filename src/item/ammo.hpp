@@ -15,9 +15,21 @@
 namespace item {
 
 // ItemStack.has(DataComponents.INTANGIBLE_PROJECTILE), and .set(..., Unit.INSTANCE): it was shot for nothing, and only who has
-// everything picks it up again (AbstractArrow.Pickup.CREATIVE_ONLY).
+// everything picks it up again (AbstractArrow.Pickup.CREATIVE_ONLY). with_intangible: no stack at all, of one that with this
+// would be more than a stack may be here (kMaxPatchBytes): without it, it would be anybody's.
 bool intangible(const ItemStack& stack);
 ItemStack with_intangible(const ItemStack& stack);
+
+// ItemStack.setDamageValue on a copy of it: as worn as `damage` says.
+ItemStack with_damage(const ItemStack& stack, i32 damage);
+
+// AbstractArrow.firedFromWeapon ("firedFromWeapon.copy()"): what each of the `arrows` of one shot keeps of its weapon. All of it;
+// but every arrow's is a stack of its own - the weapon wears from one to the next -, and so of a weapon that is more than
+// kFiredBytes once for each of them they keep what is ever asked of it again (EnchantmentHelper: what it does to whom they
+// hit), its enchantments, and how worn it is. Nobody sees the difference but who reads an arrow's tag. A bow with a name, a
+// lore and all its enchantments is a few hundred bytes.
+inline constexpr u32 kFiredBytes = 4 * kHeavyPatchBytes;
+ItemStack fired_from(const ItemStack& weapon, usize arrows);
 
 // CrossbowItem.isCharged: "!stack.getOrDefault(CHARGED_PROJECTILES, ChargedProjectiles.EMPTY).isEmpty()"
 bool charged(const ItemStack& crossbow);

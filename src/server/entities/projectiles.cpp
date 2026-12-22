@@ -253,20 +253,25 @@ u32 Game::make_arrow(u32 type, u32 slot, const ItemStack& weapon, u8 pickup, boo
     name_after_stack(row, ents_.item[row]);
     Shot& s = shots_[slot];
     s.pickup = pickup;
-    s.weapon = weapon;
+    s.weapon = item::fired_from(weapon, 1);
     if (UNLIKELY(weapon.enchanted()))
         if (const i32 pierces = item::piercing_count(weapon); pierces > 0) ents_.set_arrow_pierce(row, static_cast<i8>(pierces));
     ents_.set_arrow_flag(row, shot::kCritical, critical);
     if (type == entity_type::kArrow) ents_.set_arrow_color(row, item::potion_color(ents_.item[row]));
     // (The stack it is made of first, then the weapon where that is another item: EnchantmentHelper.onProjectileSpawned.)
-    float seconds = item::shot_ignite_seconds(ents_.item[row]);
-    if (!weapon.empty() && weapon.item() != ents_.item[row].item())
-        seconds = std::max(seconds, item::shot_ignite_seconds(weapon));
-    if (seconds > 0.0f) {  // Ignite.apply: "entity.igniteForSeconds(duration)"
-        phys::Body& body = movers_[slot].body;
-        body.fire_ticks = std::max(body.fire_ticks, floor_int(static_cast<double>(seconds * 20.0f)));
-    }
+    spawned_of(slot, ents_.item[row]);
+    if (!weapon.empty() && weapon.item() != ents_.item[row].item()) spawned_of(slot, weapon);
     return row;
+}
+
+// EnchantmentHelper.onProjectileSpawned(level, stack, projectile): what the enchantments of a stack do to what was made of it or
+// shot by it, once it is in the level - flame alone does anything (PROJECTILE_SPAWNED), and asks for nothing: a rocket that
+// carries it burns as an arrow does. Ignite.apply: "entity.igniteForSeconds(duration)".
+void Game::spawned_of(u32 slot, const ItemStack& stack) {
+    const float seconds = item::shot_ignite_seconds(stack);
+    if (LIKELY(!(seconds > 0.0f))) return;
+    phys::Body& body = movers_[slot].body;
+    body.fire_ticks = std::max(body.fire_ticks, floor_int(static_cast<double>(seconds * 20.0f)));
 }
 
 // ---------------------------------------------------------------------------- who is in the way
@@ -644,12 +649,13 @@ void Game::pick_up_arrows(u32 pi) {
 
 // Projectile.deflect(REVERSE, by, this.owner, false, power): back the way it came, at half of `power` its speed
 // and turned about - and whose it was, whether or not that one is here now. onDeflection(false), of a fireball: it
-// speeds up by half as much from now on ("accelerationPower *= 0.5").
+// speeds up by half as much from now on ("accelerationPower *= 0.5"). The turn is kept for who is in the middle of its tick:
+// how it was turned as that began is turned with it ("projectile.yRotO += rotation").
 void Game::deflect_shot(u32 slot, double power) {
     const u32 row = ents_.by_slot(slot);
     phys::Motion m = motion_of(row);
     float rot[2] = {ents_.yaw[row], ents_.pitch[row]};
-    phys::deflect_reverse(m, rot, power, random_float());
+    deflect_turn_ = phys::deflect_reverse(m, rot, power, random_float());
     ents_.vx[row] = m.vel[0], ents_.vy[row] = m.vel[1], ents_.vz[row] = m.vel[2];
     ents_.yaw[row] = rot[0];
     ents_.flags[row] |= flag::kNeedsSync;
@@ -918,7 +924,7 @@ void Game::arrow_hit_block(u32 slot, const world::ClipHit&, BlockState state) {
 // AbstractArrow.onHitEntity: as hard as it is fast - "Mth.ceil(Mth.clamp(speed * baseDamage, 0, Integer.MAX_VALUE))",
 // and up to half of that and one more for a critical one - by who shot it, or by itself. What it hurt is hit,
 // and the arrow is gone - unless it pierces: that one goes on, and is gone when it comes to one more than it may go through;
-// what it did not hurt sends it back, a tenth as fast.
+// what it did not hurt sends it back, a tenth as fast - but an enderman, whom it has not met at all.
 void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
     u32 row = ents_.by_slot(slot);
     u32 victim = ents_.resolve(target);
@@ -968,6 +974,9 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
     row = ents_.by_slot(slot);
     victim = ents_.resolve(target);
     if (row == kNone || !is_shot(slot)) return;
+    // "if (entity.projectileReceivesSideEffectsOnHit(false))": of all there are an enderman alone says no ("return wasHurt").
+    // The arrow flies on through where it stood as fast as it was - and has set it alight, if it burns.
+    if (victim != kNone && ents_.type[victim] == entity_type::kEnderman) return;
     // "entity.setRemainingFireTicks(remainingFireTicks); deflect(REVERSE, entity, owner, false, 0.2)"
     if (victim != kNone && burning) {
         const u32 vs = ents_.slot[victim];

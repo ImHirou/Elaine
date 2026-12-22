@@ -57,13 +57,27 @@ i32 Game::find_arrows(u32 pi, const ItemStack& weapon) const {
     return p.instabuild() ? kCreativeArrow : kNoArrows;
 }
 
+// What find_arrows found.
+ItemStack Game::ammo_at(u32 pi, i32 at) const {
+    return at == kCreativeArrow ? ItemStack(gen::item::kArrow, 1) : players_[pi].menu.inv.items[at];
+}
+
+// EnchantmentHelper.processProjectileCount(level, weapon, shooter, 1): how many `weapon` shoots at once. Of arrows that are heavy
+// (item::kHeavyPatchBytes) no more, here, than are together what a player may have copied at once: each is an entity that is kept
+// on disk with the whole of its stack. (Sixteen, of the heaviest there may be.)
+i32 Game::drawn_at_once(const ItemStack& weapon, const ItemStack& ammo) {
+    const i32 n = item::projectile_count(weapon, 1);
+    const u32 heavy = item::heavy_bytes(ammo);
+    return LIKELY(!heavy) ? n : static_cast<i32>(std::min<u64>(static_cast<u64>(n), kCopiedAtOnce / heavy));
+}
+
 // ProjectileWeaponItem.draw, useAmmo: what the weapon shoots of the stack find_arrows found - one, or with multishot more, of
 // which only the first is taken out of the quiver. Returns how many of that stack are used up - which the caller takes: none of
 // who has everything, or where the weapon says so (infinity, of a plain arrow). What costs nothing is nobody's to pick up again
 // (INTANGIBLE_PROJECTILE).
 u32 Game::draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemStack>& drawn) const {
-    const ItemStack ammo = at == kCreativeArrow ? ItemStack(gen::item::kArrow, 1) : players_[pi].menu.inv.items[at];
-    const i32 n = item::projectile_count(weapon, 1);
+    const ItemStack ammo = ammo_at(pi, at);
+    const i32 n = drawn_at_once(weapon, ammo);
     u32 used = 0;
     ItemStack free;  // "copy.set(DataComponents.INTANGIBLE_PROJECTILE, Unit.INSTANCE)", made when it is first asked for
     for (i32 i = 0; i < n; ++i) {
@@ -73,7 +87,8 @@ u32 Game::draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemSta
             used = static_cast<u32>(use);
             drawn.push_back(ammo.with_count(used));  // "projectile.split(ammoToUse)"
         } else {
-            if (free.empty()) free = item::with_intangible(ammo.with_count(1));
+            // (One that has no room left for that is not shot for nothing: it would be anybody's to pick up.)
+            if (free.empty() && (free = item::with_intangible(ammo.with_count(1))).empty()) break;
             drawn.push_back(free);
         }
     }
@@ -83,6 +98,9 @@ u32 Game::draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemSta
 // ProjectileWeaponItem.shoot(level, shooter, hand, weapon, projectiles, power, uncertainty, isCrit, targetOverride): one after
 // another, as far apart as the weapon says - the first straight ahead, the next to one side and the other of it -, each for a
 // use of the weapon (CrossbowItem.getDurabilityUse): one that breaks shoots no more. `target`: whom a mob shoots at.
+//
+// (The uses are counted here, and the weapon itself is as worn as they leave it once, behind the last: what wears is made anew,
+// all of its components, and a crossbow may be loaded with a thousand arrows. Nothing reads it in between.)
 void Game::shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> projectiles, float power, float uncertainty,
                              bool critical, u32 target) {
     const u32 shooter = ents_.slot[row], slot = slot_of(hand);
@@ -93,15 +111,19 @@ void Game::shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> proje
     const float step = n == 1 ? 0.0f : 2.0f * most / static_cast<float>(n - 1);
     const float offset = static_cast<float>((n - 1) % 2) * step / 2.0f;
     float direction = 1.0f;
-    for (i32 i = 0; i < n; ++i) {
+    const ItemStack fired = item::fired_from(equipment(row, slot), projectiles.size());
+    const bool wears = equipment(row, slot).damageable() && !(row < players_.size() && players_[row].instabuild());
+    const i32 most_worn = item::max_damage(equipment(row, slot)), worn_before = item::damage_value(equipment(row, slot));
+    i32 worn = worn_before;
+    bool broken = false;
+    for (i32 i = 0; i < n && !broken; ++i) {
         const ItemStack& projectile = projectiles[static_cast<usize>(i)];
         if (projectile.empty()) continue;
-        if (UNLIKELY(ents_.full())) return;
+        if (UNLIKELY(ents_.full())) break;
         const float angle = offset + direction * static_cast<float>((i + 1) / 2) * step;
         direction = -direction;
         row = ents_.by_slot(shooter);  // (making one may move the rows)
         const bool player = row < players_.size();
-        const ItemStack weapon = equipment(row, slot);  // "firedFromWeapon.copy()": as worn as it is by now
         // createProjectile: "projectile.getItem() instanceof ArrowItem ? ... : Items.ARROW", its createArrow - a spectral arrow
         // of its own item, and whatever else a crossbow was loaded with is an arrow that is picked up as that.
         const u32 type = projectile.item() == gen::item::kSpectralArrow ? entity_type::kSpectralArrow : entity_type::kArrow;
@@ -140,24 +162,26 @@ void Game::shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> proje
             play_sound(gen::sound::kItemCrossbowShoot, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
                        ents_.z[row], 1.0f, pitch);
         }
-        if (rocket) {
-            wear(ents_.by_slot(shooter), slot, 3);  // getDurabilityUse
-            row = ents_.by_slot(shooter);
-            if (equipment(row, slot).empty()) return;
-            continue;
+        if (!rocket) {
+            // AbstractArrow's constructor and setOwner: whose it was for nothing it is nobody's to pick up, and a player's is
+            // anybody's. The weapon is a copy, as worn as it is by now.
+            make_arrow(type, made, worn == worn_before ? fired : item::with_damage(fired, worn),
+                       item::intangible(projectile) ? kPickupCreativeOnly
+                       : player                     ? kPickupAllowed
+                                                    : kPickupDisallowed,
+                       critical);
+            if (crossbow)
+                shots_[made].sound = gen::sound::kItemCrossbowHit;  // createProjectile: "arrow.setSoundEvent(CROSSBOW_HIT)"
         }
-        // AbstractArrow's constructor and setOwner: whose it was for nothing it is nobody's to pick up, and a player's is
-        // anybody's.
-        make_arrow(type, made, weapon,
-                   item::intangible(projectile) ? kPickupCreativeOnly
-                   : player                     ? kPickupAllowed
-                                                : kPickupDisallowed,
-                   critical);
-        if (crossbow) shots_[made].sound = gen::sound::kItemCrossbowHit;  // createProjectile: "arrow.setSoundEvent(CROSSBOW_HIT)"
-        row = ents_.by_slot(shooter);
-        wear(row, slot, 1);
-        if (equipment(row, slot).empty()) return;
+        if (!wears) continue;
+        // ItemStack.hurtAndBreak(getDurabilityUse(projectile)): three for a rocket, one for an arrow (Game::wear, but for its
+        // end)
+        const i32 amount = item::wear_after_enchantments(fired, rocket ? 3 : 1, &Game::random_float_of, this);
+        if (amount == 0) continue;
+        worn = std::clamp(java_add(worn, amount), 0, most_worn);
+        broken = worn >= most_worn;
     }
+    if (worn != worn_before || broken) wear_to(ents_.by_slot(shooter), slot, worn);
 }
 
 // LivingEntity.releaseUsingItem: the button is let go of - which is what a bow waits for (Item.releaseUsing); a crossbow has a
@@ -191,6 +215,12 @@ void Game::release_bow(u32 pi, u32 hand, i32 held_for) {
     pow = (pow * pow + pow * 2.0f) / 3.0f;
     if (pow > 1.0f) pow = 1.0f;
     if (static_cast<double>(pow) < 0.1 || UNLIKELY(ents_.full())) return;
+    // What the shot copies is paid for: the bow, made anew as worn as it leaves it, and what it shoots, once for each. (Its
+    // client has taken the arrow out of the quiver already, and is shown it again.)
+    const ItemStack ammo = ammo_at(pi, at);
+    if (UNLIKELY(!admit_copy(players_[pi], item::patch_bytes(weapon) + static_cast<u64>(item::patch_bytes(ammo)) *
+                                                                           static_cast<u64>(drawn_at_once(weapon, ammo)))))
+        return owe_menu(pi);
     std::vector<ItemStack> drawn;
     if (const u32 used = draw_ammo(pi, weapon, at, drawn)) {
         inv.items[at].shrink(used);
@@ -209,6 +239,7 @@ void Game::release_bow(u32 pi, u32 hand, i32 held_for) {
 // nothing). CONSUME, both: no arm swings.
 void Game::use_crossbow(u32 pi, const ItemStack& held, u32 hand) {
     if (item::charged(held)) {
+        if (!may_use(pi, held)) return;  // (it is made anew twice: empty, and as worn as the shot leaves it)
         // getShootingPower: "projectiles.contains(Items.FIREWORK_ROCKET) ? 1.6f : 3.15f"
         shoot_crossbow(pi, hand, item::charged_with(held, gen::item::kFireworkRocket) ? 1.6f : 3.15f, 1.0f, kNone);
         // ServerPlayerGameMode.useItem: of what has a use duration, and is not being used, the whole menu is told anew.
@@ -244,17 +275,19 @@ void Game::crossbow_tick(u32 pi, u32 hand, i32 remaining) {
 
 // CrossbowItem.tryLoadProjectiles: what is drawn goes into the stack. False: there is nothing to load it with - or, here, it
 // is more than a stack may hold, or than its holder may copy of late (Game::admit_copy: three arrows are one three times over);
-// it is tried again with the next tick, and nothing is used up.
+// it is tried again with the next tick, and nothing is used up. So both are asked before any of it is made.
 bool Game::load_crossbow(u32 pi, u32 hand) {
     Player& p = players_[pi];
     Inventory& inv = p.menu.inv;
     ItemStack& weapon = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
     const i32 at = find_arrows(pi, weapon);
     if (at == kNoArrows) return false;
+    const ItemStack ammo = ammo_at(pi, at);
+    const u64 loaded = static_cast<u64>(item::patch_bytes(ammo)) * static_cast<u64>(drawn_at_once(weapon, ammo));
+    if (UNLIKELY(loaded > item::kMaxPatchBytes) || !admit_copy(p, item::patch_bytes(weapon) + loaded)) return false;
     std::vector<ItemStack> drawn;
     const u32 used = draw_ammo(pi, weapon, at, drawn);
-    if (drawn.empty() || !admit_copy(p, static_cast<u64>(item::patch_bytes(drawn[0])) * drawn.size())) return false;
-    if (!item::load(weapon, drawn)) return false;
+    if (drawn.empty() || !item::load(weapon, drawn)) return false;
     if (used) {
         inv.items[at].shrink(used);
         if (inv.items[at].empty()) inv.items[at] = {};

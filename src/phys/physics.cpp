@@ -163,7 +163,10 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
     double height[2] = {0, 0};
     bool any = false;
     b.eyes_in_water = false;
-    if (UNLIKELY(w.wet)) {
+    // (What stands nowhere is in no fluid: the cells of a box that is no number, or further off than cells are counted, would be
+    // all there are - the floor of a NaN is INT_MIN, and one less than its ceiling INT_MAX. Vanilla's are none.)
+    const auto somewhere = [](double v) { return std::fabs(v) < 1.0E9; };
+    if (UNLIKELY(w.wet) && LIKELY(somewhere(m.pos[0]) && somewhere(m.pos[1]) && somewhere(m.pos[2]))) {
         const Aabb whole = box_of(k, m.pos);
         const Aabb box = world::inflated(whole, -0.001, -0.001, -0.001);  // Entity.getFluidInteractionBox
         const i32 x0 = floor_i(box.min[0]), y0 = floor_i(box.min[1]), z0 = floor_i(box.min[2]);
@@ -1423,11 +1426,12 @@ void crossbow_way_to(const double to[3], float x_rot, float y_rot, float angle, 
     rotate_axis(way, angle * 0.017453292f, up);
 }
 
-void deflect_reverse(Motion& m, float rot[2], double power, float drawn) {
+float deflect_reverse(Motion& m, float rot[2], double power, float drawn) {
     const float rotation = 170.0f + drawn * 20.0f;
     const double scale = -power * 0.5;
     m.vel[0] = m.vel[0] * scale, m.vel[1] = m.vel[1] * scale, m.vel[2] = m.vel[2] * scale;
     if (std::isfinite(rot[0] + rotation)) rot[0] = rot[0] + rotation;
+    return rotation;
 }
 
 void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f) {

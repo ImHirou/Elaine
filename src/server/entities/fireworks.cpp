@@ -67,6 +67,7 @@ u32 Game::make_rocket(const double at[3], ItemStack stack, u32 owner, bool at_an
     const u32 row = ents_.by_slot(slot);
     if (at_angle) ents_.set_arrow_flag(row, shot::kAtAngle, true);
     if (towards) ents_.flags[row] |= flag::kNeedsSync;  // (Projectile.shoot)
+    spawned_of(slot, ents_.item[row]);                  // applyOnProjectileSpawned(level, stack): with flame in it, it burns
     return slot;
 }
 
@@ -74,6 +75,10 @@ u32 Game::make_rocket(const double at[3], ItemStack stack, u32 owner, bool at_an
 // a block is for itself (PASS: its client says use_item next).
 Game::Used Game::use_rocket_on(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     if (players_[pi].own.glides) return Used::kPass;
+    // Where in the block it was clicked is the client's word, and a NaN passes for one on the way here, as in vanilla
+    // (Game::on_use_item_on) - where a rocket is then made at no place there is. Here none is, and none is used up.
+    if (UNLIKELY(!std::isfinite(u.cursor_x) || !std::isfinite(u.cursor_y) || !std::isfinite(u.cursor_z))) return Used::kFail;
+    if (UNLIKELY(!may_use(pi, held))) return Used::kFail;
     if (UNLIKELY(ents_.full())) return Used::kSuccess;
     // "clickLocation.x + (double) direction.getStepX() * 0.15"
     const double at[3] = {
@@ -88,6 +93,7 @@ Game::Used Game::use_rocket_on(u32 pi, const sb::UseItemOn& u, const ItemStack& 
 // FireworkRocketItem.use: who glides holds on to one. False: nobody does (PASS).
 bool Game::use_rocket(u32 pi, const ItemStack& held, u32 hand) {
     if (!players_[pi].own.glides) return false;
+    if (UNLIKELY(!may_use(pi, held))) return false;
     if (LIKELY(!ents_.full())) {
         const double at[3] = {ents_.x[pi], ents_.y[pi], ents_.z[pi]};
         const u32 slot = make_rocket(at, held, pi, false);
@@ -99,8 +105,10 @@ bool Game::use_rocket(u32 pi, const ItemStack& held, u32 hand) {
     return true;
 }
 
-// Whom the rocket is attached to, as a row: while it is here, and alive or dying - who has come back from death since is
-// somebody else (another ServerPlayer), as is who came back from another dimension.
+// Whom the rocket is attached to, as a row: while it is here, and alive or dying. Who has come back from death since is somebody
+// else (another ServerPlayer). Who has changed dimension is not (ServerPlayer.teleport keeps the object): in vanilla a rocket it
+// left behind goes on where that one is by now, in the dimension it was set off in, and adds to its velocity with every tick.
+// Here it is let go of: a game has nobody else's players.
 u32 Game::attached_to(const Shot& s) const { return s.attached == 0 ? kNone : in_level(ents_.resolve(s.attached)); }
 
 // ...and nobody's rocket is attached to `row` any more (it dies and comes back: Game::respawn).
@@ -153,7 +161,8 @@ void Game::tick_rocket(u32 slot, u32 row) {
     phys::Motion m = motion_of(row);
     phys::World w = phys_world(slot);
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
-    const float turned[2] = {ents_.yaw[row], ents_.pitch[row]};  // yRotO, xRotO
+    float turned[2] = {ents_.yaw[row], ents_.pitch[row]};  // yRotO, xRotO
+    deflect_turn_ = 0.0f;
     const u32 owner = shot_owner(slot);
     if (!s.left_owner) s.left_owner = shot_outside_owner(slot, row, owner, m.vel);  // checkLeftOwner
     if (UNLIKELY(phys::shot_base_tick(w, phys::kRocket, m, movers_[slot].body) == phys::Fate::kGone)) return remove_shot(slot);
@@ -205,6 +214,7 @@ void Game::tick_rocket(u32 slot, u32 row) {
             return;
         }
         ents_.flags[ents_.by_slot(slot)] |= flag::kNeedsSync;
+        turned[0] = turned[0] + deflect_turn_;  // (ProjectileDeflection.REVERSE: who sent it back turned both)
     }
     row = ents_.by_slot(slot);
     // updateRotation: a fifth of the way from how it was turned as the tick began

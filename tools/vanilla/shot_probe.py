@@ -201,6 +201,16 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         summon("pig", 0, 0, 5, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'),
         summon("small_fireball", 0, 0.4, 2, "Motion:[0.0d,0.0d,0.3d]")), run=6)
     step("...and both are taken away", clear)
+    # Whom an arrow does not hurt sends it back - and whoever stands behind that one is hit by it all the same; an enderman, who is
+    # not there any more, has none of it (projectileReceivesSideEffectsOnHit), but burns by one that burned.
+    step("an arrow at a pig that nothing hurts, and another behind it", lambda: (
+        summon("pig", 0, 0, 4, 'NoAI:1b,Invulnerable:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'),
+        summon("pig", 0, 0, 5, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'),
+        summon("arrow", 0, 0.5, 2.5, "Motion:[0.0d,0.0d,3.0d]")), run=4)
+    step("...and they are taken away", clear, run=22)
+    step("a burning arrow at an enderman", lambda: (
+        summon("enderman", 0, 0, 5, "NoAI:1b"), summon("arrow", 0, 1.5, 3, "NoGravity:1b,Fire:200s,Motion:[0.0d,0.0d,1.5d]")), run=4)
+    step("...is taken away with it", lambda: (clear(), lock.console("kill @e[type=enderman]")), run=22)
 
     # ---- whose it is (EntityReference): whoever has the UUID that its tag says, at the time it is asked. (A UUID that no
     # vanilla server has seen: a second entity of one is refused.)
@@ -413,6 +423,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                      lock.console(f"effect give {name_b} minecraft:instant_health 1 9"),
                      lock.console(f"effect give {name_b} minecraft:saturation 1 19"))},
          ticks=40, drawn=True)
+    step("a rocket with flame in it, on the ground", {0: lambda: b.give(36, "kFireworkRocket", 1, ench(flame=1)), 5: lambda: b.use_on(ground)},
+         ticks=12, run=2, drawn=True)
     step("nothing is left of the rockets", lambda: (clear(), [b.give(i, None) for i in (6, 36, 37, 38, 45)]), ticks=10)
 
     # ---- a dispenser two blocks south of B, facing south, with one thing in it, and a block of redstone beside it.

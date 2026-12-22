@@ -333,6 +333,56 @@ TEST(Combat, ACrossbowHoldsWhatItIsLoadedWith) {
     EXPECT_EQ(bow.patch(), as_made.patch());
 }
 
+// A stack of so many bytes of its own (CUSTOM_DATA: {a: [B; ...]}), beside what `stack` has.
+ItemStack weighed(const ItemStack& stack, u32 bytes) {
+    std::vector<u8> tag{10,
+                        7,
+                        0,
+                        1,
+                        'a',
+                        static_cast<u8>(bytes >> 24),
+                        static_cast<u8>(bytes >> 16),
+                        static_cast<u8>(bytes >> 8),
+                        static_cast<u8>(bytes)};
+    tag.resize(tag.size() + bytes, 1);
+    tag.push_back(0);
+    item::PatchBuilder b(stack.patch());
+    b.set(comp::kCustomData, tag);
+    item::PatchId id = 0;
+    EXPECT_EQ(b.build(id), item::Verdict::kOk);
+    return ItemStack(stack.item(), stack.count(), id);
+}
+
+// AbstractArrow.firedFromWeapon: a copy of the weapon - of one whose copies would be more than kFiredBytes for the arrows of one
+// shot, what is asked of it when they hit.
+TEST(Combat, WhatAnArrowKeepsOfItsWeapon) {
+    const ItemStack bow = item::with_damage(enchanted(it::kBow, {{ench::kPower, 5}, {ench::kFlame, 1}}), 7);
+    EXPECT_EQ(bow.enchantment_level(ench::kPower), 5u);
+    EXPECT_EQ(item::damage_value(bow), 7);
+    const ItemStack light = weighed(bow, 1000), heavy = weighed(bow, 1000000);
+    EXPECT_TRUE(item::matches(item::fired_from(light, 3), light));
+    for (const ItemStack& kept : {item::fired_from(light, 17), item::fired_from(heavy, 1), item::fired_from(heavy, 1024)}) {
+        EXPECT_EQ(kept.item(), it::kBow);
+        EXPECT_EQ(kept.enchantment_level(ench::kPower), 5u);
+        EXPECT_EQ(kept.enchantment_level(ench::kFlame), 1u);
+        EXPECT_EQ(item::damage_value(kept), 7);
+        EXPECT_EQ(kept.patch(), bow.patch());  // (nothing else of it)
+    }
+    EXPECT_TRUE(item::fired_from(ItemStack{}, 5).empty());
+}
+
+// INTANGIBLE_PROJECTILE beside so much else that both are more than a stack may hold: no stack, and none that lacks it.
+TEST(Combat, WhatCannotBeMarkedIsNotShotForNothing) {
+    ItemStack arrow(it::kArrow, 1);
+    arrow = weighed(arrow, item::kMaxPatchBytes - 64);
+    EXPECT_TRUE(item::intangible(item::with_intangible(arrow)));
+    u32 most = item::kMaxPatchBytes - 64;
+    while (item::patch_bytes(weighed(ItemStack(it::kArrow, 1), most)) < item::kMaxPatchBytes) ++most;
+    arrow = weighed(ItemStack(it::kArrow, 1), most);
+    ASSERT_EQ(item::patch_bytes(arrow), item::kMaxPatchBytes);
+    EXPECT_TRUE(item::with_intangible(arrow).empty());
+}
+
 // DataComponents.FIREWORKS: a rocket's own - one measure of gunpowder and no star -, a patch's, and none.
 TEST(Combat, WhatIsInAFirework) {
     const item::Fireworks own = item::fireworks_of(ItemStack(it::kFireworkRocket, 1));

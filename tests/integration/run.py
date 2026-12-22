@@ -13177,6 +13177,104 @@ def an_arrow_that_pierces_is_a_tags_and_a_files(srv: Server):
     assert arrow.data[mc.ARROW_DATA["kPierceLevel"]] == (mc.SERIALIZER["kByte"], 3), arrow.data
 
 
+@test(gamemode="survival")
+def whom_an_arrow_does_not_hurt(srv: Server):
+    """AbstractArrow.onHitEntity, of what it did not hurt: it goes back, a tenth as fast - and is not done with its way: whoever else
+    is on it is hit by it, as fast as it is by now (hitTargetsOrDeflectSelf). An enderman, who is elsewhere before it is there,
+    has none of that (Entity.projectileReceivesSideEffectsOnHit): it flies on as it was, and what burned it burns."""
+    a = wet_start(srv)
+    x, y, z = SPAWN[0], SPAWN[1], SPAWN[2] + 4
+    ARROW, STRONG = "@e[type=arrow,limit=1]", f'Health:100f,attributes:[{{id:"minecraft:max_health",base:100d}},{NO_SPEED_ATTRIBUTE}]'
+    first = _mob(a, "kPig", f"summon pig {x + 1.5} {y} {z} {{NoAI:1b,Invulnerable:1b,Tags:[first],{STRONG}}}")
+    second = _mob(a, "kPig", f"summon pig {x + 2.5} {y} {z} {{NoAI:1b,Tags:[second],{STRONG}}}")
+    hits = len(a.damage_events)
+    run_command(a, f"summon arrow {x} {y + 0.5} {z} {{NoGravity:1b,Motion:[3.0d,0.0d,0.0d]}}")
+    step_game(a, 1)
+    assert [e[0] for e in a.damage_events[hits:]] == [second.id] and not of_type(a, "kArrow"), (first.id, second.id, a.damage_events[hits:])
+    # "Mth.ceil(speed * 2.0)", of three tenths of a block a tick and what the air left of it
+    assert _entity_tag(a, "@e[tag=second,limit=1]", "Health") == "99.0f"
+    run_command(a, "kill @e[type=pig]")
+
+    enderman = _mob(a, "kEnderman", f"summon enderman {x + 2} {y} {z} {{NoAI:1b}}")
+    run_command(a, f"summon arrow {x} {y + 1} {z} {{NoGravity:1b,Fire:200s,Motion:[2.0d,0.0d,0.0d]}}")
+    hits = len(a.damage_events)
+    step_game(a, 1)
+    assert float(_entity_tag(a, ARROW, "Motion[0]").rstrip("d")) > 1.9 and float(_entity_tag(a, ARROW, "Pos[0]").rstrip("d")) >= x + 2 - 0.5
+    assert not a.damage_events[hits:] and int(_entity_tag(a, _by_uuid(enderman), "Fire").rstrip("s")) >= 95, a.damage_events[hits:]
+
+
+@test(gamemode="survival")
+def a_shot_of_a_heavy_weapon(srv: Server):
+    """What each arrow keeps of its weapon is a stack of its own, as worn as that was. Here the arrows of a shot whose weapon is more
+    than sixteen kilobytes, once for each, keep its enchantments and its wear alone; and what a bow shoots is paid for, once for
+    each arrow, by who holds it (Game::admit_copy) - who shoots no more of what is heavy than he may copy at once."""
+    a, b, idb, (bx, by, bz), press, let_go, load = _crossbow_range(srv)
+    HOTBAR = 36
+    ONE = "@e[type=arrow,limit=1]"
+
+    def data(n: int) -> dict:
+        return {"kCustomData": b"\x0a\x07\x00\x01a" + struct.pack(">i", n) + b"\x01" * n + b"\x00"}
+
+    def armed(*stacks: tuple) -> None:
+        """Bob's hotbar, from the first slot on, and he is a survivor again."""
+        run_command(a, "kill @e[type=arrow]")
+        run_command(a, "gamemode creative Bob")
+        settle(a, b)
+        for i in range(3):
+            what, n, more = stacks[i] if i < len(stacks) else ("kArrow", 0, {})
+            b.send("set_creative_mode_slot", struct.pack(">h", HOTBAR + i) + mc.item_stack(I[what], n, more))
+        settle(a, b, ticks=6)
+        run_command(a, "gamemode survival Bob")
+        settle(a, b)
+
+    def charged(n: int) -> dict:
+        return {"kChargedProjectiles": varint(n) + (varint(I["kArrow"]) + varint(1) + varint(0) + varint(0)) * n}
+
+    def weapons() -> list:
+        """What the arrows keep of it, each as it is told."""
+        return sorted(_entity_tag(a, _by_uuid(e), "weapon") for e in of_type(a, "kArrow").values())
+
+    # ---- three arrows of a light one: each has all of it.
+    pierces = enchantments(piercing=1)
+    armed(("kCrossbow", 1, charged(3) | pierces | data(1000)))
+    press()
+    settle(a, b, ticks=3)
+    kept = weapons()
+    assert len(kept) == 3 and all("minecraft:custom_data" in w and "minecraft:piercing" in w for w in kept), [w[:200] for w in kept]
+    assert ['"minecraft:damage": 1' in w for w in kept].count(True) == ['"minecraft:damage": 2' in w for w in kept].count(True) == 1
+
+    # ---- a dozen of a heavy one: what it does, and how worn it was.
+    armed(("kCrossbow", 1, charged(12) | pierces | data(500000)))
+    press()
+    settle(a, b, ticks=3)
+    kept = weapons()
+    assert len(kept) == 12 and all("minecraft:custom_data" not in w and "minecraft:piercing" in w for w in kept), [w[:200] for w in kept[:3]]
+    assert {int(m[1]) if (m := re.search(r'"minecraft:damage": (\d+)', w)) else 0 for w in kept} == set(range(12))
+    # ...the crossbow is what it was, but for twelve uses.
+    what, n, more = server_menu(b)[HOTBAR]
+    assert (what, n, more["kDamage"]) == (I["kCrossbow"], 1, 12) and len(more["kCustomData"]) > 500000 and "kChargedProjectiles" not in more
+
+    # ---- a bow that shoots two hundred at once, of arrows of half a megabyte: as many as are sixteen, and no second shot soon.
+    armed(("kBow", 1, enchantments(multishot=100)), ("kArrow", 1, data(500000)), ("kArrow", 1, data(500000)))
+
+    def shoot() -> int:
+        run_command(a, "kill @e[type=arrow]")
+        press()
+        settle(a, b, ticks=8)
+        let_go()
+        settle(a, b, ticks=3)
+        return len(of_type(a, "kArrow"))
+    assert shoot() == (16 << 20) // 500015
+    assert shoot() == 0
+    menu = server_menu(b)
+    assert menu[HOTBAR][2]["kDamage"] == (16 << 20) // 500015 and menu[HOTBAR + 1] is None and menu[HOTBAR + 2][1] == 1
+    # ...nor is a crossbow loaded with three that are more than it can hold: nothing is used up.
+    armed(("kCrossbow", 1, enchantments(multishot=1)), ("kArrow", 5, data(500000)))
+    load()
+    menu = server_menu(b)
+    assert "kChargedProjectiles" not in menu[HOTBAR][2] and menu[HOTBAR + 1][1] == 5
+
+
 def _rocket(tag: str = "", stars: int = 0, flight: int = 1) -> str:
     """A firework rocket's entity tag: with that many stars in it, and what `tag` says."""
     made = ",".join(['{shape:"small_ball",colors:[I;16711680]}'] * stars)
@@ -13297,7 +13395,9 @@ def what_a_firework_does_when_it_goes_off(srv: Server):
     away = math.sqrt(2.0 ** 2 + 0.04 ** 2)
     assert abs(100.0 - left("near") - 9 * math.sqrt((5 - away) / 5)) < 0.01, left("near")
     assert left("hidden") == left("far") == 100.0
-    assert float(_entity_tag(a, "@e[tag=near,limit=1]", "Motion[0]").rstrip("d")) >= 0.0
+    # ...and throws it off, the way from the rocket to it: east, by four tenths of a block (LivingEntity.knockback).
+    thrown = [float(_entity_tag(a, "@e[tag=near,limit=1]", f"Motion[{i}]").rstrip("d")) for i in range(3)]
+    assert abs(thrown[0] - 0.4) < 1e-3 and abs(thrown[2]) < 1e-6, thrown
 
     # ---- out of a crossbow: from the other hand, where the arrows of the pocket wait.
     run_command(a, "kill @e[type=pig]")
@@ -13343,32 +13443,214 @@ def what_a_firework_does_when_it_goes_off(srv: Server):
     assert abs(rocket.pos[0] - (bx + 5.5 - 0.125)) < 0.01, rocket.pos
 
 
+def _gliding_range(srv: Server, worn: int = 0) -> tuple:
+    """_crossbow_range's two, and Bob ten blocks over his place there - near enough for her to hear him - on wings that have worn
+    by `worn`, gliding, five rockets in his hand. Hands back them, where he is, `press()`, and `glide()`: he is there, and
+    glides."""
+    a, b, idb, (bx, by, bz), press, _, _ = _crossbow_range(srv)
+    high = by + 10
+
+    def glide() -> None:
+        b.send("player_loaded")         # (of a level that he has just come into)
+        b.send("move_player_pos_rot", struct.pack(">dddffB", bx, high, bz, -90.0, 0.0, 0))
+        b.send("client_tick_end")
+        settle(a, b)
+        if _entity_tag(a, "Bob", "FallFlying") == "0b":                     # (who does would leave off by it)
+            b.send("player_command", varint(idb) + varint(6) + varint(0))   # START_FALL_FLYING
+            settle(a, b)
+        assert _entity_tag(a, "Bob", "FallFlying") == "1b"
+
+    run_command(a, "gamemode creative Bob")
+    settle(a, b)
+    give_stack(b, 6, "kElytra", {"kDamage": varint(worn)})
+    settle(a, b)
+    run_command(a, "gamemode survival Bob")
+    said_one(a, "give Bob firework_rocket 5")
+    settle(a, b)
+    glide()
+    return a, b, idb, (bx, high, bz), press, glide
+
+
+@test(gamemode="survival")
+def who_holds_a_rocket(srv: Server):
+    """FireworkRocketEntity.tick, attached: two rockets pull twice, each from where the other left him. One with stars in it goes off
+    in the hand of who holds it, who is hurt in full (dealExplosionDamage: five points and two for each star). Wings a point from
+    their end carry nobody (LivingEntity.canGlideUsing: nextDamageWillBreak): the glide ends in the air, the wings are his still,
+    and the rocket pulls no more - it is at his feet."""
+    a, b, idb, (bx, high, bz), press, glide = _gliding_range(srv, worn=429)
+    ATTACHED, HELD = mc.ROCKET_DATA["kAttachedToTarget"], (mc.SERIALIZER["kOptionalUnsignedInt"], idb)
+
+    def tag(rocket, path: str) -> float:
+        return float(_entity_tag(a, _by_uuid(rocket), path).rstrip("d"))
+
+    # ---- two of them.
+    press()
+    settle(a, b, ticks=2)
+    press()
+    settle(a, b, ticks=2)
+    one, two = (e for _, e in sorted(of_type(a, "kFireworkRocket").items()))
+    assert one.data[ATTACHED] == two.data[ATTACHED] == HELD, (one.data, two.data)
+    step_game(a, 1)
+    first, second = tag(one, "Motion[0]"), tag(two, "Motion[0]")
+    assert abs(first - 0.85) < 0.05 and abs(second - (first * 0.5 + 0.85)) < 1e-6, (first, second)
+    assert [tag(one, f"Pos[{i}]") for i in range(3)] == [tag(two, f"Pos[{i}]") for i in range(3)]
+
+    # ---- the wings: they have had forty ticks by now, or have them soon.
+    until(a, lambda _: _entity_tag(a, "Bob", "FallFlying") == "0b", ticks=60)
+    settle(b)
+    assert b.slots[6] == (I["kElytra"], 1, {"kDamage": 431}), b.slots[6]
+    step_game(a, 1)
+    assert tuple(tag(one, f"Pos[{i}]") for i in range(3)) == (bx, high, bz)
+    b.send("player_command", varint(idb) + varint(6) + varint(0))
+    settle(a, b)
+    assert _entity_tag(a, "Bob", "FallFlying") == "0b"
+    press()
+    settle(a, b, ticks=2)
+    assert len(of_type(a, "kFireworkRocket")) == 2 and server_menu(b)[36] == plain("kFireworkRocket", 3)
+    run_command(a, "kill @e[type=firework_rocket]")
+
+    # ---- two stars in his hand.
+    run_command(a, "clear Bob")
+    run_command(a, "gamemode creative Bob")
+    settle(a, b)
+    give(b, 6, I["kElytra"])
+    settle(a, b)
+    run_command(a, "gamemode survival Bob")
+    said_one(a, 'give Bob firework_rocket[fireworks={flight_duration:0,explosions:[{shape:"star"},{shape:"burst"}]}]')
+    settle(a, b)
+    glide()
+    press()
+    settle(a, b, ticks=2)
+    (rocket,) = of_type(a, "kFireworkRocket").values()
+    hits, told = len(a.damage_events), len(b.health_log)
+    step_game(a, 22)            # (ten, and up to eleven)
+    settle(b)
+    assert not of_type(a, "kFireworkRocket")
+    assert [e[:4] for e in a.damage_events[hits:]] == [(idb, mc.DAMAGE_TYPE["minecraft:fireworks"], idb, rocket.id)], a.damage_events[hits:]
+    assert b.health_log[told][0] == 11.0, b.health_log[told:]
+
+
+@test(gamemode="survival")
+def who_held_a_rocket_and_is_gone(srv: Server):
+    """A rocket whose holder dies, and comes back as somebody else, goes off where that one was, in its time; so does one whose
+    holder leaves, and one whose holder is in another dimension (in vanilla that one goes on after him there: a game has nobody
+    else's players)."""
+    a, b, idb, (bx, high, bz), press, glide = _gliding_range(srv)
+
+    def held() -> tuple:
+        """Bob holds one: it, for how long it lives, and where it is."""
+        press()
+        settle(a, b, ticks=2)
+        (rocket,) = of_type(a, "kFireworkRocket").values()
+        step_game(a, 2)
+        return rocket, int(_entity_tag(a, _by_uuid(rocket), "LifeTime")), at(rocket)
+
+    def at(rocket) -> list:
+        return [_entity_tag(a, _by_uuid(rocket), f"Pos[{i}]") for i in range(3)]
+
+    def ends(rocket, lifetime: int, was: list) -> None:
+        """It stays where it was, and goes off in the tick that its time is over."""
+        step_game(a, lifetime - 2)
+        assert at(rocket) == was, (at(rocket), was)
+        mark = len(a.entity_log)
+        step_game(a, 1)
+        assert ("entity_event", rocket.id, 17) in a.entity_log[mark:] and not of_type(a, "kFireworkRocket"), a.entity_log[mark:]
+
+    def sent(dimension: str, at: str) -> None:
+        minded, b.ignore, b.order = b.ignore, set(), []
+        a.send("chat_command", mc.mc_str(f"execute in minecraft:{dimension} run tp Bob {at}"))
+        crossed(b, said=False)
+        b.ignore = minded
+        settle(a, b)
+
+    # ---- in the nether.
+    rocket, lifetime, was = held()
+    sent("the_nether", "8.5 100 8.5")
+    ends(rocket, lifetime, was)
+    sent("overworld", f"{bx} {high} {bz}")
+    glide()
+
+    # ---- dead, and back.
+    rocket, lifetime, was = held()
+    run_command(a, "kill Bob")
+    settle(a, b)
+    minded, b.ignore = b.ignore, set()
+    come_back(b)
+    b.ignore = minded
+    settle(a, b)
+    ends(rocket, lifetime, was)
+
+    # ---- gone.
+    run_command(a, "gamemode creative Bob")
+    settle(a, b)
+    give(b, 6, I["kElytra"])
+    give(b, 36, I["kFireworkRocket"])
+    settle(a, b)
+    glide()
+    rocket, lifetime, was = held()
+    b.close()
+    until(a, lambda _: not of_type(a, "kPlayer"))
+    ends(rocket, lifetime, was)
+
+
+@test(gamemode="survival")
+def a_rocket_is_set_off_somewhere(srv: Server):
+    """The place in the block that a click names is the client's word, and a NaN passes for one (handleUseItemOn: `Math.abs(x) <
+    1.0000001` is asked the other way round). No rocket is made there, none is used up, and the game goes on. A rocket whose
+    stack carries flame burns (Projectile.applyOnProjectileSpawned)."""
+    a, b, idb, (bx, by, bz), press, let_go, load = _crossbow_range(srv)
+    floor, HOTBAR = (int(bx) + 1, int(by) - 1, int(bz)), 36
+    said_one(a, "give Bob firework_rocket 3")
+    settle(a, b)
+    nan = float("nan")
+    for i, cursor in enumerate(((nan, 1.0, 0.5), (0.5, nan, 0.5), (0.5, 1.0, nan), (nan, nan, nan))):
+        click(b, floor, 1, seq=40 + i, cursor=cursor)
+        settle(a, b, ticks=3)
+        step_game(a, 1)
+        assert not of_type(a, "kFireworkRocket") and server_menu(b)[HOTBAR] == plain("kFireworkRocket", 3), cursor
+    click(b, floor, 1, seq=50)
+    settle(a, b, ticks=3)
+    assert len(of_type(a, "kFireworkRocket")) == 1 and server_menu(b)[HOTBAR] == plain("kFireworkRocket", 2)
+    ONE = "@e[type=firework_rocket,limit=1]"
+    assert int(_entity_tag(a, ONE, "Fire").rstrip("s")) <= 0
+    run_command(a, "kill @e[type=firework_rocket]")
+
+    run_command(a, "clear Bob")
+    said_one(a, 'give Bob firework_rocket[enchantments={"minecraft:flame":1}]')
+    settle(a, b)
+    click(b, floor, 1, seq=51)
+    settle(a, b, ticks=3)
+    assert int(_entity_tag(a, ONE, "Fire").rstrip("s")) == 2000         # flame.json: a hundred seconds
+
+
+@test(gamemode="survival")
+def a_rocket_that_is_sent_back(srv: Server):
+    """ProjectileDeflection.REVERSE turns a projectile about - by 170 degrees, and up to twenty more - and with it the way it was
+    turned as its tick began, from which a rocket, whose hit comes before its turn, goes a fifth of the way to where it
+    flies."""
+    a = wet_start(srv)
+    x, y, z = SPAWN[0], SPAWN[1], SPAWN[2] + 4
+    ONE = "@e[type=firework_rocket,limit=1]"
+    run_command(a, f"summon breeze {x + 1.25} {y} {z} {{NoAI:1b}}")
+    run_command(a, f"summon firework_rocket {x} {y + 1} {z} "
+                   + _rocket("ShotAtAngle:1b,LifeTime:100,Rotation:[90f,0f],Motion:[1.5d,0.0d,0.0d]"))
+    step_game(a, 1)
+    assert _entity_tag(a, ONE, "Motion[0]") == "-0.75d", _entity_tag(a, ONE, "Motion[0]")
+    # From 90 + 170 .. 190 to -90, which is 270: within ten degrees of it, less a fifth.
+    yaw = float(_entity_tag(a, ONE, "Rotation[0]").rstrip("f")) % 360
+    assert 262 - 1e-3 <= yaw <= 278 + 1e-3, yaw
+
+
 @test(gamemode="survival")
 def a_rocket_pulls_who_glides(srv: Server):
     """FireworkRocketItem.use: who glides holds on to a rocket - whoever sees it is told whom it is attached to, and his own client
     draws him along by that for as long as it has it. To the server he is as fast as that makes him, which it tells those who see
     him. What he glides with wears by one every twentieth tick, and a wall he flies into hurts by how much of his speed it takes
     (LivingEntity.handleFallFlyingCollisions), and is heard by the others."""
-    a, b, idb, (bx, by, bz), press, let_go, load = _crossbow_range(srv)
+    a, b, idb, (bx, high, bz), press, glide = _gliding_range(srv)
+    by = high - 10
     ATTACHED = mc.ROCKET_DATA["kAttachedToTarget"]
     HOTBAR, S = 36, mc.SOUND
-    high = by + 10          # (near enough for her to hear him)
-
-    def put(x: float, ground: int = 0) -> None:
-        b.send("move_player_pos_rot", struct.pack(">dddffB", x, high, bz, -90.0, 0.0, ground))
-        b.send("client_tick_end")
-
-    run_command(a, "gamemode creative Bob")
-    settle(a, b)
-    give(b, 6, I["kElytra"])
-    settle(a, b)
-    run_command(a, "gamemode survival Bob")
-    said_one(a, "give Bob firework_rocket 5")
-    settle(a, b)
-    put(bx)
-    b.send("player_command", varint(idb) + varint(6) + varint(0))       # START_FALL_FLYING
-    settle(a, b)
-    assert _entity_tag(a, "Bob", "FallFlying") == "1b"
 
     # ---- a click on a block is for himself now, and so the next one, on none: attached, one less, an arm that swings.
     mark = len(a.entity_log)
@@ -13390,12 +13672,16 @@ def a_rocket_pulls_who_glides(srv: Server):
     step_game(a, lifetime - 5)
     assert not of_type(a, "kFireworkRocket")
 
-    # ---- his wings: a point every twentieth tick of his.
-    def worn() -> int:
-        return b.slots[6][2].get("kDamage", 0)
-    before = worn()
-    settle(a, b, ticks=60)
-    assert 2 <= worn() - before <= 5, (before, worn())
+    # ---- his wings: a point every twentieth tick of his - which an effect counts, that lasts a tick less with each of them.
+    said_one(a, "effect give Bob luck 1000")
+
+    def worn_and_left() -> tuple:
+        whole = shown(said_one(a, "data get entity Bob")["with"][-1])
+        return int(re.search(r'"minecraft:damage": (\d+)', whole)[1]), int(re.search(r"duration: (\d+)", whole)[1])
+    worn, left = worn_and_left()
+    settle(a, b, ticks=130)
+    more, less = worn_and_left()
+    assert left - less >= 130 and (left - less) // 20 <= more - worn <= (left - less + 19) // 20, (worn, left, more, less)
 
     # ---- a wall before him: he stands still by his client's word, and flies into it by his speed.
     run_command(a, f"fill {int(bx) + 1} {int(high) - 1} {int(bz) - 1} {int(bx) + 1} {int(high) + 3} {int(bz) + 1} stone")
@@ -27616,6 +27902,11 @@ def _use_on(c: Client, e, item: int | None, hand: int = 0) -> None:
         hold(c, 0)
     c.send("interact", mc.interact(e.id, hand))
     settle(c)
+
+
+def _by_uuid(e) -> str:
+    """An entity that a client has, as a command's selector names it: 8-4-4-4-12."""
+    return "-".join(e.uuid[i:j] for i, j in ((0, 8), (8, 12), (12, 16), (16, 20), (20, 32)))
 
 
 def _entity_tag(a: Client, selector: str, path: str) -> str:

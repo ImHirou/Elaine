@@ -1024,6 +1024,7 @@ class Game {
     bool shot_deflected(u32 slot, u32 target);
     bool shot_may_break(u32 slot);
     void deflect_shot(u32 slot, double power);
+    float deflect_turn_ = 0.0f;  // ...and by how much the last one was turned
     void shot_hit_block(u32 slot, const world::ClipHit& hit);
     bool shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // true: it was deflected
     void thrown_hit(u32 slot);
@@ -1061,6 +1062,8 @@ class Game {
     i32 find_arrows(u32 pi, const ItemStack& weapon) const;
     void release_using(u32 pi);
     void release_bow(u32 pi, u32 hand, i32 held_for);
+    ItemStack ammo_at(u32 pi, i32 at) const;
+    static i32 drawn_at_once(const ItemStack& weapon, const ItemStack& ammo);
     u32 draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemStack>& drawn) const;
     void shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> projectiles, float power, float uncertainty,
                            bool critical, u32 target);
@@ -1072,6 +1075,7 @@ class Game {
     // at once take each other's sounds away - as on a vanilla server. (There one pair is all the dimensions'.)
     bool crossbow_start_heard_ = false, crossbow_mid_heard_ = false;
     u32 make_arrow(u32 type, u32 slot, const ItemStack& weapon, u8 pickup, bool critical);
+    void spawned_of(u32 slot, const ItemStack& stack);
     bool name_after_stack(u32 row, const ItemStack& stack);
     void arrow_hurt(u32 slot, entity::Handle victim);
     void sync_arrow_grid(u32 slot);
@@ -3602,6 +3606,7 @@ class Game {
     void wear_stack(ItemStack& stack, i32 amount);
     const ItemStack& equipment(u32 row, u32 slot) const;
     void wear(u32 row, u32 slot, i32 amount);
+    void wear_to(u32 row, u32 slot, i32 now);
     void set_damage(u32 row, u32 slot, i32 value);
     void show_worn();
     void player_destroy(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& tool);

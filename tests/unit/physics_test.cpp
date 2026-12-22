@@ -1951,6 +1951,32 @@ TEST(Physics, ABodyOfAnotherSizeHasItsOwnEyesAndShallows) {
     EXPECT_EQ(chick.jump_threshold, hen.jump_threshold);
 }
 
+TEST(Physics, WhatIsNowhereIsInNoFluid) {
+    // Entity.updateFluidInteraction asks the cells its box is in - of a box that is no number, or of which one end is as far
+    // off as cells are counted, every cell there would be. (A click's place in its block may be a NaN: Game::use_rocket_on.)
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    dim.set_block(8, -60, 8, state_of("minecraft:water"));
+    dim.update_light();
+    dim.end_tick();
+    phys::Scratch scratch;
+    const auto wet_at = [&](double x, double y, double z) {
+        phys::World world{dim, scratch};
+        phys::Motion m{{x, y, z}, {0, 0, 0}};
+        phys::Body b;
+        EXPECT_EQ(phys::shot_base_tick(world, phys::kRocket, m, b), phys::Fate::kStays);
+        return b.in_water;
+    };
+    EXPECT_TRUE(wet_at(8.5, -60.0, 8.5));
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    for (const double none : {nan, -inf, inf, -3.0e9, 3.0e9}) {
+        EXPECT_FALSE(wet_at(none, -60.0, 8.5)) << none;
+        EXPECT_FALSE(wet_at(8.5, -60.0, none)) << none;
+    }
+    EXPECT_FALSE(wet_at(8.5, nan, 8.5));
+}
+
 TEST(Physics, AChickIsLiftedByWaterItsMotherStandsIn) {
     // LivingEntity.aiStep, of one that wants to jump: "if (inWaterAndHasFluidHeight && (!onGround() || fluidHeight >
     // fluidJumpThreshold)) jumpInLiquid(FluidTags.WATER)" - 0.04 up a tick, of one that floats - and else, on the ground,

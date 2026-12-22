@@ -49,6 +49,28 @@ ItemStack with_intangible(const ItemStack& stack) {
     if (stack.empty()) return made;
     PatchBuilder patch(stack.patch());
     patch.set(component::kIntangibleProjectile, kUnit);
+    return rebuild(made, patch) ? made : ItemStack{};
+}
+
+ItemStack with_damage(const ItemStack& stack, i32 damage) {
+    ItemStack made = stack;
+    if (stack.empty()) return made;
+    u8 bytes[8];  // (put_varint stores eight bytes, whatever the number's length)
+    PatchBuilder patch(stack.patch());
+    patch.set(component::kDamage, {bytes, static_cast<usize>(proto::put_varint(bytes, static_cast<u32>(damage)) - bytes)});
+    rebuild(made, patch);  // (one that has no room for it stays as worn as it was: as Game::set_damage has it)
+    return made;
+}
+
+ItemStack fired_from(const ItemStack& weapon, usize arrows) {
+    if (LIKELY(static_cast<u64>(patch_bytes(weapon)) * arrows <= kFiredBytes)) return weapon;
+    PatchBuilder patch;
+    for (const u32 type : {u32{component::kEnchantments}, u32{component::kDamage}}) {
+        const Patches::Found f = patches().find(weapon.patch(), type);
+        if (f.state == Patches::State::kSet) patch.set(type, f.value);
+        if (f.state == Patches::State::kRemoved) patch.remove(type);
+    }
+    ItemStack made(weapon.item(), weapon.count());
     rebuild(made, patch);
     return made;
 }

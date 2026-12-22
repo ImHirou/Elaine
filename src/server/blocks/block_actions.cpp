@@ -310,7 +310,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
             } else if (held.info().kind == gen::item_kind::kFireworkRocket) {
                 used = use_rocket_on(pi, u, held);  // server/entities/fireworks.cpp
-                if (used != Used::kPass) consume(pi, u.hand);
+                if (used == Used::kSuccess) consume(pi, u.hand);
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);
