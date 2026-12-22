@@ -5,7 +5,7 @@ on ours, and diff.
 
     tools/vanilla/compare.py shot_probe                 # both servers, both recordings, the diff
     tools/vanilla/compare.py shot_probe -k throw        # only that part: fly, whose, throw, bow, crossbow, rocket, dispense,
-                                                        # blocks, splash, clouds, breath
+                                                        # blocks, splash, clouds, breath, trident
     shot_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
     shot_probe.py diff <vanilla.json> <ours.json>
 
@@ -32,6 +32,10 @@ on ours, and diff.
             by how far off who is there is - pigs, zombies, B -, an effect too short to be given; and a bottle o' enchanting.
   clouds    lingering potions and clouds out of a tag, tick by tick: how wide, waiting, of which particle; whom they reach, whose
             doing it is; smaller and sooner gone by it; two over one; at the end of their time; a creeper's.
+  trident   summoned: into a wall, at pigs, a cod and an enderman, with impaling, through water; with loyalty 1 to 3 - of B, who
+            takes it out of the air, of a pig, of nobody who is here, of B as a spectator -; into a dripstone; with channeling, in a
+            thunderstorm; and thrown by B, who picks it up again. And riptide, by how fast it takes B along: out of water, on dry
+            ground, into a pig.
   breath    the dragon's fireball: how it speeds up, the cloud it leaves, about whom; glass bottles filled of a cloud that is a
             dragon's, and with water; mud.
 
@@ -76,7 +80,7 @@ from mcproto import varint  # noqa: E402
 MOVES = {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "set_entity_motion",
          "teleport_entity", "rotate_head"}
 LOGGED = MOVES | {"add_entity", "remove_entities", "set_entity_data", "entity_event", "take_item_entity", "swing_animation",
-                  "damage_event", "hurt_animation", "sound", "level_event", "cooldown", "set_health", "player_position",
+                  "damage_event", "hurt_animation", "sound", "level_event", "cooldown", "set_health", "player_position", "sound_entity",
                   "container_set_slot", "container_set_content", "game_event", "update_mob_effect", "remove_mob_effect",
                   "block_update", "section_blocks_update", "disconnect", "projectile_power", "level_particles"}
 # The entities a recording is about, by type: what flies, who throws, and what is hit.
@@ -85,9 +89,9 @@ KINDS = {mc.ENTITY_TYPE[k]: label for k, label in (
     ("kPig", "pig"), ("kItem", "item"), ("kPlayer", "player"), ("kTnt", "tnt"), ("kSmallFireball", "fireball"),
     ("kSplashPotion", "splash"), ("kLingeringPotion", "lingering"), ("kExperienceBottle", "bottle"), ("kDragonFireball", "dragonball"),
     ("kAreaEffectCloud", "cloud"), ("kZombie", "zombie"), ("kBlaze", "blaze"), ("kSnowGolem", "golem"),
-    ("kFireworkRocket", "rocket"))}
+    ("kFireworkRocket", "rocket"), ("kTrident", "trident"), ("kCod", "cod"))}
 # Who is hit: how healthy a new one of the kind is, which is not said of it by ours.
-LIVE = {"pig": 10.0, "zombie": 20.0, "blaze": 20.0, "golem": 4.0}
+LIVE = {"pig": 10.0, "zombie": 20.0, "blaze": 20.0, "golem": 4.0, "cod": 3.0}
 ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
 EAST = -90.0    # the yaw of who looks east
 
@@ -678,6 +682,88 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("all of it is taken away", lambda: (clear(), put(1, 0, 2, "air"), lock.console("kill @e[type=ender_dragon]"), lock.console("kill @e[type=item]"),
                                             lock.console(f"gamemode creative {name_b}")), ticks=10, run=2)
 
+    # ---- a trident: summoned with what it flies by, nothing of it is drawn but how it is turned as it falls off what it hit.
+    section[0] = "trident"
+    at_a_wall = "Motion:[0.0d,0.0d,1.0d]"
+
+    def trident(dx: float, dy: float, dz: float, more: str = at_a_wall, **levels) -> None:
+        holds = ",".join(f'"minecraft:{k}":{v}' for k, v in levels.items())
+        summon("trident", dx, dy, dz, f'{more},item:{{id:"minecraft:trident",count:1,components:{{"minecraft:enchantments":{{{holds}}}}}}}')
+
+    strong = 'NoAI:1b,Health:100f,attributes:[{id:"minecraft:movement_speed",base:0d},{id:"minecraft:max_health",base:100d}]'
+    step("B stands where it stood, with nothing", lambda: (
+        b.move(dx=home[0] - b.pos[0], dy=home[1] - b.pos[1], dz=home[2] - b.pos[2]), [b.give(i, None) for i in (*range(36, 45), 45)], b.select(0),
+        b.look(EAST, 0.0), clear(), lock.console("time set 6000"), lock.console("difficulty easy"),
+        lock.console(f"fill {block(-1, 0, 6)} {block(1, 3, 6)} minecraft:stone")), ticks=12, run=24)
+    step("...and is a survivor", lambda: lock.console(f"gamemode survival {name_b}"), ticks=10)
+    step("a trident into a wall", lambda: trident(0, 1.5, 2.25), run=6)
+    step("...where it stays: nothing draws it back", run=40)
+    step("a pig: eight points, and it falls down before it; the one behind has nothing", lambda: (
+        clear(), summon("pig", 0, 0, 4, strong), summon("pig", 0, 0, 5.2, strong), trident(0, 0.5, 2.25)), run=12, drawn=True)
+    step("...impaling is nothing to a pig", lambda: (
+        clear(), summon("pig", 0, 0, 4, strong), trident(0, 0.5, 2.25, impaling=5)), run=4, drawn=True)
+    step("...it is to a cod", lambda: (clear(), summon("cod", 0, 0, 4, strong), trident(0, 0.2, 2.25, impaling=5)), run=4, drawn=True)
+    step("one that has hit before hits nobody", lambda: (
+        clear(), summon("pig", 0, 0, 4, strong), trident(0, 0.5, 2.25, at_a_wall + ",DealtDamage:1b")), run=6)
+    step("an enderman: past it", lambda: (
+        clear(), summon("enderman", 0, 0, 4, "NoAI:1b"), trident(0, 1.5, 2.25, at_a_wall + ",NoGravity:1b")), run=3)
+    step("...is taken away with it", lambda: (clear(), lock.console("kill @e[type=enderman]")), run=22)
+    # (A tank of glass: in it a trident goes nearly as in the air.)
+    step("a tank of water", lambda: (lock.console(f"fill {block(3, 0, 2)} {block(5, 4, 10)} minecraft:glass"),
+                                     lock.console(f"fill {block(4, 1, 3)} {block(4, 3, 9)} minecraft:water")), run=10)
+    step("...a trident through it", lambda: trident(4, 3.5, 3.5, "Motion:[0.0d,0.0d,0.6d]"), run=5)
+    step("...an arrow, which it stops", lambda: (clear(), summon("arrow", 4, 3.5, 3.5, "Motion:[0.0d,0.0d,0.6d]")), run=5)
+    step("the tank is taken away", lambda: (clear(), lock.console(f"fill {block(3, 0, 2)} {block(5, 4, 10)} minecraft:air")), run=4)
+    # Whose it is, it comes back to - out of the wall, by its own way.
+    for level in (1, 2, 3):
+        step(f"loyalty {level}, B's: into the wall, and five ticks in it", lambda: (
+            clear(), trident(0, 1.5, 2.25, f"{at_a_wall},pickup:1b,Owner:{HIS},LeftOwner:1b", loyalty=level)), run=9)
+        step(f"...{level}: on its way", run=4)
+        step(f"...{level}: a little on", run=3)
+        step(f"...{level}: B has it", run=40)
+        step(f"...{level}: and it is taken from B", lambda: b.give(36, None), ticks=8)
+    step("loyalty that is nobody's to pick up: B takes it out of the air all the same", lambda: (
+        trident(0, 1.5, 2.25, f"{at_a_wall},pickup:0b,Owner:{HIS},LeftOwner:1b", loyalty=3)), run=40)
+    step("one of nobody who is here waits in the wall", lambda: (
+        b.give(36, None), trident(0, 1.5, 2.25, f"{at_a_wall},pickup:1b,Owner:{uuid('nobody at all')},LeftOwner:1b", loyalty=3)), run=30)
+    step("one of a pig's: gone when it is there", lambda: (
+        clear(), summon("pig", -4, 0, 1, f"{strong},UUID:{SOW}"),
+        trident(0, 1.5, 2.25, f"{at_a_wall},pickup:1b,Owner:{SOW},LeftOwner:1b", loyalty=2)), run=40)
+    step("one of B's, who is a spectator by then: it falls as the item", lambda: (
+        clear(), lock.console(f"gamemode spectator {name_b}"),
+        trident(0, 1.5, 2.25, f"{at_a_wall},pickup:1b,Owner:{HIS},LeftOwner:1b", loyalty=3)), run=12, drawn=True)
+    step("B is a survivor again", lambda: (clear(), lock.console("kill @e[type=item]"), lock.console(f"gamemode survival {name_b}")), ticks=10, run=2)
+    # Blocks.
+    step("a stalagmite: an arrow does nothing to it, nor a trident that is slow", lambda: (
+        put(-4, 0, 6, "pointed_dripstone[vertical_direction=up]"), summon("arrow", -4, 0.3, 4.25, at_a_wall),
+        trident(-4, 0.3, 4.75, "NoGravity:1b,Motion:[0.0d,0.0d,0.5d]")), run=5)
+    step("...a fast one breaks it", lambda: (clear(), trident(-4, 0.3, 4.25)), run=3)
+    step("a thunderstorm", lambda: (clear(), lock.console("kill @e[type=item]"), lock.console("weather thunder 1d")), run=110)
+    step("channeling, into a lightning rod", lambda: (put(-4, 0, 6, "lightning_rod"), trident(-4, 0.4, 4.25, channeling=1)), run=3)
+    step("...into stone: nothing", lambda: (clear(), put(-4, 0, 6, "stone"), trident(-4, 0.4, 4.25, channeling=1)), run=3)
+    step("...the storm is over", lambda: (clear(), put(-4, 0, 6, "air"), lock.console("weather clear 1d"),
+                                          lock.console("kill @e[type=lightning_bolt]")), run=110)
+    # Thrown by B: how it leaves is drawn.
+    let_go = lambda: b.action(RELEASE_USE)      # noqa: E731
+    step("B has a trident", lambda: (b.give(36, "kTrident", 1), b.look(0.0, 0.0)), ticks=10)
+    step("...let go of at once: it has it still", {0: b.use, 1: let_go}, ticks=8)
+    step("...held up, and thrown at the wall", {0: b.use, 26: let_go}, ticks=32, drawn=True)
+    step("...it is in it", run=16, drawn=True)
+    step("B goes there, and has it", lambda: b.move(dz=2.0), ticks=4, drawn=True)
+    step("...a little on", lambda: b.move(dz=2.0), ticks=6, drawn=True)
+    step("one use before its end: not held up", {0: lambda: (b.move(dz=-2.0), b.give(36, "kTrident", 1, {"kDamage": varint(249)})), 1: lambda: b.move(dz=-2.0),
+                                                 3: b.use, 28: let_go}, ticks=32)
+    # Riptide: how fast it takes B along is what A is told (set_entity_motion), and that it spins.
+    step("riptide on dry ground: not held up", {0: lambda: b.give(36, "kTrident", 1, ench(riptide=1)), 3: b.use, 28: let_go}, ticks=32)
+    for level in (1, 2, 3):
+        step(f"riptide {level} in water, B looking east and up", {
+            0: lambda: (put(0, 0, 0, "water"), b.give(36, "kTrident", 1, ench(riptide=level)), b.look(EAST, -20.0)), 5: b.use, 31: let_go}, ticks=60)
+    step("...into a pig: B is thrown back", {
+        0: lambda: (summon("pig", 1.5, 1, 0, strong + ",NoGravity:1b"), b.look(EAST, 0.0)), 25: b.use, 51: let_go}, ticks=60)
+    step("all of it is taken away", lambda: (
+        clear(), put(0, 0, 0, "air"), b.give(36, None), lock.console(f"fill {block(-1, 0, 6)} {block(1, 3, 6)} minecraft:air"),
+        lock.console("difficulty normal"), lock.console(f"gamemode creative {name_b}")), ticks=10, run=2)
+
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
     lock.close()
@@ -797,6 +883,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     touched.add(eid)
                 if name == "entity_event":
                     happened.append((name, f"{names.get(eid, eid)} {seen.entity_log[-1][2]}"))
+                elif st["part"] == "trident" and names[eid] == "B" and name == "set_entity_motion":
+                    happened.append((name, f"B {seen.entity_log[-1][2]}"))
+                elif st["part"] == "trident" and names[eid] == "B" and name == "set_entity_data":     # (it holds one up; it spins)
+                    told = {k: v for k, v in seen.entity_log[-1][2].items() if k in (mc.DATA["kLivingEntityFlags"], mc.DATA["kPose"])}
+                    if told:
+                        happened.append((name, f"B {_data(told)}"))
                 elif name == "take_item_entity":
                     collector = seen.entity_log[-1][2][0]
                     happened.append((name, f"{names[eid]} -> {names.get(collector, collector)}"))
@@ -828,6 +920,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     event.startswith(("block.", "entity.item.pickup", "entity.tnt", "item.crossbow.loading_start",
                                       "item.crossbow.loading_middle", "item.crossbow.quick")) and not event.startswith("block.amethyst"))
                 happened.append((name, f"{event} source {source} volume {volume:g}" + (f" pitch {pitch:g}" if fixed else "")))
+            elif name == "sound_entity":     # (what is thrown is heard where it is by now: Level.playSound(null, entity, ...))
+                holder, source, eid = r.varint(), r.varint(), r.varint()
+                if eid in names:
+                    happened.append((name, f"{sounds.get(holder - 1, str(holder - 1))} of {names[eid]} source {source} volume {r.f32():g} pitch {r.f32():g}"))
             elif name == "damage_event":
                 eid, kind, cause, direct = r.varint(), r.varint(), r.varint() - 1, r.varint() - 1
                 if eid in names:
