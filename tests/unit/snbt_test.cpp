@@ -9,10 +9,14 @@
 // tools/vanilla/command_probe.py - the cases here pin what was seen there.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <limits>
+#include <map>
+#include <random>
 #include <string>
 #include <vector>
 
+#include "base/each_once.hpp"
 #include "base/java_number.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
@@ -256,6 +260,31 @@ TEST(Snbt, Limits) {
 
 // ---------------------------------------------------------------------------- printing
 
+// A hundred and fifty thousand keys: each was looked for among all before it, ten thousand million steps.
+TEST(Snbt, ACompoundOfManyKeys) {
+    constexpr u32 kMany = 150000;
+    std::string text = "{";
+    for (u32 k = 0; k < kMany; ++k) text += "k" + std::to_string(k) + ":" + std::to_string(k) + ",";
+    const Loaded tag(text + "k7:-1,k149999:-2}");
+    EXPECT_EQ(tag.root().size(), kMany);
+    // (ImmutableMap.Builder.buildKeepingLast: the place of the first, the value of the last.)
+    u32 at = 0;
+    for (const Tag e : tag.root().entries()) {
+        if (at == 7) {
+            EXPECT_EQ(e.name(), "k7");
+            EXPECT_EQ(e.as_int(), -1);
+        }
+        ++at;
+    }
+    EXPECT_EQ(tag.root().get("k8").as_int(), 8);
+    EXPECT_EQ(tag.root().get("k149999").as_int(), -2);
+    // ...and one of seventeen, where the index begins.
+    const std::string seventeen = "{a:0,b:1,c:2,d:3,e:4,f:5,g:6,h:7,i:8,j:9,k:10,l:11,m:12,n:13,o:14,p:15,q:16";
+    EXPECT_EQ(Loaded(seventeen + ",a:20,q:21,r:22,r:23}").root().size(), 18u);
+    EXPECT_EQ(Loaded(seventeen + ",a:20,q:21,r:22,r:23}").bytes,
+              read("{a:20,b:1,c:2,d:3,e:4,f:5,g:6,h:7,i:8,j:9,k:10,l:11,m:12,n:13,o:14,p:15,q:21,r:23}"));
+}
+
 TEST(Snbt, Prints) {
     EXPECT_EQ(printed("{b:1b,a:2s,c:3,d:4L,e:1.5f,f:2.5d}"), "{a:2s,b:1b,c:3,d:4L,e:1.5f,f:2.5d}");
     EXPECT_EQ(printed("[B;1,2]"), "[B;1B,2B]");
@@ -383,6 +412,171 @@ TEST(NbtOps, MapOrder) {
     for (const Tag t : order) names += std::string(t.name()) + " ";
     // Buckets: p=112&15=0, a=97&15=1, q=1, b=2, "ab": hash 3105, spread 3105^0=3105, &15 = 1.
     EXPECT_EQ(names, "p a q ab b ");
+}
+
+// ---------------------------------------------------------------------------- many names
+
+namespace {
+
+// A compound of these names in this order, each with an int. (By hand: type 3, the name, four bytes.)
+Bytes ints(const std::vector<std::pair<std::string, i32>>& entries) {
+    Bytes out{10};
+    for (const auto& [name, value] : entries) {
+        const Bytes e = i(name, static_cast<u32>(value));
+        out.insert(out.end(), e.begin(), e.end());
+    }
+    out.push_back(0);
+    return out;
+}
+// `n` names no two of which are alike, from the `first` on.
+Bytes many(u32 first, u32 n) {
+    std::vector<std::pair<std::string, i32>> entries;
+    for (u32 k = first; k < first + n; ++k) entries.emplace_back("n" + std::to_string(k), static_cast<i32>(k));
+    return ints(entries);
+}
+
+}  // namespace
+
+// Of a name that comes twice a map keeps the place of the first entry and the value of the last - of a few entries, which are
+// walked, and of many, which are not.
+TEST(NbtOps, ByName) {
+    for (const u32 more : {0u, 13u, 14u, 200u}) {  // (three and thirteen are walked, three and fourteen are sorted)
+        std::vector<std::pair<std::string, i32>> entries = {{"a", 1}, {"b", 2}, {"a", 3}};
+        for (u32 k = 0; k < more; ++k) entries.emplace_back("n" + std::to_string(k), static_cast<i32>(k));
+        const Loaded tag(ints(entries));
+        const nbt::ByName names(tag.root());
+        EXPECT_EQ(names.count(), 2 + more);
+        EXPECT_EQ(names.get("a").as_int(), 3);
+        EXPECT_EQ(names.first("a").as_int(), 1);
+        EXPECT_EQ(names.get("b").at, names.first("b").at);
+        for (const std::string_view none : {"", "0", "aa", "n", "z"}) EXPECT_FALSE(names.get(none) || names.first(none)) << none;
+        for (const Tag e : tag.root().entries()) {
+            EXPECT_EQ(names.kept(e), e.name() != "a" || e.as_int() == 3);
+            EXPECT_EQ(names.get(e.name()).at, tag.root().get(e.name()).at);
+        }
+        const nbt::ByName few(tag.root(), 1);  // asked for one name it is walked, however large
+        EXPECT_EQ(few.get("a").as_int(), 3);
+    }
+    const Loaded five("5");  // what is no compound has no names
+    EXPECT_EQ(nbt::ByName(five.root()).count(), 0u);
+    EXPECT_FALSE(nbt::ByName(five.root()).get("a") || nbt::ByName(five.root()).first("a"));
+}
+
+// Two compounds of names that repeat, of every size about the one from which they are sorted: what comes of them is what comes of
+// the two maps they stand for.
+TEST(NbtOps, CompoundsAreMaps) {
+    std::mt19937 rng(26);
+    for (u32 round = 0; round < 400; ++round) {
+        const u32 n = 1 + rng() % (round % 4 == 0 ? 300 : 24);
+        const auto some = [&] {
+            std::vector<std::pair<std::string, i32>> entries;
+            for (u32 k = 0; k < n; ++k) entries.emplace_back("n" + std::to_string(rng() % n), static_cast<i32>(rng() % 2));
+            return entries;
+        };
+        const auto a = some(), b = round % 3 == 0 ? a : some();
+        const auto map_of = [](const std::vector<std::pair<std::string, i32>>& entries) {
+            std::map<std::string, i32> m;
+            for (const auto& [name, value] : entries) m[name] = value;
+            return m;
+        };
+        const std::map<std::string, i32> x = map_of(a), y = map_of(b);
+        const Loaded ta(ints(a)), tb(ints(b));
+        EXPECT_EQ(nbt::equal(ta.root(), tb.root()), x == y);
+        EXPECT_EQ(nbt::matches(ta.root(), tb.root(), true), std::all_of(x.begin(), x.end(), [&](const auto& e) {
+                      const auto other = y.find(e.first);
+                      return other != y.end() && other->second == e.second;
+                  }));
+        base::ByteBuf out;
+        *out.reserve(1) = 10;
+        out.len = 1;
+        nbt::merge(ta.root(), tb.root(), out);
+        const Loaded merged(Bytes(out.data, out.data + out.len));
+        std::map<std::string, i32> both = x, seen;
+        for (const auto& [name, value] : y) both[name] = value;
+        for (const Tag e : merged.root().entries()) seen[std::string(e.name())] = e.as_int();
+        EXPECT_EQ(seen, both);
+        EXPECT_EQ(merged.root().size(), both.size());  // each name once
+        // HashMap: put in this order, then bucket by bucket, those of a bucket as they came.
+        std::vector<std::pair<std::string, i32>> put;
+        for (const auto& [name, value] : a) {
+            const auto same = std::find_if(put.begin(), put.end(), [&](const auto& e) { return e.first == name; });
+            if (same != put.end())
+                same->second = value;
+            else
+                put.emplace_back(name, value);
+        }
+        u32 buckets = 16;
+        while (put.size() * 4 > buckets * 3) buckets *= 2;
+        const auto bucket = [&](const std::string& name) {
+            u32 h = 0;
+            for (const char c : name) h = 31 * h + static_cast<u8>(c);
+            return (h ^ h >> 16) % buckets;
+        };
+        std::stable_sort(put.begin(), put.end(), [&](const auto& p, const auto& q) { return bucket(p.first) < bucket(q.first); });
+        std::vector<Tag> order;
+        nbt::map_order(ta.root(), order);
+        ASSERT_EQ(order.size(), put.size());
+        for (usize k = 0; k < put.size(); ++k) {
+            EXPECT_EQ(order[k].name(), put[k].first);
+            EXPECT_EQ(order[k].as_int(), put[k].second);
+        }
+    }
+}
+
+// Each of these asked the whole compound for every one of its names: of a hundred thousand, ten thousand million steps a walk.
+TEST(NbtOps, CompoundsOfManyNames) {
+    constexpr u32 kMany = 100000;
+    const Loaded a(many(0, kMany)), same(many(0, kMany)), shifted(many(kMany / 2, kMany));
+    EXPECT_TRUE(nbt::equal(a.root(), same.root()));
+    EXPECT_FALSE(nbt::equal(a.root(), shifted.root()));
+    EXPECT_TRUE(nbt::matches(a.root(), same.root(), true));
+    EXPECT_FALSE(nbt::matches(shifted.root(), a.root(), true));
+    base::ByteBuf out;
+    *out.reserve(1) = 10;
+    out.len = 1;
+    nbt::merge(a.root(), shifted.root(), out);
+    const Loaded merged(Bytes(out.data, out.data + out.len));
+    EXPECT_EQ(merged.root().size(), kMany + kMany / 2);
+    std::vector<Tag> order;
+    nbt::map_order(a.root(), order);
+    EXPECT_EQ(order.size(), kMany);
+    // One name as many times: one entry, the last.
+    const Loaded one(ints(std::vector<std::pair<std::string, i32>>(kMany, {"n", 5})));
+    order.clear();
+    nbt::map_order(one.root(), order);
+    ASSERT_EQ(order.size(), 1u);
+    EXPECT_EQ(order[0].at, one.root().get("n").at);
+    out.clear();
+    nbt::write_map_order(one.root(), out);
+    EXPECT_EQ(Bytes(out.data, out.data + out.len), i("n", 5) + Bytes{0});
+}
+
+// base::each_once: a list read as a LinkedHashSet - what a vault keeps of whom it rewarded, an entity of its tags.
+TEST(EachOnce, KeepsTheFirstOfEach) {
+    const auto once = [](std::vector<u32> v) {
+        base::each_once(v);
+        return v;
+    };
+    EXPECT_EQ(once({}), std::vector<u32>{});
+    EXPECT_EQ(once({3}), std::vector<u32>{3});
+    EXPECT_EQ(once({3, 1, 3, 2, 1, 1}), (std::vector<u32>{3, 1, 2}));
+    std::mt19937 rng(7);
+    for (u32 round = 0; round < 200; ++round) {
+        std::vector<u32> v(rng() % 40), want;
+        for (u32& x : v) x = rng() % 20;
+        for (const u32 x : v)
+            if (std::find(want.begin(), want.end(), x) == want.end()) want.push_back(x);
+        EXPECT_EQ(once(v), want);
+    }
+    std::vector<std::string> names = {"b", "a", "b", "", "a", ""};
+    base::each_once(names);
+    EXPECT_EQ(names, (std::vector<std::string>{"b", "a", ""}));
+    // Two hundred thousand, each looked for among those before it: twenty thousand million steps.
+    std::vector<u32> many(200000);
+    for (u32 k = 0; k < many.size(); ++k) many[k] = k * 7919u % 150000u;
+    base::each_once(many);
+    EXPECT_EQ(many.size(), 150000u);
+    EXPECT_EQ(many[1], 7919u);
 }
 
 // ---------------------------------------------------------------------------- paths

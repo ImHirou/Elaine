@@ -234,10 +234,13 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name);
 // behind their types without a length, the types that are taken away.
 Verdict patch_wire_from(Tag components, Out& out) {
     if (components.type != nbt::kCompound) return kBad;
+    if (patch_depth == kMaxPatchDepth && components.size() != 0) return kNotRead;  // (as t_patch of components.cpp)
+    const InPatch deeper;
     Patches::Slot slot[component::kCount] = {};
     base::ByteBuf values;
+    const nbt::ByName names(components);
     for (const Tag e : components.entries()) {
-        if (components.get(e.name()).at != e.at) continue;  // a name twice: the last one counts
+        if (!names.kept(e)) continue;  // a name twice: the last one counts
         const std::string key = nbt::to_utf8(e.name());
         const bool removed = key.starts_with('!');
         const u32 type = find_component(std::string_view(key).substr(removed));
@@ -552,8 +555,9 @@ Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
         case component::kMapDecorations: {  // a map of any names to {type, x, z, rotation}
             if (t.type != nbt::kCompound) return kBad;
             w.root(nbt::kCompound);
+            const nbt::ByName marks(t);
             for (const Tag e : t.entries()) {
-                if (t.get(e.name()).at != e.at) continue;
+                if (!marks.kept(e)) continue;
                 u32 kind;
                 const Tag x = e.get("x"), z = e.get("z"), rotation = e.get("rotation");
                 if (e.type != nbt::kCompound || !as_entry(e.get("type"), sreg::kMapDecorationTypeNames, kind) || !x.numeric() ||
@@ -572,8 +576,9 @@ Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
         case component::kDebugStickState: {  // a map of blocks to the name of one of their properties
             if (t.type != nbt::kCompound) return kBad;
             w.root(nbt::kCompound);
+            const nbt::ByName blocks(t);
             for (const Tag e : t.entries()) {
-                if (t.get(e.name()).at != e.at) continue;
+                if (!blocks.kept(e)) continue;
                 std::string block, property;
                 proto::Identifier id;
                 const std::string key = nbt::to_utf8(e.name());  // (the identifier is views into it)
@@ -642,8 +647,9 @@ Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
                 if (components.type != nbt::kCompound) return kBad;
                 bool any = false;
                 base::ByteBuf value;
+                const nbt::ByName names(components);
                 for (const Tag e : components.entries()) {
-                    if (components.get(e.name()).at != e.at) continue;
+                    if (!names.kept(e)) continue;
                     const std::string key = nbt::to_utf8(e.name());
                     const u32 of = find_component(key);
                     if (of == kNoComponent || transient(of)) return kBad;
@@ -1662,10 +1668,17 @@ bool transient(u32 type) {
 
 Verdict tag_component(u32 type, Tag t, base::ByteBuf& out) {
     if (!t) return kBad;
+    // A lock names components, of which one may be a lock. Vanilla follows them as deep as NBT nests; each is written into the
+    // one around it here, so that a lock in more than seven others is not read.
+    constexpr u32 kMaxLocks = 8;
+    thread_local u32 depth = 0;
+    if (depth == kMaxLocks) return kNotRead;
     base::ByteBuf built;
     nbt::Writer w(built);
-    if (const Verdict v = tag_component_built(type, t, w); v != kOk) return v;
-    return finish_tag(built, out);
+    ++depth;
+    const Verdict v = tag_component_built(type, t, w);
+    --depth;
+    return v == kOk ? finish_tag(built, out) : v;
 }
 
 std::string_view component_name(u32 type) { return component::kNames[type]; }
@@ -1698,7 +1711,7 @@ Verdict value_from_nbt(u32 type, Tag value, base::ByteBuf& out) {
     base::ByteBuf raw;
     Out to_raw{raw};
     if (const Verdict v = from(type, value, to_raw); v != kOk) return v;
-    return check_value(type, {raw.data, raw.len}, out);
+    return check_value(type, {raw.data, raw.len}, out, Known::kTexts);
 }
 
 void value_to_nbt(u32 type, std::span<const u8> value, nbt::Writer& w, std::string_view name) {
@@ -1759,10 +1772,12 @@ u32 hash_string(std::string_view mutf8) {
 
 u32 hash_payload(u8 type, const u8*& p, bool passed);
 
-// A compound from its first entry on. HashOps.hashMap: the entries in the order of their hashes,
-// key first, as unsigned numbers (HashCode.padToLong) - whatever order they were written in.
-u32 hash_compound(const u8*& p, bool passed) {
+// A compound from its first entry on - or from its second, whose hash and whose name's are `first`. HashOps.hashMap: the
+// entries in the order of their hashes, key first, as unsigned numbers (HashCode.padToLong) - whatever order they were written
+// in.
+u32 hash_compound(const u8*& p, bool passed, const std::pair<u32, u32>* first = nullptr) {
     std::vector<std::pair<u32, u32>> entries;
+    if (first) entries.push_back(*first);
     while (const u8 type = *p++) {
         const u16 len = load_be16(p);
         const u32 key = hash_string({reinterpret_cast<const char*>(p + 2), len});
@@ -1829,14 +1844,16 @@ u32 hash_payload(u8 type, const u8*& p, bool passed) {
                     const u8 own = *p++;
                     h.le32(hash_payload(own, p, passed));
                 } else if (of == nbt::kCompound && p[0] != nbt::kEnd && load_be16(p + 1) == 0) {
-                    // ListTag: {"": x} is how x travels in a list of compounds, and is x again once read.
-                    const u8* q = p + 3;
-                    const u32 inner = hash_payload(p[0], q, passed);
-                    if (*q == nbt::kEnd) {
-                        p = q + 1;
-                        h.le32(inner);
+                    // ListTag: {"": x} is how x travels in a list of compounds, and is x again once read. (What else begins with
+                    // an entry named "" is a compound that has one, already hashed: a list in it may hold another such.)
+                    const u8 own = p[0];
+                    p += 3;
+                    const std::pair<u32, u32> inner(hash_string({}), hash_payload(own, p, passed));
+                    if (*p == nbt::kEnd) {
+                        ++p;
+                        h.le32(inner.second);
                     } else {
-                        h.le32(hash_compound(p, passed));
+                        h.le32(hash_compound(p, passed, &inner));
                     }
                 } else {
                     h.le32(hash_payload(of, p, passed));
@@ -1923,8 +1940,9 @@ Verdict patch_from_nbt(Tag components, PatchId& out, bool partial) {
     PatchBuilder patch;
     base::ByteBuf value;
     Verdict verdict = kOk;
+    const nbt::ByName names(components);
     for (const Tag e : components.entries()) {
-        if (components.get(e.name()).at != e.at) continue;  // a name twice: the last one counts
+        if (!names.kept(e)) continue;  // a name twice: the last one counts
         // DataComponentPatch.PatchKey.CODEC: "type", or "!type" for one that is taken away.
         std::string key = nbt::to_utf8(e.name());
         const bool removed = key.starts_with('!');

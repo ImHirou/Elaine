@@ -1267,6 +1267,157 @@ TEST(ComponentCodec, StacksInStacksAndTheRestOfTheData) {
     EXPECT_EQ(item::patches().live(), held);
 }
 
+namespace {
+
+// What `value` (SNBT) is as the component `type`, as a stack holds it; and that read once more as a client's bytes.
+Verdict stored(u32 type, std::string_view snbt, Bytes& wire) {
+    base::ByteBuf tag, out;
+    nbt::SnbtError why;
+    EXPECT_TRUE(nbt::read_snbt_fully(snbt, tag, why)) << why.key;
+    nbt::Doc doc;
+    EXPECT_EQ(doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    const Verdict v = item::value_from_nbt(type, doc.root(), out);
+    wire.assign(out.data, out.data + (v == Verdict::kOk ? out.len : 0));
+    return v;
+}
+// `inner` in so many locks, each the one component that the lock around it asks for.
+std::string locks(u32 depth, std::string inner) {
+    for (u32 k = 0; k < depth; ++k) inner = "{components:{lock:" + inner + "}}";
+    return inner;
+}
+// ...in so many boxes, as what the outermost holds: stacks in stacks, whose patches lie in one another.
+std::string boxes(u32 depth, std::string inner) {
+    for (u32 k = 0; k < depth; ++k) inner = "[{slot:0,item:{id:shulker_box,components:{container:" + inner + "}}}]";
+    return inner;
+}
+// ...in so many names, each that of the item the text around it shows.
+std::string names(u32 depth, std::string inner) {
+    for (u32 k = 0; k < depth; ++k)
+        inner = "{text:a,hover_event:{action:show_item,id:stone,components:{custom_name:" + inner + "}}}";
+    return inner;
+}
+
+}  // namespace
+
+// A value that holds values was read, and what came of it read again, at every level: what lies in seven others two to the
+// seventh times - and a map's marks each looked for among all of them.
+TEST(ComponentCodec, WhatLiesDeepIsReadOnce) {
+    constexpr u32 kMarks = 3000;  // (some four thousand fit the two mebibytes a client's tag may weigh)
+    std::string marks = "{";
+    for (u32 k = 0; k < kMarks; ++k)
+        marks += "m" + std::to_string(k) + ":{type:red_x,x:1,z:" + std::to_string(k) + ",rotation:90},";
+    marks.back() = '}';
+    Bytes wire, again;
+    ASSERT_EQ(stored(comp::kLock, locks(6, "{components:{map_decorations:" + marks + "}}"), wire), Verdict::kOk);
+    // Six locks down is the seventh, and in it the marks, as their codec writes them.
+    nbt::Doc doc;
+    ASSERT_EQ(doc.parse(wire), nbt::Error::kNone);
+    nbt::Tag at = doc.root();
+    for (u32 k = 0; k < 6; ++k) at = at.get("components").get("minecraft:lock");
+    at = at.get("components").get("minecraft:map_decorations");
+    ASSERT_EQ(at.size(), kMarks);
+    EXPECT_EQ(at.get("m2999").get("type").str(), "minecraft:red_x");
+    EXPECT_EQ(at.get("m2999").get("z").as_int(), 2999);
+    // A client that sends it as it is held is answered the same bytes.
+    EXPECT_EQ(read_value(comp::kLock, wire, &again), Verdict::kOk);
+    EXPECT_EQ(again, wire);
+
+    // How deep is a limit of this server's, and one for both forms: what a client may send comes back from a file.
+    EXPECT_EQ(stored(comp::kLock, locks(8, "{}"), wire), Verdict::kUnsupported);
+    ASSERT_EQ(stored(comp::kLock, locks(7, "{count:2}"), wire), Verdict::kOk);  // eight, one in another
+    // {components:{"minecraft:lock":<it>}}, by hand: one more
+    const Bytes ninth =
+        n::root(10, n::compound({n::c("components", {n::entry(10, "minecraft:lock", {wire.begin() + 1, wire.end()})})}));
+    EXPECT_EQ(read_value(comp::kLock, wire, &again), Verdict::kOk);
+    EXPECT_EQ(read_value(comp::kLock, ninth), Verdict::kUnsupported);
+
+    // Stacks in stacks: a patch in eight others is read, one in nine is not - a lock between them or none.
+    const std::string bottom = "[{slot:0,item:{id:stone,components:{damage:1}}}]";
+    ASSERT_EQ(stored(comp::kContainer, boxes(7, bottom), wire), Verdict::kOk);
+    EXPECT_EQ(read_value(comp::kContainer, wire, &again), Verdict::kOk);
+    EXPECT_EQ(again, wire);
+    EXPECT_EQ(stored(comp::kContainer, boxes(8, bottom), wire), Verdict::kUnsupported);
+    const auto locked = [&](u32 above, u32 below) {
+        return boxes(above, "[{slot:0,item:{id:chest,components:{lock:{components:{container:" + boxes(below, bottom) + "}}}}}]");
+    };
+    ASSERT_EQ(stored(comp::kContainer, locked(3, 3), wire), Verdict::kOk);
+    EXPECT_EQ(read_value(comp::kContainer, wire, &again), Verdict::kOk);
+    EXPECT_EQ(again, wire);
+    EXPECT_EQ(stored(comp::kContainer, locked(4, 3), wire), Verdict::kUnsupported);
+    EXPECT_EQ(stored(comp::kContainer, locked(3, 4), wire), Verdict::kUnsupported);
+
+    // An item in a text, whose name is a text that shows an item: four texts, as ever.
+    ASSERT_EQ(stored(comp::kCustomName, names(3, "b"), wire), Verdict::kOk);
+    EXPECT_EQ(read_value(comp::kCustomName, wire, &again), Verdict::kOk);
+    EXPECT_EQ(again, wire);
+    EXPECT_EQ(stored(comp::kCustomName, names(4, "b"), wire), Verdict::kUnsupported);
+}
+
+// A map in a tag that names one thing twenty thousand times, or as many things once: each name was looked for among all of them.
+TEST(ComponentCodec, MapsOfManyNames) {
+    constexpr u32 kMany = 100000;
+    const auto repeated = [](const Bytes& each, const Bytes& last) {
+        Bytes out;
+        out.reserve(each.size() * kMany + last.size() + 2);
+        out.push_back(10);
+        for (u32 k = 0; k < kMany; ++k) out.insert(out.end(), each.begin(), each.end());
+        out.insert(out.end(), last.begin(), last.end());
+        out.push_back(0);
+        return out;
+    };
+    const auto text = [](u32 type, const Bytes& tag) -> std::string {
+        nbt::Doc doc;
+        EXPECT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        base::ByteBuf wire, back;
+        if (item::value_from_nbt(type, doc.root(), wire) != Verdict::kOk) return "refused";
+        nbt::Writer w(back);
+        w.root(nbt::kCompound);
+        item::value_to_nbt(type, {wire.data, wire.len}, w, "v");
+        w.end_compound();
+        EXPECT_EQ(doc.parse({back.data, back.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        std::string out;
+        nbt::print_snbt(doc.root().get("v"), out);
+        return out;
+    };
+    // The last of a name is what a map holds: what the others say, right or wrong, is not looked at.
+    EXPECT_EQ(text(comp::kDebugStickState, repeated(n::i("oak_stairs", 5), n::s("oak_stairs", "facing"))),
+              "{\"minecraft:oak_stairs\":\"facing\"}");
+    EXPECT_EQ(text(comp::kMapDecorations,
+                   repeated(n::i("a", 5), n::c("a", {n::s("type", "red_x"), n::i("x", 1), n::i("z", 2), n::i("rotation", 90)}))),
+              "{a:{rotation:90.0f,type:\"minecraft:red_x\",x:1.0d,z:2.0d}}");
+    // A patch, as a command's tag has it and as a saved one, in which what is no component is passed over.
+    const auto patch = [](const Bytes& tag, bool partial) -> std::string {
+        nbt::Doc doc;
+        EXPECT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        PatchId id = 0;
+        if (item::patch_from_nbt(doc.root(), id, partial) != Verdict::kOk) return "refused";
+        if (!id) return "none";
+        std::string out;
+        for (const item::Patches::Entry& e : item::patches().entries(id))
+            out += std::string(item::component_name(e.type)) + "=" + std::to_string(item::patches().wire(id)[e.off]) + " ";
+        item::patches().release(id);
+        return out;
+    };
+    const u32 held = item::patches().live();
+    EXPECT_EQ(patch(repeated(n::i("damage", 5), n::i("damage", 7)), false), "minecraft:damage=7 ");
+    EXPECT_EQ(patch(repeated(n::i("nothing", 5), n::i("damage", 7)), false), "refused");
+    EXPECT_EQ(patch(repeated(n::i("nothing", 5), n::i("damage", 7)), true), "minecraft:damage=7 ");
+    EXPECT_EQ(item::patches().live(), held);
+}
+
+// Registry.get(TagKey), of the tags in the packet every client is sent: fifty-eight kilobytes, and a stack may name hundreds.
+TEST(ComponentCodec, TagsAreFoundByName) {
+    EXPECT_TRUE(item::registry_has_tag("minecraft:item", "minecraft:logs"));
+    EXPECT_TRUE(item::registry_has_tag("minecraft:banner_pattern", "minecraft:pattern_item/globe"));
+    EXPECT_FALSE(item::registry_has_tag("minecraft:item", "minecraft:pattern_item/globe"));  // another registry's
+    EXPECT_FALSE(item::registry_has_tag("minecraft:item", "minecraft:no_such_tag"));
+    EXPECT_FALSE(item::registry_has_tag("minecraft:no_such_registry", "minecraft:logs"));
+    EXPECT_FALSE(item::registry_has_tag("", ""));
+    u32 found = 0;
+    for (u32 k = 0; k < 500000; ++k) found += item::registry_has_tag("minecraft:item", "minecraft:logs");
+    EXPECT_EQ(found, 500000u);
+}
+
 TEST(ComponentCodec, WhatAFailedDecodeLeavesAndStacksOutOfTemplates) {
     const u32 held = item::patches().live();
     const auto read = [](std::string_view snbt, bool partial, ItemStack& out) {
@@ -1459,6 +1610,28 @@ TEST(ComponentHash, TagsAsHashOpsHashesThem) {
     // ["a", {text: "b", bold: true}] as a list travels: the string in a wrapper, which is no part of it.
     EXPECT_EQ(hash_of(9, n::list(10, {n::compound({n::s("", "a")}), n::compound({n::s("text", "b"), n::b("bold", 1)})})),
               0xe50417e1u);
+}
+
+// In a list {"": x} stands for x, and {"": x, more} for itself. What is in the second was hashed as x, and hashed again with the
+// rest: a list that holds such a compound, whose x is a list that does, two to the power of how deep they go. (The numbers:
+// mcproto.py's hash_ops.)
+TEST(ComponentHash, WhatLooksLikeAWrapperIsHashedOnce) {
+    const auto nested = [](u32 depth) {  // [{"": [{"": ... 7, x: 1}], x: 1}]
+        Bytes v = be32(7);
+        for (u32 k = 0; k < depth; ++k) v = n::list(10, {n::compound({n::entry(k ? 9 : 3, "", v), n::i("x", 1)})});
+        return v;
+    };
+    EXPECT_EQ(hash_of(9, n::list(10, {n::compound({n::i("", 7)}), n::compound({n::i("", 7), n::i("x", 1)})})), 0xde17f722u);
+    EXPECT_EQ(hash_of(9, nested(1)), 0x0f2a8888u);
+    EXPECT_EQ(hash_of(9, nested(2)), 0xaeccb134u);
+    EXPECT_EQ(hash_of(9, nested(200)), 0x53edbfecu);
+    // As a click has it asked for: the custom data of a stack a client gave itself, of a kilobyte.
+    const ItemStack stack = with_patch(
+        it::kStone, 1, untrusted_patch({{comp::kCustomData, n::root(10, n::compound({n::entry(9, "l", nested(200))}))}}));
+    const Bytes claimed = vi(1) + vi(comp::kCustomData) + be32(5) + vi(0);
+    u32 differs = item::kNoComponent;
+    EXPECT_FALSE(item::matches_hashed(stack, claimed, &differs));
+    EXPECT_EQ(differs, static_cast<u32>(comp::kCustomData));
 }
 
 TEST(ComponentHash, ComponentsAsTheirCodecsEncodeThem) {

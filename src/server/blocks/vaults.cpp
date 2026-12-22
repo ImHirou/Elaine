@@ -18,6 +18,7 @@
 //
 // What is NOT here: the particles and sounds its client makes of its own (VaultBlockEntity.Client); the statistic
 // of a key used; the advancement.
+#include "base/each_once.hpp"
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
@@ -74,8 +75,9 @@ bool read_uuids(nbt::Tag t, std::vector<Uuid>& out) {
     for (const nbt::Tag e : t.elements()) {
         Uuid u;
         if (!read_uuid(e, u)) return out.clear(), false;
-        if (std::find(out.begin(), out.end(), u) == out.end()) out.push_back(u);
+        out.push_back(u);
     }
+    base::each_once(out, [](const Uuid& a, const Uuid& b) { return a.hi != b.hi ? a.hi < b.hi : a.lo < b.lo; });
     return true;
 }
 void put_uuids(nbt::Writer& w, std::string_view name, const std::vector<Uuid>& uuids) {
