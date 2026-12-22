@@ -24532,6 +24532,71 @@ def a_frog_is_never_young_and_falls_lightly(srv: Server):
     assert _flat_distance(tempted, x, z) < 3.5, tempted.pos
 
 
+@test()
+def a_frog_leaps_onto_a_lily_pad(srv: Server):
+    """A frog that remembers no leap looks for a place within four blocks where it could land and that it cannot walk to
+    (LongJumpToPreferredBlock): a lily pad, a trapdoor, whatever bears it. It looks there for two seconds and is off, in a
+    pose of its own, and nothing slows it on the way (LongJumpMidJump). Having come down it does not leap for five to seven
+    seconds. Where it can walk to all there is it waits for half of that and looks again; and one that leapt lately stays."""
+    a = brain_start(srv)
+    S, POSE = mc.SOUND, mc.POSE
+
+    # Nine blocks above the ground: a block to stand on, and four blocks east of it, level with that, what there is to land on -
+    # over water that glass holds, which nothing that jumps far lands on (isSolidRender). And a glass roof three blocks over
+    # its feet: of the four angles it may leap at, in an order that is drawn, 65 degrees alone passes under that (unit test
+    # Frog.LeapsUnderARoofAtOneAngleAlone).
+    for z, landing in ((9, "lily_pad"), (17, "lily_pad"), (25, "oak_trapdoor")):
+        for build in (f"setblock 10 -52 {z} stone", f"fill 13 -54 {z - 1} 15 -53 {z + 1} glass", f"setblock 14 -53 {z} water",
+                      f"setblock 14 -52 {z} {landing}", f"fill 9 -48 {z - 1} 15 -48 {z + 1} glass"):
+            run_command(a, build)
+    leaps, other, walks = (_mob(a, "kFrog", f'summon frog {at} {{OnGround:1b,Tags:["{tag}"],{NO_SPEED}}}')
+                           for tag, at in (("leaps", "10.5 -51 9.5"), ("other", "10.5 -51 25.5"), ("walks", "24.5 -60 17.5")))
+    rested = _frog(a, "rested", 10.5, -51, 17.5, "," + NO_SPEED)
+    heard = lambda e: [sound for sound in a.entity_sounds if sound[2] == e.id]
+    place = lambda tag: [float(v[:-1]) for v in _entity_tag(a, f"@e[tag={tag},limit=1]", "Pos")[1:-1].split(", ")]
+
+    # In its first tick it idles, as every brain begins; in its second it has found where to.
+    step_game(a, 2)
+    assert "long_jump" in _brain(a, leaps)["activities"] and _does(a, leaps, "LongJumpToPreferredBlock"), _brain(a, leaps)
+    assert _memories(a, leaps)["look_target"] == "BlockPos{x=14, y=-51, z=9}", _memories(a, leaps)
+    # On the grass it has looked, too, and there was nowhere it could not have walked to: it waits, half of 100 to 140 ticks.
+    step_game(a, 1)
+    memory = _memories(a, walks)
+    assert 50 <= int(memory["long_jump_cooling_down"]) <= 70 and _brain(a, walks)["activities"] == ["core", "idle"], memory
+    # "if (timestamp - prepareJumpStart < 40L) return": it is off forty ticks after the one it chose in.
+    assert not heard(leaps)
+    assert _until(a, lambda: bool(heard(leaps)), 60) == 39, _brain(a, leaps)
+    assert heard(leaps) == [(S["kEntityFrogLongJump"], 6, leaps.id, 1.0, 1.0)], a.entity_sounds      # (NEUTRAL)
+    assert _memories(a, leaps)["long_jump_mid_jump"] == "true", _memories(a, leaps)
+    assert _until(a, lambda: _pose(leaps) == POSE["kLongJumping"], 2) == 1, _brain(a, leaps)
+    # It left the ground at 0.538792 a tick, and falls by 0.08 a tick faster each tick: after n of them it is n * 0.538792 -
+    # 0.04 * n * (n - 1) up. The pad's top is 0.90625 lower than where it stood: the sixteenth takes it there (the first is
+    # that of the tick it was off in), and in the tick behind that one it is heard - sixteen after it was off, less the one
+    # above. It has come 16 * 0.251243 blocks by then, and goes on with a tenth of that speed.
+    assert _until(a, lambda: len(heard(leaps)) > 1, 40) == 15, (place("leaps"), _brain(a, leaps))
+    assert heard(leaps)[1:] == [(S["kEntityFrogStep"], 6, leaps.id, 2.0, 1.0)] and _pose(leaps) == POSE["kStanding"], heard(leaps)
+    memory = _memories(a, leaps)
+    assert memory["long_jump_mid_jump"] == "-" and 100 <= int(memory["long_jump_cooling_down"]) <= 140, memory
+    x, y, z = place("leaps")
+    assert abs(x - (10.5 + 16.1 * 0.251243)) < 0.001 and (y, z) == (-52 + 1.5 / 16, 9.5), (x, y, z)
+    assert _entity_tag(a, "@e[tag=leaps,limit=1]", "Health") == "10.0f"
+
+    # On a trapdoor, too. (Every other time it wants what it prefers first: and where there is none of that, the first block
+    # that was drawn is all it tries, and it looks again after 50 to 70 ticks. It has not found it in twenty goes but once in a
+    # million times.)
+    for _ in range(150):
+        if len(heard(other)) > 1:
+            break
+        step_game(a, 10)
+    assert heard(other) == [(S["kEntityFrogLongJump"], 6, other.id, 1.0, 1.0), (S["kEntityFrogStep"], 6, other.id, 2.0, 1.0)], (
+        heard(other), _brain(a, other))
+    x, y, z = place("other")
+    assert 14.5 < x < 14.6 and (y, z) == (-52 + 3 / 16, 25.5), (x, y, z)
+    # ... and neither of those two has stirred.
+    assert not heard(rested) and place("rested") == [10.5, -51.0, 17.5], (heard(rested), place("rested"))
+    assert not heard(walks) and place("walks") == [24.5, -60.0, 17.5], (heard(walks), place("walks"))
+
+
 @test(alone=True, slow=True)
 def a_herd_of_a_thousand(srv: Server):
     """What a thousand cows cost a tick, with a player among them: every one thinks every tick - most of them

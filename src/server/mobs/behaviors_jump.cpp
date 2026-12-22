@@ -31,11 +31,13 @@ i32 between_jumps(Game::MobTick& t, const mobs::BehaviorRow& row) {
 // What a class makes its two behaviours with: getJumpSound, and LongJumpMidJump.landingSound.
 u32 jump_sound(const Game::MobTick& t) {
     switch (t.mind.type) {
+        case gen::entity_type::kFrog: return gen::sound::kEntityFrogLongJump;
         default: return gen::sound::kEntityGoatLongJump;
     }
 }
 u32 landing_sound(const Game::MobTick& t) {
     switch (t.mind.type) {
+        case gen::entity_type::kFrog: return gen::sound::kEntityFrogStep;
         default: return gen::sound::kEntityGoatStep;
     }
 }

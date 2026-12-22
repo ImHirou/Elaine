@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What of a frog is tables: what it is at by what it remembers (the brain's rows of gen_brains.BRAINS under the engine of
-// ai/brain.hpp), the kind a biome gives it, whom it eats, where it spawns - each beside what the 26.3 jar says, written out
-// here by hand. What it does in a game is the integration suite's (a_frog_catches_a_slime and those behind it), what a
-// vanilla server shows of the same tools/vanilla/mob_probe.py's, part frog; how it finds its way amphibious_test.cpp's.
+// What of a frog is tables and arithmetic: what it is at by what it remembers (the brain's rows of gen_brains.BRAINS under
+// the engine of ai/brain.hpp), which landing it asks about next (ai/long_jump.hpp), the kind a biome gives it, whom it
+// eats, where it spawns - each beside what the 26.3 jar says, written out here by hand. What it does in a game is the integration
+// suite's (a_frog_catches_a_slime and those behind it), what a vanilla server shows of the same tools/vanilla/mob_probe.py's,
+// part frog; how it finds its way amphibious_test.cpp's.
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cstring>
+#include <random>
 #include <string>
 #include <vector>
 
 #include "ai/brain.hpp"
+#include "ai/long_jump.hpp"
 #include "world/block.hpp"
 
 #include "states.hpp"
@@ -154,6 +157,92 @@ TEST(Frog, SwimsByOneGateAndIdlesByAnother) {
     EXPECT_EQ(swims, 1u);
     EXPECT_EQ(idles, 1u);
     EXPECT_EQ(lays, 1u);
+}
+
+// "new LongJumpMidJump(TIME_BETWEEN_LONG_JUMPS, ..)" and "new LongJumpToPreferredBlock<>(TIME_BETWEEN_LONG_JUMPS, 2, 4,
+// 3.5714288f, ..)", with UniformInt.of(100, 140): two blocks up and down, four to every side, and 3.5714288 times the 0.42 of
+// its JUMP_STRENGTH at the most.
+TEST(Frog, LeapsFourBlocksAtTheMost) {
+    const mobs::Brain& brain = mobs::kBrains[frog().brain];
+    u32 seen = 0;
+    for (u32 r = brain.rows; r < brain.rows + brain.row_count; ++r) {
+        const mobs::BehaviorRow& row = mobs::kBehaviorRows[r];
+        if (row.activity != mobs::kActivityLongJump) continue;
+        ++seen;
+        EXPECT_EQ(row.n[0], 100);
+        EXPECT_EQ(row.n[1], 140);
+        if (row.kind == mobs::kBehaviorLongJumpMidJump) {
+            EXPECT_EQ(row.max_duration, 100);  // LongJumpMidJump.TIME_OUT_DURATION
+            continue;
+        }
+        ASSERT_EQ(row.kind, mobs::kBehaviorLongJumpToPreferredBlock);
+        EXPECT_EQ(row.max_duration, 200);  // LongJumpToRandomPos.TIME_OUT_DURATION
+        EXPECT_EQ(row.f[0], 3.5714288f);
+        EXPECT_EQ(row.f[1], 2.0f);
+        EXPECT_EQ(row.f[2], 4.0f);
+    }
+    EXPECT_EQ(seen, 2u);
+}
+
+// LongJumpToPreferredBlock.getJumpCandidate, "currentlyWantingPreferredOnes": the candidates are drawn one after another
+// until one is over what it prefers. When there is none left, the first of the others is what it gets - and with that
+// pickCandidate is through, for jumpCandidates is empty.
+TEST(Frog, WantsWhatItPrefersBeforeAnythingElse) {
+    using proto::BlockPos;
+    const BlockPos mob{3, -60, -7};
+    // Everything about it but its own block, as the same draws hand it out every time: 9 x 5 x 9 less one.
+    std::mt19937 random(11);
+    u32 draws = 0;
+    const auto draw = [&](u32 bound) {
+        ++draws;
+        return static_cast<u32>(random() % bound);
+    };
+    std::vector<BlockPos> drawn;
+    for (ai::JumpCandidates all(mob, 2, 4); !all.empty();) drawn.push_back(all.take(draw));
+    ASSERT_EQ(drawn.size(), 404u);
+    const BlockPos pad = drawn[100];
+    const auto over_the_pad = [&](BlockPos p) { return p == pad; };
+    BlockPos pos{};
+    {
+        random.seed(11), draws = 0;
+        ai::JumpCandidates left(mob, 2, 4);
+        ai::PreferredJumps wanted;
+        ASSERT_TRUE(wanted.next(left, draw, over_the_pad, pos));
+        EXPECT_EQ(pos, pad);
+        EXPECT_EQ(draws, 101u);
+        EXPECT_FALSE(left.empty());
+        // It could not land there, and there is no other: all the rest is drawn, and it gets the very first.
+        ASSERT_TRUE(wanted.next(left, draw, over_the_pad, pos));
+        EXPECT_EQ(pos, drawn[0]);
+        EXPECT_EQ(draws, 404u);
+        EXPECT_TRUE(left.empty());
+        EXPECT_FALSE(wanted.next(left, draw, over_the_pad, pos));
+    }
+    {
+        random.seed(11);
+        ai::JumpCandidates left(mob, 2, 4);
+        ai::PreferredJumps wanted;
+        ASSERT_TRUE(wanted.next(left, draw, [](BlockPos) { return false; }, pos));
+        EXPECT_EQ(pos, drawn[0]);
+        EXPECT_TRUE(left.empty());
+    }
+}
+
+// What a_frog_leaps_onto_a_lily_pad and the probe's "a frog leaps" rest on: four blocks east of where it stands and as high,
+// under a roof three blocks over its feet, it leaps at 65 degrees and at none of the other three. The middle of the block is
+// half a block higher than its feet, and it comes down half a block short of that: r = 3.5, y = 0.5, "r2 * g / (r * sin(2 * a)
+// - 2 * y * cos(a)^2)" = 0.98 / (3.5 * sin 130 - cos(65)^2) = 0.391601, v0 = 0.625780 - along the ground 0.264467, up
+// 0.567150, and of both nineteen twentieths. It rises by v0y^2 / 2g = 2.01 blocks, and at 70 degrees by 2.54.
+TEST(Frog, LeapsUnderARoofAtOneAngleAlone) {
+    const entity_type::Info& info = entity_type::kInfo[entity_type::kFrog];
+    const double from[3] = {10.5, -51, 9.5}, to[3] = {14.5, -50.5, 9.5};
+    const auto under = [](const world::Aabb& box) { return box.max[1] <= -48.0; };
+    double v[3] = {};
+    for (const i32 angle : {80, 75, 70, 65})
+        EXPECT_EQ(ai::jump_vector(from, to, 1.5f, angle, 0.08, info.width, info.height, under, v), angle == 65) << angle;
+    EXPECT_NEAR(v[0], 0.251243, 1e-5);
+    EXPECT_NEAR(v[1], 0.538792, 1e-5);
+    EXPECT_NEAR(v[2], 0.0, 1e-12);
 }
 
 // data/minecraft/tags/worldgen/biome/spawns_warm_variant_frogs.json and spawns_cold_variant_frogs.json: warm in the desert, a

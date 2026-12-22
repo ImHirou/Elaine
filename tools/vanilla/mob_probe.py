@@ -59,7 +59,8 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
   frog      a frog's Brain: with nobody about; croaking; after a slime (the way it comes, tick by tick, its tongue, what
             that leaves), three kinds of frog and the froglight each makes of a magma cube, one too far off and one it
             finds no way to; out of a shallow pool and up from the bottom of a deep one, tick by tick, and about in open
-            water; pregnant, in a pond and on dry land; two that are fed; its egg used on it; what a fall does to it;
+            water; a leap onto a lily pad, tick by tick, what else it leaps onto and what not, and level ground, where it
+            does not; pregnant, in a pond and on dry land; two that are fed; its egg used on it; what a fall does to it;
             led by a slime ball, tick by tick; hit. (Its paths are scenarios of `paths`: -k paths -k 'a frog'.)
   end       an enderman: what it is told to be with nobody about; stared at from nine blocks (after B three looks
             later, creepy and faster, standing turned to B, tick by tick), B looking away (it comes, tick by tick, and
@@ -4199,10 +4200,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             del a.sounds[:]
             del a.events[:]
 
-        def frog(where: tuple, more: str = STILL, remembers: str = "") -> tuple:
+        LEAPT = '"minecraft:long_jump_cooling_down":{value:100000}'
+
+        def frog(where: tuple, more: str = STILL, remembers: str = "", leapt: str = LEAPT) -> tuple:
             """One of an even id in the middle of a cell of the plot, on the ground: its id and its tag."""
             x, y, z = w(where)
-            brain = '"minecraft:long_jump_cooling_down":{value:100000}' + (f",{remembers}" if remembers else "")
+            brain = ",".join(memory for memory in (leapt, remembers) if memory)
             return summon_even("frog", x + 0.5, float(y), z + 0.5, f",OnGround:1b,Brain:{{memories:{{{brain}}}}}{more}")
 
         def prey(kind: str, where: tuple) -> int:
@@ -4234,9 +4237,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         def remembers(eid: int, key: str, who: dict | None = None) -> str | None:
             return memories(eid, who or {}, {key}).get(key)
 
-        def goes_to(eid: int) -> list | None:
-            """The block its walk target is, on the plot."""
-            m = re.fullmatch(r"BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}", remembers(eid, "walk_target") or "")
+        def goes_to(eid: int, key: str = "walk_target") -> list | None:
+            """The block its walk target is - or what it looks at, where it leaps to -, on the plot."""
+            m = re.fullmatch(r"BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}", remembers(eid, key) or "")
             return m and [int(m[1]) - w((0, 0, 0))[0], int(m[2]) - FLOOR, int(m[3]) - w((0, 0, 0))[2]]
 
         def named(eid: int) -> str:
@@ -4415,6 +4418,87 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         last = asked(tag)
         facts["gets somewhere"] = bool(first and last) and math.dist(first["pos"], last["pos"]) > 0.5
         out.append(("a frog in open water", facts))
+
+        # ================================================================ its leap
+        def lands_on(x: int, y: int, z: int, landing: str, over: str = "glass") -> list:
+            """What there is to land on, over something that a block of glass holds: nothing that jumps far lands on glass
+            (isSolidRender)."""
+            return [((x - 1, y - 2, z - 1), (x + 1, y - 1, z + 1), "glass"), ((x, y - 1, z), (x, y - 1, z), over), ((x, y, z), (x, y, z), landing)]
+
+        def its_own(sound: str) -> list:
+            """How loud, and at which pitch, a sound was heard that goes with an entity, of what is not absorbed yet. (A step of
+            it is another: that is heard where it was taken.)"""
+            found = []
+            for name, h in a.log:
+                if name == "sound_entity":
+                    r = mc.Reader(bytes.fromhex(h))
+                    if r.varint() == SOUND[sound] + 1:      # (a Holder: the id and one)
+                        r.varint(), r.varint()              # (its SoundSource, the entity)
+                        found.append((r.f32(), r.f32()))
+            return found
+
+        # ---- to the bit: from a pillar four blocks high onto a lily pad four blocks east, level with its top; and a roof three
+        # blocks over the frog's feet: of the four angles it may leap at, in an order that is drawn, 65 degrees alone passes
+        # under that (2.51 at the highest with the half block it is high itself; the next 3.04)
+        begin(((7, 0, 8), (7, 3, 8), "stone"), *lands_on(11, 3, 8, "lily_pad", "water"), ((6, 7, 7), (12, 7, 9), "glass"))
+        eid, tag = frog((7, 4, 8), leapt="")
+        lock.run(2)
+        a.absorb()
+        facts = {"activities": activities(eid), "runs": runs(eid, "LongJumpToPreferredBlock"), "looks at": goes_to(eid, "look_target")}
+        facts["off after"] = wait(lambda: remembers(eid, "long_jump_mid_jump") == "true", 60)
+        facts["heard, off"], lands = heard("kEntityFrogLongJump"), []
+        for tick in range(1, 40):       # (how it stood until now is a draw's: it may have croaked)
+            st = asked(tag)
+            facts[f"tick {tick}"] = st and (tuple(st["pos"]), tuple(st["vel"]), st["rot"][0], st["ground"], pose(eid) if tick > 1 else None)
+            if remembers(eid, "long_jump_mid_jump") != "true":
+                break
+            lock.run(1)
+            lands += its_own("kEntityFrogStep")
+            a.absorb()
+            b.absorb()
+        left = remembers(eid, "long_jump_cooling_down") or ""
+        facts.update({"heard, down": lands, "waits 100 to 140": left.isdigit() and 100 <= int(left) <= 140,
+                      "activities, down": activities(eid), "health": of_tag(tag, "Health")})
+        out.append(("a frog leaps, tick by tick", facts))
+        # ---- what else it leaps onto, and what not: four at a time, each on a pillar in a corner of the plot, and the landing
+        # four blocks from it and level with its top. (Every other time a frog wants a lily pad or a dripleaf before all else,
+        # and where it finds none it tries nothing but the first block that was drawn; it looks again after 50 to 70 ticks. Those
+        # that find something have fifteen goes, and leave as soon as all of them are off; those that do not have five.)
+        ONTO = {"a trapdoor": "oak_trapdoor", "an open trapdoor": "oak_trapdoor[open=true]", "a dripleaf": "big_dripleaf", "stone": "stone",
+                "glass": "glass", "a slab": "stone_slab[type=top]", "magma": "magma_block", "stone beside water": "stone"}
+        CORNERS = ((2, 2, 6), (13, 2, 9), (2, 13, 6), (13, 13, 9))      # (the pillar's x and z, and the landing's x)
+        for names, ticks in ((("a trapdoor", "an open trapdoor", "a dripleaf", "stone"), 900),
+                             (("glass", "a slab", "magma", "stone beside water"), 330)):
+            build = []
+            for (x, z, to), name in zip(CORNERS, names):
+                build += [((x, 0, z), (x, 3, z), "stone"), *lands_on(to, 3, z, ONTO[name], "dirt" if name == "a dripleaf" else "glass")]
+                if name == "stone beside water":
+                    build += [((to - 1, 3, z + 1), (to + 1, 3, z + 2), "glass"), ((to, 3, z + 1), (to, 3, z + 1), "water")]
+            begin(*build)
+            who = {name: frog((x, 4, z), leapt="")[0] for (x, z, _), name in zip(CORNERS, names)}
+            looks, goes = {}, {}
+            for _ in range(ticks):
+                lock.run(1)
+                a.absorb()
+                b.absorb()
+                for name, eid in who.items():
+                    looks[name] = goes_to(eid, "look_target") or looks.get(name)
+                    if name not in goes and remembers(eid, "long_jump_mid_jump") == "true":
+                        goes[name] = looks[name] and (looks[name][0], looks[name][2])   # (a trapdoor's own block or the one over it)
+                if len(goes) == len(names):
+                    break
+            out.append((f"what a frog leaps onto: {', '.join(names)}", {name: goes.get(name) for name in names}))
+        # ---- level ground: wherever it could leap to it can walk to
+        begin()
+        eid, tag = frog(START, leapt="")
+        lock.run(3)
+        a.absorb()
+        left = remembers(eid, "long_jump_cooling_down") or ""
+        facts = {"waits 50 to 70": left.isdigit() and 50 <= int(left) <= 70, "activities": activities(eid)}
+        lock.run(150)
+        a.absorb()
+        b.absorb()
+        out.append(("a frog on level ground", {**facts, "heard": heard("kEntityFrogLongJump")}))
 
         # ================================================================ its spawn
         # ---- on a block in water. North of it a slab that fills the upper half of its block, east a lily pad, south a slab that

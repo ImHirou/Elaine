@@ -79,6 +79,10 @@ struct ShootTongueState {                           // ShootTongue
     i32 path_counter;                               // calculatePathCounter
     u8 step;                                        // state (read of one that runs only: start sets it)
 };
+struct PreferredJumpState {  // LongJumpToPreferredBlock
+    LongJumpState jump;      // (its super's, first: Behaviors::long_jump_* are given this state)
+    bool wants;              // currentlyWantingPreferredOnes
+};
 
 // The behaviours and the sensors, by family (a friend of the game: what they read is the game's).
 struct Behaviors {
@@ -193,6 +197,9 @@ struct Behaviors {
     static void tongue_eat(T& t, u32 target);
     static void tongue_tick(T& t, const Row& row, void* state);
     static void tongue_stop(T& t, const Row& row, void* state);
+    static void preferred_jump_start(T& t, const Row& row, void* state);
+    static void preferred_jump_tick(T& t, const Row& row, void* state);
+    static bool frog_lands(T& t, proto::BlockPos pos);
 };
 
 // NearestVisibleLivingEntities.findClosest(filter): the nearest of them the filter takes and that is seen. kNone: none.

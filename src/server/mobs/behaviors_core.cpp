@@ -512,8 +512,9 @@ const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds] = {
     /* kBehaviorShootTongue */
     {Behaviors::tongue_can_start, Behaviors::tongue_start, Behaviors::tongue_can_still_use, Behaviors::tongue_tick,
      Behaviors::tongue_stop, sizeof(ShootTongueState)},
-    // (not built yet: the activity it is of is never the active one, Game::frog_step)
-    /* kBehaviorLongJumpToPreferredBlock */ {},
+    /* kBehaviorLongJumpToPreferredBlock */
+    {Behaviors::long_jump_can_start, Behaviors::preferred_jump_start, Behaviors::long_jump_can_still_use,
+     Behaviors::preferred_jump_tick, nullptr, sizeof(PreferredJumpState)},
 };
 static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 && mobs::kBehaviorMoveToTargetSink == 2 &&
               mobs::kBehaviorCountDownCooldownTicks == 3 && mobs::kBehaviorSetEntityLookTargetSometimes == 4 &&
