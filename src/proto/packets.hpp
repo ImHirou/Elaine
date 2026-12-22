@@ -1004,6 +1004,13 @@ ALWAYS_INLINE u8* put_entity_particles(u8* p, u32 accessor, const Particles& par
     }
     return p;
 }
+// PARTICLE (AreaEffectCloud.DATA_PARTICLE): "ParticleTypes.STREAM_CODEC" - its type and that type's options, as they were
+// written when it was set. 2 + its bytes.
+ALWAYS_INLINE u8* put_entity_particle(u8* p, u32 accessor, std::span<const u8> particle) {
+    p[0] = static_cast<u8>(accessor);
+    p[1] = static_cast<u8>(entity_data::serializer::kParticle);
+    return put_bytes(p + 2, particle.data(), particle.size());
+}
 // VILLAGER_DATA (VillagerData.STREAM_CODEC): which kind of villager it is and of which trade - an id each, of
 // villager_type and villager_profession ("ByteBufCodecs.holderRegistry") -, and its level. Nine bytes at most.
 ALWAYS_INLINE u8* put_entity_villager_data(u8* p, u32 accessor, u32 type, u32 profession, i32 level) {

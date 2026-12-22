@@ -39,7 +39,6 @@ namespace {
 
 constexpr u32 kLevelEventDripLava = 1046, kLevelEventDripWater = 1047;  // LevelEvent.SOUND_POINTED_DRIPSTONE_DRIP_*_INTO_CAULDRON
 constexpr float kRainFillChance = 0.05f, kSnowFillChance = 0.1f;        // RAIN_FILL_CHANCE, POWDER_SNOW_FILL_CHANCE
-constexpr u32 kPotionWater = 0;                                         // Potions.WATER, as minecraft:potion has it
 
 // Which of the four blocks a state is of (the layered ones have three states: LEVEL, one to three).
 enum : u32 { kEmpty, kWater, kLava, kSnow };
@@ -72,26 +71,6 @@ item::PatchId retained(const ItemStack& s) {
     if (!s.has_patch()) return 0;
     item::patches().retain(s.patch());
     return s.patch();
-}
-
-// PotionContents.is(Potions.WATER), of the stack's potion_contents (as its StreamCodec has it: the potion first).
-bool is_water_potion(const ItemStack& stack) {
-    const item::Patches::Found f = item::effective(stack, comp::kPotionContents);
-    if (f.state != item::Patches::State::kSet || f.value.empty()) return false;
-    Reader r(f.value);
-    return r.u8v() != 0 && r.varint() == kPotionWater && r.ok;
-}
-// PotionContents.createItemStack(Items.POTION, Potions.WATER): the potion, no colour, no effects, no name.
-ItemStack water_bottle() {
-    ItemStack stack(gen::item::kPotion, 1);
-    u8 value[16];  // (put_varint stores eight bytes, whatever the number's length)
-    u8* p = value;
-    *p++ = 1;
-    p = put_varint(p, kPotionWater);
-    *p++ = 0, *p++ = 0, *p++ = 0;
-    const std::span<const u8> contents{value, static_cast<usize>(p - value)};
-    change_component(stack, comp::kPotionContents, &contents);
-    return stack;
 }
 
 // Items.BANNER (the sixteen that stand: a BannerItem's block), Items.DYED_SHULKER_BOX (every box but the plain one).
@@ -157,7 +136,7 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
         return under_water() ? Used::kConsume : fill(snow_cauldron(3), gen::sound::kItemBucketEmptyPowderSnow);
     switch (what) {
         case kEmpty:  // a bottle of water: the first level
-            if (item != gen::item::kPotion || !is_water_potion(held)) return Used::kPass;
+            if (item != gen::item::kPotion || !item::potion_facts(held).is_water()) return Used::kPass;
             filled_result(pi, hand, ItemStack(gen::item::kGlassBottle, 1));
             set_block(pos, water_cauldron(1));
             sound(gen::sound::kItemBottleEmpty);
@@ -182,13 +161,13 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
     }
     if (item == gen::item::kBucket) return take(level == 3, gen::item::kWaterBucket, gen::sound::kItemBucketFill);
     if (item == gen::item::kGlassBottle) {
-        filled_result(pi, hand, water_bottle());
+        filled_result(pi, hand, item::water_bottle());
         lower_cauldron(state, pos);
         sound(gen::sound::kItemBottleFill);
         return Used::kSuccess;
     }
     if (item == gen::item::kPotion) {
-        if (level == 3 || !is_water_potion(held)) return Used::kPass;
+        if (level == 3 || !item::potion_facts(held).is_water()) return Used::kPass;
         filled_result(pi, hand, ItemStack(gen::item::kGlassBottle, 1));
         set_block(pos, static_cast<BlockState>(state + 1));  // "state.cycle(LEVEL)"
         sound(gen::sound::kItemBottleEmpty);

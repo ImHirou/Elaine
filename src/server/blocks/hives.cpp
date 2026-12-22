@@ -438,6 +438,18 @@ bool Game::smoky(BlockPos pos) const {
     return false;
 }
 
+// "state.is(BlockTags.BEEHIVES, ...) && state.getValue(HONEY_LEVEL) >= 5": releaseBeesAndResetHoneyLevel(level, state, pos, null,
+// BEE_RELEASED) - what a dispenser with a glass bottle does to a hive (server/items/bottles.cpp). False: it is none, or not full.
+bool Game::hive_gives_honey(BlockPos pos) {
+    const BlockState state = world_.block(pos.x, pos.y, pos.z);
+    if (world::block_info_of(state).kind != block_kind::kBeehive || honey_of(state) < kMaxHoney) return false;
+    set_block(pos, with_honey(state, 0));
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    if (ref && !(ref->data & kOpaqueBlockEntity))
+        if (Hive* h = hive_of(ref->data)) release_bees(pos, state, *h, BeeRelease::kBeeReleased);
+    return true;
+}
+
 // BeehiveBlock.useItemOn: of a hive full of honey, shears take its combs and a glass bottle its honey - and then the
 // honey is gone, and the bees come out unless smoke from below calms them.
 Game::Used Game::use_hive(u32 pi, BlockPos pos, BlockState state, const ItemStack& held, u32 hand) {

@@ -311,9 +311,15 @@ phys::Kind kind_of(const Scenario& s) {
         case Kind::kFallingBlock: return phys::kFallingBlock;
         case Kind::kOrb: return phys::kOrb;
         case Kind::kShot:
-            return s.type == entity_type::kArrow || s.type == entity_type::kSpectralArrow ? phys::kArrow
-                   : s.type == entity_type::kEnderPearl                                   ? phys::kPearl
-                                                                                          : phys::kThrown;
+            switch (s.type) {
+                case entity_type::kArrow:
+                case entity_type::kSpectralArrow: return phys::kArrow;
+                case entity_type::kEnderPearl: return phys::kPearl;
+                case entity_type::kSplashPotion:
+                case entity_type::kLingeringPotion: return phys::kPotion;
+                case entity_type::kExperienceBottle: return phys::kExperienceBottle;
+                default: return phys::kThrown;
+            }
         case Kind::kArmorStand:
         case Kind::kPig:
         case Kind::kLiving: break;
@@ -483,7 +489,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                 case Kind::kShot: {
                     // Game::tick_shot with nobody about. What is thrown is gone where it hits (Snowball.onHit; a
                     // pearl nobody threw) - Projectile.hitTargetOrDeflectSelf: a block that is air by now is no hit.
-                    if (l.kind.gravity == phys::kArrow.gravity) {
+                    if (l.kind.width == phys::kArrow.width) {  // (a potion falls as fast as an arrow)
                         fate = phys::arrow_tick(world, l.m, l.b, l.arrow, l.rot, any_random, nullptr);
                     } else {
                         phys::Flight f;

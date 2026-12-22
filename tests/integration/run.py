@@ -18048,6 +18048,13 @@ def the_world_is_kept():
                     "LeftOwner:1b,Fire:300s}")
         srv.console("summon snowball 34.5 -58 34.5 {NoGravity:1b,Owner:[I;5,6,7,8]}")
         srv.console("summon spectral_arrow 36.5 -58 36.5 {NoGravity:1b,Duration:77}")
+        # ...a cloud of its own particle, somebody's, that waits; a bottle and a dragon's fireball that hang where they are.
+        srv.console("summon area_effect_cloud 64.5 -60 48.5 {Radius:2.5f,WaitTime:900000,Duration:77,DurationOnUse:-3,RadiusOnUse:-0.5f,"
+                    'RadiusPerTick:0.25f,ReapplicationDelay:9,Owner:[I;4,3,2,1],potion_duration_scale:0.5f,custom_particle:{type:"flame"},'
+                    'potion_contents:{potion:"minecraft:poison"}}')
+        srv.console('summon splash_potion 66.5 -58 48.5 {NoGravity:1b,Item:{id:"minecraft:splash_potion",'
+                    'components:{"minecraft:potion_contents":{potion:"minecraft:harming"}}}}')
+        srv.console("summon dragon_fireball 68.5 -58 48.5 {acceleration_power:0d,Owner:[I;5,6,7,9]}")
         # ...and an item that is for somebody.
         srv.console('summon item 62.5 -60 44.5 {Item:{id:"minecraft:dirt",count:2},Tags:["theirs"],Owner:[I;7,7,7,7]}')
         settle(a, ticks=3)
@@ -18184,6 +18191,19 @@ def the_world_is_kept():
         ball = re.search(r"Snowball has the following entity data: (.*)", srv.wait_log("Snowball has the following entity data")).group(1)
         assert all(part in ball for part in ("NoGravity: 1b", "Owner: [I; 5, 6, 7, 8]", 'Item: {count: 1, id: "minecraft:snowball"}',
                                              "Pos: [34.5d, -58.0d, 34.5d]")), ball
+        srv.console("data get entity @e[type=area_effect_cloud,limit=1]")
+        cloud = re.search(r"Area Effect Cloud has the following entity data: (.*)", srv.wait_log("Area Effect Cloud has the following entity data")).group(1)
+        assert all(part in cloud for part in (
+            "Radius: 2.5f", "WaitTime: 900000", "Duration: 77", "DurationOnUse: -3", "RadiusOnUse: -0.5f", "RadiusPerTick: 0.25f",
+            "ReapplicationDelay: 9", "Owner: [I; 4, 3, 2, 1]", "potion_duration_scale: 0.5f", 'custom_particle: {type: "minecraft:flame"}',
+            'potion_contents: {potion: "minecraft:poison"}', "Pos: [64.5d, -60.0d, 48.5d]")) and "NoGravity" not in cloud, cloud
+        assert 5 < int(re.search(r"Age: (\d+)[,}]", cloud).group(1)) < 1000, cloud
+        srv.console("data get entity @e[type=splash_potion,limit=1] Item")
+        srv.wait_log('has the following entity data: {components: {"minecraft:potion_contents": {potion: "minecraft:harming"}}, count: 1, '
+                     'id: "minecraft:splash_potion"}')
+        srv.console("data get entity @e[type=dragon_fireball,limit=1]")
+        ball = re.search(r"Dragon Fireball has the following entity data: (.*)", srv.wait_log("Dragon Fireball has the following entity data")).group(1)
+        assert "acceleration_power: 0.0d" in ball and "Owner: [I; 5, 6, 7, 9]" in ball and "Pos: [68.5d, -58.0d, 48.5d]" in ball, ball
         srv.console("data get entity @e[type=spectral_arrow,limit=1] Duration")
         srv.wait_log("has the following entity data: 77")
         srv.console("data get entity @e[tag=theirs,limit=1] Owner")
@@ -32725,6 +32745,524 @@ def a_small_fireball_sets_fire_to_what_it_hits(srv: Server):
         if ground.id not in of_type(a, "kSmallFireball"):
             break
     assert ground.id not in of_type(a, "kSmallFireball") and is_fire(changed.get((fx + 2, -60, fz + 4))), changed
+
+
+# ----------------------------------------------------------------------------- bottles that break, and clouds
+
+def _potion(name: str) -> str:
+    """The components of a stack that holds a potion."""
+    return f'components:{{"minecraft:potion_contents":{{potion:"minecraft:{name}"}}}}'
+
+
+def _flown_out(a: Client, eid: int, ticks: int = 12) -> dict:
+    """Ticks until what flies is gone, one at a time: the blocks that changed on the way."""
+    changed: dict = {}
+    for _ in range(ticks):
+        changed.update(step_game(a, 1))
+        if eid not in a.entities:
+            return changed
+    raise AssertionError(f"{eid} flies still after {ticks} ticks: {a.entities[eid].pos}")
+
+
+def _about(value: str, low: float, high: float) -> bool:
+    return low <= float(value.rstrip("dfsbL")) <= high
+
+
+@test()
+def a_cloud_gives_its_potion_to_who_stands_in_it(srv: Server):
+    """AreaEffectCloud.tick: a cloud waits - and is shown to -, shrinks with every tick, and with its fifth one poisons a pig that
+    stands in it for the potion's whole time, half a block smaller for it; a zombie, whom poison does nothing, and a pig in the corner of its
+    box, farther than its radius, cost it nothing. The pig is let be until its reapplication delay is over, and the cloud is gone
+    when its duration is, counted from the end of its wait."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    for tag, dx, dz in (("in", 5, 0), ("corner", 7.2, 2.2)):
+        run_command(a, f'summon pig {x + dx} {y} {z + dz} {{NoAI:1b,Tags:["{tag}"]}}')
+    run_command(a, f'summon zombie {x + 5} {y} {z + 1} {{NoAI:1b,Tags:["dead"]}}')
+    cloud = _mob(a, "kAreaEffectCloud", f'summon area_effect_cloud {x + 5} {y} {z} {{Tags:["c"],WaitTime:3,Duration:40,'
+                 'RadiusPerTick:-0.01f,RadiusOnUse:-0.5f,potion_contents:{potion:"minecraft:poison"}}')
+    RADIUS, WAITS, PARTICLE = (mc.CLOUD_DATA[k] for k in ("kRadius", "kWaiting", "kParticle"))
+    FLOAT, BOOL = mc.SERIALIZER["kFloat"], mc.SERIALIZER["kBoolean"]
+    assert cloud.data == {PARTICLE: (mc.SERIALIZER["kParticle"], [(mc.EFFECT["kColouredParticle"], 0xFF87A363)])}, cloud.data
+    step_game(a, 2)
+    settle(a)
+    assert cloud.data[WAITS] == (BOOL, True) and RADIUS not in cloud.data, cloud.data
+    step_game(a, 1)
+    settle(a)
+    assert cloud.data[WAITS] == (BOOL, False) and cloud.data[RADIUS][0] == FLOAT and abs(cloud.data[RADIUS][1] - 2.99) < 1e-5, cloud.data
+    step_game(a, 1)
+    assert "active_effects" not in _entity_tag(a, "@e[tag=in,limit=1]", "{}"), "its fourth tick: nobody yet"
+    step_game(a, 1)
+    settle(a)
+    assert abs(cloud.data[RADIUS][1] - 2.47) < 1e-5, cloud.data
+    assert _entity_tag(a, "@e[tag=in,limit=1]", "active_effects[0].id") == '"minecraft:poison"'
+    assert _entity_tag(a, "@e[tag=in,limit=1]", "active_effects[0].duration") in ("900", "899")
+    for tag in ("corner", "dead"):
+        assert "active_effects" not in _entity_tag(a, f"@e[tag={tag},limit=1]", "{}"), tag
+    step_game(a, 19)
+    settle(a)
+    assert abs(cloud.data[RADIUS][1] - 2.28) < 1e-5, cloud.data
+    step_game(a, 1)
+    settle(a)
+    assert abs(cloud.data[RADIUS][1] - 1.77) < 1e-5, cloud.data
+    assert _entity_tag(a, "@e[tag=c,limit=1]", "Age") == "25" and _entity_tag(a, "@e[tag=c,limit=1]", "WaitTime") == "3"
+    step_game(a, 17)
+    settle(a)
+    assert cloud.id in a.entities
+    step_game(a, 1)
+    settle(a)
+    assert cloud.id not in a.entities, "forty ticks after its wait"
+
+
+@test()
+def a_clouds_instant_effect_is_its_owners_doing_and_uses_it_up(srv: Server):
+    """An instant effect of a cloud does half of what it would (applyInstantaneousEffect ... 0.5), as magic of the cloud's by who owns
+    it; each it reaches takes `DurationOnUse` off its time, and one with none left is gone before it reaches the next. Of two clouds over
+    one pig each does its own. One with nothing in it reaches nobody, and one whose radius falls under half a block is gone."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    owner = _mob(a, "kCow", f"summon cow {x - 5} {y} {z} {{NoAI:1b,UUID:[I;11,22,33,44]}}")
+    pig = _mob(a, "kPig", f'summon pig {x + 5} {y} {z} {{NoAI:1b,Tags:["p"]}}')
+    cloud = _mob(a, "kAreaEffectCloud", f'summon area_effect_cloud {x + 5} {y} {z} {{WaitTime:0,Duration:100,DurationOnUse:-100,'
+                 'Owner:[I;11,22,33,44],potion_contents:{potion:"minecraft:harming"}}')
+    other = _mob(a, "kAreaEffectCloud", f'summon area_effect_cloud {x + 5.5} {y} {z} {{WaitTime:0,RadiusPerTick:-0.4f,Radius:3f,'
+                 'potion_contents:{potion:"minecraft:swiftness"}}')
+    empty = _mob(a, "kAreaEffectCloud", f"summon area_effect_cloud {x + 5} {y} {z} {{WaitTime:0,RadiusOnUse:-1f}}")
+    step_game(a, 4)
+    settle(a)
+    assert not a.damage_events
+    step_game(a, 1)
+    settle(a)
+    assert a.damage_events == [(pig.id, mc.DAMAGE_TYPE["minecraft:indirect_magic"], owner.id, cloud.id, None)], a.damage_events
+    assert _entity_tag(a, "@e[tag=p,limit=1]", "Health") == "7.0f"                  # "(int) (0.5 * (double) (6 << 0) + 0.5)"
+    assert _entity_tag(a, "@e[tag=p,limit=1]", "active_effects[0].id") == '"minecraft:speed"'
+    assert cloud.id not in a.entities and other.id in a.entities
+    assert mc.CLOUD_DATA["kRadius"] not in empty.data, empty.data
+    step_game(a, 1)
+    settle(a)
+    assert other.id in a.entities, "3 - 6 * 0.4: six tenths"
+    step_game(a, 1)
+    settle(a)
+    assert other.id not in a.entities and empty.id in a.entities
+
+
+@test()
+def a_clouds_numbers_may_be_anything(srv: Server):
+    """What a tag says of a cloud and of a bottle is any number there is: an age, a wait and a duration at the ends of an int, a radius and
+    what it changes by that are no numbers or have no end, a duration scale likewise. Each ticks, over somebody it reaches, or is gone; a
+    radius is held to thirty-two blocks; and the server goes on."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    run_command(a, f'summon pig {x + 6} {y} {z} {{NoAI:1b,Invulnerable:1b,Tags:["p"]}}')
+    least, most, effect = -2147483648, 2147483647, 'potion_contents:{potion:"minecraft:swiftness"}'
+    for more in (f"Age:{most},WaitTime:{least},Duration:{most}", f"Age:{least},WaitTime:{most},Duration:{least}",
+                 f"WaitTime:0,ReapplicationDelay:{most},DurationOnUse:{least},Duration:{most}", f"WaitTime:0,ReapplicationDelay:{least},RadiusOnUse:1e38f",
+                 f"WaitTime:0,DurationOnUse:{most},Duration:{most}", "WaitTime:0,Radius:-5f", "WaitTime:0,potion_duration_scale:1e38f",
+                 "WaitTime:0,potion_duration_scale:-1e38f", "WaitTime:0,RadiusPerTick:-1e38f"):
+        run_command(a, f"summon area_effect_cloud {x + 6} {y} {z} {{{more},{effect}}}")
+    wide = _mob(a, "kAreaEffectCloud", f"summon area_effect_cloud {x + 6} {y} {z} {{WaitTime:0,Radius:1e38f,RadiusPerTick:1e38f,{effect}}}")
+    assert wide.data[mc.CLOUD_DATA["kRadius"]][1] == 32.0, wide.data
+    for scale in ("1e38f", "-1e38f"):
+        run_command(a, f'summon splash_potion {x + 6} {y + 2} {z + 1.5} {{Motion:[0.0d,-0.5d,0.0d],Item:{{id:"minecraft:splash_potion",components:'
+                       f'{{"minecraft:potion_contents":{{potion:"minecraft:swiftness"}},"minecraft:potion_duration_scale":{scale}}}}}}}')
+    step_game(a, 26)
+    settle(a)
+    assert wide.id in a.entities and wide.data[mc.CLOUD_DATA["kRadius"]][1] == 32.0, wide.data
+    assert _entity_tag(a, "@e[tag=p,limit=1]", "active_effects[0].id") == '"minecraft:speed"'
+    assert not of_type(a, "kSplashPotion")
+
+
+@test()
+def a_splash_is_shared_out_by_how_near_it_broke(srv: Server):
+    """ThrownSplashPotion.onHitAsPotion: a bottle that breaks heals a pig near it by more than one farther off, not one beyond four
+    blocks, and hurts a zombie, as magic of the bottle's; an effect that lasts is given for so much of its time, and one that would last a second is not
+    given. It is seen to break in its colour and heard - level events 2007 and 1054 of a potion that works at once, 2002 and 1053 of another."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    for tag, dx in (("near", 2), ("far", 3.5), ("out", 5)):
+        run_command(a, f'summon pig {x + 8} {y} {z + dx} {{NoAI:1b,Health:1f,Tags:["{tag}"]}}')
+    zombie = _mob(a, "kZombie", f'summon zombie {x + 8} {y} {z - 2} {{NoAI:1b,Tags:["dead"]}}')
+
+    def broken(contents: str) -> list:
+        """One comes down between them: the level events of it."""
+        mark = len(a.level_events)
+        bottle = _mob(a, "kSplashPotion", f'summon splash_potion {x + 8} {y + 1.5} {z} {{Motion:[0.0d,-0.5d,0.0d],'
+                      f'Item:{{id:"minecraft:splash_potion",components:{{"minecraft:potion_contents":{contents}}}}}}}')
+        assert bottle.data[mc.THROWN_DATA["kItemStack"]][1][0] == I["kSplashPotion"], bottle.data
+        _flown_out(a, bottle.id)
+        settle(a)
+        return [bottle.id] + [(e[0], e[2]) for e in a.level_events[mark:] if e[0] in (1053, 1054, 2002, 2007)]
+
+    bottle, *events = broken('{potion:"minecraft:strong_healing"}')
+    assert events == [(2007, 0xFFF82423 - (1 << 32)), (1054, 0)], events             # its colour, opaque
+    healths = [_entity_tag(a, f"@e[tag={tag},limit=1]", "Health") for tag in ("near", "far", "out", "dead")]
+    assert healths == ["6.0f", "3.0f", "1.0f", "13.0f"], healths
+    assert a.damage_events == [(zombie.id, mc.DAMAGE_TYPE["minecraft:indirect_magic"], None, bottle, None)], a.damage_events
+
+    _, *events = broken('{potion:"minecraft:swiftness",custom_effects:[{id:"minecraft:haste",duration:30}]}')
+    assert [e[0] for e in events] == [2002, 1053], events
+    near, far = (int(_entity_tag(a, f"@e[tag={tag},limit=1]", "active_effects[0].duration")) for tag in ("near", "far"))
+    assert 2250 < near < 2420 and 880 < far < 1060, (near, far)                      # of 3600
+    for tag in ("near", "far"):
+        assert "haste" not in _entity_tag(a, f"@e[tag={tag},limit=1]", "active_effects"), tag
+    assert "active_effects" not in _entity_tag(a, "@e[tag=out,limit=1]", "{}")
+
+
+@test()
+def water_out_of_a_bottle_puts_out_fire_and_hurts_what_water_hurts(srv: Server):
+    """AbstractThrownPotion: a bottle of water that breaks on a block puts out the fire, the candle and the campfire about it (douseFire);
+    a blaze, an enderman - who is elsewhere at once - are a point the worse, a pig stops burning and is none the worse, an axolotl has
+    air for a minute and a half more (affectEntitiesAround). A bottle of anything else does none of it."""
+    a = monster_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    ex, ez = x + 6, z
+    fire, candle, camp = (ex, y, ez), (ex + 1, y, ez), (ex, y, ez + 1)
+    setblock(a, (ex, y - 1, ez), "netherrack")
+    lit = {candle: "candle[lit=true]", camp: "campfire[lit=true]"}
+    out = {candle: setblock(a, candle, "candle[lit=false]")[candle], camp: setblock(a, camp, "campfire[lit=false]")[camp]}
+    for pos, what in lit.items():
+        setblock(a, pos, what)
+    assert is_fire(setblock(a, fire, "fire")[fire])
+
+    def broken(potion: str) -> dict:
+        bottle = _mob(a, "kSplashPotion", f'summon splash_potion {ex + 0.5} {y + 1.5} {ez + 0.5} {{Motion:[0.0d,-0.5d,0.0d],'
+                      f'Item:{{id:"minecraft:splash_potion",{_potion(potion)}}}}}')
+        return _flown_out(a, bottle.id)
+
+    changed = broken("awkward")
+    assert not {fire, candle, camp} & set(changed), changed
+    mark = len(a.level_events)
+    changed = broken("water")
+    assert shows(changed, {fire: 0, **out}), (changed, out)
+    settle(a)
+    kinds = [(e[0], e[1]) for e in a.level_events[mark:]]
+    assert (1009, camp) in kinds and (2002, fire) in kinds, kinds                    # SOUND_EXTINGUISH_FIRE
+
+    for pos in (candle, camp):
+        setblock(a, pos, "air")
+    summon = {"b": f"blaze {ex + 2.5} {y} {ez + 0.5}", "e": f"enderman {ex + 0.5} {y} {ez + 3}", "p": f"pig {ex - 1.5} {y} {ez + 0.5}",
+              "x": f"axolotl {ex + 0.5} {y} {ez - 1.5}"}
+    extra = {"p": ",Fire:195s", "x": ",Air:100s"}       # (a fire hurts with every twentieth of its ticks)
+    for tag, what in summon.items():
+        run_command(a, f'summon {what} {{NoAI:1b,Tags:["{tag}"]{extra.get(tag, "")}}}')
+    settle(a)
+    # (Asked of the server: thirty blocks off is out of its client's sight, for whom it stands where it stood.)
+    stands = lambda: _entity_tag(a, "@e[tag=e,limit=1]", "Pos")
+    stood = stands()
+    broken("water")
+    settle(a)
+    healths = {tag: _entity_tag(a, f"@e[tag={tag},limit=1]", "Health") for tag in "bep"}
+    assert healths == {"b": "19.0f", "e": "39.0f", "p": "10.0f"}, healths
+    assert stands() != stood, stood
+    assert _entity_tag(a, "@e[tag=p,limit=1]", "Fire") in ("0s", "-1s")
+    air = _entity_tag(a, "@e[tag=x,limit=1]", "Air")
+    assert _about(air, 1880, 1930), air
+
+
+@test()
+def a_lingering_potion_leaves_a_cloud(srv: Server):
+    """ThrownLingeringPotion.onHitAsPotion: where it breaks there is a cloud of what it held, in its colour, that waits half a second,
+    is gone in half a minute, and gives an effect for a quarter of its time (the item's potion_duration_scale); on whom it hits,
+    it is about that one. A lingering bottle of water leaves none."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+
+    def thrown(potion: str, dx: float, dz: float, up: float = 1.5) -> dict:
+        bottle = _mob(a, "kLingeringPotion", f'summon lingering_potion {x + dx} {y + up} {z + dz} {{Motion:[0.0d,-0.5d,0.0d],'
+                      f'Item:{{id:"minecraft:lingering_potion",{_potion(potion)}}}}}')
+        _flown_out(a, bottle.id)
+        settle(a)
+        return of_type(a, "kAreaEffectCloud")
+
+    assert not thrown("water", 6, 0)
+    ((_, cloud),) = thrown("swiftness", 6, 0).items()
+    assert cloud.data[mc.CLOUD_DATA["kParticle"]][1] == [(mc.EFFECT["kColouredParticle"], 0xFF33EBFF)], cloud.data
+    one = "@e[type=area_effect_cloud,limit=1]"
+    shown_ = {key: _entity_tag(a, one, key) for key in ("Duration", "WaitTime", "RadiusOnUse", "RadiusPerTick", "potion_duration_scale")}
+    assert shown_ == {"Duration": "600", "WaitTime": "10", "RadiusOnUse": "-0.5f", "RadiusPerTick": "-0.005f", "potion_duration_scale": "0.25f"}, shown_
+    assert "minecraft:swiftness" in _entity_tag(a, one, "potion_contents")
+    run_command(a, f'summon pig {x + 6} {y} {z + 1} {{NoAI:1b,Tags:["p"]}}')
+    step_game(a, 11)
+    assert _about(_entity_tag(a, "@e[tag=p,limit=1]", "active_effects[0].duration"), 890, 900)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    run_command(a, f"summon pig {x + 6} {y} {z + 4} {{NoAI:1b}}")
+    ((_, cloud),) = thrown("poison", 6.2, 4.2, up=1.9).items()
+    assert cloud.pos == (x + 6, y, z + 4), "about the pig it hit"
+
+
+@test()
+def a_dragons_fireball_leaves_its_breath(srv: Server):
+    """DragonFireball: it speeds up as every fireball does, sets fire to nothing, and where it hits there is a cloud of breath - about the
+    first who lives within four blocks - that grows, waits a second and then hurts whoever is in it; level event 2006 says so. It goes through
+    whoever shot it."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    flying = _mob(a, "kDragonFireball", f'summon dragon_fireball {x + 2} {y + 9} {z} {{Motion:[0.0d,0.0d,0.05d],Tags:["l"]}}')
+    assert _entity_tag(a, "@e[tag=l,limit=1]", "acceleration_power") == "0.1d"
+    assert "Item" not in _entity_tag(a, "@e[tag=l,limit=1]", "{}")
+    step_game(a, 10)
+    settle(a)
+    assert flying.pos[2] > z + 3 and flying.power == 0.1, (flying.pos, flying.power)
+    run_command(a, "kill @e[type=dragon_fireball]")
+
+    pig = _mob(a, "kPig", f'summon pig {x + 6} {y} {z + 2.5} {{NoAI:1b,Tags:["p"],UUID:[I;5,5,5,5]}}')
+    # Its own: through it, and onto the ground behind it.
+    own = _mob(a, "kDragonFireball", f"summon dragon_fireball {x + 6} {y + 3} {z + 2.5} {{Motion:[0.0d,-0.4d,0.0d],Owner:[I;5,5,5,5],LeftOwner:1b}}")
+    mark = len(a.level_events)
+    changed = _flown_out(a, own.id)
+    settle(a)
+    assert not changed, "it lights nothing"
+    (event,) = [e for e in a.level_events[mark:] if e[0] == 2006]
+    assert event[1] == (math.floor(x + 6), int(y), math.floor(z + 2.5)) and event[2] == 1, event
+    ((_, cloud),) = of_type(a, "kAreaEffectCloud").items()
+    assert cloud.pos == (x + 6, y, z + 2.5), cloud.pos
+    assert cloud.data[mc.CLOUD_DATA["kParticle"]][1] == [(mc.PARTICLE["kDragonBreath"], 1.0)], cloud.data
+    hits = len(a.damage_events)
+    step_game(a, 17)
+    settle(a)
+    assert not a.damage_events[hits:]
+    step_game(a, 4)
+    settle(a)
+    assert a.damage_events[hits:] == [(pig.id, mc.DAMAGE_TYPE["minecraft:indirect_magic"], pig.id, cloud.id, None)], a.damage_events[hits:]
+    assert _entity_tag(a, "@e[tag=p,limit=1]", "Health") == "4.0f"                   # "(int) (0.5 * (double) (6 << 1) + 0.5)"
+    assert cloud.data[mc.CLOUD_DATA["kRadius"]][1] > 3.0, cloud.data
+
+
+@test()
+def a_creeper_with_effects_leaves_them_in_a_cloud(srv: Server):
+    """Creeper.spawnLingeringCloud: what effects a creeper has as it goes off are in a cloud where it stood, for a quarter of their
+    time, that waits half a second and is gone in fifteen; one without any leaves none."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    creeper = "{NoAI:1b,ExplosionRadius:0b,Fuse:2s,ignited:1b"
+    run_command(a, f"summon creeper {x + 7} {y} {z} {creeper}}}")
+    step_game(a, 6)
+    settle(a)
+    assert not of_type(a, "kCreeper") and not of_type(a, "kAreaEffectCloud")
+    run_command(a, f"summon creeper {x + 7} {y} {z} {creeper},active_effects:[{{id:\"minecraft:speed\",duration:400,amplifier:1b}}]}}")
+    step_game(a, 6)
+    settle(a)
+    ((_, cloud),) = of_type(a, "kAreaEffectCloud").items()
+    assert not of_type(a, "kCreeper") and cloud.pos == (x + 7, y, z), cloud.pos
+    one = "@e[type=area_effect_cloud,limit=1]"
+    shown_ = {key: _entity_tag(a, one, key) for key in ("Duration", "WaitTime", "RadiusOnUse", "potion_duration_scale")}
+    assert shown_ == {"Duration": "300", "WaitTime": "10", "RadiusOnUse": "-0.5f", "potion_duration_scale": "0.25f"}, shown_
+    effect = _entity_tag(a, one, "potion_contents.custom_effects[0]")
+    assert 'id: "minecraft:speed"' in effect and "amplifier: 1b" in effect, effect
+    run_command(a, f'summon pig {x + 7} {y} {z} {{NoAI:1b,Tags:["p"]}}')
+    step_game(a, 12)
+    assert _about(_entity_tag(a, "@e[tag=p,limit=1]", "active_effects[0].duration"), 85, 100)
+
+
+@test(gamemode="survival")
+def bottles_are_thrown(srv: Server):
+    """SplashPotionItem, LingeringPotionItem, ExperienceBottleItem.use: thrown twenty degrees over the way its holder looks, at half a
+    block a tick - a bottle o' enchanting at seven tenths -, heard by everybody, one less in the hand. The bottle o' enchanting breaks
+    with the splash of a bottle that holds nothing, and leaves three points to eleven. A spectator throws none."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack"}
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    for line in ('give Bob splash_potion[potion_contents={potion:"minecraft:water"}]', 'give Bob lingering_potion[potion_contents={potion:"minecraft:water"}]',
+                 "give Bob experience_bottle 3"):
+        said_one(a, line)
+    said_one(a, "gamerule minecraft:spawn_mobs false")
+    settle(a, b)
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    b.send("client_tick_end")
+    settle(a, b)
+    eyes = by + struct.unpack(">f", struct.pack(">f", 1.62))[0] - 0.10000000149011612
+    for slot, (kind, sound, source, power, left) in enumerate((
+            ("kSplashPotion", "kEntitySplashPotionThrow", 7, 0.5, 0), ("kLingeringPotion", "kEntityLingeringPotionThrow", 6, 0.5, 0),
+            ("kExperienceBottle", "kEntityExperienceBottleThrow", 6, 0.7, 2))):
+        b.send("set_carried_item", struct.pack(">h", slot))
+        settle(a, b)
+        heard = len(a.sounds)
+        use(b, 600 + slot, -90.0, 0.0)
+        settle(a, b, ticks=3)
+        ((_, e),) = of_type(a, kind).items()
+        assert e.object_data == idb and e.spawned[0] == (bx, eyes, bz), (kind, e.object_data, e.spawned)
+        # (shootFromRotation: the y of the way is that of the pitch and the offset, the x that of the pitch - and then it is
+        # a length of one.)
+        up, along = math.sin(math.radians(20)), 1.0
+        want = [power * v / math.hypot(up, along) for v in (along, up, 0.0)]
+        assert all(abs(got - w) < power * 0.0172275 + 1e-3 for got, w in zip(e.spawned[1], want)), (kind, e.spawned[1], want)
+        assert e.data[mc.THROWN_DATA["kItemStack"]][1][:2] == (I[kind], 1), e.data
+        (thrown,) = [s_ for s_ in a.sounds[heard:] if s_[0] == mc.SOUND[sound]]
+        assert thrown[1] == source and thrown[3] == 0.5 and 0.4 / 1.2 - 1e-6 <= thrown[4] <= 0.5 + 1e-6, (kind, thrown)
+        stack = server_menu(b)[36 + slot]
+        assert (stack[1] if stack else 0) == left, (kind, stack)
+    run_command(a, "kill @e[type=!player]")
+    b.send("set_carried_item", struct.pack(">h", 2))
+    settle(a, b)
+    use(b, 610, -90.0, 0.0)
+    settle(a, b, ticks=3)
+    mark = len(a.level_events)
+    ((bottle, _),) = of_type(a, "kExperienceBottle").items()
+    _flown_out(a, bottle, 40)
+    settle(a, b)
+    assert [(e[0], e[2]) for e in a.level_events[mark:]] == [(2002, -13083194), (1053, 0)], a.level_events[mark:]
+    orbs = of_type(a, "kExperienceOrb")
+    points = sum(o.data.get(mc.ORB_DATA["kValue"], (0, 0))[1] for o in orbs.values())
+    assert orbs and 1 <= points <= 11, points
+    b.ignore |= {"player_abilities", "game_event", "player_info_update"}
+    a.ignore |= {"player_abilities", "game_event", "player_info_update"}
+    said_one(a, "gamemode spectator Bob")
+    settle(a, b)
+    use(b, 620, -90.0, 0.0)
+    settle(a, b, ticks=3)
+    assert not of_type(a, "kExperienceBottle") and server_menu(b)[38][1] == 1
+
+
+@test(gamemode="survival")
+def a_glass_bottle_is_filled_with_breath_or_water(srv: Server):
+    """BottleItem.use: beside a cloud that is a living dragon's a glass bottle is filled with its breath, and the cloud is half a block
+    less; a cloud that is nobody's, or a cow's, gives none. Looking at a source of water it is a bottle of water - an adventurer's
+    too -, and at water that runs it stays empty."""
+    a, b, ida, idb = hurt_start(srv)
+    b.ignore |= {"player_abilities", "game_event", "player_info_update", "block_changed_ack", "block_update", "section_blocks_update"}
+    a.ignore |= {"player_abilities", "game_event", "player_info_update", "block_changed_ack", "block_update", "section_blocks_update"}
+    x, y, z = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    said_one(a, "give Bob glass_bottle 5")
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    settle(a, b)
+    seq = [700]
+
+    def held() -> dict:
+        """What Bob has, by item: how many."""
+        got: dict = {}
+        for stack in server_menu(b):
+            if stack:
+                got[stack[0]] = got.get(stack[0], 0) + stack[1]
+        return got
+
+    def fill(pitch: float = 0.0) -> dict:
+        seq[0] += 1
+        use(b, seq[0], 0.0, pitch)
+        settle(a, b, ticks=3)
+        return held()
+
+    BOTTLE, BREATH, POTION = I["kGlassBottle"], I["kDragonBreath"], I["kPotion"]
+    run_command(a, f"summon ender_dragon {x} {y + 40} {z} {{NoAI:1b,UUID:[I;1,1,1,1]}}")
+    run_command(a, f"summon cow {x - 8} {y} {z} {{NoAI:1b,UUID:[I;2,2,2,2]}}")
+    for owner in ("", ",Owner:[I;2,2,2,2]"):
+        run_command(a, f"summon area_effect_cloud {x} {y} {z + 4} {{Radius:2.5f{owner}}}")
+        assert fill() == {BOTTLE: 5}, owner
+    run_command(a, "kill @e[type=area_effect_cloud]")
+    cloud = _mob(a, "kAreaEffectCloud", f"summon area_effect_cloud {x} {y} {z + 4} {{Radius:2.5f,Owner:[I;1,1,1,1]}}")
+    heard = len(a.sounds)
+    assert fill() == {BOTTLE: 4, BREATH: 1}
+    step_game(a, 1)
+    settle(a, b)
+    assert cloud.data[mc.CLOUD_DATA["kRadius"]][1] == 2.0, cloud.data
+    assert [s_[1] for s_ in a.sounds[heard:] if s_[0] == mc.SOUND["kItemBottleFillDragonbreath"]] == [6], a.sounds[heard:]
+    run_command(a, "kill @e[type=area_effect_cloud]")
+
+    # ---- water, two blocks before his feet
+    pool = (math.floor(x), int(y) - 1, math.floor(z) + 2)
+    run_command(a, f"setblock {pool[0]} {pool[1]} {pool[2]} water[level=3]")
+    assert fill(41.0) == {BOTTLE: 4, BREATH: 1}
+    run_command(a, f"setblock {pool[0]} {pool[1]} {pool[2]} water")
+    heard = len(a.sounds), len(b.sounds)
+    assert fill(41.0) == {BOTTLE: 3, BREATH: 1, POTION: 1}
+    water = next(s_ for s_ in server_menu(b) if s_ and s_[0] == POTION)
+    assert water[1:] == (1, {"kPotionContents": {"potion": 0, "color": None, "effects": [], "name": None}}), water
+    fills = [[s_ for s_ in c.sounds[since:] if s_[0] == mc.SOUND["kItemBottleFill"]] for c, since in zip((a, b), heard)]
+    assert len(fills[0]) == 1 and not fills[1], "who fills it hears it by itself"
+    said_one(a, "gamemode adventure Bob")
+    settle(a, b)
+    assert fill(41.0) == {BOTTLE: 2, BREATH: 1, POTION: 2}
+
+
+@test(gamemode="survival")
+def water_makes_mud_of_dirt(srv: Server):
+    """PotionItem.useOn: a bottle of water used on dirt, coarse dirt or rooted dirt makes mud of it and is an empty bottle; one that is thrown
+    does as well where it is held to a block. Not from below, not on grass or stone, and not with a potion that is something else."""
+    a, b, ida, idb = hurt_start(srv)
+    b.ignore |= {"block_changed_ack", "block_update", "section_blocks_update"}
+    x, y, z = math.floor(SPAWN[0]) + 3, int(SPAWN[1]), math.floor(SPAWN[2])
+    at = (x, y, z)
+    for item, potion in (("potion", "awkward"), ("potion", "water"), ("splash_potion", "water"), ("lingering_potion", "water")):
+        said_one(a, f'give Bob {item}[potion_contents={{potion:"minecraft:{potion}"}}]')
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    settle(a, b)
+    MUD = mc.BLOCK["kMud"]
+    seq = [800]
+
+    def held_to(slot: int, block: str, face: int = 1) -> dict:
+        """That stack used on that block: what changed."""
+        setblock(a, at, "air")
+        setblock(a, at, block)
+        b.send("set_carried_item", struct.pack(">h", slot))
+        settle(a, b)
+        seq[0] += 1
+        click(b, at, face, seq=seq[0])
+        settle(b, ticks=3)
+        return step_game(a, 1)
+
+    assert held_to(0, "dirt").get(at) != MUD, "awkward"
+    for block in ("grass_block", "stone"):
+        assert held_to(1, block).get(at) != MUD, block
+    assert held_to(1, "dirt", face=0).get(at) != MUD, "from below"
+    assert server_menu(b)[37][0] == I["kPotion"]
+    heard, shown_ = len(a.sounds), len(a.particles)
+    for slot, block in ((1, "dirt"), (2, "coarse_dirt"), (3, "rooted_dirt")):
+        assert held_to(slot, block).get(at) == MUD, block
+    # (The first empty bottle is in the hand; the others go onto it.)
+    assert sum(s_[1] for s_ in server_menu(b) if s_ and s_[0] == I["kGlassBottle"]) == 3, server_menu(b)
+    sounds = [s_[0] for s_ in a.sounds[heard:]]
+    assert sounds.count(mc.SOUND["kEntityGenericSplash"]) == 3 and sounds.count(mc.SOUND["kItemBottleEmpty"]) == 3, sounds
+    assert len([p for p in a.particles[shown_:] if p[0] == mc.PARTICLE["kSplash"]]) == 15, a.particles[shown_:]
+
+
+@test()
+def a_dispenser_throws_fills_and_empties_bottles(srv: Server):
+    """DispenseItemBehavior.bootStrap: a dispenser throws a splash potion, a lingering one and a bottle o' enchanting; with a bottle of
+    water it makes mud of the dirt before it and keeps the empty bottle; a glass bottle it fills with the water before it, or with the honey of
+    a hive that is full. Before anything else it drops them, and of a glass bottle it says that it failed."""
+    a = wet_start(srv)
+    y = -60
+    gun, trigger, front = (16, y, 12), (16, y, 13), (17, y, 12)
+
+    def fire(item: str, before: str = "air", components: str = "", count: int = 1) -> tuple:
+        """A dispenser with so many of it and that block before it, set off: the level events at it, what it holds, what changed."""
+        run_command(a, "kill @e[type=!player]")
+        setblock(a, trigger, "air")
+        setblock(a, gun, "air")
+        setblock(a, front, "air")
+        if before != "air":
+            setblock(a, front, before)
+        held = f",{components}" if components else ""
+        setblock(a, gun, f'dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:{count}{held}}}]}}')
+        events = len(a.level_events)
+        setblock(a, trigger, "redstone_block")
+        changed = step_game(a, 4)
+        settle(a)
+        return [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun], tag_of(a, gun, "Items"), changed
+
+    for item, kind in (("splash_potion", "kSplashPotion"), ("lingering_potion", "kLingeringPotion"), ("experience_bottle", "kExperienceBottle")):
+        events, holds, _ = fire(item)
+        ((_, e),) = of_type(a, kind).items()
+        assert events == [(1002, 0), (2000, 5)] and "minecraft:" not in holds, (item, events, holds)
+        assert 1.375 - 0.12 < e.spawned[1][0] < 1.375 + 0.12 and abs(e.spawned[1][2]) < 0.09, (item, e.spawned)
+
+    water = _potion("water")
+    for ground in ("dirt", "coarse_dirt", "rooted_dirt"):
+        events, holds, changed = fire("potion", ground, water)
+        assert shows(changed, {front: mc.BLOCK["kMud"]}) and "minecraft:glass_bottle" in holds, (ground, changed, holds)
+        assert events == [(1000, 0), (2000, 5)], (ground, events)
+    for ground, components in (("stone", water), ("dirt", _potion("awkward"))):
+        events, holds, changed = fire("potion", ground, components)
+        assert front not in changed and len(items_of(a, "kPotion")) == 1 and "minecraft:" not in holds, (ground, holds)
+        assert events == [(1000, 0), (2000, 5)] * 2, (ground, events)               # (one behaviour within another: each says so)
+
+    events, holds, _ = fire("glass_bottle", "oak_slab[waterlogged=true]")
+    assert events == [(1000, 0), (2000, 5)] and "minecraft:potion" in holds and "minecraft:water" in holds, (events, holds)
+    events, holds, changed = fire("glass_bottle", "beehive[honey_level=5]", count=2)
+    assert "minecraft:glass_bottle" in holds and "minecraft:honey_bottle" in holds and front in changed, (holds, changed)
+    for before in ("air", "beehive[honey_level=4]"):
+        events, holds, _ = fire("glass_bottle", before)
+        assert events == [(1001, 0), (2000, 5)] and len(items_of(a, "kGlassBottle")) == 1 and "minecraft:" not in holds, (before, events, holds)
 
 
 _ARMOUR_TIERS = ("Leather", "Copper", "Golden", "Chainmail", "Iron", "Diamond")

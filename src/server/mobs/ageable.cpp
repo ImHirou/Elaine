@@ -69,6 +69,10 @@ PoseSize Game::long_jump_size(u32 row) const {
 
 // Entity.getDimensions of what can be a baby: the size it is now.
 PoseSize Game::size_of_ageable(u32 row) const {
+    if (UNLIKELY(ents_.type[row] == entity_type::kAreaEffectCloud)) {
+        // AreaEffectCloud.getDimensions: "EntityDimensions.scalable(getRadius() * 2.0f, 0.5f)" - whose eyes are at 0.85 of that.
+        return {ents_.cloud_radius(row) * 2.0f, 0.5f, 0.5f * 0.85f};
+    }
     if (UNLIKELY(entity::is_camel(ents_.type[row]))) return camel_size(row);  // (its pose's too: server/mobs/mob_camel.cpp)
     return jumps_small(row) ? long_jump_size(row) : size_by_age(row);
 }

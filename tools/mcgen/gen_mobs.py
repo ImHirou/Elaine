@@ -790,7 +790,7 @@ PORTED_MOBS = {
             "killedEntity": "ported", "doHurtTarget": "ported", "isPowered": "ported",
             "getSwelling": "client", "getSwellDir": "ported", "setSwellDir": "ported", "thunderHit": "left out: lightning",
             "mobInteract": "ported", "explodeCreeper": "ported",
-            "spawnLingeringCloud": "left out: the cloud of its effects (area effect clouds)", "isIgnited": "ported", "ignite": "ported",
+            "spawnLingeringCloud": "ported", "isIgnited": "ported", "ignite": "ported",
         },
     },
     # server/mobs/mob_enderman.cpp - with NeutralMob's anger, which is an interface's and so no class of the chain: its
@@ -824,7 +824,7 @@ PORTED_MOBS = {
             "repeatedlyTryToTeleport": "ported", "getAmbientSound": "ported", "getHurtSound": "elsewhere",
             "getDeathSound": "elsewhere", "dropCustomDeathLoot": "ported", "setCarriedBlock": "ported",
             "getCarriedBlock": "ported", "hurtServer": "ported",
-            "hurtWithCleanWater": "left out: no potion is thrown yet (a splash of water would hurt it)",
+            "hurtWithCleanWater": "ported",
             "projectileReceivesSideEffectsOnHit": "elsewhere", "isCreepy": "ported", "hasBeenStaredAt": "ported",
             "setBeingStaredAt": "ported", "requiresCustomPersistence": "ported",
         },

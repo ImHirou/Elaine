@@ -65,6 +65,22 @@ ItemStack with_effect_added(const ItemStack& stack, const EffectInstance& effect
 // of the potion a stack carries (its own, or its visible effects' mixed by their strength; -13083194 where it
 // has none of either), -1 for a stack that carries none.
 i32 potion_color(const ItemStack& stack);
+// What of a stack's PotionContents - EMPTY where it has none - they ask who throw it, spill it or let it linger.
+struct PotionFacts {
+    bool empty = true;         // it is EMPTY: no potion, no colour, no effects, no name
+    bool some = false;         // potion().isPresent()
+    bool instant = false;      // ...and that potion.hasInstantEffects()
+    bool has_effects = false;  // hasEffects(): the potion's or its own
+    bool plain = false;        // isPotionWithoutCustomEffects(): only then `is(potion)` and `is(tag)` say yes of any
+    u32 potion = 0;            // its id, where there is one
+    u8 tags = 0;               // PotionContents.is(PotionTags.X): proto::gen::effect::kPotionDousesFire ...
+    i32 colour = 0;            // getColor(): what the level event and a cloud are coloured by
+    bool is_water() const;     // PotionContents.is(Potions.WATER)
+};
+PotionFacts potion_facts(const ItemStack& stack);
+// PotionContents.createItemStack(item, potion): one of the item with the potion - no colour, no effects of its own, no name.
+ItemStack potion_stack(u32 item, u32 potion);
+ItemStack water_bottle();  // ...of (Items.POTION, Potions.WATER)
 // SuspiciousStewEffects.effects, each "new MobEffectInstance(effect, duration)".
 void stew_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
 // OminousBottleAmplifier.value.
