@@ -1613,18 +1613,18 @@ def record(out_path: str, only: str | None) -> None:
             ids = dict(bot.ids)
         # Ids of what the bot was not shown, counted from a neighbour's.
         # (Who was summoned sitting on one has the id behind it.)
-        place, before = [], 0
+        nth, riders = [], 0
         for i, (_, si, _) in enumerate(entities):
-            place.append(i + before)
-            before += "Passengers:" in scs[si].nbt
-        known = [(place[i], ids[by_tag[tag]["uuid"]]) for i, (tag, _, _) in enumerate(entities) if by_tag[tag]["uuid"] in ids]
+            nth.append(i + riders)
+            riders += "Passengers:" in scs[si].nbt
+        known = [(nth[i], ids[by_tag[tag]["uuid"]]) for i, (tag, _, _) in enumerate(entities) if by_tag[tag]["uuid"] in ids]
         if not known:
             raise SystemExit("the bot was shown none of the entities: no entity ids")
         base = known[0][1] - known[0][0]
         if any(eid - i != base for i, eid in known):
             raise SystemExit("entity ids are not in the order of the summons")
         for i, (tag, _, _) in enumerate(entities):
-            by_tag[tag]["id"] = base + place[i]
+            by_tag[tag]["id"] = base + nth[i]
     finally:
         try:
             v.cmd("kill @e[tag=phys]")

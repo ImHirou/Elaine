@@ -116,6 +116,8 @@ struct Kind {
     bool on_wheels = false;
     // ---- what a column of bubbles does to it (Entity.onAboveBubbleColumn / onInsideBubbleColumn)
     u8 bubbles = 0;  // kBubbles*
+    // ---- what is ridden and does not live
+    float air_drag = 0.98f;  // Entity.getAirDrag(): what a bounce loses of it (restituteMovementAfterCollisions)
     // ---- what is heard of it as it moves (gen::steps::kRows has them by type)
     bool steps = false;        // Entity.getMovementEmission().emitsSounds(): else nothing below is counted (nor of who sneaks)
     float step_length = 0.0f;  // Entity.nextStep: moveDist and this - and 0 is Entity's own, the next whole number
@@ -148,6 +150,7 @@ inline constexpr Kind kBoat = [] {
 inline constexpr Kind kMinecart = [] {
     Kind k{0.98f, 0.7f, 0.0f, 0.04, 0.500001f, false};
     k.eye_height = 0.595f;
+    k.air_drag = 0.95f;  // AbstractMinecart.getAirDrag
     return k;
 }();
 // What flies. EntityTypes.SNOWBALL, EGG (ThrowableProjectile: gravity 0.03) -

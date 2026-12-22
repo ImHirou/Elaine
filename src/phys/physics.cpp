@@ -355,8 +355,9 @@ void restitute(World& w, const Kind& k, Motion& m, Body& b, bool x_hit, bool z_h
         if (restitution > 0) {
             const double portion = mv[1] / cur[1];
             gravity_back = portion * gravity;
-            // Mth.lerp(portion, 1, getAirDrag()): 0.98f - a living entity's by its air_drag_modifier
-            drag = 1.0 + portion * (static_cast<double>(modified_friction(0.98f, static_cast<float>(k.air_drag_modifier))) - 1.0);
+            // Mth.lerp(portion, 1, getAirDrag()): 0.98f, but of a boat and a cart - a living entity's by its air_drag_modifier
+            drag = 1.0 +
+                   portion * (static_cast<double>(modified_friction(k.air_drag, static_cast<float>(k.air_drag_modifier))) - 1.0);
             bounced = true;
             // What came out of a cobweb and into a ceiling has no velocity to bounce by: that divides by nought, and
             // Entity.setDeltaMovement takes no vector that is not finite - the old one stays.
