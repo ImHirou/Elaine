@@ -283,22 +283,41 @@ wide the body: an iron golem beside a pillar it overlaps stands on the ground
 (`world::spawn_offset`, held to `slow::spawn_offset` by the collision tests). It looks a way drawn
 at random, its head the same way.
 
-What it is told is vanilla's `TypedEntityData.loadInto`: what the new entity would save - of a
-fresh one, nothing but what the stack gave it (`CUSTOM_NAME`, `CUSTOM_DATA`:
-`applyComponentsFromItemStack`) - with the egg's own tag merged over it (`nbt::merge`: two `data`
-compounds become one), read as `/summon` reads a tag, `Pos` included. A tag this server cannot
-make an entity of (a baby, a small armor stand) makes nothing, as it makes `/summon` fail; on the
-three types `EntityType.onlyOpCanSetNbt` names - a falling block, the command block and spawner
-minecarts - the tag counts for an operator only: whoever else gets a falling block of sand.
+What it is, is vanilla's, in vanilla's order (`EntityType.create` with `createDefaultStackConfig`). A mob is made as a
+new one and finished (`Game::finalize_spawn`); it takes what the stack's components give it
+(`applyComponentsFromItemStack`: `Game::take_stack_components` - a name, custom data, and what the `applyImplicitComponents`
+of Cow, Pig, Chicken, MushroomCow, Sheep and Shulker take: a variant, a sound variant, a colour); and the egg's own tag
+is loaded over that (`TypedEntityData.loadInto`: `Game::load_over`): what the mob saves - every key, as `/data get` shows
+them -, the tag merged over it (`nbt::merge`: two `data` compounds become one, `{id:"stick"}` over an enchanted sword is an
+enchanted stick), read as `/summon` reads a tag, `Pos` included (held to the world's edges; with a number in it that is none
+the mob is nowhere, where vanilla throws: nothing is made), and put onto the mob. So the tag has the last word on
+every key this server reads, whatever was drawn, and none on what it does not name. Every egg has a tag, so a mob is saved
+and loaded with nothing in it too, and what does not come back as it was is another then, as in vanilla: a camel says that
+it is tame, and is shown so. (What a mob is made as and saves is kept: an enderman's anger ends at 0, where
+`/summon`'s `{id}` reads as -1.)
 
-What its class takes of the stack (`applyImplicitComponents` of Cow, Pig, Chicken, MushroomCow, Sheep, Shulker:
-a variant, a sound variant, a colour) vanilla applies before the tag too, but behind `finalizeSpawn`, which here
-comes after the tag: `Game::take_stack_components` puts it on once the mob is finished, and leaves a key of the
-egg's tag as its class's reader makes it (`variant` and `sound_variant` that name an entry - one that does not
-leaves the component's -, any `Type`: red where it names none, any `Color`: white where it is no colour). A sheep's
-colour that no tag says is drawn by `finalize_spawn` shorn or not (it cannot tell a tag's white from none, so a
-tag's white is put back here). The components are held as their
-wire bytes (an id of a registry or of an enum, decoded and held to its range when the stack was made), so a value
+What vanilla's loaders read of a tag and this server does not - an egg's, `/summon`'s, a spawner's: of any entity
+`invulnerable_time`, `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
+`last_hurt_by_player` and how long that is remembered, `current_impulse_context_reset_grace_time`,
+`current_explosion_impact_pos` and `locator_bar_icon`; of a mob its home (`home_radius`, `home_pos`), its `leash` and its
+own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a chicken's `IsChickenJockey`, a
+camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as
+a horse, when its pose changed and `InLove` are read, `LoveCause` is not.
+
+It is loaded into the mob that is there, not into a second one, because vanilla's is one object: its id, its UUID (which
+vanilla puts back, whatever the tag says), the tick it was made in, the attributes and modifiers the tag does not name
+and what `finalizeSpawn` did to its navigation are kept by no save. `Game::apply_entity_tag` therefore takes a mob that
+has been drawn over and dressed: what the tag's keys are the whole of is replaced - `Cold`, the effects, what its class keeps
+behind its mind -, an age crosses nought as `setAge` does, and an attribute is put over what is there. Nobody has been shown
+the mob, and the tracker is told to take it as it is then (`Tracker::created_as_it_is`: vanilla makes the
+`ServerEntity` when the entity is added to its level).
+
+What is no mob has no `finalizeSpawn`, and a new one saves what a tag without the key reads as: it is what `/summon`
+makes of the egg's tag over the stack's name and custom data. A tag this server cannot make an entity of (a baby horse, a
+small armor stand) makes nothing, as it makes `/summon` fail - a mob is taken away again before anybody has heard of
+it -; on the three types `EntityType.onlyOpCanSetNbt` names - a falling block, the command block and spawner
+minecarts - the tag counts for an operator only: whoever else gets a falling block of sand. The components are held as
+their wire bytes (an id of a registry or of an enum, decoded and held to its range when the stack was made), so a value
 is one varint. The same is done for a young one an egg makes of a mob of its kind (`egg_on_mob`), after what
 `getBreedOffspring` gave it. The other direction - `Entity.get` of these components, which `copyFrom` asks when
 an entity becomes a stack (a bucket of a fish, an axolotl) - has no path here: `Mob.getPickResult` gives a bare
@@ -318,9 +337,9 @@ Compared with a vanilla 26.3 server (`tools/vanilla/command_probe.py`, section e
 mob appears and how it looks, a name, the merge, `Pos`, another type, none, a monster's egg, the
 middle click - the same bytes. What differs, and why:
 
-- What an egg makes is what `/summon` makes, then `Mob.finalizeSpawn` and its class's as far as they
-  are ported (`Game::finalize_spawn`; what is drawn there is vanilla's, so not compared here); the
-  components that set a variant (`pig/variant`, `sheep/color`...) are not read.
+- `Mob.finalizeSpawn` and its class's are run as far as they are ported (`Game::finalize_spawn`; what is
+  drawn there is vanilla's, so not compared here: `tools/vanilla/mob_probe.py`, part `eggs`, asks what must hold
+  whatever was drawn).
 - A mob says what it says now and then as it appears (`EntityType.spawn`: `Mob.playAmbientSound`,
   `Game::play_ambient_sound`, the one the ambient sound of `Mob.baseTick` plays) - of a type that has
   a mind; one that has none is silent, its class's sound being unknown here. Vanilla's sound comes
@@ -4808,13 +4827,12 @@ None of it is touched unless a command runs.
   a storage, so every one is the empty compound vanilla gives one nobody wrote to. What an
   entity saves as (`Game::save_entity`) is what `Entity`, `LivingEntity`, `Mob` and
   `AgeableMob` save, and in full an item's, a primed TNT's, a falling block's and an armor
-  stand's; of what the server does not keep, the value a fresh one has. Not written: the
-  entries of the classes below those (a pig's `variant`, an animal's `InLove`); of a player
+  stand's; of what the server does not keep, the value a fresh one has. Not written: what the
+  classes below those add where a type has no mind here (a cat's `variant`, a slime's `Size`); of a player
   everything about what does not exist here (the recipe book, the ender chest; `XpSeed`, which
   is the enchanting table's). `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
   where vanilla's is that of a map of objects; the bonus `Mob.finalizeSpawn` draws for a mob's
-  follow range is made of its UUID here. A mob is never
-  left-handed (one in twenty is). A player's `Motion` is zero where vanilla's stands under one
+  follow range is made of its UUID here. A player's `Motion` is zero where vanilla's stands under one
   tick of gravity.
 - `/tellraw`: a component this server does not read (see "A text component is read by a codec")
   is refused; why a tag is no component is said in words of our own, where vanilla quotes

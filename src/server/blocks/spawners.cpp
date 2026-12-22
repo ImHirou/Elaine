@@ -457,7 +457,7 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
             spawner_delay(s, pos);
             return;
         }
-        const float yaw = random_float() * 360.0f;  // "entity.snapTo(..., random.nextFloat() * 360.0f, 0)"
+        const float yaw = random_float() * 360.0f;
         const bool mob = sp::kTypes[type].flags & sp::kMob;
         // Mob.checkSpawnRules (not where the spawner has rules of its own) and Mob.checkSpawnObstruction - which asks
         // getBoundingBox of the mob its tag has been read into.
@@ -465,11 +465,15 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
         if (mob && !mob_may_spawn(type, SpawnReason::kSpawner, x, y, z, !next->custom, &size)) continue;
         // "hasNoConfiguration": a tag that is its id and nothing more - such a mob is finished as a new one
         const bool bare = doc.root().size() == 1 && doc.root().get("id").type == nbt::kString;
-        const u32 slot = summon(type, x, y, z, doc.root(), why, yaw);
+        const u32 slot = summon(type, x, y, z, doc.root(), why);
         if (slot == kNone) {
             spawner_delay(s, pos);
             return;
         }
+        // "entity.snapTo(entity.getX(), entity.getY(), entity.getZ(), random.nextFloat() * 360.0f, 0)", of what was loaded: over
+        // its tag's Rotation - of which its head and its body stay turned.
+        ents_.yaw[ents_.by_slot(slot)] = yaw, ents_.pitch[ents_.by_slot(slot)] = 0.0f;
+        tracker_.created_turned(ents_.by_slot(slot));
         if (mob && bare) finalize_spawn(slot, nullptr, SpawnReason::kSpawner);
         level_event(kSpawnerSpawns, pos, 0);
         if (mob) entity_event_of_new(ents_.by_slot(slot), kPoof);  // "mob.spawnAnim()": of one nobody is shown yet

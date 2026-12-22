@@ -902,7 +902,7 @@ class Game {
     // The pass over the entities that what is set now is first counted in: this one's, if none is under way.
     u64 next_pass() const { return entity_tick_ + (entities_ticked_ ? 1 : 0); }
     i32 age_of(u32 row) const;
-    void set_age(u32 row, i32 age);
+    void set_age(u32 row, i32 age, bool loaded = false);
     void grown(u32 row, PoseSize small);
     void age_up(u32 row, i32 seconds, bool forced);
     bool can_age_up(u32 row) const;
@@ -944,9 +944,13 @@ class Game {
         i32 gx = 0, gz = 0;
         // What lives: are the attributes its tick reads its own (else: its type's, and a Kind
         // that was made once), and has one changed that its tick is to look at
-        // (LivingEntity.refreshDirtyAttributes)? Both are attribute_changed()'s to set.
+        // (LivingEntity.refreshDirtyAttributes) - which: what follows of the most health it may have, or the
+        // most absorption, follows where that changed and nowhere else? Both are attribute_changed()'s to set.
+        static constexpr u8 kMostHealth = 1, kMostAbsorption = 2, kOther = 4;
         bool own_physics = false;
-        bool attr_update = false;
+        u8 attr_update = 0;
+        // ...and nothing moves: is it in effects_pending_, to have its effects ticked (queue_effects)?
+        bool effects_queued = false;
         u64 retry = 0;  // ...not before this tick
         // Entity.pistonDeltas, of the tick pistonDeltasGameTime: how far pistons have moved it this tick, an axis each.
         u64 piston_tick = ~0ull;
@@ -1156,7 +1160,6 @@ class Game {
     void shear_sheep(u32 row, const ItemStack& tool);
     void shear_mooshroom(u32 row, const ItemStack& tool);
     Used mob_interact(u32 pi, u32 row, u32 hand);
-    bool has_own_tag(u32 row) const;
     void set_egg_time(u32 row, i32 ticks);
     i32 egg_time(u32 row) const;
     void age_changed(u32 row, bool was_baby);
@@ -1204,8 +1207,7 @@ class Game {
     bool populate_equipment(u32 slot, const ai::Mind& mind, float special);
     bool enchant_spawn_equipment(u32 slot, const ai::Mind& mind, float special);
     bool halloween_head(u32 slot);
-    bool put_tag_equipment(u32 slot, nbt::Tag over);  // a spawn egg's equipment and drop_chances, after finalize_spawn
-    void look_at_the_date();                          // halloween_, from the clock
+    void look_at_the_date();  // halloween_, from the clock
     void zombie_attributes(u32 row, float special, SpawnReason reason);
     bool conversion_tick(u32 slot, u32 row, ai::Mind& mind, const Conversion& how, bool afflicted);
     void write_conversion(u32 row, const ai::Mind& mind, const Conversion& how, bool afflicted, nbt::Writer& w) const;
@@ -1258,11 +1260,9 @@ class Game {
     };
     static RaiderTag read_raider_tag(nbt::Tag tag);
     void raider_loaded(u32 row, const RaiderTag& tag);
-    void raider_keys_over(u32 slot, nbt::Tag over);
     void write_raider_tag(u32 row, nbt::Writer& w, bool all) const;
     void finalize_raider(u32 row);
     void vindicator_step(MobTick& t);
-    static bool is_johnny(std::span<const u8> name);
     void mob_named(u32 row);
     // ---- what is neutral, and an enderman (server/mobs/mob_enderman.cpp)
     struct NeutralOwn* neutral_of(ai::Mind& mind);
@@ -1303,7 +1303,6 @@ class Game {
     void enderman_loaded(u32 row, ai::Mind& mind, const MonsterTag& tag);
     void anger_loaded(u32 row, ai::Mind& mind, const MonsterTag& tag);
     void loaded_without_tag(u32 slot);
-    static bool neutral_type(u32 type);
     // ---- a shulker, and what it shoots (server/mobs/mob_shulker.cpp)
     static world::Aabb shulker_progress_box(u32 dir, float from, float to, const double at[3]);
     world::Aabb shulker_box(u32 row) const;
@@ -1691,6 +1690,7 @@ class Game {
     void effects_of_the_dead(u32 row, bool killed);
     void apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 owner_slot);
     bool tick_effects(u32 row);
+    void queue_effects(u32 row);
     void tick_untickable_effects();
     void update_dirty_effects();
     void send_active_effects(u32 pi);
@@ -1896,13 +1896,14 @@ class Game {
         i32 time_in_overworld = 0;
         bool cannot_be_hunted = false;
         bool has_love_cause = false, has_egg_time = false;
+        bool no_variant = false, no_sound = false;  // its registry has none of what the tag names: what the entity is, it stays
         Uuid love_cause{};
         std::vector<TagAttribute> attributes;  // `attributes`
         std::vector<entity::Active> effects;   // `active_effects`
         bool has_health = false;               // `Health`, as the tag has it: what it may be is the attribute's to say
         float health = 0;
         double motion[3] = {0, 0, 0};
-        bool has_motion = false, has_rotation = false;
+        bool has_motion = false, has_yaw = false, has_pitch = false;  // (of `Rotation`, each that is a number)
         float yaw = 0, pitch = 0;
         double fall_distance = 0;
         bool on_ground = false, no_gravity = false, glowing = false, invisible = false;
@@ -1935,6 +1936,8 @@ class Game {
     void apply_entity_tag(u32 slot, EntityTag&& tag);
     void apply_shot_tag(u32 slot, EntityTag& tag);
     u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f);
+    static bool place_in_tag(nbt::Tag tag, double at[3]);       // Entity.load's Pos; false: it names no place
+    bool load_over(u32 slot, nbt::Tag over, std::string& why);  // TypedEntityData.loadInto: a spawn egg's
     void write_cold_tag(u32 row, nbt::Writer& w) const;
 
     // ---- what the game holds, as the tags vanilla saves it as (server/save/saved_tags.cpp)
@@ -2731,7 +2734,8 @@ class Game {
     // The bees of a hive a player broke, between its removal and its playerDestroy (Game::destroy_block).
     std::vector<Hive::Bee> hive_leaving_;
     Hive hive_scratch_;
-    mutable base::ByteBuf record_scratch_;  // the tag of a block entity's record, as a chunk is written (hive_record)
+    // The tag of a block entity's record or of an entity's, as a chunk is written (hive_record, write_entity).
+    mutable base::ByteBuf record_scratch_;
     // ---- the portals as blocks (server/blocks/portal_blocks.cpp): what a nether portal is in its frame (PortalShape), the end
     // portal an eye makes, the end gateway's block entity. What crosses through one is server/portals.cpp's.
     bool in_portal_dimension() const;                       // BaseFireBlock.inPortalDimension
@@ -3002,7 +3006,7 @@ class Game {
     };
     static EggType egg_type(const ItemStack& held);
     bool can_spawn(u32 type) const;
-    void take_stack_components(u32 row, const ItemStack& stack, nbt::Tag over);
+    void take_stack_components(u32 row, const ItemStack& stack);
     Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up);
     Used use_egg_on_spawner(u32 pi, proto::BlockPos pos, const EggType& egg);  // server/blocks/spawners.cpp
     // ---- signs (server/blocks/signs.cpp)

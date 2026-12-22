@@ -963,7 +963,7 @@ u32 Game::last_hurt_by_mob(u32 row) const {
     if (LIKELY(v.by_mob == 0)) return kNone;
     const u32 by = ents_.resolve(v.by_mob);
     if (by == kNone || !living(by) || !(health(by) > 0.0f)) return kNone;
-    return tick_count(row) - v.by_mob_tick > 100 ? kNone : by;
+    return java_sub(tick_count(row), v.by_mob_tick) > 100 ? kNone : by;
 }
 
 // Sensing.hasLineOfSight(target): asked once a tick of each it is asked of - of the one last asked about, here.
