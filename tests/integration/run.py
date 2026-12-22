@@ -10775,7 +10775,8 @@ def what_flies(srv: Server):
     """A projectile out of a tag: an arrow falls, stays in what it hits - shown as in the ground - and falls out when
     that is gone; a snowball is shown as the item it is, breaks where it hits (entity event 3) and is gone; a pearl
     nobody threw just goes. An arrow hits what is in its way as hard as it is fast, and is gone; what it cannot hurt
-    sends it back. What `/data get` shows of each is what it would save."""
+    sends it back. A spectral one makes what it hits glow for as long as its tag says. What `/data get` shows of each is
+    what it would save."""
     a = wet_start(srv)      # an operator, creative, in a game that stands still
     BOOL, BYTE, STACK = mc.SERIALIZER["kBoolean"], mc.SERIALIZER["kByte"], mc.SERIALIZER["kItemStack"]
     IN_GROUND, FLAGS, ITEM = mc.ARROW_DATA["kInGround"], mc.ARROW_DATA["kIdFlags"], mc.THROWN_DATA["kItemStack"]
@@ -10887,6 +10888,21 @@ def what_flies(srv: Server):
     assert arrow not in a.entities and a.damage_events[-1][:2] == (hen, mc.DAMAGE_TYPE["minecraft:arrow"]), a.damage_events[-1]
     assert number("data get entity @e[type=chicken,limit=1] Health") == "1.0"
     said("kill @e[type=chicken]")
+
+    # ---- a spectral arrow: "new MobEffectInstance(MobEffects.GLOWING, this.duration, 0)", of `Duration` - gone with the
+    # seventh of the cow's ticks from the hit.
+    said("summon cow ~5 ~ ~9 {" + NO_SPEED + "}")
+    said("summon spectral_arrow ~3 ~0.5 ~9 {Motion:[1.5d,0.0d,0.0d],Duration:7}")
+    assert number("data get entity @e[type=spectral_arrow,limit=1] Duration") == "7"
+    (cow,) = seen("kCow")
+    glows = lambda: bool(a.entities[cow].data.get(D_FLAGS, (BYTE, 0))[1] & 0x40)
+    step_game(a, 2)
+    assert not seen("kSpectralArrow") and glows()
+    step_game(a, 6)
+    assert glows()
+    step_game(a, 1)
+    settle(a, ticks=2)
+    assert not glows()
 
     # ---- what an arrow cannot hurt sends it back, a tenth as fast: a primed TNT.
     said("kill @e[type=pig]")
@@ -15073,6 +15089,7 @@ def the_world_is_kept():
         srv.console("summon arrow 32.5 -59.95 32.5 {inGround:1b,pickup:1b,damage:3.5d,crit:1b,life:50s,Owner:[I;1,2,3,4],"
                     "LeftOwner:1b,Fire:300s}")
         srv.console("summon snowball 34.5 -58 34.5 {NoGravity:1b,Owner:[I;5,6,7,8]}")
+        srv.console("summon spectral_arrow 36.5 -58 36.5 {NoGravity:1b,Duration:77}")
         # ...and an item that is for somebody.
         srv.console('summon item 62.5 -60 44.5 {Item:{id:"minecraft:dirt",count:2},Tags:["theirs"],Owner:[I;7,7,7,7]}')
         settle(a, ticks=3)
@@ -15208,6 +15225,8 @@ def the_world_is_kept():
         ball = re.search(r"Snowball has the following entity data: (.*)", srv.wait_log("Snowball has the following entity data")).group(1)
         assert all(part in ball for part in ("NoGravity: 1b", "Owner: [I; 5, 6, 7, 8]", 'Item: {count: 1, id: "minecraft:snowball"}',
                                              "Pos: [34.5d, -58.0d, 34.5d]")), ball
+        srv.console("data get entity @e[type=spectral_arrow,limit=1] Duration")
+        srv.wait_log("has the following entity data: 77")
         srv.console("data get entity @e[tag=theirs,limit=1] Owner")
         srv.wait_log("has the following entity data: [I; 7, 7, 7, 7]")
         # Alice is back where she stood, with what she had; Bob too, and he had nothing.

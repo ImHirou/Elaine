@@ -244,18 +244,21 @@ void Game::release_using(u32 pi) {
 }
 
 // Entity.applyComponentsFromItemStack(stack), Entity's own part of it: an entity made of a stack that has a name goes by
-// it ("setCustomName(value)"), and keeps its custom data - a compound, as its type and its payload.
-void Game::name_after_stack(u32 row, const ItemStack& stack) {
-    if (LIKELY(!stack.patch())) return;  // (no item has either by itself)
+// it ("setCustomName(value)": true), and keeps its custom data ("this.customData = value") - a compound, as its type and its
+// payload; none where it is empty.
+bool Game::name_after_stack(u32 row, const ItemStack& stack) {
+    if (LIKELY(!stack.patch())) return false;  // (no item has either by itself)
     using State = item::Patches::State;
     const item::Patches::Found name = item::effective(stack, item::component::kCustomName);
-    if (name.state == State::kSet && !name.value.empty()) {
+    const bool named = name.state == State::kSet && !name.value.empty();
+    if (named) {
         ents_.make_cold(row).name.assign(name.value.begin(), name.value.end());
         ents_.dirty[row] |= 1u << proto::gen::entity_data::entity::kCustomName;
     }
     const item::Patches::Found data = item::effective(stack, item::component::kCustomData);
     if (data.state == State::kSet && data.value.size() > 2 && data.value[0] == nbt::kCompound)
         ents_.make_cold(row).data.assign(data.value.begin(), data.value.end());
+    return named;
 }
 
 // AbstractArrow's constructor for what a weapon shoots, on the arrow `slot` that was made of the stack it is
@@ -996,10 +999,11 @@ void Game::arrow_hurt(u32 slot, entity::Handle target) {
         }
     }
     // doPostHurtEffects. Arrow: "potionContents.forEachEffect(effect -> mob.addEffect(effect, effectSource), scale)";
-    // SpectralArrow: "mob.addEffect(new MobEffectInstance(MobEffects.GLOWING, 200, 0), getEffectSource())".
+    // SpectralArrow: "mob.addEffect(new MobEffectInstance(MobEffects.GLOWING, duration, 0), getEffectSource())".
     const u32 source_slot = owner == kNone ? slot : ents_.slot[owner];
     if (s.kind == kShotSpectral) {
-        add_effect(victim, {200, static_cast<u8>(gen::effect::kGlowing), 0, entity::Effect::kVisible | entity::Effect::kShowIcon},
+        add_effect(victim,
+                   {s.glow, static_cast<u8>(gen::effect::kGlowing), 0, entity::Effect::kVisible | entity::Effect::kShowIcon},
                    source_slot);
     } else if (ents_.fuse[row] != shot::kNoColor) {
         std::vector<item::EffectInstance> given;

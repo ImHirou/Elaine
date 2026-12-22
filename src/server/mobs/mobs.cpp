@@ -966,7 +966,8 @@ u32 Game::last_hurt_by_mob(u32 row) {
     entity::Vitals& v = movers_[slot].vitals;
     if (LIKELY(!v.by_mob.some) || java_sub(tick_count(row), v.by_mob_tick) > 100) return kNone;
     const u32 by = referred(v.by_mob);
-    if (by == kNone || (living(by) && health(by) > 0.0f)) return by;
+    if (by == kNone || !living(by)) return kNone;  // (getLivingEntity: what a tag named and does not live is nobody)
+    if (health(by) > 0.0f) return by;
     v.by_mob = {};
     return kNone;
 }

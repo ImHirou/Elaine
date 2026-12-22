@@ -812,6 +812,7 @@ class Game {
     enum : u8 { kNoShot, kShotArrow, kShotSpectral, kShotSnowball, kShotEgg, kShotPearl, kShotBullet, kShotSmallFireball };
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
+    static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
     // What a Projectile has beyond its row of the entity table - where the stack it is shown as (a snowball) or
     // picked up as (an arrow) is, and who shot it, as a handle: by entity slot.
     struct Shot {
@@ -826,6 +827,7 @@ class Game {
         entity::Handle deflected_by = 0;  // lastDeflectedBy
         phys::Arrow arrow;                // AbstractArrow: in the ground, shaking, for how long
         double base_damage = 2.0;         // AbstractArrow.baseDamage (ARROW_BASE_DAMAGE)
+        i32 glow = kSpectralDuration;     // SpectralArrow.duration: for how many ticks what it hurt glows
         double old_pos[3] = {0, 0, 0};    // Entity.oldPosition: where it was as its tick began (where a pearl takes its owner)
         ItemStack weapon;                 // AbstractArrow.firedFromWeapon
         // ShulkerBullet: whom it is after (finalTarget), the way it goes now (currentMoveDirection, a Direction;
@@ -880,7 +882,7 @@ class Game {
     void release_using(u32 pi);
     void release_bow(u32 pi, u32 hand, i32 held_for);
     u32 make_arrow(u32 type, u32 slot, const ItemStack& weapon, u8 pickup, bool critical);
-    void name_after_stack(u32 row, const ItemStack& stack);
+    bool name_after_stack(u32 row, const ItemStack& stack);
     void arrow_hurt(u32 slot, entity::Handle victim);
     void sync_arrow_grid(u32 slot);
     void pick_up_arrows(u32 pi);
@@ -1935,12 +1937,13 @@ class Game {
         i32 falling_time = 0;
         // What flies. Projectile's: Owner, LeftOwner, HasBeenShot; what is thrown has its Item in `item`, and so has
         // a fireball (its acceleration_power is cold); an arrow's: item (in `item` too), weapon, inGround, crit, shake,
-        // life, pickup, damage, inBlockState.
+        // life, pickup, damage, inBlockState; a spectral one's Duration.
         bool shot_has_owner = false, shot_left_owner = false, shot_has_been_shot = false;
         Uuid shot_owner{};
         bool arrow_in_ground = false, arrow_crit = false, arrow_has_block = false;
         i32 arrow_shake = 0, arrow_life = 0, arrow_pickup = 0;
         double arrow_damage = 2.0;
+        i32 arrow_duration = kSpectralDuration;
         world::BlockState arrow_block = 0;
         ItemStack arrow_weapon;
         // A ShulkerBullet's: `Target`, `Dir`, `Steps`, `TXD`, `TYD`, `TZD`.

@@ -1593,6 +1593,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             w.put_string("SoundEvent", "minecraft:entity.arrow.hit");
             stack("item", ents_.item[row]);
             if (!shot.weapon.empty()) stack("weapon", shot.weapon);
+            if (shot.kind == kShotSpectral) w.put_int("Duration", shot.glow);  // SpectralArrow
         }
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));

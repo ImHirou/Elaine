@@ -164,9 +164,11 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             a.now.flags = r.u8v();
             a.now.duration = static_cast<i32>(r.be32());
             const u32 hidden = r.u8v();
-            // An effect there is, once, shown as an effect can be, for a time that is one.
+            // An effect there is, once, shown as an effect can be - for whatever time, as MobEffectInstance's codec has it: one
+            // of less than none (a potion's custom one, a spectral arrow's) is there until its bearer's next tick, and a file
+            // written in between is a file.
             if (!r.ok || a.now.effect >= entity::fx::kCount || ((seen >> a.now.effect) & 1) || !shown(a.now.flags) ||
-                a.now.duration < entity::Effect::kInfinite || hidden > record::kPlayerHiddenEffects)
+                hidden > record::kPlayerHiddenEffects)
                 return false;
             seen |= 1ull << a.now.effect;
             for (u32 h = 0; h < hidden; ++h) {
@@ -175,7 +177,7 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
                 below.amplifier = r.u8v();
                 below.flags = r.u8v();
                 below.duration = static_cast<i32>(r.be32());
-                if (!r.ok || !shown(below.flags) || below.duration < entity::Effect::kInfinite) return false;
+                if (!r.ok || !shown(below.flags)) return false;
             }
             out.effects.push_back(std::move(a));
         }

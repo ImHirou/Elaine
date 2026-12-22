@@ -451,6 +451,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.arrow_in_ground = flag(tag, "inGround");
             out.arrow_crit = flag(tag, "crit");
             if (const nbt::Tag damage = tag.get("damage"); damage.numeric()) out.arrow_damage = damage.as_double();
+            if (kind == kShotSpectral) out.arrow_duration = number(tag, "Duration", kSpectralDuration);  // SpectralArrow's
             // Pickup.LEGACY_CODEC (Codec.BYTE): the ordinal as a byte, and "pickup" of no such kind is DISALLOWED's.
             const nbt::Tag pickup = tag.get("pickup");
             out.arrow_pickup = pickup.numeric() ? static_cast<i8>(pickup.as_int()) : 0;
@@ -656,7 +657,7 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
     t.item = {};
     s.weapon = std::move(t.arrow_weapon);
     s.pickup = static_cast<u8>(t.arrow_pickup);
-    s.base_damage = t.arrow_damage;
+    s.base_damage = t.arrow_damage, s.glow = t.arrow_duration;
     s.arrow.life = t.arrow_life, s.arrow.shake = static_cast<u8>(t.arrow_shake);
     s.arrow.in_ground = t.arrow_in_ground;
     s.arrow.has_last_state = t.arrow_has_block, s.arrow.last_state = t.arrow_block;
@@ -798,6 +799,8 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     write_hurt_by(row, w);
+    if (const u32 slot = ents_.slot[row]; is_shot(slot) && shots_[slot].glow != kSpectralDuration)
+        w.put_int("Duration", shots_[slot].glow);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);
     if (c && (c->bits & cold::kInvisible)) w.put_byte("Invisible", 1);
     write_effects_tag(row, w);
