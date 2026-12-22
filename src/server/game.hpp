@@ -1573,9 +1573,10 @@ class Game {
     // tick_order_ holds entity slots; the top bits say what is at rest, so that a pass over the
     // list does not have to look anything up to skip it. (kNone, a hole, has them all.)
     // (A living entity at rest that has a mind still thinks: kAsleepThinks - Game::think_at_rest. One that has none here and
-    // that the sun burns is asked about the sun, and about nothing else: kAsleepBurns - Game::burn_at_rest.)
+    // that the sun burns is asked about the sun, and about nothing else: kAsleepBurns - Game::burn_at_rest. A boat is asked who
+    // is about it: kAsleepBoat - Game::boat_stirs.)
     static constexpr u32 kAsleep = 1u << 31, kAsleepItem = 1u << 30, kAsleepThinks = 1u << 29, kAsleepBurns = 1u << 28,
-                         kSlotMask = kAsleepBurns - 1;
+                         kAsleepBoat = 1u << 27, kSlotMask = kAsleepBoat - 1;
     static_assert(entity::kMaxEntities <= kSlotMask);
     // An item entity without a stack (/summon item): its first tick discards it.
     static constexpr u8 kMoverEmptyItem = 0xFF;
@@ -2173,6 +2174,7 @@ class Game {
     // and a cart in ways of their own.
     bool pushable(u32 row) const;
     void push_by(u32 who, u32 by);
+    void push_apart(u32 who, u32 by);  // ...of no class's own: what a boat's comes to, once it is that
     // Level.getEntities(but, box, EntitySelector.pushableBy(but)): whoever touches the box and can be pushed, but `but` itself -
     // slots, put behind `out`. (A boat takes them in, a cart too; what a boat and a cart move into is stopped by them: walls_in.)
     void pushables_in(const world::Aabb& box, u32 but, std::vector<u32>& out) const;
@@ -2217,6 +2219,7 @@ class Game {
     bool open_hold(u32 pi, u32 row);
     void hold_changed(u32 slot);
     void drop_hold(u32 slot);
+    void hold_closed(entity::Handle of, u32 pi);  // stopOpen: `pi` looks into it no more
     void hold_gone(u32 slot);  // its entity is removed (remove_entity): screens close, and its Hold is let go of
     static void read_hold_tag(nbt::Tag tag, u8 size, HoldTag& out);
     void take_hold_tag(u32 slot, HoldTag&& tag);
@@ -2227,16 +2230,30 @@ class Game {
     entity::BySlot<Boat> boats_;
     void boat_made(u32 slot);  // vehicle_made's: its Boat - and of one with a chest its hold
     void boat_gone(u32 slot);  // vehicle_gone's: its Boat is let go of (its row is there still)
-    // AbstractBoat.tick, all of it but who sits in it (tick_passengers comes behind it, and is not its to call).
+    // AbstractBoat.tick, all of it but who sits in it (tick_passengers comes behind it, and is not its to call) - and its parts:
+    // what fire, lava and a cactus did to it (false: it is broken), the column of bubbles under it, the strokes of its paddles,
+    // who is about it and gets in, or is pushed (true: somebody is). boat_stirs: is that, or anything else, to be seen to by one
+    // that is at rest?
     void tick_boat(u32 slot, u32 row);
+    bool boat_burnt(u32 slot, const Burnt& burnt);
+    void boat_bubbles(u32 slot);
+    void boat_strokes(u32 slot);
+    bool boat_meets(u32 slot);
+    bool boat_stirs(u32 slot);
+    world::Aabb boat_reach(u32 row) const;
+    std::vector<u32> boat_near_;                 // (kept: what the last three ask fills it)
+    std::vector<std::array<i32, 3>> boat_told_;  // ...and tick_boat, with the cells it is in beyond four
     Used boat_interact(u32 pi, u32 row, u32 hand);
     void boat_paddles(u32 pi, u32 row, bool left, bool right);  // handlePaddleBoat: of the boat `pi` steers
     void boat_pushed(u32 row, u32 by);                          // AbstractBoat.push(Entity)
     void boat_turns_rider(u32 row, u32 rider);                  // AbstractBoat.positionRider, behind Entity's
     bool boat_eyes_in_water(u32 row) const;                     // isEyeInFluid(WATER): then nobody gets in
+    double dry_below(u32 vehicle) const;                        // modifyPassengerFluidInteractionBox: phys::World::fluid_from
     void boat_moved(u32 row, double dy, bool on_ground);        // checkFallDamage, of a move its rider's client said
     Used use_boat(u32 pi, const ItemStack& held, u32 hand);     // BoatItem.use
     bool dispense_boat(proto::BlockPos pos, u32 facing, const ItemStack& stack);  // BoatDispenseItemBehavior; false: dropped
+    u32 make_boat(u32 type, const double at[3], float yaw, const ItemStack& stack);
+    bool boat_fits(const world::Aabb& box, u32 slot);
     static void read_boat_tag(u32 type, nbt::Tag tag, EntityTag& out);
     void take_boat_tag(u32 slot, BoatTag&& tag);
     void write_boat_tag(u32 row, nbt::Writer& w, bool all) const;
@@ -3625,6 +3642,13 @@ class Game {
     i32 portal_cooldown(u32 row) const;
     void set_portal_cooldown(u32 row);
     const InPortal* in_portal(u32 row) const;
+    // Is a portal still something to whoever is in `slot`? Then it does not go to rest: each tick that finds it in one sets the
+    // wait after a portal anew (set_inside_portal), and one that slept in there would go through again as soon as it woke.
+    bool portal_counts(u32 slot) const {
+        if (LIKELY(in_portal_.empty())) return false;
+        const u32 row = ents_.by_slot(slot);
+        return row != kNone && in_portal(row) != nullptr;
+    }
     InPortal* in_portal(u32 row) { return const_cast<InPortal*>(static_cast<const Game*>(this)->in_portal(row)); }
     // ...and such a one has no tick here: in vanilla it is there within the tick that takes it.
     bool waits_for_exit(u32 row) const {
@@ -5246,7 +5270,7 @@ class Game {
     static i32 push_cell_of(double v) { return PushGrid::cell_of(proto::floor_int(v)); }
     PushGrid push_grid_;
     float push_half_width_ = 0.3f;
-    // ...and where what nothing moves is - a chicken, a boat: what was put somewhere and stays (kMoverNone, but
+    // ...and where what nothing moves is - an allay, a painting: what was put somewhere and stays (kMoverNone, but
     // items of nothing) - by the same cells: what flies may hit one. Its place is kept where a mover's is (Mover::cell).
     PushGrid still_grid_;
     float still_half_width_ = 0.0f;

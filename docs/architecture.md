@@ -405,9 +405,9 @@ their wire bytes (an id of a registry or of an enum, decoded and held to its ran
 is one varint. The same is done for a young one an egg makes of a mob of its kind (`egg_on_mob`), after what
 `getBreedOffspring` gave it. The other direction - `Entity.get` of these components, which `copyFrom` asks when
 an entity becomes a stack - is `Game::save_to_bucket` for who goes into one (`server/items/mob_buckets.cpp`, which asks
-`take_stack_components` for who comes out); `Mob.getPickResult` gives a bare egg. An armor stand's
-item goes the egg's way (`Game::hatch`). `BoatItem`, `MinecartItem` and a dispensed boat call `applyComponentsFromItemStack` too, and
-neither makes its entity here yet, nor does a
+`take_stack_components` for who comes out); `Mob.getPickResult` gives a bare egg. An armor stand's item goes the egg's way
+(`Game::hatch`), and a boat takes them of its stack, out of a hand or a dispenser (`Game::make_boat`). `MinecartItem` calls
+`applyComponentsFromItemStack` too and makes no entity here yet, nor does a
 lingering potion its cloud (`AreaEffectCloud`: the potion's contents and duration scale). An arrow does
 (`AbstractArrow`'s constructor, of the stack it is picked up as: `Game::name_after_stack` - a name, custom data; not
 `Projectile`'s `can_break`), and what is thrown takes nothing of its stack.
@@ -440,7 +440,7 @@ middle click - the same bytes. What differs, and why:
 - On a trial spawner it sets both its configs to the egg's mob, and the trial begins anew
   (`Game::use_egg_on_trial_spawner`: docs/conventions/spawning.md).
 - Not there: the pick of what this server
-  does not simulate (boats, minecarts, an end crystal, a leash knot) and,
+  does not simulate (minecarts, a leash knot) and,
   with ctrl, the profile of a player.
 
 ### Game modes (`server/game_mode.hpp`, `Game::set_game_mode`)

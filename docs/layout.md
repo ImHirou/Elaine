@@ -44,7 +44,7 @@ src/phys/     physics.* (entity physics: Entity.move and the ticks of an item, a
               air, in water and in lava, and the fire it is on - pure functions over a position, a velocity and a
               Body; what is at rest), dragon.* (how the dragon of the end flies, and where its parts are), ender_eye.hpp (how a thrown eye of
               ender flies), mth.hpp (Mth.sin's table),
-              riding.* (where who rides sits, which way who gets off goes)
+              riding.* (where who rides sits, which way who gets off goes), boat.* (how a boat that nobody rows floats, slides and falls)
 src/ai/       what a mob thinks with, pure - blocks in, no game (docs/conventions/pathfinding.md, mob-ai.md, mob-brains.md): path.* (the path
               search: PathFinder, BinaryHeap, Node and Path as vanilla has them - a Walker and what is asked, the scratch of a
               search, the pool paths are kept in, what an operator is told of a search), path_type.* (PathType; the type of a
@@ -308,7 +308,8 @@ tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; h
               and a goat as tables; amphibious_test.cpp: what walks and swims, with no game; dragon_test.cpp: the dragon's flights as a vanilla server flew
               them, its parts, its nodes and its ways between them; frog_test.cpp: a frog as tables
               and arithmetic; identity_test.cpp: who has a UUID, as entities come and go; purses_test.cpp: who pays and who waits;
-              block_entity_tags.hpp: tags for tests, and a block entity read out of a frame; spawn_boxes_test.cpp: a chunk's boxes
+              block_entity_tags.hpp: tags for tests, and a block entity read out of a frame; recording.hpp: what physics_probe.py recorded, as
+              physics_test.cpp and boat_test.cpp read it; boat_test.cpp: how a boat goes, against that and by hand; spawn_boxes_test.cpp: a chunk's boxes
               against the starts themselves, a hut's where it was put; structure_mobs_test.cpp: what finalizeSpawn makes of each mob
               of a structure, and where a template's stands and looks; worldgen_ways_test.cpp: every quick way of making a chunk
               against the plain one beside it);  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
@@ -334,7 +335,8 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
               `steps`: what is heard of a player that walks; parts `frames` and `paintings`, whose script is placed_steps.py: what hangs on a block); end_probe.py, which starts both servers in a world of one seed and compares what happens in the
               middle of the end - crystals, the fight, the way home, the gateways; refusal_probe.py, which sends one packet that should end a connection
               from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow, be taken along by a trident and
-              watch a dispenser and the blocks an arrow hits; dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and
+              watch a dispenser and the blocks an arrow hits; boat_probe.py, which puts boats down, sits in them, has mobs get in, breaks and
+              dispenses them; dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and
               writes their flights as the vectors of tests/unit/dragon_test.cpp; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
               that make maps: where a map leads and what it shows; mob_probe.py, which has an operator bot ask a server

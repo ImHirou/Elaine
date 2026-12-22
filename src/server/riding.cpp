@@ -707,6 +707,16 @@ void Game::push_by(u32 who, u32 by) {
     if (same_vehicle(who, by)) return;
     if (entity::is_boat(ents_.type[who])) return boat_pushed(who, by);
     if (entity::is_cart(ents_.type[who])) return cart_pushed(who, by);
+    push_apart(who, by);
+}
+
+// ...of no class's own: both are thrown apart, but whoever carries somebody.
+void Game::push_apart(u32 who, u32 by) {
+    const auto no_physics = [&](u32 row) {  // "if (!entity.noPhysics && !this.noPhysics)"
+        const u32 slot = ents_.slot[row];
+        return slot < movers_.size() && (movers_[slot].body.no_physics || movers_[slot].kind == gp::kMoverDragon);
+    };
+    if (UNLIKELY(no_physics(who) || no_physics(by))) return;
     const double a[3] = {ents_.x[who], ents_.y[who], ents_.z[who]}, b[3] = {ents_.x[by], ents_.y[by], ents_.z[by]};
     double xa, za;
     if (!phys::push_impulse(a, b, xa, za)) return;
@@ -856,7 +866,7 @@ void Game::on_riding_command(u32 pi, const sb::PlayerCommand& c) {
         const u32 vehicle = vehicle_of(pi);
         if (vehicle == kNone) return;
         if (entity::is_boat(ents_.type[vehicle])) {
-            if (holds_.find(ents_.slot[vehicle])) open_hold(pi, vehicle);
+            if (open_hold(pi, vehicle)) game_event_of(events::kContainerOpen, vehicle, pi);
         } else {
             open_horse_inventory(pi, vehicle);
         }

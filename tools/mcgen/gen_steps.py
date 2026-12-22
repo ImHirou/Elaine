@@ -53,7 +53,7 @@ EMISSION = {
 PLAYER = {"getMovementEmission": "56f0e6bda8b0", "playStepSound": "8f602ea2bc1e"}
 PLAYERS = {"Player"}
 # ...and of what does not live, whose row says so of each of them: left out, by name. NONE is not heard in vanilla either;
-# EVENTS is a game event and no sound (and neither a boat nor a minecart is moved here).
+# EVENTS is a game event and no sound.
 LIFELESS = {
     "AbstractArrow": "NONE", "EndCrystal": "NONE", "ExperienceOrb": "NONE", "FallingBlockEntity": "NONE", "FishingHook": "NONE",
     "ItemEntity": "NONE", "PrimedTnt": "NONE",
@@ -298,7 +298,7 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
         by = {"heard": False, "told": False, "lands": nearest(chain, NEVER_LAND) is None, "how": "kBlock", "when": "kAlways", "set": False, "next": 0.0, "sound": 0, "other": 0, "volume": 0.0,
               "swim": sound("GENERIC_SWIM"), "swim_young": 0, "scale": 1.0, "most": 2.0}
         heard = ("LivingEntity" in chain and nearest(chain, EMISSION) is None) or chain[0] in LIFELESS_HEARD
-        by["told"] = heard or EMISSION.get(nearest(chain, EMISSION)) == "EVENTS"
+        by["told"] = heard or "EVENTS" in (EMISSION.get(nearest(chain, EMISSION)), LIFELESS.get(nearest(chain, LIFELESS)))
         if heard:
             by["heard"] = True
             if c := nearest(chain, NEXT_STEP):

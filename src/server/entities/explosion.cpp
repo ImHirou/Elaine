@@ -336,7 +336,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     }
     // The living: thrown from where their eyes are, and hurt below - an armor stand is broken by it there
     // (Game::hurt_armor_stand), whether or not the centre can see it. What nothing here moves is hurt like the rest, and stays
-    // where it is (Game::push). (What does not live and only stands there, a boat, is not broken yet.)
+    // where it is (Game::push). A boat and a cart are thrown and hurt as well: a near blast breaks one.
     std::vector<entity::Handle> swept;  // what hangs, and is pushed behind the hit (nothing, nearly always)
     if (push_grid_.size() + still_grid_.size() > np) {
         gather_near(area);
@@ -365,6 +365,17 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                         hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(eyes));
                     h.in_reach)
                     struck.emplace_back(ents_.handle(row), h.damage);
+                continue;
+            }
+            // VehicleEntity.ignoreExplosion: "explosion.getIndirectSourceEntity() instanceof Mob && !MOB_GRIEFING" - a rule that
+            // is on, here: none ignores one.
+            if (UNLIKELY(entity::is_hull(ents_.type[row]))) {
+                const PoseSize size = size_of(row);
+                const Hit h = hit(box_of(row, size), ents_.x[row], ents_.y[row], ents_.z[row],
+                                  ents_.y[row] + static_cast<double>(size.eyes));
+                if (!h.in_reach || slot == source) continue;  // (a cart of TNT is no part of its own)
+                push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+                if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);
                 continue;
             }
             if (row < np || !living(row) || out_of_sections(row, area)) continue;  // (players: above)

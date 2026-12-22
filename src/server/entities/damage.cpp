@@ -1371,6 +1371,7 @@ void Game::player_gone(u32 pi) {
         for (const u32 chest : p.open_data)
             if (chest != kNone && chests_[chest].alive) chest_closed(chest, pi);
     }
+    if (chest_open && UNLIKELY(p.open_entity != 0)) hold_closed(p.open_entity, pi);
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
     forget_near();                  // (players_near: it is nobody's nearest player any more)
@@ -1531,7 +1532,7 @@ void Game::tick_player_body(u32 pi) {
     const bool uses = p.use.remaining > 0;
     if (UNLIKELY(uses)) {
         {
-            phys::World w = phys_world();
+            phys::World w = phys_world(slot);  // (its slot: who sits in a boat is in no water that stands lower than that)
             phys::player_base_tick(w, kind, m, movers_[slot].body);
             keep_velocity(pi, m);
         }
@@ -1559,7 +1560,7 @@ void Game::tick_player_body(u32 pi) {
         }
     }
     {
-        phys::World w = phys_world();
+        phys::World w = phys_world(slot);
         phys::Body& body = movers_[slot].body;
         if (LIKELY(!uses))
             phys::player_tick(w, kind, m, body, p.own, p.legs, p.leg_count, p.known, ents_.yaw[pi], ents_.pitch[pi]);

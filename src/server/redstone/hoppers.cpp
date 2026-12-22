@@ -17,7 +17,7 @@
 //
 // What is NOT here:
 //   * the composter as a container (WorldlyContainerHolder);
-//   * minecarts and boats with a chest (HopperBlockEntity.getEntityContainer): there are none.
+//   * minecarts and boats with a chest (HopperBlockEntity.getEntityContainer): a hopper looks for blocks alone.
 #include "item/food.hpp"
 #include "server/game.hpp"
 #include "server/redstone/redstone.hpp"

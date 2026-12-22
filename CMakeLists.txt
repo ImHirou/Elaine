@@ -412,6 +412,7 @@ add_library(core STATIC
   src/worldgen/jigsaw.cpp
   src/worldgen/generator.cpp
   src/phys/physics.cpp
+  src/phys/boat.cpp
   src/phys/dragon.cpp
   src/phys/riding.cpp
   src/ai/path_type.cpp
@@ -566,6 +567,7 @@ if(MC_TESTS)
       tests/unit/fluid_test.cpp
       tests/unit/redstone_test.cpp
       tests/unit/physics_test.cpp
+      tests/unit/boat_test.cpp
       tests/unit/steps_test.cpp
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp

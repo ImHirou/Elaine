@@ -134,6 +134,7 @@ ZOMBIE_NAUTILUS_DATA = _constants("entities.hpp", "zombie_nautilus")    # ...of 
 CAMEL_DATA = _constants("entities.hpp", "camel")          # ...of a camel: CAMEL_DATA["kLastPoseChangeTick"] (less than nothing: it lies since)
 GOAT_DATA = _constants("entities.hpp", "goat")            # ...of a goat: whether it screams (GOAT_DATA["kIsScreamingGoat"]), which horns it has
 DRAGON_DATA = _constants("entities.hpp", "ender_dragon")  # ...of a dragon: DRAGON_DATA["kPhase"], what it is about
+BOAT_DATA = {**_constants("entities.hpp", "vehicle_entity"), **_constants("entities.hpp", "abstract_boat")}   # ...of a boat: its hits, its paddles, how long it rocks over bubbles
 CREAKING_DATA = _constants("entities.hpp", "creaking")    # ...of a creaking: whether it may move, is after somebody, falls to pieces, its heart
 FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
 FISH_DATA = _constants("entities.hpp", "abstract_fish")   # ...of a fish: FISH_DATA["kFromBucket"]

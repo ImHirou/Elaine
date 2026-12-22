@@ -53,6 +53,9 @@
 //     climbs or flops) are not moved.
 #pragma once
 
+#include <array>
+#include <limits>
+
 #include "world/collide.hpp"
 
 namespace phys {
@@ -114,6 +117,9 @@ struct Kind {
     bool snow_walker = false;    // #powder_snow_walkable_mobs: it walks on it (and so does what wears leather boots: Body)
     // ---- what a column of bubbles does to it (Entity.onAboveBubbleColumn / onInsideBubbleColumn)
     u8 bubbles = 0;  // kBubbles*
+    // ---- what is ridden and does not live
+    float air_drag = 0.98f;  // Entity.getAirDrag(): what a bounce loses of it (restituteMovementAfterCollisions)
+    bool boat = false;       // AbstractBoat.checkFallDamage: how it falls, and that it lands on nothing (phys::boat_fall)
     // ---- what is heard of it as it moves (gen::steps::kRows has them by type)
     bool steps = false;        // Entity.getMovementEmission().emitsAnything(): else nothing below is counted (nor of who sneaks)
     bool flaps = false;        // Chicken.isFlapping, onFlap: in the air it is told of by the way it flies
@@ -128,8 +134,9 @@ struct Kind {
 // AbstractWindCharge.makeBoundingBox: "position.y - 0.15000000596046448" ((double) 0.15f)
 inline constexpr double kWindChargeDown = 0.15000000596046448;
 // Kind::bubbles. Entity's own: thrown up or pulled under, as fast as 1.8 and 0.9 where air is above the column
-// and 0.7 and 0.3 inside it. Projectile's: the same push with no end to it. An arrow in the ground: none.
-inline constexpr u8 kBubblesEntity = 0, kBubblesShot = 1, kBubblesNone = 2;
+// and 0.7 and 0.3 inside it. Projectile's: the same push with no end to it. An arrow in the ground: none. A boat's: inside it as
+// Entity's, and over it nothing but that it is there (AbstractBoat.onAboveBubbleColumn: Body::over_bubbles).
+inline constexpr u8 kBubblesEntity = 0, kBubblesShot = 1, kBubblesNone = 2, kBubblesBoat = 3;
 inline constexpr Kind kItem{0.25f, 0.25f, 0.0f, 0.04, 0.999999f, false};  // EntityTypes.ITEM, ItemEntity
 inline constexpr Kind kTnt{0.98f, 0.98f, 0.0f, 0.04, 0.500001f, false};   // EntityTypes.TNT, PrimedTnt
 inline constexpr Kind kFallingBlock = [] {                                // EntityTypes.FALLING_BLOCK, FallingBlockEntity
@@ -150,11 +157,17 @@ inline constexpr Kind kCrystal{2.0f, 2.0f, 0.0f, 0.0, 0.500001f, false};
 inline constexpr Kind kBoat = [] {
     Kind k{1.375f, 0.5625f, 0.0f, 0.04, 0.500001f, false};
     k.eye_height = 0.5625f;
+    k.eyes = true;      // (canAddPassenger: nobody gets in while they are under water)
+    k.air_drag = 1.0f;  // AbstractBoat.getAirDrag
+    k.bubbles = kBubblesBoat;
+    k.boat = true;
+    k.steps = true;  // AbstractBoat.getMovementEmission: EVENTS - told of, and never heard (gen::steps::kRows)
     return k;
 }();
 inline constexpr Kind kMinecart = [] {
     Kind k{0.98f, 0.7f, 0.0f, 0.04, 0.500001f, false};
     k.eye_height = 0.595f;
+    k.air_drag = 0.95f;  // AbstractMinecart.getAirDrag
     return k;
 }();
 // What flies. EntityTypes.SNOWBALL, EGG (ThrowableProjectile: gravity 0.03) -
@@ -366,6 +379,12 @@ struct Body {
     bool was_in_powder_snow = false;  // Entity.wasInPowderSnow: as the tick before left it
     bool leather_boots =
         false;  // set by its keeper: it wears leather boots, and walks on powder snow (canEntityWalkOnPowderSnow)
+    // How many cactuses it was in (kHurtCactus): what has no cooldown is hurt by each (a boat).
+    u8 cacti = 0;
+    // AbstractBoat.isAboveBubbleColumn, and bubbleColumnDirectionIsDown: 1 it is over a column that rises, 2 one that pulls
+    // down - by the last cell of one it met (set here; its keeper takes it: Kind::bubbles, of a boat).
+    u8 over_bubbles = 0;
+    u8 bubble_cells = 0;  // ...and how many cells of one it met (each may splash: taken likewise)
     // What powder snow and what lights a fire said of its frost, for its keeper to take (set here):
     u8 freezes = 0;        // InsideBlockEffectType.FREEZE, so many times this tick: a tick of frost each, if it can freeze
     bool ignited = false;  // Entity.igniteForTicks ran, or it was in a cauldron of lava: clearFreeze()
@@ -386,7 +405,8 @@ struct Body {
     world::BlockState fell_on = 0;  // kHitGround: the state of its mainSupportingBlockPos, or of the block under it
     float fly_dist = 0, next_flap = 1, flap_speed = 0;  // Entity.flyDist, Chicken.nextFlap and flapSpeed (of a chicken alone)
     // BlockBehaviour.entityInside of a block that is told (a pressure plate, a tripwire): it was in the blocks at
-    // told_at this tick - the first four of them - which its keeper tells (and takes: told is 0 again).
+    // told_at this tick - the first four of them: Scratch::told_past has the rest - which its keeper tells (and takes: told is 0
+    // again).
     static constexpr u32 kMaxTold = 4;
     u8 told = 0;
     i32 told_at[kMaxTold][3] = {};
@@ -410,6 +430,9 @@ struct Scratch {  // reused between calls: no allocation once it has grown
     world::CollideScratch collide;
     std::vector<world::Aabb> walls;  // what World::walls_in found
     std::vector<u64> along, told;    // block positions: seen on one leg of a movement, told this tick that an entity is in them
+    // Of the last body the blocks did something to, those it has to tell its keeper of beyond the four Body::told_at has room
+    // for: a boat may be in nine lily pads. (Read at once: the next body's are written over them.)
+    std::vector<std::array<i32, 3>> told_past;
 };
 struct World {
     const world::Dimension& blocks;
@@ -428,6 +451,10 @@ struct World {
     // Entity.updateFluidInteraction: how hard a current of lava pulls - the dimension's
     // (EnvironmentAttributes.FAST_LAVA: 0.007 there).
     double lava_flow_scale = 0.0023333333333333335;
+    // Entity.getFluidInteractionBox, of who sits in a boat that is not under water: it is in a fluid only as far as it is above
+    // this, the boat's top (AbstractBoat.modifyPassengerFluidInteractionBox), and in none if all of it is lower. No number of a
+    // height at all, for everybody else.
+    double fluid_from = -std::numeric_limits<double>::infinity();
     // What the level says, where a tick asks it (`level`: whose answers these are). Level.isRainingAt -
     // null while no rain falls anywhere: what burns under an open sky in the rain goes out
     // (Entity.isInRain). And the level's RandomSource.nextInt(bound), which a fire draws from for a
@@ -569,6 +596,10 @@ void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, con
 Fate item_tick(World& w, Motion& m, Body& b, u32 tick_count, i32 id, float (*random_float)(void*), void* rng);
 // PrimedTnt.tick: gravity, the move, drag, the hop off the ground, the fluids around it. Not the fuse.
 void tnt_tick(World& w, Motion& m, Body& b);
+// World::near, open and wet for a tick that is put together outside physics.cpp (a boat's, a cart's): what the sections hold
+// where the entity is and where its velocity can take it - and `beyond` blocks further every way, where its tick may give it
+// another one.
+void look_about(World& w, const Kind& k, const Motion& m, double beyond);
 // FallingBlockEntity.tick, the part before it looks where it is: gravity, the move, and what the
 // blocks it passed do to it. What follows - landing, or the drag of the air - is the caller's
 // (server/blocks/falling.cpp): it depends on the block the entity is.

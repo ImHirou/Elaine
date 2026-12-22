@@ -678,8 +678,9 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
                 describe_arrival(row, size);
                 relative_portal_position(area, a.axis, row, size.width, size.height, a.offset);
                 // LivingEntity.getRelativePortalPosition: "resetForwardDirectionOfRelativePortalPosition" - what
-                // lives comes out in the middle of the portal's plane, however far out of it it stood.
-                if (ents_.flags[row] & entity::flag::kLiving) a.offset[2] = 0.0;
+                // lives comes out in the middle of the portal's plane, however far out of it it stood. (So do a boat and a cart:
+                // AbstractBoat's and AbstractMinecart's are the same.)
+                if ((ents_.flags[row] & entity::flag::kLiving) || entity::is_hull(ents_.type[row])) a.offset[2] = 0.0;
             }
             break;
         }

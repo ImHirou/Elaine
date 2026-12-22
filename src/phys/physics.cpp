@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 
+#include "phys/boat.hpp"
 #include "phys/mth.hpp"
 #include "world/block.hpp"
 #include "world/fluid.hpp"
@@ -168,9 +169,12 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
     const auto somewhere = [](double v) { return std::fabs(v) < 1.0E9; };
     if (UNLIKELY(w.wet) && LIKELY(somewhere(m.pos[0]) && somewhere(m.pos[1]) && somewhere(m.pos[2]))) {
         const Aabb whole = box_of(k, m.pos);
-        const Aabb box = world::inflated(whole, -0.001, -0.001, -0.001);  // Entity.getFluidInteractionBox
+        Aabb box = world::inflated(whole, -0.001, -0.001, -0.001);  // Entity.getFluidInteractionBox
+        box.min[1] = std::max(box.min[1], w.fluid_from);
         const i32 x0 = floor_i(box.min[0]), y0 = floor_i(box.min[1]), z0 = floor_i(box.min[2]);
-        const i32 x1 = ceil_i(box.max[0]) - 1, y1 = ceil_i(box.max[1]) - 1, z1 = ceil_i(box.max[2]) - 1;
+        // ("boatBox.maxY < passengerBox.maxY", or the box is null, and no cell is looked at.)
+        const i32 y1 = LIKELY(w.fluid_from < box.max[1]) ? ceil_i(box.max[1]) - 1 : y0 - 1;
+        const i32 x1 = ceil_i(box.max[0]) - 1, z1 = ceil_i(box.max[2]) - 1;
         const double feet = whole.min[1];
         const i32 eye_x = floor_i(m.pos[0]), eye_z = floor_i(m.pos[2]);
         const double eye_y = m.pos[1] + static_cast<double>(k.eye_height);
@@ -213,7 +217,7 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
     if (in_water) {
         b.fall_distance = 0;  // resetFallDistance
         if (!b.in_water && !b.first_tick) {
-            // doWaterSplashEffect: as loud as it is fast (nothing here is ridden).
+            // doWaterSplashEffect: as loud as it is fast. (What a player steers is as loud as that player is: Game::tick_boat.)
             b.splashed = when;
             b.splash_volume =
                 std::min(1.0f, static_cast<float>(std::sqrt(m.vel[0] * m.vel[0] * 0.20000000298023224 + m.vel[1] * m.vel[1] +
@@ -352,8 +356,9 @@ void restitute(World& w, const Kind& k, Motion& m, Body& b, bool x_hit, bool z_h
         if (restitution > 0) {
             const double portion = mv[1] / cur[1];
             gravity_back = portion * gravity;
-            // Mth.lerp(portion, 1, getAirDrag()): 0.98f - a living entity's by its air_drag_modifier
-            drag = 1.0 + portion * (static_cast<double>(modified_friction(0.98f, static_cast<float>(k.air_drag_modifier))) - 1.0);
+            // Mth.lerp(portion, 1, getAirDrag()): 0.98f, but of a boat and a cart - a living entity's by its air_drag_modifier
+            drag = 1.0 +
+                   portion * (static_cast<double>(modified_friction(k.air_drag, static_cast<float>(k.air_drag_modifier))) - 1.0);
             bounced = true;
             // What came out of a cobweb and into a ceiling has no velocity to bounce by: that divides by nought, and
             // Entity.setDeltaMovement takes no vector that is not finite - the old one stays.
@@ -536,10 +541,14 @@ bool blocks_between(const double from[3], const double to[3], const Aabb& at_tar
 // BubbleColumnBlock.entityInside, of an entity that is in the block (isPrecise): under air - `above` has no
 // collision shape and no fluid - it is thrown out of the water or pulled under (Entity.onAboveBubbleColumn; its
 // splashes are particles), under anything else carried (onInsideBubbleColumn) - and has not fallen. What flies
-// is pushed as hard and no speed ends it (Projectile's own two); an arrow in the ground not at all.
+// is pushed as hard and no speed ends it (Projectile's own two); an arrow in the ground not at all. A boat over one is only
+// told so: it rocks, and in the end is thrown or goes down (AbstractBoat.onAboveBubbleColumn, tickBubbleColumn: the game's).
 ALWAYS_INLINE void bubble_column(const Kind& k, Motion& m, Body& b, bool down, BlockState above) {
     const bool open = (gp::kState[above] & gp::kShapeMask) == gp::kShapeNone && !world::fluid_of(above);
-    if (LIKELY(k.bubbles == kBubblesEntity)) {
+    if (UNLIKELY(k.bubbles == kBubblesBoat) && open) {
+        b.over_bubbles = down ? 2 : 1;
+        if (b.bubble_cells != 0xFF) ++b.bubble_cells;
+    } else if (LIKELY(k.bubbles == kBubblesEntity || k.bubbles == kBubblesBoat)) {
         if (open) {
             m.vel[1] = down ? std::max(-0.9, m.vel[1] - 0.03) : std::min(1.8, m.vel[1] + 0.1);
         } else {
@@ -757,6 +766,7 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             honey_inside(k, m, b, x, y, z);
         } else if (inside == gp::kInsideCactus) {  // CactusBlock.entityInside: whatever it is (what has no health takes none)
             b.hurts |= kHurtCactus;
+            if (b.cacti != 0xFF) ++b.cacti;
         } else if (inside == gp::kInsidePowderSnow) {
             // PowderSnowBlock.entityInside: it holds what is not alive, and what is once its feet
             // are in it; frost and no fire are the step's effects (flush). (Entity.getInBlockState is kept from
@@ -797,6 +807,8 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             if (b.told < Body::kMaxTold) {
                 b.told_at[b.told][0] = x, b.told_at[b.told][1] = y, b.told_at[b.told][2] = z;
                 ++b.told;
+            } else {
+                w.scratch.told_past.push_back({x, y, z});
             }
         } else if (inside == gp::kInsideBerryBush || inside == gp::kInsideBerries) {
             // SweetBerryBushBlock.entityInside: what lives - but a fox, and a bee - is held by it,
@@ -873,6 +885,7 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
     }
     // checkInsideBlocks(movements, collector)
     w.scratch.told.clear();
+    w.scratch.told_past.clear();
     Seen told{w.scratch.told};
     // lavaIgnite: igniteForSeconds(15.0f), which is igniteForTicks(Mth.floor(15.0f * 20.0f)) - and
     // LivingEntity's igniteForTicks is Mth.ceil((double) ticks * BURNING_TIME) of them.
@@ -1014,6 +1027,7 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
 // not in water looks at the fluids around it once more, where it is now (and is pushed once more, if it is in any). Then
 // Entity's: a fall is not counted in water.
 ALWAYS_INLINE void check_fall_damage(World& w, const Kind& k, Motion& m, Body& b, double dy) {
+    if (UNLIKELY(k.boat)) return boat_fall(w, m, b, dy, b.on_ground);
     if (k.living && !b.in_water) update_fluids(w, k, m, b);
     if (!b.in_water && dy < 0) b.fall_distance = b.fall_distance - static_cast<double>(static_cast<float>(dy));
     if (!b.on_ground) return;
@@ -1254,6 +1268,12 @@ void tnt_tick(World& w, Motion& m, Body& b) {
     // push of their currents. (It has no base tick: its first tick is never over, so it makes no
     // splash and is never "in lava".)
     update_fluids(w, kTnt, m, b);
+}
+
+void look_about(World& w, const Kind& k, const Motion& m, double beyond) {
+    Motion wide = m;
+    for (double& v : wide.vel) v = std::fabs(v) + beyond;
+    look_around(w, k, wide);
 }
 
 Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random_float)(void*), void* rng) {

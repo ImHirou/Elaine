@@ -125,18 +125,18 @@ By event; the methods are `gen_events.POSTS`'s.
 | `block_open` | blocks/openables.cpp | - |
 | `block_place` | blocks/golems.cpp; blocks/creaking_hearts.cpp; redstone/dispensers.cpp; mobs/behaviors_water.cpp; mobs/mob_snow_golem.cpp; mobs/mob_enderman.cpp; blocks/block_actions.cpp, blocks/shulker_boxes.cpp; blocks/candles.cpp; blocks/eggs.cpp; entities/boots.cpp | it has no mind here (HarvestFarmland.tick, Turtle$TurtleLayEggGoal.tick) |
 | `bounce` | entities/steps.cpp | - |
-| `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp | no boat, no minecart (AbstractChestBoat.stopOpen, MinecartChest.stopOpen) |
-| `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp | no boat, no minecart (AbstractChestBoat.interact, AbstractChestBoat.openCustomInventoryScreen, MinecartChest.interact) |
+| `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/vehicles.cpp | - |
+| `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/boats.cpp; riding.cpp | no minecart (MinecartChest.interact) |
 | `drink` | items/eating.cpp | it has no mind here (Witch.aiStep) |
 | `eat` | mobs/mob_animals.cpp; mobs/mob_camel.cpp; items/eating.cpp; blocks/block_entities.cpp | it has no mind here (AbstractHorse.handleEating, Panda.handleEating) |
 | `elytra_glide` | entities/damage.cpp | - |
 | `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_sniffer.cpp | no leash is here (Entity.interact); nothing rides (Camel.handleStartJump, AbstractNautilus.handleStartJump); it has no mind here (Turtle.aiStep, Wolf.tick, Ravager.roar) |
-| `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp | no boat, no minecart (VehicleEntity.hurtServer) |
+| `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp; entities/vehicles.cpp | - |
 | `entity_die` | entities/damage.cpp; end/dragon.cpp; end/crystals.cpp; entities/item_spawners.cpp | - |
 | `entity_dismount` | riding.cpp | - |
 | `entity_interact` | mobs/interact.cpp; mobs/shearing.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp | no leash is here (Entity.interact) |
 | `entity_mount` | riding.cpp | - |
-| `entity_place` | redstone/dispensers.cpp; redstone/dispense_items.cpp; items/mob_buckets.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp | it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting); no boat, no minecart (BoatItem.use, MinecartItem.useOn) |
+| `entity_place` | redstone/dispensers.cpp; redstone/dispense_items.cpp; items/mob_buckets.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp; entities/boats.cpp | it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting); no minecart (MinecartItem.useOn) |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
 | `explode` | entities/explosion.cpp; entities/fireworks.cpp | - |
 | `flap` | entities/steps.cpp: a chicken's; end/dragon.cpp | what flaps by the count of its ticks (an allay, a bat, a bee, a phantom, a vex), a parrot: none has a mind here |
@@ -157,7 +157,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | `sculk_sensor_tendrils_clicking` | blocks/sculk_sensors.cpp | - |
 | `shear` | mobs/mob_animals.cpp; mobs/shearing.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp | no leash is here (Entity.dropAllLeashConnections); shears take nothing off what a mob wears here (Mob.shearItem) |
 | `shriek` | blocks/sculk_shriekers.cpp | - |
-| `splash` | entities/steps.cpp | no boat, no minecart (AbstractBoat.onAboveBubbleColumn) |
+| `splash` | entities/steps.cpp; entities/boats.cpp | - |
 | `step` | entities/steps.cpp | - |
 | `swim` | entities/steps.cpp | - |
 | `teleport` | mobs/mob_enderman.cpp; mobs/mob_shulker.cpp; items/eating.cpp | - |

@@ -42,11 +42,14 @@ void Game::on_interact(u32 pi, const sb::Interact& i) {
 }
 
 // Player.interactOn: Entity.interact first - of a mob, Mob.interact - and, where that passes, what the stack in
-// the hand does to something that lives. A spectator does nothing to anything.
+// the hand does to something that lives. A spectator does nothing to anything, but it may look into what holds something.
 // `y`: how far over its feet it was clicked.
 Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
     Player& p = players_[pi];
-    if (p.spectator()) return Used::kPass;
+    if (p.spectator()) {  // "if (entity instanceof MenuProvider menuProvider) openMenu(menuProvider); return PASS": it looks into
+        open_hold(pi, row);  // a boat or a cart that holds something, where nobody else is told of it
+        return Used::kPass;
+    }
     const u32 slot = ents_.slot[row];
     if (entity::is_boat(ents_.type[row])) return boat_interact(pi, row, hand);  // server/entities/boats.cpp
     if (entity::is_cart(ents_.type[row])) return cart_interact(pi, row, hand);  // server/entities/minecarts.cpp

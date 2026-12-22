@@ -22,13 +22,12 @@
 // The whole list is docs/conventions/redstone.md's: "What a dispenser does".
 //
 // What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
-//   * boats and minecarts: nothing makes one here. (A pearl is no ProjectileItem: it is dropped, as in vanilla.)
-//   * a chest that is put on a donkey: a behaviour of
-//     its own that is not ported yet. (A shulker box is: ShulkerBoxDispenseBehavior, below - dispense_shulker_box.) Which
-//     items have one is the jar's (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial).
-//     What is worn has none of its own but for that pumpkin and that skull: it is put on who stands before it, or
-//     dropped (EquipmentDispenseItemBehavior: Game::dispense_equipment, server/mobs/pickup.cpp) - the other heads
-//     too.
+//   * a chest that is put on a donkey: a behaviour of its own that is not ported yet. (A shulker box is:
+//     ShulkerBoxDispenseBehavior, below - dispense_shulker_box; so are a boat and a cart: dispense_boat, dispense_minecart. A
+//     pearl is no ProjectileItem: it is dropped, as in vanilla.) Which items have one is the jar's
+//     (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial). What is worn has none of its own but for that
+//     pumpkin and that skull: it is put on who stands before it, or dropped (EquipmentDispenseItemBehavior:
+//     Game::dispense_equipment, server/mobs/pickup.cpp) - the other heads too.
 #include <algorithm>
 #include <iterator>
 

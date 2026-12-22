@@ -426,7 +426,7 @@ PORTED_BLOCKS = {
         "canSurvive", "createBlockStateDefinition", "getFluidState", "getShape", "getStateForPlacement", "mirror", "rotate",
         "updateShape"}),
     # On water (or ice, or more of what #supports_lily_pad has) with nothing wet above: its item places it on the
-    # water its holder looks at (PlaceOnWaterBlockItem). entityInside: a boat breaks it - there are no boats.
+    # water its holder looks at (PlaceOnWaterBlockItem). entityInside: a boat breaks it (Game::entity_inside).
     "LilyPadBlock": ("kLilyPad", "kPlaceDefault", _PLANT | {"entityInside", "getShape"}, "PlaceOnWaterBlockItem"),
     # Layers of snow: one more onto the ones that are there; on a whole face, or on eight of itself; gone where a
     # light is near (randomTick). getCollisionShape is a state's: a layer lower than it looks.
@@ -1491,6 +1491,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.frog.tongue",
           # (a player that goes into water, to the others; its steps and strokes are gen_steps')
           "entity.player.splash", "entity.player.splash.high_speed",
+          "entity.boat.paddle_water", "entity.boat.paddle_land",    # (server/entities/boats.cpp)
           # (a creaking - server/mobs/mob_creaking.cpp - and its heart, server/blocks/creaking_hearts.cpp)
           "entity.creaking.ambient", "entity.creaking.activate", "entity.creaking.deactivate", "entity.creaking.attack",
           "entity.creaking.death", "entity.creaking.freeze", "entity.creaking.unfreeze", "entity.creaking.spawn",

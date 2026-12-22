@@ -57,7 +57,7 @@ PORTED_ENTITY_HOOKS = {
     ("entityInside", "WitherRoseBlock"): "kInsideWitherRose",    # what lives withers in it (Body::hurts: kInWitherRose)
     ("entityInside", "EyeblossomBlock"): None,         # a bee is poisoned in it - and no bee flies here: not done
     ("entityInside", "BigDripleafBlock"): "kInsideTold",   # what stands on the leaf tilts it (Game::entity_inside)
-    ("entityInside", "LilyPadBlock"): None,            # a boat breaks it - and there are no boats
+    ("entityInside", "LilyPadBlock"): "kInsideTold",   # a boat breaks it (Game::entity_inside)
     ("stepOn", "RedStoneOreBlock"): "kStepTold",       # it lights up (Body::stepped)
     ("stepOn", "SculkSensorBlock"): "kStepTold",       # it hears it (Body::stepped)
     ("stepOn", "SculkShriekerBlock"): "kStepTold",

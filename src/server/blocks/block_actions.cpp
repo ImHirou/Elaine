@@ -988,10 +988,9 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
 
 // handlePickItemFromEntity + Entity.getPickResult: the middle click on an entity. A mob gives its
 // spawn egg (Mob.getPickResult: SpawnEggItem.byId; a mob that has none, nothing), an armor stand
-// its item, an end crystal its own, what hangs its own (Game::picked_hung). The other classes that answer - boats, minecarts,
-// a leash knot - are nothing this server simulates, and give nothing. (With ctrl an
-// operator would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar:
-// not here.)
+// its item, an end crystal its own, what hangs its own (Game::picked_hung), a boat the one it drops (AbstractBoat.getPickResult:
+// "new ItemStack(dropItem.get())" - without its name). The other classes that answer - minecarts, a leash knot - give nothing.
+// (With ctrl an operator would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar: not here.)
 void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
     // Level.getEntityOrPart. (EnderDragonPart.getPickResult: "parentMob.getPickResult()".)
     u32 part = kNone, row = named_by(pi, pk.id);
@@ -1004,6 +1003,7 @@ void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
     const u32 item = entity_type::kInfo[type].mob       ? world::spawn_egg_of(type)
                      : type == entity_type::kArmorStand ? gen::item::kArmorStand
                      : type == entity_type::kEndCrystal ? gen::item::kEndCrystal
+                     : entity::is_boat(type)            ? vehicle_item(type)
                                                         : 0;
     if (item == 0) return;
     // Player.isWithinEntityInteractionRange(entity, 3.0): from the eyes to its box, within the

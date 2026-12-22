@@ -93,6 +93,10 @@ phys::World Game::phys_world(u32 mover) {
         };
     }
     if (UNLIKELY(world_.fast_lava())) w.lava_flow_scale = 0.007;  // Entity.updateFluidInteraction: LAVA_FAST_FLOW_SCALE
+    // ...and who sits in a boat is in no water that stands lower than its rim.
+    if (UNLIKELY(!ents_.riding.none()) && mover != kNone)
+        if (const u32 row = ents_.by_slot(mover); row != kNone)
+            if (const u32 on = vehicle_of(row); on != kNone) w.fluid_from = dry_below(on);
     w.level = this;
     w.random_int = [](void* game, u32 bound) { return static_cast<Game*>(game)->random_int(bound); };
     // Level.isRainingAt answers no everywhere while it does not rain: then nobody is asked.
@@ -217,7 +221,7 @@ void Game::tick_entities() {
         bool thinks = false;
         if (entry & kAsleep) {
             // A hole; or a living entity at rest, whose tick changes nothing; or an item at rest.
-            if (entry == kNone || !(entry & (kAsleepItem | kAsleepThinks | kAsleepBurns))) continue;
+            if (entry == kNone || !(entry & (kAsleepItem | kAsleepThinks | kAsleepBurns | kAsleepBoat))) continue;
             if (entry & kAsleepItem) {
                 rest_item(entry & kSlotMask);
                 continue;
@@ -226,7 +230,12 @@ void Game::tick_entities() {
                 if (sun) burn_at_rest(entry & kSlotMask);
                 continue;
             }
-            thinks = true;  // ...or a mob at rest that has a mind: its tick is its thought
+            if (entry & kAsleepBoat) {  // ...or a boat at rest: is there anybody to get in, or to be pushed off?
+                if (LIKELY(!boat_stirs(entry & kSlotMask))) continue;
+                wake(entry & kSlotMask);
+            } else {
+                thinks = true;  // ...or a mob at rest that has a mind: its tick is its thought
+            }
         }
         const u32 slot = entry & kSlotMask;
         const u32 row = ents_.by_slot(slot);
@@ -712,8 +721,9 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if (UNLIKELY(movers_[slot].body.in_water) && ents_.last_pose_tick(row) < 0) camel_stand_up_instantly(row);
     }
     // A tick that left every bit of it as it was, nobody pushing, nothing hurting and nothing wanted: the next
-    // will too. (But not on a wall that lives, which may go or draw its lid in: phys::World::walled.)
-    if (same && !pushed && !hurting && !wants && LIKELY(!w.walled)) sleep(slot);
+    // will too. (But not on a wall that lives, which may go or draw its lid in: phys::World::walled. Nor in a portal:
+    // portal_counts.)
+    if (same && !pushed && !hurting && !wants && LIKELY(!w.walled) && !portal_counts(slot)) sleep(slot);
 }
 
 // What of the tick of a body at rest may change it, where the sun burns it and it has no mind here (kAsleepBurns): Mob.aiStep's
@@ -724,8 +734,8 @@ void Game::burn_at_rest(u32 slot) {
     if (LIKELY(chunk != nullptr) && chunk->ticking) burn_undead(row);
 }
 
-// At rest from now on: tick_entities() passes it by (a living entity) or gives it rest_item(). (Not who rides, nor what is
-// ridden: the one is taken along, the other has the ticks of who sits on it behind its own.)
+// At rest from now on: tick_entities() passes it by (a living entity), or gives it rest_item() or boat_stirs(). (Not who rides,
+// nor what is ridden: the one is taken along, the other has the ticks of who sits on it behind its own.)
 void Game::sleep(u32 slot) {
     if (UNLIKELY(!ents_.riding.none()) && ents_.mounted(ents_.by_slot(slot))) return;
     Mover& mv = movers_[slot];
@@ -733,8 +743,10 @@ void Game::sleep(u32 slot) {
     mv.asleep = true;
     mv.asks_room = false;  // (nothing smothers it where it has come to rest)
     const bool item = mv.kind == gp::kMoverItem;
-    // (A mob with a mind goes on thinking: tick_entities gives it think_at_rest. And the sun rises on who has none.)
+    // (A mob with a mind goes on thinking: tick_entities gives it think_at_rest. And the sun rises on who has none. A boat goes
+    // on looking for who is about it.)
     const u32 still = item                                                 ? kAsleepItem
+                      : mv.kind == gp::kMoverBoat                          ? kAsleepBoat
                       : mind_of(slot)                                      ? kAsleepThinks
                       : burns_in_daylight(ents_.type[ents_.by_slot(slot)]) ? kAsleepBurns
                                                                            : 0;
@@ -1011,8 +1023,8 @@ void Game::leave_wall_grid(u32 slot) {
 
 // EntityGetter.getEntityCollisions(source, area): is anybody who is a wall in `area` - but the one in the slot `but` -, and
 // where (`boxes`, if they are wanted)? "getEntities(source, area.inflate(1.0E-7), NO_SPECTATORS.and(source == null ?
-// CAN_BE_COLLIDED_WITH : source::canCollideWith))", each box as it is now. (Nothing that moves here says otherwise than
-// Entity.canCollideWith, and nothing rides.)
+// CAN_BE_COLLIDED_WITH : source::canCollideWith))", each box as it is now. (Entity.canCollideWith: "canBeCollidedWith(this) &&
+// !isPassengerOfSameVehicle(entity)".)
 // A boat and a cart are stopped by whoever can be pushed, too, but by nobody who sits on them (AbstractBoat.canVehicleCollide:
 // "(entity.canBeCollidedWith(vehicle) || entity.isPushable()) && !vehicle.isPassengerOfSameVehicle(entity)") - who for his part
 // is not stopped by them (Entity.canCollideWith).
