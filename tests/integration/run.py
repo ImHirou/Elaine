@@ -17669,7 +17669,7 @@ def a_treasure_map_leads_to_the_treasure():
             assert json.load(f)["last_map"] == 1
         assert sorted(os.listdir(os.path.join(world, "maps"))) == ["0.bin", "1.bin"]
         os.unlink(srv.log.name)
-        srv = Server(EXE, world=world, level_type="minecraft:normal")
+        srv = Server(EXE, world=world, level_type="minecraft:normal", sync_chunk_writes="false")    # (370 maps are 370 files)
         srv.console("tick freeze")
         srv.wait_log("The game is frozen")
         c = srv.client()
@@ -17699,7 +17699,8 @@ def a_treasure_map_leads_to_the_treasure():
             if b.window:
                 break
         found = [s for s in b.window["slots"][:27] if s and s[0] == I["kBuriedTreasureMap"]]
-        assert len(found) == 1 and found[0][2]["kMapId"] == 2 + 370, found
+        # (The uses are three receives: read in two loops, in which the count has gone down by one, they make one more.)
+        assert len(found) == 1 and 2 + 370 <= found[0][2]["kMapId"] < 2 + 380, found
         assert found[0][2]["kMapDecorations"] == components["kMapDecorations"], found
         collect(c)
         assert c.window is None, c.window
@@ -19130,28 +19131,166 @@ def a_map_is_carried_in_three_dimensions(srv: Server):
         cl.send(*naming_a_map(36, 0))
     alice, bob, carol = on_the_map(8.5, 8.5), on_the_map(12.5, 8.5), on_the_map(8.5, 12.5)
     map_shows({cl: [alice, bob, carol] for cl in everybody}, everybody)
-
-    def goes(cl: Client, name: str, where: str) -> None:
-        cl.maps.clear()
-        cl.order = []
-        srv.console(f"execute in minecraft:{where} run tp {name} 8.5 70 8.5")
-        crossed(cl, said=False)
-
-    goes(a, "Alice", "the_nether"), goes(c, "Carol", "the_end")
+    goes_over(srv, a, "Alice", "the_nether"), goes_over(srv, c, "Carol", "the_end")
     map_shows({cl: [alice, bob, carol] for cl in everybody}, everybody)
-    a.send("set_creative_mode_slot", struct.pack(">h", 36) + varint(0))
+    a.send("set_creative_mode_slot", NO_STACK)
     map_shows({b: [bob, carol], c: [bob, carol]}, everybody)
     stand(b, 14.5, 9.5)
     bob = on_the_map(14.5, 9.5)
     map_shows({b: [bob, carol], c: [bob, carol]}, everybody)
 
     # From the end to the nether. (A game that heard nothing of her would take her off after a hundred ticks.)
-    goes(c, "Carol", "the_nether")
+    goes_over(srv, c, "Carol", "the_nether")
     for _ in range(150):
         pass_ticks((a, b), lambda got: carol in b.maps[0]["marks"], ticks=1)
     map_shows({b: [bob, carol], c: [bob, carol]}, everybody)
     c.close()
     map_shows({b: [bob]}, (a, b))
+
+
+def goes_over(srv: Server, c: Client, name: str, where: str) -> None:
+    """The console sends a player into another dimension; its client forgets what it knew of maps."""
+    c.maps.clear()
+    c.order = []
+    srv.console(f"execute in minecraft:{where} run tp {name} 8.5 70 8.5")
+    crossed(c, said=False)
+
+
+NO_STACK = struct.pack(">h", 36) + varint(0)                # set_creative_mode_slot: nothing in the first place of the hotbar
+
+
+@test()
+def a_map_on_the_ground_forgets_nobody(srv: Server):
+    """tickCarriedBy is the one place where a holder of a map is dropped, and it takes somebody who carries the map: Alice
+    lays a map of the overworld down in the nether, and some time later she has it again - the arrow is where she left the
+    overworld, as it was. When Bob has carried it in the meantime, wherever he is, hers is gone, for him and for her."""
+    a, b = srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob")):
+        join(cl, name)
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    pass_ticks((a, b), lambda got: True)
+    stand(b, 12.5, 8.5)
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)
+    pass_ticks((a, b), lambda got: 0 in a.maps)
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))
+    a.send(*naming_a_map(36, 0))
+    alice, bob = on_the_map(8.5, 8.5), on_the_map(12.5, 8.5)
+    goes_over(srv, a, "Alice", "the_nether")
+    map_shows({a: [alice]}, (a, b))
+    for ticks in (3, 150):                                  # (the second is longer than a word of her is waited for)
+        a.send("set_creative_mode_slot", NO_STACK)
+        settle(a, b, ticks=ticks)
+        a.maps.clear()
+        a.send(*naming_a_map(36, 0))
+        map_shows({a: [alice]}, (a, b))
+    # She takes it up in a third dimension, where she went without it: she is the same holder still.
+    a.send("set_creative_mode_slot", NO_STACK)
+    settle(a, b, ticks=6)
+    goes_over(srv, a, "Alice", "the_end")
+    a.send(*naming_a_map(36, 0))
+    map_shows({a: [alice]}, (a, b))
+
+    a.send("set_creative_mode_slot", NO_STACK)
+    settle(a, b, ticks=6)
+    b.send(*naming_a_map(36, 0))
+    map_shows({b: [bob]}, (a, b))
+    a.maps.clear()
+    a.send(*naming_a_map(36, 0))
+    map_shows({a: [bob], b: [bob]}, (a, b))
+    settle(a, b, ticks=12)
+    assert a.maps[0]["marks"] == b.maps[0]["marks"] == [bob], (a.maps[0]["marks"], b.maps[0]["marks"])
+
+
+@test()
+def who_hides_is_hidden_in_every_dimension(srv: Server):
+    """hasMapInvisibilityItemEquipped, of every holder of a map in whatever level it is: one who wears a carved pumpkin is on
+    the map for itself alone. Bob puts one on in the overworld: Alice, in the nether, does not see him any more, and does
+    when he takes it off. She puts one on: her arrow is gone - for him, for her, and for good, for nothing puts on a map who
+    is not in its dimension. And who wears one and goes to another dimension leaves no arrow behind for the others."""
+    a, b = srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob")):
+        join(cl, name)
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    pass_ticks((a, b), lambda got: True)
+    stand(b, 12.5, 8.5)
+    give(b, 36, I["kMap"])
+    use_empty_map(b, 1)
+    pass_ticks((a, b), lambda got: 0 in b.maps)
+    a.send(*naming_a_map(36, 0))
+    alice, bob = on_the_map(8.5, 8.5), on_the_map(12.5, 8.5)
+    map_shows({a: [alice, bob], b: [alice, bob]}, (a, b))
+    goes_over(srv, a, "Alice", "the_nether")
+    map_shows({a: [alice, bob], b: [alice, bob]}, (a, b))
+
+    def wears(cl: Client, pumpkin: bool) -> None:
+        cl.send("set_creative_mode_slot", struct.pack(">h", 5) + (mc.item_stack(I["kCarvedPumpkin"], 1) if pumpkin else varint(0)))
+
+    wears(b, True)
+    map_shows({a: [alice], b: [alice, bob]}, (a, b))
+    wears(b, False)
+    map_shows({a: [alice, bob], b: [alice, bob]}, (a, b))
+    wears(a, True)
+    map_shows({a: [bob], b: [bob]}, (a, b))
+    wears(a, False)
+    settle(a, b, ticks=20)
+    assert a.maps[0]["marks"] == b.maps[0]["marks"] == [bob], (a.maps[0]["marks"], b.maps[0]["marks"])
+    wears(b, True)
+    map_shows({a: [], b: [bob]}, (a, b))
+    goes_over(srv, b, "Bob", "the_end")
+    map_shows({a: [], b: []}, (a, b))
+    wears(b, False)
+    settle(a, b, ticks=20)
+    assert a.maps[0]["marks"] == b.maps[0]["marks"] == [], (a.maps[0]["marks"], b.maps[0]["marks"])
+
+
+@test()
+def who_comes_back_holds_no_map_it_held(srv: Server):
+    """"if (otherPlayer.isRemoved() || ...)": who walks out of the end for the first time is taken out of the level and sees
+    the credits - its arrow on a map of the end is gone for whoever carries one - and is another ServerPlayer when it is
+    back (PlayerList.respawn), with all it had: it is no holder of what the one before was, and its arrow stays away."""
+    a, b = srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob")):
+        join(cl, name)
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    pass_ticks((a, b), lambda got: True)
+    goes_over(srv, a, "Alice", "the_end")
+    a.send("player_loaded")
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)                                     # a map of the end
+    b.send(*naming_a_map(36, 0))
+    alice = on_the_map(8.5, 8.5)
+    map_shows({a: [alice], b: [alice]}, (a, b))
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))
+    a.send(*naming_a_map(36, 0))
+    settle(a, b)
+    srv.console("execute in minecraft:the_end run setblock 12 70 8 minecraft:end_portal")
+    srv.console("execute in minecraft:the_end run tp Alice 12.5 70 8.5")
+
+    def won(got: list) -> bool:
+        told = []
+        for cl, name, r in got:
+            if cl is a and name == "player_position":
+                accept_teleport(a, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                                    "rot": (r.f32(), r.f32()), "relative": r.i32()})
+            elif cl is a and name == "game_event":
+                told.append(r.u8())
+        got.clear()
+        return 4 in told                                    # WIN_GAME
+
+    pass_ticks((a, b), won)
+    map_shows({b: []}, (a, b))
+    a.maps.clear()
+    a.send("client_command", varint(0))                     # PERFORM_RESPAWN
+    home = by_portal(a, (b,))
+    assert home["respawn"]["dimension"] == "minecraft:overworld" and home["respawn"]["kept"] == 1, home["respawn"]
+    a.send("player_loaded")
+    map_shows({a: [], b: []}, (a, b))
+    settle(a, b, ticks=12)
+    assert a.slots[36] and a.maps[0]["marks"] == b.maps[0]["marks"] == [], (a.slots[36], a.maps[0]["marks"], b.maps[0]["marks"])
 
 
 @test()
@@ -19198,11 +19337,13 @@ def a_map_of_the_nether_shows_its_ceiling(srv: Server):
     assert len(turns) > 1, turns
 
 
-@test()
+@test(sync_chunk_writes="false")
 def a_table_makes_no_more_maps_than_its_player_may(srv: Server):
     """What a player makes maps of is one count (MapThrottle): with 370 of four hundred empty maps made, a cartography
     table hands out the map that was laid in it as it was - under its number, without the mark of what it was to become -
-    and the paper is gone as ever. Somewhat later it makes a larger one."""
+    and the paper is gone as ever. Somewhat later it makes a larger one. (What is held fast is that refusal, as it has been
+    since there is a count: a table has taken its paper by the time it is asked. Whoever can be asked before that loses
+    nothing: crafters_make_so_many_maps_at_a_time, a_treasure_map_leads_to_the_treasure.)"""
     c = srv.client()
     join(c, "Alice")
     c.send("player_loaded")
@@ -19237,7 +19378,7 @@ def a_table_makes_no_more_maps_than_its_player_may(srv: Server):
     assert w["slots"][:3] == [None, plain("kPaper", 2), None], w["slots"][:3]
 
 
-@test()
+@test(sync_chunk_writes="false")                         # (a file for each of two thousand maps, when the server stops)
 def crafters_make_so_many_maps_at_a_time(srv: Server):
     """CrafterBlock.dispenseFrom, of 1936 crafters that are to make a map larger in one tick: 1850 do (MapThrottle: the
     crafters of a dimension, and five more a second) - the others click as one that has nothing to make, and what lies in
@@ -19282,7 +19423,7 @@ def empty_maps_are_used_up_to_a_bound():
     world = tempfile.mkdtemp(prefix="world-empty-maps-")
     srv = None
     try:
-        srv = Server(EXE, world=world)
+        srv = Server(EXE, world=world, sync_chunk_writes="false")       # (a file for each of them, when it stops)
         a = srv.client()
         join(a, "Alice")
         a.send("player_loaded")

@@ -237,6 +237,8 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by) {
                 work = begin_map_work(pos, name, seed, std::move(rows));
             }
         } else if (!spilling) {
+            // (A player clicks again. What reads it by itself does so when something changes, and may never again.)
+            if (by == kNone && !c.waits) c.waits = true, loot_waits_.push_back(chest);
             return false;
         }
     }
@@ -265,6 +267,19 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by) {
     // (LootTable.fill -> Container.setItem -> setChanged: what reads it hears - unless it is on its way out.)
     if (!spilling) container_changed(pos);
     return true;
+}
+
+// The containers that had to wait for the dimension's count (unpack_loot): one begins when there is room in it, and whatever
+// reads it hears when it is filled (container_changed: a comparator, which read nothing until then).
+void Game::begin_waiting_loot() {
+    while (!loot_waits_.empty() && !chest_maps_.spent(tick_)) {
+        const u32 chest = loot_waits_.front();
+        loot_waits_.pop_front();
+        // (It may be gone, and another in its place: that one is waiting itself, or it is not.)
+        if (!chests_[chest].waits) continue;
+        chests_[chest].waits = false;
+        unpack_loot(chest);
+    }
 }
 
 // A player breaks a container that is still to be filled from its loot table. It is filled as it goes (Game::set_block,

@@ -228,89 +228,200 @@ TEST(Maps, UnderACeilingAMapShowsDirtAndStoneByChance) {
 
 namespace {
 
-// What a game says of a map that `names` carry there, and `gone` went on with.
-std::string word(std::initializer_list<std::string_view> names, std::initializer_list<std::string_view> gone = {}) {
-    std::string out;
-    for (const std::string_view name : names) out.append(name).push_back('\0');
-    for (const std::string_view name : gone) out.append({MapData::kGoneOn}).append(name).push_back('\0');
-    return out;
-}
+constexpr u8 kNether = server::kNetherDimension, kEnd = server::kEndDimension;
+using Said = MapData::Said;
+using Word = std::vector<Said>;
 
-// A map with a mark for each of these, as players put them on.
-void put_on(MapData& map, std::initializer_list<std::string_view> names) {
-    const u32 player = server::map_decoration_type("minecraft:player");
-    for (const std::string_view name : names) map.add_decoration(player, key(name), 0.0, 0.0, 0);
-}
+// What a game says of one of its players: which ServerPlayer of that name it is, and what of it.
+Said said(std::string_view name, u64 what = Said::kCarries, u64 life = 1) { return {key(name), life, what}; }
+Uuid uuid(std::string_view name) { return {1, key(name)}; }
+
+// A map in its dimension's game: Ann, Ben and Eve have stood on it.
+struct Carried {
+    MapData map;
+    u64 now = 1000;
+
+    // `name` carries it here, in this loop: a holder, whose look puts it on (Game::carry_map).
+    void here(std::string_view name, u64 life = 1) {
+        MapData::Holder& h = map.holder(uuid(name), name, life);
+        h.ticked = now;
+        map.look_at_absent(true);
+        map.add_decoration(server::map_decoration_type("minecraft:player"), h.key, 0.0, 0.0, 0);
+    }
+    // ...and goes to another dimension with this loop's end - with the map, for it carried it.
+    void goes(std::string_view name, bool hides = false) { EXPECT_TRUE(map.leaves(uuid(name), true, hides, now + 1)); }
+    void hears(u8 from, const Word& word, bool whole = false) { map.hear_word(from, word, whole, ++now); }
+    bool shows(std::string_view name) const { return map.has(key(name)); }
+};
 
 }  // namespace
 
 // Two games have players that carry a map: when nobody does in the one any more, the other is told as before.
 TEST(Maps, EachGameThatWatchesIsAHolderByItself) {
-    constexpr u8 nether = server::kNetherDimension, end = server::kEndDimension;
-    MapData map;
-    std::vector<std::string> gone_on;
-    put_on(map, {"Ann", "Ben", "Eve"});
-    map.hear_word(nether, word({"Ann", "Ben"}), true, gone_on);
-    map.hear_word(end, word({"Eve"}), true, gone_on);
-    ASSERT_TRUE(map.watcher(nether) && map.watcher(end));
-    EXPECT_TRUE(map.watcher(end)->dirty_data && map.marks_due(*map.watcher(end)));  // (all of it, to begin with)
-    // Ben puts it away: he is off the map, and nobody else is.
-    map.hear_word(nether, word({"Ann"}), false, gone_on);
-    EXPECT_TRUE(map.has(key("Ann")) && map.has(key("Eve")));
-    EXPECT_FALSE(map.has(key("Ben")));
+    Carried c;
+    for (const std::string_view name : {"Ann", "Ben", "Eve"}) c.here(name), c.goes(name);
+    c.hears(kNether, {said("Ann"), said("Ben")}, true);
+    c.hears(kEnd, {said("Eve")}, true);
+    ASSERT_TRUE(c.map.watcher(kNether) && c.map.watcher(kEnd));
+    EXPECT_TRUE(c.map.watcher(kEnd)->dirty_data && c.map.marks_due(*c.map.watcher(kEnd)));  // (all of it, to begin with)
+    EXPECT_TRUE(c.shows("Ann") && c.shows("Ben") && c.shows("Eve"));
+    // Ben puts it away, and the others look: he is off the map, and nobody else is.
+    c.hears(kNether, {said("Ann")});
+    EXPECT_TRUE(c.shows("Ann") && c.shows("Eve"));
+    EXPECT_FALSE(c.shows("Ben"));
     // Nobody in the nether has it any more. The end's game still watches, and is told of that.
-    map.watcher(end)->marks = map.marks;
-    map.hear_word(nether, word({}), false, gone_on);
-    EXPECT_EQ(map.watcher(nether), nullptr);
-    ASSERT_NE(map.watcher(end), nullptr);
-    EXPECT_TRUE(map.watched() && map.marks_due(*map.watcher(end)));
-    EXPECT_FALSE(map.has(key("Ann")));
-    EXPECT_TRUE(map.vouched("Eve"));
-    map.hear_word(end, word({}), false, gone_on);
-    EXPECT_FALSE(map.watched() || map.has(key("Eve")));
-    EXPECT_TRUE(gone_on.empty());
+    c.map.watcher(kEnd)->marks = c.map.marks;
+    c.hears(kNether, {});
+    EXPECT_EQ(c.map.watcher(kNether), nullptr);
+    ASSERT_NE(c.map.watcher(kEnd), nullptr);
+    EXPECT_TRUE(c.map.marks_due(*c.map.watcher(kEnd)));
+    EXPECT_FALSE(c.shows("Ann"));
+    EXPECT_TRUE(c.shows("Eve") && c.map.carried_elsewhere() && c.map.tended());
+    c.hears(kEnd, {});
+    EXPECT_FALSE(c.map.carried_elsewhere() || c.map.tended());
+}
+
+// tickCarriedBy is the one place that drops a holder, and somebody has to carry the map for it: one who throws it down in
+// another dimension and takes it up again stands on it where it left - if nobody else has had it in the meantime.
+TEST(Maps, AMapThatLiesOnTheGroundForgetsNobody) {
+    Carried c;
+    c.here("Ann"), c.goes("Ann");
+    c.hears(kNether, {said("Ann")}, true);
+    c.hears(kNether, {});
+    EXPECT_TRUE(c.shows("Ann"));
+    c.now += 5000;
+    c.hears(kNether, {said("Ann")}, true);
+    EXPECT_TRUE(c.shows("Ann"));
+    // Ben takes it up: he looks, wherever he is.
+    c.hears(kNether, {});
+    c.hears(kNether, {said("Ben")}, true);
+    EXPECT_FALSE(c.shows("Ann") || c.shows("Ben"));
+    c.hears(kNether, {said("Ann"), said("Ben")});
+    EXPECT_FALSE(c.shows("Ann"));
+    // The same of one who takes it up in the map's own dimension.
+    for (const std::string_view other : {"Ben", "Ann"}) {
+        Carried d;
+        d.here("Ann"), d.goes("Ann");
+        d.hears(kEnd, {said("Ann")}, true);
+        d.hears(kEnd, {});
+        EXPECT_TRUE(d.shows("Ann"));
+        d.here(other);
+        EXPECT_EQ(d.shows("Ann"), other == "Ann");
+        EXPECT_TRUE(d.map.absent.empty());
+    }
 }
 
 // Who takes the map from one dimension to another holds it all the way (vanilla: it is the same ServerPlayer): its mark
 // waits for the word of the game it went to - or does not have to, if that came first.
 TEST(Maps, WhoGoesOnWithAMapStaysOnIt) {
-    constexpr u8 nether = server::kNetherDimension, end = server::kEndDimension;
-    MapData map;
-    std::vector<std::string> gone_on;
-    put_on(map, {"Ann", "Ben"});
-    map.hear_word(nether, word({"Ann", "Ben"}), true, gone_on);
-    map.hear_word(nether, word({}, {"Ann"}), false, gone_on);  // (Ben has put it away)
-    EXPECT_EQ(gone_on, std::vector<std::string>{"Ann"});
-    EXPECT_TRUE(map.has(key("Ann")));
-    EXPECT_FALSE(map.has(key("Ben")) || map.watched());
-    gone_on.clear();
-    map.hear_word(end, word({"Ann"}), true, gone_on);
-    EXPECT_TRUE(map.has(key("Ann")) && map.vouched("Ann"));
-    // Back again, and the nether's word is the first to come.
-    map.hear_word(nether, word({"Ann"}), true, gone_on);
-    map.hear_word(end, word({}, {"Ann"}), false, gone_on);
-    EXPECT_TRUE(gone_on.empty());
-    EXPECT_TRUE(map.has(key("Ann")));
-    // (One that has no mark on the map has none to be kept.)
-    map.hear_word(nether, word({"Ann"}, {"Zoe"}), false, gone_on);
-    EXPECT_TRUE(gone_on.empty());
+    Carried c;
+    for (const std::string_view name : {"Ann", "Ben", "Eve"}) c.here(name), c.goes(name);
+    EXPECT_TRUE(c.map.carried_elsewhere() && c.map.tended());  // (they are on their way)
+    c.hears(kNether, {said("Ann"), said("Ben"), said("Eve")}, true);
+    c.hears(kNether, {said("Eve"), said("Ann", Said::kGoneOn)});  // (Ben has put it away)
+    EXPECT_TRUE(c.shows("Ann") && c.shows("Eve"));
+    EXPECT_FALSE(c.shows("Ben"));
+    c.hears(kEnd, {said("Ann")}, true);
+    c.now += 200;
+    c.map.stop_waiting(c.now);
+    EXPECT_TRUE(c.shows("Ann"));
+    // Back again, and the nether's word is the first to come: before the end's last but one, even. (Each game's words come
+    // in order, and those of two in any.)
+    c.hears(kNether, {said("Eve"), said("Ann")});
+    c.hears(kEnd, {said("Ann")});
+    c.hears(kEnd, {said("Ann", Said::kGoneOn)});
+    c.now += 200;
+    c.map.stop_waiting(c.now);
+    EXPECT_TRUE(c.shows("Ann"));
+    // On to where nobody ever says that it has it: it is waited for, and then it is one who does not carry it.
+    c.hears(kNether, {said("Eve"), said("Ann", Said::kGoneOn)});
+    c.map.stop_waiting(c.now + 99);
+    EXPECT_TRUE(c.shows("Ann"));
+    c.map.stop_waiting(c.now + 100);
+    EXPECT_FALSE(c.shows("Ann"));
+    // Home: it is this game's to see from here on, and what is still said of it there is of before.
+    c.here("Eve");
+    c.hears(kNether, {said("Eve")});
+    c.hears(kNether, {said("Eve", Said::kGoneOn)});
+    EXPECT_TRUE(c.shows("Eve") && c.map.holds(key("Eve")));
+    EXPECT_TRUE(c.map.absent.empty());
+}
+
+// hasMapInvisibilityItemEquipped: who wears a carved pumpkin in another dimension is on the map for itself alone - and when
+// anybody else has looked, for nobody: nothing puts on it who is not in its dimension.
+TEST(Maps, WhoHidesInAnotherDimensionIsOffTheMapWhenSomebodyElseLooks) {
+    Carried c;
+    c.here("Ann"), c.goes("Ann");
+    c.hears(kNether, {said("Ann", Said::kHides)}, true);
+    EXPECT_TRUE(c.shows("Ann"));  // (nobody else carries it)
+    c.hears(kEnd, {said("Ben")}, true);
+    EXPECT_FALSE(c.shows("Ann"));
+    c.hears(kNether, {said("Ann")});  // (she takes it off again)
+    EXPECT_FALSE(c.shows("Ann"));
+    // Who carries it in the map's own dimension looks, too - and two who hide are off the map for each other.
+    Carried d;
+    d.here("Ann"), d.goes("Ann");
+    d.hears(kNether, {said("Ann", Said::kHides)}, true);
+    d.here("Ben");
+    EXPECT_FALSE(d.shows("Ann"));
+    d.goes("Ben");
+    d.hears(kNether, {said("Ann", Said::kHides), said("Ben")});
+    EXPECT_TRUE(d.shows("Ben"));
+    d.hears(kNether, {said("Ann", Said::kHides), said("Ben", Said::kHides)});
+    EXPECT_FALSE(d.shows("Ben"));
+    // Who leaves wearing it takes its mark along, if somebody else has the map; else it stays where it left.
+    for (const bool alone : {true, false}) {
+        Carried e;
+        if (!alone) e.here("Ben");
+        e.here("Ann");
+        e.goes("Ann", true);
+        EXPECT_EQ(e.shows("Ann"), alone);
+    }
+}
+
+// "if (otherPlayer.isRemoved() || ...)": who died, or left the server, and is back is another ServerPlayer, and no holder of
+// what that one held.
+TEST(Maps, AnotherServerPlayerOfTheNameIsAnother) {
+    Carried c;
+    c.here("Ann", 1), c.goes("Ann");
+    c.hears(kNether, {said("Ann", Said::kCarries, 1)}, true);
+    c.hears(kNether, {said("Ann", Said::kCarries, 2)});  // (with what she had: the game rule that keeps an inventory)
+    EXPECT_FALSE(c.shows("Ann"));
+    // The map lies there while she leaves the server and is back.
+    Carried d;
+    d.here("Ann", 1), d.goes("Ann");
+    d.hears(kNether, {said("Ann", Said::kCarries, 1)}, true);
+    d.hears(kNether, {});
+    EXPECT_TRUE(d.shows("Ann"));
+    d.hears(kNether, {said("Ann", Said::kCarries, 2)}, true);
+    EXPECT_FALSE(d.shows("Ann"));
+    // In the map's own dimension she is put on it anew: the last of all, as who begins to carry it.
+    Carried e;
+    e.here("Ann", 1), e.goes("Ann"), e.here("Ben");
+    e.hears(kNether, {said("Ann", Said::kCarries, 1)}, true);
+    e.here("Ann", 2);
+    ASSERT_EQ(e.map.decorations.size(), 2u);
+    EXPECT_EQ(e.map.decorations[1].key, key("Ann"));
+    // Who leaves the server from here is off it at once.
+    EXPECT_TRUE(e.map.leaves(uuid("Ann"), false, false, e.now + 1));
+    EXPECT_FALSE(e.shows("Ann") || e.map.leaves(uuid("Ann"), false, false, e.now + 1));
+    EXPECT_TRUE(e.shows("Ben"));
 }
 
 // A game that says it has nothing of the map is told all of it - one that is a holder already, too: what it had been told
 // was for a copy that it has let go of since.
 TEST(Maps, AGameThatHasNothingOfTheMapIsToldAllOfIt) {
-    MapData map;
-    std::vector<std::string> gone_on;
-    map.hear_word(1, word({"Ann"}), true, gone_on);
-    MapData::Holder& h = *map.watcher(1);
-    h.dirty_data = false, h.marks = map.marks;
-    map.hear_word(1, word({"Ann", "Ben"}), false, gone_on);  // (it has it: one more of its players carries it)
-    EXPECT_FALSE(map.watcher(1)->dirty_data || map.marks_due(*map.watcher(1)));
-    map.update_color(3, 4, 9);
-    EXPECT_EQ(map.watcher(1)->max_x, 3);
-    map.hear_word(1, word({"Ann", "Ben"}), true, gone_on);
-    const MapData::Holder& now = *map.watcher(1);
-    EXPECT_TRUE(now.dirty_data && map.marks_due(now));
+    Carried c;
+    c.hears(kNether, {said("Ann")}, true);
+    MapData::Holder& h = *c.map.watcher(kNether);
+    h.dirty_data = false, h.marks = c.map.marks;
+    c.hears(kNether, {said("Ann"), said("Ben")});  // (it has it: one more of its players carries it)
+    EXPECT_FALSE(c.map.watcher(kNether)->dirty_data || c.map.marks_due(*c.map.watcher(kNether)));
+    c.map.update_color(3, 4, 9);
+    EXPECT_EQ(c.map.watcher(kNether)->max_x, 3);
+    c.hears(kNether, {said("Ann"), said("Ben")}, true);
+    const MapData::Holder& now = *c.map.watcher(kNether);
+    EXPECT_TRUE(now.dirty_data && c.map.marks_due(now));
     EXPECT_TRUE(now.min_x == 0 && now.min_y == 0 && now.max_x == 127 && now.max_y == 127);
 }
 
@@ -319,26 +430,31 @@ TEST(Maps, WhoCarriesACopyIsSaidWhenItChanges) {
     MapData copy;
     copy.foreign = true;
     EXPECT_FALSE(copy.has_word(false));
-    copy.holder(Uuid{1, 1}, "Ann");
+    copy.holder(uuid("Ann"), "Ann", 1);
     EXPECT_TRUE(copy.has_word(false));
-    EXPECT_EQ(copy.take_word(), word({"Ann"}));
+    EXPECT_EQ(copy.take_word(), Word{said("Ann")});
     EXPECT_FALSE(copy.has_word(false));
     // Nothing has come of it yet: it is said again when it is asked for again. (Once something has, it is not.)
     EXPECT_TRUE(copy.has_word(true));
-    EXPECT_EQ(copy.take_word(), word({"Ann"}));
+    EXPECT_EQ(copy.take_word(), Word{said("Ann")});
     copy.known = true;
     EXPECT_FALSE(copy.has_word(true));
-    copy.holder(Uuid{1, 2}, "Ben");
+    copy.holder(uuid("Ben"), "Ben", 1);
     EXPECT_TRUE(copy.has_word(false));
-    EXPECT_EQ(copy.take_word(), word({"Ann", "Ben"}));
+    EXPECT_EQ(copy.take_word(), (Word{said("Ann"), said("Ben")}));
+    // Ben puts a pumpkin on.
+    copy.find_holder(uuid("Ben"))->hides = true;
+    EXPECT_TRUE(copy.has_word(false));
+    EXPECT_EQ(copy.take_word(), (Word{said("Ann"), said("Ben", Said::kHides)}));
     // Ann leaves for a third dimension: that is said once, and who is still here with it.
-    copy.carried_by.erase(copy.carried_by.begin());
-    copy.gone = word({}, {"Ann"});
+    EXPECT_TRUE(copy.leaves(uuid("Ann"), true, false, 1));
     EXPECT_TRUE(copy.has_word(false));
-    EXPECT_EQ(copy.take_word(), word({"Ben"}, {"Ann"}));
+    EXPECT_EQ(copy.take_word(), (Word{said("Ben", Said::kHides), said("Ann", Said::kGoneOn)}));
     EXPECT_FALSE(copy.has_word(false));
-    copy.carried_by.clear();
-    EXPECT_EQ(copy.take_word(), word({}));  // (nobody: the map's game is told that, too)
+    // He leaves the server: nobody has it - the map's game is told that, too.
+    EXPECT_TRUE(copy.leaves(uuid("Ben"), false, false, 1));
+    EXPECT_TRUE(copy.has_word(false));
+    EXPECT_TRUE(copy.take_word().empty());
 }
 
 // Whom a look at the holders finds hidden: two are remembered, which is as many as it takes to know of anybody whether

@@ -354,7 +354,9 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
 
     // (It is out of this level since it was marked: take_out.)
     t->before_position.assign(d.before.data, d.before.data + d.before.len);
-    if (UNLIKELY(!maps_.empty())) leave_maps(pi, true);  // (it holds no map here any more: where it arrives it is told anew)
+    // (It holds no map here any more: where it arrives it is told anew. Who died, or saw the credits, is another ServerPlayer
+    // there, and no holder of what this one held.)
+    if (UNLIKELY(!maps_.empty())) leave_maps(pi, !d.arrival.comes_back());
     t->after.assign(d.after.data, d.after.data + d.after.len);
     // Its tab list is this game's roster as it is now: its own players (this one among them) and the rows of
     // those that are elsewhere.

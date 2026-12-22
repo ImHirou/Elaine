@@ -32,7 +32,8 @@ carries it and what each has still to be told), kept in a file of its own (`<wor
 to in `world.json`; `tick_maps` is `Inventory.tick` and `synchronizeSpecialItemUpdates` for the maps a player carries - a world without
 maps does not ask. A map is there for good, so whatever makes one asks a `MapThrottle` first: a container's loot table that of the player
 who opens or breaks it (`unpack_loot`'s `by`; a hopper, a comparator, an explosion: the dimension's), before the search begins - and a
-container that has to wait keeps its table and is asked again.
+container that has to wait keeps its table: who clicks clicks again, and for who does not - a comparator reads a container when something
+changes, and reads nothing of this one - it is begun when the dimension's count has room (`Game::begin_waiting_loot`), and tells them.
 What a map shows is two functions with no game in them (`map_preview`, `map_draw`), and a block's colour is the
 jar's (`world::map_color`) - but in the nether, where what is drawn is no block (`ceiling_color`). Held to a vanilla server in a world of
 the same seed by `tools/vanilla/map_probe.py <exe>` (`-k treasure`, `-k camp`, `-k nether`): what the chest holds, the map's number, mark

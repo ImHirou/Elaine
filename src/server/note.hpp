@@ -12,11 +12,11 @@
 //               the meantime - hands the note back to the hub, which knows where it went.
 //   kOwnerDied  a player died: its pearls in the other dimensions are gone (ThrownEnderpearl.tick, the game rule
 //               ender_pearls_vanish_on_death - which asks whether the owner lives, wherever it is).
-//   kMapWatch   the players of game `from` that carry map `map`, which is not that game's to draw: their names
-//               follow, each ended by a 0 (none: nobody there carries it any more) - and of who has just taken it on
-//               to a third dimension, that (MapData::take_word, hear_word). The game whose map it is sends all of
-//               it (`whole`: that game has nothing of it yet), and from then on what changes on it: it is told to all
-//               the others until that one has answered, and to that one from there on.
+//   kMapWatch   the players of game `from` that carry map `map`, which is not that game's to draw: a MapData::Said
+//               (server/items/maps.hpp) for each follows (none: nobody there carries it any more), and for who has just
+//               taken it on to a third dimension. The game whose map it is sends all of it (`whole`: that game has nothing
+//               of it yet), and from then on what changes on it: it is told to all the others until that one has
+//               answered, and to that one from there on.
 //   kMapPart    ...which is this: a MapPart and its bytes (server/items/maps.hpp), for the game that watches.
 #include "base/types.hpp"
 

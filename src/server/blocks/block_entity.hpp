@@ -39,6 +39,7 @@ struct Chest {
     i32 x = 0, y = 0, z = 0;
     u16 open = 0;        // ContainerOpenersCounter.openCount: players that have it open
     bool alive = false;  // false: a free entry of the store
+    bool waits = false;  // an entry of Game::loot_waits_
     // Of a hopper (which holds five of the stacks): HopperBlockEntity.cooldownTime and tickedGameTime.
     i32 timer = -1;
     u64 ticked = 0;

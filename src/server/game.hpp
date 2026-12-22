@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -3318,6 +3319,7 @@ class Game {
     // `by`: the player that opens it or breaks it, whose the maps are that the table makes (MapThrottle); kNone: nobody.
     bool unpack_loot(u32 chest, bool spilling = false, u32 slots = 0, u32 by = kNone);
     void loot_will_spill(u32 pi, proto::BlockPos pos);
+    void begin_waiting_loot();
     Used cannot_watch(u32 pi);
     u16 biome_at(i32 x, i32 y, i32 z) const;  // LevelReader.getBiome, as worldgen/biome's id
     u16 noise_biome_at(i32 x, i32 y, i32 z) const;
@@ -3366,12 +3368,13 @@ class Game {
     u32 row_of(MapData::Holder& h) const;
     MapData::Holder* hold_map(u32 pi, u32 slot, u32 id);
     i8 map_rotation(double yrot) const;
-    void carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 id);
+    bool is_removed(u32 pi);
+    void carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 id, bool hides);
     void bring_marks(MapData& map, const ItemStack& stack);
     void send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder);
     void tick_maps(u32 pi);
     void leave_maps(u32 pi, bool crossing = false);
-    void wait_for_word(u32 map, std::string_view name);
+    void tend_map(u32 id);
     void tend_copies();
     bool drop_stale_holders(u32 id);
     void tend_watched();
@@ -3727,19 +3730,14 @@ class Game {
     // neither burn nor could start to are skipped by one test (Furnace::idle).
     std::vector<Chest> chests_;
     std::vector<std::unique_ptr<MapData>> maps_;  // by MapId; null: the world has no map of that number
-    // A map held where it is not drawn (server/items/maps.cpp): the copies this game keeps of other dimensions' maps,
-    // the maps of its own that other games watch, and who left carrying one and was not vouched for yet.
-    struct MapGone {
-        u32 map;
-        std::string name;
-        u64 until;
-    };
+    // A map held where it is not drawn (server/items/maps.cpp): the copies this game keeps of other dimensions' maps, and
+    // the maps of its own that somebody carries elsewhere, or is on the way there with (MapData::tended).
     std::vector<u32> copies_, watched_;
-    std::vector<MapGone> map_gone_;
     // This game's own maps that have a holder - or had one that is gone: where a player leaves, these are looked
     // through and not every map there ever was (leave_maps).
     std::vector<u32> carried_maps_;
     MapThrottle crafter_maps_, chest_maps_;                      // the maps that crafters made of late, and loot tables
+    std::deque<u32> loot_waits_;                                 // containers that are to be filled when those have room
     std::vector<proto::cb::MapItemData::Decoration> map_marks_;  // send_map: the marks being sent
     bool copies_changed_ = false;
     u32 copies_wait_ = 0;  // bits of dimensions: whose game stands and is to be told who carries its maps when it ticks again

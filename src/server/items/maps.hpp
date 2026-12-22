@@ -99,8 +99,8 @@ struct MapData {
     // drawing stands.
     struct Holder {
         Uuid who;
-        std::string name;  // ...by which it is on the map (Player.getPlainTextName)
-        u64 key = 0;       // key_of(name)
+        u64 key = 0;   // key_of(the name by which it is on the map: Player.getPlainTextName)
+        u64 life = 0;  // which ServerPlayer of that name (Player::listed_ns): who died, or left, and is back is another
         // Where its row among the players and its mark were found last: looked at first (Game::row_of, add_decoration).
         u32 row = 0, mark = 0;
         u64 ticked = 0;          // the loop it carried the map in last (Game::tick_maps)
@@ -109,19 +109,42 @@ struct MapData {
         u64 marks = 0;  // MapData::marks when it was told them last: another by now is dirtyDecorations
         i32 tick = 0;
         i32 step = 0;
-        void all_of_it() {  // ...is what it has to be told
+        bool hides = false;  // of a copy's: it wears what hides one from maps, as of its last tick
+        void all_of_it() {   // ...is what it has to be told
             dirty_data = true, marks = 0;
             min_x = min_y = 0, max_x = max_y = kSide - 1;
         }
-        // No player but another dimension's game, which has players that carry this map (Game::map_watched): what
-        // changes on it is that game's to be told as a holder is (the same marks), and `away` are the names its
-        // holders are on the map by - a mark of theirs stays as it was when they left this dimension
-        // (tickCarriedBy adds one only for who is in the map's own).
+        // No player but another dimension's game, which has players that carry this map (hear_word): what changes on it is
+        // that game's to be told as a holder is (the same marks). Those players are among `absent`.
         static constexpr u8 kPlayer = 0xFF;
         u8 game = kPlayer;
-        std::vector<std::string> away;
     };
-    static constexpr char kGoneOn = 1;  // (word)
+    // One of a game's players, as that says it to the game whose map it is (Note::kMapWatch).
+    struct Said {
+        enum What : u64 {
+            kCarries,
+            kHides,   // ...and wears what hides one from maps
+            kGoneOn,  // it has taken the map on to a third dimension
+        };
+        u64 key = 0, life = 0;  // (Holder)
+        u64 what = kCarries;    // (as wide as the others: nothing of it is a gap)
+        bool operator==(const Said&) const = default;
+    };
+    // A holder that is in no level of this game's. In vanilla there is one list of who holds a map, and whoever carries it -
+    // wherever - looks at all of them (tickCarriedBy): who carries it no more is dropped then, with its mark, and not before.
+    // While a map lies on the ground, or is on a cursor, nobody looks: who is the first to take it again is on it as it was.
+    struct Absent {
+        static constexpr u8 kOnItsWay = 1 << 7;
+        static constexpr u64 kWait = 100;  // (loops: a word takes two or three)
+        u64 key = 0, life = 0;
+        // Where it carries the map: a bit for each dimension whose game says so - two for a loop or so, of one who goes from
+        // the one to the other, for what they say comes in no order - or kOnItsWay, to where nobody has said so yet: it is
+        // waited for until that loop. 0: it carries it no more, and nobody that does has looked since.
+        u8 there = 0;
+        u8 hiding = 0;  // ...and by which of them it wears what hides one from maps
+        u64 until = 0;
+        bool hides() const { return (there & hiding) != 0; }
+    };
 
     i32 center_x = 0, center_z = 0;
     u8 scale = 0;  // 0..4: a point is 1 << scale blocks
@@ -147,34 +170,44 @@ struct MapData {
         bool hides_another(u64 key) const { return (hidden[0] && hidden[0] != key) || (hidden[1] && hidden[1] != key); }
     };
     Look look;
-    // A copy: whose the map is (its dimension; `known`), and what that game was told last of who carries it here (word).
+    // A copy: whose the map is (its dimension; `known`), and what that game was told last of who carries it here - and of
+    // whom it has still to hear that they went on with it.
     u8 owner = 0;
-    std::string told;
-    std::string gone;                     // ...and of whom it has still to hear that they went on with it
+    std::vector<Said> told, gone;
+    std::vector<Absent> absent;           // who holds a map of this game's in other dimensions
+    u64 left_out = 0;                     // whom the games that watch were not told of last: Look::shown
     u64 marks = 1;                        // how often its marks have changed: setDecorationsDirty
     std::vector<Decoration> decorations;  // a LinkedHashMap: in the order they first came
     std::vector<Holder> carried_by;
     MapColors colors;
 
-    Holder* find_holder(const Uuid& who, u32 near = 0);  // (`near`: looked at first)
-    Holder* watcher(u8 game);                            // the Holder that is that game
-    bool watched() const;                                // there is one
-    bool vouched(std::string_view name) const;           // a holder here, or one of a game that watches, is on the map by it
+    Holder* find_holder(const Uuid& who, u32 near = 0);                 // (`near`: looked at first)
+    Holder* watcher(u8 game);                                           // the Holder that is that game
     bool marks_due(const Holder& h) const { return h.marks != marks; }  // HoldingPlayer.dirtyDecorations
+    bool holds(u64 key) const;                                          // a player here is a holder, and on the map by that key
+    bool carried_since(u64 tick) const;                                 // a player here has carried it in that loop, or since
+    bool carried_elsewhere() const;  // somebody does in another dimension, or on the way to one
+    bool tended() const;             // there is something to do for it with every loop (Game::tend_watched)
 
     // ---- a map that is carried in another dimension: what its game says of that to the map's (Note::kMapWatch)
-    // The copy's side: the names of its holders here, each ended by a nought - and behind kGoneOn one that has left for a
-    // third dimension with the map. Is there anything to say? What was said last is said again if nothing has come of it
-    // yet (`again`).
+    // The copy's side: who carries it here, and who has just gone on with it. Is there anything to say? What was said last
+    // is said again if nothing has come of it yet (`again`).
     bool has_word(bool again) const;
-    std::string take_word();  // ...and that is said now
-    // The map's side: game `from` is a holder of the map for as long as it names anybody, and who is named is vouched for.
-    // Who is named no more has put the map away, and its mark is taken off (tickCarriedBy: "removeDecoration(
-    // otherPlayerName)"); who went on with it is a holder still wherever that is: `gone_on` are those whose mark waits to
-    // be vouched for by another game. `whole`: that game has nothing of the map.
-    void hear_word(u8 from, std::string_view word, bool whole, std::vector<std::string>& gone_on);
+    std::vector<Said> take_word();  // ...and that is said now
+    // The map's side, in loop `now`: game `from` is a holder of the map for as long as it says of anybody that it carries it,
+    // and is told all of it if it has nothing (`whole`). Of those it had and says nothing of the map is on the ground.
+    void hear_word(u8 from, std::span<const Said> said, bool whole, u64 now);
+    // tickCarriedBy, of somebody who carries the map, at those who hold it in other dimensions: who does not carry it any
+    // more is dropped, and its mark with it; and who wears what hides it is taken off the map for anybody but itself - for
+    // good: nothing puts on it who is not in its dimension. `here`: somebody carries it in this one. (If nobody does
+    // anywhere, nobody looks.)
+    void look_at_absent(bool here);
+    void stop_waiting(u64 now);  // ...for who is not heard of from where it went by now
+    // A holder here goes: to another dimension with what it has (`on`; `hides`: it wears what hides it), or it is one no more,
+    // for it left the server or is another ServerPlayer from now on. False: it was none.
+    bool leaves(const Uuid& who, bool on, bool hides, u64 now);
     // getHoldingPlayer: the one there is, or a new one, which is on the map by `name`.
-    Holder& holder(const Uuid& who, std::string_view name = {});
+    Holder& holder(const Uuid& who, std::string_view name = {}, u64 life = 0);
     // updateColor / setColor: the point is that colour, and whoever carries the map is to be told.
     bool update_color(i32 x, i32 y, u8 color);
     // Where in `decorations` the mark of that key is (`near`: looked at first); their number: nowhere.
@@ -220,6 +253,8 @@ struct MapThrottle {
     // of the map - 16 KiB, deflated and enciphered, and if it is another dimension's mailed twice - for a packet of a dozen
     // bytes that says what is in a slot. An inventory holds 37, which is what comes at once with a player, and what a
     // player moves by hand is a few a second. A map that it does not begin to carry yet, it does a tick later.
+    // (It is of inventories. Who comes to a wall of maps in frames begins to see hundreds at once, and rightly: they are not
+    // to be asked of this, when there are any.)
     static constexpr u32 kCarry = 1, kCarryLimit = 128;
 
     u32 count = 0;
