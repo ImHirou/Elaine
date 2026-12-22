@@ -14601,6 +14601,7 @@ def loyalty_brings_a_trident_back(srv: Server):
     assert trident not in a.entities
     assert [what for name, _, what in a.entity_log[mark:] if name == "take_item_entity"] == [(idb, 1)]
     assert len([1 for s in a.sounds[heard:] if s[0] == S["kItemTridentReturn"]]) == 1
+    settle(b)
     back = server_menu(b)[HOTBAR]
     assert back[:2] == (I["kTrident"], 1) and back[2]["kDamage"] == 1 and "kEnchantments" in back[2], back
     # ---- nobody to come back to but a spectator.
@@ -14636,7 +14637,7 @@ def riptide_takes_its_holder_along(srv: Server):
     def flags() -> int:
         return a.entities[idb].data.get(USING, (BYTE, 0))[1]
 
-    def go(ticks: int = 1) -> None:
+    def go(ticks: int = 2) -> None:       # (the first ping is answered ahead of what that tick tells of him)
         press()
         settle(a, b, ticks=14)
         assert flags() == 1, flags()
@@ -14697,9 +14698,12 @@ def a_spin_ends_with_who_spins(srv: Server):
     (getSecondsToDisableBlocking: the weapon is not the active item)."""
     a, b, idb, (bx, by, bz), press, let_go, _ = _crossbow_range(srv)
     USING, BYTE = mc.DATA["kLivingEntityFlags"], mc.SERIALIZER["kByte"]
-    run_command(a, "gamerule minecraft:keep_inventory true")
-    said_one(a, 'give Bob trident[enchantments={"minecraft:riptide":3}]')
-    said_one(a, "give Bob iron_axe")
+
+    def arm() -> None:
+        said_one(a, 'give Bob trident[enchantments={"minecraft:riptide":3}]')
+        said_one(a, "give Bob iron_axe")
+
+    arm()
     run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} water")
     settle(a, b, ticks=3)
 
@@ -14715,7 +14719,7 @@ def a_spin_ends_with_who_spins(srv: Server):
         press()
         settle(a, b, ticks=14)
         b.send_together(("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)), *more)     # RELEASE_USE_ITEM
-        settle(a, b, ticks=1)
+        settle(a, b, ticks=2)       # (the first ping is answered ahead of what that tick tells of him)
 
     # A pig in the box from where he is to (0, 0, 0), well out of his way east.
     pig = _mob(a, "kPig", f'summon pig 4.5 {by + 2} 4.5 {{NoAI:1b,NoGravity:1b,Tags:["far"]}}')
@@ -14742,6 +14746,7 @@ def a_spin_ends_with_who_spins(srv: Server):
     assert not spins() and a.entities[idb].data.get(USING, (BYTE, 0))[1] & 4 == 0
     assert not a.damage_events[hits:] and a.health == 20.0, a.damage_events[hits:]
 
+    arm()       # (what he had lies where he died)
     # ---- a shield: Alice looks west at him from a block and a half east, and he has an axe in his hand as he gets there.
     said_one(a, "give Alice shield")
     a.send("move_player_pos_rot", struct.pack(">dddffB", bx + 1.5, by, bz, 90.0, 0.0, 1))
