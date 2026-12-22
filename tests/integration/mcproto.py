@@ -1547,6 +1547,18 @@ def pack_degrees(angle: float) -> int:
     return b - 256 if b >= 128 else b
 
 
+def direction_from_rotation(pitch: float, yaw: float) -> tuple[float, float, float]:
+    """Vec3.directionFromRotation(xRot, yRot) - Entity.getForward - to the bit: in float arithmetic, off Mth's table of
+    65536 sines ("(float) Math.sin(i / 10430.378350470453)")."""
+    import math
+    f32 = lambda v: struct.unpack(">f", struct.pack(">f", v))[0]  # noqa: E731
+    steps = 10430.378350470453
+    sin = lambda v, on=0.0: f32(math.sin((int(v * steps + on) & 65535) / steps))  # noqa: E731    ((long) cuts, & 65535 wraps)
+    about, up = f32(f32(-f32(yaw) * f32(0.017453292)) - f32(3.1415927)), f32(-f32(pitch) * f32(0.017453292))
+    flat = -sin(up, 16384.0)    # (Mth.cos: the sine a quarter of the table further)
+    return f32(sin(about) * flat), sin(up), f32(sin(about, 16384.0) * flat)
+
+
 def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
     """LpVec3.read"""
     lowest = r.u8()

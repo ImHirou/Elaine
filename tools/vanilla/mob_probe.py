@@ -56,12 +56,13 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             with nobody it may attack, with a player it may (it fights, and lets be one that is given everything),
             beside a creeper and a cow, a baby, and one that was hit. The name a debug screen shows of an entity is
             made of its UUID: the recording says whether that is the name it was told.
-  sniffer   the sniffer's Brain, as the part before tells of one: with nobody about; one whose tag says it was about to dig,
-            tick by tick through its states - the seed, the getting up, the place it remembers, its happiness and what its
-            tag keeps -; what it does not dig in or at; what ends its digging (food, fire, its death); led by what it eats,
-            tick by tick, over the flat and over a block it jumps; its path out of a pond and round one; two of them fed
-            (an egg, as an item), a young one fed and kept young, its egg used on it; and one left to itself in a pen,
-            until it has sniffed out a place, dug there and been happy: the states it went through.
+  sniffer   the sniffer's Brain, as the part before tells of one: with nobody about; one that digs - when it will: six are
+            left to themselves in pens until one does - from the tick it begins to: the states that led there, the seed, the
+            getting up, the block it remembers, its happiness and what its tag keeps; what it digs in (the block under its
+            nose is changed while it does); one that remembers every block there is to dig in, of here or of the nether, and
+            a young one, for as long as it takes others to sniff ten times; what ends its digging (fire, its death, food);
+            led by what it eats, tick by tick, over the flat and over a block it jumps; its path out of a pond and round
+            one; two of them fed (an egg, as an item), a young one fed and kept young, its egg used on it.
   end       an enderman: what it is told to be with nobody about; stared at from nine blocks (after B three looks
             later, creepy and faster, standing turned to B, tick by tick), B looking away (it comes, tick by tick, and
             hits), B given everything (at ease, angry at nobody); one that B hurt, and B dead (forgiven); an endermite
@@ -4107,18 +4108,45 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         return out
 
     def sniffer_part() -> list:
-        """A sniffer, step by step: (name, {fact: value}). As in `brain`: what a draw decides - which of the things it may
-        do it does, when a sensor has its turn, how long it digs - is waited for, and held to what it may be."""
+        """A sniffer, step by step: (name, {fact: value}). As in `brain`: what a draw decides - when a sensor has its turn, how
+        long it digs - is waited for, and held to what it may be.
+
+        Nothing makes a sniffer dig: that it does is a memory no tag can give it (sniffer_digging: it has no codec), and one place
+        sets it, the end of a search. So a step that wants one that digs has six, each in a pen of its own, and waits until one
+        does. How long that takes, where it stands then and which way it is turned are each server's own draws, and are not
+        compared: what is, is counted from the tick the digging began in, or is the same in whichever tick of it it is asked -
+        what a block under its nose, a fire, its death, a hand with food make of it -, and a place is said as what it is to the
+        sniffer (at its nose, where it stood).
+
+        What is not told here, for no step could: that one which may not dig at once gets up again, for it never lies down
+        (Searching.stop asks the same before it is to dig). A young one and one that remembers every block about are compared by
+        what they never did while others sniffed ten times. And how a sniffer goes to what it smelt: its way is drawn."""
         out = []
         STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
         (sx, sy, sz), (gx, gy, gz) = w(START), w(GOAL)
-        SOUND, STATE, DROP = mc.SOUND, mc.SNIFFER_DATA["kState"], mc.SNIFFER_DATA["kDropSeedAtTick"]
+        SOUND, STATE, DUE = mc.SOUND, mc.SNIFFER_DATA["kState"], mc.SNIFFER_DATA["kDropSeedAtTick"]
         OF_DIGGING = {"sniffer_digging", "sniff_cooldown", "sniffer_happy", "sniffer_explored_positions", "sniffer_sniffing_target",
                       "walk_target", "tempting_player", "is_panicking"}
+        PEN, FAR = 7, 18        # a pen from wall to wall; as far as a sniffer smells for a place (calculateDigPosition)
+        told: dict = {}         # entity id -> the states it was told to be in, one after another
+        herd: dict = {}         # tag -> (entity id, what kind of one it is), of those in pens
+        lived = [0]             # the ticks those have had
+        floor = [None]          # the floor of stone that lies about the pens, while it does
+
+        def step(name: str, facts: dict, came: bool) -> None:
+            """`came`: what the step waits for did happen. Where it did not on either server the two would be the same and nothing
+            would have been compared: such a step is told with the server's port, which is another on each."""
+            out.append((name, facts if came else {**facts, "NOTHING CAME OF IT": port}))
 
         def begin(*build, at: tuple | None = None) -> None:
             """A plot with nothing on it but `build` (fills), B - given everything - at its side or where a step wants it."""
             away()
+            herd.clear()
+            if floor[0]:
+                (x0, z0), (x1, z1) = floor[0]
+                lock.console(f"fill {x0} {FLOOR} {z0} {x1} {FLOOR + 1} {z1} minecraft:air")
+                lock.console(f"fill {x0} {FLOOR - 1} {z0} {x1} {FLOOR - 1} {z1} minecraft:grass_block")
+                floor[0] = None
             clear_plot()
             for lo, hi, block in build:
                 lock.console(f"fill {'%d %d %d' % w(lo)} {'%d %d %d' % w(hi)} minecraft:{block}")
@@ -4131,19 +4159,37 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             b.select(0)
             lock.sync()
             lock.run(2)
-            a.absorb()
-            b.absorb()
+            take()
             del a.sounds[:]
             del a.events[:]
+
+        def take() -> None:
+            """What both have read since the last call - and of every sniffer the states it was told, for it may be in one for a tick."""
+            for packet, data in a.log:
+                if packet == "set_entity_data":
+                    r = mc.Reader(bytes.fromhex(data))
+                    eid = r.varint()
+                    told.setdefault(eid, []).extend(value for key, (_, value) in mc.read_entity_data(r).items() if key == STATE)
+            a.absorb()
+            b.absorb()
+
+        def run(ticks: int) -> None:
+            lock.run(ticks)
+            lived[0] += ticks
+            take()
 
         def dump(eid: int) -> dict:
             return a.values.get((eid, BRAINS)) or {}
 
-        def memories(eid: int, keep) -> dict:
-            """The memories as they were last told, B by its letter, the time one runs out in left out."""
-            told = (line.partition(": ") for line in dump(eid).get("memories", []))
-            return {key: re.sub(r" \(ttl: \d+\)", " (ttl)", text).replace(name_b, "B").replace(name_a, "A") for key, _, text in told
-                    if key in keep}
+        def memories(eid: int, keep, **known: str) -> dict:
+            """The memories as they were last told, B by its letter, the time one runs out in left out. `known`: what a text stands for."""
+            facts = {}
+            for key, _, text in (line.partition(": ") for line in dump(eid).get("memories", [])):
+                if key in keep:
+                    facts[key] = re.sub(r" \(ttl: \d+\)", " (ttl)", text).replace(name_b, "B").replace(name_a, "A")
+                    for name, place in known.items():
+                        facts[key] = facts[key].replace(place, name)
+            return facts
 
         def runs(eid: int, behavior: str) -> bool:
             return any(behavior in line for line in dump(eid).get("behaviors", []))
@@ -4151,12 +4197,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         def state(eid: int):
             return a.data.get(eid, {}).get(STATE, 0)
 
+        def went(eid: int) -> list:
+            """The states it went through, without the idle one and the scents."""
+            return [value for value in told.get(eid, []) if value not in (0, 2)]
+
         def wait(what, ticks: int) -> int | None:
             """The tick - of at most so many - in which `what` is so; None: it never was."""
             for tick in range(1, ticks + 1):
-                lock.run(1)
-                a.absorb()
-                b.absorb()
+                run(1)
                 if what():
                     return tick
             return None
@@ -4164,45 +4212,105 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         def heard(*sounds: str) -> list:
             return [a.sounds.count(SOUND[sound]) for sound in sounds]
 
-        def kept(tag: str) -> str:
-            """What its tag says of its Brain, without the time that is left of a memory."""
-            return re.sub(r"ttl: \d+L", "ttl", of_tag(tag, "Brain") or "")
+        # ---- those that dig: when they will
+        def pens(*kinds: str) -> None:
+            """A sniffer each, in a pen of its own: grass between walls two high, three pens in a row, and stone about them as far as
+            they smell - of ten places drawn one on grass is taken before any other (Animal.getWalkTargetValue). `kinds`: "grown";
+            "young"; or a dimension - then a strip of three by seven of its pen is grass, the rest is stone, and it remembers all
+            twenty-one blocks of that, as places of that dimension. They are summoned while the game stands: what is run from here
+            is what each of them has lived. (Nobody sees over the walls, so none looks at A or B and goes to them.)"""
+            begin()
+            rows = (len(kinds) + 2) // 3
+            across, down = 3 * (PEN + 1) - 1, rows * (PEN + 1) - 1
+            top = 8 - down // 2
+            (x0, _, z0), (x1, _, z1) = w((-1 - FAR, 0, top - 1 - FAR)), w((across + FAR, 0, top + down + FAR))
+            floor[0] = (x0, z0), (x1, z1)
+            lock.console(f"fill {x0} {FLOOR - 1} {z0} {x1} {FLOOR - 1} {z1} minecraft:stone")
+            lock.console(f"fill {at((-1, 0, top - 1))} {at((across, 1, top + down))} minecraft:stone")
+            stand = {}
+            for i, kind in enumerate(kinds):
+                px, pz = i % 3 * (PEN + 1), top + i // 3 * (PEN + 1)
+                strip = kind not in ("grown", "young")
+                lock.console(f"fill {at((px, 0, pz))} {at((px + PEN - 1, 1, pz + PEN - 1))} minecraft:air")
+                lock.console(f"fill {at((px, -1, pz))} {at((px + (3 if strip else PEN) - 1, -1, pz + PEN - 1))} minecraft:grass_block")
+                more = ",Age:-48000" if kind == "young" else ""
+                if strip:
+                    places = ",".join('{dimension:"minecraft:%s",pos:[I;%d,%d,%d]}' % (kind, *w((px + dx, -1, pz + dz)))
+                                      for dx in range(3) for dz in range(PEN))
+                    more = ',Brain:{memories:{"minecraft:sniffer_explored_positions":{value:[' + places + "]}}}"
+                summoned[0] += 1
+                tag = f"mw{summoned[0]}"
+                x, y, z = w((px, 0, pz))
+                stand[(x + PEN / 2, float(y), z + PEN / 2)] = tag, kind
+                lock.console(f"summon minecraft:sniffer {x + PEN / 2!r} {y} {z + PEN / 2!r} "
+                             f'{{Tags:["mp","{tag}"],PersistenceRequired:1b,OnGround:1b{more}}}')
+            known = set(a.mobs)
+            lock.sync()
+            told.clear()
+            take()
+            shown = {tuple(pos): eid for eid, (kind, pos) in a.mobs.items() if eid not in known and kind == TYPE["kSniffer"]}
+            herd.update((tag, (shown[pos], what)) for pos, (tag, what) in stand.items() if pos in shown)
+            if len(herd) != len(kinds):
+                raise SystemExit(f"{len(kinds)} sniffers were summoned into pens, {len(herd)} are shown")
+            lived[0] = 0
 
-        def about_to_dig(known: str = "", more: str = "") -> tuple:
-            """One whose tag says that it was about to dig: it does from its second tick on, if it can. In its first its Brain is
-            idle, and what it begins then is drawn - a stroll gives it somewhere to go first, a sniff that ends gets it up
-            again -: until one begins with doing nothing."""
-            for _ in range(40):
-                eid, tag = summon_even("sniffer", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b,Rotation:[0f,0f]" + more
-                                       + ',Brain:{memories:{"minecraft:sniffer_digging":{value:1b}' + known + "}}")
-                lock.run(1)
-                a.absorb()
-                if runs(eid, "DoNothing"):
-                    return eid, tag
-                lock.console(f"tp @e[tag={tag}] {ox} -300 {oz}")
-                lock.sync()
-            raise SystemExit("forty sniffers, and none of them did nothing at first")
+        def gone(tag: str) -> None:
+            lock.console(f"tp @e[tag={tag}] {ox} -300 {oz}")
+            herd.pop(tag)
 
-        def comes(name: str, ticks: int) -> None:
-            """One that stood until it followed, given its speed: where it is, how fast and how turned, tick by tick."""
+        def digging(seen: bool = False) -> tuple:
+            """The first of those in the pens that digs, fifty ticks or more before its seed is due: its id, its tag, and the tick of its
+            life it began in - as it says itself, for the seed is due a hundred and twenty later. `seen`: it is handed over in that
+            very tick (it goes tick by tick while one of them is on its way; one that began unseen is put away)."""
+            stride = 10
+            while lived[0] < 9000:
+                for tag, (eid, _) in list(herd.items()):
+                    if state(eid) == 5 and a.data[eid][DUE] - lived[0] >= 50:
+                        if not seen or stride == 1:
+                            return eid, tag, a.data[eid][DUE] - 120
+                        gone(tag)
+                stride = 1 if seen and any(state(eid) == 4 for eid, _ in herd.values()) else 10
+                run(stride)
+            raise SystemExit(f"none of {len(herd)} sniffers dug in {lived[0]} ticks")
+
+        def alone(tag: str) -> None:
+            """The others are put away: what lies about from here on is this one's."""
+            for other in [other for other in herd if other != tag]:
+                gone(other)
+            lock.sync()
+            take()
+
+        def place(tag: str) -> tuple:
+            """The block it stands in, and the one its nose is over (Sniffer.getHeadBlock: two blocks and a quarter the way it is turned,
+            a fifth of a block up)."""
+            st = asked(tag)
+            take()
+            ahead = mc.direction_from_rotation(st["rot"][1], st["rot"][0])
+            x, y, z = st["pos"]
+            return tuple(math.floor(v) for v in (x, y, z)), tuple(math.floor(v) for v in (x + ahead[0] * 2.25, y + 0.20000000298023224,
+                                                                                          z + ahead[2] * 2.25))
+
+        def comes(name: str, ticks: int, over: float = 0.0) -> None:
+            """One that stood until it followed, given its speed: where it is, how fast and how turned, tick by tick. `over`: how high
+            what lies in its way is - it has to have been up there."""
             eid, tag = summon_even("sniffer", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b,Rotation:[-90f,0f]")
             b.give(36, "kTorchflowerSeeds")
             lock.sync()
             # (Its FollowTemptation is SnifferAi$3, whose simple name is none: that it runs is told by where it is to go.)
             wait(lambda: memories(eid, {"walk_target"}).get("walk_target") == "B", 30)
-            lock.run(5)
-            a.absorb()
+            run(5)
             facts = {"memories": memories(eid, {"tempting_player", "walk_target", "look_target"})}
             lock.console(f"attribute @e[tag={tag},limit=1] minecraft:movement_speed base reset")
             lock.sync()
+            way = []
             for tick in range(1, ticks + 1):
                 lock.run(1)
                 st = asked(tag)
-                a.absorb()
-                b.absorb()
+                take()
                 facts[f"tick {tick:3d}"] = st and (tuple(st["pos"]), tuple(st["vel"]), st["rot"][0], st["ground"])
+                way += [st["pos"]] if st else []
             facts["at the end"] = memories(eid, {"tempting_player", "walk_target"})
-            out.append((name, facts))
+            step(name, facts, bool(way) and way[-1][0] > sx + 1.5 and max(y for _, y, _ in way) >= sy + over)
 
         lock.console("difficulty easy")
         lock.console("weather clear")
@@ -4211,106 +4319,111 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         # ---- with nobody about
         begin()
         eid, tag = summon_even("sniffer", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
-        lock.run(25)
-        a.absorb()
+        run(25)
         d = dump(eid)
-        out.append(("a sniffer", {
+        step("a sniffer", {
             "named by its UUID": d.get("name") == debug_name(a.uuids[eid]), "health": (d.get("health"), d.get("max_health")),
             "activities": d.get("activities"), "keys": [line.partition(": ")[0] for line in d.get("memories", [])],
-            "goals": a.values.get((eid, GOALS)), "digs when": a.data.get(eid, {}).get(DROP, 0),
+            "goals": a.values.get((eid, GOALS)), "digs when": a.data.get(eid, {}).get(DUE, 0),
             "memories": memories(eid, {"breed_target", "hurt_by", "hurt_by_entity", "mobs", "visible_mobs", "temptation_cooldown_ticks"}
                                  | OF_DIGGING - {"walk_target"}),
-            "tag": [key for key in ("state", "State", "DropSeedAtTick", "drop_seed_at_tick") if of_tag(tag, key) is not None]}))
-        # ---- one that digs: its states, tick by tick - what it says of when it will have a seed, the seed, what is heard
-        begin()
-        eid, tag = about_to_dig()
-        facts = {"at first": (state(eid), dump(eid).get("activities"))}
+            "tag": [key for key in ("state", "State", "DropSeedAtTick", "drop_seed_at_tick") if of_tag(tag, key) is not None]}, bool(d))
+        # ---- one that digs, from the tick it begins to: how it came to it, what it says of when it will have a seed, the seed
+        pens(*["grown"] * 6)
+        eid, tag, began = digging(seen=True)
+        alone(tag)
+        facts = {"went through": went(eid)[-3:], "a seed is due in": a.data[eid][DUE] - lived[0],
+                 "event": [event for mob, event in a.events if mob == eid],
+                 "activities": dump(eid).get("activities"), "digs": runs(eid, "Digging"), "memories": memories(eid, OF_DIGGING)}
         known = len(a.added)
-        del a.events[:]
-        lock.run(1)
-        a.absorb()
-        facts.update({"then": (state(eid), a.data.get(eid, {}).get(DROP)), "event": [event for mob, event in a.events if mob == eid],
-                      "digs": runs(eid, "Digging"), "memories": memories(eid, OF_DIGGING)})
-        facts["a seed after"] = wait(lambda: bool(new_of("kItem", known)), 140)
-        seeds = new_of("kItem", known)
-        nose = (sx, sy, sz + 2)     # (x + 0.5, z + 0.5 + 2.25 rounded down: the corner of the block)
+        run(110)
+        del a.sounds[:]
+        facts["a seed after"] = wait(lambda: bool(new_of("kItem", known)), 20) and lived[0] - began
+        seeds, (_, nose) = new_of("kItem", known), place(tag)
         facts.update({"one of the two": [items_of(known) in (["kTorchflowerSeeds"], ["kPitcherPod"])], "heard at it": heard("kEntitySnifferDropSeed"),
-                      "at its nose": [math.dist(a.mobs[seed][1], nose) < 0.5 for seed in seeds]})
-        out.append(("a sniffer digs", facts))
-        rises = wait(lambda: state(eid) != 5, 80)
-        facts = {"digs for 160 to 180 ticks": rises is not None and 42 <= rises <= 62, "then": state(eid),
-                 "heard": heard("kEntitySnifferDiggingStop"), "memories": memories(eid, OF_DIGGING)}
-        facts["gets up in"] = wait(lambda: state(eid) != 6, 60)
-        facts.update({"is then": state(eid), "remembers": memories(eid, OF_DIGGING)})
-        lock.run(1)
-        a.absorb()
+                      "at its nose": [tuple(a.mobs[seed][1]) == nose for seed in seeds]})
+        step("a sniffer digs", facts, len(seeds) == 1)
+        run(began + 161 - lived[0])
+        rises = state(eid) == 5 and wait(lambda: state(eid) != 5, 21) is not None      # (at its end in one tick, up in the next)
+        facts = {"digs for 160 to 180 ticks": rises, "then": state(eid), "heard": heard("kEntitySnifferDiggingStop"),
+                 "memories": memories(eid, OF_DIGGING)}
+        run(39)
+        facts["gets up in"] = (wait(lambda: state(eid) != 6, 20) or 100) + 39
+        (x, y, z), _ = place(tag)
+        here = {"where it stands": "BlockPos{x=%d, y=%d, z=%d}" % (x, y - 1, z)}
+        facts.update({"is then": state(eid), "remembers": memories(eid, OF_DIGGING, **here)})
+        run(1)
         facts.update({"and then": state(eid), "is happy": runs(eid, "FeelingHappy"), "heard of that": heard("kEntitySnifferHappy")})
-        over = wait(lambda: state(eid) != 1, 110)
-        facts.update({"for 40 to 100 ticks": over is not None and 41 <= over <= 101,
-                      "remembers at the end": memories(eid, OF_DIGGING - {"walk_target"}), "its tag": kept(tag)})
-        out.append(("...gets up, and is happy", facts))
-        # ---- what it does not dig in, or at: in the tick it lies down in it is up again
-        under = (sx, sy - 1, sz + 2)
-        for name, block, dug, more in (("in stone", "stone", None, ""), ("in moss", "moss_block", None, ""), ("in mud", "mud", None, ""),
-                                       ("in a path", "dirt_path", None, ""), ("in sand", "sand", None, ""),
-                                       ("where it dug before", "grass_block", "minecraft:overworld", ""),
-                                       ("where it dug in the nether", "grass_block", "minecraft:the_nether", ""),
-                                       ("while it is young", "grass_block", None, ",Age:-48000")):
-            begin()
-            lock.console("setblock %d %d %d minecraft:%s" % (*under, block))
-            lock.sync()
-            known = dug and ',"minecraft:sniffer_explored_positions":{value:[{dimension:"%s",pos:[I;%d,%d,%d]}]}' % (dug, *under)
-            eid, tag = about_to_dig(known or "", more)
-            del a.events[:]
-            lock.run(1)
-            a.absorb()
-            facts = {"state": state(eid), "event": [event for mob, event in a.events if mob == eid], "memories": memories(eid, OF_DIGGING)}
-            if block == "stone":
-                known = len(a.added)
-                lock.run(125)
-                a.absorb()
-                facts["a seed for all that"] = items_of(known)
-            out.append((f"a sniffer digs {name}", facts))
-        # ---- what ends its digging: what it eats in a hand near it, a fire, its death
-        begin(at=(START[0], 0, START[2] - 4))
-        eid, tag = about_to_dig()
-        lock.run(5)
-        a.absorb()
-        facts = {"digs": state(eid)}
-        b.give(36, "kTorchflowerSeeds")
+        run(40)
+        over = state(eid) == 1 and wait(lambda: state(eid) != 1, 61) is not None
+        facts.update({"for 40 to 100 ticks": over, "went through": went(eid)[-5:],
+                      "remembers at the end": memories(eid, OF_DIGGING - {"walk_target"}, **here),
+                      # (what its tag keeps of its Brain, without the time that is left of it)
+                      "its tag": re.sub(r"ttl: \d+L", "ttl", of_tag(tag, "Brain") or "").replace(
+                          "[I; %d, %d, %d]" % (x, y - 1, z), "where it stood")})
+        step("...gets up, and is happy", facts, rises and over)
+        # ---- what it digs in: the block under its nose is another, tick by tick, and it goes on - or is up, and it was nothing
+        pens(*["grown"] * 6)
+        facts = {}
+        good = ("dirt", "coarse_dirt", "rooted_dirt", "podzol", "moss_block", "pale_moss_block", "mud", "muddy_mangrove_roots")
+        for blocks in ((*good, "stone"), ("dirt_path",), ("mycelium",)):
+            eid, tag, began = digging()
+            if blocks == ("mycelium",):
+                alone(tag)
+            known = len(a.added)
+            _, (x, y, z) = place(tag)
+            for block in blocks:
+                lock.console(f"setblock {x} {y - 1} {z} minecraft:{block}")
+                lock.sync()
+                run(1)
+                facts[f"in {block}"] = state(eid), memories(eid, {"sniffer_digging", "sniff_cooldown", "sniffer_explored_positions"})
+        run(began + 125 - lived[0])
+        facts["a seed for all that"] = items_of(known)
+        step("what a sniffer digs in", facts, facts["in dirt"][0] == 5 and facts["in stone"][0] == 0)
+        # ---- what keeps one from it: that it remembers every block there is to dig in - of this dimension -, that it is young.
+        # (That they do not is said of as many ticks as ten sniffs take.)
+        pens("the_nether", "the_nether", *["overworld"] * 3, "young")
+        of = lambda what: [eid for eid, kind in herd.values() if kind == what]      # noqa: E731
+        sniffs = lambda: sum(told.get(eid, [])[:-1].count(3) for eid in of("overworld"))    # noqa: E731
+        while lived[0] < 9000 and not (sniffs() >= 10 and any(4 in told.get(eid, []) for eid in of("the_nether"))):
+            run(20)
+        facts = {"those that dug everywhere sniff": sniffs() >= 10, "...and go after": [went(eid).count(4) for eid in of("overworld")],
+                 "one that did in the nether goes after a place": any(4 in went(eid) for eid in of("the_nether")),
+                 "the young one": [(went(eid), dump(eid).get("activities")) for eid in of("young")],
+                 "what is told of so long a list": [line for line in dump(of("overworld")[0]).get("memories", []) if "explored" in line]}
+        step("a sniffer that has dug everywhere, and a young one", facts, lived[0] < 9000)
+        # ---- what ends its digging: a fire, its death, what it eats in a hand near it
+        pens(*["grown"] * 6)
+        eid, tag, _ = digging()
+        (x, y, z), _ = place(tag)
+        lock.console(f"setblock {x} {y} {z} minecraft:fire")
         lock.sync()
-        facts["up within 25"] = wait(lambda: state(eid) != 5, 25) is not None
-        facts.update({"state": state(eid), "memories": memories(eid, OF_DIGGING - {"walk_target"})})
-        lock.run(2)
-        a.absorb()
-        facts["would go to"] = memories(eid, {"walk_target"})
-        out.append(("a sniffer that digs, and what it eats", facts))
-        begin()
-        eid, tag = about_to_dig()
-        lock.run(5)
-        a.absorb()
-        facts = {"digs": state(eid)}
-        lock.console(f"setblock {sx} {sy} {sz} minecraft:fire")
-        lock.sync()
-        facts["panics within 40"] = wait(lambda: memories(eid, {"is_panicking"}).get("is_panicking") == "true", 40) is not None
-        facts.update({"state": state(eid), "memories": memories(eid, OF_DIGGING - {"walk_target"})})
-        out.append(("a sniffer that digs, and a fire", facts))
-        begin()
-        eid, tag = about_to_dig()
-        lock.run(5)
-        a.absorb()
-        facts = {"digs": state(eid)}
+        panics = wait(lambda: memories(eid, {"is_panicking"}).get("is_panicking") == "true", 40) is not None
+        facts = {"panics within 40": panics, "state": state(eid), "memories": memories(eid, OF_DIGGING - {"walk_target"})}
+        lock.console(f"setblock {x} {y} {z} minecraft:air")
+        gone(tag)
+        step("a sniffer that digs, and a fire", facts, panics)
+        eid, tag, _ = digging()
         lock.console(f"kill @e[tag={tag}]")
         lock.sync()
-        lock.run(1)
-        a.absorb()
-        facts["dead"] = state(eid)
-        out.append(("a sniffer killed while it digs", facts))
+        run(1)
+        step("a sniffer killed while it digs", {"went through": went(eid)[-1:], "state": state(eid)}, state(eid) != 5)
+        herd.pop(tag)
+        eid, tag, _ = digging()
+        (x, y, z), _ = place(tag)
+        lock.console(f"tp {name_b} {x + 0.5!r} {y + 4} {z + 0.5!r}")
+        b.give(36, "kTorchflowerSeeds")
+        lock.sync()
+        up = wait(lambda: state(eid) != 5, 25) is not None
+        facts = {"up within 25": up, "state": state(eid), "memories": memories(eid, OF_DIGGING - {"walk_target"})}
+        run(2)
+        facts["would go to"] = memories(eid, {"walk_target"})
+        step("a sniffer that digs, and what it eats", facts, up)
         # ---- led by what it eats, tick by tick: over the flat; over a block, which it jumps (Sniffer.jumpFromGround)
         begin(at=GOAL)
         comes("a sniffer comes, tick by tick", 90)
         begin(((6, 0, -1), (6, 0, SIZE), "stone"), at=GOAL)
-        comes("a sniffer comes over a block, tick by tick", 110)
+        comes("a sniffer comes over a block, tick by tick", 110, over=1.0)
         # ---- the path to it, asked for out of a pond (water costs it nothing then: Sniffer.onPathfindingStart) and from beside one
         for name, lo, hi in (("out of a pond", (0, -1, 5), (5, -1, 11)), ("round a pond", (4, -1, 6), (7, -1, 10))):
             begin((lo, hi, "water"), at=GOAL)
@@ -4319,8 +4432,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.sync()
             found = wait(lambda: tuple((a.values.get((eid, PATHS)) or {"target": ()})["target"]) == (gx, gy, gz), 60)
             path = a.values.get((eid, PATHS))
-            out.append((f"a sniffer's path {name}", {"within 60": found is not None, "reached": found and path["reached"],
-                                                     "nodes": found and [_node(n) for n in path["nodes"]]}))
+            step(f"a sniffer's path {name}", {"within 60": found is not None, "reached": found and path["reached"],
+                                              "nodes": found and [_node(n) for n in path["nodes"]]}, found is not None)
         # ---- two of them, fed: they go to each other, and leave an egg
         begin()
         (x1, y1, z1), (x2, _, z2) = w((4, 0, 8)), w((9, 0, 8))
@@ -4344,7 +4457,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                       "went": any(line == "" for mob in (one, two) for line in a.ran.get(mob, ())),      # (SnifferAi$2: no name either)
                       # (the other of the two is a tick younger as a parent if it had its tick before: `brain`, the armadillos)
                       "parents": ages[:1] + [age in (5999, 6000) for age in ages[1:]], "in love": [of_tag(tag1, "InLove"), of_tag(tag2, "InLove")]})
-        out.append(("two sniffers fed", facts))
+        step("two sniffers fed", facts, laid is not None)
         # ---- a young one: fed, kept young; and the egg of its kind
         begin(at=(START[0] + 2, 0, START[2] - 2))
         eid, tag = summon_even("sniffer", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b,Age:-48000")
@@ -4352,35 +4465,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         facts = {"small": a.data.get(eid, {}).get(mc.AGEABLE_DATA["kBaby"]), "wheat seeds": (of_tag(tag, "Age"), heard("kEntitySnifferEat"))}
         use_on(eid, "kTorchflowerSeeds")
         facts["torchflower seeds"] = (of_tag(tag, "Age"), of_tag(tag, "ForcedAge"), heard("kEntitySnifferEat"))
-        lock.run(45)
-        a.absorb()
+        run(45)
         use_on(eid, "kGoldenDandelion")
         facts["a golden dandelion"] = (of_tag(tag, "AgeLocked"), of_tag(tag, "Age"))
         known = len(a.added)
         use_on(eid, "kSnifferSpawnEgg")
         born = new_of("kSniffer", known)
         facts["its egg"] = (len(born), query("@e[type=sniffer,tag=!mp,limit=1]", "Age"))
-        out.append(("a young sniffer", facts))
-        # ---- one left to itself, in a pen: it sniffs, goes to what it smelt with its nose down, digs, gets up, is happy - in its
-        # time. (Its states as they were told, one by one: it may be in one for a tick. Without the idle one and the scents.)
-        begin(((-1, 0, -1), (SIZE, 1, -1), "stone"), ((-1, 0, SIZE), (SIZE, 1, SIZE), "stone"),
-              ((-1, 0, -1), (-1, 1, SIZE), "stone"), ((SIZE, 0, -1), (SIZE, 1, SIZE), "stone"))
-        eid, tag = summon_even("sniffer", w((8, 0, 8))[0] + 0.5, float(sy), sz + 0.5, ",OnGround:1b")
-        known, told = len(a.added), []
-        for _ in range(800):
-            lock.run(10)
-            for packet, data in a.log:
-                if packet != "set_entity_data":
-                    continue
-                r = mc.Reader(bytes.fromhex(data))
-                if r.varint() == eid:
-                    told += [value for key, (_, value) in mc.read_entity_data(r).items() if key == STATE and value not in (0, 2)]
-            a.absorb()
-            b.absorb()
-            if 1 in told:
-                break
-        out.append(("a sniffer left to itself", {"went through, last": told[-5:], "seeds": len(items_of(known)),
-                                                 "places": memories(eid, OF_DIGGING).get("sniffer_explored_positions", "").count("BlockPos{")}))
+        step("a young sniffer", facts, facts["torchflower seeds"][0] != facts["wheat seeds"][0] and len(born) == 1)
         begin()
         lock.console("time set 1000")
         lock.console("difficulty peaceful")
