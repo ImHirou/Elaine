@@ -404,9 +404,10 @@ minecarts - the tag counts for an operator only: whoever else gets a falling blo
 their wire bytes (an id of a registry or of an enum, decoded and held to its range when the stack was made), so a value
 is one varint. The same is done for a young one an egg makes of a mob of its kind (`egg_on_mob`), after what
 `getBreedOffspring` gave it. The other direction - `Entity.get` of these components, which `copyFrom` asks when
-an entity becomes a stack (a bucket of a fish, an axolotl) - has no path here: `Mob.getPickResult` gives a bare
-egg. `MobBucketItem`, `ArmorStandItem`, `BoatItem`, `MinecartItem`, `HangingEntityItem`, `CushionItem` and a
-dispensed boat call `applyComponentsFromItemStack` too, and none of them makes its entity here yet, nor does a
+an entity becomes a stack - is `Game::save_to_bucket` for who goes into one (`server/items/mob_buckets.cpp`, which asks
+`take_stack_components` for who comes out); `Mob.getPickResult` gives a bare egg. An armor stand's
+item goes the egg's way (`Game::hatch`). `BoatItem`, `MinecartItem` and a dispensed boat call `applyComponentsFromItemStack` too, and
+neither makes its entity here yet, nor does a
 lingering potion its cloud (`AreaEffectCloud`: the potion's contents and duration scale). An arrow does
 (`AbstractArrow`'s constructor, of the stack it is picked up as: `Game::name_after_stack` - a name, custom data; not
 `Projectile`'s `can_break`), and what is thrown takes nothing of its stack.

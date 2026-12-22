@@ -46,13 +46,37 @@ around a push and nowhere else. A move from outside an entity's tick sets no syn
 nine and its shut slots. One container seen from outside is a `ContainerView` (`Game::container_at`:
 `HopperBlockEntity.getContainerAt` for blocks) and the one way in is `add_item_to_container` (`HopperBlockEntity.addItem`).
 Block entities tick by kind, each kind in the order its entries were made - not in one list as vanilla's do.
-A dispenser puts what is worn and has no behaviour of its own (`gen::dispenser::kSpecial`:
-`DispenserBlock.DISPENSER_REGISTRY`) on whoever stands before it and can wear it (`Game::dispense_equipment`,
-`server/mobs/pickup.cpp`), drops anything else that has none, primes TNT and fills an empty bucket. A carved pumpkin and a wither
-skeleton's skull become the head of a golem and of a wither that lack nothing else (`Game::dispense_head`, `server/blocks/golems.cpp`)
-or are put on somebody as well, and stay in it, with a click, where there is neither; the other behaviours
-fail with the click of an empty dispenser until they are ported - never a drop where vanilla would use the item. What is
-thrown out has no pickup delay.
+
+**What a dispenser does** with an item is a `DispenseItemBehavior`: of the items in `gen::dispenser::kSpecial`
+(`DispenserBlock.DISPENSER_REGISTRY`) their own, of the rest `getDefaultDispenseMethod`'s - what is worn, then what a sulfur cube
+swallows, then an egg, then a drop. All of them:
+
+| Behaviour | Items | Here |
+|---|---|---|
+| `ProjectileDispenseBehavior` | arrows, eggs, snowballs, thrown bottles, rockets, wind and fire charges | `Game::shoot_stack`: a row of `kShots` (`projectiles.md`) |
+| `bootStrap`: full buckets | water, lava, powder snow | `dispense_use` -> `empty_bucket`, `empty_snow_bucket` |
+| the same, with somebody in it | the seven of `gen::mob_bucket` | `dispense_use` -> `server/items/mob_buckets.cpp` |
+| `bootStrap`: an empty bucket, a glass bottle, a potion | | `dispense_from`; `server/items/bottles.cpp` |
+| `bootStrap`: bone meal, glowstone, honeycomb, a brush | | `dispense_use` -> `grow_crop`, `charge_anchor`, `wax_block`, `brush_armadillo` |
+| `ShearsDispenseItemBehavior` | shears | `dispense_use` -> `shear_hive`, `shear_somebody` |
+| `FlintAndSteelDispenseItemBehavior` | flint and steel | `dispense_from`; not: a sulfur cube with TNT in it is not lit |
+| `bootStrap`: TNT; a carved pumpkin, a wither skeleton's skull | | `prime_tnt`; `Game::dispense_head` (`server/blocks/golems.cpp`), or on somebody's head |
+| `ShulkerBoxDispenseBehavior` | shulker boxes | `dispense_shulker_box` |
+| `EquipmentDispenseItemBehavior` | what is worn and has none of its own | `Game::dispense_equipment` (`server/mobs/pickup.cpp`) |
+| `SulfurCubeBlockDispenseItemBehavior` | `#sulfur_cube_swallowable`, and TNT before it is lit | `dispense_use` -> `feed_sulfur_cube` |
+| `SpawnEggItemBehavior` | an egg that names somebody | `dispense_use` -> `Game::hatch` |
+| `bootStrap`: an armor stand | | `dispense_armor_stand` (`server/entities/armor_stands.cpp`) |
+| `BoatDispenseItemBehavior`, `MinecartDispenseItemBehavior`, `bootStrap`: a chest | | not here: it stays in, with a click |
+
+`dispense_use` (`server/redstone/dispense_items.cpp`) is where one that uses its item on the block before it, or on whoever stands
+there, is a case: it uses the function the hand's use is made of, and answers what became of the item (`Dispensed`), by which
+`dispense_from` does the rest. A behaviour that is not ported fails with the click of an empty dispenser - never a drop where
+vanilla would use the item. Who stands there, in the order they are asked, is `Game::living_in_block`. **What is heard is not always
+what was done**: only an `OptionalDispenseItemBehavior` clicks (an egg that hatches nothing does not), a bucket that is thrown out is
+heard and seen twice, and the brush's success stays false once it was (`brush_failed_`). What is thrown out has no pickup delay.
+What makes somebody of a stack copies its components, and nobody stands behind a dispenser who could pay: `Game::dispenser_may_use`
+is asked first - one purse for all the dispensers of a dimension, as large as one player's; over it the item stays, with a click.
+Compared by `shot_probe -k dispense` (blocks) and `mob_probe -k pickup` (who stands there).
 
 **Tests and probes.** Scenarios freeze the game and count ticks (`step_game`, `after`; run.py "redstone"). New
 behaviour gets its steps in the section of `tools/vanilla/block_probe.py` it belongs to - `wire`, `diodes`,

@@ -652,11 +652,12 @@ bool Game::can_age_up(u32 row) const {
     return c && c->age < 0 && !(c->bits & entity::cold::kAgeLocked) && can_be_baby(ents_.type[row]);
 }
 
+// (`source`: whose sound it is - a hand's shears are the PLAYERS', a dispenser's the BLOCKS'.)
 // Sheep.shear: it is heard, what the table of a shorn sheep gives - one to three of its wool - lies about it,
 // each thrown a little its own way, and it is shorn.
-void Game::shear_sheep(u32 row, const ItemStack& tool) {
+void Game::shear_sheep(u32 row, const ItemStack& tool, u32 source) {
     const u32 slot = ents_.slot[row];
-    entity_sound(slot, gen::sound::kEntitySheepShear, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    entity_sound(slot, gen::sound::kEntitySheepShear, source, 1.0f, 1.0f);
     loot::Drop drops[loot::kMaxDrops];
     const u32 n = mob_loot(row, gen::loot::kShearSheep, &tool, drops);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
@@ -680,10 +681,10 @@ void Game::shear_sheep(u32 row, const ItemStack& tool) {
 
 // MushroomCow.shear: it is heard, and is a cow from here on (Mob.convertTo) - with a puff where it stood and
 // five of its mushrooms at its head.
-void Game::shear_mooshroom(u32 row, const ItemStack& tool) {
+void Game::shear_mooshroom(u32 row, const ItemStack& tool, u32 source) {
     const u32 slot = ents_.slot[row];
     // (Told now, to whoever sees it: when the tick's sounds go out there is no mooshroom any more.)
-    entity_sound_now(row, gen::sound::kEntityMooshroomShear, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    entity_sound_now(row, gen::sound::kEntityMooshroomShear, source, 1.0f, 1.0f);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const PoseSize size = size_of(row);
     loot::Drop drops[loot::kMaxDrops];
@@ -713,7 +714,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         if ((row = ents_.by_slot(its_slot)) == kNone) return Used::kPass;
     }
     const mobs::Mob* mob_ptr = mob_of(ents_.type[row]);
-    if (!mob_ptr) return Used::kPass;
+    if (!mob_ptr) return mindless_interact(pi, row, hand);  // (server/mobs/shearing.cpp)
     const mobs::Mob& mob = *mob_ptr;
     Player& p = players_[pi];
     const ItemStack held =
@@ -848,32 +849,46 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     }
     // ---- AgeableMob.mobInteract: a golden dandelion keeps a young one young, or lets it grow again
     if ((mob.classes & mobs::kClassAgeableMob) && item == it::kGoldenDandelion && baby) {
+        // canUseGoldenDandelion: its cooldown, and who takes none
         ai::Mind* m = mind_of(slot);
-        bool refused =
-            !m || own<AgeableOwn>(*m, mobs::kClassAgeableMob).age_lock_timer != 0;  // canUseGoldenDandelion: its cooldown
-        for (const unsigned short type : mobs::kCannotBeAgeLocked) refused |= type == ents_.type[row];
-        if (!refused) {
-            // setAgeLockedData: "setAgeLocked(!isAgeLocked()); setAge(getBabyStartAge()); ageLockParticleTimer = 40"
-            entity::Cold& c = ents_.make_cold(row);
-            c.bits ^= entity::cold::kAgeLocked;
-            const bool locked = (c.bits & entity::cold::kAgeLocked) != 0;
-            ents_.dirty[row] |= 1u << ed::ageable_mob::kAgeLocked;
-            set_age(row, baby_start_age(ents_.type[row]));
+        if (m && own<AgeableOwn>(*m, mobs::kClassAgeableMob).age_lock_timer == 0 && can_lock_age(ents_.type[row], item)) {
             own<AgeableOwn>(*m, mobs::kClassAgeableMob).age_lock_timer = 40;
             m->bits |= ai::kOwnStep;
-            wake(slot);
-            // AgeableMob.setAgeLocked(mob, ...): the flower is used up, one that is kept young is kept (setPersistenceRequired),
-            // and it is heard - at the block it stands in, by everybody.
-            consume(pi, hand);
-            if (locked) ents_.make_cold(row).bits |= entity::cold::kPersistent;
-            play_sound(locked ? gen::sound::kItemGoldenDandelionUse : gen::sound::kItemGoldenDandelionUnuse,
-                       cb::Sound::kSourcePlayers, static_cast<double>(floor_int(ents_.x[row])) + 0.5,
-                       static_cast<double>(floor_int(ents_.y[row])) + 0.5, static_cast<double>(floor_int(ents_.z[row])) + 0.5,
-                       1.0f, 1.0f);
+            lock_age(pi, row, hand);
             return Used::kSuccess;
         }
     }
     return Used::kPass;
+}
+
+// AgeableMob.canUseGoldenDandelion, but for how old the mob is and its cooldown.
+bool Game::can_lock_age(u32 type, u32 item) {
+    if (item != it::kGoldenDandelion) return false;
+    for (const unsigned short never : mobs::kCannotBeAgeLocked)
+        if (never == type) return false;
+    return true;
+}
+
+// AgeableMob.setAgeLocked(mob, ...) around its class's setAgeLockedData: "setAgeLocked(!isAgeLocked());
+// setAge(getBabyStartAge()); ageLockParticleTimer = 40" - the timer is the caller's -; the flower is used up, one that is kept
+// young is kept (setPersistenceRequired), and it is heard - at the block it stands in, by everybody.
+void Game::lock_age(u32 pi, u32 row, u32 hand) {
+    entity::Cold& c = ents_.make_cold(row);
+    c.bits ^= entity::cold::kAgeLocked;
+    const bool locked = (c.bits & entity::cold::kAgeLocked) != 0;
+    if (UNLIKELY(ents_.type[row] == entity_type::kTadpole)) {  // (no AgeableMob: "setAge(0)", of the age that counts upwards)
+        ents_.dirty[row] |= 1u << ed::tadpole::kAgeLocked;
+        set_figure(row, 0);
+    } else {
+        ents_.dirty[row] |= 1u << ed::ageable_mob::kAgeLocked;
+        set_age(row, baby_start_age(ents_.type[row]));
+    }
+    wake(ents_.slot[row]);
+    consume(pi, hand);
+    if (locked) ents_.make_cold(row).bits |= entity::cold::kPersistent;
+    play_sound(locked ? gen::sound::kItemGoldenDandelionUse : gen::sound::kItemGoldenDandelionUnuse, cb::Sound::kSourcePlayers,
+               static_cast<double>(floor_int(ents_.x[row])) + 0.5, static_cast<double>(floor_int(ents_.y[row])) + 0.5,
+               static_cast<double>(floor_int(ents_.z[row])) + 0.5, 1.0f, 1.0f);
 }
 
 // Animal.actuallyHurt: "resetLove()" - what is hurt is in love no more.

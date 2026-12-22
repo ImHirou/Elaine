@@ -932,10 +932,12 @@ bool Game::push_entities(u32 row, float width, float height) {
 
 // How far to its side anything of a type may reach from where it is: half its width - and a shulker, open at a wall, a block
 // out of its own (shulker_box).
-// - as a painting may be four blocks wide, and a frame with a map in it is one.
+// - as a painting may be four blocks wide, and a frame with a map in it is one. And a large salmon is half as large again as its
+// type.
 float Game::side_of(u32 type, float width) {
     if (UNLIKELY(entity::hangs(type))) return entity::is_frame(type) ? 0.5f : static_cast<float>(gen::painting::kWidest) / 2.0f;
-    return UNLIKELY(type == entity_type::kShulker) ? 1.5f : width / 2.0f;
+    if (UNLIKELY(type == entity_type::kShulker)) return 1.5f;
+    return UNLIKELY(type == entity_type::kSalmon) ? width * 0.75f : width / 2.0f;
 }
 
 // One of this type left a grid, whose searches reach as far as the widest in it does (`widest`). If it was the last of a type

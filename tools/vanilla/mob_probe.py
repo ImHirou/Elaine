@@ -7346,6 +7346,64 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         dispenses("a chestplate on an armor stand whose chest is shut", "iron_chestplate", "armor_stand", ",DisabledSlots:8")
         dispenses("a shield on an armor stand without arms", "shield", "armor_stand")
         dispenses("a shield on an armor stand with arms", "shield", "armor_stand", ",ShowArms:1b")
+        # ---- what is used on who stands there (server/redstone/dispense_items.cpp; how much wool a sheep gives is drawn)
+        dispenses("a brush on an armadillo", "brush", "armadillo")           # (first: once one has failed every brush clicks)
+        dispenses("a brush on a young armadillo", "brush", "armadillo", ",Age:-24000")
+        dispenses("a brush on nobody", "brush", None)
+        dispenses("a brush on an armadillo, after it has failed", "brush", "armadillo")
+        dispenses("shears on nobody", "shears", None)
+        dispenses("shears on a pig", "shears", "pig")
+        dispenses("shears on a snow golem", "shears", "snow_golem")
+        dispenses("shears on a snow golem without a pumpkin", "shears", "snow_golem", ",Pumpkin:0b")
+        dispenses("shears on a shorn sheep", "shears", "sheep", ",Sheared:1b")
+        dispenses("shears on a lamb", "shears", "sheep", ",Age:-24000")
+        dispenses("shears on a shorn bogged", "shears", "bogged", ",sheared:1b")
+        dispenses("shears on a copper golem with a poppy", "shears", "copper_golem", ',equipment:{saddle:{id:"minecraft:poppy"}}')
+        dispenses("shears on a copper golem", "shears", "copper_golem")
+        dispenses("a block to a sulfur cube", "stone", "sulfur_cube", ",Size:0")
+        dispenses("a block to a sulfur cube that has one", "stone", "sulfur_cube", ',Size:0,equipment:{body:{id:"minecraft:dirt"}}')
+        dispenses("a block to a sulfur cube that has the same", "stone", "sulfur_cube", ',Size:0,equipment:{body:{id:"minecraft:stone"}}')
+        dispenses("TNT to a sulfur cube", "tnt", "sulfur_cube", ",Size:0")
+        dispenses("shears on a sulfur cube with a block", "shears", "sulfur_cube", ',Size:0,equipment:{body:{id:"minecraft:stone"}}')
+
+        # ---- who goes into a bucket (server/items/mob_buckets.cpp): taken up by B, and let out by a dispenser of a bucket that says
+        # what it is (of one that does not a salmon and a tropical fish are drawn)
+        def bucketed(mob: str, more: str, says: str, *keys: str, takes: str = "water_bucket") -> None:
+            begin()
+            eid, tag = summon(mob, more)
+            lock.console(f"clear {name_b}")
+            lock.console(f"give {name_b} minecraft:{takes}")
+            b.select(0)
+            lock.sync()
+            b.c.send("interact", mc.interact(eid))
+            lock.sync()
+            lock.run(1)
+            facts = {"is there still": of_tag(tag, "Health"), "B has": parts(query(name_b, "Inventory"))}
+            lock.console(f"clear {name_b}")
+            begin()
+            x, y, z = START
+            lock.console(f"setblock {at((x - 1, y, z))} minecraft:dispenser[facing=east]{{Items:[{{Slot:0b,id:\"minecraft:{mob}_bucket\",count:1,"
+                         f"components:{{{says}}}}}]}}")
+            lock.console(f"setblock {at((x - 1, y, z + 1))} minecraft:redstone_block")
+            lock.sync()
+            lock.run(5)
+            for key in keys + ("Health", "Silent"):
+                facts[f"let out, its {key}"] = query(f"@e[type=minecraft:{mob},limit=1]", key)
+            lock.console(f"kill @e[type=minecraft:{mob}]")
+            out.append((f"a bucket: {mob}{' ' + more if more else ''}", facts))
+
+        KEPT = '"minecraft:bucket_entity_data":{Health:2.0f,Silent:1b%s}'
+        bucketed("cod", ",Health:2f", KEPT % "", "FromBucket")
+        bucketed("salmon", ',type:"large"', KEPT % "" + ',"minecraft:salmon/size":"small"', "FromBucket", "type")
+        bucketed("tropical_fish", ",Variant:918529", KEPT % "" + ',"minecraft:tropical_fish/pattern":"betty","minecraft:tropical_fish/base_color":"red",'
+                 '"minecraft:tropical_fish/pattern_color":"white"', "FromBucket", "Variant")
+        bucketed("pufferfish", ",PuffState:2", KEPT % "", "FromBucket")
+        bucketed("tadpole", ",Age:1234", KEPT % ",Age:77,AgeLocked:1b", "FromBucket", "Age", "AgeLocked")
+        bucketed("axolotl", ",Variant:4,Age:-600,AgeLocked:1b", KEPT % ",Age:-600,AgeLocked:1b" + ',"minecraft:axolotl_variant":"blue"',
+                 "FromBucket", "Variant", "Age", "AgeLocked")
+        bucketed("sulfur_cube", ',Size:0,equipment:{body:{id:"minecraft:stone"}}', KEPT % "" + ',"minecraft:sulfur_cube_content":{id:"minecraft:stone"}',
+                 "from_bucket", "equipment", takes="bucket")
+        bucketed("sulfur_cube", ",Size:0,Age:-24000,AgeLocked:1b", KEPT % ",age:-600,age_locked:1b", "from_bucket", "Age", takes="bucket")
 
         # ---- a stand beside a blast (B out of it, and the crater within the plot)
         def blast(name: str, more: str) -> None:

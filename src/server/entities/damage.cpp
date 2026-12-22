@@ -457,7 +457,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     if (taken.hit == entity::Hit::kNone) return false;
     wake(slot);
     // What nothing ticks has its counters looked at beside the others' ticks from here on.
-    if (!player && was_at_rest && movers_[slot].kind == gp::kMoverNone) vitals_pending_.push_back(ents_.handle(row));
+    if (!player && was_at_rest) count_vitals_apart(row);
     if (UNLIKELY(entity::is_camel(type))) camel_stand_up_instantly(row);  // Camel.actuallyHurt, before LivingEntity's
     actually_hurt(row, source, taken.amount);
     if (UNLIKELY(type == entity_type::kArmadillo)) armadillo_hurt(row, source);  // Armadillo.actuallyHurt, behind it
@@ -1159,6 +1159,11 @@ void Game::tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited) {
 
 // The same for what lives and has no tick here: looked at when the entities tick, for as long
 // as there is something to count.
+// (count_vitals_apart: something of `row` began to count, or it died - and neither was so before: else it is among them.)
+void Game::count_vitals_apart(u32 row) {
+    const u32 slot = ents_.slot[row];
+    if (slot < movers_.size() && movers_[slot].kind == gp::kMoverNone) vitals_pending_.push_back(ents_.handle(row));
+}
 void Game::tick_untickable_vitals() {
     if (LIKELY(vitals_pending_.empty())) return;
     usize kept = 0;

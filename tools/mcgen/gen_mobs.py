@@ -661,7 +661,7 @@ PORTED_MOBS = {
             "registerGoals": "ported", "createAttributes": "engine", "defineSynchedData": "ported",
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "isSensitiveToWater": "engine",
             "aiStep": "ported", "performRangedAttack": "ported", "rangedAttackUncertainty": "ported", "mobInteract": "ported",
-            "shear": "ported",  # (of a hand: a dispenser's shears are not ported, for no mob - server/redstone/dispensers.cpp)
+            "shear": "ported",  # (by a dispenser: Game::shear_somebody, server/mobs/shearing.cpp)
             "readyForShearing": "ported", "hasPumpkin": "ported", "setPumpkin": "ported", "getAmbientSound": "engine",
             "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getLeashOffset": "left out: leashes",
         },

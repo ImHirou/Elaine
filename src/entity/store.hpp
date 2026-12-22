@@ -314,6 +314,9 @@ struct Cold {
     // which what a tag said of it is over - later by those it waited in, as an age (Game::cold_waits). `love_below`: what it said
     // where that is below nought, which nothing counts.
     u64 love_until = 0;
+    // AgeableMob.ageLockParticleTimer of a young one that has no mind to keep it behind: the pass over the entities from which on
+    // a golden dandelion is taken again (Game::lock_age_mindless).
+    u64 age_lock_until = 0;
     i32 love_below = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;
@@ -346,6 +349,11 @@ struct Cold {
     i32 boost_time = 0;
     u8 mount = 0;
     i32 llama_strength = 0;
+    // Of who goes into a bucket (entity/bucketed.hpp): the int its class shows - an axolotl's and a tropical fish's variant, a
+    // salmon's size, how far a pufferfish is blown up; of a tadpole its age, which is shown to nobody - less what one is made as
+    // (Game::set_figure); and FROM_BUCKET.
+    i32 figure = 0;
+    bool from_bucket = false;
     // AreaEffectCloud.DATA_PARTICLE as the wire has it - the particle's type, its options (set_cloud_particle); empty: as it is
     // made.
     std::vector<u8> particle;

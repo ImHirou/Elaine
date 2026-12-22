@@ -1378,6 +1378,8 @@ void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     const u32 type = ents_.type[ents_.by_slot(slot)];
     count_type(type, 1);
     still_half_width_ = std::max(still_half_width_, side_of(type, width));
+    if (UNLIKELY(type == entity_type::kPufferfish))
+        ents_.make_cold(ents_.by_slot(slot));  // (what has one is asked for its own size)
     if (UNLIKELY(entity_type::kInfo[type].solid)) enter_wall_grid(slot), wake_at_wall(ents_.by_slot(slot));  // (a boat)
 }
 

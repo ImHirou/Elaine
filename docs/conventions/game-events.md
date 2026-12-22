@@ -134,14 +134,14 @@ By event; the methods are `gen_events.POSTS`'s.
 | `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp | no boat, no minecart (VehicleEntity.hurtServer) |
 | `entity_die` | entities/damage.cpp; end/dragon.cpp; end/crystals.cpp; entities/item_spawners.cpp | - |
 | `entity_dismount` | riding.cpp | - |
-| `entity_interact` | mobs/interact.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp | no leash is here (Entity.interact); it has no mind here (SulfurCube.mobInteract) |
+| `entity_interact` | mobs/interact.cpp; mobs/shearing.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp | no leash is here (Entity.interact) |
 | `entity_mount` | riding.cpp | - |
-| `entity_place` | redstone/dispensers.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp | a dispenser does nothing with a spawn egg (SpawnEggItemBehavior.execute); it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting); its item does nothing here (MobBucketItem.checkExtraContent); no boat, no minecart (BoatItem.use, MinecartItem.useOn) |
+| `entity_place` | redstone/dispensers.cpp; redstone/dispense_items.cpp; items/mob_buckets.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp | it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting); no boat, no minecart (BoatItem.use, MinecartItem.useOn) |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
 | `explode` | entities/explosion.cpp; entities/fireworks.cpp | - |
 | `flap` | entities/steps.cpp: a chicken's; end/dragon.cpp | what flaps by the count of its ticks (an allay, a bat, a bee, a phantom, a vex), a parrot: none has a mind here |
 | `fluid_pickup` | blocks/cauldrons.cpp; redstone/dispensers.cpp; items/buckets.cpp; items/bottles.cpp; blocks/hives.cpp | - |
-| `fluid_place` | blocks/cauldrons.cpp; items/buckets.cpp; items/bottles.cpp | a dispenser does nothing with a full bucket (SolidBucketItem.emptyContents) |
+| `fluid_place` | blocks/cauldrons.cpp; items/buckets.cpp; items/bottles.cpp | - |
 | `hit_ground` | entities/steps.cpp | - |
 | `instrument_play` | items/held_up.cpp | - |
 | `item_interact_finish` | items/eating.cpp; blocks/shelves.cpp; entities/fishing.cpp | - |
@@ -155,7 +155,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | `projectile_shoot` | entities/projectiles.cpp; entities/ender_eyes.cpp | - |
 | `resonate_1 .. 15` | blocks/sculk_sensors.cpp | - |
 | `sculk_sensor_tendrils_clicking` | blocks/sculk_sensors.cpp | - |
-| `shear` | mobs/mob_animals.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp | a dispenser does nothing with shears (ShearsDispenseItemBehavior.tryShearBeehive, ShearsDispenseItemBehavior.tryShearEntity); no leash is here (Entity.dropAllLeashConnections); shears take nothing off what a mob wears here (Mob.shearItem); it has no mind here (CopperGolem.mobInteract, SulfurCube.mobInteract) |
+| `shear` | mobs/mob_animals.cpp; mobs/shearing.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp | no leash is here (Entity.dropAllLeashConnections); shears take nothing off what a mob wears here (Mob.shearItem) |
 | `shriek` | blocks/sculk_shriekers.cpp | - |
 | `splash` | entities/steps.cpp | no boat, no minecart (AbstractBoat.onAboveBubbleColumn) |
 | `step` | entities/steps.cpp | - |

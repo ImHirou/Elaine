@@ -21,6 +21,7 @@
 //     several of them say otherwise than Mob does of their slots (a horse, a fox, a strider...). A camel husk is not passed
 //     by: what its classes say of its slots is a camel's.
 #include "server/mobs/pickup.hpp"
+#include "base/among.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -45,11 +46,6 @@ namespace entity_type = proto::gen::entity_type;
 namespace pickup {
 
 namespace {
-
-template <usize N>
-bool among(const unsigned short (&ids)[N], const ItemStack& stack) {
-    return std::binary_search(std::begin(ids), std::end(ids), static_cast<unsigned short>(stack.item()));
-}
 
 // The value ENCHANTMENTS begins with: how many there are ("getOrDefault(ENCHANTMENTS, EMPTY).entrySet().size()").
 u32 enchantment_count(const ItemStack& stack) {
@@ -86,7 +82,7 @@ bool fits(const ItemStack& stack, u32 type) {
 
 bool can_hold(mobs::ClassMask classes, const ItemStack& stack) {
     // WitherSkeleton.canHoldItem: "!itemStack.is(ItemTags.WITHER_SKELETON_DISLIKED_WEAPONS) && super.canHoldItem(itemStack)"
-    return !(classes & mobs::kClassWitherSkeleton) || !among(mobs::kWitherSkeletonDislikedWeapons, stack);
+    return !(classes & mobs::kClassWitherSkeleton) || !base::among(mobs::kWitherSkeletonDislikedWeapons, stack.item());
 }
 
 bool wants(mobs::ClassMask classes, const ItemStack& stack) {
@@ -95,7 +91,7 @@ bool wants(mobs::ClassMask classes, const ItemStack& stack) {
     if ((classes & mobs::kClassZombie) && !(classes & mobs::kClassZombifiedPiglin) && stack.item() == gen::item::kGlowInkSac)
         return false;
     // AbstractSkeleton.wantsToPickUp: "itemStack.is(ItemTags.SPEARS) ? false : super.wantsToPickUp(level, itemStack)"
-    if ((classes & mobs::kClassAbstractSkeleton) && among(mobs::kSpears, stack)) return false;
+    if ((classes & mobs::kClassAbstractSkeleton) && base::among(mobs::kSpears, stack.item())) return false;
     return can_hold(classes, stack);
 }
 
@@ -316,12 +312,33 @@ void Game::keep_equipped(u32 row, u32 slot) {
 
 // ---------------------------------------------------------------------------- what a dispenser puts on
 
+// "level.getEntitiesOfClass(<what lives>.class, new AABB(pos))", for whatever a dispenser does to whoever stands before it: the
+// slots of those that live and whose box is in the block `at`, in the order they are looked at. Vanilla's is by section, sixteen
+// blocks a side: in one of them the first that came into it - made there, loaded there or walked in - and of two sections the
+// one with the lower x, then z. Here it is the one that has been in the world longest (Mover::order: the order they tick in),
+// and a player, who comes and goes, is behind them all. So what is still different: one that walked in after a younger one was
+// there already, a player who was there first, and two that stand on the two sides of a section's border.
+void Game::living_in_block(BlockPos at, std::vector<u32>& slots) {
+    slots.clear();
+    const world::Aabb area{{static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z)},
+                           {at.x + 1.0, at.y + 1.0, at.z + 1.0}};
+    const auto look = [&](u32 slot) {
+        const u32 row = ents_.by_slot(slot);
+        if (row != kNone && living(row) && world::intersects(area, box_of(row))) slots.push_back(slot);
+    };
+    const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
+    const i32 x0 = push_cell_of(area.min[0] - reach), z0 = push_cell_of(area.min[2] - reach);
+    const i32 x1 = push_cell_of(area.max[0] + reach), z1 = push_cell_of(area.max[2] + reach);
+    push_grid_.for_each(x0, z0, x1, z1, look);
+    still_grid_.for_each(x0, z0, x1, z1, look);
+    const auto order = [&](u32 slot) { return slot >= ents_.seats() && slot < movers_.size() ? movers_[slot].order : kNone; };
+    std::sort(slots.begin(), slots.end(), [&](u32 a, u32 b) { return order(a) != order(b) ? order(a) < order(b) : a < b; });
+}
+
 // EquipmentDispenseItemBehavior.dispenseEquipment(source, dispensed): one of `stack` - which has a slot it is worn in - is
 // put on whoever stands in the block `at` with that slot empty, may wear it and lets a dispenser: a player and an
 // armour stand do, a mob that may pick things up does, and a pig and a camel their saddle. False: nobody there.
 bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
-    const world::Aabb area{{static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z)},
-                           {at.x + 1.0, at.y + 1.0, at.z + 1.0}};
     const u32 where = stack.equip_slot();
     // LivingEntity.canEquipWithDispenser. (Its `dispensable` is true of every item: gen_mobs looks.)
     const auto can = [&](u32 row) {
@@ -335,26 +352,14 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
         const entity::Cold* c = ents_.cold(row);
         return c && (c->bits & entity::cold::kPickUpLoot);
     };
-    // "entities.getFirst()": of several, vanilla's is the first that came into its section, sixteen blocks a side - made
-    // there, loaded there or walked in - and of two sections the one with the lower x, then z. Here it is the one that has
-    // been in the world longest (Mover::order: the order they tick in), and a player, who comes and goes, is behind them all.
-    // So what is still different: one that walked in after a younger one was there already, a player who was there first,
-    // and two that stand on the two sides of a section's border.
-    const auto before = [&](u32 a, u32 b) {
-        const auto order = [&](u32 slot) { return slot >= ents_.seats() && slot < movers_.size() ? movers_[slot].order : kNone; };
-        return order(a) != order(b) ? order(a) < order(b) : a < b;
-    };
-    u32 found = kNone;  // by its slot
-    const auto look = [&](u32 slot) {
-        const u32 row = ents_.by_slot(slot);
-        if (row == kNone || !living(row) || !world::intersects(area, box_of(row)) || !can(row)) return;
-        if (found == kNone || before(slot, found)) found = slot;
-    };
-    const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
-    const i32 x0 = push_cell_of(area.min[0] - reach), z0 = push_cell_of(area.min[2] - reach);
-    const i32 x1 = push_cell_of(area.max[0] + reach), z1 = push_cell_of(area.max[2] + reach);
-    push_grid_.for_each(x0, z0, x1, z1, look);
-    still_grid_.for_each(x0, z0, x1, z1, look);
+    u32 found = kNone;  // by its slot: "entities.getFirst()"
+    std::vector<u32> there;
+    living_in_block(at, there);
+    for (const u32 slot : there) {
+        if (!can(ents_.by_slot(slot))) continue;
+        found = slot;
+        break;
+    }
     if (found == kNone) return false;
     equip_in_world(ents_.by_slot(found), where, stack.with_count(1));
     if (const u32 row = ents_.by_slot(found); entity_type::kInfo[ents_.type[row]].mob) keep_equipped(row, where);

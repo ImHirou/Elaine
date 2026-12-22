@@ -375,8 +375,9 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         const bool under = u.direction == world::kDown && pos.y <= world_.min_y();
         if (UNLIKELY(over || under) && (used == Used::kPass || used == Used::kFail)) {
             // wasBlockPlacementAttempt: a BlockItem, or a BucketItem that is not empty, and not on its cooldown. (One with a
-            // fish in it is such a bucket, too: MobBucketItem, of which no use is ported.)
-            const bool bucket = held.info().kind == gen::item_kind::kBucket && held.item() != gen::item::kBucket;
+            // fish in it is such a bucket, too - "bucketItem.getContent() != Fluids.EMPTY": all but a sulfur cube's.)
+            const bool bucket = (held.info().kind == gen::item_kind::kBucket && held.item() != gen::item::kBucket) ||
+                                (held.info().kind == gen::item_kind::kMobBucket && held.item() != gen::item::kSulfurCubeBucket);
             if (!held.empty() && (held.info().block != gen::kNoBlock || bucket) && !on_cooldown(p, held))
                 for (u32 i = 0; i < (over ? 2u : 1u); ++i) build_limit_message(pi, over);
         }
@@ -539,6 +540,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // and FAIL: who may not build uses neither.)
     if (!p.may_build()) return;
     const Used used = kind == gen::item_kind::kBucket         ? use_bucket(pi, held, u.hand)
+                      : kind == gen::item_kind::kMobBucket    ? use_mob_bucket(pi, held, u.hand)
                       : kind == gen::item_kind::kSpawnEgg     ? use_spawn_egg(pi, held)
                       : kind == gen::item_kind::kPlaceOnWater ? place_on_water(pi, held, u.hand)
                                                               : Used::kPass;

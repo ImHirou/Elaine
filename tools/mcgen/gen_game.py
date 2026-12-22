@@ -1499,7 +1499,14 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (soul speed - server/entities/boots.cpp plays it by its table's number, the tests by this name)
           "particle.soul_escape",
           # (shears on what grows)
-          "block.growing_plant.crop"]
+          "block.growing_plant.crop",
+          # (who comes out of a bucket and goes into one - server/items/mob_buckets.cpp; what a bucket sounds like as it is emptied
+          # of somebody is its row's, gen::mob_bucket: the tests name those)
+          "item.bucket.empty_fish", "item.bucket.empty_axolotl", "item.bucket.empty_tadpole", "item.bucket.empty_sulfur_cube",
+          "item.bucket.fill_fish", "item.bucket.fill_axolotl", "item.bucket.fill_tadpole", "item.bucket.fill_sulfur_cube",
+          "entity.cod.ambient", "entity.salmon.ambient", "entity.tropical_fish.ambient", "entity.axolotl.idle_air",
+          # (what a sulfur cube swallows and gives back, the flower of a copper golem - server/mobs/shearing.cpp)
+          "entity.sulfur_cube.absorb", "entity.sulfur_cube.eject", "entity.small_sulfur_cube.eat", "entity.copper_golem.shear"]
 SOUNDS += [f"entity.{frame}.{does}" for frame in ("item_frame", "glow_item_frame")
            for does in ("add_item", "break", "place", "remove_item", "rotate_item")] + ["entity.armor_stand.place", "entity.painting.break", "entity.painting.place", "entity.cushion.break", "entity.cushion.place", "entity.cushion.sit", "entity.cushion.get_up"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
@@ -1560,7 +1567,7 @@ ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMea
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
               "kEmptyMap", "kEnderEye", "kEndCrystal", "kBottle", "kPotion", "kSplashPotion", "kLingeringPotion", "kExperienceBottle",
               "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass",
-              "kTrident", "kWindCharge", "kFishingRod",
+              "kTrident", "kWindCharge", "kFishingRod", "kMobBucket",
               "kItemFrame", "kPainting", "kArmorStand", "kCushion", "kBoat", "kMinecart", "kFoodOnAStick", "kShears"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
@@ -1677,6 +1684,9 @@ PORTED_ITEMS = {
     "WindChargeItem": ("kWindCharge", {"use"}),
     # use: the hook is cast, or drawn in (server/entities/fishing.cpp).
     "FishingRodItem": ("kFishingRod", {"use"}),
+    # use: BucketItem's - the water poured out where its holder looks - and then who was in it is there (checkExtraContent:
+    # server/items/mob_buckets.cpp). Who that is, what it holds besides and how it sounds are its fields: gen::mob_bucket.
+    "MobBucketItem": ("kMobBucket", {"use"}),
     # useOn: a frame, or a painting, against the face that is clicked (server/entities/hanging.cpp: Game::hang_item).
     # appendHoverText: the client's tooltip.
     "ItemFrameItem": ("kItemFrame", {"appendHoverText", "useOn"}),
@@ -1692,16 +1702,15 @@ PORTED_ITEMS = {
     "FoodOnAStickItem": ("kFoodOnAStick", {"use"}),
 }
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
-# ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The
-# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (a fire charge) has no
-# projectile here, and stays in it.
+# ProjectileDispenseBehavior: the kinds of item a dispenser shoots, and as what (gen::dispenser::kShoot*) - all there are.
+# (The pearl is no ProjectileItem: a dispenser drops it.)
 DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg", "kSplashPotion": "kShootSplashPotion",
                    "kLingeringPotion": "kShootLingeringPotion", "kExperienceBottle": "kShootExperienceBottle",
-                   "kFireworkRocket": "kShootRocket", "kWindCharge": "kShootWindCharge"}
+                   "kFireworkRocket": "kShootRocket", "kWindCharge": "kShootWindCharge", "kFireCharge": "kShootFireCharge"}
 # ...and those whose DispenseConfig says more than how hard and how wide - the event that is heard, and (which the jar's
-# statics do not show: FireworkRocketItem.getEntityJustOutsideOfBlockPos, WindChargeItem.createDispenseConfig) where it leaves:
+# statics do not show: FireworkRocketItem.getEntityJustOutsideOfBlockPos, WindChargeItem.createDispenseConfig, FireChargeItem's) where it leaves:
 # server/redstone/dispensers.cpp has both.
-DISPENSER_EVENTS = {"kFireworkRocket": 1004, "kWindCharge": 1051}
+DISPENSER_EVENTS = {"kFireworkRocket": 1004, "kWindCharge": 1051, "kFireCharge": 1018}
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.

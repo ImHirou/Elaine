@@ -918,6 +918,8 @@ class Game {
     bool count_copy(Player& p, u64 bytes);
     void pay_copy(Player& p, u64 bytes);
     bool may_use(u32 pi, const ItemStack& held);
+    bool dispenser_may_use(const ItemStack& held);
+    u64 dispensed_bytes_ = 0, dispensed_tick_ = 0;  // Player::copied and copied_tick, of all dispensers here
     // ...a click on this slot of the open menu (a button, a name: -1), which is paid for with its effects (Menu::worked).
     bool may_work(Player& p, i32 slot) { return LIKELY(p.menu.at_work(slot, containers(p)) == 0) || count_copy(p, 0); }
     // What a client is told of a menu because of what it sent (server/items/inventory_actions.cpp). Vanilla answers each packet:
@@ -1690,6 +1692,8 @@ class Game {
     float armadillo_damage(u32 row, float damage) const;
     void armadillo_hurt(u32 row, const entity::DamageSource& source);
     Used armadillo_interact(u32 pi, u32 row, u32 hand, const ItemStack& held);
+    bool brush_off_scute(u32 row, const ItemStack& tool);
+    bool brush_armadillo(proto::BlockPos at, const ItemStack& tool);  // a dispenser's
     void write_armadillo_tag(u32 row, nbt::Writer& w, bool all) const;
     static u32 armadillo_state_named(std::string_view name);
     void armadillo_loaded(u32 row, bool has_scute_time, i32 scute_time);
@@ -1801,8 +1805,8 @@ class Game {
     void loot_who(u32 row, loot::Who& who) const;
     u32 mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop* out);
     u32 convert_mob(u32 row, u32 type, bool keep = false, bool keep_pick_up = true);
-    void shear_sheep(u32 row, const ItemStack& tool);
-    void shear_mooshroom(u32 row, const ItemStack& tool);
+    void shear_sheep(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
+    void shear_mooshroom(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
     Used mob_interact(u32 pi, u32 row, u32 hand);
     void set_egg_time(u32 row, i32 ticks);
     i32 egg_time(u32 row) const;
@@ -1874,12 +1878,12 @@ class Game {
     }
     // Is its body of another size than its type's for any reason: a young one's, that of a camel that lies (Pose.SITTING), of a
     // sniffer that digs (Sniffer.getDefaultDimensions), of a goat that jumps far, of a shulker (as far as it is open), of a cloud
-    // (as wide as it is now)? What size that is, size_of says.
+    // (as wide as it is now), of a salmon and a pufferfish? What size that is, size_of says.
     bool has_own_size(u32 row, const entity::Cold& cold) const {
         return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting ||
                (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer) ||
                jumps_small(row) || ents_.type[row] == proto::gen::entity_type::kShulker ||
-               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud;
+               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud || sized_by_figure(ents_.type[row]);
     }
     // AgeableMob.getBabyStartAge: what setBaby(true) sets - a sniffer is two days from grown, whatever else one.
     static constexpr i32 baby_start_age(u32 type) { return type == proto::gen::entity_type::kSniffer ? -48000 : -24000; }
@@ -1892,7 +1896,7 @@ class Game {
     void set_swell_dir(u32 row, bool swelling);
     bool spider_climbs(u32 row, bool climbing);
     void reassess_weapon(u32 row);
-    void shear_bogged(u32 row, const ItemStack& tool);
+    void shear_bogged(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
     void perform_ranged_attack(MobTick& t, u32 target, float power);
     void ranged_attack(MobTick& t, u32 target, float power);
     bool mob_holds(u32 row, u32 item) const;
@@ -2044,11 +2048,20 @@ class Game {
     void equip_in_world(u32 row, u32 slot, ItemStack stack);
     void keep_equipped(u32 row, u32 slot);
     bool dispense_equipment(proto::BlockPos at, const ItemStack& stack);
+    void living_in_block(proto::BlockPos at, std::vector<u32>& slots);
     // ---- a snow golem (server/mobs/mob_snow_golem.cpp)
     void snow_golem_throw(MobTick& t, u32 target);
     bool snow_golem_melts(u32 row) const;
     void snow_golem_step(u32 slot, u32 row);
-    void shear_snow_golem(u32 row, const ItemStack& tool);
+    void shear_snow_golem(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
+    // What a dispenser's shears do, and what is shorn or fed that has no mind here (server/mobs/shearing.cpp)
+    bool shear_somebody(proto::BlockPos at, const ItemStack& tool);
+    bool shears_ready(u32 row) const;
+    void shear_copper_golem(u32 row, u32 source);
+    void shear_sulfur_cube(u32 row);
+    bool sulfur_cube_swallows(u32 row, const ItemStack& stack);
+    bool feed_sulfur_cube(proto::BlockPos at, const ItemStack& stack);
+    Used mindless_interact(u32 pi, u32 row, u32 hand);
     void mob_sheared(u32 slot, u32 pi);
     void write_snow_golem_tag(u32 row, nbt::Writer& w, bool all) const;
     // ---- an iron golem (server/mobs/mob_iron_golem.cpp)
@@ -2737,6 +2750,7 @@ class Game {
     bool death_over(u32 pi) const;
     bool tick_vitals(u32 row);
     void tick_untickable_vitals();
+    void count_vitals_apart(u32 row);
     bool tick_base_health(u32 row, u8 hurts, bool burned, double eye_y);
     bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully, bool based = false);
     void breathe(u32 row, bool eyes_in_water, double eye_y);
@@ -3759,6 +3773,17 @@ class Game {
     void dispenser_spawn_item(proto::BlockPos pos, u32 facing, ItemStack stack);
     void dispense_from(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool dispenser_insert(u32 id, ItemStack& stack);
+    // What a dispenser does with an item that is used on the block, or on whoever stands, before it
+    // (server/redstone/dispense_items.cpp).
+    enum class Dispensed : u8 {
+        kNotMine,       // no such item: the caller's
+        kDropped,       // nothing for it there: thrown out as anything is, with a dispenser's sound
+        kDroppedTwice,  // ...by a behaviour of its own, which is heard and seen behind the first one's
+        kDone,          // done, and heard so
+        kFailed,        // nothing was done, and it clicks
+    };
+    Dispensed dispense_use(proto::BlockPos pos, u32 facing, ItemStack& stack, ItemStack& remainder);
+    bool brush_failed_ = false;  // OptionalDispenseItemBehavior.success of the brush's, which nothing sets to true again
     // ---- pistons (server/redstone/pistons.cpp)
     u32 new_moving_piston(proto::BlockPos pos, world::BlockState moved, u32 direction, bool extending, bool source);
     void set_moving_piston(proto::BlockPos pos, world::BlockState moved, u32 direction, bool extending, bool source);
@@ -4179,6 +4204,7 @@ class Game {
     enum class BeeRelease : u8 { kHoneyDelivered, kBeeReleased, kEmergency };
     Hive* hive_of(u32 gadget);
     bool hive_gives_honey(proto::BlockPos pos);
+    bool shear_hive(proto::BlockPos pos, const ItemStack& tool);
     void new_hive(u32 gadget);
     void hive_freed(u32 gadget);
     void tick_hives();
@@ -4528,10 +4554,38 @@ class Game {
     Used use_equippable(u32 pi, const ItemStack& held, u32 hand);
     void filled_result(u32 pi, u32 hand, ItemStack made, bool limit_creative = true);
     world::ClipHit pov_hit(u32 pi, world::ClipFluid fluid_mode) const;
-    bool empty_bucket(u32 pi, u32 content, proto::BlockPos pos, const world::ClipHit* hit);
+    bool empty_bucket(u32 pi, u32 content, proto::BlockPos pos, const world::ClipHit* hit, u32 fish_sound = 0);
+    bool empty_snow_bucket(proto::BlockPos pos);
+    // ---- a bucket with somebody in it, and who goes into one (server/items/mob_buckets.cpp)
+    Used use_mob_bucket(u32 pi, const ItemStack& held, u32 hand);
+    Dispensed dispense_mob_bucket(proto::BlockPos front, const ItemStack& stack);
+    bool let_out_of_bucket(u32 pi, const ItemStack& stack, proto::BlockPos at);
+    void load_from_bucket(u32 row, nbt::Tag tag);
+    Used take_into_bucket(u32 pi, u32 row, u32 hand, const ItemStack& held);
+    bool save_to_bucket(u32 row, ItemStack& bucket) const;
+    Used feed_young(u32 pi, u32 row, u32 hand, const ItemStack& held);
+    static bool can_lock_age(u32 type, u32 item);
+    void lock_age(u32 pi, u32 row, u32 hand);
+    Used lock_age_mindless(u32 pi, u32 row, u32 hand, const ItemStack& held);
+    i32 figure(u32 row) const;
+    void set_figure(u32 row, i32 figure);
+    void set_from_bucket(u32 row);
+    void finalize_bucketed(u32 row, bool behind);
+    void take_bucketed_components(u32 row, const ItemStack& stack);
+    void play_bucketed_ambient(u32 row);
+    static void read_bucketed_tag(u32 type, nbt::Tag tag, entity::Cold& c);
+    void bucketed_loaded(u32 row);
+    void write_bucketed_tag(u32 row, nbt::Writer& w, bool all) const;
+    // Is a body of this type as large as Cold::figure says (entity::body_scale)?
+    static constexpr bool sized_by_figure(u32 type) {
+        return type == proto::gen::entity_type::kSalmon || type == proto::gen::entity_type::kPufferfish;
+    }
     // ---- a block made another by an item: wax, an axe (server/items/transformers.cpp)
     Used use_honeycomb(u32 pi, const proto::sb::UseItemOn& u);
+    bool wax_block(proto::BlockPos pos, world::BlockState& waxed);
     Used use_bone_meal(u32 pi, const proto::sb::UseItemOn& u);  // (server/blocks/crops.cpp)
+    bool grow_crop(proto::BlockPos pos);
+    void charge_anchor(proto::BlockPos pos, world::BlockState state, u32 by);  // (server/blocks/clicked.cpp)
     Used transform_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     // ---- spawn eggs (server/items/spawn_eggs.cpp)
     Used use_spawn_egg(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
@@ -4544,8 +4598,10 @@ class Game {
     static EggType egg_type(const ItemStack& held);
     bool can_spawn(u32 type) const;
     void take_stack_components(u32 row, const ItemStack& stack);
-    Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up,
-                   u32* out = nullptr, const float* turned = nullptr);
+    Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up);
+    u32 hatch(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up,
+              const float* turned = nullptr);
+    double place_to_hatch(u32 type, proto::BlockPos at, bool moved_up);
     // Armor stands (server/entities/armor_stands.cpp)
     Used place_armor_stand(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     bool dispense_armor_stand(proto::BlockPos at, u32 facing, const ItemStack& stack);

@@ -1061,12 +1061,12 @@ Verdict Patches::assemble(const Slot* slot, std::span<const u8> values, PatchId&
 
 void contained(u32 type, std::span<const u8> value, std::vector<Contained>& out, u32 most) {
     DCHECK(type == component::kContainer || type == component::kBundleContents || type == component::kChargedProjectiles ||
-           type == component::kPotDecorations);
+           type == component::kPotDecorations || type == component::kSulfurCubeContent);
     const bool sides = type == component::kPotDecorations;  // (no list: four of them, each there or not)
     base::ByteBuf skipped;                                  // a patch has no length: it is as long as reading it takes
     Out to{skipped, Known::kAll};
     Reader in(value);
-    const u32 n = sides ? 4 : in.varint();
+    const u32 n = sides ? 4 : type == component::kSulfurCubeContent ? 1 : in.varint();  // (a cube's is one, and no list)
     for (u32 i = 0; i < n && in.ok && out.size() < most; ++i) {
         if ((type == component::kContainer || sides) && in.u8v() == 0) continue;
         if (UNLIKELY(!another_stack())) return;

@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include "base/aligned.hpp"
+#include "entity/bucketed.hpp"
 #include "entity/variants.hpp"
 #include "entity/visibility.hpp"
 #include "proto/frame.hpp"
@@ -318,6 +319,13 @@ void Tracker::appear(u32 player, base::ByteBuf* const* outs) {
     s_.flags[player] &= static_cast<u16>(~flag::kMoved);
 }
 
+void Tracker::show_again(u32 player, u32 e, base::ByteBuf& out) {
+    if (!sees(player, e)) return;
+    unpair(player, e, out);
+    pair(player, e, out);
+    drop_bundles();  // (as behind appear)
+}
+
 // Whether any player is hidden from some other, or sees nothing: what shown_to is asked for.
 void Tracker::find_hiding() {
     u32 player_flags = 0;
@@ -478,6 +486,13 @@ u32 Tracker::non_default(u32 e) const {
             if (UNLIKELY(c->villager_level) && villager_data_of(s_.type[e]) != kNoData)
                 mask |= bit_of(villager_data_of(s_.type[e]));
             if (UNLIKELY(c->horse_variant) && s_.type[e] == entity_type::kHorse) mask |= bit_of(ed::horse::kIdTypeVariant);
+            if (UNLIKELY(c->figure != 0 || c->from_bucket)) {
+                const Bucketed of = bucketed_of(s_.type[e]);
+                if (c->figure && of.figure != kNoData) mask |= bit_of(of.figure);
+                if (c->from_bucket && of.from_bucket != kNoData) mask |= bit_of(of.from_bucket);
+            }
+            if (UNLIKELY(s_.type[e] == entity_type::kTadpole) && (c->bits & cold::kAgeLocked))
+                mask |= bit_of(ed::tadpole::kAgeLocked);
         }
     }
     if (UNLIKELY(!s_.effects.particles(s_.slot[e]).empty())) mask |= bit_of(ed::living_entity::kEffectParticles);
@@ -777,6 +792,16 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
             }
             if ((mask & bit_of(ed::horse::kIdTypeVariant)) && s_.type[e] == entity_type::kHorse)
                 p = cb::put_entity_varint(p, ed::horse::kIdTypeVariant, ed::serializer::kInt, static_cast<u32>(c->horse_variant));
+            // Who goes into a bucket: what it is one of - an int -, and that it was in one; a tadpole that is kept one.
+            if (const Bucketed of = bucketed_of(s_.type[e]); UNLIKELY(of.is_one)) {
+                if (of.figure != kNoData && (mask & bit_of(of.figure)))
+                    p = cb::put_entity_varint(p, of.figure, ed::serializer::kInt,
+                                              static_cast<u32>(c->figure) + static_cast<u32>(of.standard));
+                if (of.from_bucket != kNoData && (mask & bit_of(of.from_bucket)))
+                    p = cb::put_entity_bool(p, of.from_bucket, c->from_bucket);
+                if (s_.type[e] == entity_type::kTadpole && (mask & bit_of(ed::tadpole::kAgeLocked)))
+                    p = cb::put_entity_bool(p, ed::tadpole::kAgeLocked, (c->bits & cold::kAgeLocked) != 0);
+            }
             // A hoglin that is safe from becoming a zoglin: Hoglin.DATA_IMMUNE_TO_ZOMBIFICATION.
             if ((mask & bit_of(ed::hoglin::kImmuneToZombification)) && s_.type[e] == entity_type::kHoglin)
                 p = cb::put_entity_bool(p, ed::hoglin::kImmuneToZombification, (c->monster & cold::kImmuneToZombification) != 0);
