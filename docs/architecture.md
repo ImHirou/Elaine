@@ -405,8 +405,8 @@ their wire bytes (an id of a registry or of an enum, decoded and held to its ran
 is one varint. The same is done for a young one an egg makes of a mob of its kind (`egg_on_mob`), after what
 `getBreedOffspring` gave it. The other direction - `Entity.get` of these components, which `copyFrom` asks when
 an entity becomes a stack (a bucket of a fish, an axolotl) - has no path here: `Mob.getPickResult` gives a bare
-egg. `MobBucketItem`, `ArmorStandItem`, `BoatItem`, `MinecartItem`, `HangingEntityItem`, `CushionItem` and a
-dispensed boat call `applyComponentsFromItemStack` too, and none of them makes its entity here yet, nor does a
+egg. A boat takes them of its stack, out of a hand or a dispenser (`Game::make_boat`). `MobBucketItem`, `ArmorStandItem`,
+`MinecartItem`, `HangingEntityItem` and `CushionItem` call `applyComponentsFromItemStack` too, and none of them makes its entity here yet, nor does a
 lingering potion its cloud (`AreaEffectCloud`: the potion's contents and duration scale). An arrow does
 (`AbstractArrow`'s constructor, of the stack it is picked up as: `Game::name_after_stack` - a name, custom data; not
 `Projectile`'s `can_break`), and what is thrown takes nothing of its stack.
@@ -437,7 +437,7 @@ middle click - the same bytes. What differs, and why:
   where that meets a liquid's own block - not a block that holds water - in that block, at its
   bottom (`EntityType.create` without `tryMoveDown`).
 - Not there: an egg on a trial spawner (its block entity is a kept tag: nothing happens); the pick of what this server
-  does not simulate (boats, minecarts, item frames, paintings, an end crystal, a leash knot) and,
+  does not simulate (minecarts, item frames, paintings, a leash knot) and,
   with ctrl, the profile of a player.
 
 ### Game modes (`server/game_mode.hpp`, `Game::set_game_mode`)

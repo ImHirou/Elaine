@@ -115,3 +115,46 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
 ## Not here
 
 Leashes; the camel's and the happy ghast's harness (nothing equips one yet); `NewMinecartBehavior` (an experiment that is off).
+
+## A boat
+
+`AbstractBoat` and what is below it (`server/entities/boats.*`; how it goes: `src/phys/boat.*`). A raft is a boat that seats its riders
+higher, a chest boat one whose second seat is a `Hold`; the twenty-two types and their items are one name each.
+
+**Its tick** (`tick_boat`), in vanilla's order: what it is in (`phys::boat_status`: in water, under it, under water that runs, on land, in the
+air), sixty ticks under water and everybody is out, the hit it forgets, the base tick, how it floats and moves, the blocks it is in -
+**twice**, as vanilla asks them: a cactus counts double, and so does the push of a column of bubbles -, the bubbles, its paddles, who is
+about it. A boat that a player rows does all of that but float and move, and has no velocity.
+
+- **What it is in** is asked of three rows of cells: those its top is in (a thousandth of a block higher), those its floor is in, those
+  under its floor, a block out to each side. On land its friction is the mean over the blocks whose shape is under it
+  (`world::block_meets`) - a lily pad is none, so on pads alone it is in the air. On ice that is 0.98, and it slides for as long as that says.
+- **Out of the air into water** it is put on top of the water at once, if there is room for it (`boat_float`), and has no speed up or down
+  then; how far up that is looked for is how fast it last fell (`BoatWay::last_yd`: `lastYd`, which `checkFallDamage` writes, so whoever
+  moves a boat by other means calls `boat_moved`).
+- **No fall hurts it or anybody in it**, and it lands on nothing: `Kind::boat` sends `phys::move` to `boat_fall`. What a bounce loses of it
+  is `Kind::air_drag` (a boat's 1, a cart's 0.95).
+- **Hurts have no cooldown** (`VehicleEntity.hurtServer`): each block of fire, each cell of lava, each cactus is a hit (`boat_burnt`;
+  `Body::cacti` counts those).
+- **Bubbles** (`kBubblesBoat`): inside a column it is pushed as anybody is; over one `phys` says only that it is there
+  (`Body::over_bubbles`), and `boat_bubbles` counts the sixty ticks. The event it then sends is what a client that rows it goes by.
+- **At rest** (`kAsleepBoat`): a tick that left every bit of it as it was, with nobody in it or about it. The pass then asks one thing of
+  it, who is within its reach (`boat_stirs`) - a cow that walks up touches nothing, so nothing else would wake it. One that slid takes
+  minutes to rest: its speed sideways is a tenth less each tick, down to the smallest double there is.
+- **It is a wall** (`physics.md`, "Who is a wall") that moves: `wake_at_wall` behind every tick that took it anywhere (`Boat::at`).
+
+**Who sits in it**: `boat_turns_rider` behind `Entity.positionRider` - a mob looks where the boat does, one of two animals across it by its id,
+a player at most 105 degrees aside, a breeze as it likes. Nobody gets in while its eyes are under water (`boat_eyes_in_water`: as its last
+base tick found, `Kind::eyes`). A rider is in no water that stands lower than the rim (`dry_below`, `phys::World::fluid_from`: whoever makes a
+`phys::World` for somebody hands `phys_world` its slot, or that is lost). What gets in by itself is seen at the end of the boat's tick
+(`boat_meets`), and never where a player sits in front.
+
+**Its item** is `use_boat` (a look that a fluid of any height stops, refused with the eyes in anything that can be picked, and where the
+boat would touch a block, a wall or whoever can be pushed: `boat_fits`) and `dispense_boat`; both go through `make_boat`, which puts the
+stack's name and data on it.
+
+Not here: leashes; game events (`SPLASH` over bubbles, `ENTITY_PLACE`); `controlBoat`, the rocking and the splashes, which are its client's.
+
+How one drifts is held to the bit by `physics_probe.py`'s lot `boat_` (`tests/unit/data/physics_boats.bin`, `Boat.ReplaysWhatAVanillaServerRecorded`,
+and once more with what is at rest left out); what is seen of one by `boat_probe.py` (`put`, `seats`, `chest`, `mobs`, `bubbles`, `hurt`,
+`dispense`); the scenarios are `-k boat`.

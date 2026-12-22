@@ -55,7 +55,8 @@ a move pays a test. Rules that go with it:
   blocks alone, as vanilla's does.
 - **nothing is at rest that a wall has to do with** (`World::walled`: a query of this tick found one): it goes on being ticked, and
   so falls when the shulker shuts, teleports or dies, and nobody has to wake it. What *comes* wakes: whoever puts such an entity
-  anywhere calls `Game::wake_at_wall` (what is made, `snap_mob` and `teleport` do), for an item it now stands in.
+  anywhere calls `Game::wake_at_wall` (what is made, `snap_mob` and `teleport` do, and a boat behind a tick that moved it), for an item
+  it now stands in.
 - the block under who stands on one is the air that the shulker sits in: the friction of a plain block, a fall that hurts as on
   one and thuds on none, no step to be heard, and no supporting block (`Body::on_ground_no_blocks`).
 - one that hangs from a ceiling opens down out of the section of the chunk it is in, and whoever is wholly in the section below
@@ -73,6 +74,10 @@ reaches** (`Game::side_of`: half its width; a shulker, open at a wall, a block a
 `left_grid` takes it back when the last of the widest type leaves, or one shulker would have every search look further for as
 long as the server runs. An entity that comes to be wider than its type - a slime's size, a `scale` - has to be told to
 `side_of`.
+
+**Boats and carts** are in `push_grid_` with the living, and what they do to each other and to who touches them is their classes'
+(`docs/conventions/riding.md`, "Whom it touches"). A boat at rest is neither passed by nor ticked: the pass asks who is about it, a search
+of the grid (`kAsleepBoat`, `Game::boat_stirs`).
 
 **Whoever looks for who lives in a box** - a blast, a sweep, a smash, an anvil that comes down, a bed - asks both grids
 (`gather_near`; `living_in` for the ones that touch it): an elder guardian or an allay is hurt like anybody. It is not thrown:
@@ -161,7 +166,7 @@ Left out, and why:
 - the game events of the same place (`STEP`, `SWIM`, `FLAP`): nothing here listens to vibrations;
 - who rides, which takes no step (`isPassenger()`, asked by `Entity.move`), a horse's gallop and what else a rider changes:
   nobody rides;
-- what does not live: most of it is `NONE`, a boat and a minecart `EVENTS` (no sound). A firework that goes along the ground is
+- what does not live: most of it is `NONE`, a boat and a minecart `EVENTS` (no sound: a boat's paddles are `boat_strokes`). A firework that goes along the ground is
   heard (`gen_steps.LIFELESS_HEARD`); what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;
 - three questions of `vibrationAndSoundEffectsFromBlock` that no mob moved here answers yes to yet: `isCrouching` (a cat, an
   ocelot, a fox that stalks), `isOnRails`, `isSwimming` (a drowned, a cat that sprints under water). A player's `isCrouching`
