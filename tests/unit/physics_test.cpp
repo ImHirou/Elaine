@@ -1213,6 +1213,32 @@ TEST(Physics, ATridentComesBackThroughEverything) {
     }
 }
 
+// OwnWay::at, of who has no physics (a spectator): its way by itself ends where it is - what is asked of all between the two (a
+// spin, a push) is asked there, and not from there to the middle of the world -, by its tick as by a packet that moves it.
+TEST(Physics, WhoWatchesGoesNowhereByItself) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    phys::Scratch scratch;
+    phys::World w{dim, scratch};
+    const phys::Kind player = phys::living_kind(entity_type::kPlayer);
+    phys::Body body;
+    body.no_physics = true;
+    phys::OwnWay own;
+    own.beside = true;
+    phys::Motion m{{8.5, -50.0, 9.5}, {3.0, 0, 0}};
+    const double known[3] = {0, 0, 0};
+    phys::player_tick(w, player, m, body, own, nullptr, 0, known, 0.0f, 0.0f);
+    for (u32 a = 0; a < 3; ++a) EXPECT_EQ(own.at[a], m.pos[a]) << a;
+    EXPECT_EQ(m.pos[0], 8.5);
+    EXPECT_FALSE(own.beside);
+    const double from[3] = {8.5, -50.0, 9.5};
+    m.pos[0] = 11.5;
+    phys::Movement leg;
+    phys::player_moved(w, player, m, body, own, from, false, 0.0f, leg);
+    for (u32 a = 0; a < 3; ++a) EXPECT_EQ(own.at[a], m.pos[a]) << a;
+}
+
 // TridentItem.releaseUsing, of riptide: the way who holds it looks, as far as its strength says, in float - straight up as well.
 TEST(Physics, RiptideThrowsTheWayItsHolderLooks) {
     double v[3];

@@ -2190,6 +2190,7 @@ class Game {
     float apply_item_blocking(u32 pi, const DamageSource& source, float damage);
     void hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last);
     float after_armor(u32 row, const DamageSource& source, float damage);
+    float disables_blocking(u32 row) const;
     float after_magic(u32 row, const DamageSource& source, float damage) const;
     void heal(u32 row, float amount);
     void cause_exhaustion(u32 pi, float amount);

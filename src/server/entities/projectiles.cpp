@@ -149,7 +149,9 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
     if (arrow_kind(kind)) {
         // Arrow.ID_EFFECT_COLOR as a client assumes it: any other is sent. (A trident's column has how hard it is drawn back -
         // ThrownTrident's constructors: "entityData.set(ID_LOYALTY, getLoyaltyFromItem(...))".)
-        ents_.fuse[row] = kind == kShotTrident ? item::trident_loyalty(stack) : shot::kNoColor;
+        ents_.fuse[row] = kind == kShotTrident ? 0 : shot::kNoColor;
+        // (...which is set, and so is news with its first tick to who has just been told it: SynchedEntityData.set.)
+        if (UNLIKELY(kind == kShotTrident)) ents_.set_trident(row, item::trident_loyalty(stack), false);
         ents_.item[row] = std::move(stack);
     } else if (has_item(kind)) {
         static_assert(proto::gen::entity_data::fireball::kItemStack ==
@@ -700,7 +702,8 @@ void Game::tipped_arrow_fades(u32 slot) {
 // a player - grown by a block sideways and half a block up and down - touches, is picked up if it may be
 // (tryPickup: one that was shot with arrows to spare by anybody, the others by who has everything) - seen by
 // whoever sees it (LivingEntity.take), and gone. A trident is there for who threw it alone (ThrownTrident.playerTouch:
-// "ownedBy(player) || getOwner() == null" - and for anybody while that one is not here), and on its way back to that one it is
+// "ownedBy(player) || getOwner() == null" - "getOwner()" finds a player in whichever dimension it is; for anybody where that one
+// is in none, or is a mob that is not in this one: of those no game knows another's), and on its way back to that one it is
 // taken whatever it was thrown with (tryPickup: "super.tryPickup(player) || isNoPhysics() && ownedBy(player) &&
 // player.getInventory().add(getPickupItem())").
 void Game::pick_up_arrows(u32 pi) {
@@ -725,7 +728,9 @@ void Game::pick_up_arrows(u32 pi) {
         if (!(s.arrow.in_ground || comes_back) || s.arrow.shake > 0) continue;
         const u32 row = ents_.by_slot(slot);
         const bool own = s.has_owner && s.owner_uuid == p.uuid;
-        if (UNLIKELY(s.kind == kShotTrident) && !own && shot_owner(slot) != kNone) continue;
+        if (UNLIKELY(s.kind == kShotTrident) && !own &&
+            (shot_owner(slot) != kNone || (s.has_owner && others_.who(s.owner_uuid) != nullptr)))
+            continue;
         if (!(s.pickup == kPickupCreativeOnly && p.instabuild())) {
             if (s.pickup != kPickupAllowed && !(comes_back && own)) continue;
             ItemStack stack = ents_.item[row];  // "player.getInventory().add(getPickupItem())": a copy

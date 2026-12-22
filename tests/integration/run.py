@@ -14132,8 +14132,13 @@ def loyalty_brings_a_trident_back(srv: Server):
         (trident,) = of_type(a, "kTrident")
         return trident
 
+    mark = len(a.entity_log)
     trident = throw()
     e = a.entities[trident]
+    # (Told as it appears, and once more behind it: ThrownTrident's constructor sets both, which makes them news - SynchedEntityData.)
+    LOYALTY, FOIL = mc.TRIDENT_DATA["kIdLoyalty"], mc.TRIDENT_DATA["kIdFoil"]
+    assert [what for name, what in log_of(a, trident, mark) if name == "set_entity_data"] == [{LOYALTY: (BYTE, 3), FOIL: (BOOL, True)}] * 2, \
+        log_of(a, trident, mark)
     assert e.data[mc.TRIDENT_DATA["kIdLoyalty"]] == (BYTE, 3) and e.data[mc.TRIDENT_DATA["kIdFoil"]] == (BOOL, True), e.data
     # The third tick takes it into the wall; five more, and the next is that of its way back.
     step_game(a, 7)
@@ -14235,11 +14240,124 @@ def riptide_takes_its_holder_along(srv: Server):
     assert flags() == 4, flags()
 
 
+@test(gamemode="survival")
+def a_spin_ends_with_who_spins(srv: Server):
+    """LivingEntity.checkAutoSpinAttack, of somebody who is something else before the second is over. A spectator goes nowhere by itself:
+    its way is where it is, and touches nobody - least of all between there and the middle of the world -, and the spin runs out. Who
+    dies and comes back is another ServerPlayer, and does not spin. Who changes dimension is the same, and spins on there until its
+    time is over, which its client is told. And a hit of a spin puts no shield down, whatever is in the main hand by then
+    (getSecondsToDisableBlocking: the weapon is not the active item)."""
+    a, b, idb, (bx, by, bz), press, let_go, _ = _crossbow_range(srv)
+    USING, BYTE = mc.DATA["kLivingEntityFlags"], mc.SERIALIZER["kByte"]
+    run_command(a, "gamerule minecraft:keep_inventory true")
+    said_one(a, 'give Bob trident[enchantments={"minecraft:riptide":3}]')
+    said_one(a, "give Bob iron_axe")
+    run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} water")
+    settle(a, b, ticks=3)
+
+    def spins() -> bool:
+        """What his own client is told of him: Alice is shown no spectator."""
+        return bool(b.own_data.get(USING, (BYTE, 0))[1] & 4)
+
+    def go(*more: tuple) -> None:
+        """Bob, back in the water, lets go of it - and sends `more` with that, for the same loop."""
+        b.send("move_player_pos_rot", struct.pack(">dddffB", bx, by, bz, -90.0, 0.0, 1))
+        hold(b, 0)
+        settle(a, b, ticks=24)
+        press()
+        settle(a, b, ticks=14)
+        b.send_together(("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)), *more)     # RELEASE_USE_ITEM
+        settle(a, b, ticks=1)
+
+    # A pig in the box from where he is to (0, 0, 0), well out of his way east.
+    pig = _mob(a, "kPig", f'summon pig 4.5 {by + 2} 4.5 {{NoAI:1b,NoGravity:1b,Tags:["far"]}}')
+    # ---- a spectator.
+    go()
+    assert spins()
+    said_one(a, "gamemode spectator Bob")
+    settle(a, b, ticks=24)
+    assert not spins() and not a.damage_events and _entity_tag(a, _by_uuid(pig), "Health") == "10.0f", a.damage_events
+    said_one(a, "gamemode survival Bob")
+    settle(a, b)
+
+    # ---- dead, and back at the spawn: nobody is hit there either, who stands as near as Alice does.
+    go()
+    assert spins()
+    run_command(a, "kill Bob")
+    settle(a, b)
+    minded, b.ignore = b.ignore, set()
+    come_back(b)
+    b.ignore = minded
+    b.send("player_loaded")
+    hits = len(a.damage_events)
+    settle(a, b, ticks=6)
+    assert not spins() and a.entities[idb].data.get(USING, (BYTE, 0))[1] & 4 == 0
+    assert not a.damage_events[hits:] and a.health == 20.0, a.damage_events[hits:]
+
+    # ---- a shield: Alice looks west at him from a block and a half east, and he has an axe in his hand as he gets there.
+    said_one(a, "give Alice shield")
+    a.send("move_player_pos_rot", struct.pack(">dddffB", bx + 1.5, by, bz, 90.0, 0.0, 1))
+    settle(a, b)
+    use(a, 1, 90.0, 0.0)
+    settle(a, b, ticks=8)
+    heard, downs = len(a.sounds), len(a.cooldowns)
+    go(("set_carried_item", struct.pack(">h", 1)))
+    settle(a, b, ticks=3)
+    assert mc.SOUND["kItemShieldBlock"] in [s[0] for s in a.sounds[heard:]] and a.health == 20.0, (a.sounds[heard:], a.health)
+    assert not a.cooldowns[downs:] and a.own_data[USING][1] & 1, "it is up as it was"
+    assert not spins()
+    a.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # RELEASE_USE_ITEM
+    a.send("move_player_pos", struct.pack(">dddB", *SPAWN, 1))
+    settle(a, b)
+
+    # ---- in the nether.
+    hits = len(a.damage_events)
+    go()
+    assert spins()
+    b.ignore, b.order = set(), []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 100 8.5"))
+    crossed(b, said=False)
+    b.ignore = minded
+    b.send("player_loaded")
+    pass_ticks((a, b), lambda got: not spins(), ticks=100)
+    assert not a.damage_events[hits:], a.damage_events[hits:]
+
+
+@test(gamemode="survival")
+def a_trident_waits_for_who_threw_it(srv: Server):
+    """ThrownTrident.playerTouch: "ownedBy(player) || getOwner() == null" - and "getOwner()" finds a player in whichever dimension it is.
+    So nobody else has it while its owner is in the nether; when that one has left the server, whoever stands there has."""
+    a, b, idb, (bx, by, bz), press, let_go, _ = _crossbow_range(srv)
+    wall = int(bx) + 6
+    said_one(a, "give Bob trident")
+    settle(a, b, ticks=3)
+    press()
+    settle(a, b, ticks=14)
+    let_go()
+    settle(a, b, ticks=3)
+    (trident,) = of_type(a, "kTrident")
+    step_game(a, 16)
+    minded, b.ignore, b.order = b.ignore, set(), []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 100 8.5"))
+    crossed(b, said=False)
+    b.ignore = minded
+    b.send("player_loaded")
+    pass_ticks((a, b), lambda got: idb not in a.entities)
+    a.send("move_player_pos", struct.pack(">dddB", wall - 1.2, by, bz, 1))
+    settle(a, b, ticks=20)
+    assert trident in a.entities and a.slots[36] is None, a.slots[36]
+    b.close()
+    until(a, lambda _: trident not in a.entities, ticks=200)
+    settle(a)
+    assert a.slots[36] == (I["kTrident"], 1, {"kDamage": 1}), a.slots[36]
+
+
 @test()
 def channeling_calls_the_thunder(srv: Server):
     """The enchantment's two effects, each a bolt of lightning (server/lightning.cpp's) and a thunder that is heard five times as far as
     anything else: POST_ATTACK, on whom a trident that was thrown hit, and HIT_BLOCK, where one landed in a lightning rod - in a
-    thunderstorm, under the open sky, by a trident that carries it, and by no hit and no block otherwise."""
+    thunderstorm, under the open sky, by a trident that carries it, and by no hit and no block otherwise. What the hit removes - an
+    armor stand, an end crystal - is struck where it was."""
     a = wet_start(srv)
     x, y, z = SPAWN[0], SPAWN[1], SPAWN[2] + 4
     STRONG = f'Health:100f,attributes:[{{id:"minecraft:max_health",base:100d}},{NO_SPEED_ATTRIBUTE}]'
@@ -14275,6 +14393,14 @@ def channeling_calls_the_thunder(srv: Server):
     step_game(a, 2)
     cow()
     assert thunder(z) == [] and thunder(rod + 0.5) == []
+    run_command(a, f"fill {int(x) + 1} {int(y) + 4} {int(z) - 1} {int(x) + 4} {int(y) + 4} {rod + 1} air")
+    run_command(a, "kill @e[type=cow]")
+    step_game(a, 2)
+    # ---- what is gone with the hit. (The crystal last: it goes off.)
+    for kind, name in (("armor_stand", "kArmorStand"), ("end_crystal", "kEndCrystal")):
+        there = _mob(a, name, f"summon {kind} {x + 2.5} {y} {z}")
+        assert thunder(z) == [(5.0, 1.0)], kind
+        assert there.id not in a.entities, kind
 
 
 @test()

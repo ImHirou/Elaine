@@ -593,9 +593,8 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
         } else if (!(kept_off >= damage)) {
             knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct]);
         }
-        // Player.blockUsingItem: what the attacker's weapon says of blocking (LivingEntity.getSecondsToDisableBlocking:
-        // the WEAPON of the stack it holds).
-        const float seconds = item::weapon_of(equipment(direct, item::equip::kMainhand)).disables_blocking;
+        // Player.blockUsingItem: what the attacker's weapon says of blocking.
+        const float seconds = disables_blocking(direct);
         const float cooldown = seconds * b->disable_cooldown_scale;
         if (seconds > 0.0f && cooldown > 0.0f) {
             const u32 ticks = static_cast<u32>(std::lround(cooldown * 20.0f));
@@ -611,6 +610,22 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
         }
     }
     return kept_off;
+}
+
+// LivingEntity.getSecondsToDisableBlocking: "weapon != null && weaponItem == getActiveItem() ? weapon.disableBlockingForSeconds()
+// : 0.0f" - the WEAPON of what it hits with, if that is what it is using, or, using nothing, what is in its main hand. (So a
+// trident that takes somebody along puts no shield down, whatever that one has in its hand by now.)
+float Game::disables_blocking(u32 row) const {
+    if (row < players_.size()) {
+        const Player& p = players_[row];
+        const u32 held = p.menu.inv.selected, with = UNLIKELY(spinning(row)) ? p.spin.at : held;
+        const u32 active = p.use.remaining > 0 && p.use.hand != 0 ? static_cast<u32>(inv::kOffhand) : held;
+        if (p.spectator() || with != active) return 0.0f;  // (getActiveItem: nothing, of a spectator)
+    } else if (constexpr u8 kOther = entity::living_flag::kUsingItem | entity::living_flag::kOffHand;
+               (ents_.living_flags[row] & kOther) == kOther) {
+        return 0.0f;
+    }
+    return item::weapon_of(weapon_of(row)).disables_blocking;
 }
 
 // EnchantmentHelper.isImmuneToDamage: an enchantment of what it holds or wears, in the slot the

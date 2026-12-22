@@ -569,14 +569,8 @@ void Game::post_attack_effects(entity::Handle victim, const DamageSource& source
             // "new MobEffectInstance(effect, duration, amplifier)": clamped to what an instance holds.
             add_effect(row, {ticks, static_cast<u8>(given), static_cast<u8>(std::min(amplifier, 255))});
         }
-        // SummonEntityEffect of lightning, and what is heard of it (channeling): where who was hit stands, if a trident that was
-        // thrown hit it.
-        if (const u32 row = ents_.resolve(victim); UNLIKELY(thundering()) && row != kNone) {
-            const entity::Cold* cold = ents_.cold(row);
-            const double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
-            channeling_strikes(stack, source.direct, source.cause, at, proto::gen::physics::kEntity[ents_.type[row]].sound_source,
-                               cold && (cold->bits & entity::cold::kSilent));
-        }
+        // (SummonEntityEffect of lightning, channeling's, asks for a trident that was thrown: Game::trident_hit_entity runs it,
+        // which knows where whom it hit was if that is gone by now.)
         // ExplodeEffect (wind burst): for a dealer that has come down so far and neither flies nor glides
         // (EntityFlagsPredicate.isFlying is both), a burst of wind where the affected stands - it hurts nothing
         // and breaks nothing, and throws what is about, the dealer first of all, by the enchantment's level.

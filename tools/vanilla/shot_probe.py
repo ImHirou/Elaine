@@ -751,15 +751,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("...it is in it", run=16, drawn=True)
     step("B goes there, and has it", lambda: b.move(dz=2.0), ticks=4, drawn=True)
     step("...a little on", lambda: b.move(dz=2.0), ticks=6, drawn=True)
-    step("one use before its end: not held up", {0: lambda: (b.move(dz=-2.0), b.give(36, "kTrident", 1, {"kDamage": varint(249)})), 1: lambda: b.move(dz=-2.0),
+    step("B has one with loyalty", lambda: (b.move(dz=-2.0), b.give(36, "kTrident", 1, ench(loyalty=2))), ticks=10)
+    step("...thrown at the wall: how hard it is drawn back, and that it shines", {0: b.use, 26: let_go}, ticks=32, drawn=True)
+    step("...it is back", run=50, drawn=True)
+    step("one use before its end: not held up", {0: lambda: (b.move(dz=-2.0), b.give(36, "kTrident", 1, {"kDamage": varint(249)})),
                                                  3: b.use, 28: let_go}, ticks=32)
     # Riptide: how fast it takes B along is what A is told (set_entity_motion), and that it spins.
-    step("riptide on dry ground: not held up", {0: lambda: b.give(36, "kTrident", 1, ench(riptide=1)), 3: b.use, 28: let_go}, ticks=32)
+    back = lambda: b.move(dx=home[0] - b.pos[0], dy=home[1] - b.pos[1], dz=home[2] - b.pos[2])      # noqa: E731
+    step("riptide on dry ground: not held up", {0: lambda: (back(), b.give(36, "kTrident", 1, ench(riptide=1))), 3: b.use, 28: let_go}, ticks=32)
     for level in (1, 2, 3):
         step(f"riptide {level} in water, B looking east and up", {
-            0: lambda: (put(0, 0, 0, "water"), b.give(36, "kTrident", 1, ench(riptide=level)), b.look(EAST, -20.0)), 5: b.use, 31: let_go}, ticks=60)
+            # (B back where it stood: the one before has lifted it out of the water, to a server that is told nothing by its client.)
+            0: lambda: (back(), put(0, 0, 0, "water"), b.give(36, "kTrident", 1, ench(riptide=level)), b.look(EAST, -20.0)), 5: b.use, 31: let_go},
+             ticks=60)
     step("...into a pig: B is thrown back", {
-        0: lambda: (summon("pig", 1.5, 1, 0, strong + ",NoGravity:1b"), b.look(EAST, 0.0)), 25: b.use, 51: let_go}, ticks=60)
+        0: lambda: (back(), summon("pig", 1.5, 1, 0, strong + ",NoGravity:1b"), b.look(EAST, 0.0)), 25: b.use, 51: let_go}, ticks=60)
     step("all of it is taken away", lambda: (
         clear(), put(0, 0, 0, "air"), b.give(36, None), lock.console(f"fill {block(-1, 0, 6)} {block(1, 3, 6)} minecraft:air"),
         lock.console("difficulty normal"), lock.console(f"gamemode creative {name_b}")), ticks=10, run=2)
@@ -885,6 +891,11 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     happened.append((name, f"{names.get(eid, eid)} {seen.entity_log[-1][2]}"))
                 elif st["part"] == "trident" and names[eid] == "B" and name == "set_entity_motion":
                     happened.append((name, f"B {seen.entity_log[-1][2]}"))
+                elif st["part"] == "trident" and names[eid].startswith("trident") and name == "set_entity_data":
+                    # (How hard it is drawn back and that it shines: with it as it appears, and again as news.)
+                    told = {k: v for k, v in seen.entity_log[-1][2].items() if k in mc.TRIDENT_DATA.values()}
+                    if told:
+                        happened.append((name, f"{names[eid]} {_data(told)}"))
                 elif st["part"] == "trident" and names[eid] == "B" and name == "set_entity_data":     # (it holds one up; it spins)
                     told = {k: v for k, v in seen.entity_log[-1][2].items() if k in (mc.DATA["kLivingEntityFlags"], mc.DATA["kPose"])}
                     if told:

@@ -190,8 +190,12 @@ void Game::tick_spin(u32 pi) {
 
 // ThrownTrident.tick, before AbstractArrow's: one that has lain in the ground for more than four ticks has done its damage; one
 // with loyalty that has is drawn back to its owner - whom it finds through every wall, heard as it sets out -, but where that one
-// is dead or a spectator it falls as the item it is, if it may be taken. (An owner that is not here - gone, in another dimension
-// - is waited for: it lies where it is, and one that was on its way flies on as it was.)
+// is dead or a spectator it falls as the item it is, if it may be taken. Nobody's - whose owner is in no level - lies where it
+// is, and one that was on its way flies on as it was.
+//
+// NOT vanilla's: so does one whose owner is in another dimension. There "getOwner()" finds it (Level.getEntityInAnyDimension),
+// and the trident flies towards the coordinates its owner has in that other level; here no game knows where another's players are
+// (Roster), and it waits.
 void Game::tick_trident(u32 slot, u32 row) {
     Shot& s = shots_[slot];
     phys::Body& body = movers_[slot].body;
@@ -237,7 +241,7 @@ void Game::tick_trident(u32 slot, u32 row) {
 // ---------------------------------------------------------------------------- what it hit
 
 // ThrownTrident.onHitEntity: eight points, and what its enchantments add (impaling) - by who threw it, or by itself -, and what
-// they do to whom it hurt (fire aspect, channeling: post_attack_effects). It has hit then, whether or not that did anything, and
+// they do to whom it hurt (fire aspect: post_attack_effects; channeling). It has hit then, whether or not that did anything, and
 // falls down before it - but through an enderman, who was not there any more.
 bool Game::trident_hit_entity(u32 slot, entity::Handle target, const double[3]) {
     u32 row = ents_.by_slot(slot);
@@ -251,16 +255,26 @@ bool Game::trident_hit_entity(u32 slot, entity::Handle target, const double[3]) 
     const item::Hit who{ents_.type[victim], owner == kNone ? ents_.type[row] : ents_.type[owner], ents_.type[row]};
     const float damage = item::enchanted_damage(weapon, who, kDamage);
     shots_[slot].dealt_damage = true;
+    // Where lightning would strike it - "victim.position()", which what the hit removed (an armor stand, an end crystal) still
+    // has: so it is asked before the hit, and again of what is there behind it -, and as what that is heard. (A part of a dragon
+    // is an entity of its own: Entity.getSoundSource, NEUTRAL, and never silent.)
+    double at[3];
+    const auto look = [&](u32 of) {
+        at[0] = ents_.x[of], at[1] = ents_.y[of], at[2] = ents_.z[of];
+        if (LIKELY(part == kNone)) return;
+        const world::Aabb box = dragon_part_box(of, part);
+        at[0] = (box.min[0] + box.max[0]) / 2.0, at[1] = box.min[1], at[2] = (box.min[2] + box.max[2]) / 2.0;
+    };
+    look(victim);
+    const u32 heard_as = part == kNone ? u32{gp::kEntity[ents_.type[victim]].sound_source} : u32{cb::Sound::kSourceNeutral};
+    const entity::Cold* const its = ents_.cold(victim);
+    const bool silent = part == kNone && its && (its->bits & entity::cold::kSilent);
     const bool hurt = hurt_part(victim, part, source, damage);
     if (hurt) {
-        if (LIKELY(part == kNone)) {
-            post_attack_effects(target, source, &weapon);
-        } else if (const u32 dragon = ents_.resolve(target); dragon != kNone) {
-            // (Of what is done to a part of a dragon one thing alone is seen: the lightning that strikes it.)
-            const world::Aabb box = dragon_part_box(dragon, part);
-            const double at[3] = {(box.min[0] + box.max[0]) / 2.0, box.min[1], (box.min[2] + box.max[2]) / 2.0};
-            channeling_strikes(weapon, slot, source.cause, at, gp::kEntity[ents_.type[dragon]].sound_source, false);
-        }
+        // (Of what is done to a part of a dragon one thing alone is seen: the lightning that strikes it.)
+        if (LIKELY(part == kNone)) post_attack_effects(target, source, &weapon);
+        if (const u32 now = ents_.resolve(target); now != kNone) look(now);
+        channeling_strikes(weapon, slot, source.cause, at, heard_as, silent);
         // "if (entity instanceof LivingEntity mob) { doKnockback(mob, damageSource); doPostHurtEffects(mob); }"
         if (const u32 now = ents_.resolve(target); part == kNone && now != kNone && is_shot(slot) && living(now))
             shot_knocks(slot, now, shot_owner(slot));
