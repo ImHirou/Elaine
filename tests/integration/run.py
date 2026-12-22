@@ -245,6 +245,30 @@ def accept_teleport(c: Client, tp: dict):
     c.send("accept_teleportation", varint(tp["id"]) + struct.pack(">dddff", *now))
 
 
+def answer_fruit(c: Client, r) -> dict:
+    """accept_teleport() of the player_position that a chorus fruit sends its eater - and again, if it is told a second time.
+    ServerPlayer.teleportTo says nothing of the new place to the connection (resetPosition). So the answer is held against where
+    the tick began in which it was eaten, and further from there than ten blocks - one fruit in thirty-five, on flat ground -
+    nobody is believed ("moved too quickly!"): it is put there once more, from where it is by then. Returns the first."""
+    first = None
+    while r is not None:
+        tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+              "rot": (r.f32(), r.f32()), "relative": r.i32()}
+        r.done()
+        assert first is None or (tp["pos"], tp["relative"]) == (first["pos"], 0), (first, tp)
+        first = first or tp
+        accept_teleport(c, tp)
+        c.send("ping_request", struct.pack(">q", 0xF2017))
+        r = None
+        while (got := c.recv())[0] != "pong_response":
+            if got[0] == "keep_alive":
+                c.send("keep_alive", got[1].take(8))
+                continue
+            assert got[0] == "player_position" and r is None, got[0]
+            r = got[1]
+    return first
+
+
 def spawn_told(r) -> tuple:
     """set_default_spawn_position (LevelData.RespawnData): the dimension, the block, the yaw, the pitch."""
     told = (r.str(), mc.unpack_block_pos(r.u64()), r.f32(), r.f32())
@@ -8937,8 +8961,10 @@ def who_stands_on_air_is_told_what_is_there(srv: Server):
     says(8.5, -60.0, 10.5, 1)
     assert a.told_again == [], a.told_again
     # Twenty blocks up, over the corner of four, she says that she stands: on a sign on a wall, which holds nobody, and on air
-    # three times.
-    says(9.0, -40.0, 9.0, 0)
+    # three times. (A teleport leaves what her last move ended on, and so does the first tick behind it, in which she has yet to
+    # begin to fall.)
+    run_command(a, "tp @s 9.0 -40.0 9.0")
+    settle(a)
     shown = len(a.block_entity_data)
     says(9.0, -40.0, 9.0, 1)
     under = [(8, -41, 8), (9, -41, 8), (8, -41, 9), (9, -41, 9)]
@@ -8948,12 +8974,13 @@ def who_stands_on_air_is_told_what_is_there(srv: Server):
     assert pos == under[0] and "here" in mc.snbt(tag), (pos, kind, tag)
     # Again at once: not before two hundred ticks are over. By then she stands on a shulker's shell, where she may stay.
     says(9.0, -40.0, 9.0, 1)
-    says(12.5, -59.0, 12.5, 1)
+    run_command(a, "tp @s 12.5 -59.0 12.5")
     settle(a, ticks=200)
     says(12.5, -59.0, 12.5, 1)
     assert len(a.told_again) == 4, a.told_again
     # In the middle of a block of air it is that one, and told at once.
-    says(14.5, -40.0, 12.5, 0)
+    run_command(a, "tp @s 14.5 -40.0 12.5")
+    settle(a)
     says(14.5, -40.0, 12.5, 1)
     assert a.told_again[4:] == [((14, -41, 12), AIR)], a.told_again
 
@@ -12892,7 +12919,7 @@ def a_spear(srv: Server):
     use(b, 1, 0.0, down)
     collect(b)
     hold(b, 1)
-    b.send("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 20.0, bob_at[2], 0))
+    b.send("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 9.0, bob_at[2], 0))
     settle(a, b, ticks=30)
     assert b.slots[6] == (I["kElytra"], 1, {}), b.slots[6]
     stab()
@@ -13880,17 +13907,15 @@ def a_player_eats(srv: Server):
             break
     moved = [r for name, r in seen if name == "player_position"]
     assert len(moved) == 1 and finished() == 4, [name for name, _r in seen]
-    r = moved[0]
-    tid, x, y, z = r.varint(), r.f64(), r.f64(), r.f64()
-    assert (x, y, z) != (bx, by, bz) and abs(x - bx) <= 8 and abs(z - bz) <= 8 and abs(y - by) <= 8, (x, y, z)
-    # Turned as he is and going as he goes: "Relative.union(Relative.DELTA, Relative.ROTATION)", 480 and 24.
-    turned = (r.f64(), r.f64(), r.f64(), r.f32(), r.f32(), r.i32())
-    assert turned == (0.0, 0.0, 0.0, 0.0, 0.0, 504), turned
     # He ate it in a tick of his own, which ends with him where it began (tickPlayer: absSnapTo(firstGoodX, ...)): there he is
     # seen until he has answered, and then where the fruit has taken him.
     settle(a, b, ticks=3)
     assert all(abs(p - q) < 1e-3 for p, q in zip(a.entities[idb].pos, (bx, by, bz))), a.entities[idb].pos
-    b.send("accept_teleportation", varint(tid) + struct.pack(">dddff", x, y, z, 0.0, 0.0))
+    told = answer_fruit(b, moved[0])
+    x, y, z = told["pos"]
+    assert (x, y, z) != (bx, by, bz) and abs(x - bx) <= 8 and abs(z - bz) <= 8 and abs(y - by) <= 8, (x, y, z)
+    # Turned as he is and going as he goes: "Relative.union(Relative.DELTA, Relative.ROTATION)", 480 and 24.
+    assert (told["delta"], told["rot"], told["relative"]) == ((0.0, 0.0, 0.0), (0.0, 0.0), 504), told
     eat()                                                               # (at once: long before the second is over)
     settle(a, b)
     assert all(abs(p - q) < 1e-3 for p, q in zip(a.entities[idb].pos, (x, y, z))), (a.entities[idb].pos, (x, y, z))
@@ -13899,9 +13924,9 @@ def a_player_eats(srv: Server):
     assert using() & 1 == 0, "on its cooldown: not begun"
     # ItemCooldowns.tick is the end of Player.tick, so the tick he ate it in is the first of the twenty: its end is told
     # nineteen later, and read a round after that. (No round is less than a tick. The one that brought the fruit's teleport was
-    # one tick behind it at the least, and seven have gone since.)
+    # one tick behind it at the least, and eight have gone since.)
     rounds = until(lambda: len(b.cooldowns) == 2, ticks=60)
-    assert b.cooldowns[1] == ("minecraft:chorus_fruit", 0) and rounds <= 12, rounds
+    assert b.cooldowns[1] == ("minecraft:chorus_fruit", 0) and rounds <= 11, rounds
     pace(TICK_RATE)
     # ---- a creative player eats whatever it likes, and has as much as before
     a.ignore |= {"player_abilities", "game_event", "player_info_update"}
@@ -13940,14 +13965,11 @@ def a_fruit_ends_what_threw_its_eater(srv: Server):
                 b.send("keep_alive", got[1].take(8))
                 continue
             assert got[0] == "player_position" and moved is None, got[0]
-            r = got[1]
-            moved = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
-                     "rot": (r.f32(), r.f32()), "relative": r.i32()}
+            moved = got[1]
         if moved:
             break
     assert moved, "it took him nowhere"
-    accept_teleport(b, moved)
-    x, _, z = moved["pos"]      # (over the flat ground, by less than a block)
+    x, _, z = answer_fruit(b, moved)["pos"]     # (over the flat ground, by less than a block)
     b.send("move_player_pos", struct.pack(">dddB", x, bob_at[1] + 8.0, z, 0))
     settle(a, b, ticks=2)
     assert b.health == 20.0, b.health

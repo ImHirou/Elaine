@@ -490,7 +490,7 @@ class Client:
         # is about: such an update of a block that this client has already is kept here, ((x, y, z), state) in the order
         # it came, and handed to nobody. (Nor is this so of a probe's client.)
         self.told_again: list[tuple] = []
-        self.feet = None                       # where it last said that it is, or was put
+        self._stood = None                     # where it last said that it is, or was put
         self._under: dict[tuple, int] = {}     # the blocks under that, as it said that it stands -> the pings sent by then
         self._pings = self._pongs = 0
         self._blocks: dict[tuple, dict] = {}   # block_at(): chunk -> {(x, y, z): state}, as it was told since it has it
@@ -649,8 +649,8 @@ class Client:
         if name == "ping_request":
             self._pings += 1
         elif name in MOVES:
-            if payload[-1] & 1 and self.feet:
-                x, y, z = self.feet            # (as wide as it stands: 0.6f)
+            if payload[-1] & 1 and self._stood:
+                x, y, z = self._stood          # (as wide as it stands: 0.6f)
                 for px in (x - 0.30000001192092896, x + 0.30000001192092896):
                     for pz in (z - 0.30000001192092896, z + 0.30000001192092896):
                         self._under[(int(px // 1), int((y - 9.999999747378752e-06) // 1), int(pz // 1))] = self._pings
@@ -660,7 +660,7 @@ class Client:
             self._stands_at(struct.unpack(">ddd", payload[-32:-8]))
 
     def _stands_at(self, place: tuple) -> None:
-        self.feet = place if all(abs(v) < 3.2e7 for v in place) else None      # (what is no number is no place)
+        self._stood = place if all(abs(v) < 3.2e7 for v in place) else None      # (what is no number is no place)
 
     def _told_again(self, name: str, r: Reader) -> bool:
         """What a block update says is noted (block_at). True: of a block under the feet of who has just said that it stands
@@ -839,7 +839,7 @@ class Client:
             self._blocks.clear()
             self._block_news.clear()
             self._under.clear()
-            self.feet = None
+            self._stood = None
             self.chunk_center = None
             self._batch = None
             self.chunk_log.append(("respawn",))

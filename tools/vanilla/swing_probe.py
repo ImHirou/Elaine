@@ -1050,7 +1050,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 rows.append((name, f"{r.str()} for {r.varint()}"))
             elif name == "player_position":     # (where a fruit takes it is drawn: which parts are offsets to its client is not)
                 r.take(r.remaining() - 4)
-                rows.append((name, f"relative {r.i32():#x}"))
+                # (...and one that is taken further than ten blocks, one in thirty-five, is told a second time, with none: its
+                # answer is held against where the tick began in which it ate - "moved too quickly!".)
+                if flags := r.i32():
+                    rows.append((name, f"relative {flags:#x}"))
             elif name == "block_changed_ack":
                 rows.append((name, str(r.varint())))
             elif name == "container_set_slot":
