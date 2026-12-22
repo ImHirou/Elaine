@@ -18150,10 +18150,11 @@ def the_world_is_kept():
         # The time went on from where it was: the overworld's clock stands where it was stopped,
         # the end's and the world's own ticks run on from what they had come to.
         # (The end's clock is counted by the end's game, which paces itself: it is where the world's ticks are
-        # give or take the loops one of the two threads was behind the other just then - not begun anew.)
+        # give or take the loops one of the two threads was behind the other just then, or has lost since - which a busy
+        # machine makes any number, thirty-one once -, and not begun anew: it would be behind by all there were before.)
         now, clocks = a.time_log[0]
         assert clocks[OVERWORLD] == (5000, 0.0, 0.0) and clocks[THE_END][1:] == (0.0, 1.0), (now, clocks)
-        assert abs(clocks[THE_END][0] - (now + the_ends)) <= 20, (now, the_ends, clocks)
+        assert abs(clocks[THE_END][0] - (now + the_ends)) < ticks_before / 2, (now, the_ends, ticks_before, clocks)
         assert ticks_before <= now <= ticks_before + 400, (ticks_before, now)
         assert sorted(os.listdir(os.path.join(world, "playerstate"))) == sorted(player_file(n) for n in ("Alice", "Bob"))
         # ...and a world is one server's: a second one on it does not start.
