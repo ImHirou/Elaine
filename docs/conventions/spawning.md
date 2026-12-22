@@ -178,10 +178,20 @@ is young or not, all of it; spiders on hard share an effect). Of a herd each beh
 before that, the first too, and a frog is drawn like any other and never young for it. Null for a mob that is made alone
 (`/summon`, an egg).
 
+**A body without a mind is finished too**, where its class has something to say of it: a zombie villager and a drowned as any zombie
+is (`finalize_zombie_body`: `finalize_monster`'s draws, one for one - young, armed, a leader -; what only a mind would do is kept for
+it, `CanBreakDoors` in `Cold::unread`). What a villager and a zombie villager are is settled before that (`finalize_villager_kind`,
+`VillagerDataHolder`): the kind of the biome they stand in (`gen::mobs::kVillagerOf`), once - unless an egg's component or a tag has
+said it, or they were ever saved (`Cold::villager_settled`). Until then one is what its class makes it: of the plains, a zombie
+villager with a trade of its own drawing, and nobody is told. Whoever changes what one is does it by `Cold::be_villager`, which knows
+what a client is not told.
+
 ## Left out
 
 - **A structure's own list in a chunk nobody can say it of**: one imported before the boxes were read (an import is made once), and
-  one whose start stands in a vanilla chunk that is missing. The biome's list holds there. Where two structures with lists for one
+  one whose start stands in a vanilla chunk that is missing. The biome's list holds there. (The first keeps its vanilla `structures`
+  tag, `Chunk::keep`, but that has the pieces only of what begins in the chunk; of all else that reaches into it, the name of the
+  chunk where it begins, which whoever reads this one does not have.) Where two structures with lists for one
   category overlap, the first in the registry's order answers; vanilla's order is where the JVM put them, another each time it runs.
 - **`spawn_costs`** (`PotentialCalculator`): only two biomes of the nether have them; the generator stops if a
   biome of another kind does.
@@ -221,6 +231,9 @@ before that, the first too, and a frog is drawn like any other and never young f
   peaceful game does not make. `who_a_chunk_came_with_is_made_by_the_rules`: tags written into a chunk's file by hand - a player's, of
   which nobody is made, a rider's and its mount's, in peace and not. What `finalizeSpawn` makes of each kind: `StructureMobs.*` (`tests/unit/structure_mobs_test.cpp`). On both
   servers: `tools/vanilla/structure_probe.py people <exe>`.
+- `a_villager_is_of_its_biomes_kind`, in a flat desert: a villager and a zombie villager of an egg, of a bare `/summon`, of a tag that
+  says nothing of it, killed and cured. `a_zombie_without_a_mind_is_made_as_any_other`: two hundred and forty of each body by eggs, on
+  hard in an old world - what is drawn of them, and what the egg's tag says over it.
 - `a_zombified_piglin_comes_out_of_a_nether_portal`: when one does, when none does, and that it does not go back in.
 - `a_spawner_spawns` (run.py) and `tools/vanilla/block_probe.py`, section `spawners` (`compare.py block_probe -k
   spawners`): spawners whose mob is put where its tag says - the dark of a box, the light, peace, grass and stone, a

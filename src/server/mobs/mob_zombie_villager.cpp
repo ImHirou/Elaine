@@ -6,6 +6,8 @@
 //   villager's), ZombieVillager (mobInteract, startConverting, tick, getConversionProgress, finishConversion; add /
 //   readAdditionalSaveData: ConversionTime, ConversionPlayer, and Zombie's IsBaby), Villager.onReputationEventFrom, of
 //   ZOMBIE_VILLAGER_CURED
+//   VillagerDataHolder (finalizeVillagerType: of which kind either is, by its biome - VillagerType.byBiome), ZombieVillager.
+//   initializeZombieVillagerData; Zombie.finalizeSpawn and Drowned.finalizeSpawn, of a zombie that has no mind here
 // How the one becomes the other is Mob.convertTo's, whatever the mob (Game::convert_mob, server/mobs/mob_animals.cpp).
 //
 // The other killedEntity there are: Entity's ("return true"), Creeper's (Game::killed_entity, server/mobs/mob_monsters.cpp) and
@@ -17,8 +19,8 @@
 // where nobody sees it again.
 #include <algorithm>
 
+#include "entity/variants.hpp"
 #include "server/game.hpp"
-
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_EFFECTS_HPP
@@ -60,15 +62,30 @@ bool trades_nothing(const entity::Cold& was) {
            !doc.root().get("Offers");
 }
 
-// What the one hands the other of what both save under the same names - what it is, its trades, what it has heard of whom, its
-// experience - as entity::Cold::unread keeps it. `cured_by`: the player it owes its life to.
-void hand_over(const entity::Cold& was, const Uuid* cured_by, nbt::Writer& w) {
-    w.begin_compound("VillagerData");  // VillagerData.CODEC
-    w.put_string("type", gen::villager_type::kNames[was.villager_type]);
-    w.put_string("profession", gen::villager_profession::kNames[was.villager_profession]);
-    w.put_int("level", std::max(was.villager_level, 1));
+// Whether what a body keeps unread (entity::Cold::unread) says yes to a key.
+bool keeps_yes(const entity::Cold& c, std::string_view key) {
+    nbt::Doc doc;
+    return !c.unread.empty() && doc.parse(c.unread, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
+           bool_or(doc.root(), key, false);
+}
+
+// ...and that from now on it says this, beside whatever else it does.
+void keep_flag(entity::Cold& c, std::string_view key, bool value) {
+    base::ByteBuf kept;
+    nbt::Writer w(kept);
+    w.root(nbt::kCompound);
+    nbt::Doc doc;
+    if (!c.unread.empty() && doc.parse(c.unread, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
+        for (const nbt::Tag e : doc.root().entries())
+            if (e.name() != key) w.put_raw(e.name(), e.type, e.bytes());
+    w.put_byte(key, value);
     w.end_compound();
-    w.put_byte("VillagerDataFinalized", 1);
+    c.unread.assign(kept.data, kept.data + kept.len);
+}
+
+// What the one hands the other of what both save under the same names and nothing here reads - its trades, what it has heard of
+// whom, its experience - as entity::Cold::unread keeps it. `cured_by`: the player it owes its life to.
+void hand_over(const entity::Cold& was, const Uuid* cured_by, nbt::Writer& w) {
     nbt::Doc doc;
     nbt::Tag own;
     if (!was.unread.empty() && doc.parse(was.unread, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) own = doc.root();
@@ -133,16 +150,11 @@ bool Game::zombie_killed(u32 zombie, u32 row) {
     SpawnGroup group;
     group.kind = SpawnGroup::kZombie;
     finalize_spawn(slot, &group, SpawnReason::kConversion);
-    const float special = special_multiplier(block_position(ents_, ents_.by_slot(slot)));
-    bool breaks_doors = random_float() < special * 0.1f;
-    halloween_head(slot);
-    zombie_attributes(ents_.by_slot(slot), special, SpawnReason::kConversion);
-    breaks_doors |=
-        ents_.attrs.has_modifier(slot, attr::kSpawnReinforcements, "minecraft:leader_zombie_bonus");  // (a leader does)
+    // "setVillagerData(villager.getVillagerData())", behind that: it is what it was, whatever its biome would have it be.
     const u32 made = ents_.by_slot(slot);
     entity::Cold& c = ents_.make_cold(made);
-    c.villager_type = was.villager_type, c.villager_profession = was.villager_profession;
-    c.villager_level = std::max(was.villager_level, 1);
+    c.be_villager(entity_type::kZombieVillager, was.villager_type, was.villager_profession, was.villager_level);
+    const bool breaks_doors = keeps_yes(c, "CanBreakDoors");
     base::ByteBuf kept;
     nbt::Writer w(kept);
     w.root(nbt::kCompound);
@@ -248,13 +260,12 @@ bool Game::finish_curing(u32 row, const Curing& how) {
             if (ents_.uuid[pi] == how.starter) return true;
         return false;
     };
+    // "villager.setVillagerDataFinalized(getVillagerDataFinalized()); villager.setVillagerData(getVillagerData())": one that was
+    // never told what it is, is of its biome's kind in the end (finalizeSpawn, below).
     u32 made = ents_.by_slot(slot);
     entity::Cold& c = ents_.make_cold(made);
-    c.villager_type = was.villager_type, c.villager_profession = was.villager_profession, c.villager_level = was.villager_level;
-    // (One that is what a client makes a villager as is not told of: read_entity_tag.)
-    if (c.villager_type == gen::villager_type::kPlains && c.villager_profession == gen::villager_profession::kNone &&
-        c.villager_level == 1)
-        c.villager_level = 0;
+    c.be_villager(entity_type::kVillager, was.villager_type, was.villager_profession, was.villager_level);
+    c.villager_settled = was.villager_settled;
     if (c.villager_level) ents_.dirty[made] |= 1u << ed::villager::kVillagerData;
     base::ByteBuf kept;
     nbt::Writer w(kept);
@@ -265,24 +276,96 @@ bool Game::finish_curing(u32 row, const Curing& how) {
     // (Villager's constructor: "setCanPickUpLoot(true)" - and preserveCanPickUpLoot is not asked for. Which hand it uses is drawn
     // anew.)
     c.bits = static_cast<u16>((c.bits | cold::kPickUpLoot) & ~cold::kLeftHanded);
-    // "villager.finalizeSpawn(level, ..., CONVERSION, null)": of its class nothing is left to settle, and Mob's draws.
+    // "villager.finalizeSpawn(level, ..., CONVERSION, null)"
     finalize_spawn(slot, nullptr, SpawnReason::kConversion);
     if ((made = ents_.by_slot(slot)) != kNone) add_effect(made, entity::Effect{200, static_cast<u8>(fx::kNausea), 0});
     if (!quiet) level_event(kZombieConverted, at, 0);
     return true;
 }
 
+// ---------------------------------------------------------------------------- what one is made as
+
+// ZombieVillager.initializeZombieVillagerData: of any trade there is, by a draw of its own - which nobody is told of: a client
+// draws another for the one it makes.
+void Game::draw_trade(u32 row) {
+    ents_.make_cold(row).villager_profession = static_cast<u8>(random_int(gen::villager_profession::kCount));
+}
+
+// VillagerDataHolder.finalizeVillagerType, the first thing in the finalizeSpawn of either: one of which nothing said what it is,
+// is of the kind the biome has it stands in.
+void Game::finalize_villager_kind(u32 row) {
+    if (const entity::Cold* c = ents_.cold(row); c && c->villager_settled) return;
+    const BlockPos at = block_position(ents_, row);
+    const u32 biome = biome_at(at.x, at.y, at.z);
+    settle_villager(row, biome < std::size(mobs::kVillagerOf) ? mobs::kVillagerOf[biome] : entity::kPlainsVillager);
+}
+
+// "setVillagerData(getVillagerData().withType(...)); setVillagerDataFinalized(true)" - its biome's, or the one its egg names
+// (applyImplicitComponent: VILLAGER_VARIANT). One that is of that kind already is what it was, and nobody is told.
+void Game::settle_villager(u32 row, u32 kind) {
+    const u32 type = ents_.type[row];
+    entity::Cold& c = ents_.make_cold(row);
+    c.villager_settled = true;
+    if (kind == c.villager_type) return;
+    c.be_villager(type, static_cast<u8>(kind), c.villager_profession, c.villager_level);
+    ents_.dirty[row] |= 1u << entity::villager_data_of(type);
+}
+
+// Zombie.finalizeSpawn behind Mob's, of one that has no mind here, a zombie villager or a drowned: what Game::finalize_monster
+// does of one that thinks, draw for draw. `group`, `reason`: as there.
+void Game::finalize_zombie_body(u32 slot, SpawnGroup& group, SpawnReason reason) {
+    const auto row = [&] { return ents_.by_slot(slot); };
+    const float special = special_multiplier(block_position(ents_, row()));
+    const bool becomes = reason == SpawnReason::kConversion;
+    if (!becomes && random_float() < 0.55f * special) ents_.make_cold(row()).bits |= cold::kPickUpLoot;
+    if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kZombie, group.baby = random_float() < 0.05f;
+    if (group.kind == SpawnGroup::kZombie && group.baby) {
+        set_baby_zombie(row(), true);
+        if (!(static_cast<double>(random_float()) < 0.05)) (void)random_float();  // (the jockey that is not made)
+    }
+    if (random_float() < special * 0.1f) set_can_break_doors(row(), true);
+    if (!becomes &&
+        (!populate_equipment(slot, mobs::kClassZombie, special) || !enchant_spawn_equipment(slot, mobs::kClassZombie, special)))
+        return;
+    if (!halloween_head(slot)) return;
+    zombie_attributes(row(), special, reason);
+    // Drowned.finalizeSpawn, behind Zombie's: "if (getItemBySlot(OFFHAND).isEmpty() && random.nextFloat() < 0.03f)" a nautilus
+    // shell in its other hand, which it is sure to leave (setGuaranteedDrop). (That it comes riding is for one that comes by
+    // itself, which none does yet, and for a ruin's: worldgen/mobs.cpp.)
+    if (ents_.type[row()] != entity_type::kDrowned || !equipment(row(), item::equip::kOffhand).empty() ||
+        !(random_float() < 0.03f))
+        return;
+    set_mob_item(row(), item::equip::kOffhand, ItemStack(gen::item::kNautilusShell, 1));
+    if (row() != kNone) ents_.make_cold(row()).drop_chance[item::equip::kOffhand] = 2.0f;
+}
+
+// Zombie.setCanBreakDoors, of a body: it goes through none, and that it would is kept for the day it does.
+void Game::body_breaks_doors(u32 row, bool on) {
+    if (entity::is_zombie_body(ents_.type[row])) keep_flag(ents_.make_cold(row), "CanBreakDoors", on);
+}
+
 // ---------------------------------------------------------------------------- its tag
+
+// Villager, ZombieVillager.addAdditionalSaveData: "store("VillagerData", VillagerData.CODEC, getVillagerData());
+// putBoolean("VillagerDataFinalized", getVillagerDataFinalized())", each of every one.
+void Game::write_villager_tag(u32 row, nbt::Writer& w) const {
+    if (LIKELY(entity::villager_data_of(ents_.type[row]) == entity::kNoData)) return;
+    const entity::Cold as_made;
+    const entity::Cold& c = ents_.cold(row) ? *ents_.cold(row) : as_made;
+    w.begin_compound("VillagerData");
+    w.put_string("type", gen::villager_type::kNames[c.villager_type]);
+    w.put_string("profession", gen::villager_profession::kNames[c.villager_profession]);
+    w.put_int("level", std::max(c.villager_level, 1));
+    w.end_compound();
+    w.put_byte("VillagerDataFinalized", c.villager_settled);
+}
 
 // Zombie.readAdditionalSaveData, of what has no mind to read it (a drowned too: entity::is_zombie_body): "setBaby(
 // input.getBooleanOr("IsBaby", false))"; and ZombieVillager's behind it: "conversionTime = input.getIntOr("ConversionTime", -1);
 // if (conversionTime != -1) startConverting(input.read("ConversionPlayer", ...), conversionTime)". (What a zombie villager is,
 // its trades and the rest are entity::Cold's: server/save/entity_tags.cpp.)
 void Game::zombie_body_loaded(u32 row, bool baby, i32 time, const Uuid* starter) {
-    if (baby) {
-        ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBabyZombie);  // (set anew: the speed goes with it)
-        set_baby_zombie(row, true);
-    }
+    baby_zombie_loaded(row, baby);
     if (time != -1) start_curing(row, starter, time);
 }
 

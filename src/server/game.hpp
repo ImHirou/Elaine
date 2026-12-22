@@ -1018,8 +1018,11 @@ class Game {
     };
     // tick_order_ holds entity slots; the top bits say what is at rest, so that a pass over the
     // list does not have to look anything up to skip it. (kNone, a hole, has them all.)
-    // (A living entity at rest that has a mind still thinks: kAsleepThinks - Game::think_at_rest.)
-    static constexpr u32 kAsleep = 1u << 31, kAsleepItem = 1u << 30, kAsleepThinks = 1u << 29, kSlotMask = kAsleepThinks - 1;
+    // (A living entity at rest that has a mind still thinks: kAsleepThinks - Game::think_at_rest. One that has none here and
+    // that the sun burns is asked about the sun, and about nothing else: kAsleepBurns - Game::burn_at_rest.)
+    static constexpr u32 kAsleep = 1u << 31, kAsleepItem = 1u << 30, kAsleepThinks = 1u << 29, kAsleepBurns = 1u << 28,
+                         kSlotMask = kAsleepBurns - 1;
+    static_assert(entity::kMaxEntities <= kSlotMask);
     // An item entity without a stack (/summon item): its first tick discards it.
     static constexpr u8 kMoverEmptyItem = 0xFF;
     void start_ticking(u32 slot, u8 mover);
@@ -1262,12 +1265,14 @@ class Game {
     bool mob_before(u32 slot, u32& row, ai::Mind& mind);
     bool mob_after(u32 slot, u32 row, ai::Mind& mind, bool picks);
     void burn_undead(u32 row);
+    void burn_at_rest(u32 slot);
     void finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason);
     // What a mob is made holding and wearing (server/mobs/equipment.cpp): Mob.populateDefaultEquipmentSlots and its
     // classes', populateDefaultEquipmentEnchantments, the pumpkin of Halloween - by slot (an item that is set may
     // have a skeleton reassess its weapon); false: the mob is gone.
-    bool populate_equipment(u32 slot, const ai::Mind& mind, float special);
-    bool enchant_spawn_equipment(u32 slot, const ai::Mind& mind, float special);
+    // `classes`: those of its type (Mob::classes) - of a zombie without a mind kClassZombie.
+    bool populate_equipment(u32 slot, u64 classes, float special);
+    bool enchant_spawn_equipment(u32 slot, u64 classes, float special);
     bool halloween_head(u32 slot);
     void look_at_the_date();  // halloween_, from the clock
     void zombie_attributes(u32 row, float special, SpawnReason reason);
@@ -1295,6 +1300,7 @@ class Game {
     static constexpr i32 baby_start_age(u32 type) { return type == proto::gen::entity_type::kSniffer ? -48000 : -24000; }
     PoseSize long_jump_size(u32 row) const;  // Entity.getDimensions(Pose.LONG_JUMPING), whatever its pose is now
     void set_baby_zombie(u32 row, bool baby);
+    void baby_zombie_loaded(u32 row, bool baby);
     bool creeper_tick(u32 slot, u32 row, ai::Mind& mind);
     void explode_creeper(u32 slot);
     void creeper_fell(u32 row, double distance);
@@ -1325,6 +1331,13 @@ class Game {
     bool finish_curing(u32 row, const Curing& how);
     void zombie_body_loaded(u32 row, bool baby, i32 time, const Uuid* starter);
     void write_zombie_body_tag(u32 row, nbt::Writer& w, bool all) const;
+    void finalize_zombie_body(u32 slot, SpawnGroup& group, SpawnReason reason);
+    // ...and what a villager and a zombie villager are (VillagerDataHolder)
+    void draw_trade(u32 row);
+    void finalize_villager_kind(u32 row);
+    void settle_villager(u32 row, u32 kind);
+    void body_breaks_doors(u32 row, bool on);
+    void write_villager_tag(u32 row, nbt::Writer& w) const;
     // ---- a door a mob breaks down (server/mobs/goals_doors.cpp)
     void set_can_break_doors(u32 row, bool on);
     bool mob_swinging(u32 row) const;
@@ -2010,6 +2023,7 @@ class Game {
         bool cannot_be_hunted = false;
         bool has_love_cause = false, has_egg_time = false;
         bool no_variant = false, no_sound = false;  // its registry has none of what the tag names: what the entity is, it stays
+        bool no_trade = false;                      // a zombie villager, and not said what one: its trade stays too
         Uuid love_cause{};
         std::vector<TagAttribute> attributes;  // `attributes`
         std::vector<entity::Active> effects;   // `active_effects`

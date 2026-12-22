@@ -136,12 +136,7 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
     ai::Mind* m = mind_of(slot);
     if (!m) return;
     if (is_a(*m, mobs::kClassZombie)) {
-        if (tag.monster & cold::kBabyZombie) {
-            ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBabyZombie);  // (set anew: the speed goes with it)
-            set_baby_zombie(row, true);
-        } else if (ents_.attrs.has_modifier(slot, attr::kMovementSpeed, kBabySpeed)) {
-            set_baby_zombie(row, false);  // (finalizeSpawn made a baby, and a spawn egg's tag says that it is none)
-        }
+        baby_zombie_loaded(row, (tag.monster & cold::kBabyZombie) != 0);
         set_can_break_doors(row, (tag.monster & cold::kBreaksDoors) != 0);
         // ConversionTracker.readAdditionalSaveData: "afflictionTime = getIntOr(afflictionTimeTag, 0); conversionTime =
         // getIntOr(conversionTimeTag, -1); if (conversionTime != -1) startConversion(conversionTime); else
@@ -282,7 +277,7 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
 
 // Mob.burnUndead: under the sun (isSunBurnTick: while monsters burn, in light over a half, by a draw that the
 // light makes likelier, dry, with the sky over its eyes) it is set alight for eight seconds - unless something
-// is on its head, which wears for it one time in two. (Of a body without a mind too: tick_living.)
+// is on its head, which wears for it one time in two. (Of a body without a mind too: tick_living, burn_at_rest.)
 void Game::burn_undead(u32 row) {
     if (dead_or_dying(row) || !monsters_burn()) return;
     const float br = brightness_of(row);
@@ -324,6 +319,17 @@ void Game::set_baby_zombie(u32 row, bool baby) {
             at.add_modifier(s, attr::kMovementSpeed, entity::make_modifier(kBabySpeed, 0.5, attr::kAddMultipliedBase), false);
     });
     wake(ents_.slot[row]);
+}
+
+// Zombie.readAdditionalSaveData: "setBaby(input.getBooleanOr("IsBaby", false))" - of one that has a mind and one that has none,
+// whose entity::Cold is by now what the tag said.
+void Game::baby_zombie_loaded(u32 row, bool baby) {
+    if (baby) {
+        ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBabyZombie);  // (set anew: the speed goes with it)
+        set_baby_zombie(row, true);
+    } else if (ents_.attrs.has_modifier(ents_.slot[row], attr::kMovementSpeed, kBabySpeed)) {
+        set_baby_zombie(row, false);  // (finalizeSpawn made a baby, and a spawn egg's tag says that it is none)
+    }
 }
 
 // Zombie.handleAttributes(difficultyModifier, spawnReason): a chance of reinforcements of its own, a little weight,
@@ -369,7 +375,9 @@ void Game::zombie_attributes(u32 row, float special, SpawnReason reason) {
 void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
     const u32 slot = ents_.slot[row];
     ai::Mind* m = mind_of(slot);
+    if (!m && entity::is_zombie_body(ents_.type[row])) return finalize_zombie_body(slot, group, reason);
     if (!m || !is_a(*m, mobs::kClassMonster)) return;
+    const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[m->type]].classes;
     const BlockPos at{floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row])};
     const float special = special_multiplier(at);
     if (is_a(*m, mobs::kClassZombie)) {
@@ -388,7 +396,7 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
         // populateDefaultEquipmentEnchantments(level, random, difficulty); }" - the class's (a zombified piglin's is
         // its golden weapon alone), then the pumpkin of Halloween, then handleAttributes (server/mobs/equipment.cpp).
         if (reason != SpawnReason::kConversion &&
-            (!populate_equipment(slot, *m, special) || !enchant_spawn_equipment(slot, *m, special)))
+            (!populate_equipment(slot, classes, special) || !enchant_spawn_equipment(slot, classes, special)))
             return;
         if (!halloween_head(slot) || (row = ents_.by_slot(slot)) == kNone) return;
         zombie_attributes(row, special, reason);
@@ -411,7 +419,7 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
         // nothing: server/mobs/equipment.cpp), then "reassessWeaponGoal()", "setCanPickUpLoot(random.nextFloat() <
         // 0.55f * ...)" and the pumpkin of Halloween.
         const bool wither = is_a(*m, mobs::kClassWitherSkeleton);
-        if (!populate_equipment(slot, *m, special) || !enchant_spawn_equipment(slot, *m, special)) return;
+        if (!populate_equipment(slot, classes, special) || !enchant_spawn_equipment(slot, classes, special)) return;
         if ((row = ents_.by_slot(slot)) == kNone) return;
         reassess_weapon(row);
         if ((row = ents_.by_slot(slot)) == kNone) return;
@@ -447,7 +455,7 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
         // Vindicator.finalizeSpawn, behind Raider's (Game::finalize_raider) and Mob's: "getNavigation().setCanOpenDoors(true);
         // populateDefaultEquipmentSlots(random, difficulty); populateDefaultEquipmentEnchantments(level, random, difficulty)".
         m->nav.can_open_doors = true;
-        if (populate_equipment(slot, *m, special)) enchant_spawn_equipment(slot, *m, special);
+        if (populate_equipment(slot, classes, special)) enchant_spawn_equipment(slot, classes, special);
     }
 }
 

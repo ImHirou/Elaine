@@ -24,6 +24,7 @@
 #include <bit>
 #include <utility>
 
+#include "entity/variants.hpp"
 #include "item/combat.hpp"
 #include "item/tool.hpp"
 #include "proto/identifier.hpp"
@@ -173,6 +174,7 @@ void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
     SpawnGroup alone;  // "groupData == null": the first of its group, or the only one
     if (!group) group = &alone;
     // (The finalizeSpawn of its class - a variant, a sheep's colour, the young of a herd - before Mob's.)
+    if (UNLIKELY(entity::villager_data_of(ents_.type[row]) != entity::kNoData)) finalize_villager_kind(row);
     finalize_animal(row, *group);
     finalize_raider(row);  // (...and Raider's and PatrollingMonster's: whether it leads - server/mobs/mob_vindicator.cpp)
     change_attribute(row, attr::kFollowRange, [](entity::Attributes& at, u32 s) { at.give_spawn_bonus(s); });

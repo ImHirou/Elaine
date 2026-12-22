@@ -193,6 +193,8 @@ constexpr bool is_camel(u32 type) {
 namespace goat {
 inline constexpr u8 kScreaming = 1, kNoLeftHorn = 2, kNoRightHorn = 4;
 }  // namespace goat
+// VillagerData.DEFAULT_TYPE by its id (gen::villager_type::kPlains: server/save/entity_tags.cpp holds the two together).
+inline constexpr u8 kPlainsVillager = 2;
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply). No int: a tag's `Air`
 // may be any of those.
 inline constexpr i64 kFullAir = INT64_MIN;
@@ -261,13 +263,24 @@ struct Cold {
     // was deflected): what it speeds up by a tick, and what its viewers are told behind its velocity.
     double power = 0.1;
     // Villager.DATA_VILLAGER_DATA and ZombieVillager's (VillagerData): of which kind it is (villager_type), of which trade
-    // (villager_profession), and how far in it. Level 0: nothing was said, and it is as its kind is made.
-    u8 villager_type = 0, villager_profession = 0;
+    // (villager_profession), and how far in it. Level 0: it is what it was made as - of the plains, with no trade, or a zombie
+    // villager with one that was drawn -, on the first level, and nobody is told: a client makes one as that by itself, but for
+    // the trade. `villager_settled`: VillagerDataFinalized - its biome makes it another kind no more.
+    u8 villager_type = kPlainsVillager, villager_profession = 0;
+    bool villager_settled = false;
     i32 villager_level = 0;
     i32 horse_variant = 0;  // Horse.DATA_ID_TYPE_VARIANT: its coat, and its markings << 8
     // What its class saves of it and nothing here reads yet - a villager's trades, what a piglin remembers -: a compound, type
     // and payload, of those entries of the tag it was made of (server/save/entity_tags.cpp: kUnread). Empty: none.
     std::vector<u8> unread;
+
+    // setVillagerData, of a villager or a zombie villager (`type`): from now on it is this. (Of a villager that is what a client
+    // makes one as nobody is told; of a zombie villager that was given a trade everybody is.)
+    void be_villager(u32 type, u8 kind, u8 trade, i32 level) {
+        villager_type = kind, villager_profession = trade, villager_level = level > 1 ? level : 1;
+        if (type == proto::gen::entity_type::kVillager && kind == kPlainsVillager && trade == 0 && villager_level == 1)
+            villager_level = 0;
+    }
 };
 
 class Store {
