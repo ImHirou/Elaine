@@ -12,7 +12,7 @@
 //
 // What is NOT here: what its tick does on the server - the raiders within 48 blocks that it makes glow, though one of
 // them thinks by now (a vindicator), and the villagers that hear it (HEARD_BELL_TIME), of whom none does (its shaking is
-// the client's to show); the statistic of a bell rung; game events.
+// the client's to show); the statistic of a bell rung.
 #include "server/game.hpp"
 #include "server/redstone/redstone.hpp"
 

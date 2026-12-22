@@ -9,8 +9,7 @@
 // and IsInWaterSensor, by which its activities know which of them is theirs. Who else does any of this has the row
 // (gen_brains.BEHAVIORS): what is a frog's alone is server/mobs/mob_frog.cpp.
 //
-// What is NOT here: GoalUtils.isRestricted of getTargetSwimPos (no mob that is built has a home to keep to), and the
-// game event of what is laid (nothing listens).
+// What is NOT here: GoalUtils.isRestricted of getTargetSwimPos (no mob that is built has a home to keep to).
 #include <cmath>
 
 #include "server/mobs/behaviors.hpp"
