@@ -338,7 +338,7 @@ void Game::run() {
         // TickRateManager.tick, the first thing of tickServer: a `/tick freeze` among this tick's
         // packets holds this tick already, one from the console (below) the next. What a frozen
         // game leaves out is what ServerLevel.tick and Level.tickBlockEntities ask runsNormally()
-        // for; a player is no frozen entity (isEntityFrozen), and nothing rides one here.
+        // for; a player is no frozen entity (isEntityFrozen), nor is what one rides (tick_steered_frozen).
         rate_.tick();
         const bool runs = rate_.runs_normally();
         tick_clocks(runs);  // MinecraftServer.tickChildren: the clocks, then (every 20th tick) the time to everyone
@@ -381,6 +381,8 @@ void Game::run() {
             // an entity has had.
             ++entity_tick_;
             entities_ticked_ = false;
+        } else {
+            tick_steered_frozen();
         }
         move_ns += base::now_ns() - t_entities;
         tick_mining();  // ServerPlayer.tick begins with its game mode's tick - in a game that stands too
@@ -1465,6 +1467,7 @@ void Game::remove_player(u32 pi) {
 // every table: whoever saw it is told that its entity is gone, its view is given up. The store fills the
 // row with its last player, as we do with ours.
 void Game::drop_player_row(u32 pi) {
+    unride(pi, true);
     const bool had_view = senders_[pi].has_view;
     const i32 view_x = pcx_[pi], view_z = pcz_[pi], view = pview_[pi];
     if (had_view) move_simulation(true, pcx_[pi], pcz_[pi], false, 0, 0);  // DistanceManager.removePlayer
@@ -1908,10 +1911,7 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         }
         case sbid::kPlayerInput: {
             const auto in = sb::PlayerInput::decode(rd);
-            if (rd.done() && client_loaded(p)) {
-                acted(pi);
-                on_player_input(pi, in.flags);  // server/riding.cpp
-            }
+            if (rd.done()) on_player_input(pi, in.flags);  // server/riding.cpp
             break;
         }
         case sbid::kMoveVehicle: {

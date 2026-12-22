@@ -9,7 +9,7 @@ something that may be ridden. Vanilla's side is `Entity.startRiding` ... `positi
 | What | Where |
 |---|---|
 | The relation: `vehicle`, `passengers` in vanilla's order | `entity::Riding`, `ents_.riding` (`src/entity/riding.hpp`), by slot: a record for who rides or is ridden, nothing for anybody else |
-| The one test everybody else pays | `flag::kMounted` of a row (`ents_.mounted(row)`): it sits on something, or something sits on it. A pass over all of them asks `ents_.riding.none()` once |
+| The one test everybody else pays | `flag::kMounted` of a row (`ents_.mounted(row)`): it sits on something, or something sits on it. The pass over the entities asks `ents_.riding.none()` ahead of it - of each, for a boat may take somebody in within the pass |
 | Places, room, who steers, where one gets off, what a tag says of riding | `gen::riding::kRows[type]` (`gen_riding.py`), from the jar's `EntityAttachments` and the classes that override something. A class that says anything new stops the generator |
 | The arithmetic: a point turned and scaled, a camel's back, the way out | `src/phys/riding.*`, pure |
 | On, off, sit, steer, tick, packets | `src/server/riding.cpp` |
@@ -28,6 +28,9 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
 - `stop_riding(row)` is `Entity.stopRiding`: the relation ends first, then who lives is put where the vehicle says
   (`dismount_location`). `eject_passengers(row)`: the last first. `unride(row)`: what `setRemoved` does, called by `remove_entity`
   for whatever is removed; `leaves` where riders go with it (a chunk, a dimension).
+- `remove_entity(slot, leaves)`: whoever takes something out with its chunk or for another dimension says so. Else a boat or a cart spills
+  what it holds; either way screens that show it close (`hold_gone`), and `boat_gone`, `horse_gone` ... have only their own records to drop.
+- `removed_` is the slot of what is going, for as long as that takes: who gets off it is put beside where it was, not where it lets off.
 - Behind either of them ask for rows again (`by_slot`): what follows from a dismount may make or remove an entity.
 - A player that gets on is put in front, unless a player sits there already. The first passenger steers.
 - `Entity.boardingCooldown` is a short list (`boarding_`), not a field of everybody.
@@ -36,11 +39,18 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
 
 `ServerLevel.tick`: a vehicle, then its passengers, depth first, each behind the one it sits on - inside our pass over the movers:
 
-1. A rider's own place in `tick_order_` does what comes before a tick (despawning, is its chunk ticking) and is passed by.
+1. A rider's own place in `tick_order_` does what comes before a tick (despawning) and is passed by.
 2. A vehicle's place runs its tick (`tick_living`, `tick_boat`, `tick_minecart` ...), then `tick_passengers(slot)`.
 3. `ride_tick` is `Entity.rideTick`: velocity nought, its whole tick, then `position_rider` if it still sits there; no fall distance.
    A player's: shift held (`wantsToStopRiding`) gets it off.
 4. Who is mounted, or is a vehicle, never rests: `sleep` refuses it, `start_riding` wakes both.
+5. `Entity.tickCount` is counted by the pass (`Mover::born`), and a rider has its tick apart from its place there: the place takes one off,
+   `tick_out_of_turn` puts it on. A rider whose tick does not come (its chunk or its vehicle's does not tick) waits in all it counts
+   (`rider_waits`). Whatever ticks an entity from anywhere but the pass goes through `tick_out_of_turn`.
+6. What nothing moves here (`kMoverNone`) has no place in the pass: who sits on it is ticked behind all the others (`still_mounts_`).
+7. In a game that stands (`/tick freeze`) what a player sits on ticks all the same, with everybody on it (`tick_steered_frozen`).
+
+Not as vanilla has it: who gets off because it is under water does so behind its tick, not in the middle of it (`leave_underwater`).
 
 A tick function of a vehicle therefore does **not** touch its riders, but where vanilla's own tick does (a boat that has been under
 water for sixty ticks: `eject_passengers`). It moves itself; the core moves who sits on it.
@@ -65,7 +75,9 @@ saddled (or holds the item on a stick), else a mob that rides in front of a mob.
 
 - `player_input`: `Player::input` has all of its keys (`sb::PlayerInput::k*`), `shift` the one everybody asked for before.
 - `move_vehicle`: `on_move_vehicle` holds it to what it may be and moves the vehicle for everybody (a boat's fall: `boat_moved`), or
-  sends it back (`cb::MoveVehicle`). `paddle_boat`: `boat_paddles`. `player_command`: `on_riding_command` - a jump begins or ends
+  sends it back (`cb::MoveVehicle`). It is listened to only of what that player steered as its last tick ended (`Player::steers`). The
+  way it went is left in the vehicle's `Body` (`moves`, `last[0]`; two packets in a tick are one way), for the blocks on it, which the
+  vehicle's tick asks; `Kind::steered` is what makes `phys::move` leave the ground and the fall to `steered_moved`. `paddle_boat`: `boat_paddles`. `player_command`: `on_riding_command` - a jump begins or ends
   (`horse_jump`, `mount_jump`), the inventory of what one sits on (`open_hold`, `open_horse_inventory`).
 - A rider's own movement packets turn it and nothing else.
 
@@ -78,9 +90,10 @@ client is sent `set_passengers` by `start_riding` and `stop_riding`.
 
 ## Whom it touches
 
-Who sits on the same thing (`same_vehicle(a, b)`) is not pushed, not hit by what the other shoots, no wall to it. A rider is not pushed at
-all, nor is what carries it - but a boat and a cart push and are pushed: `push_by(who, by)` is `who.push(by)` of its class (`boat_pushed`,
-`cart_pushed`), `pushable(row)` `isPushable` of its class. Boats and carts are in the push grid, with what lives: a search of it that wants
+Who sits on the same thing (`same_vehicle(a, b)`) is not pushed, not hit by what the other shoots, no wall to it. What carries somebody is
+not pushed (`!isVehicle()`). A rider is, and pushes, but has none of it: its next tick begins with no velocity. It crams nobody. A boat and
+a cart push and are pushed whoever sits in them: `push_by(who, by)` is `who.push(by)` of its class (`boat_pushed`,
+`cart_pushed`; `push_apart` of none's own), `pushable(row)` `isPushable` of its class. Boats and carts are in the push grid, with what lives: a search of it that wants
 the living asks `living(row)`. `pushables_in(box, but, slots)` is `getEntities(but, box, pushableBy(but))`. A boat and a cart are stopped by
 whoever can be pushed (`canVehicleCollide`), which `walls_in` knows of them by who moves: give `phys_world` the slot of the one that does.
 

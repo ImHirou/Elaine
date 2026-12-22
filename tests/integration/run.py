@@ -4355,9 +4355,11 @@ AIR = 0
 INPUT_SHIFT = 0x20   # player_input: the sneak key
 
 
-def collect(c: Client, ticks: int = 3) -> dict:
+def collect(c: Client, ticks: int = 3, teleports: list | None = None) -> dict:
     """Let `ticks` server ticks pass and return the block changes they brought: {pos: state}.
-    (Menus, entities, sounds, block events and explosions go into the client's model as always.)"""
+    (Menus, entities, sounds, block events and explosions go into the client's model as always.)
+    `teleports`: a list, of who is about to be put somewhere - it gets on something, or off: each player_position is answered
+    (accept_teleport) and put there. Without one none is expected."""
     out = {}
     for i in range(ticks):
         token = 0xB10C00 + i
@@ -4374,6 +4376,12 @@ def collect(c: Client, ticks: int = 3) -> dict:
                 out.update(mc.parse_section_blocks_update(r))
             elif name == "keep_alive":       # a scenario that watches a furnace outlasts the 15 seconds
                 c.send("keep_alive", r.take(8))
+            elif name == "player_position" and teleports is not None:
+                tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                      "rot": (r.f32(), r.f32()), "relative": r.i32()}
+                r.done()
+                teleports.append(tp)
+                accept_teleport(c, tp)
             else:
                 assert name in ("block_changed_ack", "light_update", "player_info_update"), f"unexpected {name}"
     return out
@@ -32395,7 +32403,7 @@ def a_boat_takes_in_what_comes_near(srv: Server):
     """The end of AbstractBoat.tick: what lives, is narrower than the boat and stands within a fifth of a block of its side gets in,
     while there is room - and though the boat has long been at rest -, an animal of two lying across it, to the one side or the
     other by its id; whoever has no room is pushed off. A squid gets into none, an iron golem is too wide, and where a player
-    sits in front nobody gets in by itself."""
+    sits in front nobody gets in by itself; a player that gets in where a cow sits is in front of it."""
     a = wet_start(srv)
     y = -60
     boat = lambda tag: a.entities[ids[tag]]     # noqa: E731
@@ -32428,9 +32436,16 @@ def a_boat_takes_in_what_comes_near(srv: Server):
     _mob(a, "kIronGolem", f"summon iron_golem {beside(1.4, 0.125)} {y} 2.5 {{{NO_SPEED},OnGround:1b}}")
     run_command(a, f"tp @s 10.5 {y} 20.5")
     assert len(_board(a, ids["hers"])) == 1 and boat("hers").passengers == [a.entity_id]
-    _mob(a, "kCow", f"summon cow {beside(0.9, 0.125)} {y} 20.5 {{{NO_SPEED},OnGround:1b}}")
-    step_game(a, 5)
+    waits = _mob(a, "kCow", f"summon cow {beside(0.9, 0.125)} {y} 20.5 {{{NO_SPEED},OnGround:1b}}")
+    step_game(a, 1)
     assert [boat(tag).passengers for tag in ("squid", "golem", "hers")] == [[], [], [a.entity_id]]
+    # She gets out, and it gets in as soon as it is beside the boat; when she comes back she is in front of it (Entity.addPassenger).
+    _sneak(a, True)
+    _sneak(a, False)
+    run_command(a, f"tp {_by_uuid(waits)} {beside(0.9, 0.125)} {y} 20.5")
+    step_game(a, 1)
+    assert boat("hers").passengers == [waits.id], boat("hers").passengers
+    assert len(_board(a, ids["hers"])) == 1 and boat("hers").passengers == [a.entity_id, waits.id] and a.rides() == ids["hers"]
 
     # Two boats that are in one another come apart.
     run_command(a, "kill @e[type=!player]")

@@ -63,6 +63,7 @@ u32 Game::add_cloud(Uuid uuid, double x, double y, double z, float yaw, float pi
 
 // Entity.discard.
 void Game::remove_cloud(u32 slot) {
+    unride(ents_.by_slot(slot));
     DCHECK(is_cloud(slot));
     const u32 at = cloud_of_slot_[slot];
     if (at + 1 != clouds_.size()) {

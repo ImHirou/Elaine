@@ -290,7 +290,7 @@ bool Game::boat_meets(u32 slot) {
             !(gr::kRows[ents_.type[who]].flags & gr::kBoardsNoBoat))
             start_riding(who, row);  // (whether it may or not: one that got out a moment ago is not pushed either)
         else
-            boat_pushed(row, who);
+            push_by(row, who);
     }
     return true;
 }
@@ -307,21 +307,6 @@ bool Game::boat_stirs(u32 slot) {
 }
 
 // ---------------------------------------------------------------------------- pushed
-
-// Entity.push(Entity), as "who.push(by)", of no class's own: both are thrown apart, but whoever carries somebody.
-void Game::push_apart(u32 who, u32 by) {
-    if (same_vehicle(who, by)) return;
-    const auto no_physics = [&](u32 row) {  // "if (!entity.noPhysics && !this.noPhysics)"
-        const u32 slot = ents_.slot[row];
-        return slot < movers_.size() && (movers_[slot].body.no_physics || movers_[slot].kind == gp::kMoverDragon);
-    };
-    if (UNLIKELY(no_physics(who) || no_physics(by))) return;
-    const double a[3] = {ents_.x[who], ents_.y[who], ents_.z[who]}, b[3] = {ents_.x[by], ents_.y[by], ents_.z[by]};
-    double xa, za;
-    if (!phys::push_impulse(a, b, xa, za)) return;
-    if (!is_vehicle(who) && pushable(who)) push(who, -xa, 0.0, -za);
-    if (!is_vehicle(by) && pushable(by)) push(by, xa, 0.0, za);
-}
 
 // AbstractBoat.push: another boat, but one that is all over it; and anything else only where it stands no higher than the boat's
 // floor - what is on it, or falls into it, does not shove it about.
