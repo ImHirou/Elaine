@@ -713,7 +713,7 @@ def walks() -> list[dict]:
     # another off lava than on it, which is the game's to set.)
     add("walk: a strider, flat", mob="strider")
     add("walk: a strider over lava", ((5, -2, -1), (9, -1, SIZE), "lava"), mob="strider")
-    add("walk: a strider over lava, askew", ((4, -2, -1), (8, -1, SIZE), "lava"), start=(2, 0, 3), goal=(10, 0, 10), mob="strider")
+    add("walk: a strider over lava, askew", ((4, -2, -1), (8, -1, SIZE), "lava"), start=(2, 0, 3), goal=(9, 0, 9), mob="strider")
     add("walk: a strider and a step out of lava", ((3, -2, -1), (8, -1, SIZE), "lava"), across(9, 0, 0, "stone"), start=(1, 0, 8), mob="strider")
     return out
 

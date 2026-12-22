@@ -323,7 +323,7 @@ NEVER_MOVES = {"Shulker"}
 # stands in holds lava it travels as in the air (LivingEntity.shouldTravelInFluid), and in lava it does not fall
 # (Strider.checkFallDamage: "if (isInLava()) resetFallDistance(); else super.checkFallDamage(...)"). phys::Kind::lava_walker. What
 # keeps it up in lava that is deeper is the tail of its tick (Strider.floatStrider: server/mobs/mob_strider.cpp). Its walks on
-# lava and off it are compared tick by tick (mob_probe.py, the part `strider`).
+# lava and off it are compared tick by tick (mob_probe.py -k walk -k strider, mount_probe.py -k lava).
 LAVA_WALKERS = {"Strider"}
 # ...and the one whose own way is a line at the head of its travel, which is ported with its mind (gen_mobs.PORTED_MOBS:
 # Camel). Camel.travel: "if (refuseToMove() && onGround()) { setDeltaMovement(getDeltaMovement().multiply(0.0, 1.0, 0.0));

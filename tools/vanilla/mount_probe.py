@@ -15,7 +15,7 @@ of a step once it has come to rest, and nothing is counted; what is counted is o
   lava      a strider with no speed of its own, and so none of its mind's: let fall onto lava, thrown along it, off it onto stone,
             let go deep in it, in lava that flows, under a roof of lava - where it is and how fast, tick by tick, as `/data get
             entity` shows it (the shortest decimals that name the doubles: the state bit for bit), what it is hurt by, whether it
-            shivers and how fast it could go. (Its way to lava and over it by itself: mob_probe.py, -k strider.)
+            shivers and how fast it could go. (Its way over lava by itself: mob_probe.py -k walk -k paths -k strider.)
   jockeys   four hundred and eighty striders as /summon makes them: how many have a zombified piglin on them, how many a young
             one, and what one of each has on, holds and is saved with.
   pig       clicks on a pig: bare, saddled, by who sneaks, by who holds a carrot; who is told that B sits on it and where that puts
