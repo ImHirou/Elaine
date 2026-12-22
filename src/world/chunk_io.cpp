@@ -139,7 +139,7 @@ void part_made_entities(Chunk& c, ChunkArena& arena, ChunkGenerator& gen) {
     }
     if (!in.ok || in.p != in.end || made.len == 0) return;
     base::ByteBuf finalized;
-    gen.finalize_entities(c.x, c.z, {made.data, made.len}, finalized);
+    gen.finalize_entities(c, {made.data, made.len}, finalized);
     const std::span<const u8> records = copy_into(arena, {finalized.data, finalized.len});
     c.made_entities = {static_cast<u32>(records.size()), const_cast<u8*>(records.data())};
     c.keep = {};
@@ -334,8 +334,6 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
             const std::span<const u8> made = copy_into(out.arena, in.bytes());
             if (!made_entities_valid(made)) return fail("entities to be made that are none");
             if (terrain) c.made_entities = {static_cast<u32>(made.size()), const_cast<u8*>(made.data())};
-        } else if (terrain && in.ok && c.keep.len) {
-            part_made_entities(c, out.arena, gen);
         }
         if (boxes) {  // (...and the boxes)
             const std::span<const u8> held = copy_into(out.arena, in.bytes());
@@ -355,6 +353,8 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
             c.structure_boxes = {static_cast<u32>(held.size()), const_cast<u8*>(held.data())};
             c.boxes_known = c.dirty = true;
         }
+        // (Behind that: what a cat is that lives in a hut goes by where the hut is.)
+        if (version <= kVersionWithoutMadeEntities && terrain && c.keep.len) part_made_entities(c, out.arena, gen);
     }
     if (!out.unmade) out.traits = derive(c, l);
     return true;

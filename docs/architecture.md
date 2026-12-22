@@ -4402,7 +4402,9 @@ here that several tasks read at once, which is why nothing changes it once it is
 it is counted on the tick thread (`Square::pins` for the tasks that are out, `wanters` for the
 nodes that are wanted and have it around them), and a square nobody holds is kept, counted and
 thrown away with the chunks. A per-thread cache inside the generator would have needed none of
-this - and would have had every worker assemble the same village.
+this - and would have had every worker assemble the same village. (One reader has such a cache all
+the same: an old chunk that is told its structures' boxes as it is read. "What comes by itself in a
+structure", below, says why.)
 
 **What a piece remembers.** In vanilla a piece of a structure is one object for all the chunks
 it stands in, and placing it changes it: the first chunk a temple is placed in finds the height
@@ -4700,6 +4702,15 @@ have lists of mobs of their own, and what is asked of them is only where they ar
 itself, eight bytes each - nothing is looked up in another chunk, and a chunk that has none, as most, costs an attempt one test. They
 are a function of the seed like the blocks, so a world that was made before chunks kept them is told them by its generator, chunk by
 chunk as they are read; what a vanilla world says of its own is read when it is imported.
+
+That reading asks for squares of starts outside the pipeline, and each worker keeps the last sixty-four it made for it
+(`BoxedSquares`, generator.cpp), by seed, preset and set of structures. So a square is made once a worker, not once - which is what the
+pipeline's own squares are there to avoid. Three things make it right here: a chunk asks once in its life, for the answer goes into its
+file; that it has to ask is known only when its bytes have been read, so to wait for a square that another task makes it would have to
+go to a worker twice, and every chunk of an old world with it; and such a square is cheap beside one of the pipeline's, for of its 256
+chunks only the one or two are worked out in which one of the six structures may start. How many are kept matters more than who keeps
+them: by calculation a flight at a view of thirty-two chunks over 9,384 old ones is over 68 squares, of which three workers that keep
+eight each make 8,403, and with thirty-two 204. Sixty-four leaves room for more players, and for two dimensions at once.
 
 **Held to a server.** `compare.py structure_probe` holds all of it to a vanilla server: every start as the tag a chunk saves,
 every list of references, the entities by kind and place, and the blocks of every chunk the server saved before it was a chunk

@@ -103,11 +103,10 @@ void read_anger(nbt::Tag tag, Tag& out) {
 // reads (26.3: addAdditionalSaveData of each, and of what is between it and Mob or AgeableMob). It is kept with the entity
 // as the tag said it (entity::Cold::unread), so that a village that stands today has its trades on the day there are minds
 // to trade with: whoever gets one reads its keys itself, and leaves this list.
-constexpr std::string_view kVillagerKeys[] = {
-    "VillagerData", "VillagerDataFinalized", "Offers",          "Inventory",     "FoodLevel", "Gossips",
-    "Xp",           "LastRestock",           "LastGossipDecay", "RestocksToday", "Brain"};
-constexpr std::string_view kZombieVillagerKeys[] = {
-    "VillagerData", "VillagerDataFinalized", "Offers", "Gossips", "Xp", "CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
+constexpr std::string_view kVillagerKeys[] = {"Offers",      "Inventory",       "FoodLevel",     "Gossips", "Xp",
+                                              "LastRestock", "LastGossipDecay", "RestocksToday", "Brain"};
+constexpr std::string_view kZombieVillagerKeys[] = {"Offers",        "Gossips",     "Xp",
+                                                    "CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
 constexpr std::string_view kDrownedKeys[] = {"CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
 constexpr std::string_view kCatKeys[] = {"Owner", "Sitting", "CollarColor"};
 constexpr std::string_view kNautilusKeys[] = {"Owner", "Sitting", "Brain"};
@@ -343,18 +342,24 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     // Villager, ZombieVillager.readAdditionalSaveData: "input.read("VillagerData", VillagerData.CODEC)" - {type, profession,
     // level}, each "orElse" what one is made with: plains, none, 1. (A zombie villager is made of any trade, by each client for
-    // itself: so what a tag says of one is always told. Its record's constructor: "Math.max(1, level)".)
+    // itself: so what a tag says of one is always told. Its record's constructor: "Math.max(1, level)".) What is said is not
+    // settled by its biome any more ("if (input.getBooleanOr("VillagerDataFinalized", false) || villagerData.isPresent())
+    // setVillagerDataFinalized(true)"). A zombie villager of which that is not said keeps the trade it was made with - where it
+    // is said to be settled, and not as what, vanilla draws it another and tells of it: which here is the one it has, and told.
+    static_assert(entity::kPlainsVillager == gen::villager_type::kPlains && gen::villager_profession::kNone == 0);
+    if (entity::villager_data_of(type) != entity::kNoData)
+        c.villager_settled = tag.get("VillagerData").type == nbt::kCompound || bool_or(tag, "VillagerDataFinalized", false);
     if (const nbt::Tag data = tag.get("VillagerData");
         data.type == nbt::kCompound && entity::villager_data_of(type) != entity::kNoData) {
         const u8 kind = named_entry(data, "type", gen::villager_type::kNames, true);
         const u8 trade = named_entry(data, "profession", gen::villager_profession::kNames, true);
-        c.villager_type = kind ? static_cast<u8>(kind - 1) : static_cast<u8>(gen::villager_type::kPlains);
-        c.villager_profession = trade ? static_cast<u8>(trade - 1) : static_cast<u8>(gen::villager_profession::kNone);
         const nbt::Tag level = data.get("level");
-        c.villager_level = level.numeric() ? std::max(level.as_int(), 1) : 1;
-        if (type == entity_type::kVillager && c.villager_type == gen::villager_type::kPlains &&
-            c.villager_profession == gen::villager_profession::kNone && c.villager_level == 1)
-            c.villager_level = 0;
+        c.be_villager(type, kind ? static_cast<u8>(kind - 1) : static_cast<u8>(gen::villager_type::kPlains),
+                      trade ? static_cast<u8>(trade - 1) : static_cast<u8>(gen::villager_profession::kNone),
+                      level.numeric() ? level.as_int() : 1);
+    } else if (type == entity_type::kZombieVillager) {
+        out.no_trade = true;
+        if (c.villager_settled) c.villager_level = 1;
     }
     // (What a body does something about: server/mobs/mob_zombie_villager.cpp.)
     if (entity::is_zombie_body(type) && flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
@@ -533,7 +538,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                    c.horse || c.temper || c.last_pose_tick || (husk && out.in_love != 0) ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance) || c.has_taker;
-    if (c.villager_level || c.horse_variant || !c.unread.empty()) out.has_cold = true;
+    if (c.villager_level || c.villager_settled || c.horse_variant || !c.unread.empty()) out.has_cold = true;
     return true;
 }
 
@@ -640,6 +645,10 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     };
     // "activeEffects.clear()", then each of them put.
     const bool affected = !effects.empty() || ents_.effects.any(slot);
+    if (UNLIKELY(t.no_trade)) {
+        if (!ents_.cold(row)) draw_trade(row);  // (from a chunk whose bytes say nothing of it: Game::summon draws it else)
+        t.cold.villager_profession = ents_.cold(row)->villager_profession;
+    }
     if (!t.has_cold && !healthy && !ents_.cold(row)) {
         if (affected) load_effects(row, std::move(effects));
         of_its_class();
@@ -838,6 +847,12 @@ bool Game::load_over(u32 slot, nbt::Tag over, std::string& why) {
     }
     EntityTag read;
     if (!read_entity_tag(type, tag, read, why)) return false;
+    // (Of a zombie villager that is what it was made as nobody is told, and that it was saved and loaded in between changes
+    // nothing: the data that is set is the data it has.)
+    if (const entity::Cold* had = ents_.cold(row); had && !had->villager_level && read.cold.villager_level == 1 &&
+                                                   read.cold.villager_type == had->villager_type &&
+                                                   read.cold.villager_profession == had->villager_profession)
+        read.cold.villager_level = 0;
     double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
     if (!place_in_tag(tag, at)) {
         why = "Entities that are nowhere";
@@ -877,6 +892,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     write_zombie_body_tag(row, w, false);
+    write_villager_tag(row, w);
     write_hurt_by(row, w);
     if (const u32 slot = ents_.slot[row]; is_shot(slot) && shots_[slot].glow != kSpectralDuration)
         w.put_int("Duration", shots_[slot].glow);

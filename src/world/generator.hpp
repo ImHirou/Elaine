@@ -46,8 +46,9 @@ class ChunkGenerator {
     virtual void decorate(GenChunk* const* /*area*/, i32 /*x0*/, i32 /*z0*/, u32 /*pass*/, const GenAround& /*around*/) {}
     // The entities a chunk was made with by a server that did not know yet what vanilla makes of a mob as it spawns
     // (world/chunk_io.hpp, a version before 5): `records` as GenChunk::entities has them, and to `out` the same, each as it
-    // would be made now. A generator that makes none leaves them as they are.
-    virtual void finalize_entities(i32 /*cx*/, i32 /*cz*/, std::span<const u8> records, base::ByteBuf& out) {
+    // would be made now. `c`: the chunk they are in, with its blocks and its structures' boxes. A generator that makes none
+    // leaves them as they are.
+    virtual void finalize_entities(const Chunk& /*c*/, std::span<const u8> records, base::ByteBuf& out) {
         out.append(records.data(), records.size());
     }
     // The boxes a chunk keeps of the structures that say themselves what spawns in them (Chunk::structure_boxes), of a chunk

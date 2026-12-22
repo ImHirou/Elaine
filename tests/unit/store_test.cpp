@@ -947,13 +947,20 @@ TEST(ChunkBytes, EntitiesThatAreToBeMadeAreToldFromAnImports) {
 }
 
 // ...and what such an old chunk had them as is what its pieces and templates wrote: the generator, which knows by now what
-// becomes of a mob as it spawns, is asked for them (ChunkGenerator::finalize_entities) - of the chunk they are in, for those
+// becomes of a mob as it spawns, is asked for them (ChunkGenerator::finalize_entities) - of the chunk they are in, with its
+// blocks and the boxes of its structures, which it has just been asked for: a cat of a hut is one by where that is. For those
 // that are to be made and not the import's, and never for a chunk of this version, whose generator did it as it made them.
 TEST(ChunkBytes, AnOldChunksEntitiesAreTheGeneratorsToFinalize) {
     struct Dressing final : ChunkGenerator {
         void generate(Chunk& c, SectionAllocator& a) override { hills.generate(c, a); }
-        void finalize_entities(i32 cx, i32 cz, std::span<const u8> records, base::ByteBuf& out) override {
-            ++asked, x = cx, z = cz;
+        bool find_structure_boxes(const Chunk&, std::vector<StructureBox>& out) override {
+            out = {hut};
+            return true;
+        }
+        void finalize_entities(const Chunk& c, std::span<const u8> records, base::ByteBuf& out) override {
+            ++asked, x = c.x, z = c.z;
+            EXPECT_NE(c.sections[0].get(0, 0, 0), kAir);
+            boxes.assign(boxes_of(c).begin(), boxes_of(c).end());
             got.assign(records.begin(), records.end());
             out.append(dressed.data(), dressed.size());
         }
@@ -961,9 +968,11 @@ TEST(ChunkBytes, AnOldChunksEntitiesAreTheGeneratorsToFinalize) {
         i32 spawn_height() const override { return 0; }
         bool is_flat() const override { return false; }
         Hills hills;
+        const StructureBox hut{46, 0, 2 | 8 << 4, 0 | 8 << 4, 64, 70};
         u32 asked = 0;
         i32 x = 0, z = 0;
         std::vector<u8> got, dressed;
+        std::vector<StructureBox> boxes;
     } gen;
     const u8 brute[] = {10, 8, 0, 2, 'i', 'd', 0, 1, 'b', 0}, armed[] = {10, 8, 0, 2, 'i', 'd', 0, 1, 'b', 1, 0, 1, 'a', 1, 0};
     const u8 saved[] = {10, 11, 0, 4, 'U', 'U', 'I', 'D', 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0};
@@ -986,6 +995,7 @@ TEST(ChunkBytes, AnOldChunksEntitiesAreTheGeneratorsToFinalize) {
     EXPECT_EQ(gen.asked, 1u);
     EXPECT_EQ(gen.x, -2);
     EXPECT_EQ(gen.z, 5);
+    EXPECT_EQ(gen.boxes, std::vector<StructureBox>{gen.hut});
     EXPECT_EQ(gen.got, records);
     const auto made_of = [](const Chunk& c) {
         return std::vector<u8>(c.made_entities.bytes, c.made_entities.bytes + c.made_entities.len);

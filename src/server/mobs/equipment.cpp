@@ -6,7 +6,7 @@
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   Mob (populateDefaultEquipmentSlots, getEquipmentForSlot, populateDefaultEquipmentEnchantments, enchantSpawnedWeapon,
 //   enchantSpawnedArmor, enchantSpawnedEquipment, setDropChance), Zombie (populateDefaultEquipmentSlots, the end of
-//   finalizeSpawn), ZombifiedPiglin (populateDefaultEquipmentSlots), AbstractSkeleton (populateDefaultEquipmentSlots,
+//   finalizeSpawn), Drowned and ZombifiedPiglin (populateDefaultEquipmentSlots), AbstractSkeleton (populateDefaultEquipmentSlots,
 //   the end of finalizeSpawn), WitherSkeleton (populateDefaultEquipmentSlots, populateDefaultEquipmentEnchantments),
 //   Vindicator (populateDefaultEquipmentSlots),
 //   EnchantmentHelper.enchantItemFromProvider and updateEnchantments, EnchantmentsByCostWithDifficulty.enchant,
@@ -127,6 +127,7 @@ namespace {
 
 namespace it = proto::gen::item;
 namespace eq = item::equip;
+namespace entity_type = proto::gen::entity_type;
 
 constexpr u32 kNone = entity::kNone;
 
@@ -139,26 +140,33 @@ void Game::look_at_the_date() {
     halloween_ = equipment::halloween(now);
 }
 
-// The populateDefaultEquipmentSlots of the mob's class: WitherSkeleton's, ZombifiedPiglin's and Vindicator's put a
-// weapon in its hand and nothing of Mob's; Zombie's and AbstractSkeleton's are Mob's armour, then a weapon. (Of the
-// classes entered in gen_mobs.PORTED_MOBS no other has one, nor calls it from its finalizeSpawn.)
-bool Game::populate_equipment(u32 slot, const ai::Mind& m, float special) {
+// The populateDefaultEquipmentSlots of the mob's class: WitherSkeleton's, ZombifiedPiglin's, Vindicator's and Drowned's put a
+// weapon in its hand - a drowned's one time in ten - and nothing of Mob's; Zombie's and AbstractSkeleton's are Mob's armour,
+// then a weapon. (Of the classes entered in gen_mobs.PORTED_MOBS, and of a zombie villager, no other has one, nor calls it
+// from its finalizeSpawn.)
+bool Game::populate_equipment(u32 slot, u64 classes, float special) {
     u32 row = ents_.by_slot(slot);
     if (row == kNone) return false;
-    if (is_a(m, mobs::kClassWitherSkeleton)) {  // "setItemSlot(MAINHAND, new ItemStack(Items.STONE_SWORD))"
+    if (UNLIKELY(ents_.type[row] == entity_type::kDrowned)) {
+        // "if ((double) random.nextFloat() > 0.9)": a trident or a fishing rod, by "random.nextInt(16)": below ten, else
+        if (!(static_cast<double>(random_float()) > 0.9)) return true;
+        set_mob_item(row, eq::kMainhand, ItemStack(random_int(16) < 10 ? it::kTrident : it::kFishingRod, 1));
+        return ents_.by_slot(slot) != kNone;
+    }
+    if (classes & mobs::kClassWitherSkeleton) {  // "setItemSlot(MAINHAND, new ItemStack(Items.STONE_SWORD))"
         set_mob_item(row, eq::kMainhand, ItemStack(it::kStoneSword, 1));
         return ents_.by_slot(slot) != kNone;
     }
-    if (is_a(m, mobs::kClassZombifiedPiglin)) {
+    if (classes & mobs::kClassZombifiedPiglin) {
         // "setItemSlot(MAINHAND, new ItemStack(random.nextInt(20) == 0 ? Items.GOLDEN_SPEAR : Items.GOLDEN_SWORD))"
         set_mob_item(row, eq::kMainhand, ItemStack(random_int(20) == 0 ? it::kGoldenSpear : it::kGoldenSword, 1));
         return ents_.by_slot(slot) != kNone;
     }
-    if (is_a(m, mobs::kClassVindicator)) {  // "if (getCurrentRaid() == null) setItemSlot(MAINHAND, IRON_AXE)"
+    if (classes & mobs::kClassVindicator) {  // "if (getCurrentRaid() == null) setItemSlot(MAINHAND, IRON_AXE)"
         set_mob_item(row, eq::kMainhand, ItemStack(it::kIronAxe, 1));
         return ents_.by_slot(slot) != kNone;
     }
-    const bool zombie = is_a(m, mobs::kClassZombie), skeleton = is_a(m, mobs::kClassAbstractSkeleton);
+    const bool zombie = classes & mobs::kClassZombie, skeleton = classes & mobs::kClassAbstractSkeleton;
     if (!zombie && !skeleton) return true;
     // Mob.populateDefaultEquipmentSlots - "this.level().getDifficulty() == Difficulty.HARD": the game's, not the instance's.
     const bool hard = difficulty_ == Difficulty::kHard;
@@ -196,8 +204,8 @@ bool Game::populate_equipment(u32 slot, const ai::Mind& m, float special) {
 // each of a half: "enchantSpawnedEquipment": of a stack that is there, "random.nextFloat() < chance *
 // difficulty.getSpecialMultiplier()" - then EnchantmentHelper.enchantItemFromProvider(MOB_SPAWN_EQUIPMENT), and
 // "setItemSlot(slot, itemStack)". WitherSkeleton's is nothing.
-bool Game::enchant_spawn_equipment(u32 slot, const ai::Mind& m, float special) {
-    if (is_a(m, mobs::kClassWitherSkeleton)) return ents_.by_slot(slot) != kNone;
+bool Game::enchant_spawn_equipment(u32 slot, u64 classes, float special) {
+    if (classes & mobs::kClassWitherSkeleton) return ents_.by_slot(slot) != kNone;
     const loot::Draws draws{
         this, [](void* g, i32 bound) { return static_cast<i32>(static_cast<Game*>(g)->random_int(static_cast<u32>(bound))); },
         &Game::random_float_of};

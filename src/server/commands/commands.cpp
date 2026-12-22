@@ -942,6 +942,7 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
         attr_pending_.push_back(ents_.handle(row));  // it lives, and nothing here ticks it: refresh_pending_attributes
     }
+    if (UNLIKELY(type == entity_type::kZombieVillager)) draw_trade(row);  // (ZombieVillager.defineSynchedData)
     return slot;
 }
 

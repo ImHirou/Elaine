@@ -675,6 +675,7 @@ void Game::anger_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
 // that is no neutral one is not changed.
 void Game::loaded_without_tag(u32 slot) {
     const u32 row = ents_.by_slot(slot);
+    if (row != kNone && UNLIKELY(ents_.type[row] == entity_type::kZombieVillager)) draw_trade(row);
     ai::Mind* m = mind_of(slot);
     if (row == kNone || !m || !neutral_of(*m)) return;
     anger_loaded(row, *m, MonsterTag{});

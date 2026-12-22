@@ -152,7 +152,8 @@ bool Game::mob_swinging(u32 row) const {
 void Game::set_can_break_doors(u32 row, bool on) {
     const u32 slot = ents_.slot[row];
     ai::Mind* m = mind_of(slot);
-    if (!m || !is_a(*m, mobs::kClassZombie)) return;
+    if (!m) return body_breaks_doors(row, on);
+    if (!is_a(*m, mobs::kClassZombie)) return;
     if (on)
         ents_.make_cold(row).monster |= cold::kBreaksDoors;
     else if (ents_.monster(row, cold::kBreaksDoors))

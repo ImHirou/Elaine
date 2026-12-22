@@ -518,8 +518,8 @@ bool add_spawned(Region& region, u32 type, std::span<const u8> tag, Region::Pos 
     return true;
 }
 
-void finalize_kept(const NoiseWorld& world, WorldRandom& random, StartClimate& climate, std::span<const u8> tag,
-                   base::ByteBuf& out) {
+void finalize_kept(const NoiseWorld& world, WorldRandom& random, StartClimate& climate,
+                   std::span<const world::StructureBox> boxes, std::span<const u8> tag, base::ByteBuf& out) {
     nbt::Doc doc;
     const bool read = doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;
     const nbt::Tag id = read ? doc.root().get("id") : nbt::Tag{}, pos = read ? doc.root().get("Pos") : nbt::Tag{};
@@ -535,9 +535,12 @@ void finalize_kept(const NoiseWorld& world, WorldRandom& random, StartClimate& c
         const QuartCell cell = zoom_cell(world.zoom_seed(), at.x, at.y, at.z);
         const i32 lowest = world.level_min_y() >> 2, cells = static_cast<i32>(world.level_sections()) * 4;
         const u32 biome = climate.biome(cell.x, std::clamp(cell.y, lowest, lowest + cells - 1), cell.z);  // (Region::biome)
-        // (Where a hut may stand no village does: a cat there is a hut's.)
-        const SpawnedBy by{.has_bonus = has_bonus(doc.root()),
-                           .in_hut = in_biomes(st::kStructures[st::id::kSwampHut].biomes, biome)};
+        // StructureCheck: "structureManager().getStructureWithPieceAt(pos, #cats_spawn_as_black)"
+        const auto its_hut = [&](const world::StructureBox& b) {
+            return b.structure == st::id::kSwampHut && !b.whole &&
+                   b.contains(static_cast<u32>(at.x) & 15, at.y, static_cast<u32>(at.z) & 15);
+        };
+        const SpawnedBy by{.has_bonus = has_bonus(doc.root()), .in_hut = std::any_of(boxes.begin(), boxes.end(), its_hut)};
         bool on_chicken = false;
         made = finalize({random, world, biome}, type, tag, at, by, out, on_chicken);
     }

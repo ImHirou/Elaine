@@ -1722,6 +1722,24 @@ def _climates(data, biome_tags: dict, biome_count: int, registries: tuple = ("co
     return climate, ids
 
 
+def _villagers(version: str, biome_names: list[str], types: dict[str, dict]) -> list[int]:
+    """Which villager a biome has (VillagerType.byBiome: "BY_BIOME.get(biome)", else VillagerData.DEFAULT_TYPE), by worldgen/biome's id."""
+    package = "net.minecraft.world.entity.npc.villager."
+    text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [package + "VillagerType"]), None, fields=False)
+    default = re.search(r"getstatic .*// Field net/minecraft/world/entity/npc/villager/VillagerType\.(\w+):.*\n.*putstatic .*// Field DEFAULT_TYPE:",
+                        mcgen.javap_text(version, mcgen.JAVAP_CODE, [package + "VillagerData"]))
+    if not default or "return biome.unwrapKey().map(&Map.get[BY_BIOME]).orElse(VillagerData.DEFAULT_TYPE);" not in text:
+        die("VillagerType.byBiome is not what it was: a villager is no longer of its biome's kind, or plains (gen_mobs._villagers)")
+    kind = lambda name: types[f"minecraft:{name.lower()}"]["protocol_id"]
+    out = [kind(default.group(1))] * len(biome_names)
+    puts = re.findall(r"map\.put\(Biomes\.(\w+), (\w+)\);", text)
+    if len(puts) != text.count("map.put(") or not puts:
+        die("VillagerType.BY_BIOME is filled in a way that is not read (gen_mobs._villagers)")
+    for biome, name in puts:
+        out[biome_names.index(f"minecraft:{biome.lower()}")] = kind(name)
+    return out
+
+
 def _dye_mix(data, colors: list[str]) -> list[list[int]]:
     """DyeColor.findColorMixInRecipes: what two dyes make in a crafting grid - the shapeless recipes of exactly two
     dyes whose result is a dye. [a][b]: the colour's id, -1 where there is no such recipe."""
@@ -1921,6 +1939,7 @@ inline constexpr unsigned char kFloor[] = {
     climate, climate_ids = _climates(data, biome_tags, len(biome_names))
     frog_climate, frog_ids = _climates(data, biome_tags, len(biome_names), ("frog_variant",), FROG_BIOMES)
     frog_of = [frog_ids[("temperate", "warm", "cold")[c]] for c in frog_climate]
+    villager_of = _villagers(version, biome_names, static_regs["minecraft:villager_type"]["entries"])
     # Where TryFindLandNearLiquid is given FluidTags.FROG_TRIES_TO_FIND_LAND_NEAR - of the fluids water, and not
     # flowing water - the port asks for a source.
     if fluid_tags.get("minecraft:frog_tries_to_find_land_near") != [static_regs["minecraft:fluid"]["entries"]["minecraft:water"]["protocol_id"]]:
@@ -2448,6 +2467,9 @@ inline constexpr unsigned char kClimate[""" + str(len(climate)) + """] = {
 // The variant a frog that spawns in a biome is of - an id of minecraft:frog_variant, by worldgen/biome's.
 inline constexpr unsigned char kFrogVariantOf[""" + str(len(frog_of)) + """] = {
 """ + "".join("    " + ", ".join(str(c) for c in frog_of[i:i + 32]) + ",\n" for i in range(0, len(frog_of), 32)) + """};
+// The kind a villager is of that a biome has (VillagerType.byBiome) - an id of minecraft:villager_type, by worldgen/biome's.
+inline constexpr unsigned char kVillagerOf[""" + str(len(villager_of)) + """] = {
+""" + "".join("    " + ", ".join(str(c) for c in villager_of[i:i + 32]) + ",\n" for i in range(0, len(villager_of), 32)) + """};
 // EntityTypeTags.FROG_FOOD: whom a frog catches with its tongue (Frog.canEat), by entity type id, sorted.
 inline constexpr unsigned short kFrogEats[] = {""" + ", ".join(str(t) for t in frog_eats) + """};
 // DyeColor.getMixedColor, of what the recipes say: the colour two dyes make in a crafting grid, by the two

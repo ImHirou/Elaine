@@ -377,15 +377,16 @@ TEST(StructureMobs, WhoWasPutThereBeforeIsFinalizedAsTheChunkIsRead) {
     WorldRandom random = begun(), source = begun();
     base::ByteBuf out;
     nbt::Doc doc;
+    std::vector<world::StructureBox> boxes;  // those of the chunk
     const auto kept = [&](std::span<const u8> tag) {
         out.clear();
-        finalize_kept(noise, random, climate, tag, out);
+        finalize_kept(noise, random, climate, boxes, tag, out);
         EXPECT_EQ(doc.parse({out.data, out.len}), nbt::Error::kNone);
         return doc.root();
     };
     const auto as_it_was = [&](std::span<const u8> tag) {
         out.clear();
-        finalize_kept(noise, random, climate, tag, out);
+        finalize_kept(noise, random, climate, boxes, tag, out);
         return out.len == tag.size() && std::equal(tag.begin(), tag.end(), out.data);
     };
 
@@ -412,27 +413,40 @@ TEST(StructureMobs, WhoWasPutThereBeforeIsFinalizedAsTheChunkIsRead) {
     EXPECT_EQ(number(made.get("LeftHanded")), left);
     EXPECT_EQ(modifier(attribute(made, "minecraft:follow_range"), kBonus, "add_multiplied_base"), 0.25);
 
-    // A cat is a hut's where the climate is one a hut may stand in, and any of a village's elsewhere.
-    const auto cat_at = [&](bool swamp) {
-        for (i32 x = 0;; x += 64) {  // (either is somewhere along a line of a world without end)
-            const QuartCell cell = zoom_cell(noise.zoom_seed(), x, 64, 0);
-            const u32 biome = climate.biome(cell.x, cell.y, cell.z);
-            if ((biome == reg::worldgen_biome::kSwamp) != swamp) continue;
-            Given cat;
-            cat.string("id", "minecraft:cat").pos(x + 0.5, 64.0, 0.5);
-            return text(kept(cat.done()).get("variant"));
-        }
-    };
-    for (int i = 0; i < 3; ++i) {
-        EXPECT_EQ(cat_at(true), "minecraft:all_black");
-        draw_mob(source);
-        source.next_int(static_cast<i32>(std::size(st::kHutCats)));
-        source.next_int(st::kCatSoundVariants);
+    // A cat in a piece of a hut (StructureCheck: getStructureWithPieceAt) is a hut's, whatever the climate. Beside the hut, over
+    // it, in the box around another structure and in a piece of one it is any of a village's - in a swamp too: where a hut may
+    // stand none has to.
+    const u8 hut = static_cast<u8>(find_structure("swamp_hut")), outpost = static_cast<u8>(find_structure("pillager_outpost"));
+    i32 swamp = 0;
+    for (;; swamp += 64) {  // (there is one somewhere along a line of a world without end)
+        const QuartCell cell = zoom_cell(noise.zoom_seed(), swamp, 64, 0);
+        if (climate.biome(cell.x, cell.y, cell.z) == reg::worldgen_biome::kSwamp) break;
     }
-    const std::string villages = cat_at(false);
-    draw_mob(source);
-    EXPECT_EQ(villages, reg::cat_variant::kNames[source.next_int(st::kVillageCatVariants)]);
+    const auto cat_at = [&](i32 x, i32 y) {
+        Given cat;
+        cat.string("id", "minecraft:cat").pos(x + 0.5, y, 5.5);
+        const std::string is = text(kept(cat.done()).get("variant"));
+        draw_mob(source);
+        return is;
+    };
+    boxes = {{outpost, 0, 0 | 15 << 4, 0 | 15 << 4, -64, 319}, {hut, 0, 2 | 8 << 4, 0 | 8 << 4, 64, 70}};
+    for (const i32 x : {kX & ~15, swamp}) {
+        for (int i = 0; i < 3; ++i) {
+            EXPECT_EQ(cat_at(x + 2 + 3 * i, 64 + 3 * i), "minecraft:all_black") << x << ", " << i;
+            source.next_int(static_cast<i32>(std::size(st::kHutCats)));
+            source.next_int(st::kCatSoundVariants);
+        }
+        for (const auto& [dx, y] : {std::pair{1, 64}, {9, 64}, {5, 63}, {5, 71}}) {
+            const std::string is = cat_at(x + dx, y);
+            EXPECT_EQ(is, reg::cat_variant::kNames[source.next_int(st::kVillageCatVariants)]) << x << ", " << dx << ", " << y;
+            source.next_int(st::kCatSoundVariants);
+        }
+    }
+    boxes = {{hut, 1, 0 | 15 << 4, 0 | 15 << 4, -64, 319}};  // (the box around all of one: no piece of it is asked for)
+    const std::string beside = cat_at(swamp, 64);
+    EXPECT_EQ(beside, reg::cat_variant::kNames[source.next_int(st::kVillageCatVariants)]);
     source.next_int(st::kCatSoundVariants);
+    boxes.clear();
 
     // An igloo's two (StructurePlaceSettings.finalizeEntities: nobody asked for it), what is no mob, a mob that is nowhere,
     // or further off than any world reaches, one of no type, and bytes that are no tag.
@@ -467,8 +481,10 @@ TEST(StructureMobs, WhoWasPutThereBeforeIsFinalizedAsTheChunkIsRead) {
         records.insert(records.end(), tag.begin(), tag.end());
     }
     base::ByteBuf once, twice;
-    gen.finalize_entities(11, -6, records, once);
-    gen.finalize_entities(11, -6, records, twice);
+    const auto chunk = std::make_unique<world::Chunk>();
+    chunk->x = 11, chunk->z = -6;
+    gen.finalize_entities(*chunk, records, once);
+    gen.finalize_entities(*chunk, records, twice);
     ASSERT_EQ(once.len, twice.len);
     EXPECT_TRUE(std::equal(once.data, once.data + once.len, twice.data));
     source = noise.random(proto::gen::worldgen::random_name::kWorldgenRegionRandom).at(11 * 16, 0, -6 * 16);

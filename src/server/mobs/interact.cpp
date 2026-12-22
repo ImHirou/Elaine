@@ -154,7 +154,7 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own (name_after_stack)
 // and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", MushroomCow
 // "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not), Shulker
-// "shulker/color" ("setVariant(Optional.of(color))").
+// "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager "villager/variant".
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {
@@ -181,6 +181,11 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
             break;
         case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
         case entity_type::kFrog: variant = co::kFrogVariant, variants = reg::frog_variant::kCount; break;
+        case entity_type::kVillager:
+        case entity_type::kZombieVillager:
+            if (const i32 kind = value(co::kVillagerVariant, proto::gen::villager_type::kCount); kind >= 0)
+                settle_villager(row, static_cast<u32>(kind));
+            return;
         case entity_type::kSheep: {
             const entity::Cold* c = ents_.cold(row);
             if (const i32 colour = value(co::kSheepColor, 16); colour >= 0)

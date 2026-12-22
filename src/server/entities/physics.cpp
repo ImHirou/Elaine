@@ -58,6 +58,9 @@ float player_height(u32 pose_now) { return pose_size(pose_now).height; }
 
 // ---------------------------------------------------------------------------- the list
 
+// EntityTypeTags.BURN_IN_DAYLIGHT
+static bool burns_in_daylight(u32 type) { return mobs::kBurnsInDaylight[type >> 6] >> (type & 63) & 1; }
+
 // Level.addFreshEntity, for what ticks: its place at the end of the list, and its Body.
 void Game::start_ticking(u32 slot, u8 mover) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
@@ -160,14 +163,19 @@ void Game::tick_entities() {
     if (UNLIKELY(!curing_.empty())) tick_curing();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
+    const bool sun = monsters_burn();  // (asked once for all of them that are at rest)
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];
         bool thinks = false;
         if (entry & kAsleep) {
             // A hole; or a living entity at rest, whose tick changes nothing; or an item at rest.
-            if (entry == kNone || !(entry & (kAsleepItem | kAsleepThinks))) continue;
+            if (entry == kNone || !(entry & (kAsleepItem | kAsleepThinks | kAsleepBurns))) continue;
             if (entry & kAsleepItem) {
                 rest_item(entry & kSlotMask);
+                continue;
+            }
+            if (entry & kAsleepBurns) {  // ...or a body at rest that the sun burns: which is all that could change it
+                if (sun) burn_at_rest(entry & kSlotMask);
                 continue;
             }
             thinks = true;  // ...or a mob at rest that has a mind: its tick is its thought
@@ -403,7 +411,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // (By pointer: a thought may make entities - an arrow, a calf, what a kill drops - and with one the Movers move.)
     Mover* mvp = &movers_[slot];
     ai::Mind* const mind = mind_of(slot);
-    const bool sunned = !mind && (mobs::kBurnsInDaylight[ents_.type[row] >> 6] >> (ents_.type[row] & 63) & 1);
+    const bool sunned = !mind && burns_in_daylight(ents_.type[row]);
     // What its attributes say of how it moves: its type's, for nearly every entity - a Kind that
     // was made once - or its own.
     phys::Kind own;
@@ -460,7 +468,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     phys::Motion motion_before;
     phys::Body body_before;
     if (still) motion_before = m, body_before = mvp->body;
-    bool wants = false;  // its mind steers it, or is about to: it does not rest
+    const bool stood = UNLIKELY(mvp->asks_room) && mvp->body.on_ground;  // (asked below: of who is smothered where it stands)
+    bool wants = false;                                                  // its mind steers it, or is about to: it does not rest
     phys::Fate fate;
     if (mind) {
         // What its class does before anything else of its tick (Creeper.tick: the fuse) - it may be gone of it.
@@ -535,6 +544,17 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         change_attribute(row, entity::attr::kMovementSpeed,
                          [](entity::Attributes& at, u32 s) { at.touch(s, entity::attr::kMovementSpeed); });
     const Burnt burnt = took_fire(row, mvp->body, before, true);
+    // One that stood in a block that smothers it as this tick began (which is when its head is asked about) and stands there
+    // still, and has no mind to walk out by: put beside it before it is hurt, with the rest of its way down to go. (Not
+    // vanilla's: watch_room, server/mobs/structure_mobs.cpp.)
+    if (UNLIKELY(stood) && (mvp->body.hurts & phys::kHurtInWall) && mvp->body.on_ground) {
+        mvp->asks_room = false;
+        if (make_room(row)) {
+            mvp->body.hurts &= static_cast<u8>(~phys::kHurtInWall);
+            m.pos[0] = ents_.x[row], m.pos[1] = ents_.y[row], m.pos[2] = ents_.z[row];
+            wants = true;
+        }
+    }
     move_in_push_grid(slot, m.pos[0], m.pos[2]);
     // Its health: what the tick took of it, the hits it counts down, its breath, its death. One
     // that all of this leaves alone - nearly every one, nearly always - is asked no more than this.
@@ -579,13 +599,13 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         wants |= mob_after(slot, row, *mind, picks);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
     }
-    // ...and of a body that has no mind here - a zombie villager, a drowned -, where it is one that the sun burns. (It is asked
-    // every tick, and so is never at rest.)
+    // ...and of a body that has no mind here - a zombie villager, a drowned -, where it is one that the sun burns. (Of one at
+    // rest too: burn_at_rest. One that has just been set alight has a tick in full before it.)
     if (UNLIKELY(sunned)) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         burn_undead(row);
-        wants = true;
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
+        wants |= movers_[slot].body.fire_ticks > 0;
     }
     // ...and the tail of Shulker.tick: where it can stay, and how far it is open by now.
     if (UNLIKELY(mind != nullptr) && UNLIKELY(kind.never_moves)) {
@@ -603,14 +623,27 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (same && !pushed && !hurting && !wants && LIKELY(!w.walled)) sleep(slot);
 }
 
+// What of the tick of a body at rest may change it, where the sun burns it and it has no mind here (kAsleepBurns): Mob.aiStep's
+// burnUndead. (Set alight it is awake: Game::ignite.)
+void Game::burn_at_rest(u32 slot) {
+    const u32 row = ents_.by_slot(slot);
+    const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
+    if (LIKELY(chunk != nullptr) && chunk->ticking) burn_undead(row);
+}
+
 // At rest from now on: tick_entities() passes it by (a living entity) or gives it rest_item().
 void Game::sleep(u32 slot) {
     Mover& mv = movers_[slot];
     DCHECK(!mv.asleep && mv.order != kNone);
     mv.asleep = true;
+    mv.asks_room = false;  // (nothing smothers it where it has come to rest)
     const bool item = mv.kind == gp::kMoverItem;
-    // (A mob with a mind goes on thinking: tick_entities gives it think_at_rest.)
-    tick_order_[mv.order] = slot | kAsleep | (item ? kAsleepItem : 0) | (!item && mind_of(slot) ? kAsleepThinks : 0);
+    // (A mob with a mind goes on thinking: tick_entities gives it think_at_rest. And the sun rises on who has none.)
+    const u32 still = item                                                 ? kAsleepItem
+                      : mind_of(slot)                                      ? kAsleepThinks
+                      : burns_in_daylight(ents_.type[ents_.by_slot(slot)]) ? kAsleepBurns
+                                                                           : 0;
+    tick_order_[mv.order] = slot | kAsleep | still;
     ++asleep_;
     asleep_living_ += !item;
 }

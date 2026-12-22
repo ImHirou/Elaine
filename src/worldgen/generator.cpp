@@ -44,14 +44,6 @@ struct Work {
     BiomeGrid grid;
     CarvingMask mask;
     u16 biome[Terrain::kMaxSections * 64];
-    // Squares of starts as find_structure_boxes makes them, for the chunks beside the one it was asked for: a chunk is in
-    // reach of four at the most. `used`: by which question last. `boxed_for`: in a world of which structures.
-    struct Boxed {
-        u64 used = 0;
-        std::unique_ptr<world::GenStarts> starts;
-    };
-    Boxed boxed[8];
-    u64 boxes_asked = 0, boxed_for = 0;
 
     explicit Work(const NoiseWorld& w)
         : world(&w),
@@ -401,16 +393,16 @@ void NoiseGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 
     }
 }
 
-void NoiseGenerator::finalize_entities(i32 cx, i32 cz, std::span<const u8> records, base::ByteBuf& out) {
+void NoiseGenerator::finalize_entities(const world::Chunk& c, std::span<const u8> records, base::ByteBuf& out) {
     Work& w = work_for(world_);
     w.starts.reset();
     StartClimate climate{w.starts, world_.preset()};
-    WorldRandom random = world_.random(proto::gen::worldgen::random_name::kWorldgenRegionRandom).at(cx * 16, 0, cz * 16);
+    WorldRandom random = world_.random(proto::gen::worldgen::random_name::kWorldgenRegionRandom).at(c.x * 16, 0, c.z * 16);
     base::ByteBuf made;
     for (const u8 *p = records.data(), *end = p + records.size(); p != end;) {  // (whole records: load_chunk made them)
         const u32 len = load_le<u32>(p);
         made.clear();
-        finalize_kept(world_, random, climate, {p + 4, len}, made);
+        finalize_kept(world_, random, climate, world::boxes_of(c), {p + 4, len}, made);
         u8* to = out.reserve(4 + made.len);
         store_le<u32>(to, made.len);
         copy_bytes(to + 4, made.data, made.len);
@@ -428,17 +420,42 @@ bool keeps_spawn_boxes_of(const st::Set& set) {
     return false;
 }
 
+// Squares of starts as find_structure_boxes makes them, which a thread keeps for the chunks beside the one it was asked for: a
+// chunk is in reach of four at the most, but the column by which a view of thirty-two chunks grows is in reach of twelve, and
+// there are other players, and dimensions. (By calculation: a flight at that view over 9,384 chunks that were there, read by
+// three workers, is over 68 squares. With eight kept it makes 8,403, with thirty-two 204, each once a worker.) By the world they
+// are of, and not in its Work, which is made anew whenever the thread turns to another dimension.
+//
+// That every worker makes a square for itself is what the pipeline's squares are there to avoid (docs/architecture.md, "What
+// starts around"). Here it does all the same: a chunk asks once in its life, and that it has to is known when its bytes have
+// been read - to be handed squares that a task of their own had made, every chunk of an old world would have to go to a worker
+// twice. And a square of these is less work: what starts in the one or two of its chunks where such a structure may.
+struct BoxedSquares {
+    struct Square {
+        u64 used = 0;  // by which question last; 0: it is none
+        i64 seed = 0;
+        u32 preset = 0;
+        u64 structures = 0;  // StructurePlacements::enabled
+        std::unique_ptr<world::GenStarts> starts;
+    };
+    Square kept[64];
+    u64 asked = 0;
+};
+
 // The starts of a square in whose chunks such a structure may start, with whatever starts in these chunks beside it (what
 // starts in a chunk asks the climate in turn); of the other chunks none.
-const world::GenStarts* boxed_starts(Work& w, const NoiseWorld& world, const StructurePlacements& placements, i32 sx, i32 sz) {
-    Work::Boxed* to = &w.boxed[0];
-    for (Work::Boxed& b : w.boxed) {
-        if (b.starts && b.starts->sx == sx && b.starts->sz == sz) {
-            b.used = w.boxes_asked;
-            return b.starts.get();
+const world::GenStarts* boxed_starts(BoxedSquares& squares, const NoiseWorld& world, const StructurePlacements& placements,
+                                     i32 sx, i32 sz) {
+    BoxedSquares::Square* to = &squares.kept[0];
+    for (BoxedSquares::Square& s : squares.kept) {
+        if (s.used && s.starts->sx == sx && s.starts->sz == sz && s.seed == world.seed() && s.preset == world.preset_id() &&
+            s.structures == placements.enabled()) {
+            s.used = squares.asked;
+            return s.starts.get();
         }
-        if (b.used < to->used) to = &b;
+        if (s.used < to->used) to = &s;
     }
+    Work& w = work_for(world);
     StartsBuilder made;
     for (i32 x = 0; x < 1 << world::kStartsShift; ++x)
         for (i32 z = 0; z < 1 << world::kStartsShift; ++z) {
@@ -449,8 +466,8 @@ const world::GenStarts* boxed_starts(Work& w, const NoiseWorld& world, const Str
                       placements.is_structure_chunk(set, cx, cz, w.rings);
             if (may) chunk_starts(w, world, placements, cx, cz, made);
         }
-    to->used = w.boxes_asked;
-    to->starts = std::make_unique<world::GenStarts>(world::GenStarts{sx, sz, {}});
+    *to = {squares.asked, world.seed(), world.preset_id(), placements.enabled(),
+           std::make_unique<world::GenStarts>(world::GenStarts{sx, sz, {}})};
     if (!made.empty()) to->starts->bytes = made.finish();
     return to->starts.get();
 }
@@ -460,27 +477,24 @@ const world::GenStarts* boxed_starts(Work& w, const NoiseWorld& world, const Str
 bool NoiseGenerator::find_structure_boxes(const world::Chunk& c, std::vector<world::StructureBox>& out) {
     out.clear();
     if (!placements_.any()) return true;
-    Work& w = work_for(world_);
-    if (w.boxed_for != placements_.enabled()) {
-        for (Work::Boxed& b : w.boxed) b = {};
-        w.boxed_for = placements_.enabled();
-    }
-    ++w.boxes_asked;
+    thread_local BoxedSquares squares;
+    ++squares.asked;
     world::GenAround around;
     around.sx0 = (c.x - world::kStartsReach) >> world::kStartsShift;
     around.sz0 = (c.z - world::kStartsReach) >> world::kStartsShift;
     for (i32 sz = around.sz0; sz <= (c.z + world::kStartsReach) >> world::kStartsShift; ++sz)
         for (i32 sx = around.sx0; sx <= (c.x + world::kStartsReach) >> world::kStartsShift; ++sx)
-            around.squares[(sx - around.sx0) + (sz - around.sz0) * 3] = boxed_starts(w, world_, placements_, sx, sz);
-    w.references.collect(around, c.x, c.z);
+            around.squares[(sx - around.sx0) + (sz - around.sz0) * 3] = boxed_starts(squares, world_, placements_, sx, sz);
+    References references;
+    references.collect(around, c.x, c.z);
     std::vector<world::GenNote> notes;
-    for (const References::Of& of : w.references.list) {
+    for (const References::Of& of : references.list) {
         if (of.start->structure != st::id::kSwampHut) continue;
         world::GenNote note = note_key(*of.start, 0);  // (it is of one piece)
         note.words[0] = hut_height(c, world_.level_min_y(), pieces_of(*of.start, of.base)->box);
         if (note.words[0] != kNoFloor) notes.push_back(note);
     }
-    spawn_boxes(w.references, notes, c.x, c.z, out);
+    spawn_boxes(references, notes, c.x, c.z, out);
     return true;
 }
 

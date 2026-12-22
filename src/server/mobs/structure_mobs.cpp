@@ -9,6 +9,7 @@
 // Whatever lives is made: of a type that has no mind here - a villager, a witch, an evoker, an elder guardian - a body that
 // stands and falls as /summon makes it, with what its class would read of its tag kept for the day there is one
 // (entity::Cold::unread). A game rule does not ask about any of them: spawn_mobs is about those who come by themselves.
+// One thing here is not vanilla's: such a body that a block smothers is put beside it (watch_room, make_room).
 //
 // Not here yet: what does not live and has nothing here to answer for it - a minecart with a chest, an item frame, an end
 // crystal, a cushion. Made as a thing that only stands there it would lose what it is for: its loot, its elytra, its
@@ -20,10 +21,44 @@
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
 
+#include PROTO_GEN_PHYSICS_HPP
+
 namespace server {
 
 using namespace proto;
 namespace entity_type = proto::gen::entity_type;
+
+// Not vanilla's, and only for as long as those it is about have no minds. Of those that a template puts into a house some come to
+// stand in a block of it: the room is two blocks high, a villager is put a block over the floor and two hundredths over the bed,
+// the door, the log beside it - and stays on that, with its eyes in the ceiling. By the templates it is so of seven in a hundred
+// of a snowy village's villagers, six of a desert's, three of the plains'. In vanilla the first of it that hurts (in_wall) has
+// their brain take them away (HurtBySensor, VillagerPanicTrigger, VillageBoundRandomStroll); a body without a mind goes nowhere,
+// and is dead in its tick 191.
+//
+// So a mob that has none, and that a block smothers when it has come to stand, is put beside it - Game::tick_living asks, once,
+// and only of one that has not been at rest yet since its structure made it or its chunk brought it back (where a build before
+// this may have left it). Everybody is shown first where vanilla shows them, and is hurt as often as there until then: some five
+// times as many are made two hundredths in a side wall, or under a ceiling that they fall out of, and are left to it.
+void Game::watch_room(u32 slot) {
+    const u32 row = ents_.by_slot(slot);
+    if (row == kNone || slot >= movers_.size() || movers_[slot].kind != proto::gen::physics::kMoverLiving || mind_of(slot))
+        return;
+    const entity::Cold* c = ents_.cold(row);
+    movers_[slot].asks_room = entity_type::kInfo[ents_.type[row]].mob && !(c && (c->bits & entity::cold::kNoAi));
+}
+
+// The nearest place within a block, each way, where all of it has room: never beyond a wall as thick as a block. False: there is
+// none, and it stays.
+bool Game::make_room(u32 row) {
+    const PoseSize body = size_of(row);
+    const double width = static_cast<double>(body.width), height = static_cast<double>(body.height);
+    const double centre[3] = {ents_.x[row], ents_.y[row] + height / 2.0, ents_.z[row]};
+    const double reach[3] = {1.0, 1.0, 1.0}, size[3] = {width, height, width};
+    double to[3];
+    if (!find_free_position(centre, reach, size, to)) return false;
+    snap_mob(row, to[0], to[1] - height / 2.0, to[2]);
+    return true;
+}
 
 // EntityType.loadEntityRecursive, of an entity generation left as a tag, and of who rides it. False: nothing was made of
 // it, and it is still to be made.
@@ -46,11 +81,13 @@ bool Game::make_generated_entity(nbt::Tag tag) {
                     return true;
     if (ents_.full()) return false;
     std::string why;
-    if (summon(type, at[0], at[1], at[2], tag, why, 0.0f) == kNone) {
+    const u32 slot = summon(type, at[0], at[1], at[2], tag, why, 0.0f);
+    if (slot == kNone) {
         LOG_DEBUG("a %s that a structure came with is not made: %s", std::string(world::entity_type_name(type)).c_str(),
                   why.c_str());
         return false;
     }
+    watch_room(slot);
     // (Whom there is no room for any more, or whose tag this server cannot make, is lost with its mount's tag.)
     if (riders.type == nbt::kList)
         for (const nbt::Tag rider : riders.elements()) make_generated_entity(rider);

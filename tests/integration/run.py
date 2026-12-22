@@ -1194,6 +1194,79 @@ def who_a_chunk_came_with_is_made_by_the_rules():
 
 
 @test()
+def who_cannot_walk_out_of_a_block_is_put_beside_it():
+    """Not vanilla's, and only for as long as they have no minds: there a villager that comes to stand on the edge of a bed with its
+    eyes in the ceiling is hurt, and walks away. Here one without a mind is shown where its structure made it, hurt once under the
+    ceiling, as there, and comes down on the slab that it is over by a fiftieth; that is a block that smothers it, and it is put at
+    the nearest place within a block where it has room (Game::make_room): beside the slab, on the floor, where it stays and is not
+    hurt again. One with NoAI is left to it, and one that a command puts there, and both die; so does one that is walled in on all
+    sides and has nowhere to go. A command's that comes back with its chunk before it is dead is put aside: so are those that an
+    earlier build made."""
+    world = tempfile.mkdtemp(prefix="world-room-")
+    srv = None
+    # Each cell has a ceiling two blocks over the floor, and on that a slab. Who is made there is a block over the floor.
+    CELLS = {"villager": (1, 1), "still": (1, 11), "told": (11, 1)}
+    made = {name: (x + 1.28, -59.0, z + 0.5) for name, (x, z) in CELLS.items()}
+    made.update(walled=(12.5, -59.0, 5.5), free=(12.5, -60.0, 12.5))
+    beside = {name: (x + 1.3, -60.0, z + 0.5) for name, (x, z) in CELLS.items()}
+    tag = lambda name, **more: {"id": "minecraft:villager", "Pos": [mc.Double(v) for v in made[name]], **more}       # noqa: E731
+
+    def opened() -> Client:
+        nonlocal srv
+        srv = Server(EXE, world=world)
+        srv.console("tick freeze")
+        srv.wait_log("The game is frozen")
+        c = srv.client()
+        join(c, "Alice")
+        c.send("player_loaded")
+        settle(c, ticks=6)
+        make_op(srv, c, "Alice")
+        return c
+
+    def closed() -> None:
+        nonlocal srv
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+
+    def at(c: Client, pos: tuple) -> list:
+        """The villagers that are shown there, to a thousandth of a block."""
+        return [e for e in of_type(c, "kVillager").values() if all(abs(u - v) < 1e-3 for u, v in zip(e.pos, pos))]
+
+    try:
+        a = opened()
+        for x, z in CELLS.values():
+            run_command(a, f"fill {x - 1} -58 {z - 1} {x + 3} -58 {z + 1} stone")
+            run_command(a, f"setblock {x} -60 {z} stone_slab")
+        run_command(a, "fill 11 -60 4 13 -56 6 stone")
+        closed()
+        rewrite_chunk(world, 0, 0, with_made_entities(tag("villager"), tag("still", NoAI=mc.Byte(1)), tag("walled"), tag("free")))
+
+        a = opened()
+        run_command(a, "summon villager {} {} {}".format(*made["told"]))
+        assert {name: len(at(a, pos)) for name, pos in made.items()} == dict.fromkeys(made, 1), of_type(a, "kVillager")
+        # (Who is in a wall loses a point every ten ticks: the last of twenty in the hundred and ninety-first, and lies for twenty.)
+        step_game(a, 220)
+        assert len(of_type(a, "kVillager")) == 2, of_type(a, "kVillager")
+        for pos, health in ((beside["villager"], "19.0f"), (made["free"], "20.0f")):
+            (one,) = at(a, pos)
+            assert _entity_tag(a, _dashed(one), "Health") == health, one.pos
+        run_command(a, "summon villager {} {} {}".format(*made["told"]))
+        closed()
+
+        a = opened()
+        (told,) = at(a, made["told"])
+        step_game(a, 220)
+        assert at(a, beside["told"]) == [told] and _entity_tag(a, _dashed(told), "Health") == "19.0f", told.pos
+        (one,) = at(a, beside["villager"])
+        assert _entity_tag(a, _dashed(one), "Health") == "19.0f"
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
 def join_offline_compressed(srv: Server):
     c = srv.client()
     j = join(c, "Alex", view=10)
@@ -28874,11 +28947,13 @@ def _many(a: Client, kind: str, tag: str) -> int:
 DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_variant", "EggLayTime"}, "sheep": {"Color"},
          "armadillo": {"scute_time"}, "goat": {"IsScreamingGoat", "HasLeftHorn", "HasRightHorn", "Brain"}, "frog": {"Brain"},
          "hoglin": {"Age"}, "zoglin": {"IsBaby"}, "zombie": {"IsBaby", "spawn_reinforcements"}, "husk": {"IsBaby", "spawn_reinforcements"},
-         "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"}}
+         "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"},
+         "drowned": {"IsBaby", "spawn_reinforcements"}, "zombie_villager": {"IsBaby", "spawn_reinforcements", "VillagerData"}}
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
-# that leads a banner that is sure to fall.
+# that leads a banner that is sure to fall, as is the shell of a drowned.
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
-                 "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}}
+                 "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"},
+                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"}}
 
 
 def _as_made(kind: str, entries: dict) -> dict:
@@ -29165,7 +29240,7 @@ def the_sun_burns_what_is_undead(srv: Server):
     something on its head, which wears for it; a skeleton burns too, a spider, a creeper and a husk (not in
     #burn_in_daylight) do not, nor - in the tag, and immune to fire - a wither skeleton. So do a zombie villager and a
     drowned, which have no mind here yet - and not one with a roof over it, or with something on its head. By night nothing
-    does."""
+    does; and when it is day again, they that have stood there since do."""
     a = monster_start(srv, night=False)
     x, y, z = SPAWN
     burning = lambda e: bool(e.data.get(mc.DATA["kSharedFlags"], (0, 0))[1] & 1)
@@ -29176,10 +29251,11 @@ def the_sun_burns_what_is_undead(srv: Server):
     creeper = _mob(a, "kCreeper", f"summon creeper {x - 4} {y} {z + 3} {{{NO_SPEED}}}")
     husk = _mob(a, "kHusk", f"summon husk {x - 4} {y} {z - 3} {{{NO_SPEED}}}")
     wither = _mob(a, "kWitherSkeleton", f"summon wither_skeleton {x} {y} {z - 4} {{{NO_SPEED}}}")
-    villager = _mob(a, "kZombieVillager", f"summon zombie_villager {x + 4} {y} {z + 6}")
-    drowned = _mob(a, "kDrowned", f"summon drowned {x + 4} {y} {z - 6}")
+    # (With a tag, and so with nothing on its head at Halloween.)
+    villager = _mob(a, "kZombieVillager", f"summon zombie_villager {x + 4} {y} {z + 6} {{PersistenceRequired:1b}}")
+    drowned = _mob(a, "kDrowned", f"summon drowned {x + 4} {y} {z - 6} {{PersistenceRequired:1b}}")
     setblock(a, (math.floor(x) - 4, math.floor(y) + 3, math.floor(z) + 6), "stone")
-    roofed = _mob(a, "kZombieVillager", f"summon zombie_villager {x - 4} {y} {z + 6}")
+    roofed = _mob(a, "kZombieVillager", f"summon zombie_villager {x - 4} {y} {z + 6} {{PersistenceRequired:1b}}")
     capped = _mob(a, "kDrowned", f"summon drowned {x - 4} {y} {z - 6} {{equipment:{{head:{{id:\"minecraft:leather_helmet\"}}}}}}")
     lit = set()
     for _ in range(40):
@@ -29199,10 +29275,21 @@ def the_sun_burns_what_is_undead(srv: Server):
     run_command(a, "kill @e[type=!player]")
     run_command(a, "time set 18000")
     step_game(a, 24)
-    dark = [_mob(a, "kZombie", f"summon zombie {x + 4} {y} {z} {{{NO_SPEED}}}"),
-            _mob(a, "kZombieVillager", f"summon zombie_villager {x + 4} {y} {z + 3}")]
+    dark = [_mob(a, "kZombie", f"summon zombie {x + 4} {y} {z} {{{NO_SPEED},PersistenceRequired:1b}}"),
+            _mob(a, "kZombieVillager", f"summon zombie_villager {x + 4} {y} {z + 3} {{PersistenceRequired:1b}}"),
+            _mob(a, "kDrowned", f"summon drowned {x + 4} {y} {z - 3} {{PersistenceRequired:1b}}")]
+    roofed = _mob(a, "kDrowned", f"summon drowned {x - 4} {y} {z + 6} {{PersistenceRequired:1b}}")
     step_game(a, 200)
     assert not any(burning(e) for e in dark)
+    # (Both bodies are at rest since long: nothing about them changes but the light.)
+    run_command(a, "time set 6000")
+    lit = set()
+    for _ in range(40):
+        step_game(a, 10)
+        lit |= {e.id for e in (*dark, roofed) if burning(e)}
+        if len(lit) == len(dark):
+            break
+    assert lit == {e.id for e in dark}, lit
 
 
 @test()
@@ -29313,6 +29400,9 @@ def a_villager_that_a_zombie_kills_is_a_zombie_villager(srv: Server):
         if of_type(a, "kZombieVillager"):
             break
     assert len(of_type(a, "kZombieVillager")) == 1 and not of_type(a, "kVillager"), "it is not one of them"
+    # (Of which nobody ever said what it is: it is what a villager is made as, Villager.createDefaultVillagerData.)
+    (turned,) = of_type(a, "kZombieVillager").values()
+    assert _of_a_villager(turned) == (T["kPlains"], P["kNone"], 1), turned.data
     step_game(a, 5)
     assert zombie.id in of_type(a, "kZombie")
     run_command(a, "kill @e[type=!player]")
@@ -29422,6 +29512,144 @@ def a_zombie_villager_is_cured(srv: Server):
     assert not cured[one.pos].equipment, cured[one.pos].equipment
     (helmet,) = of_type(a, "kItem").values()
     assert helmet.data[mc.ITEM_DATA["kItem"]][1][0] == I["kIronHelmet"], helmet.data
+
+
+def flat_world_of(biome: str) -> str:
+    """The folder of a flat world that is this biome and not the plains - its world.json says which -, of which nothing is made
+    yet."""
+    world = tempfile.mkdtemp(prefix=f"world-{biome}-")
+    Server(EXE, world=world).stop()
+    with open(os.path.join(world, "world.json")) as f:
+        meta = json.load(f)
+    assert meta["generator"]["biome"] == "minecraft:plains", meta["generator"]
+    meta["generator"]["biome"] = f"minecraft:{biome}"
+    for name in os.listdir(world):
+        path = os.path.join(world, name)
+        if name != "world.json":
+            shutil.rmtree(path) if os.path.isdir(path) else os.unlink(path)
+    with open(os.path.join(world, "world.json"), "w") as f:
+        json.dump(meta, f)
+    return world
+
+
+@test()
+def a_villager_is_of_its_biomes_kind():
+    """VillagerDataHolder.finalizeVillagerType: a villager and a zombie villager that an egg or a bare /summon makes is of the kind
+    of the biome it stands in - in a desert a desert's, which whoever sees it is told -, and settled in it. An egg's component names
+    another kind (villager/variant), and what its tag says goes over both. One that a tag was loaded into which said nothing of it is
+    what its class makes one as: of the plains, a villager with no trade and a zombie villager with one that was drawn, nobody is
+    told, and it is not settled. A zombie that kills it makes nothing else of it: the zombie villager is what the villager was, for
+    good (setVillagerData, behind finalizeSpawn). One that is cured is of its biome's kind in the end, with the trade it had."""
+    world = flat_world_of("desert")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = monster_start(srv)
+        x, y, z = SPAWN
+        T, P = mc.VILLAGER_TYPE, mc.VILLAGER_PROFESSION
+        TOLD, TOLD_ILL = mc.VILLAGER_DATA["kVillagerData"], mc.ZOMBIE_VILLAGER_DATA["kVillagerData"]
+
+        def said(e) -> tuple:
+            """What an operator is told one is - (its kind, its trade, its level) -, and whether that is settled."""
+            data = _entries(_entity_tag(a, _dashed(e), "VillagerData"))
+            kind, trade = ("k" + data[key].strip('"').removeprefix("minecraft:").capitalize() for key in ("type", "profession"))
+            return (T[kind], P[trade], int(data["level"])), _entity_tag(a, _dashed(e), "VillagerDataFinalized") == "1b"
+
+        def hatched(egg: str, seq: int):
+            """Who comes of the egg that /give makes of this line, used on the ground."""
+            run_command(a, "clear @s")
+            run_command(a, f"give @s {egg}")
+            hold(a, 0)
+            known = set(a.entities)
+            click(a, (math.floor(x) + 3, math.floor(y) - 1, math.floor(z) + 3), 1, seq=seq)
+            collect(a)
+            (made,) = (e for eid, e in a.entities.items() if eid not in known)
+            return made
+
+        # ---- made of nothing but their type
+        for one in (_mob(a, "kVillager", f"summon villager {x + 3} {y} {z}"), hatched("villager_spawn_egg", 7001)):
+            assert _of_a_villager(one) == (T["kDesert"], P["kNone"], 1) and said(one) == (_of_a_villager(one), True), one.data
+        for one in (_mob(a, "kZombieVillager", f"summon zombie_villager {x + 5} {y} {z}"), hatched("zombie_villager_spawn_egg", 7002)):
+            assert _of_a_villager(one)[::2] == (T["kDesert"], 1) and said(one) == (_of_a_villager(one), True), one.data
+        # ---- ...and of an egg that says more
+        one = hatched('villager_spawn_egg[villager/variant="minecraft:snow"]', 7003)
+        assert _of_a_villager(one) == (T["kSnow"], P["kNone"], 1) and said(one) == (_of_a_villager(one), True), one.data
+        one = hatched('zombie_villager_spawn_egg[villager/variant="minecraft:snow",entity_data={id:"minecraft:zombie_villager",'
+                      'VillagerData:{type:"minecraft:taiga",profession:"minecraft:mason"}}]', 7004)
+        assert _of_a_villager(one) == (T["kTaiga"], P["kMason"], 1) and said(one) == (_of_a_villager(one), True), one.data
+
+        # ---- of a tag that says something else
+        plain = _mob(a, "kVillager", f'summon villager {x + 3} {y} {z - 3} {{NoAI:1b,Tags:["plain"]}}')
+        ill = _mob(a, "kZombieVillager", f"summon zombie_villager {x + 5} {y} {z - 3} {{NoAI:1b,ConversionTime:5}}")
+        assert TOLD not in plain.data and said(plain) == ((T["kPlains"], P["kNone"], 1), False), plain.data
+        was, settled = said(ill)
+        assert TOLD_ILL not in ill.data and was[::2] == (T["kPlains"], 1) and not settled, (ill.data, was, settled)
+        run_command(a, "difficulty hard")
+        run_command(a, f'summon zombie {x + 3} {y} {z - 5} {{NoAI:1b,Tags:["zombie"]}}')
+        run_command(a, "damage @e[tag=plain,limit=1] 100 minecraft:mob_attack by @e[tag=zombie,limit=1]")
+        (turned,) = (e for e in of_type(a, "kZombieVillager").values() if e.pos == plain.pos)
+        assert _of_a_villager(turned) == (T["kPlains"], P["kNone"], 1) and said(turned) == (_of_a_villager(turned), True), turned.data
+        step_game(a, 5)
+        (cured,) = (e for e in of_type(a, "kVillager").values() if e.pos == ill.pos)
+        assert _of_a_villager(cured) == (T["kDesert"], was[1], 1) and said(cured) == (_of_a_villager(cured), True), (cured.data, was)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv is not None:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_zombie_without_a_mind_is_made_as_any_other(srv: Server):
+    """A zombie villager and a drowned have no mind here yet, and are finished as every zombie is (Zombie.finalizeSpawn): on hard in
+    an old world half of those that eggs make pick up loot, some break doors, and one in twenty is young - small, and quick. What the
+    egg's tag says goes over all of that. A zombie villager is of any trade, which nobody is told on the plains, and some wear what
+    zombies wear; no drowned does, but one in ten holds a trident or a fishing rod (its populateDefaultEquipmentSlots), and what one
+    has in the other hand is a nautilus shell that it is sure to leave."""
+    a = monster_start(srv)
+    run_command(a, "difficulty hard")
+    run_command(a, "time set 1554000")      # (the special multiplier is 0.875 there)
+    speeds = lambda made: {round(v, 3) for v in _attribute(a, made, "movement_speed get")}       # noqa: E731
+    young = lambda made: sum(e.data.get(mc.ZOMBIE_DATA["kBaby"], (0, False))[1] for e in made)       # noqa: E731
+    EACH = ("CanPickUpLoot", "CanBreakDoors", "IsBaby", "LeftHanded")
+    TRADES = [name[1:].lower() for name in mc.VILLAGER_PROFESSION]
+    babies = 0
+    for i, kind in enumerate(("zombie_villager", "drowned")):
+        holds = lambda what: _many(a, kind, f"{{equipment:{{{what}}}}}")       # noqa: B023, E731
+        doors = armoured = armed = 0
+        for again in range(2):
+            made = _brood(a, kind, "", 60, 11000 + 1000 * i + 100 * again)
+            # ("random.nextFloat() < 0.55f * difficultyModifier": 0.48 of them. None, or all, of sixty: never.)
+            assert 0 < _many(a, kind, "{CanPickUpLoot:1b}") < 60, kind
+            assert _many(a, kind, "{IsBaby:1b}") == young(made), kind
+            babies += young(made)
+            doors += _many(a, kind, "{CanBreakDoors:1b}")
+            armoured += sum(holds(f"{where}:{{}}") for where in ("chest", "legs", "feet"))     # (a head may have a pumpkin on it)
+            if kind == "drowned":
+                rods = [holds(f'mainhand:{{id:"minecraft:{what}"}}') for what in ("trident", "fishing_rod")]
+                assert sum(rods) == holds("mainhand:{}"), rods
+                armed += sum(rods)
+                shells = _many(a, kind, '{equipment:{offhand:{id:"minecraft:nautilus_shell"}},drop_chances:{offhand:2.0f}}')
+                assert shells == holds("offhand:{}"), shells
+            else:
+                assert not [e.data for e in made if mc.ZOMBIE_VILLAGER_DATA["kVillagerData"] in e.data]
+                trades = [_many(a, kind, f'{{VillagerData:{{type:"minecraft:plains",profession:"minecraft:{trade}"}}}}')
+                          for trade in TRADES]
+                assert sum(trades) == 60 and sum(n > 0 for n in trades) > 5, trades
+        # (0.0875 of them break doors, and 0.04 lead, who do so too; 0.13 have armour, and 0.1 what a drowned holds: that none of
+        # a hundred and twenty does is one time in three hundred thousand at the most.)
+        assert doors > 0, kind
+        assert (armoured > 0, armed > 0) == ((False, True) if kind == "drowned" else (True, False)), (kind, armoured, armed)
+        made = _brood(a, kind, "".join(f",{key}:0b" for key in EACH), 60, 11300 + 1000 * i)
+        assert [_many(a, kind, f"{{{key}:1b}}") for key in EACH] == [0, 0, 0, 0], kind
+        assert (young(made), speeds(made)) == (0, {0.23}), (kind, young(made), speeds(made))
+        made = _brood(a, kind, "".join(f",{key}:1b" for key in EACH), 10, 11400 + 1000 * i)
+        assert [_many(a, kind, f"{{{key}:1b}}") for key in EACH] == [10, 10, 10, 10], kind
+        assert (young(made), speeds(made)) == (10, {0.345}), (kind, young(made), speeds(made))
+    # (Twelve of two hundred and forty by the odds; none, or more than thirty: one time in two hundred thousand, and in a million.)
+    assert 0 < babies <= 30, babies
 
 
 @test()
@@ -31449,21 +31677,10 @@ def a_snow_golem_leaves_snow_and_its_pumpkin_to_shears(srv: Server):
 @test()
 def a_snow_golem_melts_in_a_desert():
     """Where it is too warm a snow golem burns - a point every half a second (EnvironmentAttributes.SNOW_GOLEM_MELTS:
-    the desert says so, the plains do not). The world is made again a desert: a flat world's biome is its world.json's."""
-    world = tempfile.mkdtemp(prefix="world-desert-")
+    the desert says so, the plains do not)."""
+    world = flat_world_of("desert")
     srv = None
     try:
-        Server(EXE, world=world).stop()
-        with open(os.path.join(world, "world.json")) as f:
-            meta = json.load(f)
-        assert meta["generator"]["biome"] == "minecraft:plains", meta["generator"]
-        meta["generator"]["biome"] = "minecraft:desert"
-        for name in os.listdir(world):
-            path = os.path.join(world, name)
-            if name != "world.json":
-                shutil.rmtree(path) if os.path.isdir(path) else os.unlink(path)
-        with open(os.path.join(world, "world.json"), "w") as f:
-            json.dump(meta, f)
         srv = Server(EXE, world=world)
         a = wet_start(srv)
         golem = _mob(a, "kSnowGolem", f"summon snow_golem {SPAWN[0] + 3} {SPAWN[1]} {SPAWN[2]} {{{NO_SPEED}}}")
@@ -32130,10 +32347,13 @@ OWN_KEYS = {
     # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; ZombieVillager's and Zombie's; Drowned's (Zombie's);
     # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; AbstractHorse's and Horse's; Allay's; AbstractPiglin's and
     # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
-    "villager": {"VillagerData": '{type: "minecraft:desert"}', "VillagerDataFinalized": "1b", "Offers": "{Recipes: []}", "Inventory": "[]",
+    # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
+    "villager": {"VillagerData": '{level: 2, profession: "minecraft:mason", type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
+                 "Offers": "{Recipes: []}", "Inventory": "[]",
                  "FoodLevel": "3b", "Gossips": "[]", "Xp": "9", "LastRestock": "12L", "LastGossipDecay": "13L", "RestocksToday": "2",
                  "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
-    "zombie_villager": {"VillagerData": '{profession: "minecraft:mason"}', "VillagerDataFinalized": "1b", "Offers": "{Recipes: []}",
+    "zombie_villager": {"VillagerData": '{level: 1, profession: "minecraft:mason", type: "minecraft:plains"}',
+                        "VillagerDataFinalized": "1b", "Offers": "{Recipes: []}",
                         "Gossips": "[]", "ConversionTime": "3000", "Xp": "9", "IsBaby": "1b", "CanBreakDoors": "1b", "InWaterTime": "7",
                         "DrownedConversionTime": "6000"},
     "drowned": {"IsBaby": "1b", "CanBreakDoors": "1b", "InWaterTime": "7", "DrownedConversionTime": "6000"},
@@ -32218,6 +32438,8 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     pass_ticks((a,), lambda _: len(a.entities) >= len(ids))
     lost = {}
     for (kind, key, value), was, now in zip(made, before, tags()):
+        if "VillagerDataFinalized" in was:      # ("|| villagerData.isPresent()": of whoever was saved)
+            was["VillagerDataFinalized"] = "1b"
         differs = {k: (was.get(k), now.get(k)) for k in was.keys() | now.keys() if was.get(k) != now.get(k)}
         if differs:
             lost[f"{kind} {key}:{value}"] = differs
