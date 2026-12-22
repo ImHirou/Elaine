@@ -33419,16 +33419,18 @@ def a_cart_is_put_on_a_rail_and_runs(srv: Server):
     track(a, 4, 12, 11)
     setblock(a, (10, -60, 6), "stone")
     setblock(a, (9, -60, 6), "rail[shape=ascending_east]")
-    give(a, 36, I["kMinecart"], 4)
+    for slot in (36, 37):                   # (they do not stack)
+        give(a, slot, I["kMinecart"])
     hold(a, 0)
     change_mode(a, "gamemode survival")
     click(a, (8, -61, 10), 1, seq=1)        # the ground is no rail
     collect(a)
-    assert of_type(a, "kMinecart") == {} and server_menu(a)[36][:2] == (I["kMinecart"], 4), server_menu(a)[36]
+    assert of_type(a, "kMinecart") == {} and server_menu(a)[36][:2] == (I["kMinecart"], 1), server_menu(a)[36]
     click(a, (7, -60, 11), 1, seq=2)
     collect(a)
     (cart,) = of_type(a, "kMinecart").values()
-    assert cart.pos == (7.5, ON_RAIL, 11.5) and server_menu(a)[36][:2] == (I["kMinecart"], 3), (cart.pos, server_menu(a)[36])
+    assert cart.pos == (7.5, ON_RAIL, 11.5) and server_menu(a)[36] is None, (cart.pos, server_menu(a)[36])
+    hold(a, 1)
     click(a, (9, -60, 6), 1, seq=3)
     collect(a)
     assert sorted(e.pos for e in of_type(a, "kMinecart").values()) == [(7.5, ON_RAIL, 11.5), (9.5, ON_RAIL + 0.5, 6.5)]
@@ -33655,6 +33657,20 @@ def a_cart_is_broken_by_blows_that_come_fast(srv: Server):
     assert a.entities[cart].data[DAMAGE][1] == 40.0 and items_of(a, "kMinecart") == [], a.entities[cart].data
     blow()
     assert cart not in a.entities and [e.data[D_ITEM][1][1] for e in items_of(a, "kMinecart")] == [1]
+
+
+@test()
+def a_cart_in_lava_is_gone_at_once(srv: Server):
+    """Lava counts forty for each time a cart is found in it, thrice in a tick: the second breaks it, and what is gone is still said
+    to burn (Entity.lavaHurt; VehicleEntity.hurtServer: "if (isRemoved()) return true")."""
+    a = wet_start(srv)
+    setblock(a, (8, -61, 11), "lava")
+    heard = len(a.sounds)
+    run_command(a, "summon minecart 8.5 -60.9 11.5")
+    (cart,) = of_type(a, "kMinecart")
+    step_game(a, 1)
+    burns = [s[0] for s in a.sounds[heard:] if s[0] == mc.SOUND["kEntityGenericBurn"]]
+    assert cart not in a.entities and len(burns) == 3, burns
 
 
 @test()
@@ -33951,12 +33967,12 @@ def a_mineshaft_has_its_carts():
             a = srv.client()
             j = join(a, "Alice")
             a.send("player_loaded")
-            if new:
-                a.send("move_player_pos", struct.pack(">dddB", -20.5, 200.0, 10.5, 0))
-            a.sync_chunks(j["view"], (-2, 0))
-            collect(a, ticks=4)
-            if new:                         # (she is one when she comes back)
-                make_op(srv, a, "Alice")
+            if new:                         # (between the two: nobody is shown what is further than its view, two chunks here)
+                a.send("move_player_pos", struct.pack(">dddB", -20.5, 200.0, 21.5, 0))
+            a.sync_chunks(j["view"], (-2, 1))
+            # (They are made as their chunk first ticks, which is when the chunks about it are there: whenever its workers are done.)
+            until(a, lambda _: set(carts) <= {e.pos for e in of_type(a, "kChestMinecart").values()}, ticks=3000)
+            make_op(srv, a, "Alice")        # (every server here has a list of its own)
             made = {e.pos for e in of_type(a, "kChestMinecart").values()}
             assert set(carts) <= made and len(made) == len(of_type(a, "kChestMinecart")), (new, made)
             for (x, y, z), seed in carts.items():
@@ -33996,8 +34012,8 @@ def carts_are_kept_across_a_restart():
             join(a, "Alice")
             a.send("player_loaded")
             settle(a)
-            if new:                         # (she is one when she comes back)
-                make_op(srv, a, "Alice")
+            make_op(srv, a, "Alice")        # (every server here has a list of its own)
+            if new:
                 for i, (kind, tag) in enumerate(kinds):
                     setblock(a, (2 + 2 * i, -60, 13), "rail[shape=east_west]")
                     put_cart(a, kind, 2.5 + 2 * i, 13.5, tag)
