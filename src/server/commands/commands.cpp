@@ -690,6 +690,9 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
     ents_.pitch[row] = pitch;
     ents_.yaw[row] = yaw;
     set_head_yaw(row, ents_.yaw[row]);
+    // LivingEntity.lookAt: "yBodyRot = yHeadRot" - its body with its head, which goes back to where the body is turned
+    // (LookControl): it is what holds a mob to the place. (What only turns it - a rotation - leaves its body.)
+    if (ai::Mind* m = mind_of(ents_.slot[row])) m->body_yaw = ents_.head_yaw[row];
     if (row >= players_.size()) return;
     if (at_slot == kNone)
         send(row, cb::PlayerLookAt{0, x, y, z});
@@ -736,18 +739,18 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     const float rpitch = wrap_degrees(relatives & kRelXRot ? pitch - ents_.pitch[row] : pitch);
     // PositionMoveRotation.calculateAbsolute
     const double old_x = ents_.x[row], old_z = ents_.z[row];
-    const i32 old_block_y = floor_int(ents_.y[row]);
     ents_.x[row] = relatives & kRelX ? ents_.x[row] + rx : rx;
     ents_.y[row] = relatives & kRelY ? ents_.y[row] + ry : ry;
     ents_.z[row] = relatives & kRelZ ? ents_.z[row] + rz : rz;
     // Shulker.setPos: the middle of a block's floor - and one that has had a tick and is in another block for it is
-    // shut, as far as anybody sees.
+    // shut, as far as anybody sees. But teleportSetPosition has put it where it goes before it asks that (setPosRaw, then
+    // reapplyPosition): it stays as open as it was wherever it is sent, unless the floor it is nearest to is the next one up.
     if (UNLIKELY(row >= players_.size() && ents_.type[row] == entity_type::kShulker)) {
+        const i32 sent_to = floor_int(ents_.y[row]);
         ents_.x[row] = static_cast<double>(floor_int(ents_.x[row])) + 0.5;
         ents_.y[row] = static_cast<double>(floor_int(ents_.y[row] + 0.5));
         ents_.z[row] = static_cast<double>(floor_int(ents_.z[row])) + 0.5;
-        if (tick_count(row) != 0 && (floor_int(ents_.x[row]) != floor_int(old_x) || floor_int(ents_.y[row]) != old_block_y ||
-                                     floor_int(ents_.z[row]) != floor_int(old_z)))
+        if (floor_int(ents_.y[row]) != sent_to && tick_count(row) != 0)
             ents_.set_state(row, 0, proto::gen::entity_data::shulker::kPeek);
     }
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
@@ -796,8 +799,11 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         move_orb_cell(slot, old_x, old_z);  // ...and so does an orb
     }
     // Where it stands now: the grid of what can be pushed, and - for what moves by itself -
-    // TeleportCommand.performTeleport's setOnGround(true), which looks for the block under it.
+    // TeleportCommand.performTeleport's setOnGround(true), which looks for the block under it. And that has a mob go
+    // nowhere from there by a way it had: "if (victim instanceof PathfinderMob mob) mob.getNavigation().stop()" (whatever
+    // thinks here is one).
     const u32 slot = ents_.slot[row];
+    if (ai::Mind* m = moves ? nullptr : mind_of(slot)) ai::nav_stop(m->nav, path_pool_);
     wake(slot);
     const PoseSize size = size_of(row);
     wake_touching(box_of(row, size), slot);

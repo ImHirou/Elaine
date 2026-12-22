@@ -620,10 +620,10 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const i32 time_in_overworld = t.time_in_overworld;
     const bool cannot_be_hunted = t.cannot_be_hunted;
     // Who hurt it (LivingEntity.lastHurtByMob), if that is here - found by its UUID, a player first - and since when,
-    // in its own ticks: of which it has had none (Entity.tickCount is nought as it is read).
+    // in its own ticks ("tickCount - input.getIntOr(...)": of which one that is read has had none).
     if (entity_type::kInfo[ents_.type[row]].living && slot < movers_.size()) {
         entity::Vitals& v = movers_[slot].vitals;
-        v.by_mob_tick = java_sub(tick_count(row) - 1, t.hurt_by_ticks);
+        v.by_mob_tick = java_sub(tick_count(row), t.hurt_by_ticks);
         if (t.has_hurt_by)
             for (u32 other = 0; other < ents_.size(); ++other)
                 if (ents_.uuid[other] == t.hurt_by && other != row && living(other)) {
@@ -661,7 +661,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const i32 age_before = age_of(row);  // (nought, of one just made)
     entity::Cold& c = ents_.make_cold(row);
     c = std::move(t.cold);
-    if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
+    if (c.portal_cooldown > 0) watch_portal(row);  // (it counts down from its next tick on: handle_portals)
+    if (healthy) c.health = health;                // (as it is made: whoever comes to see it is shown it with the entity)
     // AgeableMob.readAdditionalSaveData: "setAge(...)" - a baby grows up from here on, one that was bred counts
     // down, and one that crosses nought by it has reached a boundary (ageBoundaryReached: a hoglin hits as hard as it is
     // old) - and what a farm animal is one of, to whoever sees it already.
@@ -682,7 +683,10 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (entity::is_camel(ents_.type[row])) {
         if (c.horse) ents_.dirty[row] |= 1u << proto::gen::entity_data::abstract_horse::kIdFlags;
         if (c.last_pose_tick) ents_.dirty[row] |= 1u << proto::gen::entity_data::camel::kLastPoseChangeTick;
-        if (ents_.type[row] == entity_type::kCamelHusk && t.in_love > 0) c.love_until = next_pass() + static_cast<u64>(t.in_love);
+        if (ents_.type[row] == entity_type::kCamelHusk && t.in_love > 0) {
+            c.love_until = next_pass() + static_cast<u64>(t.in_love);
+            count_apart(row);
+        }
         // Camel.readAdditionalSaveData: "if (lastPoseTick < 0L) setPose(Pose.SITTING)" - its first tick is still before it,
         // and it is moved nowhere for the size of that.
         if (c.last_pose_tick < 0) ents_.set_pose(row, proto::gen::pose::kSitting);

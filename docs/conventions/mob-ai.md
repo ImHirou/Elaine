@@ -82,13 +82,22 @@ every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no fl
 
 - **`checkDespawn`** is part of a mind: it is what sets `no_action_time` back (a player within 32 blocks), and a
   stroll is not begun by a mob that has not been near one for 100 ticks. In peaceful what is not allowed there
-  goes; a mob that is not persistent goes at once beyond its category's `despawn_distance`, and by one draw in
+  goes - what has no mind too, which nobody asks tick by tick: it is looked for once, as the first pass behind the change
+  begins (`take_monsters`; `turned_peaceful_` is set where the difficulty is: `set_difficulty`, `hear_number`); a mob that
+  is not persistent goes at once beyond its category's `despawn_distance`, and by one draw in
   800 a tick after 600 ticks beyond `no_despawn_distance` (`gamedata` `categories`). What is summoned for a test is
   `PersistenceRequired`.
-- **`tickCount`** is `entity_tick_ - born + 1`, and `Mover::born` goes along with every tick that passes where the
-  chunk does not tick (`tick_entities`): what counts by it waits there, as in vanilla (`Entity.commonTick` is behind
-  `inEntityTickingRange`) - a bow that is drawn, who hurt it last, the seed a sniffer digs for, an effect that lasts for
-  ever. **The id** is the network id (`slot + 1`): which of two mobs thinks on even ticks is another draw here than
+- **`tickCount`** is asked of `Game::tick_count(row)`, whenever that is: nought until its first tick begins, with that
+  tick in it from there on (`Entity.commonTick` counts before anything of the tick), and between two ticks, or in a pass
+  that has not come to it yet, the number of the last. So a mob that is hurt before its first tick is hurt at nought - to
+  `HurtByTargetGoal`, whose own `timestamp` begins at nought too, by nobody: it lets that be, as in vanilla. (In its own
+  turn: `tick_count_in_turn`, a subtraction from `Mover::born`, the pass its first tick is in.)
+- **Where a chunk does not tick nothing of a mob counts** (`Entity.commonTick` is behind `inEntityTickingRange`):
+  `Game::passed_by` has every stamp of it go along with the pass that goes by - `Mover::born`, so whatever goes by
+  `tickCount` (a bow that is drawn, who hurt it last, the seed a sniffer digs for, an effect that lasts for ever); an age,
+  love, a hen's egg. A stamp that is new goes along there too, or it runs on: what is counted down in a tick waits by
+  itself. (`ages_apart_wait`: the age of what no pass comes by.) A time of the world's goes on, as in vanilla.
+- **The id** is the network id (`slot + 1`): which of two mobs thinks on even ticks is another draw here than
   there, and nothing more.
 - **A tick is cut around the mind**, as a projectile's is around who is in its way: `phys::living_tick` becomes
   `living_begin` and `living_move`, and `living_tick` stays their sum with no input - what the recordings of
@@ -315,10 +324,12 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   (`Raider.class`: `kOptIgnoreRaiders`).
 - **Whether it sees its target** is asked once a tick of each target (`Game::sees`: `Sensing.hasLineOfSight` - the
   one last asked about is kept for the tick, in the `MobTick`).
-- **The light, the sky, how hard a place is**: `brightness_of` (`getLightLevelDependentMagicValue` at its eyes),
-  `sees_sky`, `bright_outside`, `monsters_burn` (the day's timeline: `gen::mobs::kBurnFrom`),
+- **The light, the sky, how hard a place is**: `brightness_of` (`getLightLevelDependentMagicValue` at its eyes: with
+  the dimension's ambient light in it, so that the end is a quarter bright where there is no light at all),
+  `sees_sky`, `bright_outside`, `monsters_burn` (the day's timeline: `gen::mobs::kBurnFrom` - in the overworld alone),
   `effective_difficulty` / `special_multiplier` (`DifficultyInstance` - with a chunk's inhabited time nought: it
-  is not counted).
+  is not counted; by the overworld's clock everywhere, and by a full moon where there is no other). What of these is
+  the dimension's own: `dimensions.md`, "What of a dimension is its type's".
 - **Line of sight** is `LivingEntity.hasLineOfSight`: `world::clip` from eye to eye, collision shapes, no fluid, not
   beyond 128. **Whose eyes**: each one's own, `size_of(row).eyes` over its feet, and so of every look at somebody - by
   its type's a calf behind a wall one block high is seen. (`Sensing` remembers the answer for the tick, per target: not
@@ -391,10 +402,10 @@ How a class's own code is built (`mob_animals.cpp` is the model):
 - **What a class counts over minutes is a tick, not a count**: `inLove`, an age above nought, `eggTime` are kept as the
   pass over the entities in which they are over (`Game::next_pass()`), and asked for as the difference - an animal that
   stands costs nothing for being in love or about to lay. What happens when such a count is over is a heap (`growing_`,
-  `laying_`), looked at as a pass begins. (Vanilla counts where an entity ticks; here one in a chunk that is loaded and
-  does not tick is counted all the same - its `tickCount` is not: "The tick".) Whether this tick's count is in is part
-  of a result that is compared: a parent's age after it was bred is 5999 for the one whose `aiStep` is still to come in
-  the pass, 6000 for one that has had it (`Game::breed`).
+  `laying_`), looked at as a pass begins: who has waited since it was entered - where its chunk did not tick the pass it
+  is due in goes along (`passed_by`: "The tick") - is entered again. Whether this tick's count is in is part of a result
+  that is compared: a parent's age after it was bred is 5999 for the one whose `aiStep` is still to come in the pass,
+  6000 for one that has had it (`Game::breed`).
 - **What a class counts over a second, and shows, is counted** (`own_step`: forty ticks of particles) - under the
   mind's `kOwnStep`, which keeps the mob awake for as long.
 - **What a class is made as** where it spawns with nothing said (`finalizeSpawn`: a sheep's colour and a cow's variant
@@ -578,6 +589,7 @@ test of one has to know are `mob-brains.md`.
 | `end`, `golem`, `doors`, `vindicator`, `pickup` | an enderman, a shulker and its bullet; a snow golem and an iron golem; a zombie at a door; a vindicator, and Johnny; what a mob picks up, a dispenser puts on (a saddle on a camel, a young one, a camel husk) and a blast leaves of an armor stand |
 | `steps` | what is heard of a mob as it goes (`physics.md`) |
 | `sizes` | what asks how large a mob is now, of a young one, a camel that lies, an open shulker: a blast, a piston, a selector's volume, farmland, a geyser, a spawner, water a chick floats in |
+| `ticks` | a hit before a mob's first tick, 100 and 101 ticks ago; a mob turned to a place, turned by angles, sent somewhere as it runs; an open shulker sent elsewhere; whom peace takes. (Not compared yet) |
 | `brain`, `camel`, `sniffer`, `goat`, `frog` | `mob-brains.md` |
 
 - **What a probe must not take for a difference.** This server hands an entity the id of one that is gone, a vanilla

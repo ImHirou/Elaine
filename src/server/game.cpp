@@ -1691,6 +1691,7 @@ void Game::hear_number(Setting setting, i64 value) {
     switch (setting) {
         case Setting::kDifficulty:  // MinecraftServer.setDifficulty: everyone is told
             difficulty_ = static_cast<Difficulty>(value);
+            turned_peaceful_ = difficulty_ == Difficulty::kPeaceful;
             broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
             break;
         case Setting::kDefaultGameMode:  // ...and, where the mode is forced, what everyone is (enforceGameTypeForPlayers)

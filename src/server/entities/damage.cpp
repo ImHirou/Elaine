@@ -80,6 +80,7 @@ entity::Vitals& Game::vitals_of(u32 row) {
 void Game::keep_untickable(u32 slot) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
     movers_[slot] = {};
+    movers_[slot].born = next_pass();
 }
 
 bool Game::dead_or_dying(u32 row) const {
@@ -1056,9 +1057,7 @@ void Game::tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited) {
     if (!in_powder_snow || !can) frozen = std::max(0, java_sub(frozen, 2));
     ents_.set_frozen(row, frozen);
     frost_speed(row);
-    const u32 slot = ents_.slot[row];
-    const u64 tick_count = entity_tick_ - movers_[slot].born + 1;
-    if (tick_count % 40 == 0 && frozen >= kTicksToFreeze && can) hurt(row, entity::damage_of(dmg::kFreeze), 1.0f);
+    if (tick_count(row) % 40 == 0 && frozen >= kTicksToFreeze && can) hurt(row, entity::damage_of(dmg::kFreeze), 1.0f);
 }
 
 // The same for what lives and has no tick here: looked at when the entities tick, for as long
@@ -1068,7 +1067,9 @@ void Game::tick_untickable_vitals() {
     usize kept = 0;
     for (usize i = 0; i < vitals_pending_.size(); ++i) {
         const u32 row = ents_.resolve(vitals_pending_[i]);
-        if (row == kNone || !tick_vitals(row)) continue;
+        if (row == kNone) continue;
+        // (Where its chunk does not tick it waits, as everything does there: passed_by.)
+        if (LIKELY(ticks_where_it_is(row)) && !tick_vitals(row)) continue;
         if (!vitals_of(row).at_rest() || dead_or_dying(row)) vitals_pending_[kept++] = vitals_pending_[i];
     }
     vitals_pending_.resize(kept);
@@ -1266,6 +1267,7 @@ void Game::player_gone(u32 pi) {
 // entity.
 void Game::tick_player_health(u32 pi) {
     Player& p = players_[pi];
+    ++p.ticks;  // Entity.commonTick: before anything of the tick, which counts by it (tick_count)
     entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
     if (v.cooldown > 0) --v.cooldown;
     // LivingEntity.refreshDirtyAttributes: a health that is more than it may have now is cut to that.
@@ -1286,7 +1288,6 @@ void Game::tick_player_health(u32 pi) {
         if (p.impulse_grace > 0) --p.impulse_grace;
     }
     if (UNLIKELY(p.taking_damage)) recheck_combat(pi);  // LivingEntity.tick
-    ++p.ticks;
     if (UNLIKELY(!p.cooldowns.empty())) tick_cooldowns(pi);
     tick_food(pi);
     // doTick: its health, its food, and whether it has any saturation left - not how much.
@@ -1303,9 +1304,11 @@ void Game::tick_player_health(u32 pi) {
 }
 
 // MinecraftServer.setDifficulty: everyone is told - here, and by the other games, which hear it from
-// the hub. (Nothing locks it. Whatever goes by it asks `difficulty_` when it comes to it.)
+// the hub (Game::hear_number). (Nothing locks it. Whatever goes by it asks `difficulty_` when it comes to it - but
+// for a monster that has no mind to ask by: turned_peaceful_.)
 void Game::set_difficulty(Difficulty difficulty) {
     difficulty_ = difficulty;
+    turned_peaceful_ = difficulty == Difficulty::kPeaceful;
     broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty)});
     tell_hub(Setting::kDifficulty, static_cast<i64>(difficulty));
 }

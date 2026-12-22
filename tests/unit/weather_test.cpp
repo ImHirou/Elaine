@@ -120,20 +120,23 @@ TEST(Weather, RainTakesFromTheSkysLight) {
     // Noon, level 15. Rain blends it towards 4 by 0.3125: 15 - 0.3125 * 11 = 11.5625, three
     // levels down; thunder by 0.52734375: 9.19921875, five down. Each counts for as much as there
     // is of it: of thunder the product, of rain what is left without it.
-    EXPECT_EQ(sky_darken(6000, 0.0f, 0.0f), 0);
-    EXPECT_EQ(sky_darken(6000, 1.0f, 0.0f), 3);
-    EXPECT_EQ(sky_darken(6000, 1.0f, 1.0f), 5);
-    EXPECT_EQ(sky_darken(6000, 0.5f, 0.0f), 1);  // 15 - 0.5 * 3.4375 = 13.28125
-    EXPECT_EQ(sky_darken(6000, 0.0f, 1.0f), 0);  // thunder without rain is none
+    const auto darken = [](i64 t, float rain, float thunder) {
+        return sky_darken(proto::reg::dimension_type::kOverworld, t, rain, thunder);
+    };
+    EXPECT_EQ(darken(6000, 0.0f, 0.0f), 0);
+    EXPECT_EQ(darken(6000, 1.0f, 0.0f), 3);
+    EXPECT_EQ(darken(6000, 1.0f, 1.0f), 5);
+    EXPECT_EQ(darken(6000, 0.5f, 0.0f), 1);  // 15 - 0.5 * 3.4375 = 13.28125
+    EXPECT_EQ(darken(6000, 0.0f, 1.0f), 0);  // thunder without rain is none
     // Half of each: the rain's half first (13.28125), then half of the thunder's blend of that
     // (13.28125 - 0.52734375 * 9.28125 = 8.38684...): 10.83404..., four down.
-    EXPECT_EQ(sky_darken(6000, 1.0f, 0.5f), 4);
+    EXPECT_EQ(darken(6000, 1.0f, 0.5f), 4);
     // The middle of the night is at 4 already, and stays there.
-    EXPECT_EQ(sky_darken(18000, 1.0f, 0.0f), 11);
-    EXPECT_EQ(sky_darken(18000, 1.0f, 1.0f), 11);
+    EXPECT_EQ(darken(18000, 1.0f, 0.0f), 11);
+    EXPECT_EQ(darken(18000, 1.0f, 1.0f), 11);
     // "When dark" (a bed, at 4 or more): a thunderstorm at noon is.
-    EXPECT_GE(sky_darken(6000, 1.0f, 1.0f), 4);
-    EXPECT_LT(sky_darken(6000, 1.0f, 0.0f), 4);
+    EXPECT_GE(darken(6000, 1.0f, 1.0f), 4);
+    EXPECT_LT(darken(6000, 1.0f, 0.0f), 4);
 }
 
 TEST(WeatherPackets, GameEvent) {

@@ -134,6 +134,13 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             sneaks too) and how a stand turns to its eyes; the farmland it comes down on; whether it breathes a geyser's gas; how
             an open shulker on a wall pushes a pig, tick by tick; whether a spawner makes it under a hen; and whether water a
             third of a block deep lifts it off the floor (when is drawn; that it happens is not).
+  ticks     what a mob knows by the count of its ticks, what a command makes of it, and whom peace takes: an iron golem that is
+            hit before its first tick (it lets that be), after it, and whom it could go for only 100 and only 101 ticks behind
+            the hit; seven cows turned to a place, turned by angles alone, and sent somewhere while they run (what most of
+            them do: each may look about or set out in that tick); an open shulker sent to another block, before its first
+            tick and after it; and, of monsters with a mind here and without one, of animals and of golems, who is left with
+            the first tick of a peaceful world. (Not here: a chunk that is loaded and does not tick - which that is, is the
+            simulation distance's to say there -, and the light of the end.)
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -231,6 +238,7 @@ MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA,
 ENDERMAN_DATA = mc.ENDERMAN_DATA
 PARTS |= {"steps"}
 PARTS |= {"sizes"}
+PARTS |= {"ticks"}
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
 # two words, drawn by a generator of its UUID's hash.
 NAMES_FIRST = ["Slim", "Far", "River", "Silly", "Fat", "Thin", "Fish", "Bat", "Dark", "Oak", "Sly", "Bush", "Zen", "Bark", "Cry",
@@ -351,14 +359,14 @@ class Watcher(Actor):
                 if name == "sound" and holder:
                     self.heard.append((holder - 1, r.varint(), (r.i32() / 8, r.i32() / 8, r.i32() / 8), r.f32(), r.f32()))
                 self.sounds.append(holder - 1 if holder else r.str())
+                if name == "sound_entity" and holder:
+                    r.varint()          # (its SoundSource)
+                    self.voices.append((holder - 1, r.varint(), r.f32(), r.f32()))
             elif name == "take_item_entity":
                 eid, collector, count = r.varint(), r.varint(), r.varint()
                 stack = self.data.get(eid, {}).get(mc.ITEM_DATA["kItem"])
                 # (an orb of experience is taken too, and has a number there)
                 self.takes.append((stack[0] if isinstance(stack, (tuple, list)) else None, collector, count))
-                if name == "sound_entity" and holder:
-                    r.varint()          # (its SoundSource)
-                    self.voices.append((holder - 1, r.varint(), r.f32(), r.f32()))
             elif name == "set_health":
                 self.health = r.f32()
             elif name == "entity_event":
@@ -5138,9 +5146,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a zoglin", {**about(eid), "memories": memories(eid, {}, ZOGLIN), "baby": a.data.get(eid, {}).get(mc.ZOGLIN_DATA["kBaby"]),
                                  "arms up": bool((a.data.get(eid, {}).get(MOB_DATA["kMobFlags"]) or 0) & 4),
                                  "tag": of_tag(tag, "IsBaby")}))
-        # ---- a player it may attack: it fights - angry, its arms up -, comes and hits; one given everything it lets be
-        begin("survival", at=GOAL)
-        eid, tag = summon_even("zoglin", sx + 0.5, float(sy), sz + 0.5, ",OnGround:1b")
+        # ---- a player it may attack: it fights - angry, its arms up -, comes and hits; one given everything it lets be.
+        # (Thirteen blocks off, as the hoglin's further down: from nine it goes on at a stroll in one run of sixty.)
+        (nx, ny, nz) = w((1, 0, 8))
+        begin("survival", at=(14, 0, 8))
+        eid, tag = summon_even("zoglin", nx + 0.5, float(ny), nz + 0.5, ",OnGround:1b")
         del a.sounds[:]
         del a.events[:]
         fights = wait(lambda: "fight" in (dump(eid).get("activities") or []), 30)
@@ -5874,6 +5884,152 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             facts[name] = ("MeleeAttackGoal" in running(eid), goes_for(eid))
         out.append(("Johnny, and who stands behind a low wall", facts))
         begin()
+        lock.console("time set 1000")
+        lock.console("difficulty peaceful")
+        return out
+
+    def ticks_part() -> list:
+        """What a mob knows by the count of its ticks, what a command makes of it, whom peace takes: (name, {fact: value})."""
+        out = []
+        STILL, SINCE = ',attributes:[{id:"minecraft:movement_speed",base:0.0d}]', "ticks_since_last_hurt_by_mob"
+        x, sy, sz = w((9, 0, 8))
+
+        def begin(mode: str = "creative") -> None:
+            away()
+            clear_plot()
+            lock.console("time set 18000")
+            lock.console("difficulty normal")
+            lock.console(f"gamemode {mode} {name_b}")
+            px, py, pz = w((3, 0, 8))
+            lock.console(f"tp {name_b} {px + 0.5!r} {py} {pz + 0.5!r}")
+            b.give(36, None)
+            b.select(0)
+            lock.sync()
+            step(2)
+
+        def step(ticks: int) -> None:
+            for _ in range(ticks):
+                lock.run(1)
+                a.absorb()
+                b.absorb()
+
+        def told() -> None:
+            """What a tick changed is shown with an update of its entity: every third loop, also of a game that stands."""
+            for _ in range(4):
+                lock.sync()
+            a.absorb()
+            b.absorb()
+
+        def golem() -> tuple:
+            return summon_even("iron_golem", x + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+
+        def hit(tag: str) -> str | None:
+            """B hits it: how many ticks ago that was, as its tag says at once."""
+            lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:player_attack by {name_b}")
+            lock.sync()
+            return of_tag(tag, SINCE)
+
+        # ---- hit before its first tick, and after it
+        begin("survival")
+        eid, tag = golem()
+        facts = {"ticks since, at once": hit(tag)}
+        step(7)
+        facts["ticks since, seven on"] = of_tag(tag, SINCE)
+        step(33)
+        facts["it attacks"] = "MeleeAttackGoal" in running(eid)
+        facts["ticks since, hit again"] = hit(tag)
+        step(25)        # (its attack asks once in twenty ticks whether it has a target)
+        facts["it attacks then"] = "MeleeAttackGoal" in running(eid)
+        out.append(("a golem hit before its first tick", facts))
+        # ---- how long it knows of it: B may be attacked so many ticks behind the hit. (Its id is even, so its selectors look
+        # with its even ticks: with the very next.)
+        facts = {}
+        for ticks in (99, 100):
+            begin()
+            eid, tag = golem()
+            step(2 + (ticks + 1) % 2)
+            hit(tag)
+            step(ticks)
+            lock.console(f"gamemode survival {name_b}")
+            lock.sync()
+            step(25)
+            facts[f"it attacks who may be attacked {ticks} ticks on"] = "MeleeAttackGoal" in running(eid)
+        out.append(("a golem remembers a hit", facts))
+        # ---- cows turned and sent by a command, too far from both players to look at them
+        begin()
+        slow = ',attributes:[{id:"minecraft:movement_speed",base:0.02d}]'
+        herd = []
+        for i in range(7):
+            cx, cy, cz = w((14, 0, 2 + 2 * i))
+            herd.append((*summon_even("cow", cx + 0.5, float(cy), cz + 0.5, slow), (cx + 0.5, cy, cz + 0.5)))
+        step(2)
+
+        def sent(how=lambda *place: "") -> None:
+            """Each of them put where it was made, and `how` it is turned there; and a tick."""
+            for _, tag, place in herd:
+                lock.console(f"tp @e[tag={tag},limit=1] {'%r %r %r' % place} {how(*place)}".rstrip())
+            lock.sync()
+            step(1)
+            told()
+
+        def heads() -> int | None:
+            """Where the heads of most of them are turned to: a byte, 256 to the circle."""
+            seen = [a.heads.get(eid) for eid, _, _ in herd]
+            most = max(set(seen), key=seen.count)
+            return most if seen.count(most) >= 4 else None
+
+        facts = {}
+        sent(lambda px, py, pz: "facing %r %r %r" % (px + 10, py, pz))
+        facts["a tick after they were turned to a place"] = heads()
+        sent(lambda *_: "0 0")
+        facts["a tick after they were turned by angles"] = heads()
+        for _, tag, _ in herd:
+            lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:player_attack by {name_b}")
+        lock.sync()
+        step(45)        # (they run, slowly, and ask for no other place any more: the hit is forgotten after forty)
+        going = [eid for eid, _, _ in herd if a.values.get((eid, PATHS))]
+        facts["most of them run"] = len(going) >= 5
+        sent()
+        facts["most of those go on, sent elsewhere"] = sum(bool(a.values.get((eid, PATHS))) for eid in going) > 2
+        out.append(("cows turned and sent by a command", facts))
+        # ---- an open shulker sent to another block: half a block over its floor the nearest floor is the next one up
+        begin()
+        facts = {}
+        eid, tag = summon_even("shulker", x + 0.5, float(sy), sz + 0.5, ",NoAI:1b,Peek:100b")
+        for name, dx, dy, ticks in (("half a block up, before its first tick", 1, 0.5, 1), ("a block to the side", 2, 1.0, 0),
+                                    ("0.4 of a block up", 1, 1.4, 0), ("half a block up", 2, 2.5, 0)):
+            lock.console(f"tp @e[tag={tag},limit=1] {x + dx + 0.5!r} {sy + dy!r} {sz + 0.5!r}")
+            lock.sync()
+            st = asked(tag)
+            facts[name] = (st and st["pos"][1] - sy, of_tag(tag, "Peek"))
+            step(ticks)
+        out.append(("an open shulker sent elsewhere", facts))
+        # ---- a world that turns peaceful, and its first tick
+        begin()
+        KINDS = ("zombie", "drowned", "zombie_villager", "slime", "magma_cube", "ghast", "phantom", "guardian", "witch", "pillager", "evoker",
+                 "ravager", "vex", "breeze", "piglin", "piglin_brute", "hoglin", "zoglin", "shulker", "silverfish", "enderman", "cow",
+                 "wolf", "iron_golem", "snow_golem", "villager")
+        known = len(a.added)
+        for i, kind in enumerate(KINDS):
+            cx, cy, cz = w((1 + 3 * (i % 5), 0, 1 + 3 * (i // 5)))
+            lock.console(f'summon minecraft:{kind} {cx + 0.5!r} {cy} {cz + 0.5!r} {{Tags:["mp"],NoAI:1b,PersistenceRequired:1b,Silent:1b}}')
+        lock.sync()
+        step(2)
+        name_of = {v: k for k, v in TYPE.items()}
+
+        def left() -> list:
+            return sorted(name_of[a.mobs[eid][0]] for eid in set(a.added[known:]) if eid in a.mobs)
+
+        facts = {"made": left()}
+        lock.console("difficulty peaceful")
+        lock.sync()
+        told()
+        facts["peaceful, before a tick"] = left()
+        step(1)
+        told()
+        facts["peaceful, after it"] = left()
+        out.append(("a world turns peaceful", facts))
+        away()
         lock.console("time set 1000")
         lock.console("difficulty peaceful")
         return out
@@ -7276,6 +7432,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         picked = pickup_part()
         for name, facts in picked:
             print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
+    ticked = []
+    if not only & PARTS or "ticks" in only:
+        ticked = ticks_part()
+        for name, facts in ticked:
+            print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
     if not only & PARTS or "goals" in only:
         lock.console("difficulty peaceful")
         told_goals = goals_part()
@@ -7321,7 +7482,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.console(f"deop {name_a}")
     lock.sync()
     lock.close()
-    json.dump({"sizes": sized,
+    json.dump({"sizes": sized, "ticks": ticked,
                "plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
                "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs,
                "doors": doors, "vindicator": vindicators, "pickup": picked, "steps": stepped, "camel": camels,
@@ -7359,6 +7520,8 @@ def _normalise(rec: dict) -> dict[str, list]:
         out["steps: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("sizes", []):
         out["sizes: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
+    for name, facts in rec.get("ticks", []):
+        out["ticks: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     # What runs when: a fact a row. A place is the plot's own on either server (the bots stand on the same block).
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]

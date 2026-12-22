@@ -211,7 +211,9 @@ struct Cold {
     // AgeableMob: its age as a tag said it - of one that is growing up (grows_at is a tick) below nought, and how
     // far below is counted from that tick (Game::age_of).
     i32 age = 0, forced_age = 0;
-    u64 grows_at = kNotGrowing;  // the pass over the entities in which a baby is grown; kNotGrowing: it does not age
+    // The pass over the entities in which a baby is grown - later by those that went by where its chunk did not tick
+    // (Game::passed_by); kNotGrowing: it does not age.
+    u64 grows_at = kNotGrowing;
     // What a farm animal is one of, as its id and one - 0: what its kind is made as. `variant`: a cow's, a pig's, a
     // chicken's of their registries (DATA_VARIANT_ID), a mooshroom's (MushroomCow.Variant: DATA_TYPE); `sound`: the
     // sound variant of the three (DATA_SOUND_VARIANT_ID). `wool`: Sheep.DATA_WOOL_ID as it is - a DyeColor in the
@@ -230,7 +232,7 @@ struct Cold {
     i64 last_pose_tick = 0;  // Camel.LAST_POSE_CHANGE_TICK: when it stood up, or - below nought - lay down (set_last_pose_tick)
     u32 carried = 0;         // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
     // Animal.inLove of a camel husk, which has no mind to keep it behind and is fed by nobody: the pass over the entities in
-    // which what a tag said of it is over.
+    // which what a tag said of it is over - later by those it waited in, as an age (Game::cold_waits).
     u64 love_until = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;
