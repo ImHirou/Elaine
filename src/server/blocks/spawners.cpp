@@ -408,18 +408,11 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
             return;
         }
         const u32 type = next->type;
-        // where: its tag's "Pos" (Vec3.CODEC: three numbers - of more the first three, and what is none counts for nothing:
-        // TagValueInput.read takes what of a list its codec could), or a place drawn about the spawner
-        double x = 0.0, y = 0.0, z = 0.0;
-        u32 said = 0;
-        if (parsed) {
-            double v[3];
-            if (const nbt::Tag p = doc.root().get("Pos"); p.collection())
-                for (const nbt::Tag e : p.elements())
-                    if (said < 3 && e.numeric()) v[said++] = e.as_double();
-            if (said == 3) x = v[0], y = v[1], z = v[2];
-        }
-        if (said != 3) {
+        // where: its tag's "Pos" (Vec3.CODEC), or a place drawn about the spawner
+        double x, y, z;
+        if (double v[3]; parsed && doubles_of(doc.root().get("Pos"), v)) {
+            x = v[0], y = v[1], z = v[2];
+        } else {
             const double r = static_cast<double>(s.range);
             x = pos.x + (random_double() - random_double()) * r + 0.5;
             y = static_cast<double>(pos.y + static_cast<i32>(random_int(3)) - 1);

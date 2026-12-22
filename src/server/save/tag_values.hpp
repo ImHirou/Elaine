@@ -86,6 +86,18 @@ inline bool ints_of(nbt::Tag t, std::span<i32> out) {
 }
 // Vec3i.CODEC / BlockPos.CODEC: three of them.
 inline bool three_ints(nbt::Tag t, i32 out[3]) { return ints_of(t, {out, 3}); }
+// Codec.DOUBLE.listOf() behind Util.fixedSize - Vec3.CODEC, and of floats Vec2.CODEC and Rotations.CODEC: of more than so many
+// the first here too, but a list goes on without what of it is no number (ListCodec). False: fewer.
+inline bool doubles_of(nbt::Tag t, std::span<double> out) {
+    if (!t.collection()) return false;
+    usize i = 0;
+    for (const nbt::Tag e : t.elements()) {
+        if (!e.numeric()) continue;
+        out[i] = e.as_double();
+        if (++i == out.size()) return true;
+    }
+    return false;
+}
 
 // Level.isInSpawnableBounds(BlockPos): "isOutsideSpawnableHeight" - y under -20000000 or from 20000000 up - is not,
 // nor what isInWorldBoundsHorizontal is not: x or z under -30000000, or from 30000000 up.

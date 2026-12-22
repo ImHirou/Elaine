@@ -200,6 +200,33 @@ TEST(TagValues, SoManyIntsOfAnArrayOrAList) {
     for (const char* name : {"reals", "two", "words", "one", "nothing"}) EXPECT_FALSE(server::uuid_of(t.get(name), id)) << name;
 }
 
+// Codec.DOUBLE.listOf() behind it - Vec3.CODEC, Vec2.CODEC: the same, but that ListCodec keeps what of the list is a number. (In
+// a list of more than one kind each is an only entry without a name.)
+TEST(TagValues, SoManyDoublesOfAList) {
+    const auto real = [](double v) { return be64(std::bit_cast<u64>(v)); };
+    Doc doc;
+    ASSERT_EQ(parse(doc, root(10, compound({l("three", 6, {real(1.5), real(-2.0), real(1e300)}),
+                                            l("four", 3, {be32(4), be32(5), be32(6), be32(7)}),
+                                            l("mixed", 10,
+                                              {compound({s("", "8")}), compound({entry(6, "", real(8.5))}), compound({i("", 9)}),
+                                               compound({entry(6, "", real(-0.5))})}),
+                                            l("two", 6, {real(1.0), real(2.0)}), l("words", 8, {str("1"), str("2"), str("3")}),
+                                            i("one", 1)}))),
+              Error::kNone);
+    const Tag t = doc.root();
+    const auto three = [&](std::string_view name) {
+        double out[3] = {};
+        return server::doubles_of(t.get(name), out) ? std::vector<double>(out, out + 3) : std::vector<double>{};
+    };
+    EXPECT_EQ(three("three"), (std::vector<double>{1.5, -2.0, 1e300}));
+    EXPECT_EQ(three("four"), (std::vector<double>{4.0, 5.0, 6.0}));
+    EXPECT_EQ(three("mixed"), (std::vector<double>{8.5, 9.0, -0.5}));
+    for (const char* name : {"two", "words", "one", "nothing"}) EXPECT_EQ(three(name), std::vector<double>{}) << name;
+    double turned[2] = {};
+    EXPECT_TRUE(server::doubles_of(t.get("two"), turned));
+    EXPECT_EQ(turned[1], 2.0);
+}
+
 TEST(Nbt, EndAloneIsNoTag) {
     Doc doc;
     ASSERT_EQ(parse(doc, {0x00, 0x55}), Error::kNone);

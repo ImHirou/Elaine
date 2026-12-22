@@ -86,19 +86,6 @@ constexpr float kDefaultPose[6][3] = {{0, 0, 0}, {0, 0, 0}, {-10, 0, -10}, {-15,
 bool flag(nbt::Tag tag, std::string_view name) { return bool_or(tag, name, false); }  // getBooleanOr(name, false)
 // getIntOr - and, its low bits, getShortOr and getByteOr.
 i32 number(nbt::Tag tag, std::string_view name, i32 fallback) { return int_or(tag, name, fallback); }
-// A list of `n` numbers (Vec3.CODEC, Vec2.CODEC, Rotations.CODEC), as TagValueInput.read takes one: where the codec complains
-// it takes what the codec got all the same ("error.partialValue()") - without what of the list is no number (ListCodec), and
-// of more than `n` the first (Util.fixedSize). False: there are fewer.
-bool numbers(nbt::Tag t, u32 n, double* out) {
-    if (!t.collection()) return false;
-    u32 i = 0;
-    for (const nbt::Tag e : t.elements()) {
-        if (!e.numeric()) continue;
-        out[i] = e.as_double();
-        if (++i == n) return true;
-    }
-    return false;
-}
 
 // NeutralMob.readPersistentAngerSaveData, of an enderman, a zombified piglin, a polar bear and an iron golem: "anger_end_time" -
 // else the old "AngerTime" -, "angry_at".
@@ -185,14 +172,14 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     // ---- Entity.load
     double v[3];
     // (More than ten blocks a tick is none; and "setDeltaMovement" takes nothing of three one of which is no number.)
-    if (numbers(tag.get("Motion"), 3, v) && !std::isnan(v[0]) && !std::isnan(v[1]) && !std::isnan(v[2])) {
+    if (doubles_of(tag.get("Motion"), v) && !std::isnan(v[0]) && !std::isnan(v[1]) && !std::isnan(v[2])) {
         for (u32 i = 0; i < 3; ++i) out.motion[i] = std::fabs(v[i]) <= 10.0 ? v[i] : 0.0;
         out.has_motion = true;
     }
     // "read("Rotation", Vec2.CODEC).orElse(Vec2.ZERO)" - and neither setYRot nor setXRot takes a float that is not finite
     // ("logAndPauseIfInIde(..); return"): that way the entity stays turned as it was, the other way as the tag says.
     if (const nbt::Tag turned = tag.get("Rotation")) {
-        if (!numbers(turned, 2, v)) v[0] = v[1] = 0.0;
+        if (!doubles_of(turned, {v, 2})) v[0] = v[1] = 0.0;
         out.yaw = static_cast<float>(v[0]), out.pitch = static_cast<float>(v[1]);
         out.has_yaw = std::isfinite(out.yaw), out.has_pitch = std::isfinite(out.pitch);
     }
@@ -435,7 +422,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         }
         if (const nbt::Tag pose = tag.get("Pose"); pose.type == nbt::kCompound) {
             for (u32 i = 0; i < 6; ++i) {
-                if (!numbers(pose.get(kPoseNames[i]), 3, v)) continue;
+                if (!doubles_of(pose.get(kPoseNames[i]), v)) continue;
                 for (double& d : v) {  // Rotations' constructor: "Float.isInfinite(x) || Float.isNaN(x) ? 0.0f : x % 360.0f"
                     const float f = static_cast<float>(d);
                     d = std::isfinite(f) ? std::fmod(f, 360.0f) : 0.0f;
@@ -801,7 +788,7 @@ bool Game::place_in_tag(nbt::Tag tag, double at[3]) {
     const nbt::Tag pos = tag.get("Pos");
     if (!pos) return true;
     double v[3];
-    if (!numbers(pos, 3, v)) v[0] = v[1] = v[2] = 0.0;
+    if (!doubles_of(pos, v)) v[0] = v[1] = v[2] = 0.0;
     if (std::isnan(v[0]) || std::isnan(v[1]) || std::isnan(v[2])) return false;
     at[0] = std::clamp(v[0], -3.0000512E7, 3.0000512E7), at[1] = std::clamp(v[1], -2.0E7, 2.0E7);
     at[2] = std::clamp(v[2], -3.0000512E7, 3.0000512E7);

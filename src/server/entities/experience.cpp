@@ -92,7 +92,7 @@ void Game::level_up_sound(u32 pi, const LevelUp& heard) {
 void Game::give_experience_points(u32 pi, i32 points) {
     if (points == 0) return;
     Player& p = players_[pi];
-    ents_.set_score(pi, static_cast<i32>(static_cast<u32>(ents_.score(pi)) + static_cast<u32>(points)));
+    ents_.set_score(pi, java_add(ents_.score(pi), points));
     LevelUp heard;
     xp_give_points(p.xp, points, static_cast<i32>(p.ticks), heard);
     p.sent_xp = Player::kXpUnsent;
@@ -528,7 +528,7 @@ void Game::furnace_used_recipe(Furnace& f, u32 recipe) {
         for (const nbt::Tag e : used.entries()) {
             if (e.name() == name) {
                 // Reference2IntOpenHashMap.addTo: an int's sum
-                if (e.numeric()) count = static_cast<i32>(static_cast<u32>(e.as_int()) + 1u);
+                if (e.numeric()) count = java_add(e.as_int(), 1);
             } else {
                 w.put_raw(e.name(), e.type, e.bytes());
             }
