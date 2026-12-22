@@ -5,25 +5,27 @@ namespace entity {
 
 void Purses::link(u32 id, u32 purse) {
     Debt& d = debts_[id];
-    Purse& p = purse_[purse];
+    d.big = d.bytes > kBigBytes;
     d.purse = purse;
-    d.prev = p.last;
+    u32 &first = purse_[purse].first[d.big], &last = purse_[purse].last[d.big];
+    d.prev = last;
     d.next = kNobody;
-    if (p.last == kNobody) {
-        p.first = id;
-        waiting_.push_back(purse);
+    if (last == kNobody) {
+        first = id;
+        waiting_[d.big].push_back(purse);
     } else {
-        debts_[p.last].next = id;
+        debts_[last].next = id;
     }
-    p.last = id;
+    last = id;
 }
 
 void Purses::unlink(u32 id) {
     const Debt& d = debts_[id];
-    Purse& p = purse_[d.purse];
-    (d.prev == kNobody ? p.first : debts_[d.prev].next) = d.next;
-    (d.next == kNobody ? p.last : debts_[d.next].prev) = d.prev;
-    if (p.first == kNobody) waiting_.erase(std::find(waiting_.begin(), waiting_.end(), d.purse));
+    u32 &first = purse_[d.purse].first[d.big], &last = purse_[d.purse].last[d.big];
+    (d.prev == kNobody ? first : debts_[d.prev].next) = d.next;
+    (d.next == kNobody ? last : debts_[d.next].prev) = d.prev;
+    std::vector<u32>& waiting = waiting_[d.big];
+    if (first == kNobody) waiting.erase(std::find(waiting.begin(), waiting.end(), d.purse));
 }
 
 void Purses::forgive(u32 id) {
@@ -42,9 +44,11 @@ void Purses::open(u32 seat) {
 }
 
 void Purses::close(u32 seat) {
-    for (u32 id; (id = purse_[seat].first) != kNobody;) {
-        unlink(id);
-        link(id, debts_[id].ground);
+    for (const bool big : {false, true}) {
+        for (u32 id; (id = purse_[seat].first[big]) != kNobody;) {
+            unlink(id);
+            link(id, debts_[id].ground);
+        }
     }
 }
 
@@ -73,7 +77,7 @@ u32 Purses::owe(u32 known, const Owed& owed, u32 seat) {
         if (d.to.empty()) d.to.assign((seats_ + 63) / 64, 0);
         d.to[seat >> 6] |= 1ull << (seat & 63);
     }
-    if (is && d.purse == owed.purse) return id;
+    if (is && d.purse == owed.purse && d.big == (d.bytes > kBigBytes)) return id;
     if (is) unlink(id);
     link(id, owed.purse);
     return id;

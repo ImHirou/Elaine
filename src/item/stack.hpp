@@ -226,6 +226,9 @@ inline proto::ItemView view(const ItemStack& s) {
     return {s.count(), s.item(), s.patch() ? patches().wire(s.patch()) : std::span<const u8>{}};
 }
 
+// ...without its components: what it is and how many, a few bytes whatever else it holds.
+inline proto::ItemView plain_view(const ItemStack& s) { return {s.count(), s.item(), {}}; }
+
 // A stack as a client sends it: ItemStack.OPTIONAL_UNTRUSTED_STREAM_CODEC, read the way
 // ItemStack.validatedStreamCodec reads it for set_creative_mode_slot - count, item, then a
 // patch whose values are length-prefixed. kOk: `out` is the stack (empty for a count <= 0 or

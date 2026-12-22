@@ -14,8 +14,10 @@
 //   owed      is the rest: all that is heavy, and what is small while the purse is empty (owe). Each part of a thing is owed
 //             once, however often it changes meanwhile, and told as it is when its turn comes (settle): the debts of a purse
 //             in the order they came, the purses in turn, each debt to as many at a time as there is time for.
-//   a tick    has room for so much of all purses together: kAtOnce, kOwed, and kBig for what is so large that telling it
-//             to one is a tick's worth and more - such things wait for each other, and hold nothing else up.
+//   a tick    has room for so much of all purses together: kAtOnce, and kOwed. Of what is so large that telling it to one is
+//             a tick's worth and more, one is told in a tick that has told nothing else of what is owed, and the next when
+//             the ticks have made up for it (kBig). Such things wait for each other, and stand in no small thing's way:
+//             a purse has a list of them by itself.
 //
 // What is counted is the time it takes on this thread, as the bytes that are enciphered in as much of it: 1 MiB is 3 ms of
 // AES-CFB8. That is with eight buffers side by side. One that is longer than all others goes through the cipher alone, at a
@@ -39,11 +41,11 @@ class Purses {
     static constexpr i64 kPerTick = 256 << 10;   // 5 MiB a second
     static constexpr i64 kMost = 32 << 20;       // a box of thirty kilobytes held up before five hundred, twice
     static constexpr i64 kAtOnce = 2 << 20;      // of all purses together, in a tick: what goes at once,
-    static constexpr i64 kOwed = 4 << 20;        // what was owed,
-    static constexpr i64 kBig = 1 << 20;         // and of that what is big: a telling may cost more, and the next waits until
-    static constexpr u32 kBigBytes = 64u << 10;  // the ticks have made up for it. (Big: a copy of more than this.)
+    static constexpr i64 kOwed = 2 << 20;        // and what was owed.
+    static constexpr i64 kBig = 1 << 20;         // Of that what is big: a telling may cost more, and the next waits until the
+    static constexpr u32 kBigBytes = 64u << 10;  // ticks have made up for it. (Big: a copy of more than this.)
     static constexpr i64 kTurn = 256 << 10;      // what a purse spends before the next one has its turn
-    static constexpr i64 kVisit = 128;           // what a thing costs at the least: to find that nobody looks at it any more
+    static constexpr i64 kVisit = 512;           // what a debt costs at the least: to find that nobody looks at it any more
     static constexpr u32 kGrounds = 64;
     static constexpr u32 kNobody = ~0u;
 
@@ -59,7 +61,8 @@ class Purses {
         u32 bytes = 0;                       // of a copy, about
         u32 purse = 0;                       // who pays for it...
         u32 ground = 0;                      // ...and who does when that player has left (a `heavy` one)
-        u32 prev = kNobody, next = kNobody;  // the purse's things, in the order they came
+        u32 prev = kNobody, next = kNobody;  // the purse's debts, in the order they came: the big ones, or the others
+        bool big = false;                    // which of the two lists it is in
         bool all = false;                    // owed to everyone who sees it when it is told; else to the seats in `to`
         bool done = false;                   // everyone has been told
         std::vector<u64> to;                 // a bit a seat
@@ -113,31 +116,47 @@ class Purses {
     // ...or what was this part of the thing is that one now, and is owed to the same.
     void becomes(u32 id, u32 part);
 
-    bool waiting() const { return !waiting_.empty(); }
+    bool waiting() const { return !waiting_[0].empty() || !waiting_[1].empty(); }
     // What is owed is told, as far as the purses and this tick go. `tell(debt, most)` writes one out, to as many as `most`
     // lasts for (hand_out), and returns what that came to. It owes nothing new.
     template <class Tell>
     void settle(Tell&& tell) {
-        for (usize i = 0; i < waiting_.size();) {
-            Purse& p = filled(waiting_[i]);
-            bool paid = false;
-            for (i64 turn = kTurn; turn > 0 && p.left > 0 && p.first != kNobody;) {
-                const u32 id = p.first;
-                Debt& d = debts_[id];
-                i64& room = d.bytes > kBigBytes ? big_ : owed_;
-                if (room <= 0) break;
-                const i64 spent = std::max(tell(d, std::min({turn, p.left, room})), kVisit);
-                turn -= spent, p.left -= spent, room -= spent;
-                paid = true;
-                if (d.done) forgive(id);
-            }
-            if (p.first == kNobody) continue;  // (it waits no more, and the next has come into its place)
-            // Who has had its turn goes behind all the others. Who had to be passed over keeps its place before them.
-            if (paid)
-                std::rotate(waiting_.begin() + static_cast<std::ptrdiff_t>(i),
-                            waiting_.begin() + static_cast<std::ptrdiff_t>(i) + 1, waiting_.end());
-            else
+        const auto visit = [&](Purse& p, u32 id, i64 most) {
+            Debt& d = debts_[id];
+            const i64 spent = std::max(tell(d, most), kVisit);
+            p.left -= spent, owed_ -= spent;
+            if (d.done) forgive(id);
+            return spent;
+        };
+        // What is big first: it fits into a tick that has told nothing yet of what is owed, whatever it costs - or, if it is not
+        // that big, into what is left. (It is told to four at a time: hand_out.) Whose purse is empty keeps its place.
+        std::vector<u32>& big = waiting_[1];
+        for (usize i = 0; big_ > 0 && i < big.size();) {
+            Purse& p = filled(big[i]);
+            const u32 id = p.first[1], bytes = debts_[id].bytes;
+            if (p.left <= 0 || owed_ < std::min(kOwed, static_cast<i64>(framing(bytes) + copies(bytes, 1)))) {
                 ++i;
+                continue;
+            }
+            big_ -= visit(p, id, std::min(kTurn, p.left));
+            if (p.first[1] != kNobody) behind(big, i);  // (else it waits no more, and the next has come into its place)
+        }
+        // Then the rest, a turn each. (One that the tick's end cuts short goes on with the next: else some would always have
+        // less.)
+        std::vector<u32>& small = waiting_[0];
+        for (usize i = 0; owed_ > 0 && i < small.size();) {
+            Purse& p = filled(small[i]);
+            if (p.left <= 0) {
+                ++i;
+                continue;
+            }
+            while (turn_ > 0 && p.left > 0 && owed_ > 0 && p.first[0] != kNobody)
+                turn_ -= visit(p, p.first[0], std::min({turn_, p.left, owed_}));
+            if (p.first[0] != kNobody) {
+                if (turn_ > 0 && p.left > 0) break;
+                behind(small, i);
+            }
+            turn_ = kTurn;
         }
     }
     // `packets`, the debt's, to those of `rows` - players who see the thing and are owed it - whom `most` lasts for: four at the
@@ -155,7 +174,7 @@ class Purses {
     struct Purse {
         i64 left = kMost;  // as of `tick`; below nothing: what it is in debt
         u64 tick = 0;
-        u32 first = kNobody, last = kNobody;  // what it has to pay for
+        u32 first[2] = {kNobody, kNobody}, last[2] = {kNobody, kNobody};  // what it has to pay for: [1] what is big
     };
     Purse& filled(u32 purse) {
         Purse& p = purse_[purse];
@@ -165,12 +184,18 @@ class Purses {
     }
     void link(u32 id, u32 purse);
     void unlink(u32 id);
+    // Who has had its turn goes behind all the others.
+    static void behind(std::vector<u32>& waiting, usize i) {
+        const auto at = waiting.begin() + static_cast<std::ptrdiff_t>(i);
+        std::rotate(at, at + 1, waiting.end());
+    }
 
     u32 seats_;
     u64 tick_ = 0;
     i64 at_once_ = kAtOnce, owed_ = kOwed, big_ = kBig;  // what this tick has room for
+    i64 turn_ = kTurn;                                   // what is left of the turn of whose turn it is
     std::vector<Purse> purse_;                           // the seats', then the grounds', then those for what is heavy there
-    std::vector<u32> waiting_;                           // the purses that owe something, the next to have its turn first
+    std::vector<u32> waiting_[2];                        // the purses that owe something, the next to have its turn first
     std::vector<Debt> debts_;
     std::vector<u32> free_;
 };

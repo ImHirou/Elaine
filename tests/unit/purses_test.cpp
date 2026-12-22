@@ -58,12 +58,13 @@ TEST(Purses, OneThatIsEmptyHoldsUpItsOwnThingsAndNobodyElses) {
     for (u32 n = 0; n < kThings; ++n) t.owe(1, 100 + n, kBytes);
     t.owe(1, 1, 2000);
     usize told = 0;
-    for (int i = 0; i < 12; ++i) {
+    constexpr int kTicks = 24;
+    for (int i = 0; i < kTicks; ++i) {
         for (const u64 what : t.tick()) EXPECT_EQ(what, 100 + told++);
         EXPECT_LE(t.spent, Purses::kOwed + cost);
     }
     EXPECT_GE(told, static_cast<usize>(Purses::kMost / cost));
-    EXPECT_LE(told, static_cast<usize>((Purses::kMost + 12 * Purses::kPerTick) / cost) + 1);
+    EXPECT_LE(told, static_cast<usize>((Purses::kMost + kTicks * Purses::kPerTick) / cost) + 1);
     ASSERT_LT(told, kThings);
     t.settle();
     EXPECT_FALSE(t.purses.pay(1, 1));  // nothing of it goes at once either
@@ -143,22 +144,32 @@ TEST(Purses, ATickHasRoomForSoMuchOfAllOfThem) {
     EXPECT_TRUE(t.purses.pay(0, 1000));
 }
 
-// A telling that is several ticks' worth by itself: such things wait for each other. What is not does not wait for them.
+// A telling that is several ticks' worth by itself: such things wait for each other, and each has a tick of its own. What is not
+// waits for that one tick at the most - of the same purse too, which has something to show every tick, behind two of them.
 TEST(Purses, WhatIsBigIsWaitedForByWhatIsBig) {
     Till t(1);
     const u32 big = 1u << 20;
-    t.owe(1, 1, big), t.owe(2, 2, big), t.owe(3, 3, big);
-    u64 small = 100;
-    std::vector<int> when(4, -1);
-    for (int tick = 0; tick < 12; ++tick) {
-        t.owe(4, ++small, 3000);  // (one who has something to show every tick: that costs those who wait nothing of their turn)
-        for (const u64 what : t.tick())
-            if (what < 4) when[what] = tick;
-        EXPECT_EQ(t.told.back(), small);
+    t.owe(1, 1, big), t.owe(1, 2, big), t.owe(2, 3, big);
+    constexpr u64 kSmall = 100;
+    constexpr int kTicks = 12;
+    std::map<u64, int> when;
+    for (int tick = 0; tick < kTicks; ++tick) {
+        t.owe(1, kSmall + static_cast<u64>(tick), 3000);
+        const Told told = t.tick();
+        for (const u64 what : told) when[what] = tick;
+        if (told.front() < kSmall) {
+            EXPECT_EQ(told.size(), 1u) << tick;
+        }
+        EXPECT_LE(t.spent, std::max(Purses::kOwed + t.cost(3000), t.cost(big)));
     }
-    EXPECT_EQ(when[1], 0);
-    EXPECT_EQ(when[2], t.cost(big) / Purses::kBig);
-    EXPECT_EQ(when[3], 2 * t.cost(big) / Purses::kBig);
+    // (Of two purses in turn: the second one of the first is the last.)
+    const int apart = static_cast<int>(t.cost(big) / Purses::kBig);
+    EXPECT_EQ(when.at(1), 0);
+    EXPECT_EQ(when.at(3), apart);
+    EXPECT_EQ(when.at(2), 2 * apart);
+    for (int tick = 0; tick < kTicks; ++tick) {
+        EXPECT_EQ(when.at(kSmall + static_cast<u64>(tick)) - tick, tick % apart == 0 ? 1 : 0) << tick;
+    }
     EXPECT_FALSE(t.purses.waiting());
 }
 
@@ -180,7 +191,7 @@ TEST(Purses, WhatNobodySeesAnyMoreIsSoonDoneWith) {
         EXPECT_LE(visits - before, Purses::kOwed / Purses::kVisit);
     }
     EXPECT_EQ(visits, kThings);
-    EXPECT_EQ(ticks, 2u);
+    EXPECT_EQ(ticks, kThings / (Purses::kOwed / Purses::kVisit) + 1);
 }
 
 // Who leaves is not waited for: what its purse could not pay the ground does, out of the purse for what is heavy - so what
