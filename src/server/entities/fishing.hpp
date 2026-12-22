@@ -10,6 +10,7 @@
 #include "base/types.hpp"
 #include "phys/mth.hpp"
 #include "proto/entity_codec.hpp"
+#include "world/block.hpp"
 
 namespace server {
 
@@ -31,6 +32,7 @@ struct FishingHook {
 
 // FishingHook.OpenWaterType, of a block about it.
 enum class OpenWater : u8 { kAbove, kInside, kInvalid };
+OpenWater open_water_of(world::BlockState s);  // getOpenWaterTypeForBlock
 
 // FishingHook.calculateOpenWater: of the four layers from one under the hook to two over it, five blocks by five, each is all
 // water or all air - water below, air above, and at least the lowest is water. `at(dx, dy, dz)`: what is there.

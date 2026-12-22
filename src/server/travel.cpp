@@ -145,6 +145,7 @@ void Game::run_notes() {
             case Note::kMapWatch: map_watched(note, tail); break;
             case Note::kMapPart: map_part(note, tail); break;
             case Note::kMapBanner: map_banner(note, tail); break;
+            case Note::kHookGone: on_hook_gone(note); break;
             default: break;
         }
     }
@@ -429,6 +430,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     p.respawn_waiting = false;
     p.jump_waits = false;
     p.debug_told = 0;  // (the minds of this world: where it arrives it is told of that one's)
+    // (But for Player::fishing, which goes along: a handle says which dimension it is of, and there the hook is out still.)
     t->session = std::move(c);
     return t;
 }

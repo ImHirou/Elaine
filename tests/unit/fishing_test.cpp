@@ -17,6 +17,7 @@
 #include "proto/varint.hpp"
 #include "server/entities/fishing.hpp"
 #include "server/items/loot.hpp"
+#include "states.hpp"
 #include "world/block.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -342,6 +343,19 @@ TEST(Fishing, OpenWaterIsWaterUnderAirAllAbout) {
                         return dx == x && dy == y && dz == z ? odd : dy <= 0 ? kInside : kAbove;
                     })) << x
                         << ' ' << y << ' ' << z;
+}
+
+// getOpenWaterTypeForBlock: air and a lily pad are above it; in it is a source of water with nothing to run into.
+TEST(Fishing, WhatIsInTheWayOfOpenWater) {
+    for (const char* above : {"minecraft:air", "minecraft:cave_air", "minecraft:lily_pad"})
+        EXPECT_EQ(server::open_water_of(state_of(above)), OpenWater::kAbove) << above;
+    for (const char* inside : {"minecraft:water", "minecraft:seagrass", "minecraft:kelp", "minecraft:bubble_column"})
+        EXPECT_EQ(server::open_water_of(state_of(inside)), OpenWater::kInside) << inside;
+    for (const char* odd : {"minecraft:water[level=1]", "minecraft:stone", "minecraft:lava", "minecraft:short_grass",
+                            "minecraft:oak_slab[waterlogged=true]",
+                            // (these two have a shape that their place moves: no table has it)
+                            "minecraft:pointed_dripstone[waterlogged=true]", "minecraft:sulfur_spike[waterlogged=true]"})
+        EXPECT_EQ(server::open_water_of(state_of(odd)), OpenWater::kInvalid) << odd;
 }
 
 TEST(Fishing, WhatIsCaughtGoesByLuckAndOpenWater) {

@@ -1350,7 +1350,7 @@ void Game::respawn(u32 pi) {
     if (InPortal* st = in_portal(pi); st && !whole) st->process = false;
     forget_exit(pi);
     p.sleep_counter = 0;
-    p.fishing = 0;
+    if (UNLIKELY(p.fishing != 0)) let_go_of_hook(pi);
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
     p.cooldowns.clear();
     ents_.set_living_flags(pi, 0);
@@ -1447,6 +1447,7 @@ void Game::remove_player(u32 pi) {
         }
     }
     if (UNLIKELY(!maps_.empty())) leave_maps(pi);  // (it is the holder of no map: one that comes back is told everything anew)
+    if (UNLIKELY(p.fishing != 0)) let_go_of_hook(pi);
     const bool chest_open = p.menu.kind() == Menu::Kind::kChest;
     p.menu.leave(effects_);
     apply_effects(pi);

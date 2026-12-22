@@ -20,18 +20,22 @@
 // a player too, whose client is told nothing of that), and entity event 31 has every client that sees the hook do the same -
 // which is how a player that is hooked comes flying.
 //
+// A player who goes to another dimension has the hook out still (let_go_of_hook): the next use of a rod there draws it in, for
+// nothing. In vanilla it does more where the coordinates its player has there are within 32 blocks of its own - it brings what
+// it is in or what bites, and floats on meanwhile where somebody else is near: here it brings nothing and is gone with its next
+// tick (a game knows nobody else's players).
+//
 // What is NOT here: the statistics (ITEM_USED, FISH_CAUGHT), the criterion fishing_rod_hooked, the game events; a hook at the
-// world border. And one whose owner has gone to another dimension: in vanilla it stays for as long as the coordinates its owner
-// has there are within 32 blocks of its own, and is drawn in from there; here it is gone (a game has nobody else's players - as
-// a rocket lets go of whom it was attached to, server/entities/fireworks.cpp).
+// world border.
 #include "server/entities/fishing.hpp"
 
 #include <cmath>
-#include <optional>
+#include <utility>
 
 #include "item/ammo.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/note.hpp"
 #include "server/shared.hpp"
 #include "world/fluid.hpp"
 #include "worldgen/random.hpp"
@@ -55,21 +59,22 @@ constexpr i32 kMostLife = 1200;
 constexpr double kLongestLine = 1024.0;                               // squared
 constexpr std::string_view kSequence = "minecraft:gameplay/fishing";  // LootTable.randomSequence of the table
 
-// FishingHook.getOpenWaterTypeForBlock
-OpenWater open_water_of(BlockState s) {
-    if (world::is_air(s) || world::block_of(s) == world::block_of(static_cast<BlockState>(gen::block::kLilyPad)))
-        return OpenWater::kAbove;
-    // "fluidState.is(FluidTags.WATER) && fluidState.isSource() && state.getCollisionShape(level, pos).isEmpty()"
-    bool dynamic = false;
-    return world::holds_water_source(s) && world::collision_boxes(s, dynamic).empty() ? OpenWater::kInside : OpenWater::kInvalid;
-}
-
 double distance2(const double a[3], const double b[3]) {
     const double dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
     return dx * dx + dy * dy + dz * dz;
 }
 
 }  // namespace
+
+OpenWater open_water_of(BlockState s) {
+    if (world::is_air(s) || world::block_of(s) == world::block_of(static_cast<BlockState>(gen::block::kLilyPad)))
+        return OpenWater::kAbove;
+    // "fluidState.is(FluidTags.WATER) && fluidState.isSource() && state.getCollisionShape(level, pos).isEmpty()". (What is
+    // `dynamic` has a shape, and its place says where: a dripstone.)
+    bool dynamic = false;
+    const bool open = world::holds_water_source(s) && world::collision_boxes(s, dynamic).empty() && !dynamic;
+    return open ? OpenWater::kInside : OpenWater::kInvalid;
+}
 
 // ---------------------------------------------------------------------------- the rod
 
@@ -81,14 +86,56 @@ u32 Game::hook_of(u32 pi) const {
     return is_shot(slot) && shots_[slot].kind == kShotHook ? slot : kNone;
 }
 
+// A hook that a player has out and that is not where it is. `player.fishing` is the hook until that is discarded, and there are
+// two ways for one not to be: it stands in the dimension its player has left, where nothing ticks once nobody is near -
+// Player.fishing goes along with the player -, or it left the world with its chunk (setRemoved(UNLOADED_TO_CHUNK), which is no
+// `remove`). Either way the player's next use draws it in from there: this is the discard of it. And who comes back from death
+// (another ServerPlayer) or leaves the server lets go of it: here at once, in vanilla with the hook's next tick, which finds no
+// player.
+void Game::let_go_of_hook(u32 pi) {
+    const u32 slot = hook_of(pi);
+    Note note;
+    note.hook = std::exchange(players_[pi].fishing, 0);
+    if (slot != kNone) return remove_shot(slot);
+    const u32 there = entity::handle_dimension(note.hook);
+    if (there == dimension_) return;
+    note.kind = Note::kHookGone;
+    note.to = static_cast<u8>(there);
+    note.who_hi = players_[pi].uuid.hi, note.who_lo = players_[pi].uuid.lo;
+    send_note(note, {});
+}
+
+// ...and the word of that, where the hook is - or, of one that has gone by itself, where its player is.
+void Game::on_hook_gone(Note note) {
+    if (note.to != Note::kWhoHas) {
+        const u32 row = ents_.resolve(note.hook);
+        if (row == kNone) return;  // (it has left with its chunk meanwhile)
+        const u32 slot = ents_.slot[row];
+        if (is_shot(slot) && shots_[slot].kind == kShotHook) remove_shot(slot);
+        return;
+    }
+    for (Player& p : players_) {
+        if (p.uuid.hi != note.who_hi || p.uuid.lo != note.who_lo) continue;
+        if (p.fishing == note.hook) p.fishing = 0;
+        return;
+    }
+    if (++note.hops < 4) send_note(note, {});  // (it is on its way somewhere: the hub knows where to - as Game::on_pull has it)
+}
+
 // FishingRodItem.use: the hook that is out is drawn in, and the rod wears by what that did; or one is cast. Its sound either way.
 Game::Used Game::use_fishing_rod(u32 pi, const ItemStack& held, u32 hand) {
     const auto heard = [&](u32 sound, float volume) {
         play_sound(sound, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi], volume,
                    0.4f / (random_float() * 0.4f + 0.8f));
     };
-    if (const u32 hook = hook_of(pi); hook != kNone) {
-        hurt_and_break(pi, hand, draw_in_hook(pi, hook, held));
+    if (players_[pi].fishing != 0) {
+        const u32 hook = hook_of(pi);
+        i32 wear = 0;
+        if (LIKELY(hook != kNone))
+            wear = draw_in_hook(pi, hook, held);
+        else
+            let_go_of_hook(pi);  // (retrieve: it is too far off, "discard()", 0 - and heard as any other)
+        hurt_and_break(pi, hand, wear);
         heard(gen::sound::kEntityFishingBobberRetrieve, 1.0f);
         return Used::kSuccess;
     }
@@ -123,9 +170,12 @@ void Game::fishing_hook_made(u32 slot, u32 owner) {
 }
 
 // ...and of one that is going, by remove_shot: "remove(reason): updateOwnerInfo(null)" - its player has none out, whichever it
-// had.
+// had. (Not where it goes with its chunk: let_go_of_hook.)
 void Game::fishing_hook_gone(u32 slot) {
-    if (const u32 owner = shot_owner(slot, true); owner < players_.size()) players_[owner].fishing = 0;
+    const u32 row = ents_.by_slot(slot);
+    const world::Chunk* const chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
+    if (LIKELY(!chunk || !chunk->unloading))
+        if (const u32 owner = shot_owner(slot, true); owner < players_.size()) players_[owner].fishing = 0;
     hooks_.drop(slot);
 }
 
@@ -145,6 +195,26 @@ bool Game::stops_fishing(u32 row, u32 owner) const {
 // FishingHook.tick.
 void Game::tick_fishing_hook(u32 slot, u32 row) {
     using State = FishingHook::State;
+    if (UNLIKELY(shot_owner(slot, true) == kNone)) {
+        // Its player is in another dimension. In vanilla nothing ticks here then, but where somebody else is near (or a portal
+        // was gone through: Game::ticketed) - and what does not tick stays, until its player comes back or draws it in from
+        // there. Here a chunk ticks on for a while when everybody has gone: the hook does not.
+        const i32 cx = chunk_of(ents_.x[row]), cz = chunk_of(ents_.z[row]);
+        const world::Chunk* const chunk = world_.find(cx, cz);
+        if ((!chunk || chunk->sim_refs == 0) && !ticketed(cx, cz)) {
+            --shots_[slot].ticks;
+            return;
+        }
+        // Where it does tick it is discarded: "owner.distanceToSqr(this) > 1024", by where its player is in that other level.
+        // (One whose player is as near as that there is not, in vanilla: the top of this file.)
+        Note note;
+        note.kind = Note::kHookGone;
+        note.to = Note::kWhoHas;
+        note.who_hi = shots_[slot].owner_uuid.hi, note.who_lo = shots_[slot].owner_uuid.lo;
+        note.hook = ents_.handle(row);
+        send_note(note, {});
+        return remove_shot(slot);
+    }
     // "syncronizedRandom.setSeed(getUUID().getLeastSignificantBits() ^ level().getGameTime())"
     worldgen::LegacyRandom together(static_cast<i64>(ents_.uuid[row].lo ^ time_));
     phys::Motion m = motion_of(row);

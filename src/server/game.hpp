@@ -402,7 +402,9 @@ class Game {
             u32 left;
         };
         std::vector<Cooldown> cooldowns;
-        entity::Handle fishing = 0;  // Player.fishing: the hook it has out (Game::hook_of), 0 for none
+        // Player.fishing: the hook it has out (Game::hook_of), 0 for none. One of another dimension, and one that left with its
+        // chunk, are nobody here, and it has them out all the same (Game::let_go_of_hook).
+        entity::Handle fishing = 0;
         // It died: its client shows the death screen, and nothing it sends acts until it asks to
         // come back (ServerGamePacketListenerImpl.waitingForRespawn).
         bool dead = false;
@@ -1142,6 +1144,8 @@ class Game {
     entity::BySlot<FishingHook> hooks_;
     Used use_fishing_rod(u32 pi, const ItemStack& held, u32 hand);
     u32 hook_of(u32 pi) const;
+    void let_go_of_hook(u32 pi);
+    void on_hook_gone(Note note);
     void fishing_hook_made(u32 slot, u32 owner);
     void fishing_hook_gone(u32 slot);
     bool stops_fishing(u32 row, u32 owner) const;
