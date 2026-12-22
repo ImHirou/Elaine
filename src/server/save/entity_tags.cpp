@@ -953,9 +953,9 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
 // EntityType.loadEntityRecursive and ServerLevel.tryAddFreshEntityWithPassengers: what the tag describes, and who rides it
 // ("Passengers"), and who rides those - each where the first is ("e.snapTo(pos.x, pos.y, pos.z, ...)", of every one of them), on
 // what it sits on from here on ("passenger.startRiding(entity, true, false)"), and where it sits with that one's first tick. All
-// of them or none: one tag that this server cannot do, or a UUID that is here already or that two of them have, and nothing is
-// made. But for whom vanilla makes nobody of - an `id` there is none of, a monster in peace -, who is left out with whoever is
-// on it.
+// of them or none: one tag that this server cannot do, or a UUID that is loaded already ("anyMatch(isLoaded)"), and nothing is
+// made. But for whom vanilla makes nobody of - an `id` there is none of, a monster in peace -, or adds to no level - who has the
+// UUID of one that was added just before ("UUID of added entity already exists") -: who is left out with whoever is on it.
 u32 Game::summon_with_riders(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw) {
     if (LIKELY(tag.get("Passengers").type != nbt::kList)) return summon(type, x, y, z, tag, why, yaw, true);
     constexpr usize kMost = 1024;  // (vanilla has no end of them: a tag as long as a line may be has some thousand)
@@ -980,12 +980,18 @@ u32 Game::summon_with_riders(u32 type, double x, double y, double z, nbt::Tag ta
         One& one = all.emplace_back(One{next.type, next.on, {}});
         if (!read_entity_tag(next.type, next.tag, one.read, why)) return kNone;
         const auto same = [&](const One& o) { return &o != &one && o.read.has_uuid && o.read.uuid == one.read.uuid; };
-        if (one.read.has_uuid && (ents_.find(one.read.uuid) != kNone || std::any_of(all.begin(), all.end(), same))) {
+        if (one.read.has_uuid && ents_.find(one.read.uuid) != kNone) {
             why.clear();
             return kNone;
         }
+        if (one.read.has_uuid && std::any_of(all.begin(), all.end(), same)) {
+            all.pop_back();
+            continue;
+        }
+        // "passenger.startRiding(entity, true, false)" is false of what carries nobody (couldAcceptPassenger, canSerialize), and
+        // who sits on nothing is not among those that are added with the first of them (getSelfAndPassengers): it is nowhere.
         const nbt::Tag riders = next.tag.get("Passengers");  // childrenListOrEmpty
-        if (riders.type != nbt::kList) continue;
+        if (riders.type != nbt::kList || (gen::riding::kRows[next.type].flags & gen::riding::kCarriesNobody)) continue;
         const usize first = left.size();
         for (const nbt::Tag rider : riders.elements()) {
             const nbt::Tag id = rider.get("id");

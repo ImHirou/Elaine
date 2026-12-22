@@ -679,6 +679,13 @@ void Game::tick_still_mounts() {
 
 // "!runsNormally() && !(entity instanceof Player) && entity.countPlayerPassengers() <= 0": in a game that stands, what a player
 // sits on ticks - and with it whoever else sits there, whom nobody asks.
+bool Game::ticks_frozen(u32 row) {
+    if (LIKELY(!ents_.mounted(row))) return false;
+    aboard_.clear();
+    ents_.riding.indirect(ents_.riding.root(ents_.slot[row]), aboard_);
+    return std::any_of(aboard_.begin(), aboard_.end(), [&](u32 who) { return ents_.by_slot(who) < players_.size(); });
+}
+
 void Game::tick_steered_frozen() {
     if (LIKELY(ents_.riding.none())) return;
     ride_roots_.clear();
@@ -924,12 +931,18 @@ std::array<double, 3> Game::known_movement(u32 row) const {
 }
 
 // KineticWeapon.getMotion, before its "scale(20.0)": Entity.getKnownSpeed - of what is no player and rides, that of what is under
-// them all. What no player moves has its velocity here, which on the ground is not falling (vanilla has where it was a tick ago:
-// Entity.computeSpeed).
+// them all. What no player moves has its velocity here, which on the ground is not falling (vanilla has how far it came in its
+// last tick: Entity.computeSpeed) - but a cart, whose velocity may be many times what its rail lets it go.
 std::array<double, 3> Game::known_speed(u32 row) const {
     if (row >= players_.size() && is_passenger(row)) row = ents_.by_slot(ents_.riding.root(ents_.slot[row]));
     const u32 by = moves_as(row);
     if (by < players_.size()) return {players_[by].known[0], players_[by].known[1], players_[by].known[2]};
+    if (UNLIKELY(entity::is_cart(ents_.type[by]))) {
+        const u32 slot = ents_.slot[by];
+        if (movers_[slot].asleep) return {};  // (nothing has moved it since, and no tick has said so)
+        const Cart& cart = *carts_.find(slot);
+        return {cart.went[0], cart.went[1], cart.went[2]};
+    }
     return {ents_.vx[by], (ents_.flags[by] & flag::kOnGround) ? 0.0 : ents_.vy[by], ents_.vz[by]};
 }
 

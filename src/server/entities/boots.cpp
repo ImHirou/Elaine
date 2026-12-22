@@ -199,18 +199,7 @@ void Game::walk_effects(u32 row) {
     // "is_flying" false, "is_on_ground" true, `horizontal_speed` - of Entity.getKnownMovement, twenty times over: what a player's
     // client last moved it by -, `movement_affected_by`, `periodic_tick`: the cheap ones first, for none of them draws.
     const bool player = row < players_.size();
-    // (Of who sits on what another steers, that one's: ServerPlayer.getKnownMovement. Of what a player steers, the player's:
-    // Entity.getKnownMovement.)
-    u32 mover = row;
-    if (UNLIKELY(ents_.mounted(row))) {
-        if (const u32 on = vehicle_of(row); player && on != kNone && controlling_passenger(on) != row) mover = on;
-        if (mover >= players_.size() && alive(mover))
-            if (const u32 driver = driver_of(mover); driver != kNone) mover = driver;
-    }
-    const bool known = mover < players_.size();
-    const double goes[3] = {known ? players_[mover].known[0] : ents_.vx[mover],
-                            known ? players_[mover].known[1] : ents_.vy[mover],
-                            known ? players_[mover].known[2] : ents_.vz[mover]};
+    const std::array<double, 3> goes = known_movement(row);
     const auto walks = [&](u32 enchantment, i32 every, double least) {
         if (ticks % every != 0 || worn.enchantment_level(enchantment) == 0 || !stands_on_ground(row)) return false;
         const double x = goes[0] * 20.0, z = goes[2] * 20.0;

@@ -244,7 +244,7 @@ only ones. That is vanilla's own way (`Entity.teleportCrossDimension`: a new ent
 saved tag, plus `portalCooldown` and the portal it is in), so what survives a save survives a portal, and what a
 tick works out again is worked out again. **What rides it crosses in the same record** (`write_group`: the vehicle, then everybody
 on it), and what it rides itself it gets off first, as in vanilla. **With a player on it it crosses as that player does**
-(`cross_with_players`): the bytes are in the player's file on the way (`PlayerData::vehicle`, which is what a file has it as anyway),
+(`cross_entity`, `riders_cross`): the bytes are in the player's file on the way (`PlayerData::vehicle`, which is what a file has it as anyway),
 so that whatever becomes of the one - it waits for chunks, bounces, the server stops - becomes of the other. All who ride it are
 sent to where *it* goes: their `Arrival` is the vehicle's (`rides`), and where they are is worked out behind that (`Seat`, `behind`:
 `Entity.calculatePassengerTransition`). Of several players the first has it with it (`carries`); another that comes a loop ahead of
@@ -371,7 +371,8 @@ is put.
   player is marked to leave and the one an entity is - `Entity.teleportSpectators`, which both
   `ServerPlayer.teleport` and `Entity.teleportCrossDimension` end with): the same arrival, so a place the game
   it comes to has to find is found for each from the same numbers, and its own eyes again when it stands
-  (`Arrival::own_eyes`: "setCamera(null)" is said behind the teleport). `/spectate` of what is in another
+  (`Arrival::own_eyes`: "setCamera(null)" is said behind the teleport). Through one that rides: as far from where its
+  vehicle goes as that one is (`Arrival::beside`, `riders_cross`). `/spectate` of what is in another
   dimension sends the spectator there (`ServerPlayer.setCamera`: `Arrival::camera`, a UUID looked for when it
   stands), and so does a spectator's `teleport_to_entity` for a UUID that is not here ("for (ServerLevel level :
   server.getAllLevels())": `/teleport <uuid>` run for it, with nobody told).

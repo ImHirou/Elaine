@@ -83,7 +83,7 @@ bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
     if (dirty_[pi] & kLeaving) return false;
     if (dimension == dimension_ || dimension >= kDimensionCount || game_stands(dimension)) return false;
     // ServerPlayer.teleport: "if (!transition.asPassenger()) removeVehicle()" (of one that goes with what it rides,
-    // cross_with_players has done more than that, and who died sits on nothing).
+    // riders_cross has done more than that, and who died sits on nothing).
     remove_vehicle(pi);
     Departure& d = departures_.emplace_back();
     d.who = ents_.handle(pi);
@@ -111,6 +111,7 @@ void Game::take_spectators(entity::Handle watched, u32 dimension, const Arrival&
         if (players_[q].camera != watched || (dirty_[q] & kLeaving) || (ents_.flags[q] & entity::flag::kGone)) continue;
         Arrival follows = arrival;
         follows.pearl = follows.mite = follows.has_camera = follows.rides = follows.carries = false;
+        follows.beside = arrival.beside || arrival.rides;  // (`seat` says how far behind: that of the one it looked through)
         follows.own_eyes = true;
         drop_camera(q);  // (said where it arrives: vanilla's setCamera(null) comes behind the teleport)
         mark_leaving(q, dimension, follows);

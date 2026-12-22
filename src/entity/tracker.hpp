@@ -125,8 +125,9 @@ class Tracker {
     // attributes what the entity's own client would be - a camera reads the speed and the
     // camera distance of what it is in - where a viewer is told what a client reads of
     // something it merely sees (entity::kShown). And so is who sits on one, whose row stands here
-    // then: its client moves that, as fast and as high as that can.
-    void set_cameras(const u32* per_player) { cameras_ = per_player; }
+    // then: its client moves that, as fast and as high as that can. `looks`: somebody looks through another - else nobody has to
+    // be asked about what carries nobody (watched).
+    void set_cameras(const u32* per_player, bool looks) { cameras_ = per_player, looks_ = looks; }
     // One update_attributes about entity `e`, of these attributes (bit = id), into `to`.
     void write_attributes(u32 e, u64 attributes, base::ByteBuf& to);
 
@@ -243,6 +244,7 @@ class Tracker {
     Store& s_;
     const PendingChunks* pending_ = nullptr;
     const u32* cameras_ = nullptr;
+    bool looks_ = false;
     i32 threshold_;
     u32 range_percent_;
 

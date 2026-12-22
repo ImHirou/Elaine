@@ -636,10 +636,11 @@ void Game::renew_hold(u32 slot) {
 // AbstractHorse.tickRidden, getRiddenRotation: it is turned as who steers it looks, and half as far up or down.
 void Game::horse_ridden(u32 row, u32 driver) { turn_ridden(row, ents_.yaw[driver], ents_.pitch[driver] * 0.5f); }
 
-// AbstractHorse.addPassenger: "passenger.absSnapRotationTo(getViewYRot(0.0f), getViewXRot(0.0f))" - its head's, as that was a
-// tick ago, which of one that stands to be got on is what it is.
+// AbstractHorse.addPassenger: "passenger.absSnapRotationTo(getViewYRot(0.0f), getViewXRot(0.0f))" - its head's, as that was when
+// its last tick began (yHeadRotO), which of one that stands to be got on is what it is. One that has had no tick yet - it has
+// just been made, or came with its chunk, and its rider with it - has none, whatever way it looks.
 void Game::horse_boarded(u32 row, u32 rider) {
-    ents_.yaw[rider] = std::fmod(ents_.head_yaw[row], 360.0f);
+    ents_.yaw[rider] = tick_count(row) == 0 ? 0.0f : std::fmod(ents_.head_yaw[row], 360.0f);
     ents_.pitch[rider] = std::fmod(std::min(std::max(ents_.pitch[row], -90.0f), 90.0f), 360.0f);
 }
 

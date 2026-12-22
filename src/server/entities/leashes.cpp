@@ -277,24 +277,6 @@ void Game::home_at_holder(u32 slot, u32 holder, const double elastic) {
     home.radius = static_cast<i32>(elastic) - 1;
 }
 
-// Entity.getKnownMovement: how fast it is - `own` -, or the player who steers it goes; and ServerPlayer's: how it last said it
-// went, but where it sits on what another steers, as that does.
-void Game::known_movement(u32 row, const double own[3], double out[3]) const {
-    if (UNLIKELY(ents_.mounted(row))) {
-        if (row < players_.size()) {
-            const u32 on = vehicle_of(row);
-            if (on != kNone && controlling_passenger(on) != row) {
-                const double its[3] = {ents_.vx[on], ents_.vy[on], ents_.vz[on]};
-                return known_movement(on, its, out);  // (which is no player: at most once more, for who steers that)
-            }
-        } else if (const u32 driver = driver_of(row); driver != kNone && alive(row)) {
-            row = driver;
-        }
-    }
-    const double* const v = row < players_.size() ? players_[row].known : own;
-    for (u32 a = 0; a < 3; ++a) out[a] = v[a];
-}
-
 // Leashable.tickLeash, of one that moves: `m` is its motion as its base tick left it. Rows and Movers may have moved.
 void Game::tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, phys::Motion& m) {
     const u32 holder = lead_holder(slot);
@@ -313,18 +295,18 @@ void Game::tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, ph
         phys::Body& b = movers_[slot].body;
         const PoseSize held = size_of(holder);
         ai::Mind* const mind = mind_of(slot);
-        // Leashable.getHolderMovement: "mob.isNoAi() ? Vec3.ZERO : getKnownMovement()"
-        const auto movement = [&](u32 who, const double v[3], double out[3]) {
-            if (who >= players_.size() && no_ai(who) && (leashes::kRows[ents_.type[who]].flags & leashes::kMob))
-                out[0] = out[1] = out[2] = 0.0;
-            else
-                known_movement(who, v, out);
+        // Leashable.getHolderMovement: "mob.isNoAi() ? Vec3.ZERO : getKnownMovement()". (Its own velocity is in `m` until its
+        // tick is over.)
+        const auto movement = [&](u32 who, double out[3]) {
+            std::array<double, 3> v{};
+            if (who < players_.size() || !no_ai(who) || !(leashes::kRows[ents_.type[who]].flags & leashes::kMob))
+                v = who == row && moves_as(row) == row ? std::array{m.vel[0], m.vel[1], m.vel[2]} : known_movement(who);
+            std::copy_n(v.data(), 3, out);
         };
         phys::LeashEnd led{{m.pos[0], m.pos[1], m.pos[2]}, {}, kind.width, kind.height, ents_.yaw[row]};
         phys::LeashEnd end{{ents_.x[holder], ents_.y[holder], ents_.z[holder]}, {}, held.width, held.height, ents_.yaw[holder]};
-        const double of_holder[3] = {ents_.vx[holder], ents_.vy[holder], ents_.vz[holder]};
-        movement(row, m.vel, led.moves);
-        movement(holder, of_holder, end.moves);
+        movement(row, led.moves);
+        movement(holder, end.moves);
         const bool quad = (type.flags & leashes::kQuad) && (leashes::kRows[ents_.type[holder]].flags & leashes::kQuadHolder);
         double add[3];
         if (distance > type.elastic - static_cast<double>(held.width) - static_cast<double>(kind.width) &&

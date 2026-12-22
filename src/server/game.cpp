@@ -388,7 +388,8 @@ void Game::run() {
             // an entity has had.
             ++entity_tick_;
             entities_ticked_ = false;
-        } else {
+        } else if (UNLIKELY(!ents_.riding.none())) {
+            if (UNLIKELY(in_portal_.size() != portal_players_)) handle_portals(false, true);  // (its tick begins so here too)
             tick_steered_frozen();
         }
         move_ns += base::now_ns() - t_entities;
@@ -547,7 +548,7 @@ void Game::prepare_tracker() {
         for (u32 pi = 0; pi < players_.size(); ++pi)
             camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? vehicle_of(pi) : ents_.resolve(players_[pi].camera);
     }
-    tracker_.set_cameras(elsewhere ? camera_rows_.data() : nullptr);
+    tracker_.set_cameras(elsewhere ? camera_rows_.data() : nullptr, (elsewhere & entity::flag::kCameraAway) != 0);
 }
 
 void Game::read_mail() {
@@ -794,7 +795,7 @@ void Game::admit_arrivals() {
     // (And who comes with what it rides, for as long as that takes: it is not there without that.)
     bool ridden = false;
     for (const auto& t : arrivals_) {
-        const bool rides = t->arrival.rides, asks = t->arrival.by_portal() || (rides && !t->found);
+        const bool rides = t->arrival.rides, asks = t->arrival.by_portal() || ((rides || t->arrival.beside) && !t->found);
         t->waits = t->session && asks && place_traveller(*t) == Found::kWaits;
         ridden |= rides;
     }
@@ -814,9 +815,11 @@ void Game::admit_arrivals() {
 // Where one that came by a portal will stand (find_place), as its arrival says from here on.
 Game::Found Game::place_traveller(Traveller& t) {
     const Crossing& c = static_cast<const Crossing&>(*t.session);
-    const bool rides = t.arrival.rides;  // (then it is what that rides whose place is looked for, and the player's is behind it)
+    // (Of who rides, or looks through one that does: it is what that rides whose place is looked for, and the player's is behind
+    // it.)
+    const bool rides = t.arrival.rides, behind_it = rides || t.arrival.beside;
     Placed at;
-    Found found = find_place(t.arrival, coming(t.arrival, !rides, rides ? nullptr : &c.player.respawn), false, at);
+    Found found = find_place(t.arrival, coming(t.arrival, !behind_it, behind_it ? nullptr : &c.player.respawn), false, at);
     if (found == Found::kWaits) return found;
     if (found == Found::kBounces) {  // (it has a place where it left: back it goes)
         at = {};
@@ -824,10 +827,8 @@ Game::Found Game::place_traveller(Traveller& t) {
         found = t.arrival.from == dimension_ ? Found::kPlaced : Found::kGoesOn;
         at.as_saved = found == Found::kPlaced;
     }
-    if (UNLIKELY(rides)) {
-        t.vehicle_at = at;
-        if (found == Found::kPlaced && !at.as_saved) at = behind(t.arrival.seat, at);
-    }
+    if (UNLIKELY(rides)) t.vehicle_at = at;
+    if (UNLIKELY(behind_it) && found == Found::kPlaced && !at.as_saved) at = behind(t.arrival.seat, at);
     t.found = true;
     t.placed = at;
     t.goes_on = found == Found::kGoesOn;

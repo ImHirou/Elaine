@@ -992,10 +992,12 @@ void Tracker::write_attributes(u32 e, u64 attributes, base::ByteBuf& to) {
     write_packet(to, threshold_, cb::UpdateAttributes{s_.net_id(e), count, {entries, static_cast<usize>(p - entries)}});
 }
 
+// Is anybody beside itself told of `e` what its own client is (set_cameras)? Of those who see it: "sendToTrackingPlayersAndSelf"
+// - one that is not shown it yet, for its chunk is still to come, is told all of it with its bundle.
 bool Tracker::watched(u32 e) const {
-    if (LIKELY(!cameras_)) return false;
+    if (LIKELY(!cameras_) || !(looks_ || s_.mounted(e))) return false;
     for (u32 w = 0, np = s_.players(); w < np; ++w)
-        if (cameras_[w] == e) return true;
+        if (cameras_[w] == e && sees(w, e)) return true;
     return false;
 }
 
@@ -1700,9 +1702,9 @@ void Tracker::tick(base::ByteBuf* const* outs) {
     for (const Self& self : self_) {
         const u8* bytes = (self.own ? own_ : arena_).data + self.off;
         if (self.entity < np) outs[self.entity]->append(bytes, self.len);
-        if (UNLIKELY(self.own && cameras_))  // who looks through it: what its own client is told
+        if (UNLIKELY(self.own && cameras_) && (looks_ || s_.mounted(self.entity)))  // who looks through it, or rides it (watched)
             for (u32 w = 0; w < np; ++w)
-                if (cameras_[w] == self.entity && w != self.entity) outs[w]->append(bytes, self.len);
+                if (cameras_[w] == self.entity && w != self.entity && sees(w, self.entity)) outs[w]->append(bytes, self.len);
     }
 }
 

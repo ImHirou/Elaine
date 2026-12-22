@@ -52,7 +52,7 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
 - **Who rides and who is led**: a mob that gets on something is let go of (`start_riding`, behind all else: rows have moved), one that is
   put on a lead gets off (`lead_to`); what a player steers has its lead's part in the tick as well (`begin()` in `tick_living`), and
   how fast either end goes is `known_movement` (`getKnownMovement`: of what is steered, who steers it). Who goes to another
-  dimension with riders on it lets go of all their leads there (`holders_of`, `take_group`, `led_no_more`: in that order).
+  dimension with riders on it lets go of all their leads there (`cross_entity`: `holders_of` while they sit, `led_no_more` when all are gone).
 
 ## Who else calls it
 
