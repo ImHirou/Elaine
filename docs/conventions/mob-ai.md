@@ -295,9 +295,11 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   the row's (`speed`, `n`). Its state begins with a `MoveToBlockState`, its `can_use` is made of `next_start_tick` and
   `find_nearest_block`, its others end in `move_to_block_can_continue`, `_start` and `_tick`. The search is vanilla's
   box, ring by ring - after the palettes of the sections it reaches into were asked whether they name such a block; a
-  chunk that is not loaded is asked nothing. One is built, a zombie's on a turtle's eggs (`RemoveBlockGoal`, whose
-  `canUse` is its own). What another class overrides besides becomes a field of `BlockGoal` with it: `nextStartTick` (a
-  cat's), `shouldRecalculatePath` (a fox's, a turtle's, a strider's), `getMoveToTarget` (a strider's).
+  chunk that is not loaded is asked nothing. Two are built: a zombie's on a turtle's eggs (`RemoveBlockGoal`, whose
+  `canUse` is its own) and a strider's to lava, which has `MoveToBlockGoal`'s (`move_to_block_can_use`), asks for its way every
+  twenty ticks (`recalculate`: `shouldRecalculatePath`, a fox's and a turtle's too) and goes into the block and not on it
+  (`itself`: `getMoveToTarget`). What another class overrides besides becomes a field of `BlockGoal` with it: `nextStartTick` (a
+  cat's).
 - **A goal left out** is entered as left out, with why (`"left_out": "no mob uses a spear yet"`): its row is there and
   never runs, the type is "in part" on the site (`site_areas.MOBS_DONE` is for those with none left out), and nothing is
   silently missing.
@@ -330,7 +332,8 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   (`type_counts_`, kept as an entity enters and leaves a grid) it is one test: a zombie looks for a golem, a villager
   and a turtle every ten ticks, and nearly never is there one. A class that is most of what there is (`Mob.class`,
   `LivingEntity.class`) is no list of types but an option of the row (`kOptMobs`, `kOptLiving`), looked for by
-  `Game::nearest_where`, which `nearest_of` calls; so is a class whose hits a `HurtByTargetGoal` lets be
+  `Game::nearest_where`, which `nearest_of` calls (a `LookAtPlayerGoal` of neither a player nor of those has `types` too: a strider's
+  of its own kind); so is a class whose hits a `HurtByTargetGoal` lets be
   (`Raider.class`: `kOptIgnoreRaiders`).
 - **Whether it sees its target** is asked once a tick of each target (`Game::sees`: `Sensing.hasLineOfSight` - the
   one last asked about is kept for the tick, in the `MobTick`).
@@ -407,8 +410,8 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   one young (Piglin's) is entered there, and nothing of `finalizeSpawn` is run for it. What the egg's components give
   it (`applyComponentsFromItemStack`) comes after: a class ported later whose `applyImplicitComponent` takes one (a
   wolf's variant) is a case of `Game::take_stack_components` (a villager's and a zombie villager's `villager/variant`
-  is one, without a mind), which an egg on the ground asks too - and so, when they are ported, a mob's bucket
-  (`MobBucketItem.spawn`). That function gives the stack's name and custom data as well, and knows nothing of the
+  is one, without a mind), which an egg on the ground asks too - and so does a mob's bucket
+  (`MobBucketItem.spawn`: `server/items/mob_buckets.cpp`). That function gives the stack's name and custom data as well, and knows nothing of the
   egg's own tag, which is loaded over it (below).
 - **What a class counts over minutes is a tick, not a count**: `inLove`, an age above nought, `eggTime` are kept as the
   pass over the entities in which they are over (`Game::next_pass()`), and asked for as the difference - an animal that
@@ -690,6 +693,8 @@ What the next mob does has often been done by one of those that are in:
 | has a pose that holds it, or makes it another size | a camel, a sniffer, a goat: "Mind and body" |
 | sets, breaks or carries blocks | a silverfish, an enderman, a zombie at a door and on a turtle's eggs |
 | is elsewhere at once, or ends itself | an enderman, a shulker; an endermite whose life is over, a silverfish in a stone |
+| is ridden (what of it is a mind's: who is steered strolls nowhere, nobody looks at who sits on it) | a pig, a camel, a strider: `riding.md`, "What a mount of your own needs" |
+| walks on lava, lives in the nether and is an Animal | a strider: `mob_strider.cpp`, `gen_physics.LAVA_WALKERS`, the navigation `strider` |
 | is after whatever is an `Enemy`, or whatever lives | a snow golem and an iron golem (a row's `of`, and its `not`: no creeper), a vindicator (`kOptLiving`) |
 | does something behind `Mob.aiStep` and is no monster | a snow golem, an iron golem, a camel: `mob_after` is run of them too |
 | asks a village | an iron golem, whose goals draw as vanilla's do and are answered in one place that there is none (`sections_to_village`, goals_idle.cpp) - but for what a villager about it thinks of a player, which is asked of what that one keeps (`Game::villager_reputation`) |

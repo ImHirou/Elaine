@@ -359,6 +359,7 @@ void Game::run() {
             handling_tick_ = true;
             run_block_ticks();
             run_fluid_ticks();
+            if (UNLIKELY(!tickets_.empty())) tend_tickets();  // (ServerChunkCache.tick: "purge")
             tick_thunder();        // (ServerChunkCache.tickSpawningChunk: lightning, ahead of a chunk's mobs)
             tick_spawning();       // (ServerChunkCache.tickChunks: the chunks that spawn, before the chunks' own ticks)
             tick_precipitation();  // (ServerLevel.tickChunk: "iceandsnow", then the random ticks)
@@ -1139,6 +1140,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
             if (ents_.full() || ents_.find(pearl.uuid) != kNone) continue;
             const u32 slot = add_shot(entity_type::kEnderPearl, pearl.uuid, pearl.pos[0], pearl.pos[1], pearl.pos[2],
                                       pearl.velocity, pearl.yaw, pearl.pitch, std::move(pearl.item), pi);
+            // placeEnderPearlTicket: it may be far from here
+            place_ticket(chunk_of(pearl.pos[0]), chunk_of(pearl.pos[2]), 2, 40);
             shots_[slot].left_owner = (pearl.flags & record::kPearlLeftOwner) != 0;
             shots_[slot].has_been_shot = (pearl.flags & record::kPearlHasBeenShot) != 0;
             if (pearl.flags & record::kPearlNoGravity) {
@@ -1360,6 +1363,7 @@ void Game::respawn(u32 pi) {
     mv.born = entity_tick_;
     mv.order = static_cast<u32>(tick_order_.size());  // (a new entity's, behind all there are)
     mv.attr_update = 0;
+    mv.boots = mv.quick = 0;  // (its boots are a new one's: Game::show_equipment, with its first tick)
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
     p.leg_count = 0, p.heard = 0, p.climbed = 0;
@@ -1394,6 +1398,7 @@ void Game::respawn(u32 pi) {
     if (InPortal* st = in_portal(pi); st && !whole) st->process = false;
     forget_exit(pi);
     p.sleep_counter = 0;
+    if (UNLIKELY(p.fishing != 0)) let_go_of_hook(pi);
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
     p.spin = {};
     p.cooldowns.clear();
@@ -1499,6 +1504,7 @@ void Game::remove_player(u32 pi) {
         }
     }
     if (UNLIKELY(!maps_.empty())) leave_maps(pi);  // (it is the holder of no map: one that comes back is told everything anew)
+    if (UNLIKELY(p.fishing != 0)) let_go_of_hook(pi);
     const bool chest_open = p.menu.kind() == Menu::Kind::kChest;
     p.menu.leave(effects_);
     apply_effects(pi);

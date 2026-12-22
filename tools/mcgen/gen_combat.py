@@ -7,7 +7,8 @@ Emitted file:
                KINETIC_WEAPON, PIERCING_WEAPON), how it blocks (BLOCKS_ATTACKS), and of its EQUIPPABLE what a
                hit and a right click ask. By enchantment: the effects a hit runs - DAMAGE, KNOCKBACK,
                SMASH_DAMAGE_PER_FALLEN_BLOCK, ARMOR_EFFECTIVENESS, DAMAGE_PROTECTION, DAMAGE_IMMUNITY,
-               POST_ATTACK and POST_PIERCING_ATTACK - each as rows of the shape its effect has in the jar.
+               POST_ATTACK and POST_PIERCING_ATTACK - each as rows of the shape its effect has in the jar - and what
+               boots do where their wearer goes, LOCATION_CHANGED and TICK (gen_boots.py).
                Include through src/item/combat.hpp.
 
 An enchantment's effect is data in vanilla, and any JSON could stand there; the jar's own are a handful of
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import json
 
+import gen_boots
 from mcgen import die
 from gen_mining import EQUIPMENT_SLOTS, LEVEL_VALUES, OPERATIONS, SLOT_GROUPS, level_value
 
@@ -31,6 +33,8 @@ LEFT_OUT: dict[tuple[str, str], str] = {}
 # crossbow's - each an AddValue with no requirement -, and what loads one; and a trident's, whether it comes back or takes its
 # holder along. Another kind of any of them stops the generator.
 SHOT_ADDS = {
+    "minecraft:fishing_time_reduction": "kFishingTimes",    # lure: so many seconds sooner something comes to a rod's hook
+    "minecraft:fishing_luck_bonus": "kFishingLuck",         # luck of the sea: so much more luck in what that is
     "minecraft:projectile_count": "kShotCounts",       # multishot: three for one
     "minecraft:projectile_spread": "kShotSpreads",     # ...ten degrees apart
     "minecraft:projectile_piercing": "kShotPierces",   # piercing: so many more are hit behind the first
@@ -652,7 +656,8 @@ struct Value {
              "// degrees apart the outermost are from the middle (PROJECTILE_SPREAD), how many more an arrow hits behind the first\n"
              "// (PROJECTILE_PIERCING), how many seconds a crossbow takes to load (CROSSBOW_CHARGE_TIME); how hard a trident that\n"
              "// was thrown is drawn back (TRIDENT_RETURN_ACCELERATION), how hard it takes its holder along\n"
-             "// (TRIDENT_SPIN_ATTACK_STRENGTH).\n"
+             "// (TRIDENT_SPIN_ATTACK_STRENGTH). And to a fishing rod: how many seconds sooner something is lured\n"
+             "// (FISHING_TIME_REDUCTION), how much luck it has (FISHING_LUCK_BONUS).\n"
              "struct ShotAdd {\n    unsigned short enchantment;\n    Level value;\n};\n")
     for table_name, rows_ in shot_adds.items():
         o.append(table("ShotAdd", table_name, [f"    {{{eid}, {lv(v)}}},  // {name.split(':', 1)[1]}\n" for eid, v, name in rows_]))
@@ -719,6 +724,10 @@ struct Value {
         f"    {{{eid}, {lv(wear)}, {lv(tires)}, {lv(mag)}, {{{', '.join(map(repr, direction))}}}, {{{', '.join(map(repr, scale))}}}, "
         f"{{{', '.join(map(str, snds))}}}, {cfloat32(volume)}, {cfloat32(pitch)}, {fed}}},  // {name.split(':', 1)[1]}\n"
         for eid, wear, tires, mag, direction, scale, snds, volume, pitch, fed, name in lunges]))
+    walked = gen_boots.rows(enchantments, effects_of, block_tags,
+                            {"attribute": attribute_ids, "block": block_ids, "particle": particles, "sound": sounds,
+                             "game_event": ids_of("minecraft:game_event")}, game)
+    o.append(gen_boots.emit(walked, lv, bits, table, cfloat32, block_words))
     o.append("\n// ---- entity types\n\n// What a hit by hand finds of an entity type.\n"
              "inline constexpr unsigned char kNotAttackable = 1;  // Entity.isAttackable is false: a hit is no hit\n"
              "inline constexpr unsigned char kKicks = 2;          // handleAttack: who hits one is put out\n"

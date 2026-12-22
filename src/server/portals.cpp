@@ -543,6 +543,7 @@ void Game::set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos) {
 bool Game::can_use_portal(u32 row) const {
     if (row < players_.size() && ((ents_.flags[row] & entity::flag::kGone) || players_[row].dead)) return false;
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) return false;
+    if (UNLIKELY(ents_.type[row] == entity_type::kFishingBobber)) return false;  // FishingHook.canUsePortal: "return false"
     // Creaking.canUsePortal: "!isHeartBound() && super.canUsePortal(ignorePassenger)"
     return alive(row) && !sleeping(row) && !heart_bound(row);
 }
@@ -677,8 +678,9 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
                 describe_arrival(row, size);
                 relative_portal_position(area, a.axis, row, size.width, size.height, a.offset);
                 // LivingEntity.getRelativePortalPosition: "resetForwardDirectionOfRelativePortalPosition" - what
-                // lives comes out in the middle of the portal's plane, however far out of it it stood.
-                if (ents_.flags[row] & entity::flag::kLiving) a.offset[2] = 0.0;
+                // lives comes out in the middle of the portal's plane, however far out of it it stood. (So do a boat and a cart:
+                // AbstractBoat's and AbstractMinecart's are the same.)
+                if ((ents_.flags[row] & entity::flag::kLiving) || entity::is_hull(ents_.type[row])) a.offset[2] = 0.0;
             }
             break;
         }
@@ -992,7 +994,7 @@ bool Game::chunk_held(i32 cx, i32 cz) {
     if (!world_.find(cx, cz)) return false;
     for (u32 pi = 0; pi < players_.size(); ++pi)
         if (std::abs(pcx_[pi] - cx) <= s_.view_distance && std::abs(pcz_[pi] - cz) <= s_.view_distance) return true;
-    return ticketed(cx, cz);
+    return ticketed(cx, cz, true);
 }
 
 // PortalForcer.createPortal(origin, portalAxis): a frame of obsidian, two by three inside, as near `origin` as
@@ -1235,31 +1237,7 @@ void Game::create_end_platform(BlockPos origin) {
 // PortalForcer.TICKET_RADIUS: "addTicketWithRadius(TicketType.PORTAL, ChunkPos.containing(pos), 3)" - the chunks
 // about where something came through a portal stay in the world for a while with nobody near (TicketType.PORTAL:
 // 300 ticks), so that what came is not left standing in a chunk that does not tick.
-void Game::place_portal_ticket(i32 cx, i32 cz) {
-    constexpr u64 kPortalTicketTicks = 300;
-    for (Ticket& t : tickets_) {
-        if (t.cx != cx || t.cz != cz) continue;
-        t.until = tick_ + kPortalTicketTicks;
-        return;
-    }
-    tickets_.push_back({cx, cz, tick_ + kPortalTicketTicks});
-    for (i32 z = cz - 3; z <= cz + 3; ++z)
-        for (i32 x = cx - 3; x <= cx + 3; ++x)
-            if (!world_.find(x, z)) world_.request(x, z);
-}
-
-bool Game::ticketed(i32 cx, i32 cz) {
-    for (usize i = 0; i < tickets_.size();) {
-        if (tickets_[i].until <= tick_) {
-            tickets_[i] = tickets_.back();
-            tickets_.pop_back();
-            continue;
-        }
-        if (std::abs(tickets_[i].cx - cx) <= 3 && std::abs(tickets_[i].cz - cz) <= 3) return true;
-        ++i;
-    }
-    return false;
-}
+void Game::place_portal_ticket(i32 cx, i32 cz) { place_ticket(cx, cz, 3, 300); }
 
 // ---------------------------------------------------------------------------- a portal that leads here
 

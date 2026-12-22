@@ -371,6 +371,24 @@ BlockState Game::growing_for_placement(const BlockInfo& block, BlockPos at) {
     return g.head_state(random_int(kHeadAge), false);
 }
 
+// ShearsItem.useOn, of a head ("block instanceof GrowingPlantHeadBlock") that may still grow ("!isMaxAge(state)"): it is as old
+// as one gets (getMaxAgeState), and grows no more. Of anything else, Item's: nothing.
+Game::Used Game::use_shears(u32 pi, const sb::UseItemOn& u) {
+    const BlockState state = world_.block(u.pos.x, u.pos.y, u.pos.z);
+    const BlockInfo& info = world::block_info_of(state);
+    if (info.kind != block_kind::kGrowHead) return Used::kPass;
+    const Growing g(info);
+    if (g.age(state) == kHeadAge) return Used::kPass;
+    // "level.playSound(player, pos, SoundEvents.GROWING_PLANT_CROP, SoundSource.BLOCKS, 1.0f, 1.0f)": to the others
+    play_sound(gen::sound::kBlockGrowingPlantCrop, cb::Sound::kSourceBlocks, u.pos.x + 0.5, u.pos.y + 0.5, u.pos.z + 0.5, 1.0f,
+               1.0f, pi);
+    const BlockState now = g.head_state(kHeadAge, g.has_berries(state));
+    set_block(u.pos, now);
+    game_event(events::kBlockChange, u.pos, pi, now);
+    hurt_and_break(pi, u.hand, 1);
+    return Used::kSuccess;
+}
+
 // The three of BonemealableBlock for a head and for a body - which hands it on to its head
 // (BlockUtil.getTopConnectedBlock) - and for cave vines, which take berries instead. False: no target.
 bool Game::meal_growing(BlockState state, const BlockInfo& info, BlockPos pos) {

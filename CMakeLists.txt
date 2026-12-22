@@ -225,6 +225,7 @@ set(MC_GAME_SOURCES
   src/server/redstone/rails.cpp
   src/server/redstone/hoppers.cpp
   src/server/redstone/dispensers.cpp
+  src/server/redstone/dispense_items.cpp
   src/server/blocks/double_plants.cpp
   src/server/blocks/crops.cpp
   src/server/blocks/attached.cpp
@@ -275,6 +276,7 @@ set(MC_GAME_SOURCES
   src/server/commands/errands.cpp
   src/server/blocks/portal_blocks.cpp
   src/server/items/inventory_actions.cpp
+  src/server/items/mob_buckets.cpp
   src/server/entities/item_entities.cpp
   src/server/save/persist.cpp
   src/server/entities/physics.cpp
@@ -307,6 +309,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_monsters.cpp
   src/server/mobs/mob_mites.cpp
   src/server/mobs/reinforcements.cpp
+  src/server/mobs/shearing.cpp
   src/server/mobs/mob_shulker.cpp
   src/server/mobs/mob_sniffer.cpp
   src/server/mobs/mob_snow_golem.cpp
@@ -317,6 +320,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/goals_doors.cpp
   src/server/mobs/mob_vindicator.cpp
   src/server/mobs/mob_camel.cpp
+  src/server/mobs/mob_strider.cpp
   src/server/mobs/mob_horse.cpp
   src/server/mobs/mounts.cpp
   src/server/mobs/interact.cpp
@@ -410,6 +414,7 @@ add_library(core STATIC
   src/worldgen/generator.cpp
   src/phys/minecart.cpp
   src/phys/physics.cpp
+  src/phys/boat.cpp
   src/phys/dragon.cpp
   src/phys/riding.cpp
   src/ai/path_type.cpp
@@ -440,6 +445,7 @@ add_library(core STATIC
   src/server/entities/projectiles.cpp
   src/server/entities/fireworks.cpp
   src/server/entities/tridents.cpp
+  src/server/entities/boots.cpp
   src/server/entities/wind_charges.cpp
   src/server/entities/ender_eyes.cpp
   src/server/entities/fishing.cpp
@@ -564,6 +570,7 @@ if(MC_TESTS)
       tests/unit/redstone_test.cpp
       tests/unit/minecart_test.cpp
       tests/unit/physics_test.cpp
+      tests/unit/boat_test.cpp
       tests/unit/steps_test.cpp
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
@@ -588,11 +595,14 @@ if(MC_TESTS)
       tests/unit/effects_test.cpp
       tests/unit/food_test.cpp
       tests/unit/clouds_test.cpp
+      tests/unit/bucketed_test.cpp
       tests/unit/trial_test.cpp
       tests/unit/ender_eye_test.cpp
       tests/unit/experience_test.cpp
+      tests/unit/fishing_test.cpp
       tests/unit/sleep_test.cpp
       tests/unit/spawning_test.cpp
+      tests/unit/mount_test.cpp
       tests/unit/combat_test.cpp
       tests/unit/loot_test.cpp
       tests/unit/pickup_test.cpp

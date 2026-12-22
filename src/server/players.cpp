@@ -90,6 +90,14 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
         set_camera(pi, pi);
     else
         stop_using(pi);  // (a spectator uses nothing: "stopUsingItem()")
+    // "EnchantmentHelper.stopLocationBasedEffects(this)" of who is a spectator from now on, runLocationChangedEffects of who was
+    // one.
+    if (UNLIKELY(movers_[ents_.slot[pi]].boots)) {
+        if (mode == GameType::kSpectator)
+            stop_boots(pi);
+        else if (p.prev_mode == static_cast<i8>(GameType::kSpectator))
+            run_boots(pi);
+    }
 
     send_abilities(pi);
     touch_inventory(pi);       // what a menu does with a click is the mode's
@@ -251,9 +259,14 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     if (UNLIKELY(b.landed)) {
         // Block.fallOn. The fall is the body's until the hit is taken: what it died of says how far it fell.
         const world::BlockState on = b.landed_on;
+        const BlockPos at{b.landed_at[0], b.landed_at[1], b.landed_at[2]};
+        const double fell = b.landed_distance;
         b.landed = false;
-        b.fall_distance = b.landed_distance;
-        fall_on(pi, on, {b.landed_at[0], b.landed_at[1], b.landed_at[2]}, b.landed_distance, p.shift);
+        b.fall_distance = fell;
+        // LivingEntity.checkFallDamage: "if (onGround && fallDistance > 0.0) { onChangedBlock(level, pos); ..." (`b` is not good
+        // behind it: ice may make something of what grew in the water.)
+        if (UNLIKELY(movers_[slot].boots) && !p.spectator()) run_boots(pi);
+        fall_on(pi, on, at, fell, p.shift);
         movers_[slot].body.fall_distance = 0;  // (a death drops things: the Movers may have moved)
     }
     if (UNLIKELY(movers_[slot].body.happened)) tell_move(pi, movers_[slot].body);
@@ -482,7 +495,7 @@ void Game::tick_players() {
         // inventory something touched since the last look.
         if (UNLIKELY(dirty_[pi] & kEquipDirty)) {
             dirty_[pi] &= static_cast<u8>(~kEquipDirty);
-            show_equipment(pi);
+            show_equipment(pi, true);
         }
         if (UNLIKELY(dirty_[pi] & kSwingOwed)) show_owed_swing(pi);
         // Inventory.tick, of what ticks there: a map, a compass on a lodestone (and nothing, in a world that has neither).

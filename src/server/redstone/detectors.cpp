@@ -174,6 +174,10 @@ void Game::entity_inside(u32 row, BlockPos pos) {
             if ((info.alt[2] & 0x100) && (state - info.first_state) % 2 != 0) button_check_pressed(state, info, pos);
             break;
         case block_kind::kDetectorRail: detector_rail_entity_inside(row, state, info, pos); break;  // server/redstone/rails.cpp
+        case block_kind::kLilyPad:  // LilyPadBlock.entityInside: "if (entity instanceof AbstractBoat) level.destroyBlock(pos,
+                                    // true, entity)"
+            if (entity::is_boat(ents_.type[row])) break_block(pos, true, kUpdateLimit, row);
+            break;
         default: break;
     }
 }

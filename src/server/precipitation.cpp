@@ -12,7 +12,7 @@
 // cauldron stands. The others are not drawn for, and of those that are listed the next to be looked at is drawn at once
 // (draws_before_hit): in a world without one, and under a clear sky without a cold one, a tick asks one question.
 //
-// What is NOT here: ice that melts beside a light (IceBlock.randomTick: gen_game.RANDOM_TICK_GAPS).
+// (Ice that melts beside a light, and snow that does, are random ticks: server/blocks/ice.cpp, attached.cpp.)
 #include "server/game.hpp"
 #include "worldgen/material.hpp"
 

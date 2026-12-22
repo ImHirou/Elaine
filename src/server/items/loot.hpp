@@ -26,6 +26,7 @@ struct Who {
     u8 frog_variant = 0;  // 0 temperate, 1 warm, 2 cold
     u8 variant = 0;       // its own variant: a chicken's (its registry's id), a mooshroom's (red 0, brown 1)
     const item::ItemStack* mainhand = nullptr;  // what it holds: asked for its enchantments
+    i8 open_water = -1;  // a FishingHook's isOpenWaterFishing, as 0 or 1 (FishingHookPredicate); less: it is none
 };
 
 // LootContext, of what the tables read: for a block LootContextParams.BLOCK_STATE, TOOL, whether
@@ -52,6 +53,9 @@ struct Context {
     // ExplorationMapFunction, past its "is there an ORIGIN": the stack as a map to what
     // gen::loot::kMaps[map] says - or as it was, where there is no such place.
     item::ItemStack (*make_map)(void* user, u32 map, const item::ItemStack& stack) = nullptr;
+    // LootContext.getLuck: how lucky whoever fishes is (LootParams.withLuck) - what an entry with a quality weighs goes by it.
+    // Nobody else has any: no table but the one of what is fished asks for it.
+    float luck = 0.0f;
 };
 
 // What a table made: so many of an item - not yet split into stacks, and nothing where the count

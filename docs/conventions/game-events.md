@@ -117,35 +117,35 @@ By event; the methods are `gen_events.POSTS`'s.
 |---|---|---|
 | `block_activate` | redstone/detectors.cpp; redstone/switches.cpp; redstone/dispensers.cpp; blocks/geysers.cpp; blocks/shelves.cpp; redstone/hoppers.cpp; redstone/pistons.cpp | - |
 | `block_attach` | redstone/detectors.cpp | no leash is here (LeashFenceKnotEntity.interact, LeadItem.bindPlayerMobs) |
-| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp | it has no mind here (Fox$FoxEatBerriesGoal.pickSweetBerries, Rabbit$RaidGardenGoal.tick, BeehiveBlockEntity.addOccupant); its item does nothing here (ShearsItem.useOn) |
+| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp | it has no mind here (Fox$FoxEatBerriesGoal.pickSweetBerries, Rabbit$RaidGardenGoal.tick, BeehiveBlockEntity.addOccupant) |
 | `block_close` | blocks/openables.cpp | - |
 | `block_deactivate` | redstone/detectors.cpp; redstone/switches.cpp; blocks/shelves.cpp; blocks/geysers.cpp; redstone/pistons.cpp | - |
 | `block_destroy` | mobs/mob_enderman.cpp; blocks/block_updates.cpp; blocks/mining.cpp; blocks/falling.cpp; blocks/block_entities.cpp; blocks/ice.cpp; blocks/attached.cpp; blocks/eggs.cpp; redstone/pistons.cpp | - |
 | `block_detach` | redstone/detectors.cpp | - |
 | `block_open` | blocks/openables.cpp | - |
-| `block_place` | blocks/golems.cpp; blocks/creaking_hearts.cpp; redstone/dispensers.cpp; mobs/behaviors_water.cpp; mobs/mob_snow_golem.cpp; mobs/mob_enderman.cpp; blocks/block_actions.cpp, blocks/shulker_boxes.cpp; blocks/candles.cpp; blocks/eggs.cpp | it has no mind here (HarvestFarmland.tick, Turtle$TurtleLayEggGoal.tick) |
+| `block_place` | blocks/golems.cpp; blocks/creaking_hearts.cpp; redstone/dispensers.cpp; mobs/behaviors_water.cpp; mobs/mob_snow_golem.cpp; mobs/mob_enderman.cpp; blocks/block_actions.cpp, blocks/shulker_boxes.cpp; blocks/candles.cpp; blocks/eggs.cpp; entities/boots.cpp | it has no mind here (HarvestFarmland.tick, Turtle$TurtleLayEggGoal.tick) |
 | `bounce` | entities/steps.cpp | - |
-| `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/vehicles.cpp | no boat (AbstractChestBoat.stopOpen) |
-| `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/minecarts.cpp | no boat (AbstractChestBoat.interact, AbstractChestBoat.openCustomInventoryScreen) |
+| `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/vehicles.cpp | - |
+| `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp; entities/boats.cpp; entities/minecarts.cpp; riding.cpp | - |
 | `drink` | items/eating.cpp | it has no mind here (Witch.aiStep) |
 | `eat` | mobs/mob_animals.cpp; mobs/mob_camel.cpp; items/eating.cpp; blocks/block_entities.cpp | it has no mind here (AbstractHorse.handleEating, Panda.handleEating) |
 | `elytra_glide` | entities/damage.cpp | - |
 | `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_sniffer.cpp | no leash is here (Entity.interact); nothing rides (Camel.handleStartJump, AbstractNautilus.handleStartJump); it has no mind here (Turtle.aiStep, Wolf.tick, Ravager.roar) |
-| `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp | no boat, no minecart (VehicleEntity.hurtServer) |
+| `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp; entities/vehicles.cpp | - |
 | `entity_die` | entities/damage.cpp; end/dragon.cpp; end/crystals.cpp; entities/item_spawners.cpp | - |
 | `entity_dismount` | riding.cpp | - |
-| `entity_interact` | mobs/interact.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp | no leash is here (Entity.interact); it has no mind here (SulfurCube.mobInteract) |
+| `entity_interact` | mobs/interact.cpp; mobs/shearing.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp | no leash is here (Entity.interact) |
 | `entity_mount` | riding.cpp | - |
-| `entity_place` | redstone/dispensers.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp; entities/minecarts.cpp | a dispenser does nothing with a spawn egg (SpawnEggItemBehavior.execute); it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting); its item does nothing here (MobBucketItem.checkExtraContent); no boat (BoatItem.use) |
+| `entity_place` | redstone/dispensers.cpp; redstone/dispense_items.cpp; items/mob_buckets.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp; entities/boats.cpp; entities/minecarts.cpp | it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting) |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
 | `explode` | entities/explosion.cpp; entities/fireworks.cpp | - |
 | `flap` | entities/steps.cpp: a chicken's; end/dragon.cpp | what flaps by the count of its ticks (an allay, a bat, a bee, a phantom, a vex), a parrot: none has a mind here |
 | `fluid_pickup` | blocks/cauldrons.cpp; redstone/dispensers.cpp; items/buckets.cpp; items/bottles.cpp; blocks/hives.cpp | - |
-| `fluid_place` | blocks/cauldrons.cpp; items/buckets.cpp; items/bottles.cpp | a dispenser does nothing with a full bucket (SolidBucketItem.emptyContents) |
+| `fluid_place` | blocks/cauldrons.cpp; items/buckets.cpp; items/bottles.cpp | - |
 | `hit_ground` | entities/steps.cpp | - |
 | `instrument_play` | items/held_up.cpp | - |
-| `item_interact_finish` | items/eating.cpp; blocks/shelves.cpp | - |
-| `item_interact_start` | items/eating.cpp | - |
+| `item_interact_finish` | items/eating.cpp; blocks/shelves.cpp; entities/fishing.cpp | - |
+| `item_interact_start` | items/eating.cpp; entities/fishing.cpp | - |
 | `jukebox_play` | blocks/jukeboxes.cpp | - |
 | `jukebox_stop_play` | blocks/jukeboxes.cpp (but not of one whose chunk is unloaded) | - |
 | `lightning_strike` | lightning.cpp | - |
@@ -155,9 +155,9 @@ By event; the methods are `gen_events.POSTS`'s.
 | `projectile_shoot` | entities/projectiles.cpp; entities/ender_eyes.cpp | - |
 | `resonate_1 .. 15` | blocks/sculk_sensors.cpp | - |
 | `sculk_sensor_tendrils_clicking` | blocks/sculk_sensors.cpp | - |
-| `shear` | mobs/mob_animals.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp | a dispenser does nothing with shears (ShearsDispenseItemBehavior.tryShearBeehive, ShearsDispenseItemBehavior.tryShearEntity); no leash is here (Entity.dropAllLeashConnections); shears take nothing off what a mob wears here (Mob.shearItem); it has no mind here (CopperGolem.mobInteract, SulfurCube.mobInteract) |
+| `shear` | mobs/mob_animals.cpp; mobs/shearing.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp | no leash is here (Entity.dropAllLeashConnections); shears take nothing off what a mob wears here (Mob.shearItem) |
 | `shriek` | blocks/sculk_shriekers.cpp | - |
-| `splash` | entities/steps.cpp | no boat, no minecart (AbstractBoat.onAboveBubbleColumn) |
+| `splash` | entities/steps.cpp; entities/boats.cpp | - |
 | `step` | entities/steps.cpp | - |
 | `swim` | entities/steps.cpp | - |
 | `teleport` | mobs/mob_enderman.cpp; mobs/mob_shulker.cpp; items/eating.cpp | - |

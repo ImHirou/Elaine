@@ -45,6 +45,7 @@
 #include "server/end/end.hpp"
 #include "server/entities/boats.hpp"
 #include "server/entities/experience.hpp"
+#include "server/entities/fishing.hpp"
 #include "server/entities/hanging.hpp"
 #include "server/entities/minecarts.hpp"
 #include "server/entities/vehicles.hpp"
@@ -428,6 +429,9 @@ class Game {
             u32 left;
         };
         std::vector<Cooldown> cooldowns;
+        // Player.fishing: the hook it has out (Game::hook_of), 0 for none. One of another dimension, and one that left with its
+        // chunk, are nobody here, and it has them out all the same (Game::let_go_of_hook).
+        entity::Handle fishing = 0;
         // It died: its client shows the death screen, and nothing it sends acts until it asks to
         // come back (ServerGamePacketListenerImpl.waitingForRespawn).
         bool dead = false;
@@ -536,6 +540,9 @@ class Game {
         bool in_water = false, came_down = false;  // (Entity.wasTouchingWater, verticalCollisionBelow)
         i32 chimed = 0;
         float chime = 0;
+        // LivingEntity.activeLocationDependentEnchantments and lastPos (Mover::quick, boots_at).
+        u8 quick = 0;
+        i32 boots_at[3] = {0, 0, 0};
         // Entity.portalProcess, which the same ServerPlayer keeps through a change of level: the kind of portal
         // it left by + 1 (0: none), and how long it had been in it (the cooldown is in its file).
         u8 portal = 0;
@@ -911,6 +918,8 @@ class Game {
     bool count_copy(Player& p, u64 bytes);
     void pay_copy(Player& p, u64 bytes);
     bool may_use(u32 pi, const ItemStack& held);
+    bool dispenser_may_use(const ItemStack& held);
+    u64 dispensed_bytes_ = 0, dispensed_tick_ = 0;  // Player::copied and copied_tick, of all dispensers here
     // ...a click on this slot of the open menu (a button, a name: -1), which is paid for with its effects (Menu::worked).
     bool may_work(Player& p, i32 slot) { return LIKELY(p.menu.at_work(slot, containers(p)) == 0) || count_copy(p, 0); }
     // What a client is told of a menu because of what it sent (server/items/inventory_actions.cpp). Vanilla answers each packet:
@@ -960,7 +969,7 @@ class Game {
     void send_abilities(u32 pi);
     bool in_range_of_ground(u32 pi) const;
     void sync_menus();
-    void show_equipment(u32 pi);
+    void show_equipment(u32 pi, bool ticks = false);
     void apply_effects(u32 pi);
     void drop(u32 pi, ItemStack stack, bool thrown, bool predicted);
     void throw_velocity(u32 pi, double v[3]);
@@ -1101,6 +1110,10 @@ class Game {
         bool in_grid = false;
         u32 cell = 0;
         i32 gx = 0, gz = 0;
+        // ...and so is one that a piston has pushed loose, up to this time of the game: the rest of the push is to find it.
+        u64 loose_until = 0;
+        // ThrownEnderpearl.ticketTimer: so many ticks more, and the chunks about it are held anew (Game::hold_pearl).
+        u8 ticket_timer = 0;
         // ...and its place in shot_cells_, while those are kept.
         u32 place = 0;
         i32 px = 0, pz = 0;
@@ -1137,6 +1150,7 @@ class Game {
     u32 shot_owner(u32 slot, bool though_dead = false);
     void tick_shot(u32 slot, u32 row);
     void tick_thrown(u32 slot, u32 row);
+    void hold_pearl(u32 slot);
     void tick_arrow(u32 slot, u32 row);
     void shot_took_fire(u32 slot, const double began[3]);
     bool can_be_hit(u32 row) const;
@@ -1284,10 +1298,22 @@ class Game {
     void throw_waiting_eye(entity::Handle who, u32 hand);
     Used launch_ender_eye(u32 pi, const ItemStack& held, u32 hand);
     void tick_ender_eye(u32 slot, u32 row);
-    // ---- fishing (server/entities/fishing.cpp): the rod, and the hook on its line.
+    // ---- fishing (server/entities/fishing.cpp): the rod, and the hook on its line. A FishingHook is what one has beside its
+    // Shot, by its slot: made by add_shot, let go of by remove_shot.
+    entity::BySlot<FishingHook> hooks_;
     Used use_fishing_rod(u32 pi, const ItemStack& held, u32 hand);
-    void tick_fishing_hook(u32 slot, u32 row);
+    u32 hook_of(u32 pi) const;
+    void let_go_of_hook(u32 pi);
+    void on_hook_gone(Note note);
+    void fishing_hook_made(u32 slot, u32 owner);
     void fishing_hook_gone(u32 slot);
+    bool stops_fishing(u32 row, u32 owner) const;
+    void tick_fishing_hook(u32 slot, u32 row);
+    u32 hook_meets(u32 slot, u32 row, const phys::Flight& f, const double velocity[3], u32 owner, double at[3]);
+    void hook_hits_entity(u32 slot, u32 target);
+    void hook_hits_block(u32 slot, const world::ClipHit& hit);
+    i32 draw_in_hook(u32 pi, u32 slot, const ItemStack& rod);  // how much the rod wears by it
+    void roll_fishing(const ItemStack& rod, const double at[3], bool open_water, float luck, std::vector<ItemStack>& out);
     // ---- lightning (server/lightning.cpp). strike_lightning: a bolt that comes down there - of whom it is, for what it kills
     // and for channeling (LightningBolt.setCause), kNone: nobody's; `visual`: it hurts and lights nothing (setVisualOnly). Its
     // row, kNone where there is no room. struck_by_lightning: Entity.thunderHit, by class - of the entity in `row`, by the bolt
@@ -1526,6 +1552,12 @@ class Game {
         // Entity.tickCount is counted from (tick_count). (Of a player nothing reads it: Player::ticks.)
         u64 born = 0;
         bool ages_apart = false;  // it is in ages_apart_
+        // What the boots it wears do where it goes (server/entities/boots.cpp): whether they do anything, and have yet to be
+        // run since they were put on; which rows of gen::combat::kQuickens are at work (a bit each: LivingEntity.
+        // activeLocationDependentEnchantments); and the block it was in as they last were (LivingEntity.lastPos).
+        static constexpr u8 kBootsWorn = 1, kBootsFresh = 2;
+        u8 boots = 0, quick = 0;
+        i32 boots_at[3] = {0, 0, 0};
     };
     // What the tick of an item at rest reads, and all it reads: by entity slot like movers_, but
     // 32 bytes to the item where a Mover is over 200. With ten thousand items lying about the pass
@@ -1541,9 +1573,10 @@ class Game {
     // tick_order_ holds entity slots; the top bits say what is at rest, so that a pass over the
     // list does not have to look anything up to skip it. (kNone, a hole, has them all.)
     // (A living entity at rest that has a mind still thinks: kAsleepThinks - Game::think_at_rest. One that has none here and
-    // that the sun burns is asked about the sun, and about nothing else: kAsleepBurns - Game::burn_at_rest.)
+    // that the sun burns is asked about the sun, and about nothing else: kAsleepBurns - Game::burn_at_rest. A boat is asked who
+    // is about it: kAsleepBoat - Game::boat_stirs.)
     static constexpr u32 kAsleep = 1u << 31, kAsleepItem = 1u << 30, kAsleepThinks = 1u << 29, kAsleepBurns = 1u << 28,
-                         kSlotMask = kAsleepBurns - 1;
+                         kAsleepBoat = 1u << 27, kSlotMask = kAsleepBoat - 1;
     static_assert(entity::kMaxEntities <= kSlotMask);
     // An item entity without a stack (/summon item): its first tick discards it.
     static constexpr u8 kMoverEmptyItem = 0xFF;
@@ -1660,6 +1693,8 @@ class Game {
     float armadillo_damage(u32 row, float damage) const;
     void armadillo_hurt(u32 row, const entity::DamageSource& source);
     Used armadillo_interact(u32 pi, u32 row, u32 hand, const ItemStack& held);
+    bool brush_off_scute(u32 row, const ItemStack& tool);
+    bool brush_armadillo(proto::BlockPos at, const ItemStack& tool);  // a dispenser's
     void write_armadillo_tag(u32 row, nbt::Writer& w, bool all) const;
     static u32 armadillo_state_named(std::string_view name);
     void armadillo_loaded(u32 row, bool has_scute_time, i32 scute_time);
@@ -1771,8 +1806,8 @@ class Game {
     void loot_who(u32 row, loot::Who& who) const;
     u32 mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop* out);
     u32 convert_mob(u32 row, u32 type, bool keep = false, bool keep_pick_up = true);
-    void shear_sheep(u32 row, const ItemStack& tool);
-    void shear_mooshroom(u32 row, const ItemStack& tool);
+    void shear_sheep(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
+    void shear_mooshroom(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
     Used mob_interact(u32 pi, u32 row, u32 hand);
     void set_egg_time(u32 row, i32 ticks);
     i32 egg_time(u32 row) const;
@@ -1844,12 +1879,12 @@ class Game {
     }
     // Is its body of another size than its type's for any reason: a young one's, that of a camel that lies (Pose.SITTING), of a
     // sniffer that digs (Sniffer.getDefaultDimensions), of a goat that jumps far, of a shulker (as far as it is open), of a cloud
-    // (as wide as it is now)? What size that is, size_of says.
+    // (as wide as it is now), of a salmon and a pufferfish? What size that is, size_of says.
     bool has_own_size(u32 row, const entity::Cold& cold) const {
         return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting ||
                (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer) ||
                jumps_small(row) || ents_.type[row] == proto::gen::entity_type::kShulker ||
-               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud;
+               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud || sized_by_figure(ents_.type[row]);
     }
     // AgeableMob.getBabyStartAge: what setBaby(true) sets - a sniffer is two days from grown, whatever else one.
     static constexpr i32 baby_start_age(u32 type) { return type == proto::gen::entity_type::kSniffer ? -48000 : -24000; }
@@ -1862,7 +1897,7 @@ class Game {
     void set_swell_dir(u32 row, bool swelling);
     bool spider_climbs(u32 row, bool climbing);
     void reassess_weapon(u32 row);
-    void shear_bogged(u32 row, const ItemStack& tool);
+    void shear_bogged(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
     void perform_ranged_attack(MobTick& t, u32 target, float power);
     void ranged_attack(MobTick& t, u32 target, float power);
     bool mob_holds(u32 row, u32 item) const;
@@ -2014,11 +2049,20 @@ class Game {
     void equip_in_world(u32 row, u32 slot, ItemStack stack);
     void keep_equipped(u32 row, u32 slot);
     bool dispense_equipment(proto::BlockPos at, const ItemStack& stack);
+    void living_in_block(proto::BlockPos at, std::vector<u32>& slots);
     // ---- a snow golem (server/mobs/mob_snow_golem.cpp)
     void snow_golem_throw(MobTick& t, u32 target);
     bool snow_golem_melts(u32 row) const;
     void snow_golem_step(u32 slot, u32 row);
-    void shear_snow_golem(u32 row, const ItemStack& tool);
+    void shear_snow_golem(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
+    // What a dispenser's shears do, and what is shorn or fed that has no mind here (server/mobs/shearing.cpp)
+    bool shear_somebody(proto::BlockPos at, const ItemStack& tool);
+    bool shears_ready(u32 row) const;
+    void shear_copper_golem(u32 row, u32 source);
+    void shear_sulfur_cube(u32 row);
+    bool sulfur_cube_swallows(u32 row, const ItemStack& stack);
+    bool feed_sulfur_cube(proto::BlockPos at, const ItemStack& stack);
+    Used mindless_interact(u32 pi, u32 row, u32 hand);
     void mob_sheared(u32 slot, u32 pi);
     void write_snow_golem_tag(u32 row, nbt::Writer& w, bool all) const;
     // ---- an iron golem (server/mobs/mob_iron_golem.cpp)
@@ -2046,7 +2090,7 @@ class Game {
     void camel_gets_up_to_go(MobTick& t);
     void camel_step(MobTick& t);
     bool camel_tail(u32 row, const ai::Mind& mind, ai::Self& self);
-    Used camel_interact(u32 pi, u32 row, u32 hand, bool food);
+    Used camel_interact(u32 pi, u32 row, u32 hand);
     bool horse_immobile(u32 row) const { return ents_.horse_flag(row, entity::horse::kEating | entity::horse::kStanding); }
     bool can_parent(u32 row) const;
     void horse_step(u32 row, ai::Mind& mind);
@@ -2130,6 +2174,7 @@ class Game {
     // and a cart in ways of their own.
     bool pushable(u32 row) const;
     void push_by(u32 who, u32 by);
+    void push_apart(u32 who, u32 by);  // ...of no class's own: what a boat's comes to, once it is that
     // Level.getEntities(but, box, EntitySelector.pushableBy(but)): whoever touches the box and can be pushed, but `but` itself -
     // slots, put behind `out`. (A boat takes them in, a cart too; what a boat and a cart move into is stopped by them: walls_in.)
     void pushables_in(const world::Aabb& box, u32 but, std::vector<u32>& out) const;
@@ -2174,8 +2219,8 @@ class Game {
     bool open_hold(u32 pi, u32 row);
     void hold_changed(u32 slot);
     void drop_hold(u32 slot);
-    void hold_closed(u32 pi, u32 row);  // a player's screen of it closes (stopOpen)
-    void hold_gone(u32 slot);           // its entity is removed (remove_entity): screens close, and its Hold is let go of
+    void hold_closed(entity::Handle of, u32 pi);  // stopOpen: `pi` looks into it no more
+    void hold_gone(u32 slot);  // its entity is removed (remove_entity): screens close, and its Hold is let go of
     static void read_hold_tag(nbt::Tag tag, u8 size, HoldTag& out);
     void take_hold_tag(u32 slot, HoldTag&& tag);
     void write_hold_tag(u32 slot, nbt::Writer& w) const;
@@ -2185,16 +2230,30 @@ class Game {
     entity::BySlot<Boat> boats_;
     void boat_made(u32 slot);  // vehicle_made's: its Boat - and of one with a chest its hold
     void boat_gone(u32 slot);  // vehicle_gone's: its Boat is let go of (its row is there still)
-    // AbstractBoat.tick, all of it but who sits in it (tick_passengers comes behind it, and is not its to call).
+    // AbstractBoat.tick, all of it but who sits in it (tick_passengers comes behind it, and is not its to call) - and its parts:
+    // what fire, lava and a cactus did to it (false: it is broken), the column of bubbles under it, the strokes of its paddles,
+    // who is about it and gets in, or is pushed (true: somebody is). boat_stirs: is that, or anything else, to be seen to by one
+    // that is at rest?
     void tick_boat(u32 slot, u32 row);
+    bool boat_burnt(u32 slot, const Burnt& burnt);
+    void boat_bubbles(u32 slot);
+    void boat_strokes(u32 slot);
+    bool boat_meets(u32 slot);
+    bool boat_stirs(u32 slot);
+    world::Aabb boat_reach(u32 row) const;
+    std::vector<u32> boat_near_;                 // (kept: what the last three ask fills it)
+    std::vector<std::array<i32, 3>> boat_told_;  // ...and tick_boat, with the cells it is in beyond four
     Used boat_interact(u32 pi, u32 row, u32 hand);
     void boat_paddles(u32 pi, u32 row, bool left, bool right);  // handlePaddleBoat: of the boat `pi` steers
     void boat_pushed(u32 row, u32 by);                          // AbstractBoat.push(Entity)
     void boat_turns_rider(u32 row, u32 rider);                  // AbstractBoat.positionRider, behind Entity's
     bool boat_eyes_in_water(u32 row) const;                     // isEyeInFluid(WATER): then nobody gets in
+    double dry_below(u32 vehicle) const;                        // modifyPassengerFluidInteractionBox: phys::World::fluid_from
     void boat_moved(u32 row, double dy, bool on_ground);        // checkFallDamage, of a move its rider's client said
     Used use_boat(u32 pi, const ItemStack& held, u32 hand);     // BoatItem.use
     bool dispense_boat(proto::BlockPos pos, u32 facing, const ItemStack& stack);  // BoatDispenseItemBehavior; false: dropped
+    u32 make_boat(u32 type, const double at[3], float yaw, const ItemStack& stack);
+    bool boat_fits(const world::Aabb& box, u32 slot);
     static void read_boat_tag(u32 type, nbt::Tag tag, EntityTag& out);
     void take_boat_tag(u32 slot, BoatTag&& tag);
     void write_boat_tag(u32 row, nbt::Writer& w, bool all) const;
@@ -2239,16 +2298,25 @@ class Game {
     // Its mobInteract, before what is there of it (mob_interact): a rider gets on, a saddle on it. kPass: ask the rest.
     Used mount_interact(u32 pi, u32 row, u32 hand);
     // LivingEntity.tickRidden, of its class: a player steers it, and it has no mind for as long. (What getRiddenInput and
-    // getRiddenSpeed say is its client's: canSimulateMovement is false here.) A camel's asks horse_ridden first, as
-    // AbstractHorse's.
+    // getRiddenSpeed say is its client's: canSimulateMovement is false here.) A camel's is all of it, AbstractHorse's too.
     void mount_ridden(u32 row, u32 driver);
-    void mount_step(u32 slot, u32 row);  // the rest of its aiStep and tick, ridden or not (a camel's dash cools down)
-    void mount_gone(u32 slot);           // it is removed: its Steering, its Dash
+    // Camel.tick, behind super's (tick_living calls it): its dash ends, and what it waits for the next. True: it counts.
+    bool mount_step(u32 slot, u32 row);
+    void mount_gone(u32 slot);               // it is removed: its Steering, its Dash
+    bool mount_eyes_in_lava(u32 row) const;  // isEyeInFluid(LAVA): then nobody gets on (a strider's canAddPassenger)
+    void set_dashing(u32 row, bool on);
     // PlayerRideableJumping: canJump, handleStartJump(power 0..100), handleStopJump.
     bool mount_jumps(u32 row) const;
     void mount_jump(u32 row, i32 power);
     void mount_jump_ends(u32 row);
     Used use_food_on_stick(u32 pi, const ItemStack& held, u32 hand);  // FoodOnAStickItem.use
+    // ...and a strider's own, ridden or not (server/mobs/mob_strider.cpp): the head and the tail of its tick, setSuffocating,
+    // "isPanicking() || isBeingTempted()", and its finalizeSpawn (`row`: where it is behind it; kNone: gone).
+    void strider_before(u32 slot, u32 row, const ai::Mind& m);
+    bool strider_after(u32 slot, u32 row);
+    void set_suffocating(u32 row, bool on);
+    bool strider_quiet(u32 row, const ai::Mind& m) const;
+    void finalize_strider(u32& row, SpawnGroup& group);
 
     // ---- horses (server/mobs/mob_horse.cpp): AbstractHorse and its classes (entity::is_horse, of a type), but a camel's own.
     // (What the class keeps beside its goals: HorseOwn, server/mobs/goals.hpp.) horse_made: one is in the table, before its tag
@@ -2725,6 +2793,7 @@ class Game {
     bool death_over(u32 pi) const;
     bool tick_vitals(u32 row);
     void tick_untickable_vitals();
+    void count_vitals_apart(u32 row);
     bool tick_base_health(u32 row, u8 hurts, bool burned, double eye_y);
     bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully, bool based = false);
     void breathe(u32 row, bool eyes_in_water, double eye_y);
@@ -2833,6 +2902,17 @@ class Game {
     void attribute_changed(u32 row, u32 a);
     void equipment_changed(u32 row, const ItemStack* before, const ItemStack* now, bool set = true);
     void attributes_loaded(u32 row);
+    // ---- what enchanted boots do where their wearer goes (server/entities/boots.cpp)
+    void boots_changed(u32 row, const ItemStack& now, bool changed);
+    void stop_boots(u32 row);
+    void quicken(u32 row, const proto::gen::combat::Quicken& q, u32 level);
+    bool stands_on_ground(u32 row) const;
+    bool on_quick_ground(u32 row);
+    void tick_boots(u32 row);
+    void run_boots(u32 row);
+    void lay_disk(u32 row, const proto::gen::combat::Disk& disk, u32 level);
+    bool freezes_over(proto::BlockPos pos) const;
+    void walk_effects(u32 row);
     phys::AttributeValues physics_values(u32 slot) const;
     void refresh_attributes(u32 row);
     void refresh_pending_attributes();
@@ -3589,6 +3669,13 @@ class Game {
     i32 portal_cooldown(u32 row) const;
     void set_portal_cooldown(u32 row);
     const InPortal* in_portal(u32 row) const;
+    // Is a portal still something to whoever is in `slot`? Then it does not go to rest: each tick that finds it in one sets the
+    // wait after a portal anew (set_inside_portal), and one that slept in there would go through again as soon as it woke.
+    bool portal_counts(u32 slot) const {
+        if (LIKELY(in_portal_.empty())) return false;
+        const u32 row = ents_.by_slot(slot);
+        return row != kNone && in_portal(row) != nullptr;
+    }
     InPortal* in_portal(u32 row) { return const_cast<InPortal*>(static_cast<const Game*>(this)->in_portal(row)); }
     // ...and such a one has no tick here: in vanilla it is there within the tick that takes it.
     bool waits_for_exit(u32 row) const {
@@ -3622,7 +3709,6 @@ class Game {
     void collision_free_position(double pos[3], float width, float height) const;
     void create_end_platform(proto::BlockPos origin);
     void place_portal_ticket(i32 cx, i32 cz);
-    bool ticketed(i32 cx, i32 cz);
     void describe_arrival(u32 row, Arrival& a) const;
     void after_arrival(u32 row, const Placed& at);
     void arrive_here(u32 row, const Arrival& a);
@@ -3752,6 +3838,17 @@ class Game {
     void dispenser_spawn_item(proto::BlockPos pos, u32 facing, ItemStack stack);
     void dispense_from(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool dispenser_insert(u32 id, ItemStack& stack);
+    // What a dispenser does with an item that is used on the block, or on whoever stands, before it
+    // (server/redstone/dispense_items.cpp).
+    enum class Dispensed : u8 {
+        kNotMine,       // no such item: the caller's
+        kDropped,       // nothing for it there: thrown out as anything is, with a dispenser's sound
+        kDroppedTwice,  // ...by a behaviour of its own, which is heard and seen behind the first one's
+        kDone,          // done, and heard so
+        kFailed,        // nothing was done, and it clicks
+    };
+    Dispensed dispense_use(proto::BlockPos pos, u32 facing, ItemStack& stack, ItemStack& remainder);
+    bool brush_failed_ = false;  // OptionalDispenseItemBehavior.success of the brush's, which nothing sets to true again
     // ---- pistons (server/redstone/pistons.cpp)
     u32 new_moving_piston(proto::BlockPos pos, world::BlockState moved, u32 direction, bool extending, bool source);
     void set_moving_piston(proto::BlockPos pos, world::BlockState moved, u32 direction, bool extending, bool source);
@@ -3838,6 +3935,7 @@ class Game {
     void bubbles_shape_changed(world::BlockState state, proto::BlockPos pos, u32 dir, world::BlockState neighbour);
     // ---- frosted ice (server/blocks/ice.cpp)
     void melt_ice(proto::BlockPos pos);
+    void tick_ice(world::BlockState state, proto::BlockPos pos);  // IceBlock.randomTick
     bool slightly_melt(world::BlockState state, proto::BlockPos pos);
     bool fewer_frosted_than(proto::BlockPos pos, u32 limit) const;
     void tick_frosted_ice(world::BlockState state, proto::BlockPos pos);
@@ -3875,6 +3973,7 @@ class Game {
     world::BlockState grower_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
                                     world::BlockState neighbour);
     void tick_grower(world::BlockState state, proto::BlockPos pos);
+    Used use_shears(u32 pi, const proto::sb::UseItemOn& u);  // ShearsItem.useOn
     bool meal_grower(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool sugar_cane_survives(proto::BlockPos pos) const;
     bool cactus_survives(proto::BlockPos pos) const;
@@ -4171,6 +4270,7 @@ class Game {
     enum class BeeRelease : u8 { kHoneyDelivered, kBeeReleased, kEmergency };
     Hive* hive_of(u32 gadget);
     bool hive_gives_honey(proto::BlockPos pos);
+    bool shear_hive(proto::BlockPos pos, const ItemStack& tool);
     void new_hive(u32 gadget);
     void hive_freed(u32 gadget);
     void tick_hives();
@@ -4473,6 +4573,19 @@ class Game {
     bool has_wings(u32 pi) const;
     // Which chunks are simulated (server/chunks.cpp).
     void move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
+    // TicketType.PORTAL, ENDER_PEARL: the chunks within `radius` of (cx, cz) stay in the world, and run (Game::place_ticket),
+    // for `left` ticks more.
+    struct Ticket {
+        i32 cx = 0, cz = 0, radius = 0, left = 0;
+        // ServerChunkCache's level of it: 33 - radius at the middle, one more a chunk; at 31 entities tick, at 32 blocks do.
+        i32 entities() const { return radius - 2; }
+        i32 blocks() const { return radius - 1; }
+        i32 held() const { return radius + 1; }  // ...of which those need two about them in the world (Dimension::promote_around)
+    };
+    void place_ticket(i32 cx, i32 cz, i32 radius, i32 ticks);
+    void run_ticketed(const Ticket& t, i32 by);
+    void tend_tickets();
+    bool ticketed(i32 cx, i32 cz, bool its_own = false) const;
     i32 simulated_radius() const;
     void simulate_adopted(world::Chunk& c);
 
@@ -4515,10 +4628,38 @@ class Game {
     Used use_equippable(u32 pi, const ItemStack& held, u32 hand);
     void filled_result(u32 pi, u32 hand, ItemStack made, bool limit_creative = true);
     world::ClipHit pov_hit(u32 pi, world::ClipFluid fluid_mode) const;
-    bool empty_bucket(u32 pi, u32 content, proto::BlockPos pos, const world::ClipHit* hit);
+    bool empty_bucket(u32 pi, u32 content, proto::BlockPos pos, const world::ClipHit* hit, u32 fish_sound = 0);
+    bool empty_snow_bucket(proto::BlockPos pos);
+    // ---- a bucket with somebody in it, and who goes into one (server/items/mob_buckets.cpp)
+    Used use_mob_bucket(u32 pi, const ItemStack& held, u32 hand);
+    Dispensed dispense_mob_bucket(proto::BlockPos front, const ItemStack& stack);
+    bool let_out_of_bucket(u32 pi, const ItemStack& stack, proto::BlockPos at);
+    void load_from_bucket(u32 row, nbt::Tag tag);
+    Used take_into_bucket(u32 pi, u32 row, u32 hand, const ItemStack& held);
+    bool save_to_bucket(u32 row, ItemStack& bucket) const;
+    Used feed_young(u32 pi, u32 row, u32 hand, const ItemStack& held);
+    static bool can_lock_age(u32 type, u32 item);
+    void lock_age(u32 pi, u32 row, u32 hand);
+    Used lock_age_mindless(u32 pi, u32 row, u32 hand, const ItemStack& held);
+    i32 figure(u32 row) const;
+    void set_figure(u32 row, i32 figure);
+    void set_from_bucket(u32 row);
+    void finalize_bucketed(u32 row, bool behind);
+    void take_bucketed_components(u32 row, const ItemStack& stack);
+    void play_bucketed_ambient(u32 row);
+    static void read_bucketed_tag(u32 type, nbt::Tag tag, entity::Cold& c);
+    void bucketed_loaded(u32 row);
+    void write_bucketed_tag(u32 row, nbt::Writer& w, bool all) const;
+    // Is a body of this type as large as Cold::figure says (entity::body_scale)?
+    static constexpr bool sized_by_figure(u32 type) {
+        return type == proto::gen::entity_type::kSalmon || type == proto::gen::entity_type::kPufferfish;
+    }
     // ---- a block made another by an item: wax, an axe (server/items/transformers.cpp)
     Used use_honeycomb(u32 pi, const proto::sb::UseItemOn& u);
+    bool wax_block(proto::BlockPos pos, world::BlockState& waxed);
     Used use_bone_meal(u32 pi, const proto::sb::UseItemOn& u);  // (server/blocks/crops.cpp)
+    bool grow_crop(proto::BlockPos pos);
+    void charge_anchor(proto::BlockPos pos, world::BlockState state, u32 by);  // (server/blocks/clicked.cpp)
     Used transform_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     // ---- spawn eggs (server/items/spawn_eggs.cpp)
     Used use_spawn_egg(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
@@ -4531,8 +4672,10 @@ class Game {
     static EggType egg_type(const ItemStack& held);
     bool can_spawn(u32 type) const;
     void take_stack_components(u32 row, const ItemStack& stack);
-    Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up,
-                   u32* out = nullptr, const float* turned = nullptr);
+    Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up);
+    u32 hatch(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up,
+              const float* turned = nullptr);
+    double place_to_hatch(u32 type, proto::BlockPos at, bool moved_up);
     // Armor stands (server/entities/armor_stands.cpp)
     Used place_armor_stand(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     bool dispense_armor_stand(proto::BlockPos at, u32 facing, const ItemStack& stack);
@@ -4891,10 +5034,6 @@ class Game {
     // an arrival, changed once a portal: no table of a tick's.
     std::unordered_map<u64, std::vector<u32>> portal_blocks_;
     bool portals_unsaved_ = false;
-    struct Ticket {  // TicketType.PORTAL: the chunks about (cx, cz) stay in the world until `until`
-        i32 cx = 0, cz = 0;
-        u64 until = 0;
-    };
     std::vector<Ticket> tickets_;
     std::vector<Departure> departures_;  // who is marked to leave when this loop ends
     std::vector<Departed> departed_;     // who left, until the reactor has said that its connection is the other game's
@@ -5182,7 +5321,7 @@ class Game {
     static i32 push_cell_of(double v) { return PushGrid::cell_of(proto::floor_int(v)); }
     PushGrid push_grid_;
     float push_half_width_ = 0.3f;
-    // ...and where what nothing moves is - a chicken, a boat: what was put somewhere and stays (kMoverNone, but
+    // ...and where what nothing moves is - an allay, a painting: what was put somewhere and stays (kMoverNone, but
     // items of nothing) - by the same cells: what flies may hit one. Its place is kept where a mover's is (Mover::cell).
     PushGrid still_grid_;
     float still_half_width_ = 0.0f;

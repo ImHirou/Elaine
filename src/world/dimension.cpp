@@ -156,7 +156,7 @@ Chunk& Dimension::adopt(LoadedChunk& lc) {
     c->saved_tick = tick_;
     large_shapes_ |= (lc.traits & 1) != 0;
     entity_blocks_ |= (lc.traits & 2) != 0;
-    c->sim_refs = c->block_refs = 0;  // whoever simulates says so again (Dimension::simulate)
+    c->sim_refs = c->block_refs = c->random_refs = 0;  // whoever simulates says so again (Dimension::simulate)
     c->active_sections = 0;
     c->random_slot = Chunk::kUnlisted;
     c->block_ticks = c->fluid_ticks = nullptr;
@@ -246,9 +246,10 @@ void Dimension::spawned(Chunk& c, std::span<const u8> left) {
     c.made_entities.len = static_cast<u32>(left.size());
 }
 
-void Dimension::simulate(Chunk& c, i32 sim_delta, i32 block_delta) {
+void Dimension::simulate(Chunk& c, i32 sim_delta, i32 block_delta, bool ticket) {
     c.sim_refs = static_cast<u16>(c.sim_refs + sim_delta);
     c.block_refs = static_cast<u16>(c.block_refs + block_delta);
+    c.random_refs = static_cast<u16>(c.random_refs + (random_further_ && !ticket ? block_delta : sim_delta));
     status_changed(c);
 }
 

@@ -1074,10 +1074,9 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         }
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
         // its body then falls no more (Entity.getGravity).
-        // (...but what flies and was kept before anything flew, a cloud, and what hangs over a trial spawner's players: it had
-        // the flag only because nothing moved it. Nor of a crystal, or of what hangs on a block, of before they were anything
-        // here - its record says nothing of what it shows -, nor of a boat or a cart that was kept before those had a tick: by
-        // version 7.)
+        // (...but what flies and was kept before anything flew, a cloud, what hangs over a trial spawner's players, and a boat or
+        // a cart that was kept before those had a tick - by version 7: it had the flag only because nothing moved it. Nor of a
+        // crystal, or of what hangs on a block, of before they were anything here - its record says nothing of what it shows.)
         if ((flags & kNoGravity) &&
             !(record == kOther && (shot_kind(type) != kNoShot || is_cloud(slot) || is_item_spawner(slot) ||
                                    (version < 8 && entity::is_hull(type)))) &&

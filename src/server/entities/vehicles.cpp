@@ -43,8 +43,8 @@ bool Game::hurt_vehicle(u32 row, const entity::DamageSource& source, float damag
     ents_.set_hurt_time(row, 10);
     mark_hurt(row);  // (...which wakes it: what a hit shows of it counts down)
     ents_.set_damage(row, taken);
-    // gameEvent(ENTITY_DAMAGE, source.getEntity())
     const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    game_event_of(events::kEntityDamage, row, by);
     const bool creative = by < players_.size() && players_[by].instabuild();
     if ((!creative && taken > 40.0f) || (entity::is_cart(ents_.type[row]) && cart_breaks_of(row, source)))
         destroy_vehicle(row, source);
@@ -122,14 +122,16 @@ bool Game::open_hold(u32 pi, u32 row) {
     p.open_counted = false;  // (it has no lid; stopOpen: hold_closed)
     p.open_entity = ents_.handle(row);
     send_menu(pi);
-    // (gameEvent(CONTAINER_OPEN, player) is its click's: a hopper's cart has none.) PiglinAi.angerNearbyPiglins, which a chest
-    // does not ask here either: no piglin has a mind yet.
+    // (gameEvent(CONTAINER_OPEN, player) is its caller's: of a spectator there is none. PiglinAi.angerNearbyPiglins is asked by
+    // no chest here either: no piglin has a mind yet.)
     return true;
 }
 
-// Container.stopOpen of the entity whose screen a player has closed, or had closed: MinecartChest's. `row`: kNone, it is gone.
-void Game::hold_closed(u32 pi, u32 row) {
-    if (row == kNone || ents_.type[row] != entity_type::kChestMinecart) return;
+// AbstractChestBoat.stopOpen, MinecartChest.stopOpen: "level().gameEvent(CONTAINER_CLOSE, position(),
+// Context.of(containerUser.getLivingEntity()))". (A cart with a hopper has none.)
+void Game::hold_closed(entity::Handle of, u32 pi) {
+    const u32 row = ents_.resolve(of);
+    if (row == kNone || !entity::is_hull(ents_.type[row]) || ents_.type[row] == entity_type::kHopperMinecart) return;
     game_event_of(events::kContainerClose, row, pi);
 }
 

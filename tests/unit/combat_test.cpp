@@ -242,6 +242,33 @@ TEST(Combat, WhatEnchantmentsAddToAHit) {
     EXPECT_FLOAT_EQ(item::enchanted_armor_effectiveness(enchanted(it::kMace, {{ench::kBreach, 2}}), pig, 0.8f), 0.5f);
 }
 
+// What boots do where their wearer goes (LOCATION_CHANGED, TICK: gen_boots.py), as the jar's files say it.
+TEST(Combat, WhatEnchantmentsDoWhereTheirWearerGoes) {
+    namespace c = item::combat;
+    ASSERT_EQ(c::kDisksCount, 1u);
+    const c::Disk& disk = c::kDisks[0];
+    EXPECT_EQ(disk.enchantment, ench::kFrostWalker);
+    EXPECT_EQ(item::level_value(disk.radius, 1), 3.0f);  // "clamped" of "linear", base 3, a block a level more
+    EXPECT_EQ(item::level_value(disk.radius, 2), 4.0f);
+    EXPECT_EQ(disk.least, 0.0f);
+    EXPECT_EQ(disk.most, 16.0f);
+    EXPECT_EQ(disk.offset[1], -1);
+    EXPECT_EQ(disk.state, proto::gen::block::kFrostedIce);
+    ASSERT_EQ(c::kQuickensCount, 1u);
+    EXPECT_EQ(c::kQuickens[0].enchantment, ench::kSoulSpeed);
+    ASSERT_EQ(c::kQuickens[0].count, 2);
+    EXPECT_EQ(item::level_value(c::kQuickenGives[0].amount, 3), 0.0405f + 0.0105f * 2.0f);
+    EXPECT_EQ(item::level_value(c::kQuickenGives[1].amount, 3), 1.0f);
+    ASSERT_EQ(c::kWalkWearsCount, 1u);
+    EXPECT_EQ(item::level_value(c::kWalkWears[0].chance, 1), 0.04f);  // whatever its level
+    EXPECT_EQ(item::level_value(c::kWalkWears[0].chance, 3), 0.04f);
+    EXPECT_TRUE(item::acts_where_it_goes(enchanted(it::kIronBoots, {{ench::kFrostWalker, 1}})));
+    EXPECT_TRUE(item::acts_where_it_goes(enchanted(it::kIronBoots, {{ench::kFeatherFalling, 4}, {ench::kSoulSpeed, 1}})));
+    EXPECT_FALSE(item::acts_where_it_goes(enchanted(it::kIronBoots, {{ench::kDepthStrider, 3}})));
+    EXPECT_FALSE(item::acts_where_it_goes(ItemStack(it::kIronBoots, 1)));
+    EXPECT_FALSE(item::acts_where_it_goes(ItemStack{}));
+}
+
 // Enchantment.modifyDamageProtection / isImmuneToDamage: by the slot the stack is in and the tags of the damage.
 TEST(Combat, WhatEnchantmentsKeepOff) {
     const u64 plain = dmg::kTypes[dmg::kPlayerAttack].tags, fire = dmg::kTypes[dmg::kOnFire].tags,

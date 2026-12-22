@@ -263,7 +263,8 @@ void Game::tick_item(u32 slot, u32 row) {
     // (`row` is not to be used down here: a merge may have removed another item, and rows move.)
     Mover& mv = movers_[slot];
     const bool tried = (static_cast<u32>(static_cast<i32>(tick_count) + id) & 3) == 0;
-    if (tried && mv.body.on_ground && entity_tick_ >= mv.retry && ox == m.pos[0] && oy == m.pos[1] && oz == m.pos[2]) {
+    if (tried && mv.body.on_ground && entity_tick_ >= mv.retry && ox == m.pos[0] && oy == m.pos[1] && oz == m.pos[2] &&
+        !portal_counts(slot)) {
         ItemSleep& rest = item_sleep_[slot];
         if (phys::item_rests(w, m, mv.body, tick_count, id, rest.rest)) {
             rest.phase = static_cast<u8>((1 - item_born_[k] + static_cast<u64>(id)) & 3);

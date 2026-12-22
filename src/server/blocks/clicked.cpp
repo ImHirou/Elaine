@@ -88,6 +88,15 @@ BlockState Game::compost(BlockState state, BlockPos pos, u32 chance, u32 by) {
     return filled;
 }
 
+// RespawnAnchorBlock.charge: one more, of an anchor that holds fewer than four; heard by everybody. (`by`: kNone, a dispenser.)
+void Game::charge_anchor(BlockPos pos, BlockState state, u32 by) {
+    const BlockState charged = static_cast<BlockState>(state + 1);
+    set_block(pos, charged);
+    game_event(events::kBlockChange, pos, by, charged);
+    play_sound(gen::sound::kBlockRespawnAnchorCharge, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
+               1.0f);
+}
+
 // useItemOn and useWithoutItem of the blocks of this file.
 Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemStack& held, u32 hand) {
     Player& p = players_[pi];
@@ -124,11 +133,8 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
         case block_kind::kRespawnAnchor: {
             const u32 charges = state - info.first_state;
             const auto fuel = [](const ItemStack& s) { return !s.empty() && s.item() == gen::item::kGlowstone; };
-            if (fuel(held) && charges < 4) {  // RespawnAnchorBlock.charge
-                set_block(pos, static_cast<BlockState>(state + 1));
-                game_event(events::kBlockChange, pos, pi, static_cast<BlockState>(state + 1));
-                play_sound(gen::sound::kBlockRespawnAnchorCharge, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
-                           1.0f, 1.0f);
+            if (fuel(held) && charges < 4) {
+                charge_anchor(pos, state, pi);
                 consume(pi, hand);
                 return Used::kSuccess;
             }

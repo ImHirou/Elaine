@@ -59,7 +59,7 @@ bool Game::can_add_passenger(u32 vehicle, u32) const {
     const gr::Row& v = rides_as(ents_.type[vehicle]);
     if (passenger_count(vehicle) >= v.room) return false;
     if (v.eyes == gr::kEyesWater) return !boat_eyes_in_water(vehicle);
-    // (kEyesLava: Strider.canAddPassenger, "!isEyeInFluid(FluidTags.LAVA)" - server/mobs/mounts.cpp is to say it.)
+    if (v.eyes == gr::kEyesLava) return !mount_eyes_in_lava(vehicle);  // Strider: "!isEyeInFluid(FluidTags.LAVA)"
     return true;
 }
 
@@ -707,6 +707,16 @@ void Game::push_by(u32 who, u32 by) {
     if (same_vehicle(who, by)) return;
     if (entity::is_boat(ents_.type[who])) return boat_pushed(who, by);
     if (entity::is_cart(ents_.type[who])) return cart_pushed(who, by);
+    push_apart(who, by);
+}
+
+// ...of no class's own: both are thrown apart, but whoever carries somebody.
+void Game::push_apart(u32 who, u32 by) {
+    const auto no_physics = [&](u32 row) {  // "if (!entity.noPhysics && !this.noPhysics)"
+        const u32 slot = ents_.slot[row];
+        return slot < movers_.size() && (movers_[slot].body.no_physics || movers_[slot].kind == gp::kMoverDragon);
+    };
+    if (UNLIKELY(no_physics(who) || no_physics(by))) return;
     const double a[3] = {ents_.x[who], ents_.y[who], ents_.z[who]}, b[3] = {ents_.x[by], ents_.y[by], ents_.z[by]};
     double xa, za;
     if (!phys::push_impulse(a, b, xa, za)) return;
@@ -822,7 +832,15 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
         body.landed = false;
         body.fall_distance = body.landed_distance;
         const entity::Handle self = ents_.handle(row);
-        fall_on(row, body.landed_on, {body.landed_at[0], body.landed_at[1], body.landed_at[2]}, body.landed_distance, false);
+        const world::BlockState on = body.landed_on;
+        const BlockPos at{body.landed_at[0], body.landed_at[1], body.landed_at[2]};
+        const double fell = body.landed_distance;
+        // LivingEntity.checkFallDamage: "onChangedBlock(level, pos)" (`body` is not good behind it)
+        if (UNLIKELY(movers_[slot].boots)) {
+            run_boots(row);
+            if (ents_.resolve(self) == kNone) return;
+        }
+        fall_on(ents_.resolve(self), on, at, fell, false);
         if (ents_.resolve(self) != kNone)
             movers_[slot].body.fall_distance = 0;  // (a hit may drop things: the Movers may have moved)
     }
@@ -848,7 +866,7 @@ void Game::on_riding_command(u32 pi, const sb::PlayerCommand& c) {
         const u32 vehicle = vehicle_of(pi);
         if (vehicle == kNone) return;
         if (entity::is_boat(ents_.type[vehicle])) {
-            if (holds_.find(ents_.slot[vehicle])) open_hold(pi, vehicle);
+            if (open_hold(pi, vehicle)) game_event_of(events::kContainerOpen, vehicle, pi);
         } else {
             open_horse_inventory(pi, vehicle);
         }

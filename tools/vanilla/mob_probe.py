@@ -23,7 +23,7 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             one; MeleeAttackGoal: of nought; MoveTowardsTargetGoal: of one, to a place it drew) - a path of
             another goal is no recording, and the scenario is played again.
 
-  walk      the same plot and the same lure: a cow (a pig, a camel) that is led over a fixture, for as long as it takes it to
+  walk      the same plot and the same lure: a cow (a pig, a camel, a strider over lava) that is led over a fixture, for as long as it takes it to
             come and stand - where it is, how fast, how turned, tick by tick, as `/data get entity` shows it (the
             shortest decimals that name the doubles: the state bit for bit). Which of two ticks a mob thinks in is
             the parity of its id: a mob that was given an odd one is put away and summoned again, so a walk is
@@ -244,6 +244,8 @@ MOBS = {
     "horse": {"lure": "kGoldenCarrot", "floats": True},           # #horse_tempt_items (AbstractHorse.addBehaviourGoals)
     # (Its Brain leads it: `follows`, the behaviour that does. What of that is drawn - `walk` waits until it is over.)
     "camel": {"lure": "kCactus", "floats": True, "follows": "FollowTemptation"},    # #camel_food
+    # (#strider_food. It has no FloatGoal: lava is a floor to it, and water nothing it goes into.)
+    "strider": {"lure": "kWarpedFungus", "floats": False},
     "iron_golem": {"prey": "husk", "floats": False},              # NearestAttackableTargetGoal: an Enemy that is no creeper
     # #frog_food; AmphibiousPathNavigation never floats. (One that remembers no leap is about one at once, and does not follow. And
     # with no speed it is where it was put when it is tempted, wherever it set off for before.)
@@ -579,6 +581,14 @@ def scenarios() -> list[dict]:
     # the ones right over and under it; beside a solid block it is dearer; on land every step costs six; over a lily
     # pad and a big dripleaf there is nothing to stand on. `pool`: three deep, from edge to edge.
     pool = lambda x0, x1: ((x0, -3, -1), (x1, -1, SIZE), "water")       # noqa: E731
+    # A strider: lava costs it nothing (PathType.LAVA), a cell in it is a place to stop at, and what stands in lava begins its
+    # search at the top of that (WalkNodeEvaluator.getStart: canStandOnFluid). `melt`: two deep, from edge to edge.
+    melt = lambda x0, x1: ((x0, -2, -1), (x1, -1, SIZE), "lava")        # noqa: E731
+    add("a strider, flat", mob="strider")
+    add("a strider and lava between", melt(5, 8), mob="strider")
+    add("a strider in lava comes ashore", melt(0, 6), mob="strider", start=(2, -0.5, 8))
+    add("a strider and a pond of lava to go straight over", ((5, -2, 5), (8, -1, 11), "lava"), mob="strider")
+    add("a strider and a brook of water", ((6, -1, -1), (6, -1, SIZE), "water"), mob="strider")
     add("a frog, flat", mob="frog")
     add("a frog on land and a pond between", ((5, -2, -1), (8, -1, SIZE), "water"), mob="frog")
     add("a frog and a pond it may go round", ((5, -2, 6), (7, -1, 10), "water"), mob="frog")
@@ -660,6 +670,12 @@ def walks() -> list[dict]:
     add("walk: a camel off a drop of three", floor, ((1, 0, 6), (4, 2, 11), "stone"), start=(2, 3, 8), mob="camel")
     add("walk: a camel and a gap of one, a gap of two", floor, across(6, 0, 2, "stone"), ((6, 0, 8), (6, 2, 8), air), ((6, 0, 10), (6, 2, 11), air),
         mob="camel")
+    # A strider: over the grass, shivering; onto lava, over it and off it again. (Not among what emit-walks takes: its speed is
+    # another off lava than on it, which is the game's to set.)
+    add("walk: a strider, flat", mob="strider")
+    add("walk: a strider over lava", ((5, -2, -1), (9, -1, SIZE), "lava"), mob="strider")
+    add("walk: a strider over lava, askew", ((4, -2, -1), (8, -1, SIZE), "lava"), start=(2, 0, 3), goal=(10, 0, 10), mob="strider")
+    add("walk: a strider and a step out of lava", ((3, -2, -1), (8, -1, SIZE), "lava"), across(9, 0, 0, "stone"), start=(1, 0, 8), mob="strider")
     return out
 
 
@@ -7346,6 +7362,64 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         dispenses("a chestplate on an armor stand whose chest is shut", "iron_chestplate", "armor_stand", ",DisabledSlots:8")
         dispenses("a shield on an armor stand without arms", "shield", "armor_stand")
         dispenses("a shield on an armor stand with arms", "shield", "armor_stand", ",ShowArms:1b")
+        # ---- what is used on who stands there (server/redstone/dispense_items.cpp; how much wool a sheep gives is drawn)
+        dispenses("a brush on an armadillo", "brush", "armadillo")           # (first: once one has failed every brush clicks)
+        dispenses("a brush on a young armadillo", "brush", "armadillo", ",Age:-24000")
+        dispenses("a brush on nobody", "brush", None)
+        dispenses("a brush on an armadillo, after it has failed", "brush", "armadillo")
+        dispenses("shears on nobody", "shears", None)
+        dispenses("shears on a pig", "shears", "pig")
+        dispenses("shears on a snow golem", "shears", "snow_golem")
+        dispenses("shears on a snow golem without a pumpkin", "shears", "snow_golem", ",Pumpkin:0b")
+        dispenses("shears on a shorn sheep", "shears", "sheep", ",Sheared:1b")
+        dispenses("shears on a lamb", "shears", "sheep", ",Age:-24000")
+        dispenses("shears on a shorn bogged", "shears", "bogged", ",sheared:1b")
+        dispenses("shears on a copper golem with a poppy", "shears", "copper_golem", ',equipment:{saddle:{id:"minecraft:poppy"}}')
+        dispenses("shears on a copper golem", "shears", "copper_golem")
+        dispenses("a block to a sulfur cube", "stone", "sulfur_cube", ",Size:0")
+        dispenses("a block to a sulfur cube that has one", "stone", "sulfur_cube", ',Size:0,equipment:{body:{id:"minecraft:dirt"}}')
+        dispenses("a block to a sulfur cube that has the same", "stone", "sulfur_cube", ',Size:0,equipment:{body:{id:"minecraft:stone"}}')
+        dispenses("TNT to a sulfur cube", "tnt", "sulfur_cube", ",Size:0")
+        dispenses("shears on a sulfur cube with a block", "shears", "sulfur_cube", ',Size:0,equipment:{body:{id:"minecraft:stone"}}')
+
+        # ---- who goes into a bucket (server/items/mob_buckets.cpp): taken up by B, and let out by a dispenser of a bucket that says
+        # what it is (of one that does not a salmon and a tropical fish are drawn)
+        def bucketed(mob: str, more: str, says: str, *keys: str, takes: str = "water_bucket") -> None:
+            begin()
+            eid, tag = summon(mob, more)
+            lock.console(f"clear {name_b}")
+            lock.console(f"give {name_b} minecraft:{takes}")
+            b.select(0)
+            lock.sync()
+            b.c.send("interact", mc.interact(eid))
+            lock.sync()
+            lock.run(1)
+            facts = {"is there still": of_tag(tag, "Health"), "B has": parts(query(name_b, "Inventory"))}
+            lock.console(f"clear {name_b}")
+            begin()
+            x, y, z = START
+            lock.console(f"setblock {at((x - 1, y, z))} minecraft:dispenser[facing=east]{{Items:[{{Slot:0b,id:\"minecraft:{mob}_bucket\",count:1,"
+                         f"components:{{{says}}}}}]}}")
+            lock.console(f"setblock {at((x - 1, y, z + 1))} minecraft:redstone_block")
+            lock.sync()
+            lock.run(5)
+            for key in keys + ("Health", "Silent"):
+                facts[f"let out, its {key}"] = query(f"@e[type=minecraft:{mob},limit=1]", key)
+            lock.console(f"kill @e[type=minecraft:{mob}]")
+            out.append((f"a bucket: {mob}{' ' + more if more else ''}", facts))
+
+        KEPT = '"minecraft:bucket_entity_data":{Health:2.0f,Silent:1b%s}'
+        bucketed("cod", ",Health:2f", KEPT % "", "FromBucket")
+        bucketed("salmon", ',type:"large"', KEPT % "" + ',"minecraft:salmon/size":"small"', "FromBucket", "type")
+        bucketed("tropical_fish", ",Variant:918529", KEPT % "" + ',"minecraft:tropical_fish/pattern":"betty","minecraft:tropical_fish/base_color":"red",'
+                 '"minecraft:tropical_fish/pattern_color":"white"', "FromBucket", "Variant")
+        bucketed("pufferfish", ",PuffState:2", KEPT % "", "FromBucket")
+        bucketed("tadpole", ",Age:1234", KEPT % ",Age:77,AgeLocked:1b", "FromBucket", "Age", "AgeLocked")
+        bucketed("axolotl", ",Variant:4,Age:-600,AgeLocked:1b", KEPT % ",Age:-600,AgeLocked:1b" + ',"minecraft:axolotl_variant":"blue"',
+                 "FromBucket", "Variant", "Age", "AgeLocked")
+        bucketed("sulfur_cube", ',Size:0,equipment:{body:{id:"minecraft:stone"}}', KEPT % "" + ',"minecraft:sulfur_cube_content":{id:"minecraft:stone"}',
+                 "from_bucket", "equipment", takes="bucket")
+        bucketed("sulfur_cube", ",Size:0,Age:-24000,AgeLocked:1b", KEPT % ",age:-600,age_locked:1b", "from_bucket", "Age", takes="bucket")
 
         # ---- a stand beside a blast (B out of it, and the crater within the plot)
         def blast(name: str, more: str) -> None:
@@ -8885,7 +8959,7 @@ def emit_walks(path_ref: str, out_path: str) -> None:
         raw = text.encode()
         return struct.pack("<H", len(raw)) + raw
 
-    kept = rec.get("walks", [])
+    kept = [sc for sc in rec.get("walks", []) if sc["mob"] != "minecraft:strider"]
     short = [sc["name"] for sc in kept if len(sc["states"]) < 20]
     if short or not kept:
         raise SystemExit(f"no walk was recorded of: {short or 'anything'}")

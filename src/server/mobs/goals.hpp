@@ -266,6 +266,13 @@ ALWAYS_INLINE bool is_a(const ai::Mind& mind, mobs::ClassMask cls) {
     return (mobs::kMobs[mobs::kMobOf[mind.type]].classes & cls) != 0;
 }
 
+// Animal.isFood: the item is of its class's tag (gen::mobs::Mob::food).
+constexpr bool is_food(const mobs::Mob& mob, u32 item) {
+    for (u32 i = 0; i < mob.food_count; ++i)
+        if (mobs::kItems[mob.food + i] == item) return true;
+    return false;
+}
+
 // Whether an entity type is in one of the tables' short lists (gen::mobs::kRaiders, kIllagers).
 constexpr bool listed(std::span<const unsigned short> types, u32 type) {
     bool in = false;
@@ -296,6 +303,8 @@ struct BlockGoal {
     i32 range = 0;          // searchRange: a block less than that to each side
     i32 level_start = 0;    // verticalSearchStart (verticalSearchRange is the row's: GoalRow::n)
     double accepted = 1.0;  // acceptedDistance
+    i32 recalculate = 40;   // shouldRecalculatePath: every so many ticks on its way it asks for its way anew
+    bool itself = false;    // getMoveToTarget: the block, and not the cell above it
 };
 
 // The goals, by family (a friend of the game: what a goal reads is the game's).
@@ -303,6 +312,7 @@ struct Goals {
     using Row = mobs::GoalRow;
     using T = Game::MobTick;
     static float walk_value(void* ctx, proto::BlockPos pos);
+    static bool steered(const T& t);
     static ai::PosAsk pos_ask(T& t);
     // ---- goals_idle.cpp: what a mob does that is after nothing
     static bool float_can_use(T& t, const Row& row, void* state);
@@ -468,6 +478,7 @@ struct Goals {
     // ---- goals_blocks.cpp: MoveToBlockGoal, whose classes' functions end in these - and the zombies' own of it
     static i32 next_start_tick(T& t);
     static bool find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);
+    static bool move_to_block_can_use(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);
     static bool move_to_block_can_continue(T& t, const MoveToBlockState& s, const BlockGoal& goal);
     static void move_to_block_start(T& t, double speed, MoveToBlockState& s);
     static void move_to_block_tick(T& t, double speed, MoveToBlockState& s, const BlockGoal& goal);
@@ -479,6 +490,12 @@ struct Goals {
     static void trample_stop(T& t, const Row& row, void* state);
     static void trample_tick(T& t, const Row& row, void* state);
     static const u16 kTrampleState;
+    // ...and a strider's, which wants to stand in lava
+    static bool under_the_open(T& t, proto::BlockPos pos);
+    static bool to_lava_can_use(T& t, const Row& row, void* state);
+    static bool to_lava_can_continue(T& t, const Row& row, void* state);
+    static void to_lava_start(T& t, const Row& row, void* state);
+    static void to_lava_tick(T& t, const Row& row, void* state);
 };
 
 }  // namespace server

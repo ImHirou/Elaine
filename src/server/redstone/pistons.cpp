@@ -679,6 +679,13 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
     };
     in_grid(item_grid_, entity_type::kItem);
     if (orb_count_ != 0) in_grid(orb_grid_, entity_type::kExperienceOrb);
+    // The arrows in the ground, tridents too, those that a push has just brought out of it, and a trident on its way back, which
+    // goes through everything and is shifted all the same (sync_arrow_grid; Entity.move: "if (noPhysics) setPos(...)"). (Left
+    // out: whatever else flies - it is by before the block is.)
+    if (UNLIKELY(arrow_grid_.size() != 0)) {
+        arrow_grid_.for_each(item_cell_of(box.min[0] - 0.25), item_cell_of(box.min[2] - 0.25), item_cell_of(box.max[0] + 0.25),
+                             item_cell_of(box.max[2] + 0.25), [&](u32 slot) { take(ents_.by_slot(slot)); });
+    }
     if (UNLIKELY(!hung_.empty())) {  // (of what nothing moves, what hangs: it is taken down)
         const double wide = static_cast<double>(still_half_width_);
         still_grid_.for_each(push_cell_of(box.min[0] - wide), push_cell_of(box.min[2] - wide), push_cell_of(box.max[0] + wide),
@@ -787,8 +794,10 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
     const entity::Cold* const cold = ents_.cold(row);
     const bool own_body = living && (mv.own_physics || (UNLIKELY(cold != nullptr) && has_own_size(row, *cold)));
     if (UNLIKELY(own_body)) own = kind_of(slot, row);
-    const phys::Kind& kind = mv.kind == gp::kMoverItem           ? phys::kItem
-                             : mv.kind == gp::kMoverTnt          ? phys::kTnt
+    const bool arrow = mv.kind == gp::kMoverShot;  // (of what flies, what stays where it hits: collect_entities)
+    const phys::Kind& kind = UNLIKELY(arrow)             ? (shots_[slot].arrow.in_ground ? phys::kArrowInGround : phys::kArrow)
+                             : mv.kind == gp::kMoverItem ? phys::kItem
+                             : mv.kind == gp::kMoverTnt  ? phys::kTnt
                              : mv.kind == gp::kMoverFallingBlock ? phys::kFallingBlock
                              : mv.kind == gp::kMoverOrb          ? phys::kOrb
                              : mv.kind == kMoverCrystal          ? phys::kCrystal
@@ -821,7 +830,13 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         dx = left[0], dy = left[1], dz = left[2];
         own.height = static_cast<float>(box.max[1] - m.pos[1]);
     }
+    if (UNLIKELY(mv.kind == gp::kMoverBoat)) boat_moved(row, dy, false);  // (AbstractBoat.checkFallDamage: "lastYd = ...")
     phys::move(w, kind, m, mv.body, dx, dy, dz);
+    if (UNLIKELY(arrow)) {  // AbstractArrow.move: out of what it was in it falls - and is pushed on, with the rest of the way
+        if (phys::arrow_pushed(w, m, shots_[slot].arrow, &random_float_of, this))
+            ents_.set_arrow_flag(row, entity::shot::kInGround, false);
+        shots_[slot].loose_until = time_ + 1;
+    }
     if (effects) phys::apply_effects_from_blocks(w, kind, m, mv.body, before);
     // (Entity.move puts it there by setPos - and a shulker's is the middle of a block: Shulker.setPos.)
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) {
@@ -840,10 +855,14 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         move_orb_cell(slot, before[0], before[2]);
     else if (UNLIKELY(mv.kind == kMoverCrystal))
         move_in_still_grid(slot, m.pos[0], m.pos[2]);
-    else if (living) {
+    else if (UNLIKELY(arrow)) {
+        sync_arrow_grid(slot);
+        if (UNLIKELY(shot_cells_kept_)) move_in_shot_cells(slot);
+    } else if (living || mv.kind == gp::kMoverBoat || mv.kind == gp::kMoverMinecart) {
         move_in_push_grid(slot, m.pos[0], m.pos[2]);
         // (It came there by other means than its own tick, as by a teleport: who rests there pushes it in the next.)
         wake_touching(box_of(row), slot);
+        if (UNLIKELY(mv.wall != kNone)) wake_at_wall(row);  // (and a boat is a wall to what lies there)
     }
 }
 

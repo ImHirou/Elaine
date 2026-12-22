@@ -250,6 +250,8 @@ PORTED_BLOCKS = {
     # Frosted ice (what the frost walker leaves; no item): four ages, older every second or two where it is light
     # and few of its kind are around, and water at the end - or at once, when the ice beside it went and too
     # little is left (server/blocks/ice.cpp). IceBlock.randomTick is not its own: it does not tick at random.
+    # Ice itself melts by a random tick, beside a light (the same file); what a player's breaking makes of it: gen_mining.
+    "IceBlock": ("kIce", "kPlaceDefault", {"playerDestroy", "randomTick", "skipRendering"}),
     "FrostedIceBlock": ("kFrostedIce", None, {
         "getCloneItemStack", "neighborChanged", "onPlace", "randomTick", "skipRendering", "tick", "createBlockStateDefinition",
         "playerDestroy"}),
@@ -424,7 +426,7 @@ PORTED_BLOCKS = {
         "canSurvive", "createBlockStateDefinition", "getFluidState", "getShape", "getStateForPlacement", "mirror", "rotate",
         "updateShape"}),
     # On water (or ice, or more of what #supports_lily_pad has) with nothing wet above: its item places it on the
-    # water its holder looks at (PlaceOnWaterBlockItem). entityInside: a boat breaks it - there are no boats.
+    # water its holder looks at (PlaceOnWaterBlockItem). entityInside: a boat breaks it (Game::entity_inside).
     "LilyPadBlock": ("kLilyPad", "kPlaceDefault", _PLANT | {"entityInside", "getShape"}, "PlaceOnWaterBlockItem"),
     # Layers of snow: one more onto the ones that are there; on a whole face, or on eight of itself; gone where a
     # light is near (randomTick). getCollisionShape is a state's: a layer lower than it looks.
@@ -1023,17 +1025,17 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
                "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive", "kCommandBlock",
                "kSpawner", "kNetherPortal", "kEndPortal", "kEndGateway", "kTrialSpawner", "kCreakingHeart",
-               "kSculkSensor", "kSculkShrieker"]
+               "kSculkSensor", "kSculkShrieker", "kIce"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
             "kChorusFlower", "kSapling", "kPropagule", "kLeaves", "kFlowerPot"}
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer",
                      "kRedstoneOre", "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid", "kEyeblossom",
-                     "kNetherPortal"} | _GROWERS
+                     "kNetherPortal", "kIce"} | _GROWERS
 RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer", "kRedstoneOre",
                       "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid", "kEyeblossom",
-                      "kNetherPortal"} | _GROWERS
+                      "kNetherPortal", "kIce"} | _GROWERS
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
 # else the class is: it weathers into WeatheringCopper.NEXT_BY_BLOCK's block with the same
 # properties (BlockInfo::next_stage), and may do so whatever stands around it.
@@ -1074,7 +1076,7 @@ SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045)
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
 # here so that a new one stops the generator.
-RANDOM_TICK_GAPS = {"IceBlock": "melts into water where a light is near: not ported, ice stays ice"}
+RANDOM_TICK_GAPS: dict[str, str] = {}
 
 # NoteBlockInstrument, in the order of its constants: the values of a note block's `instrument`, and what a state
 # is as the block over or under one (the gamedata column `instrument`). The first twenty are played by the block
@@ -1398,6 +1400,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime",
           "entity.splash_potion.throw", "entity.lingering_potion.throw", "entity.experience_bottle.throw",
           "item.bottle.fill_dragonbreath",
+          # (a fishing rod - server/entities/fishing.cpp)
+          "entity.fishing_bobber.throw", "entity.fishing_bobber.retrieve", "entity.fishing_bobber.splash",
           # (a trident - server/entities/tridents.cpp -: what riptide and channeling sound like is their tables', gen_combat; the
           # tests name these two)
           "item.trident.throw", "item.trident.hit", "item.trident.hit_ground", "item.trident.return", "item.trident.riptide_3",
@@ -1464,6 +1468,10 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.iron_golem.attack", "entity.iron_golem.damage", "entity.iron_golem.repair",
           # (the saddle a dispenser puts on a pig and on a camel - server/mobs/pickup.cpp)
           "entity.pig.saddle", "entity.camel.saddle", "entity.camel_husk.saddle",
+          # (a strider - server/mobs/mob_strider.cpp -, its saddle, and what is ridden: server/mobs/mounts.cpp)
+          "entity.strider.happy", "entity.strider.retreat", "entity.strider.eat", "entity.strider.saddle",
+          "entity.strider.ambient", "entity.camel.dash", "entity.camel.dash_ready", "entity.camel_husk.dash",
+          "entity.camel_husk.dash_ready", "entity.camel_husk.eat", "entity.camel_husk.stand", "entity.camel_husk.sit",
           # (a zombie on a turtle's eggs - server/mobs/goals_blocks.cpp)
           "entity.zombie.destroy_egg",
           # a camel, and how whatever is a horse lands
@@ -1487,17 +1495,29 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.frog.tongue",
           # (a player that goes into water, to the others; its steps and strokes are gen_steps')
           "entity.player.splash", "entity.player.splash.high_speed",
+          "entity.boat.paddle_water", "entity.boat.paddle_land",    # (server/entities/boats.cpp)
           # (a creaking - server/mobs/mob_creaking.cpp - and its heart, server/blocks/creaking_hearts.cpp)
           "entity.creaking.ambient", "entity.creaking.activate", "entity.creaking.deactivate", "entity.creaking.attack",
           "entity.creaking.death", "entity.creaking.freeze", "entity.creaking.unfreeze", "entity.creaking.spawn",
           "entity.creaking.sway", "entity.creaking.twitch", "block.creaking_heart.hurt", "block.creaking_heart.spawn",
-          "block.resin.place"]
+          "block.resin.place",
+          # (soul speed - server/entities/boots.cpp plays it by its table's number, the tests by this name)
+          "particle.soul_escape",
+          # (shears on what grows)
+          "block.growing_plant.crop",
+          # (who comes out of a bucket and goes into one - server/items/mob_buckets.cpp; what a bucket sounds like as it is emptied
+          # of somebody is its row's, gen::mob_bucket: the tests name those)
+          "item.bucket.empty_fish", "item.bucket.empty_axolotl", "item.bucket.empty_tadpole", "item.bucket.empty_sulfur_cube",
+          "item.bucket.fill_fish", "item.bucket.fill_axolotl", "item.bucket.fill_tadpole", "item.bucket.fill_sulfur_cube",
+          "entity.cod.ambient", "entity.salmon.ambient", "entity.tropical_fish.ambient", "entity.axolotl.idle_air",
+          # (what a sulfur cube swallows and gives back, the flower of a copper golem - server/mobs/shearing.cpp)
+          "entity.sulfur_cube.absorb", "entity.sulfur_cube.eject", "entity.small_sulfur_cube.eat", "entity.copper_golem.shear"]
 SOUNDS += [f"entity.{frame}.{does}" for frame in ("item_frame", "glow_item_frame")
            for does in ("add_item", "break", "place", "remove_item", "rotate_item")] + ["entity.armor_stand.place", "entity.painting.break", "entity.painting.place", "entity.cushion.break", "entity.cushion.place", "entity.cushion.sit", "entity.cushion.get_up"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "vibration", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
-             "item", "block", "splash", "dragon_breath",
-             "trail", "block_crumble"]
+             "item", "block", "splash", "bubble", "fishing", "dragon_breath",
+             "trail", "block_crumble", "soul"]
 
 
 def load_gamedata(d) -> dict:
@@ -1552,8 +1572,8 @@ ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMea
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
               "kEmptyMap", "kEnderEye", "kEndCrystal", "kBottle", "kPotion", "kSplashPotion", "kLingeringPotion", "kExperienceBottle",
               "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass",
-              "kTrident", "kWindCharge", "kFishingRod",
-              "kItemFrame", "kPainting", "kArmorStand", "kCushion", "kBoat", "kMinecart", "kFoodOnAStick"]
+              "kTrident", "kWindCharge", "kFishingRod", "kMobBucket",
+              "kItemFrame", "kPainting", "kArmorStand", "kCushion", "kBoat", "kMinecart", "kFoodOnAStick", "kShears"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1656,6 +1676,9 @@ PORTED_ITEMS = {
     # useOn: bound to the lodestone it is used on; inventoryTick: a lodestone that is gone is pointed at no more
     # (server/items/compasses.cpp). getName: item::computed_name_key; isFoil: its client's.
     "CompassItem": ("kCompass", {"getName", "inventoryTick", "isFoil", "useOn"}),
+    # useOn: a head of kelp or of a vine that grows on grows no more (Game::use_shears, server/blocks/growers.cpp). mineBlock: when
+    # they wear (gen_mining.ITEM_HOOKS).
+    "ShearsItem": ("kShears", {"mineBlock", "useOn"}),
     # canDestroyBlock (the left button: the block stays), useOn: handleInteraction (server/items/debug_stick.cpp).
     "DebugStickItem": ("kDebugStick", {"canDestroyBlock", "useOn"}),
     # use, releaseUsing, finishUsingItem: heard, and held up for a minute at the most (server/items/held_up.cpp).
@@ -1666,6 +1689,9 @@ PORTED_ITEMS = {
     "WindChargeItem": ("kWindCharge", {"use"}),
     # use: the hook is cast, or drawn in (server/entities/fishing.cpp).
     "FishingRodItem": ("kFishingRod", {"use"}),
+    # use: BucketItem's - the water poured out where its holder looks - and then who was in it is there (checkExtraContent:
+    # server/items/mob_buckets.cpp). Who that is, what it holds besides and how it sounds are its fields: gen::mob_bucket.
+    "MobBucketItem": ("kMobBucket", {"use"}),
     # useOn: a frame, or a painting, against the face that is clicked (server/entities/hanging.cpp: Game::hang_item).
     # appendHoverText: the client's tooltip.
     "ItemFrameItem": ("kItemFrame", {"appendHoverText", "useOn"}),
@@ -1681,16 +1707,15 @@ PORTED_ITEMS = {
     "FoodOnAStickItem": ("kFoodOnAStick", {"use"}),
 }
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
-# ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The
-# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (a fire charge) has no
-# projectile here, and stays in it.
+# ProjectileDispenseBehavior: the kinds of item a dispenser shoots, and as what (gen::dispenser::kShoot*) - all there are.
+# (The pearl is no ProjectileItem: a dispenser drops it.)
 DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg", "kSplashPotion": "kShootSplashPotion",
                    "kLingeringPotion": "kShootLingeringPotion", "kExperienceBottle": "kShootExperienceBottle",
-                   "kFireworkRocket": "kShootRocket", "kWindCharge": "kShootWindCharge"}
+                   "kFireworkRocket": "kShootRocket", "kWindCharge": "kShootWindCharge", "kFireCharge": "kShootFireCharge"}
 # ...and those whose DispenseConfig says more than how hard and how wide - the event that is heard, and (which the jar's
-# statics do not show: FireworkRocketItem.getEntityJustOutsideOfBlockPos, WindChargeItem.createDispenseConfig) where it leaves:
+# statics do not show: FireworkRocketItem.getEntityJustOutsideOfBlockPos, WindChargeItem.createDispenseConfig, FireChargeItem's) where it leaves:
 # server/redstone/dispensers.cpp has both.
-DISPENSER_EVENTS = {"kFireworkRocket": 1004, "kWindCharge": 1051}
+DISPENSER_EVENTS = {"kFireworkRocket": 1004, "kWindCharge": 1051, "kFireCharge": 1018}
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.

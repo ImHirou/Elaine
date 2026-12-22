@@ -228,7 +228,7 @@ void Game::tick_minecart(u32 slot, u32 row) {
     // wakes it - cart_takes_in -, a hit does, a block as it changes, who stands in it as they push it.) But for its velocity,
     // where that no longer takes it anywhere: less and less of it would be left for hours. It keeps what it has as it comes to
     // rest - of all that is seen of it only `Motion` says so, in the place of a smaller number.
-    if (!still || busy || !here() || UNLIKELY(ents_.mounted(row))) return;
+    if (!still || busy || !here() || UNLIKELY(ents_.mounted(row)) || portal_counts(slot)) return;
     // (Somebody who is a wall to it may go, and nothing says so to who leans on them: on a slope, or on what is no rail. On a
     // level rail it leans on nobody, and carts that have run up behind each other all rest.)
     if (w.walled && !(run.on_rails && !rail::is_slope(rail::shape_of(run.state, world::block_info_of(run.state))))) return;

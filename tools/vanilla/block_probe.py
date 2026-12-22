@@ -54,7 +54,8 @@ pistons push: an item on a block that goes up, before one that goes sideways, on
 that is drawn in, and a player before a piston's face and on its block (a bot stands where the server has it: its
 moves, as the other is told them, are the server's own). Lightning: a bolt on a rod that
 stands, lies and hangs, on one that has weathered, on copper, on copper stairs and on waxed copper; and the fire it
-lights on easy and on normal. Last, TNT on five sides of a block of redstone.
+lights on easy and on normal. Boots: B walks between two pools in a pair with frost walker, and over soul soil in one with soul
+speed, and asks how fast it is. Last, TNT on five sides of a block of redstone.
 
 `vanilla` starts the reference server under the rules in AGENTS.md (from .cache/vanilla-server/,
 the cached jar, Java 25; gamemode=creative, level-type=flat, spawn-protection=0,
@@ -132,7 +133,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "carts", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "sculk_sensors", "sculk_events", "sculk_shriekers", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "trial", "portal", "hearts", "lightning", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "carts", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "sculk_sensors", "sculk_events", "sculk_shriekers", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "trial", "portal", "hearts", "lightning", "boots", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -992,6 +993,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              until=lambda blocks: blocks.get(at(6, 1, 2)) == stem + 7, about=[at(6, 1, 2), at(6, 1, 3)])
         step("the console takes the farmland from under the wheat: the wheat goes with it", ticks=6, loose=True,
              action=lambda: setblock(at(3, 0, 2), "minecraft:stone"), about=[at(3, 1, 2), at(3, 0, 2)])
+        # Far from the water: farmland in the rain, and dry again; and ice beside a light, as near as it melts and a block further.
+        far = at(1, 0, 11)
+        step("it rains, on farmland that no water is near: wet through", ticks=600,
+             action=lambda: (console("weather rain 1d"), setblock(far, "minecraft:farmland[moisture=2]"), setblock(at(1, 3, 11), "minecraft:air")),
+             until=lambda blocks: blocks.get(far) == farmland + 7, about=[far])
+        step("...under a roof it dries, and is dirt or grass", ticks=600, action=lambda: setblock(at(1, 3, 11), "minecraft:glass"),
+             until=lambda blocks: blocks.get(far) in (dirt, grass), about=[])
+        near, further = at(3, 0, 9), at(1, 0, 6)
+        step("ice in the ground, and a light: the one two blocks off melts, the one three off does not", ticks=400,
+             action=lambda: (console("weather clear 1d"), setblock(near, "minecraft:ice"), setblock(further, "minecraft:ice"),
+                             setblock(at(1, 0, 9), "minecraft:glowstone")),
+             until=lambda blocks: blocks.get(near) == mc.BLOCK["kWater"], about=[near, further])
+        step("...nor in a hundred ticks more", ticks=100, about=[near, further])
+        step("the console fills the place", ticks=6, loose=True,
+             action=lambda: (setblock(at(1, 3, 11), "minecraft:air"), fill(at(1, 0, 6), at(3, 0, 11), "minecraft:grass_block")))
         console("kill @e[type=minecraft:item]")
         random_ticks(False)
         idle(4)
@@ -1196,6 +1212,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (fill(at(-4, 1, 1), at(5, 30, 5), "minecraft:air"), fill(at(-4, 0, 1), at(5, 0, 5), "minecraft:grass_block"),
                              fill(at(-4, -2, 1), at(5, -1, 5), "minecraft:dirt"), console("kill @e[type=minecraft:item]")))
+        # Shears on a head that may still grow (ShearsItem.useOn), and on one that may not.
+        heads = {"weeping vines": at(0, 2, 3), "a cave vine": at(-2, 2, 3), "twisting vines": at(2, 1, 3)}
+        step("the console hangs vines from stones, and sets one on the ground", ticks=4,
+             action=lambda: (setblock(at(0, 3, 3), "minecraft:stone"), setblock(at(-2, 3, 3), "minecraft:stone"),
+                             setblock(heads["weeping vines"], "minecraft:weeping_vines[age=3]"),
+                             setblock(heads["a cave vine"], "minecraft:cave_vines[age=24]"),
+                             setblock(heads["twisting vines"], "minecraft:twisting_vines")))
+        hotbar("kShears")
+        for name, pos in heads.items():
+            step(f"B's shears on {name}", lambda pos=pos: (b.select(0), against(pos, NORTH)), ticks=4)
+            step(f"...once more on {name}", lambda pos=pos: against(pos, NORTH), ticks=4)
+        step("the console clears the place of them", ticks=6, loose=True, action=lambda: fill(at(-4, 1, 1), at(5, 5, 5), "minecraft:air"))
         speed(rest_speed)
 
     # ---- trees in the live world (server/blocks/trees.cpp): leaves and their log, saplings, the mangrove's propagule. Which
@@ -2184,7 +2212,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
 
         # What carts do to blocks, and what blocks do to carts: how one runs is physics_probe.py's, what is seen of one cart_probe.py's.
         section("carts")
-        at = place(101)
+        at = place(110)
 
         def cart(what: str, pos: tuple, nbt: str = "") -> None:
             console(f"summon {what} {pos[0] + 0.5} {pos[1] + 0.0625} {pos[2] + 0.5} {{Tags:[\"carts\"]{',' + nbt if nbt else ''}}}")
@@ -2750,6 +2778,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("B holds a shield up, and lets it down", ticks=6, heard=True,
              action=lambda: (b.select(7), b.c.send("use_item", mc.varint(0) + mc.varint(903) + struct.pack(">ff", 0.0, 0.0)), beat(2),
                              b.action(6)))
+        step("B casts a fishing rod at the ground, and draws it in", ticks=14, heard=True,
+             action=lambda: (b.give(40, "kFishingRod", 1), b.select(4), lock.sync(),
+                             b.c.send("use_item", mc.varint(0) + mc.varint(905) + struct.pack(">ff", 0.0, 60.0)), beat(8),
+                             b.c.send("use_item", mc.varint(0) + mc.varint(906) + struct.pack(">ff", 0.0, 60.0)), beat(1),
+                             b.select(7)))      # (the shield again: the next step but one holds it up)
         # From here on a shrieker is who is near enough: it hears none of this, so nothing of one step is left to the next (what a
         # sensor makes of a drop that lands somewhere is chance). Sixteen kinds of event, each by what is always the same.
         step("a shrieker stands where the sensor did", ticks=4, action=lambda: setblock(at(0, 1, 5), "minecraft:sculk_shrieker"))
@@ -3847,6 +3880,61 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place again", ticks=60, loose=True,
              action=lambda: (console("difficulty peaceful"), fill(at(-5, 1, 1), at(5, 3, 10), "minecraft:air"),
                              fill(at(-5, 0, 1), at(5, 0, 10), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- what enchanted boots do where their wearer goes (server/entities/boots.cpp): at night, when no ice melts.
+    section("boots")
+    if console and wanted():
+        at = place(103)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        console(f"op {name_b}")
+        console("time set 18000")
+        idle(3)
+        known = list(mc.load_registry("enchantment"))
+        wears = lambda **levels: b.give(8, "kDiamondBoots", 1, {"kEnchantments": mc.varint(len(levels)) + b"".join(      # noqa: E731
+            mc.varint(known.index("minecraft:" + name)) + mc.varint(level) for name, level in levels.items())} if levels else {})
+
+        def go(dx: float = 0.0, dy: float = 0.0, dz: float = 0.0, ground: bool = True) -> None:
+            b.move(dx=dx, dy=dy, dz=dz, ground=ground)
+            b.tick_end()
+
+        step("two pools with a path between them, a stone over one, a wet slab in it", ticks=12,
+             action=lambda: (fill(at(-6, 0, 1), at(-1, 0, 12), "minecraft:water"), fill(at(1, 0, 1), at(6, 0, 12), "minecraft:water"),
+                             setblock(at(2, 1, 3), "minecraft:stone"), setblock(at(2, 0, 2), "minecraft:oak_slab[waterlogged=true]")))
+        step("B puts on boots with frost walker II", lambda: wears(frost_walker=2), ticks=4)
+        step("...goes a block along the path", lambda: go(dz=1.0), ticks=4)
+        step("...to the end of its block", lambda: go(dz=0.4), ticks=4)
+        step("...two blocks in the air", lambda: go(dy=1.2, dz=1.6, ground=False), ticks=2)
+        step("...and comes down", lambda: go(dy=-1.2), ticks=4)
+        step("...with frost walker I, two blocks on", lambda: (wears(frost_walker=1), lock.sync(), go(dz=2.0)), ticks=4)
+        step("...with none, two blocks on", lambda: (wears(), lock.sync(), go(dz=2.0)), ticks=4)
+        x, y, z = at(0, 3, 10)
+        step("an armor stand that wears some falls on the path", ticks=20,
+             action=lambda: console(f'summon minecraft:armor_stand {x + 0.5} {y} {z + 0.5} {{equipment:{{feet:{{id:"minecraft:iron_boots",count:1,'
+                                    'components:{"minecraft:enchantments":{"minecraft:frost_walker":1}}}}}'))
+        step("the console takes it all away, and lays soul soil across a floor of stone", ticks=4,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"), fill(at(-6, 1, 1), at(6, 2, 12), "minecraft:air"),
+                             fill(at(-6, 0, 1), at(6, 0, 12), "minecraft:stone"), fill(at(-2, 0, 2), at(2, 0, 4), "minecraft:soul_soil")))
+
+        def asks() -> None:
+            lock.sync()
+            for which in ("speed", "efficiency"):
+                b.c.send("chat_command", mc.mc_str(f"attribute @s minecraft:movement_{which} get"))
+
+        for name, act in (("B puts on boots with soul speed III, on stone", lambda: wears(soul_speed=3)),
+                          ("...goes onto the soul soil", lambda: go(dz=-4.0)),      # (from the seventh block of the path to the third)
+                          ("...up in the air", lambda: go(dy=1.2, ground=False)),
+                          ("...in the air over stone", lambda: go(dx=2.0, dz=2.0, ground=False)),
+                          ("...down on it", lambda: go(dy=-1.2)),
+                          ("...in the air again, over the soil", lambda: go(dx=-2.0, dy=1.2, dz=-2.0, ground=False)),
+                          ("...down on that", lambda: go(dy=-1.2)),
+                          ("...with soul speed I in the place of III", lambda: wears(soul_speed=1)),
+                          ("...with none", lambda: wears())):
+            step(name, lambda act=act: act(), ticks=3)
+            step(name + ": how fast it is", asks, ticks=2, said=True)
+        step("the console clears the place", ticks=4, loose=True,
+             action=lambda: (console(f"deop {name_b}"), console("time set 6000"), fill(at(-6, 0, 1), at(6, 0, 12), "minecraft:grass_block")))
         speed(rest_speed)
 
     section("tnt")

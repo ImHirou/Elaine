@@ -81,6 +81,19 @@ bool Game::may_use(u32 pi, const ItemStack& held) {
     return false;
 }
 
+// ...and of what a dispenser uses that is kept with whom it makes: a spawn egg, a bucket with somebody in it. Nobody stands
+// behind it who could pay, so the dispensers of a dimension have a purse of their own among them, as large as one player's. Where
+// it is empty the item stays in, and the dispenser clicks.
+bool Game::dispenser_may_use(const ItemStack& held) {
+    const u64 bytes = item::patch_bytes(held);
+    if (LIKELY(bytes == 0)) return true;
+    dispensed_bytes_ -= std::min(dispensed_bytes_, (tick_ - dispensed_tick_) * kCopiedPerTick);
+    dispensed_tick_ = tick_;
+    if (dispensed_bytes_ > kCopiedAtOnce) return false;
+    dispensed_bytes_ += bytes;
+    return true;
+}
+
 // ...and of what its client is told of its menus.
 bool Game::menu_in_time(Player& p) {
     const u64 forgiven = (tick_ - p.menu_told_tick) * kMenuPerTick;
@@ -318,8 +331,9 @@ void Game::sync_menus() {
     }
 }
 
-// LivingEntity.detectEquipmentUpdates, for a player: what is in its hands and on its body.
-void Game::show_equipment(u32 pi) {
+// LivingEntity.detectEquipmentUpdates, for a player: what is in its hands and on its body. `ticks`: in its own tick - else what
+// new boots do where it stands waits for that.
+void Game::show_equipment(u32 pi, bool ticks) {
     const Inventory& inv = players_[pi].menu.inv;
     ItemStack now[equip::kCount];
     now[equip::kMainhand] = inv.selected_item();  // PlayerEquipment: the main hand is the selected hotbar slot
@@ -340,6 +354,10 @@ void Game::show_equipment(u32 pi) {
     }
     // collectEquipmentChanges: what the stacks give its attributes, before anybody is shown them.
     equipment_changed(pi, tracker_.shown_equipment(pi), now);
+    if (UNLIKELY(ticks && (movers_[ents_.slot[pi]].boots & Mover::kBootsFresh))) {
+        run_boots(pi);
+        now[equip::kFeet] = inv.items[inv::kFeet];  // (they may have worn by it: that is no other pair with the next tick)
+    }
     tracker_.show_equipment(pi, now, out_.data());
 }
 

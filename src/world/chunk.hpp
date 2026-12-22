@@ -270,7 +270,8 @@ struct Chunk {
     // ---- block ticks. Which chunks are simulated is the game's to say, by the players' simulation
     // distance: how many of them have this chunk within it (ChunkLevel.isEntityTicking: where mobs come, and random
     // ticks - Dimension::ticks_at_random), and how many within one chunk more (scheduled ticks: isBlockTicking).
-    u16 sim_refs = 0, block_refs = 0;
+    // The third is what of the two its random ticks go by (Dimension::simulate).
+    u16 sim_refs = 0, block_refs = 0, random_refs = 0;
     bool block_ticking() const { return ticking && block_refs != 0; }
     ChunkTicks* block_ticks = nullptr;  // its scheduled ticks; null while it never had one
     ChunkTicks* fluid_ticks = nullptr;  // ...and those of its fluids: a list of its own (LevelChunk.fluidTicks)

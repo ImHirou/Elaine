@@ -164,8 +164,10 @@ inline constexpr u8 kItemSet = 8;
 inline constexpr u8 kWaiting = 16;
 // A firework rocket: FireworkRocketEntity.DATA_SHOT_AT_ANGLE.
 inline constexpr u8 kAtAngle = 32;
-static_assert((kCritical | kNoPhysics | kInGround | kItemSet | kWaiting | kAtAngle) ==
-              kCritical + kNoPhysics + kInGround + kItemSet + kWaiting + kAtAngle);
+// A fishing hook: FishingHook.DATA_BITING.
+inline constexpr u8 kBiting = 64;
+static_assert((kCritical | kNoPhysics | kInGround | kItemSet | kWaiting | kAtAngle | kBiting) ==
+              kCritical + kNoPhysics + kInGround + kItemSet + kWaiting + kAtAngle + kBiting);
 inline constexpr i32 kNoColor = -1;  // Arrow.NO_EFFECT_COLOR: ID_EFFECT_COLOR of an arrow that carries no potion
 }  // namespace shot
 
@@ -312,6 +314,9 @@ struct Cold {
     // which what a tag said of it is over - later by those it waited in, as an age (Game::cold_waits). `love_below`: what it said
     // where that is below nought, which nothing counts.
     u64 love_until = 0;
+    // AgeableMob.ageLockParticleTimer of a young one that has no mind to keep it behind: the pass over the entities from which on
+    // a golden dandelion is taken again (Game::lock_age_mindless).
+    u64 age_lock_until = 0;
     i32 love_below = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;
@@ -344,6 +349,11 @@ struct Cold {
     i32 boost_time = 0;
     u8 mount = 0;
     i32 llama_strength = 0;
+    // Of who goes into a bucket (entity/bucketed.hpp): the int its class shows - an axolotl's and a tropical fish's variant, a
+    // salmon's size, how far a pufferfish is blown up; of a tadpole its age, which is shown to nobody - less what one is made as
+    // (Game::set_figure); and FROM_BUCKET.
+    i32 figure = 0;
+    bool from_bucket = false;
     // AreaEffectCloud.DATA_PARTICLE as the wire has it - the particle's type, its options (set_cloud_particle); empty: as it is
     // made.
     std::vector<u8> particle;
@@ -802,6 +812,19 @@ class Store {
     void set_attached_to(u32 ei, u32 id) {
         fuse[ei] = static_cast<i32>(id + 1);
         dirty[ei] |= 1u << proto::gen::entity_data::firework_rocket_entity::kAttachedToTarget;
+    }
+    // FishingHook's: DATA_HOOKED_ENTITY - the id of whom it is in, and one (0: nobody), in the column a fuse has - and
+    // DATA_BITING.
+    void set_hooked(u32 ei, i32 id_and_one) {
+        if (id_and_one == fuse[ei]) return;
+        fuse[ei] = id_and_one;
+        dirty[ei] |= 1u << proto::gen::entity_data::fishing_hook::kHookedEntity;
+    }
+    bool biting(u32 ei) const { return (shot_flags[ei] & shot::kBiting) != 0; }
+    void set_biting(u32 ei, bool on) {
+        if (on == biting(ei)) return;
+        shot_flags[ei] ^= shot::kBiting;
+        dirty[ei] |= 1u << proto::gen::entity_data::fishing_hook::kBiting;
     }
     // Arrow.ID_EFFECT_COLOR: the colour of the potion it carries, -1 for none - in the column a fuse has.
     void set_arrow_color(u32 ei, i32 v) {

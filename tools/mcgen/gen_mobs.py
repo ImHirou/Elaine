@@ -76,6 +76,8 @@ PORTED = {
     "net.minecraft.world.entity.animal.frog.Frog$FrogNodeEvaluator": "a622744a80ce",
     "net.minecraft.world.entity.animal.frog.Frog$FrogPathNavigation": "9f0343768508",
     "net.minecraft.world.entity.animal.frog.Frog$FrogLookControl": "fbf45ff0d5b8",
+    # ...and a strider's, to which lava is a place to stop at (navigation.cpp: nav_stable_destination, walker_of)
+    "net.minecraft.world.entity.monster.Strider$StriderPathNavigation": "f93068ccc57f",
     # ...and a creaking's, each of which does nothing while it may not move (Game::creaking_frozen, server/mobs/mob_creaking.cpp),
     # and its search, which goes no further from its heart than thirty-two blocks (walk_nodes.cpp)
     "net.minecraft.world.entity.monster.creaking.Creaking$CreakingBodyRotationControl": "19cde1c24408",
@@ -306,6 +308,11 @@ GOALS = {
     "Vindicator$VindicatorBreakDoorGoal": {"left_out": "raids: there are none (hasActiveRaid)"},
     "AbstractIllager$RaiderOpenDoorGoal": {"left_out": "raids: there are none (hasActiveRaid)"},
     "Raider$HoldGroundAttackGoal": {"left_out": "patrols: nothing patrols (isPatrolling, but by a tag)"},
+    # ---- a strider's (server/mobs/mob_strider.cpp; MoveToBlockGoal's own part: goals_blocks.cpp)
+    "Strider$StriderGoToLavaGoal": {"flags": "MOVE JUMP", "every_tick": True,
+                                    "declares": {"canUse", "canContinueToUse", "start", "requiresUpdateEveryTick", "tick"},
+                                    "digest": {ENTITY_ + "monster.Strider$StriderGoToLavaGoal": "35450040378a",
+                                               "MoveToBlockGoal": "82c14b21f458"}},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -368,7 +375,8 @@ PORTED_MIND = {
 #                 entity has one of its own (DATA_SOUND_VARIANT_ID) and False where it is the classic one's
 #     interval    getAmbientSoundInterval          stays    removeWhenFarAway answers false
 #     walk_value  getWalkTargetValue: "animal" (grass below), "mooshroom" (mycelium below), "silverfish" (a host below),
-#                 "hoglin" (crimson nylium below, and less than nothing near what repels it: Goals::walk_value)
+#                 "hoglin" (crimson nylium below, and less than nothing near what repels it: Goals::walk_value),
+#                 "strider" (lava there; and to one that is in lava nothing else will do: Goals::walk_value)
 #     volume      getSoundVolume
 #     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes
 #     baby        its BABY_DIMENSIONS: (width, height, eye height), ("scale", its type's times that, eye height) - or
@@ -376,7 +384,7 @@ PORTED_MIND = {
 #     sitting     its *_SITTING_DIMENSIONS, where a class has any (a camel): as they read - its own code has the numbers
 #     variants    the registry its model's variant is of (DATA_VARIANT_ID), drawn where it spawns by the biome
 #     fall        getMaxFallDistance, where a class has its own: "creeper" (all its health but one point)
-#     nav         createNavigation: "wall_climber" (WallClimberNavigation) - else the ground's
+#     nav         createNavigation: "wall_climber" (WallClimberNavigation), "frog", "strider" - else the ground's
 #     bow         (getHardAttackInterval, getAttackInterval): the least ticks between a skeleton's shots, on hard and else
 #     arrow       what its getArrow does to an arrow behind ProjectileUtil.getMobArrow: ("slowness", 600) - an effect of
 #                 so many ticks (Arrow.addEffect) - or ("fire", 100.0) - alight for so many seconds (igniteForSeconds)
@@ -517,15 +525,16 @@ PORTED_MOBS = {
         "lambdas": {"lambda$registerGoals$0": "return i.is(Items.CARROT_ON_A_STICK);",
                     "lambda$registerGoals$1": "return i.is(ItemTags.PIG_FOOD);"},
         "declares": {
-            "registerGoals": "ported", "createAttributes": "engine", "getControllingPassenger": "left out: riding",
-            "onSyncedDataUpdated": "left out: riding", "defineSynchedData": "ported",
+            "registerGoals": "ported", "createAttributes": "engine", "getControllingPassenger": "elsewhere",    # (gen_riding.DRIVER)
+            "onSyncedDataUpdated": "client", "defineSynchedData": "ported",
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "getAmbientSound": "engine", "getHurtSound": "engine", "getDeathSound": "engine",
             "playEatingSound": "ported", "playStepSound": "engine",
-            "mobInteract": "left out: a hand that puts a saddle on it, and riding (what is fed to it is Animal's, and is there)", "canUseSlot": "ported",
+            "mobInteract": "ported", "canUseSlot": "ported",    # (and tickRidden, boost: server/mobs/mounts.cpp)
             "canDispenserEquipIntoSlot": "ported", "getEquipSound": "ported",
-            "thunderHit": "ported", "tickRidden": "left out: riding", "getRiddenInput": "left out: riding",
-            "getRiddenSpeed": "left out: riding", "boost": "left out: riding", "getDefaultDimensions": "engine",
+            # (getRiddenInput, getRiddenSpeed: what moves it is its rider's client - canSimulateMovement is false on a server.)
+            "thunderHit": "ported", "tickRidden": "ported", "getRiddenInput": "client",
+            "getRiddenSpeed": "client", "boost": "ported", "getDefaultDimensions": "engine",
             "getBreedOffspring": "ported", "isFood": "engine",
             "getLeashOffset": "client", "setVariant": "ported", "getVariant": "ported",
             "getSoundVariant": "ported", "setSoundVariant": "ported",
@@ -661,7 +670,7 @@ PORTED_MOBS = {
             "registerGoals": "ported", "createAttributes": "engine", "defineSynchedData": "ported",
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "isSensitiveToWater": "engine",
             "aiStep": "ported", "performRangedAttack": "ported", "rangedAttackUncertainty": "ported", "mobInteract": "ported",
-            "shear": "ported",  # (of a hand: a dispenser's shears are not ported, for no mob - server/redstone/dispensers.cpp)
+            "shear": "ported",  # (by a dispenser: Game::shear_somebody, server/mobs/shearing.cpp)
             "readyForShearing": "ported", "hasPumpkin": "ported", "setPumpkin": "ported", "getAmbientSound": "engine",
             "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getLeashOffset": "left out: leashes",
         },
@@ -1256,23 +1265,26 @@ PORTED_MOBS = {
             "defineSynchedData": "ported", "finalizeSpawn": "ported", "checkCamelSpawnRules": "elsewhere", "makeBrain": "ported",
             "getBrain": "engine", "registerGoals": "ported", "getDefaultDimensions": "ported", "customServerAiStep": "ported",
             "tick": "ported", "setupAnimationStates": "client", "updateWalkAnimation": "client", "travel": "ported",
-            "tickRidden": RIDES, "refuseToMove": "ported", "getRiddenSpeed": RIDES, "getRiddenRotation": RIDES,
-            "getRiddenInput": RIDES, "canJump": RIDES, "onPlayerJump": RIDES, "canSprint": RIDES, "executeRidersJump": RIDES,
-            "isDashing": RIDES, "setDashing": RIDES, "handleStartJump": RIDES, "getDashingSound": RIDES,
-            "getDashReadySound": RIDES, "handleStopJump": RIDES, "getJumpCooldown": RIDES, "getAmbientSound": "engine",
+            # (Ridden, server/mobs/mounts.cpp. getRiddenSpeed, getRiddenInput, onPlayerJump, executeRidersJump: its rider's client
+            # moves it, and leaps with it; what the server has of a dash is what it is told of one.)
+            "tickRidden": "ported", "refuseToMove": "ported", "getRiddenSpeed": "client", "getRiddenRotation": "ported",
+            "getRiddenInput": "client", "canJump": "ported", "onPlayerJump": "client", "canSprint": "client", "executeRidersJump": "client",
+            "isDashing": "ported", "setDashing": "ported", "handleStartJump": "ported", "getDashingSound": "ported",
+            "getDashReadySound": "ported", "handleStopJump": "ported", "getJumpCooldown": "client", "getAmbientSound": "engine",
             "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "playStepSound": "engine",
             "isFood": "engine", "mobInteract": "ported", "onElasticLeashPull": "left out: leashes",
             "getQuadLeashOffsets": "left out: leashes", "canCamelChangePose": "ported", "handleEating": "ported",
             "canPerformRearing": "ported", "canMate": "ported", "getBreedOffspring": "ported", "getEatingSound": "ported",
-            "actuallyHurt": "ported", "getPassengerAttachmentPoint": RIDES, "getAgeScale": "client",
-            "getBodyAnchorAnimationYOffset": RIDES, "getLeashOffset": "left out: leashes", "getMaxHeadYRot": "engine",
-            "canAddPassenger": RIDES, "isCamelSitting": "ported", "isCamelVisuallySitting": "client",
+            # (Where its riders sit and how many there is room for: gen_riding.py, phys/riding.hpp.)
+            "actuallyHurt": "ported", "getPassengerAttachmentPoint": "elsewhere", "getAgeScale": "client",
+            "getBodyAnchorAnimationYOffset": "elsewhere", "getLeashOffset": "left out: leashes", "getMaxHeadYRot": "engine",
+            "canAddPassenger": "elsewhere", "isCamelSitting": "ported", "isCamelVisuallySitting": "client",
             "isInPoseTransition": "ported", "isVisuallySittingDown": "client", "sitDown": "ported", "standUp": "ported",
             "getStandUpSound": "ported", "getSitDownSound": "ported", "standUpInstantly": "ported",
             "resetLastPoseChangeTick": "ported", "resetLastPoseChangeTickToFullStand": "ported", "getPoseTime": "ported",
             # (onSyncedDataUpdated: "dashCooldown = dashCooldown == 0 ? 55 : dashCooldown" as DASH changes, on either side.)
-            "getEquipSound": "ported", "getSaddleSound": "ported", "onSyncedDataUpdated": RIDES,
-            "isTamed": "ported", "openCustomInventoryScreen": "left out: its inventory", "createBodyControl": "ported",
+            "getEquipSound": "ported", "getSaddleSound": "ported", "onSyncedDataUpdated": "ported",
+            "isTamed": "ported", "openCustomInventoryScreen": "ported", "createBodyControl": "ported",
         },
     },
     # server/mobs/mob_hoglins.cpp: an Animal that is an Enemy - it is bred and grows up as one, and is a monster to where it
@@ -1362,6 +1374,44 @@ PORTED_MOBS = {
             "isFood": "engine", "checkFrogSpawnRules": "elsewhere",
         },
     },
+    # server/mobs/mob_strider.cpp: it walks on lava and shivers off it, goes to lava when it is out of it, and one in thirty comes
+    # with a rider, one in ten with a young one on its back. Ridden: server/mobs/mounts.cpp.
+    "Strider": {
+        "class": ENTITY + "monster.Strider",
+        "ambient": "entity.strider.ambient",
+        "ambient_lines": ["if (this.isPanicking()) goto L14;", "if (!this.isBeingTempted()) goto L16;"],
+        "food": "#strider_food", "offspring": "strider", "baby": (0.45, 0.85, 0.4375), "walk_value": "strider", "nav": "strider",
+        "water_sensitive": True,
+        "goals": [
+            ("goal", 1, "PanicGoal", "1.65d", {"speed": 1.65}),
+            ("goal", 2, "BreedGoal", "1", {"speed": 1.0}),
+            ("goal", 3, "TemptGoal", "1.4d, &Strider.lambda$registerGoals$0, 0", {"speed": 1.4, "items": "#strider_tempt_items"}),
+            # ("super(strider, speedModifier, 8, 2)": its range is mob_strider.cpp's)
+            ("goal", 4, "Strider$StriderGoToLavaGoal", "1", {"speed": 1.0, "levels": 2}),
+            ("goal", 5, "FollowParentGoal", "1", {"speed": 1.0}),
+            ("goal", 7, "RandomStrollGoal", "1, 60", {"speed": 1.0, "interval": 60}),
+            ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
+            ("goal", 8, "RandomLookAroundGoal", "", {}),
+            ("goal", 9, "LookAtPlayerGoal", "Strider.class, 8.0f", {"distance": 8.0, "of": "Strider"}),
+        ],
+        "lambdas": {"lambda$registerGoals$0": "return i.is(ItemTags.STRIDER_TEMPT_ITEMS);"},
+        "declares": {
+            "checkStriderSpawnRules": "elsewhere", "onSyncedDataUpdated": "client", "defineSynchedData": "ported",
+            "canUseSlot": "ported", "canDispenserEquipIntoSlot": "ported", "getEquipSound": "ported", "registerGoals": "ported",
+            "setSuffocating": "ported", "isSuffocating": "ported",
+            # (gen_physics.LAVA_WALKERS: phys::Kind::lava_walker)
+            "canStandOnFluid": "elsewhere", "checkFallDamage": "elsewhere", "getLiquidCollisionShape": "elsewhere",
+            "getDefaultDimensions": "engine", "getPassengerAttachmentPoint": "elsewhere", "checkSpawnObstruction": "elsewhere",
+            "getControllingPassenger": "elsewhere", "getDismountLocationForPassenger": "elsewhere", "canAddPassenger": "elsewhere",
+            "tickRidden": "ported", "getRiddenInput": "client", "getRiddenSpeed": "client", "nextStep": "engine",
+            "playStepSound": "engine", "boost": "ported", "tick": "ported", "isBeingTempted": "ported",
+            "shouldPassengersInheritMalus": "elsewhere",     # (whoever steers it goes by its navigation: docs/conventions/riding.md)
+            "floatStrider": "ported", "createAttributes": "engine", "getAmbientSound": "ported", "getHurtSound": "elsewhere",
+            "getDeathSound": "elsewhere", "isSensitiveToWater": "engine", "isOnFire": "elsewhere", "createNavigation": "engine",
+            "getWalkTargetValue": "ported", "getBreedOffspring": "engine", "isFood": "engine", "mobInteract": "ported",
+            "getLeashOffset": "client", "finalizeSpawn": "ported", "spawnJockey": "ported",
+        },
+    },
     # server/mobs/mob_creaking.cpp: it stands still while a player looks at it, and is after whoever did. One that a creaking
     # heart made (server/blocks/creaking_hearts.cpp) no blow hurts, and it is gone with its heart. It has a Brain.
     "Creaking": {
@@ -1394,11 +1444,11 @@ MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 
                 # SmoothSwimmingMoveControl(mob, maxTurnX, maxTurnY, inWaterSpeedModifier, outsideWaterSpeedModifier,
                 # applyGravity), of a class that makes one; None: MoveControl.
                 "smooth_swim": None}
-WALK_VALUES = ["none", "animal", "mooshroom", "monster", "silverfish", "hoglin"]
+WALK_VALUES = ["none", "animal", "mooshroom", "monster", "silverfish", "hoglin", "strider"]
 FALLS = ["mob", "creeper"]
 NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation",
                "amphibious": "AmphibiousPathNavigation", "frog": "Frog$FrogPathNavigation",
-               "creaking": "Creaking$CreakingPathNavigation"}
+               "creaking": "Creaking$CreakingPathNavigation", "strider": "Strider$StriderPathNavigation"}
 # ...of which an inner class that is not static is handed the mob twice: it is within it.
 INNER_NAVIGATIONS = {"Creaking$CreakingPathNavigation"}
 # What a goal asks of whom it looks at, where its class was made with a selector: a word of the port for the
@@ -1556,6 +1606,10 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     # Game::walk_target_value.)
     if entry.get("walk_value") == "hoglin" and methods.get("getWalkTargetValue", [])[:2] != [
             "if (!HoglinAi.isPosNearNearestRepellent(this, pos)) goto L11;", "return -1.0f;"]:
+        die(f"{where}.walk_value: {entry['class']}.getWalkTargetValue reads {methods.get('getWalkTargetValue')}")
+    # (A strider's: lava ten; else, of one that is in lava, less than anything - Goals::walk_value - and nought.)
+    if entry.get("walk_value") == "strider" and methods.get("getWalkTargetValue", [])[:2] != [
+            "if (!level.getBlockState(pos).getFluidState().is(FluidTags.LAVA)) goto L23;", "return 10.0f;"]:
         die(f"{where}.walk_value: {entry['class']}.getWalkTargetValue reads {methods.get('getWalkTargetValue')}")
     nav = NAVIGATIONS.get(entry.get("nav", ""))
     handed = "this, this, level" if nav in INNER_NAVIGATIONS else "this, level"
@@ -1998,6 +2052,9 @@ inline constexpr unsigned char kFloor[] = {
     if "minecraft:edible_for_sheep" not in block_tags:
         die("the block tag #edible_for_sheep is gone: EatBlockGoal asked it - read it again")
     edible = sorted(block_tags["minecraft:edible_for_sheep"])
+    # Strider.tick asks #strider_warm_blocks of the block it is in and of the one it is on; the port asks for lava (strider_before).
+    if list(block_tags.get("minecraft:strider_warm_blocks", ())) != [block_ids["minecraft:lava"]["protocol_id"]]:
+        die("the block tag #strider_warm_blocks is no longer lava alone: server/mobs/mob_strider.cpp asks world::holds_lava for it")
     holdable = sorted(block_tags["minecraft:enderman_holdable"])
     no_teleport = sorted(block_tags["minecraft:enderman_does_not_teleport_to"])
     shulker_no_teleport = sorted(block_tags["minecraft:shulker_does_not_teleport_to"])
@@ -2107,9 +2164,10 @@ inline constexpr unsigned char kFloor[] = {
     # What a class makes of an item it finds (server/mobs/pickup.cpp): the tag an AbstractSkeleton would rather hold
     # (getPreferredWeaponType), the one it leaves lie (wantsToPickUp) and the one a WitherSkeleton does (canHoldItem).
     picks = {}
-    for tag in ("skeleton_preferred_weapons", "spears", "wither_skeleton_disliked_weapons"):
+    for tag in ("skeleton_preferred_weapons", "spears", "wither_skeleton_disliked_weapons", "camel_husk_food"):
         if not item_tags.get("minecraft:" + tag):
-            die(f"the item tag #{tag} is gone: a skeleton asked it of what it picks up - read AbstractSkeleton and WitherSkeleton again")
+            die(f"the item tag #{tag} is gone: a skeleton asked it of what it picks up, a camel husk of what is in a hand - read "
+                "AbstractSkeleton, WitherSkeleton and CamelHusk again")
         picks[tag] = ", ".join(str(i) for i in sorted(item_tags["minecraft:" + tag]))
 
     # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one,
@@ -2184,10 +2242,12 @@ inline constexpr unsigned char kFloor[] = {
         if cls == "LookAtPlayerGoal":
             # LookAtPlayerGoal(mob, lookAtType, lookDistance, probability = 0.02f, onlyHorizontal = false)
             f[0], f[1], f[2] = params["distance"], params.get("probability", 0.02), float(bool(params.get("horizontal")))
-            if "of" in params:      # (lookAtType: Player.class, but where it is Mob.class)
-                if params["of"] != "Mob":
-                    die(f"{t['name']}: a LookAtPlayerGoal of {params['of']} - goals_idle.cpp knows Player.class and Mob.class")
+            if params.get("of") == "Mob":      # (lookAtType: Player.class, but where it is Mob.class - or one that is a few types)
                 opts.append("kOptMobs")
+            elif "of" in params:
+                type_first, type_count = type_list(of_class(params["of"], t["name"]))
+        if cls == "RandomStrollGoal":
+            n = params.get("interval", 120)     # RandomStrollGoal(mob, speedModifier, interval = DEFAULT_INTERVAL)
         if cls == "WaterAvoidingRandomStrollGoal":
             # WaterAvoidingRandomStrollGoal(mob, speedModifier, probability): PROBABILITY, 0.001f, where it is given none.
             f[0] = params.get("probability", 0.001)
@@ -2406,8 +2466,8 @@ inline constexpr unsigned short kOptIgnoreRaiders = 2048;  // HurtByTargetGoal(t
 // looks over (LookAtPlayerGoal), keeps away over (AvoidEntityGoal) or shoots over (RangedBowAttackGoal), how high
 // it leaps (LeapAtTargetGoal). `items`: what a TemptGoal follows, kItems[items .. items + item_count). `types`:
 // kTypes[types .. types + type_count), the entity types of the class it is after (NearestAttackableTargetGoal),
-// keeps away from (AvoidEntityGoal) or calls to its side (HurtByTargetGoal). `n`: how seldom it looks for a
-// target (randomInterval), the ticks between two shots (attackIntervalMin) - or, of a BreakDoorGoal, the difficulties
+// keeps away from (AvoidEntityGoal), calls to its side (HurtByTargetGoal) or looks at (a LookAtPlayerGoal of no player). `n`: how
+// seldom it looks for a target (randomInterval) or strolls (RandomStrollGoal.interval), the ticks between two shots (attackIntervalMin) - or, of a BreakDoorGoal, the difficulties
 // it breaks a door on, a bit each by Difficulty's id (`f`: the ticks that takes).
 struct GoalRow {
     unsigned char kind, priority, flags, bits;
@@ -2430,6 +2490,7 @@ inline constexpr unsigned char kNavWallClimber = 1;  // WallClimberNavigation: a
 inline constexpr unsigned char kNavAmphibious = 2;   // AmphibiousPathNavigation: it walks and swims
 inline constexpr unsigned char kNavFrog = 3;         // ...Frog.FrogPathNavigation, with Frog.FrogNodeEvaluator
 inline constexpr unsigned char kNavCreaking = 4;     // Creaking.CreakingPathNavigation: the ground's, with Creaking.HomeNodeEvaluator
+inline constexpr unsigned char kNavStrider = 5;      // Strider.StriderPathNavigation: the ground's, to which lava is ground
 """ + "".join(f"inline constexpr unsigned char kFall{name.capitalize()} = {i};\n" for i, name in enumerate(FALLS)) + """inline constexpr unsigned short kNoSound = 0xFFFF;
 """ + "".join(f"inline constexpr unsigned char kWalkValue{name.capitalize()} = {i};\n" for i, name in enumerate(WALK_VALUES)) + """
 // The mob classes that are ported (gen_mobs.PORTED_MOBS), a bit each in the order they are entered (a new one takes
@@ -2485,6 +2546,8 @@ inline constexpr unsigned short kCreeperIgniters[] = {""" + ", ".join(str(i) for
 inline constexpr unsigned short kSkeletonPreferredWeapons[] = {""" + picks["skeleton_preferred_weapons"] + """};
 inline constexpr unsigned short kSpears[] = {""" + picks["spears"] + """};
 inline constexpr unsigned short kWitherSkeletonDislikedWeapons[] = {""" + picks["wither_skeleton_disliked_weapons"] + """};
+// CAMEL_HUSK_FOOD: CamelHusk.isFood, of a type that has no row of its own here.
+inline constexpr unsigned short kCamelHuskFood[] = {""" + picks["camel_husk_food"] + """};
 // Equippable.canBeEquippedBy of the items that say whom they fit (world::item_flag::kEquipRestricted; every other fits
 // everybody): the entity types kTypes[first .. first + count), by item id.
 struct Wearers {

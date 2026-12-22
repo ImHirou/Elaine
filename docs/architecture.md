@@ -404,10 +404,10 @@ minecarts - the tag counts for an operator only: whoever else gets a falling blo
 their wire bytes (an id of a registry or of an enum, decoded and held to its range when the stack was made), so a value
 is one varint. The same is done for a young one an egg makes of a mob of its kind (`egg_on_mob`), after what
 `getBreedOffspring` gave it. The other direction - `Entity.get` of these components, which `copyFrom` asks when
-an entity becomes a stack (a bucket of a fish, an axolotl) - has no path here: `Mob.getPickResult` gives a bare
-egg. `MinecartItem` does as an egg does (`Game::put_cart`: a hand's, a dispenser's). `MobBucketItem`, `ArmorStandItem`,
-`BoatItem`, `HangingEntityItem`, `CushionItem` and a
-dispensed boat call `applyComponentsFromItemStack` too, and none of them makes its entity here yet, nor does a
+an entity becomes a stack - is `Game::save_to_bucket` for who goes into one (`server/items/mob_buckets.cpp`, which asks
+`take_stack_components` for who comes out); `Mob.getPickResult` gives a bare egg. An armor stand's item goes the egg's way
+(`Game::hatch`), and a boat and a cart take them of their stack, out of a hand or a dispenser (`Game::make_boat`, `Game::put_cart`).
+What calls `applyComponentsFromItemStack` too and makes no entity here yet: a
 lingering potion its cloud (`AreaEffectCloud`: the potion's contents and duration scale). An arrow does
 (`AbstractArrow`'s constructor, of the stack it is picked up as: `Game::name_after_stack` - a name, custom data; not
 `Projectile`'s `can_break`), and what is thrown takes nothing of its stack.
@@ -1774,7 +1774,9 @@ mobs come by themselves that far, and the ticks of blocks, the random ones too
 (`Dimension::ticks_at_random`), a chunk further.
 `Chunk::sim_refs` and `block_refs` count the players that cover a chunk, and are changed when
 a player crosses into another chunk, joins or leaves, and when a chunk is adopted
-(`Game::move_simulation`, `simulate_adopted`) - nothing is worked out per tick. Entities do not
+(`Game::move_simulation`, `simulate_adopted`) - nothing is worked out per tick. A ticket - where something came
+through a portal, about a pearl in the air (`Game::place_ticket`) - covers chunks as a player does; its random
+ticks end where its entities' do, whatever the views are (`Chunk::random_refs`). Entities do not
 follow it yet: they tick wherever their chunk ticks (see "Physics"), where vanilla's stop a
 chunk short of the scheduled ticks - `Chunk::sim_refs` is what its `inEntityTickingRange` would
 read here.
@@ -2307,7 +2309,7 @@ tick queue under load and the random pass belong with the first claim that any o
 
 ### What is not there
 
-- **Of the fluids.** Ice does not melt by itself (frosted ice does: `server/blocks/ice.cpp`). A block of an imported world that holds water and is of a class that is not ported (a
+- **Of the fluids.** A block of an imported world that holds water and is of a class that is not ported (a
   ladder, leaves, a candle) neither takes water nor gives any. Fire: lava's random tick sets fire to what burns around it, and there is no fire - a
   gap with a name (`RANDOM_TICK_GAPS`), so lava lights no block (what falls into it burns: see "Physics"). A block of an imported world that is not placeable here and
   gives way to water (a lever, a rail) goes without a drop: what a block drops is known for
@@ -2326,8 +2328,6 @@ tick queue under load and the random pass belong with the first claim that any o
   the signal is a block
   of redstone's and nothing else's; and in a packet that names several blocks of one section -
   both halves of a door - the order is this server's, where vanilla's is a hash set's.
-- **Ice** does not melt beside a light (`IceBlock.randomTick`: `gen_game.RANDOM_TICK_GAPS`). (What falls and what
-  freezes is `server/precipitation.cpp`, lightning `server/lightning.cpp`.)
 - **Game rules.** `random-tick-speed` and `advance-time` are settings of the server; blocks and
   entities always drop.
 - **Comparators** (`updateNeighbourForOutputSignal`) and redstone wire's shape updates at a
@@ -2672,9 +2672,9 @@ latter, and one cache miss an item was two thirds of the pass.
 ### Compared with vanilla, and what is not there
 
 - In a fluid: a mob without a mind sinks. On a vanilla server most of them float - a `FloatGoal`, which is a
-  jump as chance has it, so a mind - and here they walk on the bottom. The strider, which walks on lava, and the turtle, whose `MoveControl`
-  gives it a speed of its own in water and out of it (a turtle cannot be made to stand still
-  on a vanilla server, so there is nothing to record), are among those that are not moved.
+  jump as chance has it, so a mind - and here they walk on the bottom. The turtle, whose `MoveControl`
+  gives it a speed of its own in water and out of it (it cannot be made to stand still
+  on a vanilla server, so there is nothing to record), is among those that are not moved.
   What is heard: the splash of what goes into water,
   the hiss of a fire going out, an item burning up in lava - each compared with vanilla's
   (`block_probe.py`, `afloat`). A player's splash and strokes are as loud as the velocity of its own body here
@@ -3424,9 +3424,9 @@ clicks, and then the arrow is heard.
 
 An ender pearl takes its owner to where the pearl was at the *start* of the tick it landed in
 (`oldPosition`), which is the side of the wall it came from. It is kept in its owner's file, not
-in a chunk: vanilla gives a pearl a chunk ticket so that it lands while its thrower is far away,
-and takes it out of the world with the player who leaves - the second is done, the first is not
-(a pearl in a chunk that does not tick waits, like everything here).
+in a chunk: it leaves the world with the player who leaves, and is in the air again when that one is
+back. While its thrower is on the server it holds the chunk it is in and two about it
+(`Game::hold_pearl`, `ThrownEnderpearl.tick`), so that it lands however far away that one is.
 
 ### A chick
 
