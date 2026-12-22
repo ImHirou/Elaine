@@ -4,6 +4,8 @@
 // server/mobs/behaviors_jump.cpp.
 //   JumpCandidates   LongJumpToRandomPos.jumpCandidates - every block of a box about the mob, each by its weight - and
 //                    WeightedRandom.getRandomItem, which takes one of them
+//   PreferredJumps   LongJumpToPreferredBlock.getJumpCandidate - which of them is asked about next by who wants to land
+//                    on some blocks before any other
 //   jump_vector      LongJumpUtil.calculateJumpVectorForAngle, isClearTransition
 #pragma once
 
@@ -11,6 +13,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 #include "proto/entity_codec.hpp"
 #include "world/collide.hpp"
@@ -128,5 +131,26 @@ bool jump_vector(const double from[3], const double to[3], float max_velocity, i
     out[2] = v0_r * sin_plane * 0.949999988079071;
     return true;
 }
+
+// LongJumpToPreferredBlock.getJumpCandidate, of one that wants what it prefers (currentlyWantingPreferredOnes): drawn as
+// any candidate is, one after another, until one of them is preferred. The others are put aside
+// (notPrefferedJumpCandidates), and when there is none left to draw the first of those is what it is offered - and the
+// last thing: who looks through the candidates stops where jumpCandidates is empty (pickCandidate), so the second put
+// aside is never asked for, and is not kept here. False: nothing.
+struct PreferredJumps {
+    proto::BlockPos aside{};
+    bool has_aside = false;
+    // `next_int`: u32(u32 bound). `preferred(pos)`: is the block below it one of those.
+    template <class NextInt, class Preferred>
+    bool next(JumpCandidates& left, NextInt&& next_int, Preferred&& preferred, proto::BlockPos& pos) {
+        while (!left.empty()) {
+            pos = left.take(next_int);
+            if (preferred(pos)) return true;
+            if (!has_aside) aside = pos, has_aside = true;
+        }
+        pos = aside;
+        return std::exchange(has_aside, false);
+    }
+};
 
 }  // namespace ai

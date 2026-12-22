@@ -41,7 +41,16 @@ struct Walker {
     i32 max_fall;                 // Mob.getMaxFallDistance(): its health, its target and the difficulty are in it
     const float* malus;           // Mob.getPathfindingMalus by PathType: a row of gen::mobs::kMalus, or the mind's own
     world::Who who;               // who it is to a collision shape that asks (CollisionContext.of(mob))
+    // ---- of what walks and swims (AmphibiousNodeEvaluator; its malus is swimming_malus's)
+    bool amphibious = false;
+    bool shallow = false;  // prefersShallowSwimming: water ten blocks and more below the sea's level costs one more
+    bool frog = false;     // Frog.FrogNodeEvaluator: a cell over a lily pad or a big dripleaf is open
+    i32 sea_level = 0;     // Level.getSeaLevel(), of what is `shallow`
 };
+// AmphibiousNodeEvaluator.prepare: what a path type costs such a mob for the length of a search - water nothing, a
+// place to walk six, one beside water four - and else what it costs it anyway. (done() gives back the last two:
+// water costs it nothing from its first search on - Nav::water_free.)
+void swimming_malus(const float* own, float out[path::kTypeCount]);
 
 // What PathFinder.findPath is asked, and what its PathFinder was made with.
 struct PathAsk {
@@ -204,7 +213,8 @@ struct Search {
     i32 width, height;  // NodeEvaluator.entityWidth (and Depth), entityHeight: floor(size + 1) cells
     i8 on_rail = -1;    // is the mob on a rail? Not asked yet: below nought
 };
-// WalkNodeEvaluator.getStart, getNeighbors (walk_nodes.cpp). `out`: room for 32, as PathFinder has.
+// WalkNodeEvaluator.getStart, getNeighbors (walk_nodes.cpp) - and AmphibiousNodeEvaluator's, of a walker that is
+// one. `out`: room for 32, as PathFinder has.
 u32 walk_start(Search& q);
 u32 walk_neighbors(Search& q, u32 node, u32* out);
 

@@ -358,11 +358,14 @@ u32 Tracker::non_default(u32 e) const {
             if (c->bits & (cold::kNoAi | cold::kLeftHanded)) mask |= bit_of(ed::mob::kMobFlags);
             if (c->monster) mask |= monster_data(s_.type[e], c->monster);
             if (UNLIKELY(c->carried != 0)) mask |= bit_of(ed::enderman::kCarryState);
+            if (UNLIKELY(c->tongue_target != 0)) mask |= bit_of(ed::frog::kTongueTarget);
             // AgeableMob.DATA_BABY_ID and AGE_LOCKED, and what a farm animal is one of where that is not what its
             // kind is made as (a variant, a sound variant, a sheep's wool).
             if (entity_type::kInfo[s_.type[e]].ageable) {
                 if (c->age < 0) mask |= bit_of(ed::ageable_mob::kBaby);
                 if (c->bits & cold::kAgeLocked) mask |= bit_of(ed::ageable_mob::kAgeLocked);
+            } else if (UNLIKELY(c->age < 0 && s_.type[e] == entity_type::kFrog)) {
+                mask |= bit_of(ed::ageable_mob::kBaby);
             }
             if (c->variant | c->sound | c->wool) {
                 const Variants v = variants_of(s_.type[e]);
@@ -545,6 +548,10 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 if (mask & bit_of(ed::ageable_mob::kBaby)) p = cb::put_entity_bool(p, ed::ageable_mob::kBaby, c->age < 0);
                 if (mask & bit_of(ed::ageable_mob::kAgeLocked))
                     p = cb::put_entity_bool(p, ed::ageable_mob::kAgeLocked, (c->bits & cold::kAgeLocked) != 0);
+            } else if (UNLIKELY(mask & bit_of(ed::ageable_mob::kBaby)) && s_.type[e] == entity_type::kFrog) {
+                // (A frog is never young - canBeABaby -, but it has the value, which AgeableMob.setAge sets by its age
+                // alone: Game::finalize_animal.)
+                p = cb::put_entity_bool(p, ed::ageable_mob::kBaby, c->age < 0);
             }
             if (const Variants v = variants_of(s_.type[e]); v.data != kNoData) {
                 if (mask & bit_of(v.data))
@@ -588,6 +595,11 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 if (mask & bit_of(ed::goat::kHasRightHorn))
                     p = cb::put_entity_bool(p, ed::goat::kHasRightHorn, !(c->state & goat::kNoRightHorn));
             }
+            // What a frog's tongue is out for (OPTIONAL_UNSIGNED_INT: "VarInt.write(output, value.orElse(-1) + 1)"): an
+            // entity's id and one, 0 for nothing.
+            if ((mask & bit_of(ed::frog::kTongueTarget)) && s_.type[e] == entity_type::kFrog)
+                p = cb::put_entity_varint(p, ed::frog::kTongueTarget, ed::serializer::kOptionalUnsignedInt,
+                                          c->tongue_target != 0 ? static_cast<u32>(c->tongue_target) + 1 : 0);
             return p;
         }
     }

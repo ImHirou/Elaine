@@ -264,7 +264,8 @@ ai::NavEnv Game::nav_env() {
             static_cast<i64>(time_),
             (debug_enabled_ >> gen::debug_subscription::kEntityPaths & 1) != 0,
             [](void* game, BlockPos pos) { return static_cast<const Game*>(game)->sees_sky(pos); },
-            this};
+            this,
+            sea_level_};
 }
 
 // The body a living entity is now, to the physics and to its mind: its type's - a Kind that was made once - or,
@@ -352,11 +353,24 @@ void Game::think(MobTick& t) {
     if (UNLIKELY(t.type.classes & mobs::kClassZombifiedPiglin)) zombified_piglin_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassVindicator)) vindicator_step(t);  // (mob_vindicator.cpp)
     if (UNLIKELY(t.type.classes & mobs::kClassCamel)) camel_gets_up_to_go(t);  // Camel.CamelMoveControl
-    ai::move_control(m, t.self, world_);
+    if (UNLIKELY(t.type.smooth.max_turn_y != 0)) {
+        // SmoothSwimmingMoveControl.tick: "if (applyGravity && mob.isInWater())
+        // mob.setDeltaMovement(mob.getDeltaMovement().add(0.0, 0.005, 0.0))", whatever it wants.
+        if (t.type.smooth.gravity && t.self.in_water) {
+            ents_.vx[t.row] = ents_.vx[t.row] + 0.0;
+            ents_.vy[t.row] = ents_.vy[t.row] + gp::kEntity[m.type].control_in_water;
+            ents_.vz[t.row] = ents_.vz[t.row] + 0.0;
+        }
+        ai::smooth_swim_control(m, t.self, t.type.smooth);
+    } else {
+        ai::move_control(m, t.self, world_);
+    }
     if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
-    else
-        ai::look_control(m, t.self);
+    else                  // (Frog.FrogLookControl.resetXRotOnTick: "getTongueTarget().isEmpty()")
+        ai::look_control(m, t.self,
+                         UNLIKELY(t.type.classes & mobs::kClassFrog) && ents_.tongue_target(t.row) != 0 &&
+                             ents_.by_net_id(ents_.tongue_target(t.row)) != kNone);
     ai::jump_control(m);
     // ...and what a polar bear's tick does behind the rest of it: its warning's count, its anger (mob_polar_bear.cpp).
     if (UNLIKELY(t.type.classes & mobs::kClassPolarBear)) polar_bear_step(t);
@@ -414,7 +428,7 @@ bool Game::think_at_rest(u32 slot) {
     if (UNLIKELY(ents_.vx[t.row] != vel[0] || ents_.vy[t.row] != vel[1] || ents_.vz[t.row] != vel[2])) wake(slot);
     // (...or its class counts something down that is shown: that is its tick's, behind the move. Or something
     // woke it while it thought - a blow that threw it back.)
-    bool wakes = m.steer.moves() || m.steer.jumping || m.steer.no_jump_delay != 0 || m.move_op != ai::kMoveWait ||
+    bool wakes = m.steer.moves() || m.steer.jumping || m.steer.no_jump_delay != 0 || !ai::move_control_idle(m, t.type.smooth) ||
                  std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw) || (m.bits & ai::kOwnStep) || !movers_[slot].asleep;
     const bool shulker = UNLIKELY(t.type.classes & mobs::kClassShulker);
     if (!wakes && !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)

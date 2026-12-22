@@ -8,6 +8,11 @@
 // decides which node a key stands for when two ways meet in it (getNodeAndUpdateCostToMax keeps the higher
 // malus, getBlockedNode and getClosedNode write over a node whoever holds it). A node is referred to by
 // its index: making another may move the records.
+//
+// AmphibiousNodeEvaluator, which extends it, is this one with a flag (Walker::amphibious): a cell of water is a
+// node like one it walks on, the cells right over and right below are neighbours where they are water, and a
+// cell of water beside a solid block is WATER_BORDER. A frog's own class of it (Walker::frog) is two lines more.
+#include <algorithm>
 #include <bit>
 #include <cmath>
 
@@ -21,11 +26,28 @@ using world::BlockState;
 
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }  // Mth.floor
 
-// Direction.Plane.HORIZONTAL in its order - north, east, south, west - and the one clockwise of each is the next.
-constexpr i32 kStepX[4] = {0, 1, 0, -1};
-constexpr i32 kStepZ[4] = {-1, 0, 1, 0};
+// Direction.Plane.HORIZONTAL in its order - north, east, south, west - and the one clockwise of each is the next;
+// then up and down, which step no way about.
+constexpr i32 kStepX[5] = {0, 1, 0, -1, 0};
+constexpr i32 kStepZ[5] = {-1, 0, 1, 0, 0};
+constexpr u32 kVertical = 4;
 
 ALWAYS_INLINE float malus_of(const Search& q, PathType t) { return q.who.malus[t]; }
+
+// getPathType(context, x, y, z), the evaluator's own: WalkNodeEvaluator's is getPathTypeStatic. The amphibious one's:
+// a block of water is WATER, whatever is around it to a walker, but WATER_BORDER where one of the six beside it is
+// BLOCKED - and before that a frog's: what lies over a block of #frog_prefer_jump_to is OPEN.
+PathType amphibious_type(Search& q, i32 x, i32 y, i32 z) {
+    if (q.who.frog && (path::kWalk[q.cells.block(x, y - 1, z)] & path::kWalkFrogPreferJumpTo)) return path::kOpen;
+    if (state_type(q.cells.block(x, y, z)) != path::kWater) return cell_type(q.cells, x, y, z);
+    constexpr i32 kBeside[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};  // Direction.values()
+    for (const auto& d : kBeside)
+        if (state_type(q.cells.block(x + d[0], y + d[1], z + d[2])) == path::kBlocked) return path::kWaterBorder;
+    return path::kWater;
+}
+ALWAYS_INLINE PathType own_type(Search& q, i32 x, i32 y, i32 z) {
+    return UNLIKELY(q.who.amphibious) ? amphibious_type(q, x, y, z) : cell_type(q.cells, x, y, z);
+}
 
 // WalkNodeEvaluator.getPathTypeWithinMobBB: the types of the cells the mob's box fills at (x, y, z), as a
 // set - a bit a type. A door that it opens is a way, an open one that it may not pass a wall, and a rail
@@ -35,14 +57,13 @@ u32 types_within_box(Search& q, i32 x, i32 y, i32 z) {
     for (i32 dx = 0; dx < q.width; ++dx) {
         for (i32 dy = 0; dy < q.height; ++dy) {
             for (i32 dz = 0; dz < q.width; ++dz) {
-                PathType t = cell_type(q.cells, x + dx, y + dy, z + dz);
+                PathType t = own_type(q, x + dx, y + dy, z + dz);
                 if (t == path::kDoorWoodClosed && q.who.can_open_doors && q.who.can_pass_doors) t = path::kWalkableDoor;
                 if (t == path::kDoorOpen && !q.who.can_pass_doors) t = path::kBlocked;
                 if (t == path::kRail) {
                     if (q.on_rail < 0) {
                         const i32 mx = floor_i(q.who.x), my = floor_i(q.who.y), mz = floor_i(q.who.z);  // blockPosition()
-                        q.on_rail =
-                            cell_type(q.cells, mx, my, mz) == path::kRail || cell_type(q.cells, mx, my - 1, mz) == path::kRail;
+                        q.on_rail = own_type(q, mx, my, mz) == path::kRail || own_type(q, mx, my - 1, mz) == path::kRail;
                     }
                     if (!q.on_rail) t = path::kUnpassableRail;
                 }
@@ -68,7 +89,7 @@ PathType box_type(Search& q, i32 x, i32 y, i32 z) {
         if (malus < 0.0f) return t;
         if (malus >= highest_malus) highest_malus = malus, highest = t;
     }
-    const PathType own = cell_type(q.cells, x, y, z);
+    const PathType own = own_type(q, x, y, z);
     if (q.width > 1) {
         // What is more than a cell wide stands in danger with a part of itself only: that costs less.
         const bool own_cheaper = malus_of(q, own) < highest_malus;
@@ -87,9 +108,9 @@ ALWAYS_INLINE PathType cached_type(Search& q, i32 x, i32 y, i32 z) {
 }
 
 // WalkNodeEvaluator.getFloorLevel(pos): what one stands on in the cell - the top of the collision shape
-// below, as nobody in particular meets it; the middle of a cell of water, to what floats.
+// below, as nobody in particular meets it; the middle of a cell of water, to what floats or swims.
 double floor_level(Search& q, i32 x, i32 y, i32 z) {
-    if (q.who.can_float && world::holds_water(q.cells.block(x, y, z))) return static_cast<double>(y) + 0.5;
+    if ((q.who.can_float || q.who.amphibious) && world::holds_water(q.cells.block(x, y, z))) return static_cast<double>(y) + 0.5;
     const BlockState below = q.cells.block(x, y - 1, z);
     const u32 f = path::kFloor[below];
     if (LIKELY(f != path::kFloorAsk)) return static_cast<double>(y - 1) + path::kFloorTops[f];
@@ -217,12 +238,12 @@ u32 accepted_node(Search& q, i32 x, i32 y, i32 z, i32 jump_size, double node_hei
     if (partial_collision(current_type) && best != kNoNode && q.scratch.nodes[best].malus >= 0.0f &&
         !reaches_without_collision(q, best))
         best = kNoNode;
-    if (type == path::kWalkable) return best;
+    if (type == path::kWalkable || (q.who.amphibious && type == path::kWater)) return best;
     if ((best == kNoNode || q.scratch.nodes[best].malus < 0.0f) && jump_size > 0 &&
         (type != path::kFence || q.who.can_walk_over_fences) && type != path::kUnpassableRail && type != path::kTrapdoor &&
         type != path::kPowderSnow) {
         best = jump_on(q, x, y, z, jump_size, node_height, dir, current_type);
-    } else if (type == path::kWater && !q.who.can_float) {
+    } else if (type == path::kWater && !q.who.can_float) {  // (what swims has been answered above)
         best = first_non_water_below(q, x, y, z, best);
     } else if (type == path::kOpen) {
         best = first_ground_below(q, x, y, z);
@@ -275,6 +296,12 @@ u32 start_node(Search& q, i32 x, i32 y, i32 z) {
 // place to start from, one of the corners of its box that is.
 u32 walk_start(Search& q) {
     const Walker& mob = q.who;
+    // AmphibiousNodeEvaluator.getStart: "if (!mob.isInWater()) return super.getStart(); return getStartNode(new
+    // BlockPos(Mth.floor(box.minX), Mth.floor(box.minY + 0.5), Mth.floor(box.minZ)))" - a frog's: of "box.minY".
+    if (mob.amphibious && mob.in_floatable_fluid) {
+        const double low = mob.frog ? mob.box.min[1] : mob.box.min[1] + 0.5;
+        return start_node(q, floor_i(mob.box.min[0]), floor_i(low), floor_i(mob.box.min[2]));
+    }
     const i32 bx = floor_i(mob.x), bz = floor_i(mob.z);
     i32 start_y = floor_i(mob.y);  // getBlockY()
     BlockState state = q.cells.block(bx, start_y, bz);
@@ -332,7 +359,28 @@ u32 walk_neighbors(Search& q, u32 current, u32* out) {
                                            jump_size, height, dir, type);
         if (diagonal_valid(q, diagonal)) out[count++] = diagonal;
     }
+    if (LIKELY(!q.who.amphibious)) return count;
+    // AmphibiousNodeEvaluator.getNeighbors, behind super's: the cells right over and right below, both looked at
+    // before either is taken - up, then down - and taken where they are water (isVerticalNeighborValid).
+    const u32 up = accepted_node(q, pos.x, pos.y + 1, pos.z, std::max(0, jump_size - 1), height, kVertical, type);
+    const u32 down = accepted_node(q, pos.x, pos.y - 1, pos.z, jump_size, height, kVertical, type);
+    if (neighbor_valid(q, up, current) && q.scratch.nodes[up].type == path::kWater) out[count++] = up;
+    if (neighbor_valid(q, down, current) && q.scratch.nodes[down].type == path::kWater && type != path::kTrapdoor)
+        out[count++] = down;
+    // "if (neighbor.type == WATER && prefersShallowSwimming && neighbor.y < level.getSeaLevel() - 10) neighbor.costMalus++"
+    // - once more with every node it is a neighbour of.
+    if (q.who.shallow) {
+        for (u32 i = 0; i < count; ++i) {
+            Node& n = q.scratch.nodes[out[i]];
+            if (n.type == path::kWater && n.y < q.who.sea_level - 10) n.malus = n.malus + 1.0f;
+        }
+    }
     return count;
 }
 
 }  // namespace ai::detail
+
+void ai::swimming_malus(const float* own, float out[path::kTypeCount]) {
+    std::copy_n(own, path::kTypeCount, out);
+    out[path::kWater] = 0.0f, out[path::kWalkable] = 6.0f, out[path::kWaterBorder] = 4.0f;
+}

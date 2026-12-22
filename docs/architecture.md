@@ -664,9 +664,12 @@ measurement can show, and none that it can rule out.
 - What nobody writes: the modifiers of what is worn and held by itself (the
   `attribute_modifiers` component is not read: a pickaxe's attack speed, a helmet's armor - what
   the stack's *enchantments* give is written, "Mining"),
-  what a zombie, a horse or a slime draws or sets for
-  itself (`Zombie.handleAttributes`, `AbstractHorse.randomizeAttributes`,
-  `AbstractCubeMob.setSize`), a baby's speed. (The frost of powder snow on the speed is written:
+  what a zombie or a horse draws for
+  itself (`Zombie.handleAttributes`, `AbstractHorse.randomizeAttributes`), what the size of a slime, a
+  magma cube or a sulfur cube sets (`AbstractCubeMob.setSize`: its `Size` is not kept, every one is of size
+  one, and the table says what that is made with - one health, a sulfur cube four:
+  `gen_attributes.SMALLEST_CUBE`), a baby's speed. (The
+  frost of powder snow on the speed is written:
   `Game::frost_speed`. And `oxygen_bonus` is asked for when something's eyes are under water and
   it cannot breathe there - `LivingEntity.decreaseAirSupply` - which makes the instance, here as
   there: "Health and damage".)
@@ -2676,7 +2679,7 @@ it expects, never for a number of ticks.
 What a mob's attack would be (nothing here attacks but players: "Combat"); damage that scales with
 the difficulty (it counts as on normal) and the game rules (vanilla's defaults: an inventory drops,
 everything that can hurt does); a mob's own `drop_chances` and `DeathLootTable`, and what
-nothing keeps of a mob that a table asks for - a slime's size, a sheep's colour, a frog's kind, a
+nothing keeps of a mob that a table asks for - a slime's size, a sheep's colour, a
 rider, a raid's captain - which is as the mob is made; who lit a
 TNT; fire as a block, lightning, the world border, a wither's or a warden's own; statistics and advancements.
 

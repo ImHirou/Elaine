@@ -12,8 +12,8 @@
 // The behaviours are server/mobs/behaviors_*.cpp, and a mob class's own - with its updateActivity - its mob's file.
 //
 // What is NOT here:
-//   * a memory of what is no entity, place, list of places or number (a single GlobalPos, a set of block positions, a
-//     UUID): the brains that are built keep none;
+//   * a memory of what is no entity, place, list of places or number (a single GlobalPos, a set of block positions): the
+//     brains that are built keep none (a List of UUIDs is kept as the entities they are of: ai::HandleList);
 //   * a description of a DamageSource nothing alive is behind: vanilla's is Object.toString - an address.
 #include <algorithm>
 #include <cmath>
@@ -97,6 +97,11 @@ struct BrainHost {
     bool pre(u32 r) {
         if (gone()) return false;
         if (row(r).pre == mobs::kPreMayMove) return !Behaviors::refuses_to_move(t);  // "Predicate.not(Camel::refuseToMove)"
+        switch (row(r).pre) {
+            case mobs::kPreOnGround: return t.self.on_ground;
+            case mobs::kPreInWater: return t.self.in_water;
+            default: break;
+        }
         const bool baby = Behaviors::is_baby(t.g, t.row);
         return row(r).pre == mobs::kPreBaby ? baby : !baby;
     }
@@ -173,6 +178,8 @@ void Game::brain_tick(MobTick& t) {
         sniffer_step(t);
     else if (t.type.classes & mobs::kClassGoat)
         goat_step(t);
+    else if (t.type.classes & mobs::kClassFrog)
+        frog_step(t);
 }
 
 // Mob.getTargetFromBrain: "getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null)" - a handle, 0 for none.
@@ -351,6 +358,9 @@ void Behaviors::sense(T& t, u32 kind) {
         case mobs::kSensorArmadilloScareDetected: return sense_armadillo_scare(t);
         case mobs::kSensorHoglinSpecificSensor: return sense_hoglins(t);
         case mobs::kSensorNearestItems: return sense_items(t);  // (mob_goat.cpp)
+        case mobs::kSensorFrogAttackables: return sense_frog_attackables(t);
+        case mobs::kSensorFrogTemptations: return sense_tempting(t);  // (#frog_food: what its Animal says is its food)
+        case mobs::kSensorIsInWater: return sense_in_water(t);
         default: return;
     }
 }
@@ -620,6 +630,15 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
                     line += "(" + base::java_double(m->v.place[0]) + ", " + base::java_double(m->v.place[1]) + ", " +
                             base::java_double(m->v.place[2]) + ")";
                     break;
+                case mobs::kValueUuids: {  // (a UUID: the name of the entity it is of, "-" of one that is gone)
+                    line += "[";
+                    for (u32 i = 0; i < m->v.handles.count; ++i) {
+                        if (i) line += ", ";
+                        line += short_of_entity(m->v.handles.items[i]);
+                    }
+                    line += "]";
+                    break;
+                }
                 default: {  // a list: "[" + its entities, joined by "," + "]"
                     line += "[";
                     const ai::EntityList& list = m->v.list;
@@ -728,7 +747,7 @@ bool Game::read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out) {
         const nbt::Tag ttl = kept.type == nbt::kCompound ? kept.get("ttl") : nbt::Tag{};
         SavedMemory saved{static_cast<u8>(memory), 0, ttl.numeric() ? ttl.as_long() : ai::kNeverExpires, {}};
         switch (mobs::kMemoryValue[memory]) {
-            case mobs::kValueUnit:
+            case mobs::kValueUnit:  // (any map is one: MapCodec.unitCodec)
                 if (value.type != nbt::kCompound) continue;
                 break;
             case mobs::kValuePlaces:

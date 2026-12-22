@@ -106,7 +106,8 @@ i32 Game::age_of(u32 row) const {
 }
 
 // AgeableMob.setAge: its age, and whether it is a baby - which whoever sees it is told (DATA_BABY_ID). One below
-// nought that nothing holds back counts up a tick a pass, from its next one on; one above nought counts down.
+// nought that nothing holds back counts up a tick a pass, from its next one on (aiStep: "if (canAgeUp())" - of one that
+// can be a baby: a frog's stays what it is); one above nought counts down.
 // One that is a baby no more is as large as its kind is, where that fits (Entity.refreshDimensions).
 void Game::set_age(u32 row, i32 age) {
     const PoseSize before = size_of_ageable(row);
@@ -115,7 +116,7 @@ void Game::set_age(u32 row, i32 age) {
     c.age = age;
     c.grows_at = entity::kNotGrowing;
     const u64 first = next_pass();
-    if (age < 0 && !(c.bits & entity::cold::kAgeLocked)) {
+    if (age < 0 && !(c.bits & entity::cold::kAgeLocked) && can_be_baby(ents_.type[row])) {
         c.grows_at = first + static_cast<u64>(-static_cast<i64>(age)) - 1;
         growing_.push_back({c.grows_at, ents_.handle(row)});
         std::push_heap(growing_.begin(), growing_.end(), [](const GrowingUp& a, const GrowingUp& b) { return a.at > b.at; });

@@ -5,6 +5,7 @@
 
 #include "ai/control.hpp"
 #include "world/block.hpp"
+#include "world/collide.hpp"
 
 #include PROTO_GEN_BLOCK_DATA_HPP
 
@@ -21,8 +22,11 @@ ALWAYS_INLINE float max_path_length(const Nav& nav, const Self& self) {
     return std::max(self.follow_range, nav.required_path_length);
 }
 
-// GroundPathNavigation.canUpdatePath: on the ground or in a liquid (nothing rides).
-ALWAYS_INLINE bool can_update_path(const Self& self) { return self.on_ground || self.in_water || self.in_lava; }
+// GroundPathNavigation.canUpdatePath: on the ground or in a liquid (nothing rides). AmphibiousPathNavigation's:
+// always.
+ALWAYS_INLINE bool can_update_path(const Nav& nav, const Self& self) {
+    return self.on_ground || self.in_water || self.in_lava || amphibious(nav);
+}
 
 // GroundPathNavigation.getSurfaceY: where it is, to the half block - or, of what floats in water, the first
 // cell over it that holds none (sixteen up at most).
@@ -35,6 +39,12 @@ i32 surface_y(const Nav& nav, const Self& self, const world::Dimension& blocks) 
         if (++steps > 16) return by;
     }
     return surface;
+}
+// getTempMobPos, as high as it is: the ground's at getSurfaceY, AmphibiousPathNavigation's "mob.getY(0.5)" - half
+// way up the mob.
+double temp_mob_y(const Nav& nav, const Self& self, const world::Dimension& blocks) {
+    if (UNLIKELY(amphibious(nav))) return self.y + static_cast<double>(self.height) * 0.5;
+    return static_cast<double>(surface_y(nav, self, blocks));
 }
 
 // Path.getEntityPosAtNode: the node, and half of the cells the mob is wide ("(int) (getBbWidth() + 1) * 0.5").
@@ -88,9 +98,16 @@ void trim_path(Path& p, const world::Dimension& blocks) {
 Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, float max_length) {
     Nav& nav = m.nav;
     if (self.y < static_cast<double>(env.blocks.min_y())) return nullptr;
-    if (!can_update_path(self)) return nullptr;
+    if (!can_update_path(nav, self)) return nullptr;
     if (nav.path && !nav.path->done() && nav.has_target && nav.target == pos) return nav.path;
-    const Walker who = walker_of(self, nav);
+    Walker who = walker_of(self, nav);
+    float swimming[path::kTypeCount];
+    if (UNLIKELY(who.amphibious)) {
+        swimming_malus(self.malus, swimming);
+        who.malus = swimming;
+        who.sea_level = env.sea_level;
+        nav.water_free = true;
+    }
     const PathAsk ask{max_length, reach, nav.max_visited, nav.visited_multiplier};
     PathDebug* debug = env.capture ? new PathDebug : nullptr;
     if (debug) debug->id = env.pool.next_debug_id();
@@ -108,7 +125,7 @@ Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i
 
 // PathNavigation.shouldTargetNextNodeInDirection: near the node it walks to, and that node lying behind
 // the way to the one after it, it goes for the one after.
-bool should_target_next_node(const Nav& nav, const double mob[3]) {
+bool should_target_next_node(const Nav& nav, const Self& self, const NavEnv& env, const double mob[3]) {
     const Path& p = *nav.path;
     if (p.next + 1 >= p.count) return false;
     const PathNode& cur = p.nodes()[p.next];
@@ -116,7 +133,15 @@ bool should_target_next_node(const Nav& nav, const double mob[3]) {
     const double cx = current[0] - mob[0], cy = current[1] - mob[1], cz = current[2] - mob[2];
     const double current_sqr = cx * cx + cy * cy + cz * cz;
     if (!(current_sqr < 2.0 * 2.0)) return false;  // closerThan(currentNode, 2.0)
-    // (canMoveDirectly: never, of a navigation on the ground.)
+    // "if (canMoveDirectly(mobPosition, path.getNextEntityPos(mob))) return true": never, of a navigation on the ground;
+    // AmphibiousPathNavigation: in a liquid, where no block is between the two - PathNavigation.isClearForMovementBetween:
+    // a line from the middle of the mob to half its height over the node.
+    if (UNLIKELY(amphibious(nav)) && (self.in_water || self.in_lava)) {
+        double to[3];
+        entity_pos_at(cur, self, to);
+        to[1] = to[1] + static_cast<double>(self.height) * 0.5;
+        if (!world::clip_hits(env.blocks, mob, to)) return true;
+    }
     const PathNode& nxt = p.nodes()[p.next + 1];
     const double nx = static_cast<double>(nxt.x) + 0.5 - mob[0], ny = static_cast<double>(nxt.y) - mob[1],
                  nz = static_cast<double>(nxt.z) + 0.5 - mob[2];
@@ -171,7 +196,7 @@ void stuck_detection(Mind& m, NavEnv& env, const double mob[3]) {
 // PathNavigation.followThePath
 void follow_the_path(Mind& m, const Self& self, NavEnv& env) {
     Nav& nav = m.nav;
-    const double mob[3] = {self.x, static_cast<double>(surface_y(nav, self, env.blocks)), self.z};  // getTempMobPos
+    const double mob[3] = {self.x, temp_mob_y(nav, self, env.blocks), self.z};  // getTempMobPos
     nav.max_distance_to_waypoint = self.width > 0.75f ? self.width / 2.0f : 0.75f - self.width / 2.0f;
     Path& p = *nav.path;
     const PathNode& node = p.nodes()[p.next];
@@ -180,10 +205,10 @@ void follow_the_path(Mind& m, const Self& self, NavEnv& env) {
     const double zd = std::fabs(self.z - (static_cast<double>(node.z) + 0.5));
     const double most = static_cast<double>(nav.max_distance_to_waypoint);
     const bool close = xd < most && zd < most && yd < 1.0;  // getMaxVerticalDistanceToWaypoint
-    // canCutCorner: not by what burns or pricks, and not through a door.
-    const bool may_cut =
-        node.type != path::kFireInNeighbor && node.type != path::kDamagingInNeighbor && node.type != path::kWalkableDoor;
-    if (close || (may_cut && should_target_next_node(nav, mob))) ++p.next;
+    // canCutCorner: not by what burns or pricks, and not through a door - Frog.FrogPathNavigation's: nor beside water.
+    const bool may_cut = node.type != path::kFireInNeighbor && node.type != path::kDamagingInNeighbor &&
+                         node.type != path::kWalkableDoor && !(node.type == path::kWaterBorder && nav.kind == mobs::kNavFrog);
+    if (close || (may_cut && should_target_next_node(nav, self, env, mob))) ++p.next;
     stuck_detection(m, env, mob);
 }
 
@@ -203,6 +228,10 @@ Walker walker_of(const Self& self, const Nav& nav) {
     w.max_fall = self.max_fall;
     w.malus = self.search_malus ? self.search_malus : self.malus;
     w.who = self.who;
+    // createPathFinder: AmphibiousPathNavigation's "new AmphibiousNodeEvaluator(false)", Frog.FrogPathNavigation's
+    // "new Frog.FrogNodeEvaluator(true)" (whose malus is a search's own: create_path).
+    w.amphibious = amphibious(nav);
+    w.shallow = w.frog = nav.kind == mobs::kNavFrog;
     return w;
 }
 
@@ -215,6 +244,8 @@ void nav_update_max_visited(Nav& nav, const Self& self) {
 Path* nav_create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach) {
     // WallClimberNavigation.createPath: "this.pathToPosition = pos", whatever becomes of the search.
     if (UNLIKELY(m.nav.kind == mobs::kNavWallClimber)) m.nav.path_to = pos, m.nav.has_path_to = true;
+    // (PathNavigation.createPath, which AmphibiousPathNavigation has: no question about the chunk, no surface.)
+    if (UNLIKELY(amphibious(m.nav))) return create_path(m, self, env, pos, reach, max_path_length(m.nav, self));
     if (!env.blocks.find(pos.x >> 4, pos.z >> 4)) return nullptr;  // getChunkNow
     if (!m.nav.below_surface) pos = surface_position(env.blocks, pos);
     return create_path(m, self, env, pos, reach, max_path_length(m.nav, self));
@@ -257,7 +288,7 @@ bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double spee
     if (nav.path->count == 0) return false;
     nav.speed_modifier = speed_modifier;
     nav.last_stuck_check = nav.tick;
-    nav.last_stuck_pos[0] = self.x, nav.last_stuck_pos[1] = static_cast<double>(surface_y(nav, self, env.blocks));
+    nav.last_stuck_pos[0] = self.x, nav.last_stuck_pos[1] = temp_mob_y(nav, self, env.blocks);
     nav.last_stuck_pos[2] = self.z;
     return true;
 }
@@ -273,7 +304,7 @@ bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos 
 
 void nav_recompute(Mind& m, const Self& self, NavEnv& env) {
     Nav& nav = m.nav;
-    if (env.game_time - nav.time_last_recompute > 20 && can_update_path(self)) {
+    if (env.game_time - nav.time_last_recompute > 20 && can_update_path(nav, self)) {
         if (!nav.has_target) return;
         nav_stop(nav, env.pool);  // "this.path = null"
         nav.path = nav_create_path(m, self, env, nav.target, nav.reach);
@@ -319,20 +350,21 @@ void nav_tick(Mind& m, const Self& self, NavEnv& env) {
     ++nav.tick;
     if (UNLIKELY(nav.delayed_recompute)) nav_recompute(m, self, env);
     if (nav.done()) return;
-    if (can_update_path(self)) {
+    if (can_update_path(nav, self)) {
         follow_the_path(m, self, env);
     } else {
         // In the air: a node it is falling past, in its column and below it, is passed.
         double at[3];
         entity_pos_at(nav.path->nodes()[nav.path->next], self, at);
-        const double y = static_cast<double>(surface_y(nav, self, env.blocks));
+        const double y = temp_mob_y(nav, self, env.blocks);
         if (y > at[1] && !self.on_ground && floor_i(self.x) == floor_i(at[0]) && floor_i(self.z) == floor_i(at[2]))
             ++nav.path->next;
     }
     if (nav.done()) return;
     double at[3];
     entity_pos_at(nav.path->nodes()[nav.path->next], self, at);
-    // getGroundY: the floor of the cell it walks to, where there is one.
+    // getGroundY: the floor of the cell it walks to, where there is one - AmphibiousPathNavigation's: "target.y".
+    if (UNLIKELY(amphibious(nav))) return set_wanted_position(m, at[0], at[1], at[2], nav.speed_modifier);
     const i32 bx = floor_i(at[0]), by = floor_i(at[1]), bz = floor_i(at[2]);
     const double ground = world::is_air(env.blocks.block(bx, by - 1, bz)) ? at[1] : floor_level(env.blocks, bx, by, bz);
     set_wanted_position(m, at[0], ground, at[2], nav.speed_modifier);
@@ -340,6 +372,10 @@ void nav_tick(Mind& m, const Self& self, NavEnv& env) {
 
 bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos) {
     return (proto::gen::state::kFaceFull[blocks.block(pos.x, pos.y - 1, pos.z)] & proto::gen::state::kSolidRender) != 0;
+}
+bool nav_stable_destination(const Nav& nav, const world::Dimension& blocks, proto::BlockPos pos) {
+    if (UNLIKELY(amphibious(nav))) return !world::is_air(blocks.block(pos.x, pos.y - 1, pos.z));
+    return nav_stable_destination(blocks, pos);
 }
 
 }  // namespace ai

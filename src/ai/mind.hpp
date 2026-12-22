@@ -46,7 +46,7 @@ struct Place {
 // MoveControl.Operation
 inline constexpr u8 kMoveWait = 0, kMoveTo = 1, kMoveStrafe = 2, kMoveJumping = 3;
 
-// PathNavigation: what of it is a mob's own. A kind is a byte (gen::mobs::kNav*); the ground kind is built.
+// PathNavigation: what of it is a mob's own. A kind is a byte (gen::mobs::kNav*).
 struct Nav {
     // ---- what a tick with no path reads and writes
     Path* path = nullptr;  // the path it follows; its own, given back when dropped (PathPool)
@@ -58,8 +58,11 @@ struct Nav {
     bool can_float = false, can_open_doors = false, can_pass_doors = true, can_walk_over_fences = false;
     bool below_surface = false;  // canPathToTargetsBelowSurface
     bool avoid_sun = false;      // GroundPathNavigation.avoidSun: a path ends where the sky is over it (RestrictSunGoal)
-    u8 kind = 0;                 // gen::mobs::kNav*: the ground's, or a wall climber's
+    u8 kind = 0;                 // gen::mobs::kNav*: the ground's, a wall climber's, what walks and swims, a frog's
     bool has_path_to = false;    // WallClimberNavigation.pathToPosition is there: where it goes on to once its path is done
+    // It walks and swims, and has searched: water costs it nothing from then on, whatever its type's malus says
+    // (AmphibiousNodeEvaluator.prepare sets it, and done() gives back the other two alone).
+    bool water_free = false;
     // ---- following one
     double speed_modifier = 0;
     i32 last_stuck_check = 0;              // lastStuckCheck

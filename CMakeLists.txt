@@ -276,6 +276,8 @@ set(MC_GAME_SOURCES
   src/server/mobs/behaviors_fight.cpp
   src/server/mobs/behaviors_away.cpp
   src/server/mobs/behaviors_jump.cpp
+  src/server/mobs/behaviors_water.cpp
+  src/server/mobs/mob_frog.cpp
   src/server/mobs/mob_monsters.cpp
   src/server/mobs/mob_mites.cpp
   src/server/mobs/reinforcements.cpp
@@ -494,6 +496,8 @@ if(MC_TESTS)
       tests/unit/steps_test.cpp
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
+      tests/unit/amphibious_test.cpp
+      tests/unit/frog_test.cpp
       tests/unit/enchanting_test.cpp
       tests/unit/mind_test.cpp
       tests/unit/brain_test.cpp

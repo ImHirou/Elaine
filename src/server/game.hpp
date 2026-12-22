@@ -1099,6 +1099,10 @@ class Game {
     void goat_eats(u32 row);
     void write_goat_tag(u32 row, nbt::Writer& w, bool all) const;
     void set_head_yaw(u32 row, float yaw);
+    // The frog (server/mobs/mob_frog.cpp).
+    void frog_step(MobTick& t);
+    void frog_memories(u32 row);
+    bool frog_eats(u32 row) const;
     ai::Mind* mind_of(u32 slot) const { return slot < mind_of_slot_.size() ? mind_of_slot_[slot] : nullptr; }
     void make_mind(u32 slot);
     void end_mind(u32 slot);

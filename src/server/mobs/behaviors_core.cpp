@@ -558,6 +558,23 @@ const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds] = {
     /* kBehaviorPrepareRamNearestTarget */
     {nullptr, Behaviors::prepare_ram_start, Behaviors::prepare_ram_can_still_use, Behaviors::prepare_ram_tick,
      Behaviors::prepare_ram_stop, sizeof(PrepareRamState)},
+    // (behaviors_water.cpp, and a frog's own: mob_frog.cpp)
+    /* kBehaviorGateBehavior */ {},
+    /* kBehaviorTriggerIf */ {Behaviors::trigger_if, nullptr, nullptr, nullptr, nullptr, 0},
+    /* kBehaviorRandomSwim */ {Behaviors::random_swim_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    /* kBehaviorTryFindLand */ {Behaviors::find_land_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(FindLandState)},
+    /* kBehaviorTryFindLandNearLiquid */
+    {Behaviors::find_land_near_liquid_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(FindLandState)},
+    /* kBehaviorTryLaySpawnOnFluidNearLand */ {Behaviors::lay_spawn_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    /* kBehaviorCroak */
+    {Behaviors::croak_can_start, Behaviors::croak_start, Behaviors::croak_can_still_use, Behaviors::croak_tick,
+     Behaviors::croak_stop, sizeof(CroakState)},
+    /* kBehaviorShootTongue */
+    {Behaviors::tongue_can_start, Behaviors::tongue_start, Behaviors::tongue_can_still_use, Behaviors::tongue_tick,
+     Behaviors::tongue_stop, sizeof(ShootTongueState)},
+    /* kBehaviorLongJumpToPreferredBlock */
+    {Behaviors::long_jump_can_start, Behaviors::preferred_jump_start, Behaviors::long_jump_can_still_use,
+     Behaviors::preferred_jump_tick, nullptr, sizeof(PreferredJumpState)},
 };
 static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 && mobs::kBehaviorMoveToTargetSink == 2 &&
               mobs::kBehaviorCountDownCooldownTicks == 3 && mobs::kBehaviorSetEntityLookTargetSometimes == 4 &&
@@ -579,6 +596,10 @@ static_assert(mobs::kBehaviorSetEntityLookTarget == 27 && mobs::kBehaviorSniffer
               mobs::kBehaviorSnifferSearching == 35 && mobs::kBehaviorSnifferSniffing == 36);
 static_assert(mobs::kBehaviorLongJumpMidJump == 37 && mobs::kBehaviorLongJumpToRandomPos == 38);
 static_assert(mobs::kBehaviorRamTarget == 39 && mobs::kBehaviorPrepareRamNearestTarget == 40);
-static_assert(mobs::kBehaviorKinds == 41);
+static_assert(mobs::kBehaviorGateBehavior == 41 && mobs::kBehaviorTriggerIf == 42 && mobs::kBehaviorRandomSwim == 43 &&
+              mobs::kBehaviorTryFindLand == 44 && mobs::kBehaviorTryFindLandNearLiquid == 45 &&
+              mobs::kBehaviorTryLaySpawnOnFluidNearLand == 46 && mobs::kBehaviorCroak == 47 && mobs::kBehaviorShootTongue == 48 &&
+              mobs::kBehaviorLongJumpToPreferredBlock == 49);
+static_assert(mobs::kBehaviorKinds == 50);
 
 }  // namespace server

@@ -845,14 +845,14 @@ void Game::name_after_block_entity(ItemStack& stack, BlockPos pos) {
 //
 // The draws are the game's, not a sequence by the world's seed and the table's name
 // (RandomSequences): what drops is the table's, which of it this time is not vanilla's.
-// What nothing here keeps is as an entity is made: a slime is the smallest, a frog temperate;
-// nothing rides, no pillager leads a raid (a vindicator may be a captain; its table does not ask).
+// What nothing here keeps is as an entity is made: a slime is the smallest; nothing rides, no pillager
+// leads a raid (a vindicator may be a captain; its table does not ask).
 void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     const u32 np = static_cast<u32>(players_.size());
     if (row < np) return;  // (a player's table is of nothing, and what it carried is Game::drop_all's)
     const bool player_killed = vitals_of(row).by_player_time > 0;  // "lastHurtByPlayerMemoryTime > 0"
     // shouldDropLoot: "!isBaby() && mob_drops" (the rule as it is made)
-    if (const entity::Cold* c = ents_.cold(row); c && c->age < 0) return;
+    if (const entity::Cold* c = ents_.cold(row); c && c->age < 0 && gen::entity_type::kInfo[ents_.type[row]].ageable) return;
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const u32 self = ents_.slot[row];  // (what drops are entities: the row is found again after them)
     const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
@@ -934,8 +934,8 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
         w.living = living(r);
         const entity::Cold* c = ents_.cold(r);
         w.on_fire = fire_of(r) > 0 && !gen::physics::kEntity[w.type].fire_immune;  // Entity.isOnFire
-        w.baby = c && c->age < 0;
-        loot_who(r, w);  // (a sheep's colour and whether it is shorn, a chicken's variant, a mooshroom's)
+        w.baby = c && c->age < 0 && gen::entity_type::kInfo[w.type].ageable;
+        loot_who(r, w);  // (a sheep's colour and whether it is shorn, a chicken's variant, a mooshroom's, a frog's)
         held[i] = r < np ? players_[r].menu.inv.selected_item() : c ? c->worn[item::equip::kMainhand] : ItemStack();
         w.mainhand = &held[i];
         return &w;
