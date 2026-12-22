@@ -16,7 +16,7 @@ seen of it and of who is about it.
             there is no room - another boat, a stone, a pig -, and with its eyes in one; a survivor uses it up.
   seats     B gets in, A behind it; B rows, too far as well; each gets off. A boat with a chest has one seat.
   chest     the screen of a chest boat, who opens it when; what lies there when it is broken; a loot table.
-  mobs      a pig and then another get in, a third is pushed off; a squid, an iron golem and an armor stand do not; none where a
+  mobs      a pig and then another get in, a third is pushed off; one that burns goes out in a boat on water, a blaze is dry in it; a creaking, an iron golem and an armor stand do not; none where a
             player sits.
   bubbles   sixty ticks over a column that rises, and over one that pulls down, with a pig in it.
   hurt      a survivor's fist, a creative player's, fire, a cactus, lava, a blast near and far; a named one.
@@ -33,12 +33,14 @@ Reading the diff:
     countPlayerPassengers), and how many loops a step has is each server's own: what counts by those - how often a paddle is
     heard, what is left of a hit - is said once, or left out.
   * Of two animals in a boat, which side one looks to is by its id: a yaw of theirs is told modulo a half turn.
-  * A tracker counts loops too: where somebody is is the last that was said of it in a step.
+  * A tracker counts loops too: where somebody is is the last that was said of it in a step, if that is new. Of the two players nothing is said:
+    where they stand every sixtieth loop tells.
 """
 from __future__ import annotations
 
 import json
 import math
+import re
 import struct
 import sys
 from pathlib import Path
@@ -58,8 +60,8 @@ LOGGED = MOVES | {"add_entity", "remove_entities", "set_entity_data", "entity_ev
                   "damage_event", "disconnect"}
 # The entities a recording is about, by type.
 KINDS = {mc.ENTITY_TYPE[k]: label for k, label in (
-    ("kOakBoat", "boat"), ("kBambooRaft", "raft"), ("kOakChestBoat", "chest boat"), ("kPig", "pig"), ("kSquid", "squid"),
-    ("kIronGolem", "golem"), ("kArmorStand", "stand"), ("kItem", "item"), ("kPlayer", "player"))}
+    ("kOakBoat", "boat"), ("kSpruceBoat", "spruce boat"), ("kBambooRaft", "raft"), ("kOakChestBoat", "chest boat"), ("kPig", "pig"), ("kCreaking", "creaking"),
+    ("kIronGolem", "golem"), ("kArmorStand", "stand"), ("kBlaze", "blaze"), ("kItem", "item"), ("kPlayer", "player"))}
 HEARD = ("entity.boat", "entity.generic", "block.dispenser")
 BOATS = [mc.ITEM[k] for k in ("kOakBoat", "kBambooRaft", "kOakChestBoat")]
 SNEAKS = 0x20       # ServerboundPlayerInputPacket: Input.FLAG_SHIFT
@@ -171,7 +173,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # ---- put down
     section[0] = "put"
     step("B is creative, with boats and a raft; it looks down at the pond, east", lambda: (
-        lock.console(f"gamemode creative {name_b}"), b.give(36, "kOakBoat", 2), b.give(37, "kBambooRaft", 1), b.select(0),
+        lock.console(f"gamemode creative {name_b}"), b.give(36, "kOakBoat"), b.give(37, "kBambooRaft"), b.select(0),
+        lock.console(f"tp {name_a} {at(-1.5, 0, 1.5)}"),    # (with its eyes in A nobody puts a boat down)
         b.look(EAST, 24.0)), ticks=10)
     step("a boat put down", b.use)
     step("...floats", run=200)
@@ -189,7 +192,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("a raft beside it, north-west", {0: lambda: (b.select(1), b.look(125.0, 40.0)), 2: b.use}, run=10)
     step("a survivor", lambda: (clear(), lock.console(f"gamemode survival {name_b}"), b.select(0), b.look(EAST, 24.0)), ticks=10)
     step("...uses one up", b.use)
-    step("B is creative again", lambda: (clear(), lock.console(f"gamemode creative {name_b}"), b.give(36, None), b.give(37, None)), ticks=10)
+    step("B is creative again", {0: lambda: (clear(), lock.console(f"gamemode creative {name_b}")),
+                                 5: lambda: (b.give(36, None), b.give(37, None))}, ticks=10)
 
     # ---- who sits in it
     section[0] = "seats"
@@ -233,9 +237,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("one within a fifth: it gets in", lambda: summon("pig", -5, 0, -beside(0.9, 0.125), STILL), run=2)
     step("another: both lie across it", lambda: summon("pig", -5 - beside(0.9, 0.125), 0, 0, STILL), run=2)
     step("a third has no room", lambda: summon("pig", -5 + beside(0.9, 0.125), 0, 0, STILL), run=6)
-    step("a boat for a golem, a squid and a stand", lambda: (clear(), summon("oak_boat", -5, 0, 0)), run=40)
+    step("beside the one on the pond a pig that burns, and beside another a blaze; and a blaze in the water", lambda: (
+        summon("pig", 5.0, -0.4767, beside(0.9, 0.125), STILL + ",Fire:400s"), summon("spruce_boat", 5.0, -0.4767, -2.0),
+        summon("blaze", 5.0 + beside(0.6, 0.125), -0.4767, -2.0, "NoAI:1b,Silent:1b"),
+        summon("blaze", 2.5, -0.4767, 2.5, "NoAI:1b,Silent:1b")), run=3)
+    step("...ten ticks on", run=10)
+    # (#cannot_be_pushed_onto_boats is what swims, and a creaking: a squid has no tick here yet, so it pushes nothing.)
+    step("a boat for a golem, a creaking and a stand", lambda: (clear(), summon("oak_boat", -5, 0, 0)), run=40)
     step("...who do not get in", lambda: (
-        summon("iron_golem", -5 + beside(1.4, 0.125), 0, 0, STILL), summon("squid", -5, 0, beside(0.8, 0.125), "NoAI:1b,Silent:1b"),
+        summon("iron_golem", -5 + beside(1.4, 0.125), 0, 0, STILL), summon("creaking", -5, 0, beside(0.9, 0.125), "NoAI:1b,Silent:1b"),
         summon("armor_stand", -5, 0, -beside(0.5, 0.125))), run=6)
     step("a boat that B sits in", lambda: (clear(), summon("oak_boat", 0, 0, 3.0)), run=22)
     step("...", lambda: b.interact(b.shown("kOakBoat")), ticks=10)
@@ -322,6 +332,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
     seen = Seen(own)
     riders: dict = {}       # who sits on whom, as it was last told
     counts: dict = {}
+    said: dict = {}         # what was last said of each: said again it is no news (every sixtieth loop a tracker does)
+    rowed: set = set()
     out: dict = {}
     hull, bubble = mc.BOAT_DATA["kIdDamage"], mc.BOAT_DATA["kIdBubbleTime"]
 
@@ -329,11 +341,15 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
         """As near as a move says it: in 4096ths of a block (VecDeltaCodec)."""
         return "(" + ", ".join(f"{mc.java_round((p - h) * 4096.0) / 4096.0:g}" for p, h in zip(pos, (hx, hy, hz))) + ")"
 
+    def about(pos) -> str:
+        """...and as near as a tracker cares to say it, which passes over a move of less than a three hundredth of a block."""
+        return "(" + ", ".join(f"{round(p - h, 2) + 0.0:g}" for p, h in zip(pos, (hx, hy, hz))) + ")"
+
     def near(x: float, z: float) -> bool:
         return abs(x - hx) <= 48 and abs(z - hz) <= 48
 
     for n, st in enumerate(rec["steps"]):
-        appeared, happened, touched, gone = [], [], set(), []
+        appeared, happened, touched, gone, new = [], [], set(), [], set()
         for name, h in st.get(who, []):
             r = mc.Reader(bytes.fromhex(h))
             if name == "add_entity":
@@ -347,6 +363,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     counts[kind] = counts.get(kind, 0) + 1
                     names[eid] = f"{KINDS[kind]} {counts[kind]}"
                 seen.apply(name, mc.Reader(bytes.fromhex(h)))
+                new.add(eid)
                 e = seen.entities[eid]
                 if KINDS[kind] not in ("player", "item"):
                     appeared.append(("add_entity", f"{names[eid]} at {rel(e.pos)} moving {e.velocity!r} turned {e.yaw:g} {e.pitch:g}"))
@@ -355,10 +372,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 for eid in [r.varint() for _ in range(r.varint())]:
                     if eid in seen.entities:
                         del seen.entities[eid]
-                        if not names[eid].startswith("player") and not (names[eid].startswith("item") and st["part"] == "hurt"):
+                        # (What is dropped and taken away in one go vanilla shows for that moment, and we do not.)
+                        if names[eid] not in ("A", "B") and not (names[eid].startswith("item") and (st["part"] == "hurt" or eid in new)):
                             gone.append(("remove_entities", names[eid].rstrip(" 0123456789") if names[eid].startswith("item") else names[eid]))
                         touched.discard(eid)
                         riders.pop(eid, None)
+                        said.pop(eid, None)
                         names.pop(eid)
             elif name == "set_passengers":
                 eid, on = r.varint(), [r.varint() for _ in range(r.varint())]
@@ -367,7 +386,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     happened.append((name, f"{names[eid]}: {[names.get(i, '?') for i in on]}"))
             elif name in mc.ENTITY_PACKETS:
                 eid = r.i32() if name == "entity_event" else r.varint()
-                if eid not in seen.entities or names[eid].startswith("player"):
+                if eid not in seen.entities or names[eid] in ("A", "B"):
                     continue
                 seen.apply(name, mc.Reader(bytes.fromhex(h)))
                 touched.add(eid)
@@ -384,8 +403,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 x, _, z = r.i32() / 8.0, r.i32() / 8.0, r.i32() / 8.0
                 event = sounds.get(holder - 1, str(holder - 1))
                 row = (name, f"{event} source {source} volume {r.f32():g}")
-                if near(x, z) and event.startswith(HEARD) and row not in happened:
+                if near(x, z) and event.startswith(HEARD) and row not in happened and row not in rowed:
                     happened.append(row)
+                    if event.startswith("entity.boat.paddle"):      # (every sixteenth loop: said once, and that is all)
+                        rowed.add(row)
             elif name == "level_event":
                 kind = r.i32()
                 pos = mc.unpack_block_pos(r.u64())
@@ -399,7 +420,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     happened.append((name, f"{rel(pos)} moving {delta} turned {rot} relative {r.i32():#x}"))
             elif name == "open_screen":
                 r.varint()      # (its number: each server's own count)
-                happened.append((name, f"type {r.varint()} {h[-80:]}"))
+                kind = r.varint()
+                # (Its title names the entity, by its UUID: as a click's text, and as what a hover shows.)
+                happened.append((name, f"type {kind} {re.sub('0024(3[0-9]|6[1-6]|2d){36}|7575696400000004.{32}', '(a UUID)', h[4:])}"))
             elif name == "container_close":
                 happened.append((name, ""))
             elif name in ("container_set_content", "container_set_slot") and st["part"] in ("put", "chest"):
@@ -414,25 +437,36 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 happened.append((name, h[:40]))
         last = []
         items = []
+        # (What a boat with a player in it pushes is pushed in every loop.)
+        by_loops = any(names.get(i) in ("A", "B") for on in riders.values() for i in on)
         for eid in sorted(touched, key=lambda i: names[i]):
             e = seen.entities[eid]
-            if names[eid].startswith("player"):
+            if names[eid] in ("A", "B"):
                 continue
             if names[eid].startswith("item"):
                 # (A blast throws the ground about, by a draw.)
                 if st["part"] == "hurt" and (e.data.get(mc.ITEM_DATA["kItem"], (0, None))[1] or (0,))[0] not in BOATS:
                     continue
-                items.append(("told", f"item {_data({k: v for k, v in e.data.items() if k == mc.ITEM_DATA['kItem']})}"))
+                row = f"item {_data({k: v for k, v in e.data.items() if k == mc.ITEM_DATA['kItem']})}"
+                if said.get(eid) != row:
+                    items.append(("told", row))
+                said[eid] = row
                 continue
             aboard = next((v for v, on in riders.items() if eid in on), None)
             yaw = e.yaw % 180 if aboard is not None and len(riders[aboard]) > 1 else e.yaw % 360
             # (Who sits on something is told how it is turned, and no place. A player's boat forgets a hit by loops.)
-            where = "aboard" if aboard is not None else f"at {rel(e.pos)} moving {e.velocity!r}"
+            # (How fast something goes is told when it differs by a three thousandth from what was told last, which hangs on the loop.)
+            speed = "(" + ", ".join(f"{round(v, 2) + 0.0:g}" for v in e.velocity) + ")"
+            where = "aboard" if aboard is not None else f"at {about(e.pos)}" + ("" if by_loops else f" moving {speed}")
             players = any(names.get(i, "").startswith(("A", "B")) for i in riders.get(eid, []))
             data = {k: v for k, v in e.data.items() if k >= mc.BOAT_DATA["kIdHurt"] and not (players and k <= hull)
                     } if "boat" in names[eid] or "raft" in names[eid] else {}
             data = {k: v for k, v in data.items() if v[1] or k in (hull, bubble)}     # (what is as it is made need not be said)
-            last.append(("told", f"{names[eid]} {where} turned {yaw:g} data {_data(data)}"))
+            burns = " burning" if e.data.get(mc.DATA["kSharedFlags"], (0, 0))[1] & 1 else ""
+            row = f"{names[eid]}{burns} {where} turned {yaw:g} data {_data(data)}"
+            if (re.sub(r" moving \(.*?\)", "", said.get(eid, "")) if by_loops else said.get(eid)) != row:
+                last.append(("told", row))
+            said[eid] = row
         out[f"{n}. {st['step']}"] = appeared + happened + last + sorted(items) + sorted(gone)
     return out
 
