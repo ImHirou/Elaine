@@ -2764,11 +2764,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              console("tp @e[type=minecraft:tnt] {} {} {}".format(at(4, 0, 0)[0] + 0.5, at(0, 0, 0)[1], at(0, 0, 7)[2] + 0.5))))
         step("the console puts out the fire, and lays grass", ticks=6, heard=True,
              action=lambda: (setblock(at(1, 1, 2), "minecraft:air"), fill(at(-3, 0, -3), at(5, 0, 8), "minecraft:grass_block")))
+        # (Three blocks off: after a tick the ball is a block and a half on, and at two it would be on the stone's very edge.)
         step("B throws a snowball at a stone before it", ticks=14, heard=True,
-             action=lambda: (setblock(at(0, 2, 2), "minecraft:stone"), lock.sync(), b.select(4), b.look(0.0, 0.0),
+             action=lambda: (setblock(at(0, 2, 3), "minecraft:stone"), lock.sync(), b.select(4), b.look(0.0, 0.0),
                              b.c.send("use_item", mc.varint(0) + mc.varint(901) + struct.pack(">ff", 0.0, 0.0))))
         step("B shears a sheep, and hits it", ticks=8, heard=True, chance=True,
-             action=lambda: (setblock(at(0, 2, 2), "minecraft:air"),
+             action=lambda: (setblock(at(0, 2, 3), "minecraft:air"),
                              summon("sheep", 1, 1, 2, ' {NoAI:1b,Silent:1b,Tags:["heard"]}'), beat(3),
                              b.select(5), b.c.send("interact", mc.interact(_newest(b, "kSheep"))), beat(1),
                              b.c.send("attack", mc.varint(_newest(b, "kSheep")))))
