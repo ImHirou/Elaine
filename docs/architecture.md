@@ -964,7 +964,8 @@ whoever is sent it.
 
 **Who waits** (`src/entity/purses.hpp`). Copies are paid for by whoever they are sent because of: the player whose packet made or
 changed the thing (`Game::set_acting`; a player's own equipment is its own), while it is here, else the ground the
-thing is on, one purse for 8 x 8 chunks. A purse is given 256 KiB a tick and saves up to 16 MiB. What is
+thing is on, which has two purses for 8 x 8 chunks: what is heavy there, and what players who have left still owed, is paid out of the
+second, and the short name of a cat waits for none of it. A purse is given 256 KiB a tick and saves up to 16 MiB. What is
 small goes at once while its purse is not empty. The rest is *owed*: each thing once, in the order it came, to the seats that
 have not been told - and is told as it is by then, to as many at a time as there are bytes for
 (`Purses::settle`, twice a loop, which goes round the purses). So a purse that is empty makes its own things wait and nobody

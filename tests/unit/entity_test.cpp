@@ -1553,6 +1553,38 @@ TEST(Tracker, ANameIsPaidForByWhoGaveIt) {
     EXPECT_EQ(called(c, w.store.resolve(first)), static_cast<double>(kHeavy));
 }
 
+// What nobody who is here has done is the ground's to pay for, which has a purse for what is heavy and one for the rest:
+// somebody's cat is called by its name, whatever a clock, or one who has left, keeps the other busy with.
+TEST(Tracker, AShortNameWaitsForNothingHeavyOnTheGround) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10);
+    const u32 ogre = w.add(et::kPig, 3, 64, 3), cat = w.add(et::kPig, 4, 64, 3);
+    w.ticks(2);
+    constexpr u32 kName = ed::entity::kCustomName;
+    const auto name = [&](u32 pig, u32 bytes) {
+        w.store.make_cold(pig).name = heavy_name(bytes);
+        w.store.dirty[pig] |= 1u << kName;
+    };
+    const auto called = [&](u32 pig) {
+        const auto& data = w.view(a, pig).data;
+        return data.count(kName) ? data.at(kName) : 0.0;
+    };
+    entity::Purses& purses = w.tracker.purses();
+    while (purses.pay(purses.ground(0, 0, true), entity::Purses::kAtOnce)) purses.next_tick();
+    name(ogre, 50000), name(cat, 40);
+    w.tick();
+    EXPECT_EQ(called(cat), 40.0);
+    EXPECT_EQ(called(ogre), 0.0);
+    int ticks = 0;
+    for (; ticks < 100 && called(ogre) != 50000.0; ++ticks) {
+        name(cat, 41 + static_cast<u32>(ticks));
+        w.tick();
+        EXPECT_EQ(called(cat), 41.0 + ticks);
+    }
+    EXPECT_GT(ticks, 1);
+    EXPECT_LT(ticks, 100);
+}
+
 // Of one whose purse is empty even what is light waits - and it is seen all the same, by one who comes into a level and is shown
 // what is there at once (Tracker::appear), too.
 TEST(Tracker, OneWhoseBundleIsPutTogetherWithAnEmptyPurseIsSeenAllTheSame) {

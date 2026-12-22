@@ -915,7 +915,7 @@ void Game::tell_block_entity(BlockPos at) {
     entity::Purses& purses = tracker_.purses();
     const bool owed = t.debt != 0 && purses.find(t.debt - 1, pack_block_pos(at.x, at.y, at.z), true);
     if (LIKELY(!owed && t.len <= entity::Tracker::kHeavyBytes) &&
-        LIKELY(purses.pay(tracker_.purse_of(t.by, at.x >> 4, at.z >> 4), static_cast<u64>(t.len) * viewers_.size())))
+        LIKELY(purses.pay(tracker_.purse_of(t.by, at.x >> 4, at.z >> 4, false), static_cast<u64>(t.len) * viewers_.size())))
         return write_shown(shows);
     owe_tag(t, at);
 }
@@ -931,10 +931,10 @@ void Game::write_shown(const cb::BlockEntityData& shows) {
 void Game::owe_tag(world::BlockEntityTag& t, BlockPos at, u32 seat) {
     entity::Purses& purses = tracker_.purses();
     const i32 cx = at.x >> 4, cz = at.z >> 4;
-    t.debt = 1 + purses.owe(t.debt - 1,
-                            {pack_block_pos(at.x, at.y, at.z), entity::Purses::kTag, t.len, tracker_.purse_of(t.by, cx, cz),
-                             purses.ground(cx, cz)},
-                            seat);
+    const u32 payer = tracker_.purse_of(t.by, cx, cz, t.len > entity::Tracker::kHeavyBytes);
+    t.debt =
+        1 + purses.owe(t.debt - 1,
+                       {pack_block_pos(at.x, at.y, at.z), entity::Purses::kTag, t.len, payer, purses.ground(cx, cz, true)}, seat);
 }
 
 // What found no room in the packet of a chunk that a player has just been sent (world::TagCut) comes behind it, each tag in a

@@ -353,7 +353,7 @@ bool Game::play_head_note(BlockPos note_block) {
         u64 copies = 0;
         for (u32 i = 0; i < n; ++i) copies += hears(i);
         const u64 cost = entity::Purses::framing(name.size()) + name.size() * copies;
-        if (copies == 0 || !tracker_.purses().pay(tracker_.purses().ground(note_block.x >> 4, note_block.z >> 4), cost))
+        if (copies == 0 || !tracker_.purses().pay(tracker_.purses().ground(note_block.x >> 4, note_block.z >> 4, true), cost))
             return true;
     }
     scratch_.clear();

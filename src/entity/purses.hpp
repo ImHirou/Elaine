@@ -5,10 +5,11 @@
 // them, and each of those who look is sent a copy. Vanilla copies whatever that comes to, there and then. Here the copies are
 // paid for, by whoever they are sent because of:
 //
-//   a purse   is a player's - for what it wears, what it makes and what it changes, while it is here - or the ground's, one for
-//             each area of 8 x 8 chunks (by a hash: kGrounds of them), for what nobody who is here has done: a clock under a
-//             head, a hopper, what a file held. It is given kPerTick a tick and saves up to kMost. One that is empty
-//             makes its own things wait, and nobody else's.
+//   a purse   is a player's - for what it wears, what it makes and what it changes, while it is here - or the ground's, for what
+//             nobody who is here has done: a clock under a head, a hopper, what a file held. The ground has two for each area
+//             of 8 x 8 chunks (by a hash: kGrounds of them), and what is heavy, or was still owed by a player who has left, is
+//             paid for out of the second: the short name of somebody's cat waits for none of that. A purse is given
+//             kPerTick a tick and saves up to kMost. One that is empty makes its own things wait, and nobody else's.
 //   at once   goes what is small, while its purse is not empty (pay).
 //   owed      is the rest: all that is heavy, and what is small while the purse is empty (owe). A thing is owed once, however
 //             often it changes meanwhile, and told as it is when its turn comes (settle): the things of a purse in the order
@@ -53,7 +54,7 @@ class Purses {
         u32 parts = 0;                       // 0: this one is free
         u32 bytes = 0;                       // of a copy, about
         u32 purse = 0;                       // who pays for it...
-        u32 ground = 0;                      // ...and who does when that player has left
+        u32 ground = 0;                      // ...and who does when that player has left (a `heavy` one)
         u32 prev = kNobody, next = kNobody;  // the purse's things, in the order they came
         bool all = false;                    // owed to everyone who sees it when it is told; else to the seats in `to`
         bool done = false;                   // everyone has been told
@@ -62,15 +63,17 @@ class Purses {
         bool owes(u32 seat) const { return all || (to.size() > seat >> 6 && (to[seat >> 6] >> (seat & 63) & 1)); }
     };
 
-    explicit Purses(u32 seats) : seats_(seats), purse_(seats + kGrounds) {}
+    explicit Purses(u32 seats) : seats_(seats), purse_(seats + 2 * kGrounds) {}
 
-    // The purse of a player is that of its seat. This is the one of the ground a chunk is part of.
-    u32 ground(i32 cx, i32 cz) const {
+    // The purse of a player is that of its seat. These are those of the ground a chunk is part of: the one for what is `heavy`,
+    // and for whatever a player who has left still owed; and the one for the rest.
+    u32 ground(i32 cx, i32 cz, bool heavy) const {
         static_assert(kGrounds == 64);
-        return seats_ + (((static_cast<u32>(cx >> 3) * 0x9E3779B1u) ^ (static_cast<u32>(cz >> 3) * 0x85EBCA77u)) >> 26);
+        const u32 area = ((static_cast<u32>(cx >> 3) * 0x9E3779B1u) ^ (static_cast<u32>(cz >> 3) * 0x85EBCA77u)) >> 26;
+        return seats_ + (heavy ? kGrounds : 0) + area;
     }
     void open(u32 seat);   // a player comes: its purse is full
-    void close(u32 seat);  // it leaves: what it still owed is the ground's to pay
+    void close(u32 seat);  // it leaves: what it still owed is the ground's to pay (Owed::ground)
 
     // So many bytes, of all copies together, on this purse, now. False: it is empty, or the tick has no room for them. (What
     // goes may be more than the purse holds: it is in debt then, and stays empty for as long as that takes.)
@@ -160,7 +163,7 @@ class Purses {
     u32 seats_;
     u64 tick_ = 0;
     i64 at_once_ = kAtOnce, owed_ = kOwed, big_ = kBig;  // what this tick has room for
-    std::vector<Purse> purse_;                           // the seats', then the grounds'
+    std::vector<Purse> purse_;                           // the seats', then the grounds', then those for what is heavy there
     std::vector<u32> waiting_;                           // the purses that owe something, the next to have its turn first
     std::vector<Debt> debts_;
     std::vector<u32> free_;

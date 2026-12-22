@@ -25,7 +25,7 @@ struct Till {
 
     void owe(u32 purse, u64 what, u32 bytes) {
         known[what] = purses.owe(known.count(what) ? known[what] : Purses::kNobody,
-                                 {what, Purses::kName, bytes, purse, purses.ground(0, 0)});
+                                 {what, Purses::kName, bytes, purse, purses.ground(0, 0, true)});
     }
     i64 cost(u32 bytes) const { return static_cast<i64>(Purses::framing(bytes) + static_cast<u64>(bytes) * viewers); }
     // What a loop of the game does, once: what was told, in order.
@@ -68,8 +68,9 @@ TEST(Purses, OneThatIsEmptyHoldsUpItsOwnThingsAndNobodyElses) {
     t.purses.next_tick();
 
     // Whatever anybody else shows goes meanwhile, heavy or not - another player's, and what the ground answers for.
-    const u32 ground = t.purses.ground(100, 7);
+    const u32 ground = t.purses.ground(100, 7, false);
     ASSERT_GE(ground, kSeats);
+    ASSERT_NE(ground, t.purses.ground(100, 7, true));
     t.owe(2, 2, kBytes);
     t.owe(ground, 3, kBytes);
     EXPECT_TRUE(t.purses.pay(2, 100000));
@@ -162,7 +163,8 @@ TEST(Purses, WhatIsBigIsWaitedForByWhatIsBig) {
 TEST(Purses, WhatNobodySeesAnyMoreIsSoonDoneWith) {
     Purses purses(kSeats);
     constexpr u32 kThings = 40000;
-    for (u32 what = 0; what < kThings; ++what) purses.owe(Purses::kNobody, {what, Purses::kTag, 200, 1, purses.ground(0, 0)});
+    for (u32 what = 0; what < kThings; ++what)
+        purses.owe(Purses::kNobody, {what, Purses::kTag, 200, 1, purses.ground(0, 0, true)});
     u32 visits = 0, ticks = 0;
     for (; purses.waiting() && ticks < 100; ++ticks) {
         const u32 before = visits;
@@ -178,7 +180,8 @@ TEST(Purses, WhatNobodySeesAnyMoreIsSoonDoneWith) {
     EXPECT_EQ(ticks, 2u);
 }
 
-// Who leaves is not waited for: what its purse could not pay the ground does, and whoever has the seat next begins afresh.
+// Who leaves is not waited for: what its purse could not pay the ground does, out of the purse for what is heavy - so what
+// happens there by itself waits for none of it -, and whoever has the seat next begins afresh.
 TEST(Purses, WhoLeavesOwesNothing) {
     Till t(10);
     for (u64 what = 1; what <= 50; ++what) t.owe(1, what, 60000);
@@ -192,8 +195,13 @@ TEST(Purses, WhoLeavesOwesNothing) {
     EXPECT_EQ(std::count(now.begin(), now.end(), 77u), 1);
     EXPECT_GT(now.size(), 1u);
     usize after = now.size();
-    for (int i = 0; i < 1000 && t.purses.waiting(); ++i) after += t.tick().size();
+    int ticks = 0;
+    for (; ticks < 1000 && t.purses.waiting(); ++ticks) {
+        EXPECT_TRUE(t.purses.pay(t.purses.ground(0, 0, false), 1000)) << ticks;
+        after += t.tick().size();
+    }
     EXPECT_EQ(before + after, 51u);  // each once, whoever paid
+    EXPECT_GT(ticks, 6);             // (which was more than that purse held)
 }
 
 // Where there is not enough for everyone who looks, they are told one after the other, each once; and again, all of them, of what
@@ -224,7 +232,7 @@ TEST(Purses, EveryoneIsToldOnce) {
         for (u32 w = 0; w < kViewers; ++w) n += copies(w);
         return n;
     };
-    const Purses::Owed thing{42, Purses::kName, 100000, 5, purses.ground(0, 0)};
+    const Purses::Owed thing{42, Purses::kName, 100000, 5, purses.ground(0, 0, true)};
     u32 id = purses.owe(Purses::kNobody, thing);
     tick();
     EXPECT_GE(sum(), 1u);

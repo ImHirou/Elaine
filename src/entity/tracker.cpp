@@ -803,6 +803,7 @@ Tracker::Sizes Tracker::sizes(u32 e, u32 parts) const {
         const u32 part = parts & (0u - parts), bytes = part_bytes(e, part);
         if (LIKELY(!bytes)) continue;
         z.sized |= part;
+        z.bytes += bytes;
         if (bytes > (part == Purses::kName ? kHeavyBytes : item::kHeavyPatchBytes))
             z.heavy |= part;
         else
@@ -812,18 +813,17 @@ Tracker::Sizes Tracker::sizes(u32 e, u32 parts) const {
 }
 
 // A player's own for what it wears; else that of who made the entity, or changed it.
-u32 Tracker::purse_of(u32 e) const {
-    return e < s_.players() ? s_.slot[e] : purse_of(by_[e], floor_int(s_.x[e]) >> 4, floor_int(s_.z[e]) >> 4);
+u32 Tracker::purse_of(u32 e, bool heavy) const {
+    return e < s_.players() ? s_.slot[e] : purse_of(by_[e], floor_int(s_.x[e]) >> 4, floor_int(s_.z[e]) >> 4, heavy);
 }
 
 // These parts of the entity are owed: to everyone who sees it (kNone), or to who has come to see it, by its seat.
 void Tracker::owe(u32 e, u32 parts, u32 seat) {
     const Handle who = s_.handle(e);
     if (const Purses::Debt* d = purses_.find(debt_of_[e], who, false)) parts |= d->parts;
-    u32 bytes = 0;
-    for (u32 left = parts; left; left &= left - 1) bytes += part_bytes(e, left & (0u - left));
-    debt_of_[e] = purses_.owe(
-        debt_of_[e], {who, parts, bytes, purse_of(e), purses_.ground(floor_int(s_.x[e]) >> 4, floor_int(s_.z[e]) >> 4)}, seat);
+    const Sizes z = sizes(e, parts);
+    const u32 ground = purses_.ground(floor_int(s_.x[e]) >> 4, floor_int(s_.z[e]) >> 4, true);
+    debt_of_[e] = purses_.owe(debt_of_[e], {who, parts, static_cast<u32>(z.bytes), purse_of(e, z.heavy != 0), ground}, seat);
 }
 
 // ...and these are owed no more: whoever sees it is told them with everybody else, or there is nothing left to tell.
@@ -840,7 +840,7 @@ u32 Tracker::parts_changed(u32 e, u32 parts) {
     u32 held = 0;
     if (const u32 viewers = sent_[e].viewers) {
         const Sizes z = sizes(e, parts);
-        held = UNLIKELY(z.light) && !purses_.pay(purse_of(e), z.light * viewers) ? z.sized : z.heavy;
+        held = UNLIKELY(z.light) && !purses_.pay(purse_of(e, false), z.light * viewers) ? z.sized : z.heavy;
         if (UNLIKELY(held)) owe(e, held, kNone);
     }
     owe_no_more(e, parts & ~held);
@@ -944,7 +944,7 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
         bundle_of_[e] = static_cast<u32>(bundled_.size());
     }
     Bundle& b = bundled_[bundle_of_[e] - 1];
-    const bool bare = UNLIKELY(b.sizes.light != 0) && !purses_.pay(purse_of(e), b.sizes.light);
+    const bool bare = UNLIKELY(b.sizes.light != 0) && !purses_.pay(purse_of(e, false), b.sizes.light);
     const u32 held = bare ? b.sizes.sized : b.sizes.heavy;
     if (!b.len[bare]) {
         b.at[bare] = bundles_.len;

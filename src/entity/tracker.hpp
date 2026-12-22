@@ -154,10 +154,11 @@ class Tracker {
     void set_acting(Handle who) { acting_ = who; }
     // ...and what is changed about an entity that is there: its name.
     void answers_for(u32 e) { by_[e] = acting_; }
-    // Whose purse pays for what is done by `by`, while that player is here; and for what happens in a chunk by itself.
-    u32 purse_of(Handle by, i32 cx, i32 cz) const {
+    // Whose purse pays for what is done by `by`, while that player is here; and for what happens in a chunk by itself, which has
+    // another for what is heavy.
+    u32 purse_of(Handle by, i32 cx, i32 cz, bool heavy) const {
         const u32 row = by ? s_.resolve(by) : kNone;
-        return row < s_.players() ? s_.slot[row] : purses_.ground(cx, cz);
+        return row < s_.players() ? s_.slot[row] : purses_.ground(cx, cz, heavy);
     }
     // What is owed of an entity, to as many of those it is owed to as `most` bytes last for (Purses::settle).
     i64 tell_owed(Purses::Debt& d, i64 most, base::ByteBuf* const* outs);
@@ -241,15 +242,15 @@ class Tracker {
     struct Equipment {
         item::ItemStack slot[item::equip::kCount];
     };
-    // Which of an entity's parts (Purses::kSlots, kName, kStack) have a size, which of them are heavy, and the bytes of those
-    // that are not.
+    // Which of an entity's parts (Purses::kSlots, kName, kStack) have a size, which of them are heavy, the bytes of those
+    // that are not, and of all.
     struct Sizes {
         u32 sized = 0, heavy = 0;
-        u64 light = 0;
+        u64 light = 0, bytes = 0;
     };
     Sizes sizes(u32 e, u32 parts) const;
     u32 part_bytes(u32 e, u32 part) const;
-    u32 purse_of(u32 e) const;
+    u32 purse_of(u32 e, bool heavy) const;
     u32 parts_changed(u32 e, u32 parts);
     void owe(u32 e, u32 parts, u32 seat);
     void owe_no_more(u32 e, u32 parts);
