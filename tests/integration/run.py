@@ -14136,6 +14136,165 @@ def signs():
 
 
 @test()
+def a_chunk_of_signs():
+    """Five hundred signs in one chunk, written full on both sides: four and a half megabytes of text, more than a frame holds
+    before it is deflated - and it is what comes out of the deflating that has to fit (CompressionEncoder, then
+    Varint21LengthFieldPrepender). Who sees them put there is told of each, though a tick has not enough for all of them;
+    whoever comes there is sent that chunk with every line of it, and the others around; also after the server was
+    stopped. And a line is 384 characters, not the bytes they might take."""
+    world = tempfile.mkdtemp(prefix="world-signs-")
+    srv = None
+    line = "".join(chr(0x4E00 + i % 50) for i in range(384))       # (three bytes each: the longest line there is)
+    texts = ",".join('%s_text:{messages:[%s]}' % (side, ",".join(['"' + line + '"'] * 4)) for side in ("front", "back"))
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        said = run_command(a, "fill 0 -60 0 15 -59 15 oak_sign[rotation=8]{%s}" % texts)["said"]     # (turned to the north)
+        assert said == [tr("commands.fill.success", 512)], said
+        front = {}      # what the front of a sign says that somebody has written on since
+
+        def read_all(signs_told: list) -> None:
+            told = {where: tag for where, _, tag in signs_told}
+            assert len(told) == 512, len(told)
+            unread = [at for at, tag in told.items() if not tag or tag["back_text"]["messages"] != [line] * 4
+                      or tag["front_text"]["messages"] != front.get(at, [line] * 4)]
+            assert not unread, (len(unread), unread[:4])
+
+        collect(a, ticks=5)
+        read_all(a.block_entity_data)
+        assert len(a.block_entity_data) == 512, len(a.block_entity_data)    # (and once)
+        b = srv.client()
+        join(b, "Bob")          # (the whole of his view: it is waited for)
+        read_all(b.chunks[(0, 0)]["block_entities"])
+
+        # ---- a line as long as there may be is taken; one of a character more changes nothing.
+        b.send("player_loaded")
+        settle(b)
+        at = (8, -60, 10)
+
+        def write(text: str, seq: int) -> None:
+            b.sign_editor = None
+            click(b, at, 2, seq=seq)
+            collect(b)
+            assert b.sign_editor == (at, True), b.sign_editor
+            b.send("sign_update", mc.pack_block_pos(*at) + b"".join(mc.mc_str(x) for x in (text, "", "", "")) + varint(1))
+
+        def first_line() -> str:
+            said = run_command(a, "data get block 8 -60 10 front_text.messages[0]")["said"]
+            return plain_text(said[0]["with"][-1])
+
+        write("x" * 384, 1)
+        collect(b)
+        assert first_line() == '"' + "x" * 384 + '"', first_line()
+        write("y" * 385, 2)     # (whether he is sent away for it is not asked: he is not needed any more)
+        run_command(a, "time query gametime")
+        assert first_line() == '"' + "x" * 384 + '"', first_line()
+        front[at] = ["x" * 384, "", "", ""]
+        b.close()
+
+        # ---- and after the server was stopped and started.
+        a.close()
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world)
+        c = srv.client()
+        join(c, "Carol")
+        read_all(c.chunks[(0, 0)]["block_entities"])
+        assert srv.stop() == 0, srv.read_log()
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_chunk_that_never_rests(srv: Server):
+    """Two command blocks that run with every tick set a block and take it away, in the chunk that players come to. What a
+    worker makes of that chunk is out of date before a tick can send it: who joins is sent it all the same, and
+    is not left without a world for it (Dimension::frame_if_ready)."""
+    a, put, _, _ = block_start(srv)
+    run_command(a, "gamerule minecraft:command_block_output false")
+    put((3, -60, 3), 'repeating_command_block{auto:1b,Command:"setblock 3 -50 3 stone"}')
+    put((4, -60, 3), 'repeating_command_block{auto:1b,Command:"setblock 3 -50 3 air"}')
+    collect(a, ticks=5)
+    b = srv.client()
+    join(b, "Bob")              # (the whole of his view: it is waited for)
+    assert {(3, -60, 3), (4, -60, 3)} <= {where for where, _, _ in b.chunks[(0, 0)]["block_entities"]}
+
+
+# At vanilla's rate: what a client may have others told comes back by the tick.
+@test(tick_rate=20)
+def what_one_client_has_others_told(srv: Server):
+    """The cracks in a block, a sound, the shield that is raised: a packet of the client's each, and one to everyone near
+    for it. What a hand does in many seconds is told in full though it comes in one loop; of what comes as fast as a
+    line carries it so much (Game::may_be_loud), and the server answers meanwhile."""
+    a, b = srv.client(), srv.client()
+    alice = join(a, "Alice")["login"]["entity_id"]
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    change_mode(a, "gamemode survival")     # (a creative hand takes a block with its first packet)
+    at = (10, -61, 10)
+    begin, leave = (("player_action", varint(action) + mc.pack_block_pos(*at) + b"\x01" + varint(1)) for action in (0, 1))
+
+    def cracks() -> list:
+        return [(pos, stage) for who, pos, stage in b.crack_log if who == alice]
+
+    a.send_together(begin, *[leave] * 200)
+    collect(a), collect(b)
+    assert cracks() == [(at, 0)] + [(at, 255)] * 200, (len(cracks()), cracks()[:3])
+    collect(a, ticks=10)
+    before = len(cracks())
+    a.send_together(*[leave] * 6000)
+    collect(a), collect(b)
+    told = len(cracks()) - before
+    assert 1000 <= told < 3000, told
+
+    # ---- who raises a shield is shown with it, each time (LivingEntity.startUsingItem) - a large one not each time.
+    change_mode(a, "gamemode creative")
+    raise_it = ("use_item", varint(0) + varint(1) + struct.pack(">ff", 0.0, 0.0))
+    lower_it = ("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # RELEASE_USE_ITEM
+
+    def raised(floats: int, times: int, rest: int = 6) -> int:
+        """How often Bob is shown the shield again, of so many times that Alice raises it: one with a custom_model_data."""
+        value = varint(floats) + struct.pack(">f", 1.0) * floats + varint(0) + varint(0) + varint(0)
+        a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kShield"], 1, {"kCustomModelData": value}))
+        collect(a, ticks=rest), collect(b)  # (what was told before is forgiven, 32 a tick)
+        shown_now = lambda: len([1 for name, who, _ in b.entity_log if who == alice and name == "set_equipment"])  # noqa: E731
+        mark = shown_now()
+        a.send_together(*[raise_it, lower_it] * times)
+        collect(a), collect(b)
+        return shown_now() - mark
+
+    assert raised(1, 50) == 50
+    told = raised(500, 300, rest=35)        # (two kilobytes)
+    assert 10 <= told < 100, told
+    assert raised(2000, 300) == 0           # (eight: he has it, and it is not copied again)
+
+
+@test()
+def names_in_a_line(srv: Server):
+    """A line of chat names what it speaks of, and that name is in it twice: as it is read, and where it is pointed at. A name of
+    four kilobytes is there whole; what has a longer one is called what it is - a line goes to everyone."""
+    a, put, _, _ = block_start(srv)
+    for letters, whole in ((4000, True), (4200, False)):
+        run_command(a, 'summon pig 8.5 -60 12.5 {CustomName:"%s",NoAI:1b}' % ("n" * letters))
+        said = run_command(a, "kill @e[type=pig]")["said"]
+        assert len(said) == 1 and said[0]["translate"] == "commands.kill.success.single", str(said)[:300]
+        who = said[0]["with"][0]
+        assert str(who).count("n" * letters) == (2 if whole else 0), str(who)[:300]
+        assert who.get("translate") == (None if whole else "entity.minecraft.pig"), str(who)[:300]
+
+
+@test()
 def entity_tags():
     """An entity out of a tag: /summon with {...} - a name over a pig, whether it is heard and thinks,
     an armor stand's pose and what it wears, an item that is something, a fuse - what clients are
