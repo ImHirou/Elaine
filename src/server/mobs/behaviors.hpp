@@ -157,6 +157,39 @@ struct Behaviors {
     static void hoglin_attacks(ai::Brain& b, const ai::BrainDef& d, u64 whom);
     static void tell_hoglins_to_attack(Game& g, ai::Brain& b, const ai::BrainDef& d, u32 whom);
     static void tell_hoglins_to_retreat(Game& g, ai::Brain& b, const ai::BrainDef& d, u32 from);
+    // ---- behaviors_core.cpp
+    static bool look_at_entity_trigger(T& t, const Row& row, void* state);
+    // ---- mob_sniffer.cpp: what a sniffer asks of itself, and the inner classes of SnifferAi
+    static void sniffer_to(T& t, u8 state);
+    static void sniffer_reset(T& t);
+    static bool sniffer_can_sniff(T& t);
+    static bool sniffer_can_dig(T& t);
+    static bool sniffer_can_dig(T& t, proto::BlockPos pos);
+    static bool sniffer_dig_position(T& t, proto::BlockPos& out);
+    static bool sniffer_goes_on(T& t, const Row& row, void* state);
+    static void sniffer_panic_start(T& t, const Row& row, void* state);
+    static void sniffer_love_start(T& t, const Row& row, void* state);
+    static void sniffer_tempt_start(T& t, const Row& row, void* state);
+    static bool digging_can_start(T& t, const Row& row, void* state);
+    static void digging_start(T& t, const Row& row, void* state);
+    static bool digging_can_still_use(T& t, const Row& row, void* state);
+    static void digging_stop(T& t, const Row& row, void* state);
+    static void rising_start(T& t, const Row& row, void* state);
+    static bool rising_can_still_use(T& t, const Row& row, void* state);
+    static void rising_stop(T& t, const Row& row, void* state);
+    static void happy_start(T& t, const Row& row, void* state);
+    static void happy_stop(T& t, const Row& row, void* state);
+    static bool scenting_can_start(T& t, const Row& row, void* state);
+    static void scenting_start(T& t, const Row& row, void* state);
+    static void scenting_stop(T& t, const Row& row, void* state);
+    static bool searching_can_start(T& t, const Row& row, void* state);
+    static void searching_start(T& t, const Row& row, void* state);
+    static bool searching_can_still_use(T& t, const Row& row, void* state);
+    static void searching_stop(T& t, const Row& row, void* state);
+    static bool sniffing_can_start(T& t, const Row& row, void* state);
+    static void sniffing_start(T& t, const Row& row, void* state);
+    static bool sniffing_can_still_use(T& t, const Row& row, void* state);
+    static void sniffing_stop(T& t, const Row& row, void* state);
 };
 
 // NearestVisibleLivingEntities.findClosest(filter): the nearest of them the filter takes and that is seen. kNone: none.

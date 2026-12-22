@@ -184,6 +184,11 @@ inline constexpr i32 kFullAir = INT32_MIN;
 inline constexpr u64 kNotGrowing = ~0ull;            // Cold::grows_at of what does not age
 inline constexpr float kDefaultDropChance = 0.085f;  // DropChances.DEFAULT_EQUIPMENT_DROP_CHANCE: Cold::drop_chance as it is made
 static_assert(item::equip::kCount == 8, "Cold::drop_chance is made with eight");
+// Sniffer.State, by its id: what a sniffer does, as it is shown (Cold::state).
+namespace sniffer {
+inline constexpr u8 kIdling = 0, kFeelingHappy = 1, kScenting = 2, kSniffing = 3, kSearching = 4, kDigging = 5, kRising = 6;
+}
+
 struct Cold {
     std::vector<u8> name;                       // CustomName: a text component as a tag (type, payload); empty: none
     std::vector<u8> data;                       // `data`: a compound of anybody's (CustomData), type and payload; empty: none
@@ -209,7 +214,8 @@ struct Cold {
     u8 variant = 0, sound = 0, wool = 0;
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
-    // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100 (set_state)
+    // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100;
+    // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state)
     u8 state = 0;
     // A shulker's: Shulker.DATA_ATTACH_FACE_ID, a Direction (down, as it is made) - and its colour is `variant`,
     // a DyeColor and one (DATA_COLOR_ID; 0: none, which the wire has as 16).
@@ -220,6 +226,7 @@ struct Cold {
     u32 carried = 0;         // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
+    i32 drop_seed_at = 0;    // Sniffer.DATA_DROP_SEED_AT_TICK: the tick of its own its digging gives a seed at (0: as it is made)
     u64 sleeping_pos = 0;    // LivingEntity.SLEEPING_POS_ID as the wire packs a BlockPos, while cold::kSleeping says there is one
     i16 fire = 0;
     u16 bits = 0;

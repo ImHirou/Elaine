@@ -107,7 +107,9 @@ MALUS = {
 # ...and who calls it anywhere else: a malus that changes while a mob lives is its port's to make, with the
 # mob (or the goal) - until then the type's row is what its constructors set. {class: the methods}.
 MALUS_ELSEWHERE = {
-    "Sniffer": {"onPathfindingStart", "onPathfindingDone"},      # water costs it nothing for the length of a search
+    # water costs it nothing for the length of a search, where it is in it or burns (ported: Game::self_of gives
+    # the search a row of its own, ai::Self::search_malus - the type's row stays what its constructor sets)
+    "Sniffer": {"onPathfindingStart", "onPathfindingDone"},
     "Creaking": {"setTransient"},                                # one a heart made walks through what hurts
     "FollowMobGoal": {"start", "stop"},                          # water is free while it follows, and its own again
     "FollowOwnerGoal": {"start", "stop"},
@@ -347,7 +349,8 @@ PORTED_MIND = {
 #                 "hoglin" (crimson nylium below, and less than nothing near what repels it: Goals::walk_value)
 #     volume      getSoundVolume
 #     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes
-#     baby        its BABY_DIMENSIONS: (width, height, eye height)
+#     baby        its BABY_DIMENSIONS: (width, height, eye height), ("scale", its type's times that, eye height) - or
+#                 ("half",) of a class that has none: LivingEntity.getAgeScale, half of all three
 #     sitting     its *_SITTING_DIMENSIONS, where a class has any (a camel): as they read - its own code has the numbers
 #     variants    the registry its model's variant is of (DATA_VARIANT_ID), drawn where it spawns by the biome
 #     fall        getMaxFallDistance, where a class has its own: "creeper" (all its health but one point)
@@ -496,7 +499,7 @@ PORTED_MOBS = {
             "onSyncedDataUpdated": "left out: riding", "defineSynchedData": "ported",
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "getAmbientSound": "engine", "getHurtSound": "engine", "getDeathSound": "engine",
-            "playEatingSound": "ported", "playStepSound": "left out: footsteps",
+            "playEatingSound": "ported", "playStepSound": "engine",
             "mobInteract": "left out: a hand that puts a saddle on it, and riding (what is fed to it is Animal's, and is there)", "canUseSlot": "ported",
             "canDispenserEquipIntoSlot": "ported", "getEquipSound": "ported",
             "thunderHit": "left out: lightning", "tickRidden": "left out: riding", "getRiddenInput": "left out: riding",
@@ -896,7 +899,7 @@ PORTED_MOBS = {
         + SKELETON_GOALS,
         "declares": {
             "registerGoals": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "getStepSound": "left out: footsteps", "getPreferredWeaponType": "ported", "canHoldItem": "ported",
+            "getStepSound": "engine", "getPreferredWeaponType": "ported", "canHoldItem": "ported",
             "populateDefaultEquipmentSlots": "ported", "populateDefaultEquipmentEnchantments": "ported",
             "finalizeSpawn": "ported", "doHurtTarget": "ported", "getArrow": "ported", "canBeAffected": "engine",
         },
@@ -1189,7 +1192,7 @@ PORTED_MOBS = {
             "getEquipSound": "left out: saddles",
             # (hurtServer: "if (wasHurt && random.nextInt(3) == 0) standIfPossible()" - a draw, and what rears.)
             "hurtServer": HORSES, "canPerformRearing": HORSES, "getEatingSound": HORSES, "getAngrySound": HORSES,
-            "playStepSound": "left out: footsteps", "isWoodSoundType": "left out: footsteps", "playGallopSound": RIDES,
+            "playStepSound": "engine", "isWoodSoundType": "left out: footsteps", "playGallopSound": RIDES,
             "createBaseHorseAttributes": "engine", "getMaxSpawnClusterSize": "elsewhere", "getMaxTemper": HORSES,
             "getSoundVolume": "engine", "getAmbientSoundInterval": "engine",
             "openCustomInventoryScreen": "left out: its inventory", "fedFood": "ported", "handleEating": HORSES,
@@ -1234,7 +1237,7 @@ PORTED_MOBS = {
             "getRiddenInput": RIDES, "canJump": RIDES, "onPlayerJump": RIDES, "canSprint": RIDES, "executeRidersJump": RIDES,
             "isDashing": RIDES, "setDashing": RIDES, "handleStartJump": RIDES, "getDashingSound": RIDES,
             "getDashReadySound": RIDES, "handleStopJump": RIDES, "getJumpCooldown": RIDES, "getAmbientSound": "engine",
-            "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "playStepSound": "left out: footsteps",
+            "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "playStepSound": "engine",
             "isFood": "engine", "mobInteract": "ported", "onElasticLeashPull": "left out: leashes",
             "getQuadLeashOffsets": "left out: leashes", "canCamelChangePose": "ported", "handleEating": "ported",
             "canPerformRearing": "ported", "canMate": "ported", "getBreedOffspring": "ported", "getEatingSound": "ported",
@@ -1270,8 +1273,29 @@ PORTED_MOBS = {
             "canBeHunted": "left out: nobody hunts it yet (StartHuntingHoglin is a piglin's, which does not think)",
             "getBreedOffspring": "ported", "canFallInLove": "ported", "getSoundSource": "elsewhere",     # (gen_physics.SOUND_SOURCE)
             "getAmbientSound": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "getSwimSound": "left out: footsteps", "getSwimSplashSound": "elsewhere", "playStepSound": "left out: footsteps",
+            "getSwimSound": "engine", "getSwimSplashSound": "elsewhere", "playStepSound": "left out: footsteps",
             "getTarget": "ported",
+        },
+    },
+    "Sniffer": {        # server/mobs/mob_sniffer.cpp: a Brain's (gen_brains.BRAINS)
+        "class": ENTITY + "animal.sniffer.Sniffer",
+        "ambient": "entity.sniffer.idle",
+        "ambient_lines": ["if (!Set.of(Sniffer$State.DIGGING, Sniffer$State.SEARCHING).contains(this.getState())) goto L25;",
+                          "goto L28;  // carrying null"],
+        "food": "#sniffer_food", "offspring": "sniffer", "baby": ("half",), "max_head_y": 50,
+        "declares": {
+            "createAttributes": "engine", "defineSynchedData": "ported", "onPathfindingStart": "ported", "onPathfindingDone": "ported",
+            "getBabyStartAge": "ported", "getDefaultDimensions": "ported", "isSearching": "client", "isTempted": "ported",
+            "canSniff": "ported", "canPlayDiggingSound": "client", "getHeadBlock": "ported", "getHeadPosition": "ported",
+            "getState": "ported", "setState": "ported", "onSyncedDataUpdated": "ported", "resetAnimations": "client",
+            "transitionTo": "ported", "onScentingStart": "ported", "onDiggingStart": "ported", "onDiggingComplete": "ported",
+            "calculateDigPosition": "ported", "canDig": "ported", "dropSeed": "ported", "emitDiggingParticles": "client",
+            "storeExploredPosition": "ported", "getExploredPositions": "ported", "jumpFromGround": "ported",
+            "spawnChildFromBreeding": "ported", "die": "ported", "tick": "ported", "mobInteract": "ported", "playEatingSound": "ported",
+            "playSearchingSound": "client", "playStepSound": "engine", "getAmbientSound": "ported",
+            "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getMaxHeadYRot": "engine", "getBreedOffspring": "ported",
+            "canMate": "ported", "isFood": "engine", "makeBrain": "ported", "getBrain": "engine", "customServerAiStep": "ported",
+            "supportQuadLeash": "left out: leashes", "getQuadLeashOffsets": "left out: leashes",
         },
     },
 }
@@ -1403,6 +1427,10 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         _, scale, eye = entry["baby"]
         if not m or not re.fullmatch(rf"EntityTypes\.\w+\.getDimensions\(\)\.scale\({scale!r}f\)\.withEyeHeight\({eye!r}f\)", m.group(1)):
             die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
+    elif "baby" in entry and entry["baby"][0] == "half":
+        # (No size of its own for its young: LivingEntity.getDimensions scales the pose's by getAgeScale - "isBaby() ? 0.5f : 1".)
+        if m or "getAgeScale" in methods:
+            die(f"{where}.baby: {entry['class']} has BABY_DIMENSIONS or a getAgeScale of its own")
     elif "baby" in entry:
         w, h, eye = entry["baby"]
         if not m or not m.group(1).startswith(f"EntityDimensions.scalable({w!r}f, {h!r}f).withEyeHeight({eye!r}f)"):
@@ -1828,6 +1856,7 @@ inline constexpr unsigned char kFloor[] = {
     no_teleport = sorted(block_tags["minecraft:enderman_does_not_teleport_to"])
     shulker_no_teleport = sorted(block_tags["minecraft:shulker_does_not_teleport_to"])
     repellents = sorted(block_tags.get("minecraft:hoglin_repellents") or die("the block tag #hoglin_repellents is gone (HoglinSpecificSensor)"))
+    diggable = sorted(block_tags.get("minecraft:sniffer_diggable_block") or die("the block tag #sniffer_diggable_block is gone"))
     disguise = sorted(item_tags.get("minecraft:gaze_disguise_equipment") or die("the item tag #gaze_disguise_equipment is gone"))
     unlockable = data.tags("entity_type").get("minecraft:cannot_be_age_locked")
     if not unlockable or any(not isinstance(v, str) or v.startswith("#") or v.split(":", 1)[1] not in entity_ids for v in unlockable):
@@ -2145,9 +2174,11 @@ inline constexpr unsigned char kFloor[] = {
         if ("Animal" in own) != bool(facts["food"] and facts["offspring"] and facts["baby"]):
             die(f"{t['name']}: an Animal has a food, an offspring and BABY_DIMENSIONS - and nothing else has them")
         baby = facts["baby"] or (0.0, 0.0, 0.0)
+        f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]     # noqa: E731
         if baby[0] == "scale":      # EntityDimensions.scale: the type's width and height times it, as floats
-            f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]     # noqa: E731
             baby = (f32(f32(t["width"]) * f32(baby[1])), f32(f32(t["height"]) * f32(baby[1])), baby[2])
+        elif baby[0] == "half":     # LivingEntity.getAgeScale: a half of all three
+            baby = tuple(f32(f32(t[key]) * 0.5) for key in ("width", "height", "eye_height"))
         # Its brain: the nearest class of its chain that makes one (makeBrain).
         brain = next((brain_of[c] for c in own if c in brain_of), None)
         if (brain is None) != (not any("makeBrain" in PORTED_MOBS[c]["declares"] for c in own)):
@@ -2253,6 +2284,8 @@ inline constexpr unsigned short kEndermanDoesNotTeleportTo[] = {""" + ", ".join(
 inline constexpr unsigned short kShulkerDoesNotTeleportTo[] = {""" + ", ".join(str(b) for b in shulker_no_teleport) + """};
 // BlockTags.HOGLIN_REPELLENTS: what a hoglin keeps away from, and is passive for (HoglinSpecificSensor).
 inline constexpr unsigned short kHoglinRepellents[] = {""" + ", ".join(str(b) for b in repellents) + """};
+// BlockTags.SNIFFER_DIGGABLE_BLOCK: what a sniffer digs in (Sniffer.canDig) - by block id, sorted.
+inline constexpr unsigned short kSnifferDiggable[] = {""" + ", ".join(str(b) for b in diggable) + """};
 // ItemTags.GAZE_DISGUISE_EQUIPMENT: on a player's head, an enderman is not stared at (LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM).
 inline constexpr unsigned short kGazeDisguise[] = {""" + ", ".join(str(i) for i in disguise) + """};
 // ItemTags.CREEPER_IGNITERS: what a hand lights a creeper with (Creeper.mobInteract).

@@ -28,6 +28,15 @@ inline float mth_sin(double v) { return sin_table()[static_cast<u32>(static_cast
 inline float mth_cos(double v) {
     return sin_table()[static_cast<u32>(static_cast<i64>(v * 10430.378350470453 + 16384.0) & 65535)];
 }
+// Vec3.directionFromRotation(xRot, yRot): the way these two angles look (Entity.getForward) - not to the bit what
+// Entity.calculateViewVector makes of them.
+inline void direction_from_rotation(float pitch, float yaw, double out[3]) {
+    const float y_cos = mth_cos(static_cast<double>(-yaw * 0.017453292f - 3.1415927f));
+    const float y_sin = mth_sin(static_cast<double>(-yaw * 0.017453292f - 3.1415927f));
+    const float x_cos = -mth_cos(static_cast<double>(-pitch * 0.017453292f));
+    const float x_sin = mth_sin(static_cast<double>(-pitch * 0.017453292f));
+    out[0] = static_cast<double>(y_sin * x_cos), out[1] = static_cast<double>(x_sin), out[2] = static_cast<double>(y_cos * x_cos);
+}
 
 // Mth.ASIN_TAB / COS_TAB: asin(i / 256) and its cosine, by the C library where vanilla has
 // Math.asin and Math.cos - a table entry may be the JVM's neighbouring double; what is made of

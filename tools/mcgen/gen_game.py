@@ -1396,7 +1396,10 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.baby_horse.land",
           # (a hoglin - server/mobs/mob_hoglins.cpp)
           "entity.hoglin.ambient", "entity.hoglin.angry", "entity.hoglin.attack", "entity.hoglin.retreat",
-          "entity.hoglin.converted_to_zombified"]
+          "entity.hoglin.converted_to_zombified",
+          # (a sniffer - server/mobs/mob_sniffer.cpp - and the egg it leaves)
+          "entity.sniffer.eat", "entity.sniffer.idle", "entity.sniffer.scenting", "entity.sniffer.sniffing", "entity.sniffer.happy",
+          "entity.sniffer.digging_stop", "entity.sniffer.drop_seed", "block.sniffer_egg.plop"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
              "item"]

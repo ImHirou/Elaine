@@ -75,7 +75,10 @@ PORTED = {
 #   damage    a DamageSource              entities  a List of entities   visible   NearestVisibleLivingEntities
 #   path      a Path (its navigation's: the memory says that there is one)
 #   pos       a BlockPos
-VALUE_KINDS = ["flag", "number", "time", "entity", "tracker", "walk", "damage", "entities", "visible", "path", "pos"]
+#   unit      Unit (that it is there is all it says)
+#   places    a List of GlobalPos: places, each with the dimension it is in
+VALUE_KINDS = ["flag", "number", "time", "entity", "tracker", "walk", "damage", "entities", "visible", "path", "pos", "unit",
+               "places"]
 MEMORIES = {
     "walk_target": "walk",
     "look_target": "tracker",
@@ -106,6 +109,12 @@ MEMORIES = {
     "visible_adult_hoglin_count": "number",
     "avoid_target": "entity",
     "pacified": "flag",
+    # a sniffer's
+    "sniffer_explored_positions": "places",
+    "sniffer_sniffing_target": "pos",
+    "sniffer_digging": "flag",
+    "sniffer_happy": "flag",
+    "sniff_cooldown": "unit",
 }
 # What MemoryModuleType says a memory's value is, by kind: the type of its field, and - of one that is saved - its codec.
 FIELD_TYPES = {
@@ -113,9 +122,10 @@ FIELD_TYPES = {
     "entity": ("LivingEntity", "Player", "AgeableMob", "Animal", "Mob", "AbstractPiglin"),
     "tracker": "PositionTracker", "walk": "WalkTarget", "damage": "DamageSource",
     "entities": ("List<LivingEntity>", "List<Player>", "List<Hoglin>"),
-    "visible": "NearestVisibleLivingEntities", "path": "Path", "pos": "BlockPos",
+    "visible": "NearestVisibleLivingEntities", "path": "Path", "pos": "BlockPos", "unit": "Unit", "places": "List<GlobalPos>",
 }
-CODECS = {"flag": "Codec.BOOL", "number": "Codec.INT", "time": "Codec.LONG"}
+CODECS = {"flag": "Codec.BOOL", "number": "Codec.INT", "time": "Codec.LONG", "unit": "Unit.CODEC",
+          "places": "Codec.list(GlobalPos.CODEC)"}
 
 P, A, R = "present", "absent", "registered"
 STATUS = {P: "VALUE_PRESENT", A: "VALUE_ABSENT", R: "REGISTERED"}
@@ -217,6 +227,38 @@ BEHAVIORS = {
     "SetWalkTargetAwayFrom": {"shape": "oneshot", "requires": [("walk_target", R), (OWN, P)],
                               "digest": {"SetWalkTargetAwayFrom": "44c3e98cdf22"}},
     "EraseMemoryIf": {"shape": "oneshot", "requires": [(OWN, P)], "digest": {"EraseMemoryIf": "aaf2c2c86d07"}},
+    # ---- a sniffer's (mob_sniffer.cpp): the inner classes of SnifferAi - three of them anonymous - and, of behaviors_core.cpp,
+    # the look at somebody that asks for no interval. (The warden has a Digging and a Sniffing of its own: hence the ids.)
+    "SetEntityLookTarget": {"shape": "oneshot", "requires": [("look_target", A), ("nearest_visible_living_entities", P)],
+                            "digest": {"SetEntityLookTarget": "f70efdf8ba3f"}},
+    "SnifferAi$1": {"id": "SnifferPanic", "shape": "behavior", "requires": [("is_panicking", R), ("hurt_by", R)], "duration": (100, 120),
+                    "digest": {ENTITY + "animal.sniffer.SnifferAi$1": "3e0267b28885", "AnimalPanic": "7ea32970ee32"}},
+    "SnifferAi$2": {"id": "SnifferMakeLove", "shape": "behavior", "duration": (110, 110),
+                    "requires": [("nearest_visible_living_entities", P), ("breed_target", A), ("walk_target", R),
+                                 ("look_target", R), ("is_panicking", A)],
+                    "digest": {ENTITY + "animal.sniffer.SnifferAi$2": "052695091ad3", "AnimalMakeLove": "d8331ce80933"}},
+    "SnifferAi$3": {"id": "SnifferFollowTemptation", "shape": "behavior", "duration": (60, 60), "no_timeout": True,
+                    "requires": [("look_target", R), ("walk_target", R), ("temptation_cooldown_ticks", A),
+                                 ("tempting_player", P), ("breed_target", A), ("is_panicking", A)],
+                    "digest": {ENTITY + "animal.sniffer.SnifferAi$3": "e97c7ddf4cb1", "FollowTemptation": "11cd28902eb1"}},
+    "SnifferAi$Digging": {"id": "SnifferDigging", "shape": "behavior", "duration": "args",
+                          "requires": [("is_panicking", A), ("walk_target", A), ("sniffer_digging", P), ("sniff_cooldown", A)],
+                          "digest": {ENTITY + "animal.sniffer.SnifferAi$Digging": "080d53a83e6b"}},
+    "SnifferAi$FinishedDigging": {"id": "SnifferFinishedDigging", "shape": "behavior", "duration": "args",
+                                  "requires": [("is_panicking", A), ("walk_target", A), ("sniffer_digging", P), ("sniff_cooldown", P)],
+                                  "digest": {ENTITY + "animal.sniffer.SnifferAi$FinishedDigging": "caad72bfab30"}},
+    "SnifferAi$FeelingHappy": {"id": "SnifferFeelingHappy", "shape": "behavior", "duration": "args", "requires": [("sniffer_happy", P)],
+                               "digest": {ENTITY + "animal.sniffer.SnifferAi$FeelingHappy": "16c68ee13efa"}},
+    "SnifferAi$Scenting": {"id": "SnifferScenting", "shape": "behavior", "duration": "args",
+                           "requires": [("is_panicking", A), ("sniffer_digging", A), ("sniffer_sniffing_target", A),
+                                        ("sniffer_happy", A), ("breed_target", A)],
+                           "digest": {ENTITY + "animal.sniffer.SnifferAi$Scenting": "fc1367817444"}},
+    "SnifferAi$Searching": {"id": "SnifferSearching", "shape": "behavior", "duration": (600, 600),
+                            "requires": [("walk_target", P), ("is_panicking", A), ("sniffer_sniffing_target", P)],
+                            "digest": {ENTITY + "animal.sniffer.SnifferAi$Searching": "635f34a73354"}},
+    "SnifferAi$Sniffing": {"id": "SnifferSniffing", "shape": "behavior", "duration": "args",
+                           "requires": [("walk_target", A), ("sniffer_sniffing_target", A), ("sniff_cooldown", A)],
+                           "digest": {ENTITY + "animal.sniffer.SnifferAi$Sniffing": "0acd1d7b4ff9"}},
 }
 
 # What BehaviorBuilder.triggerIf asks before a one-shot: a word of the port for the method it names.
@@ -265,6 +307,7 @@ HOGLIN_IDLE_MOVEMENT = run_one([(b("RandomStroll.stroll(0.4f)", "RandomStroll", 
 
 # ---- the brains: by the mob class that makes one (makeBrain: BRAIN_PROVIDER).
 #   sensors     the provider's SensorTypes, in its order (Brain.tickSensors walks a LinkedHashMap)
+#   memories    the memory types the provider names in front of them (Brain.provider(memories, sensors, activities)), if it does
 #   ai          the class getActivities and updateActivity are of; `ai_digest`: all of it, where it is no mob class
 #               (a mob class's methods have a word each in gen_mobs.PORTED_MOBS)
 #   activities  getActivities()'s list, in its order. Of each: the method that makes it, its Activity, and its
@@ -426,6 +469,47 @@ BRAINS = {
         # (ADULT_FOLLOW_RANGE: what a row above says of it; RETREAT_DURATION: Game::hoglin_avoids.)
         "constants": {"ADULT_FOLLOW_RANGE": "UniformInt.of(5, 16)", "RETREAT_DURATION": "TimeUtil.rangeOfSeconds(5, 20)"},
     },
+    "Sniffer": {
+        "class": ENTITY + "animal.sniffer.Sniffer",
+        "memories": ["sniffer_explored_positions"],
+        "sensors": ["NEAREST_LIVING_ENTITIES", "HURT_BY", "NEAREST_PLAYERS", "FOOD_TEMPTATIONS"],
+        "ai": ENTITY + "animal.sniffer.SnifferAi", "ai_digest": "1b5f53f9ac65",
+        "activities": [
+            {"method": "initCoreActivity", "activity": "core", "first": 0, "rows": [
+                b("new Swim(0.8f)", "Swim", f=[0.8]),
+                b("new SnifferAi$1(2)", "SnifferAi$1", f=[2.0]),
+                b("new MoveToTargetSink(500, 700)", "MoveToTargetSink", duration=(500, 700)),
+                b("new CountDownCooldownTicks(MemoryModuleType.TEMPTATION_COOLDOWN_TICKS)", "CountDownCooldownTicks",
+                  memory="temptation_cooldown_ticks"),
+            ]},
+            {"method": "initIdleActivity", "activity": "idle", "pairs": True, "requires": [("sniffer_digging", A)], "rows": [
+                # ("new AnimalMakeLove(type)": a speed of one, and two blocks are near enough.)
+                (0, b("new SnifferAi$2(EntityTypes.SNIFFER)", "SnifferAi$2", type="sniffer", f=[1.0], n=[2])),
+                # (The two lambdas: "return Float.valueOf(1.25f);" and "isBaby() ? 2.5d : 3.5d".)
+                (1, b("new SnifferAi$3(&SnifferAi.lambda$initIdleActivity$0, &SnifferAi.lambda$initIdleActivity$1)",
+                      "SnifferAi$3", f=[1.25, 2.5, 3.5])),
+                (2, b("new LookAtTargetSink(45, 90)", "LookAtTargetSink", duration=(45, 90))),
+                (3, b("new SnifferAi$FeelingHappy(40, 100)", "SnifferAi$FeelingHappy", duration=(40, 100))),
+                (4, run_one([(b("SetWalkTargetFromLookTarget.create(1, 3)", "SetWalkTargetFromLookTarget", f=[1.0], n=[3]), 2),
+                             (b("new SnifferAi$Scenting(40, 80)", "SnifferAi$Scenting", duration=(40, 80)), 1),
+                             (b("new SnifferAi$Sniffing(40, 80)", "SnifferAi$Sniffing", duration=(40, 80)), 1),
+                             (b("SetEntityLookTarget.create(EntityTypes.PLAYER, 6.0f)", "SetEntityLookTarget", type="player", f=[6.0]), 1),
+                             (b("RandomStroll.stroll(1)", "RandomStroll", f=[1.0]), 1),
+                             (b("new DoNothing(5, 20)", "DoNothing", duration=(5, 20)), 2)])),
+            ]},
+            {"method": "initSniffingActivity", "activity": "sniff", "pairs": True,
+             "requires": [("is_panicking", A), ("sniffer_sniffing_target", P), ("walk_target", P)], "rows": [
+                (0, b("new SnifferAi$Searching()", "SnifferAi$Searching")),
+            ]},
+            {"method": "initDigActivity", "activity": "dig", "pairs": True,
+             "requires": [("is_panicking", A), ("walk_target", A), ("sniffer_digging", P)], "rows": [
+                (0, b("new SnifferAi$Digging(160, 180)", "SnifferAi$Digging", duration=(160, 180))),
+                # ("super(Map.of(..), finishedDiggingDuration, finishedDiggingDuration)")
+                (0, b("new SnifferAi$FinishedDigging(40)", "SnifferAi$FinishedDigging", duration=(40, 40))),
+            ]},
+        ],
+        "update": ["dig", "sniff", "idle"],
+    },
 }
 
 
@@ -517,7 +601,8 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
             held(brain["ai"], brain["ai_digest"], f"the brain of {name}")
         text = fields_of(version, brain["class"])
         short = brain["class"].rsplit(".", 1)[1]
-        provider = (f"BRAIN_PROVIDER = Brain.provider(List.of({', '.join('SensorType.' + s for s in brain['sensors'])}), "
+        named = f"List.of({', '.join('MemoryModuleType.' + m.upper() for m in brain['memories'])}), " if "memories" in brain else ""
+        provider = (f"BRAIN_PROVIDER = Brain.provider({named}List.of({', '.join('SensorType.' + s for s in brain['sensors'])}), "
                     f"&{short}.lambda$static$0);")
         found = re.search(r"^    (BRAIN_PROVIDER = .*)$", text, re.M)
         if not found or found.group(1) != provider:
@@ -592,6 +677,7 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
                 if m not in registered:
                     registered.append(m)
 
+        register(brain.get("memories", []))
         for s in brain["sensors"]:
             register(SENSORS[s]["requires"])
         # Every behaviour, with the place its activity is added in and the order within it: the top ones sorted as
@@ -648,7 +734,8 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
                 die(f"{where}: {row['kind']} is no kind of gen_brains.BEHAVIORS")
             shape = kind["shape"]
             cond_first, cond_count = conditions_of(_needs(row))
-            duration = row.get("duration") if kind.get("duration") == "args" else kind.get("duration", (0, 0))
+            # (A row's own goes before its class's: "new MoveToTargetSink(500, 700)" beside "new MoveToTargetSink()".)
+            duration = row.get("duration", (0, 0) if "duration" not in kind else None if kind["duration"] == "args" else kind["duration"])
             if shape in ("behavior", "nothing") and (not duration or not 0 <= duration[0] <= duration[1] <= 0xFFFF):
                 die(f"{where}: {row['text']} runs for {duration} ticks")
             duration = duration or (0, 0)
@@ -757,13 +844,15 @@ inline constexpr unsigned char kPreMayMove = 3;  // "Predicate.not(Camel::refuse
 //   f   Swim: the chance of a jump a tick. AnimalPanic, RandomStroll, SetWalkTargetFromLookTarget, BabyFollowAdult,
 //       AnimalMakeLove, SetWalkTargetFromAttackTargetIfTargetOutOfReach, SetWalkTargetAwayFrom: the speed modifier.
 //       FollowTemptation: the speed modifier, and how near is near enough to a young one and to a grown one.
-//       SetEntityLookTargetSometimes: how far it looks. RandomLookAround: maxYaw, minPitch, maxPitch.
+//       SetEntityLookTargetSometimes: how far it looks. RandomLookAround: maxYaw, minPitch, maxPitch. (SnifferPanic,
+//       SnifferMakeLove, SnifferFollowTemptation: as the class each extends. SetEntityLookTarget: how far it looks.)
 //   n   SetEntityLookTargetSometimes, RandomLookAround: the two bounds of its interval. BabyFollowAdult: the two
 //       bounds of the range it follows in. AnimalMakeLove, SetWalkTargetFromLookTarget: closeEnoughDistance.
 //       MeleeAttack: the ticks between two blows. StartAttacking: kFinder*. RandomSitting: the seconds it keeps a pose
 //       at the least. BecomePassiveIfMemoryPresent: the ticks it is passive for. SetWalkTargetAwayFrom: desiredDistance,
 //       and interruptCurrentWalk. EraseMemoryIf: kForget*.
-//   type    SetEntityLookTargetSometimes: the entity type it looks at (kAnyType: anybody). AnimalMakeLove: the partner's.
+//   type    SetEntityLookTargetSometimes, SetEntityLookTarget: the entity type it looks at (kAnyType: anybody).
+//           AnimalMakeLove: the partner's.
 //   memory  CountDownCooldownTicks: which it counts down. BecomePassiveIfMemoryPresent: which makes it so.
 //       SetWalkTargetAwayFrom: what it walks away from - a place (kValuePos) or an entity. EraseMemoryIf: what it forgets.
 // `conditions`: kConditions[conditions .. + condition_count), its entry condition. `children`: of a gate, the rows

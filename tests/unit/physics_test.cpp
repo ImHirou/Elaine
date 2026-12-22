@@ -48,6 +48,7 @@
 #include "entity/attributes.hpp"
 #include "entity/damage.hpp"
 #include "entity/store.hpp"
+#include "phys/mth.hpp"
 #include "phys/physics.hpp"
 #include "proto/frame.hpp"
 #include "world/block.hpp"
@@ -1722,6 +1723,56 @@ TEST(Physics, ACamelThatLiesHoldsStill) {
     walk(thrown, tb, 4);
     EXPECT_FALSE(tb.on_ground);
     EXPECT_GT(thrown.pos[0], 5.0);
+}
+
+TEST(Physics, ASnifferPushesOffAsItJumps) {
+    // Sniffer.jumpFromGround, behind LivingEntity's: one that walks somewhere (Steer::pushes_off) and is all but still -
+    // a tenth of a block a tick sideways, squared - is moved ahead by "moveRelative(0.1f, new Vec3(0.0, 0.0, 1.0))".
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    phys::Scratch scratch;
+    phys::World world{dim, scratch};
+    const phys::Kind kind = phys::living_kind(entity_type::kSniffer);
+    // How far south (its yaw is nought) and up the tick of its jump takes one that goes south with `had`.
+    const auto jumps = [&](bool pushes_off, double had) {
+        phys::Motion m{{8.5, -60.0, 8.5}, {0, 0, 0}};
+        phys::Body b;
+        phys::Steer steer;
+        for (u32 tick = 0; tick < 3; ++tick) {  // (it stands)
+            EXPECT_EQ(phys::living_begin(world, kind, m, b), phys::Fate::kStays);
+            phys::living_move(world, kind, m, b, steer, 0.0f);
+        }
+        EXPECT_TRUE(b.on_ground);
+        m.pos[2] = 8.5, m.vel[2] = had;
+        steer.jumping = true, steer.pushes_off = pushes_off;
+        EXPECT_EQ(phys::living_begin(world, kind, m, b), phys::Fate::kStays);
+        phys::living_move(world, kind, m, b, steer, 0.0f);
+        EXPECT_EQ(m.pos[0], 8.5);
+        return std::pair{m.pos[2] - 8.5, m.pos[1] + 60.0};
+    };
+    const auto [ahead, up] = jumps(true, 0.0);
+    EXPECT_NEAR(ahead, 0.10000000149011612, 1e-12);
+    EXPECT_NEAR(up, 0.41999998688697815, 1e-12);
+    EXPECT_EQ(jumps(false, 0.0).first, 0.0);
+    // Just under a tenth of a block a tick it is pushed, at more than that it is not.
+    EXPECT_NEAR(jumps(true, 0.09).first, 0.09 + 0.10000000149011612, 1e-12);
+    EXPECT_NEAR(jumps(true, 0.2).first, 0.2, 1e-12);
+}
+
+TEST(Physics, ADirectionIsMadeOfTwoAngles) {
+    // Vec3.directionFromRotation: south at a yaw of nought, west at 90; straight down at a pitch of 90.
+    double d[3];
+    phys::direction_from_rotation(0.0f, 0.0f, d);
+    EXPECT_NEAR(d[0], 0.0, 1e-6);
+    EXPECT_NEAR(d[1], 0.0, 1e-6);
+    EXPECT_NEAR(d[2], 1.0, 1e-6);
+    phys::direction_from_rotation(0.0f, 90.0f, d);
+    EXPECT_NEAR(d[0], -1.0, 1e-6);
+    EXPECT_NEAR(d[2], 0.0, 2e-4);  // (the table's step)
+    phys::direction_from_rotation(90.0f, 0.0f, d);
+    EXPECT_NEAR(d[1], -1.0, 1e-6);
+    EXPECT_NEAR(d[2], 0.0, 2e-4);
 }
 
 TEST(Physics, TheSineTableIsTheJvms) {

@@ -694,6 +694,8 @@ void Game::kill(u32 row) {
 void Game::die(u32 row, const DamageSource& source) {
     entity::Vitals& v = vitals_of(row);
     if (v.dead) return;
+    // Sniffer.die: "transitionTo(State.IDLING); super.die(source)"
+    if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
     v.dead = true;  // handleKillingBlow
     // dropAllDeathLoot: what its table gives, what it wore - and, last, its experience. (All of
     // them entities: the row is found again after each.)

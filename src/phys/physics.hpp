@@ -399,6 +399,9 @@ struct Steer {
     float speed = 0;
     bool jumping = false;
     bool floats = false;  // Mob.jumpInLiquid: "getNavigation().canFloat()" - else a jump in a fluid is 0.3 up, not 0.04
+    // Sniffer.jumpFromGround: one that walks somewhere (its MoveControl's speedModifier is over nought) and hardly moves
+    // is pushed a tenth of a block ahead by its jump.
+    bool pushes_off = false;
     u8 no_jump_delay = 0;
     // getInputVector: an input this short moves nothing ("lengthSqr() < 1.0E-7").
     bool moves() const {

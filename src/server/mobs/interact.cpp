@@ -116,7 +116,7 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
         return Used::kPass;
     // Both end in EntityType.create: "if (!request.ignoreChecks() && !canSpawn(level)) return null" - in peace, no
     // monster - before anything is drawn. (The getBreedOffspring of Cow, Sheep, Chicken, Pig, MushroomCow, Armadillo,
-    // Camel and Hoglin: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
+    // Camel, Hoglin and Sniffer: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
     if (!can_spawn(ageable ? mob.offspring : type) || ents_.full()) return Used::kPass;
     u32 slot;
     if (ageable) {

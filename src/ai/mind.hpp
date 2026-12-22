@@ -28,9 +28,19 @@ struct Self {
     bool in_water, in_lava;      // isInWater() - which is isInFloatableFluid(): the tag is #water - and isInLava()
     i32 max_fall;                // Mob.getMaxFallDistance()
     const float* malus;          // getPathfindingMalus by PathType
-    world::Who who;              // who it is to a collision shape that asks
+    // ...and those a search goes by, where they are others: what the mob makes of its own as NodeEvaluator.prepare begins
+    // one (Mob.onPathfindingStart) and takes back as it is done (onPathfindingDone). Null: `malus`.
+    const float* search_malus = nullptr;
+    world::Who who;                                                       // who it is to a collision shape that asks
     u8 max_head_x = 40, max_head_y = 75, head_rot_speed = 10;             // getMaxHeadXRot(), getMaxHeadYRot(), getHeadRotSpeed()
     double eye_y() const { return y + static_cast<double>(eye_height); }  // getEyeY()
+};
+
+// GlobalPos: a block of a dimension (server::kDimensions) - what a Brain may remember, and its tag keep.
+struct Place {
+    i32 pos[3];
+    u32 dimension;
+    bool operator==(const Place&) const = default;
 };
 
 // MoveControl.Operation

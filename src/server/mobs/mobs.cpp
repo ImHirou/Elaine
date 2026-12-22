@@ -28,6 +28,7 @@
 // A mob whose tag says NoAI has a mind like any other - its goals are told to an operator, it is heard, it
 // may be gone for being far away - and is never asked what it wants (Mob.isEffectiveAi), nor moved.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 
@@ -213,6 +214,16 @@ i32 Game::max_fall_of(u32 slot, u32 row) const {
     return static_cast<i32>(std::floor(static_cast<float>(sacrifice) + 3.0f));
 }
 
+namespace {
+// What a sniffer's search for a path is by while it is in water or burns: water costs it nothing.
+constexpr auto kSnifferWadesMalus = [] {
+    std::array<float, gen::path::kTypeCount> malus{};
+    std::copy_n(mobs::kMalus[mobs::kMalusRow[entity_type::kSniffer]], malus.size(), malus.begin());
+    malus[gen::path::kWater] = 0.0f;
+    return malus;
+}();
+}  // namespace
+
 ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     const Mover& mv = movers_[slot];
     const u32 type = ents_.type[row];
@@ -238,6 +249,11 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.max_head_x = mob.max_head_x, s.max_head_y = mob.max_head_y, s.head_rot_speed = mob.head_rot_speed;
     // Armadillo.getMaxHeadYRot: "isScared() ? 0 : 32"
     if (UNLIKELY(mob.classes & mobs::kClassArmadillo) && ents_.state(row) != 0) s.max_head_y = 0;
+    // Sniffer.onPathfindingStart: "if (isOnFire() || isInWater()) setPathfindingMalus(PathType.WATER, 0.0f)" - and
+    // onPathfindingDone: -1, what its constructor set.
+    if (UNLIKELY(mob.classes & mobs::kClassSniffer) &&
+        (s.in_water || (mv.body.fire_ticks > 0 && !mv.body.fire_immune)))  // Entity.isOnFire
+        s.search_malus = kSnifferWadesMalus.data();
     return s;
 }
 
@@ -252,7 +268,7 @@ ai::NavEnv Game::nav_env() {
 }
 
 // The body a living entity is now, to the physics and to its mind: its type's - a Kind that was made once - or,
-// of one whose attributes are its own or that is a young one, its own.
+// of one whose attributes are its own, that is a young one, or that lies down to dig, its own.
 phys::Kind Game::kind_of(u32 slot, u32 row) const {
     phys::Kind kind =
         movers_[slot].own_physics ? phys::living_kind(ents_.type[row], physics_values(slot)) : phys::living_kind(ents_.type[row]);
@@ -379,15 +395,15 @@ bool Game::think_at_rest(u32 slot) {
         }
     }
     // What a monster's class does before and behind its tick is done of one that stands too: the light it
-    // stands in, a creeper's fuse, the sun (mob_before, mob_after).
+    // stands in, a creeper's fuse, the sun (mob_before, mob_after) - and a sniffer's: it digs where it stands.
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes;
-    const bool monster = (classes & mobs::kClassMonster) != 0;
+    const bool before = (classes & (mobs::kClassMonster | mobs::kClassSniffer)) != 0;
     // (a snow golem's: its snow; an iron golem's: its anger; a camel's: a point of health now and then, and the grass; any
     // mob's that may: what lies by it)
     const bool after = picks || (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
                                             mobs::kClassAbstractHorse)) != 0;
     u32 at = row;
-    if (UNLIKELY(monster) && !mob_before(slot, at, m)) return false;
+    if (UNLIKELY(before) && !mob_before(slot, at, m)) return false;
     ambient_sound(at, m);
     MobTick t = tick_of(slot, at, m, *kind);
     const float yaw = t.self.yaw;

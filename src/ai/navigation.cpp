@@ -201,7 +201,7 @@ Walker walker_of(const Self& self, const Nav& nav) {
     w.can_walk_over_fences = nav.can_walk_over_fences;
     w.max_up_step = self.max_up_step;
     w.max_fall = self.max_fall;
-    w.malus = self.malus;
+    w.malus = self.search_malus ? self.search_malus : self.malus;
     w.who = self.who;
     return w;
 }

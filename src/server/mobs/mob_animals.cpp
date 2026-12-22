@@ -51,7 +51,6 @@ namespace it = proto::gen::item;
 
 namespace {
 
-constexpr i32 kBabyAge = -24000;                  // AgeableMob.BABY_START_AGE
 constexpr i32 kParentAge = 6000;                  // Animal.PARENT_AGE_AFTER_BREEDING
 constexpr i32 kLoveTime = 600;                    // Animal.setInLove
 constexpr u8 kWoolColor = 15, kWoolSheared = 16;  // Sheep.DATA_WOOL_ID
@@ -148,7 +147,7 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     const u32 climate = biome < std::size(mobs::kClimate) ? mobs::kClimate[biome] : mobs::kTemperate;
     // Hoglin.finalizeSpawn, before AgeableMob's: "if (level.getRandom().nextFloat() < 0.2f) setBaby(true)"
     // (PROBABILITY_OF_SPAWNING_AS_BABY).
-    if ((mob->classes & mobs::kClassHoglin) && random_float() < 0.2f) set_age(row, kBabyAge);
+    if ((mob->classes & mobs::kClassHoglin) && random_float() < 0.2f) set_age(row, baby_start_age(ents_.type[row]));
     const entity::Cold* c = ents_.cold(row);
     if (mob->classes & mobs::kClassSheep) {
         // (Drawn over what a tag left white, shorn or not: a tag's own white an egg puts back - take_stack_components.)
@@ -172,7 +171,7 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
         if (mob->classes & mobs::kClassAbstractHorse) group.baby_chance = 0.2f;  // ...and AbstractHorse's: "(0.2f)"
     }
     if (group.kind == SpawnGroup::kAgeable) {
-        if (group.size > 0 && random_float() <= group.baby_chance) set_age(row, kBabyAge);
+        if (group.size > 0 && random_float() <= group.baby_chance) set_age(row, baby_start_age(ents_.type[row]));
         if (group.size < 255) ++group.size;
     }
 }
@@ -282,7 +281,7 @@ u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring youn
     }
     // Hoglin.getBreedOffspring: "if (offspring != null) offspring.setPersistenceRequired()"
     if (type == entity_type::kHoglin) ents_.make_cold(baby).bits |= entity::cold::kPersistent;
-    set_age(baby, kBabyAge);
+    set_age(baby, baby_start_age(type));
     return slot;
 }
 
@@ -292,8 +291,10 @@ u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring youn
 void Game::breed(MobTick& t, u32 partner) {
     const mobs::Mob& mob = t.type;
     // "offspring == null": of none, or of one that may not be in peace (getBreedOffspring: EntityType.create's
-    // canSpawn) - and then nothing of finalizeSpawnChildFromBreeding either.
-    if (mob.offspring == mobs::kNoOffspring || !can_spawn(mob.offspring) || ents_.room() < 2) return;
+    // canSpawn) - and then nothing of finalizeSpawnChildFromBreeding either. (Sniffer.spawnChildFromBreeding asks for
+    // none: what it leaves is an egg - mob_sniffer.cpp.)
+    const bool lays = (mob.classes & mobs::kClassSniffer) != 0;
+    if ((!lays && (mob.offspring == mobs::kNoOffspring || !can_spawn(mob.offspring))) || ents_.room() < 2) return;
     const u32 partner_slot = ents_.slot[partner];
     const double x = t.self.x, y = t.self.y, z = t.self.z;
     const Offspring young = offspring_of(t.row, partner);
@@ -307,7 +308,10 @@ void Game::breed(MobTick& t, u32 partner) {
     reset_love(partner);
     entity_event(t.row, 18);
     spawn_orb(x, y, z, static_cast<i32>(random_int(7)) + 1);
-    spawn_offspring(mob.offspring, x, y, z, young);
+    if (lays)
+        sniffer_lays(t.row);
+    else
+        spawn_offspring(mob.offspring, x, y, z, young);
     t.row = ents_.by_slot(t.slot);
     wake(partner_slot);
 }
@@ -328,6 +332,7 @@ void Game::mob_made(ai::Mind& m) {
     if (is_a(m, mobs::kClassMonster)) return monster_made(m);      // (server/mobs/mob_monsters.cpp)
     if (is_a(m, mobs::kClassArmadillo)) return armadillo_made(m);  // (server/mobs/mob_armadillo.cpp)
     if (is_a(m, mobs::kClassCamel)) return camel_made(m);          // (server/mobs/mob_camel.cpp)
+    if (is_a(m, mobs::kClassSniffer)) return sniffer_made(m);      // (server/mobs/mob_sniffer.cpp)
     if (!is_a(m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(m, mobs::kClassChicken);
     c.egg_at = kNever;
@@ -707,8 +712,9 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     const bool armadillo = (mob.classes & mobs::kClassArmadillo) != 0;
     if (armadillo)
         if (const Used used = armadillo_interact(pi, row, hand, held); used != Used::kPass) return used;
-    // (playEatingSound: its sound variant's - an armadillo's is its class's.)
+    // (playEatingSound: its sound variant's - an armadillo's is its class's, and so is a sniffer's.)
     const auto eats = [&](u32 who) {
+        if (mob.classes & mobs::kClassSniffer) return sniffer_eats(who);
         if (armadillo) return make_sound(who, gen::sound::kEntityArmadilloEat);
         if (const mobs::SoundSet* set = sound_set(who); set && set->eat != mobs::kNoSound) make_sound(who, set->eat);
     };
@@ -743,7 +749,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
             c.bits ^= entity::cold::kAgeLocked;
             const bool locked = (c.bits & entity::cold::kAgeLocked) != 0;
             ents_.dirty[row] |= 1u << ed::ageable_mob::kAgeLocked;
-            set_age(row, kBabyAge);
+            set_age(row, baby_start_age(ents_.type[row]));
             own<AgeableOwn>(*m, mobs::kClassAgeableMob).age_lock_timer = 40;
             m->bits |= ai::kOwnStep;
             wake(slot);
