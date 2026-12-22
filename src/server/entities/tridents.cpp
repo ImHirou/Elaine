@@ -1,19 +1,330 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A trident that is thrown (ThrownTrident, TridentItem): not written yet. What every shot has is
-// server/entities/projectiles.cpp's.
+// The trident: held up, and let go of after ten ticks or more it is thrown - or, with riptide, takes along whoever holds it.
+// Ports of (26.3) TridentItem (use, releaseUsing), ThrownTrident (tick, onHitEntity, isAcceptibleReturnOwner), and what follows
+// of an enchantment of one: EnchantmentHelper.onHitBlock (channeling, HIT_BLOCK), LivingEntity.checkAutoSpinAttack and
+// Player.startAutoSpinAttack (riptide).
+//
+// One that flies is an arrow like any other - AbstractArrow: how it flies, stays in a block, is picked up again and kept is
+// server/entities/projectiles.cpp's -, with this of its own:
+//   * it hits one entity, once (dealtDamage), for eight points and what impaling adds, and drops where it hit; one that lay in
+//     the ground hits nobody any more either;
+//   * water hardly slows it (phys::Arrow::water_inertia);
+//   * with loyalty it comes back to whoever threw it, through everything (AbstractArrow.setNoPhysics), once it has hit; it lies
+//     there for good where there is nobody to come back to (phys::Arrow::stays), and falls as an item where that one is dead;
+//   * with channeling, in a thunderstorm and under the open sky, whom it hits - or the lightning rod it hits - is struck by
+//     lightning (the bolt: server/lightning.cpp);
+//   * it is there for its owner alone (Game::pick_up_arrows).
+//
+// The numbers are the enchantments' own, out of their files (tools/mcgen/gen_combat.py; item/ammo.hpp). What nothing here has
+// either: the statistic of an item used, a mob that throws one (a drowned), and somebody who rides, whom riptide leaves where
+// it is.
+#include <cmath>
+
+#include "item/ammo.hpp"
+#include "item/combat.hpp"
+#include "item/tool.hpp"
 #include "server/game.hpp"
+
+#include PROTO_GEN_COMBAT_HPP
+#include PROTO_GEN_DAMAGE_HPP
+#include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
 
-Game::Used Game::use_trident(u32, const ItemStack&, u32) { return Used::kPass; }
+using namespace proto;
+namespace combat = proto::gen::combat;
+namespace dmg = proto::gen::damage;
+namespace entity_type = proto::gen::entity_type;
+namespace equip = item::equip;
+namespace gp = proto::gen::physics;
+namespace shot = entity::shot;
 
-void Game::release_trident(u32, u32, i32) {}
+namespace {
 
-void Game::tick_trident(u32 slot, u32) { remove_shot(slot); }
+constexpr i32 kThrowThreshold = 10;                   // TridentItem.THROW_THRESHOLD_TIME
+constexpr float kShootPower = 2.5f;                   // TridentItem.PROJECTILE_SHOOT_POWER
+constexpr float kDamage = 8.0f;                       // TridentItem.BASE_DAMAGE, and what ThrownTrident.onHitEntity begins with
+constexpr i32 kSpinTicks = 20;                        // "player.startAutoSpinAttack(20, 8.0f, itemStack)"
+constexpr double kOffTheGround = 1.1999999284744263;  // "player.move(MoverType.SELF, new Vec3(0.0, 1.1999999284744263, 0.0))"
+constexpr double kFallsOff[3] = {0.02, 0.2, 0.02};    // ThrownTrident.onHitEntity: what is left of its speed, an axis each
 
-bool Game::trident_hit_entity(u32 slot, entity::Handle, const double[3]) {
-    remove_shot(slot);
+// The one kind of strike there is: the attacker's stack, on whom it hit (gen_combat.py lets no other through unseen).
+static_assert([] {
+    for (const combat::Strike& e : combat::kStrikes)
+        if (e.enchanted != combat::kTargetAttacker || e.affected != combat::kTargetVictim) return false;
+    return true;
+}());
+
+bool of_types(u32 set, u32 type) { return ((combat::kTypeSets[set][type >> 6] >> (type & 63)) & 1) != 0; }
+
+}  // namespace
+
+// ---------------------------------------------------------------------------- in the hand
+
+// TridentItem.use: held up for as long as the button is down - but one that the next use would break, or that riptide would take
+// nowhere, is not (FAIL).
+Game::Used Game::use_trident(u32 pi, const ItemStack& held, u32 hand) {
+    if (item::next_damage_breaks(held)) return Used::kFail;
+    if (item::trident_spin_strength(held) > 0.0f && !in_water_or_rain(pi)) return Used::kFail;
+    start_using(pi, hand, static_cast<u32>(kWeaponUse));
+    return Used::kConsume;
+}
+
+// TridentItem.releaseUsing: held up for `held_for` ticks. It is a use worn (never to its end: ItemStack.hurtWithoutBreaking), and
+// then flies as it is - one of the stack, or a copy of it that only who has everything picks up again - or takes its holder
+// along.
+void Game::release_trident(u32 pi, u32 hand, i32 held_for) {
+    if (held_for < kThrowThreshold) return;
+    Player& p = players_[pi];
+    Inventory& inv = p.menu.inv;
+    const u32 at = hand == 0 ? static_cast<u32>(inv.selected) : static_cast<u32>(inv::kOffhand);
+    const float strength = item::trident_spin_strength(inv.items[at]);
+    if (strength > 0.0f && !in_water_or_rain(pi)) return;
+    if (item::next_damage_breaks(inv.items[at])) return;
+    const bool thrown = !(strength > 0.0f);  // ("if (riptideStrength == 0.0f) ... else if (riptideStrength > 0.0f)")
+    if (UNLIKELY(thrown && ents_.full())) return;
+    if (UNLIKELY(!may_use(pi, inv.items[at]))) return;  // (it is made anew, as worn as it is now)
+    const u32 sound = item::trident_sound(inv.items[at]);
+    if (const ItemStack& stack = inv.items[at]; stack.damageable() && !p.instabuild()) {
+        if (const i32 worn = item::wear_after_enchantments(stack, 1, &Game::random_float_of, this); worn != 0)
+            wear_to(pi, hand == 0 ? equip::kMainhand : equip::kOffhand,
+                    std::min(java_add(item::damage_value(stack), worn), item::max_damage(stack) - 1));
+    }
+    if (thrown) {
+        const ItemStack stack = inv.items[at].with_count(1);  // "itemStack.consumeAndReturn(1, player)"
+        consume(pi, hand);
+        const u32 slot = shoot_from(entity_type::kTrident, pi, stack, 0.0f, kShootPower, 1.0f);
+        const u32 row = ents_.by_slot(slot);
+        name_after_stack(row, stack);
+        // AbstractArrow's constructor and setOwner, then "if (player.hasInfiniteMaterials()) trident.pickup = CREATIVE_ONLY".
+        shots_[slot].pickup = p.instabuild() || item::intangible(stack) ? kPickupCreativeOnly : kPickupAllowed;
+        ents_.set_trident(row, ents_.trident_loyalty(row), item::shines(stack));
+        spawned_of(slot, stack);
+        entity_sound(slot, sound, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+        return;
+    }
+    double thrust[3];
+    phys::riptide(ents_.pitch[pi], ents_.yaw[pi], strength, thrust);
+    push(pi, thrust[0], thrust[1], thrust[2]);
+    // Player.startAutoSpinAttack.
+    p.spin = {kSpinTicks, kDamage, static_cast<u8>(at)};
+    ents_.set_living_flags(pi, static_cast<u8>(ents_.living_flags[pi] | entity::living_flag::kSpinAttack));
+    if (p.own.on_ground) {
+        phys::Movement leg{{ents_.x[pi], ents_.y[pi], ents_.z[pi]}, {}, true, false};
+        move_entity(pi, 0.0, kOffTheGround, 0.0, false);
+        leg.to[0] = ents_.x[pi], leg.to[1] = ents_.y[pi], leg.to[2] = ents_.z[pi];
+        if (p.leg_count < phys::kPlayerLegs) p.legs[p.leg_count++] = leg;  // (Entity.move: movementThisTick)
+    }
+    entity_sound(ents_.slot[pi], sound, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+}
+
+// ---------------------------------------------------------------------------- it takes its holder along
+
+// LivingEntity.getWeaponItem, of a player (Player.getWeaponItem): what it holds - and while a trident takes it along, that one.
+// (Vanilla has that stack itself, wherever it goes; here it is what lies in its place.)
+const ItemStack& Game::weapon_item(u32 pi) const {
+    static const ItemStack kGone;
+    const Player& p = players_[pi];
+    if (LIKELY(!spinning(pi))) return p.menu.inv.selected_item();
+    const ItemStack& with = p.menu.inv.items[p.spin.at];
+    return !with.empty() && with.info().kind == gen::item_kind::kTrident ? with : kGone;
+}
+
+// ...LivingEntity.getWeaponItem: "getMainHandItem()"; AbstractArrow's: what it was shot with; ThrownTrident's: itself; nothing,
+// of anything else.
+const ItemStack& Game::weapon_of(u32 row) const {
+    static const ItemStack kNothing;
+    if (row < players_.size()) return weapon_item(row);
+    if (living(row)) return equipment(row, equip::kMainhand);
+    const u32 slot = ents_.slot[row];
+    if (!is_shot(slot) || !arrow_kind(shots_[slot].kind)) return kNothing;
+    return shots_[slot].kind == kShotTrident ? ents_.item[row] : shots_[slot].weapon;
+}
+
+// ItemStack.hurtAndBreak(amount, attacker, MAINHAND), of that one: it may lie in no hand by now.
+void Game::wear_weapon_item(u32 pi, i32 amount) {
+    Player& p = players_[pi];
+    Inventory& inv = p.menu.inv;
+    if (LIKELY(!spinning(pi)) || p.spin.at == inv.selected) return wear(pi, equip::kMainhand, amount);
+    if (p.spin.at == inv::kOffhand) return wear(pi, equip::kOffhand, amount);
+    if (weapon_item(pi).empty() || p.instabuild()) return;
+    wear_stack(inv.items[p.spin.at], amount);
+    touch_inventory(pi);
+}
+
+// LivingEntity.aiStep, behind its travel: "if (autoSpinAttackTicks > 0) { --autoSpinAttackTicks;
+// checkAutoSpinAttack(beforeTravelBox, getBoundingBox()) }": whom its way touches is hit (Player.doAutoAttackOnTouch: attack),
+// the first of them, and that is its end - it is thrown back by a fifth -, as is a wall in its way where nobody was. (Its way is
+// that of its body here, which begins where its client says it is: phys::OwnWay. Who is first is the grids' order, where vanilla
+// has its entity sections'.)
+void Game::tick_spin(u32 pi) {
+    Player& p = players_[pi];
+    if (p.spin.ticks > 0) {
+        --p.spin.ticks;
+        const PoseSize size = pose_size(ents_.pose[pi]);
+        world::Aabb way = world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], size.width, size.height);
+        const world::Aabb after = world::entity_box(p.own.at[0], p.own.at[1], p.own.at[2], size.width, size.height);
+        for (u32 a = 0; a < 3; ++a)
+            way.min[a] = std::min(way.min[a], after.min[a]), way.max[a] = std::max(way.max[a], after.max[a]);
+        entities_in(way, spin_rows_);
+        std::erase(spin_rows_, pi);
+        if (spin_rows_.empty()) {
+            if (p.own.beside) p.spin.ticks = 0;
+        } else {
+            for (const u32 row : spin_rows_) {
+                if (!living(row)) continue;
+                attack(pi, row);
+                p.spin.ticks = 0;
+                ents_.vx[pi] = ents_.vx[pi] * -0.2, ents_.vy[pi] = ents_.vy[pi] * -0.2, ents_.vz[pi] = ents_.vz[pi] * -0.2;
+                break;
+            }
+        }
+    }
+    if (p.spin.ticks > 0) return;
+    ents_.set_living_flags(pi, static_cast<u8>(ents_.living_flags[pi] & ~entity::living_flag::kSpinAttack));
+    p.spin = {};
+}
+
+// ---------------------------------------------------------------------------- in the air
+
+// ThrownTrident.tick, before AbstractArrow's: one that has lain in the ground for more than four ticks has done its damage; one
+// with loyalty that has is drawn back to its owner - whom it finds through every wall, heard as it sets out -, but where that one
+// is dead or a spectator it falls as the item it is, if it may be taken. (An owner that is not here - gone, in another dimension
+// - is waited for: it lies where it is, and one that was on its way flies on as it was.)
+void Game::tick_trident(u32 slot, u32 row) {
+    Shot& s = shots_[slot];
+    phys::Body& body = movers_[slot].body;
+    if (s.arrow.in_ground_time > 4) s.dealt_damage = true;
+    const i32 loyalty = ents_.trident_loyalty(row);
+    s.arrow.stays = loyalty > 0 && s.pickup == kPickupAllowed;  // tickDespawn: "if (pickup != ALLOWED || loyalty <= 0)"
+    if (LIKELY(loyalty <= 0) || !(s.dealt_damage || body.no_physics)) return tick_arrow(slot, row);
+    const u32 owner = shot_owner(slot);
+    if (owner == kNone) return tick_arrow(slot, row);
+    const bool player = owner < players_.size();
+    phys::Motion m = motion_of(row);
+    if (!alive(owner) || (player && players_[owner].spectator())) {  // !isAcceptibleReturnOwner()
+        ItemStack stack = s.pickup == kPickupAllowed ? ents_.item[row] : ItemStack{};
+        remove_shot(slot);
+        if (!stack.empty())
+            spawn_item(std::move(stack), m.pos[0], m.pos[1] + static_cast<double>(0.1f), m.pos[2], 10);  // spawnAtLocation
+        return;
+    }
+    const PoseSize size = size_of(owner);
+    const double eye[3] = {ents_.x[owner], player ? eye_y(owner) : ents_.y[owner] + static_cast<double>(size.eyes),
+                           ents_.z[owner]};
+    if (!player) {
+        // "position().distanceTo(currentOwner.getEyePosition()) < (double) currentOwner.getBbWidth() + 1.0": nobody else takes
+        // it.
+        const double dx = eye[0] - m.pos[0], dy = eye[1] - m.pos[1], dz = eye[2] - m.pos[2];
+        if (std::sqrt(dx * dx + dy * dy + dz * dz) < static_cast<double>(size.width) + 1.0) return remove_shot(slot);
+    }
+    body.no_physics = true;
+    ents_.set_arrow_flag(row, shot::kNoPhysics, true);
+    phys::trident_drawn(m, eye, loyalty);
+    ents_.y[row] = m.pos[1];
+    ents_.vx[row] = m.vel[0], ents_.vy[row] = m.vel[1], ents_.vz[row] = m.vel[2];
+    if (!s.returned) {
+        s.returned = true;
+        const entity::Cold* cold = ents_.cold(row);
+        if (!(cold && (cold->bits & entity::cold::kSilent)))
+            play_sound(gen::sound::kItemTridentReturn, gp::kEntity[entity_type::kTrident].sound_source, m.pos[0], m.pos[1],
+                       m.pos[2], 10.0f, 1.0f);
+    }
+    tick_arrow(slot, row);
+}
+
+// ---------------------------------------------------------------------------- what it hit
+
+// ThrownTrident.onHitEntity: eight points, and what its enchantments add (impaling) - by who threw it, or by itself -, and what
+// they do to whom it hurt (fire aspect, channeling: post_attack_effects). It has hit then, whether or not that did anything, and
+// falls down before it - but through an enderman, who was not there any more.
+bool Game::trident_hit_entity(u32 slot, entity::Handle target, const double[3]) {
+    u32 row = ents_.by_slot(slot);
+    const u32 victim = ents_.resolve(target);
+    const u32 part = shots_[slot].met_part, owner = shot_owner(slot);
+    const ItemStack weapon = ents_.item[row];  // getWeaponItem: "getPickupItemStackOrigin()" (a copy: a hit may move the rows)
+    entity::DamageSource source;
+    source.type = dmg::kTrident;
+    source.direct = slot;
+    source.cause = owner == kNone ? slot : ents_.slot[owner];  // "damageSources().trident(this, owner == null ? this : owner)"
+    const item::Hit who{ents_.type[victim], owner == kNone ? ents_.type[row] : ents_.type[owner], ents_.type[row]};
+    const float damage = item::enchanted_damage(weapon, who, kDamage);
+    shots_[slot].dealt_damage = true;
+    const bool hurt = hurt_part(victim, part, source, damage);
+    if (hurt) {
+        if (LIKELY(part == kNone)) {
+            post_attack_effects(target, source, &weapon);
+        } else if (const u32 dragon = ents_.resolve(target); dragon != kNone) {
+            // (Of what is done to a part of a dragon one thing alone is seen: the lightning that strikes it.)
+            const world::Aabb box = dragon_part_box(dragon, part);
+            const double at[3] = {(box.min[0] + box.max[0]) / 2.0, box.min[1], (box.min[2] + box.max[2]) / 2.0};
+            channeling_strikes(weapon, slot, source.cause, at, gp::kEntity[ents_.type[dragon]].sound_source, false);
+        }
+        // "if (entity instanceof LivingEntity mob) { doKnockback(mob, damageSource); doPostHurtEffects(mob); }"
+        if (const u32 now = ents_.resolve(target); part == kNone && now != kNone && is_shot(slot) && living(now))
+            shot_knocks(slot, now, shot_owner(slot));
+    }
+    if (!is_shot(slot)) return false;
+    // "if (entity.projectileReceivesSideEffectsOnHit(wasHurt))": of all there are an enderman alone says no, of a hit that did
+    // nothing.
+    if (const u32 now = ents_.resolve(target); !hurt && now != kNone && ents_.type[now] == entity_type::kEnderman) return false;
+    row = ents_.by_slot(slot);
+    const entity::Cold* cold = ents_.cold(row);
+    if (!(cold && (cold->bits & entity::cold::kSilent)))
+        play_sound(gen::sound::kItemTridentHit, gp::kEntity[entity_type::kTrident].sound_source, ents_.x[row], ents_.y[row],
+                   ents_.z[row], 1.0f, 1.0f);
+    deflect_shot(slot, kFallsOff);
     return false;
+}
+
+// EnchantmentHelper.onHitBlock, of the block a trident is about to stay in ("hitResult.getBlockPos().clampLocationWithin(
+// hitResult.getLocation())": a hundred-thousandth inside of it) - ENCHANTMENT_EFFECTS HIT_BLOCK, of which channeling's is all
+// there is: lightning in a lightning rod.
+void Game::trident_hit_block(u32 slot, const world::ClipHit& hit) {
+    const ItemStack& stack = ents_.item[ents_.by_slot(slot)];
+    if (LIKELY(!thundering()) || !stack.enchanted()) return;
+    const u32 block = world::block_of(world_.block(hit.x, hit.y, hit.z));
+    if (!((combat::kStruckBlocks[block >> 6] >> (block & 63)) & 1)) return;
+    const i32 cell[3] = {hit.x, hit.y, hit.z};
+    double at[3];
+    for (u32 a = 0; a < 3; ++a) {
+        // BlockPos.clampLocationWithin: "Mth.clamp(location.x, (double) ((float) getX() + 1.0E-5f), (double) (getX() + 1) -
+        // 9.999999747378752E-6)"
+        const double least = static_cast<double>(static_cast<float>(cell[a]) + 1.0e-5f),
+                     most = static_cast<double>(cell[a]) + 1.0 - 9.999999747378752e-6;
+        at[a] = hit.at[a] < least ? least : std::min(hit.at[a], most);
+    }
+    if (!sees_sky({hit.x, hit.y, hit.z})) return;
+    const u32 row = ents_.by_slot(slot), owner = shot_owner(slot);
+    const entity::Cold* cold = ents_.cold(row);
+    const bool silent = cold && (cold->bits & entity::cold::kSilent);
+    const u32 source = gp::kEntity[ents_.type[row]].sound_source;
+    for (const combat::Strike& e : combat::kBlockStrikes) {
+        if (stack.enchantment_level(e.enchantment) == 0 || !of_types(e.types, ents_.type[row])) continue;
+        // (SummonEntityEffect: "if (item.owner() instanceof ServerPlayer player) lightningBolt.setCause(player)")
+        strike_lightning(at[0], at[1], at[2], owner != kNone && owner < players_.size() ? owner : kNone);
+        if (!silent) play_sound(e.sound, source, at[0], at[1], at[2], e.volume, e.pitch);
+        return;  // (a row of its own each: there is one)
+    }
+}
+
+// POST_ATTACK, of the enchantments of `stack` that call lightning down (channeling) on whom it hit, who is `at`: in a
+// thunderstorm, under the open sky, by what is of the right type - `direct`, the slot of what hit. `cause`: ...and of whose doing
+// it was; what is heard of it is the victim's (`source`, `silent`: Entity.getSoundSource, isSilent).
+void Game::channeling_strikes(const ItemStack& stack, u32 direct, u32 cause, const double at[3], u32 source, bool silent) {
+    if (LIKELY(!thundering()) || direct == entity::kNoEntity) return;
+    const u32 hit_by = ents_.by_slot(direct);
+    if (hit_by == kNone) return;
+    const u32 type = ents_.type[hit_by];
+    for (const combat::Strike& e : combat::kStrikes) {
+        if (stack.enchantment_level(e.enchantment) == 0 || !item::enchantment_for_slot(e.enchantment, equip::kMainhand)) continue;
+        if (!of_types(e.types, type) || !sees_sky({floor_int(at[0]), floor_int(at[1]), floor_int(at[2])})) continue;
+        const u32 by = cause == entity::kNoEntity ? kNone : ents_.by_slot(cause);
+        const double x = at[0], y = at[1], z = at[2];
+        strike_lightning(x, y, z, by != kNone && by < players_.size() ? by : kNone);
+        if (!silent) play_sound(e.sound, source, x, y, z, e.volume, e.pitch);
+    }
 }
 
 }  // namespace server

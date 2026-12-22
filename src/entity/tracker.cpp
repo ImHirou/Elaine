@@ -447,6 +447,10 @@ u32 Tracker::non_default(u32 e) const {
         if (UNLIKELY(s_.block_state[e] != 0)) mask |= bit_of(ed::abstract_arrow::kPierceLevel);
         if (s_.shot_flags[e] & shot::kInGround) mask |= bit_of(ed::abstract_arrow::kInGround);
         if (s_.type[e] == entity_type::kArrow && s_.fuse[e] != shot::kNoColor) mask |= bit_of(ed::arrow::kIdEffectColor);
+        if (UNLIKELY(s_.type[e] == entity_type::kTrident)) {
+            if (s_.trident_loyalty(e) != 0) mask |= bit_of(ed::thrown_trident::kIdLoyalty);
+            if (s_.trident_foil(e)) mask |= bit_of(ed::thrown_trident::kIdFoil);
+        }
     } else if (is_thrown_item(s_.type[e])) {
         // (The stack it is shown as is never the default's: ItemStack has no equals, and SynchedEntityData asks.)
         mask |= bit_of(ed::throwable_item_projectile::kItemStack);
@@ -687,6 +691,12 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
             p = cb::put_entity_bool(p, ed::abstract_arrow::kInGround, (s_.shot_flags[e] & shot::kInGround) != 0);
         if ((mask & bit_of(ed::arrow::kIdEffectColor)) && s_.type[e] == entity_type::kArrow)
             p = cb::put_entity_varint(p, ed::arrow::kIdEffectColor, ed::serializer::kInt, static_cast<u32>(s_.fuse[e]));
+        if (UNLIKELY(s_.type[e] == entity_type::kTrident)) {
+            if (mask & bit_of(ed::thrown_trident::kIdLoyalty))
+                p = cb::put_entity_byte(p, ed::thrown_trident::kIdLoyalty, static_cast<u8>(s_.trident_loyalty(e)));
+            if (mask & bit_of(ed::thrown_trident::kIdFoil))
+                p = cb::put_entity_bool(p, ed::thrown_trident::kIdFoil, s_.trident_foil(e));
+        }
         return p;
     }
     if (is_thrown_item(s_.type[e])) {

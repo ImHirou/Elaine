@@ -133,6 +133,7 @@ i32 number_of(const ItemStack& stack, u32 type) {
 i32 max_damage(const ItemStack& stack) { return number_of(stack, component::kMaxDamage); }
 i32 damage_value(const ItemStack& stack) { return std::clamp(number_of(stack, component::kDamage), 0, max_damage(stack)); }
 bool broken(const ItemStack& stack) { return stack.damageable() && damage_value(stack) >= max_damage(stack); }
+bool next_damage_breaks(const ItemStack& stack) { return stack.damageable() && damage_value(stack) >= max_damage(stack) - 1; }
 
 void enchantment_modifiers(const ItemStack& stack, u32 slot, std::vector<Given>& out) {
     if (LIKELY(!stack.enchanted())) return;

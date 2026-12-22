@@ -652,9 +652,11 @@ float Game::after_armor(u32 row, const DamageSource& source, float damage) {
     const float armor = static_cast<float>(floor_int(ents_.attrs.value(slot, attr::kArmor)));  // getArmorValue
     const float toughness = static_cast<float>(ents_.attrs.value(slot, attr::kArmorToughness));
     float fraction = hit::armor_fraction(damage, armor, toughness);
+    // (CombatRules.getDamageAfterAbsorb: "damageSource.getWeaponItem()" - "directEntity != null ? directEntity.getWeaponItem() :
+    // null".)
     if (const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
-        direct != kNone && living(direct)) {
-        const ItemStack& weapon = equipment(direct, item::equip::kMainhand);
+        direct != kNone && !weapon_of(direct).empty()) {
+        const ItemStack& weapon = weapon_of(direct);
         const u32 cause = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
         const item::Hit who{ents_.type[row], cause == kNone ? item::kNoType : ents_.type[cause], ents_.type[direct]};
         fraction = hit::clamp(item::enchanted_armor_effectiveness(weapon, who, fraction), 0.0f, 1.0f);
@@ -1333,16 +1335,20 @@ void Game::tick_player_health(u32 pi) {
     if (UNLIKELY(movers_[ents_.slot[pi]].attr_update)) refresh_attributes(pi);
     // doTick -> LivingEntity.tick: its base tick, and what the blocks do to it. One that is dead and
     // out of the level has its counters alone.
-    if (LIKELY(!(ents_.flags[pi] & flag::kGone)))
+    if (LIKELY(!(ents_.flags[pi] & flag::kGone))) {
         tick_player_body(pi);
-    else if (UNLIKELY(!v.at_rest() || dead_or_dying(pi)))
+        // (aiStep, behind its travel; a hit of it may be its end, and `v` is not good any more)
+        if (UNLIKELY(spinning(pi)) && !(ents_.flags[pi] & flag::kGone)) tick_spin(pi);
+    } else if (UNLIKELY(!v.at_rest() || dead_or_dying(pi))) {
         tick_vitals(pi);
+    }
     // An impulse it is under: over once it stands, swims or climbs (handleMovePlayer:
     // tryResetCurrentImpulseContext, after what the move's fall did) and the grace of it has run
     // out (LivingEntity.tick counts that down).
     if (UNLIKELY(p.impulse || p.impulse_grace)) {
         const phys::Body& body = movers_[ents_.slot[pi]].body;
-        if ((ents_.flags[pi] & flag::kOnGround) || body.in_water || body.lava_height > 0 || p.climbed || p.spectator())
+        if ((ents_.flags[pi] & flag::kOnGround) || body.in_water || body.lava_height > 0 || p.climbed || p.spectator() ||
+            spinning(pi))
             try_reset_impulse(pi);
         if (p.impulse_grace > 0) --p.impulse_grace;
     }

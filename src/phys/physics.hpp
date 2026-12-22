@@ -268,7 +268,8 @@ struct Body {
     bool on_ground_no_blocks = false;
     bool on_ground = false;  // Entity.onGround()
     bool horizontal_collision = false, vertical_collision = false, vertical_collision_below = false;
-    bool no_physics = false;  // Entity.noPhysics: an item inside a block, an armor stand without gravity, a spectator
+    bool no_physics = false;  // Entity.noPhysics: an item inside a block, an armor stand without gravity, a spectator, a trident
+                              // on its way back
     bool no_gravity = false;  // Entity.isNoGravity()
     // What its effects say of how it moves, as they are when this tick moves it (a living entity's;
     // set by whoever keeps the effects: entity::moving_after_tick). Levitation as its level - the
@@ -436,6 +437,7 @@ struct OwnWay {
     // What its last travel ended at, gliding, hurts by (LivingEntity.handleFallFlyingCollisions: "(float) ((moveHorLength -
     // newMoveHorLength) * 10.0 - 3.0)", where something was in its way): nought or less for nothing. The game's to do.
     float wall = 0.0f;
+    bool beside = false;  // Entity.horizontalCollision, of its last travel: something stood in its way (what ends a spin)
 };
 
 // #can_glide_through: a vine, which can be climbed and which who glides does not hold on to (LivingEntity.onClimbable).
@@ -583,6 +585,9 @@ void shoot(Motion& m, float rot[2], double x, double y, double z, float power, f
 // not stand).
 void shoot_from_rotation(Motion& m, float rot[2], float x_rot, float y_rot, float y_offset, float power, float uncertainty,
                          const double drawn[6], const double known[3], bool source_on_ground);
+// TridentItem.releaseUsing, of riptide: what it throws whoever holds it by - the way that one looks (`x_rot`, `y_rot`), as hard
+// as `strength` says -, in float as it is there.
+void riptide(float x_rot, float y_rot, float strength, double push[3]);
 // The way a crossbow shoots (CrossbowItem.shootProjectile), for `shoot`: the way who holds it looks (`x_rot`, `y_rot`: its
 // getViewVector, which of what lives goes by its head), turned by `angle` degrees about what is up to it - in float, as JOML
 // has it.
@@ -593,6 +598,8 @@ void crossbow_way_to(const double to[3], float x_rot, float y_rot, float angle, 
 // ProjectileDeflection.REVERSE: back the way it came at half of `power` its speed, turned about by 170 to 190
 // degrees. `drawn`: RandomSource.nextFloat().
 float deflect_reverse(Motion& m, float rot[2], double power, float drawn);  // the turn: 170 degrees, and up to 20 more
+// ...with a power of its own along each axis (a trident's: it drops where it hit).
+float deflect_reverse(Motion& m, float rot[2], const double power[3], float drawn);
 
 // The way a projectile is about to go: from where it is to where its velocity takes it, or to where a block
 // stops it (BlockGetter.clip: ClipContext.Block.COLLIDER, Fluid.NONE).
@@ -646,6 +653,9 @@ struct Arrow {
     u8 shake = 0;                    // shakeTime: seven ticks after it hit, in which nobody picks it up
     i32 life = 0;                    // ticks in the ground: at 1200 it is gone (tickDespawn)
     i32 in_ground_time = 0;          // inGroundTime
+    // What a trident has of its own (ThrownTrident):
+    float water_inertia = 0.6f;  // getWaterInertia: 0.99, of one
+    bool stays = false;          // tickDespawn: one that comes back, to somebody who may have it, lies there for good
 };
 enum class ArrowTick : u8 { kFlies, kInGround, kGone };
 // AbstractArrow.tick, of an arrow:
@@ -661,6 +671,9 @@ enum class ArrowTick : u8 { kFlies, kInGround, kGone };
 //                 Projectile.tick -> Entity.baseTick
 // Between begin and move, Projectile.checkLeftOwner and who is in the way - the game's; between move and
 // end, what it hit is told: a block (arrow_stick), an entity.
+// One without physics (Body::no_physics: a trident on its way back) goes through all that: no block holds it, though it was
+// in the ground a moment ago - and goes on saying so (IN_GROUND) -, nothing is in its way (Flight::block: none), no block does
+// anything to it, nothing pulls it down; and it is turned the way it came from.
 ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flight& f, float (*random_float)(void*), void* rng);
 void arrow_move(World& w, Motion& m, Body& b, const double from[3], const double at[3]);
 void arrow_stick(Motion& m, Arrow& a, world::BlockState hit);
@@ -668,6 +681,10 @@ Fate arrow_end(World& w, Motion& m, Body& b, const Arrow& a);
 // ...of one with nobody about, whatever it hits (Projectile.hitTargetOrDeflectSelf: a block that is air by
 // now is no hit).
 Fate arrow_tick(World& w, Motion& m, Body& b, Arrow& a, float rot[2], float (*random_float)(void*), void* rng);
+// ThrownTrident.tick, of one that is drawn back to its owner, whose eyes are at `eye`: raised towards them at once
+// (setPosRaw: a sixty-seventh of the way for each of `loyalty`), and a twentieth of a block a tick faster that way for each -
+// before the tick that takes it along (arrow_begin).
+void trident_drawn(Motion& m, const double eye[3], i32 loyalty);
 
 // ---- at rest
 //

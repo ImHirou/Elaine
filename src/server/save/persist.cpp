@@ -779,7 +779,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             shot_flags = r.u8v();
             if (shot_flags & kShotOwner) shot_owner = r.uuid();
             if (item::read_untrusted(r, stack) != item::Verdict::kOk) stack = {};
-            if (type == entity_type::kArrow || type == entity_type::kSpectralArrow) {
+            if (arrow_kind(shot_kind(type))) {
                 shot_life = static_cast<i16>(r.be16());
                 shot_shake = r.u8v(), shot_pickup = r.u8v();
                 shot_damage = r.f64();

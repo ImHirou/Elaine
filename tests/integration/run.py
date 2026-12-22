@@ -13970,6 +13970,367 @@ def an_arrow_that_pierces_is_a_tags_and_a_files(srv: Server):
 
 
 @test(gamemode="survival")
+def a_trident_is_thrown_and_taken_up_again(srv: Server):
+    """TridentItem: held up while the button is down - which everybody sees, and no arm swings for -, and let go of after ten ticks it is
+    thrown: two and a half blocks a tick the way its holder looks, its thrower's, heard by everybody, out of the hand and a use worn.
+    It stays in the wall it hits, heard as itself; it is there for who threw it alone, who has it again by going there. One that the
+    next use would break is not held up; one use before that it flies, and never breaks. Who has everything keeps it, and what flies
+    then only such a one picks up."""
+    a, b, idb, (bx, by, bz), press, let_go, _ = _crossbow_range(srv)
+    BOOL, BYTE = mc.SERIALIZER["kBoolean"], mc.SERIALIZER["kByte"]
+    USING, IN_GROUND, S, HOTBAR = mc.DATA["kLivingEntityFlags"], mc.ARROW_DATA["kInGround"], mc.SOUND, 36
+    ONE, wall = "@e[type=trident,limit=1]", int(bx) + 6
+
+    def using() -> int:
+        return a.entities[idb].data.get(USING, (BYTE, 0))[1]
+
+    def arm(what: str) -> None:
+        run_command(a, "clear Bob")
+        said_one(a, f"give Bob {what}")
+        settle(a, b, ticks=3)
+
+    # ---- let go of at once: it stays in the hand, unworn and unheard.
+    arm("trident")
+    heard = len(a.entity_sounds)
+    press()
+    let_go()
+    settle(a, b, ticks=3)
+    assert using() & 1 == 0 and not of_type(a, "kTrident") and len(a.entity_sounds) == heard, a.entity_sounds[heard:]
+    assert server_menu(b)[HOTBAR] == plain("kTrident")
+    # ---- held for more than ten of his ticks.
+    mark = len(a.entity_log)
+    press()
+    settle(a, b, ticks=14)
+    assert using() & 1 and not of_type(a, "kTrident")
+    let_go()
+    settle(a, b, ticks=3)
+    (trident,) = of_type(a, "kTrident")
+    e = a.entities[trident]
+    eyes = by + struct.unpack(">f", struct.pack(">f", 1.62))[0] - 0.10000000149011612
+    assert using() & 1 == 0 and e.object_data == idb and e.spawned[0] == (bx, eyes, bz), (e.object_data, e.spawned)
+    assert all(abs(got - want) < 2.5 * 0.0172275 + 1e-3 for got, want in zip(e.spawned[1], (2.5, 0.0, 0.0))), e.spawned
+    assert a.entity_sounds[heard:] == [(S["kItemTridentThrow"], 7, trident, 1.0, 1.0)], a.entity_sounds[heard:]
+    assert not [x for x in a.entity_log[mark:] if x[0] == "swing_animation"]
+    assert mc.TRIDENT_DATA["kIdLoyalty"] not in e.data and mc.TRIDENT_DATA["kIdFoil"] not in e.data, e.data
+    assert server_menu(b)[HOTBAR] is None and _entity_tag(a, ONE, "pickup") == "1b"
+    # ---- in the wall: heard as itself, and an arrow's sound from then on (setSoundEvent).
+    sounds = len(a.sounds)
+    step_game(a, 4)
+    e = a.entities[trident]
+    assert e.data[IN_GROUND] == (BOOL, True) and abs(e.pos[0] - (wall - 0.05)) < 0.01, (e.data, e.pos)
+    assert [x[0] for x in a.sounds[sounds:]].count(S["kItemTridentHitGround"]) == 1, a.sounds[sounds:]
+    assert _entity_tag(a, ONE, "SoundEvent") == '"minecraft:entity.arrow.hit"' and _entity_tag(a, ONE, "DealtDamage") == "0b"
+    # It has done shaking after seven ticks, and hits nobody any more after five; and nothing draws it back.
+    step_game(a, 12)
+    assert _entity_tag(a, ONE, "DealtDamage") == "1b" and a.entities[trident].data[IN_GROUND] == (BOOL, True)
+    # Alice goes there: it is not hers. Bob does, and has it.
+    a.send("move_player_pos", struct.pack(">dddB", wall - 1.2, by, bz, 1))
+    settle(a, b, ticks=4)
+    assert trident in a.entities
+    a.send("move_player_pos", struct.pack(">dddB", *SPAWN, 1))
+    settle(a, b)
+    mark = len(a.entity_log)
+    b.send("move_player_pos", struct.pack(">dddB", wall - 1.2, by, bz, 1))
+    settle(a, b, ticks=3)
+    assert not of_type(a, "kTrident")
+    assert [what for name, _, what in a.entity_log[mark:] if name == "take_item_entity"] == [(idb, 1)]
+    assert server_menu(b)[HOTBAR] == (I["kTrident"], 1, {"kDamage": 1}), server_menu(b)[HOTBAR]
+    b.send("move_player_pos", struct.pack(">dddB", bx, by, bz, 1))
+    settle(a, b)
+
+    # ---- of its two hundred and fifty uses the last is not to be had.
+    arm("trident[damage=249]")
+    press()
+    settle(a, b, ticks=4)
+    assert using() & 1 == 0, "ItemStack.nextDamageWillBreak"
+    let_go()
+    arm("trident[damage=248]")
+    press()
+    settle(a, b, ticks=14)
+    let_go()
+    settle(a, b, ticks=3)
+    assert '"minecraft:damage": 249' in _entity_tag(a, ONE, "item") and server_menu(b)[HOTBAR] is None
+    run_command(a, "kill @e[type=trident]")
+
+    # ---- who has everything.
+    said_one(a, "gamemode creative Bob")
+    arm("trident")
+    press()
+    settle(a, b, ticks=14)
+    let_go()
+    settle(a, b, ticks=3)
+    assert server_menu(b)[HOTBAR] == plain("kTrident") and _entity_tag(a, ONE, "pickup") == "2b"
+    said_one(a, "gamemode survival Bob")
+    step_game(a, 16)
+    b.send("move_player_pos", struct.pack(">dddB", wall - 1.2, by, bz, 1))
+    settle(a, b, ticks=4)
+    assert of_type(a, "kTrident"), "nobody's to pick up who has not everything"
+
+
+@test(gamemode="survival")
+def a_trident_hits_one_and_falls_down_before_it(srv: Server):
+    """ThrownTrident.onHitEntity: eight points, however fast it was, by itself where nobody threw it, and two and a half more a level of
+    impaling to what lives in water alone; it is heard, drops where it hit (a hundredth of its speed, the other way) and hits nobody
+    more (DealtDamage) - one that a tag says that of hits nobody at all. An enderman, who is elsewhere by then, it flies past."""
+    a = wet_start(srv)
+    x, y, z = SPAWN[0], SPAWN[1], SPAWN[2] + 4
+    ONE, STRONG = "@e[type=trident,limit=1]", f'Health:100f,attributes:[{{id:"minecraft:max_health",base:100d}},{NO_SPEED_ATTRIBUTE}]'
+    IMPALING = 'item:{id:"minecraft:trident",count:1,components:{"minecraft:enchantments":{"minecraft:impaling":5}}}'
+
+    def throw(high: float, more: str = "") -> int:
+        return _mob(a, "kTrident", f"summon trident {x} {y + high} {z} {{NoGravity:1b,Motion:[1.0d,0.0d,0.0d]{more}}}").id
+
+    first = _mob(a, "kPig", f"summon pig {x + 2} {y} {z} {{NoAI:1b,Tags:[first],{STRONG}}}")
+    _mob(a, "kPig", f"summon pig {x + 3.5} {y} {z} {{NoAI:1b,Tags:[second],{STRONG}}}")
+    # ---- one that has hit already goes through both.
+    throw(0.4, ",DealtDamage:1b")
+    step_game(a, 5)
+    assert not a.damage_events and float(_entity_tag(a, ONE, "Pos[0]").rstrip("d")) > x + 4, a.damage_events
+    run_command(a, "kill @e[type=trident]")
+    # ---- one that has not, with impaling, which is nothing to a pig.
+    trident, heard = throw(0.4, "," + IMPALING), len(a.sounds)
+    step_game(a, 5)
+    assert a.damage_events == [(first.id, mc.DAMAGE_TYPE["minecraft:trident"], trident, trident, None)], a.damage_events
+    assert _entity_tag(a, "@e[tag=first,limit=1]", "Health") == "92.0f" and _entity_tag(a, "@e[tag=second,limit=1]", "Health") == "100.0f"
+    assert [s[0] for s in a.sounds[heard:]].count(mc.SOUND["kItemTridentHit"]) == 1, a.sounds[heard:]
+    assert _entity_tag(a, ONE, "DealtDamage") == "1b" and -0.0101 < float(_entity_tag(a, ONE, "Motion[0]").rstrip("d")) < -0.008
+    run_command(a, "kill @e[type=trident]")
+    run_command(a, "kill @e[type=pig]")
+    # ---- a cod: "8.0f + 2.5f + 2.5f * (5 - 1)".
+    _mob(a, "kCod", f"summon cod {x + 2} {y} {z} {{NoAI:1b,{STRONG}}}")
+    throw(0.15, "," + IMPALING)
+    step_game(a, 4)
+    assert _entity_tag(a, "@e[type=cod,limit=1]", "Health") == "79.5f"
+    run_command(a, "kill @e[type=trident]")
+    run_command(a, "kill @e[type=cod]")
+    # ---- an enderman.
+    _mob(a, "kEnderman", f"summon enderman {x + 2} {y} {z} {{NoAI:1b}}")
+    throw(1.0)
+    hits = len(a.damage_events)
+    step_game(a, 3)
+    assert not a.damage_events[hits:] and float(_entity_tag(a, ONE, "Motion[0]").rstrip("d")) > 0.9
+    assert _entity_tag(a, ONE, "DealtDamage") == "1b"
+
+
+@test(gamemode="survival")
+def loyalty_brings_a_trident_back(srv: Server):
+    """ThrownTrident.tick, of one with loyalty: everybody is told how hard it is drawn back, and that it shines; once it has hit - or has
+    been in the ground for five ticks - it comes back to who threw it, through everything (FLAG_NOPHYSICS), heard as it sets out, once,
+    ten times as far as anything else; and is taken out of the air. Where its owner is a spectator by then it falls as the item it is.
+    One without lies where it is."""
+    a, b, idb, (bx, by, bz), press, let_go, _ = _crossbow_range(srv)
+    BOOL, BYTE = mc.SERIALIZER["kBoolean"], mc.SERIALIZER["kByte"]
+    FLAGS, IN_GROUND, S, HOTBAR = mc.ARROW_DATA["kIdFlags"], mc.ARROW_DATA["kInGround"], mc.SOUND, 36
+    said_one(a, 'give Bob trident[enchantments={"minecraft:loyalty":3}]')
+    settle(a, b, ticks=3)
+
+    def throw() -> int:
+        press()
+        settle(a, b, ticks=14)
+        let_go()
+        settle(a, b, ticks=3)
+        (trident,) = of_type(a, "kTrident")
+        return trident
+
+    trident = throw()
+    e = a.entities[trident]
+    assert e.data[mc.TRIDENT_DATA["kIdLoyalty"]] == (BYTE, 3) and e.data[mc.TRIDENT_DATA["kIdFoil"]] == (BOOL, True), e.data
+    # The third tick takes it into the wall; five more, and the next is that of its way back.
+    step_game(a, 7)
+    e = a.entities[trident]
+    assert e.data[IN_GROUND] == (BOOL, True) and e.data.get(FLAGS, (BYTE, 0)) == (BYTE, 0), e.data
+    heard, mark = len(a.sounds), len(a.entity_log)
+    step_game(a, 4)
+    e = a.entities[trident]
+    assert e.data[FLAGS] == (BYTE, 2) and e.data[IN_GROUND] == (BOOL, True), e.data
+    assert [s[3] for s in a.sounds[heard:] if s[0] == S["kItemTridentReturn"]] == [10.0], a.sounds[heard:]
+    step_game(a, 30)
+    assert trident not in a.entities
+    assert [what for name, _, what in a.entity_log[mark:] if name == "take_item_entity"] == [(idb, 1)]
+    assert len([1 for s in a.sounds[heard:] if s[0] == S["kItemTridentReturn"]]) == 1
+    back = server_menu(b)[HOTBAR]
+    assert back[:2] == (I["kTrident"], 1) and back[2]["kDamage"] == 1 and "kEnchantments" in back[2], back
+    # ---- nobody to come back to but a spectator.
+    throw()
+    step_game(a, 4)
+    said_one(a, "gamemode spectator Bob")
+    step_game(a, 8)
+    assert not of_type(a, "kTrident") and len(items_of(a, "kTrident")) == 1
+    said_one(a, "gamemode survival Bob")
+    run_command(a, "kill @e[type=item]")
+    # ---- one that a command made, of nobody: it waits there.
+    run_command(a, f"summon trident {bx + 2} {by + 1} {bz} {{Motion:[1.0d,0.0d,0.0d],pickup:1b,"
+                   'item:{id:"minecraft:trident",count:1,components:{"minecraft:enchantments":{"minecraft:loyalty":2}}}}')
+    step_game(a, 30)
+    (e,) = of_type(a, "kTrident").values()
+    assert e.data[IN_GROUND] == (BOOL, True) and e.data.get(FLAGS, (BYTE, 0)) == (BYTE, 0), e.data
+    # (ThrownTrident.readAdditionalSaveData sets the loyalty of its stack, and leaves the foil.)
+    assert e.data[mc.TRIDENT_DATA["kIdLoyalty"]] == (BYTE, 2) and mc.TRIDENT_DATA["kIdFoil"] not in e.data, e.data
+
+
+@test(gamemode="survival")
+def riptide_takes_its_holder_along(srv: Server):
+    """TridentItem, with riptide: on dry ground it is not even held up; in water - or in the rain - it is let go of after ten ticks and
+    stays in the hand, a use worn, and takes its holder along: as fast as its level says, off the ground first, spinning - the flag, and
+    the pose that is as low as a swimmer's - for a second, heard by everybody. Whom that way touches is hit, once, for eight points as by
+    a hand, a use more; and then the spin is over (LivingEntity.checkAutoSpinAttack)."""
+    a, b, idb, (bx, by, bz), press, let_go, _ = _crossbow_range(srv)
+    BYTE, POSE = mc.SERIALIZER["kByte"], mc.DATA["kPose"]
+    USING, S, HOTBAR = mc.DATA["kLivingEntityFlags"], mc.SOUND, 36
+    said_one(a, 'give Bob trident[enchantments={"minecraft:riptide":3}]')
+    settle(a, b, ticks=3)
+
+    def flags() -> int:
+        return a.entities[idb].data.get(USING, (BYTE, 0))[1]
+
+    def go(ticks: int = 1) -> None:
+        press()
+        settle(a, b, ticks=14)
+        assert flags() == 1, flags()
+        let_go()
+        settle(a, b, ticks=ticks)
+
+    # ---- on dry ground.
+    press()
+    settle(a, b, ticks=4)
+    assert flags() == 0
+    let_go()
+    # ---- in water to his waist.
+    run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} water")
+    settle(a, b)
+    heard, mark = len(a.entity_sounds), len(a.entity_log)
+    go()
+    assert flags() == 4 and not of_type(a, "kTrident"), flags()
+    settle(a, b, ticks=2)
+    assert a.entities[idb].data[POSE] == (POSE_T, mc.POSE["kSpinAttack"]), a.entities[idb].data
+    assert a.entity_sounds[heard:] == [(S["kItemTridentRiptide3"], 7, idb, 1.0, 1.0)], a.entity_sounds[heard:]
+    # (Three blocks a tick, "1.5 + 0.75 * 2", less what the water keeps of it in his next tick.)
+    told = [what for name, what in log_of(a, idb, mark) if name == "set_entity_motion"]
+    assert told and 1.5 < max(v[0] for v in told) < 3.1, told
+    assert abs(float(_entity_tag(a, "Bob", "Pos[1]").rstrip("d")) - (by + 1.2)) < 1e-3
+    assert server_menu(b)[HOTBAR][2]["kDamage"] == 1
+    settle(a, b, ticks=22)
+    assert flags() == 0 and a.entities[idb].data[POSE] != (POSE_T, mc.POSE["kSpinAttack"]), a.entities[idb].data
+    # ---- somebody is in his way, a block and a half east of him.
+    b.send("move_player_pos", struct.pack(">dddB", bx, by, bz, 1))
+    settle(a, b, ticks=20)
+    pig = _mob(a, "kPig", f'summon pig {bx + 1.5} {by + 1} {bz} {{NoAI:1b,NoGravity:1b,Health:100f,attributes:[{{id:"minecraft:max_health",base:100d}}]}}')
+    hits = len(a.damage_events)
+    go(ticks=3)
+    assert a.damage_events[hits:] == [(pig.id, mc.DAMAGE_TYPE["minecraft:player_attack"], idb, idb, None)], a.damage_events[hits:]
+    assert _entity_tag(a, "@e[type=pig,limit=1]", "Health") == "92.0f"
+    assert flags() == 0 and server_menu(b)[HOTBAR][2]["kDamage"] == 3
+    # ---- the rain does as the water.
+    run_command(a, "kill @e[type=pig]")
+    run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} air")
+    b.send("move_player_pos", struct.pack(">dddB", bx, by, bz, 1))
+    settle(a, b)
+    press()
+    settle(a, b, ticks=3)
+    assert flags() == 0
+    let_go()
+    said_one(a, "weather rain 1d")
+    step_game(a, 30)
+    go()
+    assert flags() == 4, flags()
+
+
+@test()
+def channeling_calls_the_thunder(srv: Server):
+    """The enchantment's two effects, each a bolt of lightning (server/lightning.cpp's) and a thunder that is heard five times as far as
+    anything else: POST_ATTACK, on whom a trident that was thrown hit, and HIT_BLOCK, where one landed in a lightning rod - in a
+    thunderstorm, under the open sky, by a trident that carries it, and by no hit and no block otherwise."""
+    a = wet_start(srv)
+    x, y, z = SPAWN[0], SPAWN[1], SPAWN[2] + 4
+    STRONG = f'Health:100f,attributes:[{{id:"minecraft:max_health",base:100d}},{NO_SPEED_ATTRIBUTE}]'
+    CHANNELING = 'item:{id:"minecraft:trident",count:1,components:{"minecraft:enchantments":{"minecraft:channeling":1}}}'
+
+    def thunder(at_z: float, more: str = "," + CHANNELING) -> list:
+        """What is heard of a trident that flies east there, three blocks and more."""
+        heard = len(a.sounds)
+        run_command(a, f"summon trident {x} {y + 0.4} {at_z} {{NoGravity:1b,Motion:[1.0d,0.0d,0.0d]{more}}}")
+        step_game(a, 5)
+        run_command(a, "kill @e[type=trident]")
+        return [s[3:5] for s in a.sounds[heard:] if s[0] == mc.SOUND["kItemTridentThunder"]]
+
+    def cow() -> None:
+        run_command(a, "kill @e[type=cow]")
+        _mob(a, "kCow", f"summon cow {x + 2.5} {y} {z} {{NoAI:1b,{STRONG}}}")
+        step_game(a, 1)
+
+    rod, stone = int(z) + 3, int(z) + 6
+    run_command(a, f"setblock {int(x) + 2} {int(y)} {rod} lightning_rod")
+    run_command(a, f"setblock {int(x) + 2} {int(y)} {stone} stone")
+    cow()
+    assert thunder(z) == [] and thunder(rod + 0.5) == [], "a clear sky"
+    said_one(a, "weather thunder 1d")
+    step_game(a, 105)
+    cow()
+    assert thunder(z) == [(5.0, 1.0)]
+    cow()
+    assert thunder(z, "") == [], "a trident without it"
+    assert thunder(rod + 0.5) == [(5.0, 1.0)] and thunder(rod + 0.5, "") == [] and thunder(stone + 0.5) == []
+    # ---- under a roof.
+    run_command(a, f"fill {int(x) + 1} {int(y) + 4} {int(z) - 1} {int(x) + 4} {int(y) + 4} {rod + 1} stone")
+    step_game(a, 2)
+    cow()
+    assert thunder(z) == [] and thunder(rod + 0.5) == []
+
+
+@test()
+def a_fast_trident_breaks_a_stalagmite(srv: Server):
+    """SpeleothemBlock.onProjectileHit: what a trident flies into faster than six tenths of a block a tick breaks and drops - by a slower
+    one, and by an arrow, it stands."""
+    a = wet_start(srv)
+    x, y, z = SPAWN[0], SPAWN[1], SPAWN[2] + 4
+    where = (int(x) + 2, int(y), int(z))
+    run_command(a, "setblock {} {} {} pointed_dripstone[vertical_direction=up]".format(*where))
+
+    def fly(kind: str, speed: float) -> dict:
+        run_command(a, f"summon {kind} {x} {y + 0.3} {z} {{NoGravity:1b,Motion:[{speed}d,0.0d,0.0d]}}")
+        changes = step_game(a, 6)
+        run_command(a, f"kill @e[type={kind}]")
+        return changes
+
+    assert where not in fly("arrow", 1.0) and where not in fly("trident", 0.5)
+    assert fly("trident", 1.0).get(where) == AIR
+    assert len(items_of(a, "kPointedDripstone")) == 1
+
+
+@test()
+def a_trident_is_kept_across_a_restart():
+    """ThrownTrident.addAdditionalSaveData: what it is picked up as, whose it is, whether it has hit and what it sounds like are kept with
+    its chunk; how hard it is drawn back goes by its stack again."""
+    world = tempfile.mkdtemp(prefix="world-trident-")
+    keys = ("pickup", "DealtDamage", "SoundEvent", "inGround", "life", "Owner", "item")
+    stack = 'item:{id:"minecraft:trident",count:1,components:{"minecraft:damage":7,"minecraft:enchantments":{"minecraft:loyalty":2}}}'
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = wet_start(srv)
+        x, y, z = SPAWN[0], SPAWN[1] + 1, SPAWN[2] + 3
+        run_command(a, f'summon trident {x} {y} {z} {{Tags:["hit"],NoGravity:1b,pickup:1b,DealtDamage:1b,Owner:[I;1,2,3,4],{stack}}}')
+        run_command(a, f'summon trident {x} {y} {z + 1} {{Tags:["new"],NoGravity:1b,SoundEvent:"entity.arrow.hit"}}')
+        kept = {tag: [_entity_tag(a, f"@e[tag={tag},limit=1]", k) for k in keys if (tag, k) != ("new", "Owner")] for tag in ("hit", "new")}
+        assert kept["hit"][:3] == ["1b", "1b", '"minecraft:item.trident.hit_ground"'], kept
+        assert kept["new"][:3] == ["0b", "0b", '"minecraft:entity.arrow.hit"'], kept
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world)
+        a = wet_start(srv)
+        until(a, lambda _: len(of_type(a, "kTrident")) == 2, ticks=200)
+        assert {tag: [_entity_tag(a, f"@e[tag={tag},limit=1]", k) for k in keys if (tag, k) != ("new", "Owner")] for tag in kept} == kept
+        LOYALTY = mc.TRIDENT_DATA["kIdLoyalty"]
+        assert sorted(e.data.get(LOYALTY, (0, 0))[1] for e in of_type(a, "kTrident").values()) == [0, 2]
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test(gamemode="survival")
 def whom_an_arrow_does_not_hurt(srv: Server):
     """AbstractArrow.onHitEntity, of what it did not hurt: it goes back, a tenth as fast - and is not done with its way: whoever else
     is on it is hit by it, as fast as it is by now (hitTargetsOrDeflectSelf). An enderman, who is elsewhere before it is there,

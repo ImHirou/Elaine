@@ -37,8 +37,8 @@ src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the
               unbreaking, the attribute modifiers a stack's enchantments give - tables of gen_mining.py),
               combat.* (what a hit asks of the stacks in it: the modifiers an item gives its holder, what it is as a
               weapon, a spear, a shield; what enchantments add to a hit and keep off one - tables of gen_combat.py),
-              ammo.* (what a bow and a crossbow ask of the stacks in them: what a crossbow is loaded with, what is nobody's
-              to pick up, what multishot, piercing and quick charge make of a shot - tables of gen_combat.py)
+              ammo.* (what a bow, a crossbow and a trident ask of the stacks in them: what a crossbow is loaded with, what is nobody's
+              to pick up, what multishot, piercing, quick charge, loyalty and riptide make of a shot - tables of gen_combat.py)
 src/phys/     physics.* (entity physics: Entity.move and the ticks of an item, a primed TNT, an experience orb, a living entity - in the
               air, in water and in lava, and the fire it is on - pure functions over a position, a velocity and a
               Body; what is at rest), dragon.* (how the dragon of the end flies, and where its parts are), mth.hpp (Mth.sin's table)
@@ -309,7 +309,7 @@ bench/        micro-benchmarks (entity_bench.cpp: a crowd within hearing that wa
               who comes by itself in a trial chamber and in a fortress; entity_probe.py, which has one bot watch another (part
               `steps`: what is heard of a player that walks); end_probe.py, which starts both servers in a world of one seed and compares what happens in the
               middle of the end - crystals, the fight, the way home, the gateways; refusal_probe.py, which sends one packet that should end a connection
-              from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow and
+              from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow, be taken along by a trident and
               watch a dispenser and the blocks an arrow hits; dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and
               writes their flights as the vectors of tests/unit/dragon_test.cpp; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables

@@ -242,16 +242,9 @@ void Game::snap_mob(u32 row, double x, double y, double z) {
 }
 
 // The tail of LivingEntity.aiStep: "if (isSensitiveToWater() && isInWaterOrRain()) hurtServer(level,
-// damageSources().drown(), 1.0f)" - Entity.isInRain: where its feet are, or the top of its box.
+// damageSources().drown(), 1.0f)".
 void Game::water_hurts(u32 row) {
-    const u32 slot = ents_.slot[row];
-    bool wet = movers_[slot].body.in_water;
-    if (!wet && UNLIKELY(raining())) {
-        const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-        const BlockPos feet{floor_int(x), floor_int(y), floor_int(z)};
-        wet = raining_at(feet) || raining_at({feet.x, floor_int(y + static_cast<double>(size_of(row).height)), feet.z});
-    }
-    if (wet) hurt(row, entity::damage_of(dmg::kDrown), 1.0f);
+    if (in_water_or_rain(row)) hurt(row, entity::damage_of(dmg::kDrown), 1.0f);
 }
 
 // ---------------------------------------------------------------------------- an enderman
