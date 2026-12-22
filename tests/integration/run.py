@@ -28922,10 +28922,14 @@ def what_flies_at_a_dragon_is_told_to_have_hit_it(srv: Server):
     step_game(a, 2)                         # (its parts are where it is from its first tick on; it stays there, but for half a block)
     for what in ("snowball", "arrow", "shulker_bullet", "small_fireball"):
         told()
-        run_command(a, f"summon {what} 8.5 -28.2 14.5 {{Motion:[0.0d,-0.5d,0.0d]}}")
+        # (The fireball from a little lower: from where the others begin it would end a tick within the margin that is put around
+        # what is hit, and not yet in what is - and AABB.clip finds no way into a box from inside it: it would fly through. And it
+        # says that it was shot behind its first move: AbstractHurtingProjectile.tick.)
+        fire = what == "small_fireball"
+        run_command(a, f"summon {what} 8.5 {-28.5 if fire else -28.2} 14.5 {{Motion:[0.0d,-0.5d,0.0d]}}")
         step_game(a, 8)
         said = told("ProjectileShoot", "ProjectileLand")
-        assert said == [("ProjectileShoot", (8, -29, 14)), ("ProjectileLand", (8, -31, 14))], (what, said)
+        assert said == [("ProjectileShoot", (8, -30 if fire else -29, 14)), ("ProjectileLand", (8, -31, 14))], (what, said)
 
 
 @test()
