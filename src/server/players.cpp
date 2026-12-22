@@ -304,6 +304,7 @@ void Game::tick_players() {
             dirty_[pi] &= static_cast<u8>(~kEquipDirty);
             show_equipment(pi);
         }
+        if (UNLIKELY(dirty_[pi] & kSwingOwed)) show_owed_swing(pi);
         // Inventory.tick, of what ticks there: a map (and nothing, in a world that has none).
         if (UNLIKELY(!maps_.empty() || maps_elsewhere_)) tick_maps(pi);
     }
@@ -401,8 +402,35 @@ void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
 }
 
 // handleTeleportToEntityPacket: a spectator goes to an entity it names, and looks where that looks.
+//
+// To find it is a look at every entity there is, and a command to the other dimensions if it is none of them. So the
+// first of a tick is answered as it comes, and of whatever else comes in that tick the last, when the loop's packets
+// have been read: the client is taken to one place on the way instead of to all of them. (Each is a click in its
+// menu: only one that brings a second of its ticks at once has more than one here.)
 void Game::on_teleport_to_entity(u32 pi, Uuid uuid) {
-    if (!players_[pi].spectator()) return;
+    Player& p = players_[pi];
+    if (!p.spectator()) return;
+    if (UNLIKELY(p.jump_tick == tick_)) {
+        p.jump_to = uuid;
+        p.jump_waits = jumps_wait_ = true;
+        return;
+    }
+    p.jump_tick = tick_;
+    jump_to_entity(pi, uuid);
+}
+
+void Game::run_waiting_jumps() {
+    jumps_wait_ = false;
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        Player& p = players_[pi];
+        if (LIKELY(!p.jump_waits)) continue;
+        p.jump_waits = false;
+        if (dirty_[pi] & kLeaving) continue;  // (what came after it sends it to another dimension)
+        jump_to_entity(pi, p.jump_to);
+    }
+}
+
+void Game::jump_to_entity(u32 pi, Uuid uuid) {
     for (u32 row = 0, n = ents_.size(); row < n; ++row) {
         if (!(ents_.uuid[row] == uuid)) continue;
         teleport(pi, ents_.x[row], ents_.y[row], ents_.z[row], 0, ents_.yaw[row], ents_.pitch[row]);

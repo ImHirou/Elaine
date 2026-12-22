@@ -43,8 +43,9 @@ Reading the diff:
     of a tick count ("counted on", whatever it was). Beside a build or a test run a bot is late by
     more than that now and then, and a step ends a stage further on: run it again.
   * Eating: how loud and how high a bite sounds is each server's own draw, and so is where a
-    chorus fruit takes its eater - the rows say which sound and that it went. A vanilla server
-    swings the arm twice for a slice of cake (one row).
+    chorus fruit takes its eater - the rows say which sound and that it went.
+  * A swing that is begun again in the tick it began in, the same to whoever sees it, is one row
+    however often it is told: a vanilla server says it each time, ours once.
   * Hits (`--only=hit`): what a blow sounds like, whom it hurts by how much, how far it throws, what it
     shows. The pig that takes them has its wits on a vanilla server and none on ours: what it does by
     itself while the game runs (a grunt, a hop) is left out, and a hop in the very tick of a hit would
@@ -56,6 +57,7 @@ Reading the diff:
 """
 from __future__ import annotations
 
+import bisect
 import json
 import math
 import struct
@@ -158,6 +160,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             actions = {0: actions}
         actions = actions or {}
         mark_a, mark_b = len(a.log), len(b.log)
+        ends = {"A": [], "B": []}   # how much of its log each has had by the end of each tick
         for i in range(ticks):
             if i in actions:
                 actions[i]()
@@ -166,8 +169,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             elif b in lock.bots:
                 b.tick_end()
             lock.mark()
+            ends["A"].append(len(a.log) - mark_a)
+            ends["B"].append(len(b.log) - mark_b)
         lock.sync()
-        steps.append({"step": name, "part": section[0], "runs": runs, "chance": chance, "A": a.log[mark_a:], "B": b.log[mark_b:]})
+        steps.append({"step": name, "part": section[0], "runs": runs, "chance": chance, "ends": ends,
+                      "A": a.log[mark_a:], "B": b.log[mark_b:]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
     def mining_ticks(since: int) -> int:
@@ -890,7 +896,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
     for st in rec["steps"]:
         rows = []
         hits = st.get("part") == "hit"
-        for name, h in st.get(who, []):
+        ends, swung = st.get("ends", {}).get(who), {}
+        for index, (name, h) in enumerate(st.get(who, [])):
             r = mc.Reader(bytes.fromhex(h))
             if hits and name == "level_event":
                 kind = r.i32()
@@ -1103,11 +1110,16 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 eid = r.varint()
                 if eid in ids:
                     row = (name, f"{ids[eid]} {r.d[r.i:].hex()}")
-                    # A click that is a block's own (a slice of cake) swings the arm twice on a vanilla
-                    # server - the same branch stands twice in handleUseItemOn - and the second begins the
-                    # same swing again in the same tick: one row.
-                    if not (name == "swing_animation" and st.get("part") == "eat" and rows and rows[-1] == row):
-                        rows.append(row)
+                    # A swing that is begun again in the tick it began in, by the same hand in the same way, is no
+                    # other to a client (SwingState.start: "ticks = 0", which it is). A vanilla server tells of it
+                    # every time - two punches, a drop and a punch, a click on a block, of which handleUseItemOn has
+                    # the branch twice -, ours once: one row.
+                    if name == "swing_animation" and ends is not None:
+                        told = (bisect.bisect_right(ends, index), row)     # (in which tick, and what)
+                        if swung.get(eid) == told:
+                            continue
+                        swung[eid] = told
+                    rows.append(row)
             elif name == "section_blocks_update":
                 # The blocks of one section that changed in a tick, in the order of a hash set of the server's
                 # (ChunkHolder's ShortOpenHashSet): sorted - both halves of a door go in one tick.

@@ -179,6 +179,8 @@ class Game {
     static constexpr u8 kLeaving = 16;    // it is marked to go to another dimension when this loop ends (departures_)
     // Its view is not where it is, or not as wide as its client asks for (update_views).
     static constexpr u8 kViewBehind = 32;
+    // Its arm swings in another way than those who see it were told last (Game::swing).
+    static constexpr u8 kSwingOwed = 64;
 
     // How a block is set: the flags of Level.setBlock that mean something here (Block.UPDATE_*).
     static constexpr u32 kUpdateNeighbors = 1;  // the six neighbours hear neighborChanged
@@ -261,6 +263,13 @@ class Game {
         // LivingEntity.swingState: the tick the arm last started to swing in, and for how long.
         u64 swing_tick = kNever;
         i32 swing_len = 0;
+        // ...how it swings, and how many swings of that tick have been told as they came (Game::swing).
+        proto::Swing swing_how{};
+        u8 swing_hand = 0, swings_told = 0;
+        // teleport_to_entity: the tick one was answered in, and whom another of that tick names (run_waiting_jumps).
+        bool jump_waits = false;
+        u64 jump_tick = kNever;
+        Uuid jump_to{};
         // ServerGamePacketListenerImpl.dropSpamThrottler, as of drop_spam_tick: +20 for each
         // stack thrown out of the creative inventory, -1 a tick.
         u32 drop_spam = 0;
@@ -736,6 +745,9 @@ class Game {
     bool within_entity_reach(u32 pi, u32 row, double buffer) const;
     void on_spectator_action(u32 pi, const proto::sb::SpectatorAction& a);
     void on_teleport_to_entity(u32 pi, Uuid uuid);
+    void jump_to_entity(u32 pi, Uuid uuid);
+    void run_waiting_jumps();
+    bool jumps_wait_ = false;  // somebody's does (Player::jump_waits)
     // ItemStack.consume(1, player) of what a hand holds: one less, unless its holder has no end of them.
     void consume(u32 pi, u32 hand) {
         Player& p = players_[pi];
@@ -759,6 +771,7 @@ class Game {
     void drop_at_feet(u32 pi, ItemStack stack);
     void on_punch(u32 pi);
     bool swing(u32 row, u32 hand, proto::Swing how, bool to_self);
+    void show_owed_swing(u32 pi);
     void play_sound(u32 sound, double x, double y, double z);
     Containers containers(const Player& p);
     Menu::Ctx menu_ctx(u32 pi) {

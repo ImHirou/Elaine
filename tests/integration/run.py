@@ -2324,11 +2324,13 @@ def arm_swings(srv: Server):
     b.send("player_loaded")
     a.send("player_loaded")
 
-    # Two in one tick are two swings: the second starts the first one again.
+    # Two in one tick are two swings, the second of which starts the first one again - which is the same to whoever
+    # sees it (SwingState.start: an equal swing only sets its ticks to nought): told once, however many there are. (One
+    # write is read in one loop, or in two; in the loop after it a swing is in its first half.)
     mark = rest()
-    b.send_together(("punch",), ("punch",))
+    b.send_together(*[("punch",)] * 300)
     settle(b, a)
-    assert swings(mark) == [default, default], swings(mark)
+    assert swings(mark) == [default], swings(mark)
     # One that comes while a swing is in its first half - three ticks of a whack's six - is not
     # a swing; after that it is.
     assert soon_after(punch, punch, between=0, within=2) == [default]
@@ -2375,12 +2377,12 @@ def arm_swings(srv: Server):
     settle(b, a)
     assert swings(mark) == [default], swings(mark)
 
-    # ---- a drop is a swing by the same rule: begun again in the tick of a punch, not begun in
-    # the first half of one - the item goes all the same.
+    # ---- a drop is a swing by the same rule: begun again in the tick of a punch - the same one, told once -, not
+    # begun in the first half of one - the item goes all the same.
     mark = rest()
     b.send_together(("player_action", varint(DROP_ONE) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)), ("punch",))
     settle(b, a)
-    assert swings(mark) == [default, default], swings(mark)
+    assert swings(mark) == [default], swings(mark)
     held = a.entities[idb].equipment[MAINHAND]
     assert held == plain("kStone", 63), held
     assert soon_after(punch, lambda: action(b, DROP_ONE), between=0, within=2) == [default]
@@ -2402,6 +2404,20 @@ def arm_swings(srv: Server):
     punch()
     settle(b, a)
     assert swings(mark) == [stab, stab], swings(mark)
+    # Another swing in the same tick is another: it takes the place of the one before, and is told. Of many - the
+    # spear, the stick beside it, and so on for two hundred punches - the first four are told as they come and the
+    # last with the player's tick, so she is left with the arm he ends with: the stick's.
+    spear, stick = (("set_carried_item", struct.pack(">h", n)) for n in (0, 1))
+    for attempt in range(10):
+        mark = rest(8)
+        b.send_together(*[spear, ("punch",), stick, ("punch",)] * 100)
+        settle(b, a)
+        assert len(swings(mark)) <= 5, swings(mark)
+        if swings(mark) == [stab, default, stab, default, default]:
+            break       # (else the write was read in two loops: what the second read met a swing in its first half)
+    else:
+        raise AssertionError(swings(mark))
+    b.send(*spear)
     # What is dropped out of that hand swings as a drop does, not as the spear.
     mark = rest(8)
     action(b, DROP_ONE)
@@ -13885,7 +13901,15 @@ def a_spectator_looks_through_a_pig(srv: Server):
     a.send("chat_command", mc.mc_str("gamemode spectator"))
     camera_packets(a)
     a.send("teleport_to_entity", bytes.fromhex(mc.offline_uuid("Bob")))
-    assert camera_packets(a) == [("at", (5.5, -60.0, 12.5), (45.0, 10.0))]
+    bob = ("at", (5.5, -60.0, 12.5), (45.0, 10.0))
+    assert camera_packets(a) == [bob]
+    # Many of them in one write: the first of a loop is answered as it comes, of the others the last. So she is where
+    # the last one takes her, and was sent to two places a loop - one loop reads them all, or a few do -, not to
+    # three hundred.
+    to_bob, to_pig = (("teleport_to_entity", bytes.fromhex(uuid)) for uuid in (mc.offline_uuid("Bob"), a.entities[pig].uuid))
+    a.send_together(*[to_pig, to_bob] * 150)
+    told = camera_packets(a)
+    assert told[-1] == bob and 1 < len(told) <= 6 and set(told) <= {bob, ("at", there, looks)}, told
 
 
 @test(force_gamemode="true", gamemode="adventure")

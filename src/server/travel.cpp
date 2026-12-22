@@ -504,6 +504,7 @@ void Game::rebase(Player& p, const Crossing& c) const {
     };
     if (p.loaded_at_tick != 0) move(p.loaded_at_tick);
     move(p.swing_tick);
+    move(p.jump_tick);
     move(p.drop_spam_tick);
     move(p.heavy_inflow_tick);
     move(p.command_spam_tick);

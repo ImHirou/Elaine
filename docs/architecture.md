@@ -1010,7 +1010,10 @@ else's inventory and from the screens a block opens - a chest, a furnace, a craf
   attack, `/swing`) it is kept by slot beside the table, for what ever swung: whose it is, the pass
   over the entities it began in - its counter is vanilla's baseTick's, so one begun by a command
   before the entity's tick has one tick behind it by that tick's end, one begun in its own tick
-  none - and its length. `Game::swing` is the one place.
+  none - and its length. `Game::swing` is the one place. A player's client may ask for any number
+  of swings in a tick, and each would go to everybody who sees it: one that is begun again in the
+  tick it began in, with the same hand and animation, is told once (it is the same to a client:
+  `SwingState.start`); of different ones the first four are told as they come, and the last.
 - **An item on the ground** is a row of the entity table whose stack is the `item` column (shown
   as synchronized data), plus three timers kept beside the table by slot: created, aged from,
   pick-up from. Items of one kind within half a block merge after 40 ticks, are picked up by a
@@ -1067,9 +1070,9 @@ five and twelve ticks apart, a hit on the other bot, blocks placed with either h
 that place nothing, blocks broken, drops around a punch, a spear. Which swings the watcher is
 shown, with which hand and animation, comes out the same. What differs:
 
-- vanilla sends the swing of a placed block twice (`handleUseItemOn` holds the same branch
-  twice). The second begins the same swing again within the tick, which a client cannot tell
-  from one: sent once here;
+- vanilla sends a swing that is begun again in the tick it began in every time - two punches, a
+  drop and a punch, a placed block (`handleUseItemOn` holds the same branch twice) -, which a
+  client cannot tell from one: sent once here, and one row in the probe;
 - (what a hit does besides the swing, and a spear's stab, are the probe's section `hit`: "Combat";)
 - others do not hear a block being placed or see it break (`sound`, level event 2001).
 
