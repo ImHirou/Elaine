@@ -101,8 +101,9 @@ from one phase to another, for it ends the one and begins the other (`EnderDrago
   hit by its own number, a blast or a sweep, and by no arrow. That is vanilla's.
 - **It is in the push grid** by its own box, sixteen blocks wide - so while a game has a dragon, all that looks for who is about looks
   eight blocks further -, and its parts are in no grid: whoever asks `Level.getEntities` walks the dragons there are (`parts_in`, none
-  or one) and is handed a row and a part. **A new question of that kind asks `parts_in` too.** Vanilla finds a part only in the chunk
-  sections about the box that is asked for, and the dragon by the section its middle is in: `out_of_sections` is that rule.
+  or one) and is handed a row and a part. **A new question of that kind asks `parts_in` too.** Vanilla walks all the parts there are as
+  well, and asks each by its box alone (`Level.getEntities(except, box, filter)`). The dragon itself it finds as it finds everybody, by the
+  section its feet are in, two blocks about the box that is asked for: `in_search` is that rule - of a mob that looks about it as well.
 - **Its health** goes down in `hurt_dragon` alone, and only by a player's hit or a blast (`#always_hurts_ender_dragons`): anything else is
   told that it hurt, and took nothing. A part that is not its head nor its neck takes a quarter, and one more. At nothing it is not
   dead yet if it flies (`dragon_dying`: a point left, and the phase that takes it to the middle), and one that sits is.

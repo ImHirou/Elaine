@@ -96,7 +96,7 @@ u32 Game::nearest_where(const MobTick& t, Of&& of, const world::Aabb& area, cons
     const auto look = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
         if (row == kNone) return;
-        if (!of(ents_.type[row]) || !world::intersects(area, box_of(row))) return;
+        if (!of(ents_.type[row]) || !world::intersects(area, box_of(row)) || !in_search(row, area)) return;
         if (!selector(row) || !can_target(t, row, how)) return;
         const double dx = ents_.x[row] - x, dy = ents_.y[row] - y, dz = ents_.z[row] - z;
         const double d = dx * dx + dy * dy + dz * dz;

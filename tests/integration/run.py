@@ -38034,6 +38034,21 @@ def a_goat_rams(srv: Server):
 
 
 @test()
+def a_goat_runs_through_the_box_of_a_dragon(srv: Server):
+    """RamTarget.tick asks for who touches the goat as Level.getEntitiesOfClass finds them: by the chunk section their feet are in,
+    two blocks about its box. A dragon whose box of sixteen blocks reaches over a goat's way from the next chunk is not there."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    run_command(a, f"summon ender_dragon {x + 3.5} {y} {z + 7.9} {{NoAI:1b,Silent:1b}}")       # (from z - 0.1 on: over all of its way)
+    stand = _mob(a, "kArmorStand", f"summon armor_stand {x} {y} {z}")
+    goat = _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z} {{{NO_SPEED},OnGround:1b,{_cooldowns(3, 6000)},Tags:["it"]}}')
+    ram = _ramming(a, {"it": goat})["it"]
+    assert ram["at"] == "(8.0, -60.0, 8.5)" and ram["run"] == 11, ram
+    step_game(a, 2)
+    assert stand.pos[0] < x - 2.4, stand.pos
+
+
+@test()
 def a_goat_breaks_a_horn_off(srv: Server):
     """A goat that runs into something hard with nobody before it (BlockTags.SNAPS_GOAT_HORN: a log here) breaks one of
     its horns off (RamTarget, Goat.dropHorn): the impact is heard, and the horn; it has one less, which whoever sees it
