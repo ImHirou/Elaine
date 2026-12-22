@@ -213,8 +213,9 @@ struct Chunk {
     // it was given since the chunk was last sent to anybody (Dimension::frame_if_ready).
     u64 frame_version = 0, frame_job = 0;
     u8 frame_tries = 0;
-    TagCut frame_cut;                // which of its tags the frame has: whoever is sent it is owed the others
-    u64 saved_tick = 0;              // when it was last written out, or loaded
+    TagCut frame_cut;    // which of its tags the frame has: whoever is sent it is owed the others
+    u64 saved_tick = 0;  // when it was last written out, or loaded; kSaveNow: it is to be written as this loop ends
+    static constexpr u64 kSaveNow = ~0ull;
     u64 idle_tick = 0;               // when it was first found in nobody's reach; 0 while someone wants it
     BiomeSection* biomes = nullptr;  // [sections_count], or null while every section has one biome
     LightQueue* queued = nullptr;

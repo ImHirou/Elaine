@@ -427,9 +427,10 @@ is put.
   flies on from there.
 - `ServerLevel.globalLevelEvent` (the end portal that opens) is told to the other games' players where each
   stands: `Tell::kLevelEvent`.
-- **Left out**: a gateway that has no exit yet and stands in the end (vanilla finds an island of the end's
-  terrain for it and builds a gateway back there - `findOrCreateValidTeleportPos`, `spawnGatewayPortal` - which is
-  not ported: such a gateway takes nothing); the world border as anything but its default; an import's portals, which the index
+- **A gateway in the end that has no exit yet** finds one (`find_gateway_exit`, `server/end/gateways.cpp`; `end.md`): who
+  goes in waits in `locals_` as a `kGatewayWithoutExit` until it is there, and is then a `kGateway` like any other. In
+  any other dimension such a gateway takes nothing, as in vanilla.
+- **Left out**: the world border as anything but its default; an import's portals, which the index
   learns as their chunks are first read (`index_portals`) - until then a portal that leads there builds a new
   one.
 - **The list of who is online has one order for every game** (built: `Player::listed_ns`, `RosterWord::listed_ns`
@@ -732,6 +733,8 @@ own (`update`: "level.dimension() == data.dimension"). Here a map is the game's 
 - **A map is marked with a banner of any dimension** (`toggleBanner` asks nothing of the level but what stands at the place): the game
   the banner is in reads it and says it to the map's own (`Note::kMapBanner`), which puts the mark on or takes it off - and to all the
   others while it does not know whose the map is. That the map has no room for another is known there alone: the arm swings.
+  The names of its banners go to a game that watches once, and again when a banner comes or goes (`put_marks`, `MapData::banner_changes`):
+  the marks alone go with every step of who is on the map.
 - Later than vanilla (difference 5): what is drawn in the map's dimension is on a copy a loop or two later. And of
   two players who lay the same map down in two dimensions, within as many loops of each other, the second may not have
   seen that the first did.

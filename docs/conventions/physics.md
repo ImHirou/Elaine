@@ -60,7 +60,8 @@ a move pays a test. Rules that go with it:
   one and thuds on none, no step to be heard, and no supporting block (`Body::on_ground_no_blocks`).
 - one that hangs from a ceiling opens down out of the section of the chunk it is in, and whoever is wholly in the section below
   does not find it (`EntitySectionStorage` looks up to the section the asking box ends in). Whatever asks who is in a box asks
-  `out_of_search` of each: `walls_in`, `entities_in`, `anybody_in`, `collect_entities`.
+  `out_of_search` of each: `walls_in`, `entities_in`, `anybody_in`, `collect_entities`. (The rest of that rule, `out_of_sections`,
+  tells only of who is wider than two blocks to a side or higher than four over the section it stands in: a dragon.)
 
 What it does is compared by `mob_probe.py -k placing`.
 

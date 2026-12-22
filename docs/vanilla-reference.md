@@ -115,7 +115,9 @@ upgrade old worlds before importing them. Rules:
   structures, and a data pack of the jar's biomes without their features, made of the jar each time - and reads its
   region files: the chunks around what a player sees that were saved before anything ran in them. Its other side is
   no server but the generator (`terrain_dump`, built when the probe runs).
-  `feature_probe.py run` is the same world with the game's features in it and the server started with `--jfrProfile`:
+  `end_probe.py` (`compare.py end_probe`) starts both servers itself in a world of one seed that it writes, flat but for its end,
+  which each makes for itself: the fight with the dragon, its crystals, the way home, the gateways.
+  `feature_probe.py run` is the world of `terrain_probe.py` with the game's features in it and the server started with `--jfrProfile`:
   a vanilla server decorates one chunk at a time in an order of its own, and what a feature finds depends on that
   order - so the probe takes the order out of the flight recording (`minecraft.ChunkGeneration`, read with the JDK's
   `jfr`), has it replayed (`jar`: the extractor's stand), and compares every chunk the server saved before it became a

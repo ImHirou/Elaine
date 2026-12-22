@@ -43,8 +43,6 @@ double apart2(const world::Aabb& a, const world::Aabb& b) {
     return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
 }
 
-bool silent(const entity::Cold* c) { return c && (c->bits & entity::cold::kSilent); }
-
 }  // namespace
 
 // Entity.isOnFire: "!fireImmune() && remainingFireTicks > 0" - a blaze's: "isCharged()", a strider's and a magma cube's: no.
@@ -155,9 +153,11 @@ void Game::splash_effects(u32 slot, const ItemStack& stack, const double at[3]) 
         if (who == kNone || dead_or_dying(who) || ents_.type[who] == entity_type::kArmorStand) continue;
         const double dist = apart2(box, world::inflated(box_of(who), margin, margin, margin));
         if (!(dist < kSplashRange2)) continue;
+        if (UNLIKELY(!may_give())) return;
         const double scale = 1.0 - std::sqrt(dist) / kSplashRange;
         for (const item::EffectInstance& i : given) {
             if ((who = ents_.resolve(h)) == kNone) break;
+            ++given_;
             if (fx::kInfo[i.effect].instantaneous) {
                 apply_instant_effect(who, i.effect, i.amplifier, scale, slot, owner);
                 continue;
@@ -175,6 +175,15 @@ void Game::splash_effects(u32 slot, const ItemStack& stack, const double at[3]) 
     }
 }
 
+// Projectile.getOwner, of a player who is in another dimension by now ("level.getEntityInAnyDimension"): who that is, for what
+// keeps an EntityReference of its own - it finds them when they are back. Nobody: whoever is nowhere, as one that has left the
+// server is; and a mob elsewhere, of which this game knows nothing.
+entity::Ref Game::owner_away(u32 slot) const {
+    const Shot& s = shots_[slot];
+    if (!s.has_owner || !others_.who(s.owner_uuid)) return {};
+    return {s.owner_uuid, 0, true};
+}
+
 // ThrownLingeringPotion.onHitAsPotion: a cloud of what it holds, about whom it hit or else where it is - three blocks wide each
 // way, gone in half a minute, and sooner by whom it reaches -, by the name of its stack and with its data
 // (applyComponentsFromItemStack).
@@ -183,7 +192,10 @@ void Game::lingering_cloud(u32 slot, const ItemStack& stack, entity::Handle vict
     if (at == kNone) at = ents_.by_slot(slot);
     CloudSpec cloud;
     cloud.x = ents_.x[at], cloud.y = ents_.y[at], cloud.z = ents_.z[at];
-    if (const u32 owner = shot_owner(slot); owner != kNone && living(owner)) cloud.owner = ents_.handle(owner);
+    if (const u32 owner = shot_owner(slot); owner == kNone)
+        cloud.away = owner_away(slot);
+    else if (living(owner))
+        cloud.owner = ents_.handle(owner);
     cloud.radius = 3.0f;
     cloud.radius_on_use = -0.5f;
     cloud.duration = 600;
@@ -221,7 +233,7 @@ void Game::potion_hit(u32 slot, entity::Handle victim, const double at[3], const
     const u32 row = ents_.by_slot(slot);
     const BlockPos pos{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
     level_event(potion.instant ? kEventInstantSplash : kEventSplash, pos, potion.colour);
-    if (!silent(ents_.cold(row))) level_event(potion.instant ? kSoundInstantSplash : kSoundSplash, pos, 0);
+    if (!silent(row)) level_event(potion.instant ? kSoundInstantSplash : kSoundSplash, pos, 0);
     remove_shot(slot);
 }
 
@@ -230,7 +242,7 @@ void Game::experience_bottle_hit(u32 slot, const double at[3], const world::Clip
     const u32 row = ents_.by_slot(slot);
     const BlockPos pos{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
     level_event(kEventSplash, pos, kExperienceColour);
-    if (!silent(ents_.cold(row))) level_event(kSoundSplash, pos, 0);
+    if (!silent(row)) level_event(kSoundSplash, pos, 0);
     i32 points = 3 + static_cast<i32>(random_int(5));
     points += static_cast<i32>(random_int(5));
     const double way[3] = {block ? static_cast<double>(world::kStepX[block->face]) : ents_.vx[row] * -1.0,

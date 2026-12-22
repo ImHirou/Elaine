@@ -1537,6 +1537,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     write_camel_tag(row, w, true);       // ---- AbstractHorse and Camel: what it is at, when its pose changed
     write_hoglin_tag(row, w, true);      // ---- Hoglin: whether it becomes a zoglin, how soon, whether it is hunted
     write_goat_tag(row, w, true);        // ---- Goat: whether it screams, its horns
+    write_dragon_tag(row, w);            // ---- EnderDragon: what it is about, how long it has been dying
     write_monster_tag(row, w, true);     // ---- Zombie, Creeper
     write_zombie_body_tag(row, w, true);
     write_villager_tag(row, w);  // ---- Villager, ZombieVillager: of which kind it is, its trade, its level
@@ -1600,6 +1601,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));
         put_block_state(w, "block_state", gen::block::kTnt);
+    } else if (type == gen::entity_type::kEndCrystal) {  // ---- EndCrystal
+        write_crystal_tag(row, w);
     } else if (type == gen::entity_type::kArmorStand) {  // ---- ArmorStand
         w.put_byte("Invisible", (c.bits & cold::kInvisible) != 0);
         w.put_byte("Small", 0);

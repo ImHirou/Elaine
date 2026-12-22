@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A glass bottle that is filled, and a bottle of water that is emptied onto dirt. Ports of (26.3):
-//   BottleItem.use           the breath of a dragon from a cloud of it, water from a source the holder looks at
-//   PotionItem.useOn         mud - of any PotionItem: one that is thrown as well (SplashPotionItem and LingeringPotionItem have
-//   the
-//                            method from it)
-//   DispenseItemBehavior.bootStrap, of a glass bottle and of a potion: the same by a dispenser (Game::dispense_bottle,
-//   dispense_potion)
+//   BottleItem.use: the breath of a dragon from a cloud of it, water from a source the holder looks at
+//   PotionItem.useOn: mud - of one that is thrown as well (SplashPotionItem and LingeringPotionItem have it from there)
+//   DispenseItemBehavior.bootStrap, of a glass bottle and of a potion: the same by a dispenser
 // A bottle that is held to a cauldron or a hive is the block's (server/blocks/cauldrons.cpp, hives.cpp).
 //
 // What is NOT here: statistics, the advancement of who fills one with breath, game events.
@@ -44,7 +41,7 @@ Game::Used Game::use_bottle(u32 pi, u32 hand) {
     const world::Aabb about = world::inflated(box_of(pi), 2.0, 2.0, 2.0);
     for (Cloud& c : clouds_) {
         const u32 row = ents_.by_slot(c.slot);
-        if (!world::intersects(about, box_of(row))) continue;
+        if (!in_search(row, about) || !world::intersects(about, box_of(row))) continue;  // (level.getEntitiesOfClass)
         if (const u32 owner = referred(c.owner); owner == kNone || ents_.type[owner] != entity_type::kEnderDragon) continue;
         ents_.set_cloud_radius(row, std::max(ents_.cloud_radius(row) - 0.5f, 0.0f));  // "setRadius(getRadius() - 0.5f)"
         play_sound(gen::sound::kItemBottleFillDragonbreath, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi],

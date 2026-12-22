@@ -2026,6 +2026,31 @@ TEST(Physics, AChickIsLiftedByWaterItsMotherStandsIn) {
     EXPECT_NEAR(rises(hen, "minecraft:water[level=4]"), 0.035, 1.0e-6);
 }
 
+TEST(Physics, ACloudIsInWaterAndNoCurrentPushesIt) {
+    // AreaEffectCloud's base tick: it is in water, and half its fall is nobody's concern - but the way each cell runs is not
+    // asked (phys::kCloud says why). An item in the same water is carried.
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    for (i32 x = 5; x < 12; ++x)
+        for (i32 z = 5; z < 12; ++z) dim.set_block(x, -60, z, state_of("minecraft:water[level=" + std::to_string(x - 5) + "]"));
+    dim.update_light();
+    dim.end_tick();
+    phys::Scratch scratch;
+    phys::World world{dim, scratch};
+    phys::Motion cloud{{8.5, -60.0, 8.5}, {0, 0, 0}}, item = cloud;
+    phys::Body b, other;
+    for (u32 i = 0; i < 3; ++i) {
+        EXPECT_EQ(phys::still_tick(world, phys::kCloud, cloud, b), phys::Fate::kStays);
+        phys::still_tick(world, phys::kItem, item, other);
+    }
+    EXPECT_TRUE(b.in_water);
+    EXPECT_GT(b.water_height, 0.0);
+    EXPECT_EQ(cloud.vel[0], 0.0);
+    EXPECT_EQ(cloud.vel[2], 0.0);
+    EXPECT_GT(item.vel[0], 0.0);
+}
+
 TEST(Physics, ACamelThatLiesHoldsStill) {
     // Camel.travel: "if (refuseToMove() && onGround()) { setDeltaMovement(getDeltaMovement().multiply(0, 1, 0)); input =
     // input.multiply(0, 1, 0); }" - what it wants and what pushed it are nothing on the ground, and are what they are in

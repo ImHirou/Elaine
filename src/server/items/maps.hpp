@@ -127,12 +127,13 @@ struct MapData {
         u64 ticked = 0;          // the loop it carried the map in last (Game::tick_maps)
         bool dirty_data = true;  // (who begins to carry it is told all of it)
         i32 min_x = 0, min_y = 0, max_x = kSide - 1, max_y = kSide - 1;
-        u64 marks = 0;  // MapData::marks when it was told them last: another by now is dirtyDecorations
+        u64 marks = 0;    // MapData::marks when it was told them last: another by now is dirtyDecorations
+        u64 banners = 0;  // ...and MapData::banner_changes, of a game that watches
         i32 tick = 0;
         i32 step = 0;
         bool hides = false;  // of a copy's: it wears what hides one from maps, as of its last tick
         void all_of_it() {   // ...is what it has to be told
-            dirty_data = true, marks = 0;
+            dirty_data = true, marks = banners = 0;
             min_x = min_y = 0, max_x = max_y = kSide - 1;
         }
         // No player but another dimension's game, which has players that carry this map (hear_word): what changes on it is
@@ -200,8 +201,8 @@ struct MapData {
     u64 marks = 1;                        // how often its marks have changed: setDecorationsDirty
     std::vector<Decoration> decorations;  // a LinkedHashMap: in the order they first came
     std::vector<Holder> carried_by;
-    std::vector<Banner>
-        banners;  // bannerMarkers: in the order they came (of a copy: those with a name, by the key of their mark)
+    std::vector<Banner> banners;  // bannerMarkers: in the order they came (of a copy: their colours and names)
+    u64 banner_changes = 1;       // how often those have changed
     MapColors colors;
 
     Holder* find_holder(const Uuid& who, u32 near = 0);                 // (`near`: looked at first)
@@ -253,7 +254,9 @@ struct MapData {
     bool reaches(i32 x, i32 z) const;
     bool toggle_banner(Banner banner, i8 rot);
     void remove_banner(u32 at);  // checkBanners, of one that is not there any more
-    // The name of a mark; `near`: which of the banners is looked at first - they are in the order of their marks, but for a few.
+    // Which of the banners a mark is of, and its name (their number, and none: it is of none); `near`: which of them is looked at
+    // first - they are in the order of their marks, but for a few.
+    u32 banner_of(const Decoration& d, u32& near) const;
     std::span<const u8> name_of(const Decoration& d, u32& near) const;
 };
 
@@ -323,17 +326,23 @@ u32 map_dimension(std::span<const u8> head);
 bool read_map(std::span<const u8> file, MapData& map);  // false: it is not such a file, whole
 
 // Note::kMapPart begins with this (behind the Note): what a map is, the rectangle of its colours that follows
-// (`width` * `height` bytes; none: 0) - or does not follow: `blank`, nothing is drawn there - and then - `has_marks` -
-// its marks, `marks` of them: a MapData::Mark, and its name behind its length (u32; a banner's: MapData::name_of).
+// (`width` * `height` bytes; none: 0) - or does not follow: `blank`, nothing is drawn there. Then - `has_banners` - its banners,
+// `banners` of them, a colour (u8) and a name behind its length (u32) each: with a map's first piece and when they have changed,
+// and not with every step of who is on it, for they may be 48 KiB. And then - `has_marks` - its marks, `marks` of them: a
+// MapData::Mark, and which of the banners it is of (u32, from one on; none: 0).
 struct MapPart {
     i32 center_x = 0, center_z = 0;
     u8 scale = 0, flags = 0;  // flags: 1 tracking, 2 unlimited, 4 locked
     u8 x = 0, y = 0;
     u16 width = 0, height = 0;
-    u8 blank = 0, has_marks = 0;
-    u8 pad[2] = {};
-    u32 marks = 0;
+    u8 blank = 0, has_marks = 0, has_banners = 0;
+    u8 pad[1] = {};
+    u32 marks = 0, banners = 0;
 };
+// The marks and the banners that `h`, a game that watches, has still to be told, behind what `tail` has; `hidden`: whose mark is
+// not for it (MapData::left_out). And a copy's, out of what is behind its colours.
+void put_marks(const MapData& map, MapData::Holder& h, u64 hidden, MapPart& part, std::vector<u8>& tail);
+void take_marks(MapData& map, const MapPart& part, std::span<const u8> tail);
 
 // Note::kMapBanner is this (behind the Note) and a banner's name: a map of another dimension was used on it. The game whose map
 // it is does the rest (toggleBanner asks nothing of where the banner stands but its place).

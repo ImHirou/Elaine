@@ -27,7 +27,9 @@ before it does, and does nothing where that says no: a stack may be a megabyte, 
 
 **A bundle's contents** are changed by `item::Bundle` and nothing else (`item/bundle.hpp`: open, put in, take out, `write`), which weighs
 them as vanilla does and keeps them within what a patch may be; that costs all of what is in it, every time, so whoever does it for a
-packet asks `Menu::at_work` (a click) or `Game::may_use` (a hand) first. Which stack the wheel has picked is in `ItemStack` beside the count
+packet asks `Menu::at_work` (a click) or `Game::may_use` (a hand) first, and pays for the stacks that were read besides the bytes
+(`item::stacks_read`, which counts every stack in a stack that is decoded: four bytes may be one). One with more of them than
+`item::kMostStacksRead` is shut. Which stack the wheel has picked is in `ItemStack` beside the count
 (`bundle_pick`), not in the component: no codec has it, and two bundles that differ in it alone are the same. What an item held when it is
 destroyed - hurt until nothing is left of it, not taken away - lies there: `Game::spill_destroyed`, called where an item entity's health ends.
 
@@ -44,7 +46,7 @@ and how long is generated (`gen_food.py`: `item::instrument_of`), by its id in `
 **What a stack does with every tick it is carried** (`inventoryTick`: a map, a compass on a lodestone) is asked in one walk over what a player
 has, `Game::tick_maps`, which passes over every stack without a patch first; another such item is a case there, and no walk of its own.
 A compass (`server/items/compasses.cpp`) reads the one block it points at and nothing else; where no chunk is, one is asked for, once a
-second and once for each compass, for as long as it is carried.
+second for each player, until the compass has seen it: a view that goes takes the requests in it along (`Game::forget_view`).
 
 **The debug stick** (`server/items/debug_stick.cpp`) sets a block to a state its neighbours were not asked about, through `Game::set_block` with
 vanilla's flags (18), and only a block that `/setblock` would set; what it has chosen of each block is its own component.

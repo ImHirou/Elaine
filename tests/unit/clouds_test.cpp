@@ -130,6 +130,36 @@ TEST(PotionFacts, InstantIsThePotionsOwn) {
     EXPECT_TRUE(own.has_effects && !own.instant && !own.some && !own.empty);
 }
 
+TEST(PotionFacts, AStackGivesNoMoreThanSoMany) {
+    // A patch may be a megabyte: a hundred thousand effects, each of which would be given to everybody a splash reaches. The
+    // first kMostGiven are; those behind them - haste, here - are neither given nor in its colour.
+    const auto many = [](u32 n) {
+        std::vector<u8> contents = {0, 0};
+        const auto varint = [&](u32 v) {
+            for (; v >= 128; v >>= 7) contents.push_back(static_cast<u8>(v | 128));
+            contents.push_back(static_cast<u8>(v));
+        };
+        varint(n);
+        for (u32 i = 0; i < n; ++i) {
+            contents.push_back(static_cast<u8>(i < item::kMostGiven ? fx::kSpeed : fx::kHaste));
+            contents.insert(contents.end(), {0, 100, 0, 1, 1, 0});
+        }
+        contents.push_back(0);
+        return holding(it::kSplashPotion, contents);
+    };
+    const item::ItemStack heavy = many(100000);
+    std::vector<item::EffectInstance> given;
+    item::potion_effects(heavy, given);
+    ASSERT_EQ(given.size(), item::kMostGiven);
+    EXPECT_TRUE(std::all_of(given.begin(), given.end(), [](const item::EffectInstance& e) { return e.effect == fx::kSpeed; }));
+    const item::PotionFacts facts = item::potion_facts(heavy);
+    EXPECT_TRUE(facts.has_effects && !facts.empty);
+    EXPECT_EQ(facts.colour, item::potion_facts(many(1)).colour);
+    given.clear();
+    item::potion_effects(many(item::kMostGiven), given);
+    EXPECT_EQ(given.size(), item::kMostGiven);
+}
+
 TEST(PotionFacts, NothingIsEmpty) {
     for (const u32 item : {it::kSplashPotion, it::kStone}) {
         const item::PotionFacts none = item::potion_facts(item::ItemStack(item, 1));

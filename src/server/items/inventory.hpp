@@ -434,6 +434,8 @@ class Menu {
     void works(const ItemStack* in, u32 n, u32 times = 1) {
         for (u32 k = 0; k < n; ++k) worked_ += static_cast<u64>(item::patch_bytes(in[k])) * times;
     }
+    // ...and every stack that was read of one, as so many bytes, since the count of them was `before`.
+    void read_stacks(u64 before) { worked_ += (item::stacks_read - before) * item::kStackReadBytes * kBundleShare; }
     void show_made(const Containers& c);  // CrafterMenu.refreshRecipeResult
 
     Kind kind_ = Kind::kInventory;

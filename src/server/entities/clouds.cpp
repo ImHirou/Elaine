@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Clouds of an effect - what a lingering potion leaves, a creeper with effects, the breath of a dragon - and the dragon's
 // fireball, which leaves one. Ports of (26.3):
-//   AreaEffectCloud        whole: serverTick, setRadius, updateParticle, getDimensions, its tag (its client's part - the
-//   particles - is
-//                          its client's)
+//   AreaEffectCloud: serverTick, setRadius, updateParticle, getDimensions, its tag (the particles are its client's)
 //   Creeper.spawnLingeringCloud (Game::explode_creeper asks for it: creeper_cloud)
-//   DragonFireball.onHit, its constructor. How it flies is every fireball's (Game::tick_fireball, server/mobs/mob_blaze.cpp).
+//   DragonFireball.onHit, its constructor. How it flies is every fireball's: Game::tick_fireball, server/mobs/mob_blaze.cpp
 //
 // A cloud is a row of the entity table with what is shown of it - how wide it is, whether it waits, its particle - and a
 // Cloud (clouds_) with the rest. It goes nowhere, and has its turn among the entities that tick. What its potion gives is read
@@ -14,6 +12,7 @@
 // Where this differs from vanilla: whom a cloud reaches first - which matters to one that shrinks by whom it reaches, and to
 // the fireball, whose cloud is about the first it finds within four blocks - goes by the cells of a grid and not by the sections
 // of a chunk (Game::living_in). A radius that is no number is none: the cloud is gone, where vanilla's would stay for ever.
+// A current gives it no velocity (phys::kCloud). There is an end to what potions and clouds give in a tick (Game::may_give).
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -106,7 +105,10 @@ u32 Game::spawn_cloud(const CloudSpec& made) {
     c.duration_on_use = made.duration_on_use;
     c.radius_on_use = made.radius_on_use, c.radius_per_tick = made.radius_per_tick;
     c.duration_scale = made.duration_scale;
-    if (const u32 owner = ents_.resolve(made.owner); owner != kNone) c.owner = refer_to(owner);
+    if (const u32 owner = ents_.resolve(made.owner); owner != kNone)
+        c.owner = refer_to(owner);
+    else
+        c.owner = made.away;
     if (!made.potion.empty()) c.potion = made.potion.with_count(1);
     // addEffect: "setPotionContents(potionContents.withEffectAdded(effect))".
     for (const entity::Effect& e : made.effects) {
@@ -182,19 +184,22 @@ void Game::tick_cloud(u32 slot, u32 row) {
         }
         const double xd = ents_.x[victim] - ents_.x[row], zd = ents_.z[victim] - ents_.z[row];
         if (xd * xd + zd * zd > static_cast<double>(radius * radius)) continue;
+        if (UNLIKELY(!may_give())) break;  // (he is no victim yet: with its next fifth tick)
         u32 gives;
         u32 owner_slot = kNone;
         {
             Cloud& c = clouds_[cloud_of_slot_[slot]];
             c.victims.push_back({who, java_add(age, c.reapplication)});
             gives = static_cast<u32>(c.gives.size());
-            // getOwner: EntityReference.getLivingEntity
+            // getOwner: EntityReference.getLivingEntity - "level.getEntityInAnyDimension": here an owner who is in another
+            // dimension is not found, and what the cloud does meanwhile is nobody's doing. It is theirs again when they are back.
             if (const u32 owner = referred(c.owner); owner != kNone && living(owner)) owner_slot = ents_.slot[owner];
         }
         for (u32 k = 0; k < gives; ++k) {
             // (What an effect does may be the end of somebody, and make entities - a cloud among them.)
             if ((victim = ents_.resolve(who)) == kNone || !is_cloud(slot)) break;
             const entity::Effect e = clouds_[cloud_of_slot_[slot]].gives[k];
+            ++given_;
             if (fx::kInfo[e.effect].instantaneous)
                 apply_instant_effect(victim, e.effect, e.amplifier, 0.5, slot, owner_slot);
             else
@@ -314,11 +319,17 @@ u32 Game::shoot_dragon_fireball(u32 dragon, const double from[3], const double d
 // whom it hit, 0 for a block.
 void Game::dragon_fireball_hit(u32 slot, entity::Handle victim) {
     const Shot& s = shots_[slot];
-    if (const u32 hit = ents_.resolve(victim); hit != kNone && s.has_owner && ents_.uuid[hit] == s.owner_uuid) return;  // ownedBy
+    // ownedBy: "owner.matches(entity)", by its UUID - which a part of the dragon is not known by (EnderDragonPart has its own).
+    if (const u32 hit = ents_.resolve(victim);
+        hit != kNone && s.met_part == kNone && s.has_owner && ents_.uuid[hit] == s.owner_uuid)
+        return;
     const u32 row = ents_.by_slot(slot);
     CloudSpec cloud;
     cloud.x = ents_.x[row], cloud.y = ents_.y[row], cloud.z = ents_.z[row];
-    if (const u32 owner = shot_owner(slot); owner != kNone && living(owner)) cloud.owner = ents_.handle(owner);
+    if (const u32 owner = shot_owner(slot); owner == kNone)
+        cloud.away = owner_away(slot);
+    else if (living(owner))
+        cloud.owner = ents_.handle(owner);
     cloud.particle = gen::particle::kDragonBreath;
     cloud.radius = 3.0f;
     cloud.duration = 600;

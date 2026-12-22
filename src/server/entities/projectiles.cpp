@@ -359,7 +359,7 @@ bool Game::shot_can_hit(u32 slot, u32 target, u32 owner) const {
     if (arrow_kind(s.kind) && target < np && owner != kNone && owner < np && !pvp_) return false;
     if (!can_be_hit(target)) return false;
     // "piercingIgnoreEntityIds == null || !piercingIgnoreEntityIds.contains(entity.getId())": whom it has gone through.
-    if (UNLIKELY(s.pierced_count != 0) && has_pierced(s, ents_.handle(target))) return false;
+    if (UNLIKELY(s.pierced_count != 0) && has_pierced(s, ents_.handle(target), kNone)) return false;
     // AbstractHurtingProjectile.canHitEntity: "super.canHitEntity(entity) && !entity.noPhysics" (an armor stand that nothing
     // holds up).
     if (UNLIKELY(fireball_kind(s.kind)) && target >= np)
@@ -368,19 +368,19 @@ bool Game::shot_can_hit(u32 slot, u32 target, u32 owner) const {
 }
 
 // AbstractArrow.piercingIgnoreEntityIds, of the arrow `s`.
-bool Game::has_pierced(const Shot& s, entity::Handle who) const {
+bool Game::has_pierced(const Shot& s, entity::Handle who, u32 part) const {
     for (u32 i = s.pierced; i != kNone; i = pierced_[i].next)
-        if (pierced_[i].who == who) return true;
+        if (pierced_[i].who == who && pierced_[i].part == part) return true;
     return false;
 }
 
-void Game::pierce(Shot& s, entity::Handle who) {
+void Game::pierce(Shot& s, entity::Handle who, u32 part) {
     u32 at = pierced_free_;
     if (at != kNone)
         pierced_free_ = pierced_[at].next;
     else
         at = static_cast<u32>(pierced_.size()), pierced_.emplace_back();
-    pierced_[at] = {who, s.pierced};
+    pierced_[at] = {who, part, s.pierced};
     s.pierced = at;
     ++s.pierced_count;
 }
@@ -415,23 +415,32 @@ float Game::shot_margin(const Shot& s) {
 // or kNone.
 u32 Game::shot_meets(u32 slot, u32 row, const double from[3], const double to[3], const double velocity[3], u32 owner,
                      double at[3]) {
-    pickable_in(reach_of(box_of(row), velocity), shot_scratch_);
-    if (LIKELY(shot_scratch_.empty())) return kNone;
-    const double margin = static_cast<double>(shot_margin(shots_[slot]));
+    Shot& s = shots_[slot];
+    const world::Aabb area = reach_of(box_of(row), velocity);
+    s.met_part = kNone;
+    pickable_in(area, shot_scratch_);
+    if (LIKELY(shot_scratch_.empty() && dragons_.empty())) return kNone;
+    const double margin = static_cast<double>(shot_margin(s));
     u32 found = kNone;
     double nearest = 1.7976931348623157e308;
+    const auto look = [&](u32 target, const world::Aabb& box, u32 part) {
+        // "bb = entity.getBoundingBox().inflate(margin); location = bb.clip(from, to)" - the nearest, by where.
+        double where[3];
+        if (!world::clip_box(world::inflated(box, margin, margin, margin), from, to, where)) return;
+        const double order = distance2(from, where);
+        if (!(order < nearest)) return;
+        nearest = order;
+        found = target, s.met_part = part;
+        at[0] = where[0], at[1] = where[1], at[2] = where[2];
+    };
     for (const u32 target : shot_scratch_) {
         if (UNLIKELY(target == row)) continue;  // (Level.getEntities(shot, ...): all but itself - a bullet is in that list)
         if (!shot_can_hit(slot, target, owner)) continue;
-        // "bb = entity.getBoundingBox().inflate(margin); location = bb.clip(from, to)" - the nearest, by where.
-        double where[3];
-        if (!world::clip_box(world::inflated(box_of(target), margin, margin, margin), from, to, where)) continue;
-        const double order = distance2(from, where);
-        if (!(order < nearest)) continue;
-        nearest = order;
-        found = target;
-        at[0] = where[0], at[1] = where[1], at[2] = where[2];
+        look(target, box_of(target), kNone);
     }
+    // A dragon is hit where its parts are (EnderDragon.isPickable: no; EnderDragonPart's: yes) - by what it shot itself, too,
+    // from the first tick on: a part is nobody's vehicle (Projectile.canHitEntity). And a part lives as long as it is there.
+    parts_in(area, [&](u32 dragon, u32 part) { look(dragon, dragon_part_box(dragon, part), part); });
     return found;
 }
 
@@ -441,16 +450,16 @@ u32 Game::shot_meets(u32 slot, u32 row, const double from[3], const double to[3]
 // initialPosition.distanceToSqr(hit.getEntity().position())))": the first is the one that stands nearest, wherever it was hit.
 void Game::arrow_meets(u32 slot, u32 row, const double from[3], const double to[3], const double velocity[3], u32 owner) {
     arrow_meets_.clear();
-    pickable_in(reach_of(box_of(row), velocity), shot_scratch_);
-    if (LIKELY(shot_scratch_.empty())) return;
-    const float margin = shot_margin(shots_[slot]);
-    for (const u32 target : shot_scratch_) {
-        if (UNLIKELY(target == row) || !shot_can_hit(slot, target, owner)) continue;
-        const world::Aabb box = box_of(target);
+    const world::Aabb area = reach_of(box_of(row), velocity);
+    pickable_in(area, shot_scratch_);
+    if (LIKELY(shot_scratch_.empty() && dragons_.empty())) return;
+    const Shot& s = shots_[slot];
+    const float margin = shot_margin(s);
+    const auto look = [&](u32 target, const world::Aabb& box, const double (&feet)[3], u32 part) {
         double where[3];
         if (!world::clip_box(box, from, to, where)) {
             const double wide = static_cast<double>(margin);
-            if (!(margin > 0.0f) || !world::clip_box(world::inflated(box, wide, wide, wide), from, to, where)) continue;
+            if (!(margin > 0.0f) || !world::clip_box(world::inflated(box, wide, wide, wide), from, to, where)) return;
             double towards[3] = {(box.min[0] + box.max[0]) / 2.0, (box.min[1] + box.max[1]) / 2.0,
                                  (box.min[2] + box.max[2]) / 2.0};
             if (const world::ClipHit block =
@@ -458,15 +467,22 @@ void Game::arrow_meets(u32 slot, u32 row, const double from[3], const double to[
                 block.hit)
                 towards[0] = block.at[0], towards[1] = block.at[1], towards[2] = block.at[2];
             double surface[3];
-            if (!world::clip_box(box, where, towards, surface)) continue;
+            if (!world::clip_box(box, where, towards, surface)) return;
         }
-        const double feet[3] = {ents_.x[target], ents_.y[target], ents_.z[target]};
-        const ArrowMeets met{ents_.handle(target), {where[0], where[1], where[2]}, distance2(from, feet)};
+        const ArrowMeets met{ents_.handle(target), part, {where[0], where[1], where[2]}, distance2(from, feet)};
         // (In its place, behind those that stand as near: a stable sort, of the few there are.)
         usize at = arrow_meets_.size();
         while (at != 0 && met.order < arrow_meets_[at - 1].order) --at;
         arrow_meets_.insert(arrow_meets_.begin() + static_cast<std::ptrdiff_t>(at), met);
-    }
+    };
+    for (const u32 target : shot_scratch_)
+        if (LIKELY(target != row) && shot_can_hit(slot, target, owner))
+            look(target, box_of(target), {ents_.x[target], ents_.y[target], ents_.z[target]}, kNone);
+    // ...and a dragon's parts, as shot_meets has them - each an entity of its own, whom an arrow goes through once.
+    parts_in(area, [&](u32 dragon, u32 part) {
+        if (UNLIKELY(s.pierced_count != 0) && has_pierced(s, ents_.handle(dragon), part)) return;
+        look(dragon, dragon_part_box(dragon, part), dragon_of(dragon).body.part[part], part);
+    });
 }
 
 // ---------------------------------------------------------------------------- the tick
@@ -601,6 +617,7 @@ void Game::tick_arrow(u32 slot, u32 row) {
             // (By index: nothing that a hit does looks along an arrow's way, but the list is a member.)
             for (usize i = 0; i < arrow_meets_.size() && !deflected; ++i) {
                 const ArrowMeets met = arrow_meets_[i];
+                shots_[slot].met_part = met.part;
                 deflected = shot_hit_entity(slot, met.who, met.at);
                 if (!is_shot(slot)) return;
             }
@@ -741,7 +758,7 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
     source.type = dmg::kThrown;
     source.direct = slot;
     source.cause = owner == kNone ? entity::kNoEntity : ents_.slot[owner];
-    hurt(row, source, kind == kShotSnowball && ents_.type[row] == entity_type::kBlaze ? 3.0f : 0.0f);
+    hurt_part(row, shots_[slot].met_part, source, kind == kShotSnowball && ents_.type[row] == entity_type::kBlaze ? 3.0f : 0.0f);
     if (is_shot(slot)) thrown_hit(slot);
     return false;
 }
@@ -1001,14 +1018,16 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
         // "if (piercingIgnoreEntityIds.size() < getPierceLevel() + 1) piercingIgnoreEntityIds.add(entity.getId()); else
         // { discard(); return; }"
         if (s.pierced_count >= ents_.arrow_pierce(row) + 1) return remove_shot(slot);
-        pierce(shots_[slot], target);
+        pierce(shots_[slot], target, s.met_part);
     }
     if (ents_.shot_flags[row] & shot::kCritical)  // "random.nextInt(damage / 2 + 2)" more
         damage =
             static_cast<i32>(std::min<i64>(static_cast<i64>(random_int(static_cast<u32>(damage / 2 + 2))) + damage, 2147483647));
     // What burns sets what it hits alight for five seconds - which is taken back if the hit does nothing.
+    const u32 part = s.met_part;  // (what it does to a part of a dragon but hurt it, nobody sees: that is set alight)
     const i32 fire_before = fire_of(victim);
-    const bool burning = !movers_[slot].body.fire_immune && movers_[slot].body.fire_ticks > 0;  // Entity.isOnFire
+    const bool burning =
+        !movers_[slot].body.fire_immune && movers_[slot].body.fire_ticks > 0 && LIKELY(part == kNone);  // Entity.isOnFire
     if (burning) ignite(victim, 5.0f);
     const bool silent = [&] {
         const entity::Cold* cold = ents_.cold(row);
@@ -1017,9 +1036,10 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const u32 sound_source = gp::kEntity[ents_.type[row]].sound_source;
     const u32 sound = s.sound == kNone ? u32{gen::sound::kEntityArrowHit} : s.sound;
-    if (hurt(victim, source, static_cast<float>(damage))) {
-        // (The hit may have made entities: rows are asked for again.)
-        arrow_hurt(slot, target);
+    if (hurt_part(victim, part, source, static_cast<float>(damage))) {
+        // (The hit may have made entities: rows are asked for again. And "entity instanceof LivingEntity": a part is none, no
+        // arrow sticks in it, and it takes no potion.)
+        if (LIKELY(part == kNone)) arrow_hurt(slot, target);
         if (!silent) play_sound(sound, sound_source, x, y, z, 1.0f, 1.2f / (random_float() * 0.2f + 0.9f));
         if (!pierces && is_shot(slot)) remove_shot(slot);
         return;
@@ -1116,7 +1136,7 @@ void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
     Mover& mv = movers_[slot];
     // (What lives has been given a new one: keep_untickable. A boat has none of what a hit left to who had the slot.)
-    if (!living(ents_.by_slot(slot))) mv = {};
+    if (!living(ents_.by_slot(slot)) && mv.kind == gp::kMoverNone) mv = {};  // (a crystal has just been given a new one)
     mv.gx = push_cell_of(x), mv.gz = push_cell_of(z);
     mv.cell = still_grid_.add(mv.gx, mv.gz, slot);
     mv.in_still_grid = true;

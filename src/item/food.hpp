@@ -55,7 +55,12 @@ Edible edible_of(const ItemStack& stack);
 bool patch_sets(const ItemStack& stack, u32 component);
 // PotionContents.forEachEffect of the stack's potion_contents: the effects of its potion, then its
 // custom ones - as they are, before the scale. And getOrDefault(POTION_DURATION_SCALE, 1.0f).
+// (No more of its own than kMostGiven: a stack may list a hundred thousand of them, and each is given to everybody it reaches -
+// which vanilla does.)
 void potion_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
+// How many effects of its own a stack gives, mixes its colour of, and is a stew of: the first so many. There are forty kinds, and
+// a second of a kind does something only where it is stronger or lasts longer.
+inline constexpr u32 kMostGiven = 256;
 float potion_duration_scale(const ItemStack& stack);
 // PotionContents.withEffectAdded(effect), of the stack's potion_contents - PotionContents.EMPTY where it has none:
 // the stack with the effect behind its custom ones (Arrow.addEffect: what a stray's, a bogged's and a parched's

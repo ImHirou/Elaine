@@ -247,17 +247,24 @@ TEST(Packets, RenameItemLayout) {
 
 // ServerboundSelectBundleItemPacket: "readVarInt(), readVarInt()" - the slot, and which of the bundle's stacks; -1 is five bytes.
 TEST(Packets, BundleItemSelectedLayout) {
-    const u8 bytes[] = {0x24, 0x02, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x80, 0x80, 0x80, 0x80, 0x08};
+    const u8 bytes[] = {0x24, 0x02, 0x80, 0x80, 0x80, 0x80, 0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F};
     Reader r(bytes, sizeof bytes);
     const auto picked = sb::BundleItemSelected::decode(r);
     EXPECT_EQ(picked.slot, 36);
     EXPECT_EQ(picked.index, 2);
     const auto none = sb::BundleItemSelected::decode(r);
-    EXPECT_EQ(none.slot, -1);
-    EXPECT_EQ(none.index, INT32_MIN);
+    EXPECT_EQ(none.slot, INT32_MIN);
+    EXPECT_EQ(none.index, -1);
     EXPECT_TRUE(r.done());
     sb::BundleItemSelected::decode(r);
     EXPECT_FALSE(r.ok);
+    // "if (this.selectedItemIndex < 0 && this.selectedItemIndex != -1) throw new IllegalArgumentException(...)"
+    for (const i32 wrong : {-2, INT32_MIN}) {
+        u8 b[16] = {0x24};
+        Reader bad(b, static_cast<usize>(put_varint(b + 1, static_cast<u32>(wrong)) - b));
+        sb::BundleItemSelected::decode(bad);
+        EXPECT_FALSE(bad.ok) << wrong;
+    }
 }
 
 // ServerboundEditBookPacket: a VarInt, at most a hundred strings of at most 1024 characters, an optional string of at most 32.

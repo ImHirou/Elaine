@@ -231,6 +231,9 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     world_.keep_adopted(true);
     load_maps();
     load_portals();
+    // ServerLevel's constructor: "if (dimensionType().hasEnderDragonFight()) dragonFight = ..." - of an end whose generator made
+    // it: over the void there is no arena, and nothing to win (docs/conventions/end.md).
+    if (dimension == kEndDimension && world.nether_and_end) begin_fight();
     load_bars(world.kept.bars);
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
@@ -320,7 +323,8 @@ void Game::run() {
         // loop's packets. Then whoever the hub wants out goes (a second login of one that is here).
         if (UNLIKELY(!arrivals_.empty())) admit_arrivals();
         if (UNLIKELY(!came_across_.empty())) place_crossers(false);  // ...and what is no player an entity of this world
-        if (UNLIKELY(!locals_.empty())) place_locals();              // ...and what a portal moves within this one
+        if (UNLIKELY(!locals_.empty() || !gateway_searches_.empty()))
+            place_locals();  // ...and what a portal moves within this one
         if (UNLIKELY(!for_one_.empty())) run_hub_words();
         if (UNLIKELY(!hub_kicks_.empty())) run_hub_kicks();
         // Who asked to come back and could not yet asks again where its client_command was read - among the
@@ -369,6 +373,7 @@ void Game::run() {
         handling_tick_ = false;                // (ServerLevel.handlingTick: over, from here to the next tick's scheduled ticks)
         const u64 t_entities = base::now_ns();
         if (LIKELY(runs)) {
+            if (UNLIKELY(fight_ != nullptr)) tick_fight();  // ServerLevel.tick: dragonFight.tick(), ahead of the entities
             if (UNLIKELY(in_portal_.size() != portal_players_)) handle_portals(false);  // Entity.baseTick begins with it
             tick_entities();
             // The pass is done: counted at once, so that whoever asks afterwards - a player that

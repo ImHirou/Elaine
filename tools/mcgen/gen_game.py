@@ -1375,6 +1375,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.spider.ambient", "entity.bogged.shear",
           # (an enderman - server/mobs/mob_enderman.cpp)
           "entity.enderman.teleport", "entity.enderman.scream", "entity.enderman.ambient",
+          "entity.ender_dragon.ambient", "entity.ender_dragon.hurt",  # (server/end/dragon.cpp, and what the tests hear of it)
           "entity.shulker.ambient", "entity.shulker.open", "entity.shulker.close", "entity.shulker.shoot", "entity.shulker.teleport",
           "entity.shulker.hurt", "entity.shulker.hurt_closed", "entity.shulker_bullet.hit", "entity.shulker_bullet.hurt",
           # (the mobs that think with a Brain - server/mobs/mob_armadillo.cpp, server/mobs/mob_hoglins.cpp)
@@ -1477,8 +1478,8 @@ def ported_block(game_block: dict):
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
-              "kEmptyMap", "kEnderEye", "kBottle", "kPotion", "kSplashPotion", "kLingeringPotion", "kExperienceBottle", "kCrossbow",
-              "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass"]
+              "kEmptyMap", "kEnderEye", "kEndCrystal", "kBottle", "kPotion", "kSplashPotion", "kLingeringPotion", "kExperienceBottle",
+              "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1526,6 +1527,9 @@ PORTED_ITEMS = {
     # thrown, it flies to the nearest stronghold (EyeOfEnder) - is not done: nothing; nor its getUseDuration, which is
     # "return 0".
     "EnderEyeItem": ("kEnderEye", {"getUseDuration", "use", "useOn"}),
+    # useOn: put down on obsidian or bedrock, where nobody is in the way - and the dragon is called back where four stand
+    # about the way home (server/end/crystals.cpp).
+    "EndCrystalItem": ("kEndCrystal", {"useOn"}),
     # use: thrown the way its holder looks (server/entities/projectiles.cpp: Game::throw_item) - a snowball, an egg of any
     # colour, a pearl. Each is a ProjectileItem too but the pearl (asProjectile: what a dispenser makes of it).
     "SnowballItem": ("kSnowball", {"use"}),

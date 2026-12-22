@@ -48,11 +48,6 @@ BlockPos block_position(const entity::Store& ents, u32 row) {
     return {floor_int(ents.x[row]), floor_int(ents.y[row]), floor_int(ents.z[row])};
 }
 
-bool silent(const entity::Store& ents, u32 row) {
-    const entity::Cold* c = ents.cold(row);
-    return c && (c->bits & cold::kSilent);
-}
-
 // VillagerProfession.getTrades of what is no trade - and nothing was said of its offers: getOffers makes it an empty list.
 bool trades_nothing(const entity::Cold& was) {
     if (was.villager_profession != gen::villager_profession::kNone &&
@@ -140,7 +135,7 @@ bool Game::zombie_killed(u32 zombie, u32 row) {
     // convertVillagerToZombieVillager: "villager.convertTo(EntityTypes.ZOMBIE_VILLAGER, ConversionParams.single(villager, true,
     // true), zombieVillager -> {...})"
     const BlockPos at = block_position(ents_, zombie);
-    const bool quiet = silent(ents_, zombie);
+    const bool quiet = silent(zombie);
     const entity::Cold was = ents_.cold(row) ? *ents_.cold(row) : entity::Cold{};
     const u32 slot = convert_mob(row, entity_type::kZombieVillager, true);
     if (slot == kNone) return true;
@@ -245,7 +240,7 @@ void Game::tick_curing() {
 // {...})". False: none could be made, and it tries again with its next tick.
 bool Game::finish_curing(u32 row, const Curing& how) {
     const BlockPos at = block_position(ents_, row);
-    const bool quiet = silent(ents_, row);
+    const bool quiet = silent(row);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const entity::Cold was = ents_.cold(row) ? *ents_.cold(row) : entity::Cold{};
     const u32 slot = convert_mob(row, entity_type::kVillager, false, false);

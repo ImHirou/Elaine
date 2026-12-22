@@ -9,8 +9,8 @@
 // with every tick that somebody carries it, in the place's own dimension alone: in any other nobody knows.
 //
 // Vanilla asks the points of interest, which are kept apart from the chunks and are there for any place at once. Here a place
-// whose chunk is not in the world is looked at when that is: it is asked for once for each time somebody begins to carry
-// such a compass (kLookEvery apart), and the needle finds its lodestone gone those few ticks later.
+// whose chunk is not in the world is looked at when that is: it is asked for, for each time somebody begins to carry such a
+// compass, until it has been there once, and the needle finds its lodestone gone those few ticks later.
 #include "item/codec.hpp"
 #include "server/game.hpp"
 
@@ -25,7 +25,7 @@ using State = item::Patches::State;
 
 namespace {
 
-// The stack with that LODESTONE_TRACKER, as `as`; an empty one, if there can be none (it always can).
+// So many of the stack with that LODESTONE_TRACKER; an empty one, if there can be none: what else it says is a mebibyte already.
 ItemStack tracking(const ItemStack& stack, u32 count, std::span<const u8> tracker) {
     item::PatchBuilder patch(stack.patch());
     patch.set(comp::kLodestoneTracker, tracker);
@@ -47,8 +47,6 @@ Game::Used Game::use_compass(u32 pi, const sb::UseItemOn& u, const ItemStack& he
     const BlockPos pos = u.pos;
     if (world::block_of(world_.block(pos.x, pos.y, pos.z)) != world::block_of(gen::block::kLodestone)) return Used::kPass;
     if (!may_use(pi, held)) return Used::kFail;
-    play_sound(gen::sound::kItemLodestoneCompassLock, cb::Sound::kSourcePlayers, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
-               1.0f);
     // LodestoneTracker(Optional.of(GlobalPos.of(level.dimension(), pos)), true)
     const std::string_view dimension = kDimensions[dimension_].name;
     base::ByteBuf tracker;
@@ -57,12 +55,15 @@ Game::Used Game::use_compass(u32 pi, const sb::UseItemOn& u, const ItemStack& he
     p = put_str(p, dimension);
     p = put_be64(p, pack_block_pos(pos.x, pos.y, pos.z));
     tracker.commit(put_bool(p, true));
+    ItemStack bound = tracking(held, 1, {tracker.data, tracker.len});
+    if (bound.empty()) return Used::kFail;  // (it stays the compass it was: vanilla knows no such limit)
+    play_sound(gen::sound::kItemLodestoneCompassLock, cb::Sound::kSourcePlayers, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
+               1.0f);
     Player& pl = players_[pi];
     ItemStack& hand = u.hand == 0 ? pl.menu.inv.selected_item() : pl.menu.inv.items[inv::kOffhand];
     if (!pl.instabuild() && held.count() == 1) {
-        hand = tracking(held, 1, {tracker.data, tracker.len});
+        hand = std::move(bound);
     } else {
-        ItemStack bound = tracking(held, 1, {tracker.data, tracker.len});
         consume(pi, u.hand);
         if (!pl.menu.inv.add(-1, bound, pl.instabuild())) drop(pi, std::move(bound), false, true);  // Prediction.PREDICTED
     }
@@ -84,6 +85,7 @@ void Game::tick_compass(u32 pi, ItemStack& stack) {
     // "level.isInWorldBounds(blockPos) && poiManager.existsAtPosition(PoiTypes.LODESTONE, blockPos)"
     if (pos.y >= world_.min_y() && pos.y <= world_.max_y() && inside_edge(pos.x) && inside_edge(pos.z)) {
         if (world_.find(pos.x >> 4, pos.z >> 4)) {
+            if (UNLIKELY(!players_[pi].lodestones_sought.empty())) lodestone_seen(players_[pi], stack.patch());
             if (LIKELY(world::block_of(world_.block(pos.x, pos.y, pos.z)) == world::block_of(gen::block::kLodestone))) return;
         } else {
             return look_for_lodestone(pi, stack.patch(), pos);
@@ -96,23 +98,32 @@ void Game::tick_compass(u32 pi, ItemStack& stack) {
     touch_inventory(pi);
 }
 
-// The chunk of a compass's place is not in the world: it is asked for, once for each such compass that somebody carries (it stays
-// as long as any that nobody looks at), and one at a time - a client may write any number of places into its stacks.
+// The chunk of a compass's place is not in the world: it is asked for, for each such compass that somebody carries, until it has
+// been there while it was carried - from then on it stays as long as any that nobody looks at, and what is in it does not change
+// where it is not. Asked for again and again, for a view that goes takes with it what it wanted too (forget_view); and one at a
+// time, for a client may write any number of places into its stacks.
 void Game::look_for_lodestone(u32 pi, item::PatchId compass, BlockPos pos) {
     constexpr u64 kLookEvery = 20;
     Player& p = players_[pi];
-    if (LIKELY(std::find(p.lodestones_sought.begin(), p.lodestones_sought.end(), compass) != p.lodestones_sought.end())) return;
+    const auto at = std::find_if(p.lodestones_sought.begin(), p.lodestones_sought.end(),
+                                 [&](const Player::Sought& s) { return s.compass == compass; });
+    if (LIKELY(at != p.lodestones_sought.end() && at->seen)) return;
     if (tick_ - p.lodestone_sought_at < kLookEvery) return;
     p.lodestone_sought_at = tick_;
-    p.lodestones_sought.push_back(compass);
+    if (at == p.lodestones_sought.end()) p.lodestones_sought.push_back({compass, false});
     world_.request(pos.x >> 4, pos.z >> 4);
+}
+
+void Game::lodestone_seen(Player& p, item::PatchId compass) {
+    for (Player::Sought& s : p.lodestones_sought)
+        if (s.compass == compass) s.seen = true;
 }
 
 // ...and one that is carried no more is asked for again when somebody takes it up: its lodestone may go while nobody looks.
 void Game::forget_lodestones(Player& p) {
-    std::erase_if(p.lodestones_sought, [&](item::PatchId compass) {
+    std::erase_if(p.lodestones_sought, [&](const Player::Sought& sought) {
         return std::none_of(std::begin(p.menu.inv.items), std::end(p.menu.inv.items),
-                            [&](const ItemStack& s) { return s.patch() == compass; });
+                            [&](const ItemStack& s) { return s.patch() == sought.compass; });
     });
 }
 

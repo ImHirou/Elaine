@@ -75,6 +75,7 @@ void Game::start_ticking(u32 slot, u8 mover) {
     const u32 row = ents_.by_slot(slot);
     mv.body.fire_immune = gp::kEntity[ents_.type[row]].fire_immune ||
                           (mover == gp::kMoverItem && ents_.item[row].resists(world::item_flag::kFireProof));
+    if (UNLIKELY(mover == gp::kMoverDragon)) dragon_made(slot);  // (server/end/dragon.cpp)
     // Mob's constructor, of a type that thinks: its mind.
     if (mover == gp::kMoverLiving && mobs::kMobOf[ents_.type[row]] != mobs::kNoMob) make_mind(slot);
 }
@@ -139,6 +140,7 @@ i32 Game::fire_of(u32 row) const {
 void Game::stop_ticking(u32 slot) {
     if (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone) return;
     end_mind(slot);
+    if (UNLIKELY(movers_[slot].kind == gp::kMoverDragon)) dragon_gone(slot);
     wake(slot);
     Mover& mv = movers_[slot];
     tick_order_[mv.order] = kNone;
@@ -224,6 +226,10 @@ void Game::tick_entities() {
             tick_orb(slot, row);
         else if (kind == gp::kMoverShot)
             tick_shot(slot, row);
+        else if (kind == gp::kMoverDragon)
+            tick_dragon(slot, row);
+        else if (UNLIKELY(kind == kMoverCrystal))
+            tick_crystal(slot, row);  // server/end/crystals.cpp
         else if (UNLIKELY(kind == gp::kMoverCloud))
             tick_cloud(slot, row);  // server/entities/clouds.cpp
         else if (LIKELY(kind != kMoverEmptyItem))
@@ -359,10 +365,11 @@ void Game::store_motion(u32 row, const phys::Motion& m, phys::Body& b) {
 
 // Whether nothing here moves it (gen::physics::kMoverNone: an allay, a squid, an elder guardian). A velocity it was given would
 // stay with it for good - no tick takes it where that leads, or slows it -, be told, saved, and be there on the day something
-// does move it: it is given none, whatever throws it.
+// does move it: it is given none, whatever throws it. Nor is a crystal of the end, whose tick takes it nowhere.
 bool Game::stays_put(u32 row) const {
     const u32 slot = ents_.slot[row];
-    return row >= players_.size() && (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone);
+    return row >= players_.size() &&
+           (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone || movers_[slot].kind == kMoverCrystal);
 }
 
 // Entity.push(x, y, z): an impulse from outside - an explosion, another entity.
@@ -764,7 +771,9 @@ bool Game::push_entities(u32 row, float width, float height) {
         if (other < np) {
             if (players_[other].spectator()) continue;  // NO_SPECTATORS
         } else {
-            if (movers_[slot].kind != gp::kMoverLiving) continue;  // LivingEntity.isPushable; an armor stand is not
+            // LivingEntity.isPushable; an armor stand is not. (A dragon can be, and is one of so many that touch it.)
+            const u8 kind = movers_[slot].kind;
+            if (kind != gp::kMoverLiving && (LIKELY(kind != gp::kMoverDragon) || out_of_sections(other, box))) continue;
         }
         // (A young one is the box it is now, a shulker the one its lid makes of it.)
         if (!world::intersects(box, box_of(other))) continue;
@@ -801,6 +810,8 @@ bool Game::push_entities(u32 row, float width, float height) {
             if (ents_.type[row] != entity_type::kShulker) wake(slot);
             continue;
         }
+        // Entity.push(Entity): "if (!entity.noPhysics && !this.noPhysics)" - nobody pushes a dragon, nor it anybody.
+        if (UNLIKELY(movers_[slot].kind == gp::kMoverDragon)) continue;
         if (other < np && (row < np || UNLIKELY(sleeping(other)))) continue;  // (and no player by another: see above)
         const double from[3] = {ents_.x[other], ents_.y[other], ents_.z[other]};
         double xa, za;
@@ -828,7 +839,8 @@ void Game::left_grid(u32 type, float& widest, bool still) {
     for (u32 left = 0; left < type_counts_.size(); ++left) {
         if (type_counts_[left] == 0) continue;
         const u8 mover = gp::kEntity[left].mover;
-        const bool pushed = left == entity_type::kPlayer || mover == gp::kMoverLiving || mover == gp::kMoverArmorStand;
+        const bool pushed = left == entity_type::kPlayer || mover == gp::kMoverLiving || mover == gp::kMoverArmorStand ||
+                            mover == gp::kMoverDragon;
         if (pushed != still) widest = std::max(widest, side_of(left, entity_type::kInfo[left].width));
     }
 }
