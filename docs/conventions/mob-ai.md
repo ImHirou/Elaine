@@ -140,11 +140,13 @@ every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no fl
 - **How large it is now** is asked of `Game::size_of(row)` (width, height, eyes) and `box_of(row)`, of anybody: a
   player's pose, a shulker's lid, a young one, a camel that lies, a sniffer that digs, a goat in the middle of a leap.
   The body the physics moves and the one a path is looked for with is `kind_of(slot, row)` - also where the path is made
-  anew because a block changed (`paths_near`). `kInfo[type]` is the type's, and asked by nobody who means this mob.
-  **One predicate says that a body is another than its type's**, `Game::has_own_size(row, cold)`, and `size_of_ageable`
-  which: a class whose size goes by what it does is entered in those two - and where a thought of its own changes it, in
-  `resizes` of `tick_living`, which reads the size again behind the thought. `is_small` is another question, whether it
-  is a baby: its voice, a brain's `isBaby`. What changes a size in the middle of a thought tells the rest of the thought
+  anew because a block changed (`paths_near`). `kInfo[type]` is the type's, and right in three places: what a summon
+  wakes and what a change of a block may reach, which want an upper bound, and what is asked before there is an entity
+  (`EntityType.getSpawnAABB`). A body that is built for the physics takes its size by `phys::resize`. **One predicate
+  says that a body is another than its type's**, `Game::has_own_size(row, cold)`, and `size_of_ageable` which: a class
+  whose size goes by what it does is entered in those two - and where a thought of its own changes it, in `resizes` of
+  `tick_living`, which reads the size again behind the thought. `is_small` is another question, whether it is a baby:
+  its voice, a brain's `isBaby`. What changes a size in the middle of a thought tells the rest of the thought
   (`Behaviors::set_pose`, `camel_size_changed`, `sniffer_to`), and one that grew is moved to where it fits
   (`Game::grown`: `fudgePositionAfterSizeChange`).
 - **What holds it still** (`Camel.refuseToMove`: one that lies, or is on its way down or up) is
@@ -291,12 +293,12 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   (`nearest_player`) looks at that list, with vanilla's test on what it holds - the nearest by `distanceToSqr`, the
   first of two as near; a longer range, and a mob that may be gone for being far, walk the players. (Counts kept as a
   player's chunk changes - the design's first word - are what comes if the walk shows in a profile.)
-- **The living near** are `push_grid_`'s (and `still_grid_`'s, until every type moves): `getEntitiesOfClass` is a
-  box over it (`push_grid_.for_each` over the cells the box touches, no list made) and a test of the type - its
-  own type where a goal asks for "its class" (`BreedGoal`, `FollowParentGoal`: the classes that are built are a
-  type each), `gen::mobs::Mob::classes` where it asks for a class several types share. Items are `item_grid_`'s.
-  The nearest is the nearest; of two as near, the first the grid gives, where vanilla has the first of its
-  sections - as `pushEntities` differs.
+- **The living near** are `push_grid_`'s (and `still_grid_`'s, until every type moves): `getEntitiesOfClass` is a box
+  over it (`push_grid_.for_each` over the cells the box touches, no list made) and a test of the type - its own type
+  where a goal asks for "its class" (`BreedGoal`, `FollowParentGoal`: the classes that are built are a type each),
+  `gen::mobs::Mob::classes` where it asks for a class several types share. How far beyond its box a search of either
+  grid has to look is `physics.md`'s ("Who touches whom"). Items are `item_grid_`'s. The nearest is the nearest; of two
+  as near, the first the grid gives, where vanilla has the first of its sections - as `pushEntities` differs.
 - **Whether it may be a target** is one function for everybody (`Game::can_target`: `TargetingConditions.test`): the
   range times `getVisibilityPercent` (sneaking, invisible, a head that is worn - a skull to a skeleton, a zombie's head,
   a creeper's) and never under 2, line of sight; of a fight (`Targeting::combat`) also `can_attack`. An armor stand that
@@ -384,7 +386,8 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   there, and nothing of `finalizeSpawn` is run for it. What the egg's components give it
   (`applyComponentsFromItemStack`) comes after: a class ported later whose `applyImplicitComponent` takes one (a wolf's
   variant) is a case of `Game::take_stack_components`, which an egg on the ground asks too - and so, when they are
-  ported, a mob's bucket (`MobBucketItem.spawn`).
+  ported, a mob's bucket (`MobBucketItem.spawn`). That function gives the stack's name and custom data as
+  well, and knows nothing of the egg's own tag, which is loaded over it (below).
 - **What a class counts over minutes is a tick, not a count**: `inLove`, an age above nought, `eggTime` are kept as the
   pass over the entities in which they are over (`Game::next_pass()`), and asked for as the difference - an animal that
   stands costs nothing for being in love or about to lay. What happens when such a count is over is a heap (`growing_`,
@@ -397,12 +400,12 @@ How a class's own code is built (`mob_animals.cpp` is the model):
 - **What a class is made as** where it spawns with nothing said (`finalizeSpawn`: a sheep's colour and a cow's variant
   by the biome, a sound variant drawn) is `finalize_animal`, before `Mob`'s part of `finalize_spawn` - of `/summon`
   without a tag and of a spawn egg, not of what a tag describes, and not of what is bred - and `finalize_monster` behind
-  it. `finalize_spawn` is told why (`SpawnReason`: natural, a new chunk, a spawner, or another) where a class asks (a
-  husk's camel husk is tried for one that spawns naturally). How old one that is made young is,
-  `Game::baby_start_age(type)` says (`AgeableMob.getBabyStartAge`: a sniffer is two days from grown, any other one). **A
-  stack with components that a class is made with** is made anew each time, never a `static`: a patch is a number of its
-  thread's own store (`item::Patches`), and each dimension has a thread (a leader's ominous banner:
-  `mob_vindicator.cpp`).
+  it. What every mob draws there - how far it follows, which hand it uses - is `finalize_spawn`'s own. `finalize_spawn`
+  is told why (`SpawnReason`: natural, a new chunk, a spawner, or another) where a class asks (a husk's camel husk is
+  tried for one that spawns naturally). How old one that is made young is, `Game::baby_start_age(type)` says
+  (`AgeableMob.getBabyStartAge`: a sniffer is two days from grown, any other one). **A stack with components that a
+  class is made with** is made anew each time, never a `static`: a patch is a number of its thread's own store
+  (`item::Patches`), and each dimension has a thread (a leader's ominous banner: `mob_vindicator.cpp`).
 - **An animal that is never young** (`AgeableMob.canBeABaby`: a frog) may have an age below nought all the same - the
   young one of a herd is drawn of it too - and is only not to be bred for it. "Is it a baby" is `Game::is_small`, or
   `can_be_baby` beside the age, never `age < 0` alone.
@@ -426,16 +429,17 @@ How a class's own code is built (`mob_animals.cpp` is the model):
 - **What is neutral** (`NeutralMob`: an interface, so no class of a chain) keeps a `NeutralOwn` - until when it is
   angry, at whom - **first in the own state of the class that implements it**, and `Game::neutral_of` says where: a new
   neutral class is a line there (four: the enderman, the zombified piglin, the polar bear, the iron golem), and one in
-  `forgive_dead_player`'s list and `neutral_type`'s - and where its class is no monster, its tag's two keys in
-  `read_entity_tag`, `apply_entity_tag` and its own writer (a polar bear's: `write_polar_bear_tag`; an iron golem's,
+  `forgive_dead_player`'s list - and where its class is no monster, its tag's two keys in `read_entity_tag`,
+  `apply_entity_tag` and its own writer (a polar bear's: `write_polar_bear_tag`; an iron golem's,
   `write_iron_golem_tag`, with its `PlayerCreated`). Its anger is one function each: `update_persistent_anger` (where
   the class's `aiStep` or `customServerAiStep` calls it, and with the `stayAngryIfTargetPresent` it passes), `angry` (is
   it, now), `angry_at`, `stop_being_angry`, `forgive_dead_player` (a player's death: `player_dies`). The game rules it
   asks - `universal_anger`, `forgive_dead_players` - are as they are made. Its tag is `anger_end_time` and `angry_at`:
   `write_anger_tag` and `anger_loaded`, and `read_anger` in `save/entity_tags.cpp`. Where it begins is by how the mob
   came: 0 (the field's own) where no tag was loaded, -1 where one without the key was - `/summon`, which loads `{id}`
-  with no tag given: `loaded_without_tag` -, and an egg's tag carries the 0 a fresh one saves (`neutral_type`). A target
-  goal that is only after whom it is angry at (`this::isAngryAt`) is the selector `kSelectAngryAt` of its row.
+  with no tag given (`loaded_without_tag`), and one whose chunk had nothing to keep of it (`read_entity`). An egg's has
+  the 0 a fresh one saves: it is saved and loaded where it stands (`Game::load_over`). A target goal that is only after
+  whom it is angry at (`this::isAngryAt`) is the selector `kSelectAngryAt` of its row.
 - **What a class keeps as a game time** (until when it is angry, since when a camel lies) is by its dimension's clock,
   and every dimension has its own: a key of a tag that is one is entered in `Game::rebase(EntityTag&, i64)`, which moves
   it when the mob crosses (`dimensions.md`). A camel's pose and its clock - below nought while it lies - go together:
@@ -473,14 +477,16 @@ How a class's own code is built (`mob_animals.cpp` is the model):
 - **A goal that removes its own mob** does it behind the tick, not in the goal: the selector goes on with the mob's
   other rows, as vanilla's does with one that is discarded (`SilverfishOwn::merged`, taken in `mob_after`).
 - **A mob that never moves** (a shulker: its `getDeltaMovement` is nought, its `setDeltaMovement`, `push` and `move`
-  nothing) is a fact of the type (`gen_physics.NEVER_MOVES` -> `EntityPhysics::never_moves`, `phys::Kind`): its tick
-  is that of a mob that stays where it is put - no travel, no push, no knockback (`Game::push`, `knockback`) - with
-  its class's own tail behind it (`shulker_step`: can it stay, how far it is open by now), which one at rest has
-  too. Whatever would put it elsewhere goes through its `setPos` (`shulker_set_pos`: the middle of a block - a
-  summon, `/tp`, a piston, a load) or asks it to go (`shulker_teleport`: a lid). Its box is not its type's
-  (`Game::box_of`, `size_of`: by the face it sits on and how far it is open), and its look control is its own
-  (`ai::look_control_on_face`: the head turns about the line out of that face; the frames are JOML's arithmetic in
-  floats, and where it looks from each of the six faces is compared with vanilla).
+  nothing) is a fact of the type (`gen_physics.NEVER_MOVES` -> `EntityPhysics::never_moves`, `phys::Kind`): its tick is
+  that of a mob that stays where it is put - no travel, no push, no knockback (`Game::push`, `knockback`) - with its
+  class's own tail behind it (`shulker_step`: can it stay, how far it is open by now), which one at rest has too.
+  Whatever would put it elsewhere goes through its `setPos` (`shulker_set_pos`: the middle of a block - a summon, `/tp`,
+  a piston, a load) or asks it to go (`shulker_teleport`: a lid). Who walks into its open lid is pushed by its own tick
+  alone (`Shulker.push` is nothing), so whoever touches one at rest wakes it (`push_entities`) - but no other shulker
+  does, or two that touch would never rest. (To a vanilla mob it is a wall besides, `canBeCollidedWith`: nobody is one
+  here yet.) Its box is not its type's (`Game::box_of`, `size_of`: by the face it sits on and how far it is open), and
+  its look control is its own (`ai::look_control_on_face`: the head turns about the line out of that face; the frames
+  are JOML's arithmetic in floats, and where it looks from each of the six faces is compared with vanilla).
 - **What a class does before and behind its tick** (`Creeper.tick`, `Monster.aiStep`, `Spider.tick`, `Mob.aiStep`'s
   sun) is `Game::mob_before` and `mob_after`, under one test of the type's classes - and of a mob at rest too.
   What a class counts tick by tick there (a creeper's `swell`) is behind its mind (`CreeperOwn`).
@@ -496,10 +502,13 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   leashes - each in its entry, and the type is "in part".
 - **What a mob takes of what lies by it** (`Mob.aiStep`, of one that `CanPickUpLoot`) is `Game::pick_up_loot` ->
   `equip_if_possible`, and what a dispenser puts on whom `Game::dispense_equipment`: both ask `can_use_slot` who can
-  wear what where, and `equip_in_world` puts it on. Which of two stacks it would rather have is pure
-  (`mobs/pickup.hpp`), and what a class says of it a table: `kSkeletonPreferredWeapons`, `kSpears` (what a skeleton
-  leaves), `kWitherSkeletonDislikedWeapons`, `kWearers`. What it takes it drops whole when it dies, and it stays
-  (`keep_equipped`). It makes and removes entities: a row is read again by slot behind it.
+  wear what where, and `equip_in_world` puts it on. A class with a word of its own on a saddle (a pig's, and by
+  `AbstractHorse` a camel's: worn by one that lives and is grown, taken from a dispenser by one that picks nothing up)
+  is entered in `wears_saddle` and in `equip_sound`; a horse, once it thinks, needs its `isTamed` there. Which of two
+  stacks it would rather have is pure (`mobs/pickup.hpp`), and what a class says of it a table:
+  `kSkeletonPreferredWeapons`, `kSpears` (what a skeleton leaves), `kWitherSkeletonDislikedWeapons`, `kWearers`. What it
+  takes it drops whole when it dies, and it stays (`keep_equipped`). It makes and removes entities: a row is read again
+  by slot behind it.
 - **What a mob is made holding and wearing** is one path, `server/mobs/equipment.cpp`: `Game::populate_equipment`
   (`populateDefaultEquipmentSlots` - Mob's armour, then what the class adds or puts in its place: a zombie's weapon, a
   skeleton's bow, a wither skeleton's sword, a zombified piglin's gold), `Game::enchant_spawn_equipment`
@@ -509,11 +518,15 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   branch there, and the draw order is the class's to the draw. What it drops is each slot's
   `entity::Cold::drop_chance` (`DropChances`: the tag's `drop_chances`), read by `loot::drop_death_loot`, the
   experience of it and a conversion. The date is the clock's, looked at as the game starts and once a minute
-  (`Game::look_at_the_date`: `localtime_r` takes glibc's lock), never as a mob is made. A spawn egg's tag is put
-  over what `finalizeSpawn` made, as `EntityType.create` has it: the rest of the tag is read first, its `equipment`
-  and `drop_chances` are merged over what was drawn last (`Game::put_tag_equipment`, `CompoundTag.merge`: a slot it
-  names is its stack over the drawn one, a slot it does not name keeps what was drawn). Only an egg meets both: a
-  `/summon` with a tag and a spawner's entry with more than its id are not finished by `finalizeSpawn`.
+  (`Game::look_at_the_date`: `localtime_r` takes glibc's lock), never as a mob is made.
+- **A spawn egg's tag** is loaded over the mob `finalizeSpawn` made (`Game::load_over`: every key it saves, the tag
+  merged over them by `CompoundTag.merge`, loaded into the same entity): a slot it names is its stack over the drawn
+  one, one it does not name keeps what was drawn, and so for every key. So **a class's `finalizeSpawn` draws and asks
+  nothing about a tag**, and **what reads its keys (`read_entity_tag`, `apply_entity_tag`, a `*_loaded`) must also take
+  away**: it may find a baby that is to be none, a door breaker that is to be none, a goal that is not to be there. A
+  name its registry lacks leaves what the mob has where vanilla reads it with `ifPresent` (`EntityTag::no_variant`), and
+  is the default where it reads it with `orElse`. Only an egg meets both: a `/summon` with a tag and a spawner's entry
+  with more than its id are not finished by `finalizeSpawn`.
 
 ## The Brain
 
@@ -532,13 +545,20 @@ test of one has to know are `mob-brains.md`.
   registered anew - and told again - when a player comes to see it, and no more once one stops seeing it (vanilla's
   `registerEntity` / `dropEntity`, read off the count of who sees it: one who leaves as another comes in the same tick
   is not seen). One test a loop when nobody asks.
-- **On disk and in a tag**: nothing of a goal or a path (vanilla saves none; a mob that comes back starts over).
-  What vanilla does save is `Mob`'s and the class's - `PersistenceRequired`, `LeftHanded`, `CanPickUpLoot`, the
-  home, love and anger, a brain's memories - and it is a key of the entity's tag: read in `read_entity_tag`
-  (into `entity::Cold`, or into `EntityTag` for what is behind the mind: `in_love`, `egg_time`), put on the
-  entity in `apply_entity_tag`, written by `write_cold_tag` (the chunk's bytes: only what is not what the type
-  is made as) and by `saved_tags.cpp` (what `/data get` shows: every key vanilla writes). A mob that keeps
-  something behind its mind and nothing else says so (`Game::has_own_tag`), or it would be saved without it.
+- **On disk and in a tag**: nothing of a goal or a path (vanilla saves none; a mob that comes back starts over). What
+  vanilla does save is `Mob`'s and the class's - `PersistenceRequired`, `LeftHanded`, `CanPickUpLoot`, the home, love
+  and anger, a brain's memories - and it is a key of the entity's tag: read in `read_entity_tag` (into `entity::Cold`,
+  or into `EntityTag` for what is behind the mind: `in_love`, `egg_time`), put on the entity in `apply_entity_tag`,
+  written by `write_cold_tag` (the chunk's bytes: only what is not what the type is made as) and by `saved_tags.cpp`
+  (what `/data get` shows: every key vanilla writes). Whatever lives is asked for all it has to say
+  (`Game::write_entity`), and one that says nothing has a length of nought there. What a writer leaves out of the chunk's bytes must be
+  what its reader makes of a tag without that key - which is not always what a mob is made as: `anger_end_time`. A new
+  class enters its keys in `OWN_KEYS` of run.py, each with a value that is neither of the two:
+  `what_is_a_mobs_own_is_kept` fails for a type that shows a key which is not there. What its constructor or its
+  `finalizeSpawn` draws is entered in `DRAWN` (in `DRAWN_OF_SOME` what a draw gives some of them alone):
+  `every_spawn_egg_makes_its_mob` holds every other key of an egg's mob to that of a `/summon`ed one.
+- **A number of a tag may be any int**: what is added to it or taken off goes through `java_add` / `java_sub`
+  (`base/types.hpp`), as Java's goes round past the last one; a plain `+` stops a build with sanitizers.
 - **A plugin's goal** is registered as the server's own: a kind is its functions and the size of its state, a row
   is added to a type; the selector does not know who entered a row (`docs/plugins.md`).
 
@@ -553,10 +573,11 @@ test of one has to know are `mob-brains.md`.
 |---|---|
 | `paths`, `walk` | the first path of a mob over a fixture; following one, tick by tick to the bit (`pathfinding.md`) |
 | `goals`, `idle` | which goals run when; how often each of a herd of forty strolls, looks and is heard in six hundred ticks (counts of what is drawn, the same when within a third) |
-| `breed`, `farm`, `eggs` | love and its young; the farm animals and a hand; what an egg hatches, on the ground and on a mob |
+| `breed`, `farm`, `eggs` | love and its young; the farm animals and a hand; what an egg hatches, on the ground and on a mob, and what its tag fixes: in broods on hard, compared as all or none |
 | `fight` | the monsters with goals: how each is made and its goals, its walk to who hurt it tick by tick, its blow or its arrow, whom it lets be, the sun, what its class does of its own; whom a hurt zombie calls, and a zombie on a turtle's eggs. `-k fight -k piglin`, `polar`, `heads` (what a charged creeper's blast leaves) and `worn` (what a monster is made wearing) are those steps alone |
-| `end`, `golem`, `doors`, `vindicator`, `pickup` | an enderman, a shulker and its bullet; a snow golem and an iron golem; a zombie at a door; a vindicator, and Johnny; what a mob picks up, a dispenser puts on and a blast leaves of an armor stand |
-| `steps` | what is heard of a mob as it goes (`physics.md`): not compared yet |
+| `end`, `golem`, `doors`, `vindicator`, `pickup` | an enderman, a shulker and its bullet; a snow golem and an iron golem; a zombie at a door; a vindicator, and Johnny; what a mob picks up, a dispenser puts on (a saddle on a camel, a young one, a camel husk) and a blast leaves of an armor stand |
+| `steps` | what is heard of a mob as it goes (`physics.md`) |
+| `sizes` | what asks how large a mob is now, of a young one, a camel that lies, an open shulker: a blast, a piston, a selector's volume, farmland, a geyser, a spawner, water a chick floats in |
 | `brain`, `camel`, `sniffer`, `goat`, `frog` | `mob-brains.md` |
 
 - **What a probe must not take for a difference.** This server hands an entity the id of one that is gone, a vanilla
@@ -587,13 +608,15 @@ test of one has to know are `mob-brains.md`.
   Summon with a tag: without one `finalizeSpawn` draws a follow range and a hand.
 - **Recorded walks**: the probe's `walk` part (`compare.py mob_probe -k walk --keep <dir>`, then `mob_probe.py
   emit-walks`) -> `tests/unit/data/walks.bin` -> `Steering.ReplaysTheWalksAVanillaServerRecorded`
-  (`tests/unit/walk_test.cpp`): the navigation, the controls and `living_move` replayed with no game - the test
-  plays `TemptGoal`'s part (it asks the navigation every other tick and stops 2.5 blocks off), and the recording
-  carries the mob's id, whose parity says which ticks those are (the probe summons until it is even). 26 walks,
-  2049 ticks, every double by its bits: this is what holds `Steer`, the controls and following a path to vanilla -
-  and, with a chicken's four (flat, a block to jump, off a drop of three, down stairs), what its class does to
-  its fall (`phys::Kind::fall_kept`). The speed a mob is led at is its `TemptGoal` row's. No water: a mob that
-  floats draws for every jump.
+  (`tests/unit/walk_test.cpp`): the navigation, the controls and `living_move` replayed with no game - the test plays
+  `TemptGoal`'s part (it asks the navigation every other tick and stops 2.5 blocks off), and the recording carries the
+  mob's id, whose parity says which ticks those are (the probe summons until it is even). 32 walks, 2506 ticks, every
+  double by its bits: this is what holds `Steer`, the controls and following a path to vanilla - and, with a chicken's
+  four (flat, a block to jump, off a drop of three, down stairs), what its class does to its fall
+  (`phys::Kind::fall_kept`). Of a camel's six, which its Brain leads, the test plays `FollowTemptation` and
+  `MoveToTargetSink`, and lets it look at who leads it when the recording did: whether it sees them over a wall is asked
+  at the turns of a sensor whose phase is drawn (`mob-brains.md`, "In the probe"). The speed a mob is led at is its
+  `TemptGoal` row's, or its `FollowTemptation`'s. No water: a mob that floats draws for every jump.
 - **Unit** (`tests/unit/mind_test.cpp`): the selector over scripted goals (priorities, flags, a goal that may not be
   interrupted, a disabled flag, a stopped goal's flag held until the next look, a row that is left out), the head and
   the body's arithmetic, `random_pos` against its draws, a navigation that keeps the path it has; `ai::slow::` beside
@@ -666,9 +689,10 @@ so; `gen_mobs.py` stops at whatever is missing):
 4. **Its classes**, each in `gen_mobs.PORTED_MOBS`: the rows of `registerGoals` as the bytecode has them, every
    declared method with its word, and the facts it says of itself. A method that is not done is `left out: why`.
    Its constructor is read too: maluses, the navigation's options, a control in the place of one of the four.
-5. **Its own code**, `server/mobs/mob_<name>.cpp` ("A class's own code"): what it counts, what a hand does to it,
-   what it is made as, what it saves (three places: `read_entity_tag`, `write_cold_tag`, `saved_tags.cpp`), its
-   synchronized values (`gen.ENTITY_DATA_CLASSES`, the tracker, `mcproto.py`'s reader).
+5. **Its own code**, `server/mobs/mob_<name>.cpp` ("A class's own code"): what it counts, what a hand does to it, what
+   it is made as, what it saves (three places: `read_entity_tag`, `write_cold_tag`, `saved_tags.cpp`; and `OWN_KEYS` and
+   `DRAWN` of run.py: "What is shown, and kept"), its synchronized values (`gen.ENTITY_DATA_CLASSES`, the tracker,
+   `mcproto.py`'s reader).
 6. **The scenarios that used it as something that stands**: a type that begins to think strolls, panics, floats
    and is heard (`grep "summon <type>" tests/integration/run.py`: give them `NO_SPEED`, or another type).
 7. **Compared**: steps in the probe part of its family, or in a part of its own (a monster's: with what "...of a fight"

@@ -17,6 +17,7 @@
 //   * a description of a DamageSource nothing alive is behind: vanilla's is Object.toString - an address.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -617,7 +618,7 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
                             ", z=" + std::to_string(m->v.pos.z) + "}";
                     break;
                 case mobs::kValueUnit: line += "INSTANCE"; break;  // (Unit is an enum: its toString)
-                case mobs::kValuePlaces: {  // each GlobalPos by its block
+                case mobs::kValuePlaces: {                         // each GlobalPos by its block
                     line += "[";
                     for (u32 i = 0; i < m->v.places.count; ++i) {
                         if (i) line += ", ";
@@ -663,6 +664,17 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
 
 // ---------------------------------------------------------------------------- what is kept of it
 
+namespace {
+
+// The longest key a memory has in a tag, "minecraft:" with it.
+consteval usize longest_memory_key() {
+    usize most = 0;
+    for (const char* name : mobs::kMemoryNames) most = std::max(most, std::string_view{name}.size());
+    return std::string_view{"minecraft:"}.size() + most;
+}
+
+}  // namespace
+
 // Brain.pack, as LivingEntity.addAdditionalSaveData stores it ("Brain": Brain.Packed.CODEC): of the memory
 // types that have a codec (MemoryModuleType.canSerialize) the ones with a value - "minecraft:<key>": {value,
 // and of one that runs out, ttl}. (A HashMap's order: here by id.)
@@ -677,9 +689,9 @@ void Game::write_brain_tag(u32 row, nbt::Writer& w) const {
             if (!(mobs::kMemorySaved >> memory & 1)) continue;
             const ai::Memory* m = ai::memory_of(*b, d, memory);
             if (!m) continue;
-            std::string key{"minecraft:"};
-            key += mobs::kMemoryNames[memory];
-            w.begin_compound(key);
+            char key[longest_memory_key() + 1];  // (on the stack: every mob of a chunk that is written is asked for these)
+            const int size = std::snprintf(key, sizeof key, "minecraft:%s", mobs::kMemoryNames[memory]);
+            w.begin_compound({key, static_cast<usize>(size)});
             switch (mobs::kMemoryValue[memory]) {
                 case mobs::kValueFlag: w.put_byte("value", m->v.flag ? 1 : 0); break;
                 case mobs::kValueNumber: w.put_int("value", m->v.number); break;
@@ -757,6 +769,14 @@ bool Game::read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out) {
                     if (saved.places.size() == ai::kPlacesMost) break;
                     if (ai::Place place; place_of(e, place)) saved.places.push_back(place);
                 }
+                break;
+            case mobs::kValueFlag:  // Codec.BOOL
+                if (!value.numeric()) continue;
+                saved.value = value.as_bool();
+                break;
+            case mobs::kValueNumber:  // Codec.INT
+                if (!value.numeric()) continue;
+                saved.value = value.as_int();
                 break;
             default:
                 if (!value.numeric()) continue;

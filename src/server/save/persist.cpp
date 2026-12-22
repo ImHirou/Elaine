@@ -682,15 +682,22 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         } else if (type == entity_type::kTnt) {
             out.commit(put_be16(out.reserve(2), static_cast<u16>(ents_.fuse[row])));
         }
-        // What a tag said of it, as a tag (write_cold_tag): VarInt n + n bytes, n = 0 for nothing.
-        base::ByteBuf told;
+        // What a tag said of it, as a tag (write_cold_tag): VarInt n + n bytes, n = 0 for nothing. Whoever lives is asked
+        // for all of it, and has nothing to say when nothing was written: what a class keeps behind its mind is known to
+        // its own writer, and to no list here that a new one could be left out of. (Of the rest only what is cold and what
+        // burns: an item, an orb and an arrow have their records.)
+        base::ByteBuf& told = record_scratch_;
+        told.clear();
         const bool living = entity_type::kInfo[type].living;
-        if (ents_.cold(row) || ents_.effects.any(slot) || fire_of(row) != 0 || (living && max_health(row) != type_health(type)) ||
-            has_own_tag(row) || (living && slot < movers_.size() && movers_[slot].vitals.remembers())) {
+        if (living || ents_.cold(row) || fire_of(row) != 0) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
+            const usize nothing = told.len;
             write_cold_tag(row, w);
-            w.end_compound();
+            if (told.len != nothing)
+                w.end_compound();
+            else
+                told.clear();
         }
         put_counted(out, {told.data, told.len});
         // Its attributes, of a record that can be of something alive: VarInt n + n bytes, n = 0
@@ -728,8 +735,11 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         const u32 type = r.varint();
         const Uuid uuid = r.uuid();
         double x = r.f64(), y = r.f64(), z = r.f64(), vx = r.f64(), vy = r.f64(), vz = r.f64();
+        // Entity.load (apply_entity_tag, "Rotation"): its yaw is what whole turns leave of the one it was kept with - its head
+        // and its body are turned by all of that, below -, and an angle that is no number turns it nowhere.
         float yaw = r.f32(), pitch = r.f32();
-        const float kept_yaw = yaw;
+        const float kept_yaw = std::isfinite(yaw) ? yaw : 0.0f;
+        yaw = std::fmod(kept_yaw, 360.0f), pitch = std::isfinite(pitch) ? phys::clamp_pitch(pitch) : 0.0f;
         r.f32();  // (which way its head was turned: nothing asks, below)
         u8 flags = r.u8v();
         if (at) {
@@ -904,7 +914,11 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             ents_.set_no_gravity(ents_.by_slot(slot), true);
             if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) movers_[slot].body.no_gravity = true;
         }
-        if (!told.empty()) {  // what a tag once said of it: read as a command's tag is
+        if (told.empty()) {
+            // A record that says nothing is a tag with no keys - and what that reads as is not always what a new one is: an
+            // anger that is over, -1, where one that nothing was loaded into has 0.
+            loaded_without_tag(slot);
+        } else {  // what a tag once said of it: read as a command's tag is
             nbt::Doc doc;
             EntityTag tag;
             std::string why;
@@ -926,6 +940,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         if (at) set_head_yaw(row, yaw);
         tracker_.created_turned(row);
         if (flags & kOnGround) ents_.flags[row] |= entity::flag::kOnGround;
+        tracker_.created_on_ground(row);
         if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
             movers_[slot].body.fall_distance = fall;
             movers_[slot].body.on_ground = (flags & kOnGround) != 0;

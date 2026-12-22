@@ -23,6 +23,7 @@
 #include "nbt/ops.hpp"
 #include "proto/identifier.hpp"
 #include "server/game.hpp"
+#include "server/save/tag_values.hpp"
 #include "world/collide.hpp"
 
 #include PROTO_GEN_MOBS_HPP
@@ -165,15 +166,6 @@ void write_data(const Data& d, nbt::Writer& w) {
     }
     if (!d.equipment.empty())
         w.put_raw("equipment", static_cast<nbt::Type>(d.equipment[0]), std::span<const u8>(d.equipment).subspan(1));
-}
-
-i32 short_or(nbt::Tag tag, std::string_view key, i32 otherwise) {
-    const nbt::Tag t = tag.get(key);
-    return t.numeric() ? static_cast<i16>(t.as_int()) : otherwise;  // getShortOr: NumericTag.shortValue
-}
-i32 int_or(nbt::Tag tag, std::string_view key, i32 otherwise) {
-    const nbt::Tag t = tag.get(key);
-    return t.numeric() ? t.as_int() : otherwise;
 }
 
 // The entity a spawn data makes, as a document over `bytes` (which it reads in place: kept as long as it is).
@@ -465,7 +457,7 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
             spawner_delay(s, pos);
             return;
         }
-        const float yaw = random_float() * 360.0f;  // "entity.snapTo(..., random.nextFloat() * 360.0f, 0)"
+        const float yaw = random_float() * 360.0f;
         const bool mob = sp::kTypes[type].flags & sp::kMob;
         // Mob.checkSpawnRules (not where the spawner has rules of its own) and Mob.checkSpawnObstruction - which asks
         // getBoundingBox of the mob its tag has been read into.
@@ -475,11 +467,15 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
         const bool bare = doc.root().size() == 1 && doc.root().get("id").type == nbt::kString;
         // "if (!level.tryAddFreshEntityWithPassengers(entity)) { delay(level, pos); return; }": what its tag gives a UUID it
         // makes once, and not again while that one is here.
-        const u32 slot = summon(type, x, y, z, doc.root(), why, yaw, true);
+        const u32 slot = summon(type, x, y, z, doc.root(), why, 0.0f, true);
         if (slot == kNone) {
             spawner_delay(s, pos);
             return;
         }
+        // "entity.snapTo(entity.getX(), entity.getY(), entity.getZ(), random.nextFloat() * 360.0f, 0)", of what was loaded: over
+        // its tag's Rotation - of which its head and its body stay turned.
+        ents_.yaw[ents_.by_slot(slot)] = yaw, ents_.pitch[ents_.by_slot(slot)] = 0.0f;
+        tracker_.created_turned(ents_.by_slot(slot));
         if (mob && bare) finalize_spawn(slot, nullptr, SpawnReason::kSpawner);
         level_event(kSpawnerSpawns, pos, 0);
         if (mob) entity_event_of_new(ents_.by_slot(slot), kPoof);  // "mob.spawnAnim()": of one nobody is shown yet

@@ -29,7 +29,6 @@
 #include "base/platform.hpp"
 #include "item/codec.hpp"
 #include "item/components.hpp"
-#include "nbt/ops.hpp"
 #include "server/blocks/enchanting.hpp"
 #include "server/mobs/goals.hpp"
 
@@ -97,7 +96,7 @@ void read_drop_chances(nbt::Tag tag, float chances[eq::kCount]) {
     for (u32 s = 0; s < eq::kCount; ++s) {
         const nbt::Tag v = tag.get(kSlotNames[s]);
         if (!v.numeric()) continue;  // Codec.FLOAT: a number tag, as Number.floatValue hands it out
-        const float f = v.type == nbt::kLong ? static_cast<float>(v.as_long()) : static_cast<float>(v.as_double());
+        const float f = v.as_float();
         // NON_NEGATIVE_FLOAT: "value.compareTo(0.0f) < 0 || value.compareTo(Float.MAX_VALUE) > 0" is an error - and
         // by Float.compareTo -0.0 is below 0.0 and a NaN above everything.
         if (std::signbit(f) || std::isnan(f) || f > std::numeric_limits<float>::max()) continue;
@@ -231,67 +230,6 @@ bool Game::halloween_head(u32 slot) {
     set_mob_item(row, eq::kHead, ItemStack(random_float() < 0.1f ? it::kJackOLantern : it::kCarvedPumpkin, 1));
     if ((row = ents_.by_slot(slot)) == kNone) return false;
     ents_.make_cold(row).drop_chance[eq::kHead] = 0.0f;
-    return true;
-}
-
-// The part of a spawn egg's tag that is put over what Mob.finalizeSpawn made of it. EntityType.create runs finalizeSpawn
-// first and the tag after (postSpawnConfig, updateCustomEntityTag -> TypedEntityData.loadInto): what the entity saves -
-// "equipment" and "drop_chances" among it - with the tag merged over it by CompoundTag.merge (a compound that both
-// have is merged key by key, anything else replaced), loaded again. So a slot the tag does not name keeps what was
-// drawn, one it names is the tag's stack merged over the drawn one's (an enchanted iron sword under {id:"stick"} is an
-// enchanted stick), and a chance it does not name stays what finalizeSpawn left (a pumpkin's head 0). The rest of
-// the tag is read before finalize_spawn here (Game::hatch_egg), which comes to the same for everything else.
-bool Game::put_tag_equipment(u32 slot, nbt::Tag over) {
-    const nbt::Tag worn_over = over.get("equipment"), chances_over = over.get("drop_chances");
-    u32 row = ents_.by_slot(slot);
-    if (row == kNone) return false;
-    if (!worn_over && !chances_over) return true;
-    base::ByteBuf own, given, merged;
-    {  // (Mob.addAdditionalSaveData: the slots that hold something, the chances that are not DEFAULT's)
-        const entity::Cold* c = ents_.cold(row);
-        nbt::Writer w(own);
-        w.root(nbt::kCompound);
-        if (c && std::any_of(std::begin(c->worn), std::end(c->worn), [](const ItemStack& st) { return !st.empty(); })) {
-            w.begin_compound("equipment");
-            for (u32 s = 0; s < eq::kCount; ++s) {
-                if (c->worn[s].empty()) continue;
-                w.begin_compound(equipment::kSlotNames[s]);
-                item::stack_to_nbt(c->worn[s], w);
-                w.end_compound();
-            }
-            w.end_compound();
-        }
-        if (c) equipment::write_drop_chances(c->drop_chance, w);
-        w.end_compound();
-    }
-    {
-        nbt::Writer w(given);
-        w.root(nbt::kCompound);
-        if (worn_over) w.put_raw("equipment", worn_over.type, worn_over.bytes());
-        if (chances_over) w.put_raw("drop_chances", chances_over.type, chances_over.bytes());
-        w.end_compound();
-    }
-    nbt::Doc own_doc, given_doc, merged_doc;
-    if (own_doc.parse({own.data, own.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
-        given_doc.parse({given.data, given.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
-        return true;
-    nbt::Writer(merged).root(nbt::kCompound);
-    nbt::merge(own_doc.root(), given_doc.root(), merged);
-    if (merged_doc.parse({merged.data, merged.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return true;
-    // Mob.readAdditionalSaveData: "equipment" as EntityEquipment.CODEC (no compound: nothing worn; a slot that does not
-    // read: not there), "drop_chances" as DropChances.CODEC.
-    ItemStack now[eq::kCount];
-    if (const nbt::Tag worn = merged_doc.root().get("equipment"); worn.type == nbt::kCompound)
-        for (u32 s = 0; s < eq::kCount; ++s)
-            if (const nbt::Tag st = worn.get(equipment::kSlotNames[s]);
-                st && item::stack_from_nbt(st, now[s], true) != item::Verdict::kOk)
-                now[s] = ItemStack();
-    entity::Cold& c = ents_.make_cold(row);
-    equipment::read_drop_chances(merged_doc.root().get("drop_chances"), c.drop_chance);
-    for (u32 s = 0; s < eq::kCount; ++s) c.worn[s] = std::move(now[s]);
-    equipment_changed(row, tracker_.shown_equipment(row), c.worn);  // (as set_mob_item, for all eight at once)
-    if ((row = ents_.by_slot(slot)) == kNone) return false;
-    if (!tracker_.show_equipment(row, ents_.cold(row)->worn, out_.data())) worn_pending_.push_back(ents_.handle(row));
     return true;
 }
 

@@ -72,8 +72,6 @@ struct Vitals {
     bool at_rest() const {
         return (cooldown | hurt_time | death_time | by_player_time | arrows) == 0 && !dead && !by_player.some;
     }
-    // Whether there is somebody its tag may name (Game::write_hurt_by).
-    bool remembers() const { return by_player.some || by_mob.some; }
 };
 
 // What a hit came to (LivingEntity.hurtServer, from "if (damageCooldownTime > 10 ...").

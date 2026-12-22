@@ -5,11 +5,10 @@
 `net.minecraft.world.entity.ai.navigation` `PathNavigation`, `GroundPathNavigation` and a spider's
 `WallClimberNavigation`; each is held to a vanilla server by recordings (the paths it found, the walks its cows
 took) and by the probe's `fight` part. What walks and swims (2026-12-22: `AmphibiousNodeEvaluator`,
-`AmphibiousPathNavigation`, a frog's classes of both) is ported from the jar; its paths are in the probe
-(`paths`: the scenarios of a frog) and are recorded with the first run of it. The other kinds of navigation and
-their evaluators are not built: each comes with its first mob. A part that is built keeps its paragraph as its rule;
-what building it shows to be otherwise is changed here in the same commit. Who asks for a path, and what moves a
-mob along one, is `docs/conventions/mob-ai.md`.
+`AmphibiousPathNavigation`, a frog's classes of both) is held by a frog's paths, seventeen of the recorded ones. The
+other kinds of navigation and their evaluators are not built: each comes with its first mob. A part that is built
+keeps its paragraph as its rule; what building it shows to be otherwise is changed here in the same commit. Who asks
+for a path, and what moves a mob along one, is `docs/conventions/mob-ai.md`.
 
 **A path is vanilla's, node for node.** Which way a zombie takes round a fence is seen, and farms are built on it.
 `ai::find_path` gives the nodes `PathFinder.findPath` gives for the same blocks, the same mob and the same targets -
@@ -175,7 +174,9 @@ that cannot move a step gets the node it stands in.
 - **Which path a mob keeps is vanilla's rule and is seen**: `nav_create_path` hands back the path it has while that
   is not done and leads to the target asked for; `nav_move_to(path)` keeps the old one - and how far along it is -
   when the new one has the same nodes (`Path.sameAs`), and gives the new one back. A port that always takes the
-  new path starts every mob over at each recalculation.
+  new path starts every mob over at each recalculation. "Leads to" is `targetPos`, and that is the place the last path was
+  found to, whether anybody took it: a goat that is off for a stroll and tries where it could ram from
+  (`PrepareRamNearestTarget`) is handed its stroll when it is then sent there, and takes that to its end first.
 - **A path a goal keeps from its `canUse` to its `start`** (`MeleeAttackGoal.path`, `AvoidEntityGoal.path`) may be
   the navigation's own - `createPath` hands back the one it has - and between the two the selector stops the
   goals this one takes a flag from, which stop the navigation. In vanilla the object outlives that; here
@@ -260,7 +261,7 @@ that is over is told as no value.
   `compare.py mob_probe -k paths --keep <dir>`, then `mob_probe.py emit <dir>/mob_probe.vanilla.json`, writes
   fixtures and paths to `tests/unit/data/paths.bin`; `Path.FindsWhatAVanillaServerFound` builds the same blocks at
   the same coordinates and compares the nodes and the open set in order - every float by its bits - and the closed
-  set as a set (it is a `HashSet`'s order there). 69 scenarios, all the same. What the probe says of a mob by hand,
+  set as a set (it is a `HashSet`'s order there). 86 scenarios, all the same. What the probe says of a mob by hand,
   until its goals are generated rows (`mob-ai.md`, step 4): what it follows, and that a `FloatGoal` made it float.
 - **Mobs** of every box that changes the search: a chicken (under half a block wide, and water costs it nothing),
   a cow and a pig (one cell; a pig one cell tall), a horse (two cells wide, a step of one), an iron golem (two
@@ -273,17 +274,16 @@ that is over is told as no value.
   that begins in water, at the bottom of it, and with its middle over an edge; a follow range of 24, whose search
   is stopped at the 384 nodes it may look at. `-k <word>` records the scenarios whose names hold the word.
 - **Compared live** by `compare.py mob_probe -k paths` on both servers, the same script: the same for every mob
-  that thinks here (a cow, a pig: 51 scenarios), and no path for the others until they do (a chicken, a horse,
-  an iron golem).
+  that thinks here, and no path for one that does not (the six scenarios of a horse).
 - **A frog's paths** (`-k paths -k 'a frog'`; `frog` alone is the part about what one does) are asked for by its
   Brain: B's slimeball leads it once its sensor has seen it, up to twenty ticks in, and a frog that set off for
   somewhere else before is played again. (It leapt just now, says its tag: it would be about a leap, and led by
   nobody.) It drifts meanwhile, so where
   it was as the tick began is what is recorded (`asked`), not where it was summoned. A flat world's sea is at -63: no
   cell of it is deep, and the cost of the deep is held by `tests/unit/amphibious_test.cpp` alone.
-- **Following one** is held by the walks (`mob-ai.md`, "Tests and probes"): `tests/unit/walk_test.cpp` replays 22
-  of them - a slab, a block to jump, stairs, a drop, a fence, ice, soul sand, honey, slime, corners to cut, a
-  maze - and `compare.py mob_probe -k walk` walks them on both servers.
+- **Following one** is held by the walks (`mob-ai.md`, "Tests and probes"): `tests/unit/walk_test.cpp` replays
+  them - a slab, a block to jump, stairs, a drop, a fence, ice, soul sand, honey, slime, corners to cut, a maze -
+  and `compare.py mob_probe -k walk` walks them on both servers.
 - **Speed**: `bench 'ai: paths'` - 256 searches of a cow over a flat world, by length and by ground. On a laptop
   that was busy (2026-12-13, i5-9300H; read ten per cent either way): 4 us for six blocks in the open, 9 for
   fourteen; fourteen blocks through clutter 70 us (178 nodes), among ponds 140 (223 nodes: every cell beside

@@ -25,7 +25,9 @@ The whole of them; AGENTS.md has the gate.
   vanilla server); it still keeps itself up in water (a `FloatGoal`: put a lid on the water of what is to drown). One that
   must keep its speed is put back to its place every tick. What a mob with a Brain makes of who stands by it is asked once
   all its sensors have looked (`SETTLED` ticks: `docs/conventions/mob-brains.md`, which has the rest of what such a scenario
-  has to know).
+  has to know). And whoever has just been summoned stands on nothing until its second tick is over, whatever `OnGround` its
+  tag says (`Entity.move` finds the ground by the way down, and what is new has no velocity in its first tick): what a mob
+  does of itself only where it stands - a leap, a ram, a laying - is asked for from its third tick on.
   The id of an entity that is gone is given to the next that is made: who has turned into another, or has died, is told
   by its type beside its id.
   What a mob says by itself now and then (`Mob.playAmbientSound`: a draw a tick) is not among a client's `sounds`
@@ -66,6 +68,9 @@ The whole of them; AGENTS.md has the gate.
   default, 2): chunks are sent at the pace of ticks, and a scenario that is about the view asks for one.
 - Before calling work done: `ctest --preset release` passes **and** the integration suite is clean under
   the `dev` preset (ASan/UBSan/LSan) - `tools/check.py full` runs both. The server must exit with code 0 on SIGTERM.
+  Undefined behaviour is a failure there: run.py starts the server, and `tools/check.py` the unit tests, with
+  `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` where nothing else is set. Without that a build with sanitizers says
+  what it found and goes on, and what it said of a scenario that passes goes with that server's log.
   That gate is Linux's: on Windows there are no sanitizers, a server is stopped by `stop` on its console (and must
   exit with 0 then), and `MC_WINDOWS_WAYS=1` runs the scenarios that way on Linux (`docs/conventions/platforms.md`).
   (The dev build leaves the sanitizers off seven files: the terrain's arithmetic - noise, density, biomes, aquifers,

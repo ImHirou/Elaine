@@ -105,11 +105,22 @@ struct Tag {
     inline std::string_view str() const;       // kString: its bytes (modified UTF-8)
     inline u32 size() const;                   // entries of a compound; elements of a list or an array
 
-    // A number as java.lang.Number hands it out (NumericTag.asNumber().longValue() and so on):
-    // integers truncate, floats saturate, NaN is 0.
+    // A number as a codec reads it: a java.lang.Number (NbtOps.getNumberValue: NumericTag.box), of which Codec.INT takes
+    // intValue() and Codec.LONG longValue() - integers truncate, a fraction goes toward zero, what is beyond them
+    // saturates, NaN is 0. (Codec.BYTE and Codec.SHORT: the low bits of that int.)
     i64 as_long() const;
     i32 as_int() const;
+    float as_float() const;
     double as_double() const;
+    // Codec.BOOL (NbtOps.getBooleanValue): "value.doubleValue() != 0.0" - so of a half, of 256 and of NaN.
+    bool as_bool() const { return as_double() != 0.0; }
+    // ...and as a tag hands it out itself, which is what a getter reads (getLongOr, getIntOr, getShortOr, getByteOr - and
+    // getBooleanOr, "byteValue() != 0"): NumericTag.longValue() and so on, of which a fraction is Mth.floor's, the whole
+    // number below it. -0.5 is -1, and true, to a getter; to Codec.INT it is 0. (A float's long alone is "(long) value".)
+    i64 long_value() const;
+    i32 int_value() const;
+    i16 short_value() const { return static_cast<i16>(int_value()); }  // "Mth.floor(value) & 65535"
+    i8 byte_value() const { return static_cast<i8>(int_value()); }     // "Mth.floor(value) & 255"
 
     // kCompound: the entry of that name - the last one, if it comes twice - or no tag.
     Tag get(std::string_view key) const;

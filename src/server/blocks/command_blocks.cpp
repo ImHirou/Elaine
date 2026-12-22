@@ -26,6 +26,7 @@
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
+#include "server/save/tag_values.hpp"
 #include "text/text.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -129,29 +130,23 @@ void Game::command_block_freed(u32 gadget) {
 // CommandBlockEntity.loadAdditional: BaseCommandBlock.load, then powered, conditionMet, auto (setAutomatic: the
 // caller's - it may schedule). False: a text with parts this server does not read.
 bool Game::read_command_block_tag(nbt::Tag tag, CommandBlockState& out, std::string& why) {
-    const auto flag = [&](std::string_view key, bool or_else) {
-        const nbt::Tag v = tag.get(key);
-        return v.numeric() ? static_cast<i8>(v.as_long()) != 0 : or_else;
-    };
     const nbt::Tag command = tag.get("Command");
     out.command = command.type == nbt::kString ? nbt::to_utf8(command.str()) : std::string();
-    const nbt::Tag success = tag.get("SuccessCount");
-    out.success = success.numeric() ? success.as_int() : 0;
+    out.success = int_or(tag, "SuccessCount", 0);
     if (!text_of(tag.get("CustomName"), out.custom_name)) {
         why = "Names with parts of a text this server does not read";
         return false;
     }
-    out.track_output = flag("TrackOutput", true);
+    out.track_output = bool_or(tag, "TrackOutput", true);
     out.last_output.clear();
     if (out.track_output && !text_of(tag.get("LastOutput"), out.last_output)) {
         why = "Names with parts of a text this server does not read";
         return false;
     }
-    out.update_last_execution = flag("UpdateLastExecution", true);
-    const nbt::Tag last = tag.get("LastExecution");
-    out.last_execution = out.update_last_execution && last.numeric() ? last.as_long() : -1;
-    out.powered = flag("powered", false);
-    out.condition_met = flag("conditionMet", false);
+    out.update_last_execution = bool_or(tag, "UpdateLastExecution", true);
+    out.last_execution = out.update_last_execution ? long_or(tag, "LastExecution", -1) : -1;
+    out.powered = bool_or(tag, "powered", false);
+    out.condition_met = bool_or(tag, "conditionMet", false);
     return true;
 }
 
@@ -195,8 +190,7 @@ void Game::load_command_block(BlockPos pos, nbt::Tag tag, bool in_world) {
     if (!c) return;
     std::string why;
     if (!read_command_block_tag(tag, *c, why)) return;
-    const nbt::Tag automatic = tag.get("auto");
-    command_block_set_automatic(pos, automatic.numeric() && static_cast<i8>(automatic.as_long()) != 0, in_world);
+    command_block_set_automatic(pos, bool_or(tag, "auto", false), in_world);
 }
 
 // CommandBlockEntity.applyImplicitComponents: its name is the stack's - and the rest of the stack's patch its

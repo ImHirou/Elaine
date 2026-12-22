@@ -1009,7 +1009,8 @@ TEST(ComponentCodec, NumbersNamesAndUnits) {
     EXPECT_EQ(through(comp::kUnbreakable, "{a:1}"), "{}");
     EXPECT_EQ(through(comp::kUnbreakable, "1b"), "malformed");
     EXPECT_EQ(through(comp::kEnchantmentGlintOverride, "true"), "1b");
-    EXPECT_EQ(through(comp::kEnchantmentGlintOverride, "256"), "0b");  // Number.byteValue()
+    EXPECT_EQ(through(comp::kEnchantmentGlintOverride, "0"), "0b");
+    EXPECT_EQ(through(comp::kEnchantmentGlintOverride, "256"), "1b");  // NbtOps.getBooleanValue: "doubleValue() != 0.0"
     EXPECT_EQ(through(comp::kMinimumAttackCharge, "0.5"), "0.5f");
     EXPECT_EQ(through(comp::kMinimumAttackCharge, "1.5f"), "malformed");
     EXPECT_EQ(through(comp::kRarity, "epic"), "\"epic\"");
@@ -1057,6 +1058,9 @@ TEST(ComponentCodec, Records) {
     EXPECT_EQ(through(comp::kFireworkExplosion, "{shape:\"star\",colors:[I;1,2],has_trail:1b}"),
               "{colors:[1,2],has_trail:1b,shape:\"star\"}");
     EXPECT_EQ(through(comp::kFireworkExplosion, "{shape:\"cube\"}"), "malformed");
+    // Codec.BOOL asks for the number, not for its byte: 256 is true, and a half.
+    EXPECT_EQ(through(comp::kFireworkExplosion, "{shape:\"star\",has_trail:256,has_twinkle:0.5d}"),
+              "{has_trail:1b,has_twinkle:1b,shape:\"star\"}");
     EXPECT_EQ(through(comp::kFireworks, "{flight_duration:2b,explosions:[{shape:\"burst\",colors:[5]}]}"),
               "{explosions:[{colors:[5],shape:\"burst\"}],flight_duration:2b}");
     EXPECT_EQ(through(comp::kBannerPatterns, "[{pattern:\"creeper\",color:\"red\"}]"),
