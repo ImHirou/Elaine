@@ -294,6 +294,9 @@ class Game {
         u64 command_spam_tick = 0;
         u32 chat_spam = 0;  // chatSpamThrottler: the same for what is said
         u64 chat_spam_tick = 0;
+        // What its packets have had everyone near be told of late, as of loud_tick (Game::may_be_loud).
+        u32 loud = 0;
+        u64 loud_tick = 0;
         u8 level = cmd::kAll;  // PermissionLevel: 0, or what the ops list gives
         Menu menu;             // the inventory, the menu that is open, and what the client knows of both
         // The menu that is open, when it is not the player's own: its number
@@ -698,8 +701,30 @@ class Game {
     // is marked to go to another dimension, kept to be read where it arrives (server/travel.cpp).
     void take_packet(u32 pi, const u8* body, u32 n) {
         if (UNLIKELY(dirty_[pi] & kLeaving)) return keep_for_arrival(pi, body, n);
+        set_acting(pi);
         on_packet(pi, body, n);
+        set_acting(kNone);
     }
+    // Whose packet is being handled (kNone: nobody's). What it has everyone near hear and see is counted (may_be_loud); what it
+    // makes and changes that has a size is this player's to pay for when it is copied to those who look (entity/purses.hpp).
+    void set_acting(u32 pi) {
+        acting_ = pi;
+        const entity::Handle who = pi == kNone ? 0 : ents_.handle(pi);
+        tracker_.set_acting(who);
+        world_.set_acting(who);
+    }
+    // What a client does is heard and seen by everyone near in packets of their own: a block that breaks in a creative
+    // hand, a blow, a chestplate put on, the first crack of a block. Four bytes ask for one, and nothing of vanilla's
+    // throttles them. So a client has so many of them in hand - sounds, level events, particles, cracks: what is only to be heard
+    // and seen - and so many more with every tick; beyond that its packets do what they do unheard. An unmodified one is far from
+    // it: some eighty when a second of its clicks comes in one loop, five hundred when it cuts the vine that as many hang from
+    // (Block.updateOrDestroy, "updateLimit" from 512 down). What a command does is not counted, typed or on a sign that is
+    // clicked - a /fill that destroys is an operator's doing (run_command) -, nor what a tick does later of what it set off.
+    static constexpr u32 kLoudBurst = 1024, kLoudPerTick = 32;
+    static constexpr u32 kLoudBytes = 32;  // what one is taken to be, where something of another size is counted with them
+    bool may_be_loud(u32 weight = 1) { return LIKELY(acting_ >= players_.size()) || count_loud(players_[acting_], weight); }
+    bool count_loud(Player& p, u32 weight);
+    u32 acting_ = kNone;  // the player whose packet is being handled, and no command of its
     void keep_for_arrival(u32 pi, const u8* body, u32 n);
 
     // ---- chunks: who sees which, what is loaded, what is saved (server/chunks.cpp)
@@ -774,6 +799,17 @@ class Game {
         const u32 heavy = item::heavy_bytes(stack);
         return LIKELY(!heavy) || carried_heavy(p) + static_cast<u64>(heavy) * stacks <= kHeavyCarried;
     }
+    // What block entities show (a sign's text, the stacks on a shelf) goes to everyone who sees them whenever they change,
+    // and one click changes it: whoever that was pays for the copies, as for those of a name or a stack (entity/purses.hpp) -
+    // with the block's own update for a tag of up to a kilobyte, which a sign written full by a client's own editor is within.
+    // Others, and all of one whose purse is empty, are owed.
+    void tell_block_entity(proto::BlockPos at);
+    void owe_tag(world::BlockEntityTag& t, proto::BlockPos at, u32 seat = kNone);
+    void owe_cut_tags(u32 pi, world::Chunk& c);
+    void tag_goes(proto::BlockPos at);
+    void write_shown(const proto::cb::BlockEntityData& shows);
+    i64 tell_owed_tag(entity::Purses::Debt& d, i64 most);
+    void settle_debts();
     void on_container_click(u32 pi, const proto::sb::ContainerClick& c);
     void on_container_close(u32 pi);
     void on_container_slot_state(u32 pi, const proto::sb::ContainerSlotStateChanged& s);
@@ -1063,7 +1099,7 @@ class Game {
         // ...and nothing moves: is it in effects_pending_, to have its effects ticked (queue_effects)?
         bool effects_queued = false;
         u32 wall = kNone;  // ...and its place in its cell of wall_grid_, the same (gx, gz); kNone: it is no wall to anybody
-        u64 retry = 0;  // ...not before this tick
+        u64 retry = 0;     // ...not before this tick
         // Entity.pistonDeltas, of the tick pistonDeltasGameTime: how far pistons have moved it this tick, an axis each.
         u64 piston_tick = ~0ull;
         double piston_delta[3] = {0, 0, 0};
@@ -2043,7 +2079,9 @@ class Game {
     LocatingList locating_;
     text::Text display_name(u32 row) const;
     static text::Text player_display_name(const std::string& name, const Uuid& uuid);
-    static text::Text item_display_name(const ItemStack& stack);
+    // (`most`: the bytes of its components, as a tag, that a line may have; the default is for whoever typed a command - a
+    // shulker box of 27 banners of 16 layers each is 27 KiB -, a line for everyone gives less.)
+    static text::Text item_display_name(const ItemStack& stack, usize most = 32u << 10);
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
                 bool unsorted = false);
     bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true,
@@ -3483,7 +3521,7 @@ class Game {
     bool player_movement_check_ = true, elytra_movement_check_ = true;
     i32 max_command_sequence_length_ = 65536;
     sleep::Status sleep_;
-    std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick, or was not shown (show_worn)
+    std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
     std::vector<entity::Handle> stab_hits_, stab_near_;
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
@@ -3648,15 +3686,15 @@ class Game {
 
     // Item entities: what an ItemEntity has beyond its row of the entity table (where its stack
     // is). Parallel arrays in no order, found from the entity's slot.
-    std::vector<u32> item_slot_;      // the entity
+    std::vector<u32> item_slot_;  // the entity
     static constexpr i64 kItemNever = INT64_MAX;
     std::vector<u64> item_born_;      // (entity) tick it was created in: Entity.tickCount is tick - born + 1 as it ticks
     std::vector<i64> item_age_from_;  // tick ItemEntity.age counts from (a merge keeps the younger age); kItemNever: it has none
     // The entity tick from which a player can pick it up (after so many passes); kItemNever: none. Below nought it is a delay
     // that a tag said, which does not count: a player never can, and what asks whether there is any left finds none.
     std::vector<i64> item_pickup_;
-    std::vector<u32> item_cell_;      // its position in its cell of item_grid_
-    std::vector<u32> item_of_slot_;   // entity slot -> index into the arrays above, kNone
+    std::vector<u32> item_cell_;     // its position in its cell of item_grid_
+    std::vector<u32> item_of_slot_;  // entity slot -> index into the arrays above, kNone
     // Where the items are, by 2 x 2 block cell and entity slot: what a player's reach or an
     // item's neighbourhood has to look at. The cell size is measured (bench "pickup scan", 500
     // players and 2000 items within 40 blocks of each other, per tick): 1.7 - 2.0 ms through the
@@ -3750,7 +3788,7 @@ class Game {
     bool placing_moved_ = false;
     bool told_moved_ = false;
     bool handling_tick_ = false;                   // Level.isHandlingTick: from the scheduled ticks to the block events of a tick
-    std::vector<u32> editing_signs_;               // the signs somebody may write on just now (tick_signs)
+    SignEditors sign_editors_;                     // the signs somebody may write on just now (tick_signs)
     const proto::sb::UseItemOn* using_ = nullptr;  // ...and the click itself, while its block is asked (Game::use_block)
     u32 last_use_face_ = 0;                        // the face of the block that is being clicked (BlockHitResult.getDirection)
     std::vector<BlockEventData> block_events_;

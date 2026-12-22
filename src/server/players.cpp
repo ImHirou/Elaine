@@ -309,7 +309,11 @@ void Game::send_support_blocks(u32 pi, const double from[3]) {
             if (std::find(sent, sent + n, pos) != sent + n) continue;  // distinct()
             sent[n++] = pos;
             send(pi, cb::BlockUpdate{pos.x, pos.y, pos.z, state_for_client(pos)});
-            if (cb::BlockEntityData shows; block_entity_shows(pos, shows)) send(pi, shows);
+            if (cb::BlockEntityData shows; block_entity_shows(pos, shows)) {
+                scratch_.clear();
+                write_shown(shows);
+                out(pi).append(scratch_.data, scratch_.len);
+            }
         }
     }
 }

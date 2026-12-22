@@ -4,6 +4,7 @@
 // The wire tests decode with an independent reader written from the vanilla layout (see the comment
 // in world/chunk_codec.hpp for where it was read), not with anything from the encoder.
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <bit>
 
 #include <map>
@@ -11,6 +12,7 @@
 #include <set>
 #include <vector>
 
+#include "block_entity_tags.hpp"
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
 #include "world/chunk_codec.hpp"
@@ -579,6 +581,173 @@ TEST(ChunkWire, FrameIsCachedUntilTheChunkChanges) {
     EXPECT_EQ(std::vector<u8>(e.begin(), e.end()), first);  // back to the original world: identical packet
 }
 
+namespace {
+
+// What a chunk's packet says of its block entities (ClientboundLevelChunkPacketData.BlockEntityInfo): the type of each by
+// its place, y << 8 | x << 4 | z - and the length of its tag, of those tag_of makes; 0 for one without.
+struct Told {
+    u32 type = 0, tag = 0;
+};
+std::map<u32, Told> block_entities_in(std::span<const u8> framed, i32 threshold) {
+    std::map<u32, Told> told;
+    std::span<const u8> body;
+    u32 consumed = 0;
+    EXPECT_EQ(proto::frame_split(framed.data(), framed.data() + framed.size(), proto::kMaxFrame, body, consumed),
+              proto::FrameStatus::Ok);
+    EXPECT_EQ(consumed, framed.size());
+    if (threshold >= 0) {
+        EXPECT_TRUE(proto::frame_inflate(body, threshold, body, proto::kMaxBody));
+    }
+    proto::Reader r(body);
+    EXPECT_EQ(r.varint(), proto::ids::play::cb::kLevelChunkWithLight);
+    r.be64();  // where it is
+    for (u32 maps = r.varint(); maps && r.ok; --maps) {
+        r.varint();
+        read_long_array(r);
+    }
+    r.byte_array(1u << 21);  // its sections
+    for (u32 n = r.varint(); n && r.ok; --n) {
+        const u32 xz = r.u8v(), y = r.be16();
+        Told& t = told[y << 8 | xz];
+        t.type = r.varint();
+        if (r.u8v() == 0) continue;  // TAG_End: it has none
+        r.bytes(4);                  // the array's type and name
+        const u32 values = r.be32();
+        r.bytes(values);
+        EXPECT_EQ(r.u8v(), 0);
+        t.tag = values + 10;
+    }
+    for (u32 masks = 0; masks < 4; ++masks) read_bit_set(r);
+    for (u32 kinds = 0; kinds < 2; ++kinds)
+        for (u32 layers = r.varint(); layers && r.ok; --layers) EXPECT_EQ(r.byte_array(2048).size(), 2048u);
+    EXPECT_TRUE(r.done());
+    return told;
+}
+u32 with_tag(const std::map<u32, Told>& told, u32 len) {
+    return static_cast<u32>(std::count_if(told.begin(), told.end(), [&](const auto& t) { return t.second.tag == len; }));
+}
+
+}  // namespace
+
+// Three hundred signs written full from end to end are nearly three megabytes in their chunk's packet, and deflate to
+// a few kilobytes: the client is sent every one of them.
+TEST(ChunkWire, AChunkOfMoreThanAFrameHoldsGoesWhole) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256);
+    dim.frame(0, 0);
+    add_tagged(dim, 0, 300, 9000);
+    const std::span<const u8> frame = dim.frame(0, 0);
+    ASSERT_FALSE(frame.empty());
+    EXPECT_LT(frame.size(), 100000u);
+    const auto told = block_entities_in(frame, 256);
+    EXPECT_EQ(told.size(), 300u);
+    EXPECT_EQ(with_tag(told, 9000), 300u);
+    EXPECT_FALSE(dim.find(0, 0)->frame_cut.any());
+}
+
+// What no frame holds however it is written goes without the longest of its tags; every block entity is there, and so is
+// everything else of the chunk (block_entities_in reads it to its end).
+TEST(ChunkWire, AChunkThatFitsNoFrameGoesWithoutItsLongestTags) {
+    for (const i32 threshold : {256, proto::kNoCompression}) {
+        std::mt19937 rng(3);
+        FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+        Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, threshold);
+        dim.frame(0, 0);
+        add_tagged(dim, 0, 1, 700000, &rng);  // the giant, first of all
+        add_tagged(dim, 1, 300, 9000, &rng);
+        add_tagged(dim, 301, 50, 100, &rng);
+        const auto told = block_entities_in(dim.frame(0, 0), threshold);
+        EXPECT_EQ(told.size(), 351u);
+        for (const auto& [place, t] : told) EXPECT_EQ(t.type, 7u) << place;
+        EXPECT_EQ(with_tag(told, 700000), 0u);
+        EXPECT_EQ(with_tag(told, 100), 50u);
+        const u32 kept = with_tag(told, 9000);  // of one length: as many as there is room for, the first of them
+        EXPECT_GT(kept, 225u);
+        EXPECT_LT(kept, 233u);
+        const Spot last = spot_of(kept), next = spot_of(kept + 1);  // (the giant is place 0)
+        const auto tag_at = [&](Spot at) {
+            return told.at(static_cast<u32>(at.y & 0xFFFF) << 8 | static_cast<u32>(at.x << 4 | at.z)).tag;
+        };
+        EXPECT_EQ(tag_at(last), 9000u);
+        EXPECT_EQ(tag_at(next), 0u);
+        // The chunk knows which those are: whoever is sent the frame is told them behind it (Game::owe_cut_tags).
+        const Chunk& c = *dim.find(0, 0);
+        ASSERT_TRUE(c.frame_cut.any());
+        TagCut cut = c.frame_cut;
+        for (u32 i = 0; i < c.block_entity_count; ++i) {
+            const BlockEntityRef& be = c.block_entities[i];
+            const u32 place = static_cast<u32>(static_cast<u16>(be.y)) << 8 | be.xz;
+            EXPECT_EQ(cut.takes(c.block_entity_tags[i].len), told.at(place).tag != 0) << i;
+        }
+    }
+}
+
+// Beside a tag is whose doing it is, and what the game owes of it: that stays with the block entity while it stands, whatever
+// it shows and whichever others go.
+TEST(Dimension, ATagKnowsWhoseDoingItIs) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256);
+    dim.frame(0, 0);
+    dim.set_acting(77);
+    add_tagged(dim, 0, 3, 40);
+    dim.set_acting(0);
+    const auto at = [&](u32 i) { return dim.shown_tag(spot_of(i).x, spot_of(i).y, spot_of(i).z); };
+    EXPECT_EQ(at(3), nullptr);
+    for (u32 i = 0; i < 3; ++i) {
+        ASSERT_NE(at(i), nullptr);
+        EXPECT_EQ(at(i)->by, 77u);
+        EXPECT_EQ(at(i)->debt, 0u);
+        EXPECT_TRUE(at(i)->changed);
+        at(i)->debt = 10 + i;
+        at(i)->changed = false;
+    }
+    const Spot last = spot_of(2), first = spot_of(0);
+    dim.set_block_entity_tag(last.x, last.y, last.z, tag_of(50));  // (a hopper's doing, say)
+    EXPECT_EQ(at(2)->by, 0u);
+    EXPECT_EQ(at(2)->debt, 12u);
+    EXPECT_TRUE(at(2)->changed);
+    u32 data = 0;
+    EXPECT_TRUE(dim.remove_block_entity(first.x, first.y, first.z, data));  // (the last of the list takes its place there)
+    EXPECT_EQ(at(0), nullptr);
+    EXPECT_EQ(at(1)->debt, 11u);
+    EXPECT_EQ(at(2)->debt, 12u);
+    EXPECT_EQ(at(2)->len, 50u);
+    dim.set_block_entity_tag(last.x, last.y, last.z, {});
+    EXPECT_EQ(at(2), nullptr);  // (it shows nothing any more)
+}
+
+// FriendlyByteBuf.readNbt of a client: 2 MiB as NbtAccounter counts them and 512 compounds and lists in one another, or it closes
+// the connection. A block entity with such a tag is there without it.
+TEST(ChunkWire, ATagThatNoClientReadsIsNotTold) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256);
+    dim.frame(0, 0);
+    const auto nested = [](u32 deep) {  // {"":{"":{...}}}
+        std::vector<u8> tag{0x0A};
+        for (u32 i = 1; i < deep; ++i) tag.insert(tag.end(), {0x0A, 0, 0});
+        tag.insert(tag.end(), deep, 0);
+        return tag;
+    };
+    const auto listed = [](u32 n) {  // {l:[{a:1b}, ...]}: a banner of so many layers, about
+        std::vector<u8> tag{0x0A, 0x09, 0, 1, 'l', 0x0A, 0, 0, static_cast<u8>(n >> 8), static_cast<u8>(n)};
+        for (u32 i = 0; i < n; ++i) tag.insert(tag.end(), {0x01, 0, 1, 'a', 1, 0});
+        tag.push_back(0);
+        return tag;
+    };
+    const std::vector<u8> nothing{0x0A, 0};
+    const auto kept = [&](u32 i, const std::vector<u8>& tag) {
+        const Spot at = spot_of(i);
+        dim.add_block_entity(at.x, at.y, at.z, 7, i);
+        dim.set_block_entity_tag(at.x, at.y, at.z, tag);
+        const std::span<const u8> t = dim.block_entity_tag(at.x, at.y, at.z);
+        return std::vector<u8>(t.begin(), t.end());
+    };
+    EXPECT_EQ(kept(0, nested(512)), nested(512));
+    EXPECT_EQ(kept(1, nested(513)), nothing);
+    EXPECT_EQ(kept(2, listed(5000)), listed(5000));
+    EXPECT_EQ(kept(3, listed(40000)), nothing);
+}
+
 TEST(ChunkWire, LightUpdatePacketCarriesOnlyTheRequestedSections) {
     FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
     Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
@@ -673,6 +842,51 @@ TEST(Dimension, HeightmapsFollowBlockChanges) {
     EXPECT_FALSE(flags_of(blk::kShortGrass) & state::kMotionBlocking);
     EXPECT_TRUE(flags_of(blk::kWater) & state::kMotionBlocking);  // fluids count
     EXPECT_TRUE(is_air(blk::kCaveAir));
+}
+
+// A chunk has room for a block entity in each of its blocks, and finds each however many came and went before
+// (Dimension::block_entity: past a few of them by a table that is kept in step).
+TEST(Dimension, BlockEntitiesAreFoundHoweverManyComeAndGo) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256);
+    dim.frame(0, 0);
+    constexpr u32 kBlocks = 24 * 4096;
+    const auto at = [](u32 block) {
+        return Spot{static_cast<i32>(block & 15), static_cast<i32>(block >> 8) - 64, static_cast<i32>(block >> 4 & 15)};
+    };
+    std::vector<u32> there(kBlocks, ~0u);  // what each block has, ~0: none
+    u32 count = 0, data = 0;
+    const auto toggle = [&](u32 block) {
+        const Spot p = at(block);
+        if (there[block] == ~0u) {
+            dim.add_block_entity(p.x, p.y, p.z, 7, there[block] = data++);
+            ++count;
+        } else {
+            u32 had = ~0u;
+            ASSERT_TRUE(dim.remove_block_entity(p.x, p.y, p.z, had));
+            ASSERT_EQ(had, there[block]);
+            there[block] = ~0u;
+            --count;
+        }
+    };
+    const auto check = [&] {
+        ASSERT_EQ(dim.find(0, 0)->block_entity_count, count);
+        for (u32 block = 0; block < kBlocks; ++block) {
+            const Spot p = at(block);
+            const BlockEntityRef* ref = dim.block_entity(p.x, p.y, p.z);
+            ASSERT_EQ(ref ? ref->data : ~0u, there[block]) << block;
+        }
+    };
+    std::mt19937 rng(17);
+    for (u32 i = 0; i < 3000; ++i) toggle(rng() % 400);  // a small crowd that turns over often
+    check();
+    for (u32 i = 0; i < 40000; ++i) toggle(i * 2 + 1000);  // (more than 32 768, which stopped the server)
+    check();
+    for (u32 i = 0; i < 60000; ++i) toggle(rng() % kBlocks);
+    check();
+    for (u32 block = 0; block < kBlocks; ++block)
+        if (there[block] != ~0u && rng() % 8) toggle(block);
+    check();
 }
 
 TEST(Dimension, BlockChangesAreSortedGroupedAndDeduplicated) {

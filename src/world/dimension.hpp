@@ -204,8 +204,13 @@ class Dimension {
     // threshold. Valid until the next call that changes the world.
     std::span<const u8> frame(i32 cx, i32 cz);
     // The same for a chunk that ticks, if its frame is there; if not, empty - and a worker is
-    // put to it, so that a later call has it.
-    std::span<const u8> frame_if_ready(Chunk& c);
+    // put to it, so that a later call has it. A chunk that changes with every tick - a redstone clock runs in it, somebody
+    // places blocks - makes each such frame stale before the next tick could send it: after kFrameTries of them the one that
+    // is asked for to go out now (`due`) is framed on this thread, or nobody new would ever be sent the chunk.
+    static constexpr u32 kFrameTries = 3;
+    static constexpr usize kFramedHerePerTick = 512u
+                                                << 10;  // bytes of packets that a tick deflates by itself; the first always goes
+    std::span<const u8> frame_if_ready(Chunk& c, bool due = false);
 
     // ---- blocks
     // Air outside the build height and in chunks that are not loaded.
@@ -281,9 +286,15 @@ class Dimension {
     // LevelChunk.removeBlockEntity: false if there was none; `data` receives its handle.
     bool remove_block_entity(i32 x, i32 y, i32 z, u32& data);
     // What the block entity at a block shows a client (BlockEntity.getUpdateTag): a tag in the
-    // network form, copied; empty for none. The chunk's packet carries it from now on.
+    // network form, copied; empty for none. The chunk's packet carries it from now on. (One no client would read is kept
+    // as a compound of nothing.)
     void set_block_entity_tag(i32 x, i32 y, i32 z, std::span<const u8> tag);
     std::span<const u8> block_entity_tag(i32 x, i32 y, i32 z) const;
+    // ...with what is kept beside it for whoever tells those who see it (Game::tell_block_entity); null where there is none.
+    BlockEntityTag* shown_tag(i32 x, i32 y, i32 z);
+    // Whose packet is being handled, as a handle of the game's; 0: nobody's. What a block entity is made to show meanwhile is
+    // that player's doing (BlockEntityTag::by).
+    void set_acting(u64 who) { acting_ = who; }
     // What the chunk at a block holds changed in a way only its owner knows (a container's
     // contents): it is to be saved again.
     void mark_dirty(i32 x, i32 z) {
@@ -308,8 +319,8 @@ class Dimension {
   private:
     struct FrameJob;
     void update_heightmaps(Chunk& c, u32 lx, i32 y, u32 lz, BlockState s);
-    void encode(Chunk& c);
-    void write_body(Chunk& c, base::ByteBuf& to);
+    void squeeze(Chunk& c);
+    void encode(Chunk& c, bool sure = false);
     bool set_block_raw(Chunk& c, i32 x, i32 y, i32 z, BlockState s, bool tell = true);
     static void free_block_entities(Chunk& c);
     void recount_random(Chunk& c, u32 si, u32 lx, i32 y, u32 lz, BlockState old, BlockState s);
@@ -356,6 +367,8 @@ class Dimension {
     bool changes_sorted_ = true;
     base::ByteBuf scratch_;
     usize frame_bytes_ = 0;
+    usize framed_here_ = 0;  // bytes of packets this tick has framed itself (frame_if_ready)
+    u64 acting_ = 0;         // set_acting
     u64 versions_ = 0;
     u64 tick_ = 0;
     std::vector<Adopted> adopted_;

@@ -83,6 +83,7 @@ double Game::eye_y(u32 pi) const { return ents_.y[pi] + static_cast<double>(pose
 // whose block is within 32 blocks of the place (BlockPos.closerToCenterThan). One serialization.
 void Game::send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
                           u32 item, u32 block) {
+    if (UNLIKELY(!may_be_loud())) return;
     scratch_.clear();
     const float s = static_cast<float>(speed);
     write_packet(scratch_, s_.compression_threshold,

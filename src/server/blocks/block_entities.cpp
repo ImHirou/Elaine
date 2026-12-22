@@ -1364,6 +1364,15 @@ void Game::tick_furnaces() {
     }
 }
 
+// So much more that a player's packet has others told (Game::may_be_loud): within what it has?
+bool Game::count_loud(Player& p, u32 weight) {
+    p.loud -= static_cast<u32>(std::min<u64>(p.loud, (tick_ - p.loud_tick) * kLoudPerTick));
+    p.loud_tick = tick_;
+    if (p.loud >= kLoudBurst) return false;
+    p.loud += weight;
+    return true;
+}
+
 // ServerLevel.playSeededSound -> PlayerList.broadcast: everyone within the sound's range
 // (SoundEvent.getRange: 16 blocks, more for a volume above 1).
 void Game::play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but) {
@@ -1382,6 +1391,7 @@ void Game::play_sound_near(u32 sound, u32 source, double x, double y, double z, 
 // Of `n` players - `rows`, or with none given the first of them - whoever is within the sound's range hears it. Written
 // once, for the first who does: its seed is drawn then.
 void Game::sound_to(const u32* rows, u32 n, cb::Sound sound, u32 but) {
+    if (UNLIKELY(!may_be_loud())) return;
     bool written = false;
     const double range = sound.volume > 1.0f ? 16.0 * static_cast<double>(sound.volume) : 16.0;
     for (u32 k = 0; k < n; ++k) {

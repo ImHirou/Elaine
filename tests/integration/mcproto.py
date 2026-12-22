@@ -298,6 +298,8 @@ class LongArray(tuple): pass
 
 def _mutf8_decode(b: bytes) -> str:
     """DataInput.readUTF: UTF-16 units in one, two or three bytes each."""
+    if not b or (max(b) < 0xED and 0xC0 not in b):      # as in UTF-8, but for NUL and from the surrogates' bytes on
+        return b.decode()
     units = []
     i = 0
     while i < len(b):

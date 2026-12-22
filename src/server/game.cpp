@@ -353,7 +353,8 @@ void Game::run() {
         }
         block_ns += base::now_ns() - t_blocks;
         broadcast_changes();
-        tend_chunks();  // ChunkMap.tick: what nobody needs is saved and leaves (the change lists are empty here)
+        settle_debts();  // ...and behind them what is owed: of block entities, and what entities show
+        tend_chunks();   // ChunkMap.tick: what nobody needs is saved and leaves (the change lists are empty here)
         const u64 t1 = base::now_ns();
         prepare_tracker();
         update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, as the tracker is about to send
@@ -391,7 +392,7 @@ void Game::run() {
             if (UNLIKELY(!crafter_order_.empty())) tick_crafters();
             if (UNLIKELY(!lids_.empty())) tick_shulker_boxes();
             if (UNLIKELY(!moving_order_.empty())) tick_moving_pistons();
-            if (UNLIKELY(!editing_signs_.empty())) tick_signs();
+            if (UNLIKELY(!sign_editors_.open.empty())) tick_signs();
         }
         // LevelDebugSynchronizers.tick: behind the level's entities, in a game that stands too.
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
@@ -421,7 +422,9 @@ void Game::run() {
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
         if (UNLIKELY(!departures_.empty())) leave_marked();
         mail_crossers();  // (and what is no player and left in this loop: the hub's to hand on)
-        send_chunks();    // MinecraftServer.tickChildren ends with "send chunks"
+        settle_debts();   // (before the chunks: who is sent one has what its block entities show with it)
+        tracker_.purses().next_tick();
+        send_chunks();  // MinecraftServer.tickChildren ends with "send chunks"
         workers_.kick();
         const u64 t2 = base::now_ns();
         sent_bytes += flush();
@@ -1645,6 +1648,8 @@ void Game::hear_chat(std::span<const u8> tail) {
 
 void Game::chat_one(u32 pi, std::span<const u8> tail) {
     if (chat_visibility_[pi] != sb::ClientInformation::kChatFull) return;
+    // (One that no frame holds is not counted either: a client that misses a number closes its connection, handlePlayerChat.)
+    if (UNLIKELY(!fits_stored(tail.size()))) return;
     frame_stored(out(pi), s_.compression_threshold, cb::PlayerChatTail::kId, chat_index_[pi]++, tail);
 }
 

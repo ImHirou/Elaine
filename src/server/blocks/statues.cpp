@@ -184,12 +184,14 @@ void Game::tick_dried_ghast(BlockState state, BlockPos pos) {
 // (ClientboundSoundEntityPacket), to who is within its range. A client that has not been told of the entity
 // plays nothing: it is sent once the tracker has shown the entity to who sees it (Game::tick).
 void Game::entity_sound(u32 slot, u32 sound, u32 source, float volume, float pitch, u32 but) {
+    if (UNLIKELY(!may_be_loud())) return;
     entity_sounds_.push_back(
         {ents_.handle(ents_.by_slot(slot)), sound, source, volume, pitch, but == kNone ? 0 : ents_.handle(but)});
 }
 
 // ...and of an entity that is about to be gone, at once: to who is within the sound's range and sees it.
 void Game::entity_sound_now(u32 row, u32 sound, u32 source, float volume, float pitch) {
+    if (UNLIKELY(!may_be_loud())) return;
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold,
                  cb::SoundEntity{sound, source, static_cast<u32>(ents_.net_id(row)), volume, pitch, random()});

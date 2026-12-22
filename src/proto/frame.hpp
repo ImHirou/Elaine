@@ -33,8 +33,9 @@ inline constexpr i32 kNoCompression = -1;
 // marker byte, and must stay below 128).
 inline constexpr usize kShortBody = 126;
 
-// Body reached `threshold`: replace out[mark..] (header + raw body of n bytes) with a compressed frame.
-void frame_compress(base::ByteBuf& out, u32 mark, u32 n);
+// Body reached `threshold`: replace out[mark..] (header + raw body of n bytes) with a compressed frame. False: no frame
+// can hold it, and out[mark..] is gone.
+bool frame_compress(base::ByteBuf& out, u32 mark, u32 n);
 
 struct FrameMark {
     u32 at;
@@ -51,7 +52,9 @@ ALWAYS_INLINE u8* frame_begin(base::ByteBuf& out, i32 threshold, usize body_boun
     return out.reserve(body_bound + 8) + m.hdr;
 }
 
-ALWAYS_INLINE void frame_end(base::ByteBuf& out, i32 threshold, FrameMark m, const u8* body_end) {
+// False: no frame can hold the packet - with compression, what it deflates to is more than kMaxFrame, or it is more than
+// kMaxBody to begin with - and nothing of it is left in `out`. A body of less than kMaxFrame always fits one.
+ALWAYS_INLINE bool frame_end(base::ByteBuf& out, i32 threshold, FrameMark m, const u8* body_end) {
     u8* start = out.data + m.at;
     const u32 n = static_cast<u32>(body_end - (start + m.hdr));
     if (m.hdr <= 2) {  // short: [len][body] or [len][0][body]
@@ -59,37 +62,38 @@ ALWAYS_INLINE void frame_end(base::ByteBuf& out, i32 threshold, FrameMark m, con
         start[0] = static_cast<u8>(n + m.hdr - 1);
         if (m.hdr == 2) start[1] = 0;  // usize 0: stored
         out.commit(body_end);
-        return;
+        return true;
     }
-    if (UNLIKELY(n + 1 > kMaxFrame)) {
-        // No frame can hold it. Whoever writes packets of stacks keeps them under the limit (a
-        // menu goes slot by slot, equipment too); should one get here all the same, a client
-        // that misses a packet is better off than one that is sent a frame it cannot read.
-        DCHECK(false);
-        out.len = m.at;
-        return;
-    }
-    if (threshold < 0) {
+    if (UNLIKELY(n >= kMaxFrame)) {  // (stored, it has the marker's byte in front)
+        if (threshold < 0 || n > kMaxBody) {
+            out.len = m.at;
+            return false;
+        }
+    } else if (threshold < 0) {
         put_varint3(start, n);
         out.commit(body_end);
+        return true;
     } else if (LIKELY(n < static_cast<u32>(threshold))) {
         put_varint3(start, n + 1);
         start[3] = 0;  // usize 0: stored
         out.commit(body_end);
-    } else {
-        out.commit(body_end);
-        frame_compress(out, m.at, n);
+        return true;
     }
+    out.commit(body_end);
+    return frame_compress(out, m.at, n);
 }
 
-// Frame an already-encoded body (id + payload), e.g. the generated registry/tag blobs.
-void frame_raw(base::ByteBuf& out, i32 threshold, std::span<const u8> body);
+// Frame an already-encoded body (id + payload), e.g. the generated registry/tag blobs, a chunk's packet. False as frame_end.
+bool frame_raw(base::ByteBuf& out, i32 threshold, std::span<const u8> body);
 
 // One frame of a packet that is the same for all its recipients but for a number in front: the
 // id, that number as a VarInt, then `tail`. The frame is stored, never deflated, whatever its
 // size - a length of 0 means "not compressed" to CompressionDecoder, which holds only deflated
 // frames against the threshold. Deflating is per frame; here that would be per recipient.
+// Of a tail that no stored frame holds nothing is written: ask fits_stored first, where a count goes with the packet.
+inline constexpr bool fits_stored(usize tail) { return tail + 1 + 2 * kVarIntMaxBytes <= kMaxFrame; }
 inline void frame_stored(base::ByteBuf& out, i32 threshold, u32 id, u32 head, std::span<const u8> tail) {
+    if (UNLIKELY(!fits_stored(tail.size()))) return;
     const u32 marker = threshold >= 0 ? 1u : 0u;
     u8* const start = out.reserve(3 + 1 + 2 * kVarIntMaxBytes + tail.size());
     u8* p = start + 3 + marker;
@@ -104,13 +108,22 @@ inline void frame_stored(base::ByteBuf& out, i32 threshold, u32 id, u32 head, st
 }
 
 // A packet type P provides:  static constexpr u32 kId;  usize bound() const;  u8* encode(u8*) const;
+// False: it is of a size that no frame holds (frame_end), and was not written. For what a player decides the size of.
 template <class P>
-ALWAYS_INLINE void write_packet(base::ByteBuf& out, i32 threshold, const P& pkt) {
+ALWAYS_INLINE bool try_write_packet(base::ByteBuf& out, i32 threshold, const P& pkt) {
     FrameMark m;
     u8* p = frame_begin(out, threshold, pkt.bound() + 2, m);
     p = put_varint(p, P::kId);
     p = pkt.encode(p);
-    frame_end(out, threshold, m, p);
+    return frame_end(out, threshold, m, p);
+}
+// ...and of everything else, which fits: whoever writes packets of stacks keeps them under the limit (a menu goes slot by
+// slot, equipment too). Should one not fit all the same, a client that misses a packet is better off than one that is sent
+// a frame it cannot read.
+template <class P>
+ALWAYS_INLINE void write_packet(base::ByteBuf& out, i32 threshold, const P& pkt) {
+    [[maybe_unused]] const bool framed = try_write_packet(out, threshold, pkt);
+    DCHECK(framed);
 }
 
 // ---------------------------------------------------------------- inbound

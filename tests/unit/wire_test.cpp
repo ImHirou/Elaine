@@ -59,6 +59,75 @@ TEST(Reader, StringLengthLimit) {
     EXPECT_FALSE(bad.ok);
 }
 
+// Utf8String.read(input, maxLength): three bytes at the most for each of maxLength characters, and then no more characters than
+// that - String.length(), to which one beyond the Basic Multilingual Plane is two.
+TEST(Reader, AStringOfAClientHoldsSoManyCharacters) {
+    const auto read = [](std::string_view s, u32 most) {
+        std::vector<u8> buf(s.size() + 64);
+        const u8* end = put_str(buf.data(), s);
+        Reader r(buf.data(), static_cast<usize>(end - buf.data()));
+        const std::string_view got = r.utf(most);
+        EXPECT_EQ(got, r.ok ? s : std::string_view());
+        return r.done();
+    };
+    // ...and what it is read as, where that is not what came.
+    const auto as = [](std::string_view s, u32 most = 100) {
+        std::vector<u8> buf(s.size() + 64);
+        const u8* end = put_str(buf.data(), s);
+        Reader r(buf.data(), static_cast<usize>(end - buf.data()));
+        const std::string got(r.utf(most));
+        return r.done() ? got : "(refused)";
+    };
+    const auto times = [](std::string_view one, u32 n) {
+        std::string s;
+        while (n--) s += one;
+        return s;
+    };
+    const std::string_view euro = "\xE2\x82\xAC", cow = "\xF0\x9F\x90\x84";
+    EXPECT_TRUE(read("", 0));
+    EXPECT_FALSE(read("a", 0));
+    EXPECT_TRUE(read(times("a", 384), 384));
+    EXPECT_FALSE(read(times("a", 385), 384));
+    EXPECT_FALSE(read(times("a", 1152), 384));  // (the bytes a line may have, but not the characters)
+    EXPECT_TRUE(read(times(euro, 384), 384));
+    EXPECT_FALSE(read(times(euro, 385), 384));
+    EXPECT_FALSE(read(times(euro, 200) + times("a", 185), 384));
+    EXPECT_TRUE(read(times(cow, 192), 384));
+    EXPECT_FALSE(read(times(cow, 192) + "a", 384));
+    // What is not UTF-8 has a U+FFFD for every fault, as Java 25's String has it (each of these was given to one): a byte
+    // that begins nothing, one that is missing, a character in more bytes than it takes, half of a surrogate pair, a code
+    // point there is not - alone, and behind what is read eight bytes at a time.
+    const std::string_view fault = "\xEF\xBF\xBD";
+    const std::pair<std::string_view, u32> kFaults[] = {{"\x80", 1},
+                                                        {"\xC3", 1},
+                                                        {"\xC0\x80", 2},
+                                                        {"\xE0\x9F\xBF", 3},
+                                                        {"\xE2\x82", 1},
+                                                        {"\xED\xA0\x80", 1},
+                                                        {"\xED\xA0\xBD\xED\xB0\x84", 2},
+                                                        {"\xF0\x8F\xBF\xBF", 4},
+                                                        {"\xF0\x9F\x90", 1},
+                                                        {"\xF4\x90\x80\x80", 4},
+                                                        {"\xF8\x88\x80\x80\x80", 5},
+                                                        {"\xFF", 1}};
+    for (const auto& [bad, faults] : kFaults) {
+        EXPECT_EQ(as(bad), times(fault, faults));
+        EXPECT_EQ(as("abcdefghi" + std::string(bad)), "abcdefghi" + times(fault, faults));
+        EXPECT_EQ(as(std::string(bad) + "abcdefghi"), times(fault, faults) + "abcdefghi");
+    }
+    EXPECT_TRUE(read("\xED\x9F\xBF\xEE\x80\x80\xEF\xBF\xBD\xF4\x8F\xBF\xBF", 5));  // (what stands beside those)
+    // A client's own way there (netty's writeUtf8): the first half of a cow whose second a text field cut off, in front of an e
+    // with an accent - '?', and that character as one byte. It is the characters they are read as that count.
+    EXPECT_EQ(as("\?\xE9tait"), "?\xEF\xBF\xBDtait");
+    EXPECT_EQ(as("\?\xE9\xC3\xA9"), "?\xEF\xBF\xBD\xC3\xA9");
+    EXPECT_EQ(as("\x80\x80\x80", 3), times(fault, 3));
+    EXPECT_EQ(as("\x80\x80\x80\x80", 3), "(refused)");
+    // The strings of one packet are good side by side.
+    const std::string_view two[] = {mend_utf8("a\xFF"), mend_utf8("b\xFF")};
+    EXPECT_EQ(two[0], "a\xEF\xBF\xBD");
+    EXPECT_EQ(two[1], "b\xEF\xBF\xBD");
+}
+
 TEST(Wire, BlockPosPacking) {
     // Values from the protocol documentation's worked example.
     EXPECT_EQ(pack_block_pos(18357644, 831, -20882616), 0x4607632C15B4833Full);
@@ -1310,20 +1379,24 @@ TEST(Packets, SignLayoutsAreTheJars) {
     back[sizeof body - 1] = 7;
     Reader rb(back, sizeof back);
     EXPECT_FALSE(sb::SignUpdate::decode(rb).front);
-    // A line is at most 384 characters, which is at most three bytes each.
-    std::vector<u8> ok(body, body + 8), over(body, body + 8);
-    for (std::vector<u8>* v : {&ok, &over}) {
-        const u32 n = v == &ok ? 384 * 3 : 384 * 3 + 1;
-        v->push_back(static_cast<u8>((n & 0x7F) | 0x80));
-        v->push_back(static_cast<u8>(n >> 7));
-        v->insert(v->end(), n, 'a');
-        v->insert(v->end(), {0, 0, 0, 1});
-    }
-    Reader r1(ok.data(), ok.size()), r2(over.data(), over.size());
-    sb::SignUpdate::decode(r1);
-    sb::SignUpdate::decode(r2);
-    EXPECT_TRUE(r1.done());
-    EXPECT_FALSE(r2.ok);
+    // A line is at most 384 characters, of three bytes at the most each.
+    const auto takes = [&](std::string_view line) {
+        std::vector<u8> v(body, body + 8);
+        v.push_back(static_cast<u8>((line.size() & 0x7F) | 0x80));
+        v.push_back(static_cast<u8>(line.size() >> 7));
+        v.insert(v.end(), line.begin(), line.end());
+        v.insert(v.end(), {0, 0, 0, 1});
+        Reader of_line(v.data(), v.size());
+        sb::SignUpdate::decode(of_line);
+        return of_line.done();
+    };
+    std::string wide;
+    for (u32 i = 0; i < 384; ++i) wide += "\xE2\x82\xAC";
+    EXPECT_TRUE(takes(std::string(384, 'a')));
+    EXPECT_TRUE(takes(wide));
+    EXPECT_FALSE(takes(std::string(385, 'a')));
+    EXPECT_FALSE(takes(std::string(384 * 3, 'a')));
+    EXPECT_FALSE(takes(wide + "a"));
 }
 
 TEST(Packets, UseItemAndPickItemFromEntityLayouts) {

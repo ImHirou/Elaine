@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <ctime>
 #include <type_traits>
+#include <utility>
 
 #include <yyjson.h>
 
@@ -147,12 +148,12 @@ void Game::system_message(u32 pi, const Text& message, bool overlay) {
     // vanilla, which moves it in the same tick, says it: the answer of that command ("Teleported ...").
     if (UNLIKELY(dirty_[pi] & kLeaving)) {
         if (Departure* d = departure_of(pi)) {
-            write_packet(d->after, players_[pi].threshold,
-                         cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}, overlay});
+            try_write_packet(d->after, players_[pi].threshold,
+                             cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}, overlay});
             return;
         }
     }
-    send(pi, cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}, overlay});
+    try_write_packet(out(pi), players_[pi].threshold, cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}, overlay});
 }
 
 // CommandSourceStack.sendSuccess: the source is told - a player and a command block while the game rule
@@ -182,8 +183,9 @@ void Game::command_success(const cmd::Source& source, const Text& message, bool 
     text_scratch_.clear();
     admin.encode(text_scratch_);
     scratch_.clear();
-    write_packet(scratch_, s_.compression_threshold, cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}});
-    if (send_command_feedback_) {
+    const bool fits =
+        try_write_packet(scratch_, s_.compression_threshold, cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}});
+    if (send_command_feedback_ && fits) {
         for (u32 i = 0; i < players_.size(); ++i) {
             if (i == pi || chat_visibility_[i] == sb::ClientInformation::kChatHidden || find_op(players_[i].uuid) == kNone)
                 continue;
@@ -224,6 +226,20 @@ void Game::command_message(const cmd::Source& source, const Text& message) {
     }
 }
 
+// What a player decides the size of - a name, what a stack is - is in a line of chat for everyone who reads that, a name twice:
+// as it is shown, and where it is pointed at. One of more than `most` bytes is left out of it, and so is one with more than
+// kDeepInLine compounds and lists in one another: with those of the text around it a client might find more than 512, and
+// closes its connection over that (NbtAccounter.pushDepth). (Vanilla says it all, and if a death's line fits no packet, another.)
+constexpr u32 kDeepInLine = 256;
+static bool fits_a_line(std::span<const u8> tag, usize most) {
+    if (tag.size() > most) return false;
+    if (tag.size() < 4 * kDeepInLine) return true;  // (one level of a tag is four bytes at the least)
+    nbt::Doc doc;
+    return doc.parse(tag, nbt::Form::kNameless, {nbt::kUntrusted.quota, kDeepInLine}) == nbt::Error::kNone;
+}
+// (Fifty letters, which is what an anvil gives a name, each in a colour of its own, are a kilobyte and a half.)
+constexpr usize kMostName = item::kHeavyPatchBytes;
+
 // Player.getDisplayName, of one that is here or of the roster's row of one that is elsewhere: a click suggests a whisper.
 Text Game::player_display_name(const std::string& name, const Uuid& uuid) {
     return Text::literal(name)
@@ -256,7 +272,8 @@ Text Game::display_name(u32 row) const {
         name = tr("entity.minecraft.falling_block_type").arg(tr(block));
     }
     // Entity.getName: its custom name, if a tag gave it one.
-    if (const entity::Cold* c = ents_.cold(row); c && !c->name.empty()) name = Text::encoded(c->name);
+    if (const entity::Cold* c = ents_.cold(row); c && !c->name.empty() && fits_a_line(c->name, kMostName))
+        name = Text::encoded(c->name);
     Text shown = name;
     return std::move(shown).hover_entity(type, uuid, std::move(name)).insertion(text::uuid_string(uuid));
 }
@@ -284,13 +301,19 @@ Text item_hover_name(const ItemStack& stack, bool* custom_name) {
 
 // ItemStack.getDisplayName: "[Stone]" - its custom name in italics, if it has one - in the
 // colour of its rarity, showing the stack when pointed at.
-Text Game::item_display_name(const ItemStack& stack) {
+Text Game::item_display_name(const ItemStack& stack, usize most) {
     static constexpr Color kRarity[] = {Color::kWhite, Color::kYellow, Color::kAqua, Color::kLightPurple};  // Rarity.color
     namespace component = item::component;
     const item::Patches& store = item::patches();
     const auto patched = [&](u32 type) { return stack.patch() ? store.find(stack.patch(), type) : item::Patches::Found{}; };
+    const auto shown_whole = [&](u32 type) {
+        const auto name = patched(type);
+        return name.state != item::Patches::State::kSet || fits_a_line(name.value, kMostName);
+    };
     bool has_custom = false;
-    Text hover = Text().append(item_hover_name(stack, &has_custom));
+    Text hover = Text().append(shown_whole(component::kCustomName) && shown_whole(component::kItemName)
+                                   ? item_hover_name(stack, &has_custom)
+                                   : tr(world::item_text_key(stack.item())));
     if (has_custom) hover.italic();
     Text shown = tr("chat.square_brackets").arg(std::move(hover));
     if (stack.empty()) return shown;
@@ -300,11 +323,11 @@ Text Game::item_display_name(const ItemStack& stack) {
     if (stack.enchanted()) rarity = rarity < 2 ? 2 : rarity == 2 ? 3 : rarity;
     shown.color(kRarity[rarity]);
     // (A heavy stack is shown without its components: as a tag they are several times its size,
-    // and a line of chat goes to everyone.)
-    if (!stack.patch() || item::heavy_bytes(stack))
-        return std::move(shown).hover_item(world::item_name(stack.item()), stack.count());
+    // and a line of chat goes to everyone. So is one that is light and comes to more than `most` as a tag.)
     base::ByteBuf components;
-    item::patch_to_wire_nbt(stack.patch(), components);
+    if (stack.patch() && !item::heavy_bytes(stack)) item::patch_to_wire_nbt(stack.patch(), components);
+    if (components.len == 0 || !fits_a_line({components.data, components.len}, most))
+        return std::move(shown).hover_item(world::item_name(stack.item()), stack.count());
     return std::move(shown).hover_item(world::item_name(stack.item()), stack.count(), {components.data, components.len});
 }
 
@@ -327,7 +350,15 @@ void Game::kick(u32 pi, const Text& reason) {
 // Commands.performCommand: read the line as this source may, then run it - or say what is
 // wrong with it, and where. True: it ran here, and did not end in a failure (what its callback is told: a command
 // block's success). A line that reaches into another dimension is run_line's (server/commands/errands.cpp).
-bool Game::run_command(const cmd::Source& source, std::string_view line) { return run_line(source, line, nullptr); }
+bool Game::run_command(const cmd::Source& source, std::string_view line) {
+    // What a command has others hear and see is not counted against the player whose packet it came with (may_be_loud), be it
+    // typed or on a sign. What is counted is how often one is run: a line by detect_spam, a click by use_sign.
+    const u32 acting = std::exchange(acting_, kNone);
+    const entity::Handle who = acting < players_.size() ? ents_.handle(acting) : 0;
+    const bool ran = run_line(source, line, nullptr);
+    acting_ = ents_.resolve(who);  // (another row perhaps, or none: a command may take players out)
+    return ran;
+}
 
 // The line read, and its source as the parts of /execute in front of the command leave it (`now`); `first`: the
 // first node of that command. False: it is no command - said to the source, `say`, as vanilla says it.
@@ -2369,7 +2400,8 @@ struct Game::Commands {
         for (const u32 slot : slots) {
             const u32 pi = g.ents_.by_slot(slot);
             if (g.chat_visibility_[pi] != sb::ClientInformation::kChatHidden)  // ServerPlayer.sendSystemMessage
-                g.send(pi, cb::SystemChatComponent{{message.data(), static_cast<u32>(message.size())}, false});
+                try_write_packet(g.out(pi), g.players_[pi].threshold,
+                                 cb::SystemChatComponent{{message.data(), static_cast<u32>(message.size())}, false});
         }
         return static_cast<i32>(slots.size());
     }

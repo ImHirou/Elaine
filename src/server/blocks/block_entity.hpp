@@ -264,11 +264,20 @@ struct Furnace {
 struct Sign {
     std::vector<u8> text[2];  // front, back
     i32 x = 0, y = 0, z = 0;
-    u32 keep = ~0u;  // its components, as a tag: as Chest::keep
-    Uuid editor{};   // playerWhoMayEdit, while `editing`
-    bool editing = false, waxed = false;
+    u32 keep = ~0u;       // its components, as a tag: as Chest::keep
+    u64 editor = 0;       // playerWhoMayEdit, by its entity::Handle; 0: nobody
+    u32 editor_at = ~0u;  // ...and while somebody may, its place among SignEditors::open
+    bool waxed = false;
     bool allow_op = false;  // allow_op_features: the click commands of its lines are run
     bool alive = false;
+};
+
+// The signs somebody may write on just now, so that a tick need not look at every sign there is. One is among them once,
+// however often it is clicked, and no longer than it has an editor.
+struct SignEditors {
+    std::vector<u32> open;                                     // indices into `signs`
+    void let(std::vector<Sign>& signs, u32 data, u64 editor);  // SignBlockEntity.setAllowedPlayerEditor(uuid)
+    void end(std::vector<Sign>& signs, u32 data);              // ...(null)
 };
 
 // What a head's block entity, or a banner's, saves of its own (SkullBlockEntity / BannerBlockEntity.saveAdditional,

@@ -159,7 +159,7 @@ void Game::encode_chat(const ChatMessage& m, u32 chat_type, const Text& name, co
     if (m.system()) {  // OutgoingChatMessage.Disguised: the content as it is shown, and no sender
         chat_content(m).encode(chat_shown_);
         scratch_.clear();
-        write_packet(scratch_, s_.compression_threshold, cb::DisguisedChat{{chat_shown_.data, chat_shown_.len}, bound});
+        try_write_packet(scratch_, s_.compression_threshold, cb::DisguisedChat{{chat_shown_.data, chat_shown_.len}, bound});
         return;
     }
     if (m.decorated) m.shown.encode(chat_shown_);
@@ -176,8 +176,7 @@ void Game::deliver_chat(u32 pi, bool system) {
     if (system)
         out(pi).append(scratch_.data, scratch_.len);
     else
-        frame_stored(out(pi), s_.compression_threshold, cb::PlayerChatTail::kId, chat_index_[pi]++,
-                     {chat_tail_.data, chat_tail_.len});
+        chat_one(pi, {chat_tail_.data, chat_tail_.len});
 }
 
 // PlayerList.broadcastChatMessage: into the log - "[Not Secure]", as vanilla tags whatever is not
@@ -209,7 +208,8 @@ void Game::broadcast_system(const Text& message, u32 except) {
     text_scratch_.clear();
     message.encode(text_scratch_);
     scratch_.clear();
-    write_packet(scratch_, s_.compression_threshold, cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}});
+    if (!try_write_packet(scratch_, s_.compression_threshold, cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}}))
+        return;
     const u32 n = static_cast<u32>(players_.size());
     for (u32 pi = 0; pi < n; ++pi)
         if (pi != except && chat_visibility_[pi] != kHidden) out(pi).append(scratch_.data, scratch_.len);

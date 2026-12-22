@@ -336,7 +336,7 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
         bool has_core = false;
         const u32 n = rd.varint();  // (ServerboundSelectKnownPacks: list(64))
         for (u32 i = 0; i < n && i < 64 && rd.ok; ++i) {
-            const auto ns = rd.str(32767), pid = rd.str(32767), ver = rd.str(32767);
+            const auto ns = rd.utf(32767), pid = rd.utf(32767), ver = rd.utf(32767);
             if (ns == "minecraft" && pid == "core" && ver == gen::kVersionName) has_core = true;
         }
         if (n > 64 || !rd.done()) return malformed();

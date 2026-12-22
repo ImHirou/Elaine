@@ -119,8 +119,9 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     const bool kept =
         (was.kind == block_kind::kChest && now.kind == block_kind::kChest && copper_chest(was) && copper_chest(now)) ||
         (was.kind == block_kind::kGolemStatue && now.kind == block_kind::kGolemStatue);
-    if (old_block != new_block && !kept && (world::flags_of(old) & st::kBlockEntity) &&
-        world_.remove_block_entity(pos.x, pos.y, pos.z, gone)) {
+    const bool goes = old_block != new_block && !kept && (world::flags_of(old) & st::kBlockEntity);
+    if (goes) tag_goes(pos);
+    if (goes && world_.remove_block_entity(pos.x, pos.y, pos.z, gone)) {
         // BaseContainerBlockEntity.preRemoveSideEffects: Containers.dropContents...
         // ...unless the change says to leave that out: then what it held is gone with it.
         gone_kind = was.kind;
@@ -263,6 +264,7 @@ void Game::pop_resource_from_face(BlockPos pos, u32 face, ItemStack stack) {
 // ServerLevel.levelEvent(source, type, pos, data): to everyone within 64 blocks - but for the
 // player that caused it (`except`), whose client has shown it already.
 void Game::level_event(u32 type, BlockPos pos, i32 data, u32 except) {
+    if (UNLIKELY(!may_be_loud())) return;
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, cb::LevelEvent{type, pos.x, pos.y, pos.z, data, false});
     const u32 n = static_cast<u32>(players_.size());

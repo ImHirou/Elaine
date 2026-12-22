@@ -1270,6 +1270,49 @@ TEST(Stations, GrindstoneKeepsCursesAndRepairs) {
     EXPECT_EQ(f.fx[0].value, 21);
 }
 
+// A sign has one editor at most (SignBlockEntity.playerWhoMayEdit) and is one of those a tick looks at while it has one:
+// once, though its editor is opened again and again.
+TEST(Signs, WhoMayWriteOnThemIsKeptOnceForEach) {
+    std::vector<server::Sign> signs(5);
+    server::SignEditors editors;
+    const auto holds = [&] {  // every sign with an editor is among them, at the place it says, and no other is
+        usize with = 0;
+        for (const server::Sign& s : signs) with += s.editor != 0;
+        EXPECT_EQ(editors.open.size(), with);
+        for (u32 i = 0; i < editors.open.size(); ++i) {
+            EXPECT_NE(signs[editors.open[i]].editor, 0u);
+            EXPECT_EQ(signs[editors.open[i]].editor_at, i);
+        }
+    };
+    for (u32 i = 0; i < 1000; ++i) {  // clicked, written on, clicked
+        editors.let(signs, 2, 77);
+        editors.let(signs, 2, 77);
+        editors.end(signs, 2);
+    }
+    holds();
+    EXPECT_TRUE(editors.open.empty());
+    for (const u32 sign : {3u, 0u, 4u, 1u}) editors.let(signs, sign, 100 + sign);
+    editors.let(signs, 0, 55);  // (its editor went, and another came)
+    EXPECT_EQ(signs[0].editor, 55u);
+    holds();
+    editors.end(signs, 0);
+    holds();
+    editors.end(signs, 0);  // (it has none)
+    editors.end(signs, 2);
+    holds();
+    editors.end(signs, editors.open.back());
+    holds();
+    editors.end(signs, editors.open.front());
+    holds();
+    ASSERT_EQ(editors.open.size(), 1u);
+    // One that is broken while somebody writes on it: what is made in its place next has no editor.
+    const u32 broken = editors.open[0];
+    editors.end(signs, broken);
+    signs[broken] = {};
+    holds();
+    EXPECT_TRUE(editors.open.empty());
+}
+
 TEST(Stations, SmithingTransformsAndTrims) {
     namespace reg = proto::reg;
     const ItemStack upgrade(it::kNetheriteUpgradeSmithingTemplate, 1), coast(it::kCoastArmorTrimSmithingTemplate, 1);

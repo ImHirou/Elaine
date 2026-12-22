@@ -31,14 +31,23 @@ namespace world {
 usize section_wire_size(const Section& s, u32 biome, const BiomeSection* biomes = nullptr);  // exactly what put_section writes
 u8* put_section(u8* p, const Section& s, u32 biome, const BiomeSection* biomes = nullptr);
 
-usize chunk_wire_bound(const Chunk& c);
-u8* put_chunk(u8* p, const Chunk& c);  // level_chunk_with_light payload
+// level_chunk_with_light, the packet's id and what follows it, in `most` bytes at the most (kMaxFrame - 1 or more). The tags
+// of its block entities are the one part of a chunk that a player decides the size of, and that has no end: the lines of its
+// signs, the stacks on its shelves. Where they come to more, some are left out, the longest first - of those of one length the
+// ones further down the chunk's list -, as if their block entities had nothing to show: a client draws a blank sign, an empty
+// shelf, and all the rest as it is. (Vanilla closes the connection of whoever comes near: CompressionEncoder and
+// Varint21LengthFieldPrepender throw.)
+// What comes back says which: a tag that finds no room here fits a packet of its own, and is told in one (Game::send_chunks).
+usize chunk_body_bound(const Chunk& c);  // with every tag it has
+TagCut write_chunk_body(base::ByteBuf& out, const Chunk& c, usize most);
 // Light data for the light sections named in the two masks (all of them for a chunk packet).
 usize light_wire_bound(const Chunk& c, u32 sky_mask, u32 block_mask);
 u8* put_light(u8* p, const Chunk& c, u32 sky_mask, u32 block_mask);
 
-// Whole packets, framed (and compressed past the threshold) onto `out`.
-void write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c);
+// Whole packets, framed (and compressed past the threshold) onto `out`. A chunk's with every tag, or - where no frame
+// holds that - with as many as are sure to fit one. `sure`: with no more than those from the start, for whoever has not
+// the time to deflate four times as much first and find that it does not fit.
+TagCut write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c, bool sure = false);
 void write_light_update(base::ByteBuf& out, i32 threshold, const Chunk& c, u32 sky_mask, u32 block_mask);
 
 }  // namespace world

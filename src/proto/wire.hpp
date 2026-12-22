@@ -94,6 +94,16 @@ ALWAYS_INLINE u64 pack_section_pos(i32 x, i32 y, i32 z) {
 
 // ---------------------------------------------------------------- reader
 
+// String.length() of the String these bytes of UTF-8 are - UTF-16 units, a code point beyond the BMP is two - or -1
+// where they are not well-formed: a byte out of place or missing, a character in more bytes than it takes, half of a
+// surrogate pair, a code point there is not.
+i32 utf16_units(std::string_view s);
+
+// Bytes that are not, as Java's String reads them, in UTF-8. The thread keeps the last kMendedKept of these: a view of a packet's
+// string is good until the next packet, and none that is read here has more than nine (chat_command_signed).
+inline constexpr u32 kMendedKept = 16;
+std::string_view mend_utf8(std::string_view s);
+
 struct Reader {
     const u8* p;
     const u8* end;
@@ -162,6 +172,7 @@ struct Reader {
         p += n;
         return s;
     }
+    // A string of our own records (mail, files). One of a client's packet is read by utf().
     ALWAYS_INLINE std::string_view str(u32 max_bytes) {
         const u32 n = varint();
         if (UNLIKELY(n > max_bytes)) {
@@ -171,6 +182,26 @@ struct Reader {
         }
         auto s = bytes(n);
         return {reinterpret_cast<const char*>(s.data()), s.size()};
+    }
+    // Utf8String.read(input, maxLength), by which every string of every packet is read (FriendlyByteBuf.readUtf,
+    // ByteBufCodecs.stringUtf8): three bytes at the most for each character there may be, and then no more characters
+    // than that, as Java counts them. By the bytes alone a line of ASCII could be three times as long as it may.
+    // What is not UTF-8 is read as Java reads it, with a U+FFFD for each fault. An honest client writes such bytes: where a text
+    // has the first half of a surrogate pair without its second, netty's ByteBufUtil.writeUtf8 puts a '?' and then the character
+    // that follows as one byte, whatever it is - and a text field cuts what it is given at so many chars, through a pair too
+    // (EditBox.setValue, of an anvil: "value.substring(0, maxLength)"). Passed on as they came, in a name an
+    // anvil gives, they would close the connection of everyone who is shown it (DataInput.readUTF throws).
+    std::string_view utf(u32 max_chars) {
+        std::string_view s = str(max_chars * 3);
+        i32 units = utf16_units(s);
+        if (UNLIKELY(units < 0)) {
+            s = mend_utf8(s);
+            units = utf16_units(s);
+        }
+        if (LIKELY(static_cast<u32>(units) <= max_chars)) return s;
+        ok = false;
+        p = end;
+        return {};
     }
     ALWAYS_INLINE std::span<const u8> byte_array(u32 max_bytes) {
         const u32 n = varint();

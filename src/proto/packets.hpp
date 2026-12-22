@@ -1657,7 +1657,7 @@ struct Handshake {
     static Handshake decode(Reader& r) {
         Handshake h;
         h.protocol = r.varint();
-        h.host = r.str(255 * 3);
+        h.host = r.utf(255);
         h.port = r.be16();
         h.intent = r.varint();
         return h;
@@ -1669,7 +1669,7 @@ struct LoginStart {
     Uuid uuid;
     static LoginStart decode(Reader& r) {
         LoginStart s;
-        s.name = r.str(16 * 3);
+        s.name = r.utf(16);
         s.uuid = r.uuid();
         return s;
     }
@@ -1705,7 +1705,7 @@ struct ClientInformation {
     static u8 visibility(u32 id) { return static_cast<u8>(((static_cast<i32>(id) % 3) + 3) % 3); }
     static ClientInformation decode(Reader& r) {
         ClientInformation c;
-        c.language = r.str(16 * 3);
+        c.language = r.utf(16);
         c.view_distance = static_cast<i8>(r.u8v());
         c.chat_visibility = r.varint();
         c.chat_colors = r.boolean();
@@ -1895,7 +1895,7 @@ struct SignUpdate {
     static SignUpdate decode(Reader& r) {
         SignUpdate u;
         u.pos = unpack_block_pos(r.be64());
-        for (std::string_view& line : u.lines) line = r.str(kLineChars * 3);
+        for (std::string_view& line : u.lines) line = r.utf(kLineChars);
         u.front = r.varint() == 1;
         return u;
     }
@@ -1986,8 +1986,7 @@ struct RenameItem {
     std::string_view name;
     static RenameItem decode(Reader& r) {
         RenameItem p;
-        p.name = r.str(kMaxChars * 3);
-        if (utf16_length(p.name) > kMaxChars) r.ok = false;
+        p.name = r.utf(kMaxChars);
         return p;
     }
 };
@@ -2084,8 +2083,7 @@ struct Chat {
     LastSeenUpdate last_seen;
     static Chat decode(Reader& r) {
         Chat c;
-        c.message = r.str(kMaxChars * 3);
-        if (utf16_length(c.message) > kMaxChars) r.ok = false;
+        c.message = r.utf(kMaxChars);
         c.timestamp = static_cast<i64>(r.be64());
         c.salt = static_cast<i64>(r.be64());
         c.has_signature = r.boolean();
@@ -2101,8 +2099,8 @@ struct Chat {
 // that has not. The signatures are read past, their names kept: which arguments the client
 // meant is checked (handleSignedChatCommand), what it signed cannot be.
 struct ChatCommand {
-    static constexpr u32 kMaxBytes = 32767 * 3;  // readUtf(): 32767 chars
-    static constexpr u32 kMaxSignatures = 8;     // ArgumentSignatures
+    static constexpr u32 kMaxChars = 32767;   // readUtf()
+    static constexpr u32 kMaxSignatures = 8;  // ArgumentSignatures
     std::string_view command;
     bool is_signed = false;  // came as chat_command_signed
     u32 signatures = 0;
@@ -2110,14 +2108,14 @@ struct ChatCommand {
     LastSeenUpdate last_seen;
     static ChatCommand decode(Reader& r) {
         ChatCommand c;
-        c.command = r.str(kMaxBytes);
+        c.command = r.utf(kMaxChars);
         return c;
     }
     // ServerboundChatCommandSignedPacket: command, timestamp, salt, up to 8 (argument name of 16
     // chars, 256-byte signature), then LastSeenMessages.Update.
     static ChatCommand decode_signed(Reader& r) {
         ChatCommand c;
-        c.command = r.str(kMaxBytes);
+        c.command = r.utf(kMaxChars);
         c.is_signed = true;
         r.be64();
         r.be64();
@@ -2127,7 +2125,7 @@ struct ChatCommand {
             c.signatures = 0;
         }
         for (u32 i = 0; i < c.signatures && r.ok; ++i) {
-            c.signed_names[i] = r.str(16 * 3);
+            c.signed_names[i] = r.utf(16);
             r.bytes(256);
         }
         c.last_seen = LastSeenUpdate::decode(r);
@@ -2145,8 +2143,7 @@ struct CommandSuggestion {
     static CommandSuggestion decode(Reader& r) {
         CommandSuggestion c;
         c.id = r.varint();
-        c.command = r.str(kMaxChars * 3);
-        if (utf16_length(c.command) > kMaxChars) r.ok = false;
+        c.command = r.utf(kMaxChars);
         return c;
     }
 };
@@ -2297,13 +2294,8 @@ struct MovePlayer {
 // What the screens of the blocks of a game master (GameMasterBlock) send. readIdentifier is readUtf(32767) that
 // Identifier.parse must take, or the packet does not decode; readEnum is a VarInt that must be an ordinal.
 namespace detail {
-inline std::string_view utf(Reader& r, u32 max_chars) {
-    const std::string_view s = r.str(max_chars * 3);
-    if (utf16_length(s) > max_chars) r.ok = false;
-    return s;
-}
 inline std::string_view identifier(Reader& r) {
-    const std::string_view s = utf(r, 32767);
+    const std::string_view s = r.utf(32767);
     Identifier id;
     if (!parse_identifier(s, id)) r.ok = false;
     return s;
@@ -2329,8 +2321,8 @@ struct SetJigsawBlock {
         p.name = detail::identifier(r);
         p.target = detail::identifier(r);
         p.pool = detail::identifier(r);
-        p.final_state = detail::utf(r, 32767);
-        p.joint = detail::utf(r, 32767) == "rollable" ? 0 : 1;
+        p.final_state = r.utf(32767);
+        p.joint = r.utf(32767) == "rollable" ? 0 : 1;
         p.selection_priority = static_cast<i32>(r.varint());
         p.placement_priority = static_cast<i32>(r.varint());
         return p;
@@ -2354,12 +2346,12 @@ struct SetStructureBlock {
         p.pos = unpack_block_pos(r.be64());
         p.update_type = detail::ordinal(r, 4);
         p.mode = detail::ordinal(r, 4);
-        p.name = detail::utf(r, 32767);
+        p.name = r.utf(32767);
         for (i32& v : p.offset) v = std::clamp<i32>(static_cast<i8>(r.u8v()), -48, 48);
         for (i32& v : p.size) v = std::clamp<i32>(static_cast<i8>(r.u8v()), 0, 48);
         p.mirror = detail::ordinal(r, 3);
         p.rotation = r.varint() & 3;  // (ByIdMap.continuous ... WRAP over four: Math.floorMod)
-        p.data = detail::utf(r, 128);
+        p.data = r.utf(128);
         const float integrity = r.f32();
         // Mth.clamp: "value >= min" or it is the least, then Math.min(value, max) - a NaN is nought.
         p.integrity = !(integrity >= 0.0f) ? 0.0f : std::min(integrity, 1.0f);
@@ -2391,7 +2383,7 @@ struct SetCommandBlock {
     static SetCommandBlock decode(Reader& r) {
         SetCommandBlock p;
         p.pos = unpack_block_pos(r.be64());
-        p.command = detail::utf(r, 32767);
+        p.command = r.utf(32767);
         p.mode = r.varint();
         if (p.mode > 2) r.ok = false;
         const u8 flags = r.u8v();
@@ -2408,7 +2400,7 @@ struct SetCommandMinecart {
     static SetCommandMinecart decode(Reader& r) {
         SetCommandMinecart p;
         p.entity = r.varint();
-        p.command = detail::utf(r, 32767);
+        p.command = r.utf(32767);
         p.track_output = r.boolean();
         return p;
     }
@@ -2425,7 +2417,7 @@ struct SetTestBlock {
         p.pos = unpack_block_pos(r.be64());
         p.mode = r.varint();
         if (p.mode >= 4) p.mode = 0;  // (ByIdMap ... ZERO)
-        p.message = detail::utf(r, 32767);
+        p.message = r.utf(32767);
         return p;
     }
 };

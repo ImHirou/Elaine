@@ -72,6 +72,78 @@ TEST(Frame, CompressedRoundTrip) {
     EXPECT_EQ(p, end);
 }
 
+namespace {
+// The body of the one frame in `out`. (A client is not held to what a server takes from one, kMaxInflated.)
+std::string only_body(const base::ByteBuf& out, i32 threshold) {
+    std::span<const u8> frame, body;
+    u32 used = 0;
+    EXPECT_EQ(frame_split(out.data, out.data + out.len, kMaxFrame, frame, used), FrameStatus::Ok);
+    EXPECT_EQ(used, out.len);
+    if (threshold >= 0)
+        EXPECT_TRUE(frame_inflate(frame, threshold, body, kMaxBody));
+    else
+        body = frame;
+    return {body.begin(), body.end()};
+}
+std::string noise(usize n) {
+    std::mt19937 rng(static_cast<u32>(n));
+    std::string s(n, 0);
+    for (auto& ch : s) ch = static_cast<char>(rng());
+    return s;
+}
+}  // namespace
+
+// Three bytes of length are what a frame may have as it travels (Varint21LengthFieldPrepender stands behind
+// CompressionEncoder), 8 MiB what a body may have before it is deflated (CompressionEncoder, MAXIMUM_UNCOMPRESSED_LENGTH).
+TEST(Frame, ABodyOfMoreThanAFrameGoesIfItDeflatesToOne) {
+    base::ByteBuf out;
+    for (const usize n : {usize{kMaxFrame} - 2, usize{3} << 20, usize{kMaxBody} - 2}) {
+        const Blob b{std::string(n, 'z')};
+        out.clear();
+        ASSERT_TRUE(try_write_packet(out, 256, b)) << n;
+        EXPECT_LT(out.len, 100000u) << n;
+        EXPECT_TRUE(only_body(out, 256) == body_of(b)) << n;
+    }
+    // What fits no frame leaves nothing behind, and what was written before it is whole.
+    out.clear();
+    write_packet(out, 256, Blob{"before"});
+    const u32 len = out.len;
+    EXPECT_FALSE(try_write_packet(out, 256, Blob{std::string(kMaxBody - 1, 'z')}));  // a byte more than vanilla's encoder takes
+    EXPECT_EQ(out.len, len);
+    EXPECT_FALSE(try_write_packet(out, 256, Blob{noise(kMaxFrame + 10)}));  // it does not deflate
+    EXPECT_EQ(out.len, len);
+    EXPECT_FALSE(try_write_packet(out, kNoCompression, Blob{std::string(3u << 20, 'z')}));  // nothing is deflated here
+    EXPECT_EQ(out.len, len);
+    EXPECT_EQ(only_body(out, 256), body_of(Blob{"before"}));
+}
+
+// ...and one of less always goes: noise, which deflating only makes longer, as it is.
+TEST(Frame, ABodyOfLessThanAFrameAlwaysFitsOne) {
+    base::ByteBuf out;
+    for (const i32 threshold : {kNoCompression, 256}) {
+        for (const usize less : {3u, 40u, 400u, 4000u}) {
+            const Blob b{noise(kMaxFrame - less)};  // (its id is two bytes more)
+            out.clear();
+            ASSERT_TRUE(try_write_packet(out, threshold, b)) << less;
+            EXPECT_TRUE(only_body(out, threshold) == body_of(b)) << less;
+        }
+    }
+}
+
+TEST(Frame, AStoredFrameThatDoesNotFitIsNotWritten) {
+    base::ByteBuf out;
+    const std::vector<u8> tail(kMaxFrame - 1 - 2 * kVarIntMaxBytes, 'q'), more(tail.size() + 1, 'q');
+    ASSERT_TRUE(fits_stored(tail.size()));
+    frame_stored(out, 256, 0x41, 7, tail);
+    const std::string body = only_body(out, 256);
+    ASSERT_EQ(body.size(), tail.size() + 2);
+    EXPECT_EQ(body.substr(0, 3), "\x41\x07q");
+    const u32 len = out.len;
+    EXPECT_FALSE(fits_stored(more.size()));
+    frame_stored(out, 256, 0x41, 8, more);
+    EXPECT_EQ(out.len, len);
+}
+
 TEST(Frame, SplitNeedsMoreOnEveryPrefix) {
     base::ByteBuf out;
     write_packet(out, kNoCompression, Blob{std::string(300, 'q')});

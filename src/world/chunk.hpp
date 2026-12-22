@@ -126,6 +126,18 @@ static_assert(sizeof(BlockEntityRef) == 8);
 struct BlockEntityTag {
     u8* bytes = nullptr;
     u32 len = 0;
+    u32 debt = 0;          // what the game owes of it to those who see it: the number that has there, and one; 0: nothing yet
+    u64 by = 0;            // whose doing it is, as a handle of the game's; 0: nobody's
+    bool changed = false;  // it was set anew; whoever keeps a copy takes this back
+};
+
+// Which of a chunk's tags a packet of it carries, where not all of them fit one (write_chunk_body): those shorter than `len`,
+// and of those of just that length the first `as_long` in the chunk's list. As it is made: all.
+struct TagCut {
+    u32 len = ~0u, as_long = 0;
+    bool any() const { return len != ~0u; }  // some were left out
+    // Is this one of them? Asked of each, in the order of the list (of a copy: it counts).
+    bool takes(u32 tag) { return tag < len || (tag == len && as_long != 0 && as_long-- != 0); }
 };
 
 // The scheduled ticks of a chunk (world/ticks.hpp).
@@ -197,8 +209,11 @@ struct Chunk {
     u32 frame_len = 0;
     u8* frame = nullptr;  // cached level_chunk_with_light packet, framed and compressed
     // Bumped whenever the frame goes stale; a frame that a worker compressed is taken only if it
-    // was made of this version. frame_job: the version a worker is at work on, 0 for none.
+    // was made of this version. frame_job: the version a worker is at work on, 0 for none; frame_tries: how many
+    // it was given since the chunk was last sent to anybody (Dimension::frame_if_ready).
     u64 frame_version = 0, frame_job = 0;
+    u8 frame_tries = 0;
+    TagCut frame_cut;                // which of its tags the frame has: whoever is sent it is owed the others
     u64 saved_tick = 0;              // when it was last written out, or loaded
     u64 idle_tick = 0;               // when it was first found in nobody's reach; 0 while someone wants it
     BiomeSection* biomes = nullptr;  // [sections_count], or null while every section has one biome
@@ -229,12 +244,11 @@ struct Chunk {
     BlockEntityRef* block_entities = nullptr;
     // Where in block_entities the one at a block is, for a chunk that holds many (a field of hoppers, each asking
     // every tick what is over it): an open-addressing table of indices, a power of two long and at most half full,
-    // or null - it is a cache, thrown away when an entry leaves the list and made again by the next that asks
-    // (Dimension::block_entity).
-    u16* block_entity_index = nullptr;
+    // or null - it is a cache, made by the first that asks (Dimension::block_entity) and kept in step from then on.
+    u32* block_entity_index = nullptr;
     u32 block_entity_index_mask = 0;
-    BlockEntityTag* block_entity_tags = nullptr;  // [block_entity_cap], beside block_entities - or null: nobody has one
-    u16 block_entity_count = 0, block_entity_cap = 0;
+    BlockEntityTag* block_entity_tags = nullptr;       // [block_entity_cap], beside block_entities - or null: nobody has one
+    u32 block_entity_count = 0, block_entity_cap = 0;  // (as many as there are blocks: 98 304)
     // Light sections whose data changed since the last broadcast (bit = light section index).
     u32 sky_changed = 0, block_changed = 0;
     // What a section holds, a bit per section: anything but air; and - these three are set when

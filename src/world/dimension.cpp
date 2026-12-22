@@ -6,10 +6,11 @@
 #include <algorithm>
 #include <new>
 #include <thread>
+#include <utility>
 
 #include "base/clock.hpp"
+#include "nbt/nbt.hpp"
 #include "proto/frame.hpp"
-#include "proto/varint.hpp"
 #include "world/chunk_codec.hpp"
 
 #include PROTO_GEN_DIMENSION_TYPES_HPP
@@ -66,7 +67,10 @@ struct Dimension::FrameJob {
     i32 cx, cz;
     u64 version;
     i32 threshold;
-    base::ByteBuf body, out;
+    base::ByteBuf body;
+    base::ByteBuf sure;  // empty; or a body that is sure to fit, for when no frame holds the one above (write_chunk_body)
+    base::ByteBuf out;
+    TagCut cut, sure_cut;  // which tags the first has - in the end, the one that was framed - and the second
 };
 
 Dimension::Dimension(u32 type_id, std::string name, ChunkGenerator& gen, i32 compression_threshold, base::Workers* workers,
@@ -286,6 +290,7 @@ void Dimension::promote_around(i32 cx, i32 cz) {
 
 void Dimension::pump(u64 tick, u64 deadline_ns) {
     tick_ = tick;
+    framed_here_ = 0;
     workers_.poll();
     std::vector<LoadedChunk*>& loaded = store_.loaded();
     usize taken = 0;
@@ -424,12 +429,16 @@ std::span<const u8> Dimension::frame(i32 cx, i32 cz) {
     return {c.frame, c.frame_len};
 }
 
-void Dimension::encode(Chunk& c) {
-    // The frame is rebuilt rarely and read by many: the moment to squeeze the chunk.
+// The frame is rebuilt rarely and read by many: the moment to squeeze the chunk.
+void Dimension::squeeze(Chunk& c) {
     for (u32 si = 0; si < sections_; ++si) c.sections[si].compact(alloc_);
     light_.fold_layers(c);
+}
+
+void Dimension::encode(Chunk& c, bool sure) {
+    squeeze(c);
     scratch_.clear();
-    write_chunk_packet(scratch_, threshold_, c);
+    c.frame_cut = write_chunk_packet(scratch_, threshold_, c, sure);
     frame_bytes_ += scratch_.len;
     frame_bytes_ -= c.frame_len;
     // (aligned_*: the frame may be a ByteBuf's storage, which frame_done hands over.)
@@ -441,30 +450,41 @@ void Dimension::encode(Chunk& c) {
     c.frame_valid = true;
 }
 
-// The packet's body - id and payload - for a worker to frame and deflate.
-void Dimension::write_body(Chunk& c, base::ByteBuf& to) {
-    for (u32 si = 0; si < sections_; ++si) c.sections[si].compact(alloc_);
-    light_.fold_layers(c);
-    u8* p = to.reserve(chunk_wire_bound(c) + proto::kVarIntMaxBytes);
-    p = proto::put_varint(p, proto::ids::play::cb::kLevelChunkWithLight);
-    p = put_chunk(p, c);
-    to.commit(p);
-}
-
-std::span<const u8> Dimension::frame_if_ready(Chunk& c) {
-    if (LIKELY(c.frame_valid)) return {c.frame, c.frame_len};
-    if (c.frame_job == c.frame_version) return {};    // a worker is at it
+std::span<const u8> Dimension::frame_if_ready(Chunk& c, bool due) {
+    if (LIKELY(c.frame_valid)) {
+        c.frame_tries = 0;
+        return {c.frame, c.frame_len};
+    }
+    if (c.frame_job == c.frame_version) return {};  // a worker is at it
+    if (UNLIKELY(c.frame_tries >= kFrameTries)) {
+        if (!due) return {};
+        const usize bytes = std::min<usize>(chunk_body_bound(c), proto::kMaxFrame);
+        if (framed_here_ != 0 && framed_here_ + bytes > kFramedHerePerTick) return {};
+        framed_here_ += bytes;
+        if (UNLIKELY(light_.has_work())) update_light();  // (as in frame())
+        encode(c, true);
+        c.frame_tries = 0;
+        return {c.frame, c.frame_len};
+    }
     if (UNLIKELY(light_.has_work())) update_light();  // as in frame(); may make the version a newer one
-    auto* job = new FrameJob{this, c.x, c.z, c.frame_version, threshold_, {}, {}};
-    write_body(c, job->body);
+    auto* job = new FrameJob{this, c.x, c.z, c.frame_version, threshold_, {}, {}, {}, {}, {}};
+    squeeze(c);
+    // The packet's body for a worker to frame and deflate. One that is more than a frame holds as it is may deflate to one -
+    // which the worker finds out: it is given what is sure to fit beside it.
+    job->cut = write_chunk_body(job->body, c, threshold_ >= 0 ? proto::kMaxBody : proto::kMaxFrame - 1);
+    if (UNLIKELY(job->body.len >= proto::kMaxFrame)) job->sure_cut = write_chunk_body(job->sure, c, proto::kMaxFrame - 1);
     c.frame_job = c.frame_version;
+    ++c.frame_tries;
     workers_.submit({&frame_work, &frame_done, this, job, 0, 0, 0, 0}, 1);
     return {};
 }
 
 void Dimension::frame_work(base::Task& t) {
     auto* job = static_cast<FrameJob*>(t.data);
-    proto::frame_raw(job->out, job->threshold, {job->body.data, job->body.len});
+    if (LIKELY(proto::frame_raw(job->out, job->threshold, {job->body.data, job->body.len}))) return;
+    [[maybe_unused]] const bool fits = proto::frame_raw(job->out, job->threshold, {job->sure.data, job->sure.len});
+    DCHECK(fits && job->sure.len != 0);
+    job->cut = job->sure_cut;
 }
 
 void Dimension::frame_done(base::Task& t) {
@@ -480,6 +500,7 @@ void Dimension::frame_done(base::Task& t) {
         base::aligned_delete(c->frame);
         c->frame = job->out.data;  // the buffer's memory is the frame's from here on
         c->frame_len = job->out.len;
+        c->frame_cut = job->cut;
         c->frame_valid = true;
         job->out.data = nullptr;
         job->out.len = job->out.cap = 0;
@@ -602,16 +623,42 @@ namespace {
 // (Measured with tools/vanilla/redstone_perf.py, case "idle": 4096 hoppers in one chunk, each asking for the one
 // over it and for itself every tick, cost 2.4 us a hopper by the scan.)
 constexpr u32 kIndexFrom = 24;
-constexpr u16 kNoIndex = 0xFFFF;
+constexpr u32 kNoIndex = ~0u;
 
 ALWAYS_INLINE u32 index_hash(u8 xz, i32 y) {
     return (static_cast<u32>(xz) | static_cast<u32>(y & 0xFFFF) << 8) * 0x9E3779B1u >> 12;
 }
+// Where an entry's search begins.
+ALWAYS_INLINE u32 index_home(const Chunk& c, u32 at) {
+    return index_hash(c.block_entities[at].xz, c.block_entities[at].y) & c.block_entity_index_mask;
+}
 
 void index_insert(Chunk& c, u32 at) {
-    u32 slot = index_hash(c.block_entities[at].xz, c.block_entities[at].y) & c.block_entity_index_mask;
+    u32 slot = index_home(c, at);
     while (c.block_entity_index[slot] != kNoIndex) slot = (slot + 1) & c.block_entity_index_mask;
-    c.block_entity_index[slot] = static_cast<u16>(at);
+    c.block_entity_index[slot] = at;
+}
+
+// The slot that has entry `at`, which is in the table.
+u32 index_slot(const Chunk& c, u32 at) {
+    u32 slot = index_home(c, at);
+    while (c.block_entity_index[slot] != at) slot = (slot + 1) & c.block_entity_index_mask;
+    return slot;
+}
+
+// Entry `at` leaves the table, and the last of the list - which is to take its place there - is found by its new number.
+// What stands behind it in the same run moves up where its own search still passes, so that none ends at the gap. (To throw the
+// table away, and have the next search make it anew, had every block entity that went cost as much as the chunk has.)
+void index_remove(Chunk& c, u32 at, u32 last) {
+    const u32 mask = c.block_entity_index_mask;
+    u32 gap = index_slot(c, at);
+    for (u32 slot = (gap + 1) & mask; c.block_entity_index[slot] != kNoIndex; slot = (slot + 1) & mask) {
+        if (((slot - index_home(c, c.block_entity_index[slot])) & mask) < ((slot - gap) & mask)) continue;
+        c.block_entity_index[gap] = c.block_entity_index[slot];
+        gap = slot;
+    }
+    c.block_entity_index[gap] = kNoIndex;
+    if (at != last) c.block_entity_index[index_slot(c, last)] = at;
 }
 
 void index_drop(Chunk& c) {
@@ -623,7 +670,7 @@ void index_drop(Chunk& c) {
 void index_build(Chunk& c) {
     u32 cap = 64;
     while (cap < c.block_entity_count * 2u) cap *= 2;
-    auto* table = static_cast<u16*>(std::malloc(cap * sizeof(u16)));
+    auto* table = static_cast<u32*>(std::malloc(cap * sizeof(u32)));
     if (UNLIKELY(!table)) std::abort();
     std::fill_n(table, cap, kNoIndex);
     c.block_entity_index = table;
@@ -644,7 +691,7 @@ const BlockEntityRef* Dimension::block_entity(i32 x, i32 y, i32 z) const {
     }
     if (UNLIKELY(!c->block_entity_index)) index_build(const_cast<Chunk&>(*c));  // (a cache: the chunk is no other for it)
     for (u32 slot = index_hash(xz, y) & c->block_entity_index_mask;; slot = (slot + 1) & c->block_entity_index_mask) {
-        const u16 at = c->block_entity_index[slot];
+        const u32 at = c->block_entity_index[slot];
         if (at == kNoIndex) return nullptr;
         if (c->block_entities[at].xz == xz && c->block_entities[at].y == y) return &c->block_entities[at];
     }
@@ -655,7 +702,6 @@ void Dimension::add_block_entity(i32 x, i32 y, i32 z, u32 type, u32 data) {
     DCHECK(c && !block_entity(x, y, z));
     if (c->block_entity_count == c->block_entity_cap) {  // amortized: a chunk's list only grows by placing blocks
         const u32 cap = c->block_entity_cap ? c->block_entity_cap * 2u : 4u;
-        if (cap > 0xFFFF) std::abort();  // 65 536 block entities in one chunk: there are 98 304 blocks
         auto* grown = static_cast<BlockEntityRef*>(std::realloc(c->block_entities, cap * sizeof(BlockEntityRef)));
         if (UNLIKELY(!grown)) std::abort();
         c->block_entities = grown;
@@ -665,7 +711,7 @@ void Dimension::add_block_entity(i32 x, i32 y, i32 z, u32 type, u32 data) {
             for (u32 i = c->block_entity_cap; i < cap; ++i) tags[i] = {};
             c->block_entity_tags = tags;
         }
-        c->block_entity_cap = static_cast<u16>(cap);
+        c->block_entity_cap = cap;
     }
     if (c->block_entity_tags) c->block_entity_tags[c->block_entity_count] = {};
     c->block_entities[c->block_entity_count++] = {static_cast<u8>((x & 15) << 4 | (z & 15)), static_cast<u8>(type),
@@ -685,13 +731,14 @@ bool Dimension::remove_block_entity(i32 x, i32 y, i32 z, u32& data) {
     const BlockEntityRef* found = block_entity(x, y, z);
     if (!found) return false;
     data = found->data;
-    const usize at = static_cast<usize>(found - c->block_entities);
-    index_drop(*c);  // (the last entry takes the place of the one that goes)
-    c->block_entities[at] = c->block_entities[--c->block_entity_count];
+    const u32 at = static_cast<u32>(found - c->block_entities), last = c->block_entity_count - 1;
+    if (c->block_entity_index) index_remove(*c, at, last);
+    c->block_entities[at] = c->block_entities[last];  // the last entry takes the place of the one that goes
+    c->block_entity_count = last;
     if (c->block_entity_tags) {
         std::free(c->block_entity_tags[at].bytes);
-        c->block_entity_tags[at] = c->block_entity_tags[c->block_entity_count];
-        c->block_entity_tags[c->block_entity_count] = {};
+        c->block_entity_tags[at] = c->block_entity_tags[last];
+        c->block_entity_tags[last] = {};
     }
     c->dirty = true;
     invalidate(*c);
@@ -710,10 +757,19 @@ void Dimension::free_block_entities(Chunk& c) {
     c.block_entities = nullptr;
 }
 
+// A client reads what it is told of a block entity as one tag: in a chunk's packet under NbtAccounter.defaultQuota - two
+// mebibytes, of what the tag weighs as Java's objects (OPTIONAL_COMPOUND_TAG) -, in block_entity_data without that
+// (TRUSTED_COMPOUND_TAG), and either way no more than 512 compounds and lists deep. Beyond that it throws, and its connection is
+// closed - of everyone who comes near, for as long as the block stands. So of a block entity whose tag is like that (a banner of
+// ten thousand patterns, a shelf with a stack whose own data are nested as deep as they may be) a client is told nothing but that
+// it is there: a compound with nothing in it, which it draws as a new one. (Vanilla sends it all the same.)
 void Dimension::set_block_entity_tag(i32 x, i32 y, i32 z, std::span<const u8> tag) {
     Chunk* c = map_.find(x >> 4, z >> 4);
     const BlockEntityRef* found = block_entity(x, y, z);
     if (!found) return;
+    static constexpr u8 kNothing[] = {nbt::kCompound, nbt::kEnd};
+    thread_local nbt::Doc read;
+    if (!tag.empty() && UNLIKELY(read.parse(tag, nbt::Form::kNameless, nbt::kUntrusted) != nbt::Error::kNone)) tag = kNothing;
     if (!c->block_entity_tags) {
         if (tag.empty()) return;
         c->block_entity_tags = static_cast<BlockEntityTag*>(std::calloc(c->block_entity_cap, sizeof(BlockEntityTag)));
@@ -721,7 +777,7 @@ void Dimension::set_block_entity_tag(i32 x, i32 y, i32 z, std::span<const u8> ta
     }
     BlockEntityTag& t = c->block_entity_tags[found - c->block_entities];
     std::free(t.bytes);
-    t = {};
+    t = {nullptr, 0, t.debt, acting_, true};
     if (!tag.empty()) {
         t.bytes = static_cast<u8*>(std::malloc(tag.size()));
         if (UNLIKELY(!t.bytes)) std::abort();
@@ -737,6 +793,15 @@ std::span<const u8> Dimension::block_entity_tag(i32 x, i32 y, i32 z) const {
     if (!found || !c->block_entity_tags) return {};
     const BlockEntityTag& t = c->block_entity_tags[found - c->block_entities];
     return {t.bytes, t.len};
+}
+
+BlockEntityTag* Dimension::shown_tag(i32 x, i32 y, i32 z) {
+    const Chunk* c = map_.find(x >> 4, z >> 4);
+    if (!c || !c->block_entity_tags) return nullptr;
+    const BlockEntityRef* found = block_entity(x, y, z);
+    if (!found) return nullptr;
+    BlockEntityTag& t = c->block_entity_tags[found - c->block_entities];
+    return t.len != 0 ? &t : nullptr;
 }
 
 // ---------------------------------------------------------------------------- per tick

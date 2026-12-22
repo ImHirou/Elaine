@@ -534,6 +534,7 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.maps_carried.as_of);
     move(p.command_spam_tick);
     move(p.chat_spam_tick);
+    move(p.loud_tick);
     move(p.take_sound_tick);
     move(p.saved_tick);
     for (Player::Stabbed& s : p.stabbed) s.at = s.at - c.time + time_;

@@ -13,6 +13,7 @@
 // BlockInfo::flags placement kind, see tools/mcgen/gen.py placement_kind), so the world never holds
 // a block whose reaction to being clicked, updated or broken we would have to invent.
 #include <cmath>
+#include <utility>
 
 #include "base/log.hpp"
 #include "item/codec.hpp"
@@ -937,6 +938,92 @@ void Game::pick_item(u32 pi, const ItemStack& stack) {
 
 // ---------------------------------------------------------------------------- broadcast
 
+// ChunkHolder.broadcastBlockEntityIfNeeded: what the block entity at a block shows, if it shows something (a sign's text),
+// into scratch_, for those in viewers_ - or it is owed them, and told once they have been told of the blocks (settle_debts).
+void Game::tell_block_entity(BlockPos at) {
+    cb::BlockEntityData shows;
+    if (!block_entity_shows(at, shows)) return;
+    world::BlockEntityTag& t = *world_.shown_tag(at.x, at.y, at.z);
+    entity::Purses& purses = tracker_.purses();
+    const bool owed = t.debt != 0 && purses.find(t.debt - 1, pack_block_pos(at.x, at.y, at.z), entity::Purses::kTag);
+    if (LIKELY(!owed && t.len <= entity::Tracker::kHeavyBytes) &&
+        LIKELY(purses.pay(tracker_.purse_of(t.by, at.x >> 4, at.z >> 4, false), entity::Purses::copies(t.len, viewers_.size()))))
+        return write_shown(shows);
+    owe_tag(t, at);
+}
+
+// ...as a packet, onto scratch_. (Noise of more than a frame holds: a block entity that shows nothing.)
+void Game::write_shown(const cb::BlockEntityData& shows) {
+    static constexpr u8 kNothing[] = {nbt::kCompound, nbt::kEnd};
+    if (LIKELY(try_write_packet(scratch_, s_.compression_threshold, shows))) return;
+    write_packet(scratch_, s_.compression_threshold, cb::BlockEntityData{shows.x, shows.y, shows.z, shows.type, kNothing});
+}
+
+// The tag of a block entity is owed: to everyone who sees it, or to one (its seat).
+void Game::owe_tag(world::BlockEntityTag& t, BlockPos at, u32 seat) {
+    entity::Purses& purses = tracker_.purses();
+    const i32 cx = at.x >> 4, cz = at.z >> 4;
+    const u32 payer = tracker_.purse_of(t.by, cx, cz, t.len > entity::Tracker::kHeavyBytes);
+    t.debt =
+        1 + purses.owe(t.debt - 1,
+                       {pack_block_pos(at.x, at.y, at.z), entity::Purses::kTag, t.len, payer, purses.ground(cx, cz, true)}, seat);
+}
+
+// What found no room in the packet of a chunk that a player has just been sent (world::TagCut) comes behind it, each tag in a
+// packet of its own: the sign it drew blank is written on by and by.
+void Game::owe_cut_tags(u32 pi, world::Chunk& c) {
+    world::TagCut cut = c.frame_cut;
+    for (u32 i = 0; i < c.block_entity_count; ++i) {
+        const world::BlockEntityRef& be = c.block_entities[i];
+        world::BlockEntityTag& t = c.block_entity_tags[i];
+        if (t.len <= 2 || cut.takes(t.len) || be.type == gen::block_entity_type::kPiston) continue;
+        owe_tag(t, {c.x * 16 + (be.xz >> 4), be.y, c.z * 16 + (be.xz & 15)}, ents_.slot[pi]);
+    }
+}
+
+// The block entity at a block is about to go: nobody is owed what it showed any more.
+void Game::tag_goes(BlockPos at) {
+    const world::BlockEntityTag* t = world_.shown_tag(at.x, at.y, at.z);
+    if (LIKELY(!t || t->debt == 0)) return;
+    entity::Purses& purses = tracker_.purses();
+    if (purses.find(t->debt - 1, pack_block_pos(at.x, at.y, at.z), entity::Purses::kTag)) purses.forgive(t->debt - 1);
+}
+
+i64 Game::tell_owed_tag(entity::Purses::Debt& d, i64 most) {
+    const BlockPos at = unpack_block_pos(d.what);
+    world::BlockEntityTag* const t = world_.shown_tag(at.x, at.y, at.z);
+    viewers_.clear();
+    // (Its chunk may have left and come back meanwhile: then this is owed nobody.)
+    if (t && t->debt != 0 && tracker_.purses().find(t->debt - 1, d.what, d.part) == &d) {
+        find_viewers(at.x >> 4, at.z >> 4, false);
+        std::erase_if(viewers_, [&](u32 pi) { return !d.owes(ents_.slot[pi]); });
+    }
+    if (viewers_.empty()) {  // (who comes later has it in the chunk's packet)
+        d.done = true;
+        return 0;
+    }
+    if (std::exchange(t->changed, false)) d.framed.clear();
+    i64 spent = 0;
+    std::span<const u8> packets(d.framed);
+    if (packets.empty()) {
+        scratch_.clear();
+        if (cb::BlockEntityData shows; block_entity_shows(at, shows)) write_shown(shows);
+        packets = {scratch_.data, scratch_.len};
+        spent = static_cast<i64>(entity::Purses::framing(t->len));
+    }
+    return spent + tracker_.purses().hand_out(d, viewers_, ents_.slot, packets, most - spent, out_.data());
+}
+
+// What is owed of names, stacks and block entities is told, as far as whoever has to pay for it and this tick go
+// (entity/purses.hpp): behind the blocks that changed, and once more at the end of the loop, of what came since.
+void Game::settle_debts() {
+    entity::Purses& purses = tracker_.purses();
+    if (LIKELY(!purses.waiting())) return;
+    purses.settle([&](entity::Purses::Debt& d, i64 most) {
+        return d.part == entity::Purses::kTag ? tell_owed_tag(d, most) : tracker_.tell_owed(d, most, out_.data());
+    });
+}
+
 // ChunkHolder.broadcastChanges for every changed chunk. Each packet is serialized once and copied
 // to its readers. (The block-change acknowledgements follow in tick_players.)
 void Game::broadcast_changes() {
@@ -972,12 +1059,10 @@ void Game::broadcast_changes() {
                 const auto state_at = [&](u16 pos) {  // pos = x<<8 | z<<4 | y
                     return sec.get(world::Section::index(pos >> 8, pos & 15u, (pos >> 4) & 15u));
                 };
-                // ChunkHolder.broadcastBlockEntityIfNeeded: behind a block's update, what its block
-                // entity shows - of those that show something (a sign's text).
+                // Behind a block's update, what its block entity shows.
                 const auto block_entity_data = [&](u16 pos) {
-                    if (LIKELY(!c->block_entity_tags)) return;
-                    const BlockPos at{c->x * 16 + (pos >> 8), sy * 16 + (pos & 15), c->z * 16 + ((pos >> 4) & 15)};
-                    if (cb::BlockEntityData shows; block_entity_shows(at, shows)) write_packet(scratch_, threshold, shows);
+                    if (UNLIKELY(c->block_entity_tags != nullptr))
+                        tell_block_entity({c->x * 16 + (pos >> 8), sy * 16 + (pos & 15), c->z * 16 + ((pos >> 4) & 15)});
                 };
                 if (k - j == 1) {
                     const u16 pos = changes[j].pos;

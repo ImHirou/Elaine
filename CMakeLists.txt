@@ -400,6 +400,7 @@ add_library(core STATIC
   src/server/entities/effects.cpp
   src/server/items/loot.cpp
   src/entity/store.cpp
+  src/entity/purses.cpp
   src/entity/tracker.cpp
   src/server/login/prelogin.cpp
   src/server/blocks/block_entity.cpp
@@ -509,6 +510,7 @@ if(MC_TESTS)
       tests/unit/goat_test.cpp
       tests/unit/light_test.cpp
       tests/unit/entity_test.cpp
+      tests/unit/purses_test.cpp
       tests/unit/identity_test.cpp
       tests/unit/attributes_test.cpp
       tests/unit/damage_test.cpp

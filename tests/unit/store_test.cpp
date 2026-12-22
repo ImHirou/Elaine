@@ -14,6 +14,7 @@
 
 #include "base/clock.hpp"
 #include "base/workers.hpp"
+#include "block_entity_tags.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt_bytes.hpp"
 #include "proto/frame.hpp"
@@ -642,6 +643,98 @@ TEST(Persistence, RequestedChunksAreLitAndTickAsTheirNeighboursArrive) {
         EXPECT_TRUE(dim.frame_if_ready(c).empty());  // it changed: the frame is stale, another is on its way
         dim.update_light();
         dim.end_tick();
+    }
+}
+
+namespace {
+// The chunks of a square of radius 2, there with the last of these ticks: the one in the middle ticks.
+Chunk& middle_chunk(Dimension& dim, u32 threads) {
+    for (i32 x = -2; x <= 2; ++x)
+        for (i32 z = -2; z <= 2; ++z) dim.request(x, z);
+    for (u64 tick = 0; dim.chunk_count() < 25 && tick < 100000; ++tick) {
+        dim.pump(tick);
+        dim.ready().clear();
+        if (threads) std::this_thread::yield();
+    }
+    Chunk* c = dim.find(0, 0);
+    EXPECT_TRUE(c && c->ticking);
+    return *c;
+}
+}  // namespace
+
+// A chunk in which something changes with every tick - a redstone clock, somebody who builds: what a worker made of the
+// last tick's is stale by the end of this one, however fast it was. Who comes there is sent it all the same.
+TEST(Persistence, AChunkThatChangesWithEveryTickIsSentAllTheSame) {
+    for (const u32 threads : {0u, 2u}) {
+        TempDir dir;
+        Hills gen;
+        base::Workers workers(threads);
+        Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256, &workers, dir.path, false);
+        Chunk& c = middle_chunk(dim, threads);
+        u64 tick = 1000;
+        const auto ask = [&](bool due) {  // a tick of the game's: what the workers have done, a change, who waits for the chunk
+            dim.pump(++tick);
+            EXPECT_TRUE(dim.set_block(3, 60, 3, static_cast<BlockState>(tick % 2 ? blk::kGlass : blk::kStone)));
+            dim.update_light();
+            const std::span<const u8> f = dim.frame_if_ready(c, due);
+            const std::vector<u8> got(f.begin(), f.end());
+            dim.end_tick();
+            return got;
+        };
+        // It is not made on this thread for one whose turn to have it has not come.
+        for (int i = 0; i < 10; ++i) EXPECT_TRUE(ask(false).empty());
+        for (int round = 0; round < 3; ++round) {
+            std::vector<u8> got;
+            u32 asked = 0;
+            while (got.empty() && asked < 50) got = ask(true), ++asked;
+            EXPECT_LE(asked, Dimension::kFrameTries + 1);
+            EXPECT_EQ(block_in(got, 256, 3, 60, 3), tick % 2 ? blk::kGlass : blk::kStone);  // and as it is now
+            EXPECT_FALSE(c.frame_cut.any());
+        }
+        // With nearly three megabytes of tags beside the clock there is no time to find out that a frame would hold them all:
+        // some are left out, and the chunk says so - until it rests, and a worker has the time.
+        add_tagged(dim, 0, 300, 9000);
+        std::vector<u8> got;
+        for (u32 asked = 0; got.empty() && asked < 50; ++asked) got = ask(true);
+        ASSERT_FALSE(got.empty());
+        EXPECT_EQ(block_in(got, 256, 3, 60, 3), tick % 2 ? blk::kGlass : blk::kStone);
+        EXPECT_TRUE(c.frame_cut.any());
+        ask(false);
+        for (got.clear(); got.empty() && tick < 1000000;) {
+            dim.pump(++tick);
+            const std::span<const u8> f = dim.frame_if_ready(c);
+            got.assign(f.begin(), f.end());
+            std::this_thread::yield();
+        }
+        EXPECT_FALSE(c.frame_cut.any());
+        while (dim.pump(++tick), c.frame_job != 0) std::this_thread::yield();  // (what is still with a worker comes back)
+    }
+}
+
+// Tags of more than a frame holds: a worker comes to the same frame as the tick's own thread does.
+TEST(Persistence, AWorkerFramesWhatIsTooLongAsTheTickDoes) {
+    for (const bool noise : {false, true}) {
+        TempDir dir;
+        Hills gen;
+        base::Workers workers(2);
+        Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256, &workers, dir.path, false);
+        Dimension at_once(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256);
+        Chunk& c = middle_chunk(dim, 2);
+        at_once.frame(0, 0);
+        std::mt19937 one(9), other(9);
+        add_tagged(dim, 0, 300, 9000, noise ? &one : nullptr);
+        add_tagged(at_once, 0, 300, 9000, noise ? &other : nullptr);
+        std::vector<u8> by_worker;
+        for (u64 tick = 1000; by_worker.empty() && tick < 1000000; ++tick) {
+            const std::span<const u8> f = dim.frame_if_ready(c);
+            by_worker.assign(f.begin(), f.end());
+            dim.pump(tick);
+            std::this_thread::yield();
+        }
+        ASSERT_FALSE(by_worker.empty());
+        EXPECT_TRUE(frame_of(at_once, 0, 0) == by_worker);
+        EXPECT_EQ(by_worker.size() > 2000000u, noise);
+        for (const TagCut& cut : {c.frame_cut, at_once.find(0, 0)->frame_cut}) EXPECT_EQ(cut.any(), noise);
     }
 }
 

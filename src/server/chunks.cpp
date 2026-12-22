@@ -44,6 +44,12 @@ constexpr u64 kAdoptBudgetNs = 10 * base::kNsPerMs;
 // PlayerChunkSender
 constexpr float kMinChunksPerTick = 0.01f, kMaxChunksPerTick = 64.0f;
 constexpr i32 kMaxUnacknowledgedBatches = 10;
+// What a batch may come to in bytes: the rest of it waits a tick. No rule of vanilla's: its batches are counted in chunks, and
+// a chunk may be two megabytes of what was written on its signs - 64 of them a tenth of a gigabyte for one player in one tick, as
+// often as it steps over a border. It is this thread that enciphers them, and what one player alone is sent goes through the
+// cipher at a quarter of its speed (docs/architecture.md, "AES-CFB8"): so much of it takes 25 ms. Sixty-four chunks of 32 KiB
+// each are within it, which is more than ground deflates to as a rule, and it is 40 MiB a second.
+constexpr usize kMaxBatchBytes = 2u << 20;
 // While more than this waits to be sent to a player, no further batch goes. Vanilla has no such rule: for a client that
 // takes little or nothing ten batches wait in its connection, up to 640 chunks. No line is slower for it: one that takes
 // more than this in a tick (170 megabits a second) has nothing waiting when the next batch comes, and any other has this
@@ -327,17 +333,21 @@ void Game::send_chunks() {
         base::ByteBuf& o = out(pi);
         const i32 threshold = players_[pi].threshold;
         u32 sent = 0;
+        usize bytes = 0;
         bool hold = false;
         for (usize k = 0; k < look; ++k) {
             const Nearest& at = nearest_[k];
             world::Chunk* c = world_.find(at.x, at.z);
             if (!c || !c->ticking) continue;  // getChunkToSend: null - it stays pending
-            const std::span<const u8> frame = world_.frame_if_ready(*c);
-            if (k == 0 && own_pending && frame.empty()) hold = true;  // the nearest is the player's own: wait for it
+            const std::span<const u8> frame = world_.frame_if_ready(*c, k < batch && !hold);
+            if (k == 0 && own_pending && !c->frame_valid) hold = true;  // the nearest is the player's own: wait for it
             if (hold || k >= batch || frame.empty()) continue;
+            if (sent != 0 && bytes + frame.size() > kMaxBatchBytes) break;
             if (sent == 0) write_packet(o, threshold, cb::ChunkBatchStart{});
             o.append(frame.data(), frame.size());  // one cached frame per chunk, whoever asks
+            if (UNLIKELY(c->frame_cut.any())) owe_cut_tags(pi, *c);
             ++sent;
+            bytes += frame.size();
             const u32 i = static_cast<u32>(at.z - cs.z0) * cs.side + static_cast<u32>(at.x - cs.x0);
             cs.bits[i >> 6] &= ~(1ull << (i & 63));
         }
