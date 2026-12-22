@@ -15587,6 +15587,18 @@ def an_eye_of_ender_shows_the_way(srv: Server):
     broken, whole = [e for e in a.level_events if e[0] == 2003], items_of(a, "kEnderEye")
     assert not of_type(a, "kEyeOfEnder") and len(broken) + len(whole) == 60 and 0 < len(broken) < len(whole), (len(broken), len(whole))
     assert all(e.data[D_ITEM][1] == plain("kEnderEye") for e in whole)
+    run_command(a, "kill @e[type=item]")
+
+    # ---- whoever listens is told of one as it is thrown, where it begins (EnderEyeItem.use) - and of nothing as it flies: it is no
+    # Projectile, whose first tick says so.
+    told = events_told(a)
+    setblock(a, (over[0] + 2, over[1] - 2, over[2]), "sculk_sensor")
+    told()
+    click_up()
+    until(a, lambda _: of_type(a, "kEyeOfEnder"))
+    step_game(a, 5)
+    said = told("ProjectileShoot", "ProjectileLand")
+    assert said == [("ProjectileShoot", tuple(math.floor(v) for v in middle))], (said, middle)
 
 
 @test(heavy=True)
@@ -28020,20 +28032,26 @@ def sculk_sensor(power: int = 0, phase: int = 0) -> int:
     return mc.BLOCK["kSculkSensor"] + 6 * power + 2 * phase
 
 
+def events_told(a: Client):
+    """An operator who is told, from here on, of every game event that somebody is near enough to hear (and of nothing else that is
+    asked for so). What she was told since she was last asked - each event with its block -, or what of it is of `kinds`."""
+    a.send("debug_subscription_request", mc.debug_subscription_request("kGameEvents"))
+    settle(a)
+    names = {v: k[1:] for k, v in mc.GAME_EVENT.items()}
+
+    def told(*kinds: str) -> list:
+        out = [(names[event], tuple(math.floor(v) for v in at)) for event, at in a.game_events]
+        a.game_events.clear()
+        return [e for e in out if not kinds or e[0] in kinds]
+    return told
+
+
 def ears_start(srv: Server) -> tuple:
     """block_start in a game that stands still, with Alice told of every game event that somebody is near enough to hear. And
     `told`: what she was told since she was last asked - each event with its block."""
     a, put, hit, hold = block_start(srv)
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
-    a.send("debug_subscription_request", mc.debug_subscription_request("kGameEvents"))
-    settle(a)
-    names = {v: k[1:] for k, v in mc.GAME_EVENT.items()}
-
-    def told() -> list:
-        out = [(names[event], tuple(math.floor(v) for v in at)) for event, at in a.game_events]
-        a.game_events.clear()
-        return out
-    return a, put, hit, hold, told
+    return a, put, hit, hold, events_told(a)
 
 
 @test()
@@ -28348,22 +28366,84 @@ def bottles_a_horn_a_crystal_and_a_dragon_are_told_of(srv: Server):
     assert told() == [("EntityPlace", at)]
     run_command(a, "kill @e[type=end_crystal]")
     assert told() == [("EntityDie", at)]
-    # A dragon that hovers, high enough to leave the blocks alone: its wings are heard, again and again, and then its end.
+    # A dragon that hovers, high enough to leave the blocks alone, and then its end. One that hovers sits (DragonHoverPhase.isSitting),
+    # so its wings go a tenth of their turn a tick (flapTime + 0.1f), and are heard where their cosine comes up through -0.3 -
+    # between the seventh tenth and the eighth, which the tick after that one asks about: the ninth, and every tenth from there.
     put((8, -40, 14), "sculk_sensor")
+    run_command(a, "tick rate 400")     # (each tick is asked about for itself)
     told()
     run_command(a, "summon ender_dragon 8.5 -34 14.5")
-    step_game(a, 40)
-    said = [name for name, _ in told() if not name.startswith("Sculk")]
-    assert set(said) == {"Flap"} and 3 <= len(said) <= 10, said
+    flaps = []
+    for tick in range(1, 41):
+        step_game(a, 1)
+        said = [name for name, _ in told() if not name.startswith("Sculk")]
+        assert set(said) <= {"Flap"}, (tick, said)
+        flaps += [tick] * len(said)
+    assert flaps == [9, 19, 29, 39], flaps
+    run_command(a, "tick rate 20")
     run_command(a, "kill @e[type=ender_dragon]")
     assert [name for name, _ in told()] == ["EntityDie"]
+
+
+@test()
+def what_flies_at_a_dragon_is_told_to_have_hit_it(srv: Server):
+    """Projectile.onHit: PROJECTILE_LAND, where it hit and behind what it did there - of a dragon too, which is hit where its parts
+    are, and by a road of its own here (Game::hurt_part). A snowball, an arrow, a shulker's bullet and a blaze's fireball, each let
+    fall on the back of one that hovers: shot as it sets out, and landed on it, three blocks over its feet."""
+    a, put, hit, hold, told = ears_start(srv)
+    run_command(a, "difficulty easy")       # (in peace no bullet flies)
+    put((12, -28, 14), "sculk_sensor")      # (over its wing, out of the way of what is broken by its head, its neck and its body)
+    run_command(a, "summon ender_dragon 8.5 -34 14.5")
+    step_game(a, 2)                         # (its parts are where it is from its first tick on; it stays there, but for half a block)
+    for what in ("snowball", "arrow", "shulker_bullet", "small_fireball"):
+        told()
+        run_command(a, f"summon {what} 8.5 -28.2 14.5 {{Motion:[0.0d,-0.5d,0.0d]}}")
+        step_game(a, 8)
+        said = told("ProjectileShoot", "ProjectileLand")
+        assert said == [("ProjectileShoot", (8, -29, 14)), ("ProjectileLand", (8, -31, 14))], (what, said)
+
+
+@test()
+def what_is_thrown_bursts_and_strikes_is_told_of(srv: Server):
+    """What flies says that it was shot in the first tick that Projectile.tick has of it, and lands behind what its class makes of the hit:
+    a trident in the ground; a wind charge, which has burst by then, a quarter of a block over it (AbstractWindCharge.onHitBlock); a
+    ghast's fireball, which blows up behind it (LargeFireball.onHit). A rocket goes off (FireworkRocketEntity.explode: EXPLODE, with
+    no star in it too) and lands nowhere. A bolt strikes once, in its first tick, however often it is seen again."""
+    a, put, hit, hold, told = ears_start(srv)
+    run_command(a, "gamerule minecraft:fire_spread_radius_around_player 0")     # (the bolt lights nothing)
+    put((8, -60, 14), "sculk_sensor")
+    kinds = ("ProjectileShoot", "ProjectileLand", "Explode", "LightningStrike")
+
+    def comes_of(line: str, ticks: int) -> list:
+        told()
+        assert run_command(a, "summon " + line)["said"][0]["translate"] == "commands.summon.success", line
+        step_game(a, ticks)
+        return told(*kinds)
+    down, over, ground, on_it = "Motion:[0.0d,-0.5d,0.0d]", (10, -58, 14), (10, -61, 14), (10, -60, 14)
+    said = comes_of(f"trident 10.5 -57 14.5 {{{down}}}", 12)
+    assert said == [("ProjectileShoot", over), ("ProjectileLand", ground)], said
+    assert len(of_type(a, "kTrident")) == 1
+    step_game(a, 10)
+    assert not told(*kinds), "it lies there"
+    run_command(a, "kill @e[type=trident]")
+    said = comes_of(f"wind_charge 10.5 -57 14.5 {{{down},acceleration_power:0d}}", 12)
+    assert said == [("ProjectileShoot", over), ("Explode", on_it), ("ProjectileLand", ground)], said
+    # (It blows up where it is, on the ground: a hair over it or under.)
+    said = comes_of(f"fireball 10.5 -57 14.5 {{{down},acceleration_power:0d,ExplosionPower:0b}}", 12)
+    assert said[:2] == [("ProjectileShoot", over), ("ProjectileLand", ground)] and said[2:] in ([("Explode", on_it)], [("Explode", ground)]), said
+    said = comes_of("firework_rocket 10.5 -58 14.5 " + _rocket("LifeTime:3"), 8)
+    assert said == [("ProjectileShoot", over), ("Explode", over)] and not of_type(a, "kFireworkRocket"), said
+    said = comes_of("lightning_bolt 10.5 -60 14.5", 1)
+    assert said == [("LightningStrike", on_it)], said
+    step_game(a, 60)
+    assert not told(*kinds) and not of_type(a, "kLightningBolt")
 
 
 @test(gamemode="survival")
 def a_sculk_shrieker_warns_of_a_warden(srv: Server):
     """SculkShriekerBlockEntity and WardenSpawnTracker: one that a hand sets shrieks at who steps on it and nothing comes of it; one
-    that may summon warns who is about, once in ten seconds. The dark comes with each. The fourth warning is answered as where a
-    warden has no room: it is heard, and none comes (Game::summon_warden makes none before it has a mind). Nobody is warned in
+    that may summon warns who is about, once in ten seconds. The dark comes with each. The fourth warning is answered as where no
+    warden came of it: it is heard, and there is none (Game::summon_warden makes none before it has a mind). Nobody is warned in
     peace, nor where the rule says that no warden comes, nor with one about; and what no player is behind it does not hear."""
     a, b, ida, idb = hurt_start(srv)
     B, S, dark = mc.BLOCK, mc.SOUND, mc.EFFECT["kDarkness"]
@@ -28444,6 +28524,44 @@ def a_sculk_shrieker_warns_of_a_warden(srv: Server):
     run_command(a, "summon warden 14 -60 14")
     step_on("sculk_shrieker[can_summon=true]")
     assert not shrieks() and warned("Alice")[1] == 0, a.level_events
+
+
+@test(gamemode="survival")
+def a_warden_that_finds_no_room_is_heard_at_every_try(srv: Server):
+    """SpawnUtil.trySpawnMob: twenty tries for the fourth warning, five blocks about and six up and down, each at a block with a whole top.
+    A warden is made at each, and heard (Warden.finalizeSpawn: WARDEN_AGITATED), before it is asked whether it has room
+    (checkSpawnObstruction). So where a roof is two blocks over the floor it is heard at every one of them, and then what answers
+    where none came; where nothing has a whole top nobody tries. In the open vanilla has a warden: here is none before it has a
+    mind, and none is heard to come up either."""
+    a, b, ida, idb = hurt_start(srv)
+    S, HOSTILE = mc.SOUND, 5
+    agitated, answer = S["kEntityWardenAgitated"], S["kEntityWardenListeningAngry"]
+    at = (8, -60, 20)       # (the two stand more than six blocks from it: in nobody's way)
+    for line in ("tick freeze", "difficulty easy", "gamerule spawn_mobs false"):
+        assert run_command(a, line)["said"], line
+
+    def broken() -> list:
+        """What is heard of a warden as one that shrieks, and has warned four times, is broken: it answers at once."""
+        setblock(a, at, "sculk_shrieker[can_summon=true,shrieking=true]{warning_level:4}")
+        a.sounds.clear()
+        setblock(a, at, "air destroy")
+        assert not of_type(a, "kWarden")
+        return [s for s in a.sounds if s[0] in (agitated, answer)]
+    heard = broken()
+    assert [s[0] for s in heard] == [answer], heard
+    # Slabs: no block about has a whole top with nothing on it.
+    run_command(a, "fill 3 -60 15 13 -60 25 smooth_stone_slab keep")
+    heard = broken()
+    assert [s[0] for s in heard] == [answer], heard
+    run_command(a, "fill 3 -60 15 13 -60 25 air replace smooth_stone_slab")
+    # A floor over all of it, the shrieker too, and a roof two blocks above that, as high as is looked: a warden is 2.9 high.
+    run_command(a, "fill 2 -58 14 14 -58 26 stone")
+    run_command(a, "fill 2 -55 14 14 -54 26 stone")
+    heard = broken()
+    assert [s[0] for s in heard] == [agitated] * 20 + [answer], heard
+    for _, source, (x, y, z), volume, pitch in heard[:-1]:
+        assert (source, y, volume, pitch) == (HOSTILE, -57.0, 5.0, 1.0) and x % 1 == z % 1 == 0.5, heard
+        assert abs(math.floor(x) - at[0]) <= 5 and abs(math.floor(z) - at[2]) <= 5, heard
 
 
 @test()
@@ -43896,6 +44014,69 @@ def a_creaking_feels_no_blow_while_its_heart_stands(srv: Server):
     run_command(a, "damage @e[tag=c,limit=1] 5 minecraft:out_of_world")
     assert e.data[D_HEALTH][1] == 0.0, e.data
     assert _until(a, lambda: e.id not in a.entities, 21) is not None
+
+
+@test()
+def a_creaking_and_its_heart_are_told_of(srv: Server):
+    """The game events of both: ENTITY_PLACE of one that a heart has made (CreakingHeartBlockEntity.spawnProtector); ENTITY_ACTION of one that
+    begins to be after somebody (Creaking.activate) and lets go of them (deactivate), that stops and that goes on (aiStep), and that is
+    hit while its heart stands (hurtServer); BLOCK_PLACE of each clump of resin that comes of that (creakingHurt)."""
+    a = brain_start(srv)
+    told = events_told(a)
+    x, y, z = SPAWN
+    heart_stands(a)
+    # (A sensor within six blocks of wherever about its heart one may be put, and of all that follows.)
+    for dx in (-12, -4, 4, 12):
+        for dz in (-12, -4, 4, 12):
+            setblock(a, (HEART[0] + dx, -60, HEART[2] + dz), "sculk_sensor")
+    told()
+    one = heart_makes(a)
+    said = told("EntityPlace")
+    assert said == [("EntityPlace", tuple(math.floor(v) for v in one.spawned[0]))], (said, one.spawned)
+    run_command(a, "kill @e[type=creaking]")
+    setblock(a, HEART, "air")
+    assert _until(a, lambda: not of_type(a, "kCreaking"), 50) is not None
+
+    # ---- looked at: it is after her, and stands still for it, in one tick.
+    look(a, -90.0, 0.0)
+    e = _mob(a, "kCreaking", f'summon creaking {x + 8} {y} {z} {{OnGround:1b,Tags:["c"],{NO_SPEED}}}')
+    step_game(a, 25)
+    change_mode(a, "gamemode survival")
+    look(a, -90.0, 0.0)
+    settle(a)
+    acts = ("EntityAction", tuple(math.floor(v) for v in e.pos))
+    assert _shows(e) == (True, False, False) and not told("EntityAction"), e.data
+    assert _until(a, lambda: _shows(e) == (False, True, False), 22) is not None, e.data
+    said = told("EntityAction")
+    assert said == [acts, acts], said
+    step_game(a, 5)
+    assert not told("EntityAction")
+    # She looks away: it may move. She is given everything: it lets her be.
+    look(a, 90.0, 0.0)
+    settle(a)
+    step_game(a, 1)
+    said = told("EntityAction")
+    assert _shows(e) == (True, True, False) and said == [acts], (e.data, said)
+    change_mode(a, "gamemode creative")
+    step_game(a, 2)
+    said = told("EntityAction")
+    assert _shows(e) == (True, False, False) and said == [acts], (e.data, said)
+    run_command(a, "kill @e[type=creaking]")
+    step_game(a, 22)
+
+    # ---- hit, with a heart: and resin on the logs, two clumps or three, each where one is.
+    e = bound_creaking(a, 10.5, 8.5)
+    step_game(a, 30)
+    change_mode(a, "gamemode survival")
+    look(a, -90.0, 0.0)
+    step_game(a, 1)
+    told()
+    del a.sounds[:]
+    a.send_together(("attack", varint(e.id)), ("punch",))
+    grown = {at for at, state in collect(a).items() if mc.BLOCK["kResinClump"] - 127 <= state < mc.BLOCK["kResinClump"]}
+    said, clumps = told("EntityAction", "BlockPlace"), _heard(a, "kBlockResinPlace")
+    assert clumps in (2, 3) and [name for name, _ in said] == ["EntityAction"] + ["BlockPlace"] * clumps, (clumps, said)
+    assert said[0][1] == (10, -60, 8) and {at for _, at in said[1:]} == grown, (said, grown)
 
 
 @test()
