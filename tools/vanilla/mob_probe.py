@@ -56,8 +56,8 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             with nobody it may attack, with a player it may (it fights, and lets be one that is given everything),
             beside a creeper and a cow, a baby, and one that was hit. The name a debug screen shows of an entity is
             made of its UUID: the recording says whether that is the name it was told.
-  camel     a camel (and a camel husk, for its body): what its Brain and its tag hold with nobody about; one that has just
-            lain down and is led (when it gets up, when it goes, and the way, tick by tick), the same under a ceiling;
+  camel     a camel (and a camel husk, for its body): what its Brain and its tag hold with nobody about; one that has lain
+            down and is led (when it gets up, when it goes, and the way, tick by tick), the same under a ceiling;
             twelve that have stood for nearly twenty seconds (none lies down sooner, some do then); one that lies hurt, in
             water, in fire; what a hand does with a cactus and with nothing - whole, hurt, in love, young, grazing -; two
             in love, one of them hurt, then whole; for how long one that grazes wants nothing; a fall and a push, tick by
@@ -627,9 +627,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out = {"name": sc["name"], "mob": "minecraft:" + sc["mob"], "lure": [gx + 0.5, float(gy), gz + 0.5], "id": None, "states": [],
                "blocks": []}
         # What thinks with a Brain is tempted when its sensor has its turn, and may stroll before that: it stands, its speed
-        # nought, until it has the path to B. (And, a camel, on its feet since now: it does not lie down in the next 400.)
+        # nought, until it has the path to B. (And, a camel, on its feet for the fifty-two ticks that getting up takes: it may
+        # go at once - before that it holds still, whatever its speed -, and does not lie down in the next 348.)
         follows = mob.get("follows")
-        stands = "" if not follows else ',OnGround:1b,LastPoseTick:%dL,attributes:[{id:"minecraft:movement_speed",base:0d}]' % game_time()
+        stands = "" if not follows else (',OnGround:1b,LastPoseTick:%dL,attributes:[{id:"minecraft:movement_speed",base:0d}]'
+                                         % (game_time() - 52))
         for _ in range(8):      # (an id is the next one, or a slot that was free: until it is even)
             known = set(a.mobs)
             summoned[0] += 1
@@ -649,15 +651,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             return out
         out["id"] = made[0]
         if follows:
+            # (It looks at B - its pitch is recorded - only once the sensor that tells whom it sees has had its first turn too,
+            # which is drawn as the other's is: EntityTracker.isVisibleBy. Until then LookAtTargetSink ends as it begins.)
             for _ in range(45):
                 lock.run(1)
                 a.absorb()
                 path = a.values.get((made[0], PATHS))
-                told = a.values.get((made[0], BRAINS)) or {}
-                if path and tuple(path["target"]) == (gx, gy, gz) and any(follows in line for line in told.get("behaviors", [])):
+                runs = " ".join((a.values.get((made[0], BRAINS)) or {}).get("behaviors", []))
+                if path and tuple(path["target"]) == (gx, gy, gz) and follows in runs and "LookAtTargetSink" in runs:
                     break
             else:
-                print(f"{sc['name']}: it never had the way to who leads it")
+                print(f"{sc['name']}: it never had the way to who leads it, or never looked there")
                 return out
             lock.run(5)
             lock.console(f"attribute @e[tag={tag},limit=1] minecraft:movement_speed base reset")
@@ -4212,10 +4216,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                     return tick
             return None
 
-        def path_of(tag: str, ticks: int) -> dict:
-            """Where it is and how fast, tick by tick."""
+        def path_of(tag: str, ticks: int, since: int = 0) -> dict:
+            """Where it is and how fast, tick by tick - the first the one after `since`."""
             facts = {}
-            for tick in range(1, ticks + 1):
+            for tick in range(since + 1, since + ticks + 1):
                 lock.run(1)
                 st = asked(tag)
                 facts[f"tick {tick}"] = st and (tuple(st["pos"]), tuple(st["vel"]), st["rot"][0], st["ground"])
@@ -4253,16 +4257,23 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         made = new_of("kCamel", known)
         out.append(("a camel without a tag", {"made": len(made), "posed": [posed(eid) for eid in made],
                                               "flags": [a.data.get(eid, {}).get(FLAGS) for eid in made]}))
-        # ---- one that has just lain down, and what it eats at the other end: when it gets up, when it goes, and the way
-        # it comes, tick by tick (nothing of it is drawn: it is tempted long before it may get up)
+        # ---- one that lies, and what it eats at the other end: when it gets up, when it goes, and the way it comes, tick
+        # by tick. Drawn is the tick it sees the food in, one of the first nineteen (Sensor.randomlyDelayStart: nextInt(20)),
+        # and it has lain for fifteen so that nothing of what is compared hangs on that. It has its way by the twentieth,
+        # before it may get up (the twenty-fifth: forty after it lay down). A navigation asks, a hundred and one ticks after
+        # it was given a way, whether the mob has come a block and a quarter from there (PathNavigation.doStuckDetection:
+        # speed 0.225, squared, by twenty-five) - and it has, whenever that is: it goes from the seventy-seventh on, and has
+        # come 2.7 blocks by the hundred and third. (One that lay down with the step would have come 1.1 or 1.2 of them if
+        # it saw the food in the first tick or the second: given up, and begun again after a draw of up to forty ticks.)
+        # And MoveToTargetSink gives up after a hundred and fifty at the least: the last tick compared is the 145th.
         begin(GOAL)
         b.give(36, "kCactus")
         lock.sync()
-        eid, tag = lying("", 0)
+        eid, tag = lying("", 15)
         facts = {"at first": posed(eid)}
         facts["gets up in"] = wait(lambda: not posed(eid)[0], 70)
         facts["then"], facts["heard"], facts["follows"] = posed(eid), heard(), runs(eid, "FollowTemptation")
-        facts.update(path_of(tag, 110))
+        facts.update(path_of(tag, 120))
         out.append(("a camel that lies, and what it eats", facts))
         # ---- the same under a ceiling a block over the floor, and the ceiling gone
         begin(GOAL)
@@ -4278,7 +4289,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         facts = {"follows": runs(eid, "FollowTemptation"), "posed": posed(eid), "at": st and tuple(st["pos"]), "heard": heard()}
         lock.console(f"fill {over} minecraft:air")
         lock.sync()
-        facts["gets up within 3"] = wait(lambda: not posed(eid)[0], 3) is not None
+        facts["gets up in"] = wait(lambda: not posed(eid)[0], 5)     # (the way it has is looked for again at once, as low as it is)
         out.append(("a camel under a ceiling", facts))
         # ---- twelve on their feet for just under twenty seconds: none lies down before, some do soon after
         begin()
@@ -4305,9 +4316,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             facts = {"before": posed(eid)}
             lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:generic")
             lock.sync()
+            facts["health"] = of_tag(tag, "Health")     # (before a tick: in any it mends by a point, one time in nine hundred)
             lock.run(1)
             a.absorb()
-            facts.update({"after": posed(eid), "health": of_tag(tag, "Health"), "heard": heard()})
+            facts.update({"after": posed(eid), "heard": heard()})
             out.append((f"{name} hurt as it lies", facts))
         for kind in ("camel", "camel_husk"):
             begin()
@@ -4317,13 +4329,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             facts = {"gets up in": wait(lambda: not posed(eid)[0], 5)}
             facts.update({"posed": posed(eid), "heard": heard()})
             out.append((f"a {kind.replace('_', ' ')} that lies, and water", facts))
-        # ---- in fire: it is up, and runs
+        # ---- in fire: it is up in the tick that burns it, and panics as its sensor has its next turn (drawn)
         begin()
         eid, tag = lying(STILL, 100)
         lock.console(f"setblock {sx} {sy} {sz} minecraft:fire")
         lock.sync()
+        up = wait(lambda: not posed(eid)[0], 5)
         panics = wait(lambda: runs(eid, "CamelPanic"), 40)
-        out.append(("a camel in fire", {"panics within 40": panics is not None, "lies": posed(eid)[0],
+        out.append(("a camel in fire", {"up in": up, "panics within 40": panics is not None, "lies": posed(eid)[0],
                                         "is_panicking": [line for line in dump(eid).get("memories", []) if line.startswith("is_panicking")]}))
         lock.console(f"setblock {sx} {sy} {sz} minecraft:air")
         # ---- a hand: what it eats, whole and hurt, in love and not, young; nothing; a tag that says it grazes
@@ -4341,7 +4354,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.console(f"ride {name_b} dismount")
             lock.console("tp %s %r %d %r" % (name_b, *park))
             lock.sync()
-        # ---- two of them in love: nothing while one is hurt; whole, a young one - which stands, and has since the world began
+        # ---- two of them in love: nothing while one is hurt; whole, a young one - which stands, and has since the world began.
+        # (Both are on their feet since the step began: for fifty-two ticks they hold still, and are where they were put when
+        # love may begin. It lasts sixty ticks at the least and a hundred and nine at the most - drawn -, they come nearer by
+        # 0.036 blocks in each and are to be within three at its end: six apart they are, by the end of the second at the latest.)
         begin()
         (x1, y1, z1), (x2, _, z2) = w((5, 0, 5)), w((5, 0, 11))
         one, tag1 = camel(",OnGround:1b,InLove:600,Health:20.0f", 0, x1 + 0.5, float(y1), z1 + 0.5)
@@ -4372,18 +4388,24 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         facts["at"] = st and tuple(st["pos"])
         facts["follows within 30"] = wait(lambda: runs(eid, "FollowTemptation"), 30) is not None
         out.append(("a camel that grazes", facts))
-        # ---- a fall, and a push - standing, lying, in the air -, tick by tick
-        for name, kind, more, up in (("a camel off four blocks", "camel", "", 4), ("a young camel off four blocks", "camel", ",Age:-24000", 4),
-                                     ("a camel off eleven blocks", "camel", "", 11), ("a camel husk off eleven blocks", "camel_husk", "", 11)):
+        # ---- a fall, and a push - standing, lying, in the air -, tick by tick. Four blocks end in the eleventh tick, eleven in
+        # the nineteenth; what that did to it is read there and then (it mends by a point in one tick of nine hundred).
+        for name, kind, more, up, lands in (("a camel off four blocks", "camel", "", 4, 11),
+                                            ("a young camel off four blocks", "camel", ",Age:-24000", 4, 11),
+                                            ("a camel off eleven blocks", "camel", "", 11, 19),
+                                            ("a camel husk off eleven blocks", "camel_husk", "", 11, 19)):
             begin()
             eid, tag = camel(STILL + more, -60, y=float(sy + up), kind=kind)
-            facts = {key: value and (value[0], value[1], value[3]) for key, value in path_of(tag, 22).items()}      # (its yaw may be drawn)
-            facts.update({"health": of_tag(tag, "Health"), "heard": heard()})
+            way = path_of(tag, lands)
+            facts = {"health": of_tag(tag, "Health"), "heard": heard()}
+            way.update(path_of(tag, 3, lands))
+            facts.update({key: value and (value[0], value[1], value[3]) for key, value in way.items()})     # (its yaw may be drawn)
             out.append((name, facts))
         for kind in ("camel", "camel_husk"):
             for name, lies, up in (("standing", False, 0), ("lying", True, 0), ("lying, in the air", True, 3)):
                 begin()
-                more = f",LastPoseTick:{100 - began[0] if lies else 0}L" + ("" if up else ",OnGround:1b")
+                # (One that stands has stood for sixty ticks: it may be pushed, and does not lie down by itself for 340 yet.)
+                more = f",LastPoseTick:{100 - began[0] if lies else began[0] - 60}L" + ("" if up else ",OnGround:1b")
                 eid, tag = camel(STILL + ",Motion:[0.4d,0.0d,0.2d]" + more, y=float(sy + up), kind=kind)
                 facts = {key: value and (value[0], value[1], value[3]) for key, value in path_of(tag, 15).items()}
                 out.append((f"a {kind.replace('_', ' ')} pushed, {name}", facts))

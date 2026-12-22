@@ -24282,13 +24282,17 @@ def a_camel_lies_down_and_gets_up(srv: Server):
     assert one.data[D_LAST_POSE] == (LONG, now + 40) and [sound[0] for sound in a.sounds] == [S["kEntityCamelStand"]], (one.data, a.sounds)
     assert _does(a, one, "FollowTemptation") and _flat_distance(one, x + 7, z) == 0.0, one.pos
     assert _until(a, lambda: _flat_distance(one, x + 7, z) > 0.0, 70) == 52, one.pos
+    # (Three and a half blocks at a ninth of one a tick. Where its sensor's turn was the first tick or the second its navigation
+    # gives up once on the way - PathNavigation.doStuckDetection: it has lain for most of the hundred ticks it looks back on - and
+    # it goes on after a draw of up to forty: there are 2.8 left then, of seven.)
     step_game(a, 80)
     assert _flat_distance(one, x, z) < 3.5, one.pos
     run_command(a, "kill @e[type=camel]")
     step_game(a, 22)
 
     # Under a ceiling a block over the floor: tempted - it has somewhere to go, and there is a way for what is as low as it
-    # is now - and it stays down; the ceiling gone, it gets up.
+    # is now - and it stays down; the ceiling gone, it gets up in the next tick. (With the first of those blocks it looks
+    # for its way again, still as low as it is: PathNavigation.recomputePath, NodeEvaluator.prepare.)
     now = _game_time(a)
     bx, by, bz = math.floor(x + 7), math.floor(y), math.floor(z)
     over = f"{bx - 1} {by + 1} {bz - 1} {bx + 1} {by + 1} {bz + 1}"
@@ -24299,7 +24303,7 @@ def a_camel_lies_down_and_gets_up(srv: Server):
     assert _does(a, low, "FollowTemptation") and _memories(a, low)["walk_target"] == "Alice", _brain(a, low)
     assert _posed(low) == (SITTING, 100 - now) and _flat_distance(low, x + 7, z) == 0.0 and a.sounds == [], (low.data, low.pos, a.sounds)
     run_command(a, f"fill {over} air")
-    assert _until(a, lambda: _posed(low)[0] == STANDING, 5) is not None, (_posed(low), _brain(a, low))
+    assert _until(a, lambda: _posed(low)[0] == STANDING, 5) == 1, (_posed(low), _brain(a, low))
     assert any(sound[0] == S["kEntityCamelStand"] for sound in a.sounds), a.sounds
     hold(a, 1)
     run_command(a, "kill @e[type=camel]")
@@ -24326,8 +24330,9 @@ def a_camel_lies_down_and_gets_up(srv: Server):
 @test()
 def a_camel_is_got_up(srv: Server):
     """What hurts a camel that lies has it on its feet at once, unheard, and as if it had been for fifty-three ticks
-    (Camel.actuallyHurt, standUpInstantly) - what does not hurt it does not; and so does water. What it panics of it runs
-    from in that tick (CamelAi.CamelPanic). A camel husk has no mind here, and the same body."""
+    (Camel.actuallyHurt, standUpInstantly) - what does not hurt it does not; and so does water. From what it panics of it
+    runs (CamelAi.CamelPanic) once its sensor has had its next turn (HurtBySensor: every twenty ticks), not before. A
+    camel husk has no mind here, and the same body."""
     a = camel_start(srv)
     x, y, z = SPAWN
     S = mc.SOUND
@@ -24377,8 +24382,8 @@ def a_camel_is_got_up(srv: Server):
 def a_hand_and_a_camel(srv: Server):
     """What a camel does with its food (Camel.handleEating, #camel_food: a cactus): it mends by two points, falls in love,
     grows by ten seconds - and where none of the three is to be had it takes nothing. Who sneaks would see its
-    inventory, and feeds nobody. Any other hand would have who it is get on: here it only has it graze no more; a young
-    one does not mind it."""
+    inventory, and feeds nobody - and feeds the same camel standing up. Any other hand would have who it is get on: here
+    it only has it graze no more; a young one does not mind it."""
     a = camel_start(srv)
     x, y, z = SPAWN
     EAT = mc.SOUND["kEntityCamelEat"]
@@ -24394,24 +24399,25 @@ def a_hand_and_a_camel(srv: Server):
     assert grazes.data[D_HORSE] == baby.data[D_HORSE] == (BYTE, 16) and D_HORSE not in well.data, (grazes.data, well.data)
     change_mode(a, "gamemode survival")
     hold(a, 0)
-    run_command(a, "give @s cactus 4")
-    assert left() == "4"
+    run_command(a, "give @s cactus 5")
+    assert left() == "5"
 
-    def fed(e) -> tuple:
-        """What is left in the hand, how often one was heard to eat, whether there were hearts."""
+    def fed(e, crouched: bool = False) -> tuple:
+        """What is left in the hand, how often one was heard to eat, whether there were hearts. (Whether who clicks crouches is in
+        the click: "player.setShiftKeyDown(packet.usingSecondaryAction())", ServerGamePacketListenerImpl.handleInteract.)"""
         del a.sounds[:]
         mark = len(a.entity_log)
-        _use_on(a, e, None)
+        a.send("interact", mc.interact(e.id, 0, crouched))
+        settle(a)
         return left(), [sound[0] for sound in a.sounds].count(EAT), ("entity_event", e.id, 18) in a.entity_log[mark:]
 
-    assert fed(well) == ("3", 1, True) and of("well", "InLove") == "600"
-    assert fed(well) == ("3", 0, False)         # (whole, and in love already)
-    assert fed(hurt) == ("2", 1, False) and (of("hurt", "Health"), of("hurt", "InLove")) == ("22.0f", "600")
-    assert fed(baby) == ("1", 1, False) and of("baby", "Age") == "-23800"
-    a.send("player_input", bytes([INPUT_SHIFT]))
-    assert fed(grazes) == ("1", 0, False) and of("grazes", "Health") == "20.0f"
-    assert grazes.data[D_HORSE] == (BYTE, 16)
-    a.send("player_input", bytes([0]))
+    assert fed(well) == ("4", 1, True) and of("well", "InLove") == "600"
+    assert fed(well) == ("4", 0, False)         # (whole, and in love already)
+    assert fed(hurt) == ("3", 1, False) and (of("hurt", "Health"), of("hurt", "InLove")) == ("22.0f", "600")
+    assert fed(baby) == ("2", 1, False) and of("baby", "Age") == "-23800"
+    assert fed(grazes, crouched=True) == ("2", 0, False) and (of("grazes", "Health"), of("grazes", "InLove")) == ("20.0f", "0")
+    assert fed(grazes) == ("1", 1, True) and (of("grazes", "Health"), of("grazes", "InLove")) == ("22.0f", "600")
+    assert grazes.data[D_HORSE] == (BYTE, 16)       # (what it eats out of a hand does not stop it)
     hold(a, 1)
     _use_on(a, grazes, None)
     _use_on(a, baby, None)
@@ -24426,7 +24432,8 @@ def camels_have_a_young_one(srv: Server):
     a = camel_start(srv)
     x, y, z = SPAWN
     now = _game_time(a)
-    # (On their feet since now: neither lies down in what follows.)
+    # (On their feet since now: neither lies down in what follows, and neither strolls off in the fifty ticks before love may
+    # begin - refuseToMove, for fifty-two.)
     loves = f"OnGround:1b,InLove:600,LastPoseTick:{now}L"
     one = _mob(a, "kCamel", f'summon camel {x + 6} {y} {z - 2.5} {{{loves},Health:20.0f,Tags:["old","one"]}}')
     two = _mob(a, "kCamel", f'summon camel {x + 6} {y} {z + 2.5} {{{loves},Tags:["old","two"]}}')
@@ -24492,6 +24499,54 @@ def a_camel_grazes_and_falls(srv: Server):
         # (In the same tick it mends by a point, one time in nine hundred.)
         assert health in ("30.0f", "31.0f") and len(heard) == 3, (name, health, heard)
         assert heard[0] == (S["kEntityHorseLand"], 0.4, 1.0) and heard[2][1:] == (0.5, 0.75) and heard[1][1:] != (0.5, 0.75), (name, heard)
+
+
+@test()
+def a_camel_crosses_to_another_clock():
+    """Every dimension counts its own game time (docs/conventions/dimensions.md), and a camel is shown and kept with the
+    tick it lay down or stood up in (LAST_POSE_CHANGE_TICK), what is neutral with the tick its anger ends in. In another
+    dimension that is as long ago, or as long yet, as it was where they left, by the clock there - and a pose that is older
+    than all that has been counted there is as old as that. (The nether of this world is forty-nine thousand ticks behind,
+    and everything stands still throughout: nothing is drawn.)"""
+    world = tempfile.mkdtemp(prefix="world-clocks-")
+    srv = None
+    try:
+        Server(EXE, world=world).stop()
+        with open(os.path.join(world, "world.json")) as f:
+            meta = json.load(f)
+        meta["time"]["game"], meta["time"]["games"]["minecraft:the_nether"] = 50000, 1000
+        with open(os.path.join(world, "world.json"), "w") as f:
+            json.dump(meta, f)
+        srv = Server(EXE, world=world)
+        a = wet_start(srv)
+        x, y, z = SPAWN
+        SITTING, STANDING = mc.POSE["kSitting"], mc.POSE["kStanding"]
+        clock = lambda of: int(reaches(a, f"execute in minecraft:{of} run time query gametime")[0]["with"][0])      # noqa: E731
+        above, below = clock("overworld"), clock("the_nether")
+        assert 1000 <= below < 20000 < above, (above, below)
+        # Four camels - one has lain for a hundred ticks, one stood for sixty, one lain and one stood for twenty thousand, which
+        # is longer than there has been a nether - and an enderman that is angry for three hundred more.
+        for last in (100 - above, above - 60, 20000 - above, above - 20000):
+            _mob(a, "kCamel", f"summon camel {x + 4} {y} {z} {{NoAI:1b,LastPoseTick:{last}L}}")
+        _mob(a, "kEnderman", f"summon enderman {x + 4} {y} {z} {{NoAI:1b,anger_end_time:{above + 300}L}}")
+
+        def go(to: str) -> tuple:
+            """Everybody goes there, Alice behind them: how the camels are shown to her, and when the enderman's anger ends."""
+            reaches(a, f"execute in minecraft:{to} run tp @e[type=!player] 12.5 70 8.5")
+            cross_over(a, f"execute in minecraft:{to} run tp @s 8.5 70 8.5")
+            pass_ticks((a,), lambda _: len(of_type(a, "kCamel")) == 4 and len(of_type(a, "kEnderman")) == 1)
+            (said,) = reaches(a, "data get entity @e[type=enderman,limit=1] anger_end_time")
+            return sorted(_posed(e) for e in of_type(a, "kCamel").values()), shown(said["with"][-1])
+
+        assert go("the_nether") == (sorted([(SITTING, 100 - below), (STANDING, below - 60), (SITTING, -1), (STANDING, 0)]),
+                                    f"{below + 300}L")
+        # ...and home again: as it was - but for the two whose pose began with the nether.
+        assert go("overworld") == (sorted([(SITTING, 100 - above), (STANDING, above - 60), (SITTING, below - above - 1), (STANDING, 0)]),
+                                   f"{above + 300}L")
+    finally:
+        if srv is not None:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()
