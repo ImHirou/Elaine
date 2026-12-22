@@ -262,7 +262,8 @@ void Behaviors::ram_tick(T& t, const Row& row, void* state) {
     const auto look = [&](u32 slot) {
         if (hit != kNone) return;
         const u32 who = g.ents_.by_slot(slot);
-        if (who == kNone || who == t.row || !g.living(who) || !world::intersects(box, g.box_of(who))) return;
+        if (who == kNone || who == t.row || !g.living(who) || !world::intersects(box, g.box_of(who)) || !g.in_search(who, box))
+            return;
         if (ram_would_hit(t, who)) hit = who;
     };
     const double reach = static_cast<double>(std::max(g.push_half_width_, g.still_half_width_));

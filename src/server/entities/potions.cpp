@@ -193,6 +193,11 @@ void Game::lingering_cloud(u32 slot, const ItemStack& stack, entity::Handle vict
     if (at == kNone) at = ents_.by_slot(slot);
     CloudSpec cloud;
     cloud.x = ents_.x[at], cloud.y = ents_.y[at], cloud.z = ents_.z[at];
+    // "entityHitResult.getEntity()": of a dragon that is the part it broke on, not the dragon.
+    if (const u32 part = shots_[slot].met_part; UNLIKELY(part != kNone) && at != ents_.by_slot(slot)) {
+        const double (&there)[3] = dragon_of(at).body.part[part];
+        cloud.x = there[0], cloud.y = there[1], cloud.z = there[2];
+    }
     if (const u32 owner = shot_owner(slot); owner == kNone)
         cloud.away = owner_away(slot);
     else if (living(owner))

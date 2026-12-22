@@ -797,6 +797,34 @@ TEST(Dimension, FlatGeneratorMatchesVanillaDefaults) {
     for (u32 si = 1; si < 24; ++si) EXPECT_TRUE(c.sections[si].uniform());
 }
 
+TEST(Dimension, AChunkReadAtOnceIsNoHoleInWhatIsAroundIt) {
+    // Chunks leave the middle of a world that is there, and one of them is wanted at once (a command, a portal: ticking()), which
+    // reads what it takes to light the three by three about it. What comes at the edge of that comes between chunks that never
+    // left: nobody comes later to light it for, and it and all around it would stand still.
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 z = -6; z <= 6; ++z)
+        for (i32 x = -6; x <= 6; ++x) dim.request(x, z);
+    for (u64 tick = 1; dim.chunk_count() < 13 * 13; ++tick) dim.pump(tick, 0);
+    const auto still = [&] {  // (of those with two about them, who can tick)
+        u32 n = 0;
+        for (i32 z = -4; z <= 4; ++z)
+            for (i32 x = -4; x <= 4; ++x) n += !dim.find(x, z)->ticking;
+        return n;
+    };
+    ASSERT_EQ(still(), 0u);
+    for (const i32 z : {0, -1, -2}) dim.unload(*dim.find(0, z));
+    dim.ticking(0, 0);
+    ASSERT_TRUE(dim.find(0, -2));
+    EXPECT_EQ(dim.find(0, -2)->status, ChunkStatus::Lit);
+    EXPECT_EQ(still(), 0u);
+    // ...and one that is only read (load()).
+    dim.unload(*dim.find(0, -3));
+    dim.load(0, -3);
+    EXPECT_EQ(dim.find(0, -3)->status, ChunkStatus::Lit);
+    EXPECT_EQ(still(), 0u);
+}
+
 TEST(Dimension, HeightmapsFollowBlockChanges) {
     VoidGenerator gen;
     Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);

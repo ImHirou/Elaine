@@ -78,6 +78,9 @@ u32 Game::spawn_dragon(double x, double y, double z, float yaw, u8 phase) {
     if (ents_.full()) return kNone;
     const u32 slot = summon(entity_type::kEnderDragon, x, y, z, yaw);
     const u32 row = ents_.by_slot(slot);
+    // snapTo turns its body. Its head is as LivingEntity's constructor left it - "setYRot(random.nextFloat() * 6.2831855f);
+    // yHeadRot = getYRot()", which are degrees all the same -, until its body turns it (tick_dragon).
+    ents_.head_yaw[row] = random_float() * 6.2831855f;
     DragonPhases::set(*this, dragon_of(row), phase);
     return row;
 }
@@ -258,6 +261,17 @@ void Game::dragon_strikes(entity::Handle self, const world::Aabb& area, bool win
     if (dragon == kNone) return;
     const world::Aabb body = dragon_part_box(dragon, dragon_part::kBody);
     const double xm = (body.min[0] + body.max[0]) / 2.0, zm = (body.min[2] + body.max[2]) / 2.0;
+    // "getLastHurtByMobTimestamp() >= tickCount - 2": something that lives hurt it just now - or did so a hundred ticks before
+    // that, for as it is forgotten the time of it is set anew (LivingEntity.baseTick: "setLastHurtByMob(null)"; nothing counts
+    // that here: Game::last_hurt_by_mob). (Of one whose assailant has died since, vanilla has that three ticks behind the death.)
+    const auto hurt_just_now = [&](u32 row) {
+        entity::Vitals& v = vitals_of(row);
+        const i32 now = tick_count(row), ago = java_sub(now, v.by_mob_tick);
+        if (v.by_mob_tick >= java_sub(now, 2)) return true;
+        if (LIKELY(!v.by_mob.some || ago <= 100 || ago > 103)) return false;
+        const u32 by = referred(v.by_mob, true);
+        return by != kNone && living(by) && health(by) > 0.0f;
+    };
     for (usize i = 0; i < struck.size(); ++i) {
         const entity::Handle who = struck[i];
         const u32 row = ents_.resolve(who), by = ents_.resolve(self);
@@ -267,7 +281,7 @@ void Game::dragon_strikes(entity::Handle self, const world::Aabb& area, bool win
             const double xd = ents_.x[row] - xm, zd = ents_.z[row] - zm;
             const double dd = std::max(xd * xd + zd * zd, 0.1);
             push(row, xd / dd * 4.0, 0.20000000298023224, zd / dd * 4.0);
-            if (dragon_of(by).sits() || vitals_of(row).by_mob_tick >= java_sub(tick_count(row), 2)) continue;
+            if (dragon_of(by).sits() || hurt_just_now(row)) continue;
         }
         DamageSource source;
         source.type = dmg::kMobAttack;

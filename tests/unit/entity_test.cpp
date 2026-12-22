@@ -538,7 +538,7 @@ TEST(EntityStore, SeatsGiveTheLowestFree) {
 }
 
 TEST(EntityStore, RoomIsWhatIsLeftAboveTheSeats) {
-    // (Not tried at the edge itself: that is sixteen million rows. What is counted is.)
+    // (Sixteen million rows. At the edge itself a table that ends sooner is tried: ATableThatIsFullSaysSo.)
     Store s{500};
     Store::Moves mv;
     EXPECT_EQ(s.room(), entity::kMaxEntities - 500);
@@ -657,6 +657,51 @@ TEST(EntityStore, SoManyDragonsRestAndNoMore) {
     for (u32 i = 0; i < most; ++i) ASSERT_EQ(made_and_gone(), i * entity::kDragonSlots);
     for (u32 i = 0; i < 20; ++i) ASSERT_EQ(made_and_gone(), i * entity::kDragonSlots);
     EXPECT_EQ(s.slot_count(), most * entity::kDragonSlots);
+}
+
+// Whoever makes something asks full() first, and is given a slot whenever that said no: to the last of them, whatever rests.
+TEST(EntityStore, ATableThatIsFullSaysSo) {
+    constexpr u32 kSeats = 3, kMost = 40;
+    Store s{kSeats, 0, kMost};
+    Store::Moves mv;
+    const auto make = [&](u32 type) { return s.net_id(s.create(type, false, Uuid{6, 1}, 0, 0, 0, 0, 0, mv)); };
+    const auto gone = [&](i32 id) { s.destroy(s.by_net_id(id), mv); };
+    std::vector<i32> pigs, dragons;
+    for (u32 i = 0; i < 3; ++i) dragons.push_back(make(et::kEnderDragon));  // 3 + 27 slots: ten are left
+    EXPECT_EQ(s.room(), 10u);
+    pigs.push_back(make(et::kPig));
+    // Nine are left, which a fourth dragon would take whole.
+    EXPECT_FALSE(s.full());
+    pigs.push_back(make(et::kPig));
+    // Eight are: a pig would have room, but who asks may be about to make a dragon.
+    EXPECT_EQ(s.room(), 8u);
+    EXPECT_TRUE(s.full());
+    // A dragon that is gone leaves its nine to a dragon, though they have not rested - and to nobody else.
+    gone(dragons[1]);
+    EXPECT_FALSE(s.full());
+    EXPECT_EQ(s.room(), 8u);
+    for (u32 i = 0; i < 8; ++i) {
+        ASSERT_FALSE(s.full()) << i;
+        pigs.push_back(make(et::kPig));
+        EXPECT_LE(pigs.back(), static_cast<i32>(kMost));
+    }
+    EXPECT_EQ(s.room(), 0u);
+    EXPECT_TRUE(s.full());
+    EXPECT_EQ(s.slot_count(), kMost);
+    // A pig that is gone leaves room for one, at once: the one slot that there is.
+    const entity::Handle was = s.handle(s.by_net_id(pigs[4]));
+    gone(pigs[4]);
+    ASSERT_FALSE(s.full());
+    EXPECT_EQ(make(et::kEnderDragon), dragons[1]);
+    EXPECT_TRUE(s.full());  // (room for a pig, none for a dragon)
+    EXPECT_EQ(s.room(), 1u);
+    EXPECT_EQ(make(et::kPig), pigs[4]);
+    EXPECT_EQ(s.resolve(was), entity::kNone);
+    EXPECT_TRUE(s.full());
+    EXPECT_EQ(s.room(), 0u);
+    EXPECT_EQ(s.slot_count(), kMost);
+    // A player has a seat whatever else there is.
+    EXPECT_EQ(s.slot[s.create(et::kPlayer, true, Uuid{6, 2}, 0, 0, 0, 0, 0, mv, 2)], 2u);
 }
 
 TEST(EntityStore, AHandleNamesItsDimension) {

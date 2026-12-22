@@ -214,8 +214,15 @@ bool Game::brush_hit(u32 pi, world::ClipHit& hit) {
         world::inflated(world::expand_towards(box_of(pi), view[0] * reach, view[1] * reach, view[2] * reach), 1.0, 1.0, 1.0);
     std::vector<u32> rows;
     pickable_in(area, rows);
+    // CAN_BE_PICKED: "entity.isPickable()", and nobody who watches - of an armor stand that is a marker no, and of a dragon no.
+    const auto can_be_picked = [&](u32 row) {
+        if (row < players_.size()) return !players_[row].spectator();
+        const entity::Cold* cold = ents_.cold(row);
+        return entity_type::kInfo[ents_.type[row]].pickable &&
+               !(ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker));
+    };
     for (const u32 row : rows) {
-        if (row == pi) continue;
+        if (row == pi || !can_be_picked(row)) continue;
         const world::Aabb box = box_of(row);
         double at[3];
         const bool inside = from[0] >= box.min[0] && from[0] < box.max[0] && from[1] >= box.min[1] && from[1] < box.max[1] &&

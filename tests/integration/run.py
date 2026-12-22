@@ -19578,6 +19578,8 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = ()) -> d
             c.send("keep_alive", r.take(8))
         elif name in ("player_info_update", "player_info_remove"):
             out.setdefault("tab", []).append((name, r))      # (who came, went or changed while it was on its way)
+        elif name in ("block_update", "section_blocks_update", "light_update") and len(c.respawns) == before:
+            pass                                             # (the last of the level it leaves: a dragon breaks what is in its way)
         else:
             raise AssertionError(f"unexpected {name} as a player changes dimension")
     # What follows in the same burst is the model's: the ticking state, the inventory, what the command said.
@@ -19605,6 +19607,8 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = ()) -> d
                 accept_teleport(c, own)
                 out["own"] = own
                 continue
+            if name in ("light_update", "block_update", "section_blocks_update"):
+                continue                # (what goes on about it where it is now: a chunk beside its own is lit)
             assert name in ("player_info_update", "player_info_remove"), f"unexpected {name} behind a change of dimension"
             out.setdefault("tab", []).append((name, r))
     order, c.order = c.order, None
@@ -19631,7 +19635,7 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = ()) -> d
     c.sync_chunks(view)
     c.send("move_player_status_only", b"\x00")
     c.send("player_loaded")
-    settle(c, ticks=3)
+    collect(c)                      # (settled - and what changes about it meanwhile, as where a dragon flies, is nothing to it)
     out["said"] = c.said(mark)
     c.mark_chat_read()
     return out
@@ -22788,6 +22792,11 @@ def an_end_crystal_is_put_on_obsidian_and_bedrock(srv: Server):
     assert server_menu(a)[36][:2] == (CRYSTAL, 1), server_menu(a)[36]
     run_command(a, "gamemode creative")
     assert len(put("obsidian")) == 1 and server_menu(a)[36][:2] == (CRYSTAL, 1), server_menu(a)[36]
+    # ("getEntities(null, box)" has the parts of a dragon beside it: its head hangs a block under it, six and a half before it.)
+    run_command(a, "tick freeze")
+    run_command(a, "summon ender_dragon 8.5 -56.9 18.0 {DragonPhase:10,Silent:1b}")
+    step_game(a, 2)
+    assert put("obsidian") == {}, "the head of a dragon is in the second block over it"
 
 
 @test()
@@ -22866,6 +22875,16 @@ def block_data_in(srv: Server, dimension: str, pos: tuple, path: str = "") -> st
     srv.console(f"execute in {dimension} run data get block {pos[0]} {pos[1]} {pos[2]} {path}".rstrip())
     head = f"{pos[0]}, {pos[1]}, {pos[2]} has the following block data: "
     return srv.wait_log(head, since=since)[since:].split(head, 1)[1].splitlines()[0]
+
+
+def answer_of_the_end(c: Client, line: str) -> str:
+    """The key of what she is told of a command that runs in the end, wherever she is herself: from another dimension it is another
+    thread's to answer, and it is waited for."""
+    since = len(c.chat)
+    c.send("chat_command", mc.mc_str(f"execute in minecraft:the_end run {line}"))
+    let(c, lambda: c.said(since), ticks=3000)
+    said = c.said(since)[0]
+    return said.get("translate") or said["extra"][0].get("translate")
 
 
 def to_the_end(srv: Server, c: Client, at: str = "8.5 100 8.5", view: int = 4) -> None:
@@ -22962,12 +22981,10 @@ def an_end_that_is_left_is_the_same_when_somebody_comes_back(srv: Server):
     a.send("player_loaded")
     settle(a)
     make_op(srv, a, "Alice")
-    far = "execute in minecraft:the_end run setblock 150 100 150"   # (chunk 9, 9: she sees two)
 
-    def there() -> bool:
-        said = run_command(a, f"{far} stone", ticks=6)["said"][0]   # (from the overworld it is another thread's to answer)
-        what = said.get("translate") or said["extra"][0].get("translate")
-        assert what in ("commands.setblock.success", "commands.setblock.failed", "argument.pos.unloaded"), said
+    def there() -> bool:                                            # (chunk 9, 9: she sees two)
+        what = answer_of_the_end(a, "setblock 150 100 150 stone")
+        assert what in ("commands.setblock.success", "commands.setblock.failed", "argument.pos.unloaded"), what
         return what != "argument.pos.unloaded"                      # (failed: there, and stone already)
     to_the_end(srv, a, view=2)
     let(a, lambda: a.bars)
@@ -23118,7 +23135,14 @@ def four_crystals_call_the_dragon_back():
         calls(a, foot, ((0, -3),), first=40)
         let(a, lambda: not podium_is(a, foot, lit=False), ticks=20)
         blasts = len(a.explosions)
-        let(a, lambda: a.bars, ticks=3000)
+        let(a, lambda: of_type(a, "kEnderDragon"), ticks=3000)
+        # It is turned anywhere, but for its head: that looks where whatever is made and lives does, to the south and a little west
+        # (LivingEntity's constructor, which snapTo does not mend), or as near to it as its body lets it (75 degrees).
+        ((_, dragon),) = of_type(a, "kEnderDragon").items()
+        head = dragon.head * 360 / 256
+        behind = abs((head - dragon.yaw + 180) % 360 - 180)
+        assert -2 <= head <= 8 or 71 <= behind <= 79, (head, dragon.yaw)
+        let(a, lambda: a.bars, ticks=40)
         settle(a)
         ends = [e for e in a.explosions[blasts:] if e["radius"] == 6.0]
         assert len(ends) == 4 and {e["center"] for e in ends} == sides and all(e["blocks"] > 0 for e in ends), ends
@@ -23184,10 +23208,7 @@ def the_middle_leaves(srv: Server, a: Client, away: str) -> None:
         cross_over(a, away, view=4)
         a.send("player_loaded")
 
-    def gone() -> bool:
-        said = run_command(a, "execute in minecraft:the_end run setblock 0 200 0 air", ticks=6)["said"][0]
-        return (said.get("translate") or said["extra"][0].get("translate")) == "argument.pos.unloaded"
-    let(a, gone, ticks=1500)
+    let(a, lambda: answer_of_the_end(a, "setblock 0 200 0 air") == "argument.pos.unloaded", ticks=1500)
 
 
 def bedrock_in_the_middle(c: Client) -> list:
@@ -23421,8 +23442,11 @@ def a_gateway_over_nothing_makes_an_island(srv: Server):
         assert found and tuple(map(int, found.groups())) == want, (found, want)
         run_command(a, f"tp @s {want[0] + 0.5} 90 {want[2] + 0.5}", ticks=100)
         ox, oz = (sum(p[k] for p in island) // len(island) for k in (0, 2))
-        got = {(px, py, pz) for px in range(ox - 10, ox + 11) for pz in range(oz - 10, oz + 11) for py in range(55, 80)
-               if a.block_at((px, py, pz)) == mc.BLOCK["kEndStone"]}
+        got = set()
+        for py in range(55, 80):
+            collect(a, ticks=1)         # (eleven thousand blocks are read of what she was sent: she is there meanwhile)
+            got |= {(px, py, pz) for px in range(ox - 10, ox + 11) for pz in range(oz - 10, oz + 11)
+                    if a.block_at((px, py, pz)) == mc.BLOCK["kEndStone"]}
         assert got == island, (len(got), len(island), sorted(got ^ island)[:8])
         back = block_data_in(srv, "minecraft:the_end", want)
         assert f"exit_portal: [I; {x}, 75, {z}]" in back, back
@@ -23545,20 +23569,28 @@ def the_dragon_of_the_end_is_fought(srv: Server):
             break
     was = asked("Health")
     assert 100 < was < 190 and abs(progress() - was / 200) < 0.001, (was, progress())
-    for _ in range(600):
+    # (Until it is mended by it as it circles, and is near enough to be so yet when the arrow is there: it looks anew one tick in ten,
+    # thirty-two blocks about its box. It may come down and take off again before that.)
+    for _ in range(3000):
         step_game(a, 10)
         now = asked("Health")
+        assert now in (was, was + 1), (was, now)
         if now > was:
-            break
+            assert abs(progress() - now / 200) < 0.001, (now, progress())
+            if asked("DragonPhase") == D_HOLDING and all(abs(asked(f"Pos[{i}]") - last[i]) < 25 for i in range(3)):
+                break
+        if now > 192:
+            shoots(20)
+            step_game(a, 11)
+            now = asked("Health")
         was = now
-    assert now == was + 1 and abs(progress() - now / 200) < 0.001, (was, now, progress())
-    # ---- the crystal is shot as it mends
-    phase = asked("DragonPhase")
+    else:
+        raise AssertionError((now, asked("DragonPhase")))
+    # ---- the crystal is shot as it mends: ten points, and it is after her
     run_command(a, f"summon arrow {last[0]} {last[1] + 3} {last[2]} {{NoGravity:1b,Motion:[0.0d,-2.0d,0.0d],{hers}}}")
     step_game(a, 2)
-    assert not crystals(a) and now - 13 <= asked("Health") <= now - 9, (now, asked("Health"))
-    if phase == D_HOLDING:
-        assert asked("DragonPhase") == 1, asked("DragonPhase")
+    assert not crystals(a) and asked("Health") in (now - 10, now - 9), (now, asked("Health"))
+    assert asked("DragonPhase") == 1, asked("DragonPhase")
     # ---- it spits at her, and its breath stays where that lands
     for _ in range(1500):
         step_game(a, 10)
@@ -23566,11 +23598,12 @@ def the_dragon_of_the_end_is_fought(srv: Server):
             break
     assert of_type(a, "kDragonFireball"), asked("DragonPhase")
     assert 1017 in [kind for kind, *_ in a.level_events]
-    for _ in range(60):
+    for _ in range(100):
         step_game(a, 5)
         if of_type(a, "kAreaEffectCloud"):
             break
-    assert of_type(a, "kAreaEffectCloud") or not of_type(a, "kDragonFireball")
+    ((_, breath),) = list(of_type(a, "kAreaEffectCloud").items())[:1]
+    assert breath.data[mc.CLOUD_DATA["kParticle"]][1] == [(mc.PARTICLE["kDragonBreath"], 1.0)], breath.data
 
     # ---- arrows while it flies, a sword to its head at the end and while it sits
     for _ in range(300):
@@ -25947,7 +25980,7 @@ def a_field_of_listeners_hears_and_a_tick_goes_on(srv: Server):
     print(f"    {len(shriek)} shriekers heard one sensor: {1000 * cost:.0f} ms of the server in eleven ticks")
     costs.append(cost)
     # (A build with sanitizers works some ten times as long: it is asked for the rest.)
-    assert max(costs) < 0.25 or "release" not in srv.proc.args[0], costs
+    assert max(costs) < 0.12 or "release" not in srv.proc.args[0], costs
 
 
 @test(chunk_unload_seconds=1, view_distance=3)
@@ -37003,6 +37036,19 @@ def a_dragon_strikes_who_is_under_its_wings(srv: Server):
     step_game(a, 1)
     assert health("wing") == 15, health("wing")
     run_command(a, "kill @e[type=!player]")
+    # ("lastHurtByMobTimestamp" is when somebody who lives hurt it, and is set once more as that is forgotten, a hundred ticks on -
+    # LivingEntity.baseTick -: three ticks more in which the wings let it be. Not of who hurt it and is nowhere.)
+    run_command(a, f'summon husk {x} {y} {z - 12} {{NoAI:1b,Silent:1b,UUID:[I;1,2,3,4]}}')
+    for since, by, left in ((94, 4, 15), (98, 4, 20), (99, 4, 20), (100, 4, 15), (98, 5, 15)):
+        run_command(a, f'summon husk {x + 6} {y + 19} {z + 7.5} {{Tags:["wing"],NoGravity:1b,Silent:1b,NoAI:1b,'
+                       f'last_hurt_by_mob:[I;1,2,3,{by}],ticks_since_last_hurt_by_mob:{since},attributes:[{{id:"minecraft:armor",base:0d}}]}}')
+        step_game(a, 3)
+        _dragon(a, x, y + 19, z + 6.5, f"DragonPhase:{D_DYING}")
+        step_game(a, 1)
+        assert health("wing") == left, (since, by, health("wing"))
+        run_command(a, "kill @e[tag=wing]")
+        run_command(a, "kill @e[tag=d]")
+    run_command(a, "kill @e[type=!player]")
     # ...and Bob, a survivor now, at its head: ten.
     run_command(a, "gamemode survival Bob")
     _dragon(a, x, y + 19, z + 6.5)
@@ -37147,7 +37193,7 @@ def a_dragon_lands_and_looks_about(srv: Server):
 @test()
 def a_dragon_goes_on_after_who_has_left(srv: Server):
     """One that circles goes, sooner or later, for whoever is nearest to the middle (DragonHoldingPatternPhase.strafePlayer) - and is
-    after them though they leave: it flies to where they were, spits or does not, and circles again, or comes in to land."""
+    after them though they leave: it flies to where they were, spits at that, and circles again."""
     a = srv.client()
     join(a, "Alice", view=6)
     a.send("player_loaded")
@@ -37178,12 +37224,259 @@ def a_dragon_goes_on_after_who_has_left(srv: Server):
     assert phase == 1, seen
     b.close()
     a.expect("player_info_remove")
-    for _ in range(20):
+    for _ in range(300):
         step_game(a, 10)
         if (phase := int(asked("DragonPhase"))) != 1:
             break
-    assert phase in (D_HOLDING, 1, 2), phase
+    assert phase == D_HOLDING, phase        # (it has spat at where Bob was: DragonStrafePlayerPhase knows no other end)
     assert asked("Health") == 200 and asked("Pos[1]") > -61
+
+
+@test(heavy=True, **END)
+def a_dragon_is_after_who_took_a_crystal_and_left(srv: Server):
+    """DragonHoldingPatternPhase.onCrystalDestroyed: whoever takes a crystal has it after them, there and then - and Bob, who is gone
+    before it has had another tick, is after that where he was: it spits at that."""
+    a, b = srv.client(), srv.client()
+    for c, name in ((a, "Alice"), (b, "Bob")):
+        join(c, name, view=5)
+        c.ignore = {"player_info_update", "add_entity", "block_update", "section_blocks_update"}
+        c.send("player_loaded")
+        settle(c)
+    make_op(srv, a, "Alice")
+    make_op(srv, b, "Bob")
+    for c in (a, b):
+        to_the_end(srv, c, view=5)
+        c.ignore = {"player_abilities", "game_event"}
+    srv.console("deop Bob")         # (one operator is told what another did)
+    let(a, lambda: a.bars and of_type(a, "kEnderDragon"))
+    (dragon,) = of_type(a, "kEnderDragon").values()
+    h = dragon.uuid
+    it = f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
+    let(b, lambda: any(b.block_at((20, y, 20)) == mc.BLOCK["kEndStone"] for y in range(40, 80)))
+    run_command(a, "tick freeze")
+    run_command(a, "tick rate 1000")
+    run_command(a, "difficulty normal")
+    top = max(y for y in range(40, 80) if b.block_at((20, y, 20)) == mc.BLOCK["kEndStone"]) + 1
+    run_command(a, "effect give Bob resistance infinite 4 true")
+    run_command(a, f"tp Bob 20.5 {top} 20.5")
+    run_command(a, "gamemode survival Bob")
+    phase = lambda: int(float(_entity_tag(a, it, "DragonPhase")))
+    for _ in range(1500):
+        if phase() == D_HOLDING:
+            break
+        step_game(a, 10)
+        _hears(b, 1)
+    run_command(a, f"summon end_crystal 20.5 {top} 22.5")
+    _hears(b, 10)
+    (crystal,) = [i for i, (p, _, _) in crystals(b).items() if p == (20.5, top, 22.5)]
+    b.send("attack", varint(crystal))
+    let(b, lambda: crystal not in b.entities, ticks=40)
+    assert phase() == 1, phase()
+    b.close()
+    _hears(a, 40)
+    for _ in range(1500):
+        step_game(a, 2)
+        if phase() != 1:
+            break
+    assert phase() == D_HOLDING, phase()        # (it has spat: nothing else ends that phase)
+    pos, way = ([float(v.rstrip("d")) for v in _entity_tag(a, "@e[type=dragon_fireball,limit=1]", key).strip("[]").split(", ")]
+                for key in ("Pos", "Motion"))
+    length = math.sqrt(sum(w * w for w in way))
+    to = [p - q for p, q in zip((20.5, top + 0.9, 20.5), pos)]
+    along = sum(p * w / length for p, w in zip(to, way))
+    past = math.dist(to, [w / length * along for w in way])
+    assert along > 0 and past < 1, (pos, way, along, past)
+
+
+@test()
+def a_dragon_breathes_for_ten_seconds(srv: Server):
+    """DragonSittingFlamingPhase: with its tenth tick there is the cloud of its breath, on the ground before its head, and with the
+    two hundredth, as it is done, that is gone - which by itself it would not be for another ten."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    run_command(a, "tp @s ~20 ~ ~")
+    dragon, asked = _dragon(a, x, y, z, "DragonPhase:5")
+    step_game(a, 9)
+    settle(a)
+    assert not of_type(a, "kAreaEffectCloud")
+    step_game(a, 1)
+    settle(a)
+    ((_, cloud),) = of_type(a, "kAreaEffectCloud").items()
+    # (Its head is six and a half blocks to the north, and the cloud two and a half before that.)
+    assert abs(cloud.pos[0] - x) < 0.6 and cloud.pos[1] == y and abs(cloud.pos[2] - (z - 9)) < 0.6, cloud.pos
+    assert cloud.data[mc.CLOUD_DATA["kParticle"]][1] == [(mc.PARTICLE["kDragonBreath"], 1.0)], cloud.data
+    step_game(a, 189)
+    settle(a)
+    assert cloud.id in a.entities and asked("DragonPhase") == 5, asked("DragonPhase")
+    step_game(a, 1)
+    settle(a)
+    assert cloud.id not in a.entities and asked("DragonPhase") == D_SCANNING, asked("DragonPhase")
+
+
+@test()
+def a_dragon_stays_in_peace(srv: Server):
+    """EnderDragon.checkDespawn does nothing: where there is peace every other monster is gone."""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    x, y, z = SPAWN
+    dragon, asked = _dragon(a, x, y + 15, z)
+    husk = _mob(a, "kHusk", f"summon husk {x + 6} {y} {z} {{Silent:1b}}")
+    step_game(a, 2)
+    settle(a)
+    assert husk.id in a.entities
+    run_command(a, "difficulty peaceful")
+    step_game(a, 5)
+    settle(a)
+    assert husk.id not in a.entities and dragon.id in a.entities and asked("Health") == 200
+
+
+@test()
+def a_potion_breaks_on_a_part_of_a_dragon(srv: Server):
+    """A bottle meets the parts of a dragon, not its box: a lingering one leaves its cloud where the part is
+    (ThrownLingeringPotion.onHitAsPotion: "entityHitResult.getEntity()"), and a splash is shared out by the dragon's own box - of
+    harming that is a quarter of it, and one point, and of a player's alone."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    alices = "Owner:[I;%d,%d,%d,%d],LeftOwner:1b" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+
+    def breaks(kind: str, potion: str, dy: float, dz: float, more: str = "") -> tuple:
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 1)
+        dragon, asked = _dragon(a, x, y + 8, z + 10)
+        step_game(a, 2)
+        at = [asked(f"Pos[{i}]") for i in range(3)]
+        bottle = _mob(a, "k" + "".join(w.capitalize() for w in kind.split("_")), f'summon {kind} {at[0]} {at[1] + dy} {at[2] + dz} {{Motion:[0.0d,-0.5d,0.0d],'
+                      f'Item:{{id:"minecraft:{kind}",{_potion(potion)}}}{"," + more if more else ""}}}')
+        _flown_out(a, bottle.id)
+        settle(a)
+        return at, asked("Health"), [e.pos for e in of_type(a, "kAreaEffectCloud").values()]
+
+    # Its head is a block lower and some six before it - it sways -, its body half a block before it. (To the bit: dragon_probe -k potion.)
+    for over, part, sways in (((4.0, -6.5), (0.0, -1.0, -6.0), 1.0), ((6.0, -0.5), (0.0, 0.0, -0.5), 0.25)):
+        at, _, (cloud,) = breaks("lingering_potion", "harming", *over)
+        dx, dy, dz = (c - p - by for c, p, by in zip(cloud, at, part))
+        assert abs(dx) < sways and abs(dy) < 0.25 and abs(dz) < sways, (at, cloud)
+    assert breaks("splash_potion", "strong_harming", 4.0, -6.5, alices)[1:] == (196, [])
+    assert breaks("splash_potion", "strong_harming", 4.0, -6.5)[1:] == (200, [])
+
+
+@test()
+def a_brush_goes_through_the_box_of_a_dragon(srv: Server):
+    """BrushItem.calculateHitResult asks for what can be picked, and a dragon cannot (EnderDragon.isPickable): what is in the way of a
+    brush is a part of it."""
+    a, put, hit, hold = block_start(srv)
+    spot, sand = (8, -60, 11), mc.BLOCK["kSuspiciousSand"]
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kBrush"], 1))
+    hold(0)
+
+    def brushed() -> bool:
+        """She holds it to the sand for three strokes: whether it shows."""
+        put(spot, 'suspicious_sand{item:{id:"minecraft:diamond",count:3}}')
+        look(a, 0.0, math.degrees(math.atan2(1.12, 2.5)))
+        hit.seq += 1
+        click(a, spot, 2, hit.seq, cursor=(0.5, 0.5, 0.0))
+        seen = {}
+        for _ in range(60):
+            seen.update(collect(a, ticks=1))
+        a.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # RELEASE_USE_ITEM
+        put(spot, "air")
+        return any(sand < state <= sand + 3 for where, state in seen.items() if where == spot)
+
+    assert brushed()
+    # Its box - sixteen blocks each way - is about her and the sand, and nothing of it is.
+    run_command(a, "summon ender_dragon 15.5 -60 15.5 {NoAI:1b,Silent:1b}")
+    assert brushed()
+    run_command(a, "kill @e[type=ender_dragon]")
+    # ...and one that hovers with its head between the two.
+    run_command(a, "summon ender_dragon 8.5 -58.6 16.7 {DragonPhase:10,Silent:1b}")
+    collect(a, ticks=5)
+    assert not brushed()
+
+
+@test(heavy=True)
+def a_dragon_that_is_dying_goes_on_with_it_after_a_restart():
+    """DragonDeathTime is saved, and the fight knows whose it is: a second dragon that somebody brought dies beside it with five hundred
+    points, and leaves the fight, its bar and the way home as they were. The first is killed, the server stops as it dies, and
+    starts: it dies on from there, with all its twelve thousand points, its egg and the way home."""
+    world = tempfile.mkdtemp(prefix="world-dying-")
+    srv = None
+    options = dict(level_seed=END["level_seed"], generate_nether_and_end="true")
+    ours = "Owner:[I;%d,%d,%d,%d],LeftOwner:1b" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+
+    def come() -> Client:
+        c = srv.client()
+        join(c, "Alice", view=4)
+        c.send("player_loaded")
+        settle(c)
+        make_op(srv, c, "Alice")
+        return c
+
+    def egg(c: Client) -> bool:
+        return any(c.block_at((0, y, 0)) == mc.BLOCK["kDragonEgg"] for y in range(50, 90))
+    try:
+        srv = Server(EXE, world=world, **options)
+        a = come()
+        to_the_end(srv, a)
+        a.ignore = {"player_abilities", "game_event"}
+        let(a, lambda: a.bars and of_type(a, "kEnderDragon") and len(crystals(a)) == SPIKES and len(bedrock_in_the_middle(a)) == 5)
+        (dragon,) = of_type(a, "kEnderDragon").values()
+        h = dragon.uuid
+        it = f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
+        run_command(a, "kill @e[type=end_crystal]")
+        run_command(a, "tick freeze")
+        run_command(a, "tick rate 1000")
+        run_command(a, "tp @s 24.5 90 24.5")        # (an orb comes to who is within eight blocks of it)
+        foot = bedrock_in_the_middle(a)[1]
+
+        # ---- the second
+        health = _entity_tag(a, it, "Health")       # (the crystal that mended it may have cost it ten)
+        second, _ = _dragon(a, 0.5, foot + 20.0, 0.5, "Health:0f,DragonDeathTime:148")
+        step_game(a, 51)
+        worth = orbs_worth(a)
+        step_game(a, 1)
+        worth += orbs_worth(a)
+        settle(a)
+        assert second.id not in a.entities and worth == 500, worth
+        assert a.bars and not egg(a) and not podium_is(a, foot, lit=False), a.bars
+        assert _entity_tag(a, it, "Health") == health
+
+        # ---- the first
+        for _ in range(60):
+            x, y, z = (float(v.rstrip("d")) for v in _entity_tag(a, it, "Pos").strip("[]").split(", "))
+            run_command(a, f"summon arrow {x} {y + 4.5} {z} {{NoGravity:1b,Motion:[0.0d,-3.0d,0.0d],damage:400d,{ours}}}", ticks=2)
+            step_game(a, 11)
+            if _entity_tag(a, it, "DragonPhase") == str(D_DYING):
+                break
+        for _ in range(300):
+            if (dying := int(_entity_tag(a, it, "DragonDeathTime"))) >= 20:
+                break
+            step_game(a, 10)
+        assert 20 <= dying < 50, dying
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world, **options)
+        a = come()
+        a.ignore = {"player_abilities", "game_event"}
+        run_command(a, "tick freeze")
+        run_command(a, "tick rate 1000")
+        # (It ticks once its chunks are there: that may be behind the freeze, or some ticks before it.)
+        now = int(_entity_tag(a, it, "DragonDeathTime"))
+        assert dying <= now < 150, (dying, now)
+        step_game(a, 199 - now)
+        settle(a)
+        assert next(iter(a.bars.values()))["progress"] == 0 and not egg(a), a.bars
+        worth = orbs_worth(a)
+        step_game(a, 1)
+        worth += orbs_worth(a)
+        assert worth == 12000, worth
+        let(a, lambda: not a.bars, ticks=20)
+        assert egg(a) and not podium_is(a, foot, lit=True)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()
@@ -38515,6 +38808,21 @@ def a_goat_rams(srv: Server):
     # (On ice more is left of the push of the tick before: three hundredths at the most, to the west.)
     assert -0.03 < seen[0] - thrown[0] < 2e-3 and all(abs(v - w) < 2e-3 for v, w in zip(seen[1:], thrown[1:])), (seen, thrown)
     assert 100 <= int(_memories(a, loud)["ram_cooldown_ticks"]) <= 300, _memories(a, loud)
+
+
+@test()
+def a_goat_runs_through_the_box_of_a_dragon(srv: Server):
+    """RamTarget.tick asks for who touches the goat as Level.getEntitiesOfClass finds them: by the chunk section their feet are in,
+    two blocks about its box. A dragon whose box of sixteen blocks reaches over a goat's way from the next chunk is not there."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    run_command(a, f"summon ender_dragon {x + 3.5} {y} {z + 7.9} {{NoAI:1b,Silent:1b}}")       # (from z - 0.1 on: over all of its way)
+    stand = _mob(a, "kArmorStand", f"summon armor_stand {x} {y} {z}")
+    goat = _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z} {{{NO_SPEED},OnGround:1b,{_cooldowns(3, 6000)},Tags:["it"]}}')
+    ram = _ramming(a, {"it": goat})["it"]
+    assert ram["at"] == "(8.0, -60.0, 8.5)" and ram["run"] == 11, ram
+    step_game(a, 2)
+    assert stand.pos[0] < x - 2.4, stand.pos
 
 
 @test()

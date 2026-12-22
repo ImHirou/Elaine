@@ -151,8 +151,11 @@ Game::Used Game::use_end_crystal(u32 pi, const sb::UseItemOn& u) {
         return Used::kFail;
     if (!world::is_air(state_for_client(above))) return Used::kFail;  // Level.isEmptyBlock
     const double x = above.x, y = above.y, z = above.z;
+    // "level.getEntities(null, new AABB(...))": anybody at all, and any part of a dragon
     std::vector<u32> rows;
-    entities_in({{x, y, z}, {x + 1.0, y + 2.0, z + 1.0}}, rows);  // "level.getEntities(null, new AABB(...))": anybody at all
+    const world::Aabb over{{x, y, z}, {x + 1.0, y + 2.0, z + 1.0}};
+    entities_in(over, rows);
+    parts_in(over, [&](u32 dragon, u32) { rows.push_back(dragon); });
     if (!rows.empty() || UNLIKELY(ents_.full())) return Used::kFail;
     spawn_crystal(x + 0.5, y, z + 0.5, 0.0f, false, nullptr, false);
     game_event(events::kEntityPlace, above, pi);
