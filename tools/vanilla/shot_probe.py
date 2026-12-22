@@ -245,9 +245,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("one that is nobody's, at a pig: it goes through it, and hurts nothing", lambda: (
         summon("pig", 0, 0, 5, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'),
         summon("llama_spit", 0, 0.5, 3, "Motion:[0.0d,0.0d,0.5d],NoGravity:1b")), run=8)
-    step("one into water", lambda: (clear(), lock.console(f"setblock {block(0, 0, 5)} minecraft:water"),
+    # (What the enderman left lies there, and what the pig leaves is drawn: they would splash.)
+    step("one into water", lambda: (lock.console("kill @e[type=item]"), lock.console(f"tp @e[type=pig] {home[0]} -300 {home[2]}"), clear(),
+                                    lock.console(f"setblock {block(0, 0, 5)} minecraft:water"),
                                     summon("llama_spit", 0, 0.5, 3, "Motion:[0.0d,0.0d,0.4d],NoGravity:1b")), run=10)
-    step("...the water is taken away", lambda: (clear(), lock.console(f"setblock {block(0, 0, 5)} minecraft:air")), run=22)
+    step("...the water is taken away", lambda: (
+        clear(), lock.console(f"setblock {block(0, 0, 5)} minecraft:air")), run=22)
 
     # ---- whose it is (EntityReference): whoever has the UUID that its tag says, at the time it is asked. (A UUID that no
     # vanilla server has seen: a second entity of one is refused.)
@@ -297,7 +300,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         [lock.console(f"setblock {block(*where)} minecraft:air") for where in (POT, FLOWER, STALK, FIRE)]), run=4)
     step("a pearl of the pig's lands: the pig is there, and none the worse", lambda: (
         lock.console("kill @e[type=arrow]"), summon("ender_pearl", 3, 1, 6, f"Motion:[0.0d,-0.5d,0.0d],Owner:{SOW},LeftOwner:1b")), run=6)
-    step("nothing is left of it", clear, run=24)
+    # (One after another: in which order `@e` finds them is each server's own.)
+    step("nothing is left of it", lambda: ([lock.console(f"kill @e[type=pig,sort=nearest,limit=1,x={home[0] + dx},y={home[1]},z={home[2] + dz},distance=..1]")
+                                            for dx, dz in ((0, 5), (3, 3), (-3, 5))], clear()), run=24)
 
     # ---- thrown by B: a creative player first.
     section[0] = "throw"

@@ -1315,7 +1315,8 @@ void Tracker::write_bundle(u32 e, u32 owed) {
     if (s_.type[e] == entity_type::kFallingBlock) {
         data = s_.block_state[e];
     } else if (UNLIKELY(is_arrow(s_.type[e]) || is_thrown_item(s_.type[e]) || s_.type[e] == entity_type::kShulkerBullet ||
-                        is_hurting(s_.type[e]) || s_.type[e] == entity_type::kFireworkRocket)) {
+                        is_hurting(s_.type[e]) || s_.type[e] == entity_type::kFireworkRocket ||
+                        s_.type[e] == entity_type::kLlamaSpit)) {
         if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone && !(s_.flags[owner] & flag::kGone))
             data = static_cast<u32>(s_.net_id(owner));
     } else if (UNLIKELY(s_.type[e] == entity_type::kFishingBobber)) {

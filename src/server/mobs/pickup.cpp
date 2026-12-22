@@ -189,13 +189,16 @@ bool Game::can_use_slot(u32 row, u32 slot) const {
     return true;
 }
 
-// LivingEntity.onEquipItem, of one that is no spectator, behind the question whether it is another stack: "if (!isSilent() &&
-// equippable != null && slot == equippable.slot()) level().playSeededSound(null, getX(), getY(), getZ(), getEquipSound(slot,
-// stack, equippable), getSoundSource(), 1.0f, 1.0f, random.nextLong()); if (doesEmitEquipEvent(slot)) gameEvent(equippable !=
-// null ? EQUIP : UNEQUIP)" - any slot's, but of a player armor's alone.
+// LivingEntity.onEquipItem, behind the question whether it is another stack: "if (isSpectator() || ... || firstTick) return; if
+// (!isSilent() && equippable != null && slot == equippable.slot()) level().playSeededSound(null, getX(), getY(), getZ(),
+// getEquipSound(slot, stack, equippable), getSoundSource(), 1.0f, 1.0f, random.nextLong()); if (doesEmitEquipEvent(slot))
+// gameEvent(equippable != null ? EQUIP : UNEQUIP)" - any slot's, but of a player armor's alone.
 void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
     const bool player = row < players_.size();
     if (player && players_[row].spectator()) return;
+    if (const u32 its = ents_.slot[row];
+        !player && its < movers_.size() && movers_[its].kind != gen::physics::kMoverNone && movers_[its].body.first_tick)
+        return;
     const entity::Cold* c = ents_.cold(row);
     if (!(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
         const u32 type = ents_.type[row];
@@ -214,9 +217,7 @@ void Game::equip_in_world(u32 row, u32 slot, ItemStack stack) {
     const bool player = row < players_.size();
     const bool other = !item::same_item_same_components(equipment(row, slot), stack);
     const u32 its = ents_.slot[row];
-    const bool first_tick =
-        !player && its < movers_.size() && movers_[its].kind != gen::physics::kMoverNone && movers_[its].body.first_tick;
-    if (other && !first_tick) equip_heard(row, slot, stack);
+    if (other) equip_heard(row, slot, stack);
     if (player) {
         Inventory& inv = players_[row].menu.inv;
         static constexpr u8 kSlots[eq::kCount] = {0,           inv::kOffhand, inv::kFeet, inv::kLegs,

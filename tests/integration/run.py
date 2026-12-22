@@ -17897,13 +17897,12 @@ def a_spear_goes_past_what_nothing_hurts_yet(srv: Server):
     hold(b, 0)
     b.send("move_player_rot", struct.pack(">ffB", 0.0, 20.0, 1))
     settle(a, b, ticks=30)
-    srv.console(f"summon pig {x} {y} {z + 2.6} {{NoAI:1b,invulnerable_time:60}}")
-    settle(a, b, ticks=2)
-    (near,) = set(of_type(a, "kPig")) - {far}
+    near = _mob(a, "kPig", f"summon pig {x} {y} {z + 2.6} {{NoAI:1b,invulnerable_time:60}}").id
     stabs = varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)        # ServerboundPlayerActionPacket.Action.STAB
     b.send("player_action", stabs)
     settle(a, b, ticks=4)
     assert [event[0] for event in a.damage_events] == [far], a.damage_events
+    srv.console(f"tp {_by_uuid(a.entities[far])} {x} {y} {z + 3.6}")      # (it was thrown back)
     settle(a, b, ticks=60)
     del a.damage_events[:]
     b.send("player_action", stabs)
@@ -49428,6 +49427,8 @@ def a_horse_takes_to_who_sits_on_it_long_enough(srv: Server):
     assert _entity_tag(a, "@e[tag=one,limit=1]", "Temper") == "0" and _entity_tag(a, "@e[tag=one,limit=1]", "Tame") == "0b"
     run_command(a, "kill @e[tag=one]")
     step_game(a, 80)        # (...and who was thrown gets on nothing for three seconds)
+    run_command(a, "kill @e[type=item]")
+    give(a, 36, 0, 0)       # (the leather of the first came to her hand, or was about to)
     two = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z} {{OnGround:1b,Temper:100,{NO_SPEED},Tags:["two"]}}')
     mark = len(a.entity_log)
     _sit_on(a, two)
@@ -49459,10 +49460,13 @@ def a_saddle_that_does_not_belong_there_steers_nothing(srv: Server):
         return at() != was
 
     def next_one(tag: str) -> None:
-        """What she sits on is gone, and she has been on her feet for long enough to get on another."""
+        """What she sits on is gone, and she has been on her feet for long enough to get on another - with nothing in her hand, to which
+        its leather came."""
         run_command(a, f"kill @e[tag={tag}]")
         collect(a, 3)
         step_game(a, 80)
+        run_command(a, "kill @e[type=item]")
+        give(a, 36, 0, 0)
 
     _sit_on(a, wild)
     assert not led("wild")
@@ -49498,6 +49502,7 @@ def a_horse_wears_what_its_screen_is_given(srv: Server):
     settle(a)
     assert _look_into(a, wild) is None and _horse_flags(wild) == HORSE_STANDS, (a.window, wild.data)
     tame = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z} {{OnGround:1b,Tame:1b,{NO_SPEED},Tags:["tame"]}}')
+    step_game(a, 1)         # (what is put on one that has had no tick yet nobody hears)
     window = _look_into(a, tame)
     assert window and (window["mount"], window["columns"], len(window["slots"])) == (tame.id, 0, 38), window
     assert window["slots"][29:32] == [plain("kSaddle"), plain("kIronHorseArmor"), plain("kStone", 3)], window["slots"]
@@ -49534,6 +49539,7 @@ def a_horse_is_armoured_by_hand(srv: Server):
     x, y, z = SPAWN
     BODY = mc.EQUIPMENT_SLOT["kBody"]
     one = _mob(a, "kHorse", f"summon horse {x + 2} {y} {z} {{OnGround:1b,Tame:1b,{NO_SPEED}}}")
+    step_game(a, 1)         # (what is put on one that has had no tick yet nobody hears: LivingEntity.onEquipItem, "!firstTick")
     change_mode(a, "gamemode survival")
     run_command(a, "give @s iron_horse_armor")
     run_command(a, "give @s golden_horse_armor")
@@ -49651,17 +49657,22 @@ def a_ridden_horse_goes_as_its_rider_looks_and_is_heard_to_jump(srv: Server):
     settle(a)
     assert a.window and a.window["mount"] == one.id, a.window
     # (Its screen is Alice's as long as she sits there: Bob's click opens none, and does not have him sit there too.)
+    settle(b)
     assert _look_into(b, b.entities[one.id]) is None and one.passengers == [a.entity_id], (b.window, one.passengers)
     menu_click(a, 2 + 27 + 1, 0, QUICK_MOVE)
     settle(a)
     assert a.window["slots"][0] == plain("kSaddle"), a.window["slots"]
     a.send("container_close", varint(a.window["id"]))
     a.window = None
+    step_game(a, 2)
+    settle(a)
     del a.sounds[:]
+    mark = len(a.entity_log)
     jump(0)
     assert _hears_of(a, "kEntityHorseJump") == [], a.sounds
     jump(90)
-    assert _hears_of(a, "kEntityHorseJump") == [(0.4, 1.0)] and not _horse_flags(one) & HORSE_STANDS, (a.sounds, one.data)
+    # It is heard, and rears for all to see (handleStartJump: standIfPossible, which on a server asks nothing of who steers).
+    assert _hears_of(a, "kEntityHorseJump") == [(0.4, 1.0)] and _horse_flags(one) == HORSE_TAME | HORSE_STANDS, (a.sounds, one.data)
     a.send("move_player_rot", struct.pack(">ffB", 90.0, 40.0, 0))
     step_game(a, 4)
     settle(a, b)
@@ -49677,11 +49688,29 @@ def a_ridden_horse_goes_as_its_rider_looks_and_is_heard_to_jump(srv: Server):
         collect(a, 1)
     settle(a, b)
     assert not a.vehicle_moves and a.rides() == one.id, a.vehicle_moves
+    # What she is told of it on that way her client passes over, for it is the one that knows (handleMoveEntity, handleEntityPositionSync:
+    # isLocalInstanceAuthoritative), and that it reared - but no velocity, which it takes whoever steers (handleSetEntityMotion: it would
+    # stand, or fall out of its jump).
+    told = {name for name, eid, *_ in a.entity_log[mark:] if eid == one.id}
+    assert told - {"set_entity_data"} <= {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head"}, told
+    collect(a, 25)
+    said = [(sorted(what), what[mc.HORSE_DATA["kIdFlags"]][1]) for name, eid, what in a.entity_log[mark:] if (name, eid) == ("set_entity_data", one.id)]
+    assert said == [([mc.HORSE_DATA["kIdFlags"]], HORSE_TAME | HORSE_STANDS), ([mc.HORSE_DATA["kIdFlags"]], HORSE_TAME)], said
     assert max(abs(p - q) for p, q in zip(seen.pos, (from_x + 2.2, from_y, from_z))) < 0.001, (seen.pos, one.pos)
+    # Up a block in its way it goes in one move (LivingEntity.maxUpStep: a block at the least, with a player on it), and down again.
+    bx, by, bz = math.floor(from_x + 3.5), math.floor(from_y), math.floor(from_z)
+    run_command(a, f"fill {bx} {by} {bz - 1} {bx + 1} {by} {bz + 1} stone")
+    for dx, dy in ((2.6, 0.0), (3.0, 1.0), (3.4, 1.0), (3.8, 1.0), (4.2, 1.0), (4.6, 1.0), (5.0, 1.0), (5.4, 1.0), (5.8, 1.0), (6.2, 0.92), (6.6, 0.77),
+                   (7.0, 0.54), (7.4, 0.24), (7.8, 0.0)):
+        a.send("move_vehicle", mc.move_vehicle(from_x + dx, from_y + dy, from_z, -90.0, 0.0, dy in (0.0, 1.0)))
+        collect(a, 1)
+    settle(a)
+    collect(b)
+    assert not a.vehicle_moves and max(abs(p - q) for p, q in zip(seen.pos, (from_x + 7.8, from_y, from_z))) < 0.001, (a.vehicle_moves, seen.pos)
     # ...but not through a wall, nor eleven blocks in one: it is where it was, and she is told so.
-    a.send("move_vehicle", mc.move_vehicle(from_x + 14.0, from_y, from_z, -90.0, 0.0, True))
+    a.send("move_vehicle", mc.move_vehicle(from_x + 19.0, from_y, from_z, -90.0, 0.0, True))
     collect(a, 2)
-    assert len(a.vehicle_moves) == 1 and abs(a.vehicle_moves[0][0] - from_x - 2.2) < 0.001, a.vehicle_moves
+    assert len(a.vehicle_moves) == 1 and abs(a.vehicle_moves[0][0] - from_x - 7.8) < 0.001, a.vehicle_moves
     # It is dead under her, and its screen would be gone with it.
     run_command(a, "kill @e[tag=one]")
     step_game(a, 25)
@@ -49762,9 +49791,10 @@ def a_horses_screen_shuts_when_it_is_somewhere_else(srv: Server):
     a.expect("player_info_update")
     b.send("player_loaded")
     settle(a, b)
-    b.order = []
+    b.order, mark = [], len(a.chat)
     a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
     crossed(b, said=False)
+    pass_ticks((a, b), lambda _: a.said(mark))
     x, y, z = SPAWN
     give(a, 36, I["kStone"], 5)
 
@@ -49862,6 +49892,7 @@ def a_llama_spits_at_who_hits_it_once(srv: Server):
     a = camel_start(srv)
     x, y, z = SPAWN
     one = _mob(a, "kLlama", f'summon llama {x + 2.5} {y} {z} {{OnGround:1b,{NO_SPEED},Tags:["one"]}}')
+    step_game(a, 2)         # (who is hit before its first tick is after nobody: HurtByTargetGoal, "timestamp == this.timestamp" - nought)
     change_mode(a, "gamemode survival")
     del a.sounds[:]
     a.send_together(("attack", varint(one.id)), ("punch",))
@@ -49886,6 +49917,62 @@ def a_llama_spits_at_who_hits_it_once(srv: Server):
 
 
 @test()
+def llamas_walk_in_a_row_behind_the_one_that_is_led(srv: Server):
+    """LlamaFollowCaravanGoal: of three llamas one is on a lead, and the other two are nobody's - where she who holds it goes the first
+    follows her, the second it, and the third the second. The last of the row is tied to a fence then, and stays where it is
+    ("getLeashHolder() instanceof LeashFenceKnotEntity"), whatever the two before it do."""
+    a, b = camel_start(srv), srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    for c in (a, b):
+        c.ignore |= PASSED_BY
+    settle(a, b)
+    x, y, z = SPAWN
+    first, second, third = (_mob(a, "kLlama", f"summon llama {x + dx} {y} {z} {{OnGround:1b}}") for dx in (3, 6, 9))
+    _use_on(a, first, I["kLead"])
+    assert first.leash_holder == a.entity_id
+    far = lambda one, other: math.dist(one.pos, other.pos)       # noqa: E731
+
+    def goes(west: float, by: float) -> None:
+        """Alice goes so far to the west, four blocks and two seconds at a time, and they have five more to come."""
+        at = west
+        while at < by:
+            at += 4.0
+            run_command(a, f"tp @s {x - at} {y} {z}")
+            step_game(a, 40)
+        step_game(a, 100)
+        settle(a, b)
+
+    goes(0.0, 16.0)
+    # (A lead's own way is to two blocks from who holds it, and the row's to two from the one before: each a path to the middle of a block,
+    # which is reached a block off.)
+    assert abs(first.pos[0] - (x - 16.0)) < 4.0, first.pos
+    assert min(far(second, first), far(third, first)) < 4.5 and far(second, third) < 4.5, [e.pos for e in (first, second, third)]
+    last = max((second, third), key=lambda e: far(e, first))
+    fence = (math.floor(last.pos[0]), math.floor(y), math.floor(last.pos[2]) + 3)
+    setblock(a, fence, "oak_fence")
+    b.send("move_player_pos", struct.pack(">dddB", fence[0] + 0.5, y, fence[2] - 1.5, 1))
+    settle(a, b)
+    _use_on(b, b.entities[last.id], I["kLead"])
+    settle(a)
+    assert last.leash_holder == b.entity_id, last.leash_holder
+    hold(b, 1)
+    click(b, fence, 2, 1)
+    collect(b)
+    settle(a)
+    (knot,) = of_type(a, "kLeashKnot")
+    assert last.leash_holder == knot and first.leash_holder == a.entity_id
+    step_game(a, 60)        # (the way it was on it goes to its end)
+    settle(a)
+    stood = last.pos
+    goes(16.0, 28.0)
+    other = second if last is third else third
+    assert abs(first.pos[0] - (x - 28.0)) < 4.0 and far(other, first) < 4.5, (first.pos, other.pos)
+    assert last.pos == stood and last.leash_holder == knot, (last.pos, stood)
+
+
+@test()
 def a_traders_llama_goes_by_itself(srv: Server):
     """A trader's llama that is nobody's is gone when its time is over (TraderLlama.maybeDespawn: DespawnDelay, a tick less each
     tick) - but not one that is tame, that is to stay, or whose age is locked. A skeleton horse that is a trap waits for a quarter of
@@ -49900,7 +49987,7 @@ def a_traders_llama_goes_by_itself(srv: Server):
         dx = 12 if kind == "skeleton_horse" else 3
         run_command(a, f'summon {kind} {x + dx} {y} {z + dz} {{OnGround:1b,{NO_SPEED},{more},Tags:["{tag}"]}}')
     there = lambda: {tag for tag in ("goes", "tame", "stays", "young", "trap", "none")        # noqa: E731
-                     if run_command(a, f"data get entity @e[tag={tag},limit=1] Tame")["said"][0]["translate"] == "commands.data.entity.query"}
+                     if run_command(a, f"data get entity @e[tag={tag},limit=1] Tame")["said"][0].get("translate") == "commands.data.entity.query"}
     step_game(a, 8)
     assert there() == {"goes", "tame", "stays", "young", "trap", "none"}, there()
     assert _entity_tag(a, "@e[tag=goes,limit=1]", "DespawnDelay") == "1" and _entity_tag(a, "@e[tag=tame,limit=1]", "DespawnDelay") == "9"
@@ -49920,6 +50007,7 @@ def what_a_horse_is_given_is_told_of(srv: Server):
     still = f"OnGround:1b,Tame:1b,{NO_SPEED}"
     horse = _mob(a, "kHorse", f"summon horse {x + 2} {y} {z} {{{still},Health:5f}}")
     llama = _mob(a, "kLlama", f"summon llama {x + 2} {y} {z - 3} {{{still},Health:5f}}")
+    step_game(a, 1)         # (what is put on one that has had no tick yet nobody is told of)
     told = events_told(a)
     by = lambda e: tuple(math.floor(v) for v in e.pos)       # noqa: E731
     _use_on(a, horse, I["kWheat"])
@@ -49937,6 +50025,7 @@ def what_a_horse_is_given_is_told_of(srv: Server):
     settle(a)
     assert a.cursor == plain("kSaddle") and told("Equip", "Unequip") == [("Unequip", by(horse))]
     menu_click(a, 2 + 27, 0, PICKUP)
+    settle(a)
     close_window(a)
     told()
     run_command(a, f"summon llama_spit {x} {y + 3} {z + 3} {{Motion:[0.0d,-0.5d,0.0d]}}")
