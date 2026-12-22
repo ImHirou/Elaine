@@ -37104,6 +37104,26 @@ def a_dragon_is_hit_where_its_parts_are(srv: Server):
 
 
 @test()
+def an_arrow_that_pierces_goes_through_a_dragon_part_by_part(srv: Server):
+    """Each of a dragon's parts is an entity to an arrow (piercingIgnoreEntityIds has the part's number), and is hit once: there are
+    one or two of them on the way through its middle, and an arrow that goes through one and hits another comes out behind its
+    tail as fast as it was. One that goes through nobody is gone in the dragon."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    _dragon(a, x, y + 4, z + 8)
+    step_game(a, 2)
+    for level, through in ((0, False), (1, True), (10, True)):
+        assert run_command(a, f'summon arrow {x} {y + 4.75} {z} {{Tags:["s"],NoGravity:1b,PierceLevel:{level}b,Motion:[0.0d,0.0d,3.0d]}}')["said"]
+        step_game(a, 8)
+        got = run_command(a, "data get entity @e[tag=s,limit=1] Pos[2]")["said"][0]
+        assert (got.get("translate") == "commands.data.entity.query") == through, (level, got)
+        if through:
+            assert float(shown(got["with"][-1]).rstrip("d")) > z + 20, (level, got)
+            assert float(_entity_tag(a, "@e[tag=s,limit=1]", "Motion[2]").rstrip("d")) > 2.7
+            run_command(a, "kill @e[tag=s]")
+
+
+@test()
 def a_dragon_that_sits_minds_no_arrow_and_not_much_more(srv: Server):
     """One that sits takes nothing of an arrow, which is set alight and comes back (AbstractDragonSittingPhase.onHurt); of one
     that hovers a player's arrow takes what it takes, and nobody's nothing. And once it has lost over a quarter of its health as

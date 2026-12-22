@@ -437,6 +437,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
          ticks=40, drawn=True)
     step("a rocket with flame in it, on the ground", {0: lambda: b.give(36, "kFireworkRocket", 1, ench(flame=1)), 5: lambda: b.use_on(ground)},
          ticks=12, run=2, drawn=True)
+    step("...burns, and is taken away", lambda: lock.console("kill @e[type=firework_rocket]"), run=1, drawn=True)
     step("nothing is left of the rockets", lambda: (clear(), [b.give(i, None) for i in (6, 36, 37, 38, 45)]), ticks=10)
 
     # ---- a dispenser two blocks south of B, facing south, with one thing in it, and a block of redstone beside it.
