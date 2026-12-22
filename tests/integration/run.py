@@ -19758,6 +19758,24 @@ def everybody_who_carries_a_map_is_on_it(srv: Server):
 
 
 @test()
+def a_map_shows_a_hole_in_the_world(srv: Server):
+    """MapItem.update: a column with nothing in it is drawn as bedrock ("Blocks.BEDROCK.defaultBlockState()"), whose colour is a stone's."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    a.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    srv.console("fill 0 -64 0 5 -61 5 air")
+    settle(a)
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)
+    pass_ticks((a,), lambda got: 0 in a.maps)
+    a.send(*naming_a_map(36, 0))
+    point = lambda x, z: a.maps[0]["colors"][x + 64 + (z + 64) * 128] >> 2     # noqa: E731
+    pass_ticks((a,), lambda got: point(2, 3) and point(8, 8), ticks=60)
+    assert (point(2, 3), point(8, 8)) == (11, 1), (point(2, 3), point(8, 8))    # MapColor.STONE, GRASS
+
+
+@test()
 def a_number_nobody_gave_out_names_no_map(srv: Server):
     """A stack may name a map by any number: a creative client writes its own stacks. One that the server never gave out
     is no map's (MapItem.getSavedData: there is none of that id): nothing is told of it and nothing is kept for it - and

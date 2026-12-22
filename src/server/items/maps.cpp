@@ -344,8 +344,7 @@ void map_preview(const u8* watery, MapData& map) {
 }
 
 u32 ceiling_color(i32 x, i32 z) {
-    static const u32 kDirt = world::map_color(world::block_info(gen::block::kDirt).default_state),
-                     kStone = world::map_color(world::block_info(gen::block::kStone).default_state);
+    static const u32 kDirt = world::map_color(gen::block::kDirt), kStone = world::map_color(gen::block::kStone);
     u32 noise = static_cast<u32>(x) + static_cast<u32>(z) * 231871u;  // (ints that wrap)
     noise = noise * noise * 31287121u + noise * 11u;
     return (noise >> 20 & 1) == 0 ? kDirt : kStone;
@@ -360,7 +359,7 @@ void map_draw(MapData& map, MapData::Holder& holder, const world::Dimension& wor
     const i32 radius = 128 / scale / (ceiling ? 2 : 1);
     const i32 min_y = world.min_y();
     const u32 sections = world.sections();
-    static const world::BlockState kBedrock = world::block_info(gen::block::kBedrock).default_state;
+    static constexpr world::BlockState kBedrock = gen::block::kBedrock;
     ++holder.step;
     bool consecutive = false;
     for (i32 x = img_x - radius + 1; x < img_x + radius; ++x) {
