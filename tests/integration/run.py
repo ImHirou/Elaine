@@ -32710,6 +32710,238 @@ def a_creeper_with_effects_leaves_them_in_a_cloud(srv: Server):
     assert _about(_entity_tag(a, "@e[tag=p,limit=1]", "active_effects[0].duration"), 85, 100)
 
 
+@test()
+def what_a_potion_gives_has_a_measure(srv: Server):
+    """A stack may list a hundred thousand effects: it gives the first 256 of them, whoever drinks it or stands where it breaks - of the
+    haste behind them nobody has any. And what potions and clouds give in one tick has an end, whoever threw them: of forty pigs
+    sixteen have 256 effects each of a splash, and nobody more; a cloud comes to the others with its next fifth ticks. (A
+    vanilla server gives them all, and stands still for as long.)"""
+    a = monster_start(srv)
+    a.ignore |= {"update_mob_effect", "remove_mob_effect", "block_changed_ack"}
+    x, y, z = SPAWN
+    SPEED, HASTE = 0, 2
+    for i in range(40):     # (as near as they can stand without crushing one another: max_entity_cramming)
+        srv.console(f"summon pig {x + 1 + i % 8 * 0.5} {y} {z - 1.5 + i // 8 * 0.75} {{NoAI:1b,Tags:[\"p{i}\"]}}")
+    until(a, lambda _: len(of_type(a, "kPig")) == 40)
+
+    def with_effect(path: str) -> int:
+        """How many of the pigs have it."""
+        said = _ask_all(a, [f"data get entity @e[tag=p{i},limit=1] {path}" for i in range(40)])
+        return sum(m.get("translate") == "commands.data.entity.query" for m in said)
+
+    listed = [varint(SPEED if i < 256 else HASTE) + b"\x00" + varint(2000 + i) + b"\x00\x01\x01\x00" for i in range(100000)]
+    contents = b"\x00\x00" + varint(len(listed)) + b"".join(listed) + b"\x00"
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kSplashPotion"], 1, {"kPotionContents": contents}))
+    settle(a, ticks=8)
+    use(a, 1, -90.0, 60.0)
+    settle(a, ticks=3)
+    ((bottle, _),) = of_type(a, "kSplashPotion").items()
+    _flown_out(a, bottle, 30)
+    had = with_effect('active_effects[{id:"minecraft:speed"}]')
+    assert 15 <= had <= 16, had                                     # 4096 / 256, of whom Alice may be one
+    assert with_effect('active_effects[{id:"minecraft:haste"}]') == 0
+
+    run_command(a, "effect clear @e")
+    many = ",".join('{id:"minecraft:speed",duration:%d}' % (2000 + i) for i in range(256))
+    srv.console(f"summon area_effect_cloud {x + 3} {y} {z} {{WaitTime:0,Radius:5f,ReapplicationDelay:1000,potion_contents:{{custom_effects:[{many}]}}}}")
+    until(a, lambda _: of_type(a, "kAreaEffectCloud"))
+    reached = []
+    for ticks in (4, 1, 5, 5):
+        step_game(a, ticks)
+        reached.append(with_effect("active_effects[0]"))
+    assert reached[0] == 0 and 15 <= reached[1] <= 16 and 31 <= reached[2] <= 32 and reached[3] == 40, reached
+
+
+@test(gamemode="survival")
+def a_cloud_is_found_where_its_middle_is(srv: Server):
+    """EntitySectionStorage.forEachAccessibleNonEmptySection: what is asked for in a box is looked for in the sections within two blocks of
+    its sides, by where it stands. A cloud as wide as fourteen blocks, whose middle is in the next section but one half a block, is none to who
+    holds a glass bottle in the middle of it, nor to a wooden plate; one that begins half a block nearer is."""
+    a, b, ida, idb = hurt_start(srv)
+    for c in (a, b):
+        c.ignore |= {"block_changed_ack", "block_update", "section_blocks_update"}
+    x, y, z = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    assert x == 10.5
+    said_one(a, "give Bob glass_bottle 2")
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    settle(a, b)
+    run_command(a, f"summon ender_dragon {x} {y + 40} {z} {{NoAI:1b,UUID:[I;1,1,1,1]}}")
+    seq = [650]
+
+    def filled(middle: float) -> bool:
+        run_command(a, "kill @e[type=area_effect_cloud]")
+        run_command(a, f"summon area_effect_cloud {middle} {y} {z} {{Radius:7f,Owner:[I;1,1,1,1]}}")
+        had = sum(s[1] for s in server_menu(b) if s and s[0] == I["kGlassBottle"])
+        seq[0] += 1
+        use(b, seq[0], 0.0, 0.0)
+        settle(a, b, ticks=3)
+        return sum(s[1] for s in server_menu(b) if s and s[0] == I["kGlassBottle"]) < had
+
+    assert not filled(16.5), "his box and two blocks: to x 14.8, in the section that ends at 16"
+    assert filled(15.5)
+
+    # A wooden plate looks again every twenty ticks who is on it: held down by a cloud as by anything, if it finds one.
+    plate, down = (12, int(y), int(z) + 6), mc.BLOCK["kOakPressurePlate"]
+    a.ignore -= {"block_update", "section_blocks_update"}
+    for middle, held in ((16.5, False), (15.5, True)):
+        run_command(a, "kill @e[type=area_effect_cloud]")
+        setblock(a, plate, "air")
+        up = setblock(a, plate, "oak_pressure_plate")[plate]
+        run_command(a, f"summon area_effect_cloud {middle} {y} {plate[2] + 0.5} {{Radius:7f}}")
+        run_command(a, f'summon item {plate[0] + 0.5} {y + 0.2} {plate[2] + 0.5} {{Item:{{id:"minecraft:dirt",count:1}},PickupDelay:32767s}}')
+        got = step_game(a, 5)
+        assert plate in got and got[plate] != up, (got, up)
+        run_command(a, "kill @e[type=item]")
+        got = step_game(a, 45)
+        assert (got.get(plate) != up) == held, (middle, got, up)
+
+
+@test()
+def a_clouds_owner_is_its_owner_again(srv: Server):
+    """Who threw a lingering bottle and is in the nether when it breaks is still whose cloud it is (Projectile.getOwner: "getEntityInAnyDimension"),
+    and who has logged out is not. While the owner is away - in the other dimension, off the server - what the cloud does is nobody's
+    doing here; when they are back it is theirs."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+        cl.ignore |= {"player_info_update", "player_info_remove"}
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    x, y, z = SPAWN
+    bob = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Bob")))))
+    one = "@e[type=area_effect_cloud,limit=1]"
+
+    def cloud_of(tag: str) -> str:
+        """A lingering bottle of harming with that owner, broken: what its cloud says of an owner."""
+        run_command(a, "kill @e[type=area_effect_cloud]")
+        srv.console(f'summon lingering_potion {x + 6} {y + 1} {z} {{Motion:[0.0d,-0.5d,0.0d],Owner:[I;{bob}],LeftOwner:1b,'
+                    f'Item:{{id:"minecraft:lingering_potion",{_potion("harming")}}}}}')
+        pass_ticks((a, *here), lambda _: len(of_type(a, "kAreaEffectCloud")) == 1)
+        m = said_one(a, f"data get entity {one} {tag}")
+        return shown(m["with"][-1]) if m.get("translate") == "commands.data.entity.query" else ""
+
+    def hurt_by() -> list:
+        """A pig in it: by whom it is hurt."""
+        run_command(a, "kill @e[type=pig]")
+        hits = len(a.damage_events)
+        srv.console(f"summon pig {x + 6} {y} {z} {{NoAI:1b}}")
+        pass_ticks((a, *here), lambda _: any(e[1] == mc.DAMAGE_TYPE["minecraft:indirect_magic"] for e in a.damage_events[hits:]))
+        return [e[2] for e in a.damage_events[hits:] if e[1] == mc.DAMAGE_TYPE["minecraft:indirect_magic"]][:1]
+
+    here = (b,)
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5 30 10"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    settle(a, b)
+    a.mark_chat_read()
+    assert cloud_of("Owner") == f"[I; {bob.replace(',', ', ')}]"
+    assert hurt_by() == [None]
+    b.order = []
+    a.send("chat_command", mc.mc_str(f"execute in minecraft:overworld run tp Bob {x} {y} {z + 3} 0 0"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    settle(a, b)
+    a.mark_chat_read()
+    assert hurt_by() == [b.entity_id]
+
+    # Off the server: the cloud that is there stays his, and another bottle of his leaves one that is nobody's.
+    run_command(a, "kill @e[type=area_effect_cloud]")
+    srv.console(f'summon area_effect_cloud {x + 6} {y} {z} {{WaitTime:0,ReapplicationDelay:5,Owner:[I;{bob}],potion_contents:{{potion:"minecraft:harming"}}}}')
+    settle(a, b)
+    assert hurt_by() == [b.entity_id]
+    b.close()
+    pass_ticks((a,), lambda _: b.entity_id not in a.entities)
+    here = ()
+    assert hurt_by() == [None]
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    b.ignore |= {"player_info_update"}
+    here = (b,)
+    settle(a, b)
+    assert hurt_by() == [b.entity_id]
+    b.close()
+    pass_ticks((a,), lambda _: b.entity_id not in a.entities)
+    here = ()
+    assert cloud_of("Owner") == ""
+
+
+@test(chunk_unload_seconds=1)
+def a_cloud_comes_back_with_its_chunk(srv: Server):
+    """A cloud whose chunk leaves the world is written with it, and is there when somebody comes back: as old as it was, as wide, with its
+    potion and its owner - found by the UUID, who comes back with it - and it does what it did."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    cow = _mob(a, "kCow", f"summon cow {x - 5} {y} {z} {{NoAI:1b,UUID:[I;11,22,33,44]}}")
+    _mob(a, "kPig", f'summon pig {x + 5} {y} {z} {{NoAI:1b,Tags:["p"]}}')
+    _mob(a, "kAreaEffectCloud", f'summon area_effect_cloud {x + 5} {y} {z} {{WaitTime:10,Duration:100,RadiusPerTick:-0.01f,'
+         'Owner:[I;11,22,33,44],potion_contents:{potion:"minecraft:harming"}}')
+    step_game(a, 13)
+    one = "@e[type=area_effect_cloud,limit=1]"
+    before = _entity_tag(a, one, "{}")
+    assert "Age: 13" in before, before
+    gone = len(srv.read_log())
+    run_command(a, f"tp @s 1000.5 {y} {z}")
+    a.sync_chunks(2, (62, 0))
+    for _ in range(1000):
+        if run_command(a, f'summon pig 1003.5 {y} {z} {{UUID:[I;11,22,33,44],NoAI:1b,Tags:["far"]}}')["said"] != [
+                failure(tr("commands.summon.failed.uuid"))]:
+            break
+    run_command(a, "kill @e[tag=far]")
+    step_game(a, 22)
+    run_command(a, f"tp @s {x} {y} {z}")
+    a.sync_chunks(2, (0, 0))
+    until(a, lambda _: all(of_type(a, kind) for kind in ("kCow", "kPig", "kAreaEffectCloud")), ticks=1000)
+    assert _entity_tag(a, one, "{}") == before, (_entity_tag(a, one, "{}"), before)
+    ((_, cloud),) = of_type(a, "kAreaEffectCloud").items()
+    ((_, cow),) = of_type(a, "kCow").items()
+    ((_, pig),) = of_type(a, "kPig").items()
+    hits = len(a.damage_events)
+    step_game(a, 1)
+    settle(a)
+    assert not a.damage_events[hits:]
+    step_game(a, 1)
+    settle(a)
+    assert a.damage_events[hits:] == [(pig.id, mc.DAMAGE_TYPE["minecraft:indirect_magic"], cow.id, cloud.id, None)], a.damage_events[hits:]
+
+
+@test(gamemode="survival")
+def a_cloud_kills_and_goes_on(srv: Server):
+    """An effect of a cloud that is the end of whoever stands in it: a player's death is told as magic of the cloud's owner, a pig drops what it
+    holds - and the cloud goes on to the next, each once, and is smaller by all of them."""
+    a, b, ida, idb = hurt_start(srv)
+    run_command(a, "time set 18000")
+    run_command(a, "difficulty normal")
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    x, y, z = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    owner = _mob(a, "kCow", f'summon cow {x + 9} {y} {z} {{NoAI:1b,UUID:[I;11,22,33,44],CustomName:"Moo"}}')
+    for i, health in enumerate((1, 10, 1)):
+        run_command(a, f'summon pig {x} {y} {z + 1 + i * 0.4} {{NoAI:1b,Health:{health}f,Tags:["p{i}"]}}')
+    run_command(a, "damage Bob 17 minecraft:generic")
+    settle(a, b)
+    b.ignore |= {"player_abilities", "game_event"}
+    step_game(a, 25)
+    settle(a, b)
+    cloud = _mob(a, "kAreaEffectCloud", f'summon area_effect_cloud {x} {y} {z} {{WaitTime:0,Radius:3f,RadiusOnUse:-0.25f,Owner:[I;11,22,33,44],'
+                 'potion_contents:{potion:"minecraft:strong_harming"}}')
+    run_command(a, f"tp Alice {x - 6} {y} {z}")
+    run_command(b, "list")
+    hits = len(a.damage_events)
+    run_command(a, "tick step 5", ticks=9)          # (...and everybody is told that Bob died)
+    settle(a, b)
+    hurt = [e for e in a.damage_events[hits:] if e[1] == mc.DAMAGE_TYPE["minecraft:indirect_magic"]]
+    assert len(hurt) == 4 and {e[2] for e in hurt} == {owner.id} and {e[3] for e in hurt} == {cloud.id}, hurt
+    assert b.death_message["translate"] == "death.attack.indirectMagic" and "Moo" in json.dumps(b.death_message["with"][1]), b.death_message
+    assert cloud.id in a.entities and abs(cloud.data[mc.CLOUD_DATA["kRadius"]][1] - 2.0) < 1e-6, cloud.data
+    assert _entity_tag(a, "@e[tag=p1,limit=1]", "Health") == "4.0f"
+    step_game(a, 25)
+    settle(a, b)
+    assert len(of_type(a, "kPig")) == 1
+
+
 @test(gamemode="survival")
 def bottles_are_thrown(srv: Server):
     """SplashPotionItem, LingeringPotionItem, ExperienceBottleItem.use: thrown twenty degrees over the way its holder looks, at half a
@@ -32757,9 +32989,12 @@ def bottles_are_thrown(srv: Server):
     _flown_out(a, bottle, 40)
     settle(a, b)
     assert [(e[0], e[2]) for e in a.level_events[mark:]] == [(2002, -13083194), (1053, 0)], a.level_events[mark:]
-    orbs = of_type(a, "kExperienceOrb")
-    points = sum(o.data.get(mc.ORB_DATA["kValue"], (0, 0))[1] for o in orbs.values())
-    assert orbs and 1 <= points <= 11, points
+    # (One that lies in another of its value is counted there: `Count`, which no client is told.)
+    points = 0
+    for orb in of_type(a, "kExperienceOrb").values():
+        value, count = (int(_entity_tag(a, _dashed(orb), key).rstrip("s")) for key in ("Value", "Count"))
+        points += value * count
+    assert 3 <= points <= 11, points
     b.ignore |= {"player_abilities", "game_event", "player_info_update"}
     a.ignore |= {"player_abilities", "game_event", "player_info_update"}
     said_one(a, "gamemode spectator Bob")

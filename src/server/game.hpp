@@ -134,6 +134,14 @@ inline i32 chunk_of(double v) { return proto::floor_int(v) >> 4; }
 // its top is in ("posToSectionCoord(bb.maxY + 0.0)"), and is kept in the one its feet are in. So who reaches down out of its
 // own section - a shulker alone, which opens downwards from a ceiling - is not there for whoever is wholly under the border.
 inline bool out_of_search(double feet, double top) { return chunk_of(feet) > chunk_of(top); }
+// ...and of the rest of those sections: they begin four blocks under the box, and two outside of each of its sides - "bb.minX
+// - 2.0", "bb.minY - 4.0", "bb.maxX + 2.0" ... So what is wider than four blocks - a cloud, a dragon - and has its middle farther
+// off is not found, though its box may meet this one. (Game::in_search: by its row.)
+inline bool in_search(double x, double y, double z, const world::Aabb& box) {
+    return chunk_of(x) >= chunk_of(box.min[0] - 2.0) && chunk_of(x) <= chunk_of(box.max[0] + 2.0) &&
+           chunk_of(y) >= chunk_of(box.min[1] - 4.0) && !out_of_search(y, box.max[1]) &&
+           chunk_of(z) >= chunk_of(box.min[2] - 2.0) && chunk_of(z) <= chunk_of(box.max[2] + 2.0);
+}
 
 // What a feature of world generation is placed with in the live world (server/blocks/trees.cpp).
 struct LiveFeatures;
@@ -1037,6 +1045,7 @@ class Game {
     void potion_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
     void potion_reaches(u32 slot, const item::PotionFacts& potion);
     void splash_effects(u32 slot, const ItemStack& stack, const double at[3]);
+    entity::Ref owner_away(u32 slot) const;
     void lingering_cloud(u32 slot, const ItemStack& stack, entity::Handle victim);
     void douse_fire(proto::BlockPos pos);
     bool on_fire(u32 row) const;
@@ -1708,7 +1717,8 @@ class Game {
     // What one is made with - the setters vanilla calls before addFreshEntity; the defaults are the class's.
     struct CloudSpec {
         double x = 0, y = 0, z = 0;
-        entity::Handle owner = 0;  // setOwner; 0: nobody's
+        entity::Handle owner = 0;  // setOwner; 0: nobody's -
+        entity::Ref away;          // ...or somebody's who is not in this dimension (Game::owner_away)
         float radius = 3.0f, radius_on_use = 0.0f, radius_per_tick = 0.0f;
         i32 duration = -1, wait = 20, reapplication = 20, duration_on_use = 0;
         float duration_scale = 1.0f;          // setPotionDurationScale
@@ -1893,6 +1903,9 @@ class Game {
         if (row == kNone && (row = ents_.find(who.id)) != kNone) who.at = ents_.handle(row);
         return though_gone ? row : in_level(row);
     }
+    bool in_search(u32 row, const world::Aabb& box) const {
+        return server::in_search(ents_.x[row], ents_.y[row], ents_.z[row], box);
+    }
     entity::Ref refer_to(u32 row) const { return {ents_.uuid[row], ents_.handle(row), true}; }  // EntityReference.of(entity)
 
     // ---- health and damage (server/entities/damage.cpp). Whatever takes health off anything takes it
@@ -2071,6 +2084,18 @@ class Game {
     // `direct`, `owner`: what gives it - a potion, a cloud, who drinks - and whose doing that is, as slots; kNone: nobody.
     void apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 direct, u32 owner);
     static bool can_be_affected_by(u32 type, u64 effects);
+    // What potions that break and clouds give, to all they reach: so many effects a tick (counted as they are tried, had or not)
+    // and no more, whoever threw what - a dispenser has nobody to charge. Asked before each of those who are
+    // reached. An effect costs about a microsecond; two hundred people at once under ten potions of two effects each are at it.
+    // Beyond it a splash reaches nobody else, and a cloud comes to them with its next fifth tick. (Vanilla gives them all,
+    // however long it stands still.)
+    static constexpr u32 kGivenPerTick = 4096;
+    bool may_give() {
+        if (given_at_ != time_) given_at_ = time_, given_ = 0;
+        return LIKELY(given_ < kGivenPerTick);
+    }
+    u64 given_at_ = 0;
+    u32 given_ = 0;
     bool tick_effects(u32 row);
     void queue_effects(u32 row);
     void tick_untickable_effects();

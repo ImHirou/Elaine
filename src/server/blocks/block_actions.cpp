@@ -92,7 +92,7 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
     const auto add = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
         if (row < np && players_[row].spectator()) return;
-        if (!out_of_search(ents_.y[row], box.max[1]) && world::intersects(box_of(row), box)) rows.push_back(row);
+        if (in_search(row, box) && world::intersects(box_of(row), box)) rows.push_back(row);
     };
     const auto of_pushed = [&](const PushGrid& grid, float half_width) {
         const double reach = static_cast<double>(half_width);
@@ -427,6 +427,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         kind == gen::item_kind::kSplashPotion || kind == gen::item_kind::kLingeringPotion ||
         kind == gen::item_kind::kExperienceBottle) {
         if (p.spectator() || on_cooldown(p, held)) return;
+        if (!may_use(pi, held)) return;  // (its components become the thing's that flies - and of a potion the cloud's)
         const u32 before = held.count();
         throw_item(pi, held, u.hand);
         // ServerPlayerGameMode.useItem: the hand holds one less than it did - not a creative player's - and
