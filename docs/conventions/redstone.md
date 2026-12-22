@@ -44,7 +44,8 @@ around a push and nowhere else. A move from outside an entity's tick sets no syn
 
 **Containers of redstone** are `Chest` entries (`chest_kind`): a hopper's five stacks, a dropper's nine, a crafter's
 nine and its shut slots. One container seen from outside is a `ContainerView` (`Game::container_at`:
-`HopperBlockEntity.getContainerAt` for blocks) and the one way in is `add_item_to_container` (`HopperBlockEntity.addItem`).
+`HopperBlockEntity.getContainerAt` for blocks) and the one way in is `add_item_to_container` (`HopperBlockEntity.addItem`). Whoever would take a cart's or a boat's too - a hopper, a
+dropper, a crafter - asks `Game::any_container_at` (riding.md, "A cart").
 Block entities tick by kind, each kind in the order its entries were made - not in one list as vanilla's do.
 A dispenser puts what is worn and has no behaviour of its own (`gen::dispenser::kSpecial`:
 `DispenserBlock.DISPENSER_REGISTRY`) on whoever stands before it and can wear it (`Game::dispense_equipment`,
@@ -57,7 +58,7 @@ thrown out has no pickup delay.
 **Tests and probes.** Scenarios freeze the game and count ticks (`step_game`, `after`; run.py "redstone"). New
 behaviour gets its steps in the section of `tools/vanilla/block_probe.py` it belongs to - `wire`, `diodes`,
 `comparator`, `switches`, `detectors`, `pistons`, `pushed` (what pistons do to entities: compared by where each ends,
-`follow="ends"`), `hoppers`, `rails`, `crafter` - and is compared before it is called
+`follow="ends"`), `hoppers`, `rails`, `carts` (a detector rail, an activator rail and a hopper with a cart), `crafter` - and is compared before it is called
 done (`compare.py block_probe -k wire -k pistons`): tick by tick, the same blocks on both servers, because the order
 is by place. What is drawn (where a dropped item flies) is `chance=True`; what waits for the game's clock (a daylight
 detector) is `about=`. A claim of speed is `tools/vanilla/redstone_perf.py`: the same contraptions on both servers

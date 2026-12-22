@@ -42,7 +42,8 @@ src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the
 src/phys/     physics.* (entity physics: Entity.move and the ticks of an item, a primed TNT, an experience orb, a living entity - in the
               air, in water and in lava, and the fire it is on - pure functions over a position, a velocity and a
               Body; what is at rest), dragon.* (how the dragon of the end flies, and where its parts are), mth.hpp (Mth.sin's table),
-              riding.* (where who rides sits, which way who gets off goes)
+              riding.* (where who rides sits, which way who gets off goes), minecart.* (how a cart runs along its rail and off it,
+              what a push of one comes to)
 src/ai/       what a mob thinks with, pure - blocks in, no game (docs/conventions/pathfinding.md, mob-ai.md, mob-brains.md): path.* (the path
               search: PathFinder, BinaryHeap, Node and Path as vanilla has them - a Walker and what is asked, the scratch of a
               search, the pool paths are kept in, what an operator is told of a search), path_type.* (PathType; the type of a
@@ -280,11 +281,13 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               what is kept of it), block.* (state/item
               tables), collide.* (a box against the blocks: Entity.collide with every shape and the step up, the block
               stood on, line of sight; a look - BlockGetter.clip, with outlines and fluids; an explosion's rays),
+              rail.hpp (which way a rail lies, what of it carries a signal),
               shapes.hpp (the shape rules of stairs and fences as functions of block states: the game's and world generation's),
               pool.hpp, bits.hpp
 tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; hub_test.cpp: a reactor and the hub on
               threads, with a socket and games that are the test's own; workers_test.cpp: a pool and its owners'
-              ports; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
+              ports; minecart_test.cpp: a cart's run, by hand and against a recording; recording.hpp: what physics_probe.py recorded, read
+              back; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
               which block, and the rows; pickup_test.cpp: which of two weapons or helmets a mob would rather have, who can
               wear what; goat_test.cpp: a long jump - the draw among its candidates, its velocity, the arcs that are clear -
               and a goat as tables; amphibious_test.cpp: what walks and swims, with no game; dragon_test.cpp: the dragon's flights as a vanilla server flew
@@ -314,7 +317,8 @@ bench/        micro-benchmarks (entity_bench.cpp: a crowd within hearing that wa
               `steps`: what is heard of a player that walks); end_probe.py, which starts both servers in a world of one seed and compares what happens in the
               middle of the end - crystals, the fight, the way home, the gateways; refusal_probe.py, which sends one packet that should end a connection
               from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow and
-              watch a dispenser and the blocks an arrow hits; dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and
+              watch a dispenser and the blocks an arrow hits; cart_probe.py, which puts down, rides, stokes, lights and breaks carts;
+              dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and
               writes their flights as the vectors of tests/unit/dragon_test.cpp; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
               that make maps: where a map leads and what it shows; mob_probe.py, which has an operator bot ask a server

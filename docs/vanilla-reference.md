@@ -94,7 +94,7 @@ upgrade old worlds before importing them. Rules:
   (on Windows the probes take the JDK mcgen finds, and reach a console through a relay where Linux has a FIFO:
   `tools/vanilla/host.py`, `docs/conventions/platforms.md`).
   The probes in `tools/vanilla/` (`entity_probe.py`, `inventory_probe.py`, `swing_probe.py`,
-  `component_probe.py`, `container_probe.py`, `loot_probe.py`, `command_probe.py`, `shot_probe.py`, `mob_probe.py`) record one scripted session on a server and its console (`refusal_probe.py`
+  `component_probe.py`, `container_probe.py`, `loot_probe.py`, `command_probe.py`, `shot_probe.py`, `cart_probe.py`, `mob_probe.py`) record one scripted session on a server and its console (`refusal_probe.py`
   a connection for each packet that should end it, and what the client is told; `entity_probe.py -k steps` every sound one bot is
   sent of another that walks, move by move - what hangs on how many loops a server had between two moves, a jump or a ladder, it asks
   only as a whole);
