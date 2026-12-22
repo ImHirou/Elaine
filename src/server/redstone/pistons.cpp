@@ -658,7 +658,7 @@ void Game::move_stuck_entities(u32 data, float new_progress) {
 void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>& out) {
     const u32 np = static_cast<u32>(players_.size());
     const auto take = [&](u32 row) {
-        if (world::intersects(box_of(row), box)) out.push_back(ents_.handle(row));
+        if (!out_of_search(ents_.y[row], box.max[1]) && world::intersects(box_of(row), box)) out.push_back(ents_.handle(row));
     };
     if (push_grid_.size() != 0) {
         const double wide = static_cast<double>(push_half_width_);

@@ -45,6 +45,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/buf.hpp"
@@ -292,8 +293,31 @@ class Menu {
     // sendAllDataToRemote: container_set_content with everything, then the data values.
     void send_all(base::ByteBuf& out, i32 threshold, const Containers& c = {});
     // broadcastChanges: container_set_slot / set_cursor_item / container_set_data for what
-    // differs from what the client is known to hold.
+    // differs from what the client is known to hold. (Where all of the menu is owed: all of it.)
     void send_changes(base::ByteBuf& out, i32 threshold, const Containers& c = {});
+    // broadcastFullState, put off: the client is to be told all of that menu, but once for however many packets asked for
+    // it - by the next send_changes (Game::resend_menu says when that is). What a client is left with is the last whole menu it
+    // is told, whatever came before it; and that says what the menu holds then.
+    void owe_all() { sync().owed = true; }
+    void owe_all(u32 container) {  // (of the one that is numbered so - if it is open still)
+        if (container == container_id())
+            owe_all();
+        else if (container == kContainerId)
+            own_.owed = true;
+    }
+    bool owed() const { return own_.owed || open_.owed; }
+    // How many bytes of slots its client was told of late: each is counted as it is written, and the caller takes off what
+    // time has forgiven.
+    u64 told(u64 forgiven) { return told_ -= std::min(told_, forgiven); }
+    void tell(const ItemStack& s) { told_ += proto::item_bound(item::view(s)); }  // (public for a slot that an Effect tells)
+    // What a crafting grid, an anvil, a station or a crafter's screen makes is made anew with every change of what lies in it,
+    // and has the components of that copied into it. How many bytes of them a click on `slot` (a button, a name: -1) may find
+    // there, or lay there from the cursor; and how many were copied so since this was last asked.
+    u32 at_work(i32 slot, const Containers& c = {}) const;
+    u32 own_at_work(i32 slot) const;  // ...of the player's own menu, whichever is open
+    u64 worked() { return std::exchange(worked_, 0); }
+    // A click that is not done ends the drag it is of: what is left of that would swallow the next one (click: resetQuickCraft).
+    void end_drag() { reset_quickcraft(); }
     // The same for the player's own menu while another one is open (handleSetCreativeModeSlot).
     void send_own_changes(base::ByteBuf& out, i32 threshold);
     // RemoteSlot.force / receive: the client now holds `stack` there - or, after a click it
@@ -342,6 +366,7 @@ class Menu {
         ItemStack remote_carried;
         u64 known[2] = {0, 0};  // bit = slot: remote[slot] is what the client holds
         bool carried_known = false;
+        bool owed = false;  // all of it is to be told again (owe_all)
         u32 state_id = 0;
         i32 remote_data[kCrafterData] = {};  // (a furnace's four, a crafter's ten)
         // A drag over several slots (QUICK_CRAFT) arrives as start, one click per slot, end.
@@ -386,6 +411,10 @@ class Menu {
         sync().quickcraft_slots[0] = sync().quickcraft_slots[1] = 0;
     }
     u32 next_state_id() { return sync().state_id = (sync().state_id + 1) & 32767; }  // incrementStateId
+    void works(const ItemStack* in, u32 n) {                                         // something is made of these
+        for (u32 k = 0; k < n; ++k) worked_ += item::patch_bytes(in[k]);
+    }
+    void show_made(const Containers& c);  // CrafterMenu.refreshRecipeResult
 
     Kind kind_ = Kind::kInventory;
     u8 container_id_ = 0;
@@ -394,6 +423,7 @@ class Menu {
     bool crafter_ = false;
     bool shulker_ = false;
     ItemStack shown_;         // the last slot of a CrafterMenu
+    ItemStack shown_of_[9];   // ...and what the nine held when it was worked out
     Containers c_;            // of the operation in progress, or of the last one
     ItemStack result_;        // slot 0 of the player's own menu
     ItemStack table_[9];      // the 3x3 grid of an open CraftingMenu, row by row - or what a station was given
@@ -416,6 +446,8 @@ class Menu {
     ItemStack own_carried_;  // the cursor of the player's own menu while another one is open
     Sync own_;               // of the player's own menu
     Sync open_;              // of the chest, furnace or crafting menu that is open
+    u64 told_ = 0;           // bytes of slots written for the client and not yet forgiven (told)
+    u64 worked_ = 0;         // bytes of components copied into what was made (worked)
 };
 
 template <class Matches>

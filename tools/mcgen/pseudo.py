@@ -12,6 +12,10 @@ that back into one line per statement with the real names:
 This is a reading aid, not a decompiler: control flow stays as labels and gotos, a value that is
 merged from two branches (a ternary) is shown as {a | b}, and anything unexpected is passed through
 as a raw instruction rather than guessed at. When a line looks wrong, `javap --full` is the truth.
+
+What a counter is compared with is the whole of many a rule, so `if (this.time++ >= n)` and `if (++this.time >= n)` are
+shown as what they are: a tick apart. And a value that was read before a line that writes it is x' behind that line: what x
+was. (`counts=False`, for the generators: the text as it was before that, which their digests of methods are of.)
 """
 from __future__ import annotations
 
@@ -180,7 +184,7 @@ def _const(comment: str, args: str) -> Val:
     return Val(v, cat=2 if kind in ("long", "double") else 1)
 
 
-def render(method: Method, boot: dict[int, str]) -> list[str]:
+def render(method: Method, boot: dict[int, str], counts: bool = False) -> list[str]:
     ins = method.ins
     out: list[str] = []
     if not ins:
@@ -213,6 +217,32 @@ def render(method: Method, boot: dict[int, str]) -> list[str]:
 
     def emit(s: str) -> None:
         out.append("    " + s)
+
+    def was(target: str) -> None:
+        """`target` has another value from here on: what is on the stack and read it before has the one it had."""
+        rx = re.compile(r"(?<![\w$.])" + re.escape(target) + r"(?![\w$'(])")
+        for i, v in enumerate(stack):
+            if rx.search(v.s):
+                stack[i] = Val(rx.sub(lambda _: target + "'", v.s), v.cat, v.is_bool, v.atom, v.new)
+
+    def store(target: str, v: Val) -> None:
+        if counts and stack:
+            top = stack[-1]
+            for step in ("++", "--"):
+                if v.s == f"{target} {step[0]} 1" and (top.s == target or top is v):
+                    # (the old value was left on the stack under the new one, or the new one twice)
+                    stack[-1] = Val(target + step if top.s == target else step + target, v.cat)
+                    return
+            emit(f"{target} = {v.s};")
+            if top is v:        # an assignment that is used as a value: it is what was written, and not worked out again
+                stack[-1] = Val(target, v.cat, v.is_bool)
+                last = stack.pop()
+                was(target)
+                stack.append(last)
+            else:
+                was(target)
+            return
+        emit(f"{target} = {v.s};")
 
     def jump(target: int) -> None:
         if target not in saved:
@@ -250,17 +280,22 @@ def render(method: Method, boot: dict[int, str]) -> list[str]:
         elif re.match(r"^[ilfda]store(_\d)?$", op):
             slot = int(op[-1]) if "_" in op else int(args)
             name, _ = local(slot, npc)
-            emit(f"{name} = {pop().s};")
+            store(name, pop())
         elif op == "iinc":
             slot, delta = (int(x) for x in args.split(","))
             name, _ = local(slot, pc)
+            if counts and abs(delta) == 1 and stack and stack[-1].s == name:
+                stack[-1] = Val(name + ("++" if delta > 0 else "--"))
+                continue
             emit(f"{name} += {delta};" if delta >= 0 else f"{name} -= {-delta};")
+            if counts:
+                was(name)
         elif re.match(r"^[ilfdabcs]aload$", op):
             i, a = pop(), pop()
             stack.append(Val(f"{a.p()}[{i.s}]", cat=2 if op[0] in "ld" else 1))
         elif re.match(r"^[ilfdabcs]astore$", op):
             v, i, a = pop(), pop(), pop()
-            emit(f"{a.p()}[{i.s}] = {v.s};")
+            store(f"{a.p()}[{i.s}]", v)
 
         # ---- stack shuffling
         elif op == "pop" or op == "pop2":
@@ -393,10 +428,10 @@ def render(method: Method, boot: dict[int, str]) -> list[str]:
             elif op == "getfield":
                 stack.append(Val(f"{pop().p()}.{name}", _cat(ftype), ftype == "Z"))
             elif op == "putstatic":
-                emit(f"{short(owner) + '.' if owner else ''}{name} = {pop().s};")
+                store(f"{short(owner) + '.' if owner else ''}{name}", pop())
             else:
                 v, o = pop(), pop()
-                emit(f"{o.p()}.{name} = {v.s};")
+                store(f"{o.p()}.{name}", v)
 
         # ---- calls
         elif op in ("invokevirtual", "invokespecial", "invokestatic", "invokeinterface"):
@@ -468,7 +503,7 @@ def render(method: Method, boot: dict[int, str]) -> list[str]:
     return out
 
 
-def pseudo(text: str, method_rx: str | None, fields: bool = True) -> str:
+def pseudo(text: str, method_rx: str | None, fields: bool = True, counts: bool = False) -> str:
     rx = re.compile(method_rx) if method_rx else None
     out: list[str] = []
     for cls in parse_classes(text):
@@ -478,7 +513,7 @@ def pseudo(text: str, method_rx: str | None, fields: bool = True) -> str:
         for m in cls["methods"]:
             if rx and not rx.search(m.header):
                 continue
-            body = render(m, cls["boot"])
+            body = render(m, cls["boot"], counts)
             out.append("  " + short(m.header) + (" {" if body else ";"))
             out.extend(body)
             if body:
@@ -488,4 +523,4 @@ def pseudo(text: str, method_rx: str | None, fields: bool = True) -> str:
 
 def cmd_pseudo(args) -> None:
     from mcgen import JAVAP_CODE, javap_text
-    sys.stdout.write(pseudo(javap_text(args.version, JAVAP_CODE, args.classes, args.client), args.method) + "\n")
+    sys.stdout.write(pseudo(javap_text(args.version, JAVAP_CODE, args.classes, args.client), args.method, counts=True) + "\n")

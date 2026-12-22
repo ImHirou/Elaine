@@ -154,12 +154,7 @@ bool Game::block_entity_component(BlockPos pos, u32 type, base::ByteBuf& out) co
     if (!ref || (ref->data & kOpaqueBlockEntity)) return false;
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     const bool container = chest_kind(kind) || kind == block_kind::kFurnace;
-    const u32 keep = chest_kind(kind)               ? chests_[ref->data].keep
-                     : kind == block_kind::kFurnace ? furnaces_[ref->data].keep
-                     : sign_kind(kind)              ? signs_[ref->data].keep
-                     : kind == block_kind::kConduit ? conduits_[ref->data].keep
-                     : gadget_kind(kind)            ? gadgets_[ref->data].keep
-                                                    : kNone;
+    const u32 keep = kept_of(*ref, kind);
     nbt::Doc doc;
     const auto read = [&](nbt::Tag t) { return t && item::value_from_nbt(type, t, out) == item::Verdict::kOk; };
     if (decor_kind(kind)) {

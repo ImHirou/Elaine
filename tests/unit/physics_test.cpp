@@ -722,6 +722,11 @@ TEST(Physics, TheSineOfAnyNumber) {
     EXPECT_EQ(phys::mth_sin(std::numeric_limits<double>::quiet_NaN()), 0.0f);
     // 2^50 steps of the table: a long holds them, and they are whole turns.
     EXPECT_EQ(phys::mth_sin(0x1.0p50 / 10430.378350470453), phys::sin_table()[0]);
+    // The last double a long holds is 1024 short of 2^63, and its low sixteen bits are taken like any other's.
+    EXPECT_EQ(phys::sin_index(0x1.0p63 - 1024.0), 65536u - 1024u);
+    EXPECT_EQ(phys::sin_index(-(0x1.0p63 - 1024.0)), 1024u);
+    EXPECT_EQ(phys::sin_index(0x1.0p63), 65535u);
+    EXPECT_EQ(phys::sin_index(-0x1.0p63), 0u);
 }
 
 TEST(Physics, WhatLiesStillIsNotTickedAndComesOutTheSame) {

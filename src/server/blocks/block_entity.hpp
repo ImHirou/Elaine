@@ -47,8 +47,8 @@ struct Chest {
     // craftingTicksRemaining, and containerData 9 - a signal holds it.
     bool crafter = false;
     bool triggered = false;
-    u8 crafting = 0;
     u16 disabled = 0;
+    i32 crafting = 0;
     // Of a shulker box (ShulkerBoxBlockEntity): its animationStatus, and how far up its lid is - progress and
     // progressOld, a tenth a tick. (`open` is its openCount.)
     enum : u8 { kLidClosed, kLidOpening, kLidOpened, kLidClosing };

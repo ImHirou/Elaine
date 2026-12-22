@@ -136,13 +136,13 @@ void Goals::break_door_tick(T& t, const Row& row, void* state) {
     t.row = g.ents_.by_slot(t.slot);  // (what the lower half dropped is an entity: rows move)
 }
 
-// LivingEntity.isSwinging: its SwingState has a swing - for as many of its ticks as that lasts (inventory_actions.cpp:
-// Game::swing).
+// LivingEntity.isSwinging: its SwingState has a swing - for as many of its ticks as that lasts, and one more: "if (ticks++ >
+// currentSwing.durationTicks) currentSwing = null" (inventory_actions.cpp: Game::swing).
 bool Game::mob_swinging(u32 row) const {
     const u32 slot = ents_.slot[row];
     if (slot >= arm_swings_.size()) return false;
     const ArmSwing& s = arm_swings_[slot];
-    return s.who == ents_.handle(row) && static_cast<i64>(next_pass() - s.from) <= std::max(s.len, 0);
+    return s.who == ents_.handle(row) && static_cast<i64>(next_pass() - s.from) <= std::max<i64>(i64{s.len} + 1, 0);
 }
 
 // Zombie.setCanBreakDoors, of one that walks on the ground (every zombie that thinks): "if (canBreakDoors != this one) {

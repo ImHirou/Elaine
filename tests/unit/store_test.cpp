@@ -1362,8 +1362,9 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
 
     // Block entities: the layout of server/save/persist.cpp, read by hand.
     proto::Reader r(lc.parts.block_entities.data(), lc.parts.block_entities.size());
-    // (the version that knows what redstone, a sculk catalyst and a jukebox keep; the import writes none of it)
-    EXPECT_EQ(r.u8v(), 7);
+    // (the version that knows what redstone, a sculk catalyst and a jukebox keep, and a crafter's time to the last bit; the
+    // import writes none of it)
+    EXPECT_EQ(r.u8v(), 8);
     ASSERT_EQ(r.varint(), 4u);
     const auto stack = [&]() -> std::pair<u32, u32> {
         const u32 count = r.varint();

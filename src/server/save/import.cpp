@@ -669,23 +669,22 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
               "): open the world in that version of vanilla first";
         return false;
     }
-    // LevelData.RespawnData: where the world's spawn is.
+    // LevelData.RespawnData: where the world's spawn is, and how one faces there. "input.get("spawn").read(RespawnData.CODEC)
+    // .result()": all four of its fields, each as its codec has it, or none of it - what a codec got of a value that it complains
+    // of is not taken here, as it is of an entity's tag (save/tag_values.hpp). So three ints and no more, and two angles that
+    // are ones (Codec.floatRange(-180, 180) and (-90, 90)).
     if (const nbt::Tag spawn = data.get("spawn"); spawn.type == nbt::kCompound) {
-        const nbt::Tag pos = spawn.get("pos");
-        const std::string_view dimension = text(spawn.get("dimension"));
-        // (A dimension this server has none of - a data pack's - leaves the world to find its spawn anew.)
-        const u32 in = dimension.empty() ? kOverworldDimension : dimension_named(dimension);
-        // (Nor is a place outside the world one to come to - BlockPos.CODEC reads any three ints.)
-        if (i32 at[3]; three_ints(pos, at) && in_spawnable_bounds(at[0], at[1], at[2]) && in < kDimensionCount) {
+        const nbt::Tag pos = spawn.get("pos"), yaw = spawn.get("yaw"), pitch = spawn.get("pitch");
+        const auto within = [](nbt::Tag angle, float most) { return angle.numeric() && std::fabs(angle.as_float()) <= most; };
+        // (A dimension this server has none of - a data pack's - leaves the world to find its spawn anew, and so does a place
+        // outside the world: BlockPos.CODEC reads any three ints.)
+        const u32 in = dimension_named(text(spawn.get("dimension")));
+        if (i32 at[3]; pos.collection() && pos.size() == 3 && three_ints(pos, at) && in_spawnable_bounds(at[0], at[1], at[2]) &&
+                       in < kDimensionCount && within(yaw, 180.0f) && within(pitch, 90.0f)) {
             std::copy_n(at, 3, info.spawn.pos);
             info.spawn.has = true;
             info.spawn.dimension = static_cast<u8>(in);
-            // ...and how one faces there (Codec.floatRange(-180, 180) and (-90, 90): what is outside is no angle).
-            const nbt::Tag yaw = spawn.get("yaw"), pitch = spawn.get("pitch");
-            if (yaw.numeric() && pitch.numeric()) {
-                const float y = static_cast<float>(yaw.as_double()), p = static_cast<float>(pitch.as_double());
-                if (y >= -180.0f && y <= 180.0f && p >= -90.0f && p <= 90.0f) info.spawn.yaw = y, info.spawn.pitch = p;
-            }
+            info.spawn.yaw = yaw.as_float(), info.spawn.pitch = pitch.as_float();
         }
     }
     // What time it is: the level's count of ticks (LevelData "Time"), and its clocks

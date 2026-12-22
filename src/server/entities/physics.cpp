@@ -438,9 +438,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (UNLIKELY(cold != nullptr)) mvp->body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
     // A Mob whose tag says NoAI is not moved (LivingEntity.aiStep travels what "isEffectiveAi"): it stays where
     // it is put - in the air too - and the blocks it is in still do to it what they do.
-    // ...and so is what never moves at all (gen::physics: a shulker).
+    // ...and so is what never moves at all (gen::physics: a shulker), and an armor stand without physics, whatever velocity it
+    // was given (ArmorStand.isEffectiveAi, travel: "if (hasPhysics())" - Game::take_gravity).
     const bool put = (UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kNoAi) && mvp->kind == gp::kMoverLiving) ||
-                     UNLIKELY(kind.never_moves);
+                     UNLIKELY(kind.never_moves || mvp->body.no_physics);
     phys::Motion m = motion_of(row);
     phys::World w = phys_world(slot);
     double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
@@ -840,6 +841,7 @@ bool Game::walls_in(const world::Aabb& area, u32 but, std::vector<world::Aabb>* 
                         push_cell_of(wide.max[0] + kReach), push_cell_of(wide.max[2] + kReach), [&](u32 slot) {
                             if (slot == but) return;
                             const u32 row = ents_.by_slot(slot);
+                            if (out_of_search(ents_.y[row], wide.max[1])) return;
                             // Shulker.canBeCollidedWith: "isAlive()"; AbstractBoat's: always.
                             if (entity_type::kInfo[ents_.type[row]].living && !alive(row)) return;
                             const world::Aabb box = box_of(row);

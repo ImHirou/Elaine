@@ -151,11 +151,14 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
   placing   who is in whose way: a stone that B puts where each kind of body is - or its edge, or where it is dying -, what B is
             told of the two blocks it clicked and what stands there then; a slab that would become a block under a pig, a door
             and a bed with a pig where the half is that nobody asks for, sand as it falls, a dispenser's shulker box; a spawner
-            whose mob a minecart, a boat or an item is in the way of. And in whose way a shulker is, tick by tick: a pig on one
-            that opens, and as that dies; a stick that falls on one that is shut, one on a boat; a cow thrown at its side (at a
-            boat it would get into that, which nothing here does); sand that comes down on one. Whether one that comes to stand in
-            an item has it shot out (how fast is drawn), whether a shulker box opens against one, and how B holds itself under
-            one's lid.
+            whose mob a minecart, a boat or an item is in the way of, and one whose shulker a hen is, that stands in the next
+            block or in its own; what B is told over the top of the world and under its bottom. Who is put on top of an eye that
+            goes into its frame, and that a pig which looks at B looks there still. And in whose way a shulker is, tick by tick: a
+            pig on one that opens, and as that dies; a stick that falls on one that is shut, one on a boat; a cow thrown at its
+            side (at a boat it would get into that, which nothing here does); sand that comes down on one. Whether one that comes
+            to stand in an item has it shot out (how fast is drawn), whether a shulker box opens against one, and how B holds
+            itself under one's lid. And an armor stand without gravity beside one that has it: on a lid, before an arm with a wall
+            behind it, in a fire, with a velocity.
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -1344,7 +1347,59 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             click(CELL, "kEnderEye")
             state = asked(tag)
             facts[what] = state and [v - o for v, o in zip(state["pos"], (X, Y, Z))]
+        # (One that looks at B for its carrot, a block and two from it: its head is turned as it was, whatever the rest of it is.)
+        SLOW = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        begin()
+        lock.console(f"setblock {at((10, 0, 9))} minecraft:end_portal_frame")
+        b.give(45, "kCarrot")
+        known = len(a.added)
+        put("pig", 10.5, 0.8125, 9.5, SLOW + ",Rotation:[0f,0f]")
+        lock.run(20)
+        a.absorb()
+        (pig,) = new_of("kPig", known)
+        looked = a.heads.get(pig)
+        click((10, 0, 9), "kEnderEye")
+        lock.sync()
+        a.absorb()
+        facts["where a pig looks that B leads, before and behind it"] = looked, a.heads.get(pig)
+        b.give(45, None)
         out.append(("an eye goes in under somebody", facts))
+
+        # ---- past the top of the world, and past its bottom: what B reads over its hotbar
+        def over_hotbar(cell: tuple, item: str | None, face: int) -> list:
+            b.give(36, item)
+            b.select(0)
+            lock.sync()
+            mark = len(b.log)
+            sequence[0] += 1
+            b.c.send("use_item_on", mc.varint(0) + mc.pack_block_pos(X + cell[0], cell[1], Z + cell[2]) + mc.varint(face) +
+                     struct.pack(">fff", 0.5, float(face), 0.5) + b"\x00\x00" + mc.varint(sequence[0]))
+            lock.sync()
+            told = []
+            for name, data in b.log[mark:]:
+                if name == "system_chat":
+                    r = mc.Reader(bytes.fromhex(data))
+                    text = r.nbt()
+                    told += [text] if r.bool() else []
+            return told
+
+        begin()
+        facts = {}
+        HIGH, LOW = 319, MIN_Y
+        lock.console(f"setblock {X + 11} {HIGH} {Z + 8} minecraft:stone")
+        lock.console(f"tp {name_b} {X + 8.5!r} {float(HIGH + 1)!r} {Z + 8.5!r} 0 0")
+        lock.sync()
+        for what, item in (("a stone", "kStone"), ("water", "kWaterBucket"), ("powder snow", "kPowderSnowBucket"), ("an empty bucket", "kBucket"),
+                           ("a stick", "kStick"), ("nothing", None)):
+            facts[f"{what} on the highest block"] = over_hotbar((11, HIGH, 8), item, 1)
+        facts["a stick on a block over that"] = over_hotbar((11, HIGH + 1, 8), "kStick", 1)
+        lock.console(f"setblock {X + 11} {HIGH} {Z + 8} minecraft:air")
+        lock.console(f"tp {name_b} {X + 8.5!r} {float(Y)!r} {Z + 8.5!r} 0 0")
+        lock.sync()
+        for what, item in (("a stone", "kStone"), ("a stick", "kStick")):
+            facts[f"{what} under the lowest block"] = over_hotbar((9, LOW, 8), item, 0)
+        facts["a stick on a block under that"] = over_hotbar((9, LOW - 1, 8), "kStick", 1)
+        out.append(("where nobody builds", facts))
 
         # ---- who is a wall: a shulker while it lives, as far as it is open, and a boat
         def watched(name: str, ticks: int, lying: dict | None = None, **tags: str) -> None:
@@ -1359,7 +1414,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                     facts[f"{who}, tick {tick:2d}"] = at_ if not state or who not in tags else (at_, state["vel"], state["ground"], state["fall"])
             out.append((name, facts))
 
-        SLOW, STICK = ',attributes:[{id:"minecraft:movement_speed",base:0d}]', ',Item:{id:"minecraft:stick",count:1}'
+        STICK = ',Item:{id:"minecraft:stick",count:1}'
         begin()
         lifts = put("shulker", 4.5, 0.0, 3.5, ",NoAI:1b,AttachFace:0b,Peek:100b")
         pig = put("pig", 4.5, 1.0, 3.5, SLOW)
@@ -1420,7 +1475,42 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.sync()
         a.absorb()
         facts["...and that is dead"] = POSE_NAME.get(a.data.get(b_id, {}).get(mc.DATA["kPose"], mc.POSE["kStanding"]))
+        # (...and one in the lowest layer of its section of the chunk, twelve blocks up: B is wholly in the section below.)
+        begin()
+        lock.console(f"setblock {at((8, 9, 8))} minecraft:stone")
+        lock.console(f"setblock {at((8, 13, 8))} minecraft:stone")
+        lock.console(f"tp {name_b} {X + 8.5!r} {float(Y + 10)!r} {Z + 8.5!r} 0 0")
+        put("shulker", 8.5, 12.0, 8.5, ",NoAI:1b,AttachFace:1b,Peek:100b")
+        lock.run(25)
+        lock.sync()
+        a.absorb()
+        facts["B under one that is open, in the section below"] = POSE_NAME.get(a.data.get(b_id, {}).get(mc.DATA["kPose"], mc.POSE["kStanding"]))
+        lock.console(f"setblock {at((8, 13, 8))} minecraft:air")
+        lock.console(f"tp {name_b} {X + 8.5!r} {float(Y)!r} {Z + 8.5!r} 0 0")
+        lock.sync()
         out.append(("how a player holds itself under a shulker", facts))
+
+        # ---- an armor stand without gravity has no physics; any other has
+        begin()
+        facts, tags = {}, {}
+        LANES = ((3, "without gravity", ",NoGravity:1b"), (12, "with it", ""))
+        for z, what, more in LANES:
+            for cell, block in (((2, 0, z), "piston[facing=east]"), ((4, 0, z), "stone"), ((4, 1, z), "stone"), ((13, -1, z), "netherrack"),
+                                ((13, 0, z), "fire")):
+                lock.console(f"setblock {at(cell)} minecraft:{block}")
+            put("shulker", 8.5, 0.0, z + 0.5, ",NoAI:1b,AttachFace:0b,Peek:100b")
+            for where, x, y, off, tag in (("before an arm", 3.5, 0.0, 0.5, ",OnGround:1b"), ("on a lid", 8.5, 1.0, 0.5, ""),
+                                          ("in a fire", 13.5, 0.0, 0.5, ",OnGround:1b"), ("thrown", 6.5, 3.0, 2.5, ",Motion:[0.1d,0.0d,0.0d]")):
+                tags[f"{where}, {what}"] = put("armor_stand", x, y, z + off, more + tag)
+        lock.run(2)
+        for z, _, _ in LANES:
+            lock.console(f"setblock {at((1, 0, z))} minecraft:redstone_block")
+        lock.sync()
+        lock.run(25)
+        for who, tag in tags.items():
+            state = asked(tag)
+            facts[who] = state and ([v - o for v, o in zip(state["pos"], (X, Y, Z))], state["vel"], query(f"@e[tag={tag},limit=1]", "Fire"))
+        out.append(("an armor stand with gravity, and one without", facts))
 
         # ---- a spawner whose cow is to stand where that is
         begin()
@@ -1438,6 +1528,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         a.absorb()
         out.append(("a spawner's cow where a minecart, a boat, an item is", {
             "made at": [[v - o for v, o in zip(a.mobs[eid][1], (X, Y, Z))] for eid in new_of("kCow", known)]}))
+        # (A shulker is asked about in the middle of its block, not where its tag puts it: the first of these hens stands where its
+        # box would be and in the next block, the second in its block and not there.)
+        begin()
+        SHULKERS = ((4.9, 5.25), (10.9, 10.15))
+        for _, hen in SHULKERS:
+            put("chicken", hen, 0.0, 8.5)
+        known = len(a.added)
+        for x, _ in SHULKERS:
+            lock.console(f"setblock {at((int(x), -1, 4))} minecraft:spawner{{Delay:1s,MinSpawnDelay:400s,MaxSpawnDelay:400s,SpawnCount:1s,"
+                         f'SpawnData:{{entity:{{id:"minecraft:shulker",NoAI:1b,Pos:[{X + x!r}d,{float(Y)!r}d,{Z + 8.5!r}d]}},custom_spawn_rules:{{}}}}}}')
+        lock.sync()
+        lock.run(6)
+        a.absorb()
+        out.append(("a spawner's shulker with a hen beside it, and in its block", {
+            "made at": [[v - o for v, o in zip(a.mobs[eid][1], (X, Y, Z))] for eid in new_of("kShulker", known)]}))
         begin()
         b.give(36, None)
         lock.console("tp %s %r %d %r" % (name_b, *park))

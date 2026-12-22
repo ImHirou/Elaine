@@ -3,10 +3,13 @@
 
 #include "item/codec.hpp"
 
+#include <immintrin.h>
+
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdlib>
+#include <random>
 
 #include "nbt/nbt.hpp"
 #include "proto/identifier.hpp"
@@ -30,13 +33,11 @@ constexpr u32 kMaxString = 32767;  // ByteBufCodecs.STRING_UTF8: at most this ma
 // long as the stack lasts. Beacons and potions nest one level.
 constexpr u32 kMaxEffectDepth = 8;
 constexpr u32 kMaxBlockStateProperties = 16;  // the block with the most properties has 9
-// A stack in a stack in a stack: a shulker box in a bundle is two. Vanilla recurses for as long
-// as the packet lasts.
-constexpr u32 kMaxPatchDepth = 8;
 
 // The re-encoded value: small appends to a buffer that keeps kSlack bytes writable past every reserve.
 struct Out {
     base::ByteBuf& b;
+    Known known = Known::kNothing;  // ...of what is being read
     void u8v(u8 v) {
         *b.reserve(1) = v;
         ++b.len;
@@ -397,17 +398,24 @@ Verdict t_custom_model_data(Reader& in, Out& out) {
 }  // namespace
 
 bool registry_has_tag(std::string_view registry, std::string_view tag) {
-    const std::span<const u8> body = proto::tags_body();
-    Reader r(body.data(), body.size());
-    r.varint();  // the packet id
-    for (u32 registries = r.varint(); registries-- && r.ok;) {
-        const bool here = r.str(kMaxString) == registry;
-        for (u32 tags = r.varint(); tags-- && r.ok;) {
-            if (r.str(kMaxString) == tag && here) return true;
-            for (u32 ids = r.varint(); ids-- && r.ok;) r.varint();
+    using Name = std::pair<std::string_view, std::string_view>;  // the registry's, the tag's: where the packet has them
+    // By name, once: the packet is 58 KB to go through, and a stack of a few kilobytes may ask for hundreds of tags.
+    static const std::vector<Name> names = [] {
+        std::vector<Name> all;
+        const std::span<const u8> body = proto::tags_body();
+        Reader r(body.data(), body.size());
+        r.varint();  // the packet id
+        for (u32 registries = r.varint(); registries-- && r.ok;) {
+            const std::string_view of = r.str(kMaxString);
+            for (u32 tags = r.varint(); tags-- && r.ok;) {
+                all.emplace_back(of, r.str(kMaxString));
+                for (u32 ids = r.varint(); ids-- && r.ok;) r.varint();
+            }
         }
-    }
-    return false;
+        std::sort(all.begin(), all.end());
+        return all;
+    }();
+    return std::binary_search(names.begin(), names.end(), Name(registry, tag));
 }
 
 namespace {
@@ -553,7 +561,6 @@ Verdict t_profile(Reader& in, Out& out) {
 // the patch of a stack inside a component. Written as Patches::assemble writes one.
 Verdict t_patch(Reader& in, Out& out) {
     thread_local base::ByteBuf scratch[kMaxPatchDepth];
-    thread_local u32 depth = 0;
     const i32 added = vint(in), removed = vint(in);
     if (!in.ok || added < 0 || removed < 0 || static_cast<u64>(added) + static_cast<u64>(removed) > in.remaining())
         return Verdict::kMalformed;
@@ -562,18 +569,20 @@ Verdict t_patch(Reader& in, Out& out) {
         out.varint(0);
         return Verdict::kOk;
     }
-    if (depth == kMaxPatchDepth) return Verdict::kUnsupported;
+    if (patch_depth == kMaxPatchDepth) return Verdict::kUnsupported;
     Patches::Slot slot[component::kCount] = {};
-    base::ByteBuf& values = scratch[depth];
+    base::ByteBuf& values = scratch[patch_depth];
     values.clear();
-    Out to{values};
+    // (The values of a patch that a codec put together have each been through check_value: patch_wire_from.)
+    Out to{values, out.known == Known::kNothing ? Known::kNothing : Known::kAll};
     for (i32 i = 0; i < added; ++i) {
         const u32 type = in.varint();
         if (!in.ok || type >= component::kCount) return Verdict::kMalformed;
         const u32 at = values.len;
-        ++depth;
-        const Verdict v = transcode(type, in, to);
-        --depth;
+        const Verdict v = [&] {
+            const InPatch deeper;
+            return transcode(type, in, to);
+        }();
         if (v == Verdict::kMalformed || !in.ok) return Verdict::kMalformed;
         // (What is behind a value that was not read cannot be found: there is no length.)
         if (v == Verdict::kUnsupported) return v;
@@ -652,7 +661,8 @@ Verdict t_pot_decorations(Reader& in, Out& out) {
 
 // The tag being read. One at a time: a decoder is done with it before the next tag is parsed.
 // One a level: a text component may show an item (a hover event) whose components are values
-// again, read while the tag around them is still in use.
+// again, read while the tag around them is still in use. (Those come out of a tag, by way of value_from_nbt, which counts how
+// deep they lie: tag_component, text::transcode, patch_depth. Here they are a level or two.)
 constexpr u32 kMaxTagLevels = 8;
 struct TagLevel {
     static inline thread_local nbt::Doc docs[kMaxTagLevels];
@@ -681,6 +691,15 @@ Verdict read_tag(Reader& in, TagLevel& level) {
     // Java writes and for no others.
     return the_tag.plain_strings() ? Verdict::kOk : Verdict::kUnsupported;
 }
+// A tag that has been written as it is kept (Known): to be measured - it may weigh no more than a client's either, for a client
+// is to read it - and copied.
+Verdict t_known_tag(Reader& in, Out& out) {
+    TagLevel level;
+    const u8* const tag = in.p;
+    if (const Verdict v = read_tag(in, level); v != Verdict::kOk) return v;
+    out.bytes({tag, in.p});
+    return Verdict::kOk;
+}
 
 // ByteBufCodecs.COMPOUND_TAG: a tag that has to be a compound. Kept as vanilla would write the
 // compound it loaded, except that its entries are in name order (nbt::Doc::write).
@@ -688,7 +707,9 @@ Verdict read_tag(Reader& in, TagLevel& level) {
 // makes (ByteBufCodecs.fromCodecWithRegistries(CustomData.CODEC)). That is the same compound -
 // but the Codec also takes a string of SNBT in its place (TagParser.FLATTENED_CODEC), which no
 // client sends and nothing here parses.
-Verdict t_compound(Reader& in, Out& out, bool or_snbt = false) {
+// `without`: an entry the class that holds the compound takes out of it.
+Verdict t_compound(Reader& in, Out& out, bool or_snbt = false, std::string_view without = {}) {
+    if (out.known == Known::kAll) return t_known_tag(in, out);
     TagLevel level;
     if (const Verdict v = read_tag(in, level); v != Verdict::kOk) return v;
     nbt::Doc& the_tag = level.doc;
@@ -696,7 +717,7 @@ Verdict t_compound(Reader& in, Out& out, bool or_snbt = false) {
     if (or_snbt && root.type == nbt::kString) return Verdict::kUnsupported;
     if (root.type != nbt::kCompound) return Verdict::kMalformed;
     out.u8v(nbt::kCompound);
-    the_tag.write(root, out.b);
+    the_tag.write(root, out.b, without);
     return Verdict::kOk;
 }
 
@@ -709,7 +730,7 @@ Verdict t_typed_data(Reader& in, Out& out, u32 types, u32 fallback) {
     const u32 id = in.varint();
     if (!in.ok || (id >= types && fallback == kNoDefault)) return Verdict::kMalformed;
     out.varint(id < types ? id : fallback);
-    return t_compound(in, out);
+    return t_compound(in, out, false, "id");  // TypedEntityData.stripId: the type is in front, and nowhere else
 }
 
 // ComponentSerialization.STREAM_CODEC: a tag, read by the component codec and written by it.
@@ -730,12 +751,14 @@ Verdict t_bees(Reader& in, Out& out) {
 // (ByteBufCodecs.fromCodecWithRegistries): read by that Codec, kept as that Codec writes it
 // again (item/codec.cpp).
 Verdict t_codec_tag(u32 type, Reader& in, Out& out) {
+    if (out.known != Known::kNothing) return t_known_tag(in, out);
     TagLevel level;
     if (const Verdict v = read_tag(in, level); v != Verdict::kOk) return v;
     return tag_component(type, level.doc.root(), out.b);
 }
 
 Verdict t_text(Reader& in, Out& out) {
+    if (out.known != Known::kNothing) return t_known_tag(in, out);
     TagLevel level;
     if (const Verdict v = read_tag(in, level); v != Verdict::kOk) return v;
     switch (text::transcode(level.doc.root(), out.b)) {
@@ -937,10 +960,11 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
     }
 }
 
-u32 hash_bytes(std::span<const u8> s) {  // FNV-1a, folded: patches are tens of bytes
-    u64 h = 0xCBF29CE484222325ull;
-    for (const u8 b : s) h = (h ^ b) * 0x100000001B3ull;
-    return static_cast<u32>(h ^ (h >> 32));
+// Two words multiplied, and the halves of the product folded into one.
+ALWAYS_INLINE u64 mix(u64 a, u64 b) {
+    unsigned long long high;
+    const u64 low = _mulx_u64(a, b, &high);
+    return low ^ high;
 }
 
 }  // namespace
@@ -948,6 +972,8 @@ u32 hash_bytes(std::span<const u8> s) {  // FNV-1a, folded: patches are tens of 
 constinit thread_local Patches* t_patches = nullptr;
 
 Patches::Patches() : slots_(1, nullptr), table_(64, 0) {
+    std::random_device device;
+    for (u64& k : key_) k = static_cast<u64>(device()) << 32 | device();
     // A store is there before any stack is: with the first, the text codec learns to read the
     // components of a stack that a hover event shows. Once for the process (a thread-safe static),
     // not once a store: every game's thread makes one.
@@ -1037,7 +1063,7 @@ void contained(u32 type, std::span<const u8> value, std::vector<Contained>& out)
            type == component::kPotDecorations);
     const bool sides = type == component::kPotDecorations;  // (no list: four of them, each there or not)
     base::ByteBuf skipped;                                  // a patch has no length: it is as long as reading it takes
-    Out to{skipped};
+    Out to{skipped, Known::kAll};
     Reader in(value);
     const u32 n = sides ? 4 : in.varint();
     for (u32 i = 0; i < n && in.ok; ++i) {
@@ -1052,7 +1078,7 @@ void contained(u32 type, std::span<const u8> value, std::vector<Contained>& out)
 
 Patches::Found find_nested(std::span<const u8> patch, u32 type) {
     base::ByteBuf skipped;
-    Out to{skipped};
+    Out to{skipped, Known::kAll};
     Reader in(patch);
     const u32 added = in.varint(), removed = in.varint();
     Patches::Found found;
@@ -1071,7 +1097,7 @@ Patches::Found find_nested(std::span<const u8> patch, u32 type) {
 Verdict nested_patch(std::span<const u8> patch, PatchId& out) {
     out = 0;
     base::ByteBuf skipped;
-    Out to{skipped};
+    Out to{skipped, Known::kAll};
     Reader in(patch);
     const u32 added = in.varint(), removed = in.varint();
     PatchBuilder builder;
@@ -1091,10 +1117,10 @@ Verdict nested_patch(std::span<const u8> patch, PatchId& out) {
     return builder.empty() ? Verdict::kOk : builder.build(out);
 }
 
-Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out) {
+Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Known known) {
     if (type >= component::kCount) return Verdict::kMalformed;
     Reader in(value);
-    Out to{out};
+    Out to{out, known};
     const Verdict v = transcode(type, in, to);
     return v == Verdict::kOk && !in.ok ? Verdict::kMalformed : v;
 }
@@ -1129,8 +1155,22 @@ Patches::Found Patches::find(PatchId id, u32 type) const {
     return {};
 }
 
+// Sixteen bytes a step. By a key of the store's own: where a patch goes in the table is what a client writes, and with a
+// hash that can be worked out beforehand it writes a thousand that all go to one place, each looked for past the others -
+// by everybody whose stack changes.
+u32 Patches::hash_of(std::span<const u8> wire) const {
+    const u8* p = wire.data();
+    usize n = wire.size();
+    u64 h = key_[0] ^ n;
+    for (; n > 16; n -= 16, p += 16) h = mix(load_le<u64>(p) ^ key_[1], load_le<u64>(p + 8) ^ h);
+    u64 last[2] = {};  // the end, of sixteen bytes or fewer: with noughts, of which `wire.size()` above says how many
+    copy_bytes(last, p, n);
+    h = mix(last[0] ^ key_[1], last[1] ^ h);
+    return static_cast<u32>(mix(h ^ key_[0], key_[1]));
+}
+
 PatchId Patches::intern(std::span<const Entry> index, std::span<const u8> wire) {
-    const u32 hash = hash_bytes(wire);
+    const u32 hash = hash_of(wire);
     u32 mask = static_cast<u32>(table_.size()) - 1;
     for (u32 i = hash & mask; table_[i]; i = (i + 1) & mask) {
         Patch& p = *slots_[table_[i]];

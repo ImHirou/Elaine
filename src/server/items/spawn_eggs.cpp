@@ -66,7 +66,7 @@ Game::Used Game::use_spawn_egg(u32 pi, const sb::UseItemOn& u, const ItemStack& 
     const u32 holds = world::block_info_of(clicked).block_entity;
     // A spawner takes the egg's type (BaseSpawner.setEntityId: server/blocks/spawners.cpp). A trial spawner's block
     // entity is the tag it came with, which nothing here reads: nothing happens, rather than a mob beside it.
-    if (holds == gen::block_entity_type::kMobSpawner) return use_egg_on_spawner(pi, pos, egg);
+    if (holds == gen::block_entity_type::kMobSpawner) return may_use(pi, held) ? use_egg_on_spawner(pi, pos, egg) : Used::kPass;
     if (holds == gen::block_entity_type::kTrialSpawner) return Used::kPass;
 
     // Into the clicked block if nothing in it stops a body (getCollisionShape is empty; a shape
@@ -96,6 +96,7 @@ Game::Used Game::use_spawn_egg(u32 pi, const ItemStack& held) {
 
 // SpawnEggItem.spawnMob -> EntityType.spawn / create.
 Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, BlockPos at, bool try_move_down, bool moved_up) {
+    if (!may_use(pi, held)) return Used::kPass;  // (a name, its data, what its tag says: all of it becomes the mob's)
     const u32 type = egg.type;
     const std::span<const u8> rest = egg.rest;
     // EntityType.create: set at the block's middle, one block up, it comes down on what that

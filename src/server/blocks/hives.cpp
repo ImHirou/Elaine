@@ -395,10 +395,11 @@ void Game::tick_hives() {
         bool changed = false;
         for (usize k = 0; k < hives_[i].bees.size();) {
             Hive::Bee& bee = hives_[i].bees[k];
-            bee.ticks = java_add(bee.ticks, 1);  // BeeData.tick
+            const i32 been = bee.ticks;  // BeeData.tick: "return ticksInHive++ > occupant.minTicksInHive"
+            bee.ticks = java_add(bee.ticks, 1);
             // (One that would not leave is not read: its time stays up for as long as it is in, and reading its tag
             // to refuse it is an allocation and a parse a bee a tick, in every nest that is loaded.)
-            if (bee.ticks > bee.least && comes_back(bee.type)) {
+            if (been > bee.least && comes_back(bee.type)) {
                 nbt::Doc doc;
                 const nbt::Tag tag = bee_tag(bee, doc);
                 const bool nectar = bool_or(tag, "HasNectar", false);

@@ -195,7 +195,7 @@ Game::Used Game::use_enchanting_table(u32 pi, BlockPos pos, u32 hand) {
     Player& p = players_[pi];
     p.open_pos = pos;
     p.menu.open_enchantment(p.enchant_seed);
-    p.menu.send_all(out(pi), p.threshold, containers(p));
+    send_menu(pi);
     return Used::kSuccess;
 }
 
@@ -279,7 +279,7 @@ void Game::enchant_button(u32 pi, i32 id) {
                    random_float() * 0.1f + 0.9f);
     }
     apply_effects(pi);
-    m.send_changes(out(pi), p.threshold, containers(p));
+    tell_menu(pi);
 }
 
 }  // namespace server

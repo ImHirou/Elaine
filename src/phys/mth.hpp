@@ -26,7 +26,7 @@ inline const float* sin_table() {
 // Mth.sin(double), Mth.cos(double): (long) truncates, & 65535 wraps. (And (long) of what no long holds is the nearest that
 // does, nought of no number: a tag may turn an entity by 1e30 degrees.)
 inline u32 sin_index(double v) {
-    if (UNLIKELY(!(std::fabs(v) < 9.2e18))) return v > 0.0 ? 65535 : 0;
+    if (UNLIKELY(!(std::fabs(v) < 0x1p63))) return v > 0.0 ? 65535 : 0;
     return static_cast<u32>(static_cast<i64>(v) & 65535);
 }
 inline float mth_sin(double v) { return sin_table()[sin_index(v * 10430.378350470453)]; }

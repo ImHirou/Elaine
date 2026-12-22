@@ -10,6 +10,7 @@
 #include "server/game.hpp"
 
 #include "world/block.hpp"
+#include "world/collide.hpp"
 
 #include PROTO_GEN_BLOCK_DATA_HPP
 #include PROTO_GEN_MOBS_HPP
@@ -268,13 +269,19 @@ float Game::slime_surface_chance() const {
     return sp::kSurfaceSlimeChance[at / sp::kMoonDay];
 }
 
-// "level.noCollision(type.getSpawnAABB(x, y, z))": room among the blocks - and beside a shulker or a boat - for a box of the
-// type's size.
-bool Game::spawn_box_free(u32 type, double x, double y, double z) const {
+// "level.noCollision(...)" of a box a mob is to have: room among the blocks, and beside a shulker or a boat. But a chunk
+// that is generated asks a WorldGenRegion, which has no entities ("getEntities: Collections.emptyList()"): its herd is the
+// seed's and its place's, whatever lies across the border of the chunk or in it by now.
+bool Game::spawn_no_collision(SpawnReason why, const world::Aabb& box) const {
+    return why == SpawnReason::kChunkGeneration ? world::no_collision(world_, box) : no_collision(box);
+}
+
+// "level.noCollision(type.getSpawnAABB(x, y, z))": room for a box of the type's size.
+bool Game::spawn_box_free(u32 type, SpawnReason why, double x, double y, double z) const {
     const sp::Type& t = sp::kTypes[type];
     const float half = t.scale * t.width / 2.0f, height = t.scale * t.height;
     const double w = static_cast<double>(half);
-    return no_collision(world::Aabb{{x - w, y, z - w}, {x + w, y + static_cast<double>(height), z + w}});
+    return spawn_no_collision(why, {{x - w, y, z - w}, {x + w, y + static_cast<double>(height), z + w}});
 }
 
 // PathfinderMob.getWalkTargetValue(pos) of a new mob of the type, by the class that says it.
@@ -346,7 +353,7 @@ bool Game::mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z
             return unobstructed();
         }
         case sp::kObstructWarden:  // Mob's, and "level.noCollision(this, dimensions.makeBoundingBox(position))"
-            return !liquid() && unobstructed() && no_collision(box);
+            return !liquid() && unobstructed() && spawn_no_collision(why, box);
         default: return !liquid() && unobstructed();  // Mob's (ZombifiedPiglin's asks the two the other way round)
     }
 }

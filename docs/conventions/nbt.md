@@ -10,6 +10,12 @@ client sent is stored only as `Doc::write` puts it out (one form per value), and
 through `text::transcode`. Anything that is read by a vanilla `Codec` rather than a `StreamCodec` gets
 its cases into `component_probe.py` before it is called done.
 
+A compound is a map: of a name that comes twice the last value counts, in the place of the first. `Tag::get`
+walks it, which is right for a name or two; whoever asks for one name after another - every loop over the
+entries that asks whether this is the last of its name, or for the same name in another compound - does so
+through `nbt::ByName`, which walks a few entries and sorts many: a client's tag may hold twenty-seven thousand.
+A list that stands for a set is `base::each_once`.
+
 A number is read the way vanilla reads that very field, and there are two. What an entity or a block entity reads with a
 getter (`getIntOr`, `getShortOr`, `getByteOr`, `getBooleanOr`) is read with those of `server/save/tag_values.hpp`:
 `NumericTag`'s conversions, of which a fraction goes down (-0.5 is -1, and true), a short of 40000 is -25536 and a boolean is
@@ -23,9 +29,10 @@ array or a list of numbers of any kind, and of more than so many the first: `uui
 that are a place or a motion and two that are a turn (`Vec3.CODEC`, `Vec2.CODEC`) are the first so many numbers of a list,
 whatever else is in it: `doubles_of`. Nothing reads any of these by a loop of its own. A list loses the elements that are none and
 what is past its limit, and keeps the rest; a record whose optional number is out of its range has the default there; one
-without a field it must have is none. The exception is a field that is `lenientOptionalFieldOf`: it is its default as soon as its
-codec complains of anything, so that a vault's `rewarded_players` are none if one of them is not four ints exactly (`read_uuid`
-in `vaults.cpp`).
+without a field it must have is none. There are two exceptions. A field that is `lenientOptionalFieldOf` is its default as soon
+as its codec complains of anything, so that a vault's `rewarded_players` are none if one of them is not four ints exactly
+(`read_uuid` in `vaults.cpp`). And what is asked with `.result()`, as `level.dat` is (`PrimaryLevelData.parse`), is whole or
+nothing: a world's spawn of four ints is none (`save/import.cpp`).
 
 A number that was read is any of its type, and what a tick then does with it is Java's arithmetic: `java_add`, `java_sub`,
 `java_mul` (`base/types.hpp`), `proto::java_int` and `floor_int` for its casts, and `Mth.clamp` as "the smaller of the upper end and

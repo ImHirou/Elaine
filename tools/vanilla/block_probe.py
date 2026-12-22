@@ -3126,10 +3126,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (console("gamerule minecraft:command_block_output false"), setblock(at(0, 1, 4), "minecraft:air"),
                              console(f"fill {x0} {y0 + 2} {z0} {x0 + 3} {y0 + 2} {z0} minecraft:air"), lock.sync(),
                              setblock(at(0, 1, 4), "minecraft:redstone_block")))
-        step("max_command_sequence_length 2: one chain block runs", ticks=6,
-             action=lambda: (console("gamerule minecraft:max_command_sequence_length 2"), setblock(at(0, 1, 4), "minecraft:air"),
-                             console(f"fill {x0} {y0 + 2} {z0} {x0 + 3} {y0 + 2} {z0} minecraft:air"), lock.sync(),
-                             setblock(at(0, 1, 4), "minecraft:redstone_block")))
+        for most in (2, 1):
+            step(f"max_command_sequence_length {most}, the second no longer conditional: so many of the chain run", ticks=6,
+                 action=lambda: (console(f"gamerule minecraft:max_command_sequence_length {most}"), setblock(at(0, 1, 4), "minecraft:air"),
+                                 setblock(at(2, 1, 3), f'minecraft:chain_command_block[facing=east]{{auto:1b,Command:"{stone(2)}"}}'),
+                                 console(f"fill {x0} {y0 + 2} {z0} {x0 + 3} {y0 + 2} {z0} minecraft:air"), lock.sync(),
+                                 setblock(at(0, 1, 4), "minecraft:redstone_block")))
         step("command_blocks_work false: nothing runs, nothing succeeds", ticks=6,
              action=lambda: (console("gamerule minecraft:command_blocks_work false"), setblock(at(0, 1, 4), "minecraft:air"),
                              console(f"fill {x0} {y0 + 2} {z0} {x0 + 3} {y0 + 2} {z0} minecraft:air"), lock.sync(),
