@@ -39,7 +39,8 @@ Reading the diff:
   * How often B is told where the thing is that it does not steer goes by loops: once a step is a row.
   * A vanilla server tells everybody all attributes of what they see, ours a rider alone (docs/conventions/attributes.md):
     what is compared is what B's client has of what it sits on, as the step ends.
-  * Left out: where B comes back from death (each world's own), what the dead drop, advancements.
+  * Left out: where B comes back from death (each world's own), what the dead drop, advancements. Which way an animal lies in a boat that is
+    full: by whether its number is even.
 """
 from __future__ import annotations
 
@@ -160,7 +161,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 
     cmd("gamerule minecraft:spawn_mobs false")
     cmd("difficulty normal")        # (in a peaceful world no monster is made)
-    step("B joins; A is an operator", lambda: (join_b(), cmd(f"op {name_a}")), ticks=20, unseen="AB")     # (where one joins is its world's own)
+    # (Where one joins is its world's own. And a camel that a tag makes has stood since the world began: longer than it takes to get up, from here on.)
+    step("B joins; A is an operator", lambda: (join_b(), cmd(f"op {name_a}")), ticks=20, run=60, unseen="AB")
     home = tuple(b.pos)
 
     def at(dx: float, dy: float, dz: float) -> str:
@@ -217,9 +219,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     pairs("on a cart: its floor or its seat", ("minecart",) * 4, ("villager", "wandering_trader", "zombie", "pig"))
     pairs("a spider on what is wider and what is not", ("ravager", "spider", "pig", "ravager", "cave_spider"),
           ("spider", "spider", "spider", "cave_spider", "cave_spider"))
+    # As large as it is now, and its seat with it. (Who sits on a pufferfish that is blown up is stung, and a hen dies of that: these do not.)
+    sized = (("salmon", ',type:"small"'), ("salmon", ',type:"large"'), ("pufferfish", ""), ("pufferfish", ",PuffState:1"), ("pufferfish", ",PuffState:2"),
+             ("shulker", ""), ("shulker", ",Peek:100b"), ("shulker", ",Peek:30b,AttachFace:1b"))
+    step("a hen on what has a size of its own", lambda: [
+        (summon(kind, *place(i), f"m{i}", STILL + more, 33.0), summon("chicken", place(i)[0] + 1.5, 0, place(i)[2], f"r{i}", STILL + ",Invulnerable:1b", -75.0))
+        for i, (kind, more) in enumerate(sized)])
+    step("...gets on", lambda: [a.say(f"ride {one(f'r{i}')} mount {one(f'm{i}')}") for i in range(len(sized))], ticks=8, run=24)
+    step("...is there", lambda: [cmd(f"tp {name_b} {one(f'r{i}')}") for i in range(len(sized))], ticks=8)
+    over("...is gone")
     # More than one: who comes behind has the last seat there is (EntityAttachments.getClamped).
-    for mount, riders in (("camel", ("chicken", "silverfish", "chicken")), ("happy_ghast", ("chicken",) * 5), ("oak_boat", ("silverfish", "chicken")),
-                          ("oak_boat", ("chicken", "silverfish", "chicken")), ("oak_chest_boat", ("chicken", "silverfish")),
+    for mount, riders in (("camel", ("chicken", "silverfish", "chicken")), ("happy_ghast", ("chicken",) * 5), ("oak_boat", ("silverfish", "zombie")),
+                          ("oak_boat", ("zombie", "silverfish", "zombie")), ("oak_chest_boat", ("zombie", "silverfish")),
                           ("pig", ("chicken", "silverfish"))):
         step(f"a {mount} for {', '.join(riders)}", lambda: (
             summon(mount, 12, 0, 0, "m0", yaw=33.0),
@@ -254,8 +265,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     looks()
     step("the pig is sent elsewhere", lambda: send(one("low"), 14, 2, 3))
     looks()
-    step("A goes away", lambda: (send(name_a, 300, 0, 0), lock.sync(), lock.chunks(a)), ticks=12)
-    step("...and comes back", lambda: (send(name_a, -6, 0, 0), lock.sync(), lock.chunks(a)), ticks=30)
+    # (Who stands in chunks that have come is shown when A next says where it is: ChunkMap.move.)
+    is_there = lambda: a.c.send("move_player_status_only", b"\x01")       # noqa: E731
+    step("A goes away", lambda: (send(name_a, 300, 0, 0), lock.sync(), lock.chunks(a), is_there()), ticks=12)
+    step("...and comes back", lambda: (send(name_a, -6, 0, 0), lock.sync(), lock.chunks(a), is_there()), ticks=30)
     step("the hen is sent elsewhere, and takes along who sits on it", lambda: send(one("middle"), 16, 0, -3))
     looks()
     step("...and gets on again", lambda: cmd(f"ride {one('middle')} mount {one('low')}"), run=1)
@@ -314,11 +327,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         for dx, dy, dz, block in blocks:
             cmd(f"setblock {cell(X + dx, dy, Z + dz)} minecraft:{block}")
 
-    def off(what: str, blocks=(), looks_to: float | None = None) -> None:
+    def off(what: str, blocks=(), looks_to: float | None = None, home: int = 0) -> None:
         """B gets on whoever is there - the blocks laid about it first - and off again."""
         step(what, {
             0: lambda: (send(name_b, 0, 0, 0), laid(blocks)), 2: lambda: cmd(f"ride {name_b} mount {one('it')}"),
-            5: lambda: b.look(looks_to, 0.0) if looks_to is not None else None, 7: lambda: cmd(f"ride {name_b} dismount")}, ticks=14)
+            5: lambda: b.look(looks_to, 0.0) if looks_to is not None else None, 7: lambda: cmd(f"ride {name_b} dismount"),
+            **({home: lambda: send(name_b, 0, 0, 0)} if home else {})}, ticks=14)
 
     def of(kind: str, dx: float = 0.0, dz: float = 0.0, dy: float = 0.0, yaw: float = 0.0, nbt: str = STILL) -> None:
         """Another one to get off of."""
@@ -357,7 +371,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         of(kind)
         off(f"{kind}: open ground")
         off(f"{kind}: a wall to its right as high as it", [(-1, 0, 0, "stone"), (-1, 1, 0, "stone"), (-1, 2, 0, "stone")])
-    of("horse", 0.2, 0.1, yaw=25.0)
+    # (Nothing hurts it: between stones it suffocates, and one blow in three has a horse rear - which moves the seat.)
+    of("horse", 0.2, 0.1, yaw=25.0, nbt=STILL + ",Invulnerable:1b")
     off("a horse askew")
     off("a stone to its right", [(-1, 0, 0, "stone"), (-1, 0, -1, "stone"), (-1, 0, 1, "stone")])
     off("two on each other to its right", [(-1, y, dz, "stone") for y in (0, 1) for dz in (-1, 0, 1)])
@@ -416,7 +431,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         of(kind)
         off(f"{kind}: on top of it")
     of("zombie")
-    off("a stone over it", [(0, 2, 0, "stone")])
+    # (And home at once: a vanilla server lets a player's body fall in its tick, asks for its pose there, and puts it back - ServerGamePacket-
+    # ListenerImpl.tickPlayer -, while the game stands as well. Eight loops after B got off into the stone that is far enough under it to lie.
+    # Here its pose is asked where its client has it: docs/architecture.md, "A player's body".)
+    off("a stone over it", [(0, 2, 0, "stone")], home=11)
 
     # Mobs, which only stand: where one is then is asked of its tag.
     for rider in ("zombie", "chicken"):
@@ -721,6 +739,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             if stood.get(eid) != row:
                 stood[eid] = row
                 now.append(("now", f"{names[eid]} {row}"))
+        if st["part"] == "across":
+            # (In which order the tracker shows the three of them is each server's own, and here they come a loop behind B's own tick.)
+            happened = ([it for it in happened if it[0] != "set_health" and not (it[0] == "set_passengers" and "'?'" in it[1])] +
+                        [it for it in happened if it[0] == "set_health"])
         pose = POSES.get(seen.own_data.get(POSE, (0, 0))[1])
         if stood.get("own", "Standing") != pose:
             stood["own"] = pose
