@@ -286,6 +286,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_snow_golem.cpp
   src/server/mobs/mob_iron_golem.cpp
   src/server/mobs/mob_zombified_piglin.cpp
+  src/server/mobs/mob_zombie_villager.cpp
   src/server/mobs/mob_polar_bear.cpp
   src/server/mobs/goals_doors.cpp
   src/server/mobs/mob_vindicator.cpp

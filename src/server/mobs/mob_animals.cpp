@@ -530,7 +530,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     }
     if (const entity::Cold* from = ents_.cold(row)) {
         const i32 age = age_of(row);
-        const bool baby_zombie = (from->monster & cold::kBabyZombie) != 0, doors = (from->monster & cold::kBreaksDoors) != 0;
+        const bool doors = (from->monster & cold::kBreaksDoors) != 0;
         const bool baby = is_small(row, *from);
         entity::Cold& to = ents_.make_cold(made);
         from = ents_.cold(row);  // (a cold record that is made may move the others)
@@ -541,12 +541,16 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         to.bits |= from->bits & (cold::kNameVisible | cold::kSilent | cold::kInvulnerable | cold::kNoAi | cold::kPersistent |
                                  cold::kLeftHanded | (keep && keep_pick_up ? cold::kPickUpLoot : 0));
         if (!to.name.empty()) ents_.dirty[made] |= 1u << ed::entity::kCustomName;
-        if (entity_type::kInfo[type].ageable && age != 0) set_age(made, age);
-        // "if (from.isBaby()) to.setBaby(true)", of a zombie; and "if (from instanceof Zombie && fromZombie.canBreakDoors()
-        // && to instanceof Zombie) toZombie.setCanBreakDoors(true)".
+        // "if (from.isBaby()) to.setBaby(true)": of an AgeableMob an age - and between two of them "setAge(oldAgeable.getAge())"
+        // -, of a zombie, with a mind or without one, its flag; and "if (from instanceof Zombie && fromZombie.canBreakDoors() &&
+        // to instanceof Zombie) toZombie.setCanBreakDoors(true)".
+        if (entity_type::kInfo[type].ageable) {
+            const bool aged = entity_type::kInfo[ents_.type[row]].ageable;
+            if (const i32 its_age = aged ? age : baby ? baby_start_age(type) : 0; its_age != 0) set_age(made, its_age);
+        }
         const u8 mob = mobs::kMobOf[type];
-        if (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZombie)) {
-            if (baby_zombie) set_baby_zombie(made, true);
+        if ((mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZombie)) || type == entity_type::kZombieVillager) {
+            if (baby) set_baby_zombie(made, true);
             if (doors) set_can_break_doors(ents_.by_slot(slot), true);
         }
         // (...and of a young hoglin, which is one by its age: a zoglin that is a baby for good.)
@@ -625,6 +629,7 @@ void Game::shear_mooshroom(u32 row, const ItemStack& tool) {
 // Mob.mobInteract, down the classes of the mob (each "return super.mobInteract(player, hand)" is the next
 // paragraph): what the stack in the hand does to it.
 Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
+    if (UNLIKELY(ents_.type[row] == entity_type::kZombieVillager)) return zombie_villager_interact(pi, row, hand);  // (no mind)
     const mobs::Mob* mob_ptr = mob_of(ents_.type[row]);
     if (!mob_ptr) return Used::kPass;
     const mobs::Mob& mob = *mob_ptr;

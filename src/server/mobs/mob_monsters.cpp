@@ -26,8 +26,9 @@
 // creeper's fuse, how long a skeleton has drawn - is behind its mind (goals.hpp: CreeperOwn, SkeletonOwn).
 //
 // What is NOT here:
-//   * a zombie under water that becomes a drowned (the drowned does not think); the villager a zombie turns, its jockey -
-//     and a husk's, a camel husk with a parched on it (what decides it is drawn);
+//   * a zombie under water that becomes a drowned (the drowned does not think); a zombie's jockey - and a husk's, a
+//     camel husk with a parched on it (what decides it is drawn);
+//   * the villager a zombie turns (server/mobs/mob_zombie_villager.cpp);
 //   * the reinforcements a zombie calls when it is hurt (server/mobs/reinforcements.cpp), and the doors it breaks
 //     (server/mobs/goals_doors.cpp);
 //   * what a mob picks up (server/mobs/pickup.cpp; what it is made holding and wearing is server/mobs/equipment.cpp);
@@ -536,22 +537,26 @@ void Game::explode_creeper(u32 slot) {
 }
 
 // Entity.killedEntity of who killed a mob ("source.getEntity()", which LivingEntity.die asks before the gameEvent
-// ENTITY_DIE and the mob's own loot) - of the classes here only Creeper's does anything (Zombie's, of villagers, is
-// left out): "if (shouldDropLoot(level) && isPowered() && !droppedSkulls) entity.dropFromLootTable(level, source,
+// ENTITY_DIE and the mob's own loot). False: nothing more of its death happens - of a villager that is a zombie villager
+// now (Zombie's: server/mobs/mob_zombie_villager.cpp). Creeper's answers true, as Entity's does: "if (shouldDropLoot(level)
+// && isPowered() && !droppedSkulls) entity.dropFromLootTable(level, source,
 // false, BuiltInLootTables.CHARGED_CREEPER, itemStack -> { entity.spawnAtLocation(level, itemStack); droppedSkulls =
 // true; })" - a charged creeper's blast gives the head of the first it kills whose type the table names, and no
 // other. (Its shouldDropLoot is Monster's: "return level.getGameRules().get(GameRules.MOB_DROPS)" - and mob_drops is
-// as it is made here. Every killedEntity here answers true: the death goes on.)
-void Game::killed_entity(u32 row, const DamageSource& source) {
-    if (source.cause == entity::kNoEntity) return;
+// as it is made here.)
+bool Game::killed_entity(u32 row, const DamageSource& source) {
+    if (source.cause == entity::kNoEntity) return true;
+    const u32 killer = ents_.by_slot(source.cause);
+    if (killer == kNone) return true;
+    if (std::binary_search(std::begin(mobs::kZombies), std::end(mobs::kZombies), ents_.type[killer]))
+        return zombie_killed(killer, row);
     const ai::Mind* m = mind_of(source.cause);
-    if (LIKELY(!m || !is_a(*m, mobs::kClassCreeper))) return;
-    const u32 creeper = ents_.by_slot(source.cause);
-    if (creeper == kNone || !ents_.monster(creeper, cold::kPowered) || own<CreeperOwn>(*m, mobs::kClassCreeper).dropped_skulls)
-        return;
-    if (drop_from_loot_table(row, source, false, gen::loot::kChargedCreeper) == 0) return;
+    if (LIKELY(!m || !is_a(*m, mobs::kClassCreeper))) return true;
+    if (!ents_.monster(killer, cold::kPowered) || own<CreeperOwn>(*m, mobs::kClassCreeper).dropped_skulls) return true;
+    if (drop_from_loot_table(row, source, false, gen::loot::kChargedCreeper) == 0) return true;
     if (ai::Mind* now = mind_of(source.cause); now && is_a(*now, mobs::kClassCreeper))  // (the stacks are entities)
         own<CreeperOwn>(*now, mobs::kClassCreeper).dropped_skulls = true;
+    return true;
 }
 
 // Creeper.causeFallDamage, behind LivingEntity's: a fall shortens its fuse - "swell += (int) (fallDistance *

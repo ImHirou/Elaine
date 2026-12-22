@@ -715,9 +715,10 @@ void Game::die(u32 row, const DamageSource& source) {
     // dropAllDeathLoot: what its table gives, what it wore - and, last, its experience. (All of
     // them entities: the row is found again after each.)
     const entity::Handle self = ents_.handle(row);
-    // "if (sourceEntity != null && !sourceEntity.killedEntity(serverLevel, this, source))", first: who did it may give
-    // something of its own (a charged creeper: the head - server/mobs/mob_monsters.cpp).
-    killed_entity(row, source);
+    // "if (sourceEntity == null || sourceEntity.killedEntity(serverLevel, this, source)) {...}", first: who did it may give
+    // something of its own (a charged creeper: the head - server/mobs/mob_monsters.cpp), or make something else of the
+    // dead (a zombie, of a villager): then there is nobody left to drop anything, or to be seen to fall over.
+    if (!killed_entity(row, source)) return;
     if ((row = ents_.resolve(self)) == kNone) return;
     // "gameEvent(GameEvent.ENTITY_DIE)", before any of the rest: a sculk catalyst that hears it takes the
     // experience (LivingEntity.skipDropExperience; server/blocks/sculk.cpp).

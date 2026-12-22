@@ -23912,6 +23912,172 @@ def a_husk_makes_hungry_and_drowns(srv: Server):
     assert _entity_tag(a, "@e[type=husk,limit=1]", "InWaterTime") == "0"
 
 
+def _of_a_villager(e) -> tuple:
+    """What a client is told a villager, or a zombie villager, is: (its kind, its trade, its level)."""
+    at = (mc.VILLAGER_DATA if e.type == mc.ENTITY_TYPE["kVillager"] else mc.ZOMBIE_VILLAGER_DATA)["kVillagerData"]
+    return e.data[at][1]
+
+
+@test()
+def a_villager_that_a_zombie_kills_is_a_zombie_villager(srv: Server):
+    """Zombie.killedEntity, on hard: the villager does not die - it is a zombie villager where it stood, with its kind, trade and
+    level, its trades, gossip and experience, its name, its tags, what it wears, and young if it was -, and that is heard where the
+    zombie stands (level event 1026). By a husk's blow as by a zombie's, and by the blow of one that goes for a villager by
+    itself. On normal it is so of some of twenty-four and not of the others, which die; on easy a villager is dead. What dies is
+    seen to fall over (entity event 3) and is gone twenty ticks later, and nothing of either lies about."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    I = mc.ITEM
+    INFECTED, DEATH = 1026, 3
+    here = lambda px, pz: (math.floor(px), math.floor(y), math.floor(pz))
+    run_command(a, "difficulty hard")
+    run_command(a, f'summon zombie {x + 6} {y} {z + 3} {{NoAI:1b,Tags:["zombie"]}}')
+    run_command(a, f'summon husk {x + 6} {y} {z - 3} {{NoAI:1b,Tags:["husk"]}}')
+    mason = _mob(a, "kVillager", f'summon villager {x + 4} {y} {z + 3} {{NoAI:1b,Tags:["mason"],CustomName:"Olaf",Xp:70,'
+                 'VillagerData:{type:"minecraft:desert",profession:"minecraft:mason",level:3},'
+                 'Offers:{Recipes:[{buy:{id:"minecraft:clay_ball",count:10},sell:{id:"minecraft:emerald",count:1}}]},'
+                 'Gossips:[{Type:"trading",Value:9,Target:[I;1,2,3,4]}],equipment:{head:{id:"minecraft:iron_helmet",count:1}}}')
+    child = _mob(a, "kVillager", f'summon villager {x + 4} {y} {z - 3} {{NoAI:1b,Tags:["child"],Age:-20000,'
+                 'VillagerData:{type:"minecraft:snow",profession:"minecraft:none",level:1}}')
+    kept = {key: _entity_tag(a, "@e[tag=mason,limit=1]", key) for key in ("Offers", "Gossips", "Xp", "CustomName")}
+    mark, heard = len(a.entity_log), len(a.level_events)
+    for who, by in (("mason", "zombie"), ("child", "husk")):
+        said = run_command(a, f"damage @e[tag={who},limit=1] 100 minecraft:mob_attack by @e[tag={by},limit=1]")["said"]
+        assert [m["translate"] for m in said] == ["commands.damage.success"], said
+    assert not of_type(a, "kVillager"), of_type(a, "kVillager")
+    turned = {e.pos: e for e in of_type(a, "kZombieVillager").values()}
+    assert set(turned) == {mason.pos, child.pos}, turned
+    was_mason, was_child = turned[mason.pos], turned[child.pos]
+    T, P = mc.VILLAGER_TYPE, mc.VILLAGER_PROFESSION
+    assert _of_a_villager(was_mason) == (T["kDesert"], P["kMason"], 3) and _of_a_villager(was_child) == (T["kSnow"], P["kNone"], 1)
+    assert [stack[0] for stack in was_mason.equipment.values()] == [I["kIronHelmet"]], was_mason.equipment
+    young = lambda e: e.data.get(mc.ZOMBIE_DATA["kBaby"], (0, False))[1]
+    assert young(was_child) and not young(was_mason), (was_child.data, was_mason.data)
+    assert {key: _entity_tag(a, "@e[tag=mason,limit=1]", key) for key in kept} == kept
+    assert _entity_tag(a, "@e[tag=mason,limit=1]", "VillagerDataFinalized") == "1b" and _entity_tag(a, "@e[tag=child,limit=1]", "IsBaby") == "1b"
+    # (Who has no trade is asked for its offers all the same: none.)
+    assert [_entity_tag(a, "@e[tag=child,limit=1]", key) for key in ("Offers", "Gossips", "Xp")] == ["{}", "[]", "0"]
+    assert [e[:3] for e in a.level_events[heard:] if e[0] == INFECTED] == [
+        (INFECTED, here(x + 6, z + 3), 0), (INFECTED, here(x + 6, z - 3), 0)], a.level_events[heard:]
+    assert not [e for e in a.entity_log[mark:] if e[0] == "entity_event" and e[2] == DEATH], a.entity_log[mark:]
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # One that goes for a villager by itself, and kills it with its blow.
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{OnGround:1b}}")
+    _mob(a, "kVillager", f"summon villager {x + 8} {y} {z} {{Health:1f,{NO_SPEED}}}")
+    for _ in range(300):
+        step_game(a, 1)
+        if of_type(a, "kZombieVillager"):
+            break
+    assert len(of_type(a, "kZombieVillager")) == 1 and not of_type(a, "kVillager"), "it is not one of them"
+    step_game(a, 5)
+    assert zombie.id in of_type(a, "kZombie")
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # On normal: one of two. (That all twenty-four go one way is one time in eight million.)
+    run_command(a, "difficulty normal")
+    run_command(a, f'summon zombie {x + 6} {y} {z} {{NoAI:1b,Tags:["zombie"]}}')
+    many = range(24)
+    _ask_all(a, [f'summon villager {x + 1 + i % 8} {y} {z + 2 + i // 8} {{NoAI:1b,Tags:["v{i}"]}}' for i in many])
+    settle(a)
+    villagers = set(of_type(a, "kVillager"))
+    assert len(villagers) == 24
+    mark = len(a.entity_log)
+    said = _ask_all(a, [f"damage @e[tag=v{i},limit=1] 100 minecraft:mob_attack by @e[tag=zombie,limit=1]" for i in many])
+    assert all(m["translate"] == "commands.damage.success" for m in said), said
+    settle(a)
+    dead = {eid for name, eid, what in a.entity_log[mark:] if name == "entity_event" and what == DEATH}
+    turned = of_type(a, "kZombieVillager")
+    assert dead <= villagers and 0 < len(turned) < 24 and len(turned) + len(dead) == 24, (len(turned), len(dead))
+    step_game(a, 22)
+    assert not of_type(a, "kVillager") and set(of_type(a, "kZombieVillager")) == set(turned)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # On easy it is dead, and that is all.
+    run_command(a, "difficulty easy")
+    run_command(a, f'summon zombie {x + 6} {y} {z} {{NoAI:1b,Tags:["zombie"]}}')
+    villager = _mob(a, "kVillager", f"summon villager {x + 4} {y} {z} {{NoAI:1b}}")
+    mark = len(a.entity_log)
+    run_command(a, "damage @e[type=villager,limit=1] 100 minecraft:mob_attack by @e[tag=zombie,limit=1]")
+    assert ("entity_event", villager.id, DEATH) in a.entity_log[mark:], a.entity_log[mark:]
+    step_game(a, 22)
+    assert not of_type(a, "kVillager") and not of_type(a, "kZombieVillager") and not of_type(a, "kItem")
+
+
+@test()
+def a_zombie_villager_is_cured(srv: Server):
+    """ZombieVillager.mobInteract: a golden apple does nothing to one that is not weak, and is kept; one that is takes it - it shakes
+    (shown, and entity event 16), is weak no more and strong instead, and counts the ticks it has left, three to five minutes of
+    them, down by one a tick. At their end it is a villager where it stood (finishConversion, level event 1027): with its kind,
+    trade, level, trades, experience and name, a young one of a young one, queasy for ten seconds, thinking the most of who
+    cured it - and of nobody who is not here; what it was sure to drop lies there, what else it held is gone."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    I, BOOL = mc.ITEM, mc.SERIALIZER["kBoolean"]
+    CURE, CONVERTED = 16, 1027
+    alice = "[I; %d, %d, %d, %d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    asked = lambda tag, path: _entity_tag(a, f"@e[tag={tag},limit=1]", path)
+    change_mode(a, "gamemode survival")
+    run_command(a, "give @s golden_apple 3")
+    hold(a, 0)
+    hale = _mob(a, "kZombieVillager", f'summon zombie_villager {x + 2} {y} {z + 1} {{NoAI:1b,Tags:["hale"]}}')
+    weak = _mob(a, "kZombieVillager", f'summon zombie_villager {x + 2} {y} {z - 1} {{NoAI:1b,Tags:["weak"],'
+                'active_effects:[{id:"minecraft:weakness",duration:900}]}')
+    mark = len(a.entity_log)
+    _use_on(a, hale, None)
+    assert server_menu(a)[36] == (I["kGoldenApple"], 3, {}) and asked("hale", "ConversionTime") == "-1"
+    _use_on(a, weak, None)
+    assert server_menu(a)[36] == (I["kGoldenApple"], 2, {}), server_menu(a)[36]
+    assert [e for e in a.entity_log[mark:] if e[0] == "entity_event" and e[1] != a.entity_id] == [("entity_event", weak.id, CURE)], \
+        a.entity_log[mark:]
+    SHAKES = mc.ZOMBIE_VILLAGER_DATA["kConverting"]
+    assert weak.data[SHAKES] == (BOOL, True) and SHAKES not in hale.data, (weak.data, hale.data)
+    left = int(asked("weak", "ConversionTime"))
+    assert 3600 <= left <= 6000 and asked("weak", "ConversionPlayer") == alice, left
+    assert asked("weak", "active_effects[0].id") == '"minecraft:strength"' and int(asked("weak", "active_effects[0].duration")) == left
+    said = run_command(a, "data get entity @e[tag=weak,limit=1] active_effects[1]")["said"]       # (it is weak no more)
+    assert said == [failure(tr("arguments.nbtpath.nothing_found", "active_effects[1]"))], said
+    # (Nothing about it speeds it: a tick is worth one.)
+    step_game(a, 10)
+    assert int(asked("weak", "ConversionTime")) == left - 10
+    run_command(a, "kill @e[type=zombie_villager]")
+    step_game(a, 22)
+
+    # Two whose time is nearly up: one that Alice cured, and one cured by who is not here.
+    olaf = ('CustomName:"Olaf",Xp:70,VillagerData:{type:"minecraft:desert",profession:"minecraft:mason",level:3},'
+            'Offers:{Recipes:[{buy:{id:"minecraft:clay_ball",count:10},sell:{id:"minecraft:emerald",count:1}}]},'
+            'Gossips:[{Type:"trading",Value:9,Target:[I;1,2,3,4]},{Type:"minor_positive",Value:3,Target:%s}],'
+            'equipment:{head:{id:"minecraft:iron_helmet",count:1},mainhand:{id:"minecraft:stick",count:1}},drop_chances:{head:2.0f}' % alice)
+    one = _mob(a, "kZombieVillager", f'summon zombie_villager {x + 3} {y} {z + 2} {{NoAI:1b,Tags:["one"],ConversionTime:5,ConversionPlayer:{alice},{olaf}}}')
+    two = _mob(a, "kZombieVillager", f'summon zombie_villager {x + 3} {y} {z - 2} {{NoAI:1b,Tags:["two"],ConversionTime:5,ConversionPlayer:[I;9,9,9,9],IsBaby:1b}}')
+    offers = asked("one", "Offers")
+    step_game(a, 4)
+    assert set(of_type(a, "kZombieVillager")) == {one.id, two.id} and not of_type(a, "kVillager")
+    heard = len(a.level_events)
+    step_game(a, 1)
+    assert not of_type(a, "kZombieVillager")
+    cured = {e.pos: e for e in of_type(a, "kVillager").values()}
+    assert set(cured) == {one.pos, two.pos}, cured
+    assert _of_a_villager(cured[one.pos]) == (mc.VILLAGER_TYPE["kDesert"], mc.VILLAGER_PROFESSION["kMason"], 3)
+    assert cured[two.pos].data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True), cured[two.pos].data
+    assert mc.AGEABLE_DATA["kBaby"] not in cured[one.pos].data and int(asked("two", "Age")) <= -23999
+    assert (asked("one", "CustomName"), asked("one", "Xp"), asked("one", "Offers")) == ('"Olaf"', "70", offers)
+    gossip = lambda tag, i: {key: asked(tag, f"Gossips[{i}].{key}") for key in ("Type", "Value", "Target")}
+    assert [gossip("one", i) for i in range(3)] == [
+        {"Type": '"trading"', "Value": "9", "Target": "[I; 1, 2, 3, 4]"}, {"Type": '"major_positive"', "Value": "20", "Target": alice},
+        {"Type": '"minor_positive"', "Value": "25", "Target": alice}]
+    assert asked("two", "Gossips") == "[]"
+    assert asked("one", "active_effects[0].id") == '"minecraft:nausea"' and 198 <= int(asked("one", "active_effects[0].duration")) <= 200
+    assert sorted(e[:3] for e in a.level_events[heard:]) == sorted(
+        (CONVERTED, tuple(math.floor(v) for v in e.pos), 0) for e in (one, two)), a.level_events[heard:]
+    assert not cured[one.pos].equipment, cured[one.pos].equipment
+    (helmet,) = of_type(a, "kItem").values()
+    assert helmet.data[mc.ITEM_DATA["kItem"]][1][0] == I["kIronHelmet"], helmet.data
+
+
 @test()
 def an_enderman_is_stared_at(srv: Server):
     """An enderman (Enderman, NeutralMob): it is after a player who looks it in the eyes - three looks later, creepy,
@@ -26435,8 +26601,8 @@ OWN_KEYS = {
                  "FoodLevel": "3b", "Gossips": "[]", "Xp": "9", "LastRestock": "12L", "LastGossipDecay": "13L", "RestocksToday": "2",
                  "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
     "zombie_villager": {"VillagerData": '{profession: "minecraft:mason"}', "VillagerDataFinalized": "1b", "Offers": "{Recipes: []}",
-                        "Gossips": "[]", "ConversionTime": "3000", "ConversionPlayer": "[I; 5, 6, 7, 8]", "Xp": "9", "IsBaby": "1b",
-                        "CanBreakDoors": "1b", "InWaterTime": "7", "DrownedConversionTime": "6000"},
+                        "Gossips": "[]", "ConversionTime": "3000", "Xp": "9", "IsBaby": "1b", "CanBreakDoors": "1b", "InWaterTime": "7",
+                        "DrownedConversionTime": "6000"},
     "drowned": {"IsBaby": "1b", "CanBreakDoors": "1b", "InWaterTime": "7", "DrownedConversionTime": "6000"},
     "cat": {"variant": '"minecraft:siamese"', "sound_variant": '"minecraft:royal"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
             "CollarColor": "4b"},

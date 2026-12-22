@@ -1247,6 +1247,22 @@ class Game {
     void mob_stop_using(u32 row, ai::Mind& mind);
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
     void monster_made(ai::Mind& mind);
+    // ---- a villager that a zombie kills, and the way back (server/mobs/mob_zombie_villager.cpp)
+    struct Curing {
+        entity::Handle who;
+        i32 left;          // villagerConversionTime
+        bool has_starter;  // conversionStarter: the player who gave it the apple
+        Uuid starter;
+    };
+    std::vector<Curing> curing_;  // the zombie villagers that are on the way back to a villager: nearly always none
+    bool zombie_killed(u32 zombie, u32 row);
+    Used zombie_villager_interact(u32 pi, u32 row, u32 hand);
+    void start_curing(u32 row, const Uuid* starter, i32 time);
+    i32 cure_progress(u32 row);
+    void tick_curing();
+    bool finish_curing(u32 row, const Curing& how);
+    void zombie_villager_loaded(u32 row, bool baby, i32 time, const Uuid* starter);
+    void write_zombie_villager_tag(u32 row, nbt::Writer& w, bool all) const;
     // ---- a door a mob breaks down (server/mobs/goals_doors.cpp)
     void set_can_break_doors(u32 row, bool on);
     bool mob_swinging(u32 row) const;
@@ -1564,7 +1580,7 @@ class Game {
     void die(u32 row, const DamageSource& source);
     void drop_death_loot(u32 row, const DamageSource& source);
     u32 drop_from_loot_table(u32 row, const DamageSource& source, bool player_killed, u32 table);
-    void killed_entity(u32 row, const DamageSource& source);
+    bool killed_entity(u32 row, const DamageSource& source);  // Entity.killedEntity; false: it is something else now
     void player_dies(u32 pi, const DamageSource& source);
     void player_gone(u32 pi);
     bool end_death(u32& row);
@@ -1888,6 +1904,9 @@ class Game {
         i8 creeper_radius = 3;
         // A ConversionTracker's (a husk's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
         i32 affliction_time = 0, conversion_time = -1;
+        i32 cure_time = -1;  // ZombieVillager's `ConversionTime` and `ConversionPlayer`
+        Uuid cure_starter{};
+        bool has_cure_starter = false;
         // What is neutral: NeutralMob's `anger_end_time` (or the old `AngerTime`) and `angry_at`.
         i64 anger_end = -1;
         i32 anger_time = 0;
