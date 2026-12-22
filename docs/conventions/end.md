@@ -22,7 +22,9 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
 - **Who asks for entities by a box, and what it is told of a dragon** goes by which of vanilla's two questions it is.
   `Level.getEntities(except, box, filter)` - what flies looking for what it hits, an explosion, a block that is put down - finds the
   dragon *and* its parts; `getEntitiesOfClass(X.class, box)` finds a part only where a part is an X: for `LivingEntity` it is the
-  dragon alone, by its own box of sixteen by eight. The dragon itself is not pickable; its parts are.
+  dragon alone, by its own box of sixteen by eight. The dragon itself is not pickable; its parts are - so whoever asks for what can
+  be picked, or hit, passes its box by and asks for the parts (`can_be_hit`, `brush_hit`). What was hit is then the part, and is where
+  *that* is (`Shot::met_part`: the cloud of a lingering potion).
 - **A hit on a part** is `hurt_dragon(row, part, source, damage)`, and a hit on the dragon (`hurt`, what sweeps, a cloud) is one on its
   body. Nothing else takes health off a dragon.
 - **A crystal is destroyed one way**, whoever does it: it blows up unless a blast did it, is taken out of the level, and then the fight

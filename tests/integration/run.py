@@ -36559,6 +36559,36 @@ def a_dragon_goes_on_after_who_has_left(srv: Server):
 
 
 @test()
+def a_potion_breaks_on_a_part_of_a_dragon(srv: Server):
+    """A bottle meets the parts of a dragon, not its box: a lingering one leaves its cloud where the part is
+    (ThrownLingeringPotion.onHitAsPotion: "entityHitResult.getEntity()"), and a splash is shared out by the dragon's own box - of
+    harming that is a quarter of it, and one point, and of a player's alone."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    alices = "Owner:[I;%d,%d,%d,%d],LeftOwner:1b" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+
+    def breaks(kind: str, potion: str, dy: float, dz: float, more: str = "") -> tuple:
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 1)
+        dragon, asked = _dragon(a, x, y + 8, z + 10)
+        step_game(a, 2)
+        at = [asked(f"Pos[{i}]") for i in range(3)]
+        bottle = _mob(a, "k" + "".join(w.capitalize() for w in kind.split("_")), f'summon {kind} {at[0]} {at[1] + dy} {at[2] + dz} {{Motion:[0.0d,-0.5d,0.0d],'
+                      f'Item:{{id:"minecraft:{kind}",{_potion(potion)}}}{"," + more if more else ""}}}')
+        _flown_out(a, bottle.id)
+        settle(a)
+        return at, asked("Health"), [e.pos for e in of_type(a, "kAreaEffectCloud").values()]
+
+    # Its head is a block lower and some six before it - it sways -, its body half a block before it. (To the bit: dragon_probe -k potion.)
+    for over, part, sways in (((4.0, -6.5), (0.0, -1.0, -6.0), 1.0), ((6.0, -0.5), (0.0, 0.0, -0.5), 0.25)):
+        at, _, (cloud,) = breaks("lingering_potion", "harming", *over)
+        dx, dy, dz = (c - p - by for c, p, by in zip(cloud, at, part))
+        assert abs(dx) < sways and abs(dy) < 0.25 and abs(dz) < sways, (at, cloud)
+    assert breaks("splash_potion", "strong_harming", 4.0, -6.5, alices)[1:] == (196, [])
+    assert breaks("splash_potion", "strong_harming", 4.0, -6.5)[1:] == (200, [])
+
+
+@test()
 def a_blast_hurts_a_dragon_by_its_hardest_hit_part(srv: Server):
     """A blast is one to the dragon and to each of its parts (Level.getEntities): the hardest of them is what it takes, and that
     is what reaches its head, which takes it whole."""
