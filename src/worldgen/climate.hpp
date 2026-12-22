@@ -81,6 +81,7 @@ struct BiomeGrid {
     i32 height = 0;                   // cells in y: four a section
     u16 cells[kWidth * kWidth * 96];  // by (x * kWidth + z) * height + y
     u64 present[2] = {0, 0};          // the biomes that are in it, a bit each
+    bool sure[kWidth * kWidth];       // by column: nowhere in it is another biome exactly as near - whoever asks is told the same
 
     // ChunkAccess.getNoiseBiome: the biome of a quart cell, y clamped into the world.
     u16 at(i32 qx, i32 qy, i32 qz) const {
@@ -168,14 +169,19 @@ class ZoomedBiomes {
 void spawn_origin(Sampler& sampler, i32& x, i32& z);
 
 // The biomes the carvers go by (BiomeSource.createUncachedResolver): not the cells a chunk was
-// filled with, but the climate asked again at the cell, a function at a time and by value - which
-// is not, to the last bit, what filled the chunk. `climate` is a context without caches. `last`
-// is the leaf the search before ended at: vanilla's is whatever its thread searched last, and a
-// chunk here begins with none.
+// filled with, but the climate asked again at the cell, a function at a time and by value.
+// `climate` is a context without caches. `last` is the leaf the search before ended at: vanilla's is
+// whatever its thread searched last, and a chunk here begins with none.
+//
+// `grid`, where there is one: the chunk's cells, of a world whose climate is the same however it is asked (same_either_way) -
+// so a cell is the biome that filled it, but where two are as near. There the search before has a say, and those that
+// were left out until then are gone through after all.
 struct CarverBiomes {
     Sampler& climate;
     const proto::gen::worldgen::Preset& preset;
     i32 last = kNoLeaf;
+    const BiomeGrid* grid = nullptr;
+    std::vector<QuartCell> left_out = {};
 
     u16 at(const QuartCell& cell);
 };

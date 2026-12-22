@@ -186,7 +186,7 @@ void terrain_steps() {
                 mask->begin(world);
                 carvers.mark(p.x, p.z, *mask);
             });
-            CarverBiomes carver_biomes{uncached, world.preset()};
+            CarverBiomes carver_biomes{uncached, world.preset(), kNoLeaf, world.one_climate() ? grid.get() : nullptr};
             a.of([&] {
                 if (!mask->empty()) apply_carving_mask(world, *chunk, carver_biomes, *mask, *terrain);
             });

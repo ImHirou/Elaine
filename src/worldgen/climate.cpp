@@ -461,7 +461,16 @@ u16 ZoomedBiomes::nearest(i32 x, i32 y, i32 z) const {
                     pz + static_cast<i32>(nearest & 1));
 }
 
-u16 CarverBiomes::at(const QuartCell& cell) { return biome_by_value(climate, preset, cell.x, cell.y, cell.z, last); }
+u16 CarverBiomes::at(const QuartCell& cell) {
+    if (grid && cell.y >= grid->qy0 && cell.y < grid->qy0 + grid->height &&
+        LIKELY(grid->sure[(cell.x - grid->qx0) * BiomeGrid::kWidth + cell.z - grid->qz0])) {
+        left_out.push_back(cell);
+        return grid->at(cell.x, cell.y, cell.z);
+    }
+    for (const QuartCell& c : left_out) biome_by_value(climate, preset, c.x, c.y, c.z, last);
+    left_out.clear();
+    return biome_by_value(climate, preset, cell.x, cell.y, cell.z, last);
+}
 
 void BiomeColumns::begin(Sampler& sampler, const wg::Preset& preset, i32 chunk_x, i32 chunk_z, i32 chunks, i32 min_y,
                          u32 sections) {
@@ -530,6 +539,7 @@ void BiomeColumns::grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, BiomeGrid& g
         for (i32 z = 0; z < kW; ++z) {
             const i32 from = (dx + x) * width_ + dz + z;
             std::copy_n(&cells_[from * height_], height_, column(x, z));
+            grid.sure[x * kW + z] = !unsure_[from];
             unsure[side(x)][side(z)] |= unsure_[from];
         }
     // A chunk with a cell in which it mattered is filled whole, the way vanilla does.

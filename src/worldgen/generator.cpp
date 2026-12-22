@@ -85,7 +85,7 @@ Terrain& make_terrain(Work& w, const NoiseWorld& world, i32 cx, i32 cz, const Be
     NoiseChunk chunk(world, w.terrain_sampler, cx, cz, beard, &w.area);
     fill_from_noise(chunk, t);
     build_surface(world, chunk, w.grid, t);
-    CarverBiomes carver_biomes{w.uncached, world.preset()};
+    CarverBiomes carver_biomes{w.uncached, world.preset(), kNoLeaf, world.one_climate() ? &w.grid : nullptr};
     carve(world, chunk, w.carvers, carver_biomes, w.mask, t);
     return t;
 }

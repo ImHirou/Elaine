@@ -442,16 +442,25 @@ void apply_carving_mask(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes
             const i32 bottom = std::max(start - base, 0) + mask.min_y;
             const i32 top = std::min(end - base, mask.column - 1) + mask.min_y;
             bool has_grass = false;
+            i32 air_from = 0, cell_floor = INT32_MAX;
             for (i32 y = top; y >= bottom; --y) {
+                if (y < cell_floor) {
+                    air_from = aquifer.air_from(min_x + x, y, min_z + z);
+                    cell_floor = Aquifer::cell_floor(y);
+                }
                 const u16 old = terrain.block(x, y, z);
                 if (wg::kHeightmaps[old] & wg::kUncarvable) continue;
                 const u32 block = world::block_of(old);
                 if (block == world::block_of(sf::kGrassBlock) || block == world::block_of(sf::kMycelium)) has_grass = true;
-                const u32 substance = aquifer.compute_substance(min_x + x, y, min_z + z, 0.0);
-                if (substance == Aquifer::kSolid) continue;
-                const u16 state = static_cast<u16>(substance);
+                u16 state = world::kAir;
+                if (y < air_from) {
+                    const u32 substance = aquifer.compute_substance(min_x + x, y, min_z + z, 0.0);
+                    if (substance == Aquifer::kSolid) continue;
+                    state = static_cast<u16>(substance);
+                }
                 terrain.set_block(x, y, z, state);
-                if (aquifer.should_schedule_fluid_update() && has_fluid(state)) terrain.mark_post_process(x, y, z);
+                if (state != world::kAir && aquifer.should_schedule_fluid_update() && has_fluid(state))
+                    terrain.mark_post_process(x, y, z);
                 if (!has_grass) continue;
                 // The dirt that was under the grass is the top of its column now.
                 if (world::block_of(terrain.block_or_air(x, y - 1, z)) != world::block_of(sf::kDirt)) continue;
