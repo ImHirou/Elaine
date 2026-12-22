@@ -380,6 +380,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         }
         if (state == world::kAir || world::is_air(state)) continue;
         const world::BlockInfo& info = world::block_info_of(state);
+        if (UNLIKELY(info.kind == block_kind::kCreakingHeart)) heart_blown_up(pos, state, blast);  // (before Block's)
         if (info.kind != block_kind::kTnt) {
             // BlockBehaviour.onExplosionHit: spawnAfterBreak, then getDrops - for no tool, and with
             // what set the explosion off as the entity that broke the block. ("doDropExperienceHack =

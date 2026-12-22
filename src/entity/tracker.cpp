@@ -413,6 +413,12 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->state & goat::kNoLeftHorn) mask |= bit_of(ed::goat::kHasLeftHorn);
                 if (c->state & goat::kNoRightHorn) mask |= bit_of(ed::goat::kHasRightHorn);
             }
+            if (UNLIKELY(c->state && s_.type[e] == entity_type::kCreaking)) {
+                if (c->state & creaking::kFrozen) mask |= bit_of(ed::creaking::kCanMove);
+                if (c->state & creaking::kActive) mask |= bit_of(ed::creaking::kIsActive);
+                if (c->state & creaking::kTearingDown) mask |= bit_of(ed::creaking::kIsTearingDown);
+                if (c->state & creaking::kHasHome) mask |= bit_of(ed::creaking::kHomePos);
+            }
             if (UNLIKELY(s_.type[e] == entity_type::kShulker)) {
                 if (c->attach) mask |= bit_of(ed::shulker::kAttachFace);
                 if (c->state) mask |= bit_of(ed::shulker::kPeek);
@@ -652,6 +658,19 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
                     p = cb::put_entity_bool(p, ed::goat::kHasLeftHorn, !(c->state & goat::kNoLeftHorn));
                 if (mask & bit_of(ed::goat::kHasRightHorn))
                     p = cb::put_entity_bool(p, ed::goat::kHasRightHorn, !(c->state & goat::kNoRightHorn));
+            }
+            // A creaking's: whether it may move, is after somebody, falls to pieces - and the block its heart is
+            // (OPTIONAL_BLOCK_POS).
+            if (UNLIKELY(s_.type[e] == entity_type::kCreaking)) {
+                if (mask & bit_of(ed::creaking::kCanMove))
+                    p = cb::put_entity_bool(p, ed::creaking::kCanMove, !(c->state & creaking::kFrozen));
+                if (mask & bit_of(ed::creaking::kIsActive))
+                    p = cb::put_entity_bool(p, ed::creaking::kIsActive, (c->state & creaking::kActive) != 0);
+                if (mask & bit_of(ed::creaking::kIsTearingDown))
+                    p = cb::put_entity_bool(p, ed::creaking::kIsTearingDown, (c->state & creaking::kTearingDown) != 0);
+                if (mask & bit_of(ed::creaking::kHomePos))
+                    p = cb::put_entity_optional_block_pos(p, ed::creaking::kHomePos, (c->state & creaking::kHasHome) != 0,
+                                                          proto::pack_block_pos(c->home_pos[0], c->home_pos[1], c->home_pos[2]));
             }
             // What a frog's tongue is out for (OPTIONAL_UNSIGNED_INT: "VarInt.write(output, value.orElse(-1) + 1)"): an
             // entity's id and one, 0 for nothing.

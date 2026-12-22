@@ -83,6 +83,9 @@ MINING_HOOKS = {
     # (#prevents_bee_spawns_when_mining) - and the neighbours told (Game::player_will_destroy, Game::player_destroy).
     ("playerWillDestroy", "BeehiveBlock"): "kNone",
     ("playerDestroy", "BeehiveBlock"): "kNone",
+    # CreakingHeartBlock.playerWillDestroy: the creaking it made dies of its player's hand, and they are given its experience
+    # (Game::player_will_destroy).
+    ("playerWillDestroy", "CreakingHeartBlock"): "kNone",
 }
 # Item classes that answer for themselves what the TOOL component answers for the rest.
 #   DebugStickItem.canDestroyBlock: false, whoever holds it.

@@ -276,10 +276,12 @@ FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the
 # Classes that move in a way of their own - by one of the methods above, or by writing their
 # velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop, the wither
 # falls slowly, a bat hangs, a vex passes through walls, a spider climbs what it runs into).
-# Their types are left where they are put, as before there was physics. (Who ports the WitherBoss or the Creaking: they answer a
-# portal themselves too - gen.CAN_USE_PORTAL.) The EnderDragon has a mover of its own, kMoverDragon: its aiStep is not LivingEntity's
-# at all (server/end/dragon.cpp, phys/dragon.hpp).
-OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Creaking", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
+# Their types are left where they are put, as before there was physics. (Who ports the WitherBoss: it answers a portal itself
+# too - gen.CAN_USE_PORTAL.) The EnderDragon has a mover of its own, kMoverDragon: its aiStep is not LivingEntity's at all
+# (server/end/dragon.cpp, phys/dragon.hpp).
+# (Creaking.isPushable and push, "only while canMove()": Game::creaking_frozen, which Game::push and push_entities ask - it is ported
+# with its mind, server/mobs/mob_creaking.cpp, and moves as LivingEntity does.)
+OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
                 "SulfurCube", "AbstractFish", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss",
                 "Strider", "Turtle", "Player"}
 # ...and the one that climbs what it runs into, which is ported with its mind (gen_mobs.PORTED_MOBS: Spider).

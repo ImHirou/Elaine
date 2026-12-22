@@ -1706,6 +1706,34 @@ TEST(Packets, ParticlesOfABlockLayout) {
     }
 }
 
+// TrailParticleOption.STREAM_CODEC, in the same place: "Vec3.STREAM_CODEC" - three doubles, where it flies to -,
+// "ByteBufCodecs.INT"
+// - its colour - and "ByteBufCodecs.VAR_INT": the ticks it takes.
+TEST(Packets, ParticlesOfATrailLayout) {
+    const cb::LevelParticles::Trail trail{-3.25, -57.5, 1.0e7, 16545810, 300};
+    cb::LevelParticles pkt{77, true, true, 0.5, -59.3, 8.5, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1};
+    pkt.trail = &trail;
+    u8 buf[160];
+    const usize len = static_cast<usize>(pkt.encode(buf) - buf);
+    EXPECT_LE(len, pkt.bound());
+    Reader r(buf, len);
+    EXPECT_EQ(r.varint(), 77u);
+    EXPECT_EQ(r.f64(), -3.25);
+    EXPECT_EQ(r.f64(), -57.5);
+    EXPECT_EQ(r.f64(), 1.0e7);
+    EXPECT_EQ(r.be32(), 16545810u);
+    EXPECT_EQ(r.varint(), 300u);
+    EXPECT_TRUE(r.boolean());  // overrideLimiter
+    EXPECT_TRUE(r.boolean());  // alwaysShow
+    EXPECT_EQ(r.f64(), 0.5);
+    EXPECT_EQ(r.f64(), -59.3);
+    EXPECT_EQ(r.f64(), 8.5);
+    for (int i = 0; i < 6; ++i) EXPECT_EQ(r.f32(), 0.0f);
+    EXPECT_EQ(r.varint(), 1u);
+    EXPECT_EQ(r.varint(), 0u);
+    EXPECT_TRUE(r.done());
+}
+
 TEST(Packets, ChunkBatchReceivedLayout) {
     const u8 body[] = {0x41, 0x48, 0x00, 0x00};  // 12.5f
     Reader r(body, sizeof body);

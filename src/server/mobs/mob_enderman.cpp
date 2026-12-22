@@ -287,22 +287,31 @@ bool Game::stared_at_by(u32 row, u32 pi) const {
     if (const ItemStack& head = equipment(pi, item::equip::kHead);
         UNLIKELY(!head.empty()) && one_of(mobs::kGazeDisguise, head.item()))
         return false;
+    const double eyes[] = {ents_.y[row] + static_cast<double>(size_of(row).eyes)};
+    return looking_at(row, pi, 0.025, true, world::ClipBlock::kCollider, eyes);
+}
+
+// LivingEntity.isLookingAtMe(target, coneSize, adjustForDistance, seeThroughTransparentBlocks, gazeHeights...): of each height in
+// its turn whether the target looks that way ("look.dot(dir) > 1.0 - coneSize / (adjustForDistance ? dist : 1.0)"), and
+// whether it sees that far ("target.hasLineOfSight(this, block, NONE, gazeHeight)": no further than 128).
+bool Game::looking_at(u32 row, u32 pi, double cone, bool narrows, world::ClipBlock shape, std::span<const double> heights) const {
     // Entity.calculateViewVector(getViewXRot(1), getViewYRot(1)): a living entity's is by its head.
     const float x_rot = ents_.pitch[pi] * 0.017453292f, y_rot = -ents_.head_yaw[pi] * 0.017453292f;
     const float y_cos = phys::mth_cos(static_cast<double>(y_rot)), y_sin = phys::mth_sin(static_cast<double>(y_rot));
     const float x_cos = phys::mth_cos(static_cast<double>(x_rot)), x_sin = phys::mth_sin(static_cast<double>(x_rot));
     double look[3] = {static_cast<double>(y_sin * x_cos), static_cast<double>(-x_sin), static_cast<double>(y_cos * x_cos)};
     normalize(look);
-    const double gaze = ents_.y[row] + static_cast<double>(size_of(row).eyes);
     const double from[3] = {ents_.x[pi], eye_y(pi), ents_.z[pi]};
-    const double to[3] = {ents_.x[row], gaze, ents_.z[row]};
-    double dir[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
-    const double dist = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-    normalize(dir);
-    const double dot = look[0] * dir[0] + look[1] * dir[1] + look[2] * dir[2];
-    if (!(dot > 1.0 - 0.025 / dist)) return false;
-    if (dist > 128.0) return false;
-    return !world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
+    for (const double gaze : heights) {
+        const double to[3] = {ents_.x[row], gaze, ents_.z[row]};
+        double dir[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        const double dist = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        normalize(dir);
+        const double dot = look[0] * dir[0] + look[1] * dir[1] + look[2] * dir[2];
+        if (!(dot > 1.0 - cone / (narrows ? dist : 1.0)) || dist > 128.0) continue;
+        if (!world::clip(world_, from, to, shape, world::ClipFluid::kNone).hit) return true;
+    }
+    return false;
 }
 
 // Enderman.teleport(x, y, z): LivingEntity.randomTeleport(x, y, z, true, #enderman_does_not_teleport_to) - down from

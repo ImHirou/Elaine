@@ -264,6 +264,9 @@ struct Behaviors {
     static bool find_land_near_liquid_trigger(T& t, const Row& row, void* state);
     static bool lay_spawn_trigger(T& t, const Row& row, void* state);
     static void sense_in_water(T& t);
+    // ---- mob_creaking.cpp
+    static bool can_move(const T& t);  // "Creaking::canMove"
+    static bool creaking_swim_can_start(T& t, const Row& row, void* state);
     // ---- mob_frog.cpp: a frog's own
     static void sense_frog_attackables(T& t);
     static bool croak_can_start(T& t, const Row& row, void* state);

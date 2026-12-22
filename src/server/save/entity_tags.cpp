@@ -330,6 +330,12 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (bool_or(tag, "IsScreamingGoat", false)) c.state |= entity::goat::kScreaming;
         if (!bool_or(tag, "HasLeftHorn", true)) c.state |= entity::goat::kNoLeftHorn;
         if (!bool_or(tag, "HasRightHorn", true)) c.state |= entity::goat::kNoRightHorn;
+    } else if (type == entity_type::kCreaking) {
+        // Creaking.readAdditionalSaveData: "input.read("home_pos", BlockPos.CODEC).ifPresent(this::setTransient)"
+        if (i32 home[3]; three_ints(tag.get("home_pos"), home)) {
+            c.state |= entity::creaking::kHasHome;
+            std::copy_n(home, 3, c.home_pos);
+        }
     } else if (type == entity_type::kShulker) {
         // Shulker.readAdditionalSaveData: "AttachFace" (Direction.LEGACY_ID_CODEC: "from3DDataValue", the byte folded
         // into the six), "Peek" and "Color" as they are - a colour that is none of the sixteen is none.
@@ -715,6 +721,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (const entity::Cold* had = ents_.cold(row)) {
         if (t.no_variant) t.cold.variant = had->variant;
         if (t.no_sound) t.cold.sound = had->sound;
+        // (A creaking's tag says nothing of what it shows, and takes no home from it.)
+        if (UNLIKELY(ents_.type[row] == entity_type::kCreaking)) {
+            if (!(t.cold.state & entity::creaking::kHasHome)) std::copy_n(had->home_pos, 3, t.cold.home_pos);
+            t.cold.state |= had->state;
+        }
     }
     const i32 age_before = age_of(row);  // (nought, of one just made)
     entity::Cold& c = ents_.make_cold(row);
@@ -757,6 +768,10 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (c.horse_variant) ents_.dirty[row] |= 1u << proto::gen::entity_data::horse::kIdTypeVariant;
     if (ents_.type[row] == entity_type::kHoglin && (c.monster & cold::kImmuneToZombification))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::hoglin::kImmuneToZombification;
+    if (UNLIKELY(ents_.type[row] == entity_type::kCreaking) && (c.state & entity::creaking::kHasHome)) {
+        ents_.dirty[row] |= 1u << proto::gen::entity_data::creaking::kHomePos;
+        set_transient(row, {c.home_pos[0], c.home_pos[1], c.home_pos[2]});
+    }
     if (ents_.type[row] == entity_type::kGoat) {  // (each of the three that is not as it is made)
         namespace ed = proto::gen::entity_data::goat;
         if (c.state & entity::goat::kScreaming) ents_.dirty[row] |= 1u << ed::kIsScreamingGoat;
@@ -985,6 +1000,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_goat_tag(row, w, false);
     write_dragon_tag(row, w);
     write_crystal_tag(row, w);
+    write_creaking_tag(row, w);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     write_zombie_body_tag(row, w, false);

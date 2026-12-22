@@ -128,6 +128,7 @@ ZOMBIE_NAUTILUS_DATA = _constants("entities.hpp", "zombie_nautilus")    # ...of 
 CAMEL_DATA = _constants("entities.hpp", "camel")          # ...of a camel: CAMEL_DATA["kLastPoseChangeTick"] (less than nothing: it lies since)
 GOAT_DATA = _constants("entities.hpp", "goat")            # ...of a goat: whether it screams (GOAT_DATA["kIsScreamingGoat"]), which horns it has
 DRAGON_DATA = _constants("entities.hpp", "ender_dragon")  # ...of a dragon: DRAGON_DATA["kPhase"], what it is about
+CREAKING_DATA = _constants("entities.hpp", "creaking")    # ...of a creaking: whether it may move, is after somebody, falls to pieces, its heart
 FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
@@ -573,6 +574,8 @@ class Client:
         self.particles: list[tuple] = []
         self.particle_items: list[tuple] = []  # of each ITEM particle among them: (item id, count, patch)
         self.particle_blocks: list[int] = []   # of each BLOCK particle among them: the state
+        self.particle_trails: list[tuple] = []   # of each TRAIL: (from, to, its colour, the ticks it takes, overrideLimiter, alwaysShow)
+        self.particle_crumbs: list[int] = []   # of each BLOCK_CRUMBLE: the state
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
         # very slots 9..44 of self.slots, as in the client, where both menus show one Inventory.
@@ -1777,15 +1780,22 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         # options), overrideLimiter, alwaysShow, the place as doubles, the spread and the three
         # speeds as floats, the count as a VarInt, the RandomizationType's id.
         # (An ITEM's option: an ItemStackTemplate, behind its id - listed beside the particles, by itself; a BLOCK's: the id
-        # of the state.)
+        # of the state; a BLOCK_CRUMBLE's: likewise; a TRAIL's: where it flies to, its colour, in how many ticks.)
         particle = r.varint()
+        trail = None
         if particle == PARTICLE["kItem"]:
             self.particle_items.append(_template(r))
         if particle == PARTICLE["kBlock"]:
             self.particle_blocks.append(r.varint())
-        r.bool(), r.bool()
+        if particle == PARTICLE["kBlockCrumble"]:
+            self.particle_crumbs.append(r.varint())
+        if particle == PARTICLE["kTrail"]:
+            trail = ((r.f64(), r.f64(), r.f64()), r.i32(), r.varint())
+        shown = (r.bool(), r.bool())
         self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
                                (r.f32(), r.f32(), r.f32()), r.varint()))
+        if trail:
+            self.particle_trails.append((self.particles[-1][1], *trail, *shown))
         assert r.varint() < 3, "a RandomizationType there is none of"
         r.done()
     elif name == "sound":

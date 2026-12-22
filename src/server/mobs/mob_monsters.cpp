@@ -222,6 +222,7 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
 bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
     if (is_a(m, mobs::kClassSniffer)) return sniffer_before(slot, row);
     if (is_a(m, mobs::kClassCreeper) && !creeper_tick(slot, row, m)) return false;
+    if (UNLIKELY(is_a(m, mobs::kClassCreaking))) creaking_before(row);  // Creaking.tick: whether its heart stands
     // Skeleton.tick: "freezingTracker.tick(); super.tick()" - in powder snow, as its last tick left it.
     if (is_a(m, mobs::kClassSkeleton) && !conversion_tick(slot, row, m, kSkeletonFreezes, movers_[slot].body.in_powder_snow))
         return false;

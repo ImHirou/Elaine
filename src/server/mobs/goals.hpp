@@ -219,6 +219,10 @@ struct MoveToBlockState {
 struct HorseOwn {        // AbstractHorse
     i32 eating_counter;  // eatingCounter: the ticks it has grazed for (that it does is shown: Cold::horse)
 };
+struct CreakingOwn {   // Creaking
+    i32 invulnerable;  // invulnerabilityAnimationRemainingTicks: the ticks in which no more blows are felt
+    i32 stuck;         // playerStuckCounter
+};
 struct HoglinOwn {          // Hoglin
     i32 time_in_overworld;  // timeInOverworld: the ticks of its mind it has been converting for; over 300 it is a zoglin
     bool cannot_be_hunted;  // cannotBeHunted: a tag's word, which it keeps (Hoglin.canBeHunted: a piglin asks, and none thinks)
@@ -237,7 +241,8 @@ inline constexpr OwnState kOwnStates[] = {
     {mobs::kClassBlaze, sizeof(BlazeOwn)},         {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)},
     {mobs::kClassPolarBear, sizeof(PolarBearOwn)}, {mobs::kClassIronGolem, sizeof(IronGolemOwn)},
     {mobs::kClassRaider, sizeof(RaiderOwn)},       {mobs::kClassVindicator, sizeof(VindicatorOwn)},
-    {mobs::kClassAbstractHorse, sizeof(HorseOwn)}, {mobs::kClassHoglin, sizeof(HoglinOwn)}};
+    {mobs::kClassAbstractHorse, sizeof(HorseOwn)}, {mobs::kClassHoglin, sizeof(HoglinOwn)},
+    {mobs::kClassCreaking, sizeof(CreakingOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs/mobs.cpp).
 constexpr u32 own_offset(mobs::ClassMask classes, mobs::ClassMask cls = 0) {

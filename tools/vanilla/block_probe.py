@@ -130,7 +130,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "trial", "portal", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "trial", "portal", "hearts", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -3367,6 +3367,43 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console sets a gateway near its 2400th tick, and it cools down", ticks=16, shown=True,
              action=lambda: setblock(at(2, 3, 4), "minecraft:end_gateway{Age:2390L,exit_portal:[I;1,2,3],ExactTeleport:1b}"))
         step("the console clears the place", ticks=6, loose=True, action=lambda: setblock(at(2, 3, 4), "minecraft:air"))
+
+    # ---- the creaking heart as a block (server/blocks/creaking_hearts.cpp), on a peaceful server, where it makes no creaking: its
+    # logs, the hour, what a hand places and what it leaves. When it looks about by itself is drawn (`about`: that it does is
+    # compared). What it makes and holds is mob_probe.py's, part creaking.
+    section("hearts")
+    if console and wanted():
+        at = place(96)
+        hotbar("kCreakingHeart", "kPaleOakLog", "kStone")
+        mid, up, down = at(0, 2, 4), at(0, 3, 4), at(0, 1, 4)
+        step("the console sets a heart by day, and a comparator that reads it", ticks=6, shown=True,
+             action=lambda: (console("time set 6000"), setblock(at(0, 1, 5), "minecraft:stone"), setblock(mid, "minecraft:creaking_heart"),
+                             setblock(at(0, 2, 5), "minecraft:comparator[facing=north]")))
+        step("...a pale oak log under it", ticks=4, action=lambda: setblock(down, "minecraft:pale_oak_log"))
+        for log in ("pale_oak_log[axis=x]", "oak_log", "stripped_oak_wood"):
+            step(f"...{log} on it: nothing", ticks=4, action=lambda log=log: setblock(up, "minecraft:" + log))
+        step("...stripped pale oak wood: it sleeps", ticks=4, action=lambda: setblock(up, "minecraft:stripped_pale_oak_wood"))
+        step("it looks about, and sleeps on", ticks=60, about=[mid])
+        step("by night it wakes", ticks=40, about=[mid], action=lambda: console("time set 18000"))
+        step("in the morning it sleeps", ticks=40, about=[mid], action=lambda: console("time set 23500"))
+        step("its upper log gone: it is uprooted", ticks=40, about=[mid], action=lambda: setblock(up, "minecraft:air"))
+        step("...another there, by night: awake", ticks=4, action=lambda: (console("time set 13000"), setblock(up, "minecraft:pale_oak_wood")))
+        step("the console sets one with its logs there: awake with the next tick", ticks=4, shown=True,
+             action=lambda: (setblock(mid, "minecraft:air"), lock.sync(), setblock(mid, "minecraft:creaking_heart[natural=true]")))
+        step("B breaks it", ticks=6, shown=True, action=lambda: b.dig(mid))
+        step("B places one between the logs, against the lower one", ticks=6, shown=True,
+             action=lambda: (b.select(0), b.use(down)))
+        step("the console destroys it: its resin", ticks=6, chance=True,
+             action=lambda: console("setblock %d %d %d minecraft:air destroy" % mid))
+        step("two logs from west to east, and B's heart against the side of one", ticks=6, shown=True,
+             action=lambda: (setblock(at(1, 1, 2), "minecraft:pale_oak_log[axis=x]"), setblock(at(3, 1, 2), "minecraft:pale_oak_log[axis=x]"),
+                             lock.sync(), b.select(0), against(at(1, 1, 2), EAST)))
+        step("...and one that has none, against the ground", ticks=6, shown=True, action=lambda: b.use(at(2, 0, 4)))
+        step("a hopper gives it nothing, a note block over it sounds as over wood", ticks=6,
+             action=lambda: (setblock(at(2, 2, 4), "minecraft:note_block"), lock.sync(), setblock(at(3, 2, 4), "minecraft:redstone_block")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("time set 6000"), fill(at(-1, 1, 1), at(4, 5, 7), "minecraft:air"),
+                             console("kill @e[type=minecraft:item]")))
 
     section("tnt")
     at = place(6)

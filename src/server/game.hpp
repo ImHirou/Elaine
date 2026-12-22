@@ -1414,6 +1414,28 @@ class Game {
     void goat_eats(u32 row);
     void write_goat_tag(u32 row, nbt::Writer& w, bool all) const;
     void set_head_yaw(u32 row, float yaw);
+    // The creaking (server/mobs/mob_creaking.cpp): it does not move while it is looked at, and one that has a home - the block
+    // of the creaking heart that made it - is hurt by nobody, and gone with that.
+    bool creaking_frozen(u32 row) const {  // "!canMove()", of any entity
+        return UNLIKELY(ents_.type[row] == proto::gen::entity_type::kCreaking) && ents_.creaking(row, entity::creaking::kFrozen);
+    }
+    bool heart_bound(u32 row) const {  // isHeartBound, of any entity
+        return UNLIKELY(ents_.type[row] == proto::gen::entity_type::kCreaking) && ents_.creaking(row, entity::creaking::kHasHome);
+    }
+    void creaking_made(ai::Mind& mind);
+    void creaking_before(u32 row);
+    void creaking_looks(MobTick& t);
+    bool creaking_can_move(MobTick& t);
+    void creaking_activates(MobTick& t, u32 pi);
+    void creaking_deactivates(MobTick& t);
+    void creaking_step(MobTick& t);
+    u32 creaking_blames(u32 row, const entity::DamageSource& source);
+    bool creaking_hurt(u32 row, const entity::DamageSource& source, float damage);
+    void creaking_dies(u32 row, const entity::DamageSource& source);
+    void creaking_tear_down(u32 row);
+    bool player_stuck_in(u32 row);
+    void set_transient(u32 row, proto::BlockPos home);
+    void write_creaking_tag(u32 row, nbt::Writer& w) const;
     // The frog (server/mobs/mob_frog.cpp).
     void frog_step(MobTick& t);
     void frog_memories(u32 row);
@@ -1617,6 +1639,9 @@ class Game {
     void snap_mob(u32 row, double x, double y, double z);
     void enderman_set_target(u32 row, ai::Mind& mind, bool some);
     bool stared_at_by(u32 row, u32 pi) const;
+    // LivingEntity.isLookingAtMe: a player whose look is within a cone about one of the heights (`cone` over the distance, if it
+    // narrows with that), with nothing between - of a block what `shape` says is in the way.
+    bool looking_at(u32 row, u32 pi, double cone, bool narrows, world::ClipBlock shape, std::span<const double> heights) const;
     bool enderman_teleport(u32 slot);
     bool enderman_teleport_towards(u32 slot, u32 target);
     bool enderman_teleport_to(u32 slot, double x, double y, double z);
@@ -2244,6 +2269,8 @@ class Game {
     // BlockParticleOption.)
     void send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
                         u32 item = 0, u32 block = proto::cb::LevelParticles::kNoBlock);
+    // One TRAIL particle that begins at a place, to whoever is within 512 blocks of it.
+    void send_trail(double x, double y, double z, const proto::cb::LevelParticles::Trail& trail);
     void animate(u32 pi, i32 target_id, u8 action);
     void look_of(u32 pi, float yaw, double view[3]) const;
     struct Touched {  // an entity, or the part of a dragon that `part` says
@@ -2757,7 +2784,7 @@ class Game {
                kind == proto::gen::block_kind::kEnchantingTable || kind == proto::gen::block_kind::kBeehive ||
                kind == proto::gen::block_kind::kCommandBlock || kind == proto::gen::block_kind::kSpawner ||
                kind == proto::gen::block_kind::kEndPortal || kind == proto::gen::block_kind::kEndGateway ||
-               kind == proto::gen::block_kind::kTrialSpawner;
+               kind == proto::gen::block_kind::kTrialSpawner || kind == proto::gen::block_kind::kCreakingHeart;
     }
     // ---- the copper golem's statue and the dried ghast (server/blocks/statues.cpp)
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -2960,7 +2987,7 @@ class Game {
         return decor_kind(kind) || kind == proto::gen::block_kind::kGolemStatue || kind == proto::gen::block_kind::kBrushable ||
                kind == proto::gen::block_kind::kBeacon || kind == proto::gen::block_kind::kVault || game_master_kind(kind) ||
                kind == proto::gen::block_kind::kSpawner || kind == proto::gen::block_kind::kEndGateway ||
-               kind == proto::gen::block_kind::kTrialSpawner;
+               kind == proto::gen::block_kind::kTrialSpawner || kind == proto::gen::block_kind::kCreakingHeart;
     }
     static u32 rotation_segment(float degrees);  // RotationSegment.convertToSegment
     ItemStack banner_item(proto::BlockPos pos);
@@ -3539,6 +3566,39 @@ class Game {
     void trigger_cooldown(proto::BlockPos pos);
     std::vector<Gateway> gateways_;  // every end gateway in the world, walked every tick (gadget ~0: a free entry)
     std::vector<u32> gateway_free_;
+    // ---- the creaking heart (server/blocks/creaking_hearts.cpp): a Gadget, and an entry of hearts_ - whose creaking it is
+    // (server/mobs/mob_creaking.cpp), and the blow that is on its way to it.
+    bool creaking_active() const;  // EnvironmentAttributes.CREAKING_ACTIVE
+    bool heart_has_logs(world::BlockState state, proto::BlockPos pos) const;
+    world::BlockState heart_state(world::BlockState state, proto::BlockPos pos) const;
+    world::BlockState heart_for_placement(const proto::sb::UseItemOn& u, const world::BlockInfo& block, proto::BlockPos at) const;
+    void tick_heart_block(world::BlockState state, proto::BlockPos pos);
+    CreakingHeart* heart_of(u32 gadget);
+    CreakingHeart* heart_at(proto::BlockPos pos);
+    void new_heart(u32 gadget);
+    void heart_freed(u32 gadget);
+    static void read_heart_tag(nbt::Tag tag, CreakingHeart& h);
+    static void write_heart(const CreakingHeart& h, nbt::Writer& w);
+    void heart_record(u32 gadget, base::ByteBuf& out) const;
+    void show_heart(proto::BlockPos pos);
+    void heart_changed(proto::BlockPos pos);
+    u32 heart_protector(u32 gadget);
+    bool has_heart(u32 row);  // of a creaking that is bound to one
+    double heart_distance(u32 row, proto::BlockPos pos) const;
+    i32 heart_output(u32 gadget);
+    i32 heart_analog_signal(world::BlockState state, proto::BlockPos pos);
+    void remove_protector(u32 gadget, const DamageSource* source);
+    void tick_hearts();
+    void heart_tick(u32 gadget, proto::BlockPos pos, world::BlockState state);
+    u32 spawn_protector(proto::BlockPos pos);
+    void heart_trails(u32 gadget, proto::BlockPos pos, i32 count, bool towards);
+    void heart_hurt(u32 gadget);
+    bool spread_resin(proto::BlockPos start, proto::BlockPos& placed);
+    void heart_experience(u32 pi, world::BlockState state, proto::BlockPos pos);
+    void heart_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
+    void heart_blown_up(proto::BlockPos pos, world::BlockState state, const DamageSource& blast);
+    std::vector<CreakingHeart> hearts_;  // every creaking heart in the world, walked every tick (gadget ~0: a free entry)
+    std::vector<u32> heart_free_;
     // ---- command blocks (server/blocks/command_blocks.cpp): a Gadget, and an entry of command_blocks_
     CommandBlockState* command_block_of(u32 gadget);
     CommandBlockState* command_block_at(proto::BlockPos pos);

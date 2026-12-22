@@ -63,6 +63,7 @@ namespace {
 Text tr(std::string_view key) { return Text::translatable(key); }
 
 constexpr u8 kEventArmorStandHit = 32;                    // EntityEvent.ARMORSTAND_WOBBLE
+constexpr u8 kTwitchTicks = 45;                           // Creaking.TWITCH_DEATH_DURATION
 constexpr u8 kEventHoneyFall = 54;                        // EntityEvent.HONEY_JUMP: the drops of what came down on honey
 constexpr double kDefaultKnockback = 0.4000000059604645;  // (double) 0.4f
 
@@ -123,6 +124,8 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     // Goat.getHurtSound, getDeathSound: of one that screams, GOAT_SCREAMING_HURT and GOAT_SCREAMING_DEATH
     if (UNLIKELY(type == entity_type::kGoat) && screams(row))
         return death ? gen::sound::kEntityGoatScreamingDeath : gen::sound::kEntityGoatScreamingHurt;
+    // Creaking.getHurtSound: "isHeartBound() ? SoundEvents.CREAKING_SWAY : super.getHurtSound(source)"
+    if (!death && heart_bound(row)) return gen::sound::kEntityCreakingSway;
     // Shulker.getHurtSound: "isClosed() ? SoundEvents.SHULKER_HURT_CLOSED : SoundEvents.SHULKER_HURT"
     if (UNLIKELY(type == entity_type::kShulker) && !death)
         return ents_.state(row) == 0 ? gen::sound::kEntityShulkerHurtClosed : gen::sound::kEntityShulkerHurt;
@@ -178,6 +181,7 @@ void Game::mark_hurt(u32 row) {
 void Game::knockback(u32 row, double power, double xd, double zd) {
     // EnderDragon.knockback: "if (phaseManager.getCurrentPhase().isSitting()) return"
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon) && dragon_of(row).sits()) return;
+    if (UNLIKELY(creaking_frozen(row))) return;  // Creaking.knockback: "if (!canMove()) return"
     power = power * (1.0 - ents_.attrs.value(ents_.slot[row], attr::kKnockbackResistance));
     if (!(power > 0.0)) return;
     ents_.flags[row] |= flag::kNeedsSync;
@@ -340,7 +344,7 @@ bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {
         const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
         if (!(by != kNone && by < np && players_[by].instabuild())) return true;
     }
-    if (source.is(dmg::kTagIsFire) && gp::kEntity[type].fire_immune) return true;
+    if (source.is(dmg::kTagIsFire) && (gp::kEntity[type].fire_immune || heart_bound(row))) return true;  // fireImmune()
     if (source.is(dmg::kTagIsFall) && (dmg::kEntity[type].flags & dmg::kFallImmune)) return true;
     return false;
 }
@@ -383,6 +387,7 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (UNLIKELY(type == entity_type::kIronGolem)) return iron_golem_hurt(row, source, damage);  // (mob_iron_golem.cpp)
     // EnderDragon.hurtServer: "return hurt(level, this.body, source, damage)" (server/end/dragon.cpp)
     if (UNLIKELY(type == entity_type::kEnderDragon)) return hurt_dragon(row, dragon_part::kBody, source, damage);
+    if (UNLIKELY(type == entity_type::kCreaking)) return creaking_hurt(row, source, damage);  // (mob_creaking.cpp)
     return hurt_living(row, source, damage);
 }
 
@@ -797,6 +802,12 @@ bool Game::tick_vitals(u32 row) {
     if (v.cooldown > 0 && !player) --v.cooldown;
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) {  // EnderDragon.tickDeath, ten seconds of it
         if (dead_or_dying(row) && !dragon_tick_death(row)) return false;
+    } else if (UNLIKELY(heart_bound(row)) && ents_.creaking(row, entity::creaking::kTearingDown)) {
+        // Creaking.tickDeath, of one that falls to pieces with its heart: "if (++deathTime > 45 && !isRemoved()) tearDown()".
+        if (dead_or_dying(row) && ++v.death_time > kTwitchTicks) {
+            creaking_tear_down(row);
+            return false;
+        }
     } else if (dead_or_dying(row) && v.death_time < entity::kDeathDuration && ++v.death_time == entity::kDeathDuration) {
         // A player that a command sent to another dimension in this loop is there already, to vanilla: its
         // death ends where it arrives (Game::arrive), or here if it does not go after all (leave_marked).

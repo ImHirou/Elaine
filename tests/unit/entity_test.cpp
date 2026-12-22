@@ -150,7 +150,15 @@ struct Client {
             else if (ser == ed::serializer::kDirection ||   // Direction.STREAM_CODEC: its id (kept with its serializer too)
                      ser == ed::serializer::kSnifferState)  // Sniffer.State.STREAM_CODEC: likewise
                 into[accessor] = ser * 100.0 + r.varint();
-            else if (ser == ed::serializer::kOptionalComponent) {  // a name: here the byte array heavy_name makes, by its length
+            else if (ser ==
+                     ed::serializer::kOptionalBlockPos) {  // whether there is one, then a packed position (all near nought)
+                const bool there = r.boolean();
+                const u64 at = there ? r.be64() : 0;
+                const i64 x = static_cast<i64>(at) >> 38, z = static_cast<i64>(at << 26) >> 38,
+                          y = static_cast<i64>(at << 52) >> 52;
+                into[accessor] = there ? ser * 1e9 + static_cast<double>(x * 1000000 + y * 1000 + z) : ser * -1e9;
+            } else if (ser ==
+                       ed::serializer::kOptionalComponent) {  // a name: here the byte array heavy_name makes, by its length
                 ASSERT_TRUE(r.boolean());
                 ASSERT_EQ(r.u8v(), 7);
                 const u32 bytes = r.be32();
@@ -2402,6 +2410,48 @@ TEST(Tracker, AGoatIsShownByItsVoiceAndItsHorns) {
     EXPECT_EQ(w.view(b, w.store.by_net_id(loud_id)).data,
               (std::map<u32, double>{{ed::goat::kIsScreamingGoat, 1.0}, {ed::goat::kHasRightHorn, 0.0}}));
     EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data, (std::map<u32, double>{{ed::goat::kHasLeftHorn, 0.0}}));
+}
+
+TEST(Tracker, ACreakingIsShownByWhatItMayDoAndWhereItsHeartIs) {
+    // Creaking.CAN_MOVE, IS_ACTIVE and IS_TEARING_DOWN are booleans - it is made able to move, after nobody, whole - and HOME_POS
+    // is an OPTIONAL_BLOCK_POS, empty of one that no heart made. Each is told when it changes, and to who comes to see it.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    EXPECT_EQ(ed::creaking::kCanMove, 16u);
+    EXPECT_EQ(ed::creaking::kIsActive, 17u);
+    EXPECT_EQ(ed::creaking::kIsTearingDown, 18u);
+    EXPECT_EQ(ed::creaking::kHomePos, 19u);
+    const auto home = [](i32 x, i32 y, i32 z) {
+        return ed::serializer::kOptionalBlockPos * 1e9 + x * 1000000.0 + y * 1000.0 + z;
+    };
+    const u32 plain = w.add(et::kCreaking, 2, 64, 2), bound = w.add(et::kCreaking, 4, 64, 2);
+    w.store.set_creaking_home(bound, {-7, 63, 9});
+    w.tick();
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_EQ(w.view(a, bound).data, (std::map<u32, double>{{ed::creaking::kHomePos, home(-7, 63, 9)}}));
+    w.store.set_creaking(bound, entity::creaking::kFrozen, true);
+    w.store.set_creaking(bound, entity::creaking::kActive, true);
+    w.tick();
+    const std::map<u32, double> looked_at = {
+        {ed::creaking::kCanMove, 0.0}, {ed::creaking::kIsActive, 1.0}, {ed::creaking::kHomePos, home(-7, 63, 9)}};
+    EXPECT_EQ(w.view(a, bound).data, looked_at);
+    // What is said twice is told once.
+    take(w.client(a).log);
+    w.store.set_creaking(bound, entity::creaking::kFrozen, true);
+    w.store.set_creaking_home(bound, {-7, 63, 9});
+    w.tick();
+    EXPECT_TRUE(take(w.client(a).log).empty());
+    w.store.set_creaking(plain, entity::creaking::kTearingDown, true);
+    w.tick();
+    EXPECT_EQ(w.view(a, plain).data, (std::map<u32, double>{{ed::creaking::kIsTearingDown, 1.0}}));
+    // (A player's row is among the players': the entity that had it has another.)
+    const i32 plain_id = w.store.net_id(plain), bound_id = w.store.net_id(bound);
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_EQ(w.view(b, w.store.by_net_id(bound_id)).data, looked_at);
+    EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data, (std::map<u32, double>{{ed::creaking::kIsTearingDown, 1.0}}));
 }
 
 TEST(Tracker, WhatWasTurnedAsItWasMadeAppearsTurned) {

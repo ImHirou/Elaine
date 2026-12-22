@@ -152,6 +152,8 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
             if (spill) pop_furnace_experience(furnaces_[gone], pos.x + 0.5, pos.y + 0.5, pos.z + 0.5);
         } else if (sign_kind(gone_kind) || gone_kind == block_kind::kConduit || gadget_kind(gone_kind) ||
                    gone_kind == block_kind::kMovingPiston) {
+            // CreakingHeartBlockEntity.preRemoveSideEffects: its creaking falls to pieces with it.
+            if (UNLIKELY(gone_kind == block_kind::kCreakingHeart) && spill) remove_protector(gone, nullptr);
             // Nothing to spill, nobody to tell: gone at once. (PistonMovingBlockEntity.preRemoveSideEffects is its
             // finalTick, which finds another block where it was and only ends.)
             free_block_entity(gone_kind, gone);
@@ -329,6 +331,7 @@ void Game::affect_neighbors_after_removal(BlockState old, BlockPos pos, bool mov
         case block_kind::kJukebox:
         case block_kind::kBrewingStand:
         case block_kind::kGolemStatue:  // CopperGolemStatueBlock: what read its pose
+        case block_kind::kCreakingHeart:
         case block_kind::kFurnace: update_neighbour_for_output_signal(pos, world::block_of(old)); break;
         case block_kind::kLectern: lectern_gone(old, pos); break;  // server/blocks/lecterns.cpp
         case block_kind::kShelf:  // ShelfBlock: ...and the shelves beside it are a row without it
@@ -610,6 +613,9 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kSpeleothem: return speleothem_update(state, info, pos, dir);      // server/blocks/speleothems.cpp
         case block_kind::kPotentSulfur: return potent_sulfur_update(state, pos);            // server/blocks/geysers.cpp
         case block_kind::kBell: return bell_update(state, info, pos, dir);                  // server/blocks/bells.cpp
+        case block_kind::kCreakingHeart:  // CreakingHeartBlock.updateShape: it looks in a tick whether it has its logs
+            schedule_tick(pos, state, 1);
+            return state;
         case block_kind::kFire:
         case block_kind::kSoulFire: return fire_update_shape(state, pos);  // server/blocks/fire.cpp
         default: return shaped_update(state, info, pos, dir, neighbour);   // server/blocks/block_shapes.cpp
@@ -864,6 +870,7 @@ void Game::tick_block(BlockState state, BlockPos pos) {
         case block_kind::kCauldron: tick_cauldron(state, pos); break;            // server/blocks/cauldrons.cpp
         case block_kind::kFire: tick_fire(state, pos); break;                    // server/blocks/fire.cpp
         case block_kind::kSculkCatalyst: tick_catalyst(state, pos); break;       // server/blocks/sculk.cpp
+        case block_kind::kCreakingHeart: tick_heart_block(state, pos); break;    // server/blocks/creaking_hearts.cpp
         default: tick_redstone(state, world::block_info_of(state), pos); break;  // server/redstone/redstone.cpp
     }
 }

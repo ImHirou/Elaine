@@ -97,6 +97,22 @@ void Game::send_particles(u32 particle, double x, double y, double z, i32 count,
     }
 }
 
+// ServerLevel.sendParticles(option, overrideLimiter, alwaysShow, x, y, z, 1, 0, 0, 0, 0), both true, of a TrailParticleOption:
+// what is shown whatever a client's settings say goes to everyone within 512 blocks.
+void Game::send_trail(double x, double y, double z, const cb::LevelParticles::Trail& trail) {
+    if (UNLIKELY(!may_be_loud())) return;
+    scratch_.clear();
+    cb::LevelParticles pkt{gen::particle::kTrail, true, true, x, y, z, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1};
+    pkt.trail = &trail;
+    write_packet(scratch_, s_.compression_threshold, pkt);
+    for (u32 pi = 0, n = static_cast<u32>(players_.size()); pi < n; ++pi) {
+        const double cx = static_cast<double>(floor_int(ents_.x[pi])) + 0.5 - x;
+        const double cy = static_cast<double>(floor_int(ents_.y[pi])) + 0.5 - y;
+        const double cz = static_cast<double>(floor_int(ents_.z[pi])) + 0.5 - z;
+        if (cx * cx + cy * cy + cz * cz < 512.0 * 512.0) out(pi).append(scratch_.data, scratch_.len);
+    }
+}
+
 // ServerPlayer.crit / magicCrit: "sendToTrackingPlayersAndSelf(this, new ClientboundAnimatePacket(entity, action))" -
 // whoever sees the attacker, and the attacker, are shown the stars on what it hit.
 void Game::animate(u32 pi, i32 target_id, u8 action) {
