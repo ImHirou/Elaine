@@ -191,6 +191,8 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
         s.cell = target_grid_.add(s.gx, s.gz, slot);
         s.in_grid = true;
     }
+    DCHECK(static_cast<double>(entity_type::kInfo[type].width) <= 2 * kTargetReach);  // (shots_near)
+    if (UNLIKELY(shot_cells_kept_)) enter_shot_cells(slot);
     start_ticking(slot, gp::kMoverShot);
     return slot;
 }
@@ -203,6 +205,7 @@ void Game::remove_shot(u32 slot) {
         const u32 filler = target_kind(s.kind) ? target_grid_.remove(s.gx, s.gz, s.cell) : arrow_grid_.remove(s.gx, s.gz, s.cell);
         if (filler != ~0u) shots_[filler].cell = s.cell;
     }
+    if (UNLIKELY(shot_cells_kept_)) leave_shot_cells(slot);
     forget_pierced(s);
     shot_slots_[s.index] = shot_slots_.back();
     shots_[shot_slots_.back()].index = s.index;
@@ -393,6 +396,32 @@ void Game::move_in_target_grid(u32 slot, double x, double z) {
     if (filler != ~0u) shots_[filler].cell = s.cell;
     s.gx = gx, s.gz = gz;
     s.cell = target_grid_.add(gx, gz, slot);
+}
+
+// ...and all that flies (shots_near): in the cells while those are kept, and where it is by now.
+void Game::enter_shot_cells(u32 slot) {
+    Shot& s = shots_[slot];
+    const u32 row = ents_.by_slot(slot);
+    s.px = ShotCells::cell_of(floor_int(ents_.x[row])), s.pz = ShotCells::cell_of(floor_int(ents_.z[row]));
+    s.place = shot_cells_.add(s.px, s.pz, slot);
+}
+void Game::leave_shot_cells(u32 slot) {
+    const Shot& s = shots_[slot];
+    if (const u32 filler = shot_cells_.remove(s.px, s.pz, s.place); filler != ~0u) shots_[filler].place = s.place;
+}
+void Game::move_in_shot_cells(u32 slot) {
+    if (UNLIKELY(!is_shot(slot))) return;  // (its tick was its end)
+    const Shot& s = shots_[slot];
+    const u32 row = ents_.by_slot(slot);
+    if (LIKELY(ShotCells::cell_of(floor_int(ents_.x[row])) == s.px && ShotCells::cell_of(floor_int(ents_.z[row])) == s.pz))
+        return;
+    leave_shot_cells(slot);
+    enter_shot_cells(slot);
+}
+void Game::keep_shot_cells(bool keep) {
+    if (LIKELY(keep == shot_cells_kept_)) return;
+    for (const u32 slot : shot_slots_) keep ? enter_shot_cells(slot) : leave_shot_cells(slot);
+    shot_cells_kept_ = keep;
 }
 
 // Projectile.canHitEntity, and AbstractArrow's: what can be hit at all - but not who shot it until it is clear of

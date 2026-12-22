@@ -1062,6 +1062,9 @@ class Game {
         bool in_grid = false;
         u32 cell = 0;
         i32 gx = 0, gz = 0;
+        // ...and its place in shot_cells_, while those are kept.
+        u32 place = 0;
+        i32 px = 0, pz = 0;
     };
     static u8 shot_kind(u32 type);
     static ItemStack default_shot_item(u8 kind);
@@ -1110,6 +1113,26 @@ class Game {
                                   if (world::intersects(area, box_of(row))) f(row);
                               });
     }
+    // All that flies, for who asks what of it is near: `f(slot)` for every shot that may touch `area`, and for others - whoever
+    // asks looks at each. (What is asked in the midst of a shot's tick finds that one where it is by now: it has moved, and says
+    // so when its tick is over.) `f` neither makes nor removes a shot.
+    template <class F>
+    void shots_near(const world::Aabb& area, F&& f) {
+        if (LIKELY(shot_slots_.size() < kManyShots)) {
+            for (const u32 slot : shot_slots_) f(slot);
+            return;
+        }
+        shots_asked_ = tick_;
+        keep_shot_cells(true);
+        if (ticking_shot_ != kNone) move_in_shot_cells(ticking_shot_);
+        const auto cell = [](double v) { return ShotCells::cell_of(proto::floor_int(v)); };
+        shot_cells_.for_each(cell(area.min[0] - kTargetReach), cell(area.min[2] - kTargetReach), cell(area.max[0] + kTargetReach),
+                             cell(area.max[2] + kTargetReach), f);
+    }
+    void keep_shot_cells(bool keep);
+    void enter_shot_cells(u32 slot);
+    void leave_shot_cells(u32 slot);
+    void move_in_shot_cells(u32 slot);
     bool shot_can_hit(u32 slot, u32 target, u32 owner) const;
     bool shot_outside_owner(u32 slot, u32 row, u32 owner, const double velocity[3]);
     u32 shot_meets(u32 slot, u32 row, const double from[3], const double to[3], const double velocity[3], u32 owner,
@@ -4626,7 +4649,19 @@ class Game {
     std::vector<u32> shot_scratch_;  // candidates of one of its looks along its way, as rows
     // The arrows that are in the ground, by the 2 x 2 block cells the items are kept by: what a player picks up.
     ItemGrid arrow_grid_;
-    Effects effects_;  // what the menu operation being handled asks of the world
+    // All that flies, by 8 x 8 block cells: for a blast, which throws whatever of it is near (shots_near). Of few it looks at
+    // each; where many fly the cells are made for the first blast that asks and kept - every shot that moves on, is made or goes
+    // says so - until none has asked for two seconds: whoever shoots where nothing blows up pays one test a tick for each shot.
+    // What it is for is `bench 'blast:'`: wind charges, of which a crowd of five hundred keeps 5 350 in the air and bursts fifty
+    // a tick.
+    using ShotCells = entity::BasicGrid<3>;
+    ShotCells shot_cells_;
+    static constexpr usize kManyShots = 256;
+    static constexpr u64 kShotCellsKept = 40;
+    bool shot_cells_kept_ = false;
+    u32 ticking_shot_ = kNone;  // whose tick is under way
+    u64 shots_asked_ = 0;       // the tick they were asked for last
+    Effects effects_;           // what the menu operation being handled asks of the world
 
     // Block entities: what a chest (of wood or copper; a barrel too) and a furnace (a smoker, a
     // blast furnace) hold. A world::BlockEntityRef's `data` is the
@@ -4770,7 +4805,7 @@ class Game {
     // along a tick's way is about four cells, in each of which one of them flies where they are spread over what they can
     // reach: some 21 thousand - and about 2 000 that go from one cell to the next.
     PushGrid target_grid_;
-    static constexpr double kTargetReach = 0.5;  // half as wide as the widest of them: a ghast's fireball
+    static constexpr double kTargetReach = 0.5;  // half as wide as the widest of them, and of all that flies: a ghast's fireball
     // ...and who of either is a wall to whatever moves (gen::entity_type::Info::solid), by the same cells: few, or nobody -
     // and then no move asks.
     PushGrid wall_grid_;

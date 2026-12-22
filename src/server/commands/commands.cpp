@@ -843,7 +843,8 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     } else if (slot < orbs_.size() && orbs_[slot].alive) {
         move_orb_cell(slot, old_x, old_z);  // ...and so does an orb
     } else if (is_shot(slot)) {
-        move_in_target_grid(slot, ents_.x[row], ents_.z[row]);  // ...and what flies and can be hit
+        move_in_target_grid(slot, ents_.x[row], ents_.z[row]);  // ...and what flies
+        if (UNLIKELY(shot_cells_kept_)) move_in_shot_cells(slot);
     }
     // Where it stands now: the grid of what can be pushed, and - for what moves by itself -
     // TeleportCommand.performTeleport's setOnGround(true), which looks for the block under it.

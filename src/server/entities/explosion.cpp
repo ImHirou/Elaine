@@ -271,12 +271,12 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     // wind charge (Game::push) - and nothing is taken of it (Projectile.hurtServer: markHurt, no more;
     // AbstractHurtingProjectile's: not even that). What is thrown back is from now on of who is behind the blast, or nobody's: of
     // what is in EntityTypeTags.REDIRECTABLE_PROJECTILE and a Projectile, "projectile.setOwner(this.damageSource.getEntity())".
-    for (const u32 slot : shot_slots_) {
-        if (UNLIKELY(slot == source)) continue;
+    shots_near(area, [&](u32 slot) {
+        if (UNLIKELY(slot == source)) return;
         const u32 row = ents_.by_slot(slot);
         const Hit h = hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row],
                           ents_.y[row] + static_cast<double>(entity_type::kInfo[ents_.type[row]].eye_height));
-        if (!h.in_reach) continue;
+        if (!h.in_reach) return;
         const u8 flies = shots_[slot].kind;
         if (!shots_[slot].arrow.in_ground) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
         if (kind.damages && !hurting_kind(flies) && flies != kShotEye)  // (EyeOfEnder.hurtServer: "return false", no markHurt)
@@ -285,7 +285,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             const u32 behind = blast.cause == entity::kNoEntity ? kNone : ents_.by_slot(blast.cause);
             own_shot(slot, behind == kNone ? entity::Ref{} : refer_to(behind));
         }
-    }
+    });
     // Clouds: thrown as anything is, which takes them nowhere (AreaEffectCloud.hurtServer: nothing is taken of one).
     for (const Cloud& c : clouds_) {
         const u32 row = ents_.by_slot(c.slot);

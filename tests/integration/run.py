@@ -39421,6 +39421,50 @@ def whom_a_wind_charge_hits(srv: Server):
 
 
 @test()
+def a_blast_finds_what_flies_among_many(srv: Server):
+    """ServerExplosion.hurtEntities throws whatever flies within its reach - among a few, which are looked at one by one, and among
+    three hundred, which are kept by cells while blasts come (Game::shots_near): what hangs where it was made, what has flown there
+    since, what a command put there; and not what was there and has flown on."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    bx, bz = x + 6, z + 6
+
+    def bursts(ticks: int = 1) -> None:
+        booms = len(a.explosions)
+        _charge(a, (bx, y + 0.75, bz), "0.0d,-1.0d,0.0d")
+        step_game(a, ticks)
+        settle(a)
+        assert len(a.explosions) == booms + 1, a.explosions[booms:]
+
+    def ball(tag: str, dx: float, dz: float, motion: str = "0.0d,0.0d,0.0d") -> None:
+        _mob(a, "kSnowball", f'summon snowball {bx + dx} {y + 0.5} {bz + dz} {{NoGravity:1b,Motion:[{motion}],Tags:["near","{tag}"]}}')
+
+    def goes(tag: str, axis: int) -> float:
+        return float(_entity_tag(a, f"@e[tag={tag},limit=1]", f"Motion[{axis}]").rstrip("d"))
+
+    on = 0.99 ** 11                                     # what the air leaves of a block a tick by then...
+    way = sum(0.99 ** i for i in range(1, 12))          # ...and how far that has come
+    for many in (False, True):
+        if many:
+            srv.console("\n".join(f"summon snowball {x - 10 + i % 20} {y + 12 + i // 100} {z - 12 + i // 20 % 5} {{NoGravity:1b}}" for i in range(300)))
+            srv.typed()
+            settle(a)
+            assert len(of_type(a, "kSnowball")) == 300
+        bursts()
+        ball("made", 1.5, 0.0)
+        ball("flown", 0.0, -1.5 - way, "0.0d,0.0d,1.0d")
+        ball("gone", 0.0, 1.5, "0.0d,0.0d,1.0d")
+        ball("sent", -9.0, 9.0)
+        step_game(a, 10)
+        run_command(a, f"tp @e[tag=sent,limit=1] {bx - 1.5} {y + 0.5} {bz}")
+        bursts()
+        assert goes("made", 0) > 0.1 and goes("sent", 0) < -0.1, (many, goes("made", 0), goes("sent", 0))
+        assert goes("flown", 2) < on - 0.1 and abs(goes("gone", 2) - on) < 1e-6, (many, goes("flown", 2), goes("gone", 2))
+        run_command(a, "kill @e[tag=near]")
+        step_game(a, 1)
+
+
+@test()
 def what_is_thrown_back(srv: Server):
     """#redirectable_projectile: a player's blow sends a wind charge the way he looks, a block a tick and a tenth more with every
     one, and it is his (Player.deflectProjectile; AIM_DEFLECT; onDeflection) - but not in its first five ticks (WindCharge.
