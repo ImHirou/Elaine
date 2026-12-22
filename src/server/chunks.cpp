@@ -448,7 +448,7 @@ void Game::save_chunk(world::Chunk& c, bool leaving) {
         c.saved_tick = tick_;
     }
     if (!leaving) return;
-    for (auto it = first; it != entities_at_.end() && it->chunk == key; ++it) remove_entity(it->slot);
+    for (auto it = first; it != entities_at_.end() && it->chunk == key; ++it) remove_entity(it->slot, true);
     drop_block_entities(c);
 }
 

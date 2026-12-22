@@ -105,6 +105,9 @@ struct Kind {
     bool swims = false;      // Player.isSwimming(): it has strokes, and no steps
     bool flies = false;      // Abilities.flying
     bool backs_off = false;  // ...and in that travel, while it sneaks: over no edge (Player.maybeBackOffFromEdge)
+    // What a player sits on and steers, as its client's word moves it (Entity.isLocalInstanceAuthoritative: not the server's):
+    // the ground under it, how far it has fallen and what it bounces off are the client's to say (steered_moved).
+    bool steered = false;
     // ---- who it is to powder snow (PowderSnowBlock.getCollisionShape)
     bool eyes = false;           // its tick asks whether its eyes are in water without its being alive (an orb's)
     bool falling_block = false;  // a FallingBlockEntity: the snow is a block to it
@@ -406,6 +409,13 @@ struct World {
 
 // Entity.move(MoverType.SELF, delta).
 void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, double dz);
+// ...and of what a client steers (Kind::steered), behind that: it is where the client says, `went` from where it was, and stands
+// there or does not (setOnGroundWithMovement, doCheckFallDamage of ServerGamePacketListenerImpl.handleMoveVehicle).
+void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double went[3], bool on_ground);
+// ...and whether that word is taken at all: "if (fail && level.noCollision(vehicle, oldAABB) ||
+// isEntityCollidingWithAnythingNew(level, vehicle, oldAABB, targetX, targetY, targetZ))" - true: it is put back where it `was`.
+// `wrong`: the server's own move of it, that way, ended somewhere else.
+bool steered_astray(World& w, const Kind& k, const Motion& was, const Body& b, const double to[3], bool wrong);
 // Entity.applyEffectsFromBlocks(): what the blocks it passed through this tick, and the one it
 // stands on, do to it. `old_pos`: Entity.oldPosition(), where it was when the tick began.
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);
