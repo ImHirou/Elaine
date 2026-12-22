@@ -2305,7 +2305,7 @@ tick queue under load and the random pass belong with the first claim that any o
 
 ### What is not there
 
-- **Of the fluids.** Ice does not melt by itself (frosted ice does: `server/blocks/ice.cpp`). A block of an imported world that holds water and is of a class that is not ported (a
+- **Of the fluids.** A block of an imported world that holds water and is of a class that is not ported (a
   ladder, leaves, a candle) neither takes water nor gives any. Fire: lava's random tick sets fire to what burns around it, and there is no fire - a
   gap with a name (`RANDOM_TICK_GAPS`), so lava lights no block (what falls into it burns: see "Physics"). A block of an imported world that is not placeable here and
   gives way to water (a lever, a rail) goes without a drop: what a block drops is known for
@@ -2324,8 +2324,6 @@ tick queue under load and the random pass belong with the first claim that any o
   the signal is a block
   of redstone's and nothing else's; and in a packet that names several blocks of one section -
   both halves of a door - the order is this server's, where vanilla's is a hash set's.
-- **Ice** does not melt beside a light (`IceBlock.randomTick`: `gen_game.RANDOM_TICK_GAPS`). (What falls and what
-  freezes is `server/precipitation.cpp`, lightning `server/lightning.cpp`.)
 - **Game rules.** `random-tick-speed` and `advance-time` are settings of the server; blocks and
   entities always drop.
 - **Comparators** (`updateNeighbourForOutputSignal`) and redstone wire's shape updates at a

@@ -8607,6 +8607,58 @@ def frosted_ice_melts(srv: Server):
     assert step_game(a, 150) == {}
 
 
+@test(random_tick_speed=4096, simulation_distance=2)
+def ice_melts_beside_a_light(srv: Server):
+    """Ice is water where the light of blocks at it is eleven or more (IceBlock.randomTick: above eleven less what it takes of the
+    light, which is one) - and no sun melts it; packed ice stays beside the light itself."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+    run_command(a, "time set 6000")
+    # A light in the ground: up out of it, over the grass and down into the ice, thirteen less the blocks between.
+    melts, stays, packed = (6, -61, 8), (4, -61, 11), (3, -61, 8)
+    for pos, name in ((melts, "ice"), (stays, "ice"), (packed, "packed_ice")):
+        run_command(a, "setblock %d %d %d " % pos + name)
+    seen = collect(a, ticks=100)
+    assert not {melts, stays, packed} & set(seen), "at noon, with no light near"
+    seen = run_command(a, "setblock 4 -61 8 glowstone")["blocks"]
+    if seen.get(melts) != B["kWater"]:
+        seen.update(until(a, lambda ch: ch.get(melts) == B["kWater"], ticks=2000))
+    seen.update(collect(a, ticks=200))
+    assert not {stays, packed} & set(seen), seen
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
+def rain_wets_farmland(srv: Server):
+    """Farmland that no water is near is wet through while it rains on it (FarmlandBlock.randomTick: isRainingAt of the block over
+    it), and dries out and is dirt once it does not; under a roof it dries in the rain as well."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    farmland, dirt = mc.BLOCK["kFarmland"], mc.BLOCK["kDirt"]
+    grass = mc.BLOCK["kGrassBlock"]
+    said_one(a, "weather rain 1d")
+    let(a, lambda: a.rain_level > 0.3)      # (Level.isRaining: more than a fifth of it)
+    wet, roofed = (4, -61, 4), (12, -61, 12)
+    run_command(a, "setblock 12 -58 12 glass")
+    seen: dict = {}
+    for pos in (wet, roofed):
+        seen.update(run_command(a, "setblock %d %d %d farmland[moisture=3]" % pos)["blocks"])
+    for _ in range(2000):
+        if seen.get(wet) == farmland + 7 and seen.get(roofed) in (dirt, grass):      # (grass takes the dirt)
+            break
+        seen.update(collect(a, ticks=1))
+    assert seen.get(wet) == farmland + 7 and seen.get(roofed) in (dirt, grass), seen
+    assert wet not in collect(a, ticks=100), "in the rain it stays as it is"
+    said_one(a, "weather clear 1d")
+    until(a, lambda ch: ch.get(wet) in (dirt, grass), ticks=4000)
+
+
 def disk_of(x: float, y: int, z: float, radius: int) -> set:
     """The blocks ReplaceDisk looks at: a layer of them, what is nearer than the radius to a place, from middle to middle."""
     cx, cz = math.floor(x), math.floor(z)

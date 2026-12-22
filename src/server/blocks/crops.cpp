@@ -16,7 +16,6 @@
 // (getRawBrightness(pos, 0)): it grows by night under an open sky.
 //
 // What is NOT here:
-//   * rain (FarmlandBlock.randomTick: Level.isRainingAt wets it too) - it rains on no block yet;
 //   * the game rule mob_griefing and spawn protection: whatever is large enough tramples;
 //   * a ravager in a crop (CropBlock.entityInside, PitcherCropBlock's): no mob walks;
 #include "server/game.hpp"
@@ -57,12 +56,13 @@ bool Game::near_water(BlockPos pos) const {
     return false;
 }
 
-// FarmlandBlock.randomTick: wet through near water, a step drier without, and dirt again when it
-// has dried out with nothing on it that keeps it.
+// FarmlandBlock.randomTick: wet through near water or where it rains on it, a step drier without, and dirt
+// again when it has dried out with nothing on it that keeps it. (Of the two the rain is asked first here, for
+// it is the shorter question; neither draws.)
 void Game::tick_farmland(BlockState state, BlockPos pos) {
     const BlockInfo& info = world::block_info_of(state);
     const u32 moisture = state - info.first_state;
-    if (near_water(pos)) {
+    if (raining_at({pos.x, pos.y + 1, pos.z}) || near_water(pos)) {
         if (moisture < 7) set_block(pos, static_cast<BlockState>(info.first_state + 7), kUpdateClients);
     } else if (moisture > 0) {
         set_block(pos, static_cast<BlockState>(state - 1), kUpdateClients);

@@ -954,6 +954,7 @@ void Game::random_tick(BlockState state, BlockPos pos) {
         case block_kind::kFlowerPot: tick_pot(state, info, pos); break;   // server/blocks/pots.cpp
         case block_kind::kSnowLayer: tick_snow_layer(state, pos); break;  // server/blocks/attached.cpp
         case block_kind::kTurtleEgg: tick_turtle_egg(state, pos); break;  // server/blocks/eggs.cpp
+        case block_kind::kIce: tick_ice(state, pos); break;               // server/blocks/ice.cpp
         case block_kind::kRedstoneOre:                                    // RedStoneOreBlock.randomTick: a lit one is dark again
             set_block(pos, static_cast<BlockState>(state + props::redstone_ore::kLitStride));
             break;

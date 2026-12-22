@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Frosted ice: the ice a frost walker leaves on water, which is water again in a few seconds.
+// Ice, which melts beside a light - and frosted ice, the ice a frost walker leaves on water, which is water again
+// in a few seconds.
 //
-// From the 26.3 jar: FrostedIceBlock (onPlace, tick, slightlyMelt, neighborChanged, fewerNeigboursThan) and
-// IceBlock.melt. It has four ages. Placed, it asks for a tick three to six seconds on; a tick makes it an age
+// From the 26.3 jar: IceBlock (randomTick, melt) and FrostedIceBlock (onPlace, tick, slightlyMelt, neighborChanged,
+// fewerNeigboursThan). Frosted ice has four ages. Placed, it asks for a tick three to six seconds on; a tick makes it an age
 // older if it is light enough where it is - the lighter the older it is - and, two times in three, only where
 // fewer than four of its kind are around it; at its last age it melts instead, and each of its kind beside it
 // is an age older with it. One that hears that the ice beside it went, and has fewer than two of its kind left
 // around it, melts at once: a sheet of it goes from the edge in. Whatever a tick did not melt asks for the next
 // one, one to two seconds on.
 //
-// What is NOT here: IceBlock.randomTick (ice that melts beside a light: gen_game.RANDOM_TICK_GAPS). (Who makes
-// frosted ice: a frost walker, server/entities/boots.cpp - and a command.)
+// Who makes frosted ice: a frost walker (server/entities/boots.cpp), and a command.
 #include "server/game.hpp"
 
 namespace server {
@@ -32,6 +32,14 @@ void Game::melt_ice(BlockPos pos) {
     set_block(pos, water);
     add_update({NeighborUpdate::kSimple, kNoSide, 0, false, 0, static_cast<u16>(world::block_of(water)), pos, {}, 0, 0});
     game_event(events::kBlockDestroy, pos, kNone, ice);
+}
+
+// IceBlock.randomTick: "if (level.getBrightness(LightLayer.BLOCK, pos) > 11 - state.getLightDampening()) melt(state, level,
+// pos)" - the light of blocks alone: no sun melts it. (Frosted ice, whose class inherits it, has no random ticks.)
+void Game::tick_ice(BlockState state, BlockPos pos) {
+    if (static_cast<i32>(world_.light().light(world::LightEngine::kBlock, pos.x, pos.y, pos.z)) >
+        11 - static_cast<i32>(world::dampening(state)))
+        melt_ice(pos);
 }
 
 // FrostedIceBlock.slightlyMelt: an age older (a change no neighbour is told of: flags 2) - or, at the last,

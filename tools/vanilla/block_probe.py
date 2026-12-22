@@ -993,6 +993,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              until=lambda blocks: blocks.get(at(6, 1, 2)) == stem + 7, about=[at(6, 1, 2), at(6, 1, 3)])
         step("the console takes the farmland from under the wheat: the wheat goes with it", ticks=6, loose=True,
              action=lambda: setblock(at(3, 0, 2), "minecraft:stone"), about=[at(3, 1, 2), at(3, 0, 2)])
+        # Far from the water: farmland in the rain, and dry again; and ice beside a light, as near as it melts and a block further.
+        far = at(1, 0, 11)
+        step("it rains, on farmland that no water is near: wet through", ticks=600,
+             action=lambda: (console("weather rain 1d"), setblock(far, "minecraft:farmland[moisture=2]"), setblock(at(1, 3, 11), "minecraft:air")),
+             until=lambda blocks: blocks.get(far) == farmland + 7, about=[far])
+        step("...under a roof it dries, and is dirt or grass", ticks=600, action=lambda: setblock(at(1, 3, 11), "minecraft:glass"),
+             until=lambda blocks: blocks.get(far) in (dirt, grass), about=[])
+        near, further = at(3, 0, 9), at(1, 0, 6)
+        step("ice in the ground, and a light: the one two blocks off melts, the one three off does not", ticks=400,
+             action=lambda: (console("weather clear 1d"), setblock(near, "minecraft:ice"), setblock(further, "minecraft:ice"),
+                             setblock(at(1, 0, 9), "minecraft:glowstone")),
+             until=lambda blocks: blocks.get(near) == mc.BLOCK["kWater"], about=[near, further])
+        step("...nor in a hundred ticks more", ticks=100, about=[near, further])
+        step("the console fills the place", ticks=6, loose=True,
+             action=lambda: (setblock(at(1, 3, 11), "minecraft:air"), fill(at(1, 0, 6), at(3, 0, 11), "minecraft:grass_block")))
         console("kill @e[type=minecraft:item]")
         random_ticks(False)
         idle(4)
