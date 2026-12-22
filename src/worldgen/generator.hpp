@@ -31,7 +31,7 @@ class NoiseGenerator final : public world::ChunkGenerator {
     // ChunkGenerator.applyBiomeDecoration for the four chunks in the middle of the area.
     void decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass, const world::GenAround& around) override;
     // (Drawn from the source a chunk's decoration has, begun anew: the same whenever the chunk is read.)
-    void finalize_entities(i32 cx, i32 cz, std::span<const u8> records, base::ByteBuf& out) override;
+    void finalize_entities(const world::Chunk& c, std::span<const u8> records, base::ByteBuf& out) override;
     // (Of the starts about it, which are a function of the seed - only those of the structures that have boxes to keep are
     // looked for -, and a hut's by where its floor is.)
     bool find_structure_boxes(const world::Chunk& c, std::vector<world::StructureBox>& out) override;

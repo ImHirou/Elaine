@@ -10,12 +10,15 @@
 // first ticks (server/mobs/structure_mobs.cpp).
 //
 // finalizeSpawn is run as where it is easy, and not on Halloween: a chunk is a function of the seed and the place, which know
-// neither how hard the game is nor since when. DifficultyInstance's special multiplier is nought then, and what goes by it is
-// never so. In vanilla that is exact where the game is easy; where it is normal, until thirty-three days of the clock have
-// passed under a full moon, and never far from it (the multiplier is a quarter at the most); where it is hard the multiplier is
-// an eighth from the first tick on, and some three in a hundred vindicators have an enchanted axe there, some seven in a hundred
-// zombie villagers and drowned pick up what lies about. (The full moon is no such guess: a WorldGenRegion's attributes are those
-// of its dimension and biomes alone - addStaticLayers -, and a moon that neither says is full, on any night.)
+// neither how hard the game is nor since when, nor what moon there is over it (WorldGenRegion.getCurrentDifficultyAt goes by the
+// level's own clock and moon). DifficultyInstance's special multiplier is nought then, and what goes by it is never so. In
+// vanilla that is exact where the game is easy; where it is normal, until thirty-three days of the clock have passed, if the
+// moon is full, and never far from it (the multiplier is a quarter at the most); where it is hard the multiplier is an eighth
+// from the first tick on, and some three in a hundred vindicators have an enchanted axe there, some seven in a hundred zombie
+// villagers and drowned pick up what lies about.
+//
+// What asks for the moon itself is no guess: which cats a village has (gen_structures.py). The region answers that, whose
+// attributes are those of its dimension and biomes alone (addStaticLayers), and a moon that neither names is full, on any night.
 // What a mob takes from a source of its own, which nothing seeds (Zombie.handleAttributes), it takes from one made of the place.
 #pragma once
 
@@ -51,8 +54,9 @@ void add_mob(Region& region, u32 type, Region::Pos at, const SpawnedBy& by = {})
 
 // The same of an entity that a chunk was made with before anything here knew of finalizeSpawn: its tag as its piece or its
 // template had it, and now as it would be made - appended to `out`, one nameless compound. What is no mob, or cannot be read,
-// is as it was. `random`, `climate`: whoever asks has them for all the entities of a chunk.
-void finalize_kept(const NoiseWorld& world, WorldRandom& random, StartClimate& climate, std::span<const u8> tag,
-                   base::ByteBuf& out);
+// is as it was. `random`, `climate`, `boxes` - where its structures are (world::boxes_of) -: whoever asks has them for all the
+// entities of a chunk.
+void finalize_kept(const NoiseWorld& world, WorldRandom& random, StartClimate& climate,
+                   std::span<const world::StructureBox> boxes, std::span<const u8> tag, base::ByteBuf& out);
 
 }  // namespace worldgen

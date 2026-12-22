@@ -134,6 +134,56 @@ INSTANTIATE_TEST_SUITE_P(
                     Kind{"swamp_hut", settings::preset::kOverworld}, Kind{"trial_chambers", settings::preset::kOverworld}),
     [](const auto& kind) { return std::string(kind.param.name); });
 
+// A thread keeps the squares of starts that it worked out for one chunk for the next (worldgen/generator.cpp: BoxedSquares) - by
+// the world they are of: whoever reads the chunks of several in turn, of another seed, another dimension, with other structures,
+// is told of each what is there. And what it keeps no more it works out again, the same.
+TEST(SpawnBoxesOf, WorldsThatAreReadInTurnAreToldApart) {
+    struct World {
+        std::string_view structure;
+        std::unique_ptr<NoiseGenerator> gen;
+        Search::Claim at;
+        World(std::string_view name, i64 seed, u32 preset)
+            : structure(name),
+              gen(std::make_unique<NoiseGenerator>(seed, u64{1} << find_structure(name), preset)),
+              at(nearest(*gen, name)) {}
+    };
+    std::vector<World> worlds;
+    worlds.emplace_back("monument", 20261123, settings::preset::kOverworld);
+    worlds.emplace_back("monument", 7, settings::preset::kOverworld);
+    worlds.emplace_back("pillager_outpost", 20261123, settings::preset::kOverworld);
+    worlds.emplace_back("fortress", 20261123, settings::preset::kNether);
+    const auto chunk = std::make_unique<world::Chunk>();
+    chunk->sections_count = 24;
+    const auto found = [&](const World& w, i32 cx, i32 cz) {
+        std::vector<world::StructureBox> boxes;
+        chunk->x = cx, chunk->z = cz;
+        EXPECT_TRUE(w.gen->find_structure_boxes(*chunk, boxes));
+        return boxes;
+    };
+    // Where each has its structure, as the starts of each say it.
+    std::vector<std::vector<world::StructureBox>> want;
+    for (const World& there : worlds)
+        for (const World& w : worlds) {
+            const Squares squares(*w.gen, there.at.cx, there.at.cz);
+            References references;
+            references.collect(squares.around, there.at.cx, there.at.cz);
+            spawn_boxes(references, {}, there.at.cx, there.at.cz, want.emplace_back());
+            EXPECT_TRUE(&there != &w || !want.back().empty()) << w.structure;
+        }
+    for (int round = 0; round < 2; ++round)
+        for (usize i = 0; i < want.size(); ++i) {
+            const World &there = worlds[i / worlds.size()], &w = worlds[i % worlds.size()];
+            EXPECT_EQ(found(w, there.at.cx, there.at.cz), want[i]) << round << ", " << w.structure << ", " << i;
+        }
+    // Along a row of chunks in reach of twice as many squares as are kept, and along it again from where that began.
+    const World& nether = worlds.back();
+    std::vector<std::vector<world::StructureBox>> row;
+    u32 some = 0;
+    for (i32 cx = 0; cx < 64 * 16; ++cx) some += !row.emplace_back(found(nether, cx, 8)).empty();
+    EXPECT_GT(some, 0u);
+    for (i32 cx = 0; cx < 64 * 16; ++cx) ASSERT_EQ(found(nether, cx, 8), row[static_cast<usize>(cx)]) << cx;
+}
+
 // A hut stands where the ground turned out to be as it was placed, and its box with it (updateAverageGroundHeight): the chunk
 // has it there - its witch says where that is, at (2, 2, 5) of the hut -, and one that was made before is found it by its floor.
 TEST(SpawnBoxesOf, AHutAreWhereItWasPut) {
