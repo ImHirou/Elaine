@@ -920,6 +920,12 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         const double still[3] = {0, 0, 0};
         return add_shot(type, uuid, x, y, z, still, yaw, 0, default_shot_item(kind), kNone);
     }
+    // A cloud as its class makes one - and as a tag without its entries has it (AreaEffectCloud.readAdditionalSaveData).
+    if (type == entity_type::kAreaEffectCloud) {
+        const u32 slot = add_cloud(uuid, x, y, z, yaw, 0);
+        load_cloud(slot, {});
+        return slot;
+    }
     if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
     entity::Store::Moves moved;
     const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, 0, moved);
@@ -952,6 +958,7 @@ void Game::remove_entity(u32 slot) {
     if (slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) return remove_item(slot);
     if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot);
     if (is_shot(slot)) return remove_shot(slot);
+    if (is_cloud(slot)) return remove_cloud(slot);
     std::erase(tnt_, slot);
     if (slot < falling_.size() && falling_[slot].alive) {
         falling_[slot] = {};

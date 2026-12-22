@@ -490,11 +490,11 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         }
         // AbstractHurtingProjectile: "accelerationPower = input.getDoubleOr("acceleration_power", 0.1)" - what is no
         // number is 0.1 here (vanilla would have it fly to nowhere).
-        if (kind == kShotSmallFireball)
+        if (fireball_kind(kind))
             if (const nbt::Tag power = tag.get("acceleration_power"); power.numeric() && std::isfinite(power.as_double()))
                 c.power = power.as_double();
         // ThrowableItemProjectile: "Item" - AbstractArrow: "item", the stack it is picked up as.
-        if (const nbt::Tag stack = tag.get(arrow_kind(kind) ? "item" : "Item")) {
+        if (const nbt::Tag stack = tag.get(arrow_kind(kind) ? "item" : "Item"); stack && has_item(kind)) {
             const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
             if (r == item::Verdict::kUnsupported) {
                 why = "Items with components this server does not read";
@@ -532,6 +532,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             }
         }
     }
+    if (type == entity_type::kAreaEffectCloud && !read_cloud_tag(tag, out.cloud, why))
+        return false;  // (server/entities/clouds.cpp)
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
                    c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f || c.power != 0.1 ||
@@ -732,6 +734,7 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
         t.item = {};
         return;
     }
+    if (!has_item(s.kind)) return;
     if (!arrow_kind(s.kind)) {
         // "setItem(input.read("Item", ItemStack.CODEC).orElseGet(() -> new ItemStack(getDefaultItem())))"
         if (!t.item.empty()) ents_.set_thrown_item(row, t.item.with_count(1));
@@ -787,7 +790,9 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
         if (is_shot(slot)) apply_shot_tag(slot, read);
     }
     if (named) ents_.set_uuid(ents_.by_slot(slot), its_own);
+    CloudTag cloud = std::move(read.cloud);
     apply_entity_tag(slot, std::move(read));
+    if (is_cloud(slot)) load_cloud(slot, std::move(cloud));  // (behind it: what a tag said of an entity is its whole Cold)
     return slot;
 }
 
@@ -896,6 +901,12 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_hurt_by(row, w);
     if (const u32 slot = ents_.slot[row]; is_shot(slot) && shots_[slot].glow != kSpectralDuration)
         w.put_int("Duration", shots_[slot].glow);
+    if (const u32 slot = ents_.slot[row]; is_cloud(slot)) {
+        write_cloud_tag(slot, w);
+        // (The flag of a record is not believed of a cloud: one that was kept before any had a tick had it because nothing moved
+        // it.)
+        if (ents_.flags[row] & entity::flag::kNoGravity) w.put_byte("NoGravity", 1);
+    }
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);
     if (c && (c->bits & cold::kInvisible)) w.put_byte("Invisible", 1);
     write_effects_tag(row, w);

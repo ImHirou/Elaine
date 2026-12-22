@@ -61,8 +61,11 @@ ALWAYS_INLINE bool is_arrow(u32 type) {
     return type == entity_type::kArrow || type == entity_type::kSpectralArrow || type == entity_type::kTrident;
 }
 ALWAYS_INLINE bool is_thrown_item(u32 type) {
-    return type == entity_type::kSnowball || type == entity_type::kEgg || type == entity_type::kEnderPearl;
+    return type == entity_type::kSnowball || type == entity_type::kEgg || type == entity_type::kEnderPearl ||
+           type == entity_type::kSplashPotion || type == entity_type::kLingeringPotion || type == entity_type::kExperienceBottle;
 }
+// AbstractHurtingProjectile, of those that fly here: told with what it speeds up by.
+ALWAYS_INLINE bool is_hurting(u32 type) { return type == entity_type::kSmallFireball || type == entity_type::kDragonFireball; }
 
 // ServerEntity.isFullPrecisionEncodingRequired: an item that lies against a block is not shown
 // 1/4096 of a block into it - when a step of that grid would lose some of where it is along the
@@ -446,6 +449,10 @@ u32 Tracker::non_default(u32 e) const {
     } else if (s_.type[e] == entity_type::kSmallFireball) {
         // (...and a fireball's is only where a tag set it: one a blaze shot has the stack it was made with.)
         if (s_.shot_flags[e] & shot::kItemSet) mask |= bit_of(ed::fireball::kItemStack);
+    } else if (s_.type[e] == entity_type::kAreaEffectCloud) {
+        if (s_.cloud_radius(e) != Store::kCloudRadius) mask |= bit_of(ed::area_effect_cloud::kRadius);
+        if (s_.cloud_waits(e)) mask |= bit_of(ed::area_effect_cloud::kWaiting);
+        if (const Cold* c = s_.cold(e); c && !c->particle.empty()) mask |= bit_of(ed::area_effect_cloud::kParticle);
     }
     return mask;
 }
@@ -675,6 +682,15 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
         if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, stack_view());
         return p;
     }
+    if (s_.type[e] == entity_type::kAreaEffectCloud) {
+        if (mask & bit_of(ed::area_effect_cloud::kRadius))
+            p = cb::put_entity_float(p, ed::area_effect_cloud::kRadius, s_.cloud_radius(e));
+        if (mask & bit_of(ed::area_effect_cloud::kWaiting))
+            p = cb::put_entity_bool(p, ed::area_effect_cloud::kWaiting, s_.cloud_waits(e));
+        if ((mask & bit_of(ed::area_effect_cloud::kParticle)) && c && !c->particle.empty())
+            p = cb::put_entity_particle(p, ed::area_effect_cloud::kParticle, c->particle);
+        return p;
+    }
     if (mask & bit_of(ed::avatar::kPlayerMainHand))
         p = cb::put_entity_varint(p, ed::avatar::kPlayerMainHand, ed::serializer::kHumanoidArm, s_.main_hand[e]);
     if (mask & bit_of(ed::avatar::kPlayerModeCustomisation))
@@ -742,8 +758,9 @@ void Tracker::sync_attributes(u32 e) {
 void Tracker::write_data(u32 e, u32 mask, base::ByteBuf& to, bool plain) {
     data_.clear();
     const Cold* const c = s_.cold(e);
-    u8* entries = data_.reserve(kDataEntriesMax + 2 + item_bound(item::view(s_.item[e])) + (c ? c->name.size() + 4 : 0) + 7 +
-                                9 * s_.effects.particles(s_.slot[e]).size());
+    u8* entries =
+        data_.reserve(kDataEntriesMax + 2 + item_bound(item::view(s_.item[e])) +
+                      (c ? c->name.size() + 4 + c->particle.size() + 2 : 0) + 7 + 9 * s_.effects.particles(s_.slot[e]).size());
     const u8* end = put_data(entries, e, mask, plain);
     write_packet(to, threshold_, cb::SetEntityData{s_.net_id(e), {entries, static_cast<usize>(end - entries)}});
 }
@@ -1026,7 +1043,7 @@ void Tracker::write_bundle(u32 e, u32 owed) {
     if (s_.type[e] == entity_type::kFallingBlock) {
         data = s_.block_state[e];
     } else if (UNLIKELY(is_arrow(s_.type[e]) || is_thrown_item(s_.type[e]) || s_.type[e] == entity_type::kShulkerBullet ||
-                        s_.type[e] == entity_type::kSmallFireball)) {
+                        is_hurting(s_.type[e]))) {
         if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone && !(s_.flags[owner] & flag::kGone))
             data = static_cast<u32>(s_.net_id(owner));
     }
@@ -1204,7 +1221,7 @@ HOT void Tracker::send_changes(u32 e) {
                 t.my = vy;
                 t.mz = vz;
                 // "if (entity instanceof AbstractHurtingProjectile projectile)": with what it speeds up by, in one bundle.
-                if (UNLIKELY(s_.type[e] == entity_type::kSmallFireball)) {
+                if (UNLIKELY(is_hurting(s_.type[e]))) {
                     const Cold* c = s_.cold(e);
                     write_packet(arena_, threshold_, cb::BundleDelimiter{});
                     write_packet(arena_, threshold_, cb::SetEntityMotion{id, vx, vy, vz});

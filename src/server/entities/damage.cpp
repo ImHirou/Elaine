@@ -473,8 +473,9 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
             // dealDefaultKnockback: away from where it came from - a place, or what hit
             double xd = 0.0, zd = 0.0;
             const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
-            // (What flies throws the way it flew: Projectile.calculateHorizontalHurtKnockbackDirection, turned about.)
-            if (direct != kNone && is_shot(source.direct))
+            // (What flies throws the way it flew: Projectile.calculateHorizontalHurtKnockbackDirection, turned about - a potion
+            // away from where it broke: AbstractThrownPotion's.)
+            if (direct != kNone && is_shot(source.direct) && !potion_kind(shots_[source.direct].kind))
                 xd = -ents_.vx[direct], zd = -ents_.vz[direct];
             else if (source.has_position)
                 xd = source.pos[0] - ents_.x[row], zd = source.pos[2] - ents_.z[row];

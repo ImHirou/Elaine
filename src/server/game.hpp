@@ -49,6 +49,7 @@
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
 #include "server/save/files.hpp"
+#include "server/save/particle_tags.hpp"
 #include "server/save/player_data.hpp"
 #include "server/save/world_info.hpp"
 #include "server/setting.hpp"
@@ -924,9 +925,10 @@ class Game {
         i16 health = 5;                // health: what fire, lava and an explosion take of
         bool alive = false;
     };
-    void award_experience(double x, double y, double z, i32 amount);
+    // `roughly`: the way they fly off, all but by a draw (awardWithDirection); null: whichever way is drawn.
+    void award_experience(double x, double y, double z, i32 amount, const double* roughly = nullptr);
     bool merge_into_orb(double x, double y, double z, i32 value, i32 alike);
-    void spawn_orb(double x, double y, double z, i32 value, i32 alike = 1);
+    void spawn_orb(double x, double y, double z, i32 value, i32 alike = 1, const double* roughly = nullptr);
     u32 add_orb(Uuid uuid, float yaw, double x, double y, double z, double vx, double vy, double vz, i32 value, i32 count,
                 i32 age, i32 health);
     void remove_orb(u32 slot);
@@ -949,7 +951,21 @@ class Game {
 
     // ---- what flies (server/entities/projectiles.cpp): an arrow, and what is thrown
     // Projectile's kinds here, by entity type (shot_kind): the classes whose tick this server runs.
-    enum : u8 { kNoShot, kShotArrow, kShotSpectral, kShotSnowball, kShotEgg, kShotPearl, kShotBullet, kShotSmallFireball };
+    enum : u8 {
+        kNoShot,
+        kShotArrow,
+        kShotSpectral,
+        kShotSnowball,
+        kShotEgg,
+        kShotPearl,
+        kShotBullet,
+        kShotSmallFireball,
+        kShotSplashPotion,
+        kShotLingeringPotion,
+        kShotExperienceBottle,
+        kShotDragonFireball,
+    };
+    static constexpr u32 kShotKinds = kShotDragonFireball + 1;
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
@@ -985,6 +1001,16 @@ class Game {
     static u8 shot_kind(u32 type);
     static ItemStack default_shot_item(u8 kind);
     static bool arrow_kind(u8 kind) { return kind == kShotArrow || kind == kShotSpectral; }
+    static bool potion_kind(u8 kind) {
+        return kind == kShotSplashPotion || kind == kShotLingeringPotion;
+    }  // AbstractThrownPotion
+    static bool fireball_kind(u8 kind) {
+        return kind == kShotSmallFireball || kind == kShotDragonFireball;
+    }  // AbstractHurtingProjectile
+    static bool has_item(u8 kind) {
+        return kind != kShotBullet && kind != kShotDragonFireball;
+    }  // shown, or picked up, as a stack
+    static const phys::Kind& body_of_shot(u8 kind);
     bool is_shot(u32 slot) const { return slot < shots_.size() && shots_[slot].kind != kNoShot; }
     u32 add_shot(u32 type, Uuid uuid, double x, double y, double z, const double velocity[3], float yaw, float pitch,
                  ItemStack stack, u32 owner);
@@ -1006,6 +1032,16 @@ class Game {
     void shot_hit_block(u32 slot, const world::ClipHit& hit);
     void shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);
     void thrown_hit(u32 slot);
+    // ---- what breaks and spills (server/entities/potions.cpp): a splash potion, a lingering one, a bottle o' enchanting.
+    // `at`: where it hit; `block`: ...a block, null: `victim`.
+    void potion_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
+    void potion_reaches(u32 slot, const item::PotionFacts& potion);
+    void splash_effects(u32 slot, const ItemStack& stack, const double at[3]);
+    void lingering_cloud(u32 slot, const ItemStack& stack, entity::Handle victim);
+    void douse_fire(proto::BlockPos pos);
+    bool on_fire(u32 row) const;
+    void extinguish(u32 row);
+    void experience_bottle_hit(u32 slot, const double at[3], const world::ClipHit* block);
     void egg_hit(u32 slot);
     void pearl_hit(u32 slot);
     void pearl_takes(u32 pi, const double to[3], bool mite, bool cooldown);
@@ -1407,12 +1443,13 @@ class Game {
         return UNLIKELY(ents_.pose[row] == proto::gen::pose::kLongJumping) && ents_.type[row] == proto::gen::entity_type::kGoat;
     }
     // Is its body of another size than its type's for any reason: a young one's, that of a camel that lies (Pose.SITTING), of a
-    // sniffer that digs (Sniffer.getDefaultDimensions), of a goat that jumps far, of a shulker (as far as it is open)? What
-    // size that is, size_of says.
+    // sniffer that digs (Sniffer.getDefaultDimensions), of a goat that jumps far, of a shulker (as far as it is open), of a cloud
+    // (as wide as it is now)? What size that is, size_of says.
     bool has_own_size(u32 row, const entity::Cold& cold) const {
         return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting ||
                (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer) ||
-               jumps_small(row) || ents_.type[row] == proto::gen::entity_type::kShulker;
+               jumps_small(row) || ents_.type[row] == proto::gen::entity_type::kShulker ||
+               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud;
     }
     // AgeableMob.getBabyStartAge: what setBaby(true) sets - a sniffer is two days from grown, whatever else one.
     static constexpr i32 baby_start_age(u32 type) { return type == proto::gen::entity_type::kSniffer ? -48000 : -24000; }
@@ -1681,6 +1718,54 @@ class Game {
         std::vector<entity::Effect> effects;  // addEffect: what it gives beside its potion's
     };
     u32 spawn_cloud(const CloudSpec& made);  // its row; kNone: there is no room for one
+    // What a cloud's class saves of it (AreaEffectCloud.addAdditionalSaveData), and so what there is of one beside its row of the
+    // entity table - which has what is shown: how wide it is, whether it waits, the particle.
+    struct CloudState {
+        i32 age = 0;  // Entity.tickCount, which this class saves
+        i32 duration = -1, wait = 20, reapplication = 20, duration_on_use = 0;
+        float radius_on_use = 0.0f, radius_per_tick = 0.0f;
+        float duration_scale = 1.0f;  // potionDurationScale
+        entity::Ref owner;
+        ItemStack potion;  // potionContents, as those of a stack; empty: PotionContents.EMPTY
+        Particle custom;   // customParticle
+    };
+    struct CloudTag {
+        CloudState state;
+        float radius = 3.0f;
+    };
+    struct Cloud : CloudState {
+        u32 slot = 0;
+        // What its potion gives, for as long as that is here (forEachEffect by the scale), and which effects those are.
+        std::vector<entity::Effect> gives;
+        u64 effects = 0;
+        // Who was reached (victims), and at what age of its they may be again.
+        struct Victim {
+            entity::Handle who;
+            i32 until;
+        };
+        std::vector<Victim> victims;
+    };
+    std::vector<Cloud> clouds_;
+    std::vector<u32> cloud_of_slot_;  // by entity slot: its place in clouds_, kNone for what is none
+    std::vector<entity::Handle> cloud_near_;
+    bool is_cloud(u32 slot) const { return slot < cloud_of_slot_.size() && cloud_of_slot_[slot] != kNone; }
+    u32 add_cloud(Uuid uuid, double x, double y, double z, float yaw, float pitch);
+    void remove_cloud(u32 slot);
+    void load_cloud(u32 slot, CloudTag&& tag);
+    static bool read_cloud_tag(nbt::Tag tag, CloudTag& out, std::string& why);
+    void write_cloud_tag(u32 slot, nbt::Writer& w) const;
+    void cloud_contents(Cloud& c);
+    void tick_cloud(u32 slot, u32 row);
+    bool cloud_shrinks(u32 slot, float by, float& radius);
+    void creeper_cloud(u32 row);
+    void dragon_fireball_hit(u32 slot, entity::Handle victim);
+    // BottleItem.use, PotionItem.useOn (server/items/bottles.cpp)
+    Used use_bottle(u32 pi, u32 hand);
+    Used use_potion_on(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    void water_into_mud(proto::BlockPos splash_at, proto::BlockPos ground);
+    bool dispense_bottle(proto::BlockPos front, ItemStack& filled);
+    bool dispense_potion(proto::BlockPos pos, proto::BlockPos front, const ItemStack& stack);
+    void dispenser_remainder(u32 id, u32 slot, proto::BlockPos pos, u32 facing, ItemStack remainder);
     // new DragonFireball(level, dragon, direction), put at `from` and let go; its row, kNone: there is no room for one.
     u32 shoot_dragon_fireball(u32 dragon, const double from[3], const double direction[3]);
     // ---- boss bars (server/boss_bars.cpp: ServerBossEvent)
@@ -1983,7 +2068,9 @@ class Game {
     bool remove_all_effects(u32 row);
     void effects_of_the_dead(u32 row, bool killed);
     void effects_come_along(u32 pi);
-    void apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 owner_slot);
+    // `direct`, `owner`: what gives it - a potion, a cloud, who drinks - and whose doing that is, as slots; kNone: nobody.
+    void apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 direct, u32 owner);
+    static bool can_be_affected_by(u32 type, u64 effects);
     bool tick_effects(u32 row);
     void queue_effects(u32 row);
     void tick_untickable_effects();
@@ -2242,6 +2329,7 @@ class Game {
         u8 bullet_dir = kNoBulletDir;
         i32 bullet_steps = 0;
         double bullet_steer[3] = {0, 0, 0};
+        CloudTag cloud;  // an AreaEffectCloud's
     };
     static bool read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);
     static void rebase(EntityTag& tag, i64 ahead);  // (of a record another game wrote: server/portals.cpp)
@@ -3037,6 +3125,7 @@ class Game {
     // BeehiveBlockEntity.BeeReleaseStatus
     enum class BeeRelease : u8 { kHoneyDelivered, kBeeReleased, kEmergency };
     Hive* hive_of(u32 gadget);
+    bool hive_gives_honey(proto::BlockPos pos);
     void new_hive(u32 gadget);
     void hive_freed(u32 gadget);
     void tick_hives();

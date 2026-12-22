@@ -542,6 +542,8 @@ void Game::explode_creeper(u32 slot) {
     blast.by_source = true;
     explode(ents_.x[row], ents_.y[row], ents_.z[row], radius, slot, &blast);
     if ((row = ents_.by_slot(slot)) == kNone) return;
+    creeper_cloud(row);  // spawnLingeringCloud (server/entities/clouds.cpp)
+    row = ents_.by_slot(slot);
     effects_of_the_dead(row, true);  // triggerOnDeathMobEffects(KILLED)
     if (ents_.by_slot(slot) != kNone) remove_entity(slot);
 }

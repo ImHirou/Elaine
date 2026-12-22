@@ -79,6 +79,16 @@ bool applies_this_tick(u32 kind, i32 tick_count, u32 amplifier) {
 // LivingEntity.canBeAffected, and the two that answer every addEffect with no.
 bool Game::can_be_affected(u32 row, u32 effect) const { return living(row) && !((fx::kImmune[ents_.type[row]] >> effect) & 1); }
 
+// "!effects.stream().noneMatch(entity::canBeAffected)": can what is of this type be affected by one of these at the least? By
+// LivingEntity.canBeAffected and what overrides it alone - a wither and a dragon, who have no effect that is added, answer it as
+// anybody does (AreaEffectCloud.serverTick: an instant one is none that is added).
+bool Game::can_be_affected_by(u32 type, u64 effects) {
+    u64 immune = fx::kImmune[type];
+    for (const fx::Refused& r : fx::kRefused)
+        if (UNLIKELY(r.type == type)) immune = r.effects;
+    return (effects & ~immune) != 0;
+}
+
 // Entity.tickCount: how many ticks it has had. Entity.commonTick counts one as the first thing of it, behind checkDespawn
 // and the question whether its chunk ticks: so it is nought until its first tick begins, and has that tick in it from then
 // on - and whoever asks between two of its ticks, or in a pass that has not come to it, is told the last one's number. (What
@@ -278,8 +288,9 @@ bool Game::apply_effect_tick(u32& row, const entity::Effect& e) {
 }
 
 // MobEffect.applyInstantaneousEffect(level, source, owner, mob, amplifier, scale): what a potion
-// does with an instant effect - at once, and by `scale`. `owner`: who drank or threw it (a slot).
-void Game::apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 owner_slot) {
+// does with an instant effect - at once, and by `scale`. `direct`: the source - what broke, a cloud, who drank it -,
+// `owner`: who threw it, or drank it (slots; kNone: there is none).
+void Game::apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 direct, u32 owner) {
     const u8 kind = fx::kInfo[effect].kind;
     if (kind != fx::kKindHeal && kind != fx::kKindHarm) {  // MobEffect's own: "applyEffectTick(level, mob, amplification)"
         apply_effect_tick(row, entity::Effect{1, static_cast<u8>(effect), static_cast<u8>(amplifier)});
@@ -292,8 +303,11 @@ void Game::apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale
     } else {
         const i32 n = static_cast<i32>(scale * static_cast<double>(java_shl(6, amplifier)) + 0.5);
         // "if (source == null) magic() else indirectMagic(source, owner)"
-        DamageSource by = entity::damage_of(owner_slot == kNone ? dmg::kMagic : dmg::kIndirectMagic);
-        if (owner_slot != kNone) by.cause = by.direct = owner_slot;
+        DamageSource by = entity::damage_of(direct == kNone ? dmg::kMagic : dmg::kIndirectMagic);
+        if (direct != kNone) {
+            by.direct = direct;
+            by.cause = owner == kNone ? entity::kNoEntity : owner;
+        }
         hurt(row, by, static_cast<float>(n));
     }
 }
@@ -335,7 +349,7 @@ void Game::drink_potion(u32 pi, const ItemStack& stack) {
     for (const item::EffectInstance& i : given) {
         const entity::Effect e = entity::Effect::of(i).scaled(scale);
         if (fx::kInfo[e.effect].instantaneous)
-            apply_instant_effect(pi, e.effect, e.amplifier, 1.0, self);
+            apply_instant_effect(pi, e.effect, e.amplifier, 1.0, self, self);
         else
             add_effect(pi, e);
     }

@@ -224,6 +224,8 @@ void Game::tick_entities() {
             tick_orb(slot, row);
         else if (kind == gp::kMoverShot)
             tick_shot(slot, row);
+        else if (UNLIKELY(kind == gp::kMoverCloud))
+            tick_cloud(slot, row);  // server/entities/clouds.cpp
         else if (LIKELY(kind != kMoverEmptyItem))
             tick_living(slot, row);
         else

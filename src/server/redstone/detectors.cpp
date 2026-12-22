@@ -89,6 +89,7 @@ u32 Game::count_entities(const world::Aabb& box, bool living_only) {
     for (const u32 slot : tnt_) count += world::intersects(box_of(ents_.by_slot(slot)), box);
     for (const u32 slot : falling_slots_) count += world::intersects(box_of(ents_.by_slot(slot)), box);
     for (const u32 slot : shot_slots_) count += world::intersects(box_of(ents_.by_slot(slot)), box);  // an arrow in it
+    for (const Cloud& c : clouds_) count += world::intersects(box_of(ents_.by_slot(c.slot)), box);
     return count;
 }
 

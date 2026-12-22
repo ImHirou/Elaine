@@ -110,6 +110,7 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
     if (orb_count_ != 0) of_lying(orb_grid_, entity_type::kExperienceOrb);
     for (const std::vector<u32>* slots : {&tnt_, &falling_slots_, &shot_slots_})
         for (const u32 slot : *slots) add(slot);
+    for (const Cloud& c : clouds_) add(c.slot);
 }
 
 // EntityGetter.isUnobstructed(source, shape), inverted: is somebody who blocks building (Entity.blocksBuilding) where one
@@ -308,6 +309,9 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_ender_eye(pi, u);  // server/blocks/portal_blocks.cpp (the eye it put in is used up)
             } else if (held.info().kind == gen::item_kind::kBrush) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
+            } else if (held.info().kind == gen::item_kind::kPotion || held.info().kind == gen::item_kind::kSplashPotion ||
+                       held.info().kind == gen::item_kind::kLingeringPotion) {
+                used = use_potion_on(pi, u, held);  // server/items/bottles.cpp (water makes mud, and it is an empty bottle)
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);
@@ -418,8 +422,10 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         if (!p.spectator() && !on_cooldown(p, held) && find_arrows(pi) != kNoArrows) start_using(pi, u.hand, 72000);
         return;
     }
-    // What is thrown - a snowball, an egg, a pearl - by anybody who is no spectator: a throw is no building.
-    if (kind == gen::item_kind::kSnowball || kind == gen::item_kind::kEgg || kind == gen::item_kind::kEnderPearl) {
+    // What is thrown - a snowball, an egg, a pearl, a bottle - by anybody who is no spectator: a throw is no building.
+    if (kind == gen::item_kind::kSnowball || kind == gen::item_kind::kEgg || kind == gen::item_kind::kEnderPearl ||
+        kind == gen::item_kind::kSplashPotion || kind == gen::item_kind::kLingeringPotion ||
+        kind == gen::item_kind::kExperienceBottle) {
         if (p.spectator() || on_cooldown(p, held)) return;
         const u32 before = held.count();
         throw_item(pi, held, u.hand);
@@ -430,12 +436,14 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         dirty_[pi] |= kEquipDirty;
         return;
     }
-    // EmptyMapItem.use: a map of where its holder stands, by anybody who is no spectator.
-    if (kind == gen::item_kind::kEmptyMap) {
+    // EmptyMapItem.use: a map of where its holder stands, by anybody who is no spectator. BottleItem.use: breath, or water.
+    if (kind == gen::item_kind::kEmptyMap || kind == gen::item_kind::kBottle) {
         if (p.spectator() || on_cooldown(p, held)) return;
         const u32 before = held.count();
         const u32 item_before = held.item();
-        if (use_empty_map(pi, u.hand) == Used::kFail) return;
+        if (const Used used = kind == gen::item_kind::kBottle ? use_bottle(pi, u.hand) : use_empty_map(pi, u.hand);
+            used == Used::kFail || used == Used::kPass)
+            return;
         // ServerPlayerGameMode.useItem: another stack in the hand, or one less of it - the whole menu is told anew.
         const ItemStack& now = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
         if (now.count() != before || now.item() != item_before)

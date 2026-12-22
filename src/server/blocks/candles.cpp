@@ -74,7 +74,8 @@ void Game::candle_takes_water(BlockState state, BlockPos pos) {
         set_block(pos, wet);
 }
 
-// AbstractCandleBlock.onExplosionHit, of an explosion that triggers blocks (a burst of wind): out.
+// AbstractCandleBlock.onExplosionHit, of an explosion that triggers blocks (a burst of wind), and AbstractThrownPotion.douseFire:
+// out.
 void Game::candle_blown(BlockState state, BlockPos pos) {
     if (candle_lit(state, world::block_info_of(state))) extinguish_candle(state, pos);
 }
