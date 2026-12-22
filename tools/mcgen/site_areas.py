@@ -102,7 +102,7 @@ def enchantments(vanilla) -> list:
 
 # What being placeable does not say of a block entity type: (state, or None for the computed one; what is missing).
 BLOCK_ENTITY_NOTES = {
-    "dispenser": ("part", "Shoots arrows, snowballs, eggs, thrown potions, bottles o' enchanting, fireworks and wind charges, puts armour, heads and saddles on whoever stands before it, gives a golem or a wither its head, primes TNT, fills an empty bucket and a glass bottle, makes mud, lights with flint and steel, places a shulker box; other special items - full buckets, bone meal, spawn eggs, shears, fire charges... - fail with a click."),
+    "dispenser": ("part", "Shoots arrows, snowballs, eggs, thrown potions, bottles o' enchanting, fireworks and wind charges, puts armour, heads and saddles on whoever stands before it, gives a golem or a wither its head, primes TNT, fills an empty bucket and a glass bottle, makes mud, lights with flint and steel, places a shulker box, puts up an armor stand; other special items - full buckets, bone meal, spawn eggs, shears, fire charges... - fail with a click."),
 }
 
 
@@ -234,11 +234,8 @@ ITEM_CLASSES = {
     "BoatItem": ("todo", "No vehicles yet."),
     "MinecartItem": ("todo", "No vehicles yet."),
     "FoodOnAStickItem": ("todo", "Nothing is ridden yet."),
-    "CushionItem": ("todo", "Places no cushion yet."),
+    "CushionItem": ("part", "Is put down and taken up; nobody sits on it yet."),
     "MobBucketItem": ("todo", "Is not emptied yet."),
-    "ItemFrameItem": ("todo", "No item frames yet."),
-    "HangingEntityItem": ("todo", "No paintings yet."),
-    "ArmorStandItem": ("todo", "Places no armor stand yet."),
     "ShearsItem": ("part", "Stops no growing plant yet."),
     "FishingRodItem": ("todo", "No fishing yet."),
     "LeadItem": ("todo", "Leashes nothing yet."),
@@ -518,7 +515,7 @@ DONE_AREAS = [
     "Protocol 26.3", "Encryption", "Chunks & light", "World saving", "Anvil worldtype import", "Physics",
     "Entity tracking", "Inventory", "Fluids", "Game modes", "Combat", "Mob effects", "Attributes", "Day & night", "Chat",
     "Terrain generation", "Experience", "Redstone", "Health & hunger", "Enchanting", "Recipes", "Nether", "The End",
-    "Blocks",
+    "Blocks", "Item frames, paintings & armor stands",
 ]
 # (title, what counts it): one of the site's lists (LISTS) or the id of an area page (AREAS, or one of the pages
 # areas() makes). How far each is, is never written by hand.
@@ -528,7 +525,7 @@ IN_PROGRESS = [
 ]
 NEXT = ["Vehicles", "Fishing"]
 LATER = [
-    "Villagers & trading", "Item frames, paintings & armor stands", "Advancements & statistics",
+    "Villagers & trading", "Advancements & statistics",
     "Scoreboards & teams", "World border", "Movement checks", "Whitelist & bans", "RCON", "Proxy support",
     "Secure chat", "500 players in online mode", "Lua plugins",
 ]
@@ -558,6 +555,9 @@ RECENT = [
     ("2026-12-22", "Projectiles", "Crossbows, with multishot, piercing and quick charge, and fireworks: set off, shot by dispensers "
      "and crossbows, bursting with all their stars - and a boost for who glides. An elytra wears now, and a wall flown into "
      "hurts.", "area.html?a=projectiles"),
+    ("2026-12-22", "Item frames, paintings & armor stands", "Item frames hang: put a thing in one, turn it, take it out. Maps hang wall "
+     "after wall, and the elytra waits in its frame in the end ship, in worlds that are there already too. Paintings, armor stands "
+     "that are dressed by hand, and cushions - to look at for now, not to sit on.", "items.html"),
     ("2026-12-22", "Items", "Bundles hold things, picked with the wheel and shaken out in the hand. Books are written, signed and "
      "read, goat horns are heard across the hills, a compass follows its lodestone, a map shows the banners it was used on, "
      "a spyglass is seen raised - and the debug stick works.", "items.html"),
