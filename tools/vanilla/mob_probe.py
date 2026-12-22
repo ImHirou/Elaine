@@ -4124,6 +4124,45 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 "shown": flag(eid, mc.IRON_GOLEM_DATA, "kFlags"), "after B": after, "angry at B": of_tag(tag, "angry_at") == uuid_b,
                 "angry until": end if end in (None, "0L", "-1L") else "later"}
         out.append(("an iron golem hurt by B", facts))
+        # ---- B hits a villager beside it (DefendVillageTargetGoal): it is after B by the fourth blow. And never lets go of whom it was
+        # after so: the villager gone, B dead and come back, it is after nobody, nor after a zombie beside it - which another golem is
+        facts = {}
+        hurt_b((4, 0, 4))
+        x, y, z = w((4, 0, 7))
+        eid, tag = summon_even("iron_golem", x + 0.5, float(y), z + 0.5, STILL)
+        x, y, z = w((7, 0, 6))
+        _, villager = summon_even("villager", x + 0.5, float(y), z + 0.5, ",NoAI:1b")
+
+        def is_after(who: int, ticks: int) -> bool:
+            after = False
+            for _ in range(ticks):
+                lock.run(1)
+                a.absorb()
+                b.absorb()
+                after = after or "MeleeAttackGoal" in running(who)
+            return after
+        for blow in range(1, 6):
+            lock.console(f"damage @e[tag={villager},limit=1] 1 minecraft:player_attack by {name_b}")
+            facts[f"after B by blow {blow}"] = is_after(eid, 45)
+        lock.console(f"kill @e[tag={villager}]")
+        lock.run(22)
+        lock.console(f"kill {name_b}")
+        lock.run(24)
+        b.c.send("client_command", mc.varint(0))
+        lock.sync()
+        b.c.send("player_loaded")
+        lock.sync()
+        x, y, z = w((4, 0, 4))
+        lock.console(f"tp {name_b} {x + 0.5!r} {y} {z + 0.5!r}")
+        facts["after B, who was dead"] = is_after(eid, 45)
+        lock.console(f"gamemode creative {name_b}")
+        x, y, z = w((4, 0, 9))
+        lock.console(f'summon minecraft:zombie {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp"],PersistenceRequired:1b,Health:20f{STILL}}}')
+        facts["after a zombie"] = is_after(eid, 100)
+        x, y, z = w((4, 0, 11))
+        other, _ = summon_even("iron_golem", x + 0.5, float(y), z + 0.5, STILL)
+        facts["another golem, after the zombie"] = is_after(other, 100)
+        out.append(("an iron golem beside a villager that B hits", facts))
         # ---- its cracks: heard as its health falls below three quarters, a half, a quarter - not between; an iron
         # ingot mends it by 25, heard, and one that is whole takes none
         begin("creative", at=(4, 0, 4))

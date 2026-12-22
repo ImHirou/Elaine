@@ -9,13 +9,14 @@
 //   IronGolem.aiStep                       its anger (NeutralMob.updatePersistentAnger: mob_enderman.cpp)
 //   IronGolem.canAttack                    never a creeper - nor a player, if a player built it (Game::can_attack)
 //   IronGolem.set/isPlayerCreated          DATA_FLAGS_ID's bit 1, and "PlayerCreated"
+//   DefendVillageTargetGoal                it is after a player of whom a villager about it thinks badly
 //   OfferFlowerGoal                        by day, now and then, it holds a poppy out to one beside it
 // It does not drown (decreaseAirSupply gives back what it is given: gen_damage's kKeepsAir, Game::breathe).
 // What is NOT here: the poppy it gives a copper golem at the end of an offer (OfferFlowerGoal.stop: "setItemSlot(
 // CopperGolem.EQUIPMENT_SLOT_ANTENNA, poppy); setGuaranteedDrop(...)" - a copper golem thinks nothing here; the slot is
 // the saddle's, and what is in it and its chance to drop are kept: Cold::worn, Cold::drop_chance); the village it would
-// keep (no points of interest, no villager's gossip or brain: DefendVillageTargetGoal never finds anybody,
-// gen_mobs.GOALS), and a leash.
+// keep (no points of interest, no villager's brain: of a player it hears what a villager made of the blows it took itself,
+// and of nobody whom one saw kill another), and a leash.
 #include <algorithm>
 
 #include "server/mobs/goals.hpp"
@@ -136,6 +137,65 @@ void Game::write_iron_golem_tag(u32 row, nbt::Writer& w, bool all) const {
     const bool created = player_created(row);
     if (all || created) w.put_byte("PlayerCreated", created ? 1 : 0);
     if (const ai::Mind* m = mind_of(ents_.slot[row])) write_anger_tag(*m, w, all);
+}
+
+// ---------------------------------------------------------------------------- DefendVillageTargetGoal
+
+namespace {
+
+// DefendVillageTargetGoal.potentialTarget is an object: who died and came back is another. (Which life a player is in is told by
+// when it came back last.)
+i32 life_of(u64 came_back) { return static_cast<i32>(came_back); }
+
+}  // namespace
+
+// canUse: of the villagers whose boxes touch its own grown by 10, 8 and 10 and the players that stand in it - each whom it could
+// fight
+// ("TargetingConditions.forCombat().range(64.0)": in sight, no villager's place matters more than that) -, a player that one of
+// those villagers thinks a hundred worse than nothing of: the last such pair of all. `potentialTarget` is set to nobody nowhere:
+// once there was one, this says yes for good, unless that one is a spectator or creative now - wherever they are, dead or gone,
+// too, when it is after nobody and yet no goal behind this one gets its turn.
+bool Goals::defend_village_can_use(T& t, const Row&, void* state) {
+    static constexpr unsigned short kVillagers[] = {entity_type::kVillager};
+    TargetState& s = *static_cast<TargetState*>(state);
+    Game& g = t.g;
+    world::Aabb area = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
+    area.min[0] -= 10.0, area.max[0] += 10.0, area.min[1] -= 8.0, area.max[1] += 8.0, area.min[2] -= 10.0, area.max[2] += 10.0;
+    const std::span<const u32> near = g.players_near(chunk_of(t.self.x), chunk_of(t.self.z)).players;
+    const auto in_it = [&](u32 pi) {  // AABB.contains
+        const double at[3] = {g.ents_.x[pi], g.ents_.y[pi], g.ents_.z[pi]};
+        for (u32 a = 0; a < 3; ++a)
+            if (!(at[a] >= area.min[a] && at[a] < area.max[a])) return false;
+        return true;
+    };
+    // (Nobody here: no villager is asked. And what it has heard before whether it is seen, which costs more and draws nothing.)
+    if (std::any_of(near.begin(), near.end(), in_it)) {
+        Game::Targeting how;
+        how.combat = true, how.range = 64.0;
+        u32 foe = kNone;
+        g.nearest_of(t, kVillagers, area, how, t.self.x, t.self.y, t.self.z, [&](u32 villager) {
+            for (const u32 pi : near)
+                if (g.villager_reputation(villager, g.ents_.uuid[pi]) <= -100 && in_it(pi) && g.can_target(t, villager, how) &&
+                    g.can_target(t, pi, how))
+                    foe = pi;
+            return false;
+        });
+        if (foe != kNone) s.target = g.ents_.handle(foe), s.timestamp = life_of(g.players_[foe].back_tick);
+    }
+    if (!s.target) return false;
+    const u32 at = g.ents_.resolve(s.target);
+    if (at == kNone || life_of(g.players_[at].back_tick) != s.timestamp) return true;
+    return !g.players_[at].spectator() && !g.players_[at].instabuild();
+}
+
+// start: "golem.setTarget(potentialTarget)", and TargetGoal's.
+void Goals::defend_village_start(T& t, const Row&, void* state) {
+    TargetState& s = *static_cast<TargetState*>(state);
+    Game& g = t.g;
+    u32 at = g.ents_.resolve(s.target);
+    if (at != kNone && life_of(g.players_[at].back_tick) != s.timestamp) at = kNone;
+    g.set_target(t.row, t.mind, at);
+    s.unseen_ticks = 0;
 }
 
 // ---------------------------------------------------------------------------- OfferFlowerGoal

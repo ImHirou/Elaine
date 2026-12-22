@@ -1455,6 +1455,7 @@ class Game {
     void body_breaks_doors(u32 row, bool on);
     void write_villager_tag(u32 row, nbt::Writer& w) const;
     void villager_hurt(u32 row, u32 by);
+    i32 villager_reputation(u32 row, const Uuid& of) const;
     // ---- a door a mob breaks down (server/mobs/goals_doors.cpp)
     void set_can_break_doors(u32 row, bool on);
     bool mob_swinging(u32 row) const;

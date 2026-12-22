@@ -271,8 +271,10 @@ GOALS = {
                                                   "RandomStrollGoal": "b004d4c2b2a8"}},
     "OfferFlowerGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
                         "digest": {"OfferFlowerGoal": "2260af1fe14e"}},
-    "DefendVillageTargetGoal": {"left_out": "a villager's reputation of a player is its gossip, which is not kept here: "
-                                            "every reputation is nought, above -100, and canUse never finds anybody"},
+    # DefendVillageTargetGoal (mob_iron_golem.cpp): a player of whom a villager about it thinks a hundred worse than nothing -
+    # by what that one has made of the blows it took, and what a tag says it has heard (Game::villager_reputation).
+    "DefendVillageTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                "digest": {"target.DefendVillageTargetGoal": "f6c2e00b778d", "target.TargetGoal": "49958e882dbb"}},
     # ---- a zombie at a door (goals_doors.cpp; DoorInteractGoal is the class of it). A row that comes and goes: `late`.
     "BreakDoorGoal": {"flags": "", "every_tick": True,
                       "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
@@ -656,7 +658,8 @@ PORTED_MOBS = {
     # An iron golem (server/mobs/mob_iron_golem.cpp): neutral (NeutralMob, as an enderman is), after what is an Enemy and
     # no creeper - and a player it is angry at -, it hits hard and throws what it hits up, cracks as it is hurt, mends with
     # iron, does not drown, and one a player built lets players be. The village it would keep is not here (no points of
-    # interest, no villager that wants a golem or keeps gossip): its rows that ask one are as they are where there is none.
+    # interest, no villager that wants a golem): its rows that ask one are as they are where there is none. But whom a
+    # villager about it thinks badly of it is after.
     "IronGolem": {
         "class": ENTITY + "animal.golem.IronGolem",
         "goals": [

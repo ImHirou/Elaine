@@ -570,6 +570,8 @@ RECENT = [
     ("2026-12-22", "Mobs", "A villager that a zombie kills gets up as a zombie villager - always on hard, every other time on "
      "normal -, and weakness with a golden apple brings it back. A villager out of an egg is of its biome's kind.",
      "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "A villager minds being hit, and an iron golem beside it goes for whoever has done it four times.",
+     "area.html?a=mobs"),
     ("2026-12-22", "Mobs", "An arrow is still its shooter's when its chunk has been away: who is hit goes for the skeleton that "
      "shot it, and a mob that was hurt remembers by whom. A mob's arrow breaks no pot.", "area.html?a=mobs"),
     ("2026-12-22", "Items", "What /give drops at your feet nobody else can pick up, what has the curse of vanishing is gone when "

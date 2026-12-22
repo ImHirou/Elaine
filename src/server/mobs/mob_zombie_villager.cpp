@@ -334,6 +334,37 @@ void Game::villager_hurt(u32 row, u32 by) {
     if (alive(row) && by < players_.size()) entity_event(row, kVillagerAngry);
 }
 
+// Villager.getPlayerReputation: "gossips.getReputation(player.getUUID(), type -> true)" - how much of each kind of gossip it has
+// of them, by what that kind weighs (GossipType.weight). What it has heard is in its tag, which is not read for somebody who is
+// not in it at all: a golem asks this every other tick, of every villager about it and of whoever is near.
+i32 Game::villager_reputation(u32 row, const Uuid& of) const {
+    static constexpr struct {
+        std::string_view name;
+        i32 weight;
+    } kKinds[] = {{"major_negative", -5}, {"minor_negative", -1}, {"minor_positive", 1}, {"major_positive", 5}, {"trading", 1}};
+    const entity::Cold* c = ents_.cold(row);
+    if (!c || c->unread.empty()) return 0;
+    char as_said[16];  // (four ints, the high one first and big-endian each)
+    store_be64(as_said, of.hi), store_be64(as_said + 8, of.lo);
+    const std::string_view all_said(reinterpret_cast<const char*>(c->unread.data()), c->unread.size());
+    if (all_said.find(std::string_view(as_said, sizeof as_said)) == std::string_view::npos) return 0;
+    nbt::Doc doc;
+    if (doc.parse(c->unread, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return 0;
+    const nbt::Tag heard = doc.root().get("Gossips");
+    if (heard.type != nbt::kList) return 0;
+    i32 of_kind[std::size(kKinds)] = {};  // (GossipContainer.update: of one kind said twice of somebody, the last)
+    for (const nbt::Tag gossip : heard.elements()) {
+        Uuid whom;
+        if (gossip.type != nbt::kCompound || !uuid_of(gossip.get("Target"), whom) || whom != of) continue;
+        const nbt::Tag type = gossip.get("Type"), value = gossip.get("Value");
+        for (u32 k = 0; k < std::size(kKinds) && type.type == nbt::kString; ++k)
+            if (type.str() == kKinds[k].name) of_kind[k] = value.numeric() ? value.int_value() : 0;
+    }
+    u32 all = 0;
+    for (u32 k = 0; k < std::size(kKinds); ++k) all += static_cast<u32>(of_kind[k]) * static_cast<u32>(kKinds[k].weight);
+    return static_cast<i32>(all);
+}
+
 // ---------------------------------------------------------------------------- what one is made as
 
 // ZombieVillager.initializeZombieVillagerData: of any trade there is, by a draw of its own - which nobody is told of: a client

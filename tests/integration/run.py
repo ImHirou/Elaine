@@ -16741,7 +16741,7 @@ def what_is_owed_when_it_or_its_debtor_goes(srv: Server):
     collect(b)
     assert 0 < told(b) < 512, told(b)
     goes_to(1288.5)
-    (says,) = [tag for where, _, tag in a.chunks[(80, 0)]["block_entities"] if where == far]
+    (says,) = [tag for where, _, tag in a.chunks[(80, 0)]["block_entities"] if where == (far[0] & 15, far[1], far[2] & 15)]
     assert says["front_text"]["messages"][0] == line
     sign(near_it)
     collect(a)
@@ -29500,9 +29500,9 @@ def _of_a_villager(e) -> tuple:
     return e.data[at][1]
 
 
-def _gossip(a: Client, tag: str, i: int) -> tuple:
-    """What a villager of that tag has heard, or made of somebody by itself: of whom, what, and how much of it."""
-    return tuple(_entity_tag(a, f"@e[tag={tag},limit=1]", f"Gossips[{i}].{key}") for key in ("Target", "Type", "Value"))
+def _gossip(a: Client, who: str, i: int) -> tuple:
+    """What this villager (a selector, a UUID) has heard, or made of somebody by itself: of whom, what, and how much of it."""
+    return tuple(_entity_tag(a, who, f"Gossips[{i}].{key}") for key in ("Target", "Type", "Value"))
 
 
 @test()
@@ -29521,19 +29521,19 @@ def a_villager_minds_who_hits_it(srv: Server):
         run_command(a, f"damage @e[tag=v,limit=1] {points} minecraft:{how} by {by}")
 
     hit("Alice", "player_attack")
-    assert _gossip(a, "v", 0) == (alice, '"minor_negative"', "25") and angry() == 1
+    assert _gossip(a, _dashed(v), 0) == (alice, '"minor_negative"', "25") and angry() == 1
     hit("Alice", "player_attack")
-    assert _gossip(a, "v", 0)[2] == "25" and angry() == 1
+    assert _gossip(a, _dashed(v), 0)[2] == "25" and angry() == 1
     step_game(a, 11)
     hit("Alice", "player_attack")
-    assert _gossip(a, "v", 0) == (alice, '"minor_negative"', "50") and angry() == 2
+    assert _gossip(a, _dashed(v), 0) == (alice, '"minor_negative"', "50") and angry() == 2
     step_game(a, 11)
     hit("@e[tag=zombie,limit=1]", "mob_attack")
-    assert _gossip(a, "v", 0)[2] == "50" and angry() == 2
-    assert _gossip(a, "v", 1) == (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
+    assert _gossip(a, _dashed(v), 0)[2] == "50" and angry() == 2
+    assert _gossip(a, _dashed(v), 1) == (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
     step_game(a, 11)
-    hit("Alice", "player_attack", 100)
-    assert _gossip(a, "v", 1) == (alice, '"minor_negative"', "75") and angry() == 2
+    hit("Alice", "player_attack", 100)          # (it is dying: a selector finds it no more, but its UUID does)
+    assert _gossip(a, _dashed(v), 1) == (alice, '"minor_negative"', "75") and angry() == 2
 
 
 @test()
@@ -29574,8 +29574,8 @@ def a_villager_that_a_zombie_kills_is_a_zombie_villager(srv: Server):
     assert {key: _entity_tag(a, "@e[tag=mason,limit=1]", key) for key in kept} == kept
     assert _entity_tag(a, "@e[tag=mason,limit=1]", "VillagerDataFinalized") == "1b" and _entity_tag(a, "@e[tag=child,limit=1]", "IsBaby") == "1b"
     # ...and what it made of the blow it died of: whoever dealt it is the worse for it (Villager.setLastHurtByMob).
-    assert _gossip(a, "mason", 1) == (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
-    assert _gossip(a, "child", 0) == (_entity_tag(a, "@e[tag=husk,limit=1]", "UUID"), '"minor_negative"', "25")
+    assert _gossip(a, "@e[tag=mason,limit=1]", 1) == (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
+    assert _gossip(a, "@e[tag=child,limit=1]", 0) == (_entity_tag(a, "@e[tag=husk,limit=1]", "UUID"), '"minor_negative"', "25")
     # (Who has no trade is asked for its offers all the same: none.)
     assert [_entity_tag(a, "@e[tag=child,limit=1]", key) for key in ("Offers", "Xp")] == ["{}", "0"]
     assert [e[:3] for e in a.level_events[heard:] if e[0] == INFECTED] == [
@@ -32102,6 +32102,60 @@ def an_iron_golem_hurt_by_a_player_is_angry_unless_a_player_built_it(srv: Server
     (made,) = set(of_type(a, "kIronGolem")) - before
     assert a.entities[made].data[mc.IRON_GOLEM_DATA["kFlags"]] == (mc.SERIALIZER["kByte"], 1), a.entities[made].data
     assert _entity_tag(a, "@e[type=iron_golem,limit=1]", "PlayerCreated") == "1b"
+
+
+@test()
+def an_iron_golem_is_after_who_hits_villagers(srv: Server):
+    """DefendVillageTargetGoal: an iron golem is after a player of whom a villager about it - its box within ten blocks of the golem's -
+    thinks a hundred worse than nothing (Villager.getPlayerReputation), which is by the fourth blow that one has taken from her and not
+    by the third, though the golem has never been touched itself; not if a player built it, nor of a villager further off. And it never
+    lets go of whom it was after so (potentialTarget): dead and come back she is somebody else to it, and with no villager left it is
+    after nobody - but the goal runs on, ahead of every other that says whom it is after: a zombie beside it is let be, which another
+    golem goes for."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    run_command(a, "effect give @s resistance 1000 4 true")
+    change_mode(a, "gamemode survival")
+    golem = _mob(a, "kIronGolem", f'summon iron_golem {x + 1.5} {y} {z} {{{NO_SPEED},Tags:["g"]}}')     # (in reach of her)
+    built = _mob(a, "kIronGolem", f'summon iron_golem {x - 2.5} {y} {z} {{{NO_SPEED},PlayerCreated:1b}}')
+    _mob(a, "kVillager", f'summon villager {x + 3} {y} {z + 14} {{NoAI:1b,Tags:["far"]}}')
+    _mob(a, "kVillager", f'summon villager {x + 3} {y} {z + 3} {{NoAI:1b,Tags:["near"]}}')
+
+    def after(which, ticks: int) -> bool:
+        """Is it after anybody in so many ticks?"""
+        for _ in range(ticks):
+            step_game(a, 1)
+            if "MeleeAttackGoal" in _running(a, which):
+                return True
+        return False
+
+    def hit(tag: str, times: int) -> None:
+        for _ in range(times):
+            run_command(a, f"damage @e[tag={tag},limit=1] 1 minecraft:player_attack by Alice")
+            step_game(a, 11)
+
+    hit("far", 5)
+    hit("near", 3)
+    assert not after(golem, 45)
+    hits = len(a.damage_events)
+    hit("near", 1)
+    assert after(golem, 25)
+    step_game(a, 25)
+    assert any(e[0] == a.entity_id and e[2] == golem.id for e in a.damage_events[hits:]), a.damage_events[hits:]
+    assert not after(built, 25)
+    # ---- the villagers are gone, and she dies and comes back.
+    run_command(a, "kill @e[type=villager]")
+    step_game(a, 22)
+    run_command(a, "kill @s", ticks=24)
+    come_back(a)
+    a.send("player_loaded")
+    settle(a)
+    assert not after(golem, 45)
+    run_command(a, f"tp @s {x} {y} {z - 20}")
+    _mob(a, "kZombie", f"summon zombie {x + 3.4} {y} {z} {{{NO_SPEED},Health:20f}}")
+    assert not after(golem, 80)
+    other = _mob(a, "kIronGolem", f"summon iron_golem {x + 5.3} {y} {z} {{{NO_SPEED}}}")
+    assert after(other, 80)
 
 
 @test()

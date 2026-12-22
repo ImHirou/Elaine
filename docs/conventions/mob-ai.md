@@ -691,7 +691,7 @@ What the next mob does has often been done by one of those that are in:
 | is elsewhere at once, or ends itself | an enderman, a shulker; an endermite whose life is over, a silverfish in a stone |
 | is after whatever is an `Enemy`, or whatever lives | a snow golem and an iron golem (a row's `of`, and its `not`: no creeper), a vindicator (`kOptLiving`) |
 | does something behind `Mob.aiStep` and is no monster | a snow golem, an iron golem, a camel: `mob_after` is run of them too |
-| asks a village | an iron golem, whose goals draw as vanilla's do and are answered in one place that there is none (`sections_to_village`, goals_idle.cpp) |
+| asks a village | an iron golem, whose goals draw as vanilla's do and are answered in one place that there is none (`sections_to_village`, goals_idle.cpp) - but for what a villager about it thinks of a player, which is asked of what that one keeps (`Game::villager_reputation`) |
 | asks an environment attribute | a snow golem (`SNOW_GOLEM_MELTS`: a dimension's flag and a list of biomes), a hoglin (`PIGLINS_ZOMBIFY`: a dimension's flag) |
 
 ## Entering a mob

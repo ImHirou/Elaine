@@ -570,7 +570,7 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalPolarBearAttackPlayers */
     {Goals::polar_bear_attack_players_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop,
      nullptr, Goals::kTargetState, nullptr},
-    // (an iron golem's: goals_attack.cpp, this file's strolls, mob_iron_golem.cpp - and a row of it that never runs)
+    // (an iron golem's: goals_attack.cpp, this file's strolls, mob_iron_golem.cpp)
     /* kGoalMoveTowardsTarget */
     {Goals::move_towards_can_use, Goals::move_towards_can_continue, Goals::move_towards_start, Goals::move_towards_stop, nullptr,
      Goals::kMoveTowardsState, nullptr},
@@ -583,7 +583,9 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalOfferFlower */
     {Goals::offer_flower_can_use, Goals::offer_flower_can_continue, Goals::offer_flower_start, Goals::offer_flower_stop,
      Goals::offer_flower_tick, Goals::kOfferFlowerState, nullptr},
-    /* kGoalDefendVillageTarget */ {},
+    /* kGoalDefendVillageTarget */
+    {Goals::defend_village_can_use, Goals::target_can_continue, Goals::defend_village_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
     // (goals_doors.cpp)
     /* kGoalBreakDoor */
     {Goals::break_door_can_use, Goals::break_door_can_continue, Goals::break_door_start, Goals::break_door_stop,
