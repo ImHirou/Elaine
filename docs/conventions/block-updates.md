@@ -39,8 +39,8 @@ without random ticks (`gamerule minecraft:random_tick_speed 0`, which both serve
 (`about`) where it is chance (`chance=True`: what drops is drawn).
 
 **What everyone near is told.** What a block entity shows is given to `Dimension::set_block_entity_tag` and told with its
-block's change (`Game::tell_block_entity`, which pays for the copies or puts it off), and `block_entity_data` goes to those who
-see it from nowhere else. What is only heard or seen - a sound, a level event, particles, cracks - goes through `play_sound`, `entity_sound`,
+block's change (`Game::tell_block_entity`: at once, or owed until whoever changed it can pay for the copies - `entity/purses.hpp`),
+and `block_entity_data` goes to those who see it from nowhere else. What is only heard or seen - a sound, a level event, particles, cracks - goes through `play_sound`, `entity_sound`,
 `level_event`, `send_particles`, `destroy_block_progress`, each of which asks `Game::may_be_loud` how much of it the client whose
 packet is being handled has left; a new packet of that kind to everyone near asks it too, and nothing that changes what is
 there may hang on the answer (`docs/architecture.md`, "A heavy stack").

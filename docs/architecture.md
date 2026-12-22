@@ -886,16 +886,30 @@ a block entity shows, what a client's packets have others told:
 |---|---|---|
 | reading what a client sends | 4 MiB of heavy stacks in a burst, 64 KiB forgiven a tick (`Game::admit_heavy`) | the stack is refused unread, its slot sent back - as for a component that is not read |
 | what a player comes to carry | 8 MiB, by creative slots, `/give` and picking up (`Game::may_carry`) | refused; an item stays on the ground |
-| copying to those who look: what is worn, an item on the ground, and from a kilobyte on a name and what a block entity shows | 8 MiB a tick, each copy and one more for framing it (`Tracker::afford`) | the change, or the entity's appearing to one more viewer, waits for a later tick. What costs more than is left goes, and nothing heavy after it until the ticks behind it have paid that back |
-| what block entities show, up to a kilobyte each | 4 MiB a tick, counted likewise (`Game::kTagsPerTick`) | it is told with a later tick, first come, first served, as it is by then (`Game::tell_owed_tags`) |
-| a frame | 2 MiB - 1 as it travels, deflated or stored (three bytes of length), 8 MiB before it is deflated: vanilla's limits (`proto::frame_end`) | a menu that does not fit goes slot by slot under one state id; equipment a slot a packet; a chunk without its longest tags; a line of chat not at all. (Whatever else fits none is dropped, and stops a `dev` build: nothing should write one) |
+| copying to those who look: what is worn, the stack an entity is, its name, what a block entity shows, the long name of a sound | a purse for each player and each area of ground (`entity::Purses`, below) | what is heavy (names and tags: from a kilobyte on) is owed, and told when its turn comes; the entity is shown without it |
+| a frame | 2 MiB - 1 as it travels, deflated or stored (three bytes of length), 8 MiB before it is deflated: vanilla's limits (`proto::frame_end`) | a menu that does not fit goes slot by slot under one state id; equipment a slot a packet; a chunk without its longest tags, which follow it one by one; a line of chat not at all. (Whatever else fits none is dropped, and stops a `dev` build: nothing should write one) |
 | a tag a client reads | 2 MiB as `NbtAccounter` weighs it, 512 deep (`Dimension::set_block_entity_tag`) | the block entity is there and shows nothing; vanilla's client closes its connection |
 | a line of chat | a heavy stack is named without its components, a name of more than 4 KiB is not said, nor is what is nested 256 deep (`fits_a_line`) | it is called what it is |
-| what a client's packets have others told: sounds, level events, particles, cracks, the stack in a hand that is raised | 1 024 in hand, 32 more a tick (`Game::may_be_loud`) | the packets do what they do, unheard |
+| what a client's packets have others told: sounds, level events, particles, cracks, the stack in a hand that is raised - and its clicks on signs that run a command; not what a command does | 1 024 in hand, 32 more a tick (`Game::may_be_loud`) | the packets do what they do, unheard; the sign does not answer |
 | a player's file | 64 MiB (`Files::kMaxSize`): 46 stacks of a megabyte | - |
 
 None of this is vanilla's but the limits of a frame and of a tag - there the answer to too much is a disconnect, of the sender or of
-whoever is sent it. The numbers are first guesses, not measurements. What is not bounded: a
+whoever is sent it.
+
+**Who waits** (`src/entity/purses.hpp`). Copies are paid for by whoever they are sent because of: the player whose packet made or
+changed the thing (`Game::set_acting`; a player's own equipment is its own), while it is here, else the ground the
+thing is on, one purse for 8 x 8 chunks. A purse is given 256 KiB a tick and saves up to 16 MiB. What is
+small goes at once while its purse is not empty. The rest is *owed*: each thing once, in the order it came, to the seats that
+have not been told - and is told as it is by then, to as many at a time as there are bytes for
+(`Purses::settle`, twice a loop, which goes round the purses). So a purse that is empty makes its own things wait and nobody
+else's; an entity is always shown, and only its heavy parts are owed; and what a chunk's frame had no room for
+(`world::TagCut`) is owed to whoever was sent it. Over all purses a tick has room for 2 MiB at once, 4 MiB of
+what is owed, and on the average 1 MiB of what is over 64 KiB a copy, which wait for each other: 7 MiB, 20 ms of
+AES-CFB8, where one purse alone comes to 0.7 ms a tick once it is empty. (One telling of 2 MiB is counted as 8: deflating it is
+taken to cost as much as copying it three times. The next one that is large comes eight ticks later.) Whoever changes the name of an entity
+that is there says whose doing it is (`Tracker::answers_for`).
+
+The numbers are first guesses, not measurements. What is not bounded: a
 chest somebody else filled can be emptied into an inventory that then carries more than eight
 megabytes (it is kept and written all the same: a stack is never lost to a limit).
 
@@ -1243,8 +1257,8 @@ components `sign_text_front` / `sign_text_back` have, so that the codecs of thos
 are the sign's too: four lines, each a text component as a tag, a dye, whether it glows.
 
 - **How long** a line is: 384 characters, as Java counts them (`Reader::utf`, by which every string of
-  a client's packet is read). A sign written full of three-byte letters is 9 KB, and a chunk may
-  hold thousands of them ("A heavy stack": a frame).
+  a client's packet is read; bytes that are no UTF-8 are U+FFFD, as many as Java makes of them). A sign
+  written full of three-byte letters is 9 KB, and a chunk may hold thousands of them ("A heavy stack": a frame).
 - **What a client is shown** is the block entity's update tag (`SignBlockEntity.getUpdateTag`:
   both texts and the wax). It lies with the chunk - an array beside the chunk's block entities,
   for the ones that show something (`Dimension::set_block_entity_tag`) - so that the chunk's

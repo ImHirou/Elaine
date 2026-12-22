@@ -14069,16 +14069,38 @@ def signs():
         collect(a)
         assert a.sign_editor is None and a.sounds[-1][0] == mc.SOUND["kBlockSignWaxedInteractFail"]
 
+        # ---- broken while Alice writes on it: what she wrote is for a sign that is not there. Nor may she write on Bob's, which is kept
+        # where hers was.
+        give(a, 36, I["kOakSign"], 8)
+        late, other = (11, -60, 8), (5, -60, 8)
+        click(a, (11, -61, 8), 1, seq=9)
+        collect(a), collect(b)
+        assert a.sign_editor == (late, True)
+        run_command(a, "setblock 11 -60 8 air")
+        write(a, ["too", "late", "", ""], at=late)
+        give(b, 36, I["kOakSign"], 8)
+        click(b, (5, -61, 8), 1, seq=2)
+        collect(b)
+        assert b.sign_editor == (other, True)
+        write(a, ["not", "hers", "", ""], at=other)
+        collect(a), collect(b)
+        assert shown(b, other)["front_text"]["messages"] == empty
+        write(b, ["in", "time", "", ""], at=other)
+        collect(b), collect(a)
+        assert shown(a, other)["front_text"]["messages"] == ["in", "time", "", ""]
+        assert not [1 for where, _, tag in b.block_entity_data if where == late and tag["front_text"]["messages"] != empty]
+        run_command(a, "setblock 5 -60 8 air")
+
         # ---- on a wall: against the side of a block, facing away from it.
         run_command(a, "setblock 8 -60 13 stone")
         give(a, 36, I["kOakSign"], 8)
-        click(a, (8, -60, 13), 2, seq=7)
+        click(a, (8, -60, 13), 2, seq=10)
         assert collect(a)[(8, -60, 12)] == mc.BLOCK["kOakWallSign"]     # facing north
         assert a.sign_editor == ((8, -60, 12), True)
         # ...and hanging: under a block, by both chains, across the way Alice looks.
         run_command(a, "setblock 10 -58 10 stone")
         give(a, 36, I["kOakHangingSign"], 8)
-        click(a, (10, -58, 10), 0, seq=8)
+        click(a, (10, -58, 10), 0, seq=11)
         assert collect(a)[(10, -59, 10)] == mc.BLOCK["kOakHangingSign"]
         assert shown(a, (10, -59, 10), mc.BLOCK_ENTITY["kHangingSign"])["front_text"]["messages"] == empty
 
@@ -14226,6 +14248,75 @@ def a_chunk_that_never_rests(srv: Server):
     join(b, "Bob")              # (the whole of his view: it is waited for)
     assert {(3, -60, 3), (4, -60, 3)} <= {where for where, _, _ in b.chunks[(0, 0)]["block_entities"]}
 
+    # ---- and with two and a half megabytes of text on signs beside them: there is no time to deflate that and see whether a frame
+    # holds it, so some of them come blank - and are told behind the chunk, each in a packet of its own (Game::owe_cut_tags).
+    lines = ["".join(chr(0x4E00 + i % 50) for i in range(384))] * 4
+    texts = ",".join('%s_text:{messages:[%s]}' % (side, ",".join('"' + line + '"' for line in lines)) for side in ("front", "back"))
+    said = run_command(a, "fill 0 -60 5 15 -59 12 oak_sign[rotation=8]{%s}" % texts)["said"]
+    assert said == [tr("commands.fill.success", 256)], said
+    c = srv.client()
+    join(c, "Carol")
+    signs_in = {where: tag for where, kind, tag in c.chunks[(0, 0)]["block_entities"] if kind == mc.BLOCK_ENTITY["kSign"]}
+    blank = {where for where, tag in signs_in.items() if not tag}
+    assert len(signs_in) == 256 and 0 < len(blank) < 128, (len(signs_in), len(blank))
+    collect(c, ticks=10)
+    told = {where: tag for where, _, tag in c.block_entity_data if where in blank}
+    signs_in.update(told)
+    wrong = [where for where, tag in signs_in.items() if not tag or tag["front_text"]["messages"] != lines or tag["back_text"]["messages"] != lines]
+    assert set(told) == blank and not wrong, (len(blank), len(told), wrong[:4])
+
+
+# (Slower than the others: what Alice has put there lasts for a hundred ticks and more, and all of this is to come within them.)
+@test(tick_rate=40)
+def nobody_waits_for_anothers_signs(srv: Server):
+    """What a player decides the size of is copied to everyone who looks, and is paid for by whoever made it so (entity/purses.hpp).
+    Alice fills a field with signs of sixty kilobytes: those who look are told of them as her purse allows. Bob's sign, as large as
+    she likes to make hers, they are told of at once. A pig of hers is seen at once too, and called what it is called when that has its
+    turn; and of signs that are gone by then nobody is told."""
+    a, b, c = srv.client(), srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob"), (c, "Carol")):
+        join(cl, name, view=2)
+        cl.send("player_loaded")
+        settle(cl)
+    make_op(srv, a, "Alice")
+    srv.console("op Bob")
+    srv.wait_log("Made Bob a server operator")
+    pass_ticks((a, b, c), lambda got: b.permission_level == 4)
+    NAME, OPTIONAL_TEXT = mc.DATA["kCustomName"], mc.SERIALIZER["kOptionalComponent"]
+    line = "".join(chr(0x4E00 + i % 50) for i in range(20000))
+
+    def of_hers() -> int:
+        """How many of Alice's signs Carol has been told of."""
+        return len({where for where, _, _ in c.block_entity_data if where[0] >= 0})
+
+    said = run_command(a, 'fill 0 -60 0 15 -60 15 oak_sign[rotation=8]{front_text:{messages:["%s","","",""]}}' % line)["said"]
+    assert said == [tr("commands.fill.success", 256)], said
+    run_command(b, 'setblock -3 -60 3 oak_sign{front_text:{messages:["%s","","",""]}}' % line)
+    collect(c)
+    his = [tag["front_text"]["messages"][0] for where, _, tag in c.block_entity_data if where == (-3, -60, 3)]
+    assert his == [line], [len(text) for text in his]
+    assert 0 < of_hers() < 256, of_hers()
+
+    # ---- entities: hers is there without its name, his with it.
+    for who, letter, x in ((a, "a", -4.5), (b, "b", -6.5)):
+        run_command(who, 'summon pig %s -60 8.5 {CustomName:"%s",NoAI:1b}' % (x, letter * 3000))
+    collect(c)
+    hers, his = (next(e for e in of_type(c, "kPig").values() if e.pos[0] == x) for x in (-4.5, -6.5))
+    assert his.data[NAME] == (OPTIONAL_TEXT, "b" * 3000), str(his.data)[:200]
+    assert NAME not in hers.data, str(hers.data)[:200]
+    assert of_hers() < 256, of_hers()
+
+    # ---- the field is cleared: no more is told of it, and what comes behind it has its turn.
+    run_command(a, "fill 0 -60 0 15 -60 15 air")
+    collect(c)
+    told = len(c.block_entity_data)
+    collect(c, ticks=8)
+    assert len(c.block_entity_data) == told, c.block_entity_data[told][0]
+    assert hers.data.get(NAME) == (OPTIONAL_TEXT, "a" * 3000), str(hers.data)[:200]
+    run_command(a, 'setblock 3 -60 3 oak_sign{front_text:{messages:["again","","",""]}}')
+    collect(c)
+    assert [tag["front_text"]["messages"][0] for where, _, tag in c.block_entity_data[told:]] == ["again"]
+
 
 # At vanilla's rate: what a client may have others told comes back by the tick.
 @test(tick_rate=20)
@@ -14278,6 +14369,47 @@ def what_one_client_has_others_told(srv: Server):
     told = raised(500, 300, rest=35)        # (two kilobytes)
     assert 10 <= told < 100, told
     assert raised(2000, 300) == 0           # (eight: he has it, and it is not copied again)
+    # One that comes into her hand and is raised in one tick he does not have yet: he is sent it in front of the word that she uses
+    # it, for his client takes what is used out of that hand as it knows it (LivingEntity.onSyncedDataUpdated).
+    value = varint(2001) + struct.pack(">f", 2.0) * 2001 + varint(0) + varint(0) + varint(0)
+    mark = len(b.entity_log)
+    a.send_together(("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kShield"], 1, {"kCustomModelData": value})), raise_it)
+    collect(a), collect(b)
+    FLAGS = mc.DATA["kLivingEntityFlags"]
+    log = [name for name, who, what in b.entity_log[mark:]
+           if who == alice and (name == "set_equipment" or (name == "set_entity_data" and FLAGS in what))]
+    assert log[:2] == ["set_equipment", "set_entity_data"], log
+    assert b.entities[alice].equipment[MAINHAND][2]["kCustomModelData"][0] == [2.0] * 2001
+    a.send(*lower_it)
+
+    # ---- what a command does is not counted, be it typed or on a sign that is clicked: two thousand panes break and all are heard.
+    # What is counted is that she clicks: of three thousand clicks in one loop a thousand and some are answered.
+    give(a, 36, 0, 0)
+    blocks, sign = "0 -55 0 9 -36 9", (8, -60, 12)
+
+    def broken(how) -> int:
+        run_command(a, f"fill {blocks} glass")
+        mark = len(a.level_events)
+        how()
+        collect(a)
+        return len([1 for kind, *_ in a.level_events[mark:] if kind == 2001])
+
+    assert broken(lambda: run_command(a, f"fill {blocks} air destroy")) == 2000
+
+    def a_sign_that_says(command: str) -> None:
+        run_command(a, "setblock %d %d %d air" % sign)
+        run_command(a, "setblock %d %d %d oak_sign[rotation=8]{allow_op_features:1b,front_text:{messages:["
+                       "{text:\"x\",click_event:{action:\"run_command\",command:\"%s\"}},\"\",\"\",\"\"]}}" % (*sign, command))
+
+    a_sign_that_says(f"fill {blocks} air destroy")
+    assert broken(lambda: click(a, sign, 2, seq=1)) == 2000
+    a_sign_that_says("playsound minecraft:block.note_block.harp master @a")
+    collect(a, ticks=35), collect(b)        # (what she has clicked before is forgiven)
+    before = len(b.sounds)
+    a.send_together(*[("use_item_on", varint(0) + mc.pack_block_pos(*sign) + varint(2) + struct.pack(">fff", 0.5, 0.5, 0.5) +
+                       b"\x00\x00" + varint(2 + i)) for i in range(3000)])
+    collect(a), collect(b)
+    assert 1000 <= len(b.sounds) - before < 2000, len(b.sounds) - before
 
 
 @test()
@@ -18989,6 +19121,16 @@ def heads_and_banners(srv: Server):
     until(a, lambda c: bool(a.sounds), ticks=10)
     assert a.sounds == [("minecraft:entity.pig.ambient", 2, (11.5, -60.5, 11.5), 3.0, 1.0)], a.sounds
     put((11, -61, 12), "air")
+    # (The name of a sound may be thousands of characters long: whoever is near enough is told it whole.)
+    long = "minecraft:" + "x" * 20000
+    run_command(a, 'setblock 11 -60 11 player_head{note_block_sound:"%s"}' % long)
+    a.sounds.clear()
+    put((11, -61, 12), "redstone_block")
+    until(a, lambda c: bool(a.sounds), ticks=10)
+    assert [s[0] for s in a.sounds] == [long], [len(s[0]) for s in a.sounds]
+    put((11, -61, 12), "air")
+    put(head, "air")
+    put(head, 'player_head{profile:{name:"Notch"},note_block_sound:"minecraft:entity.pig.ambient",custom_name:"Bob"}')
     put(head, "air destroy")
     until(a, lambda c: bool(items_of(a, "kPlayerHead")), ticks=10)
     stack = dropped("kPlayerHead")
@@ -22245,6 +22387,12 @@ def a_cow_is_milked(srv: Server):
     a.send("interact", mc.interact(cow.id))
     settle(a)
     assert cow.data[mc.DATA["kCustomName"]][1] == "Elsie", cow.data
+    # ...once: the same again is no other name, and those who see it are told nothing (SynchedEntityData.set).
+    mark = len(a.entity_log)
+    a.send("interact", mc.interact(cow.id))
+    settle(a)
+    again = [what for name, who, what in a.entity_log[mark:] if name == "set_entity_data" and who == cow.id]
+    assert not any(mc.DATA["kCustomName"] in what for what in again), again
     assert _entity_tag(a, "@e[name=Elsie,limit=1]", "PersistenceRequired") == "1b"
 
 
