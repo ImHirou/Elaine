@@ -16,6 +16,7 @@
 
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
+#include "temp_dir.hpp"
 #include "world/chunk_codec.hpp"
 #include "world/chunk_io.hpp"
 #include "world/dimension.hpp"
@@ -609,6 +610,19 @@ struct Lit {
     }
 };
 
+void expect_same_layers(const Chunk& a, const Chunk& b, u32 light_sections) {
+    for (u32 li = 0; li < light_sections; ++li)
+        for (const bool sky : {true, false}) {
+            const LightLayer &p = sky ? a.sky[li] : a.block[li], &q = sky ? b.sky[li] : b.block[li];
+            ASSERT_EQ(p.present(), q.present()) << (sky ? "sky" : "block") << " section " << li;
+            if (!p.present()) continue;
+            for (u32 i = 0; i < 4096; ++i)
+                ASSERT_EQ(p.get(i), q.get(i)) << (sky ? "sky" : "block") << " section " << li << " at " << (i & 15) << ", "
+                                              << (i >> 8) << ", " << (i >> 4 & 15);
+            ASSERT_EQ(p.vanilla_empty(), q.vanilla_empty()) << (sky ? "sky" : "block") << " section " << li;
+        }
+}
+
 // `alone`: how many of the chunks looked at came with light of their own.
 void expect_same_light(const Layout& layout, const std::vector<std::unique_ptr<LoadedChunk>>& made, u32 round, u32& alone) {
     const Lit plain(layout, made, false, std::mt19937(round)), own(layout, made, true, std::mt19937(round));
@@ -620,18 +634,8 @@ void expect_same_light(const Layout& layout, const std::vector<std::unique_ptr<L
             ASSERT_EQ(a.status, ChunkStatus::Lit);
             ASSERT_EQ(b.status, ChunkStatus::Lit);
             alone += b.lit_alone != 0;
-            for (u32 li = 0; li < layout.sections + 2; ++li)
-                for (const bool sky : {true, false}) {
-                    const LightLayer &p = sky ? a.sky[li] : a.block[li], &q = sky ? b.sky[li] : b.block[li];
-                    ASSERT_EQ(p.present(), q.present()) << (sky ? "sky" : "block") << " section " << li;
-                    if (!p.present()) continue;
-                    for (u32 i = 0; i < 4096; ++i)
-                        ASSERT_EQ(p.get(i), q.get(i))
-                            << "round " << round << ", chunk " << x << ", " << z << (b.lit_alone ? " with its own light" : "")
-                            << (sky ? ": sky" : ": block") << " section " << li << " at " << (i & 15) << ", " << (i >> 8) << ", "
-                            << (i >> 4 & 15);
-                    ASSERT_EQ(p.vanilla_empty(), q.vanilla_empty()) << (sky ? "sky" : "block") << " section " << li;
-                }
+            ASSERT_NO_FATAL_FAILURE(expect_same_layers(a, b, layout.sections + 2))
+                << "round " << round << ", chunk " << x << ", " << z << (b.lit_alone ? " with its own light" : "");
         }
 }
 
@@ -687,5 +691,114 @@ TEST(Light, TheLightOfTerrainIsTheSameEitherWay) {
         if (preset != 2) {
             EXPECT_EQ(own, 4u) << "round " << round;
         }
+    }
+}
+
+namespace {
+
+// Those blocks, and now and then a chunk without any: it stores light for the sake of the chunks beside it alone.
+class PatchyGenerator final : public ChunkGenerator {
+  public:
+    explicit PatchyGenerator(u32 seed) : blocks_(seed, false) {}
+    static bool bare(i32 x, i32 z) { return ((x * 5 + z * 3) % 7 + 7) % 7 == 0; }
+    void generate(Chunk& c, SectionAllocator& a) override {
+        if (!bare(c.x, c.z)) return blocks_.generate(c, a);
+        for (u32 si = 0; si < c.sections_count; ++si) c.sections[si].fill(a, kAir), c.biome[si] = 39;
+    }
+    i32 sea_level() const override { return 63; }
+    i32 spawn_height() const override { return 64; }
+    bool is_flat() const override { return false; }
+
+  private:
+    ScatterGenerator blocks_;
+};
+
+// The chunks within `r` of the middle are there with this, those around it from its file or made.
+void load_square(Dimension& dim, i32 r) {
+    for (i32 x = -r; x <= r; ++x)
+        for (i32 z = -r; z <= r; ++z)
+            if (!dim.find(x, z)) dim.request(x, z);
+    const usize all = static_cast<usize>(2 * r + 1) * static_cast<usize>(2 * r + 1);
+    for (u64 tick = 0; dim.chunk_count() < all && tick < 100000; ++tick) dim.pump(tick);
+    ASSERT_EQ(dim.chunk_count(), all);
+    dim.ready().clear();
+    dim.update_light();
+    dim.end_tick();
+}
+
+// The ring of a square of `r` has the light it was made with, or none; what is within is lit.
+void expect_unlit_ring(const Dimension& dim, i32 r) {
+    for (i32 x = -r; x <= r; ++x)
+        for (i32 z = -r; z <= r; ++z) {
+            const Chunk& c = *dim.find(x, z);
+            const bool ring = std::max(std::abs(x), std::abs(z)) == r;
+            ASSERT_EQ(c.status, ring ? ChunkStatus::LightReady : ChunkStatus::Lit) << x << ", " << z;
+            if (!ring) continue;
+            ASSERT_FALSE(c.loaded_lit) << x << ", " << z;
+            ASSERT_EQ(c.lit_alone == 0, PatchyGenerator::bare(x, z)) << x << ", " << z;
+        }
+}
+
+void expect_same_light(Dimension& a, Dimension& b, i32 r) {
+    for (i32 x = -r; x <= r; ++x)
+        for (i32 z = -r; z <= r; ++z) {
+            const Chunk &p = *a.find(x, z), &q = *b.find(x, z);
+            ASSERT_EQ(p.status, ChunkStatus::Lit);
+            ASSERT_EQ(q.status, ChunkStatus::Lit);
+            ASSERT_NO_FATAL_FAILURE(expect_same_layers(p, q, a.layout().sections + 2)) << "chunk " << x << ", " << z;
+        }
+}
+
+constexpr u32 kType = proto::reg::dimension_type::kOverworld;
+
+}  // namespace
+
+// The chunks at the edge of what is loaded are not lit, and are saved so. Read again they have the light they had by themselves;
+// and the lit ones beside them, which are not lit again, give them of their light and take of theirs all the same.
+TEST(Light, AChunkThatWasSavedUnlitMeetsThoseThatWereSavedLit) {
+    PatchyGenerator gen(20261222);
+    Dimension at_once(kType, "minecraft:overworld", gen, proto::kNoCompression);
+    ASSERT_NO_FATAL_FAILURE(load_square(at_once, 4));
+    TempDir dir;
+    {
+        Dimension dim(kType, "minecraft:overworld", gen, proto::kNoCompression, nullptr, dir.path);
+        ASSERT_NO_FATAL_FAILURE(load_square(dim, 2));
+        ASSERT_NO_FATAL_FAILURE(expect_unlit_ring(dim, 2));
+        std::vector<Chunk*> all;
+        dim.for_each([&](Chunk& c) { all.push_back(&c); });
+        for (Chunk* c : all) dim.save(*c, {});
+    }
+    Dimension dim(kType, "minecraft:overworld", gen, proto::kNoCompression, nullptr, dir.path);
+    ASSERT_NO_FATAL_FAILURE(load_square(dim, 2));
+    ASSERT_NO_FATAL_FAILURE(expect_unlit_ring(dim, 2));
+    EXPECT_TRUE(dim.find(1, 0)->loaded_lit);
+    ASSERT_NO_FATAL_FAILURE(load_square(dim, 4));
+    ASSERT_NO_FATAL_FAILURE(expect_same_light(dim, at_once, 3));
+}
+
+// One leaves the world when it has the light it came with and has met no more than the lit ones on one side of it, or nobody;
+// it comes back with its own, from the file or made again, and what it had been given is given to it once more.
+TEST(Light, AChunkThatLeavesBeforeItIsLitMeetsAllOfThemWhenItIsBack) {
+    PatchyGenerator gen(20261223);
+    Dimension at_once(kType, "minecraft:overworld", gen, proto::kNoCompression);
+    ASSERT_NO_FATAL_FAILURE(load_square(at_once, 4));
+    for (const bool saved : {false, true}) {
+        TempDir dir;
+        Dimension dim(kType, "minecraft:overworld", gen, proto::kNoCompression, nullptr, saved ? dir.path : std::string());
+        ASSERT_NO_FATAL_FAILURE(load_square(dim, 2));
+        ASSERT_NO_FATAL_FAILURE(expect_unlit_ring(dim, 2));
+        // (Corners, sides, two beside each other, and one without a block in it.)
+        for (const auto& [x, z] : {std::pair{2, 2}, {-2, 2}, {2, 0}, {2, -1}, {0, -2}, {1, -2}, {-2, -1}}) {
+            Chunk& c = *dim.find(x, z);
+            if (saved) dim.save(c, {});
+            dim.unload(c);
+        }
+        dim.stopped().clear();
+        dim.update_light();
+        dim.end_tick();
+        ASSERT_NO_FATAL_FAILURE(load_square(dim, 2));
+        ASSERT_NO_FATAL_FAILURE(expect_unlit_ring(dim, 2));
+        ASSERT_NO_FATAL_FAILURE(load_square(dim, 4));
+        ASSERT_NO_FATAL_FAILURE(expect_same_light(dim, at_once, 3)) << (saved ? "saved" : "made again");
     }
 }

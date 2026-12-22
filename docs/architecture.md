@@ -3652,13 +3652,14 @@ brighter than the other by more than the level a step costs, it shines into it, 
 the bottom of the section above, and passes that on as light first crosses into the next chunk
 (`SkyLightEngine.propagateFromEmptySections`): what comes of it hangs on which chunk was lit first. Only a chunk with a
 gap between its sections has such a thing - an island of the end - and one of those is lit as it always was
-(`Chunk::lit_alone` is nought). A chunk without gaps beside one of them is told what the empty sections show
-(`sky_meet_empty_sections`), which in vanilla it would have been when it was dark.
+(`Chunk::lit_alone` is nought). To a chunk without gaps beside one of them the empty sections say nothing: both store
+light in every section up to its highest block, for the sake of its blocks, and what it stores over that is open sky.
 
 A chunk that has its own light and has not met the light around it - the edge of what is loaded - is saved
-without any: it is made again with the chunk. Held to the engine's way in worlds of stairs, slabs, lamps and islands
-drawn at random and in real terrain of all three dimensions, chunks arriving in any order
-(`tests/unit/light_test.cpp`).
+without any: it is made again with the chunk, and those beside it, lit when they were saved or never gone, meet it
+when it is lit. Held to the engine's way in worlds of stairs, slabs, lamps and islands
+drawn at random and in real terrain of all three dimensions, chunks arriving in any order; and to a world
+that was never saved, where chunks went and came back unlit (`tests/unit/light_test.cpp`).
 
 ### Light, across leaving and coming back
 
