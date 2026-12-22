@@ -367,7 +367,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                     struck.emplace_back(ents_.handle(row), h.damage);
                 continue;
             }
-            if (!living(row) || out_of_sections(row, area)) continue;
+            if (row < np || !living(row) || out_of_sections(row, area)) continue;  // (players: above)
             // ArmorStand.ignoreExplosion: "explosion.shouldAffectBlocklikeEntities() ? isInvisible() : true"
             if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&
                 (!blocklike || ((ents_.shared_flags[row] >> entity::shared_flag::kInvisible) & 1)))

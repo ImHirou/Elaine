@@ -22747,7 +22747,7 @@ def who_is_another_player_is_told_the_map_in_the_frame_again(srv: Server):
     for cl, name in ((a, "Alice"), (b, "Bob")):
         join(cl, name)
         cl.send("player_loaded")
-        cl.ignore.add("block_changed_ack")
+        cl.ignore |= {"block_changed_ack", "player_info_remove"}
     beat(a, b)
     make_op(srv, a, "Alice")
     give(a, 36, I["kMap"])
