@@ -163,7 +163,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("kill @e[tag=carts]")
         for kind in ("item", *(k for k in ("minecart", "chest_minecart", "hopper_minecart", "furnace_minecart", "tnt_minecart",
                                            "command_block_minecart"))):    # (what B and a dispenser put down has no tag)
-            lock.console(f"execute at {name_b} run kill @e[type={kind},distance=..64]")
+            lock.console(f"kill @e[type={kind},x={home[0]},y={home[1]},z={home[2]},distance=..64]")
 
     def over(*then) -> None:
         """The end of a part: nothing of it is left."""

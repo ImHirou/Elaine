@@ -290,15 +290,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # ------------------------------------------------------------------ jockeys
     if wanted("jockeys"):
         clear()
-        for i in range(40):
-            cmd(f'summon armor_stand {9.5 + i % 8} -60 {9.5 + i // 8} {{Marker:1b,Tags:["mt"]}}')
-        lock.sync()
         carried = {"zombified_piglin": 0, "strider": 0}
         facts: dict[str, list] = {}
         striders = 0
         for _ in range(12):
             mark = len(a.log)
-            cmd("execute at @e[type=armor_stand,tag=mt] run summon strider ~ ~ ~")
+            for i in range(40):
+                cmd(f"summon strider {9.5 + i % 8} -60 {9.5 + i // 8}")
             lock.sync()
             rest(3)
             types = dict(shown(mark))

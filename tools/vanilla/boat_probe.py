@@ -158,7 +158,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     def clear() -> None:
         lock.console("kill @e[tag=boats]")
         for kind in ("item", "oak_boat", "bamboo_raft"):        # (what B put down has no tag)
-            lock.console(f"execute at {name_b} run kill @e[type={kind},distance=..64]")
+            lock.console(f"kill @e[type={kind},x={home[0]},y={home[1]},z={home[2]},distance=..64]")
 
     def over(what: str, *then) -> None:
         """The end of a part: nothing of it is left, and what died is gone."""

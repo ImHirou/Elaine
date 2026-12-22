@@ -8686,7 +8686,7 @@ def disk_of(x: float, y: int, z: float, radius: int) -> set:
             if (bx + 0.5 - x) ** 2 + (bz + 0.5 - z) ** 2 < radius * radius}
 
 
-FEET = 8     # the inventory menu's slot of what is worn at the feet
+WORN_FEET = 8     # the inventory menu's slot of what is worn at the feet
 
 
 @test()
@@ -8710,7 +8710,7 @@ def a_frost_walker_walks_on_ice(srv: Server):
 
     left = pool - spared
     assert goes(8.5, -60.0, 8.5) == {}
-    give_stack(a, FEET, "kDiamondBoots", enchantments(frost_walker=2))
+    give_stack(a, WORN_FEET, "kDiamondBoots", enchantments(frost_walker=2))
     want = disk_of(8.5, -61, 8.5, 4) & left
     assert len(want) == 34 and collect(a, 4) == {pos: ice for pos in want}
     left -= want
@@ -8728,7 +8728,7 @@ def a_frost_walker_walks_on_ice(srv: Server):
     change_mode(a, "gamemode creative")
     collect(a)
     a.send("player_abilities", b"\x00")
-    give_stack(a, FEET, "kDiamondBoots", {})
+    give_stack(a, WORN_FEET, "kDiamondBoots", {})
     collect(a)
     assert goes(8.5, -60.0, 4.5) == {}
     # A zombie that comes down beside water: three blocks, of the first level.
@@ -8763,7 +8763,7 @@ def soul_speed_comes_and_goes(srv: Server):
         collect(a, 4)
         return has()
 
-    give_stack(a, FEET, "kDiamondBoots", enchantments(soul_speed=3))
+    give_stack(a, WORN_FEET, "kDiamondBoots", enchantments(soul_speed=3))
     collect(a, 4)
     assert not has(), "it stands on grass"
     assert goes(6.5) and goes(5.5)
@@ -8772,10 +8772,10 @@ def soul_speed_comes_and_goes(srv: Server):
     assert not goes(9.5, -59.0, ground=False) and not goes(6.5, -59.0, ground=False), "it does not come in the air"
     assert goes(6.5)
     # Off, and put on again where it stands; the same boots with less of it.
-    give_stack(a, FEET, "kDiamondBoots", {})
+    give_stack(a, WORN_FEET, "kDiamondBoots", {})
     collect(a, 4)
     assert not has()
-    give_stack(a, FEET, "kDiamondBoots", enchantments(soul_speed=3))
+    give_stack(a, WORN_FEET, "kDiamondBoots", enchantments(soul_speed=3))
     collect(a, 4)
     assert has()
     # Who flies has none of it from the next block on, who watches at once - and has it again behind that.
@@ -8796,7 +8796,7 @@ def soul_speed_comes_and_goes(srv: Server):
             a.go(x[i % 2], -60.0, 8.5)
             collect(a, 1)
         collect(a, 4)
-        return server_menu(a)[FEET][2].get("kDamage", 0)
+        return server_menu(a)[WORN_FEET][2].get("kDamage", 0)
 
     assert goes(4.5)
     goes(9.5)
@@ -15625,11 +15625,15 @@ def a_rod_is_cast_and_drawn_in(srv: Server):
     settle(b, a)
     assert worn() == 2
     # ...more than 32 blocks off - it hangs 1.62 over its player's feet, and is put thirty higher -,
+    def higher(by: int) -> None:
+        x, y, z = hook().pos
+        run_command(a, f"tp @e[type=fishing_bobber] {x} {y + by} {z}")
+
     press()
-    run_command(a, "execute as @e[type=fishing_bobber] at @s run tp @s ~ ~30 ~")
+    higher(30)
     step_game(a, 1)
     assert hook() is not None
-    run_command(a, "execute as @e[type=fishing_bobber] at @s run tp @s ~ ~1 ~")
+    higher(1)
     goes("it is too far off")
     # ...a player who only watches,
     press()
