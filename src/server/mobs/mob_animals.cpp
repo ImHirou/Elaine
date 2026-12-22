@@ -17,9 +17,10 @@
 //
 // What an animal keeps of its own - Animal.inLove, Chicken.eggTime - is behind its mind (goals.hpp: AnimalOwn,
 // ChickenOwn), and a count that goes down a tick at a time is kept as the pass over the entities in which it
-// is over: nothing is counted for an animal that only stands. (Vanilla counts where an entity ticks; here one in
-// a chunk that is loaded and does not tick is counted all the same, as a baby that grows up is.) What is shown
-// of it - a variant, a sheep's wool - is the entity's (entity::Cold), and goes with it to whoever sees it.
+// is over: nothing is counted for an animal that only stands. (Vanilla counts where an entity ticks: in a chunk
+// that is loaded and does not tick that pass goes along by one with each that goes by - passed_by -, as a baby's
+// does.) What is shown of it - a variant, a sheep's wool - is the entity's (entity::Cold), and goes with it to
+// whoever sees it.
 //
 // What is NOT here:
 //   * a brown mooshroom that is fed a flower (its stew is a plain one), lightning (a mooshroom's colour, a pig
@@ -370,7 +371,7 @@ void Game::set_egg_time(u32 row, i32 ticks) {
     c.egg_time = ticks;
     c.egg_at = kNever;
     if (cold && cold->age < 0) return;  // (a young one: counted from the tick it is grown - age_changed)
-    c.egg_at = next_pass() + static_cast<u64>(std::max(ticks, 1)) - 1;
+    c.egg_at = c.entered = next_pass() + static_cast<u64>(std::max(ticks, 1)) - 1;
     laying_.push_back({c.egg_at, ents_.handle(row)});
     std::push_heap(laying_.begin(), laying_.end(), [](const Due& a, const Due& b) { return a.at > b.at; });
 }
@@ -412,8 +413,17 @@ void Game::lay_eggs_due() {
         u32 row = ents_.resolve(due.who);
         if (row == kNone) continue;
         ai::Mind* m = mind_of(ents_.slot[row]);
-        if (!m || !is_a(*m, mobs::kClassChicken) || own<ChickenOwn>(*m, mobs::kClassChicken).egg_at != due.at) continue;
-        if (dead_or_dying(row)) continue;  // "isAlive()"
+        if (!m || !is_a(*m, mobs::kClassChicken)) continue;
+        ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
+        if (c.egg_at == kNever || c.entered != due.at) continue;  // (young again, or counted anew since)
+        if (dead_or_dying(row)) continue;                         // "isAlive()"
+        // It has waited where its chunk did not tick, or waits there now (passed_by): not yet.
+        if (c.egg_at > entity_tick_ || !ticks_where_it_is(row)) {
+            c.entered = std::max(c.egg_at, entity_tick_ + 1);
+            laying_.push_back({c.entered, due.who});
+            std::push_heap(laying_.begin(), laying_.end(), later);
+            continue;
+        }
         const u32 slot = ents_.slot[row];
         const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
         loot::Drop drops[loot::kMaxDrops];
@@ -436,6 +446,29 @@ void Game::lay_eggs_due() {
         }
         set_egg_time(row, static_cast<i32>(random_int(6000)) + 6000);
     }
+}
+
+// ---------------------------------------------------------------------------- where a chunk does not tick
+
+// "chunkSource.chunkMap.getDistanceManager().inEntityTickingRange(entity.chunkPosition().pack())", as the pass over the
+// entities asks it (tick_entities) - for what is counted apart from its turn in that pass.
+bool Game::ticks_where_it_is(u32 row) const {
+    const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
+    return chunk != nullptr && chunk->ticking;
+}
+
+// What is passed by where its chunk does not tick: ServerLevel.tick leaves it before commonTick, and nothing of it counts -
+// not its ticks, nor what its classes' aiStep counts down (AgeableMob.age, Animal.inLove, Chicken.eggTime). What is kept as
+// the pass it comes to something in is a pass further off for it. (Whatever is a count goes down in a tick, and waits by
+// itself; a time of the world's - an anger's end, a camel's pose - goes on, as in vanilla.)
+void Game::passed_by(u32 slot, u32 row) {
+    ++movers_[slot].born;
+    if (const entity::Cold* c = ents_.cold(row); c && c->grows_at != entity::kNotGrowing) ++ents_.make_cold(row).grows_at;
+    ai::Mind* m = mind_of(slot);
+    if (!m) return;
+    if (m->bits & ai::kInLove) ++own<AnimalOwn>(*m, mobs::kClassAnimal).love_until;
+    if (is_a(*m, mobs::kClassChicken))
+        if (ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken); c.egg_at != kNever) ++c.egg_at;
 }
 
 // AgeableMob.aiStep, of what it counts tick by tick for forty ticks at a time (the mind's kOwnStep says there is

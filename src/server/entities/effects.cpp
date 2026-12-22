@@ -78,11 +78,19 @@ bool applies_this_tick(u32 kind, i32 tick_count, u32 amplifier) {
 // LivingEntity.canBeAffected, and the two that answer every addEffect with no.
 bool Game::can_be_affected(u32 row, u32 effect) const { return living(row) && !((fx::kImmune[ents_.type[row]] >> effect) & 1); }
 
-// Entity.tickCount as an effect that lasts for ever counts by it.
+// Entity.tickCount: how many ticks it has had. Entity.commonTick counts one as the first thing of it, behind checkDespawn
+// and the question whether its chunk ticks: so it is nought until its first tick begins, and has that tick in it from then
+// on - and whoever asks between two of its ticks, or in a pass that has not come to it, is told the last one's number. (A
+// player's is counted where it ticks, in a game that stands too: Player::ticks. What nothing moves here has no place among
+// those that tick: its turn is as a pass begins - tick_untickable_vitals, tick_untickable_effects.)
 i32 Game::tick_count(u32 row) const {
     if (row < players_.size()) return static_cast<i32>(players_[row].ticks);
     const u32 slot = ents_.slot[row];
-    return slot < movers_.size() ? static_cast<i32>(entity_tick_ - movers_[slot].born + 1) : 0;
+    if (slot >= movers_.size()) return 0;
+    if (entities_ticked_ && (movers_[slot].order == kNone || movers_[slot].order < ticked_))
+        return static_cast<i32>(tick_count_in_turn(slot));
+    // (What was made in this pass has its first tick in the next.)
+    return entity_tick_ > movers_[slot].born ? static_cast<i32>(entity_tick_ - movers_[slot].born) : 0;
 }
 
 void Game::effects_dirty(u32 row) { effects_dirty_.push_back(ents_.handle(row)); }
@@ -391,6 +399,11 @@ void Game::tick_untickable_effects() {
     for (const entity::Handle h : now) {
         u32 row = ents_.resolve(h);
         if (row == kNone || !ents_.effects.any(ents_.slot[row])) continue;
+        if (UNLIKELY(!ticks_where_it_is(row))) {  // (it waits there, as everything does: passed_by)
+            ++movers_[ents_.slot[row]].born;
+            effects_pending_.push_back(h);
+            continue;
+        }
         if (!tick_effects(row)) continue;
         row = ents_.resolve(h);
         if (row != kNone && ents_.effects.any(ents_.slot[row])) effects_pending_.push_back(h);

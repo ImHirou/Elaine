@@ -523,10 +523,10 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const i32 time_in_overworld = t.time_in_overworld;
     const bool cannot_be_hunted = t.cannot_be_hunted;
     // Who hurt it (LivingEntity.lastHurtByMob), if that is here - found by its UUID, a player first - and since when,
-    // in its own ticks: of which it has had none (Entity.tickCount is nought as it is read).
+    // in its own ticks ("tickCount - input.getIntOr(...)": of which one that is read has had none).
     if (entity_type::kInfo[ents_.type[row]].living && slot < movers_.size()) {
         entity::Vitals& v = movers_[slot].vitals;
-        v.by_mob_tick = tick_count(row) - 1 - t.hurt_by_ticks;
+        v.by_mob_tick = static_cast<i32>(static_cast<u32>(tick_count(row)) - static_cast<u32>(t.hurt_by_ticks));  // (any int)
         if (t.has_hurt_by)
             for (u32 other = 0; other < ents_.size(); ++other)
                 if (ents_.uuid[other] == t.hurt_by && other != row && living(other)) {

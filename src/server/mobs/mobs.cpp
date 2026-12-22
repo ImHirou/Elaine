@@ -330,7 +330,7 @@ void Game::think(MobTick& t) {
     ++m.no_action_time;
     // The two selectors, targets first: on the mob's even ticks - by its id - and on its first they look
     // (GoalSelector.tick), on the others only the goals that ask for every tick are ticked.
-    const u64 tick_count = entity_tick_ - movers_[t.slot].born + 1;
+    const u64 tick_count = tick_count_in_turn(t.slot);
     const bool looks = ((tick_count + static_cast<u64>(t.slot + 1)) & 1) == 0 || tick_count <= 1;
     const Layout& lay = layout();
     const u64 target_before = m.target;

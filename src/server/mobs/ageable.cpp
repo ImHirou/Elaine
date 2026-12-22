@@ -9,8 +9,9 @@
 // An age is a tick: the pass over the entities in which it is nought (entity::Cold::grows_at), and how far from
 // nought it is now is counted from there - a thousand chicks cost a tick nothing until one of them grows, and
 // neither do the two that were bred and are not to be again for five minutes (an age above nought).
-// (Vanilla counts a tick of every one, and only where it ticks: here one in a chunk that is loaded and does not
-// tick grows up all the same.)
+// Vanilla counts a tick of every one, and only where it ticks. So in a chunk that is loaded and does not tick that
+// pass goes along by one with each that goes by (Game::passed_by; of what the passes do not come by, ages_apart_wait), and
+// who is due while it waits there is looked at again with the next (grow_up_due).
 //
 // What is NOT here: a baby of any other kind (its size is another body to the physics, which moves the others:
 // a tag that asks for one is refused), what a small one sounds like where its kind has other sounds for it (a
@@ -22,6 +23,7 @@
 #include "server/mobs/goals.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
@@ -29,6 +31,7 @@ namespace server {
 using namespace proto;
 namespace entity_type = proto::gen::entity_type;
 namespace ed = proto::gen::entity_data;
+namespace gp = proto::gen::physics;
 
 namespace {
 
@@ -123,6 +126,12 @@ void Game::set_age(u32 row, i32 age) {
     } else if (age > 0) {
         c.grows_at = first + static_cast<u64>(age);
     }
+    // (What has a mind is come by in every pass, at rest too, and waits as the pass finds it: passed_by.)
+    if (const u32 slot = ents_.slot[row];
+        UNLIKELY(!mind_of(slot)) && c.grows_at != entity::kNotGrowing && slot < movers_.size() && !movers_[slot].ages_apart) {
+        movers_[slot].ages_apart = true;
+        ages_apart_.push_back(ents_.handle(row));
+    }
     if (was == (age < 0)) return;
     ents_.dirty[row] |= 1u << ed::ageable_mob::kBaby;
     if (was) grown(row, before);
@@ -165,6 +174,28 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
     if (age_of(row) == 0) set_age(row, ents_.make_cold(row).forced_age);
 }
 
+// The ages that count and that no pass comes by: of what nothing moves (a turtle, a happy ghast), and of what rests and
+// has no mind (a horse a tag gave one). They wait like the others' where their chunk does not tick. Few, nearly always
+// none: who thinks is not among them, nor is anybody whose age is nought.
+void Game::ages_apart_wait() {
+    usize kept = 0;
+    for (usize i = 0; i < ages_apart_.size(); ++i) {
+        const entity::Handle who = ages_apart_[i];
+        const u32 row = ents_.resolve(who);
+        if (row == kNone) continue;
+        const u32 slot = ents_.slot[row];
+        const entity::Cold* c = ents_.cold(row);
+        if (!c || c->grows_at == entity::kNotGrowing || c->grows_at < entity_tick_) {  // (it is over)
+            movers_[slot].ages_apart = false;
+            continue;
+        }
+        if ((movers_[slot].kind == gp::kMoverNone || movers_[slot].asleep) && UNLIKELY(!ticks_where_it_is(row)))
+            ++ents_.make_cold(row).grows_at;
+        ages_apart_[kept++] = who;
+    }
+    ages_apart_.resize(kept);
+}
+
 // The babies whose time has come, as a pass over the entities begins: grown (AgeableMob.aiStep: "setAge(age + 1)"
 // reaching nought), each as large as its kind is - and moved to where that fits, if it does not where it is
 // (Entity.refreshDimensions: fudgePositionAfterSizeChange).
@@ -177,8 +208,15 @@ void Game::grow_up_due() {
         const u32 row = ents_.resolve(due.who);
         if (row == kNone) continue;
         const entity::Cold* had = ents_.cold(row);
-        // (Set again since, or gone; "if (isAlive())".)
-        if (!had || had->age >= 0 || had->grows_at != due.at || dead_or_dying(row)) continue;
+        // (Grown since, or held back; "if (isAlive())".)
+        if (!had || had->age >= 0 || had->grows_at == entity::kNotGrowing || dead_or_dying(row)) continue;
+        // Later than it was entered with - it has waited, or its age was set again - or waiting now: not yet. (Set again
+        // it was entered again: then there are two of it, until it is grown.)
+        if (had->grows_at > entity_tick_ || !ticks_where_it_is(row)) {
+            growing_.push_back({std::max(had->grows_at, entity_tick_ + 1), due.who});
+            std::push_heap(growing_.begin(), growing_.end(), later);
+            continue;
+        }
         set_age(row, 0);
     }
 }

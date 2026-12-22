@@ -211,7 +211,9 @@ struct Cold {
     // AgeableMob: its age as a tag said it - of one that is growing up (grows_at is a tick) below nought, and how
     // far below is counted from that tick (Game::age_of).
     i32 age = 0, forced_age = 0;
-    u64 grows_at = kNotGrowing;  // the pass over the entities in which a baby is grown; kNotGrowing: it does not age
+    // The pass over the entities in which a baby is grown - later by those that went by where its chunk did not tick
+    // (Game::passed_by); kNotGrowing: it does not age.
+    u64 grows_at = kNotGrowing;
     // What a farm animal is one of, as its id and one - 0: what its kind is made as. `variant`: a cow's, a pig's, a
     // chicken's of their registries (DATA_VARIANT_ID), a mooshroom's (MushroomCow.Variant: DATA_TYPE); `sound`: the
     // sound variant of the three (DATA_SOUND_VARIANT_ID). `wool`: Sheep.DATA_WOOL_ID as it is - a DyeColor in the

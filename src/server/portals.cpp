@@ -530,7 +530,9 @@ void Game::handle_portals(bool players) {
             continue;
         }
         // (A player that a command has just sent on is out of this level: its next tick is the other one's.)
-        if ((row < players_.size()) != players || (players && (dirty_[row] & kLeaving))) {
+        // Nor does anything of what is no player count where its chunk does not tick: it has no tick there (passed_by).
+        if ((row < players_.size()) != players || (players && (dirty_[row] & kLeaving)) ||
+            (!players && UNLIKELY(!ticks_where_it_is(row)))) {
             ++i;
             continue;
         }

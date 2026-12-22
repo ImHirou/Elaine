@@ -7788,6 +7788,49 @@ def a_mob_waits_for_its_chunk(srv: Server):
     assert _entity_tag(a, "@e[type=cow,limit=1]", "Health") == "2.0f"
 
 
+@test()
+def an_age_waits_for_its_chunk(srv: Server):
+    """Nothing of a mob counts in a chunk that does not tick, for its aiStep is not run there: not how young it is, nor
+    how long ago it was bred (AgeableMob.age), not its love (Animal.inLove), not a hen's next egg (Chicken.eggTime) - and
+    not the age of what is moved by nothing here, a turtle. Where the chunk ticks each goes on from where it stood, a tick
+    a tick: the egg is there with its twentieth, the turtle grown with its twenty-fifth, the calf with its thirtieth."""
+    a = wet_start(srv)
+    BABY, YES, NO = mc.AGEABLE_DATA["kBaby"], (mc.SERIALIZER["kBoolean"], True), (mc.SERIALIZER["kBoolean"], False)
+    # (Five chunks off, as above, three blocks apart: nobody else is in love, and none has a speed to go to another by.)
+    counts = {"calf": ("cow", "Age", -30), "bred": ("cow", "Age", 50), "loves": ("cow", "InLove", 45),
+              "hen": ("chicken", "EggLayTime", 20), "turtle": ("turtle", "Age", -25)}
+    for i, (tag, (kind, key, value)) in enumerate(counts.items()):
+        run_command(a, f'summon {kind} {82.5 + 3 * i} -60 8.5 {{{NO_SPEED},{key}:{value},Tags:["{tag}"]}}')
+
+    def told() -> dict:
+        return {tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", key)) for tag, (_, key, _) in counts.items()}
+
+    first = {tag: value for tag, (_, _, value) in counts.items()}
+    assert told() == first, told()
+    step_game(a, 40)
+    assert told() == first and not of_type(a, "kCow"), told()
+
+    run_command(a, "tp @s 72.5 -60 8.5")
+    until(a, lambda _: len(of_type(a, "kCow")) == 3 and of_type(a, "kChicken") and of_type(a, "kTurtle"), ticks=1000)
+    (turtle,), (calf,) = of_type(a, "kTurtle").values(), [e for e in of_type(a, "kCow").values() if e.data.get(BABY) == YES]
+    assert turtle.data[BABY] == YES, turtle.data
+    step_game(a, 19)
+    assert told() == {"calf": -11, "bred": 31, "loves": 26, "hen": 1, "turtle": -6}, told()
+    assert not of_type(a, "kItem")
+    step_game(a, 1)
+    (egg,) = of_type(a, "kItem").values()
+    assert egg.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kEgg"], 1), egg.data
+    step_game(a, 4)
+    assert turtle.data[BABY] == YES and told()["turtle"] == -1, told()
+    step_game(a, 1)
+    assert turtle.data[BABY] == NO and told()["turtle"] == 0, told()
+    step_game(a, 4)
+    assert calf.data[BABY] == YES and told()["calf"] == -1, told()
+    step_game(a, 1)
+    now = told()
+    assert calf.data[BABY] == NO and (now["calf"], now["bred"], now["loves"]) == (0, 20, 15), now
+
+
 # ----------------------------------------------------------------------------- commands
 
 def run_command(c: Client, line: str, ticks: int = 3) -> dict:
@@ -24066,6 +24109,79 @@ def a_polar_bear_minds_its_cubs(srv: Server):
     step_game(a, 2)
     for tag in ("t", "u"):
         assert _entity_tag(a, f"@e[tag={tag},limit=1]", "anger_end_time") == "-1L" and angry_at(tag) is None, tag
+
+
+@test()
+def a_mob_remembers_who_hurt_it_for_a_hundred_ticks(srv: Server):
+    """Who hurt a mob is remembered with the mob's own count of its ticks (LivingEntity.setLastHurtByMob: tickCount), and an
+    iron golem goes for who did (HurtByTargetGoal) - as soon as that may be attacked: Alice may not while she is creative. It
+    does a hundred ticks behind the hit, and not a hundred and one behind it (LivingEntity.baseTick: "> 100"). One that is hit
+    before its first tick lets it be, however long it knows of it: it is hit at nought, which is what the goal begins with
+    (timestamp). What a tag of it says is how many ticks ago it was: none, before the next."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    one = "@e[tag=g,limit=1]"
+
+    def golem():
+        return _mob(a, "kIronGolem", f'summon iron_golem {x + 5} {y} {z} {{{NO_SPEED},OnGround:1b,Tags:["g"]}}')
+
+    def hit() -> None:
+        assert said_one(a, f"damage {one} 1 minecraft:player_attack by @s")["translate"] == "commands.damage.success"
+        assert _entity_tag(a, one, "ticks_since_last_hurt_by_mob") == "0"
+
+    def gone() -> None:
+        change_mode(a, "gamemode creative")
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+
+    def goes(ticks: int) -> bool:
+        """A golem is hit, and Alice may be attacked so many ticks later: whether it goes for her, for the look it has in the
+        next tick or ever. (A selector looks where the mob's tick and its id are even together: GoalSelector.tick. An attack
+        asks for a target once in twenty ticks.)"""
+        its = golem()
+        step_game(a, 2 + (ticks + 1 + its.id) % 2)
+        hit()
+        step_game(a, ticks)
+        change_mode(a, "gamemode survival")
+        step_game(a, 25)
+        after = "MeleeAttackGoal" in _running(a, its)
+        gone()
+        return after
+
+    assert goes(99), "forgotten a tick too soon"
+    assert not goes(100), "remembered a tick too long"
+
+    its = golem()
+    hit()
+    change_mode(a, "gamemode survival")
+    for _ in range(4):
+        step_game(a, 10)
+        assert "MeleeAttackGoal" not in _running(a, its), "it goes for who hit it before its first tick"
+    assert _entity_tag(a, one, "ticks_since_last_hurt_by_mob") == "40"
+    hit()
+    step_game(a, 25)
+    assert "MeleeAttackGoal" in _running(a, its), _running(a, its)
+    gone()
+
+
+@test()
+def a_shulker_that_is_sent_elsewhere_is_as_open_as_it_was(srv: Server):
+    """A shulker that comes to be in another block is shut (Shulker.setPos) - but to one that is sent there it is the block
+    it is in already, as that asks (Entity.teleportSetPosition: setPosRaw, then reapplyPosition): it stays as open as it was.
+    It is shut where the floor nearest to the place it is sent to is the next block's, over it - unless it has had no tick
+    yet (its tickCount is nought)."""
+    a = wet_start(srv)
+    one = "@e[tag=s,limit=1]"
+    run_command(a, 'summon shulker 11.5 -60 8.5 {NoAI:1b,Peek:100b,Tags:["s"]}')
+
+    def sent(to: str) -> tuple:
+        assert said_one(a, f"tp {one} {to}")["translate"] == "commands.teleport.success.location.single"
+        return _entity_tag(a, one, "Pos"), _entity_tag(a, one, "Peek")
+
+    assert (got := sent("12.5 -59.5 8.5")) == ("[12.5d, -59.0d, 8.5d]", "100b"), got
+    step_game(a, 1)
+    assert (got := sent("14.2 -57.6 10.9")) == ("[14.5d, -58.0d, 10.5d]", "100b"), got
+    assert (got := sent("12.5 -58.5 8.5")) == ("[12.5d, -58.0d, 8.5d]", "0b"), got
 
 
 @test()

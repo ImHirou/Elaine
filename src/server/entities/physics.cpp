@@ -65,7 +65,7 @@ void Game::start_ticking(u32 slot, u8 mover) {
     Mover& mv = movers_[slot];
     mv = {};
     mv.kind = mover;
-    mv.born = entity_tick_;
+    mv.born = next_pass();
     mv.order = static_cast<u32>(tick_order_.size());
     tick_order_.push_back(slot);
     // Entity.fireImmune: its type's - and, of an item, its stack's (ItemEntity.fireImmune).
@@ -151,8 +151,10 @@ void Game::stop_ticking(u32 slot) {
 void Game::tick_entities() {
     const u32 n = static_cast<u32>(tick_order_.size());  // what is created during the pass ticks from the next one on
     entities_ticked_ = true;
+    ticked_ = 0;
     if (UNLIKELY(turned_peaceful_)) take_monsters();
     if (UNLIKELY(!growing_.empty())) grow_up_due();
+    if (UNLIKELY(!ages_apart_.empty())) ages_apart_wait();
     if (UNLIKELY(!laying_.empty())) lay_eggs_due();
     refresh_pending_attributes();
     tick_untickable_vitals();
@@ -185,17 +187,18 @@ void Game::tick_entities() {
         if (UNLIKELY(!chunk || !chunk->ticking)) {
             // ...and what is passed by is no older for it: Entity.tickCount goes up in commonTick, behind that question
             // (ServerLevel.tickNonPassenger), and what counts by it waits - the seed a sniffer digs for, a bow that is
-            // drawn, an effect that lasts for ever. (What rests without a mind has gone by above, wherever it is: while
-            // it rests nothing counts by its age.)
+            // drawn, an effect that lasts for ever -, and so does what its aiStep counts. (What rests without a mind has gone
+            // by above, wherever it is: while it rests nothing counts by its ticks but an age - ages_apart_wait.)
             if (kind == gp::kMoverItem)
                 freeze_item(slot);
             else
-                ++movers_[slot].born;
+                passed_by(slot, row);
             // Thrown past everything that is loaded: the chunk it is over is brought in, so that
             // there is a chunk to keep it - an entity is saved with the chunk it stands in.
             if (UNLIKELY(!chunk)) world_.request(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
             continue;
         }
+        ticked_ = i + 1;  // Entity.commonTick: "tickCount++", before anything of its tick
         if (thinks) {
             if (LIKELY(!think_at_rest(slot))) continue;
             wake(slot);  // the mind moves its body: the rest of this tick is a tick in full
@@ -223,6 +226,7 @@ void Game::tick_entities() {
                 movers_[slot].body.told = 0;
         }
     }
+    ticked_ = kNone;  // (all of them have had it, whatever their places are from here on)
     // Pack the list when a quarter of it is holes: the order stays.
     if (UNLIKELY(tick_holes_ > 64 && tick_holes_ * 4 > tick_order_.size())) {
         u32 kept = 0;

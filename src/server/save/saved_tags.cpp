@@ -1497,8 +1497,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             const i32 parts[4] = {static_cast<i32>(static_cast<u32>(id.hi >> 32)), static_cast<i32>(static_cast<u32>(id.hi)),
                                   static_cast<i32>(static_cast<u32>(id.lo >> 32)), static_cast<i32>(static_cast<u32>(id.lo))};
             w.put_int_array("last_hurt_by_mob", parts);
-            // (Entity.tickCount between two ticks is the ticks it has had: one less than the next will count.)
-            w.put_int("ticks_since_last_hurt_by_mob", tick_count(row) - 1 - hit.by_mob_tick);
+            w.put_int("ticks_since_last_hurt_by_mob",
+                      static_cast<i32>(static_cast<u32>(tick_count(row)) - static_cast<u32>(hit.by_mob_tick)));
         }
         w.put_short("HurtTime", hit.hurt_time);
         w.put_short("DeathTime", hit.death_time);

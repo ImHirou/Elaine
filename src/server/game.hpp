@@ -910,11 +910,14 @@ class Game {
     bool fudge_position(double pos[3], float old_width, float old_height, float new_width, float new_height);
     bool find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]);
     bool hatch_chick(double x, double y, double z, float yaw, const ItemStack& egg);
+    void ages_apart_wait();
     struct GrowingUp {
-        u64 at;  // entity::Cold::grows_at, as it was when this was entered
+        u64 at;  // entity::Cold::grows_at, as it was when this was entered (it may have waited since: grow_up_due)
         entity::Handle who;
     };
     std::vector<GrowingUp> growing_;  // the babies that are growing up: a heap, the soonest first
+    // Who has an age that counts and no mind: a turtle, a happy ghast (ages_apart_wait).
+    std::vector<entity::Handle> ages_apart_;
 
     // ---- item entities (server/entities/item_entities.cpp)
     void spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay = 40, u64 age = 0);
@@ -958,9 +961,10 @@ class Game {
         // What a hit left behind (LivingEntity's cooldown, flinch and death counters): of what
         // lives, a player too. At rest for nearly all - and what is not, is not asleep.
         entity::Vitals vitals;
-        // The (entity) tick it was made in, and as many later as went by where its chunk did not tick: Entity.tickCount
-        // is tick - born + 1 as it ticks.
+        // The pass over the entities its first tick is in, and as many later as went by where its chunk did not tick: what
+        // Entity.tickCount is counted from (tick_count). (Of a player nothing reads it: Player::ticks.)
         u64 born = 0;
+        bool ages_apart = false;  // it is in ages_apart_
     };
     // What the tick of an item at rest reads, and all it reads: by entity slot like movers_, but
     // 32 bytes to the item where a Mover is over 200. With ten thousand items lying about the pass
@@ -1162,6 +1166,9 @@ class Game {
     i32 egg_time(u32 row) const;
     void age_changed(u32 row, bool was_baby);
     void lay_eggs_due();
+    // ---- where a chunk does not tick: ServerLevel.tick leaves an entity there before anything of it counts
+    bool ticks_where_it_is(u32 row) const;  // DistanceManager.inEntityTickingRange, of the chunk it is in
+    void passed_by(u32 slot, u32 row);
     struct Due {
         u64 at;  // the pass over the entities it is due in, as it was when this was entered
         entity::Handle who;
@@ -1701,7 +1708,9 @@ class Game {
     bool death_protection(u32 row, const DamageSource& source);
     void on_mob_hurt(u32 row);
     void effects_dirty(u32 row);
-    i32 tick_count(u32 row) const;
+    i32 tick_count(u32 row) const;  // Entity.tickCount of anything, whenever it is asked
+    // ...and of one that moves by itself, in its own turn: what its tick asks every time.
+    u64 tick_count_in_turn(u32 slot) const { return entity_tick_ - movers_[slot].born + 1; }
     static u32 find_effect(std::string_view name);
     static void read_effects_tag(nbt::Tag list, std::vector<entity::Active>& out);
     void load_effects(u32 row, std::vector<entity::Active>&& effects);
@@ -3546,6 +3555,7 @@ class Game {
     std::vector<u32> tick_order_;
     u32 tick_holes_ = 0;
     bool entities_ticked_ = false;        // the pass over them is under way: what is created now has its first tick in the next
+    u32 ticked_ = 0;                      // ...in which so many places of the list have had their turn, or have it (tick_count)
     u32 asleep_ = 0, asleep_living_ = 0;  // how many of them are at rest; how many of those are alive
     std::vector<Mover> movers_;
     std::vector<ItemSleep> item_sleep_;
