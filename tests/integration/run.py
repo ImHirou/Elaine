@@ -2203,13 +2203,23 @@ def players_see_each_other(srv: Server):
     settle(b, a)
     assert (eb.yaw, eb.pitch, eb.head) == (-90.0, 90.0, -64) and eb.pos == (x, y, z), (eb.yaw, eb.pitch, eb.head, eb.pos)
 
+    def told(mark: int, was: tuple) -> list:
+        """What Alice was told of Bob, who was there - but for the move of nothing that every sixtieth tick of his life brings."""
+        out = []
+        for n, w in log_of(a, idb, mark):
+            if n != "move_entity_pos" or w[1] != was:
+                out.append((n, w))
+            if n in ("move_entity_pos", "entity_position_sync"):
+                was = w[1]
+        return out
+
     # ---- sneaking: the key is a flag at once; the pose follows from Bob's own tick, one tick later.
     for cl in (a, b):
         cl.send("player_loaded")
     mark = len(a.entity_log)
     b.send("player_input", bytes([0x20]))
     settle(b, a)
-    assert [w for n, w in log_of(a, idb, mark)] == [{D_FLAGS: (BYTE, 0x02)}, {D_POSE: (POSE_T, mc.POSE["kCrouching"])}], log_of(a, idb, mark)
+    assert [w for n, w in told(mark, (x, y, z))] == [{D_FLAGS: (BYTE, 0x02)}, {D_POSE: (POSE_T, mc.POSE["kCrouching"])}], log_of(a, idb, mark)
     assert b.own_data[D_FLAGS] == (BYTE, 0x02) and b.own_data[D_POSE] == (POSE_T, mc.POSE["kCrouching"])  # Bob is told too
     b.send("player_input", bytes([0x00]))
     b.send("player_command", varint(idb) + varint(1) + varint(0))  # START_SPRINTING
@@ -2223,18 +2233,18 @@ def players_see_each_other(srv: Server):
     assert eb.data[D_FLAGS] == (BYTE, 0) and eb.data[D_HAND] == (ARM, 0) and eb.data[D_SKIN] == (BYTE, 0x7E), eb.data
 
     # ---- too far for a delta of shorts (8 blocks): an absolute position, exact to the last bit.
-    mark = len(a.entity_log)
+    mark, was = len(a.entity_log), (x, y, z)
     x -= 9.3  # stays inside the chunk: no chunk traffic to wade through
     b.send("move_player_pos", struct.pack(">dddB", x, y, z, 1))
     settle(b, a)
-    assert eb.pos == (x, y, z) and [n for n, _ in log_of(a, idb, mark)] == ["entity_position_sync"], log_of(a, idb, mark)
+    assert eb.pos == (x, y, z) and [n for n, _ in told(mark, was)] == ["entity_position_sync"], log_of(a, idb, mark)
     # ...and leaving the ground is one too, whatever the distance. Upwards it is a jump (ServerPlayer.jumpFromGround), of which
     # the others are told, first, how he goes: 0.42 up, and nothing ahead - the server's own body of him knows of no walking.
     mark = len(a.entity_log)
     b.send("move_player_pos", struct.pack(">dddB", x, y + 0.5, z, 0))
     settle(b, a)
     assert eb.pos == (x, y + 0.5, z) and not eb.on_ground
-    assert [n for n, _ in log_of(a, idb, mark)][:2] == ["set_entity_motion", "entity_position_sync"], log_of(a, idb, mark)
+    assert [n for n, _ in told(mark, (x, y, z))][:2] == ["set_entity_motion", "entity_position_sync"], log_of(a, idb, mark)
     assert [round(v, 4) for v in eb.velocity] == [0.0, 0.42, 0.0], eb.velocity
 
     # ---- someone who joins now is shown Bob as he is: where his viewers believe him, turned, left-handed.
