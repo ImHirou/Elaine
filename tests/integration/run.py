@@ -638,7 +638,8 @@ def a_village_is_in_the_world(srv):
                                       "minecraft:fortress", "minecraft:end_city"} <= set(structures), structures
 
 
-@test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
+# (Twenty ticks a second: a client waits so many ticks for its view, and what is far down is long in the making.)
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, tick_rate=20)
 def what_an_ancient_city_is_guarded_by_hears(srv):
     """A sensor and a shrieker that generation set are the server's as their chunk is made: glass that breaks beside the one is
     heard by it, and the other is one that may call a warden, as a city's are (its feature says `can_summon`)."""
@@ -23134,18 +23135,23 @@ def a_sculk_shrieker_warns_of_a_warden(srv: Server):
     run_command(a, "gamerule spawn_wardens false")
     assert step_on("sculk_shrieker[can_summon=true]").get(at) == calls - 2 and warned("Alice") == (0, 0)
     run_command(a, "gamerule spawn_wardens true")
-    # Three warnings - of Bob, who only stands by, too - and none sooner than ten seconds after the last.
+    # Three warnings - of Bob, who only stands by, too - and none sooner than ten seconds after the last. (Those are two hundred
+    # of a player's own ticks, which are the server's loops: at twenty a second a client has the time to be sooner - asked once -,
+    # at four hundred they are soon over.)
     replies = ("kEntityWardenNearbyClose", "kEntityWardenNearbyCloser", "kEntityWardenNearbyClosest")
     for level, reply in enumerate(replies, 1):
+        run_command(a, f"tick rate {20 if level == 1 else 400}")
         assert step_on("sculk_shrieker[can_summon=true]").get(at) == calls - 2
         told = warned("Alice")
-        assert told[0] == level and 100 < told[1] <= 200 and warned("Bob")[0] == level, (told, warned("Bob"))
+        assert told[0] == level and (100 if level == 1 else -1) < told[1] <= 200 and warned("Bob")[0] == level, (told, warned("Bob"))
         a.effects.get(ida, {}).pop(dark, None)
         assert step_game(a, 90).get(at) == calls
         assert [s[0] for s in a.sounds if s[0] in [S[r] for r in replies]] == [S[reply]], a.sounds
         assert a.effects[ida][dark][1] == 260 and not of_type(a, "kWarden"), a.effects
-        assert at not in step_on("sculk_shrieker[can_summon=true]") or not shrieks(), "within its ten seconds: silence"
-        assert warned("Alice")[0] == level
+        if level == 1:
+            step_on("sculk_shrieker[can_summon=true]")
+            assert not shrieks() and warned("Alice")[0] == 1, "within its ten seconds: silence"
+            run_command(a, "tick rate 400")
         while warned("Alice")[1]:
             collect(a, ticks=20)
     # A sensor that clicks for nobody does not wake it; one that clicks for her does.
@@ -23168,7 +23174,8 @@ def a_sculk_shrieker_warns_of_a_warden(srv: Server):
     # With one about, nobody is warned.
     while warned("Alice")[1]:
         collect(a, ticks=20)
-    assert at not in step_on("sculk_shrieker[can_summon=true]") or not shrieks()
+    step_on("sculk_shrieker[can_summon=true]")
+    assert not shrieks(), a.level_events
 
 
 def block_data(srv: Server, pos: tuple, path: str = "") -> str:
