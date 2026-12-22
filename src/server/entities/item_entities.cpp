@@ -65,13 +65,13 @@ void Game::spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_
 // new ItemEntity(level, x, y, z, stack, vx, vy, vz) + Level.addFreshEntity: a random yaw, and
 // `pickup_delay` ticks before it can be picked up - 40 for what a player drops
 // (createItemStackToDrop), 10 for what a block drops (setDefaultPickUpDelay), none for what
-// falls out of a chest.
-void Game::spawn_item(ItemStack stack, double x, double y, double z, double vx, double vy, double vz, u64 pickup_delay, u64 age) {
-    if (stack.empty() || ents_.full()) return;
+// falls out of a chest. Its slot, kNone where none was made.
+u32 Game::spawn_item(ItemStack stack, double x, double y, double z, double vx, double vy, double vz, u64 pickup_delay, u64 age) {
+    if (stack.empty() || ents_.full()) return kNone;
     // Mth.createInsecureUUID, and the yaw the ItemEntity constructor draws: random.nextFloat() * 360.
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
     const float yaw = static_cast<float>(random() >> 40) / static_cast<float>(1 << 24) * 360.0f;
-    add_item(uuid, yaw, std::move(stack), x, y, z, vx, vy, vz, pickup_delay, age, kHealth);
+    return add_item(uuid, yaw, std::move(stack), x, y, z, vx, vy, vz, pickup_delay, age, kHealth);
 }
 
 // An item entity with everything about it said: a new one (spawn_item), or one that comes back
@@ -186,9 +186,11 @@ void Game::tick_item(u32 slot, u32 row) {
     // its five (Entity.baseTick), each cell of lava it was in four (Entity.lavaHurt) - and with
     // none left it is gone, as it would be in the middle of vanilla's tick, the rest of which
     // does not reach it. Lava that hurts is heard (ItemEntity.shouldPlayLavaHurtSound: as it
-    // burns up, and every tenth tick of its life).
+    // burns up, and every tenth tick of its life). An invulnerable one all of that does nothing to
+    // (isInvulnerableToBase, of any of the three: they are fire alike).
     const double began[3] = {ox, oy, oz};
-    if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any())) {
+    if (const Burnt burnt = took_fire(row, body, began, false);
+        UNLIKELY(burnt.any()) && !invulnerable_to_base(row, entity::damage_of(gen::damage::kLava))) {
         i32 health = item_health_[k] - (burnt.burned ? 1 : 0);
         // BaseFireBlock.entityInside: a point for each block of fire it lies in, two for one of soul fire - of
         // what burns at all ("health = (int) (health - damage)").
@@ -300,11 +302,17 @@ void Game::merge_item(u32 k) {
                             const u32 other = ents_.by_slot(slot);
                             if (other != row && box.intersects(item_box(ents_, other))) item_scratch_.push_back(other);
                         });
+    // "Objects.equals(this.target, other.target)": what lies there for one alone goes with nothing that does not.
+    const auto one_taker = [&](u32 other) {
+        const entity::Cold *a = ents_.cold(row), *b = ents_.cold(other);
+        const bool mine = a && a->has_taker, theirs = b && b->has_taker;
+        return mine == theirs && (!mine || a->taker == b->taker);
+    };
     // Vanilla walks its entity sections here; which neighbour comes first when there are
     // several is the one thing not reproduced.
     for (const u32 other : item_scratch_) {  // rows stay put: nothing is removed before the pass ends
         const u32 j = item_of_slot_[ents_.slot[other]];
-        if (!mergable(j, other)) continue;
+        if (!mergable(j, other) || !one_taker(other)) continue;
         // tryToMerge: both must fit one stack (areMergable), then the smaller goes into the larger.
         const ItemStack& mine = ents_.item[row];
         const ItemStack& theirs = ents_.item[other];
@@ -348,6 +356,8 @@ void Game::pick_up_items(u32 pi) {
     Player& p = players_[pi];
     for (const u32 slot : item_scratch_) {  // by slot: a removal below moves rows
         const u32 row = ents_.by_slot(slot);
+        // "target == null || target.equals(player.getUUID())"
+        if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold && cold->has_taker) && !(cold->taker == p.uuid)) continue;
         ItemStack& stack = ents_.item[row];
         const u32 count = stack.count();
         if (!may_carry(p, stack)) continue;  // a heavy stack too many: it stays where it lies

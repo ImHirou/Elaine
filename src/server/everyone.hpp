@@ -148,6 +148,13 @@ class Roster {
         --count_;
     }
     const Row* row(u32 seat) const { return seat < rows_.size() && rows_[seat].here ? &rows_[seat] : nullptr; }
+    // ...and the row of who has this UUID: a walk over the seats, for what asks seldom.
+    const Row* who(const Uuid& id) const {
+        if (count_ == 0) return nullptr;
+        for (const Row& row : rows_)
+            if (row.here && row.uuid == id) return &row;
+        return nullptr;
+    }
 
     // fn(seat, const Row&), of everyone who is elsewhere, by seat.
     template <class F>

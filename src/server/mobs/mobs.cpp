@@ -495,7 +495,10 @@ void Game::play_ambient_sound(u32 row, const ai::Mind& m) {
 // chunk that asks in a tick, however many mobs of it ask. A list is made of the players' rows and of the chunk each
 // is in, and of nothing else, so it stands until one of these changes: Game::move_simulation is told of every such chunk
 // (a walk over a border, a teleport, a pearl in the middle of the entities' tick), and seat_player and drop_player_row
-// change the rows. Each of them says so (forget_near).
+// change the rows. Whether there is anybody at all is of the game modes besides, and of who is in the level
+// (set_game_mode, player_gone, take_out, show_end_credits). Each of them says so (forget_near): the first to ask in a loop
+// may be a player's step, in the middle of the packets - and a "yes" that the next packet, or the portal it steps into,
+// made untrue would have despawn_check find nobody, take everybody for infinitely far, and remove every mob there is.
 Game::Near Game::players_near(i32 cx, i32 cz) {
     if (UNLIKELY(near_tick_ != tick_)) {
         near_tick_ = tick_;
@@ -967,20 +970,25 @@ void Game::hurt_by_mob(u32 row, const DamageSource& source) {
             if (calm == ents_.type[row]) return;
     }
     entity::Vitals& v = vitals_of(row);
-    v.by_mob = ents_.handle(by);
+    v.by_mob = refer_to(by);
     v.by_mob_tick = tick_count(row);
 }
 
 // LivingEntity.getLastHurtByMob: who hurt it last, for a hundred of its ticks and for as long as that lives
-// (baseTick: "if (!hurtByMob.isAlive() || tickCount - lastHurtByMobTimestamp > 100) setLastHurtByMob(null)").
-u32 Game::last_hurt_by_mob(u32 row) const {
+// (baseTick: "if (!hurtByMob.isAlive() || tickCount - lastHurtByMobTimestamp > 100) setLastHurtByMob(null)"). One that is
+// not here is nobody until it is: vanilla keeps the reference of such a one past the hundred ticks, and drops it with the
+// tick that finds it - so nobody after them is looked for. (One that is found dead is dropped here, where vanilla's next
+// tick would: a player that comes back from it is not who did it any more.)
+u32 Game::last_hurt_by_mob(u32 row) {
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size()) return kNone;
-    const entity::Vitals& v = movers_[slot].vitals;
-    if (LIKELY(v.by_mob == 0)) return kNone;
-    const u32 by = ents_.resolve(v.by_mob);
-    if (by == kNone || !living(by) || !(health(by) > 0.0f)) return kNone;
-    return java_sub(tick_count(row), v.by_mob_tick) > 100 ? kNone : by;
+    entity::Vitals& v = movers_[slot].vitals;
+    if (LIKELY(!v.by_mob.some) || java_sub(tick_count(row), v.by_mob_tick) > 100) return kNone;
+    const u32 by = referred(v.by_mob);
+    if (by == kNone || !living(by)) return kNone;  // (getLivingEntity: what a tag named and does not live is nobody)
+    if (health(by) > 0.0f) return by;
+    v.by_mob = {};
+    return kNone;
 }
 
 // Sensing.hasLineOfSight(target): asked once a tick of each it is asked of - of the one last asked about, here.

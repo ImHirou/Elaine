@@ -14,6 +14,7 @@
 #include <limits>
 
 #include "base/types.hpp"
+#include "entity/identity.hpp"
 #include "proto/entity_codec.hpp"
 #include "proto/gen/current.hpp"
 
@@ -49,14 +50,14 @@ struct Vitals {
     u8 cooldown = 0;         // damageCooldownTime
     u8 hurt_time = 0;        // hurtTime
     u8 death_time = 0;       // deathTime
-    u8 by_player_time = 0;   // lastHurtByPlayerMemoryTime
     bool dead = false;       // LivingEntity.dead: die() ran
-    u64 by_player = 0;       // lastHurtByPlayer: an entity handle, 0 for nobody
-    i64 last_hit = 0;        // ArmorStand.lastHit: the game time it was last shaken at
+    i32 by_player_time = 0;  // lastHurtByPlayerMemoryTime: kPlayerMemory at the most, but for what a tag says; never below 0
     // The arrows that stick in it (LivingEntity.DATA_ARROW_COUNT_ID: whoever sees it is told - Cold::arrows - and
     // this is the same number), and how long until the next of them falls out (removeArrowTime).
     u8 arrows = 0;
     i16 arrow_time = 0;
+    Ref by_player;     // lastHurtByPlayer (the last at_rest() reads: all of that is within 48 bytes)
+    i64 last_hit = 0;  // ArmorStand.lastHit: the game time it was last shaken at
     // LivingEntity.lastDamageSource - its damage type - and lastDamageStamp, the game time of it: what a
     // PanicGoal asks for forty ticks (getLastDamageSource). Nothing counts them down: no part of at_rest().
     bool has_last_damage = false;
@@ -66,9 +67,11 @@ struct Vitals {
     // LivingEntity.lastHurtByMob and lastHurtByMobTimestamp - the count of its own ticks it was set at: what hurt it,
     // for a hundred of its ticks and for as long as that lives (Game::last_hurt_by_mob asks, and nothing counts:
     // no part of at_rest()).
-    u64 by_mob = 0;  // an entity handle, 0 for nobody
+    Ref by_mob;
     i32 by_mob_tick = 0;
-    bool at_rest() const { return (cooldown | hurt_time | death_time | by_player_time | arrows) == 0 && !dead && by_player == 0; }
+    bool at_rest() const {
+        return (cooldown | hurt_time | death_time | by_player_time | arrows) == 0 && !dead && !by_player.some;
+    }
 };
 
 // What a hit came to (LivingEntity.hurtServer, from "if (damageCooldownTime > 10 ...").

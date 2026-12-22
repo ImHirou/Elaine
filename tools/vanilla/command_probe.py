@@ -639,6 +639,26 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("data get entity @e[tag=probe,limit=1] Rotation")
     run("data get entity @e[tag=nope,limit=1]")
     run("kill @e[tag=probe]")
+    # A UUID that a tag gives (one that no vanilla server has seen): the entity has it, a command finds it by it, and no
+    # second one of it is added - nor one of a player's; three ints are no UUID.
+    ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("a pig of " + name_a)))
+    given, his = "[I;%d,%d,%d,%d]" % ints, "[I;%d,%d,%d,%d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name_b)))
+    found = "%s-%s-%s-%s-%s" % re.fullmatch("(.{8})(.{4})(.{4})(.{4})(.{12})", mc.offline_uuid("a pig of " + name_a)).groups()
+    run(f'summon pig ~ ~ ~3 {{Tags:["probe"],NoAI:1b,UUID:{given}}}')
+    run(f"data get entity {found} Tags")
+    run(f"summon cow ~ ~ ~5 {{NoAI:1b,UUID:{given}}}")
+    run(f"summon cow ~ ~ ~5 {{NoAI:1b,UUID:{his}}}")
+    run('summon cow ~ ~ ~5 {Tags:["probe"],NoAI:1b,UUID:[I;1,2,3]}')
+    run("kill @e[tag=probe]")
+    # Whom an entity has in mind is who has the UUID, here or not (EntityReference): who hurt it, whom an item is for.
+    run('summon pig ~ ~ ~3 {Tags:["probe"],NoAI:1b,last_hurt_by_player:[I;1,2,3,4],last_hurt_by_player_memory_time:1000000,'
+        "last_hurt_by_mob:[I;5,6,7,8],ticks_since_last_hurt_by_mob:3}")
+    run("data get entity @e[tag=probe,limit=1] last_hurt_by_player")
+    run("data get entity @e[tag=probe,limit=1] last_hurt_by_mob")
+    run("kill @e[tag=probe]")
+    run('summon item ~ ~ ~3 {Tags:["probe"],Item:{id:"stone",count:1},PickupDelay:32767,Owner:[I;1,2,3,4]}')
+    run("data get entity @e[tag=probe,limit=1] Owner")
+    run("kill @e[tag=probe]")
     run('summon armor_stand ~ ~ ~3 {Tags:["probe"],ShowArms:1b,NoBasePlate:1b,Invisible:1b,Pose:{Head:[10f,20f,30f],Body:[0f,0f,0f]},'
         'equipment:{head:{id:"diamond_helmet",components:{damage:5}},mainhand:{id:"stone",count:3}}}')
     run("data get entity @e[tag=probe,limit=1] Pose")
@@ -1697,6 +1717,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     back(b)
     run('summon pig ~ ~ ~3 {Tags:["dp"],NoAI:1b,CustomName:"Hamlet"}')
     dies(f"damage {name_b} 100 minecraft:mob_attack by {hog}")
+    dies(f"damage {name_b} 1 minecraft:mob_attack by {hog}", f"damage {name_b} 100 minecraft:lava")          # ...put down to the pig
     dies(f"damage {name_b} 100 minecraft:arrow by {hog} from @s")
     run("kill @e[tag=dp]", ticks=25)
     dies("kill @s", bot=a)                            # the creative die of this too
@@ -1898,8 +1919,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             run(f"data get entity {name_b} {key}")
 
     def b_moves(what: str, places: list, upto=None) -> None:
-        """B's packets, one a loop of its server (two places in one loop are a kick on a vanilla
-        server): (x offset, y offset, on the ground) from where it stands at home. `upto`: the
+        """B's packets, each a tick of its own (two places in one tick of a client's are a kick: `_pongs`
+        ends it): (x offset, y offset, on the ground) from where it stands at home. `upto`: the
         places again and again, until that holds after a round of them - looked at when what the
         round brought has had two loops to come."""
         def go():
@@ -2949,6 +2970,13 @@ def _sound_names() -> dict[int, str]:
     return _SOUNDS
 
 
+# How high a jump goes a tick, from its first (LivingEntity.jumpFromGround, travelInAir: gravity, and a fiftieth less), as long as
+# one lasts from thirty blocks up.
+A_JUMP = [0.41999998688697815]
+while len(A_JUMP) < 60:
+    A_JUMP.append((A_JUMP[-1] - 0.08) * 0.9800000190734863)
+
+
 def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
     r = mc.Reader(bytes.fromhex(hexdata))
     rel = lambda pos, digits=3: tuple(round(v - o, digits) for v, o in zip(pos, origin))  # noqa: E731
@@ -3012,7 +3040,12 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
         eid = r.varint()
         if whose(eid) == "another's":
             return [], []
-        return [(name, f"{whose(eid)}: {tuple(round(v, 4) for v in mc.read_lp_vec3(r))}")], []
+        speed = mc.read_lp_vec3(r)
+        # (Who left the ground with its last packet but one has jumped, as far as a server knows, and its body has travelled on in
+        # every loop since: how many those were between two packets is not a probe's to say.)
+        if speed[0] == speed[2] == 0 and any(abs(speed[1] - v) < 2e-4 for v in A_JUMP):
+            return [(name, f"{whose(eid)}: up or down, as a jump goes")], []
+        return [(name, f"{whose(eid)}: {tuple(round(v, 4) for v in speed)}")], []
     if name == "entity_event":
         eid, event = r.i32(), r.u8()
         return None if 24 <= event <= 28 else ([(name, f"{whose(eid)}: {event}")], [])
