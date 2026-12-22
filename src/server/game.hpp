@@ -2453,8 +2453,11 @@ class Game {
     // ---- books in a hand (server/items/books.cpp)
     void open_book(u32 pi, u32 hand);
     void on_edit_book(u32 pi, const proto::sb::EditBook& e);
-    // ---- what is held up and only seen and heard: a horn (server/items/held_up.cpp)
+    // ---- what is held up and only seen and heard: a horn, a spyglass (server/items/held_up.cpp)
+    static constexpr u32 kSpyglassTicks = 1200;  // SpyglassItem.USE_DURATION
     void play_instrument(u32 pi, const ItemStack& held, u32 hand);
+    void raise_spyglass(u32 pi, u32 hand);
+    void spyglass_sound(u32 pi, u32 sound);
     // ---- a compass on a lodestone (server/items/compasses.cpp)
     Used use_compass(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     void tick_compass(u32 pi, ItemStack& stack);

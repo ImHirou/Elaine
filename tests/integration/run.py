@@ -3978,6 +3978,45 @@ def a_goats_horn_is_blown(srv: Server):
 
 
 @test()
+def a_spyglass_is_raised(srv: Server):
+    """SpyglassItem: raised it is heard by the others, who see that it is in use, and heard again when it is lowered - by letting go,
+    or when its minute is over, of which its client is told; not when another slot is taken. No arm swings."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack"}
+    D_USING = mc.DATA["kLivingEntityFlags"]
+    using = lambda: a.entities[idb].data.get(D_USING, (BYTE, 0))[1] & 1     # noqa: E731
+    UP, DOWN_ = mc.SOUND["kItemSpyglassUse"], mc.SOUND["kItemSpyglassStopUsing"]
+    give(b, 36, I["kSpyglass"])
+    settle(a, b)
+    mark, own, shown = len(a.sounds), len(b.sounds), len(a.entity_log)
+    heard = lambda: [(s[0], s[1], s[3], s[4]) for s in a.sounds[mark:]]      # noqa: E731
+    up, down = (UP, PLAYERS, 1.0, 1.0), (DOWN_, PLAYERS, 1.0, 1.0)
+    use(b, 1, 0.0, 0.0)
+    settle(a, b)
+    assert heard() == [up] and using()
+    b.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+    settle(a, b)
+    assert heard() == [up, down] and not using()
+    use(b, 2, 0.0, 0.0)
+    settle(a, b)
+    hold(b, 1)
+    settle(a, b)
+    assert heard() == [up, down, up] and not using()
+    hold(b, 0)
+    use(b, 3, 0.0, 0.0)
+    over = lambda: sum(1 for e in b.entity_log if e == ("entity_event", idb, 9))     # noqa: E731
+    settle(a, b)
+    assert using() and over() == 0
+    for _ in range(1300):
+        if over():
+            break
+        settle(a, b, ticks=1)
+    settle(a, b)
+    assert over() == 1 and not using() and heard() == [up, down, up, up, down] and len(b.sounds) == own, a.sounds[mark:]
+    assert not [e for e in a.entity_log[shown:] if e[0] == "swing_animation"]
+
+
+@test()
 def a_compass_is_bound_to_a_lodestone(srv: Server):
     """CompassItem.useOn: a click on a lodestone binds the compass in the hand - one alone in a survivor's; of several, and of a
     creative player's, another, that goes to what it carries - which everybody near hears. CompassItem.inventoryTick: when the lodestone

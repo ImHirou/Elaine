@@ -150,6 +150,11 @@ void Game::tick_use(u32 pi) {
                 } else if (is_bundle(stack)) {
                     bundle_tick(pi, p.use.hand, p.use.remaining);  // BundleItem.onUseTick: what is in it falls out
                     if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) complete_using(pi);
+                } else if (stack.info().kind == gen::item_kind::kSpyglass) {
+                    if (--p.use.remaining == 0) {  // SpyglassItem.finishUsingItem: "stopUsing(entity)"
+                        spyglass_sound(pi, gen::sound::kItemSpyglassStopUsing);
+                        complete_using(pi);
+                    }
                 } else if (item::blocks_of(stack) || stack.info().kind == gen::item_kind::kBow ||
                            stack.info().kind == gen::item_kind::kInstrument) {
                     // What is held up - and a bow that is drawn (BowItem.getUseDuration) - is so for as long as

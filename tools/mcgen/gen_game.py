@@ -1360,7 +1360,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "item.bundle.insert", "item.bundle.insert_fail", "item.bundle.remove_one", "item.bundle.drop_contents",
           # (a compass on a lodestone, a spyglass raised and lowered; what a horn sounds like is its instrument's, gen_food: the
           # tests name the first)
-          "item.lodestone_compass.lock", "item.goat_horn.sound.0",
+          "item.lodestone_compass.lock", "item.spyglass.use", "item.spyglass.stop_using", "item.goat_horn.sound.0",
           # (the farm animals: what a hand does to one - server/mobs/mob_animals.cpp - and what the tests hear of them)
           "entity.cow.milk", "entity.sheep.shear", "entity.sheep.ambient", "entity.mooshroom.shear", "entity.mooshroom.milk",
           "entity.chicken.egg", "entity.chicken.ambient", "entity.baby_chicken.ambient", "entity.pig.eat",
@@ -1472,7 +1472,7 @@ def ported_block(game_block: dict):
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
-              "kEmptyMap", "kEnderEye", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick"]
+              "kEmptyMap", "kEnderEye", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1555,6 +1555,8 @@ PORTED_ITEMS = {
     "CompassItem": ("kCompass", {"getName", "inventoryTick", "isFoil", "useOn"}),
     # canDestroyBlock (the left button: the block stays), useOn: handleInteraction (server/items/debug_stick.cpp).
     "DebugStickItem": ("kDebugStick", {"canDestroyBlock", "useOn"}),
+    # use, releaseUsing, finishUsingItem: heard, and held up for a minute at the most (server/items/held_up.cpp).
+    "SpyglassItem": ("kSpyglass", {"finishUsingItem", "getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
 }
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The
 # pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (potions, charges, fireworks,

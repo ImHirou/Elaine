@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What is held up for as long as the button is down and does nothing else but be seen and heard: a goat's horn.
+// What is held up for as long as the button is down and does nothing else but be seen and heard: a goat's horn, a spyglass.
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
-//   InstrumentItem (use, play, getUseDuration)
+//   InstrumentItem (use, play, getUseDuration), SpyglassItem (use, finishUsingItem, releaseUsing, stopUsing)
 //
 // That somebody holds one up is told as of whatever is used (Game::start_using: which hand, and what is in it); how it looks -
-// the horn at the mouth - is each client's own.
+// the horn at the mouth, the spyglass at the eye - is each client's own.
 //
 // What is NOT here: statistics (ITEM_USED); the instrument that is written out in a stack in place of its name, which no stack
 // here has (item/components.cpp).
@@ -29,6 +29,18 @@ void Game::play_instrument(u32 pi, const ItemStack& held, u32 hand) {
     // play: "level.playSound(player, player, soundEvent, SoundSource.RECORDS, instrument.range() / 16.0f, 1.0f)"
     entity_sound(ents_.slot[pi], instrument->sound, cb::Sound::kSourceRecords, instrument->range / 16.0f, 1.0f, pi);
     if (instrument->ticks > 0) add_cooldown(pi, item, instrument->ticks);
+}
+
+// SpyglassItem.use: heard by the others (Player.playSound), and held up for a minute at the most. (CONSUME: no arm swings.)
+void Game::raise_spyglass(u32 pi, u32 hand) {
+    spyglass_sound(pi, gen::sound::kItemSpyglassUse);
+    start_using(pi, hand, kSpyglassTicks);
+}
+
+// ...and stopUsing, of one whose button is let go of (releaseUsing), or whose minute is over (finishUsingItem) - not of one
+// whose holder takes something else into the hand.
+void Game::spyglass_sound(u32 pi, u32 sound) {
+    play_sound(sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
 }
 
 }  // namespace server

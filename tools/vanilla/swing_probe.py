@@ -52,8 +52,8 @@ Reading the diff:
     itself while the game runs (a grunt, a hop) is left out, and a hop in the very tick of a hit would
     show as a difference - run it again. What the tracker tells in a step is compared as a set; of an
     entity it merely sees a client is told fewer attributes by ours (docs/architecture.md, "Attributes").
-  * What else is used in a hand has a section each (`--only=book`, `horn`, `compass`, `stick`): books that are written,
-    signed and opened, a goat's horn, a compass on a lodestone, the debug stick.
+  * What else is used in a hand has a section each (`--only=book`, `horn`, `spyglass`, `compass`, `stick`): books that are written,
+    signed and opened, a goat's horn, a spyglass, a compass on a lodestone, the debug stick.
   * Known differences that remain are listed in docs/architecture.md ("Items", "Compared with
     vanilla"): the spear.
 """
@@ -83,7 +83,7 @@ ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode"}
 # What the last sections bring besides (USED, and compared of their steps alone): a book that opens, what is said over the hotbar.
 OF_USED = {"open_book", "system_chat"}
-USED = {"book", "horn", "compass", "stick"}
+USED = {"book", "horn", "spyglass", "compass", "stick"}
 LOGGED = ARM | WORLD | ITEMS | OF_HITS | OF_USED | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
                                           "block_changed_ack", "set_entity_data", "cooldown", "update_mob_effect",
                                           "remove_mob_effect", "player_position"}
@@ -906,6 +906,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                                                        10: lambda: b.select(1)}, ticks=160)
     step("horn: one that has none", {0: lambda: without(37, "kGoatHorn", "kInstrument"), 2: b.use}, ticks=12)
     step("horn: they are put away", lambda: (b.give(36, None), b.give(37, None), b.give(45, None), b.select(0)))
+
+    section[0] = "spyglass"
+    step("spyglass: raised, and lowered", {0: lambda: b.give(36, "kSpyglass"), 2: b.use, 12: lambda: b.action(RELEASE_USE)}, ticks=20)
+    step("spyglass: raised, and another slot taken", {0: b.use, 10: lambda: b.select(1)}, ticks=16)
+    step("spyglass: for all of its minute", {0: lambda: b.select(0), 2: b.use}, ticks=1215)
+    step("spyglass: it is put away", lambda: b.give(36, None))
 
     section[0] = "compass"
     stone = above(ground(1, -2))

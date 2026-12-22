@@ -436,9 +436,10 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         swing(pi, u.hand, {}, false);
         return;
     }
-    // InstrumentItem.use: held up, and heard (server/items/held_up.cpp). CONSUME: no arm swings.
-    if (kind == gen::item_kind::kInstrument) {
+    // InstrumentItem.use, SpyglassItem.use: held up, and heard (server/items/held_up.cpp). CONSUME: no arm swings.
+    if (kind == gen::item_kind::kInstrument || kind == gen::item_kind::kSpyglass) {
         if (p.spectator() || on_cooldown(p, held)) return;
+        if (kind == gen::item_kind::kSpyglass) return raise_spyglass(pi, u.hand);
         return play_instrument(pi, held, u.hand);
     }
     // What is thrown - a snowball, an egg, a pearl - by anybody who is no spectator: a throw is no building.
