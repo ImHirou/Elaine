@@ -76,7 +76,7 @@ BlockState Game::state_for_client(BlockPos pos) const {
 // of the boxes at `origin` is? That is what lives - one that is dying as well, an armor stand -, a boat, a minecart, an end
 // crystal, primed TNT and a block that fell of itself; no item, no orb, nothing that flies or hangs on a wall, and no
 // spectator (getEntities: NO_SPECTATORS). Nobody is excepted: a player is in the way of the block it places itself.
-bool Game::occupied(std::span<const world::Box> boxes, const double origin[3]) const {
+bool Game::anybody_in(std::span<const world::Box> boxes, const double origin[3]) const {
     if (boxes.empty()) return false;
     // "getEntities(source, shape.bounds())": the cells to look in.
     double lo[2], hi[2];
@@ -132,7 +132,7 @@ bool Game::obstructed(BlockState s, BlockPos pos) const {
         moved_box = {{b[0], b[2], b[4]}, {b[1], b[3], b[5]}};
         boxes = {&moved_box, 1};
     }
-    return occupied(boxes, origin);
+    return anybody_in(boxes, origin);
 }
 
 // ChunkMap.getPlayers(pos, borderOnly): viewers_ gets the players that track the chunk - it is in

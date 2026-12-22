@@ -292,11 +292,11 @@ float Game::spawn_walk_value(u32 type, BlockPos at) const {
     }
 }
 
-// EntityGetter.isUnobstructed(mob): nobody in its box whom no block could be placed into (Game::occupied).
+// EntityGetter.isUnobstructed(mob): nobody in its box whom no block could be placed into (Game::anybody_in).
 bool Game::spawn_unobstructed(const world::Aabb& box) const {
     const world::Box whole{{box.min[0], box.min[1], box.min[2]}, {box.max[0], box.max[1], box.max[2]}};
     constexpr double kWhereItIs[3] = {0.0, 0.0, 0.0};
-    return !occupied({&whole, 1}, kWhereItIs);
+    return !anybody_in({&whole, 1}, kWhereItIs);
 }
 
 // What the mob itself says of the place it was put, before it is finished and added - asked of its type, and
