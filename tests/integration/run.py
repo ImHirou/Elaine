@@ -12299,6 +12299,132 @@ def a_hit_hurts(srv: Server):
 
 
 @test(gamemode="survival")
+def a_hit_on_a_player_is_what_the_difficulty_makes_of_it(srv: Server):
+    """Player.hurtServer, of a hit that scales with the difficulty (DamageSource.scalesWithDifficulty: an explosion's
+    always, any other's when what lives and is no player is behind it - the cause, not what hit): on easy half of it
+    and one more, never more than it was; on hard half as much again; in a peaceful world no hit at all - whoever
+    dealt it is told so, and nobody sees or hears of one, nothing is thrown, it costs no hunger, and the next counts in
+    full. The difficulty comes first: armor and the ten ticks after a hit go by what it made of it. What a player, a
+    stack or nobody is behind is the same on every difficulty, and so is all that a pig takes. (A vanilla server's
+    answers are compared by tools/vanilla/command_probe.py, section damage.)"""
+    a, b, ida, idb = hurt_start(srv)
+    x, y, z = SPAWN
+    T = mc.DAMAGE_TYPE
+    refused = failure(tr("commands.damage.invulnerable"))
+    did = lambda amount: tr("commands.damage.success", amount, player_name("Bob"))
+    pig = _mob(a, "kPig", f'summon pig {x} {y} {z + 6} {{{NO_SPEED},Tags:["pig"]}}')
+    run_command(a, f'summon armor_stand {x} {y} {z + 8} {{Tags:["stand"]}}')
+    run_command(a, f'summon item {x} {y} {z - 6} {{Tags:["stack"],PickupDelay:32767,Item:{{id:"minecraft:stone",count:1}}}}')
+    PIG, STAND, STACK = (f"@e[tag={tag},limit=1]" for tag in ("pig", "stand", "stack"))
+    BLAST = f"minecraft:explosion at {x} {y} {z + 3}"
+
+    def whole() -> None:
+        """Bob has all his health - and the ten ticks after a hit in which the next takes only what it is harder by have
+        gone by: with those of `takes` there are fourteen between two hits, at the least."""
+        run_command(a, "effect give Bob minecraft:instant_health 1 20 true")
+        settle(a, b, ticks=6)
+        assert b.health == 20.0, b.health
+
+    def takes(hit: str) -> float:
+        """What `/damage Bob <hit>` takes of a whole Bob."""
+        whole()
+        answer = said_one(a, f"damage Bob {hit}")
+        assert answer.get("translate") == "commands.damage.success", (hit, answer)
+        settle(a, b)
+        return 20.0 - b.health
+
+    # ---- six points on each: "6 / 2 + 1", six, "6 * 3 / 2" - and one, of which half and one more would be more than it is
+    for difficulty, six, one in (("easy", 4.0, 1.0), ("normal", 6.0, 1.0), ("hard", 9.0, 1.5)):
+        assert said_one(a, f"difficulty {difficulty}") == tr("commands.difficulty.success", tr(f"options.difficulty.{difficulty}"))
+        took = [takes(hit) for hit in (f"6 minecraft:mob_attack by {PIG}", f"1 minecraft:mob_attack by {PIG}", f"6 {BLAST}",
+                                       "6 minecraft:mob_attack by Alice", "6 minecraft:fall")]
+        assert took == [six, one, six, 6.0, 6.0], (difficulty, took)
+    # ---- (on hard) who is behind it decides, not what hit: a stack that a pig is behind, a pig that Alice is behind. An
+    # armor stand lives (it is a LivingEntity), a stack does not; and a blast's scales whoever set it off.
+    took = [takes(f"6 {hit}") for hit in (f"minecraft:arrow by {STACK} from {PIG}", f"minecraft:arrow by {PIG} from Alice",
+                                          f"minecraft:mob_attack by {STAND}", f"minecraft:mob_attack by {STACK}",
+                                          "minecraft:player_explosion by Alice")]
+    assert took == [9.0, 6.0, 9.0, 6.0, 9.0], took
+    # ...and a pig takes what the hit is: six of its ten
+    assert said_one(a, f"damage {PIG} 6 minecraft:mob_attack by {STAND}").get("translate") == "commands.damage.success"
+    settle(a, b)
+    assert pig.data[D_HEALTH][1] == 4.0, pig.data
+    # ---- before armor: eight points of it keep (8 - 9 / 2) / 25 of nine off (CombatRules.getDamageAfterAbsorb), and 7.74
+    # come through. (Of six it would let 4.8 through, and half as much again as that is 7.2.)
+    run_command(a, "attribute Bob minecraft:armor base set 8")
+    took = takes(f"6 minecraft:mob_attack by {PIG}")
+    assert abs(took - 7.74) < 1e-4, took
+    run_command(a, "attribute Bob minecraft:armor base set 0")
+    # ---- before the ticks after a hit: within them eight points are nothing beside those nine, and ten are one more
+    whole()
+    a.send_together(*(("chat_command", mc.mc_str(f"damage Bob {hit}"))
+                      for hit in (f"6 minecraft:mob_attack by {PIG}", "8 minecraft:fall", "10 minecraft:fall")))
+    settle(a, b)
+    assert a.said(len(a.chat) - 3) == [did(6.0), refused, did(10.0)], a.chat[-3:]
+    a.mark_chat_read()
+    assert b.health == 10.0, b.health
+
+    # ---- a peaceful world: whoever deals it hears that it hurt nobody, and that is all there is of it
+    assert said_one(a, "difficulty peaceful") == tr("commands.difficulty.success", tr("options.difficulty.peaceful"))
+    whole()
+    tired = lambda: said_one(a, "data get entity Bob foodExhaustionLevel")["with"][1]["extra"][0]["text"]
+    before, seen, own, heard = tired(), len(a.damage_events), len(b.damage_events), len(a.sounds)
+    b.hurt_from = b.own_velocity = None
+    for hit in (f"minecraft:mob_attack by {PIG}", BLAST, "minecraft:player_explosion by Alice"):
+        assert said_one(a, f"damage Bob 6 {hit}") == refused, hit
+    settle(a, b)
+    assert b.health == 20.0 and tired() == before, (b.health, before)
+    assert not a.damage_events[seen:] and not b.damage_events[own:], (a.damage_events[seen:], b.damage_events[own:])
+    assert b.hurt_from is None and b.own_velocity is None, (b.hurt_from, b.own_velocity)
+    assert mc.SOUND["kEntityPlayerHurt"] not in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
+    # ...so that what a player does in the same tick is a hit in full, with all that comes of one
+    a.send_together(*(("chat_command", mc.mc_str(f"damage Bob 6 minecraft:mob_attack by {by}")) for by in (PIG, "Alice")))
+    settle(a, b)
+    assert a.said(len(a.chat) - 2) == [refused, did(6.0)], a.chat[-2:]
+    a.mark_chat_read()
+    assert b.health == 14.0 and b.damage_events[own:] == [(idb, T["minecraft:mob_attack"], ida, ida, None)], b.damage_events[own:]
+    assert b.hurt_from is not None and b.own_velocity is not None and tired() != before
+    # ...and a pig is hurt in peace as anywhere
+    assert said_one(a, f"damage {PIG} 1 minecraft:mob_attack by {STAND}").get("translate") == "commands.damage.success"
+    settle(a, b)
+    assert pig.data[D_HEALTH][1] == 3.0, pig.data
+
+
+@test(gamemode="survival")
+def a_blast_throws_a_player_in_peace_and_does_not_hurt_it(srv: Server):
+    """A TNT near a player on each difficulty (ServerExplosion.hurtEntities): what it takes of the player's health is what
+    the difficulty makes of it - in a peaceful world nothing, and no hit is told, seen or heard. The push its client
+    is told with the blast is the same on all four: it is worked out beside the hit, and asks nobody whether that hurt."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_update", "section_blocks_update", "light_update"}
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    run_command(a, "fill 0 -61 0 26 -61 17 obsidian")       # (a floor no blast breaks: each finds the place as it was)
+    # A blast of power four takes (p * p + p) / 2 * 7 * 8 + 1 of whoever it sees all of, with p = 1 - d / 8 of the d
+    # blocks from its middle to the feet (ExplosionDamageCalculator.getEntityDamageAmount). Six blocks along the floor,
+    # and up a sixteenth of a TNT's height, that is 9.748.
+    p = 1.0 - math.hypot(6.0, f32(0.98) * 0.0625) / 8.0
+    full = f32((p * p + p) / 2.0 * 7.0 * 8.0 + 1.0)
+    pushes = []
+    for by_id, difficulty, takes in ((2, "normal", full), (1, "easy", f32(full / 2.0 + 1.0)), (3, "hard", f32(full * 3.0) / 2.0),
+                                     (0, "peaceful", 0.0)):
+        run_command(a, f"difficulty {difficulty}")
+        run_command(a, "effect give Bob minecraft:instant_health 1 20 true")
+        settle(a, b, ticks=6)       # (...and the ten ticks after the last hit are over)
+        assert b.health == 20.0 and b.difficulty[0] == by_id, (b.health, b.difficulty)
+        blasts, hits, heard = len(b.explosions), len(b.damage_events), len(a.sounds)
+        b.own_velocity = None
+        run_command(a, f"summon tnt {bx + 6} {by} {bz} {{fuse:1}}")
+        settle(a, b)
+        (blast,) = b.explosions[blasts:]
+        pushes.append(blast["knockback"])
+        assert abs(20.0 - b.health - takes) < 1e-4, (difficulty, 20.0 - b.health, takes)
+        told = ([e[1] for e in b.damage_events[hits:]], b.own_velocity is not None,
+                mc.SOUND["kEntityPlayerHurt"] in [s[0] for s in a.sounds[heard:]])
+        assert told == (([mc.DAMAGE_TYPE["minecraft:explosion"]], True, True) if takes else ([], False, False)), (difficulty, told)
+    assert pushes[0] and pushes[0][0] < -0.2 and pushes == [pushes[0]] * 4, pushes
+
+
+@test(gamemode="survival")
 def a_player_dies_and_comes_back(srv: Server):
     """A player dies (ServerPlayer.die): its client is shown the death screen with what it died
     of, everybody reads that, what it carried lies where it fell, it is seen to fall over and -
@@ -23848,13 +23974,15 @@ def a_spider_goes_up_a_wall(srv: Server):
 @test()
 def a_cave_spider_poisons(srv: Server):
     """A cave spider is a spider (its goals, its wall) whose bite poisons, by the world's difficulty: seven seconds on
-    normal, fifteen on hard, none on easy (CaveSpider.doHurtTarget). Made with nothing said it is made as nothing at all
-    (CaveSpider.finalizeSpawn: "return groupData") - a spider has the bonus of its sight, a cave spider not."""
+    normal, fifteen on hard, none on easy (CaveSpider.doHurtTarget). The bite itself takes its two points on normal,
+    three on hard and two on easy (Player.hurtServer: half of it and one more). Made with nothing said it is made as
+    nothing at all (CaveSpider.finalizeSpawn: "return groupData") - a spider has the bonus of its sight, a cave spider
+    not."""
     a = monster_start(srv)
     x, y, z = SPAWN
     poisoned = lambda: [e[3:5] for e in a.effect_log if e[0] == "update" and e[1] == a.entity_id and e[2] == mc.EFFECT["kPoison"]]
     change_mode(a, "gamemode survival")
-    for difficulty, ticks in (("normal", 140), ("hard", 300), ("easy", None)):
+    for difficulty, takes, ticks in (("normal", 2.0, 140), ("hard", 3.0, 300), ("easy", 2.0, None)):
         run_command(a, f"difficulty {difficulty}")
         run_command(a, "effect clear @s")
         run_command(a, "effect give @s instant_health 1 20 true")     # (whole again)
@@ -23867,7 +23995,7 @@ def a_cave_spider_poisons(srv: Server):
             if a.health < had:
                 break
         # (The first bite's: another a second later makes the poison as long again.)
-        assert a.health < had and poisoned()[:1] == ([(0, ticks)] if ticks else []), (difficulty, a.health, a.effect_log)
+        assert had - a.health == takes and poisoned()[:1] == ([(0, ticks)] if ticks else []), (difficulty, a.health, a.effect_log)
         run_command(a, "kill @e[type=cave_spider]")
         step_game(a, 22)
     change_mode(a, "gamemode creative")

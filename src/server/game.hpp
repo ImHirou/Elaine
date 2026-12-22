@@ -1525,6 +1525,7 @@ class Game {
     bool hurt_item(u32 row, const DamageSource& source, float damage);
     bool hurt_armor_stand(u32 row, const DamageSource& source, float damage);
     bool invulnerable_to_base(u32 row, const DamageSource& source) const;
+    bool scales_with_difficulty(const DamageSource& source) const;
     void actually_hurt(u32 row, const DamageSource& source, float damage);
     bool immune_to(u32 row, const DamageSource& source) const;
     float apply_item_blocking(u32 pi, const DamageSource& source, float damage);

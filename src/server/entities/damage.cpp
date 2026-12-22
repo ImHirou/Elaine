@@ -20,20 +20,18 @@
 // (getDamageAfterArmorAbsorb: CombatRules, in server/entities/combat.hpp - and a player's armor wears by
 // it), then the enchantments of that armor (getDamageAfterMagicAbsorb: DAMAGE_PROTECTION).
 //
-// What is NOT here, each left out where vanilla has it:
 // Before any of it, what a player holds up may take the hit (apply_item_blocking: a shield's
-// BLOCKS_ATTACKS).
+// BLOCKS_ATTACKS) - and before that, a hit on a player is what the difficulty makes of it, where its kind scales with
+// it (scales_with_difficulty, hit::by_difficulty); a hit on anything else never does. In a peaceful world such a hit
+// is none: hurt() says false, and whoever dealt it goes on as from a hit that hurt nobody.
 //
 // What an effect keeps off (fire resistance, resistance), the hits it has in store (absorption)
 // and the stack in its hand that keeps it from dying (Game::death_protection) stand where
 // vanilla has them; the effects themselves are server/entities/effects.cpp's.
 //
 // What is NOT here, each left out where vanilla has it:
-//   * a difficulty: damage that scales with it (DamageScaling: an explosion's, a mob's) is what
-//     it is on normal;
 //   * game rules - the damage a player takes of each kind, keepInventory, showDeathMessages: as
 //     they are in a new vanilla world - teams, statistics, advancements, vibrations;
-//   * a mob that minds who hit it (setLastHurtByMob: there is no brain to ask);
 //   * of an armor stand's breaking its particles.
 #include <algorithm>
 #include <cmath>
@@ -337,6 +335,21 @@ bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {
     return false;
 }
 
+// DamageSource.scalesWithDifficulty, by its type's DamageScaling: never; "causingEntity instanceof LivingEntity &&
+// !(causingEntity instanceof Player)"; always. Who is behind it is the cause, not what hit (a skeleton's arrow
+// scales, one out of a dispenser is its own cause and does not), and a cause that is gone is nobody - as an owner
+// that is removed is null (Projectile.getOwner). One that lies dying is still behind it.
+bool Game::scales_with_difficulty(const DamageSource& source) const {
+    switch (source.kind().scaling) {
+        case dmg::kScalingWhenCausedByLivingNonPlayer: {
+            const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+            return by != kNone && by >= players_.size() && living(by);
+        }
+        case dmg::kScalingAlways: return true;
+        default: return false;  // dmg::kScalingNever
+    }
+}
+
 // Entity.hurtServer, of whatever the entity is. True: it was hurt.
 bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     const u32 type = ents_.type[row];
@@ -384,6 +397,9 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
         // Player.hurtServer
         if ((p.abilities().flags & Abilities::kInvulnerable) && !source.is(dmg::kTagBypassesInvulnerability)) return false;
         if (dead_or_dying(row)) return false;
+        // "if (source.scalesWithDifficulty()) {...}", then "if (damage == 0.0f) return false": in peace it ends here -
+        // it wakes nobody, wears no shield, is neither seen nor heard, and whoever dealt it is told that it hurt nobody.
+        if (scales_with_difficulty(source)) damage = hit::by_difficulty(damage, difficulty_);
         if (damage == 0.0f) return false;
     }
     // LivingEntity.hurtServer
@@ -1294,8 +1310,7 @@ void Game::tick_player_health(u32 pi) {
 }
 
 // MinecraftServer.setDifficulty: everyone is told - here, and by the other games, which hear it from
-// the hub. (Nothing locks it, and nothing but hunger asks it yet: damage that scales with it is what
-// it is on normal, and monsters stay in a peaceful world.)
+// the hub. (Nothing locks it. Whatever goes by it asks `difficulty_` when it comes to it.)
 void Game::set_difficulty(Difficulty difficulty) {
     difficulty_ = difficulty;
     broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty)});
