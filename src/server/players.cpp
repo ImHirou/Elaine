@@ -589,7 +589,7 @@ void Game::tick_camera(u32 pi) {
 
 // handleSpectatorAction: a spectator looks through what it clicked - if that is near enough and
 // can be picked (Entity.isPickable: what lives, a primed TNT, a falling block - no item, and no
-// player who is a spectator itself).
+// player who is a spectator itself, and no dragon: its parts can be - and left out: to look through one of those).
 void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
     Player& p = players_[pi];
     if (!client_loaded(p) || !p.spectator()) return;
@@ -597,7 +597,9 @@ void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
     if (!a.has_entity) return;
     const u32 row = named_by(pi, a.entity_id);
     if (row == kNone || !within_entity_reach(pi, row, 3.0)) return;
-    if (ents_.type[row] == entity_type::kItem || (row < players_.size() && players_[row].spectator())) return;
+    if (ents_.type[row] == entity_type::kItem || ents_.type[row] == entity_type::kEnderDragon ||
+        (row < players_.size() && players_[row].spectator()))
+        return;
     set_camera(pi, row);
 }
 

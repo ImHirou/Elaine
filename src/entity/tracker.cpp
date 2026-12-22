@@ -405,6 +405,9 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->state) mask |= bit_of(ed::sniffer::kState);
                 if (c->drop_seed_at) mask |= bit_of(ed::sniffer::kDropSeedAtTick);
             }
+            // (A dragon's phase is its id and one: HOVERING, the tenth, is what a new one is in.)
+            if (UNLIKELY(c->state && s_.type[e] == entity_type::kEnderDragon) && c->state != 11)
+                mask |= bit_of(ed::ender_dragon::kPhase);
             if (UNLIKELY(c->state && s_.type[e] == entity_type::kGoat)) {
                 if (c->state & goat::kScreaming) mask |= bit_of(ed::goat::kIsScreamingGoat);
                 if (c->state & goat::kNoLeftHorn) mask |= bit_of(ed::goat::kHasLeftHorn);
@@ -449,6 +452,9 @@ u32 Tracker::non_default(u32 e) const {
     } else if (s_.type[e] == entity_type::kSmallFireball) {
         // (...and a fireball's is only where a tag set it: one a blaze shot has the stack it was made with.)
         if (s_.shot_flags[e] & shot::kItemSet) mask |= bit_of(ed::fireball::kItemStack);
+    } else if (s_.type[e] == entity_type::kEndCrystal) {
+        if (s_.shot_flags[e] & crystal::kBeam) mask |= bit_of(ed::end_crystal::kBeamTarget);
+        if (s_.shot_flags[e] & crystal::kNoBottom) mask |= bit_of(ed::end_crystal::kShowBottom);
     } else if (s_.type[e] == entity_type::kAreaEffectCloud) {
         if (s_.cloud_radius(e) != Store::kCloudRadius) mask |= bit_of(ed::area_effect_cloud::kRadius);
         if (s_.cloud_waits(e)) mask |= bit_of(ed::area_effect_cloud::kWaiting);
@@ -628,6 +634,9 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
                     p = cb::put_entity_varint(p, ed::sniffer::kDropSeedAtTick, ed::serializer::kInt,
                                               static_cast<u32>(c->drop_seed_at));
             }
+            // What a dragon is about: EnderDragon.DATA_PHASE, an EnderDragonPhase's id (Cold::state: and one).
+            if ((mask & bit_of(ed::ender_dragon::kPhase)) && s_.type[e] == entity_type::kEnderDragon)
+                p = cb::put_entity_varint(p, ed::ender_dragon::kPhase, ed::serializer::kInt, c->state ? c->state - 1u : 10u);
             // A goat's: whether it screams, and which of its horns it has.
             if (UNLIKELY(s_.type[e] == entity_type::kGoat)) {
                 if (mask & bit_of(ed::goat::kIsScreamingGoat))
@@ -680,6 +689,15 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
     }
     if (s_.type[e] == entity_type::kSmallFireball) {
         if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, stack_view());
+        return p;
+    }
+    if (s_.type[e] == entity_type::kEndCrystal) {
+        u64 at = 0;
+        const bool beam = s_.crystal_beam(e, at);
+        if (mask & bit_of(ed::end_crystal::kBeamTarget))
+            p = cb::put_entity_optional_block_pos(p, ed::end_crystal::kBeamTarget, beam, at);
+        if (mask & bit_of(ed::end_crystal::kShowBottom))
+            p = cb::put_entity_bool(p, ed::end_crystal::kShowBottom, s_.crystal_bottom(e));
         return p;
     }
     if (s_.type[e] == entity_type::kAreaEffectCloud) {

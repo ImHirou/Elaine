@@ -658,7 +658,8 @@ void Game::move_stuck_entities(u32 data, float new_progress) {
 void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>& out) {
     const u32 np = static_cast<u32>(players_.size());
     const auto take = [&](u32 row) {
-        if (!out_of_search(ents_.y[row], box.max[1]) && world::intersects(box_of(row), box)) out.push_back(ents_.handle(row));
+        if (!out_of_search(ents_.y[row], box.max[1]) && world::intersects(box_of(row), box) && !out_of_sections(row, box))
+            out.push_back(ents_.handle(row));
     };
     if (push_grid_.size() != 0) {
         const double wide = static_cast<double>(push_half_width_);
@@ -677,6 +678,12 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
     if (orb_count_ != 0) in_grid(orb_grid_, entity_type::kExperienceOrb);
     for (const u32 slot : tnt_) take(ents_.by_slot(slot));
     for (const u32 slot : falling_slots_) take(ents_.by_slot(slot));
+    // (Of what stands in still_grid_ an end crystal alone can be moved: Game::move_entity.)
+    if (UNLIKELY(type_count(entity_type::kEndCrystal) != 0)) {
+        std::vector<u32>& rows = crystal_rows_;
+        crystals_in(box, rows);
+        for (const u32 row : rows) out.push_back(ents_.handle(row));
+    }
 }
 
 // PistonMovingBlockEntity.moveEntityByPiston: Entity.move(MoverType.PISTON, ...) - no more than 0.51 a tick along
@@ -755,7 +762,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
     if (mv.kind == gp::kMoverNone) return;
     wake(slot);
     phys::Kind own;
-    const bool living = mv.kind == gp::kMoverLiving || mv.kind == gp::kMoverArmorStand;
+    const bool living = mv.kind == gp::kMoverLiving || mv.kind == gp::kMoverArmorStand || mv.kind == gp::kMoverDragon;
     // (Entity.collide asks getBoundingBox: a calf is pushed on to where a cow is stopped.)
     const entity::Cold* const cold = ents_.cold(row);
     const bool own_body = living && (mv.own_physics || (UNLIKELY(cold != nullptr) && has_own_size(row, *cold)));
@@ -764,6 +771,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
                              : mv.kind == gp::kMoverTnt          ? phys::kTnt
                              : mv.kind == gp::kMoverFallingBlock ? phys::kFallingBlock
                              : mv.kind == gp::kMoverOrb          ? phys::kOrb
+                             : mv.kind == kMoverCrystal          ? phys::kCrystal
                              : own_body                          ? own
                                                                  : phys::living_kind(ents_.type[row]);
     phys::Motion m = motion_of(row);
@@ -807,6 +815,8 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         move_item_cell(slot, before[0], before[2]);
     else if (mv.kind == gp::kMoverOrb)
         move_orb_cell(slot, before[0], before[2]);
+    else if (UNLIKELY(mv.kind == kMoverCrystal))
+        move_in_still_grid(slot, m.pos[0], m.pos[2]);
     else if (living) {
         move_in_push_grid(slot, m.pos[0], m.pos[2]);
         // (It came there by other means than its own tick, as by a teleport: who rests there pushes it in the next.)

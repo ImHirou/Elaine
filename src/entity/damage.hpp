@@ -33,6 +33,9 @@ struct DamageSource {
     u32 direct = kNoEntity;
     bool has_position = false;  // damageSourcePosition (sourcePositionRaw)
     double pos[3] = {0, 0, 0};
+    // What hit is out of the level by now, and stood at `pos`: from there its victim is thrown, and nobody is told of a place
+    // (a crystal of the end, which is gone before its dragon is hurt for it).
+    bool direct_gone = false;
     bool is(u64 tag) const { return (dmg::kTypes[type].tags & tag) != 0; }  // DamageSource.is(TagKey)
     const dmg::Type& kind() const { return dmg::kTypes[type]; }
 };

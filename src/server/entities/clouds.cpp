@@ -319,7 +319,10 @@ u32 Game::shoot_dragon_fireball(u32 dragon, const double from[3], const double d
 // whom it hit, 0 for a block.
 void Game::dragon_fireball_hit(u32 slot, entity::Handle victim) {
     const Shot& s = shots_[slot];
-    if (const u32 hit = ents_.resolve(victim); hit != kNone && s.has_owner && ents_.uuid[hit] == s.owner_uuid) return;  // ownedBy
+    // ownedBy: "owner.matches(entity)", by its UUID - which a part of the dragon is not known by (EnderDragonPart has its own).
+    if (const u32 hit = ents_.resolve(victim);
+        hit != kNone && s.met_part == kNone && s.has_owner && ents_.uuid[hit] == s.owner_uuid)
+        return;
     const u32 row = ents_.by_slot(slot);
     CloudSpec cloud;
     cloud.x = ents_.x[row], cloud.y = ents_.y[row], cloud.z = ents_.z[row];

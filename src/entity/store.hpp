@@ -35,6 +35,11 @@
 // Everything else takes a slot from seats() up. The cost: the 127 one-byte ids are
 // players' alone, so with max-players above 127 (500 by default) no other entity has one.
 //
+// An ender dragon takes NINE slots in a row: a client numbers its eight parts itself, the dragon's id and one to eight
+// (EnderDragon.recreateFromPacket), and names them when it hits one. The eight have no row - by_net_id finds nothing there,
+// dragon_of_part whose they are - and are nobody else's, while the dragon is there or ever after: the nine rest together, and
+// are the next dragon's.
+//
 // Tick thread only.
 #pragma once
 
@@ -71,6 +76,9 @@ inline constexpr u32 kMaxEntities = (1u << kSlotBits) - 1;  // also the mask of 
 inline constexpr u32 kGenMask = (1u << kGenBits) - 1;
 static_assert(kSlotBits + kGenBits + kDimensionBits <= 53 && kDimensions <= 1u << kDimensionBits);
 static_assert(UuidIndex::kSlotBits == kSlotBits && UuidIndex::kNoSlot == kNone);
+
+// The slots a dragon takes: its own, and its parts' behind it (EnderDragon.subEntities).
+inline constexpr u32 kDragonParts = 8, kDragonSlots = 1 + kDragonParts;
 
 // The dimension a handle names (its store's dimension()).
 inline constexpr u32 handle_dimension(Handle h) {
@@ -141,6 +149,12 @@ inline constexpr u8 kWaiting = 16;
 static_assert((kWaiting & (kCritical | kNoPhysics | kInGround | kItemSet)) == 0);
 inline constexpr i32 kNoColor = -1;  // Arrow.NO_EFFECT_COLOR: ID_EFFECT_COLOR of an arrow that carries no potion
 }  // namespace shot
+
+// Store::shot_flags, of an end crystal: EndCrystal.DATA_BEAM_TARGET is present (where it goes is in start_pos), and
+// DATA_SHOW_BOTTOM is false.
+namespace crystal {
+inline constexpr u8 kBeam = 1, kNoBottom = 2;
+}  // namespace crystal
 
 // The columns as plain C data: what the plugin API will hand to LuaJIT FFI, so that a script
 // loops over `x[i]` without a call per entity. Valid until the next create/destroy.
@@ -246,7 +260,8 @@ struct Cold {
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
     // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100;
-    // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state); a goat's: goat::kScreaming ...
+    // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state); a goat's: goat::kScreaming ...;
+    // EnderDragon.DATA_PHASE: an EnderDragonPhase's id and one (0: it is made as one that hovers).
     u8 state = 0;
     // A shulker's: Shulker.DATA_ATTACH_FACE_ID, a Direction (down, as it is made) - and its colour is `variant`,
     // a DyeColor and one (DATA_COLOR_ID; 0: none, which the wire has as 16).
@@ -331,10 +346,14 @@ class Store {
     u32 clock_ms = 0;
 
     // How many more entities that are not players can be made: their slots are those from
-    // seats() up to kMaxEntities, one each. Whatever is not a player asks this before it is made
-    // (the game's "create gave none"), not size(), which counts the players - they have their seats.
-    u32 room() const { return kMaxEntities - seats_ - (n_ - players_); }
-    bool full() const { return room() == 0; }
+    // seats() up to kMaxEntities, one each - but for what dragons have, or had. Whatever is not a player asks this before
+    // it is made (the game's "create gave none"), not size(), which counts the players - they have their seats.
+    u32 room() const {
+        const u32 dragons = dragon_runs_ - static_cast<u32>(resting_runs_.size());
+        return kMaxEntities - seats_ - dragon_runs_ * kDragonSlots - (n_ - players_ - dragons);
+    }
+    // (Whoever asks may be about to make a dragon: a table that has no nine slots for one is full.)
+    bool full() const { return room() == 0 || (resting_runs_.empty() && slot_dense_.size() + kDragonSlots > kMaxEntities); }
 
     // Adds a row and returns its index: players() - 1 for a player (the row that was there, if
     // any, moves to the end and is reported), size() - 1 for anything else. A player is given its
@@ -367,6 +386,19 @@ class Store {
     }
     i32 net_id(u32 ei) const { return static_cast<i32>(slot[ei]) + 1; }
     u32 by_net_id(i32 id) const { return by_slot(static_cast<u32>(id) - 1); }
+    // Level.getEntityOrPart, where by_net_id finds nobody: the row of the dragon that `id` is a part of, and which of the
+    // eight (EnderDragon.subEntities) - or kNone.
+    u32 dragon_of_part(i32 id, u32& part) const {
+        const u32 s = static_cast<u32>(id) - 1;
+        for (u32 behind = 1; behind < kDragonSlots && behind <= s; ++behind) {
+            const u32 row = by_slot(s - behind);
+            if (row == kNone) continue;
+            if (type[row] != proto::gen::entity_type::kEnderDragon) return kNone;
+            part = behind - 1;
+            return row;
+        }
+        return kNone;
+    }
     // The row of the entity in slot `s`, kNone if the slot is free. For side tables keyed by slot.
     u32 by_slot(u32 s) const { return s < slot_dense_.size() ? slot_dense_[s] : kNone; }
     // Slots ever handed out, the seats among them: seats() at the least.
@@ -648,6 +680,27 @@ class Store {
     Handle shot_owner(u32 ei) const { return start_pos[ei]; }
     void set_shot_owner(u32 ei, Handle owner) { start_pos[ei] = owner; }
 
+    // ---- an end crystal (server/end/crystals.cpp)
+    // EndCrystal.setBeamTarget: the block its beam goes to, as the wire packs one, or none - in the column a falling
+    // block's start has. And setShowBottom.
+    bool crystal_beam(u32 ei, u64& packed) const {
+        packed = start_pos[ei];
+        return (shot_flags[ei] & crystal::kBeam) != 0;
+    }
+    void set_crystal_beam(u32 ei, bool some, u64 packed = 0) {
+        if (!some) packed = 0;
+        if (((shot_flags[ei] & crystal::kBeam) != 0) == some && start_pos[ei] == packed) return;
+        shot_flags[ei] = static_cast<u8>(some ? shot_flags[ei] | crystal::kBeam : shot_flags[ei] & ~crystal::kBeam);
+        start_pos[ei] = packed;
+        dirty[ei] |= 1u << proto::gen::entity_data::end_crystal::kBeamTarget;
+    }
+    bool crystal_bottom(u32 ei) const { return !(shot_flags[ei] & crystal::kNoBottom); }
+    void set_crystal_bottom(u32 ei, bool shown) {
+        if (crystal_bottom(ei) == shown) return;
+        shot_flags[ei] ^= crystal::kNoBottom;
+        dirty[ei] |= 1u << proto::gen::entity_data::end_crystal::kShowBottom;
+    }
+
     Columns columns() const { return {n_, players_, x, y, z, vx, vy, vz, yaw, pitch, head_yaw, flags, type, slot}; }
 
     // ---- columns, index = dense entity index. Read freely; write positions and rotations
@@ -675,8 +728,10 @@ class Store {
     u16* block_state = nullptr;                          // FallingBlockEntity.blockState: what its add_entity carries as `data`
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;
                                                          // 0 is BlockPos.ZERO, its default. Written once, when it is made
+                                                         // (what flies: who shot it, written again when that is found; an
+                                                         // end crystal: where its beam goes, whenever it turns)
     u8* shot_flags = nullptr;                            // shot::k*: an arrow's two flags and whether it is in the ground;
-                                                         // whether a cloud waits
+                                                         // whether a cloud waits (an end crystal: crystal::k*)
     Uuid* uuid = nullptr;                                // cold: only read when the entity is shown to someone, or looked
                                                          // for (find); written by create and set_uuid alone
 
@@ -692,6 +747,8 @@ class Store {
     void move_row(u32 from, u32 to, Moves& moved);
     void clear_row(u32 i);
     void enter_uuid(const Uuid& id, u32 s);
+    u32 take_run();
+    void new_slot();
 
     u32 n_ = 0, players_ = 0, cap_ = 0;
     u32 seats_;
@@ -704,6 +761,13 @@ class Store {
     };
     std::vector<Rest> rests_;  // slot -> where it is on that list, while it is
     u32 first_free_ = kNone, last_free_ = kNone, free_ = 0;
+    // The nines of dragons that are gone, by their first slot, the one that was freed first in front - a list of their own, for
+    // one of them is only ever another dragon's - and how many nines there are in all, resting or not.
+    struct Run {
+        u32 first, since;  // clock_ms
+    };
+    std::vector<Run> resting_runs_;
+    u32 dragon_runs_ = 0;
     std::vector<Cold> cold_;
     std::vector<u32> cold_of_slot_, cold_free_;  // slot -> index into cold_ + 1, 0 for none
     UuidIndex by_uuid_;                          // what find() asks, kept while somebody does

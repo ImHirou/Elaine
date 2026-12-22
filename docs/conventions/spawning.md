@@ -106,7 +106,8 @@ pearl's mite and a zombie's call ask the two rules themselves (`spawning_monster
 ## A new chunk (`make_generated_entities`, `spawn_generation_mobs`)
 
 **First who lives in its structures** (`ChunkStatus.FEATURES` is before `SPAWN`): the tags generation left in the chunk
-(`Chunk::made_entities`; `world-generation.md`, "A mob a piece makes"), made as what was saved is (`Game::summon` with a tag) - nothing
+(`Chunk::made_entities`; `world-generation.md`, "A mob a piece makes") - and the crystals of the end's spikes, which do not live and are
+made all the same (`end.md`) -, made as what was saved is (`Game::summon` with a tag) - nothing
 is drawn, no rule of a place is asked, and neither is a game rule: `spawn_mobs` is about those who come by themselves. In peace a type that
 is not allowed in it is gone for good - and with a drowned the nautilus it was to come riding, which is a drowned's to make. A type needs no
 mind to be made: a villager, a witch or an evoker is a body that stands where it was

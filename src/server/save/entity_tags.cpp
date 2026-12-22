@@ -411,6 +411,15 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     // PatrollingMonster, Raider and Vindicator.readAdditionalSaveData (server/mobs/mob_vindicator.cpp).
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassRaider))
         out.raider = read_raider_tag(tag);
+    if (type == entity_type::kEnderDragon) {
+        // EnderDragon.readAdditionalSaveData: "input.getInt("DragonPhase").ifPresent(...)", "getIntOr("DragonDeathTime", 0)",
+        // "getFloatOr("sitting_damage_received", 0.0f)".
+        if (const nbt::Tag phase = tag.get("DragonPhase"); phase.numeric())
+            out.dragon.phase = phase.int_value(), out.dragon.has_phase = true;
+        out.dragon.death_time = number(tag, "DragonDeathTime", 0);
+        if (const nbt::Tag taken = tag.get("sitting_damage_received"); taken.numeric())
+            out.dragon.sitting_damage = taken.as_float();
+    }
     // ---- the kinds that are something of their own
     if (type == entity_type::kArmorStand) {
         out.invisible = flag(tag, "Invisible");
@@ -460,6 +469,11 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.orb_count = count.numeric() && count.as_int() > 0 ? count.as_int() : 1;  // ExtraCodecs.POSITIVE_INT
     } else if (type == entity_type::kTnt) {
         out.fuse = short_or(tag, "fuse", 80);
+    } else if (type == entity_type::kEndCrystal) {
+        // EndCrystal.readAdditionalSaveData: "input.read("beam_target", BlockPos.CODEC).orElse(null)", "getBooleanOr(
+        // "ShowBottom", true)". (A place no world reaches is kept as the wire packs it: Store::set_crystal_beam.)
+        out.has_beam = three_ints(tag.get("beam_target"), out.beam);
+        out.show_bottom = bool_or(tag, "ShowBottom", true);
     } else if (type == entity_type::kFallingBlock) {
         if (world::BlockState falling; block_state_of(tag.get("BlockState"), falling)) {
             out.falling = falling;
@@ -580,6 +594,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (t.on_ground) ents_.flags[row] |= entity::flag::kOnGround;
     tracker_.created_on_ground(row);
     if (t.no_gravity) take_gravity(slot);
+    if (UNLIKELY(ents_.type[row] == entity_type::kEndCrystal)) {
+        const BlockPos beam{t.beam[0], t.beam[1], t.beam[2]};
+        set_beam_target(row, t.has_beam ? &beam : nullptr);
+        ents_.set_crystal_bottom(row, t.show_bottom);
+    }
     if (t.glowing) ents_.set_shared_flag(row, 6, true);    // Entity.FLAG_GLOWING
     if (t.invisible) ents_.set_shared_flag(row, 5, true);  // FLAG_INVISIBLE
     if (slot < movers_.size() && movers_[slot].kind != proto::gen::physics::kMoverNone) {
@@ -632,6 +651,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {
+        if (UNLIKELY(ents_.type[ents_.by_slot(slot)] == entity_type::kEnderDragon)) dragon_loaded(ents_.by_slot(slot), t.dragon);
         if (UNLIKELY(entity::is_zombie_body(ents_.type[ents_.by_slot(slot)])))
             zombie_body_loaded(ents_.by_slot(slot), (monster.monster & cold::kBabyZombie) != 0, t.cure_time,
                                t.has_cure_starter ? &t.cure_starter : nullptr);
@@ -894,6 +914,8 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_camel_tag(row, w, false);
     write_hoglin_tag(row, w, false);
     write_goat_tag(row, w, false);
+    write_dragon_tag(row, w);
+    write_crystal_tag(row, w);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     write_zombie_body_tag(row, w, false);

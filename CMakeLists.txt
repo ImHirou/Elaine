@@ -247,7 +247,9 @@ set(MC_GAME_SOURCES
   src/server/save/entity_tags.cpp
   src/server/end/crystals.cpp
   src/server/end/dragon.cpp
+  src/server/end/dragon_phases.cpp
   src/server/end/fight.cpp
+  src/server/end/gateways.cpp
   src/server/entities/clouds.cpp
   src/server/entities/potions.cpp
   src/server/items/bottles.cpp
@@ -388,12 +390,14 @@ add_library(core STATIC
   src/worldgen/jigsaw.cpp
   src/worldgen/generator.cpp
   src/phys/physics.cpp
+  src/phys/dragon.cpp
   src/ai/path_type.cpp
   src/ai/path.cpp
   src/ai/walk_nodes.cpp
   src/ai/navigation.cpp
   src/ai/control.cpp
   src/ai/random_pos.cpp
+  src/ai/dragon_nodes.cpp
   src/item/components.cpp
   src/item/bundle.cpp
   src/item/codec.cpp
@@ -525,6 +529,7 @@ if(MC_TESTS)
       tests/unit/mind_test.cpp
       tests/unit/brain_test.cpp
       tests/unit/goat_test.cpp
+      tests/unit/dragon_test.cpp
       tests/unit/light_test.cpp
       tests/unit/entity_test.cpp
       tests/unit/purses_test.cpp
@@ -555,6 +560,7 @@ if(MC_TESTS)
       tests/unit/region_test.cpp
       tests/unit/gen_pipeline_test.cpp
       tests/unit/feature_test.cpp
+      tests/unit/end_test.cpp
       tests/unit/structure_test.cpp
       tests/unit/structure_mobs_test.cpp
       tests/unit/spawn_boxes_test.cpp

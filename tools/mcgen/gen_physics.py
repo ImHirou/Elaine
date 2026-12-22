@@ -165,7 +165,7 @@ INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInside
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock", "kMoverOrb",
-          "kMoverShot", "kMoverCloud"]
+          "kMoverShot", "kMoverDragon", "kMoverCloud"]
 # What flies and is moved here (phys::throwable_*, phys::arrow_*): the classes whose types are, and what each
 # class of their chains declares of MOVE_METHODS, as of the version the port was written against - each read in
 # the jar, and ported there. A chain that changes stops the generator. (The other projectiles - a fireball, a
@@ -268,15 +268,16 @@ WATER_SLOW_DOWN = {"PolarBear": 0.98, "SkeletonHorse": 0.96}
 SPLASHES = ["kSplashGeneric", "kSplashHostile", "kSplashAxolotl",     # entity.generic.splash, entity.hostile.splash, entity.axolotl.splash
             "kSplashPlayer"]                                          # entity.player.splash, entity.player.splash.high_speed
 SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl", "Player": "kSplashPlayer"}
-SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "AbstractCubeMob": 5, "Shulker": 5, "ShulkerBullet": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7}
+SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "EnderDragon": 5, "AbstractCubeMob": 5, "Shulker": 5, "ShulkerBullet": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7}
 SOUND_AS_ENTITY = {"Rabbit"}
 EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
 FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the fluid methods, and move as LivingEntity does)
 # Classes that move in a way of their own - by one of the methods above, or by writing their
 # velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop, the wither
 # falls slowly, a bat hangs, a vex passes through walls, a spider climbs what it runs into).
-# Their types are left where they are put, as before there was physics. (Who ports the EnderDragon, the WitherBoss or the
-# Creaking: they answer a portal themselves too - gen.CAN_USE_PORTAL.)
+# Their types are left where they are put, as before there was physics. (Who ports the WitherBoss or the Creaking: they answer a
+# portal themselves too - gen.CAN_USE_PORTAL.) The EnderDragon has a mover of its own, kMoverDragon: its aiStep is not LivingEntity's
+# at all (server/end/dragon.cpp, phys/dragon.hpp).
 OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Creaking", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
                 "SulfurCube", "AbstractFish", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss",
                 "Strider", "Turtle", "Player"}
@@ -697,6 +698,8 @@ struct Shape {
                 mover = "kMoverArmorStand"
             elif not set(chain) & OWN_MOVEMENT:
                 mover = "kMoverLiving"
+            elif "EnderDragon" in chain:
+                mover = "kMoverDragon"          # (Game::tick_dragon)
             if mover != "kMoverNone":
                 # What a tick of physics reads of a living entity's attributes (phys::AttributeValues) is
                 # its own, of its type's supplier until something changes it (gen_attributes.py: attributes.hpp)

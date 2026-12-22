@@ -176,6 +176,8 @@ void Game::mark_hurt(u32 row) {
 // LivingEntity.knockback(power, xd, zd): thrown away from (xd, zd), half of what it moved by
 // kept, and up if it stands - a player by what its own travel, or its client since, last said of the ground.
 void Game::knockback(u32 row, double power, double xd, double zd) {
+    // EnderDragon.knockback: "if (phaseManager.getCurrentPhase().isSitting()) return"
+    if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon) && dragon_of(row).sits()) return;
     power = power * (1.0 - ents_.attrs.value(ents_.slot[row], attr::kKnockbackResistance));
     if (!(power > 0.0)) return;
     ents_.flags[row] |= flag::kNeedsSync;
@@ -364,6 +366,7 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (!living(row)) {
         if (type == entity_type::kExperienceOrb) return hurt_orb(row, source, damage);
         if (UNLIKELY(type == entity_type::kShulkerBullet)) return hurt_bullet(row);         // ShulkerBullet.hurtServer
+        if (UNLIKELY(type == entity_type::kEndCrystal)) return hurt_crystal(row, source);   // (server/end/crystals.cpp)
         if (type != entity_type::kItem || invulnerable_to_base(row, source)) return false;  // (a falling block, a TNT: nothing)
         return hurt_item(row, source, damage);
     }
@@ -378,6 +381,8 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (UNLIKELY(type == entity_type::kShulker)) return shulker_hurt(row, source, damage);  // (server/mobs/mob_shulker.cpp)
     if (UNLIKELY(type == entity_type::kSilverfish)) return silverfish_hurt(row, source, damage);
     if (UNLIKELY(type == entity_type::kIronGolem)) return iron_golem_hurt(row, source, damage);  // (mob_iron_golem.cpp)
+    // EnderDragon.hurtServer: "return hurt(level, this.body, source, damage)" (server/end/dragon.cpp)
+    if (UNLIKELY(type == entity_type::kEnderDragon)) return hurt_dragon(row, dragon_part::kBody, source, damage);
     return hurt_living(row, source, damage);
 }
 
@@ -481,7 +486,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
             // away from where it broke: AbstractThrownPotion's.)
             if (direct != kNone && is_shot(source.direct) && !potion_kind(shots_[source.direct].kind))
                 xd = -ents_.vx[direct], zd = -ents_.vz[direct];
-            else if (source.has_position)
+            else if (source.has_position || UNLIKELY(source.direct_gone))
                 xd = source.pos[0] - ents_.x[row], zd = source.pos[2] - ents_.z[row];
             else if (direct != kNone)
                 xd = ents_.x[direct] - ents_.x[row], zd = ents_.z[direct] - ents_.z[row];
@@ -709,8 +714,11 @@ void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
 // Entity.kill: what lives dies of it (LivingEntity.kill: a hit of generic_kill that nothing
 // withstands), everything else - an armor stand too - is gone.
 void Game::kill(u32 row) {
+    if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) return kill_dragon(row);  // (server/end/dragon.cpp)
     if (living(row) && ents_.type[row] != entity_type::kArmorStand)
         hurt(row, entity::damage_of(dmg::kGenericKill), std::numeric_limits<float>::max());
+    else if (ents_.type[row] == entity_type::kEndCrystal)
+        kill_crystal(row);
     else
         remove_entity(ents_.slot[row]);
 }
@@ -724,7 +732,11 @@ void Game::die(u32 row, const DamageSource& source) {
     if (v.dead) return;
     // Sniffer.die: "transitionTo(State.IDLING); super.die(source)"
     if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
-    v.dead = true;  // handleKillingBlow
+    // handleKillingBlow: "this.dead = true" - and a dragon's own, which is not dead for it (server/end/dragon.cpp).
+    if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon))
+        dragon_dying(row);
+    else
+        v.dead = true;
     // dropAllDeathLoot: what its table gives, what it wore - and, last, its experience. (All of
     // them entities: the row is found again after each.)
     const entity::Handle self = ents_.handle(row);
@@ -777,7 +789,9 @@ bool Game::tick_vitals(u32 row) {
     entity::Vitals& v = vitals_of(row);
     if (v.hurt_time > 0) --v.hurt_time;
     if (v.cooldown > 0 && !player) --v.cooldown;
-    if (dead_or_dying(row) && v.death_time < entity::kDeathDuration && ++v.death_time == entity::kDeathDuration) {
+    if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) {  // EnderDragon.tickDeath, ten seconds of it
+        if (dead_or_dying(row) && !dragon_tick_death(row)) return false;
+    } else if (dead_or_dying(row) && v.death_time < entity::kDeathDuration && ++v.death_time == entity::kDeathDuration) {
         // A player that a command sent to another dimension in this loop is there already, to vanilla: its
         // death ends where it arrives (Game::arrive), or here if it does not go after all (leave_marked).
         const bool on_its_way = player && (dirty_[row] & kLeaving);

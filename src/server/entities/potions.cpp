@@ -43,8 +43,6 @@ double apart2(const world::Aabb& a, const world::Aabb& b) {
     return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
 }
 
-bool silent(const entity::Cold* c) { return c && (c->bits & entity::cold::kSilent); }
-
 }  // namespace
 
 // Entity.isOnFire: "!fireImmune() && remainingFireTicks > 0" - a blaze's: "isCharged()", a strider's and a magma cube's: no.
@@ -235,7 +233,7 @@ void Game::potion_hit(u32 slot, entity::Handle victim, const double at[3], const
     const u32 row = ents_.by_slot(slot);
     const BlockPos pos{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
     level_event(potion.instant ? kEventInstantSplash : kEventSplash, pos, potion.colour);
-    if (!silent(ents_.cold(row))) level_event(potion.instant ? kSoundInstantSplash : kSoundSplash, pos, 0);
+    if (!silent(row)) level_event(potion.instant ? kSoundInstantSplash : kSoundSplash, pos, 0);
     remove_shot(slot);
 }
 
@@ -244,7 +242,7 @@ void Game::experience_bottle_hit(u32 slot, const double at[3], const world::Clip
     const u32 row = ents_.by_slot(slot);
     const BlockPos pos{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
     level_event(kEventSplash, pos, kExperienceColour);
-    if (!silent(ents_.cold(row))) level_event(kSoundSplash, pos, 0);
+    if (!silent(row)) level_event(kSoundSplash, pos, 0);
     i32 points = 3 + static_cast<i32>(random_int(5));
     points += static_cast<i32>(random_int(5));
     const double way[3] = {block ? static_cast<double>(world::kStepX[block->face]) : ents_.vx[row] * -1.0,
