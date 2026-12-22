@@ -1169,7 +1169,7 @@ class Game {
     bool populate_equipment(u32 slot, const ai::Mind& mind, float special);
     bool enchant_spawn_equipment(u32 slot, const ai::Mind& mind, float special);
     bool halloween_head(u32 slot);
-    void look_at_the_date();                          // halloween_, from the clock
+    void look_at_the_date();  // halloween_, from the clock
     void zombie_attributes(u32 row, float special, SpawnReason reason);
     bool conversion_tick(u32 slot, u32 row, ai::Mind& mind, const Conversion& how, bool afflicted);
     void write_conversion(u32 row, const ai::Mind& mind, const Conversion& how, bool afflicted, nbt::Writer& w) const;
