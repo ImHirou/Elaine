@@ -5585,8 +5585,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.sync()
             # (Its FollowTemptation is SnifferAi$3, whose simple name is none: that it runs is told by where it is to go.)
             wait(lambda: memories(eid, {"walk_target"}).get("walk_target") == "B", 30)
-            run(5)
-            facts = {"memories": memories(eid, {"tempting_player", "walk_target", "look_target"})}
+            # (Until each of its sensors has looked once - within twenty ticks, drawn - it does not see B, and what it looks at is
+            # erased every other tick: LookAtTargetSink.canStillUse. After that, for a tick in 45 to 90.)
+            run(20)
+            looks = wait(lambda: memories(eid, {"look_target"}).get("look_target") == "B", 3) is not None
+            facts = {"memories": memories(eid, {"tempting_player", "walk_target"}), "looks at B": looks}
             lock.console(f"attribute @e[tag={tag},limit=1] minecraft:movement_speed base reset")
             lock.sync()
             way = []
