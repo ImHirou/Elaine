@@ -144,7 +144,14 @@ i32 Game::fire_of(u32 row) const {
 
 // Entity.discard: out of the list at once. Its place stays (a hole) until the list is next packed.
 void Game::stop_ticking(u32 slot) {
-    if (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone) return;
+    if (slot >= movers_.size()) return;
+    if (movers_[slot].kind == gp::kMoverNone) {
+        // A knot has a place there and no Mover's kind. (A player's `order` is no place of its own: the entry says whose it is.)
+        u32& at = movers_[slot].order;
+        if (at < tick_order_.size() && UNLIKELY(tick_order_[at] == (slot | kAsleep | kAsleepKnot)))
+            tick_order_[at] = kNone, at = kNone, ++tick_holes_;
+        return;
+    }
     end_mind(slot);
     if (UNLIKELY(movers_[slot].kind == gp::kMoverDragon)) dragon_gone(slot);
     wake(slot);
@@ -214,7 +221,6 @@ void Game::tick_entities() {
     tick_untickable_vitals();
     tick_untickable_effects();
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
-    if (UNLIKELY(!knots_.empty())) tick_knots();
     if (UNLIKELY(!ents_.leads.none())) tick_still_leads();
     if (UNLIKELY(!curing_.empty())) tick_curing();
     if (UNLIKELY(!hung_.empty())) tick_hung();
@@ -226,13 +232,17 @@ void Game::tick_entities() {
         bool thinks = false;
         if (entry & kAsleep) {
             // A hole; or a living entity at rest, whose tick changes nothing; or an item at rest.
-            if (entry == kNone || !(entry & (kAsleepItem | kAsleepThinks | kAsleepBurns | kAsleepBoat))) continue;
+            if (entry == kNone || !(entry & (kAsleepItem | kAsleepThinks | kAsleepBurns | kAsleepBoat | kAsleepKnot))) continue;
             if (entry & kAsleepItem) {
                 rest_item(entry & kSlotMask);
                 continue;
             }
             if (entry & kAsleepBurns) {  // ...or a body at rest that the sun burns: which is all that could change it
                 if (sun) burn_at_rest(entry & kSlotMask);
+                continue;
+            }
+            if (entry & kAsleepKnot) {  // ...or a lead's knot: who is older than it is still held in the tick that takes it down
+                tick_knot(entry & kSlotMask);
                 continue;
             }
             if (entry & kAsleepBoat) {  // ...or a boat at rest: is there anybody to get in, or to be pushed off?

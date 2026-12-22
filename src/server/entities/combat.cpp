@@ -686,7 +686,7 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
     std::vector<entity::Handle>& near = stab_near_;
     living_in(area, near);
     // (What hangs can be hit too, and a lead's knot: it is taken down.)
-    if (UNLIKELY(!hung_.empty() || !knots_.empty()))
+    if (UNLIKELY(!hung_.empty() || type_count(entity_type::kLeashKnot) != 0))
         for (const u32 slot : push_scratch_)  // (living_in has gathered who is there)
             if (const u32 row = ents_.by_slot(slot); row != kNone && attached(row) && world::intersects(area, box_of(row)))
                 near.push_back(ents_.handle(row));

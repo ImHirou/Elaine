@@ -41519,16 +41519,20 @@ def a_fence_holds_whom_one_leads(srv: Server):
     assert all(cow.leash_holder == 0 for cow in cows) and len(items_of(a, "kLead")) == 2
     run_command(a, "kill @e[type=item]")
 
-    # The fence goes: the knot looks in its hundred and first tick, and not before.
+    # The fence goes: the knot looks in its hundred and first tick, and not before. The cows were there before it was, and have had
+    # their tick by then: they are off their leads with the next one.
     lead_both()
     knot = tie()
     run_command(a, "setblock %d %d %d air" % fence)
     step_game(a, 100)
     settle(a)
     assert knot_of() == [knot] and all(cow.leash_holder == knot.id for cow in cows)
-    step_game(a, 2)
+    step_game(a, 1)
     settle(a)
-    assert not knot_of() and all(cow.leash_holder == 0 for cow in cows) and len(items_of(a, "kLead")) == 2
+    assert not knot_of() and all(cow.leash_holder == knot.id for cow in cows) and not items_of(a, "kLead")
+    step_game(a, 1)
+    settle(a)
+    assert all(cow.leash_holder == 0 for cow in cows) and len(items_of(a, "kLead")) == 2
 
 
 @test()

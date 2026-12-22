@@ -1579,9 +1579,10 @@ class Game {
     // list does not have to look anything up to skip it. (kNone, a hole, has them all.)
     // (A living entity at rest that has a mind still thinks: kAsleepThinks - Game::think_at_rest. One that has none here and
     // that the sun burns is asked about the sun, and about nothing else: kAsleepBurns - Game::burn_at_rest. A boat is asked who
-    // is about it: kAsleepBoat - Game::boat_stirs.)
+    // is about it: kAsleepBoat - Game::boat_stirs. A lead's knot, which nothing moves, counts to a hundred: kAsleepKnot -
+    // Game::tick_knot; it is nobody's Mover::asleep, and nothing wakes it.)
     static constexpr u32 kAsleep = 1u << 31, kAsleepItem = 1u << 30, kAsleepThinks = 1u << 29, kAsleepBurns = 1u << 28,
-                         kAsleepBoat = 1u << 27, kSlotMask = kAsleepBoat - 1;
+                         kAsleepBoat = 1u << 27, kAsleepKnot = 1u << 26, kSlotMask = kAsleepKnot - 1;
     static_assert(entity::kMaxEntities <= kSlotMask);
     // An item entity without a stack (/summon item): its first tick discards it.
     static constexpr u8 kMoverEmptyItem = 0xFF;
@@ -1867,7 +1868,7 @@ class Game {
     Used bind_led(u32 pi, proto::BlockPos pos);
     u32 knot_at(proto::BlockPos pos) const;
     u32 make_knot(proto::BlockPos pos);
-    void tick_knots();
+    void tick_knot(u32 slot);
     bool hurt_knot(u32 row, const entity::DamageSource& source);
     void take_knot(u32 row, bool killed, u32 by);
     // BlockAttachedEntity, whichever it is: what hangs, or a knot - which has nothing of a Hung's, and is no entity::is_attached.
@@ -1880,7 +1881,6 @@ class Game {
     void holder_leaves(u32 pi, bool lives);
     void holder_is_back(u32 pi);
     void holder_is_lost(const Uuid& who);
-    std::deque<KnotCheck> knots_;   // by when each looks for its fence, the soonest first
     std::vector<u32> still_leads_;  // (tick_still_leads)
     // ...and what each of them was last looking for a way to. (Of one that is gone it stays until its slot leads another: what is
     // remembered is a search, whosever it was.)
