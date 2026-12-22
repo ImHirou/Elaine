@@ -21725,13 +21725,12 @@ def the_dragon_of_the_end_is_fought(srv: Server):
     middle, dies there for ten seconds, leaves twelve thousand points of experience, and the way home is open."""
     a = srv.client()
     join(a, "Alice", view=5)
-    a.ignore = {"player_abilities", "game_event"}
     a.send("player_loaded")
     settle(a)
     make_op(srv, a, "Alice")
-    a.ignore |= {"block_update", "section_blocks_update"}   # (it may fly through something as she comes)
+    a.ignore = {"block_update", "section_blocks_update"}    # (it may fly through something as she comes)
     to_the_end(srv, a, view=5)
-    a.ignore -= {"block_update", "section_blocks_update"}
+    a.ignore = {"player_abilities", "game_event"}
     let(a, lambda: a.bars and of_type(a, "kEnderDragon"))
     (dragon,) = of_type(a, "kEnderDragon").values()
     h = dragon.uuid
