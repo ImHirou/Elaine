@@ -727,7 +727,8 @@ class Store {
     u16* block_state = nullptr;                          // FallingBlockEntity.blockState: what its add_entity carries as `data`
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;
                                                          // 0 is BlockPos.ZERO, its default. Written once, when it is made
-                                                         // (what flies: who shot it; an end crystal: where its beam goes)
+                                                         // (what flies: who shot it, written again when that is found; an
+                                                         // end crystal: where its beam goes, whenever it turns)
     u8* shot_flags = nullptr;                            // shot::k*: an arrow's two flags and whether it is in the ground;
                                                          // whether a cloud waits (an end crystal: crystal::k*)
     Uuid* uuid = nullptr;                                // cold: only read when the entity is shown to someone, or looked

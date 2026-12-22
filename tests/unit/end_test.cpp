@@ -117,6 +117,63 @@ TEST(EndFight, TheGatewaysStandOnACircle) {
     for (u32 i = 0; i < 20; ++i) EXPECT_EQ(server::gateway_place(i), (proto::BlockPos{kPlaces[i][0], 75, kPlaces[i][1]})) << i;
 }
 
+// dragon_fight.bin, version 1, byte for byte: killed and killed before (6) with a way home (16), nobody calls (255) - and what of
+// it no fight can have.
+std::vector<u8> a_file(i32 portal_x) {
+    std::vector<u8> b = {1, 2 | 4 | 16, 255, 0, 0, 0, 7};
+    for (u8 i = 0; i < 16; ++i) b.push_back(i);  // the dragon's UUID
+    for (const i32 v : {portal_x, 60, -3})
+        for (i32 shift = 24; shift >= 0; shift -= 8) b.push_back(static_cast<u8>(static_cast<u32>(v) >> shift));
+    b.insert(b.end(), {3, 5, 19, 0});  // three gateways that are to come
+    b.push_back(1);                    // one crystal
+    for (u8 i = 0; i < 16; ++i) b.push_back(static_cast<u8>(0xF0 + i));
+    return b;
+}
+
+TEST(EndFight, ItsFileIsReadAndWritten) {
+    const std::vector<u8> bytes = a_file(-3);
+    server::KeptFight f;
+    ASSERT_TRUE(server::read_fight(bytes, 0, 255, f));
+    EXPECT_FALSE(f.needs_scan);
+    EXPECT_TRUE(f.killed && f.killed_before && f.has_portal);
+    EXPECT_FALSE(f.has_dragon);
+    EXPECT_EQ(f.stage, server::RespawnStage::kNone);
+    EXPECT_EQ(f.respawn_time, 7);
+    EXPECT_EQ(f.portal, (proto::BlockPos{-3, 60, -3}));
+    EXPECT_EQ(f.gateways, (std::vector<u8>{5, 19, 0}));
+    ASSERT_EQ(f.crystals.size(), 1u);
+    base::ByteBuf out;
+    server::write_fight(f, out);
+    EXPECT_EQ(std::vector<u8>(out.data, out.data + out.len), bytes);
+}
+
+TEST(EndFight, AWayHomeAsFarOutAsItIsFoundIsRead) {
+    // find_exit_portal: a portal's block entity at 143 at the most, the pattern six blocks on, the pillar three from there. What
+    // it finds is written, so it has to be read again.
+    server::KeptFight f;
+    for (const i32 x : {-131, 145, 152}) EXPECT_TRUE(server::read_fight(a_file(x), 0, 255, f)) << x;
+    for (const i32 x : {-153, 153, 1 << 30}) EXPECT_FALSE(server::read_fight(a_file(x), 0, 255, f)) << x;
+}
+
+TEST(EndFight, AFileThatIsNoFightsIsRefused) {
+    const std::vector<u8> good = a_file(0);
+    server::KeptFight f;
+    for (usize n = 0; n < good.size(); ++n)
+        EXPECT_FALSE(server::read_fight(std::span(good).first(n), 0, 255, f)) << "cut at " << n;
+    const auto with = [&](usize at, u8 v) {
+        std::vector<u8> b = good;
+        b[at] = v;
+        return server::read_fight(b, 0, 255, f);
+    };
+    EXPECT_FALSE(with(0, 2));                   // another version
+    EXPECT_TRUE(with(2, 3));                    // the last stage that is one of a calling...
+    EXPECT_FALSE(with(2, 4));                   // ...and END, which no fight is ever in
+    EXPECT_FALSE(with(7 + 16 + 4 + 2, 1));      // the way home above the world
+    EXPECT_FALSE(with(7 + 16 + 12, 21));        // more gateways than there are
+    EXPECT_FALSE(with(7 + 16 + 12 + 1, 20));    // one of a number there is none of
+    EXPECT_FALSE(with(7 + 16 + 12 + 4, 0xFF));  // crystals without end
+}
+
 TEST(EndFight, ACrystalSaysWhatChanged) {
     namespace ed = proto::gen::entity_data::end_crystal;
     entity::Store store(1);

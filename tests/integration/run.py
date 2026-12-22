@@ -13641,6 +13641,9 @@ def come_back(c: Client) -> dict:
     order, tp = [], None
     while True:
         name, r = c.recv()
+        if name == "keep_alive":
+            c.send("keep_alive", r.take(8))
+            continue
         order.append(name)
         if name == "player_abilities":
             assert len(c.respawns) == before, "the abilities come before the level is made anew (restoreFrom)"
@@ -21619,6 +21622,95 @@ def whatever_hits_an_end_crystal_is_the_end_of_it(srv: Server):
 
 
 @test()
+def whoever_destroys_an_end_crystal_is_behind_its_blast(srv: Server):
+    """EndCrystal.hurtServer: "source.getEntity() != null ? damageSources().explosion(this, source.getEntity()) : null". Alice hits one
+    that stands by Bob, and he was blown up by her; one that a snowball of nobody's ends blows him up by itself."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    for c in (a, b):
+        c.ignore = {"player_abilities", "player_info_update", "game_event", "section_blocks_update", "block_update", "light_update"}
+        c.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    run_command(a, "gamemode survival Bob")
+    alice, bob = player_name("Alice"), player_name("Bob")
+    for by_her in (True, False):
+        run_command(a, "summon end_crystal 11.5 -60 8.5", ticks=4)      # (three blocks from where he stands, and stands again)
+        (it,) = crystals(a)
+        since = len(a.chat)
+        if by_her:
+            a.send_together(("attack", varint(it)), ("punch",))
+        else:
+            a.send("chat_command", mc.mc_str("summon snowball 11.5 -57.5 8.5 {Motion:[0.0d,-1.0d,0.0d]}"))
+        collect(a, ticks=10)
+        # (Of nobody's blast the crystal itself is named: DamageSource.getLocalizedDeathMessage, "causingEntity == null".)
+        (died,) = [m for m in a.said(since) if m["translate"].startswith("death.")]
+        assert died["with"][0] == bob, died
+        if by_her:
+            assert died == tr("death.attack.explosion.player", bob, alice), died
+        else:
+            assert (died["translate"], died["with"][1]["translate"]) == ("death.attack.explosion", "entity.minecraft.end_crystal"), died
+        assert not crystals(a)
+        run_command(a, "fill 0 -63 0 20 -61 20 dirt")               # (before he is back: he would stand in the crater)
+        run_command(a, "kill @e[type=item]")
+        collect(b, ticks=2)
+        b.ignore.discard("game_event")
+        come_back(b)
+        b.ignore.add("game_event")
+        b.send("player_loaded")
+        collect(b, ticks=4)
+
+
+@test()
+def a_spear_touches_an_end_crystal(srv: Server):
+    """PiercingWeapon.canHitEntity: whatever flies could hit, a spear hits (canBeHitByProjectile: EndCrystal.isPickable) - and a
+    crystal that is hit is destroyed. By a stab here; a spear that is held out asks the same list."""
+    a = srv.client()
+    join(a, "Alice")
+    a.ignore = {"player_abilities", "game_event", "section_blocks_update", "block_update", "light_update"}
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, "tp @s 8.5 -60 8.5")
+    give(a, 36, mc.ITEM["kIronSpear"], 1)
+    hold(a, 0)
+    a.send("move_player_rot", struct.pack(">ffB", -90.0, 0.0, 1))
+    run_command(a, "summon end_crystal 11.5 -60 8.5", ticks=4)
+    collect(a, ticks=30)                                            # (the arm rests all that a spear asks)
+    before = len(a.explosions)
+    a.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
+    collect(a, ticks=4)
+    assert [e["center"] for e in a.explosions[before:]] == [(11.5, -60.0, 8.5)] and not crystals(a), a.explosions[before:]
+
+
+@test()
+def a_piston_moves_an_end_crystal(srv: Server):
+    """EndCrystal keeps Entity.getPistonPushReaction, PUSH_PULL: PistonMovingBlockEntity.moveCollidedEntities takes it along - half a
+    block a tick and a hundredth - and where it stands now it is found: by what flies, and by the piston after the next."""
+    a = srv.client()
+    join(a, "Alice")
+    a.ignore = {"player_abilities", "game_event", "section_blocks_update", "block_update", "light_update"}
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    where = lambda: _entity_tag(a, "@e[type=end_crystal,limit=1]", "Pos")
+    run_command(a, "summon end_crystal 10.5 -60 11.5")
+    for n, x in enumerate((8, 9, 10, 11, 12)):
+        run_command(a, f"setblock {x} -60 11 piston[facing=east]")
+        run_command(a, f"setblock {x} -59 11 redstone_block")
+        collect(a, ticks=8)
+        run_command(a, f"fill {x} -60 11 {x + 1} -59 11 air")
+        collect(a, ticks=4)
+        # (Its west side is on the head's face, and the hundredth from it: x + 2 + 1 + 0.01.)
+        assert where() == f"[{x + 3}.01d, -60.0d, 11.5d]", (n, where())
+    before = len(a.explosions)
+    run_command(a, "summon snowball 15.5 -57.5 11.5 {Motion:[0.0d,-1.0d,0.0d]}")
+    collect(a, ticks=6)
+    assert [e["center"] for e in a.explosions[before:]] == [(15.01, -60.0, 11.5)], a.explosions[before:]
+
+
+@test()
 def an_end_crystal_is_put_on_obsidian_and_bedrock(srv: Server):
     """EndCrystalItem.useOn: on top of obsidian or bedrock, whichever face was clicked, a crystal without its slab in the middle of
     the block over it - and one item less, but for who has no end of them. Not on anything else, not where that block holds
@@ -21750,6 +21842,29 @@ def to_the_end(srv: Server, c: Client, at: str = "8.5 100 8.5", view: int = 4) -
 
 
 @test(heavy=True, **END)
+def a_crystal_that_is_gone_leaves_its_fire(srv: Server):
+    """EndCrystal.tick: what the blocks do to it, a portal, and then the fire at its feet - and nothing asks between them whether it
+    is there still. A cactus blows one up, and where it stood there is a fire a moment later."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    to_the_end(srv, a, at="60.5 120 66.5", view=2)
+    a.ignore = {"player_abilities", "game_event"}
+    collect(a, ticks=10)
+    run_command(a, "tick freeze")
+    run_command(a, "fill 54 118 54 66 118 66 bedrock")
+    run_command(a, "setblock 61 118 60 sand")
+    run_command(a, "setblock 61 119 60 cactus")
+    run_command(a, "summon end_crystal 60.5 119 60.5")
+    before = len(a.explosions)
+    step_game(a, 1)
+    collect(a, ticks=2)
+    assert len(a.explosions) == before + 1 and a.block_at((60, 119, 60)) == mc.BLOCK["kFire"], (a.explosions[before:], a.block_at((60, 119, 60)))
+
+
+@test(heavy=True, **END)
 def the_end_has_its_fight(srv: Server):
     """EnderDragonFight, of an end nobody has been in: whoever comes within 192 blocks of its middle has the bar, and once the
     chunks of the arena are there the way home stands in the middle, unlit. The crystals of the spikes, which the generator left
@@ -21797,6 +21912,8 @@ def the_end_has_its_fight(srv: Server):
     assert not podium_is(a, foot, lit=False)
     # Home by a command: off the bar.
     log = len(a.bar_log)
+    # The dragon is asked for once, whether one could be made or not (without one the table of entities was walked every tick).
+    assert srv.read_log().count("Haven't seen the dragon") == 1, srv.read_log().count("Haven't seen the dragon")
     cross_over(a, "execute in minecraft:overworld run tp @s 8.5 -60 8.5", view=4)
     assert not a.bars and [op for op, _, _ in a.bar_log[log:]] == ["remove"], a.bar_log[log:]
 
@@ -22024,6 +22141,278 @@ def a_fight_that_cannot_be_read_is_asked_of_the_end():
         if srv:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
+
+
+def the_middle_leaves(srv: Server, a: Client, away: str) -> None:
+    """She goes there - in the end, or out of it - and waits until the chunk in the middle of the end has left the world."""
+    if away.startswith("tp"):
+        run_command(a, away, ticks=30)
+    else:
+        cross_over(a, away, view=4)
+        a.send("player_loaded")
+
+    def gone() -> bool:
+        said = run_command(a, "execute in minecraft:the_end run setblock 0 200 0 air", ticks=6)["said"][0]
+        return (said.get("translate") or said["extra"][0].get("translate")) == "argument.pos.unloaded"
+    let(a, gone, ticks=1500)
+
+
+def bedrock_in_the_middle(c: Client) -> list:
+    return [y for y in range(50, 100) if c.block_at((0, y, 0)) == mc.BLOCK["kBedrock"]]
+
+
+@test(heavy=True)
+def a_crystal_far_out_builds_no_second_way_home():
+    """EnderDragonFight.tryRespawn, of any crystal that is put down anywhere in an end whose dragon is dead: where it is not known where
+    the way home stands it is looked for in the 17 x 17 chunks about the middle - loaded for that, in vanilla. She puts one down two
+    thousand blocks out with the middle long gone, and the way home that somebody built there by hand is found; none is built over
+    it. And the same behind a dragon_fight.bin that was lost: the scan of the end has seen where it stands."""
+    world = tempfile.mkdtemp(prefix="world-far-")
+    srv = None
+    options = dict(level_seed=END["level_seed"], generate_nether_and_end="true", chunk_unload_seconds=1)
+
+    def far_out(srv: Server, a: Client) -> None:
+        a.ignore = {"player_abilities"}
+        the_middle_leaves(srv, a, "tp @s 2008.5 100 8.5")
+        run_command(a, "setblock 2008 99 11 obsidian")
+        give(a, 36, mc.ITEM["kEndCrystal"], 64)
+        hold(a, 0)
+        settle(a)
+        click(a, (2008, 99, 11), 1, 1)
+        collect(a, ticks=10)
+        assert ((2008.5, 100.0, 11.5), None, False) in crystals(a).values(), crystals(a)
+        run_command(a, "tp @s 8.5 100 8.5", ticks=30)
+        let(a, lambda: bedrock_in_the_middle(a), ticks=1000)
+        collect(a, ticks=60)
+    try:
+        srv = Server(EXE, world=world, **options)
+        a = srv.client()
+        join(a, "Alice", view=4)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        run_command(a, "tick freeze")
+        to_the_end(srv, a)
+        run_command(a, "setblock 20 100 20 end_portal")
+        run_command(a, "tick unfreeze")
+        let(a, lambda: "Found that the dragon has been killed in this world already." in srv.read_log())
+        settle(a)
+        assert not bedrock_in_the_middle(a)
+        # (Of the pattern the bedrock alone is asked for: exitPortalPattern.)
+        foot = 70
+        for (x, y, z), state in podium(True).items():
+            if state == mc.BLOCK["kBedrock"]:
+                run_command(a, f"setblock {x} {foot + y} {z} bedrock")
+        mine = bedrock_in_the_middle(a)
+        far_out(srv, a)
+        assert bedrock_in_the_middle(a) == mine, (bedrock_in_the_middle(a), mine)
+
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        (path,) = [os.path.join(d, f) for d, _, files in os.walk(world) for f in files if f == "dragon_fight.bin"]
+        os.unlink(path)
+        srv = Server(EXE, world=world, **options)
+        a = srv.client()
+        join(a, "Alice", view=4)
+        a.send("player_loaded")
+        make_op(srv, a, "Alice")
+        let(a, lambda: "Found that the dragon has been killed in this world already." in srv.read_log())
+        far_out(srv, a)
+        assert bedrock_in_the_middle(a) == mine, (bedrock_in_the_middle(a), mine)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test(heavy=True)
+def a_crash_keeps_what_the_fight_built():
+    """What the fight says is so is on disk when it says it: dragon_fight.bin and the chunks it speaks of are written in one loop. The
+    four crystals have called the dragon, the ten spikes are made anew, the fight is on - and the server is killed. In the world that
+    comes back the fight is on, and there are ten crystals, which can be hurt."""
+    world = tempfile.mkdtemp(prefix="world-crash-")
+    srv = None
+    options = dict(level_seed=END["level_seed"], generate_nether_and_end="true")
+    try:
+        srv = Server(EXE, world=world, **options)
+        a = srv.client()
+        join(a, "Alice", view=4)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        foot = a_dead_end(srv, a)
+        calls(a, foot)
+        run_command(a, "tp @s 8.5 90 8.5")
+        let(a, lambda: a.bars, ticks=1500)                          # (1 + 101 + 401 + 101, and a look at who is there)
+        collect(a, ticks=30)
+        srv.proc.kill()                                             # (nothing is written on the way out)
+        srv.proc.wait()
+        os.unlink(srv.log.name)
+        srv.stop()
+
+        srv = Server(EXE, world=world, **options)
+        a = srv.client()
+        join(a, "Alice", view=4)
+        a.send("player_loaded")
+        make_op(srv, a, "Alice")
+        if a.dimension != "minecraft:the_end":                      # (her own file is of when she came: it is no part of this)
+            to_the_end(srv, a)
+        let(a, lambda: a.bars, ticks=600)
+        let(a, lambda: "end crystals still alive" in srv.read_log(), ticks=1000)
+        assert "Found 10 end crystals still alive" in srv.read_log(), [x for x in srv.read_log().splitlines() if "still alive" in x]
+        assert not podium_is(a, foot, lit=False)
+        got = run_command(a, "kill @e[type=end_crystal,nbt={Invulnerable:0b}]")["said"]
+        assert got[0].get("with") == [10], got
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test(heavy=True, **END)
+def one_of_the_four_is_hit_and_the_dragon_is_called_no_more(srv: Server):
+    """One of the crystals that call the dragon is hit with a fist: it blows up, the other three - within its reach - go with it and
+    without a blast, and it is over once (onCrystalDestroyed, of each of the four, with the calling over at the first): the way home
+    is open. Four new ones call again."""
+    a = srv.client()
+    join(a, "Alice", view=4)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    foot = a_dead_end(srv, a)
+    calls(a, foot)
+    run_command(a, f"tp @s 5.5 {foot + 1} 0.5")
+    collect(a, ticks=20)
+    assert not podium_is(a, foot, lit=False)
+    near = lambda: {i: p for i, (p, _, _) in crystals(a).items() if abs(p[0]) < 5 and abs(p[2]) < 5}
+    (it,) = [i for i, p in near().items() if p == (3.5, foot + 1.0, 0.5)]
+    assert len(near()) == 4, near()
+    before = len(a.explosions)
+    a.send_together(("attack", varint(it)), ("punch",))
+    collect(a, ticks=10)
+    assert [e["center"] for e in a.explosions[before:]] == [(3.5, foot + 1.0, 0.5)] and not near(), (a.explosions[before:], near())
+    assert srv.read_log().count("Aborting respawn sequence") == 1
+    # (But for its torches, two over the rim: the blast had marked them before it hurt anybody, and takes them behind all that -
+    # ServerExplosion.explode: calculateExplodedPositions, hurtEntities, interactWithBlocks. The vanilla server's are gone too.)
+    assert not [wrong for wrong in podium_is(a, foot, lit=True) if wrong[0][1] != 2], podium_is(a, foot, lit=True)
+    calls(a, foot, first=40)
+    collect(a, ticks=10)
+    assert len(near()) == 4 and not podium_is(a, foot, lit=False), near()
+
+
+@test(heavy=True, chunk_unload_seconds=1, **END)
+def everybody_leaves_while_the_dragon_is_called(srv: Server):
+    """With nobody near nothing of the fight goes on (EnderDragonFight.tick: "dragonEvent.getPlayers().isEmpty()"), and the chunks go,
+    with the four crystals in them. It has not ended by that: when she is back it goes on from there, to its end - ten spikes made
+    anew, each with its crystal, and the bar."""
+    a = srv.client()
+    join(a, "Alice", view=4)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    foot = a_dead_end(srv, a)
+    calls(a, foot)
+    run_command(a, "tp @s 8.5 90 8.5")
+    beams = lambda: {beam for p, beam, _ in crystals(a).values() if abs(p[0]) < 5 and abs(p[2]) < 5}
+    let(a, lambda: beams() and beams() != {(0, 128, 0)} and None not in beams(), ticks=400)       # (they are at the first spike)
+    first = beams()
+    the_middle_leaves(srv, a, "execute in minecraft:overworld run tp @s 8.5 -60 8.5")
+    to_the_end(srv, a, at="8.5 90 8.5")
+    collect(a, ticks=4)
+    let(a, lambda: len(beams()) == 1, ticks=600)
+    assert beams() == first and "Aborting respawn sequence" not in srv.read_log(), (beams(), first)
+    let(a, lambda: a.bars, ticks=2500)
+    since = len(srv.read_log())
+    let(a, lambda: "end crystals still alive" in srv.read_log()[since:], ticks=1000)
+    assert "Found 10 end crystals still alive" in srv.read_log()[since:]
+
+
+def where_a_gateway_leads(x: int, z: int) -> tuple:
+    """TheEndGatewayBlockEntity.findOrCreateValidTeleportPos over an end that holds nothing, worked out here: the exit of the gateway
+    at (x, 75, z), and the blocks of the island that is made for it (EndIslandFeature)."""
+    length = math.sqrt(x * x + 0.0 * 0.0 + z * z)
+    way = (x / length, z / length)
+    at = [way[0] * 1024.0, way[1] * 1024.0]                         # findExitPortalXZPosTentative: nothing there, so no step back...
+    for _ in range(16):                                             # ...and out again while there is nothing, chunkLimit 16
+        at = [at[0] + way[0] * 16.0, at[1] + way[1] * 16.0]
+    ox, oz = math.floor(at[0] + 0.5), math.floor(at[1] + 0.5)
+    # "RandomSource.create(newExitPortalPos.asLong())": java.util.Random's draws, of the place as a BlockPos packs it
+    state = [((((ox & 0x3FFFFFF) << 38) | ((oz & 0x3FFFFFF) << 12) | 75) ^ 0x5DEECE66D) & ((1 << 48) - 1)]
+
+    def below(bound: int) -> int:
+        while True:
+            state[0] = (state[0] * 0x5DEECE66D + 11) & ((1 << 48) - 1)
+            drawn = state[0] >> 17
+            if bound & (bound - 1) == 0:
+                return bound * drawn >> 31
+            if drawn - drawn % bound + (bound - 1) < 1 << 31:
+                return drawn % bound
+    size, y, island = below(3) + 4.0, 0, set()
+    while size > 0.5:
+        for dx in range(math.floor(-size), math.ceil(size) + 1):
+            for dz in range(math.floor(-size), math.ceil(size) + 1):
+                if dx * dx + dz * dz <= (size + 1.0) * (size + 1.0):
+                    island.add((ox + dx, 75 + y, oz + dz))
+        size -= below(2) + 0.5
+        y -= 1
+    # findTallestBlock(level, pos, 16, true).above(10): x first, then z, and only what is higher takes its place
+    best = max((p for p in island), key=lambda p: (p[1], -p[0], -p[2]))
+    return (best[0], best[1] + 10, best[2]), island
+
+
+@test(level_seed=END["level_seed"])
+def a_gateway_over_nothing_makes_an_island(srv: Server):
+    """An end that holds nothing: a gateway that knows no exit finds no ground a thousand blocks out, nor sixteen chunks further, and an
+    island is made for it, drawn from its place alone - with the gateway back ten blocks over its first highest block. That of the
+    fight at (-1, 96) lies across the edge of a chunk."""
+    a = srv.client()
+    join(a, "Alice", view=4)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    cross_over(a, "execute in minecraft:the_end run tp @s 96.5 100 9.5", view=4)
+    a.send("player_loaded")
+    settle(a)
+    for x, z in ((96, 0), (-1, 96), (-57, -78)):
+        run_command(a, f"tp @s {x + 0.5} 100 {z + 5.5}", ticks=100)
+        run_command(a, f"setblock {x} 75 {z} end_gateway{{Age:300L}}")
+        run_command(a, f"summon snowball {x + 0.5} 75.5 {z + 0.5} {{NoGravity:1b}}")          # (whatever goes in has it looked for)
+        want, island = where_a_gateway_leads(x, z)
+        let(a, lambda: "exit_portal" in block_data_in(srv, "minecraft:the_end", (x, 75, z)), ticks=300)
+        found = re.search(r"exit_portal: \[I; (-?\d+), (-?\d+), (-?\d+)\]", block_data_in(srv, "minecraft:the_end", (x, 75, z)))
+        assert found and tuple(map(int, found.groups())) == want, (found, want)
+        run_command(a, f"tp @s {want[0] + 0.5} 90 {want[2] + 0.5}", ticks=100)
+        ox, oz = (sum(p[k] for p in island) // len(island) for k in (0, 2))
+        got = {(px, py, pz) for px in range(ox - 10, ox + 11) for pz in range(oz - 10, oz + 11) for py in range(55, 80)
+               if a.block_at((px, py, pz)) == mc.BLOCK["kEndStone"]}
+        assert got == island, (len(got), len(island), sorted(got ^ island)[:8])
+        back = block_data_in(srv, "minecraft:the_end", want)
+        assert f"exit_portal: [I; {x}, 75, {z}]" in back, back
+
+
+@test(heavy=True, **END)
+def a_gateway_nobody_waits_for_is_looked_for_no_more(srv: Server):
+    """The exit of a gateway takes chunks a thousand blocks out, which have to be made. Who went in and is elsewhere by then leaves no
+    search behind; whoever goes in next has it looked for anew."""
+    a = srv.client()
+    join(a, "Alice", view=4)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    to_the_end(srv, a, at="600.5 100 0.5")
+    a.ignore = {"player_abilities", "game_event"}
+    collect(a, ticks=20)
+    run_command(a, "setblock 600 120 40 end_gateway{Age:300L}")
+    run_command(a, "tp @s 600.5 120 40.5", ticks=4)                 # (it takes her in her second tick there)
+    run_command(a, "tp @s 600.5 100 0.5", ticks=1)
+    let(a, lambda: "Nobody waits for where the gateway at 600, 120, 40 leads" in srv.read_log(), ticks=50)
+    assert "exit_portal" not in block_data_in(srv, "minecraft:the_end", (600, 120, 40))
+    run_command(a, "tp @s 600.5 120 40.5", ticks=1)
+    let(a, lambda: "exit_portal" in block_data_in(srv, "minecraft:the_end", (600, 120, 40)), ticks=1500)
 
 
 def gateways_of(seed: int) -> list:
@@ -23374,12 +23763,13 @@ def fire_is_lit_and_put_out(srv: Server):
     put((16, -59, 11), "stone")
     assert hit((16, -59, 11), face=4).get((15, -59, 11), AIR) == AIR
     assert hit((8, -61, 11)).get((8, -60, 11)) == fire, "a fire is not lit again"
-    # A fire charge does the same, is heard by everybody, and is used up - a creative player's too.
+    # A fire charge does the same and is heard by everybody. (It is used up - but ServerPlayerGameMode.useItemOn puts the count
+    # back for who has no end of them, as here.)
     hold(1, "kFireCharge", 2)
     a.sounds.clear()
     assert hit((6, -61, 11)).get((6, -60, 11)) == fire
     assert [s[0] for s in a.sounds] == [S["kItemFirechargeUse"]], a.sounds
-    assert server_menu(a)[37][:2] == (I["kFireCharge"], 1)
+    assert server_menu(a)[37][:2] == (I["kFireCharge"], 2)
     # What stood for forty ticks with nobody near enough is what it was: no age, nothing gone.
     assert not collect(a, ticks=45)
     # It goes with what held it - the wool, the ground, the soul sand (which no fire stands in for).

@@ -725,6 +725,9 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
     // no more (Projectile.getAddEntityPacket).
     for (u32 row = read_from_; row < ents_.size(); ++row)
         if (const u32 read = ents_.slot[row]; is_shot(read)) shot_owner(read);
+    if (UNLIKELY(fight_ != nullptr))
+        for (u32 row = read_from_; row < ents_.size(); ++row)
+            if (fights_with(row)) dragon_kept(chunk_key(c.x, c.z), true);
     read_from_ = kNone;
 }
 

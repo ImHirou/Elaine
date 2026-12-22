@@ -398,6 +398,52 @@ def session(port: int, name: str, console, only: set) -> list:
         struck("killed", lambda: console(f"{END}kill @e[type=end_crystal,x={px},y={py},z={pz},distance=..12]"))
         struck("with a beam and no slab", lambda: None, "{beam_target:[I;1,2,-3],ShowBottom:0b}")
         struck("that a tag gives half a beam", lambda: None, "{beam_target:[I;1,2]}")
+        # The fire at its feet is asked for last, whatever has become of it by then.
+        fresh()
+        console(f"{END}fill {px - 6} {py - 1} {pz - 6} {px + 6} {py - 1} {pz + 6} bedrock\n{END}fill {px - 6} {py} {pz - 6} {px + 6} {py + 6} {pz + 6} air\n"
+                f"{END}setblock {px + 4} {py - 1} {pz} sand\n{END}setblock {px + 4} {py} {pz} cactus\n{END}summon end_crystal {px + 3.5} {py} {pz + 0.5}")
+        lock.sync()
+        run(1)
+        record("crystal", "beside a cactus", [bot.news(), bot.crystals(here, 12), named(bot.block(px + 3, py, pz))])
+        # A spear: whatever it touches of what flies could hit.
+        fresh()
+        console(f"{END}fill {px - 6} {py - 1} {pz - 6} {px + 6} {py - 1} {pz + 6} bedrock\n{END}fill {px - 6} {py} {pz - 6} {px + 6} {py + 6} {pz + 6} air\n"
+                f"clear {name}\ngive {name} iron_spear\n{END}tp {name} {px + 0.5} {py} {pz + 0.5} -90 0\n{END}summon end_crystal {px + 3.5} {py} {pz + 0.5}")
+        lock.sync()
+        run(30)
+        bot.news()
+        bot.c.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # (STAB)
+        lock.sync()
+        run(1)
+        record("crystal", "stabbed with a spear", [bot.news(), bot.crystals(here, 12)])
+        # What moves one: a piston, slime on a piston, honey drawn along, the lid of a shulker box. (Where it is `/data` says: its
+        # clients move it by the same blocks, and are told nothing.)
+        its = lambda what: ask(f"data get entity @e[type=end_crystal,limit=1,x={px},y={py},z={pz},distance=..12] {what}")
+        for what, blocks, stands, moved in (
+                ("a piston", ((1, 0, "piston[facing=east]"),), (3.5, 0), ((0, 0, "redstone_block"),)),
+                ("slime on a piston", ((1, 0, "piston[facing=east]"), (2, 0, "slime_block")), (4.5, 0), ((0, 0, "redstone_block"),)),
+                ("honey under it, before a sticky piston", ((1, 0, "sticky_piston[facing=east]"), (2, 0, "honey_block")), (2.5, 1), ((0, 0, "redstone_block"),)),
+                ("a piston from below", ((3, 0, "piston[facing=up]"),), (3.5, 1), ((2, 0, "redstone_block"),))):
+            fresh()
+            console("\n".join([f"{END}fill {px - 6} {py} {pz - 6} {px + 6} {py + 6} {pz + 6} air"] +
+                              [f"{END}setblock {px + x} {py + y} {pz + 2} {block}" for x, y, block in blocks] +
+                              [f"{END}summon end_crystal {px + stands[0]} {py + stands[1]} {pz + 2.5}"]))
+            lock.sync()
+            run(2)
+            console("\n".join(f"{END}setblock {px + x} {py + y} {pz + 2} {block}" for x, y, block in moved))
+            lock.sync()
+            for t in range(1, 5):
+                run(1)
+                record("crystal", f"moved by {what}, tick {t}", [its("Pos"), its("Motion"), its("OnGround")])
+        fresh()
+        console(f"{END}fill {px - 6} {py} {pz - 6} {px + 6} {py + 6} {pz + 6} air\n{END}setblock {px + 2} {py} {pz} shulker_box[facing=east]\n"
+                f"{END}summon end_crystal {px + 4.2} {py} {pz + 0.5}\nclear {name}")
+        lock.sync()
+        run(2)
+        click((px + 2, py, pz))
+        for t in range(1, 13):
+            run(1)
+            record("crystal", f"moved by the lid of a shulker box, tick {t}", its("Pos"))
         fresh()
         console(f"{END}fill {px - 6} {py - 1} {pz - 6} {px + 6} {py + 6} {pz + 6} air\ngamemode creative {name}")
         lock.sync()

@@ -53,6 +53,14 @@ struct KeptFight {
     std::vector<u8> gateways;    // of the twenty places those that have no gateway yet: the last is the next
     std::vector<Uuid> crystals;  // respawnCrystals: the ones that call it back
 };
+// dragon_fight.bin (fight.cpp has the layout). read_fight: false of what is no such file - of another version, cut short, or
+// with something in it that no fight has; min_y and max_y are the world's.
+void write_fight(const KeptFight& f, base::ByteBuf& out);
+bool read_fight(std::span<const u8> bytes, i32 min_y, i32 max_y, KeptFight& f);
+// How far from the middle of the end the way home can be found to stand, along x or z: a portal's block entity is looked for in
+// the chunks within eight (-128 to 143), the pattern begins up to six blocks on from it, and three from there is its pillar.
+inline constexpr i32 kPortalReach = 143 + 6 + 3;
+
 // ...and what is not.
 struct DragonFight : KeptFight {
     i32 since_seen = 0;       // ticksSinceDragonSeen
@@ -65,6 +73,9 @@ struct DragonFight : KeptFight {
     bool held = false;         // TicketType.DRAGON is there: the arena's chunks stay
     bool arena_ready = false;  // ...and all of them have come (isArenaLoaded)
     bool unsaved = false;
+    bool asked = false;        // tryRespawn waits for the chunks it reads: a crystal was put down while they were not there
+    bool no_dragon = false;    // the last that was to be made was not (no room for one): tried again a minute on, not every tick
+    std::vector<u64> kept_in;  // the chunks whose bytes on disk have the fight's dragon in them (chunk_key)
 };
 
 }  // namespace server

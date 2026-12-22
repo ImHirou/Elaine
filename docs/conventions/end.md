@@ -34,8 +34,11 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   who is near). Who is marked to leave is added to none. Bars that are the server's and not a dimension's (`BossBar::everywhere`) are
   `/bossbar`'s: `dimensions.md`, "What everyone hears".
 - **What is known of a crystal** is two columns of the entity table (`Store::set_crystal_beam`, `set_crystal_bottom`: its synchronized
-  values) and `cold::kInvulnerable`. It stands in `still_grid_` and has a turn among what ticks (`kMoverCrystal`: the fire at its feet,
-  a portal, a cactus), and nothing throws it (`Game::stays_put`). Every way one is made ends in `crystal_made`; every way one ends is
+  values) and `cold::kInvulnerable`. It goes nowhere by itself: it stands in `still_grid_`, and has a turn among what ticks
+  (`kMoverCrystal`: what the blocks do to it, a portal, and last the fire at its feet - of whatever has become of it by then, for
+  `EndCrystal.tick` does not ask). A blow or a blast throws it nowhere (`Game::stays_put`); a piston, a lid and a teleport move it, as
+  they do anything (`Game::collect_entities`, `move_entity`). Its clients are told of no such move, as in vanilla (its type's interval
+  is never): they move it by the same blocks. Whoever looks for what may be hit asks `crystals_in`. Every way one is made ends in `crystal_made`; every way one ends is
   `hurt_crystal` - and `kill_crystal`, where vanilla tells the fight *before* the crystal is gone, so that it is counted still. Its
   blast comes ahead of its going, as a TNT's does: what it hurts is told what blew up. The generator's crystals are tags in their
   chunk (`Chunk::made_entities`) and become entities when it first ticks, in a world of before this too - once: the tag is gone then.
@@ -44,13 +47,19 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   dragon). Drops do not decay by it (`block_explosion_drop_decay`), as they do not for a bed's.
 - **The fight keeps its state in a file of its own**, `dragon_fight.bin` beside the end's chunks (`KeptFight`; a version, a reader that
   refuses): it is this game's alone and has nothing to say to the hub, which `world.json` is. What changes it for good - the dragon is
-  dead, a stage begins - is written as it happens (`fight_changed`), and the middle of the end with the next chunks that are, so that
-  a machine that stops does not keep a dead dragon beside a shut way home; what counts up is written with the world's other files.
+  dead, a stage begins - is written as it happens (`fight_changed`), **and in the same loop every chunk it speaks of**: whatever the
+  fight builds, takes away or kills names its chunks (`save_with_fight`: the way home, a gateway, a spike and its crystal, the egg,
+  the chunks whose bytes on disk have the dragon in them), and `tend_chunks` writes them before the loop is over and has the store
+  flushed, which else keeps a chunk's bytes for five seconds. So after a crash the end is as the file says; what is left is a few
+  loops, in which a worker writes the one and then the other. New things the fight does to the end call it too. What counts up is written with the world's other files: of a spike that was being
+  made the stage begins again, and makes it once more.
   **A world without the file is one of before this**, and so is a new one: `needs_scan`, and the end itself is asked (`scan_for_dragon`).
 - **Nothing of the fight reads a chunk by asking for it.** Vanilla loads what it asks for on the spot; here the arena is asked for when
   somebody comes within 192 blocks (`hold_arena`: `TicketType.DRAGON` - ten chunks about the middle, those within eight of which run
   their scheduled ticks and those within seven all of them, whoever is near), and until every chunk of it ticks nothing goes on but
-  the bar (`arena_ready`; vanilla's `isArenaLoaded` looks at one row of them, and loads the rest as it goes). When nobody is near the
+  the bar (`arena_ready`; vanilla's `isArenaLoaded` looks at one row of them, and loads the rest as it goes). A crystal put down
+  anywhere in the end asks for them as well, where it has to be known where the way home stands (`try_respawn_dragon`,
+  `portal_chunks_here`): they are held until all are there, and it is asked again. When nobody is near the
   chunks are nobody's, and leave as any others do - the dragon with the one it is in.
 - **What is built is world generation's**: `worldgen/end_feature.cpp` has the podium, a gateway and a spike as functions over a
   `Region`, and `Game::live_run` lends it the living chunks and sets what it set, in its order and with its flags. The ten spikes are
@@ -60,7 +69,12 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   has it looked for (`find_gateway_exit`) - along the way it lies from the middle, a thousand and twenty-four blocks out, back while
   there is land and out again while there is none, then the ground there or an island that is made, and a gateway ten blocks over it.
   That asks for chunks and goes on with the next loop (`GatewaySearch`, one a gateway), while who goes through waits as for any
-  portal of its own dimension (`dimensions.md`, "By a portal"). It has nothing to do with a fight: an end of nothing has islands made.
+  portal of its own dimension (`dimensions.md`, "By a portal"). When nobody waits for it any more it is given up (`place_locals`), and
+  begins anew with whoever goes in next. It has nothing to do with a fight: an end of nothing has islands made.
+- **Left out**: `waitForLightBeforeSending`, by which vanilla holds back the chunks about a new way home until their light is known; the
+  game events of a crystal that is put down and of one that `/kill` ends; a calling crystal that has gone to another dimension, which
+  vanilla finds there and counts on (`Level.getEntityInAnyDimension`) - here it is as good as destroyed when it was the last; the
+  criterion `summoned_entity`; a fight where the end's generator is not (a void, an imported world).
 - **Compared by** `tools/vanilla/compare.py end_probe -k arrive|crystal|killed|respawn|gateway`: both servers in a world of one seed,
   with the end its generator makes. `killed` and the bar at the end of `respawn` want a dragon that lives. The probe steps the ticks
   of the end one by one: a sprint is counted by the game that was asked for it, the overworld's, and the end's runs one tick on

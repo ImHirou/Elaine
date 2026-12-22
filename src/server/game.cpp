@@ -323,7 +323,8 @@ void Game::run() {
         // loop's packets. Then whoever the hub wants out goes (a second login of one that is here).
         if (UNLIKELY(!arrivals_.empty())) admit_arrivals();
         if (UNLIKELY(!came_across_.empty())) place_crossers(false);  // ...and what is no player an entity of this world
-        if (UNLIKELY(!locals_.empty())) place_locals();              // ...and what a portal moves within this one
+        if (UNLIKELY(!locals_.empty() || !gateway_searches_.empty()))
+            place_locals();  // ...and what a portal moves within this one
         if (UNLIKELY(!for_one_.empty())) run_hub_words();
         if (UNLIKELY(!hub_kicks_.empty())) run_hub_kicks();
         // Who asked to come back and could not yet asks again where its client_command was read - among the

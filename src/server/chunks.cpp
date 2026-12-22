@@ -276,7 +276,7 @@ void Game::simulate_adopted(world::Chunk& c) {
         sim += d <= r;
         block += d <= r + 1;
     }
-    if (arena_holds(c.x, c.z)) {  // TicketType.DRAGON: "FLAG_LOADING | FLAG_SIMULATION" (Game::hold_arena)
+    if (arena_runs(c.x, c.z)) {  // TicketType.DRAGON: "FLAG_LOADING | FLAG_SIMULATION" (Game::hold_arena)
         const i32 d = std::max(std::abs(c.x), std::abs(c.z));
         sim += d <= kArenaEntities;
         block += d <= kArenaBlocks;
@@ -436,6 +436,12 @@ void Game::save_chunk(world::Chunk& c, bool leaving) {
         part_entities_.clear();
         write_block_entities(c, part_blocks_);
         write_entities(key, part_entities_);
+        if (UNLIKELY(fight_ != nullptr)) {
+            bool dragon = false;
+            for (auto it = first; it != entities_at_.end() && it->chunk == key; ++it)
+                dragon |= fights_with(ents_.by_slot(it->slot));
+            dragon_kept(key, dragon);
+        }
         c.saved_entities = has_entities;
         world_.save(c, {{part_blocks_.data, part_blocks_.len}, {part_entities_.data, part_entities_.len}});
     } else {
@@ -466,8 +472,19 @@ void Game::tend_chunks() {
             leaving_.push_back(&c);
             return;
         }
-        if (tick_ - c.saved_tick >= save_every || c.saved_tick == world::Chunk::kSaveSoon) saving_.push_back(&c);
+        if (tick_ - c.saved_tick >= save_every) saving_.push_back(&c);
     });
+    // What goes to disk beside a file that says it is there (Game::save_with_fight): in this loop, wherever the walk is - and it
+    // does not wait for others of its region either (ChunkStore keeps bytes for five seconds, to write many at once).
+    if (UNLIKELY(save_now_)) {
+        save_now_ = false;
+        world_.store().flush();
+        world_.for_each([&](world::Chunk& c) {
+            if (c.saved_tick == world::Chunk::kSaveNow && std::find(leaving_.begin(), leaving_.end(), &c) == leaving_.end() &&
+                std::find(saving_.begin(), saving_.end(), &c) == saving_.end())
+                saving_.push_back(&c);
+        });
+    }
     if (leaving_.empty() && saving_.empty()) return;
     for (world::Chunk* c : leaving_) c->unloading = true;
     for (world::Chunk* c : saving_) c->unloading = true;
