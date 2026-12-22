@@ -85,7 +85,7 @@ class Roster {
         u32 latency_ms = 0;
         u64 listed_ns = 0;  // RosterWord::listed_ns
         // ServerPlayer.seenCredits, as it was when it came onto the server or left this dimension: the end alone shows
-        // them, and the end alone asks for them (Game::pearl_may_go) - so what the end has here is what is.
+        // them, and the end alone asks for them (Game::can_teleport) - so what the end has here is what is.
         bool seen_credits = false;
         Uuid uuid{};
         std::string name;

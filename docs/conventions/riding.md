@@ -25,8 +25,8 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
 
 - `start_riding(row, vehicle, force, event)` is `Entity.startRiding` of its class. `force` (a tag, `/ride`, an arrival) asks neither
   `can_ride` nor `can_add_passenger`. Nothing else calls `ents_.board`.
-- `stop_riding(row)` is `Entity.stopRiding`: the relation ends first, then who lives is put where the vehicle says
-  (`dismount_location`). `eject_passengers(row)`: the last first. `unride(row)`: what `setRemoved` does, called by `remove_entity`
+- `stop_riding(row)` is `Entity.stopRiding`: the relation ends first (`remove_vehicle`), then who lives is put where the vehicle says
+  (`dismount_location`). `remove_vehicle` alone is for a player that is sent elsewhere: it is where it is until it is there. `eject_passengers(row)`: the last first. `unride(row)`: what `setRemoved` does, called by `remove_entity`
   for whatever is removed; `leaves` where riders go with it (a chunk, a dimension).
 - `remove_entity(slot, leaves)`: whoever takes something out with its chunk or for another dimension says so. Else a boat or a cart spills
   what it holds; either way screens that show it close (`hold_gone`), and `boat_gone`, `horse_gone` ... have only their own records to drop.
@@ -133,7 +133,12 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
   is ridden until the player's file has it, with everybody who is on it (`file_has_vehicle`) - which it does within seconds
   (`keep_vehicles`) -, and that file is not written without it before a chunk is written with it (`vehicle_let_go`). It may be in both,
   after a server that ended between: whoever is read second is passed over, for a UUID is here once.
-- To another dimension a vehicle and its riders go together, and arrive together, a loop later (`dimensions.md`).
+- **What is moved at once** (`Game::teleport`: `/tp`, a gateway, a pearl) gets off what it sits on, and takes with it who sits on it,
+  each as far from it as it was (`teleport_riders`); whoever steers it is told where to as its own client would be (`tell_riders`). A
+  place that is no `TeleportTransition` - where one sits, where one gets off, what a block that grew pushes up - passes `rides_on`.
+- To another dimension a vehicle and its riders go together, and arrive together, a loop later (`dimensions.md`, "What crosses").
+  Who rides uses no portal: the vehicle does.
+- Who lies down to sleep, becomes a spectator, eats a chorus fruit, or is a shulker that goes elsewhere gets off first.
 
 ## Not here
 

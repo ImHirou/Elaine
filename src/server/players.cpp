@@ -86,10 +86,12 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     broadcast(cb::PlayerInfoGameMode{p.uuid, static_cast<u8>(mode)});
     report_roster(pi, RosterWord::kMode);  // (the tab list is the server's: the other games' players are told too)
     send(pi, cb::GameEvent{cb::GameEvent::kChangeGameMode, static_cast<float>(static_cast<u8>(mode))});
-    if (mode != GameType::kSpectator)
+    if (mode != GameType::kSpectator) {
         set_camera(pi, pi);
-    else
-        stop_using(pi);  // (a spectator uses nothing: "stopUsingItem()")
+    } else {
+        stop_riding(pi);  // a spectator rides nothing
+        stop_using(pi);   // ...and uses nothing: "stopUsingItem()"
+    }
 
     send_abilities(pi);
     touch_inventory(pi);       // what a menu does with a click is the mode's

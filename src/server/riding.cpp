@@ -98,13 +98,23 @@ bool Game::start_riding(u32 row, u32 vehicle, bool force, [[maybe_unused]] bool 
     // ServerPlayer.startRiding: it is put where it sits, its client is told so - which goes on looking where it looks -, of the
     // effects its mount is under, and of who sits there.
     position_rider(vehicle, row);
-    teleport(row, ents_.x[row], ents_.y[row], ents_.z[row], kRelYRot | kRelXRot, ents_.yaw[row], ents_.pitch[row], false);
+    teleport(row, ents_.x[row], ents_.y[row], ents_.z[row], kRelYRot | kRelXRot, ents_.yaw[row], ents_.pitch[row], false, nullptr,
+             false, true);
     if (living(vehicle)) tell_effects(row, vehicle);
     send_passengers(row, vehicle);
     return true;
 }
 
 void Game::stop_riding(u32 row) {
+    const u32 vehicle = vehicle_of(row);
+    if (vehicle == kNone) return;
+    remove_vehicle(row);
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker))  // Shulker.stopRiding: "yBodyRot = 0.0f"
+        if (ai::Mind* mind = mind_of(ents_.slot[row])) mind->body_yaw = 0.0f;
+    if (living(row)) dismount_vehicle(row, vehicle);
+}
+
+void Game::remove_vehicle(u32 row) {
     const u32 vehicle = vehicle_of(row);
     if (vehicle == kNone) return;
     const bool player = row < players_.size();
@@ -126,9 +136,6 @@ void Game::stop_riding(u32 row) {
                 send(row, cb::RemoveMobEffect{ents_.net_id(vehicle), a.now.effect});
         send_passengers(row, vehicle);
     }
-    if (UNLIKELY(ents_.type[row] == entity_type::kShulker))  // Shulker.stopRiding: "yBodyRot = 0.0f"
-        if (ai::Mind* mind = mind_of(ents_.slot[row])) mind->body_yaw = 0.0f;
-    if (living(row)) dismount_vehicle(row, vehicle);
 }
 
 // Where it goes from there: nowhere, if it is itself what is gone; to where it sits, or beside that if something is in the way,
@@ -506,7 +513,7 @@ void Game::dismount_location(u32 vehicle, u32 row, double at[3]) {
 void Game::dismount_to(u32 row, const double at[3]) {
     if (row < players_.size()) {
         teleport(row, at[0], at[1], at[2], kRelDeltaX | kRelDeltaY | kRelDeltaZ | kRelRotateDelta | kRelYRot | kRelXRot,
-                 ents_.yaw[row], ents_.pitch[row], false);
+                 ents_.yaw[row], ents_.pitch[row], false, nullptr, false, true);
         return;
     }
     snap_mob(row, at[0], at[1], at[2]);

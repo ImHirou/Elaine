@@ -297,6 +297,7 @@ bool Game::shulker_teleport(u32 row) {
         if (std::find(std::begin(mobs::kShulkerDoesNotTeleportTo), std::end(mobs::kShulkerDoesNotTeleportTo), on) !=
             std::end(mobs::kShulkerDoesNotTeleportTo))
             continue;
+        if (UNLIKELY(ents_.mounted(row))) eject_passengers(row), stop_riding(row);  // unRide
         ents_.set_attach(row, face);
         shulker_sound(row, gen::sound::kEntityShulkerTeleport, 1.0f, 1.0f);
         shulker_set_pos(row, static_cast<double>(target.x) + 0.5, static_cast<double>(target.y),

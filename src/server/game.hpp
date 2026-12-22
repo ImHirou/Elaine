@@ -540,6 +540,7 @@ class Game {
         base::ByteBuf after;        // framed packets its client is to have behind what its arrival sends
         Strays early;               // what its connection sent behind the mark, in this loop: read where it arrives
         std::vector<BarSeen> bars;  // the bars of /bossbar its client has: Traveller::bars
+        std::vector<u8> vehicle;    // what it rides and has with it (Arrival::carries): PlayerData::vehicle
     };
     // PlayerChatMessage, of a sender without a chat session (there are no others here): whose it
     // is, what was typed, and - where a command made something else of it (the selectors in a
@@ -749,6 +750,7 @@ class Game {
     void keep_vehicles();
     bool vehicle_let_go(u32 pi);
     void bring_vehicle(u32 pi, std::span<const u8> kept);  // ServerPlayer.loadAndSpawnParentVehicle
+    u32 make_vehicle(u32 pi, std::span<const u8> kept, const Placed* at, i64 ahead, Uuid& attach);
     void on_leave(u32 ri, const net::InHeader& h);
     void on_packet(u32 pi, const u8* body, u32 n);
     void kick_malformed(u32 pi, u32 id);  // a packet of it, with this id, does not decode
@@ -1820,7 +1822,8 @@ class Game {
     bool start_riding(u32 row, u32 vehicle, bool force = false, bool event = true);
     // Entity.stopRiding, of its class: what lives gets off to where its vehicle says (LivingEntity.dismountVehicle).
     void stop_riding(u32 row);
-    void eject_passengers(u32 row);               // Entity.ejectPassengers: the last first
+    void remove_vehicle(u32 row);    // Entity.removeVehicle: off, and where it is - as a player that is sent elsewhere
+    void eject_passengers(u32 row);  // Entity.ejectPassengers: the last first
     void dismount_vehicle(u32 row, u32 vehicle);  // LivingEntity.dismountVehicle, of what it sat on until now
     // It goes, or its vehicle does (Entity.setRemoved): off, the one and the others. `leaves`: with its chunk, or to another
     // dimension - who sits on it goes with it, and nobody is put anywhere.
@@ -2759,8 +2762,21 @@ class Game {
     static text::Text item_display_name(const ItemStack& stack, usize most = 32u << 10);
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
                 bool unsorted = false);
+    // A TeleportTransition within this dimension: a part that `relatives` names is what is added to the entity's own.
+    struct Transition {
+        double x = 0, y = 0, z = 0;
+        float yaw = 0, pitch = 0;
+        u32 relatives = 0;
+        bool moves = false;  // how it moves when it is there is given: `v`
+        double v[3] = {0, 0, 0};
+        bool as_passenger = false;  // it goes with what it sits on
+    };
     bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true,
-                  const double* moves = nullptr, bool lands = false);
+                  const double* moves = nullptr, bool lands = false, bool rides_on = false);
+    void move_by(u32 row, const Transition& t, bool lands);
+    void teleport_riders(u32 row, const Transition& t);
+    void tell_riders(u32 row, const Transition& t);
+    Seat carried(u32 row, u32 vehicle) const;
     bool perform_teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch);
     bool teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
     static bool reaches_across(cmd::Handler run);
@@ -3268,7 +3284,6 @@ class Game {
     bool handle_portal(u32 i);
     void handle_portals(bool players);
     bool by_portal(u32 slot, bool inside);
-    bool pearl_may_go(u32 row, u32 to);
     void go_through_portal(u32 row, const InPortal& st);
     void go_through_gateway(u32 row, const InPortal& st);
     void show_end_credits(u32 pi);
@@ -3292,6 +3307,7 @@ class Game {
     void describe_arrival(u32 row, Arrival& a) const;
     void after_arrival(u32 row, const Placed& at);
     void arrive_here(u32 row, const Arrival& a);
+    bool can_teleport(u32 row, u32 to);  // Entity.canTeleport, of its class
     void forget_exit(u32 row);
     void place_locals();
     // An end gateway without an exit, while one is looked for (server/end/gateways.cpp).
@@ -3311,6 +3327,10 @@ class Game {
     proto::BlockPos tallest_block(proto::BlockPos around, i32 dist, bool allow_bedrock) const;
     // What is no player crosses to another dimension (server/portals.cpp).
     bool cross_entity(u32 row, u32 dimension, const Arrival& arrival);
+    bool cross_with_players(u32 row, u32 dimension, const Arrival& arrival);
+    void arrive_mounted();
+    bool mount_is_coming(const Traveller& t);
+    void sit_again(u32 pi, const Departure& d);
     bool teleport_entity_across(u32 row, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
     void mail_crossers();
     void take_crossers(std::unique_ptr<Crossers> came);
@@ -3326,6 +3346,7 @@ class Game {
     };
     static Coming coming(const Arrival& a, bool player, const Player::Respawn* respawn);
     static void settle_motion(const Coming& who, float yaw, float pitch, u32 relatives, Placed& out);
+    static Placed behind(const Seat& seat, const Placed& vehicle);
     Found find_place(Arrival& a, const Coming& who, bool at_once, Placed& out);
     Found place_traveller(Traveller& t);
     bool chunks_here(i32 x0, i32 z0, i32 x1, i32 z1, bool at_once, bool open = false);
