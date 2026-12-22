@@ -36563,6 +36563,62 @@ def a_dragon_goes_on_after_who_has_left(srv: Server):
     assert asked("Health") == 200 and asked("Pos[1]") > -61
 
 
+@test(heavy=True, **END)
+def a_dragon_is_after_who_took_a_crystal_and_left(srv: Server):
+    """DragonHoldingPatternPhase.onCrystalDestroyed: whoever takes a crystal has it after them, there and then - and Bob, who is gone
+    before it has had another tick, is after that where he was: it spits at that."""
+    a, b = srv.client(), srv.client()
+    for c, name in ((a, "Alice"), (b, "Bob")):
+        join(c, name, view=5)
+        c.ignore = {"player_info_update", "add_entity", "block_update", "section_blocks_update"}
+        c.send("player_loaded")
+        settle(c)
+    make_op(srv, a, "Alice")
+    make_op(srv, b, "Bob")
+    for c in (a, b):
+        to_the_end(srv, c, view=5)
+        c.ignore = {"player_abilities", "game_event"}
+    srv.console("deop Bob")         # (one operator is told what another did)
+    let(a, lambda: a.bars and of_type(a, "kEnderDragon"))
+    (dragon,) = of_type(a, "kEnderDragon").values()
+    h = dragon.uuid
+    it = f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
+    let(b, lambda: any(b.block_at((20, y, 20)) == mc.BLOCK["kEndStone"] for y in range(40, 80)))
+    run_command(a, "tick freeze")
+    run_command(a, "tick rate 1000")
+    run_command(a, "difficulty normal")
+    top = max(y for y in range(40, 80) if b.block_at((20, y, 20)) == mc.BLOCK["kEndStone"]) + 1
+    run_command(a, "effect give Bob resistance infinite 4 true")
+    run_command(a, f"tp Bob 20.5 {top} 20.5")
+    run_command(a, "gamemode survival Bob")
+    phase = lambda: int(float(_entity_tag(a, it, "DragonPhase")))
+    for _ in range(1500):
+        if phase() == D_HOLDING:
+            break
+        step_game(a, 10)
+        _hears(b, 1)
+    run_command(a, f"summon end_crystal 20.5 {top} 22.5")
+    _hears(b, 10)
+    (crystal,) = [i for i, (p, _, _) in crystals(b).items() if p == (20.5, top, 22.5)]
+    b.send("attack", varint(crystal))
+    let(b, lambda: crystal not in b.entities, ticks=40)
+    assert phase() == 1, phase()
+    b.close()
+    _hears(a, 40)
+    for _ in range(1500):
+        step_game(a, 2)
+        if phase() != 1:
+            break
+    assert phase() == D_HOLDING, phase()        # (it has spat: nothing else ends that phase)
+    pos, way = ([float(v.rstrip("d")) for v in _entity_tag(a, "@e[type=dragon_fireball,limit=1]", key).strip("[]").split(", ")]
+                for key in ("Pos", "Motion"))
+    length = math.sqrt(sum(w * w for w in way))
+    to = [p - q for p, q in zip((20.5, top + 0.9, 20.5), pos)]
+    along = sum(p * w / length for p, w in zip(to, way))
+    past = math.dist(to, [w / length * along for w in way])
+    assert along > 0 and past < 1, (pos, way, along, past)
+
+
 @test()
 def a_potion_breaks_on_a_part_of_a_dragon(srv: Server):
     """A bottle meets the parts of a dragon, not its box: a lingering one leaves its cloud where the part is

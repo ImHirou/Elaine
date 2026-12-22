@@ -50,6 +50,7 @@ struct DragonPhases {
     // A phase each.
     static void holding(Game& g, Dragon& d);
     static void holding_target(Game& g, Dragon& d);
+    static void sees_target(const Game& g, Dragon& d, u32 player);
     static void strafe(Game& g, Dragon& d, u32 player);
     static void strafing(Game& g, Dragon& d);
     static void strafing_target(Game& g, Dragon& d);
