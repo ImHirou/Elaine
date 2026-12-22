@@ -18,8 +18,7 @@ A box is ticked when every block of the class can be placed; `(n of m)` says how
 
 Some blocks that are ticked still do less than in vanilla, because a system around them is
 missing; those gaps are listed under "Systems" below, in docs/status.md and in docs/architecture.md,
-never silently: a fence takes no lead, a rail carries no minecart, what a player's TNT blows up gives
-no experience.
+never silently: what a player's TNT blows up gives no experience.
 
 ## Systems
 
@@ -51,7 +50,7 @@ What the block classes lean on. A milestone below is workable once the systems i
 - [x] Comparator output of containers (`getAnalogOutputSignal`)
 - [x] Persistence of block entities with their chunk
 - [x] Game events and what listens to them (`GameEvent`, vibrations)
-- [x] What a dispenser does with every item that has a use of its own (but a minecart)
+- [x] What a dispenser does with every item that has a use of its own
 
 ## 0. Plain blocks (303 of 303 blocks)
 
@@ -588,7 +587,7 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
 
 ## 11. Redstone (52 of 52 blocks)
 
-Needs: Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are not there: what rides on rails (a detector rail feels nothing).
+Needs: Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md).
 
 - [x] **ButtonBlock** (15) - `affectNeighborsAfterRemoval`, `canSurvive`, `entityInside`, `getDirectSignal`, `getStateForPlacement`, `isSignalSource`, `onExplosionHit`, `ownSignal`, `tick`, `updateShape`, `useWithoutItem`  
   stone_button, oak_button, spruce_button, birch_button, jungle_button, acacia_button, cherry_button, dark_oak_button, pale_oak_button, mangrove_button, poplar_button, bamboo_button, crimson_button, warped_button, polished_blackstone_button

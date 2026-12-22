@@ -107,8 +107,7 @@ MILESTONES = [
      r".*SkullBlock|.*HeadBlock|BeaconBlock|BellBlock|EnchantingTableBlock|BeehiveBlock|.*CopperGolemStatueBlock|"
      r"CreakingHeartBlock|SculkSensorBlock|CalibratedSculkSensorBlock|SculkShriekerBlock|VaultBlock|TrialSpawnerBlock|SpawnerBlock|"
      r"PotentSulfurBlock)$"),
-    ("Redstone", "Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are "
-     "not there: what rides on rails (a detector rail feels nothing).",
+    ("Redstone", "Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md).",
      r"^(RedstoneWireBlock|RedstoneTorchBlock|RedstoneWallTorchBlock|RepeaterBlock|ComparatorBlock|LeverBlock|ButtonBlock|"
      r"PressurePlateBlock|WeightedPressurePlateBlock|ObserverBlock|PistonBaseBlock|PistonHeadBlock|MovingPistonBlock|NoteBlock|"
      r"TargetBlock|RedstoneLampBlock|TripWireHookBlock|TripWireBlock|DaylightDetectorBlock|RailBlock|PoweredRailBlock|"
@@ -148,7 +147,7 @@ SYSTEMS = [
     ("x", "Comparator output of containers (`getAnalogOutputSignal`)"),
     ("x", "Persistence of block entities with their chunk"),
     ("x", "Game events and what listens to them (`GameEvent`, vibrations)"),
-    ("x", "What a dispenser does with every item that has a use of its own (but a minecart)"),
+    ("x", "What a dispenser does with every item that has a use of its own"),
 ]
 
 
@@ -366,8 +365,7 @@ A box is ticked when every block of the class can be placed; `(n of m)` says how
 
 Some blocks that are ticked still do less than in vanilla, because a system around them is
 missing; those gaps are listed under "Systems" below, in docs/status.md and in docs/architecture.md,
-never silently: a fence takes no lead, a rail carries no minecart, what a player's TNT blows up gives
-no experience.
+never silently: what a player's TNT blows up gives no experience.
 
 ## Systems
 

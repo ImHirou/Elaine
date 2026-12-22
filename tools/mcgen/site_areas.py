@@ -106,7 +106,7 @@ def unfinished_enchantments(vanilla) -> None:
 
 # What being placeable does not say of a block entity type: (state, or None for the computed one; what is missing).
 BLOCK_ENTITY_NOTES = {
-    "dispenser": ("part", "Uses everything vanilla's does but two: a minecart is thrown out, and a sulfur cube that holds TNT is not lit by flint and steel."),
+    "dispenser": ("part", "Uses everything as vanilla's does, but for one thing: a sulfur cube that holds TNT is not lit by flint and steel."),
 }
 
 
@@ -142,22 +142,22 @@ MOB_GROUPS = [("Monsters", {"monster"}), ("Animals", {"creature", "axolotls"}),
               ("Ambient", {"ambient"}), ("Golems and villagers", {"misc"})]
 MOBS_DONE: set[str] = set()
 MOBS_PART = {
-    "cow": "Walks, strolls, follows wheat, breeds, gives milk; a calf follows and grows. Cannot be leashed yet.",
-    "mooshroom": "As a cow; gives stew to a bowl, and shears make a cow of it. Lightning turns it from red to brown and back. Cannot be leashed yet.",
-    "pig": "Walks, strolls, follows a carrot, breeds; lightning makes a zombified piglin of it. With a saddle it is ridden, and a carrot on a stick steers it and has it run. A dispenser puts the saddle on, a hand does not yet; cannot be leashed.",
-    "sheep": "Walks, strolls, breeds, eats grass; can be shorn and dyed, and a lamb has its parents' colours. Cannot be leashed yet.",
-    "chicken": "Walks, flutters down, breeds and lays eggs. No jockey rides it yet.",
-    "zombie": "Hunts players, golems and villagers, hits, burns in the sun; babies are small and fast; it may come in armour or with an iron weapon, and picks up what is better. On hard some break down doors, and a hurt one may call another. Tramples turtle eggs. Does not drown into a drowned yet.",
-    "husk": "Hunts as a zombie does - doors, calls for help and turtle eggs included - and the sun does not burn it; its hit makes hungry, and under water it becomes a zombie. No camel husk carries it yet.",
+    "cow": "Walks, strolls, follows wheat, breeds, gives milk; a calf follows and grows.",
+    "mooshroom": "As a cow; gives stew to a bowl, and shears make a cow of it. Lightning turns it from red to brown and back.",
+    "pig": "Walks, strolls, follows a carrot, breeds; lightning makes a zombified piglin of it. With a saddle it is ridden, and a carrot on a stick steers it and has it run.",
+    "sheep": "Walks, strolls, breeds, eats grass; can be shorn and dyed, and a lamb has its parents' colours.",
+    "chicken": "Walks, flutters down, breeds and lays eggs. Now and then a young zombie comes riding on one.",
+    "zombie": "Hunts players, golems and villagers, hits, burns in the sun; babies are small and fast; it may come in armour or with an iron weapon, and picks up what is better. On hard some break down doors, and a hurt one may call another. Tramples turtle eggs. A young one may come on a chicken. Does not drown into a drowned yet.",
+    "husk": "Hunts as a zombie does - doors, calls for help and turtle eggs included - and the sun does not burn it; its hit makes hungry, and under water it becomes a zombie. Some come on a camel husk, a parched behind them - which stands until camel husks have a mind.",
     "creeper": "Sneaks up, swells and blows up; flint and steel lights it, cats scare it; a charged one's blast takes the head off what it kills, and lightning charges it. The game rule mob_griefing is not there yet.",
-    "spider": "Hunts by night, climbs walls and leaps. No jockey rides it yet.",
-    "cave_spider": "As a spider, and smaller; its bite poisons - seven seconds on normal, fifteen on hard. Nothing rides it yet.",
+    "spider": "Hunts by night, climbs walls and leaps; one in a hundred carries a skeleton.",
+    "cave_spider": "As a spider, and smaller; its bite poisons - seven seconds on normal, fifteen on hard.",
     "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves; in powder snow it becomes a stray. Spawns with a bow, as the world grows older and harder sometimes enchanted and in armour, and picks up a bow or better armour that lies about.",
     "stray": "Shoots as a skeleton does, and its arrows slow. Spawns dressed as a skeleton.",
     "bogged": "Shoots more slowly than a skeleton, and its arrows poison; shears take two mushrooms off it. Spawns dressed as a skeleton.",
     "parched": "Shoots more slowly than a skeleton, and its arrows weaken; weakness does nothing to it. Spawns dressed as a skeleton.",
     "wither_skeleton": "Hunts players, golems and piglins with a stone sword; what it hits withers, what it shoots burns. Comes by itself in nether fortresses.",
-    "armadillo": "Strolls, follows spider eyes, breeds, sheds scutes and gives one to a brush; rolls up when something undead, a sprinting player or whoever hit it is near. Cannot be leashed yet.",
+    "armadillo": "Strolls, follows spider eyes, breeds, sheds scutes and gives one to a brush; rolls up when something undead, a sprinting player or whoever hit it is near.",
     "zoglin": "Attacks everything alive but creepers and its own kind, and throws what it hits; a baby is small and weak. A hoglin outside the nether becomes one.",
     "endermite": "Bites, calls its kind when hit, climbs out of powder snow, and is gone after two minutes; endermen hunt it.",
     "blaze": "Burns, shoots three small fireballs and rests; hits what comes close; rises to whom it is after and falls slowly. Comes by itself in nether fortresses, and out of their spawners.",
@@ -166,36 +166,35 @@ MOBS_PART = {
     "zombified_piglin": "Lets you be until you hit it - then it and its kind about it come for you, angry for twenty to "
                         "forty seconds; carries a golden sword. Now and then one comes out of a nether portal in the overworld. Does not use its spear yet.",
     "polar_bear": "Leaves you alone unless you hit it or come near its cub - then it stands up, growls and swipes; "
-                  "a hurt cub runs and calls the grown ones; hunts foxes. Cannot be leashed yet.",
+                  "a hurt cub runs and calls the grown ones; hunts foxes.",
     "enderman": "Attacks who looks it in the eyes, freezes while stared at, teleports - from arrows, water and daylight too - and carries blocks about; forgives a player who dies.",
-    "snow_golem": "Throws snowballs at monsters, leaves snow where it walks, melts where it is too warm and in water; shears take its pumpkin. Cannot be leashed yet, and the game rule mob_griefing does not stop its snow.",
+    "snow_golem": "Throws snowballs at monsters, leaves snow where it walks, melts where it is too warm and in water; shears take its pumpkin. The game rule mob_griefing does not stop its snow.",
     "iron_golem": "Hunts monsters (never creepers), hits hard and throws what it hits into the air, turns on whoever hurts "
                   "it - unless a player built it -, cracks as it is hurt and is mended with iron ingots; strolls about. "
-                  "Villages have one, which does not guard them yet; gives no poppy to a copper golem, and cannot be leashed.",
+                  "Villages have one, which does not guard them yet; gives no poppy to a copper golem.",
     "vindicator": "Hunts players, villagers and iron golems with its iron axe - and everything that lives, once it is called "
                   "Johnny. Woodland mansions have them. There are no raids or patrols yet.",
     "camel": "Strolls, lies down and gets up by itself, follows a cactus and is bred with one; hurt or in water it is up at "
-             "once; carries two and dashes. A desert village has one. A dispenser puts the saddle on, a hand does not yet; cannot be "
-             "leashed.",
+             "once; carries two and dashes. A desert village has one.",
     "hoglin": "Attacks players and throws what it hits, calls its kind when hurt, keeps away from piglins and flees when there "
               "are more of them; warped fungus drives it off, crimson fungus breeds it; outside the nether it becomes a "
-              "zoglin. Bastion remnants have them. Cannot be leashed yet, and no piglin hunts it.",
+              "zoglin. Bastion remnants have them. No piglin hunts it yet.",
     "sniffer": "Sniffs out a place to dig, digs up torchflower seeds and pitcher pods, follows torchflower seeds; two that are "
-               "fed leave an egg. Cannot be leashed yet.",
+               "fed leave an egg.",
     "goat": "Rams whoever it sees and throws them, loses a horn on a log or a stone, jumps far, gives milk, follows wheat and "
-            "breeds; one in fifty screams. Cannot be leashed yet.",
+            "breeds; one in fifty screams.",
     "frog": "Croaks, strolls, swims and comes ashore, leaps onto lily pads and big dripleaves, follows slime balls; catches "
             "small slimes and magma cubes with its tongue - a magma cube leaves a froglight of the frog's colour -, and two "
-            "that are fed lay frogspawn on the water. No tadpole grows into one yet, and it cannot be leashed.",
+            "that are fed lay frogspawn on the water. No tadpole grows into one yet.",
     "strider": "Walks on lava, shivers off it, follows a warped fungus and breeds; ridden with a warped fungus on a stick. Some come "
-               "with a rider. A dispenser puts the saddle on, a hand does not yet; cannot be leashed.",
+               "with a rider.",
     "horse": "Runs with whoever sits on it until it takes to them, eats, rears, breeds; wears a saddle and an armour, and jumps as high "
-             "as its rider asks. A saddle goes on in its screen, not by a click yet; cannot be leashed.",
-    "donkey": "As a horse, without the armour, and carries a chest; with a horse it has a mule. Cannot be leashed yet.",
-    "mule": "What a horse and a donkey have; carries a chest. Cannot be leashed yet.",
-    "skeleton_horse": "In a thunderstorm one that is a trap waits, and is four horsemen once you are near; a tame one is ridden. Cannot be leashed yet.",
-    "zombie_horse": "Comes by night, without its rider yet; a tame one is ridden. Cannot be leashed yet.",
-    "llama": "Carries as much as it is strong, wears a carpet and spits once at who hits it. Cannot be leashed yet, so no caravans.",
+             "as its rider asks.",
+    "donkey": "As a horse, without the armour, and carries a chest; with a horse it has a mule.",
+    "mule": "What a horse and a donkey have; carries a chest.",
+    "skeleton_horse": "In a thunderstorm one that is a trap waits, and is four horsemen once you are near; a tame one is ridden.",
+    "zombie_horse": "Comes by night with a zombie on it, whose spear it does not use yet; a tame one is ridden.",
+    "llama": "Carries as much as it is strong, wears a carpet and spits once at who hits it. Walks in no caravan yet.",
     "trader_llama": "As a llama. Comes only by an egg or a command: there is no wandering trader yet.",
     "creaking": "Comes for whoever looked at it from near, and stands still while anybody looks. One that a creaking heart made is "
                 "hurt by nobody - its heart grows resin for the blow -, stays near it and falls to pieces with it.",
@@ -245,8 +244,8 @@ ITEM_CLASSES = {
     # young of a mob whose class is not ported (a drowned's, a piglin's); EntityType.spawn: "mob.playAmbientSound()",
     # of a mob that has no mind (its sound is not known).
     "SpawnEggItem": ("part", "Makes no baby of a mob that does not think yet, and what hatches of one that does not think makes no sound."),
-    "MinecartItem": ("todo", "No minecarts yet."),
-    "LeadItem": ("todo", "Leashes nothing yet."),
+    "MinecartItem": ("done", ""),
+    "LeadItem": ("done", ""),
     "KnowledgeBookItem": ("todo", "No recipe book yet."),
 }
 
@@ -280,7 +279,8 @@ ITEM_COMPONENTS = {
 # What an animal wears and an animal here can be given, by how the item's name ends.
 WORN_BY_ANIMALS = [
     ("_horse_armor", ("done", "")),
-    ("saddle", ("part", "Goes on in a horse's screen, or by a dispenser; not by a click yet.")),
+    ("saddle", ("part", "A nautilus wears none yet.")),
+    ("_harness", ("part", "Goes on a happy ghast, which nobody gets on yet.")),
 ]
 # What an item is made for and nothing else: the block, and what is missing while it cannot be placed. By component,
 # by class or by item.
@@ -479,15 +479,15 @@ AREAS: list = [
      [("", [
          ("Boats and rafts", "done", ""),
          ("Boats with a chest", "done", ""),
-         ("Pigs and striders, steered by a stick", "part", "A saddle does not go on by a click yet: a dispenser puts it on."),
-         ("Camels, for two, that dash", "part", "A saddle does not go on by a click yet: a dispenser puts it on."),
-         ("Horses, donkeys and mules", "part", "A saddle goes on in their screen or by a dispenser, not by a click yet."),
+         ("Pigs and striders, steered by a stick", "done", ""),
+         ("Camels, for two, that dash", "done", ""),
+         ("Horses, donkeys and mules", "done", ""),
          ("Llamas", "part", "They walk in no caravan yet."),
          ("Cushions", "done", ""),
-         ("Minecarts", "todo", "They stand where they are put."),
-         ("Minecarts with a chest, a hopper, a furnace, TNT", "todo", "They stand where they are put."),
-         ("Leads", "todo", "Nothing can be led yet."),
-         ("Mobs that ride mobs", "part", "Striders bring a rider and skeleton horses their horsemen; spiders, chickens and camel husks carry nobody yet."),
+         ("Minecarts", "done", ""),
+         ("Minecarts with a chest, a hopper, a furnace, TNT, a command block, a spawner", "done", ""),
+         ("Leads", "part", "A boat cannot be led yet."),
+         ("Mobs that ride mobs", "part", "Skeletons on spiders, young zombies on chickens, husks on camel husks, horsemen; no piglin rides a hoglin and no raider a ravager yet."),
          ("Happy ghasts and nautiluses", "todo", "Nobody gets on one yet."),
      ])]),
 ]
@@ -554,6 +554,8 @@ RECENT = [
      "outer islands - and four crystals call the dragon back. An eye of ender that is thrown shows the way to a stronghold.", ""),
     ("2026-12-22", "Vehicles", "Boats and rafts: row them on water or slide them over ice, two to a boat. Animals and villagers that "
      "touch one get in, and one with a chest keeps what it holds.", "area.html?a=vehicles"),
+    ("2026-12-22", "Vehicles", "Minecarts run on rails, start and stop on powered ones, and take you and the animals in their way along - "
+     "and those with chests, hoppers, furnaces and TNT work; detector rails feel them and hoppers fill them.", "area.html?a=vehicles"),
     ("2026-12-22", "Mobs", "Horses are tamed, saddled, armoured, bred and ridden, donkeys and mules carry chests, and llamas as much as "
      "they are strong enough for - and spit at who hits them. In a thunderstorm a lone skeleton horse may be a trap.",
      "area.html?a=mobs"),
@@ -585,8 +587,12 @@ RECENT = [
      "ring bells, and can be hit back.", "area.html?a=projectiles"),
     ("2026-12-22", "Mobs", "Pigs are ridden, steered by a carrot on a stick, which makes them run. Striders walk the nether's lava, and "
      "carry you across with a warped fungus on a stick. Camels carry two and dash.", "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "Leads: put a cow on one and it follows, is pulled along when you run, and comes off when you are too far away. "
+     "A click on a fence ties up everything you lead, and shears cut it loose.", "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "Jockeys: skeletons come riding on spiders, young zombies on chickens and husks on camel husks. A saddle goes "
+     "on by hand, and shears take it off again.", "area.html?a=mobs"),
     ("2026-12-22", "Redstone", "Dispensers use what they hold: buckets, bone meal, shears, honeycomb, glowstone, spawn eggs, fire "
-     "charges, boats.", ""),
+     "charges, boats, minecarts.", ""),
     ("2026-12-22", "Items", "Fish, axolotls, tadpoles and sulfur cubes go into a bucket and come out as they went in.", "items.html"),
     ("2026-12-22", "Enchantments", "Frost Walker freezes the water under your feet, and Soul Speed makes you fast on soul sand.", ""),
     ("2026-12-22", "Blocks", "Rain waters your fields, a torch melts ice, and shears stop kelp and vines from growing.", ""),

@@ -20,11 +20,11 @@ is compared with a real vanilla server before it is called done.
 
 | ✅ Done                                | 🚧 In progress                     | ⬜ Later                    |
 | ------------------------------------- | --------------------------------- | -------------------------- |
-| Protocol 26.3                         | Items (410/529, 89 in part)       | Villagers & trading        |
+| Protocol 26.3                         | Items (417/529, 105 in part)      | Villagers & trading        |
 | Encryption                            | Commands (43/89)                  | Advancements & statistics  |
 | Chunks & light                        | Block entities (48/49, 1 in part) | Scoreboards & teams        |
 | World saving                          | Projectiles (15/16, 1 in part)    | World border               |
-| Anvil worldtype import                | Vehicles (3/12, 5 in part)        | Movement checks            |
+| Anvil worldtype import                | Vehicles (8/12, 3 in part)        | Movement checks            |
 | Physics                               | Mobs (0/90, 42 in part)           | Whitelist & bans           |
 | Entity tracking                       |                                   | RCON                       |
 | Inventory                             |                                   | Proxy support              |
