@@ -28,6 +28,8 @@ of a step once it has come to rest, and nothing is counted; what is counted is o
             that lies, with B on it who looks about and presses forward.
   dash      START_RIDING_JUMP by who steers and by who does not, with no saddle, with a power of nought, of one that lies: what is
             told and heard; and how long until it is ready again, counted once nobody sits on it.
+  steered   what the client of who steers is told while it rides, step by step for sixty: of a pig, a strider on lava, a camel, a horse;
+            most of all what would set its mount back or brake it.
   husk      a camel husk: a hand, its food, a cactus, its dash, that it is kept.
 
 A row that begins with "~" is of what is drawn, or of loops: two numbers in it are the same within a third.
@@ -52,7 +54,11 @@ from swing_probe import Hands, _sound_names  # noqa: E402
 
 FLOOR = -60
 LOGGED = {"system_chat", "add_entity", "remove_entities", "entity_event", "damage_event", "sound", "set_entity_data", "set_passengers",
-          "swing_animation", "move_vehicle", "disconnect"}
+          "swing_animation", "move_vehicle", "disconnect", "set_entity_motion", "teleport_entity", "entity_position_sync", "rotate_head",
+          "move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "update_attributes", "player_position", "set_health"}
+# What sets back, or brakes, what a client moves by itself: of its own mount it passes over what says where that is (move_entity_*,
+# entity_position_sync: ClientPacketListener asks isLocalInstanceAuthoritative), and takes each of these.
+SETS_BACK = {"set_entity_motion", "teleport_entity", "move_vehicle", "player_position", "set_passengers"}
 SADDLED = 'equipment:{saddle:{id:"minecraft:saddle",count:1}}'
 STILL = 'attributes:[{id:"minecraft:movement_speed",base:0d}]'
 FORWARD, SNEAK = 1, 0x20
@@ -157,13 +163,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             raise SystemExit(f"{section[0]}: nobody was shown the {what} that was summoned")
         return tag
 
+    by_id: dict[int, str] = {}      # number -> UUID, as a command names it
+
     def shown(since: int) -> list[tuple[int, int]]:
         out = []
         for name, raw in a.log[since:]:
             if name == "add_entity":
                 r = mc.Reader(bytes.fromhex(raw))
-                eid = r.varint()
-                r.take(16)
+                eid, who = r.varint(), r.take(16).hex()
+                by_id[eid] = "-".join(who[i:j] for i, j in ((0, 8), (8, 12), (12, 16), (16, 20), (20, 32)))
                 out.append((eid, r.varint()))
         return out
 
@@ -290,10 +298,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # ------------------------------------------------------------------ jockeys
     if wanted("jockeys"):
         clear()
-        carried = {"zombified_piglin": 0, "strider": 0}
+        carried: dict[str, set] = {"zombified_piglin": set(), "strider": set()}
         facts: dict[str, list] = {}
         striders = 0
         for _ in range(12):
+            cmd("gamerule minecraft:spawn_mobs true")       # (ServerLevel.isSpawningMonsters: else no piglin is made)
             mark = len(a.log)
             for i in range(40):
                 cmd(f"summon strider {9.5 + i % 8} -60 {9.5 + i // 8}")
@@ -309,17 +318,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 who = [r.varint() for _ in range(r.varint())]
                 for kind in carried:
                     if who and types.get(who[0]) == mc.ENTITY_TYPE["k" + "".join(w.capitalize() for w in kind.split("_"))]:
-                        carried[kind] += 1
+                        carried[kind].add(by_id[on])
                         if kind not in facts and types.get(on) == mc.ENTITY_TYPE["kStrider"]:
-                            pair = '@e[type=strider,nbt={Passengers:[{id:"minecraft:%s"}]},limit=1]' % kind
-                            text = ask(pair) or ""
+                            pair, sits = by_id[on], by_id[who[0]]
+                            text = ask(sits) or ""
                             facts[kind] = [f"{key}: {ask(pair, key)}" for key in ("equipment", "drop_chances", "Age")] + [
-                                f"its rider's {key}: {ask(pair, 'Passengers[0].' + key)}" for key in ("id", "equipment", "Age", "Passengers")] + [
+                                f"its rider's {key}: {ask(sits, key)}" for key in ("equipment", "Age", "Passengers")] + [
                                 f"its rider is young or not: {'IsBaby' in text}"]
-            cmd("kill @e[type=strider]", "kill @e[type=zombified_piglin]")
+            cmd("gamerule minecraft:spawn_mobs false", "kill @e[type=strider]", "kill @e[type=zombified_piglin]")
             lock.sync()
             lock.run(21)
-        say("of so many", f"striders {striders}", *(f"~ with a {kind} on it {n}" for kind, n in carried.items()))
+        say("of so many", f"striders {striders}", *(f"~ with a {kind} on it {len(those)}" for kind, those in carried.items()))
         for kind, rows in facts.items():
             say(f"one with a {kind}", *rows)
 
@@ -590,7 +599,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         dash(b, power)
         lock.sync()
         rest(60)            # (it is over, and ready again, well before that)
-        say(name, *told(a, mark), place(tag))
+        # (With no saddle nobody steers it, and where it strolls to is drawn.)
+        say(name, *told(a, mark), *([place(tag)] if SADDLED in more else []))
         off(b)
 
     if wanted("dash"):
@@ -633,6 +643,50 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 break
         press(b, 0)
         say("counted", f"~ it ends after {ends} ticks" if ends and ends > 3 else "it ends at once", f"~ and is ready after {ready}")
+
+    # ------------------------------------------------------------------ steered
+    if wanted("steered"):
+        for what, holds, y, more in (("pig", "kCarrotOnAStick", -60.0, ""), ("strider", "kWarpedFungusOnAStick", -60.5, ""),
+                                     ("camel", None, -60.0, f"LastPoseTick:{now() - 60}L"), ("horse", None, -60.0, "Tame:1b")):
+            clear()
+            if what == "strider":
+                cmd("fill 10 -62 10 24 -61 22 minecraft:lava")
+            put(b, 9.5, FLOOR, 14.5, -90.0, 0.0)
+            b.give(36, holds)
+            b.select(0)
+            lock.sync()
+            tag = mount(what, 12.5, y, 14.5, f"{SADDLED},OnGround:1b" + ("," + more if more else ""))
+            own = ids[tag]
+            mark = len(b.log)
+            click(b, tag)
+            mounted = [name for name, raw in b.log[mark:] if name in SETS_BACK and (name in ("move_vehicle", "player_position")
+                       or mc.Reader(bytes.fromhex(raw)).varint() in (own, b.entity_id))]
+            mark = len(b.log)
+            for i in range(60):
+                b.rot = (-90.0 + i / 2.0, 5.0)
+                b.c.send("move_player_rot", struct.pack(">ffB", *b.rot, 0))
+                b.c.send("move_vehicle", struct.pack(">dddffB", 12.5 + 0.11 * i, y, 14.5 + 0.03 * i, b.rot[0], 2.5, True))
+                b.tick_end()
+                lock.mark()
+            rest(6)
+            told_of, back = {}, []
+            for name, raw in b.log[mark:]:
+                r = mc.Reader(bytes.fromhex(raw))
+                if name in ("move_vehicle", "player_position"):
+                    back.append(f"{name} {raw}")
+                    continue
+                if name in ("system_chat", "sound", "disconnect", "set_health", "damage_event", "entity_event", "remove_entities", "add_entity"):
+                    continue
+                if r.varint() not in (own, b.entity_id):
+                    continue
+                told_of[name] = told_of.get(name, 0) + 1
+                if name in SETS_BACK:
+                    back.append(f"{name} {raw}")
+            # (Which of the moves say how it is turned as well goes by where a loop falls between two updates: they are one here.)
+            kinds_told = sorted({"moves" if name.startswith("move_entity") else name for name in told_of})
+            say(f"a {what}", f"as B gets on: {mounted}", f"then: {kinds_told}", f"what sets it back: {back}", state(tag))
+            print("  counts", told_of)
+            off(b)
 
     # ------------------------------------------------------------------ husk
     if wanted("husk"):
