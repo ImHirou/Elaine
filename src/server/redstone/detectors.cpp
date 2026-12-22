@@ -75,6 +75,7 @@ u32 Game::count_entities(const world::Aabb& box, bool living_only) {
                             push_cell_of(box.max[2] + wide), [&](u32 slot) {
                                 const u32 row = ents_.by_slot(slot);
                                 if (row < np || ents_.type[row] == entity_type::kBat) return;
+                                if (living_only && !living(row)) return;  // (a boat, a cart)
                                 count += there(row);
                             });
     }

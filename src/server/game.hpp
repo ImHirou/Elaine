@@ -32,6 +32,7 @@
 #include "item/food.hpp"
 #include "net/reactor.hpp"
 #include "phys/physics.hpp"
+#include "phys/riding.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
 #include "server/blocks/sleep.hpp"
@@ -42,13 +43,18 @@
 #include "server/custom_bars.hpp"
 #include "server/end/dragon.hpp"
 #include "server/end/end.hpp"
+#include "server/entities/boats.hpp"
 #include "server/entities/experience.hpp"
+#include "server/entities/minecarts.hpp"
+#include "server/entities/vehicles.hpp"
 #include "server/everyone.hpp"
 #include "server/items/food.hpp"
 #include "server/items/inventory.hpp"
 #include "server/items/maps.hpp"
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
+#include "server/mobs/horses.hpp"
+#include "server/mobs/mounts.hpp"
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
 #include "server/save/files.hpp"
@@ -257,6 +263,7 @@ class Game {
         // (ServerGamePacketListenerImpl.clientLoadedTimeoutTimer).
         u64 loaded_at_tick = 0;
         bool shift = false;           // sneak key held (player_input)
+        u8 input = 0;                 // ServerPlayer.lastClientInput: all of its keys (sb::PlayerInput::k*)
         u32 debug_subscriptions = 0;  // ServerPlayer.requestedDebugSubscriptions: a bit a minecraft:debug_subscription
         u32 debug_told = 0;           // ...and those it is told of (TrackingDebugSynchronizer.subscribedPlayers)
         bool flying = false;          // Abilities.flying: in flight (player_abilities, and what its mode makes of it)
@@ -1304,8 +1311,12 @@ class Game {
     static constexpr u8 kMoverCrystal = 0xFE;
     void start_ticking(u32 slot, u8 mover);
     phys::World phys_world(u32 mover = kNone);
-    // Who is a wall to whatever moves (server/entities/physics.cpp): a shulker that lives, a boat.
+    // Who is a wall to whatever moves (server/entities/physics.cpp): a shulker that lives, a boat - and to a boat and a cart
+    // whoever can be pushed. `but`: who moves, by slot; nobody that sits on the same thing is one to it.
     bool walls_in(const world::Aabb& area, u32 but, std::vector<world::Aabb>* boxes = nullptr) const;
+    bool wall_boxes(const world::Aabb& area, u32 but, std::vector<world::Aabb>* boxes) const;
+    bool collides_with_all(u32 slot) const;
+    mutable std::vector<u32> wall_scratch_;
     bool no_collision(const world::Aabb& box, u32 but = kNone, world::Who who = {}) const;
     void enter_wall_grid(u32 slot);
     void leave_wall_grid(u32 slot);
@@ -1770,6 +1781,182 @@ class Game {
     void horse_fell(u32 row, double distance, float modifier, u32 type);
     void write_camel_tag(u32 row, nbt::Writer& w, bool all) const;
     phys::Kind kind_of(u32 slot, u32 row) const;
+    // ---- who sits on whom (server/riding.cpp; docs/conventions/riding.md). The relation is the entity table's: read
+    // ents_.riding (by slot) or these (by row; kNone: nobody). What changes it is start_riding and stop_riding alone. Either may
+    // put somebody elsewhere, and what a dismount does may make or remove entities: ask for rows again behind them.
+    //
+    // Entity.startRiding(vehicle, force, sendEventAndTriggers), of its class: false, and nothing done, where it may not. `force`:
+    // a tag, a command, an arrival - it is asked neither whether it wants to nor whether there is room.
+    bool start_riding(u32 row, u32 vehicle, bool force = false, bool event = true);
+    // Entity.stopRiding, of its class: what lives gets off to where its vehicle says (LivingEntity.dismountVehicle).
+    void stop_riding(u32 row);
+    void eject_passengers(u32 row);  // Entity.ejectPassengers: the last first
+    // It goes, or its vehicle does (Entity.setRemoved): off, the one and the others. `leaves`: with its chunk, or to another
+    // dimension - who sits on it goes with it, and nobody is put anywhere.
+    void unride(u32 row, bool leaves = false);
+    u32 vehicle_of(u32 row) const { return ents_.mounted(row) ? row_of_slot(ents_.riding.vehicle(ents_.slot[row])) : kNone; }
+    u32 first_passenger(u32 row) const { return ents_.mounted(row) ? row_of_slot(ents_.riding.first(ents_.slot[row])) : kNone; }
+    u32 row_of_slot(u32 slot) const { return slot == kNone ? kNone : ents_.by_slot(slot); }
+    u32 passenger_count(u32 row) const {
+        return ents_.mounted(row) ? static_cast<u32>(ents_.riding.passengers(ents_.slot[row]).size()) : 0;
+    }
+    bool is_passenger(u32 row) const { return ents_.mounted(row) && ents_.riding.vehicle(ents_.slot[row]) != kNone; }
+    bool is_vehicle(u32 row) const { return passenger_count(row) != 0; }
+    // isPassengerOfSameVehicle: whom nothing of the other's pushes, stops or hits.
+    bool same_vehicle(u32 a, u32 b) const {
+        return a == b || (ents_.mounted(a) && ents_.mounted(b) && ents_.riding.same_vehicle(ents_.slot[a], ents_.slot[b]));
+    }
+    bool can_ride(u32 row, u32 vehicle) const;           // Entity.canRide: not one that sneaks, or got off a moment ago
+    bool can_add_passenger(u32 vehicle, u32 row) const;  // canAddPassenger: is there room for one more?
+    // getControllingPassenger, of its class: who steers it - a player, a mob. driver_of: the player, if it is one: then the
+    // vehicle is that client's to move (Entity.isClientAuthoritative), it has no velocity here, and a mob no mind. And
+    // getControlledVehicle.
+    u32 controlling_passenger(u32 row) const;
+    u32 driver_of(u32 row) const {
+        const u32 who = ents_.mounted(row) ? controlling_passenger(row) : kNone;
+        return who < players_.size() ? who : kNone;
+    }
+    u32 controlled_vehicle(u32 row) const;
+    // positionRider, of its class: who sits on it is where it sits. Of all of them, and of those on them (teleportPassengers):
+    // behind whatever put it elsewhere.
+    void position_rider(u32 vehicle, u32 row);
+    void position_passengers(u32 row);
+    void riding_position(u32 vehicle, u32 row, double at[3]) const;  // getPassengerRidingPosition less getVehicleAttachmentPoint
+    // getDismountLocationForPassenger, of its class; and what each of those asks: BlockGetter.getBlockFloorHeight (`climbs`: of
+    // DismountHelper.nonClimbableShape), DismountHelper.canDismountTo - whoever finds a place in a pose is left in that pose.
+    void dismount_location(u32 vehicle, u32 row, double at[3]);
+    double floor_height(proto::BlockPos at, bool climbs = false) const;
+    bool can_dismount_to(u32 row, const double at[3], u32 pose, float width = 0.0f) const;
+    void dismount_to(u32 row, const double at[3]);  // dismountTo: a player's client is told, and its rotation kept
+    // The tick of who sits on something is its vehicle's to begin (ServerLevel.tickPassenger): behind the vehicle's own, in
+    // order. `slot`: a vehicle that has had its tick.
+    void tick_passengers(u32 slot);
+    void ride_tick(u32 vehicle, u32 slot);
+    // handlePlayerInput, handleMoveVehicle, and START_RIDING_JUMP, STOP_RIDING_JUMP, OPEN_INVENTORY of handlePlayerCommand.
+    void on_player_input(u32 pi, u8 flags);
+    void on_move_vehicle(u32 pi, const proto::sb::MoveVehicle& m);
+    void on_riding_command(u32 pi, const proto::sb::PlayerCommand& c);
+    void send_passengers(u32 pi, u32 vehicle);  // set_passengers, to one player
+    // Entity.isPushable, of its class; Entity.push(Entity), of the class of `who`: "who.push(by)" - both are thrown apart, a boat
+    // and a cart in ways of their own.
+    bool pushable(u32 row) const;
+    void push_by(u32 who, u32 by);
+    // Level.getEntities(but, box, EntitySelector.pushableBy(but)): whoever touches the box and can be pushed, but `but` itself -
+    // slots, put behind `out`. (A boat takes them in, a cart too; what a boat and a cart move into is stopped by them: walls_in.)
+    void pushables_in(const world::Aabb& box, u32 but, std::vector<u32>& out) const;
+    // Who got off something a moment ago, and until which pass over the entities it gets on nothing (Entity.boardingCooldown).
+    struct Boarding {
+        entity::Handle who;
+        u64 until;
+    };
+    std::vector<Boarding> boarding_;
+    std::vector<std::pair<u32, u32>> ride_stack_;  // tick_passengers': (vehicle, who), by slot, the next last
+    // Mob.isSaddled: hasValidEquippableItemForSlot(SADDLE).
+    bool saddled(u32 row) const;
+    // Equippable.equipOnTarget, of a stack that is put on by hand (equip_on_interact: a saddle, a horse's armor, a llama's
+    // carpet, a harness), and Mob.attemptToShearEquipment: what shears take off again (server/mobs/pickup.cpp). Both are asked by
+    // interact_on, for every mob: a class that lets the click pass has nothing to do for either.
+    Used equip_on_target(u32 pi, u32 row, u32 hand);
+    Used shear_equipment(u32 pi, u32 row, u32 hand);
+    // What every tickRidden does with where its rider looks: "setRot(yRot, xRot); yRotO = yBodyRot = yHeadRot = getYRot()".
+    void turn_ridden(u32 row, float yaw, float pitch);
+    // ---- boats and carts (entity::is_boat, is_cart, of a type): what they share (server/entities/vehicles.cpp; VehicleEntity).
+    // vehicle_made: one is in the table - by /summon, out of a chunk, out of an item -, and begins to tick. vehicle_gone: it is
+    // to be removed (remove_entity calls it).
+    void vehicle_made(u32 slot);
+    void vehicle_gone(u32 slot);
+    // VehicleEntity.hurtServer: it rocks, and breaks of forty - or at once, by a creative player (which leaves nothing) or where
+    // its class says so (cart_breaks_of: shouldSourceDestroy). destroy_vehicle: destroy(level, source), of its class: gone, and
+    // what it was made of dropped, with its name; a cart of TNT, and what is held behind a screen, have more to it
+    // (cart_destroyed, drop_hold). vehicle_item: getDropItem.
+    bool hurt_vehicle(u32 row, const entity::DamageSource& source, float damage);
+    void destroy_vehicle(u32 row, const entity::DamageSource& source);
+    static u32 vehicle_item(u32 type);
+    // What one holds (ContainerEntity), by its slot: null, of one that holds nothing. unpack_hold: its loot table is rolled, for
+    // `pi` or for nobody (unpackChestVehicleLootTable) - before anybody reads or takes. open_hold: its screen (a chest's three
+    // rows, a hopper's five places; interactWithContainerVehicle). hold_changed: whoever has it open sees it, a comparator hears
+    // of it. drop_hold: Containers.dropContents, where it stands.
+    entity::BySlot<Hold> holds_;
+    Hold& make_hold(u32 slot, u8 size);
+    void unpack_hold(u32 slot, u32 pi = kNone);
+    bool open_hold(u32 pi, u32 row);
+    void hold_changed(u32 slot);
+    void drop_hold(u32 slot);
+    static void read_hold_tag(nbt::Tag tag, u8 size, HoldTag& out);
+    void take_hold_tag(u32 slot, HoldTag&& tag);
+    void write_hold_tag(u32 slot, nbt::Writer& w) const;
+
+    struct EntityTag;  // (what the tag of anything says, below: `boat`, `cart`, `horse` of it are these files' own)
+    // ---- boats (server/entities/boats.cpp): AbstractBoat and its four classes.
+    entity::BySlot<Boat> boats_;
+    void boat_made(u32 slot);  // vehicle_made's: its Boat - and of one with a chest its hold
+    void boat_gone(u32 slot);  // vehicle_gone's: its Boat is let go of (its row is there still)
+    // AbstractBoat.tick, all of it but who sits in it (tick_passengers comes behind it, and is not its to call).
+    void tick_boat(u32 slot, u32 row);
+    Used boat_interact(u32 pi, u32 row, u32 hand);
+    void boat_paddles(u32 pi, u32 row, bool left, bool right);  // handlePaddleBoat: of the boat `pi` steers
+    void boat_pushed(u32 row, u32 by);                          // AbstractBoat.push(Entity)
+    void boat_turns_rider(u32 row, u32 rider);                  // AbstractBoat.positionRider, behind Entity's
+    bool boat_eyes_in_water(u32 row) const;                     // isEyeInFluid(WATER): then nobody gets in
+    void boat_moved(u32 row, double dy, bool on_ground);        // checkFallDamage, of a move its rider's client said
+    Used use_boat(u32 pi, const ItemStack& held, u32 hand);     // BoatItem.use
+    bool dispense_boat(proto::BlockPos pos, u32 facing, const ItemStack& stack);  // BoatDispenseItemBehavior; false: dropped
+    static void read_boat_tag(u32 type, nbt::Tag tag, EntityTag& out);
+    void take_boat_tag(u32 slot, BoatTag&& tag);
+    void write_boat_tag(u32 row, nbt::Writer& w, bool all) const;
+
+    // ---- carts (server/entities/minecarts.cpp): AbstractMinecart, OldMinecartBehavior, and the seven.
+    entity::BySlot<Cart> carts_;
+    void cart_made(u32 slot);
+    void cart_gone(u32 slot);
+    void tick_minecart(u32 slot, u32 row);
+    Used cart_interact(u32 pi, u32 row, u32 hand);
+    void cart_pushed(u32 row, u32 by);                                 // AbstractMinecart.push(Entity)
+    u32 cart_direction(u32 row) const;                                 // getMotionDirection: a horizontal Direction
+    bool cart_breaks_of(u32 row, const entity::DamageSource& source);  // shouldSourceDestroy
+    bool cart_destroyed(u32 row, const entity::DamageSource& source);  // destroy, of who has its own (TNT); true: that was all
+    Used use_minecart_on(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);  // MinecartItem.useOn
+    // MinecartDispenseItemBehavior; false: dropped
+    bool dispense_minecart(proto::BlockPos pos, u32 facing, const ItemStack& stack);
+    static void read_cart_tag(u32 type, nbt::Tag tag, EntityTag& out);
+    void take_cart_tag(u32 slot, CartTag&& tag);
+    void write_cart_tag(u32 row, nbt::Writer& w, bool all) const;
+
+    // ---- what is ridden and is no horse (server/mobs/mounts.cpp): a pig, a strider, a camel and its husk.
+    entity::BySlot<Steering> steering_;
+    entity::BySlot<Dash> dashes_;
+    // Its mobInteract, before what is there of it (mob_interact): a rider gets on, a saddle on it. kPass: ask the rest.
+    Used mount_interact(u32 pi, u32 row, u32 hand);
+    // LivingEntity.tickRidden, of its class: a player steers it, and it has no mind for as long. (What getRiddenInput and
+    // getRiddenSpeed say is its client's: canSimulateMovement is false here.) A camel's asks horse_ridden first, as
+    // AbstractHorse's.
+    void mount_ridden(u32 row, u32 driver);
+    void mount_step(u32 slot, u32 row);  // the rest of its aiStep and tick, ridden or not (a camel's dash cools down)
+    void mount_gone(u32 slot);           // it is removed: its Steering, its Dash
+    // PlayerRideableJumping: canJump, handleStartJump(power 0..100), handleStopJump.
+    bool mount_jumps(u32 row) const;
+    void mount_jump(u32 row, i32 power);
+    void mount_jump_ends(u32 row);
+    Used use_food_on_stick(u32 pi, const ItemStack& held, u32 hand);  // FoodOnAStickItem.use
+
+    // ---- horses (server/mobs/mob_horse.cpp): AbstractHorse and its classes (entity::is_horse, of a type), but a camel's own.
+    // (What the class keeps beside its goals: HorseOwn, server/mobs/goals.hpp.) horse_made: one is in the table, before its tag
+    // is read. horse_gone: it is to be removed.
+    void horse_made(u32 slot);
+    void horse_gone(u32 slot);
+    Used horse_interact(u32 pi, u32 row, u32 hand);
+    void horse_ridden(u32 row, u32 driver);  // AbstractHorse.tickRidden
+    void horse_boarded(u32 row, u32 rider);  // addPassenger, behind Entity's: who gets on looks as it does
+    float horse_stand_anim(u32 row) const;   // standAnimO: the rider's seat goes by it
+    bool horse_jumps(u32 row) const;
+    void horse_jump(u32 row, i32 power);
+    void horse_jump_ends(u32 row);
+    void open_horse_inventory(u32 pi, u32 row);  // openCustomInventoryScreen, of whoever has one that is no boat
+    bool dispense_chest(proto::BlockPos front);  // a dispenser's: onto a tame donkey, mule or llama that has none
+    static void read_horse_tag(u32 type, nbt::Tag tag, EntityTag& out);
+    void take_horse_tag(u32 slot, HorseTag&& tag);
+    void write_horse_tag(u32 row, nbt::Writer& w, bool all) const;
+
     // How many there are of each entity type in the two grids the living are found in: whom nobody is after is
     // not looked for.
     std::vector<u32> type_counts_;
@@ -2609,6 +2796,9 @@ class Game {
         i32 bullet_steps = 0;
         double bullet_steer[3] = {0, 0, 0};
         CloudTag cloud;  // an AreaEffectCloud's
+        BoatTag boat;    // (server/entities/boats.hpp, minecarts.hpp; server/mobs/horses.hpp: each its own file's to fill)
+        CartTag cart;
+        HorseTag horse;
     };
     static bool read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);
     static void rebase(EntityTag& tag, i64 ahead);  // (of a record another game wrote: server/portals.cpp)

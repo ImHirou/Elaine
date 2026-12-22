@@ -133,6 +133,18 @@ inline constexpr Kind kOrb = [] {  // EntityTypes.EXPERIENCE_ORB, ExperienceOrb:
 }();
 // EntityTypes.END_CRYSTAL, EndCrystal: it goes nowhere by itself; a piston or a lid moves it (Game::move_entity).
 inline constexpr Kind kCrystal{2.0f, 2.0f, 0.0f, 0.0, 0.500001f, false};
+// Every boat and raft, every cart (EntityTypes, AbstractBoat and AbstractMinecart.getDefaultGravity - of a cart in water it is
+// 0.005, which its tick sees to). Neither is heard as it moves (getMovementEmission: EVENTS).
+inline constexpr Kind kBoat = [] {
+    Kind k{1.375f, 0.5625f, 0.0f, 0.04, 0.500001f, false};
+    k.eye_height = 0.5625f;
+    return k;
+}();
+inline constexpr Kind kMinecart = [] {
+    Kind k{0.98f, 0.7f, 0.0f, 0.04, 0.500001f, false};
+    k.eye_height = 0.595f;
+    return k;
+}();
 // What flies. EntityTypes.SNOWBALL, EGG (ThrowableProjectile: gravity 0.03) -
 inline constexpr Kind kThrown = [] {
     Kind k{0.25f, 0.25f, 0.0f, 0.03, 0.500001f, false};

@@ -84,8 +84,8 @@ void Game::start_ticking(u32 slot, u8 mover) {
 // has to be told from the others.
 phys::World Game::phys_world(u32 mover) {
     phys::World w{world_, phys_scratch_};
-    // Level.getEntityCollisions: in a world without a shulker or a boat no move asks.
-    if (UNLIKELY(wall_grid_.size() != 0)) {
+    // Level.getEntityCollisions: in a world without a shulker or a boat no move asks - but a boat's and a cart's own.
+    if (UNLIKELY(wall_grid_.size() != 0) || UNLIKELY(collides_with_all(mover))) {
         w.mover = mover;
         w.walls_in = [](void* game, const world::Aabb& area, u32 but, std::vector<world::Aabb>& out) {
             static_cast<const Game*>(game)->walls_in(area, but, &out);
@@ -166,6 +166,7 @@ void Game::tick_entities() {
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
     const bool sun = monsters_burn();     // (asked once for all of them that are at rest)
+    const bool mounted = !ents_.riding.none();
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];
         bool thinks = false;
@@ -232,6 +233,10 @@ void Game::tick_entities() {
             tick_crystal(slot, row);  // server/end/crystals.cpp
         else if (UNLIKELY(kind == gp::kMoverCloud))
             tick_cloud(slot, row);  // server/entities/clouds.cpp
+        else if (UNLIKELY(kind == gp::kMoverBoat))
+            tick_boat(slot, row);  // server/entities/boats.cpp
+        else if (UNLIKELY(kind == gp::kMoverMinecart))
+            tick_minecart(slot, row);  // server/entities/minecarts.cpp
         else if (LIKELY(kind != kMoverEmptyItem))
             tick_living(slot, row);
         else
@@ -243,6 +248,7 @@ void Game::tick_entities() {
             else
                 movers_[slot].body.told = 0;
         }
+        if (UNLIKELY(mounted)) tick_passengers(slot);  // ...and who sits on it, behind it (server/riding.cpp)
     }
     ticked_ = kNone;  // (all of them have had it, whatever their places are from here on)
     // Pack the list when a quarter of it is holes: the order stays.
@@ -840,12 +846,12 @@ void Game::left_grid(u32 type, float& widest, bool still) {
         if (type_counts_[left] == 0) continue;
         const u8 mover = gp::kEntity[left].mover;
         const bool pushed = left == entity_type::kPlayer || mover == gp::kMoverLiving || mover == gp::kMoverArmorStand ||
-                            mover == gp::kMoverDragon;
+                            mover == gp::kMoverDragon || mover == gp::kMoverBoat || mover == gp::kMoverMinecart;
         if (pushed != still) widest = std::max(widest, side_of(left, entity_type::kInfo[left].width));
     }
 }
 
-// Mobs and players by 4-block cell: who could be touching whom.
+// Mobs and players, and boats and carts, by 4-block cell: who could be touching whom.
 void Game::enter_push_grid(u32 slot, double x, double z, float width) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
     Mover& mv = movers_[slot];
@@ -902,7 +908,33 @@ void Game::leave_wall_grid(u32 slot) {
 // where (`boxes`, if they are wanted)? "getEntities(source, area.inflate(1.0E-7), NO_SPECTATORS.and(source == null ?
 // CAN_BE_COLLIDED_WITH : source::canCollideWith))", each box as it is now. (Nothing that moves here says otherwise than
 // Entity.canCollideWith, and nothing rides.)
+// A boat and a cart are stopped by whoever can be pushed, too, but by nobody who sits on them (AbstractBoat.canVehicleCollide:
+// "(entity.canBeCollidedWith(vehicle) || entity.isPushable()) && !vehicle.isPassengerOfSameVehicle(entity)") - who for his part
+// is not stopped by them (Entity.canCollideWith).
 bool Game::walls_in(const world::Aabb& area, u32 but, std::vector<world::Aabb>* boxes) const {
+    if (UNLIKELY(collides_with_all(but))) {
+        std::vector<u32>& met = wall_scratch_;
+        met.clear();
+        pushables_in(world::inflated(area, 1.0E-7, 1.0E-7, 1.0E-7), but, met);
+        bool any = false;
+        for (const u32 slot : met) {
+            const u32 row = ents_.by_slot(slot);
+            if (ents_.riding.same_vehicle(but, slot) || entity_type::kInfo[ents_.type[row]].solid) continue;  // (a wall: below)
+            any = true;
+            if (boxes) boxes->push_back(box_of(row));
+        }
+        if (any && !boxes) return true;
+        return wall_boxes(area, but, boxes) || any;
+    }
+    return wall_boxes(area, but, boxes);
+}
+
+bool Game::collides_with_all(u32 slot) const {
+    const u32 row = ents_.by_slot(slot);
+    return row != kNone && entity::is_hull(ents_.type[row]);
+}
+
+bool Game::wall_boxes(const world::Aabb& area, u32 but, std::vector<world::Aabb>* boxes) const {
     if (LIKELY(wall_grid_.size() == 0)) return false;
     // How far a box of theirs may reach from where its entity is (side_of): a shulker's, open at a wall.
     constexpr double kReach = 1.5;
@@ -917,6 +949,7 @@ bool Game::walls_in(const world::Aabb& area, u32 but, std::vector<world::Aabb>* 
                         push_cell_of(wide.max[0] + kReach), push_cell_of(wide.max[2] + kReach), [&](u32 slot) {
                             if (slot == but) return;
                             const u32 row = ents_.by_slot(slot);
+                            if (UNLIKELY(ents_.mounted(row)) && ents_.riding.same_vehicle(slot, but)) return;
                             if (out_of_search(ents_.y[row], wide.max[1])) return;
                             // Shulker.canBeCollidedWith: "isAlive()"; AbstractBoat's: always.
                             if (entity_type::kInfo[ents_.type[row]].living && !alive(row)) return;

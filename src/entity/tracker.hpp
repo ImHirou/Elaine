@@ -106,7 +106,7 @@ class Tracker {
     }
     // ...and one that was set on the ground behind spawn(): "wasOnGround = entity.onGround()" - its first update is no
     // entity_position_sync for that, unless it has left the ground by then.
-    void created_on_ground(u32 e) { sent_[e].was_on_ground = (s_.flags[e] & flag::kOnGround) != 0; }
+    void created_on_ground(u32 e) { sent_[e].was = (s_.flags[e] & flag::kOnGround) ? kWasOnGround : 0; }
     // ...or one that was changed after spawn() and before the next tick(), which nobody was shown yet (a spawn egg's tag goes
     // onto the mob the egg has just made): the ServerEntity is made as an entity is added to its level, and takes what it is
     // then - where it stands, how it is turned, how it moves. (Its section is looked at by tick(), as of whatever moved.)
@@ -138,6 +138,12 @@ class Tracker {
     // ...and what it holds as the last they were told: a stack per EquipmentSlot, or null for an
     // entity that never showed anything.
     const item::ItemStack* shown_equipment(u32 e) const { return equip_[e] == kNone ? nullptr : equipment_[equip_[e]].slot; }
+
+    // ClientboundSetPassengersPacket of entity `e`, as it is carrying now, into `to`.
+    void write_passengers(u32 e, base::ByteBuf& to);
+    // Who sits on it, or on who sits on it, is another: how far off it is shown goes by the farthest of them all
+    // (ChunkMap.TrackedEntity.getEffectiveRange) - of it, and of what it sits on itself.
+    void passengers_changed(u32 e);
 
     // ServerChunkCache.sendToTrackingPlayers: `framed` packets to everyone who sees entity `e`
     // (not to `e` itself, if it is a player).
@@ -179,9 +185,12 @@ class Tracker {
         u8 yaw, pitch, head;  // lastSentYRot / XRot / YHeadRot, packed degrees
         u8 to_next;           // ticks until the update interval fires; kNever = it never does
         u8 period;            // the update interval
-        bool was_on_ground;
+        u8 was;               // kWas*
     };
     static constexpr u8 kNever = 0xFF;
+    // Sent::was: wasOnGround; and wasRiding - in one byte, so that who is on its own feet again, which is told where it is in
+    // full with its next update, costs everybody else nothing: `was` is not whether it is on the ground.
+    static constexpr u8 kWasOnGround = 1, kWasRiding = 2;
 
     u64* row(u32 player) { return seen_.data() + static_cast<usize>(player) * words_; }
     const u64* row(u32 player) const { return seen_.data() + static_cast<usize>(player) * words_; }
@@ -216,6 +225,8 @@ class Tracker {
     void send_changes(u32 e);
     void fan_out(const u64* bits, u32 n, base::ByteBuf& out);
     u32 non_default(u32 e) const;
+    double range2_of(u32 chunks) const;
+    static u8* put_hull(u8* p, u32 type, const Hull& h, u32 mask);
     // (`plain`: a stack among it without its components; and the slots of those that are.)
     u8* put_data(u8* p, u32 e, u32 mask, bool plain) const;
     void write_data(u32 e, u32 mask, base::ByteBuf& to, bool plain = false);
@@ -275,10 +286,11 @@ class Tracker {
     std::vector<i32> view_;      // per player: view distance in blocks
     std::vector<u64> seen_;      // [player_cap_][words_]
 
-    base::ByteBuf data_;     // scratch: the entries of one set_entity_data
-    base::ByteBuf scratch_;  // scratch: packets on their way to an entity's viewers
-    base::ByteBuf arena_;    // step B: this tick's packets, entity after entity
-    std::vector<u32> off_;   // entity e's packets are arena_[off_[e], off_[e + 1])
+    std::vector<i32> riders_;  // scratch: the ids of one set_passengers
+    base::ByteBuf data_;       // scratch: the entries of one set_entity_data
+    base::ByteBuf scratch_;    // scratch: packets on their way to an entity's viewers
+    base::ByteBuf arena_;      // step B: this tick's packets, entity after entity
+    std::vector<u32> off_;     // entity e's packets are arena_[off_[e], off_[e + 1])
     struct Self {
         u32 entity, off, len;
         bool own;  // in own_, not in arena_: what only the entity's own client - and who looks through it - is told

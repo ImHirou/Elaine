@@ -6,7 +6,7 @@
 //
 // What is NOT here:
 //   * Entity.interact: a leash put on, taken off or cut, what shears take of what a mob wears;
-//   * what is no mob - an armor stand's slots, a boat or a minecart to board, a frame's item, a villager's trades;
+//   * what is no mob, but a boat and a cart - an armor stand's slots, a frame's item, a villager's trades;
 //   * a spawn egg on a mob whose class is not ported - an AgeableMob's young one is made by getBreedOffspring, a
 //     drowned's, a zombie villager's or a piglin's by EntityType.create and its class's setBaby -, and what else an
 //     item does to something that lives (a saddle, a lead);
@@ -47,6 +47,8 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand) {
     Player& p = players_[pi];
     if (p.spectator()) return Used::kPass;
     const u32 slot = ents_.slot[row];
+    if (entity::is_boat(ents_.type[row])) return boat_interact(pi, row, hand);  // server/entities/boats.cpp
+    if (entity::is_cart(ents_.type[row])) return cart_interact(pi, row, hand);  // server/entities/minecarts.cpp
     // Mob.interact: "if (!isAlive()) return PASS"; a name tag and a spawn egg come before the mob's own answer.
     if (entity_type::kInfo[ents_.type[row]].mob && row >= players_.size()) {
         if (dead_or_dying(row)) return Used::kPass;
@@ -58,6 +60,7 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand) {
             if (const Used used = egg_on_mob(pi, row, hand); used != Used::kPass) return used;
         }
         if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
+        if (const Used used = shear_equipment(pi, row, hand); used != Used::kPass) return used;  // (Entity.interact)
         if (const Used used = mob_interact(pi, row, hand); used != Used::kPass) {
             // Hoglin.mobInteract: "if (interactionSucceeded.consumesAction()) setPersistenceRequired()" - one that was fed stays.
             if (used != Used::kFail && (row = ents_.by_slot(slot)) != kNone && ents_.type[row] == entity_type::kHoglin)
@@ -69,6 +72,7 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand) {
     // "if (!itemStack.isEmpty() && entity instanceof LivingEntity) itemStack.interactLivingEntity(this, entity, hand)"
     const ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
     if (held.empty() || !living(row)) return Used::kPass;
+    if (const Used used = equip_on_target(pi, row, hand); used != Used::kPass) return used;
     if (held.item() == gen::item::kNameTag) return name_with_tag(pi, row, hand);
     if (item::default_of(held.item(), item::component::kDye).has) return dye_sheep(pi, row, hand);
     return Used::kPass;

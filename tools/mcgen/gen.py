@@ -37,6 +37,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   spawning.hpp        what natural spawning reads: the categories, an entity type's rule and what its classes say
                       of a place, what a biome spawns, and a block state's part (state_spawn.bin) (gen_spawning.py)
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
+  riding.hpp          who can sit on whom, and where: attachments, room, who steers, where one gets off (gen_riding.py)
   state_physics.bin   its per-state byte
 
 Inputs beyond the jar itself: `mcgen.py reports` (ids, tags, item components), `mcgen.py blockdata`
@@ -71,6 +72,7 @@ import gen_commands
 import gen_game
 import gen_mining
 import gen_physics
+import gen_riding
 import gen_spawning
 import gen_steps
 import gen_worldgen
@@ -3358,6 +3360,16 @@ ENTITY_DATA_CLASSES = [
     ("abstract_nautilus", "net.minecraft.world.entity.animal.nautilus.AbstractNautilus", "tamable_animal"),
     ("zombie_nautilus", "net.minecraft.world.entity.animal.nautilus.ZombieNautilus", "abstract_nautilus"),
     ("horse", "net.minecraft.world.entity.animal.equine.Horse", "abstract_horse"),
+    ("abstract_chested_horse", "net.minecraft.world.entity.animal.equine.AbstractChestedHorse", "abstract_horse"),
+    ("llama", "net.minecraft.world.entity.animal.equine.Llama", "abstract_chested_horse"),
+    # What is ridden and lives no more than that: how it shakes of a hit, a boat's paddles, what a cart carries. And a strider: how
+    # long it runs for a fungus on a stick, whether it shivers.
+    ("vehicle_entity", "net.minecraft.world.entity.vehicle.VehicleEntity", "entity"),
+    ("abstract_boat", "net.minecraft.world.entity.vehicle.boat.AbstractBoat", "vehicle_entity"),
+    ("abstract_minecart", "net.minecraft.world.entity.vehicle.minecart.AbstractMinecart", "vehicle_entity"),
+    ("minecart_furnace", "net.minecraft.world.entity.vehicle.minecart.MinecartFurnace", "abstract_minecart"),
+    ("minecart_command_block", "net.minecraft.world.entity.vehicle.minecart.MinecartCommandBlock", "abstract_minecart"),
+    ("strider", "net.minecraft.world.entity.monster.Strider", "ageable_mob"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),
@@ -3807,6 +3819,10 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     stats.update(tables.pop("_stats"))
     tables["steps.hpp"] = gen_steps.emit(hdr, version, game, {n: e["protocol_id"] for n, e in static_regs["minecraft:sound_event"]["entries"].items()},
                                          flatten_tags(data.tags("block"), block_ids, "minecraft:block"), cfloat32, data)
+    entity_ids = {n.split(":", 1)[1]: e["protocol_id"] for n, e in static_regs["minecraft:entity_type"]["entries"].items()}
+    tables["riding.hpp"] = gen_riding.emit(hdr, version, game, entity_ids,
+                                           flatten_tags(data.tags("entity_type"), {f"minecraft:{n}": i for n, i in entity_ids.items()},
+                                                        "minecraft:entity_type"), gen_physics.cdouble)
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))

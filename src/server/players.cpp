@@ -341,7 +341,7 @@ void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground,
     }
 }
 
-// handlePlayerCommand. What acts on a mount is not here: nothing is ridden.
+// handlePlayerCommand. (What acts on a mount: on_riding_command, server/riding.cpp.)
 void Game::on_player_command(u32 pi, const sb::PlayerCommand& c) {
     if (!client_loaded(players_[pi])) return;
     acted(pi);
@@ -351,6 +351,9 @@ void Game::on_player_command(u32 pi, const sb::PlayerCommand& c) {
         set_sprinting(pi, false);
     else if (c.action == sb::PlayerCommand::kStopSleeping && sleeping(pi))
         stop_sleep_in_bed(pi, false, true);  // (and "awaitingPositionFromClient = position()": the teleport it ends with)
+    else if (c.action == sb::PlayerCommand::kStartRidingJump || c.action == sb::PlayerCommand::kStopRidingJump ||
+             c.action == sb::PlayerCommand::kOpenInventory)
+        on_riding_command(pi, c);
     else if (c.action == sb::PlayerCommand::kStartFallFlying) {
         // "if (!player.tryToStartFallFlying()) player.stopFallFlying()": not on the ground, in water or lava, flying, or
         // levitating, nor without wings (canGlide) - or whoever says that it glides would never fall far -, nor twice.

@@ -909,9 +909,12 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 attr_pending_.push_back(ents_.handle(row));  // nothing ticks it: Game::refresh_pending_attributes
             } else if (type == entity_type::kEndCrystal) {
                 crystal_made(slot);
+            } else if (entity::is_hull(type)) {
+                vehicle_made(slot);
             } else if (type != entity_type::kItem) {
                 enter_still_grid(slot, x, z, entity_type::kInfo[type].width);  // (what nothing moves: Game::summon)
             }
+            if (UNLIKELY(entity::is_horse(type))) horse_made(slot);
         }
         if (slot == kNone) return true;
         // Its attributes, before what a tag said of it: its health is held to what they allow.

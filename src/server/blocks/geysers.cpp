@@ -134,6 +134,7 @@ void Game::entities_touching(const world::Aabb& box, bool living_only) {
         push_grid_.for_each(push_cell_of(box.min[0] - wide), push_cell_of(box.min[2] - wide), push_cell_of(box.max[0] + wide),
                             push_cell_of(box.max[2] + wide), [&](u32 slot) {
                                 const u32 row = ents_.by_slot(slot);
+                                if (living_only && !living(row)) return;  // (a boat, a cart)
                                 if (row >= np && meets(row) && !(living(row) && dead_or_dying(row))) geyser_rows_.push_back(row);
                             });
     }

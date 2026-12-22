@@ -165,7 +165,7 @@ INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInside
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock", "kMoverOrb",
-          "kMoverShot", "kMoverDragon", "kMoverCloud"]
+          "kMoverShot", "kMoverDragon", "kMoverCloud", "kMoverBoat", "kMoverMinecart"]
 # What flies and is moved here (phys::throwable_*, phys::arrow_*): the classes whose types are, and what each
 # class of their chains declares of MOVE_METHODS, as of the version the port was written against - each read in
 # the jar, and ported there. A chain that changes stops the generator. (The other projectiles - a fireball, a
@@ -697,6 +697,10 @@ struct Shape {
             mover = "kMoverOrb"             # (phys::kOrb, phys::orb_tick)
         elif chain[0] == "AreaEffectCloud":
             mover = "kMoverCloud"           # (it stays where it is, and has a tick: server/entities/clouds.cpp)
+        elif "AbstractBoat" in chain:
+            mover = "kMoverBoat"            # (Game::tick_boat: server/entities/boats.cpp)
+        elif "AbstractMinecart" in chain:
+            mover = "kMoverMinecart"        # (Game::tick_minecart: server/entities/minecarts.cpp)
         elif "LivingEntity" in chain:
             if "ArmorStand" in chain:
                 mover = "kMoverArmorStand"

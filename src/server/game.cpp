@@ -1910,9 +1910,19 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             const auto in = sb::PlayerInput::decode(rd);
             if (rd.done() && client_loaded(p)) {
                 acted(pi);
-                p.shift = (in.flags & sb::PlayerInput::kShift) != 0;
-                ents_.set_shared_flag(pi, entity::shared_flag::kShiftKeyDown, p.shift);  // Entity.setShiftKeyDown
+                on_player_input(pi, in.flags);  // server/riding.cpp
             }
+            break;
+        }
+        case sbid::kMoveVehicle: {
+            const auto m = sb::MoveVehicle::decode(rd);
+            if (rd.done()) on_move_vehicle(pi, m);
+            break;
+        }
+        case sbid::kPaddleBoat: {
+            const auto b = sb::PaddleBoat::decode(rd);
+            if (const u32 boat = rd.done() ? controlled_vehicle(pi) : kNone; boat != kNone && entity::is_boat(ents_.type[boat]))
+                boat_paddles(pi, boat, b.left, b.right);
             break;
         }
         case sbid::kPlayerCommand: {
