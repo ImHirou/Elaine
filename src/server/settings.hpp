@@ -61,7 +61,8 @@ struct Settings {
     u32 chunk_unload_seconds = 10;  // chunk-unload-seconds: how long a chunk stays loaded once nobody is near
     // generation-cache-mb: how much of what the generator made beyond what was asked for - chunks
     // nobody is near yet, the halves of areas further out - is kept for the next chunk beside it.
-    // (The default was chosen without a measurement.)
+    // What the workers are at is not in it: up to twice as many areas of sixteen chunks as there are
+    // workers that generate. (The default was chosen without a measurement.)
     u32 generation_cache_mb = 256;
     u32 autosave_seconds = 300;  // autosave-seconds: how long a chunk that changed may wait to be written
     // max-chained-neighbor-updates: how many neighbour updates one block change may set off

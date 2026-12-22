@@ -3465,7 +3465,9 @@ while a tick runs on the fourth, and when more is asked of the machine than it h
 wait. (It was one worker there, half of the threads less one: with it the server used eight tenths of one of the four
 while a player waited for the view. How far they give way is a trade: on a laptop whose eight threads were wanted by
 thirty, a view of ten in a new world was there in 3 s when they did not, in 4 with a niceness of five and in 5 to 8 with
-ten, and a tick took 13.5 ms meanwhile, 7.6 and 5.6.)
+ten, and a tick took 13.5 ms meanwhile, 7.6 and 5.6. What it costs falls on whoever waits for a worker: a tick that
+cannot go on without a chunk that is not here (`Dimension::load`) waits the longer, the busier the machine is with
+other things.)
 
 A worker is handed a whole thing - bytes, a file descriptor and an offset, a generator to run -
 and hands a whole thing back. It never sees the world, the pools the world's sections and light
@@ -4549,7 +4551,9 @@ when something more urgent turns up. What a task leaves that nobody asked for - 
 chunks of the area, finished; the halves of areas further out - stays where it is. It is what
 the next request beside it starts from: a player who walks on finds half of every area ahead
 made already. Until it has lain unasked for ten minutes, or what is kept is more than
-`generation-cache-mb` (256 by default, chosen without a measurement); then the oldest goes, and
+`generation-cache-mb` (256 by default, chosen without a measurement; what is out with the workers is not
+in it: up to twice as many tasks as there are workers that generate, of sixteen chunks each, which is
+some 1.1 MiB as they begin); then the oldest goes, and
 is made again if it is ever needed - the same to the bit, which a build with DCHECKs checks
 whenever it makes something a second time while the first is still there. A request can be taken
 back (`Dimension::forget`, when a view has moved on and nobody else is near): what is wanted is

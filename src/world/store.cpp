@@ -482,7 +482,9 @@ void ChunkStore::start_write(Region& r) {
         r.in_flight.push_back(it);
     }
     ++jobs_;
-    workers_.submit({&write_work, &write_done, this, job, 0, 0, 0, 0}, static_cast<u32>(4 * job->items.size()));
+    // (A long one: up to 256 chunks to deflate, and the disk to wait for twice. Nobody waits for it - what is asked for meanwhile
+    // is read from `in_flight` -, and the worker that is kept for what is short is not to stand behind it.)
+    workers_.submit_long({&write_work, &write_done, this, job, 0, 0, 0, 0}, static_cast<u32>(4 * job->items.size()));
 }
 
 void ChunkStore::write_work(base::Task& t) {
