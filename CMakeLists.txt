@@ -349,6 +349,7 @@ add_library(core STATIC
   src/worldgen/random.cpp
   src/worldgen/noise.cpp
   src/worldgen/density.cpp
+  src/worldgen/cells.cpp
   src/worldgen/climate.cpp
   src/worldgen/aquifer.cpp
   src/worldgen/terrain.cpp
@@ -446,7 +447,8 @@ if(MC_SANITIZE)
   # which run on this build too, held the cores for a minute each. These files read no input but the
   # seed and index nothing by it; they ran under both sanitizers until trees and caves were here.
   set_source_files_properties(
-    src/worldgen/noise.cpp src/worldgen/density.cpp src/worldgen/climate.cpp src/worldgen/aquifer.cpp src/worldgen/terrain.cpp
+    src/worldgen/noise.cpp src/worldgen/density.cpp src/worldgen/cells.cpp src/worldgen/climate.cpp src/worldgen/aquifer.cpp
+    src/worldgen/terrain.cpp
     src/worldgen/material.cpp src/worldgen/carver.cpp
     PROPERTIES COMPILE_OPTIONS "-O2;-fno-sanitize=all")
 endif()

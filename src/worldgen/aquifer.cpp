@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/aquifer.hpp"
 
+#include <immintrin.h>
+
 #include <limits>
 
 #include "worldgen/terrain.hpp"
@@ -12,7 +14,6 @@ namespace wg = proto::gen::worldgen;
 namespace {
 
 constexpr i32 kWayBelowMinY = -32512;  // DimensionType.WAY_BELOW_MIN_Y: a level no block is under
-constexpr i32 kAbsent = std::numeric_limits<i32>::min();
 
 // The grid of aquifer cells: 16 x 12 x 16 blocks, sampled from (-5, +1, -5) of a block.
 constexpr i32 grid_xz(i32 block) { return block >> 4; }
@@ -42,8 +43,33 @@ double map(double value, double from_min, double from_max, double to_min, double
 
 }  // namespace
 
-Aquifer::Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume)
+void AquiferCells::begin(const NoiseWorld& world, const Volume& volume) {
+    if (!world.preset().aquifers) return;
+    const i32 max_x = volume.min_x + volume.size_x * volume.step_x - 1, max_y = volume.min_y + volume.size_y * volume.step_y - 1;
+    const i32 max_z = volume.min_z + volume.size_z * volume.step_z - 1;
+    min_gx_ = grid_xz(volume.min_x - 5);
+    const i32 max_gx = grid_xz(max_x - 5) + 1;
+    size_gx_ = max_gx - min_gx_ + 1;
+    min_gy_ = grid_y(volume.min_y + 1) - 1;
+    size_gy_ = grid_y(max_y + 1) + 1 - min_gy_ + 1;
+    min_gz_ = grid_xz(volume.min_z - 5);
+    const i32 max_gz = grid_xz(max_z - 5) + 1;
+    size_gz_ = max_gz - min_gz_ + 1;
+    cells_.assign(static_cast<usize>(size_gx_ * size_gy_ * size_gz_), Cell{0, 0, 0, {0, 0}, false, false});
+    // The surface is asked for at a point of a cell - in the ten blocks from its corner - and up to three chunks west, one
+    // east, one north and south of it.
+    surface_cx_ = min_gx_ - 3;
+    surface_cz_ = min_gz_ - 1;
+    surface_w_ = max_gx + 1 - surface_cx_ + 1;
+    surface_h_ = max_gz + 1 - surface_cz_ + 1;
+    surface_.resize(static_cast<usize>(surface_w_ * surface_h_) * 16);
+    surface_known_.assign(static_cast<usize>(surface_w_ * surface_h_), 0);
+    for (Around& a : around_) a.known = false;
+}
+
+Aquifer::Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume, AquiferCells& cells)
     : sampler_(sampler),
+      cells_(cells),
       random_(world.aquifer_random()),
       sea_level_(world.sea_level()),
       lava_below_(std::min(-54, world.sea_level())),
@@ -54,64 +80,130 @@ Aquifer::Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume
         skip_above_y_ = std::numeric_limits<i32>::min();
         return;
     }
-    const i32 max_x = volume.min_x + volume.size_x * volume.step_x - 1, max_y = volume.min_y + volume.size_y * volume.step_y - 1;
-    const i32 max_z = volume.min_z + volume.size_z * volume.step_z - 1;
-    min_gx_ = grid_xz(volume.min_x - 5);
-    const i32 max_gx = grid_xz(max_x - 5) + 1;
-    size_gx_ = max_gx - min_gx_ + 1;
-    min_gy_ = grid_y(volume.min_y + 1) - 1;
-    const i32 max_gy = grid_y(max_y + 1) + 1;
-    const i32 size_gy = max_gy - min_gy_ + 1;
-    min_gz_ = grid_xz(volume.min_z - 5);
-    const i32 max_gz = grid_xz(max_z - 5) + 1;
-    size_gz_ = max_gz - min_gz_ + 1;
-    const u32 cells = static_cast<u32>(size_gx_ * size_gy * size_gz_);
-    locations_.assign(cells, Location{0, 0, 0, false});
-    statuses_.assign(cells, Status{{0, 0}, false});
-    // The surface is asked for at a point of a cell and up to three chunks west, one east, one
-    // north and south of it.
-    const i32 x0 = from_grid_xz(min_gx_, 0), x1 = from_grid_xz(max_gx, 9), z0 = from_grid_xz(min_gz_, 0),
-              z1 = from_grid_xz(max_gz, 9);
-    surface_qx_ = (x0 - 48) >> 2;
-    surface_qz_ = (z0 - 16) >> 2;
-    surface_w_ = ((x1 + 16) >> 2) - surface_qx_ + 1;
-    surface_h_ = ((z1 + 16) >> 2) - surface_qz_ + 1;
-    surface_.assign(static_cast<usize>(surface_w_ * surface_h_), kAbsent);
-    // Above the highest surface there is nothing but what the sea is: no cell is asked there.
-    const i32 max_adjusted = max_surface_level(x0, z0, x1, z1) + 8;
+    const i32 max_x = volume.min_x + volume.size_x * volume.step_x - 1, max_z = volume.min_z + volume.size_z * volume.step_z - 1;
+    // Above the highest surface - over the columns of the cells around the volume - there is nothing but what the sea is: no
+    // cell is asked there.
+    const i32 max_adjusted =
+        max_surface_level(from_grid_xz(grid_xz(volume.min_x - 5), 0), from_grid_xz(grid_xz(volume.min_z - 5), 0),
+                          from_grid_xz(grid_xz(max_x - 5) + 1, 9), from_grid_xz(grid_xz(max_z - 5) + 1, 9)) +
+        8;
     skip_above_y_ = from_grid_y(grid_y(max_adjusted + 12) + 1, 11) - 1;
 }
 
-// maxSurfaceLevel: the surface over the cells' own columns, as one volume - which is what the
-// columns' levels are remembered from.
-i32 Aquifer::max_surface_level(i32 min_x, i32 min_z, i32 max_x, i32 max_z) {
-    const i32 min_qx = min_x >> 2, max_qx = max_x >> 2, min_qz = min_z >> 2, max_qz = max_z >> 2;
-    const Volume v{max_qx - min_qx + 1, 1, max_qz - min_qz + 1, min_qx << 2, 0, min_qz << 2, 4, 1, 4};
-    Scratch& scratch = sampler_.scratch();
-    const Scratch::Mark mark = scratch.mark();
-    float* buffer = scratch.take(v.size());
+// The surface over the sixteen quart columns of a chunk.
+void Aquifer::find_surface(i32 cx, i32 cz) {
+    AquiferCells& c = cells_;
+    const usize at = static_cast<usize>((cz - c.surface_cz_) * c.surface_w_ + (cx - c.surface_cx_));
+    const Volume v{4, 1, 4, cx * 16, 0, cz * 16, 4, 1, 4};
+    float buffer[16];
     sampler_.volume(wg::root::kAquiferSurfaceLevel, buffer, v);
+    for (u32 i = 0; i < 16; ++i) c.surface_[at * 16 + i] = floor_int(buffer[i]);
+    c.surface_known_[at] = 1;
+}
+
+// surfaceLevel: of a quart column.
+i32 Aquifer::surface_level(i32 x, i32 z) {
+    const i32 cx = x >> 4, cz = z >> 4;
+    const i32 dx = cx - cells_.surface_cx_, dz = cz - cells_.surface_cz_;
+    DCHECK(dx >= 0 && dz >= 0 && dx < cells_.surface_w_ && dz < cells_.surface_h_);
+    const usize at = static_cast<usize>(dz * cells_.surface_w_ + dx);
+    if (UNLIKELY(!cells_.surface_known_[at])) find_surface(cx, cz);
+    return cells_.surface_[at * 16 + static_cast<usize>((z >> 2 & 3) * 4 + (x >> 2 & 3))];
+}
+
+// maxSurfaceLevel
+i32 Aquifer::max_surface_level(i32 min_x, i32 min_z, i32 max_x, i32 max_z) {
     i32 max_y = std::numeric_limits<i32>::min();
-    for (i32 z = 0; z < v.size_z; ++z) {
-        for (i32 x = 0; x < v.size_x; ++x) {
-            const i32 level = floor_int(buffer[v.index(x, 0, z)]);
-            surface_[static_cast<usize>((min_qz + z - surface_qz_) * surface_w_ + (min_qx + x - surface_qx_))] = level;
-            if (level > max_y) max_y = level;
-        }
-    }
-    scratch.release(mark);
+    for (i32 qz = min_z >> 2; qz <= max_z >> 2; ++qz)
+        for (i32 qx = min_x >> 2; qx <= max_x >> 2; ++qx) max_y = std::max(max_y, surface_level(qx << 2, qz << 2));
     return max_y;
 }
 
-// surfaceLevel: of a quart column, asked once.
-i32 Aquifer::surface_level(i32 x, i32 z) {
-    const i32 qx = x >> 2, qz = z >> 2;
-    const i32 cx = qx - surface_qx_, cz = qz - surface_qz_;
-    if (UNLIKELY(cx < 0 || cz < 0 || cx >= surface_w_ || cz >= surface_h_))  // (no place an aquifer asks about: not remembered)
-        return floor_int(sampler_.value(wg::root::kAquiferSurfaceLevel, qx << 2, 0, qz << 2));
-    i32& slot = surface_[static_cast<usize>(cz * surface_w_ + cx)];
-    if (slot == kAbsent) slot = floor_int(sampler_.value(wg::root::kAquiferSurfaceLevel, qx << 2, 0, qz << 2));
-    return slot;
+Aquifer::Cell& Aquifer::placed(u32 at, i32 gx, i32 gy, i32 gz) {
+    Cell& c = cells_.cells_[at];
+    if (!c.placed) {
+        XoroshiroRandom r = random_.at(gx, gy, gz);
+        c.x = from_grid_xz(gx, r.next_int(10));
+        c.y = from_grid_y(gy, r.next_int(9));
+        c.z = from_grid_xz(gz, r.next_int(10));
+        c.placed = true;
+    }
+    return c;
+}
+
+Aquifer::Around& Aquifer::around(i32 gx, i32 gy, i32 gz) {
+    Around& a = cells_.around_[(gx & 1) | (gz & 1) << 1 | (gy & 3) << 2];
+    if (LIKELY(a.known && a.gx == gx && a.gy == gy && a.gz == gz)) return a;
+    a.gx = gx, a.gy = gy, a.gz = gz;
+    a.known = true;
+    a.one = false;
+    a.asked = 0;
+    u32 k = 0;
+    for (i32 x1 = 0; x1 <= 1; ++x1)
+        for (i32 y1 = -1; y1 <= 1; ++y1)
+            for (i32 z1 = 0; z1 <= 1; ++z1, ++k) {
+                a.cell[k] = cells_.index(gx + x1, gy + y1, gz + z1);
+                const Cell& c = placed(a.cell[k], gx + x1, gy + y1, gz + z1);
+                a.x[k] = static_cast<i16>(c.x - from_grid_xz(gx, 0));
+                a.y[k] = static_cast<i16>(c.y - from_grid_y(gy, 0));
+                a.z[k] = static_cast<i16>(c.z - from_grid_xz(gz, 0));
+            }
+    for (; k < 16; ++k) a.x[k] = a.y[k] = a.z[k] = 0;
+    return a;
+}
+
+namespace {
+
+// The points around a block by how far they are, the nearest first. Of two that are equally far the one that was looked at
+// later comes before the other ("if (dist1 >= newDist)"): a point's number stands under its distance, turned about.
+class ByDistance {
+  public:
+    // How far is less than 4096 squared blocks (20 along x and z, 22 along y): with four bits more, sixteen.
+    ByDistance(__m256i x, __m256i y, __m256i z) {
+        const __m256i d =
+            _mm256_add_epi16(_mm256_add_epi16(_mm256_mullo_epi16(x, x), _mm256_mullo_epi16(y, y)), _mm256_mullo_epi16(z, z));
+        const __m256i number = _mm256_setr_epi16(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, -1, -1, -1, -1);
+        left_ = _mm256_or_si256(_mm256_slli_epi16(d, 4), number);
+    }
+    // The next: its number, and its distance.
+    ALWAYS_INLINE u32 next(i32& distance) {
+        const __m128i half = _mm_min_epu16(_mm256_castsi256_si128(left_), _mm256_extracti128_si256(left_, 1));
+        const u32 least = static_cast<u32>(_mm_cvtsi128_si32(_mm_minpos_epu16(half))) & 0xFFFF;
+        left_ = _mm256_or_si256(left_, _mm256_cmpeq_epi16(left_, _mm256_set1_epi16(static_cast<i16>(least))));
+        distance = static_cast<i32>(least >> 4);
+        return 15 - (least & 15);
+    }
+
+  private:
+    __m256i left_;
+};
+
+}  // namespace
+
+// Whether all twelve points hold the same. That takes the fluid of every one of them, where a block asks for that of two or
+// three: it is not looked at before so many blocks have asked that it pays.
+ALWAYS_INLINE bool Aquifer::one_fluid(Around& a, u32 asks) {
+    if (LIKELY(a.asked >= Around::kAsks)) return a.one;
+    a.asked += asks;
+    if (a.asked < Around::kAsks) return false;
+    a.one = true;
+    for (u32 k = 1; k < Around::kPoints && a.one; ++k) a.one = status(a.cell[k]) == status(a.cell[0]);
+    return a.one;
+}
+
+u32 Aquifer::open_row(i32 x, i32 y, i32 z, i32 count) {
+    if (y > skip_above_y_) return global_fluid(y).at(y);
+    if (y < lava_below_) return lava_;  // (compute_substance: the global fluid is lava there)
+    const i32 ay = grid_y(y + 1), az = grid_xz(z - 5), first = grid_xz(x - 5), last = grid_xz(x + count - 1 - 5);
+    Around& a = around(first, ay, az);
+    if (!one_fluid(a, static_cast<u32>(count))) return kMixed;
+    const FluidStatus& s = status(a.cell[0]);
+    if (last != first) {
+        Around& b = around(last, ay, az);
+        if (!one_fluid(b, static_cast<u32>(count)) || !(status(b.cell[0]) == s)) return kMixed;
+    }
+    const u16 fluid = s.at(y);
+    return fluid == water_ && y - 1 < lava_below_ ? kMixed : fluid;  // (over the lava it flows)
 }
 
 u32 Aquifer::compute_substance(i32 x, i32 y, i32 z, double density) {
@@ -128,41 +220,26 @@ u32 Aquifer::compute_substance(i32 x, i32 y, i32 z, double density) {
         should_schedule_ = false;
         return lava_;
     }
+    const auto over_lava = [&](u16 fluid) { return fluid == water_ && global_fluid(y - 1).at(y - 1) == lava_; };
     // The four nearest of the twelve points around: two cells along x and z, three along y.
     const i32 ax = grid_xz(x - 5), ay = grid_y(y + 1), az = grid_xz(z - 5);
-    i32 d1 = INT32_MAX, d2 = INT32_MAX, d3 = INT32_MAX, d4 = INT32_MAX;
-    u32 i1 = 0, i2 = 0, i3 = 0, i4 = 0;
-    for (i32 x1 = 0; x1 <= 1; ++x1) {
-        for (i32 y1 = -1; y1 <= 1; ++y1) {
-            for (i32 z1 = 0; z1 <= 1; ++z1) {
-                const i32 gx = ax + x1, gy = ay + y1, gz = az + z1;
-                const u32 at = index(gx, gy, gz);
-                Location& l = locations_[at];
-                if (!l.known) {
-                    XoroshiroRandom r = random_.at(gx, gy, gz);
-                    l.x = from_grid_xz(gx, r.next_int(10));
-                    l.y = from_grid_y(gy, r.next_int(9));
-                    l.z = from_grid_xz(gz, r.next_int(10));
-                    l.known = true;
-                }
-                const i32 dx = l.x - x, dy = l.y - y, dz = l.z - z;
-                const i32 d = dx * dx + dy * dy + dz * dz;
-                if (d1 >= d) {
-                    i4 = i3, i3 = i2, i2 = i1, i1 = at;
-                    d4 = d3, d3 = d2, d2 = d1, d1 = d;
-                } else if (d2 >= d) {
-                    i4 = i3, i3 = i2, i2 = at;
-                    d4 = d3, d3 = d2, d2 = d;
-                } else if (d3 >= d) {
-                    i4 = i3, i3 = at;
-                    d4 = d3, d3 = d;
-                } else if (d4 >= d) {
-                    i4 = at;
-                    d4 = d;
-                }
-            }
+    Around& a = around(ax, ay, az);
+    if (one_fluid(a, 1)) {
+        // Whichever is the nearest, it holds what the next one does: no wall stands between them, and nothing flows - but
+        // what lies over the lava, where a second point is near.
+        const u16 fluid = status(a.cell[0]).at(y);
+        if (LIKELY(!over_lava(fluid))) {
+            should_schedule_ = false;
+            return fluid;
         }
     }
+    const auto away = [](const i16* points, i32 from) {
+        return _mm256_sub_epi16(_mm256_load_si256(reinterpret_cast<const __m256i*>(points)),
+                                _mm256_set1_epi16(static_cast<i16>(from)));
+    };
+    ByDistance points(away(a.x, x - from_grid_xz(ax, 0)), away(a.y, y - from_grid_y(ay, 0)), away(a.z, z - from_grid_xz(az, 0)));
+    i32 d1, d2, d3, d4;
+    const u32 i1 = a.cell[points.next(d1)], i2 = a.cell[points.next(d2)];
     const FluidStatus s1 = status(i1);
     const double similarity12 = similarity(d1, d2);
     const u16 fluid = s1.at(y);
@@ -171,7 +248,7 @@ u32 Aquifer::compute_substance(i32 x, i32 y, i32 z, double density) {
         should_schedule_ = similarity12 >= kFlowingUpdateSimilarity && !(s1 == status(i2));
         return fluid;
     }
-    if (fluid == water_ && global_fluid(y - 1).at(y - 1) == lava_) {
+    if (over_lava(fluid)) {
         should_schedule_ = true;
         return fluid;
     }
@@ -182,7 +259,7 @@ u32 Aquifer::compute_substance(i32 x, i32 y, i32 z, double density) {
         should_schedule_ = false;
         return kSolid;
     }
-    const FluidStatus s3 = status(i3);
+    const FluidStatus s3 = status(a.cell[points.next(d3)]);
     const double similarity13 = similarity(d1, d3);
     if (similarity13 > 0.0) {
         const double barrier13 = (similarity12 * similarity13) * calculate_pressure(x, y, z, barrier_noise, s1, s3);
@@ -202,23 +279,24 @@ u32 Aquifer::compute_substance(i32 x, i32 y, i32 z, double density) {
     const bool may_flow12 = !(s1 == s2);
     const bool may_flow23 = similarity23 >= kFlowingUpdateSimilarity && !(s2 == s3);
     const bool may_flow13 = similarity13 >= kFlowingUpdateSimilarity && !(s1 == s3);
-    if (may_flow12 || may_flow23 || may_flow13)
+    if (may_flow12 || may_flow23 || may_flow13) {
         should_schedule_ = true;
-    else
+    } else {
+        const u32 i4 = a.cell[points.next(d4)];
         should_schedule_ =
             similarity13 >= kFlowingUpdateSimilarity && similarity(d1, d4) >= kFlowingUpdateSimilarity && !(s1 == status(i4));
+    }
     return fluid;
 }
 
 // getAquiferStatus: a cell's fluid, worked out once - at the cell's point.
 const FluidStatus& Aquifer::status(u32 at) {
-    Status& s = statuses_[at];
-    if (!s.known) {
-        const Location& l = locations_[at];
-        s.status = compute_fluid(l.x, l.y, l.z);
-        s.known = true;
+    Cell& c = cells_.cells_[at];
+    if (!c.filled) {
+        c.status = compute_fluid(c.x, c.y, c.z);
+        c.filled = true;
     }
-    return s.status;
+    return c.status;
 }
 
 FluidStatus Aquifer::compute_fluid(i32 x, i32 y, i32 z) {

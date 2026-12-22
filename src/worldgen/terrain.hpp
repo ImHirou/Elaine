@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "worldgen/aquifer.hpp"
+#include "worldgen/cells.hpp"
 
 namespace worldgen {
 
@@ -58,6 +59,8 @@ class NoiseWorld {
     const XoroshiroPositional& aquifer_random() const { return randoms_[settings::random_name::kAquifer].xoroshiro; }
     // MaterialSystem.clayBands: the bands of the badlands, 192 blocks of them one over the other.
     const u16* clay_bands() const { return clay_bands_; }
+    // How its final density and its ore veins are sampled by cells.
+    const CellPlans& cells() const { return cells_; }
 
   private:
     i64 seed_, zoom_seed_;
@@ -65,6 +68,7 @@ class NoiseWorld {
     Noises noises_;
     WorldPositional randoms_[settings::random_name::kCount];
     u16 clay_bands_[192];
+    CellPlans cells_;
 };
 
 struct Terrain {
@@ -99,28 +103,52 @@ struct Terrain {
     void update_heightmap(i32* map, u8 bit, i32 x, i32 y, i32 z, u16 state);
 };
 
+// What the chunks of a square are made from together, each thing found out by the first of them that needs it: the corners of
+// the cells of their terrain, the aquifers around them. A chunk comes out the same in any square, and by itself.
+struct TerrainArea {
+    static constexpr i32 kMostChunks = 4;  // a side
+
+    i32 chunk_x = 0, chunk_z = 0, chunks = 0;
+    CornerGrid corners;
+    AquiferCells aquifers;
+
+    // `sampler`: any context of the world, begun anew.
+    void begin(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, i32 side);
+};
+
 class NoiseChunk {
   public:
     // `sampler` is begun anew: a chunk's context has no memory of another's. `beard`: what the
     // structures that reach into the chunk add to its density (Beardifier.forStructuresInChunk), if
-    // any do; it is the caller's, and there as long as the chunk is made.
-    NoiseChunk(const NoiseWorld& world, Sampler& sampler, i32 chunk_x, i32 chunk_z, const Beard* beard = nullptr);
+    // any do; it is the caller's, and there as long as the chunk is made. `area`: what it is made from
+    // with the chunks beside it; null: one of its own.
+    NoiseChunk(const NoiseWorld& world, Sampler& sampler, i32 chunk_x, i32 chunk_z, const Beard* beard = nullptr,
+               TerrainArea* area = nullptr);
 
     const NoiseWorld& world() const { return world_; }
     const Volume& volume() const { return volume_; }
+    i32 chunk_x() const { return volume_.min_x >> 4; }
+    i32 chunk_z() const { return volume_.min_z >> 4; }
+    const Beard* beard() const { return beard_; }
     Sampler& sampler() { return sampler_; }
+    TerrainArea& area() { return area_; }
     Aquifer& aquifer() { return aquifer_; }
 
   private:
     const NoiseWorld& world_;
     Sampler& sampler_;
     Volume volume_;
+    const Beard* beard_;  // null where nothing is added
+    TerrainArea& area_;
     Aquifer aquifer_;
 };
 
 // NoiseBasedChunkGenerator.doFill: the density of every block of the chunk, and for each what
-// the aquifer says of it - the default block where it says nothing.
+// the aquifer says of it - the default block where it says nothing. By cells (cells.hpp): most are stone throughout, or open.
 void fill_from_noise(NoiseChunk& chunk, Terrain& terrain);
+// The same block by block, every density sampled, as vanilla has it: what the other is held to, and what fills a chunk of
+// a preset whose final density is of another make.
+void fill_from_every_density(NoiseChunk& chunk, Terrain& terrain);
 
 // A column of terrain asked without a chunk (NoiseBasedChunkGenerator.iterateNoiseColumn): what a
 // structure goes by before any chunk around it exists. A context of its own for the one column,
