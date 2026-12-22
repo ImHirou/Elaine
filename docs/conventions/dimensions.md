@@ -102,6 +102,11 @@ was sent in) and bytes, or those and one pointer to a thing on the heap that nob
 bytes, or an object whose owner changes with the push. Never a pointer into a world, a buffer of a pool (pools are
 a thread's), an `ItemStack` (below), or anything the sender goes on using. Nothing is seen before the sender's
 `flush()`: what one loop mails becomes visible together, as what it sends its players does.
+**Whatever is sent is taken, however long it is**: of more than `Mail::kMaxBytes` (64 KiB) the ring carries the address
+alone (`Form::kWhole`), which neither the sender nor the reader has to know. A record that never fits its ring would
+hold back everything sent behind it for good, and an owner that stops waits until its last word is out (`settled`).
+What a client can make long is still bounded where it is made: a word to everybody by `kMaxSaid`
+(`server/everyone.hpp`: the hub and the games keep the last of them), the marks of a map by `MapData::kMostBrought`.
 
 - A game reads its mail once a loop, first thing after the chunks the workers finished: the hub's, then the games'
   in the order of dimensions. Nothing in a game waits for mail but a conducted game for its next loop.
@@ -578,7 +583,8 @@ back in the next; here it is always the next.
   next number when it is made. Neither can wait for mail and both are cold, so they are behind a mutex, the one
   rule 1 allows ("mutexes exist only on cold paths"). What is there is reached through `Shared::Held`, which holds
   the mutex while it lives (a sequence is drawn from by reference: the draw is inside). Nothing is added there that
-  a tick could want twice.
+  a tick could want twice. (How many maps there are is asked without it, by anybody at any time: `Shared::last_map()`
+  is a count that is only read, as `Mail::Box::holds` is.)
 
 ## Commands
 
@@ -646,9 +652,15 @@ own (`update`: "level.dimension() == data.dimension"). Here a map is the game's 
   (`Note::kMapWatch`: their names; none - nobody any more). A game looks at what its players carry for maps of
   other dimensions only once it knows that there are any (`maps_elsewhere_`: a file it passed over at start, a
   word of another game).
+- **A number names a map only if the server gave it out** (`Shared::last_map()`): a stack may name any, and there is a
+  place in `Game::maps_` for every number up to the largest that is a map's. And a copy is there **only for as long as
+  somebody carries it** (`Game::tend_copies`): there are never more than the players have among their stacks, so there
+  is no number of them that is too many. What still comes for a copy that is gone, or for the one before this, is
+  passed over (`Game::map_part`); a copy of which nothing has come asks again (`Note::whole`).
 - The game that owns the map has that game as a **holder** from then on (`MapData::Holder::game`): the same
   marks of what changed as a player's, and what they say is mailed with the loop's end (`Note::kMapPart`,
-  `Game::tend_watched`: the rectangle of colours, the marks) - at once all of it, then what changes. The copy is
+  `Game::tend_watched`: the rectangle of colours, the marks - four bytes each, as a client is told them: nobody asks a
+  copy what a mark is called) - at once all of it, then what changes. The copy is
   that (`Game::map_part`), and its holders are told as any holder is (`send_map`: every tick the colours, every
   fifth the marks).
 - **A holder's mark stays where it was when it left the map's dimension** - `tickCarriedBy` adds a mark only for
@@ -685,9 +697,10 @@ is a game's, and a command a plugin adds is added in each.
   it keeps there (its game time; the clocks it owns; the overworld the weather) with its autosave, and the hub
   writes the latest of each - with the spawn and its dimension (`spawn_dimension`), which are its own, and what
   `server::Shared` has at that moment.
-- A map's file names its dimension (built: version 2 of `maps/map_<id>.bin`; a file of before is the overworld's).
-  The numbers are the server's (`Shared`), the files each game's own: a game reads the maps of its dimension and
-  passes over the others.
+- A map's file names its dimension (built: since version 2 of `maps/<id>.bin`; a file of before is the overworld's).
+  The numbers are the server's (`Shared`), the files each game's own: a game reads the maps of its dimension and, of
+  the others, the twelve bytes that say whose they are. A map that nothing was drawn on is those twelve bytes and no
+  more (version 3: `write_map`, `read_map`).
 - `portals.bin`, beside each dimension's chunks: where its nether portal blocks are ("By a portal"; version 1,
   written with the autosave when it changed, read at start; a file that cannot be read is an empty index, and
   the chunks correct it as they come).

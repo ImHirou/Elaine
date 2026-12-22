@@ -154,6 +154,7 @@ struct Containers {
 struct MenuWorld : item::CraftWorld {
     // Item.onCraftedBy(stack, player) - MapItem's: the map a stack was marked to become (MAP_POST_PROCESSING).
     void (*crafted)(void* game, ItemStack& stack) = nullptr;
+    u32 player = 0;  // that player's row: whose menu asks (Game::menu_ctx says it before each operation)
 };
 
 class Menu {
