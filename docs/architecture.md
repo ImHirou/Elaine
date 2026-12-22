@@ -257,8 +257,10 @@ whoever asks, asks again. `Game::entity_with` is `ServerLevel.getEntity(UUID)`; 
 (`docs/conventions/dimensions.md`, "Ids and handles").
 
 The way from a UUID to its entity is an index, and the question is who pays for it. Vanilla enters every entity in a hash map
-as it is added and takes it out as it goes; here entities come and go by the thousand - items, orbs, arrows - and a second
-without a lookup is the rule. So `entity::UuidIndex` is made when somebody asks, of all there are, and kept while somebody does:
+as it is added and takes it out as it goes; and entities come and go by the thousand - items, orbs, arrows. Who asks is a
+chunk that is read (of each entity it holds: is it here already?), a player that comes, an arrow whose shooter is not where it
+was, a command: where players walk about somebody does in most ticks, where they stand at their farms nobody for minutes. So
+`entity::UuidIndex` is made when somebody asks, of all there are, and kept while somebody does:
 
 - Nobody asks: there is none, and an entity that is made costs one branch.
 - Somebody asked: what is made is entered (a hash and a store into a flat table of 4-byte entries: the slot, eight bits of the
@@ -273,7 +275,16 @@ leaves out what a selector, a camera and a tag's `Owner` may name; one made in e
 thousand hashes a tick for as long as one arrow flies.
 
 A UUID is in a level once (`PersistentEntitySectionManager.addEntityUuid`): `/summon` refuses a second, a spawner waits
-again, and a record in a chunk of one that is here already is passed over with a word in the log.
+again, a record in a chunk of one that is here already is passed over with a word in the log - and for a player who comes,
+whatever has its UUID is put out (`Game::seat_player`: `ServerLevel.addPlayer`).
+
+A chunk's entities are none of the level's until all of them are made (`EntityStorage.loadEntities`: a list, added afterwards):
+what is looked for as it is read (`NeutralMob`'s `angry_at`) is not found in its own chunk (`Game::read_from_`), and what is
+looked for when somebody asks is.
+
+Who hurt an entity (`Vitals::by_mob`) it forgets after a hundred of its ticks, and when that one is dead - which vanilla looks
+at in every tick of every entity, and `Game::last_hurt_by_mob` when it is asked: one that is dead then, or a player that has
+come back from its death since the hit (`Player::back_pass`), is dropped; so whoever writes an entity down asks first.
 
 ### Wax and the axe (`server/items/transformers.cpp`)
 
@@ -3428,8 +3439,8 @@ a world that is not kept: nothing is written, and no chunk ever leaves memory.
 What is kept of a player is one small file, `<level-name>/playerstate/<uuid>.bin`: where it
 stood, how it looked about, whether it was on the ground or flying, its game mode and the one
 before, the slot in hand and the inventory, its attributes, its health with what a fire and the
-water left of it, its hunger - a version byte (5; the files of the versions before, each of which
-has less to say, are read: a player has all the health and food a new one has where its file
+water left of it, its hunger, who hurt it a moment ago - a version byte (`record::kPlayerVersion`; the files of the
+versions before, each of which has less to say, are read: a player has all the health and food a new one has where its file
 says nothing of them), then the fields, the stacks in the form a client sends them in, the attributes as
 `entity::Attributes` writes them (`server/save/player_data.hpp` has the layout). Vanilla keeps its own under `players/`, which an
 imported world brings along; this directory is ours alone.
