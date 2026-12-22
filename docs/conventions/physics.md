@@ -116,4 +116,10 @@ There is one, the entity table's (`Entity.deltaMovement`), and what changes it d
   the server's own body's, which a knockback, a jump, the start of a glide and `Block.stepOn` ask;
 - whatever but its client puts a player somewhere calls `Game::put_down` behind it: that gives it its velocity there (none, as a
   rule), and leaves the ground for its next travel to find;
+- its client may say that it is so far from where its tick on the server began (`Player::first_good`) and no further: ten blocks,
+  seventeen of who glides, beyond what that velocity takes it - `phys::too_quick`, vanilla's "moved too quickly!" with its
+  numbers. What is further is not taken, and its client is put back (`Game::moved_too_quickly`). So a teleport that vanilla
+  ends with `resetPosition` ends with `Game::reset_position` here, or the client's answer to it is taken for such a way; a
+  scenario goes far by `Client.go`, which takes it ten blocks a tick, or by `/tp`; and the game rule `player_movement_check`
+  lets anybody say anything: what looks along a player's way needs an end of its own all the same;
 - its velocity is bounded where it is used (`phys::kFastest`), because a client can add to it as often as it likes.

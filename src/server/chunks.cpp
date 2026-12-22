@@ -147,6 +147,17 @@ void Game::apply_view(u32 pi, i32 cx, i32 cz, i32 distance) {
     }
 }
 
+// ChunkMap.move, of a player that was put somewhere - by a command, through a portal, out of its bed: its view follows
+// it. At once, for what comes behind that in a tick goes by the view (which chunks a client still waits for: the tracker) -
+// unless a packet did it: of those there may be any number, and update_views comes behind them. (So it does in vanilla,
+// which leaves the view of who was teleported to ChunkMap.tick.)
+void Game::view_follows(u32 pi) {
+    const i32 cx = chunk_of(ents_.x[pi]), cz = chunk_of(ents_.z[pi]);
+    if (!reading_) return apply_view(pi, cx, cz, pview_[pi]);
+    forget_near();  // (players_near)
+    if (cx != pcx_[pi] || cz != pcz_[pi]) view_behind(pi);
+}
+
 // ChunkMap.updateChunkTracking, as ChunkMap.tick calls it of every player: the view of whoever is in another chunk
 // than it was, or whose client asks for another view distance, is brought to where the player is now. Once a loop, when
 // its packets have been read - and before the level ticks, so that nothing of the tick meets a view that is behind,

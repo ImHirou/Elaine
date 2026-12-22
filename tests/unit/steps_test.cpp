@@ -1051,6 +1051,37 @@ TEST(PlayerSteps, AWayWithoutEndIsNone) {
     EXPECT_EQ(w.b.move_dist, dist);
 }
 
+// handlePlayerPositionChange, "moved too quickly!": squared, a hundred from where its tick on the server began - three hundred of
+// who glides - for each packet since, up to five, and for a sixth and all behind it one packet's; and as much more as the
+// velocity the server knows of takes it in a tick, whichever way that goes.
+TEST(PlayerSteps, HowFarAPacketMayTakeIt) {
+    const double first[3] = {100.5, -60.0, -8.5}, stands[3] = {0, kFalls, 0};
+    const auto refused = [&](double far, u32 packets, bool glides, const double (&vel)[3]) {
+        const double to[3] = {first[0] + far * 2 / 7, first[1] + far * 3 / 7, first[2] - far * 6 / 7};  // (2, 3 and 6 are 7)
+        return phys::too_quick(first, to, vel, packets, glides);
+    };
+    EXPECT_FALSE(refused(10.0, 1, false, stands));
+    for (u32 packets = 1; packets <= 5; ++packets) {
+        EXPECT_FALSE(refused(10.0 * std::sqrt(packets) - 0.01, packets, false, stands)) << packets;
+        EXPECT_TRUE(refused(10.0 * std::sqrt(packets) + 0.01, packets, false, stands)) << packets;
+        EXPECT_FALSE(refused(std::sqrt(300.0 * packets) - 0.01, packets, true, stands)) << packets;
+        EXPECT_TRUE(refused(std::sqrt(300.0 * packets) + 0.01, packets, true, stands)) << packets;
+    }
+    for (const u32 packets : {6u, 7u, 20u, 255u}) {
+        EXPECT_FALSE(refused(9.99, packets, false, stands)) << packets;
+        EXPECT_TRUE(refused(10.01, packets, false, stands)) << packets;
+        EXPECT_FALSE(refused(17.32, packets, true, stands)) << packets;
+        EXPECT_TRUE(refused(17.33, packets, true, stands)) << packets;
+    }
+    // Thrown by ten blocks a tick: another hundred.
+    const double thrown[3] = {8.0, 0.0, -6.0};
+    EXPECT_FALSE(refused(std::sqrt(200.0) - 0.01, 1, false, thrown));
+    EXPECT_TRUE(refused(std::sqrt(200.0) + 0.01, 1, false, thrown));
+    // As far as a place can be said to be (Game::on_move holds it to that), and nowhere else at all.
+    EXPECT_TRUE(refused(3.0e7, 5, true, thrown));
+    EXPECT_FALSE(refused(0.0, 255, false, stands));
+}
+
 // Game::player_kind asks a player's attributes for its travel only where one of them is its own: the rest is a Kind's.
 TEST(PlayerSteps, WhatAKindHasByItselfIsAPlayers) {
     const phys::AttributeValues player = phys::default_attributes(entity_type::kPlayer);

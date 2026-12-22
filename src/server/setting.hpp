@@ -38,6 +38,8 @@ enum class Setting : u8 {
     kSpawnerBlocksWork,
     kSpawnMobs,
     kSpawnMonsters,
+    kPlayerMovementCheck,
+    kElytraMovementCheck,
     kMaxCommandSequenceLength,
     kTickRate,  // `/tick rate`: a float's bits
     // ---- more than a number

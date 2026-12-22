@@ -11,7 +11,7 @@
 // thrown it.
 //
 // What is NOT here yet, all of it physics:
-//   * movement checks ("moved too quickly", "moved wrongly", flying);
+//   * of the movement checks, those behind the first ("moved wrongly", flying);
 //   * of that travel, the ground: vanilla knows a player is on it before the client says so. Here it is so to its velocity
 //     and its steps (phys::OwnWay::on_ground); to the rest of the game, and to whoever sees it, "on the ground" is the flag of
 //     the client's last movement packet;
@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "base/java_number.hpp"
+#include "base/log.hpp"
 #include "server/game.hpp"
 
 namespace server {
@@ -149,16 +151,24 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     // (hasClientLoaded: who is dead moves no more. Vanilla takes no move either of a client that has
     // not said it has loaded its level, for sixty ticks at most; here that one's are taken.)
     if (UNLIKELY(p.dead)) return;
+    const double to[3] = {has_pos ? std::clamp(m.x, -kMaxHorizontal, kMaxHorizontal) : ents_.x[pi],
+                          has_pos ? std::clamp(m.y, -kMaxVertical, kMaxVertical) : ents_.y[pi],
+                          has_pos ? std::clamp(m.z, -kMaxHorizontal, kMaxHorizontal) : ents_.z[pi]};
     // "if (player.isSleeping()) { if (movedDist > 1.0) teleport(player's place, the packet's rotation); return; }":
     // who sleeps lies where its bed is, turned as it was.
     if (UNLIKELY(sleeping(pi)) && body) {
-        const double dx = (has_pos ? m.x : ents_.x[pi]) - ents_.x[pi], dy = (has_pos ? m.y : ents_.y[pi]) - ents_.y[pi],
-                     dz = (has_pos ? m.z : ents_.z[pi]) - ents_.z[pi];
+        const double dx = to[0] - p.first_good[0], dy = to[1] - p.first_good[1], dz = to[2] - p.first_good[2];
         if (dx * dx + dy * dy + dz * dz > 1.0)
             resend_position(pi);
         else
             ents_.yaw[pi] = yaw_before, ents_.pitch[pi] = pitch_before;
         return;
+    }
+
+    if (UNLIKELY(moved_too_quickly(pi, to))) {
+        // "teleport(player.getX(), ..., player.getYRot(), player.getXRot())": nothing of the packet is taken.
+        ents_.yaw[pi] = yaw_before, ents_.pitch[pi] = pitch_before;
+        return resend_position(pi);
     }
 
     u16 f = static_cast<u16>(ents_.flags[pi] & ~flag::kOnGround);
@@ -167,14 +177,10 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     ents_.flags[pi] = f | flag::kMoved;
     const double from[3] = {ents_.x[pi], ents_.y[pi], ents_.z[pi]};
     if (has_pos) {
-        const double x = std::clamp(m.x, -kMaxHorizontal, kMaxHorizontal);
-        const double z = std::clamp(m.z, -kMaxHorizontal, kMaxHorizontal);
-        ents_.x[pi] = x;
-        ents_.y[pi] = std::clamp(m.y, -kMaxVertical, kMaxVertical);
-        ents_.z[pi] = z;
-        move_in_push_grid(ents_.slot[pi], x, z);
+        ents_.x[pi] = to[0], ents_.y[pi] = to[1], ents_.z[pi] = to[2];
+        move_in_push_grid(ents_.slot[pi], to[0], to[2]);
         // ChunkMap.move: the view follows the chunk the player is in - when this loop's packets have been read (update_views).
-        const i32 cx = chunk_of(x), cz = chunk_of(z);
+        const i32 cx = chunk_of(to[0]), cz = chunk_of(to[2]);
         if (UNLIKELY(cx != pcx_[pi] || cz != pcz_[pi])) view_behind(pi);
         if (UNLIKELY(cx != chunk_of(from[0]) || cz != chunk_of(from[2]))) forget_near();  // (players_near)
     }
@@ -234,6 +240,40 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     }
     if (on_ground) players_[pi].climbed = 0;  // LivingEntity.checkFallDamage: lastClimbablePos is no more
     moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting);
+}
+
+// handlePlayerPositionChange, from "if (level.tickRateManager().runsNormally())" to "moved too quickly!": does a packet say that
+// the player is somewhere it cannot have got to since its last tick (phys::too_quick)? Then the packet is not taken; its client
+// is told where the player is, and nothing it says of its place counts until it has answered. (A client that brings a second
+// of its ticks at once is held to one packet's ten blocks for all of them - as on a vanilla server, where a player that flies
+// fast on a bad line is put back too.)
+//
+// Nobody is asked while the game stands still, nor where the game rules say so. Of shouldCheckPlayerMovement there is no
+// isSingleplayerOwner on a server like this one, and who isChangingDimension has yet to answer a teleport, and is not listened
+// to before.
+//
+// Vanilla writes a line for each such packet. Here it is one a second for each player, with how many there were since: a
+// client could have its server write as much as it sends.
+bool Game::moved_too_quickly(u32 pi, const double to[3]) {
+    if (UNLIKELY(!rate_.runs_normally())) return false;
+    Player& p = players_[pi];
+    if (LIKELY(p.moves != 0xFF)) ++p.moves;
+    const bool glides = p.own.glides;
+    const double vel[3] = {ents_.vx[pi], ents_.vy[pi], ents_.vz[pi]};
+    if (LIKELY(!phys::too_quick(p.first_good.data(), to, vel, p.moves, glides))) return false;
+    if (!player_movement_check_ || (glides && !elytra_movement_check_)) return false;
+    if (p.quick_said != kNever && tick_ - p.quick_said < 20) {
+        ++p.quick_unsaid;
+        return true;
+    }
+    const std::string more =
+        p.quick_unsaid != 0 ? " (and " + std::to_string(p.quick_unsaid) + " times since that was last said)" : std::string();
+    LOG_WARN("%s moved too quickly! %s,%s,%s%s", p.name.c_str(), base::java_double(to[0] - p.first_good[0]).c_str(),
+             base::java_double(to[1] - p.first_good[1]).c_str(), base::java_double(to[2] - p.first_good[2]).c_str(),
+             more.c_str());
+    p.quick_said = tick_;
+    p.quick_unsaid = 0;
+    return true;
 }
 
 // ServerPlayer.checkMovementStatistics, of which there is what a way costs: swimming and wading
@@ -357,6 +397,8 @@ void Game::tick_players() {
             send(pi, cb::BlockChangedAck{ack_[pi]});
             ack_[pi] = -1;
         }
+        reset_position(pi);                                                          // tickPlayer
+        players_[pi].moves = 0;                                                      // (knownMovePacketCount)
         if (UNLIKELY(players_[pi].take_xp_delay > 0)) --players_[pi].take_xp_delay;  // Player.tick begins with it...
         tick_sleep(pi);                                                              // ...and goes on with this
         tick_player_health(pi);
@@ -422,6 +464,10 @@ void Game::tick_players() {
         if (UNLIKELY((pose_before == pose::kCrouching) != (ents_.pose[pi] == pose::kCrouching))) dirty_[pi] |= kAttrDirty;
     }
 }
+
+// ServerGamePacketListenerImpl.resetPosition: where it is now is where it is - as its tick begins, and where a teleport that
+// says so has put it.
+void Game::reset_position(u32 pi) { players_[pi].first_good = {ents_.x[pi], ents_.y[pi], ents_.z[pi]}; }
 
 // ServerPlayer.setCamera: the entity `pi` looks through from now on - `row`; itself, if that is
 // its own. Where that is another than before, it is taken there and its client told.

@@ -804,7 +804,9 @@ lagging a tick, sneaking, sprinting flags, swimming (the flag and the pose), opt
   What vanilla knows from that and we do not is the ground: there a player stands on it before its
   client says so, here the flag is that of the client's packets - visible in the stream as one
   `entity_position_sync` arriving with the client's first packet instead of right after the join.
-- Movement checks: vanilla refuses a 12-block step, we pass it on.
+- Movement checks: a 12-block step is refused as vanilla refuses it ("moved too quickly!", `Game::moved_too_quickly`; said in the
+  log once a second of a player at the most, where vanilla says it of each packet). A step through a wall is not ("moved
+  wrongly!", the check behind that one): that is passed on.
 
 ### Mobs and AI
 

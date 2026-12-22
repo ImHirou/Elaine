@@ -269,7 +269,9 @@ void Game::run() {
         pump_chunks(t0);  // the chunks the workers have ready enter the world
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
+        reading_ = true;
         for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
+        reading_ = false;
         if (UNLIKELY(jumps_wait_)) run_waiting_jumps();
         if (UNLIKELY(views_behind_)) update_views();  // ...and the views follow whom they took into another chunk
         // Who the hub handed over become players where those whose files had come did: behind this
@@ -792,6 +794,7 @@ void Game::admit(Traveller& t) {
 }
 
 void Game::run_strays(ConnId conn, const Strays& strays) {
+    reading_ = true;
     strays.each([&](const u8* body, u32 n) {
         // (A packet may put its player out: what it sent behind that is nobody's.)
         const u32 pi = slot_to_player_[conn.reactor][conn.slot];
@@ -799,6 +802,7 @@ void Game::run_strays(ConnId conn, const Strays& strays) {
         take_packet(pi, body, n);  // (one of them may send it on to another dimension: the rest goes along)
         return true;
     });
+    reading_ = false;
 }
 
 // The hub wants these out: somebody logs in under the profile of one that is here. One that is not
@@ -921,6 +925,7 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
     dirty_.push_back(kAttrDirty | kAttrFresh);
     out_.push_back(pool_.get(kOutInitial));
     slot_to_player_[p.reactor][p.slot] = pi;
+    reset_position(pi);
     return pi;
 }
 
@@ -1280,6 +1285,7 @@ void Game::respawn(u32 pi) {
     ents_.x[pi] = x, ents_.y[pi] = y, ents_.z[pi] = z;
     p.own = {};
     put_down(pi);
+    reset_position(pi);
     ents_.yaw[pi] = ents_.head_yaw[pi] = place_yaw;
     ents_.pitch[pi] = place_pitch;
     tracker_.created_with_velocity(pi);  // (a new ServerEntity: no velocity anybody was told, and it is in the air)
@@ -1713,6 +1719,8 @@ void Game::hear_number(Setting setting, i64 value) {
         case Setting::kSpawnerBlocksWork: spawner_blocks_work_ = on; break;
         case Setting::kSpawnMobs: spawn_mobs_ = on; break;
         case Setting::kSpawnMonsters: spawn_monsters_ = on; break;
+        case Setting::kPlayerMovementCheck: player_movement_check_ = on; break;
+        case Setting::kElytraMovementCheck: elytra_movement_check_ = on; break;
         case Setting::kMaxCommandSequenceLength: max_command_sequence_length_ = static_cast<i32>(value); break;
         case Setting::kTickRate:  // ServerTickRateManager.setTickRate: everyone is told
             rate_.set_rate(std::bit_cast<float>(static_cast<u32>(value)));

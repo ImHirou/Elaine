@@ -11,6 +11,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <memory>
 #include <string>
@@ -369,6 +370,14 @@ class Game {
         u8 heard = 0;  // how often the others have heard it since then: steps, strokes, splashes (Game::may_be_heard)
         u8 climbed = 0;
         double known[3] = {0, 0, 0};
+        // ServerGamePacketListenerImpl.firstGoodX: where its last tick began - or where it was put since by what says so
+        // (Game::reset_position).
+        std::array<double, 3> first_good{};
+        // "receivedMovePacketCount - knownMovePacketCount": its movement packets since that tick, as far as a byte counts.
+        u8 moves = 0;
+        // It moved too quickly: when the log last said so, and how often it did since (Game::moved_too_quickly).
+        u64 quick_said = kNever;
+        u32 quick_unsaid = 0;
         // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
         // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
         phys::OwnWay own;
@@ -671,8 +680,10 @@ class Game {
     void apply_view(u32 pi, i32 cx, i32 cz, i32 distance);
     // What a packet does to a view is left to the end of the loop's packets, and done once.
     void view_behind(u32 pi) { dirty_[pi] |= kViewBehind, views_behind_ = true; }
+    void view_follows(u32 pi);
     void update_views();
     bool views_behind_ = false;  // somebody's is (kViewBehind)
+    bool reading_ = false;       // packets are being acted on (drain, run_strays)
     void forget_view(i32 cx, i32 cz, i32 distance);
     void chunk_ready(world::Chunk& c);
     void send_chunks();
@@ -3022,6 +3033,8 @@ class Game {
     void tick_sleep(u32 pi);
     bool sleeping(u32 row) const { return ents_.sleeping(row); }
     void resend_position(u32 pi);
+    void reset_position(u32 pi);
+    bool moved_too_quickly(u32 pi, const double to[3]);
     bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, double out[3]) const;
     bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, double out[3]) const;
     void set_respawn_position(u32 pi, proto::BlockPos pos, float yaw, float pitch, bool forced, bool show_message,
@@ -3324,6 +3337,8 @@ class Game {
     // max_command_sequence_length.
     bool command_blocks_work_ = true, command_block_output_ = true, send_command_feedback_ = true, log_admin_commands_ = true;
     bool spawner_blocks_work_ = true;
+    // ...and player_movement_check, elytra_movement_check: is a player put back that moved too quickly (moved_too_quickly)?
+    bool player_movement_check_ = true, elytra_movement_check_ = true;
     i32 max_command_sequence_length_ = 65536;
     sleep::Status sleep_;
     std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick, or was not shown (show_worn)

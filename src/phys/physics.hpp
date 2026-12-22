@@ -356,8 +356,8 @@ enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the
 
 // ---- a player's body
 //
-// A player is moved by its client: the server takes every position it is sent (no movement is
-// checked here), and what is left for it to do is ask what that did to the body - where it
+// A player is moved by its client: the server takes the positions it is sent (how far one may be off
+// is all it asks: too_quick), and what is left for it to do is ask what that did to the body - where it
 // landed and from how far, what it stands on and in, whether it burns, breathes, is in a wall.
 //
 // Vanilla does more, and it is seen and heard. Every tick it lets the body travel by itself (LivingEntity.travel,
@@ -388,10 +388,21 @@ struct OwnWay {
 };
 
 // As far as a packet takes a player on a vanilla server, squared: "moved too quickly" is a hundred, and three hundred of who
-// glides. No way is refused here, but one that is longer counts towards no step and is nobody's velocity (a teleport's,
-// that leaves its client's last move: Game::put_down): what a client says is any number, and a travel looks at every block
-// on its way.
+// glides (too_quick). A game rule may say that nobody is asked; a way that is longer than this counts towards no step then,
+// and is nobody's velocity (a teleport's, that leaves its client's last move: Game::put_down): what a client says is any
+// number, and a travel looks at every block on its way.
 inline constexpr double kFarthestSquared = 300.0;
+
+// ServerGamePacketListenerImpl.handlePlayerPositionChange, "moved too quickly!": is that further from where the player's tick on
+// the server began (`first`: firstGoodX) than its client is believed? Squared, and less what the velocity the server knows of
+// takes it in a tick: a hundred - three hundred of who glides - for each of the `packets` since that tick, this one among them.
+// Of more than five only one counts.
+constexpr bool too_quick(const double first[3], const double to[3], const double vel[3], u32 packets, bool glides) {
+    const double x = to[0] - first[0], y = to[1] - first[1], z = to[2] - first[2];
+    const double moved = x * x + y * y + z * z;                                          // movedDist
+    const double expected = vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2];         // expectedDist
+    return moved - expected > (glides ? 300.0 : 100.0) * (packets > 5 ? 1.0 : packets);  // (metersPerTick * deltaPackets)
+}
 
 // As fast as a player is ever taken to go along an axis, in blocks a tick: a tick looks at every block on the way, and there is
 // no other end to what a client makes of its own velocity (each jump of one that sprints is 0.2 more, and nothing comes

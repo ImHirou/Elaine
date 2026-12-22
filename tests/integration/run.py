@@ -238,8 +238,8 @@ class MockSessionServer:
 def accept_teleport(c: Client, tp: dict):
     """What a client answers a teleport with: where it is now and how it is turned - which the server
     takes as its movement (handleAcceptTeleportPacket). A part that came as an offset (Relative: bits
-    0 - 2 the position, 3 and 4 the angles) is added to where the last teleport left the client."""
-    was = getattr(c, "teleported", (0.0, 0.0, 0.0, 0.0, 0.0))
+    0 - 2 the position, 3 and 4 the angles) is added to where the client is, turned as the last teleport left it."""
+    was = (c.feet or (0.0, 0.0, 0.0)) + getattr(c, "teleported", (0.0, 0.0, 0.0, 0.0, 0.0))[3:]
     now = tuple(v + o if tp["relative"] >> i & 1 else v for i, (v, o) in enumerate(zip(tp["pos"] + tp["rot"], was)))
     c.teleported = now
     c.send("accept_teleportation", varint(tp["id"]) + struct.pack(">dddff", *now))
@@ -834,7 +834,7 @@ def potent_sulfur_of_a_spring_is_kept():
             c = srv.client()
             j = join(c, name)
             if new:   # (who comes back stands where it stood)
-                c.send("move_player_pos", struct.pack(">dddB", at[0] + 0.5, 200.0, at[2] + 0.5, 0))
+                sent_to_chunk(srv, c, j, name, at[0] + 0.5, 200.0, at[2] + 0.5)
             c.sync_chunks(j["view"], chunk)
             listed = [be for be in c.chunks[chunk]["block_entities"] if be[0] == (at[0] & 15, at[1], at[2] & 15)]
             assert len(listed) == 1 and listed[0][2] is None, c.chunks[chunk]["block_entities"]
@@ -1128,7 +1128,7 @@ def movement_streams_chunks(srv: Server):
     assert before == mc.view_chunks(cx, cz, 3)
     mark = len(c.chunk_log)
     x, y, z = j["teleport"]["pos"]
-    c.send("move_player_pos", struct.pack(">dddB", x + 16.0, y, z, 1))
+    c.send("move_player_pos", struct.pack(">dddB", x + 9.0, y, z, 1))
     c.sync_chunks(3, (cx + 1, cz))
     after = mc.view_chunks(cx + 1, cz, 3)
     assert c.chunk_center == (cx + 1, cz) and set(c.chunks) == after
@@ -1422,9 +1422,26 @@ def skip_tab_updates(c: Client, n: int) -> None:
         c.expect("player_info_update")
 
 
+def sent_to_chunk(srv: Server, c: Client, j: dict, name: str, x: float, y: float, z: float) -> None:
+    """The console sends somebody far away: nothing of what lies between is loaded, or walked over (walk_to_chunk). Returns
+    once the view is settled there."""
+    srv.console(f"tp {name} {x} {y} {z}")
+    got = pass_ticks((c,), lambda got: any(packet == "player_position" for _, packet, _ in got))
+    (r,) = [r for _, packet, r in got if packet == "player_position"]
+    tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+          "rot": (r.f32(), r.f32()), "relative": r.i32()}
+    r.done()
+    assert tp["pos"] == (x, y, z), tp
+    accept_teleport(c, tp)
+    j["center"] = (int(x // 16), int(z // 16))
+    c.sync_chunks(j["view"], j["center"])
+    # (As a client would, it says where it is again: what stands in the new chunks is shown.)
+    c.send("move_player_pos", struct.pack(">dddB", x, y, z, 1 if y == SPAWN[1] else 0))
+
+
 def walk_to_chunk(c: Client, j: dict, x: float, z: float, view: int) -> None:
     """Move and take the chunk stream that follows; returns once the view is settled."""
-    c.send("move_player_pos", struct.pack(">dddB", x, j["teleport"]["pos"][1], z, 1))
+    c.go(x, j["teleport"]["pos"][1], z)
     new = (int(x // 16), int(z // 16))
     c.sync_chunks(j["view"], new)
     # ...and, as a client would, says where it is again: what stands in the new chunks is shown.
@@ -1676,7 +1693,7 @@ def walk(c: Client, j: dict, x: float, z: float, view: int, y: float = SPAWN[1],
         assert y == SPAWN[1] and ground
         walk_to_chunk(c, j, x, z, view)
     else:
-        c.send("move_player_pos", struct.pack(">dddB", x, y, z, 1 if ground else 0))
+        c.go(x, y, z, ground)
 
 
 def look(c: Client, yaw: float, pitch: float) -> None:
@@ -1831,7 +1848,7 @@ def entities_enter_and_leave_view(srv: Server):
     assert not a.entities and not b.entities, "still visible at 32.5 blocks"
     assert a.entity_log[-1] == ("remove_entities", idb, None) and b.entity_log[-1] == ("remove_entities", ida, None)
     # Height does not count.
-    b.send("move_player_pos", struct.pack(">dddB", x, SPAWN[1] + 100.0, SPAWN[2], 0))
+    b.go(x, SPAWN[1] + 100.0, SPAWN[2], ground=False)
     settle(b, a)
     assert idb in a.entities and ida in b.entities
     eb = a.entities[idb]
@@ -3676,7 +3693,7 @@ def crafting(srv: Server):
     click(c, pos, 1, seq=3)
     collect(c)
     assert c.window["id"] == 2
-    c.send("move_player_pos", struct.pack(">dddB", 0.5, SPAWN[1], 0.5, 1))     # twelve blocks off
+    c.go(0.5, SPAWN[1], 0.5)                        # twelve blocks off
     settle(c)
     assert c.window is None and c.menu_log[-1] == ("container_close", 2)
 
@@ -10324,6 +10341,10 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
     # Everyone walks a circle of its own inside a 16 x 16 block square: always within 32 blocks of
     # everyone else. Coordinates are multiples of 1/64, so what a watcher decodes must be exact.
     where = {}
+    for i, c in enumerate(clients):     # (half the way there first: a packet takes nobody further than ten blocks)
+        c.send("move_player_pos", struct.pack(">dddB", SPAWN[0] - 4 + (i % 23) * 0.34375, SPAWN[1], SPAWN[2] - 4 + (i // 23) * 0.34375, 1))
+    for c in watch:
+        c.tick_over()
     cpu0, t1 = srv.cpu_seconds(), time.time()
     ticks = seconds * 20
     for tick in range(ticks):
@@ -10371,6 +10392,7 @@ def ten_thousand_at_rest(srv: Server):
     side by side."""
     bots, each = 150, 68
     errors = []
+    srv.console("gamerule minecraft:player_movement_check false")       # (a row is walked in one go, a hundred blocks of it)
 
     def listen(c: Client, seconds: float) -> bool:
         """Read and drop what arrives for a while, answering what a client must: a keep-alive,
@@ -10397,6 +10419,7 @@ def ten_thousand_at_rest(srv: Server):
     def one(i):
         try:
             c = srv.client(timeout=60)
+            c.leaps = True
             join(c, f"Bot{i:03d}", view=2)
             c.send("player_loaded")
             # To the start of a row of its own, well away from where the later bots join (they
@@ -10497,7 +10520,7 @@ def many_players(srv: Server):
     cpu0, t1 = srv.cpu_seconds(), time.time()
     for tick in range(20):
         for i, cl in enumerate(clients):
-            cl.send("move_player_pos_rot", struct.pack(">dddffB", 8.5 + (tick % 5) * 0.1, 64.0, 8.5, float(i), 0.0, 1))
+            cl.send("move_player_pos_rot", struct.pack(">dddffB", 8.5 + (tick % 5) * 0.1, SPAWN[1], 8.5, float(i), 0.0, 1))
         time.sleep(max(0.0, t1 + (tick + 1) * 0.05 - time.time()))
     wall = time.time() - t1
     print(f"    {n} players x 20 moves/s: server used {100 * (srv.cpu_seconds() - cpu0) / wall:.1f}% of one core")
@@ -10757,7 +10780,7 @@ def a_player_comes_back(srv: Server):
     # first had when that happened - not what was last written.
     give(b, 38, I["kGlowstone"], 7)
     b.slots[38] = plain("kGlowstone", 7)
-    there = (5.5, -60.0, 2.5)
+    there = (5.5, -60.0, 5.5)
     b.send("move_player_pos_rot", struct.pack(">dddffB", *there, 10.0, 20.0, 1))
     b.send("player_abilities", b"\x00")
     settle(a, b)
@@ -12572,12 +12595,16 @@ def a_mace_smashes(srv: Server):
 
     def smash(height: float, slot: int) -> None:
         """Bob, with what is in `slot` and a rested arm, comes down `height` blocks onto the pig -
-        to half a block over the ground - and then stands again."""
+        to half a block over the ground - and then stands again. (Ten blocks a tick at the most: Client.go. The
+        last of the way is one packet with the blow behind it.)"""
         srv.console("tp @e[type=pig,tag=!side] {} {} {}".format(*PIG_AT))
         hold(b, slot)
         settle(a, b, ticks=45)      # (a mace's arm rests for a second and two thirds)
-        b.send("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + height + 0.5, bob_at[2], 0))
+        b.go(bob_at[0], bob_at[1] + height + 0.5, bob_at[2], ground=False)
         settle(a, b, ticks=2)
+        if height > 9.0:
+            b.go(bob_at[0], bob_at[1] + 9.0 + 0.5, bob_at[2], ground=False)
+            settle(a, b, ticks=1)
         b.send_together(("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 0.5, bob_at[2], 0)),
                         ("attack", varint(pig)), ("punch",))
         settle(a, b, ticks=2)
@@ -13888,7 +13915,7 @@ def the_world_hurts_a_player(srv: Server):
     bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
 
     def at(y: float, on_ground: bool, x: float = bx) -> None:
-        b.send("move_player_pos", struct.pack(">dddB", x, y, bz, 1 if on_ground else 0))
+        b.go(x, y, bz, on_ground)
 
     def hits(kind: str) -> int:
         return sum(1 for e in b.damage_events if e[:2] == (idb, T[kind]))
@@ -14046,7 +14073,7 @@ def an_open_trapdoor_over_a_ladder_is_climbed():
         by = -60.0
 
         def at(x: float, y: float, on_ground: bool) -> None:
-            b.send("move_player_pos", struct.pack(">dddB", x, y, x, 1 if on_ground else 0))
+            b.go(x, y, x, on_ground)
 
         # Down thirty blocks into the trapdoor over the ladder, then off it onto the ground beside: nothing.
         at(6.5, by + 30, False)
@@ -14092,7 +14119,7 @@ def a_player_falls_off_a_ladder():
         bx, by, bz = 6.5, -60.0, 6.5
 
         def at(y: float, on_ground: bool, z: float = bz) -> None:
-            b.send("move_player_pos", struct.pack(">dddB", bx, y, z, 1 if on_ground else 0))
+            b.go(bx, y, z, on_ground)
 
         # Down thirty blocks into a ladder: nothing.
         at(by + 30, False)
@@ -15601,7 +15628,7 @@ def chunks_leave_and_return(srv: Server):
     for far, from_file, seq in ((16 * 40 + 8.5, False, 13), (16 * 80 + 8.5, True, 18)):
         # Away, far beyond every chunk that was loaded - and until those have left.
         mark = len(srv.read_log())
-        walk_to_chunk(a, ja, far, 8.5, 3)
+        sent_to_chunk(srv, a, ja, "Alice", far, SPAWN[1], 8.5)
         settle(a)
         assert not of_type(a, "kItem")
         deadline = time.time() + 20
@@ -15614,7 +15641,7 @@ def chunks_leave_and_return(srv: Server):
             settle(a, ticks=110)
             assert os.path.isdir(overworld) and os.listdir(overworld), "no region was written"
         # Back: the same chunks, byte for byte, the stone where it lay, the chest with its stone.
-        walk_to_chunk(a, ja, 8.5, 8.5, 3)
+        sent_to_chunk(srv, a, ja, "Alice", 8.5, SPAWN[1], 8.5)
         settle(a, ticks=6)
         after = frames(a)
         differ = [pos for pos in before if before[pos] != after[pos]]
@@ -15637,10 +15664,10 @@ def a_world_that_is_not_kept(srv: Server):
     give(a, 36, I["kStone"])
     click(a, (8, -61, 10), 1, seq=1)
     assert collect(a)[(8, -60, 10)] == mc.BLOCK["kStone"]
-    walk_to_chunk(a, ja, 16 * 30 + 8.5, 8.5, 2)
+    sent_to_chunk(srv, a, ja, "Alice", 16 * 30 + 8.5, SPAWN[1], 8.5)
     a.pump(3.0)
     assert "left the world" not in srv.read_log()
-    walk_to_chunk(a, ja, 8.5, 8.5, 2)
+    sent_to_chunk(srv, a, ja, "Alice", 8.5, SPAWN[1], 8.5)
     assert mc.chunk_block(a.chunks[(0, 0)], 8, -60, 10) == mc.BLOCK["kStone"]
     assert os.listdir(srv.own_world) == []
 
@@ -18388,6 +18415,8 @@ def a_way_across_the_world_is_no_search(srv: Server):
     join(a, "Alice")
     a.send("player_loaded")
     make_op(srv, a, "Alice")
+    run_command(a, "gamerule minecraft:player_movement_check false")    # (or she is put back: moved too quickly)
+    a.leaps = True
     run_command(a, "setblock 12 -60 8 cobweb")
     a.send("move_player_pos", struct.pack(">dddB", 2.0e7, 100.0, 2.0e7, 0))
     settle(a)
@@ -18408,6 +18437,8 @@ def what_is_thrown_across_the_world_is_no_search(srv: Server):
     join(a, "Alice")
     a.send("player_loaded")
     make_op(srv, a, "Alice")
+    run_command(a, "gamerule minecraft:player_movement_check false")    # (or she is put back: moved too quickly)
+    a.leaps = True
     for stack in ("snowball 16", "iron_spear"):
         run_command(a, f"give Alice {stack}")
     run_command(a, "summon iron_golem {} {} {} {{NoAI:1b}}".format(SPAWN[0] - 2.0, SPAWN[1], SPAWN[2] - 2.0))
@@ -22539,7 +22570,7 @@ def players_hear_one_another_walk(srv: Server):
         cl.ignore |= PASSED_BY
     settle(a, b, c)
     make_op(srv, a, "Alice")
-    walk_to_chunk(c, jc, -14.5, SPAWN[2], view=2)
+    sent_to_chunk(srv, c, jc, "Carol", -14.5, SPAWN[1], SPAWN[2])   # (and does not walk: she would be heard)
     at = (2.5, SPAWN[1], SPAWN[2])
     run_command(a, f"tp {at[0]} {at[1]} {at[2]}")
     settle(a, b, c)
@@ -22567,7 +22598,7 @@ def players_hear_one_another_walk(srv: Server):
 
     settle(a, b, c)
     assert not a.step_sounds and not c.step_sounds, (a.step_sounds, c.step_sounds)
-    walk_to_chunk(c, jc, 2.5, SPAWN[2], view=2)     # (nine blocks from her)
+    sent_to_chunk(srv, c, jc, "Carol", 2.5, SPAWN[1], SPAWN[2])     # (nine blocks from her)
     settle(a, b, c)
     at, heard = _goes(a, b, at, 6)
     settle(c, ticks=2)
@@ -22852,6 +22883,150 @@ def a_client_says_where_it_is_once_a_tick(srv: Server):
     join(c, "Carol")
     c.send_together(place((math.nan, y, z)), ("ping_request", struct.pack(">q", 7)))
     assert put_out(c) == reason
+
+
+@test()
+def who_moves_too_quickly_is_put_back(srv: Server):
+    """ServerGamePacketListenerImpl.handlePlayerPositionChange, "moved too quickly!": a client is believed to be ten blocks from
+    where its last tick on the server began. Squared that is a hundred, and it is a hundred for each packet since then, up to
+    five; of more than five only one counts; and who glides has three hundred. Of a packet that says more nothing is taken:
+    its client is told where it is, turned as it was, and is not listened to before it has answered. Nobody is asked while the
+    game stands still, nor where the game rules say so. The log has a line of it, one a second of a player at the most."""
+    a, b = _walkers(srv)
+    y, idb = SPAWN[1] + 1.0, b.entity_id
+    b.leaps = True                              # (it says what no server believes, and means it)
+    b.send("player_abilities", b"\x02")         # (it flies: the server's own idea of how fast it goes, which counts, is nought)
+    spot, ten, more = (0.5, y, 0.5), (8.5, y, 6.5), (8.75, y, 6.5)      # (8 and 6 are 10; 8.25 and 6 are 10.2)
+
+    def place(at: tuple) -> tuple:
+        return "move_player_pos", struct.pack(">dddB", *at, 0)
+
+    def answer(number: int, at: tuple) -> tuple:
+        return "accept_teleportation", varint(number) + struct.pack(">dddff", *at, 90.0, 0.0)
+
+    def told(ticks: int = 3) -> list:
+        """The teleports Bob is told of in so many ticks: (its number, the place, how he is turned). He answers none by himself."""
+        found = []
+        for i in range(ticks):
+            b.send("ping_request", struct.pack(">q", 0x900D00 + i))
+            while True:
+                name, r = b.recv()
+                if name == "pong_response":
+                    assert r.i64() == 0x900D00 + i
+                    break
+                if name == "keep_alive":
+                    b.send("keep_alive", r.take(8))
+                    continue
+                assert name == "player_position", name
+                number, pos, delta = r.varint(), (r.f64(), r.f64(), r.f64()), (r.f64(), r.f64(), r.f64())
+                rot, relative = (r.f32(), r.f32()), r.i32()
+                r.done()
+                assert (delta, relative) == ((0.0, 0.0, 0.0), 0), (delta, relative)
+                found.append((number, pos, rot))
+        return found
+
+    def sent_to(at: tuple) -> int:
+        """Alice sends Bob there: the number he has to answer with."""
+        run_command(a, "tp Bob {} {} {} 90 0".format(*at))
+        ((number, pos, _),) = told()
+        assert pos == at, pos
+        return number
+
+    def seen() -> tuple:
+        settle(a)
+        e = a.entities[idb]
+        return e.pos, e.yaw, e.pitch
+
+    def warned(mark: int) -> list:
+        return re.findall(r"Bob moved too quickly! (.*)", srv.read_log()[mark:])
+
+    def rule(name: str, value: str) -> None:
+        assert run_command(a, f"gamerule minecraft:{name} {value}")["said"] == [tr("commands.gamerule.set", name, value)]
+
+    # Ten blocks and back again. A quarter of a block more is too much: he is where he was, to himself and to Alice.
+    b.send(*answer(sent_to(spot), spot))
+    for at in (ten, spot):
+        b.send(*place(at))
+        assert told() == [] and seen() == (at, 90.0, 0.0), (at, seen())
+    mark = len(srv.read_log())
+    b.send("move_player_pos_rot", struct.pack(">dddffB", *more, 10.0, 20.0, 0))
+    ((number, pos, rot),) = told()
+    assert (pos, rot) == (spot, (90.0, 0.0)) and seen() == (spot, 90.0, 0.0), (pos, rot, seen())
+    assert warned(mark) == ["8.25,0.0,6.0"], warned(mark)
+    # Before he has answered nothing that he says of his place counts, and then he goes on.
+    b.send(*place((1.5, y, 0.5)))
+    assert told() == [] and seen()[0] == spot, seen()
+    b.send_together(answer(number, spot), place((1.5, y, 0.5)))
+    assert told() == [] and seen()[0] == (1.5, y, 0.5), seen()
+
+    # The place in an answer is one he says he is at, like any other.
+    number = sent_to(spot)
+    b.send(*answer(number, more))
+    assert told() == [(number + 1, spot, (90.0, 0.0))]
+    b.send(*answer(number + 1, spot))
+
+    # What he sends in one write is read in one tick of the server's, or now and then in two: what follows is so of both. Five
+    # packets take him twenty-two blocks (4.4 n squared is less than a hundred n, up to five), and a second of somebody who
+    # sprints, 0.28 a tick, is less than one packet's ten.
+    assert told() == []
+    b.send_together(*(place((0.5, y + 4.4 * n, 0.5)) for n in range(1, 6)))
+    assert told() == [] and seen()[0] == (0.5, y + 22.0, 0.5), seen()
+    b.send_together(*(place((0.5 + 0.28 * n, y + 22.0, 0.5)) for n in range(1, 21)))
+    assert told() == [] and abs(seen()[0][0] - 6.1) < 1e-3, seen()
+    # A second of one who flies as fast as a client does (Player.getFlyingSpeed: 0.1 a tick, of which the air leaves 0.91: 1.1) is
+    # more, as on a vanilla server: he is put back once, to the ninth place of that tick.
+    b.send_together(*(place((6.1, y + 22.0 + 1.1 * n, 0.5)) for n in range(1, 21)))
+    ((number, pos, _),) = told()
+    assert 9.8 < pos[1] - (y + 22.0) < 19.9 and near(seen()[0], pos), (pos, seen())
+    b.send(*answer(number, pos))
+
+    # Who glides: seventeen blocks (17.32), and no half a block more - unless a rule says that nobody asks who does.
+    give(b, 6, I["kElytra"])
+    high = (0.5, y + 100.0, 0.5)
+    b.send(*answer(sent_to(high), high))
+    b.send("player_abilities", b"\x00")
+    b.send(*place(high))
+    assert told() == []
+    b.send("player_command", varint(idb) + varint(6) + varint(0))       # START_FALL_FLYING
+    high = (0.5, high[1] + 17.0, 0.5)
+    b.send(*place(high))
+    assert told() == [] and seen()[0] == high, seen()
+    b.send(*place((0.5, high[1] + 17.5, 0.5)))
+    ((number, pos, _),) = told()
+    assert pos == high, pos
+    rule("elytra_movement_check", "false")
+    high = (0.5, high[1] + 60.0, 0.5)
+    b.send_together(answer(number, pos), place(high))
+    assert told() == [] and seen()[0] == high, seen()
+    b.send("player_abilities", b"\x02")         # (he flies again, and that ends it: canGlide)
+    assert told() == []
+    b.send(*place((0.5, high[1] - 17.0, 0.5)))
+    ((number, pos, _),) = told()
+    assert pos == high, pos
+    rule("elytra_movement_check", "true")
+
+    # Nobody asks where the rule is off, or the game stands still.
+    rule("player_movement_check", "false")
+    b.send_together(answer(number, pos), place(spot))
+    assert told() == [] and seen()[0] == spot, seen()
+    rule("player_movement_check", "true")
+    run_command(a, "tick freeze")
+    for at in ((0.5, y + 200.0, 0.5), spot):
+        b.send(*place(at))
+        assert told() == [] and seen()[0] == at, seen()
+    run_command(a, "tick unfreeze")
+
+    # Thirty such places in one write, each behind the answer to the one before: he is put back thirty times. The log has one line
+    # of it, and the next one, a second later, says how many there were.
+    far = (0.5, y + 30.0, 0.5)
+    settle(a, b, ticks=24)
+    mark = len(srv.read_log())
+    b.send_together(*(packet for n in range(1, 31) for packet in (place(far), answer(number + n, spot))))
+    assert told() == [(number + n, spot, (90.0, 0.0)) for n in range(1, 31)] and seen()[0] == spot, seen()
+    settle(a, b, ticks=24)
+    b.send(*place(far))
+    assert told() == [(number + 31, spot, (90.0, 0.0))]
+    assert warned(mark) == ["0.0,30.0,0.0", "0.0,30.0,0.0 (and 29 times since that was last said)"], warned(mark)
 
 
 @test()

@@ -14,6 +14,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import hashlib
+import math
 import os
 import re
 import socket
@@ -461,6 +462,9 @@ def offline_uuid(name: str) -> str:
 # What says where a player is: a server cuts off whoever does it twice in one tick of its own
 # (ServerGamePacketListenerImpl.handleMovePlayer, receivedPositionThisTick).
 PLACES = {"move_player_pos", "move_player_pos_rot"}
+# ...and as far as one packet takes a player that nothing has thrown, from where the server's tick began that reads it
+# (handlePlayerPositionChange, "moved too quickly!": a hundred, squared). Who says that it is further off is put back.
+FARTHEST = 10.0
 
 
 class Client:
@@ -481,6 +485,10 @@ class Client:
         # same write -, so a scenario may have it walk as fast as it likes. (Not so of a probe's, which
         # says itself when a tick is over, nor of a scenario that is about just this.)
         self.ends_ticks = True
+        # Where it last said that it is, in a place or as the answer to a teleport: what it goes on from (go). `leaps`: the
+        # scenario means it when it has this one say a place that is further off than a server believes.
+        self.feet = None
+        self.leaps = False
         self.stored = self.deflated = 0  # frame statistics, for assertions about compression
         # What a client knows about the entities around it, kept up to date by recv(): tests that
         # are not about entities never see an entity packet, tests that are look here.
@@ -620,8 +628,23 @@ class Client:
                 body = b"\x00" + body
         return varint(len(body)) + body
 
+    def _note_place(self, name: str, payload: bytes) -> None:
+        """Keeps where it says that it is. A step that no server takes is a mistake in the scenario: said here, and not a page
+        later by whatever comes of a player that was put back. (A game that stands still asks nobody.)"""
+        r = Reader(payload)
+        if name == "accept_teleportation":
+            r.varint()
+        to = (r.f64(), r.f64(), r.f64())
+        if name in PLACES and self.feet and self.ends_ticks and not self.leaps and not self.tick_frozen:
+            far = math.dist(self.feet, to)
+            assert not far > FARTHEST, \
+                f"{far:.1f} blocks in one packet, from {self.feet} to {to}: a server takes that back - Client.go(), or a /tp"
+        self.feet = to
+
     def _said(self, name: str, payload: bytes = b"") -> bytes:
         """A packet as it goes out - and behind a place the end of the tick it was said in."""
+        if name in PLACES or name == "accept_teleportation":
+            self._note_place(name, payload)
         data = self.frame(name, payload)
         return data + self.frame("client_tick_end") if self.ends_ticks and name in PLACES else data
 
@@ -900,6 +923,40 @@ class Client:
         raise AssertionError(f"the view never settled around {center or self.chunk_center}: {len(self.chunks)} chunks held, "
                              f"{len(want)} wanted; missing {sorted(want - set(self.chunks))[:8]}, "
                              f"extra {sorted(set(self.chunks) - want)[:8]}")
+
+    def tick_over(self) -> None:
+        """Wait until the tick of the server is over that reads what was sent up to now: its answers go out at its end. What
+        else arrives is kept for recv(), in order."""
+        token = struct.pack(">q", 0x71C0)
+        self.send("ping_request", token)
+        seen = []
+        backlog, self._backlog = self._backlog, []
+        try:
+            while True:
+                name, r = self.recv()
+                if name == "pong_response" and r.d[r.i:r.i + 8] == token:
+                    return
+                if name == "keep_alive":
+                    self.send("keep_alive", r.take(8))
+                else:
+                    seen.append((name, r))
+        finally:
+            self._backlog = backlog + seen
+
+    def go(self, x: float, y: float, z: float, ground: bool = True) -> None:
+        """Go there as fast as a server lets a player (FARTHEST): in one packet - or, if it is further, by steps of nearly as much,
+        each in a tick of the server's of its own, and in the air if the way leads up or down. The last is sent like any other
+        place, and not waited for."""
+        here, to = self.feet, (x, y, z)
+        far = math.dist(here, to)
+        steps = 1 if far <= FARTHEST or self.leaps or self.tick_frozen else math.ceil(far / (FARTHEST - 0.1))
+        for i in range(1, steps):
+            self.tick_over()        # (what it said of its place before was another tick's)
+            self.send("move_player_pos", struct.pack(">dddB", *(p + (q - p) * i / steps for p, q in zip(here, to)),
+                                                     1 if ground and here[1] == y else 0))
+        if steps > 1:
+            self.tick_over()
+        self.send("move_player_pos", struct.pack(">dddB", x, y, z, 1 if ground else 0))
 
     def ticks(self, n: int) -> None:
         """Let at least n - 1 whole server ticks pass, and receive everything they sent.
