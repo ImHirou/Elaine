@@ -36,7 +36,9 @@ src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the
               tool.* (what mining asks of a block and of a stack: destroy times, the TOOL component's rules, wear and
               unbreaking, the attribute modifiers a stack's enchantments give - tables of gen_mining.py),
               combat.* (what a hit asks of the stacks in it: the modifiers an item gives its holder, what it is as a
-              weapon, a spear, a shield; what enchantments add to a hit and keep off one - tables of gen_combat.py)
+              weapon, a spear, a shield; what enchantments add to a hit and keep off one - tables of gen_combat.py),
+              ammo.* (what a bow and a crossbow ask of the stacks in them: what a crossbow is loaded with, what is nobody's
+              to pick up, what multishot, piercing and quick charge make of a shot - tables of gen_combat.py)
 src/phys/     physics.* (entity physics: Entity.move and the ticks of an item, a primed TNT, an experience orb, a living entity - in the
               air, in water and in lava, and the fire it is on - pure functions over a position, a velocity and a
               Body; what is at rest), dragon.* (how the dragon of the end flies, and where its parts are), mth.hpp (Mth.sin's table)
@@ -119,8 +121,10 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               world_info.hpp, world_setup.cpp, import.*, import_structures.*, saved_tags.cpp, entity_tags.cpp, tag_values.hpp, particle_tags.*), blocks/ (a block
               class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
               to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
-              bundles.cpp, books.cpp, held_up.cpp, compasses.cpp,
-              debug_stick.cpp, transformers.cpp, spawn_eggs.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp,
+              to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
+              bundles.cpp, books.cpp, held_up.cpp, compasses.cpp, debug_stick.cpp,
+              transformers.cpp, spawn_eggs.cpp, ranged_weapons.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp, fireworks.cpp,
+              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp),
               item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp),
               end/ (the end's own: end.hpp, dragon.* - the dragon, its parts and its death -, dragon_phases.* - what it is about -, crystals.cpp,
               fight.cpp, gateways.cpp - where a gateway of the end leads that knows no exit; docs/conventions/end.md),
@@ -207,11 +211,15 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               the random teleport of a chorus fruit), bundles.cpp (a bundle: a click with one or on one in any menu, the wheel,
               what falls out of it in a hand and where it burns), books.cpp (written, signed, opened),
               held_up.cpp (a horn that is blown, a spyglass that is raised), compasses.cpp (bound to a lodestone, and lost with it), debug_stick.cpp (a block's properties, by hand),
+              ranged_weapons.cpp (what shoots, a bow and a crossbow: what is drawn out of the quiver, a crossbow loaded and
+              shot, how far apart what it shoots goes - by a player or by any row),
               experience.hpp (a player's experience: Player's arithmetic as pure functions; what an orb is worth),
               experience.cpp (who is told of a player's experience; the orbs - awarded, merged, drawn to a player, taken,
               mending - and where experience comes from: a block, a mob, a furnace),
               projectiles.cpp (what flies: an arrow, a snowball, an egg, a pearl - made, ticked around who is in its way,
-              what it does to what it hits, block or entity; thrown, shot by a bow, picked up),
+              what it does to what it hits, block or entity, and through how many it goes; thrown, picked up),
+              fireworks.cpp (a firework rocket: set off, up, with whom it pulls along, and off with its stars; what who glides
+              pays - its wings' wear, a wall),
               ageable.cpp (an age: a baby's size, the tick it is grown at, one that is fed, one that was bred - and the
               chick an egg hatches),
               mining.* (a player breaks a block: ServerPlayerGameMode's count, the cracks, destroyBlock, the tool's wear;

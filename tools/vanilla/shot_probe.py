@@ -4,8 +4,8 @@
 on ours, and diff.
 
     tools/vanilla/compare.py shot_probe                 # both servers, both recordings, the diff
-    tools/vanilla/compare.py shot_probe -k throw        # only that part: fly, whose, throw, bow, dispense, blocks, splash,
-                                                        # clouds, breath
+    tools/vanilla/compare.py shot_probe -k throw        # only that part: fly, whose, throw, bow, crossbow, rocket, dispense,
+                                                        # blocks, splash, clouds, breath
     shot_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
     shot_probe.py diff <vanilla.json> <ours.json>
 
@@ -22,7 +22,11 @@ on ours, and diff.
             a second - eggs; as a creative player, a survivor, an adventurer, a spectator.
   bow       B shoots: a bow drawn for so many ticks, with and without arrows, with enchantments; the arrow
             is picked up again.
-  dispense  a dispenser the console fills and powers: arrows, snowballs, eggs - and a pearl, which it drops.
+  crossbow  B loads crossbows and shoots them: a plain one, multishot, piercing, quick charge, one that breaks, from
+            the other hand, and one that was given to it loaded.
+  rocket    firework rockets: summoned, with and without stars, beside pigs and at them; set off by B on the ground, shot by
+            it out of a crossbow; and holding on to B, who glides on an elytra - which wears - and into a wall.
+  dispense  a dispenser the console fills and powers: arrows, snowballs, eggs, rockets - and a pearl, which it drops.
   blocks    what an arrow does to the blocks it hits: a target, a wooden button, a plate.
   splash    bottles that break, summoned with what they fly by: water on fire, candles, a campfire and on what water hurts; potions
             by how far off who is there is - pigs, zombies, B -, an effect too short to be given; and a bottle o' enchanting.
@@ -45,6 +49,8 @@ Reading the diff:
     WHEN the update of every tenth or twentieth loop falls is each server's own. So what is compared of where a
     projectile is, is the last that was said of it in a step - after it has come to rest, or as it went - and
     not how many packets said so.
+  * What B is while it glides goes by its own ticks, one a loop: how its elytra wears, how hard it hits the wall and how it
+    heals after are left out of `rocket` (tests/integration/run.py counts them) - that it is hurt, and by what, is there.
   * An egg hatches one time in eight: the chicks are left out. A pearl leaves an endermite one time in twenty:
     left out too.
   * A vanilla server shows a new entity to who is near the moment it is made, ours when its tracker next looks:
@@ -78,7 +84,8 @@ KINDS = {mc.ENTITY_TYPE[k]: label for k, label in (
     ("kArrow", "arrow"), ("kSpectralArrow", "spectral"), ("kSnowball", "ball"), ("kEgg", "egg"), ("kEnderPearl", "pearl"),
     ("kPig", "pig"), ("kItem", "item"), ("kPlayer", "player"), ("kTnt", "tnt"), ("kSmallFireball", "fireball"),
     ("kSplashPotion", "splash"), ("kLingeringPotion", "lingering"), ("kExperienceBottle", "bottle"), ("kDragonFireball", "dragonball"),
-    ("kAreaEffectCloud", "cloud"), ("kZombie", "zombie"), ("kBlaze", "blaze"), ("kSnowGolem", "golem"))}
+    ("kAreaEffectCloud", "cloud"), ("kZombie", "zombie"), ("kBlaze", "blaze"), ("kSnowGolem", "golem"),
+    ("kFireworkRocket", "rocket"))}
 # Who is hit: how healthy a new one of the kind is, which is not said of it by ours.
 LIVE = {"pig": 10.0, "zombie": 20.0, "blaze": 20.0, "golem": 4.0}
 ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
@@ -206,6 +213,16 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         summon("pig", 0, 0, 5, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'),
         summon("small_fireball", 0, 0.4, 2, "Motion:[0.0d,0.0d,0.3d]")), run=6)
     step("...and both are taken away", clear)
+    # Whom an arrow does not hurt sends it back - and whoever stands behind that one is hit by it all the same; an enderman, who is
+    # not there any more, has none of it (projectileReceivesSideEffectsOnHit), but burns by one that burned.
+    step("an arrow at a pig that nothing hurts, and another behind it", lambda: (
+        summon("pig", 0, 0, 4, 'NoAI:1b,Invulnerable:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'),
+        summon("pig", 0, 0, 5, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'),
+        summon("arrow", 0, 0.5, 2.5, "Motion:[0.0d,0.0d,3.0d]")), run=4)
+    step("...and they are taken away", clear, run=22)
+    step("a burning arrow at an enderman", lambda: (
+        summon("enderman", 0, 0, 5, "NoAI:1b"), summon("arrow", 0, 1.5, 3, "NoGravity:1b,Fire:200s,Motion:[0.0d,0.0d,1.5d]")), run=4)
+    step("...is taken away with it", lambda: (clear(), lock.console("kill @e[type=enderman]")), run=22)
 
     # ---- whose it is (EntityReference): whoever has the UUID that its tag says, at the time it is asked. (A UUID that no
     # vanilla server has seen: a second entity of one is refused.)
@@ -301,11 +318,127 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("a spectral arrow for the other hand", lambda: b.give(45, "kSpectralArrow", 1), ticks=10)
     step("a survivor again, the bow of flame in its hand; a pig three blocks east of it", lambda: (
         lock.console(f"gamemode survival {name_b}"), b.select(2), b.look(EAST, 20.0),
-        summon("pig", 3, 0, 0, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]')), ticks=10)
+        summon("pig", 3, 0, 0, 'NoAI:1b,Health:100f,attributes:[{id:"minecraft:movement_speed",base:0d},{id:"minecraft:max_health",base:100d}]')),
+         ticks=10)       # (a critical hit is drawn: one of ten points would die of some)
     step("the bow of flame shot at the pig: hit by a spectral arrow", {0: b.use, 26: lambda: b.action(RELEASE_USE)},
          ticks=30, run=3, drawn=True)
-    step("nothing is left of it", lambda: (clear(), lock.console("kill @e[type=arrow]"), lock.console("kill @e[type=item]"),
+    step("nothing is left of the bow's", lambda: (clear(), lock.console("kill @e[type=arrow]"), lock.console("kill @e[type=item]"),
                                            lock.console(f"gamemode creative {name_b}"), b.give(45, None), b.select(0)), ticks=10)
+
+    # ---- shot by B out of a crossbow: loaded for as long as that takes and more, let go of, and shot by the next click.
+    section[0] = "crossbow"
+    step("B is creative, with arrows and crossbows: a plain one, of multishot, of piercing, of quick charge", lambda: (
+        lock.console("difficulty normal"), lock.console(f"gamemode creative {name_b}"), b.give(36, "kCrossbow", 1),
+        b.give(37, "kArrow", 9), b.give(38, "kCrossbow", 1, ench(multishot=1)), b.give(39, "kCrossbow", 1, ench(piercing=1)),
+        b.give(40, "kCrossbow", 1, ench(quick_charge=2)), b.give(41, "kCrossbow", 1, {"kDamage": varint(464)}), b.give(45, None),
+        b.select(0), b.look(EAST, 30.0)), ticks=10)
+    step("...and a survivor, who has to load them", lambda: lock.console(f"gamemode survival {name_b}"), ticks=10)
+    held = {0: b.use, 32: lambda: b.action(RELEASE_USE)}
+    # (It is drawn by B's own ticks, of which a vanilla server has more to a packet than ours: at once, or for as long as it takes.)
+    step("let go of at once: not heard, not loaded", {0: b.use, 1: lambda: b.action(RELEASE_USE)}, ticks=12)
+    step("held for as long as it takes: an arrow is in it", held, ticks=36)
+    step("...the next click shoots it: heard, worn, empty", b.use, drawn=True)
+    step("...its arrow is in the ground before B", run=12, drawn=True)
+    step("B walks to that: picked up", lambda: b.move(dx=2.0), drawn=True)
+    step("B walks back, the one of multishot in its hand", lambda: (b.move(dx=-2.0), b.select(2)), ticks=10)
+    step("multishot is loaded: three for one", held, ticks=36)
+    step("...shot: three uses", b.use, drawn=True)
+    step("...they are in the ground", run=12, drawn=True)
+    step("piercing in its hand; two pigs east of it, one behind the other", lambda: (
+        lock.console("kill @e[type=arrow]"), b.select(3), b.look(EAST, 10.0),
+        [summon("pig", dx, 0.6, 0, 'NoAI:1b,NoGravity:1b,Health:100f,attributes:[{id:"minecraft:movement_speed",base:0d},'
+                                             '{id:"minecraft:max_health",base:100d}]') for dx in (2, 3.2)]), ticks=10)
+    step("piercing is loaded", held, ticks=36)
+    step("...shot through both of them", b.use, run=4, drawn=True)
+    step("nothing is left of it; quick charge in its hand", lambda: (
+        clear(), lock.console("kill @e[type=arrow]"), lock.console("kill @e[type=item]"), b.select(4)), ticks=10)
+    step("quick charge is loaded: heard twice", held, ticks=36)
+    step("...and put away, loaded; one that has a use left in its hand", lambda: b.select(5), ticks=10)
+    step("that one is loaded", held, ticks=36)
+    step("...shot: it breaks", b.use, drawn=True)
+    step("...its arrow is in the ground", run=12, drawn=True)
+    # (A command is run ahead of the packets of its loop: a mode and what is given in it are a step each.)
+    step("B is creative again", lambda: (lock.console("kill @e[type=arrow]"), lock.console(f"gamemode creative {name_b}")), ticks=10)
+    step("...a crossbow in its other hand, one arrow with a name", lambda: (
+        b.give(45, "kCrossbow", 1), b.give(37, "kArrow", 1, {"kCustomName": mc.nbt("Sting")}), b.select(8)), ticks=10)
+    step("the other hand's is loaded: the arrow stays", {0: lambda: b.use(1), 32: lambda: b.action(RELEASE_USE)}, ticks=36)
+    step("...shot: nobody's to pick up", lambda: b.use(1), drawn=True)
+    step("...it flies, and lands", run=12, drawn=True)
+    step("one that was given loaded with what is no arrow: an arrow, and stone when it is picked up", {
+        0: lambda: b.give(36, "kCrossbow", 1, {"kChargedProjectiles": varint(1) + varint(mc.ITEM["kStone"]) + varint(1) + varint(0) + varint(0)}),
+        3: lambda: b.select(0), 6: b.use}, ticks=12, run=12, drawn=True)
+    step("nothing is left of all that", lambda: (
+        lock.console("kill @e[type=arrow]"), lock.console("kill @e[type=item]"), [b.give(i, None) for i in (36, 37, 38, 39, 40, 41, 45)]), ticks=10)
+
+    # ---- firework rockets. Summoned, nothing of one is drawn: how long it lives is in its tag.
+    section[0] = "rocket"
+
+    def rocket(dx: float, dy: float, dz: float, life: int, stars: int = 0, more: str = "") -> None:
+        made = ",".join(['{shape:"small_ball",colors:[I;16711680]}'] * stars)
+        summon("firework_rocket", dx, dy, dz, f'LifeTime:{life},FireworksItem:{{id:"minecraft:firework_rocket",count:1,components:{{'
+                                              f'"minecraft:fireworks":{{flight_duration:1b,explosions:[{made}]}}}}}}{"," + more if more else ""}')
+
+    level = "NoAI:1b,NoGravity:1b,attributes:[{id:\"minecraft:movement_speed\",base:0d},{id:\"minecraft:max_health\",base:100d}],Health:100f"
+    step("nothing flies, nobody is hurt; it is noon", lambda: (
+        clear(), lock.console("difficulty normal"), lock.console(f"gamemode creative {name_b}"), b.give(36, None), b.give(45, None), b.select(0),
+        b.look(EAST, 0.0)), ticks=10, run=22)
+    step("a rocket that goes up", lambda: rocket(0, 0.2, 3, 12))
+    step("...heard, and faster every tick", run=6)
+    step("...and gone when its time is over", run=8)
+    step("one that was shot, sideways: no faster", lambda: rocket(0, 2, 3, 40, more="ShotAtAngle:1b,Motion:[0.2d,0.0d,0.4d]"), run=10)
+    step("one that goes up at a slant", lambda: (clear(), rocket(0, 1, 3, 40, more="Motion:[0.02d,0.1d,0.05d]")), run=12)
+    step("three stars in the middle of pigs: near, behind stone, out of its reach", lambda: (
+        clear(), lock.console(f"fill {block(-1, 0, 6)} {block(1, 3, 6)} minecraft:stone"),
+        summon("pig", 2, 0, 4, level), summon("pig", 0, 0, 8, level), summon("pig", 0, 0, -3, level), rocket(0, 0.1, 4, 2, 3)), run=5)
+    step("one with no star: nobody minds", lambda: rocket(0, 0.1, 4, 2), run=5)
+    step("a star at a pig: it goes off there", lambda: (
+        rocket(0, 0.5, 1, 40, 1, "ShotAtAngle:1b,Motion:[0.0d,0.0d,-0.8d]")), run=8)
+    step("a star at the stone, and none at the stone", lambda: (
+        clear(), rocket(0, 1.5, 3, 40, 1, "ShotAtAngle:1b,Motion:[0.0d,0.0d,0.8d]")), run=6)
+    step("...which goes on along it", lambda: (clear(), rocket(0, 1.5, 3, 40, 0, "ShotAtAngle:1b,Motion:[0.1d,0.0d,0.8d]")), run=8)
+    step("...along the ground, and is heard on it", lambda: (clear(), rocket(-4, 0.3, 2, 40, 0, "ShotAtAngle:1b,Motion:[-0.6d,-0.2d,0.0d]")), run=8)
+    step("the stone is taken away", lambda: (clear(), lock.console(f"fill {block(-1, 0, 6)} {block(1, 3, 6)} minecraft:air")), run=22)
+    # Set off by B: how it leaves, and how long it lives, is drawn.
+    step("B has rockets, and a crossbow", lambda: (
+        b.give(36, "kFireworkRocket", 5), b.give(37, "kCrossbow", 1), b.give(38, "kElytra", 1)), ticks=8)
+    step("a click on no block: nothing", b.use)
+    ground = (math.floor(home[0]) + 1, math.floor(home[1]) - 1, math.floor(home[2]))
+    step("...on the ground, by who has everything", lambda: b.use_on(ground), drawn=True)
+    step("...and by a survivor: one less", {0: lambda: lock.console(f"gamemode survival {name_b}"), 5: lambda: b.use_on(ground)}, ticks=12, drawn=True)
+    step("...an adventurer: nothing", {0: lambda: lock.console(f"gamemode adventure {name_b}"), 5: lambda: b.use_on(ground)}, ticks=12, drawn=True)
+    step("they go up, and are gone", lambda: lock.console(f"gamemode creative {name_b}"), run=35, drawn=True)
+    step("a rocket in its other hand, the crossbow in this", lambda: (
+        b.give(45, "kFireworkRocket", 3, {"kFireworks": varint(3) + varint(0)}), b.select(1), b.look(EAST, -30.0)), ticks=8)
+    step("the crossbow is loaded with it", {0: b.use, 32: lambda: b.action(RELEASE_USE)}, ticks=36)
+    step("...and shoots it, at an angle", b.use, drawn=True)
+    step("...for its time", run=53, drawn=True)
+
+    # B glides: up in the air it stays where it says it is, whatever the server's own body of it does.
+    up = lambda dy: lock.console(f"tp {name_b} {at(0, dy, 0)} {EAST} 0")    # noqa: E731
+    step("B puts on an elytra, in the air", {0: lambda: (b.give(45, None), b.give(6, "kElytra", 1), b.select(0)), 4: lambda: up(40)}, ticks=16)
+    step("B glides, a survivor", {0: lambda: b.c.send("player_command", varint(b.entity_id) + varint(6) + varint(0)),
+                                  # (as healthy as it takes to fly into a wall, and into it once more)
+                                  3: lambda: (lock.console(f"attribute {name_b} minecraft:max_health base set 200"),
+                                              lock.console(f"effect give {name_b} minecraft:instant_health 1 9"),
+                                              lock.console(f"gamemode survival {name_b}"))}, ticks=8)
+    step("a rocket: B holds on to it", b.use, drawn=True)
+    step("...a tick of it, and B is told nothing", run=1, drawn=True)
+    step("...until it is gone", run=32, drawn=True)
+    step("forty ticks of its wings: two points", ticks=40, drawn=True)
+    step("a wall before it", lambda: lock.console(f"fill {block(1, 39, -1)} {block(1, 43, 1)} minecraft:stone"), ticks=8, drawn=True)
+    step("...a rocket: into it", b.use, run=3, drawn=True)
+    step("the wall is taken away, B is on the ground", {
+        0: lambda: (clear(), lock.console(f"fill {block(1, 39, -1)} {block(1, 43, 1)} minecraft:air"),
+                    lock.console("kill @e[type=firework_rocket]"), lock.console(f"gamemode creative {name_b}")),
+        5: lambda: up(0),
+        20: lambda: (lock.console(f"attribute {name_b} minecraft:max_health base set 20"),
+                     lock.console(f"effect give {name_b} minecraft:instant_health 1 9"),
+                     lock.console(f"effect give {name_b} minecraft:saturation 1 19"))},
+         ticks=40, drawn=True)
+    step("a rocket with flame in it, on the ground", {0: lambda: b.give(36, "kFireworkRocket", 1, ench(flame=1)), 5: lambda: b.use_on(ground)},
+         ticks=12, run=2, drawn=True)
+    step("...burns, and is taken away", lambda: lock.console("kill @e[type=firework_rocket]"), run=1, drawn=True)
+    step("nothing is left of the rockets", lambda: (clear(), [b.give(i, None) for i in (6, 36, 37, 38, 45)]), ticks=10)
 
     # ---- a dispenser two blocks south of B, facing south, with one thing in it, and a block of redstone beside it.
     section[0] = "dispense"
@@ -329,6 +462,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     dispense("a snowball", "snowball")
     dispense("an egg", "egg")
     dispense("a pearl: dropped", "ender_pearl")
+    dispense("a firework rocket", "firework_rocket")
     dispense("a splash potion of healing", 'splash_potion["minecraft:potion_contents":{potion:"minecraft:healing"}]')
     dispense("a lingering one of poison", 'lingering_potion["minecraft:potion_contents":{potion:"minecraft:poison"}]')
     dispense("a bottle o' enchanting", "experience_bottle")
@@ -571,8 +705,17 @@ class Seen:
         self.own_attributes: dict = {}
         self.own_velocity = None
         self.permission_level = 0
+        self.vanished: set = set()
+        self.left_behind: set = set()
 
     apply = mc._apply_entity_packet
+
+
+def _ordered(value):
+    """...and those of the stacks in it: what is loaded, what a bundle holds."""
+    if isinstance(value, dict):
+        return sorted(((k, _ordered(v)) for k, v in value.items()), key=str)
+    return type(value)(map(_ordered, value)) if isinstance(value, (list, tuple)) else value
 
 
 def _data(data: dict) -> str:
@@ -649,7 +792,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 seen.apply(name, mc.Reader(bytes.fromhex(h)))
                 # (Where a pig stands that has not moved is told again every sixty loops, in a game that stands too: in which step
                 # that falls is each server's own.)
-                if eid != own and not (name.startswith("move_entity") and names[eid].rstrip("0123456789") in LIVE):
+                # (...and so is where a rocket is that hangs there: what it shows is told once, and once more as it is changed.)
+                if eid != own and not (name.startswith("move_entity") and names[eid].rstrip("0123456789") in LIVE) and not (
+                        drawn and names[eid].startswith("rocket") and name != "set_entity_data"):
                     touched.add(eid)
                 if name == "entity_event":
                     happened.append((name, f"{names.get(eid, eid)} {seen.entity_log[-1][2]}"))
@@ -659,8 +804,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 elif name == "swing_animation":
                     row = (name, f"{names.get(eid, eid)} {seen.entity_log[-1][2]}")
                     # (A use on a block swings twice on a vanilla server - handleUseItemOn has the branch twice - and ours
-                    # says the second, which nobody sees, to nobody: Game::swing.)
-                    if row not in happened[-1:]:
+                    # says the second, which nobody sees, to nobody: Game::swing. What a rocket's says may come between.)
+                    if row not in (happened if st["part"] == "rocket" else happened[-1:]):
                         happened.append(row)
             elif name == "sound":
                 holder, source = r.varint(), r.varint()
@@ -673,14 +818,16 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if not near(x, z) or not event.startswith(("entity.arrow", "entity.snowball", "entity.egg", "entity.ender_pearl",
                                                            "entity.player.teleport", "entity.player.hurt", "entity.pig.hurt",
                                                            "entity.generic", "block.dispenser", "item.", "block.wooden_button",
-                                                           "block.wooden_pressure_plate", "entity.item.pickup", "entity.tnt",
+                                                           "block.wooden_pressure_plate", "entity.item.pickup", "entity.tnt", "entity.firework_rocket", "entity.player.big_fall", "entity.player.small_fall",
+                                                           "block.grass.step", "block.stone.step",
                                                            "block.amethyst", "block.candle", "block.chorus", "block.stone_button",
                                                            "entity.splash_potion", "entity.lingering_potion",
                                                            "entity.experience_bottle")):
                     continue
                 volume, pitch = r.f32(), r.f32()
                 fixed = event in ("entity.player.teleport",) or (
-                    event.startswith(("block.", "entity.item.pickup", "entity.tnt")) and not event.startswith("block.amethyst"))
+                    event.startswith(("block.", "entity.item.pickup", "entity.tnt", "item.crossbow.loading_start",
+                                      "item.crossbow.loading_middle", "item.crossbow.quick")) and not event.startswith("block.amethyst"))
                 happened.append((name, f"{event} source {source} volume {volume:g}" + (f" pitch {pitch:g}" if fixed else "")))
             elif name == "damage_event":
                 eid, kind, cause, direct = r.varint(), r.varint(), r.varint() - 1, r.varint() - 1
@@ -693,6 +840,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     happened.append((name, f"{names[eid]}" + ("" if drawn else f" {r.f32():g}")))
             elif name == "cooldown":
                 happened.append((name, f"{r.str()} for {r.varint()}"))
+            elif name in ("set_health", "update_mob_effect", "remove_mob_effect") and st["part"] == "rocket":
+                pass        # (a player's body ticks once a loop, in a game that stands too: how much it has healed since goes by those)
             elif name == "set_health":
                 happened.append((name, f"health {r.f32():g} food {r.varint()}"))
             elif name == "player_position":
@@ -716,11 +865,14 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     happened.append((name, f"{event} {r.f32():g}"))
             elif name == "container_set_slot":
                 r.varint(), r.varint()
-                happened.append((name, f"slot {r.i16()}: {_stack(mc.read_item(r))}"))
+                slot, held = r.i16(), mc.read_item(r)
+                if st["part"] == "rocket" and slot == 6:    # (its wings wear by its own ticks, likewise)
+                    continue
+                happened.append((name, f"slot {slot}: {_ordered(_stack(held))}"))
             elif name == "container_set_content":
                 r.varint(), r.varint()
                 stacks = [mc.read_item(r) for _ in range(r.varint())]
-                held = {i: _stack(s) for i, s in enumerate(stacks) if s is not None}
+                held = {i: _ordered(_stack(s)) for i, s in enumerate(stacks) if s is not None and (st["part"] != "rocket" or i != 6)}
                 happened.append((name, f"{held}"))
             elif name in ("update_mob_effect", "remove_mob_effect"):
                 eid, effect = r.varint(), r.varint()
@@ -730,7 +882,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 # (Where B throws no block changes: what a vanilla server sends there is the blocks about a player
                 # whose client stands where the server's own body of it does not.)
                 # (Nor the ground: grass under a block that was put on it is dirt after a random tick, some time.)
-                if near(pos[0], pos[2]) and st["part"] not in ("throw", "bow") and pos[1] >= math.floor(hy):
+                if near(pos[0], pos[2]) and st["part"] not in ("throw", "bow", "crossbow", "rocket") and pos[1] >= math.floor(hy):
                     happened.append((name, f"{rel(pos)} state {r.varint()}"))
             elif name == "disconnect":
                 happened.append((name, h[:40]))

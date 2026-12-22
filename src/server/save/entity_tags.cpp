@@ -26,6 +26,7 @@
 #include "server/save/tag_values.hpp"
 #include "text/component.hpp"
 
+#include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -38,6 +39,15 @@ namespace entity_type = proto::gen::entity_type;
 namespace mobs = proto::gen::mobs;
 namespace cold = entity::cold;
 namespace equip = item::equip;
+
+// BuiltInRegistries.SOUND_EVENT.byNameCodec(): the event of a name - a server's memory of what a crossbow's arrow sounds
+// like, or a command's; ARROW_HIT for a name that is none ("orElse(getDefaultHitGroundSoundEvent())").
+u32 sound_event_id(std::string name) {
+    if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
+    const auto& names = proto::gen::static_registry::kSoundEventNames;
+    const auto it = std::find(std::begin(names), std::end(names), name);
+    return it == std::end(names) ? u32{proto::gen::sound::kEntityArrowHit} : static_cast<u32>(it - std::begin(names));
+}
 
 // BlockState.CODEC (26.3: "Codec.either(BLOCK.byNameCodec(), FULL_CODEC)"): the block's name alone - its default
 // state -, or {id, properties} (StateHolder.codec: a dispatch on "id", then lenientOptionalFieldOf("properties") - a
@@ -508,15 +518,30 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             if (const nbt::Tag power = tag.get("acceleration_power"); power.numeric() && std::isfinite(power.as_double()))
                 c.power = power.as_double();
         // ThrowableItemProjectile: "Item" - AbstractArrow: "item", the stack it is picked up as.
-        if (const nbt::Tag stack = tag.get(arrow_kind(kind) ? "item" : "Item"); stack && has_item(kind)) {
+        // FireworkRocketEntity: "FireworksItem", all of it.
+        if (const nbt::Tag stack = tag.get(kind == kShotRocket ? "FireworksItem"
+                                           : arrow_kind(kind)  ? "item"
+                                                               : "Item");
+            stack && has_item(kind)) {
             const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
             if (r == item::Verdict::kUnsupported) {
                 why = "Items with components this server does not read";
                 return false;
             }
         }
+        if (kind == kShotRocket) {
+            // FireworkRocketEntity.readAdditionalSaveData. (Whom it is attached to is not kept.)
+            out.rocket_life = number(tag, "Life", 0), out.rocket_lifetime = number(tag, "LifeTime", 0);
+            out.rocket_at_angle = flag(tag, "ShotAtAngle");
+        }
         if (arrow_kind(kind)) {
-            // AbstractArrow.readAdditionalSaveData. (Its SoundEvent is ARROW_HIT's for every arrow a bow shoots.)
+            // AbstractArrow.readAdditionalSaveData. ("getByteOr("PierceLevel", 0)"; "SoundEvent" by its name: ARROW_HIT, where
+            // that is none.)
+            out.arrow_pierce = static_cast<i8>(byte_or(tag, "PierceLevel", 0));
+            if (const nbt::Tag sound = tag.get("SoundEvent"); sound.type == nbt::kString) {
+                const u32 id = sound_event_id(nbt::to_utf8(sound.str()));
+                if (id != proto::gen::sound::kEntityArrowHit) out.arrow_sound = id;
+            }
             out.arrow_life = static_cast<i16>(number(tag, "life", 0));
             out.arrow_shake = number(tag, "shake", 0) & 255;
             out.arrow_in_ground = flag(tag, "inGround");
@@ -528,10 +553,6 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.arrow_pickup = pickup.numeric() ? static_cast<i8>(pickup.as_int()) : 0;
             if (out.arrow_pickup < kPickupDisallowed || out.arrow_pickup > kPickupCreativeOnly)
                 out.arrow_pickup = kPickupDisallowed;
-            if (byte_or(tag, "PierceLevel", 0) > 0) {  // (what goes through one and hits the next: a crossbow's)
-                why = "Arrows that pierce";
-                return false;
-            }
             if (const nbt::Tag weapon = tag.get("weapon")) {
                 const item::Verdict r = item::stack_from_nbt(weapon, out.arrow_weapon, true);
                 if (r == item::Verdict::kUnsupported) {
@@ -757,7 +778,8 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
     if (!has_item(s.kind)) return;
     if (!arrow_kind(s.kind)) {
         // "setItem(input.read("Item", ItemStack.CODEC).orElseGet(() -> new ItemStack(getDefaultItem())))"
-        if (!t.item.empty()) ents_.set_thrown_item(row, t.item.with_count(1));
+        if (!t.item.empty()) ents_.set_thrown_item(row, s.kind == kShotRocket ? t.item : t.item.with_count(1));
+        shot_told(slot, t);
         t.item = {};
         return;
     }
@@ -765,12 +787,43 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
     t.item = {};
     s.weapon = std::move(t.arrow_weapon);
     s.pickup = static_cast<u8>(t.arrow_pickup);
-    s.base_damage = t.arrow_damage, s.glow = t.arrow_duration;
+    s.base_damage = t.arrow_damage;
+    shot_told(slot, t);
     s.arrow.life = t.arrow_life, s.arrow.shake = static_cast<u8>(t.arrow_shake);
     s.arrow.in_ground = t.arrow_in_ground;
     s.arrow.has_last_state = t.arrow_has_block, s.arrow.last_state = t.arrow_block;
     ents_.set_arrow_flag(row, entity::shot::kInGround, t.arrow_in_ground);
     ents_.set_arrow_flag(row, entity::shot::kCritical, t.arrow_crit);
+}
+
+// What of a projectile no record of it has a place for, and a chunk keeps as a tag (write_shot_told): how many an arrow goes
+// through, what is heard where it hits, how long what a spectral one hurt glows; how long a rocket has flown and will.
+void Game::shot_told(u32 slot, const EntityTag& t) {
+    Shot& s = shots_[slot];
+    s.glow = t.arrow_duration;
+    if (s.kind == kShotRocket) {
+        s.life = t.rocket_life, s.lifetime = t.rocket_lifetime;
+        ents_.set_arrow_flag(ents_.by_slot(slot), entity::shot::kAtAngle, t.rocket_at_angle);
+    }
+    if (!arrow_kind(s.kind)) return;
+    s.sound = t.arrow_sound;
+    ents_.set_arrow_pierce(ents_.by_slot(slot), t.arrow_pierce);
+}
+bool Game::shot_tells(u32 slot) const {
+    const Shot& s = shots_[slot];
+    return s.glow != kSpectralDuration || s.sound != kNone || s.kind == kShotRocket ||
+           (arrow_kind(s.kind) && ents_.arrow_pierce(ents_.by_slot(slot)) != 0);
+}
+void Game::write_shot_told(u32 slot, nbt::Writer& w) const {
+    const Shot& s = shots_[slot];
+    if (s.glow != kSpectralDuration) w.put_int("Duration", s.glow);
+    if (s.kind == kShotRocket) {
+        w.put_int("Life", s.life), w.put_int("LifeTime", s.lifetime);
+        if (ents_.shot_flags[ents_.by_slot(slot)] & entity::shot::kAtAngle) w.put_byte("ShotAtAngle", 1);
+    }
+    if (!arrow_kind(s.kind)) return;
+    if (const i32 pierces = ents_.arrow_pierce(ents_.by_slot(slot))) w.put_byte("PierceLevel", static_cast<i8>(pierces));
+    if (s.sound != kNone) w.put_string("SoundEvent", proto::gen::static_registry::kSoundEventNames[s.sound]);
 }
 
 // SummonCommand.createEntity with a tag: the entity `tag` describes, at this place, looking along
@@ -921,8 +974,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_zombie_body_tag(row, w, false);
     write_villager_tag(row, w);
     write_hurt_by(row, w);
-    if (const u32 slot = ents_.slot[row]; is_shot(slot) && shots_[slot].glow != kSpectralDuration)
-        w.put_int("Duration", shots_[slot].glow);
+    if (const u32 slot = ents_.slot[row]; is_shot(slot)) write_shot_told(slot, w);
     if (const u32 slot = ents_.slot[row]; is_cloud(slot)) {
         write_cloud_tag(slot, w);
         // (The flag of a record is not believed of a cloud: one that was kept before any had a tick had it because nothing moved

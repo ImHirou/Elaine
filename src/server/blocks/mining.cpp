@@ -375,9 +375,15 @@ void Game::wear(u32 row, u32 slot, i32 amount) {
     if (amount == 0) return;
     // applyDamage(getDamageValue() + amount): setDamageValue clamps to 0 .. MAX_DAMAGE - which a stack's own may be any -;
     // isBroken at the end of it.
-    const i32 most = item::max_damage(stack);
-    const i32 now = std::clamp(java_add(item::damage_value(stack), amount), 0, most);
-    if (now >= most) {
+    wear_to(row, slot, std::clamp(java_add(item::damage_value(stack), amount), 0, item::max_damage(stack)));
+}
+
+// ItemStack.applyDamage, of the same stack: it is as worn as `now` says, and at its end it is gone.
+void Game::wear_to(u32 row, u32 slot, i32 now) {
+    const bool player = row < players_.size();
+    ItemStack& stack = const_cast<ItemStack&>(equipment(row, slot));  // (as above)
+    if (stack.empty()) return;
+    if (now >= item::max_damage(stack)) {
         // The stack is one less (of one: nothing), and LivingEntity.onEquippedItemBroken tells
         // everyone who sees the entity, and a player itself: the crack, and the pieces flying -
         // an event a slot (entityEventForEquipmentBreak).

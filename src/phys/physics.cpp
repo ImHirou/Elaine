@@ -163,7 +163,10 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
     double height[2] = {0, 0};
     bool any = false;
     b.eyes_in_water = false;
-    if (UNLIKELY(w.wet)) {
+    // (What stands nowhere is in no fluid: the cells of a box that is no number, or further off than cells are counted, would be
+    // all there are - the floor of a NaN is INT_MIN, and one less than its ceiling INT_MAX. Vanilla's are none.)
+    const auto somewhere = [](double v) { return std::fabs(v) < 1.0E9; };
+    if (UNLIKELY(w.wet) && LIKELY(somewhere(m.pos[0]) && somewhere(m.pos[1]) && somewhere(m.pos[2]))) {
         const Aabb whole = box_of(k, m.pos);
         const Aabb box = world::inflated(whole, -0.001, -0.001, -0.001);  // Entity.getFluidInteractionBox
         const i32 x0 = floor_i(box.min[0]), y0 = floor_i(box.min[1]), z0 = floor_i(box.min[2]);
@@ -1345,11 +1348,90 @@ void shoot_from_rotation(Motion& m, float rot[2], float x_rot, float y_rot, floa
     m.vel[2] = m.vel[2] + known[2];
 }
 
-void deflect_reverse(Motion& m, float rot[2], double power, float drawn) {
+namespace {
+
+// Entity.calculateViewVector, and Vec3.toVector3f of it.
+void view_of(float x_rot, float y_rot, float out[3]) {
+    const double x = static_cast<double>(x_rot * 0.017453292f), y = static_cast<double>(-y_rot * 0.017453292f);
+    const float y_cos = mth_cos(y), y_sin = mth_sin(y), x_cos = mth_cos(x), x_sin = mth_sin(x);
+    out[0] = y_sin * x_cos, out[1] = -x_sin, out[2] = y_cos * x_cos;
+}
+
+// org.joml.Math.cosFromSin(sin, angle), of doubles and of floats: the root, and its sign by where the angle is.
+template <class T>
+T cos_from_sin(T sin, T angle, T half_pi, T pi, T two_pi) {
+    const T root = std::sqrt(T{1} - sin * sin), a = angle + half_pi;
+    T b = a - std::trunc(a / two_pi) * two_pi;
+    if (b < T{0}) b = two_pi + b;
+    return b >= pi ? -root : root;
+}
+
+// Vector3f.rotateAxis(angle, x, y, z), as rotateAxisInternal has it. (About an axis of the world, which is a case of its own
+// there, that is the same turn but for the last bit.)
+void rotate_axis(float v[3], float angle, const float axis[3]) {
+    const float half = angle * 0.5f;
+    const float sin = static_cast<float>(std::sin(static_cast<double>(half)));
+    const float qx = axis[0] * sin, qy = axis[1] * sin, qz = axis[2] * sin;
+    const float qw = cos_from_sin(sin, half, 1.5707964f, 3.1415927f, 6.2831855f);
+    const float w2 = qw * qw, x2 = qx * qx, y2 = qy * qy, z2 = qz * qz, zw = qz * qw, xy = qx * qy, xz = qx * qz, yw = qy * qw,
+                yz = qy * qz, xw = qx * qw;
+    const float x = v[0], y = v[1], z = v[2];
+    v[0] = (w2 + x2 - z2 - y2) * x + (-zw + xy - zw + xy) * y + (yw + xz + xz + yw) * z;
+    v[1] = (xy + zw + zw + xy) * x + (y2 - z2 + w2 - x2) * y + (yz + yz - xw - xw) * z;
+    v[2] = (xz - yw + xz - yw) * x + (yz + yz + xw + xw) * y + (z2 - y2 - x2 + w2) * z;
+}
+
+}  // namespace
+
+void crossbow_way(float x_rot, float y_rot, float angle, float way[3]) {
+    float view[3], up[3];
+    view_of(x_rot, y_rot, view);
+    view_of(x_rot - 90.0f, y_rot, up);  // Entity.calculateUpVector
+    // "new Quaternionf().setAngleAxis((double) (angle * 0.017453292f), up.x, up.y, up.z)"
+    const double half = static_cast<double>(angle * 0.017453292f) * 0.5, sin = std::sin(half);
+    const double cos = cos_from_sin(sin, half, 1.5707963267948966, 3.141592653589793, 6.283185307179586);
+    const float x = static_cast<float>(static_cast<double>(up[0]) * sin),
+                y = static_cast<float>(static_cast<double>(up[1]) * sin),
+                z = static_cast<float>(static_cast<double>(up[2]) * sin), w = static_cast<float>(cos);
+    // "viewVec.toVector3f().rotate(upQuaternion)": Quaternionf.transform, whose fma is a product and a sum (joml.useMathFma:
+    // off).
+    const float xx = x * x, yy = y * y, zz = z * z, ww = w * w, xy = x * y, xz = x * z, yz = y * z, xw = x * w, zw = z * w,
+                yw = y * w;
+    const float k = 1.0f / (xx + yy + zz + ww);
+    way[0] = (xx - yy - zz + ww) * k * view[0] + (2.0f * (xy - zw) * k * view[1] + 2.0f * (xz + yw) * k * view[2]);
+    way[1] = 2.0f * (xy + zw) * k * view[0] + ((yy - xx - zz + ww) * k * view[1] + 2.0f * (yz - xw) * k * view[2]);
+    way[2] = 2.0f * (xz - yw) * k * view[0] + (2.0f * (yz + xw) * k * view[1] + (zz - xx - yy + ww) * k * view[2]);
+}
+
+void crossbow_way_to(const double to[3], float x_rot, float y_rot, float angle, float way[3]) {
+    const auto cross = [](const float a[3], const float b[3], float out[3]) {
+        const float x = a[1] * b[2] + -a[2] * b[1], y = a[2] * b[0] + -a[0] * b[2], z = a[0] * b[1] + -a[1] * b[0];
+        out[0] = x, out[1] = y, out[2] = z;
+    };
+    float v[3] = {static_cast<float>(to[0]), static_cast<float>(to[1]), static_cast<float>(to[2])};
+    const float scale =
+        1.0f /
+        static_cast<float>(std::sqrt(static_cast<double>(v[0] * v[0] + (v[1] * v[1] + v[2] * v[2]))));  // Vector3f.normalize
+    for (float& c : v) c = c * scale;
+    static constexpr float kUp[3] = {0, 1, 0};
+    float right[3], up[3] = {v[0], v[1], v[2]};
+    cross(v, kUp, right);
+    if (!(static_cast<double>(right[0] * right[0] + (right[1] * right[1] + right[2] * right[2])) > 1.0E-7)) {
+        float own[3];
+        view_of(x_rot - 90.0f, y_rot, own);
+        cross(v, own, right);
+    }
+    rotate_axis(up, 1.5707964f, right);
+    for (u32 a = 0; a < 3; ++a) way[a] = v[a];
+    rotate_axis(way, angle * 0.017453292f, up);
+}
+
+float deflect_reverse(Motion& m, float rot[2], double power, float drawn) {
     const float rotation = 170.0f + drawn * 20.0f;
     const double scale = -power * 0.5;
     m.vel[0] = m.vel[0] * scale, m.vel[1] = m.vel[1] * scale, m.vel[2] = m.vel[2] * scale;
     if (std::isfinite(rot[0] + rotation)) rot[0] = rot[0] + rotation;
+    return rotation;
 }
 
 void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f) {
@@ -1381,10 +1463,44 @@ void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f) {
 
 void throwable_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]) {
     m.pos[0] = at[0], m.pos[1] = at[1], m.pos[2] = at[2];
-    // updateRotation: from where it was turned as the tick began (xRotO, yRotO) - which is where it is turned still.
-    const float pitch = lerp_rotation(rot[1], pitch_of(m.vel)), yaw = lerp_rotation(rot[0], yaw_of(m.vel));
-    set_rot(rot, yaw, pitch);
+    turn_along(m.vel, rot);  // (from where it was turned as the tick began - xRotO, yRotO -: which is where it is turned still)
     apply_effects_from_blocks(w, k, m, b, from);
+}
+
+void turn_along(const double vel[3], float rot[2]) {
+    const float pitch = lerp_rotation(rot[1], pitch_of(vel)), yaw = lerp_rotation(rot[0], yaw_of(vel));
+    set_rot(rot, yaw, pitch);
+}
+
+void rocket_begin(World& w, Motion& m, Body& b, bool straight, Flight& f) {
+    if (!straight) {
+        // "setDeltaMovement(getDeltaMovement().multiply(horizontalAcceleration, 1.0, horizontalAcceleration).add(0.0, 0.04,
+        // 0.0))"
+        const double faster = b.horizontal_collision ? 1.0 : 1.15;
+        m.vel[0] = m.vel[0] * faster + 0.0, m.vel[1] = m.vel[1] * 1.0 + 0.04, m.vel[2] = m.vel[2] * faster + 0.0;
+    }
+    rocket_look(w, m, f);
+}
+
+void rocket_look(World& w, const Motion& m, Flight& f) {
+    look_around(w, kRocket, m);
+    look_along(w, m, m.vel, f);
+}
+
+void rocket_move(World& w, Motion& m, Body& b, const double old_pos[3]) {
+    const double movement[3] = {m.vel[0], m.vel[1], m.vel[2]};
+    move(w, kRocket, m, b, movement[0], movement[1], movement[2]);
+    apply_effects_from_blocks(w, kRocket, m, b, old_pos);
+    for (u32 a = 0; a < 3; ++a) m.vel[a] = movement[a];  // "setDeltaMovement(movement)"
+}
+
+Fate rocket_tick(World& w, Motion& m, Body& b, bool straight, float rot[2], Flight& f) {
+    const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    if (shot_base_tick(w, kRocket, m, b) == Fate::kGone) return Fate::kGone;
+    rocket_begin(w, m, b, straight, f);
+    rocket_move(w, m, b, old_pos);
+    turn_along(m.vel, rot);
+    return Fate::kStays;
 }
 
 Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b) { return base_tick(w, k, m, b); }
@@ -1882,7 +1998,8 @@ namespace {
 
 // LivingEntity.travelFallFlying, of one that looks that way: what it falls by takes it ahead, the more so the flatter it lies,
 // and up where it looks up (updateFallFlyingMovement); no ground slows it. (Math.cos is the C library's here: its last bit.)
-void travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, float pitch) {
+// Returns what a wall in its way hurts by (handleFallFlyingCollisions): nought or less for nothing.
+float travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, float pitch) {
     const float lean = pitch * 0.017453292f, turn = -yaw * 0.017453292f;  // getLookAngle: Entity.calculateViewVector
     const float y_cos = mth_cos(static_cast<double>(turn)), y_sin = mth_sin(static_cast<double>(turn));
     const float x_cos = mth_cos(static_cast<double>(lean));
@@ -1903,6 +2020,8 @@ void travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, 
     m.vel[0] = x * 0.9900000095367432, m.vel[1] = y * 0.9800000190734863, m.vel[2] = z * 0.9900000095367432;
     look_around(w, k, m);  // (it may go faster than it came)
     move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+    if (LIKELY(!b.horizontal_collision)) return 0.0f;
+    return static_cast<float>((goes - std::sqrt(m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2])) * 10.0 - 3.0);
 }
 
 // LivingEntity.aiStep of a ServerPlayer, from the velocity it cuts off down to travel(Vec3.ZERO) - Player.travel - and
@@ -1910,6 +2029,7 @@ void travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, 
 // velocity, the ground and the way that counts stay as the travel made them.
 void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, float yaw, float pitch) {
     for (u32 a = 0; a < 3; ++a) own.at[a] = m.pos[a];
+    own.wall = 0.0f;
     // "if (is(EntityTypes.PLAYER)) { if (movement.horizontalDistanceSqr() < 9.0E-6) { dx = 0.0; dz = 0.0; } }"
     if (m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2] < 9.0e-6) m.vel[0] = m.vel[2] = 0;
     if (std::fabs(m.vel[1]) < 0.003) m.vel[1] = 0;
@@ -1962,7 +2082,7 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
             how.movement_efficiency = 1.0;                   // Player.getBlockSpeedFactor: no block slows who flies or glides
         if (k.flies) t.in_water = false, t.lava_height = 0;  // isAffectedByFluids: "!abilities.flying"
         if (own.glides && !fluid && !b.climbs) {
-            travel_fall_flying(w, how, moved, t, yaw, pitch);
+            own.wall = travel_fall_flying(w, how, moved, t, yaw, pitch);
         } else {
             look_around(w, how, moved);
             travel_alone(w, how, moved, t, nullptr, 0.0f);

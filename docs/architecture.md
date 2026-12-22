@@ -968,7 +968,7 @@ a block entity shows, what a client's packets have others told:
 | where | the bound | what happens beyond it |
 |---|---|---|
 | reading what a client sends | 4 MiB of stacks with components, or of the pages it writes into a book, in a burst, 64 KiB forgiven a tick (`Game::admit_heavy`) | the stack is refused unread, its slot sent back - as for a component that is not read |
-| copying it into what it is used for: a block entity, a mob, what is thrown and the cloud it leaves, what a grid, an anvil or a station makes of it, a bundle that is clicked | 16 MiB of components at once, 128 KiB forgiven a tick (`Game::admit_copy`; what a menu makes is counted where it does, and for an eighth: `Menu::works`). Every stack that is read of a bundle counts as 128 bytes more (`item::stacks_read`: a stone in one is four, and takes as long as a hundred that are copied) | the use does nothing, and its client is sent its menu |
+| copying it into what it is used for: a block entity, a mob, what is thrown and the cloud it leaves, what a grid, an anvil or a station makes of it, a bundle that is clicked, what a bow or a crossbow shoots (once for each arrow) and is loaded with | 16 MiB of components at once, 128 KiB forgiven a tick (`Game::admit_copy`; what a menu makes is counted where it does, and for an eighth: `Menu::works`). Every stack that is read of a bundle counts as 128 bytes more (`item::stacks_read`: a stone in one is four, and takes as long as a hundred that are copied) | the use does nothing, and its client is sent its menu |
 | reading a bundle for a click, or for a hand that shakes it | 1 024 stacks, those that lie in them among them (`item::kMostStacksRead`; one that was filled by hand has 115 at the most) | it is shut: nothing goes in - as in vanilla, it is too heavy - and nothing comes out |
 | telling a client of its own menus | 16 MiB at once, 128 KiB forgiven a tick (`Game::menu_in_time`) | what changed is told later, as it is then |
 | what a player comes to carry | 8 MiB, by creative slots, `/give` and picking up (`Game::may_carry`) | refused; an item stays on the ground |
@@ -2847,6 +2847,9 @@ the formulas of those. The velocity is the entity table's, as anybody's is, and 
   for it where it may not too, though nothing has changed here. The others see it lie in the air (`Game::update_pose`: it is
   0.6 high then, to a blow and to a ceiling as well) and are told its velocity with every update of it (`Tracker::send_changes`):
   by that a client draws where it leans to and how wide its wings are. The sound of it is its own client's;
+- what it glides with wears by a point every twentieth tick (`OwnWay::glided`: `LivingEntity.fallFlyTicks`), and what stops that
+  travel hurts by how much of its speed it took (`OwnWay::wall`: `handleFallFlyingCollisions`) - of the travel here and not of
+  its client's way, as in vanilla: a rocket it holds on to adds to this very velocity (`server/entities/fireworks.cpp`);
 - no axis of it goes faster than 63 blocks a tick, and what is no number is nought
   (`phys::kFastest`): a client can heap up jumps between two ticks, and a way is paid for by the block.
 
@@ -2873,8 +2876,7 @@ that a block which is there for it alone goes. (Whoever lands says so in a packe
 falls by itself, need not have come down by then: now and then that is sent to a player who stands on the
 ground it sees, as on a vanilla server.)
 
-Left out: what one that glides runs into (`fly_into_wall`), what its wings wear, and what a rocket does for
-it; a teleport told again to a client that has not answered it for twenty ticks (`updateAwaitingTeleport`);
+Left out: a teleport told again to a client that has not answered it for twenty ticks (`updateAwaitingTeleport`);
 the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel had taken it,
 which is from where its client has it here.
 

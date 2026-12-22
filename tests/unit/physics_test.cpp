@@ -105,6 +105,9 @@ constexpr unsigned char kOrbVectors[] = {
 constexpr unsigned char kShotVectors[] = {
 #embed "data/physics_shots.bin"
 };
+constexpr unsigned char kRocketVectors[] = {
+#embed "data/physics_rockets.bin"
+};
 
 struct State {
     double pos[3], vel[3], fall;
@@ -318,6 +321,7 @@ phys::Kind kind_of(const Scenario& s) {
                 case entity_type::kSplashPotion:
                 case entity_type::kLingeringPotion: return phys::kPotion;
                 case entity_type::kExperienceBottle: return phys::kExperienceBottle;
+                case entity_type::kFireworkRocket: return phys::kRocket;
                 default: return phys::kThrown;
             }
         case Kind::kArmorStand:
@@ -489,7 +493,11 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                 case Kind::kShot: {
                     // Game::tick_shot with nobody about. What is thrown is gone where it hits (Snowball.onHit; a
                     // pearl nobody threw) - Projectile.hitTargetOrDeflectSelf: a block that is air by now is no hit.
-                    if (l.kind.width == phys::kArrow.width) {  // (a potion falls as fast as an arrow)
+                    if (l.sc->type == entity_type::kFireworkRocket) {
+                        // (Game::tick_rocket, of one with no star in it: what it hits it goes along.)
+                        phys::Flight f;
+                        fate = phys::rocket_tick(world, l.m, l.b, l.sc->name.starts_with("rocket_shot_"), l.rot, f);
+                    } else if (l.kind.width == phys::kArrow.width) {  // (a potion falls as fast as an arrow)
                         fate = phys::arrow_tick(world, l.m, l.b, l.arrow, l.rot, any_random, nullptr);
                     } else {
                         phys::Flight f;
@@ -1055,6 +1063,29 @@ TEST(Physics, ReplaysTheShotsAVanillaServerRecorded) {
     std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
 }
 
+// Firework rockets (physics_probe.py: the scenarios named rocket_): up by themselves and shot at an angle, at walls and along
+// the ground, through a cobweb, water, lava and columns of bubbles - which leave each as fast as it was.
+TEST(Physics, ReplaysTheRocketsAVanillaServerRecorded) {
+    Ticking ticking;
+    const std::vector<Scenario> scenarios = load_vectors(ticking, kRocketVectors);
+    ASSERT_GE(scenarios.size(), 30u);
+    std::vector<std::string> diffs;
+    replay(scenarios, ticking, diffs);
+    u32 states = 0, failed = 0, grounded = 0;
+    for (usize i = 0; i < scenarios.size(); ++i) {
+        EXPECT_EQ(scenarios[i].type, entity_type::kFireworkRocket) << scenarios[i].name;
+        for (const Entity& e : scenarios[i].entities) {
+            states += static_cast<u32>(e.states.size());
+            for (const State& s : e.states) grounded += s.on_ground;
+        }
+        if (diffs[i].empty()) continue;
+        ++failed;
+        ADD_FAILURE() << scenarios[i].name << ": " << diffs[i];
+    }
+    EXPECT_GE(grounded, 40u) << "hardly any rocket went along the ground: the recording is of something else";
+    std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+}
+
 // Projectile.shoot and shootFromRotation, where what is drawn cancels out (each axis is off by the first of its two
 // draws less the second): the direction made a unit, times the power; turned the way it flies; and what its
 // thrower moves by added - its fall only where it does not stand.
@@ -1101,6 +1132,45 @@ TEST(Physics, AShotGoesTheWayItIsThrown) {
     EXPECT_EQ(phys::clamp_pitch(100.0f), 90.0f);
     EXPECT_EQ(phys::clamp_pitch(-450.0f), -90.0f);
     EXPECT_EQ(phys::clamp_pitch(370.0f), 10.0f);
+}
+
+// CrossbowItem.shootProjectile: the way its holder looks, turned about what is up to it - to the left first, by a positive
+// angle -, whichever way that is; and a mob's (getProjectileShotVector), the way to its target.
+TEST(Physics, ACrossbowsWayIsTurnedAboutWhatIsUpToIt) {
+    float way[3];
+    phys::crossbow_way(0.0f, -90.0f, 0.0f, way);  // straight ahead: east
+    EXPECT_NEAR(way[0], 1.0f, 1e-3f);
+    EXPECT_NEAR(way[1], 0.0f, 1e-3f);
+    EXPECT_NEAR(way[2], 0.0f, 1e-3f);
+    phys::crossbow_way(0.0f, -90.0f, 10.0f, way);  // ten degrees to the left of east is north of it
+    EXPECT_NEAR(way[0], 0.98481f, 1e-3f);
+    EXPECT_NEAR(way[1], 0.0f, 1e-3f);
+    EXPECT_NEAR(way[2], -0.17365f, 1e-3f);
+    // Whoever looks up or down has them side by side all the same: as far from ahead as the angle says, and as steep but for
+    // that.
+    const float turn = 0.017453292f;
+    for (const float pitch : {-89.0f, -45.0f, 0.0f, 30.0f, 90.0f}) {
+        for (const float yaw : {-170.0f, 0.0f, 33.0f}) {
+            float ahead[3], up[3];
+            phys::crossbow_way(pitch, yaw, 0.0f, ahead);
+            phys::crossbow_way(pitch - 90.0f, yaw, 0.0f, up);
+            for (const float angle : {-10.0f, 10.0f, 200.0f}) {
+                phys::crossbow_way(pitch, yaw, angle, way);
+                EXPECT_NEAR(way[0] * ahead[0] + way[1] * ahead[1] + way[2] * ahead[2], std::cos(angle * turn), 2e-3f)
+                    << pitch << ' ' << yaw;
+                EXPECT_NEAR(way[0] * up[0] + way[1] * up[1] + way[2] * up[2], 0.0f, 2e-3f) << pitch << ' ' << yaw << ' ' << angle;
+            }
+        }
+    }
+    const double to[3] = {6.0, 0.0, 0.0}, above[3] = {0.0, 5.0, 0.0};
+    phys::crossbow_way_to(to, 0.0f, 0.0f, 0.0f, way);
+    EXPECT_NEAR(way[0], 1.0f, 1e-6f);
+    phys::crossbow_way_to(to, 0.0f, 0.0f, 10.0f, way);
+    EXPECT_NEAR(way[0], 0.98481f, 1e-5f);
+    EXPECT_NEAR(way[1], 0.0f, 1e-5f);
+    EXPECT_NEAR(std::fabs(way[2]), 0.17365f, 1e-5f);
+    phys::crossbow_way_to(above, -90.0f, 0.0f, 10.0f, way);  // (straight up, where it looks: about what is up to it then)
+    EXPECT_NEAR(way[1], 0.98481f, 1e-3f);
 }
 
 // ...and the same with what may rest resting: nothing in a column of bubbles is skipped that would have moved.
@@ -1885,6 +1955,32 @@ TEST(Physics, ABodyOfAnotherSizeHasItsOwnEyesAndShallows) {
     EXPECT_EQ(chick.height, hen.height);
     EXPECT_EQ(chick.eye_height, hen.eye_height);
     EXPECT_EQ(chick.jump_threshold, hen.jump_threshold);
+}
+
+TEST(Physics, WhatIsNowhereIsInNoFluid) {
+    // Entity.updateFluidInteraction asks the cells its box is in - of a box that is no number, or of which one end is as far
+    // off as cells are counted, every cell there would be. (A click's place in its block may be a NaN: Game::use_rocket_on.)
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    dim.set_block(8, -60, 8, state_of("minecraft:water"));
+    dim.update_light();
+    dim.end_tick();
+    phys::Scratch scratch;
+    const auto wet_at = [&](double x, double y, double z) {
+        phys::World world{dim, scratch};
+        phys::Motion m{{x, y, z}, {0, 0, 0}};
+        phys::Body b;
+        EXPECT_EQ(phys::shot_base_tick(world, phys::kRocket, m, b), phys::Fate::kStays);
+        return b.in_water;
+    };
+    EXPECT_TRUE(wet_at(8.5, -60.0, 8.5));
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    for (const double none : {nan, -inf, inf, -3.0e9, 3.0e9}) {
+        EXPECT_FALSE(wet_at(none, -60.0, 8.5)) << none;
+        EXPECT_FALSE(wet_at(8.5, -60.0, none)) << none;
+    }
+    EXPECT_FALSE(wet_at(8.5, nan, 8.5));
 }
 
 TEST(Physics, AChickIsLiftedByWaterItsMotherStandsIn) {

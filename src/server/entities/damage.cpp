@@ -482,9 +482,11 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
             // dealDefaultKnockback: away from where it came from - a place, or what hit
             double xd = 0.0, zd = 0.0;
             const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
-            // (What flies throws the way it flew: Projectile.calculateHorizontalHurtKnockbackDirection, turned about - a potion
-            // away from where it broke: AbstractThrownPotion's.)
-            if (direct != kNone && is_shot(source.direct) && !potion_kind(shots_[source.direct].kind))
+            // (What flies throws the way it flew: Projectile.calculateHorizontalHurtKnockbackDirection, turned about - but a
+            // potion, away from where it broke (AbstractThrownPotion's), and a rocket, away from where it is
+            // (FireworkRocketEntity's).)
+            if (direct != kNone && is_shot(source.direct) && !potion_kind(shots_[source.direct].kind) &&
+                shots_[source.direct].kind != kShotRocket)
                 xd = -ents_.vx[direct], zd = -ents_.vz[direct];
             else if (source.has_position || UNLIKELY(source.direct_gone))
                 xd = source.pos[0] - ents_.x[row], zd = source.pos[2] - ents_.z[row];
@@ -546,6 +548,10 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
     // getItemBlockingWith: "getUseDuration() - useItemRemaining >= blocksAttacks.blockDelayTicks()"
     if (!b || 72000 - p.use.remaining < static_cast<i32>(std::lround(b->block_delay_seconds * 20.0f))) return 0.0f;
     if (b->bypassed_by && source.is(b->bypassed_by)) return 0.0f;
+    // "source.getDirectEntity() instanceof AbstractArrow arrow && arrow.getPierceLevel() > 0": no shield stops that one.
+    if (UNLIKELY(source.direct != entity::kNoEntity && is_shot(source.direct)) && arrow_kind(shots_[source.direct].kind) &&
+        ents_.arrow_pierce(ents_.by_slot(source.direct)) > 0)
+        return 0.0f;
     // DamageSource.getSourcePosition: the place it names, or where what hit is.
     const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
     double angle = 3.1415927410125732;  // (double) (float) Math.PI: from nowhere is from behind
@@ -1472,10 +1478,17 @@ void Game::tick_player_body(u32 pi) {
         kind = player_kind(pi), m = motion_of(pi);
         look(true);
     }
-    phys::Body& body = movers_[slot].body;
-    if (UNLIKELY(p.own.glides)) p.own.wings = has_wings(pi);
+    if (UNLIKELY(p.own.glides)) {
+        p.own.wings = has_wings(pi);
+        // LivingEntity.updateFallFlying: "int checkFallFlyTicks = fallFlyTicks + 1; if (checkFallFlyTicks % 10 == 0) { ... if
+        // (freeFallInterval % 2 == 0) ..." - of one that goes on gliding (canGlide), what it glides with wears.
+        if (UNLIKELY((p.own.glided + 1) % 20 == 0) && p.own.wings && !p.own.on_ground && !kind.flies &&
+            !movers_[slot].body.levitation)
+            wear_wings(pi);
+    }
     {
         phys::World w = phys_world();
+        phys::Body& body = movers_[slot].body;
         if (LIKELY(!uses))
             phys::player_tick(w, kind, m, body, p.own, p.legs, p.leg_count, p.known, ents_.yaw[pi], ents_.pitch[pi]);
         else
@@ -1485,6 +1498,13 @@ void Game::tick_player_body(u32 pi) {
     // (updateFallFlying, and stopFallFlying at something it holds on to: what that ended, its client goes on with until it is
     // told.)
     ents_.set_shared_flag(pi, entity::shared_flag::kFallFlying, p.own.glides);
+    p.own.glided =
+        UNLIKELY(p.own.glides) ? p.own.glided + 1 : 0;  // LivingEntity.tick: "if (isFallFlying()) ++fallFlyTicks; else = 0"
+    if (UNLIKELY(p.own.wall > 0.0f)) {
+        fly_into_wall(pi, p.own.wall);
+        if (UNLIKELY(ents_.flags[pi] & flag::kGone)) return;
+    }
+    phys::Body& body = movers_[slot].body;
     p.leg_count = 0;
     p.heard = 0;
     // LivingEntity.aiStep: "if (hasEffect(SLOW_FALLING) || hasEffect(LEVITATION)) resetFallDistance()".

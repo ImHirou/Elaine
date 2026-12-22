@@ -408,6 +408,7 @@ add_library(core STATIC
   src/item/tool.cpp
   src/item/food.cpp
   src/item/combat.cpp
+  src/item/ammo.cpp
   src/entity/attributes.cpp
   src/entity/effects.cpp
   src/server/entities/attributes.cpp
@@ -415,8 +416,10 @@ add_library(core STATIC
   src/server/entities/combat.cpp
   src/server/blocks/mining.cpp
   src/server/items/eating.cpp
+  src/server/items/ranged_weapons.cpp
   src/server/entities/experience.cpp
   src/server/entities/projectiles.cpp
+  src/server/entities/fireworks.cpp
   src/server/mobs/ageable.cpp
   src/server/entities/effects.cpp
   src/server/items/loot.cpp

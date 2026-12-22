@@ -2059,6 +2059,47 @@ TEST(Tracker, AnArrowIsNotWhatItIsPickedUpAs) {
     }
 }
 
+// AbstractArrow.PIERCE_LEVEL: whoever comes to see an arrow is told how many it goes through, if that is any, and whoever sees it
+// that it goes through no more (Tracker::put_data; a byte, and what a tag says of it may be less than nought).
+TEST(Tracker, AnArrowSaysHowManyItGoesThrough) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10);
+    w.ticks(2);
+    const u32 plain = w.add(et::kArrow, 2, 64, 2), piercing = w.add(et::kArrow, 2, 64, 3);
+    w.store.set_arrow_pierce(piercing, 4);
+    EXPECT_EQ(w.store.arrow_pierce(piercing), 4);
+    w.tick();
+    EXPECT_EQ(w.view(a, plain).data.count(ed::abstract_arrow::kPierceLevel), 0u);
+    EXPECT_EQ(w.view(a, piercing).data.at(ed::abstract_arrow::kPierceLevel), 4);
+    w.store.set_arrow_pierce(piercing, 0);
+    w.tick();
+    EXPECT_EQ(w.view(a, piercing).data.at(ed::abstract_arrow::kPierceLevel), 0);
+    w.store.set_arrow_pierce(piercing, -5);
+    EXPECT_EQ(w.store.arrow_pierce(piercing), -5);
+}
+
+// A firework rocket: the stack it is shown as, always (its class's default is another object); whom it is attached to, as the
+// id and one (OPTIONAL_UNSIGNED_INT); whether it was shot at an angle.
+TEST(Tracker, ARocketSaysWhomItPullsAlong) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10);
+    w.ticks(2);
+    const u32 plain = w.add(et::kFireworkRocket, 2, 64, 2), held = w.add(et::kFireworkRocket, 0, 64, 0);
+    for (const u32 e : {plain, held}) w.store.fuse[e] = 0, w.store.set_thrown_item(e, item::ItemStack(it::kFireworkRocket, 3));
+    w.store.set_attached_to(held, static_cast<u32>(w.store.net_id(a)));
+    w.tick();
+    namespace rocket = ed::firework_rocket_entity;
+    EXPECT_EQ(w.view(a, plain).item, (Stack{it::kFireworkRocket, 3}));
+    EXPECT_EQ(w.view(a, plain).data.count(rocket::kAttachedToTarget), 0u);
+    EXPECT_EQ(w.view(a, plain).data.count(rocket::kShotAtAngle), 0u);
+    EXPECT_EQ(w.view(a, held).data.at(rocket::kAttachedToTarget),
+              ed::serializer::kOptionalUnsignedInt * 100.0 + w.store.net_id(a));
+    w.store.set_arrow_flag(plain, entity::shot::kAtAngle, true);
+    w.tick();
+    EXPECT_EQ(w.view(a, plain).data.at(rocket::kShotAtAngle), 1.0);
+    EXPECT_EQ(w.view(a, held).data.count(rocket::kShotAtAngle), 0u);
+}
+
 TEST(Tracker, ItemEntitiesCarryTheirStack) {
     World w;
     const u32 a = w.add_player(0, 64, 0, 10);

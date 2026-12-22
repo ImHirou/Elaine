@@ -162,7 +162,7 @@ Left out, and why:
 - who rides, which takes no step (`isPassenger()`, asked by `Entity.move`), a horse's gallop and what else a rider changes:
   nobody rides;
 - what does not live: most of it is `NONE`, a boat and a minecart `EVENTS` (no sound). A firework that goes along the ground is
-  heard in vanilla, and flies nowhere here; what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;
+  heard (`gen_steps.LIFELESS_HEARD`); what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;
 - three questions of `vibrationAndSoundEffectsFromBlock` that no mob moved here answers yes to yet: `isCrouching` (a cat, an
   ocelot, a fox that stalks), `isOnRails`, `isSwimming` (a drowned, a cat that sprints under water). A player's `isCrouching`
   and `isSwimming` are asked (`Kind::crouches`, `Kind::swims`): whoever gives one of those a mind sets them, and whoever moves

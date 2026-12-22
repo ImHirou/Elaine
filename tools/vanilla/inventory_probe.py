@@ -228,6 +228,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
                  {"id": effect_name[0], "amplifier": mc.Byte(2), "duration": 600, "ambient": True, "show_particles": False, "show_icon": True},
                  {"id": effect_name[3], "show_icon": True}]}}),
             ("a rocket", "kFireworkRocket", {"kFireworks": varint(2) + varint(0)}, {"kFireworks": {"flight_duration": mc.Byte(2)}}),
+            ("a crossbow with two arrows in it, one of them nobody's", "kCrossbow", {"kChargedProjectiles": varint(2) + (
+                varint(ITEM["kArrow"]) + varint(1) + varint(0) + varint(0)) + (
+                varint(ITEM["kArrow"]) + varint(1) + varint(1) + varint(0) + varint(C["kIntangibleProjectile"]) + mc.nbt({}))},
+             {"kChargedProjectiles": [{"id": "minecraft:arrow"}, {"id": "minecraft:arrow", "components": {"minecraft:intangible_projectile": {}}}]}),
             ("data of its own", "kStick", {"kCustomData": mc.nbt(data)}, {"kCustomData": data}),
             ("what a tooltip hides", "kStick", {"kTooltipDisplay": b"\x01" + varint(2) + varint(C["kLore"]) + varint(C["kDamage"])},
              {"kTooltipDisplay": {"hide_tooltip": True, "hidden_components": ["minecraft:lore", "minecraft:damage"]}}),

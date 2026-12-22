@@ -160,6 +160,14 @@ inline constexpr Kind kHurting = [] {
     k.bubbles = kBubblesShot;
     return k;
 }();
+// ...FIREWORK_ROCKET (FireworkRocketEntity: it has no gravity, and is the one of them that moves as other entities do -
+// Entity.move, with what stops it and what is heard of it) -
+inline constexpr Kind kRocket = [] {
+    Kind k{0.25f, 0.25f, 0.0f, 0.0, 0.500001f, false};
+    k.bubbles = kBubblesShot;
+    k.steps = true;
+    return k;
+}();
 inline constexpr Kind kDragonFireball = [] {  // DRAGON_FIREBALL: the same, a block wide
     Kind k = kHurting;
     k.width = k.height = 1.0f;
@@ -421,10 +429,13 @@ struct OwnWay {
     // travel - it is somewhere else by the time that is played.
     double heard_at[3] = {0, 0, 0};
     u8 pushes = 0;  // the jumps that have pushed it on since its last travel (kJumpPushes)
-    // (The game's to set.) LivingEntity.isFallFlying, by its client's word: what a glider takes for flying into a wall
-    // (handleFallFlyingCollisions) and what wears of its wings are not here.
+    // (The game's to set.) LivingEntity.isFallFlying, by its client's word.
     bool glides = false;
     bool wings = true;  // (the game's, of who glides) it still wears what it glides with (LivingEntity.canGlideUsing)
+    i32 glided = 0;     // (the game's) LivingEntity.fallFlyTicks: for how many ticks it has
+    // What its last travel ended at, gliding, hurts by (LivingEntity.handleFallFlyingCollisions: "(float) ((moveHorLength -
+    // newMoveHorLength) * 10.0 - 3.0)", where something was in its way): nought or less for nothing. The game's to do.
+    float wall = 0.0f;
 };
 
 // #can_glide_through: a vine, which can be climbed and which who glides does not hold on to (LivingEntity.onClimbable).
@@ -572,9 +583,16 @@ void shoot(Motion& m, float rot[2], double x, double y, double z, float power, f
 // not stand).
 void shoot_from_rotation(Motion& m, float rot[2], float x_rot, float y_rot, float y_offset, float power, float uncertainty,
                          const double drawn[6], const double known[3], bool source_on_ground);
+// The way a crossbow shoots (CrossbowItem.shootProjectile), for `shoot`: the way who holds it looks (`x_rot`, `y_rot`: its
+// getViewVector, which of what lives goes by its head), turned by `angle` degrees about what is up to it - in float, as JOML
+// has it.
+void crossbow_way(float x_rot, float y_rot, float angle, float way[3]);
+// ...of one that shoots at somebody, a mob (getProjectileShotVector): the way `to`, turned about what is up to that way - and,
+// where that is straight up or down, to who shoots.
+void crossbow_way_to(const double to[3], float x_rot, float y_rot, float angle, float way[3]);
 // ProjectileDeflection.REVERSE: back the way it came at half of `power` its speed, turned about by 170 to 190
 // degrees. `drawn`: RandomSource.nextFloat().
-void deflect_reverse(Motion& m, float rot[2], double power, float drawn);
+float deflect_reverse(Motion& m, float rot[2], double power, float drawn);  // the turn: 170 degrees, and up to 20 more
 
 // The way a projectile is about to go: from where it is to where its velocity takes it, or to where a block
 // stops it (BlockGetter.clip: ClipContext.Block.COLLIDER, Fluid.NONE).
@@ -606,6 +624,19 @@ Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], F
 // move and the base tick Projectile.checkLeftOwner is the game's, and after them igniteForSeconds(1) and the hit.
 void hurting_begin(World& w, const Kind& k, Motion& m, Body& b, double power, Flight& f);
 void hurting_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]);
+// FireworkRocketEntity.tick, in the parts the game puts its own between (Game::tick_rocket). Its base tick comes first
+// (shot_base_tick). Then, of one that nobody carries, how fast it is: one that was not shot `straight` goes faster - sideways
+// by three twentieths of what it does, where nothing stopped it, and up by 0.04 -, and the look along its way (`f`).
+void rocket_begin(World& w, Motion& m, Body& b, bool straight, Flight& f);
+// ...the look alone, of one that is carried, from where that has it.
+void rocket_look(World& w, const Motion& m, Flight& f);
+// ...then the move, as anything moves, and the blocks it goes through; as fast as before, whatever stopped it. `old_pos`: where
+// it was as the tick began.
+void rocket_move(World& w, Motion& m, Body& b, const double old_pos[3]);
+// Projectile.updateRotation: turned (yRot, xRot) a fifth of the way to where it goes.
+void turn_along(const double vel[3], float rot[2]);
+// ...and all of it, of a rocket with nobody about: what it hits is in `f`.
+Fate rocket_tick(World& w, Motion& m, Body& b, bool straight, float rot[2], Flight& f);
 
 // What AbstractArrow keeps that its tick reads and writes.
 struct Arrow {

@@ -2105,7 +2105,9 @@ namespace block_flag {
         if kind not in gen_game.DISPENSER_SHOTS:
             continue
         config = behaviour["dispenseConfig"]
-        if set(config) != {"uncertainty", "power"} or behaviour["projectileItem"] != name:
+        event = gen_game.DISPENSER_EVENTS.get(kind)
+        if (config != {"uncertainty": config["uncertainty"], "power": config["power"]} | ({"overrideDispenseEvent": event} if event else {}) or
+                behaviour["projectileItem"] != name):
             die(f"{name}: its DispenseConfig is {config} - server/redstone/dispensers.cpp knows the default's position and event only")
         shots.append((item_ids[name], gen_game.DISPENSER_SHOTS[kind], config["power"], config["uncertainty"], name))
     if {k for _, k, _, _, _ in shots} != set(gen_game.DISPENSER_SHOTS.values()):
@@ -2116,7 +2118,7 @@ namespace block_flag {
                 "// ProjectileDispenseBehavior of what flies here: the item, what it is shot as (server/redstone/dispensers.cpp),\n"
                 "// and its DispenseConfig - power and uncertainty; in id order.\n"
                 "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg, kShootSplashPotion, kShootLingeringPotion,\n"
-                "                       kShootExperienceBottle };\n"
+                "                       kShootExperienceBottle, kShootRocket };\n"
                 "struct Shot {\n    unsigned short item;\n    unsigned char what;\n    float power, uncertainty;\n};\n"
                 f"inline constexpr Shot kShots[{len(shots)}] = {{\n" +
                 "".join(f"    {{{i}, {what}, {cfloat32(power)}, {cfloat32(unc)}}},  // {name.split(':', 1)[1]}\n"
@@ -3307,6 +3309,8 @@ ENTITY_DATA_CLASSES = [
     ("primed_tnt", "net.minecraft.world.entity.item.PrimedTnt", "entity"),
     ("falling_block", "net.minecraft.world.entity.item.FallingBlockEntity", "entity"),
     ("experience_orb", "net.minecraft.world.entity.ExperienceOrb", "entity"),
+    # A firework rocket: the stack it is shown as, whom it is attached to, whether it was shot at an angle.
+    ("firework_rocket_entity", "net.minecraft.world.entity.projectile.FireworkRocketEntity", "entity"),
     ("mob", "net.minecraft.world.entity.Mob", "living_entity"),
     ("ageable_mob", "net.minecraft.world.entity.AgeableMob", "mob"),
     ("armor_stand", "net.minecraft.world.entity.decoration.ArmorStand", "living_entity"),

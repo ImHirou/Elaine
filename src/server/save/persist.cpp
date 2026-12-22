@@ -682,12 +682,12 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         // What a tag said of it, as a tag (write_cold_tag): VarInt n + n bytes, n = 0 for nothing. Whoever lives is asked
         // for all of it, and has nothing to say when nothing was written: what a class keeps behind its mind is known to
         // its own writer, and to no list here that a new one could be left out of. (Of the rest only what is cold, what
-        // burns and a spectral arrow's own duration: an item, an orb and an arrow have their records.)
+        // burns and what a projectile's record has no place for - shot_tells -: an item, an orb and an arrow have their records.)
         base::ByteBuf& told = record_scratch_;
         told.clear();
         const bool living = entity_type::kInfo[type].living;
         if (living || ents_.cold(row) || is_cloud(slot) || fire_of(row) != 0 || type == entity_type::kEndCrystal ||
-            (shot && shots_[slot].glow != kSpectralDuration)) {
+            (shot && shot_tells(slot))) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
             const usize nothing = told.len;
@@ -941,7 +941,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 read_entity_tag(type, doc.root(), tag, why)) {
                 tag.item = {};  // (of the tag only what is cold: the rest has its record)
                 if (ahead != 0) rebase(tag, ahead);
-                if (is_shot(slot)) shots_[slot].glow = tag.arrow_duration;
+                if (is_shot(slot)) shot_told(slot, tag);
                 CloudTag cloud = std::move(tag.cloud);
                 apply_entity_tag(slot, std::move(tag));
                 if (is_cloud(slot)) load_cloud(slot, std::move(cloud));

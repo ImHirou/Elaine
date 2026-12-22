@@ -1573,6 +1573,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         if (fireball_kind(shot.kind)) w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
         if (shot.kind == kShotBullet) {
             write_bullet_tag(slot, w);
+        } else if (shot.kind == kShotRocket) {  // FireworkRocketEntity
+            w.put_int("Life", shot.life);
+            w.put_int("LifeTime", shot.lifetime);
+            stack("FireworksItem", ents_.item[row]);
+            w.put_byte("ShotAtAngle", (ents_.shot_flags[row] & entity::shot::kAtAngle) != 0);
         } else if (!arrow_kind(shot.kind)) {
             if (has_item(shot.kind)) stack("Item", ents_.item[row]);
         } else {
@@ -1583,8 +1588,10 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             w.put_byte("pickup", static_cast<i8>(shot.pickup));
             w.put_double("damage", shot.base_damage);
             w.put_byte("crit", (ents_.shot_flags[row] & entity::shot::kCritical) != 0);
-            w.put_byte("PierceLevel", 0);
-            w.put_string("SoundEvent", "minecraft:entity.arrow.hit");
+            w.put_byte("PierceLevel", static_cast<i8>(ents_.arrow_pierce(row)));
+            w.put_string(
+                "SoundEvent",
+                gen::static_registry::kSoundEventNames[shot.sound == kNone ? u32{gen::sound::kEntityArrowHit} : shot.sound]);
             stack("item", ents_.item[row]);
             if (!shot.weapon.empty()) stack("weapon", shot.weapon);
             if (shot.kind == kShotSpectral) w.put_int("Duration", shot.glow);  // SpectralArrow

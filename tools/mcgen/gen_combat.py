@@ -29,13 +29,15 @@ from gen_mining import EQUIPMENT_SLOTS, LEVEL_VALUES, OPERATIONS, SLOT_GROUPS, l
 LEFT_OUT = {
     ("minecraft:channeling", "minecraft:all_of"): "lightning in a thunderstorm: weather, and the trident that is thrown",
 }
-# What an enchantment does to what a weapon shoots, of the kinds that are not read: a crossbow's, which is not
-# ported. (A bow's two are: PROJECTILE_SPAWNED, AMMO_USE.)
-NOT_SHOT = {
-    "minecraft:projectile_count": "multishot: a crossbow shoots three",
-    "minecraft:projectile_spread": "multishot: ...ten degrees apart",
-    "minecraft:projectile_piercing": "piercing: a crossbow's arrow goes through what it hits",
+# What an enchantment does to what a weapon shoots, by the kinds that are read: a bow's (PROJECTILE_SPAWNED, AMMO_USE) and a
+# crossbow's - each an AddValue with no requirement -, and what loads one. Another kind of either stops the generator.
+SHOT_ADDS = {
+    "minecraft:projectile_count": "kShotCounts",       # multishot: three for one
+    "minecraft:projectile_spread": "kShotSpreads",     # ...ten degrees apart
+    "minecraft:projectile_piercing": "kShotPierces",   # piercing: so many more are hit behind the first
+    "minecraft:crossbow_charge_time": "kChargeTimes",  # quick charge: so many seconds fewer
 }
+SHOT_KINDS = {"minecraft:projectile_spawned", "minecraft:crossbow_charging_sounds", *SHOT_ADDS}
 # Item's methods that a hit goes through, and the classes whose own are ported (src/server/entities/combat.cpp).
 ITEM_COMBAT_HOOKS = ("hurtEnemy", "postHurtEnemy", "getAttackDamageBonus", "getItemDamageSource")
 HOOKED_ITEMS = ("MaceItem",)
@@ -262,6 +264,8 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     slots, values = [], {"damage": [], "knockback": [], "smash_damage_per_fallen_block": [], "armor_effectiveness": []}
     protection, immunity, ignites, thorns, explodes, lunges, applies = [], [], [], [], [], [], []
     shot_ignites, ammo_uses = [], []
+    shot_adds: dict[str, list] = {table_name: [] for table_name in SHOT_ADDS.values()}
+    charge_sounds = []
     effect_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:mob_effect"]["entries"].items()}
     left_out = set()
     for name in enchantments:
@@ -297,8 +301,20 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                     not isinstance(item, str) or item not in item_ids):
                 die(f"{where}: an effect the table has no columns for: {effect}")
             ammo_uses.append((eid, item_ids[item], level_value(what["value"], where), name))
+        for kind, table_name in SHOT_ADDS.items():
+            where = f"{name}, {kind}"
+            # (crossbow_charge_time is one value effect and no list: Enchantment.modifyUnfilteredValue.)
+            given = effects.get(kind, [])
+            for effect in [{"effect": given}] if isinstance(given, dict) else given:
+                fields(effect, {"effect"}, where)
+                shot_adds[table_name].append((eid, added(effect["effect"], where), name))
+        # CROSSBOW_CHARGING_SOUNDS: by level, what is heard as it is drawn (CrossbowItem.ChargingSounds) - each may be missing.
+        for i, by_level in enumerate(effects.get("minecraft:crossbow_charging_sounds", [])):
+            where = f"{name}, crossbow_charging_sounds"
+            fields(by_level, {"start", "mid", "end"}, where)
+            charge_sounds.append((eid, i + 1, *(sound(by_level.get(k), where) for k in ("start", "mid", "end")), name))
         for kind in effects:
-            if kind.startswith("minecraft:projectile_") and kind != "minecraft:projectile_spawned" and kind not in NOT_SHOT:
+            if kind.startswith(("minecraft:projectile_", "minecraft:crossbow_")) and kind not in SHOT_KINDS:
                 die(f"{name}: {kind} - what an enchantment does to what is shot, and the tables have no word for it")
         for effect in effects.get("minecraft:damage_protection", []):
             where = f"{name}, damage_protection"
@@ -586,6 +602,17 @@ struct Value {
              "struct AmmoUse {\n    unsigned short enchantment, item;\n    Level value;\n};\n")
     o.append(table("AmmoUse", "kAmmoUse", [f"    {{{eid}, {item}, {lv(v)}}},  // {name.split(':', 1)[1]}\n"
                                            for eid, item, v, name in ammo_uses]))
+    o.append("\n// What an enchantment adds to a weapon that shoots, a level: how many are shot of one (PROJECTILE_COUNT), how many\n"
+             "// degrees apart the outermost are from the middle (PROJECTILE_SPREAD), how many more an arrow hits behind the first\n"
+             "// (PROJECTILE_PIERCING), how many seconds a crossbow takes to load (CROSSBOW_CHARGE_TIME).\n"
+             "struct ShotAdd {\n    unsigned short enchantment;\n    Level value;\n};\n")
+    for table_name, rows_ in shot_adds.items():
+        o.append(table("ShotAdd", table_name, [f"    {{{eid}, {lv(v)}}},  // {name.split(':', 1)[1]}\n" for eid, v, name in rows_]))
+    o.append("// CROSSBOW_CHARGING_SOUNDS: what is heard as a crossbow is loaded with that level of it, or a higher one that has no\n"
+             "// row (kNoSound: nothing).\n"
+             "struct ChargeSounds {\n    unsigned short enchantment;\n    unsigned char level;\n    unsigned short start, mid, end;\n};\n")
+    o.append(table("ChargeSounds", "kChargeSounds", [f"    {{{eid}, {level}, {snd(a)}, {snd(b)}, {snd(c)}}},  // {name.split(':', 1)[1]}\n"
+                                                     for eid, level, a, b, c, name in charge_sounds]))
     o.append("\n// POST_ATTACK. EnchantmentTarget: whose stack runs the effect (`enchanted`), and whom it is done to (`affected`).\n")
     o.extend(f"inline constexpr unsigned char kTarget{t.title().replace('_', '')} = {i};\n" for i, t in enumerate(TARGETS))
     o.append("// Ignite: set alight for `seconds`, by a hit that is its dealer's own (DamageSource.isDirect).\n"

@@ -1387,7 +1387,7 @@ struct Respawn {
 struct Sound {
     static constexpr u32 kId = ids::play::cb::kSound;
     static constexpr u32 kSourceBlocks = 4, kSourceHostile = 5, kSourceNeutral = 6, kSourcePlayers = 7;  // SoundSource ordinals
-    static constexpr u32 kSourceRecords = 2;
+    static constexpr u32 kSourceRecords = 2, kSourceAmbient = 8;
     u32 sound;  // sound_event registry id
     u32 source;
     double x, y, z;  // sent as (int)(v * 8.0)

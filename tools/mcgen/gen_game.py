@@ -1345,6 +1345,9 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime",
           "entity.splash_potion.throw", "entity.lingering_potion.throw", "entity.experience_bottle.throw",
           "item.bottle.fill_dragonbreath",
+          # (a crossbow - server/items/ranged_weapons.cpp -: what quick charge has in the place of the first is its table's)
+          "item.crossbow.loading_start", "item.crossbow.loading_middle", "item.crossbow.loading_end", "item.crossbow.shoot",
+          "item.crossbow.hit", "entity.firework_rocket.launch",
           # (eggs, and what a shelf mushroom sounds like under what lands on it)
           "entity.turtle.egg_break", "entity.turtle.egg_crack", "entity.turtle.egg_hatch", "block.sniffer_egg.crack",
           "block.sniffer_egg.hatch", "block.frogspawn.hatch", "block.shelf_mushroom.bounce",
@@ -1476,7 +1479,7 @@ def ported_block(game_block: dict):
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
               "kEmptyMap", "kEnderEye", "kEndCrystal", "kBottle", "kPotion", "kSplashPotion", "kLingeringPotion", "kExperienceBottle",
-              "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass"]
+              "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1535,6 +1538,13 @@ PORTED_ITEMS = {
     # use: drawn, for as long as the button is down (getUseDuration: an hour of ticks) - releaseUsing: and shot, as
     # hard as it was drawn (server/entities/projectiles.cpp: Game::release_bow). getUseAnimation: its client's.
     "BowItem": ("kBow", {"getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
+    # use: shot, if it is loaded; else drawn (getUseDuration: an hour) - onUseTick: heard as it is, and loaded when it is drawn
+    # in full. releaseUsing does nothing, and useOnRelease has it one tick more as the button comes up
+    # (server/items/ranged_weapons.cpp). getUseAnimation: its client's.
+    "CrossbowItem": ("kCrossbow", {"getUseAnimation", "getUseDuration", "onUseTick", "releaseUsing", "use", "useOnRelease"}),
+    # useOn: set off where it was clicked. use: who glides holds on to it. (server/entities/fireworks.cpp; a dispenser's and a
+    # crossbow's come of asProjectile and CrossbowItem.createProjectile.)
+    "FireworkRocketItem": ("kFireworkRocket", {"use", "useOn"}),
     # useOn: held to a block, for ten seconds at the most (getUseDuration) - onUseTick: every tenth tick of that the
     # block it is held to is brushed: heard, and a BrushableBlock gives a little more (server/blocks/brushing.cpp).
     # getUseAnimation: its client's.
@@ -1579,10 +1589,14 @@ PORTED_ITEMS = {
 }
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The
-# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (charges, fireworks) has no
+# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (charges) has no
 # projectile here, and stays in it.
 DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg", "kSplashPotion": "kShootSplashPotion",
-                   "kLingeringPotion": "kShootLingeringPotion", "kExperienceBottle": "kShootExperienceBottle"}
+                   "kLingeringPotion": "kShootLingeringPotion", "kExperienceBottle": "kShootExperienceBottle",
+                   "kFireworkRocket": "kShootRocket"}
+# ...and those whose DispenseConfig says more than how hard and how wide - the event that is heard, and (which the jar's
+# statics do not show: FireworkRocketItem.getEntityJustOutsideOfBlockPos) where it leaves: server/redstone/dispensers.cpp has both.
+DISPENSER_EVENTS = {"kFireworkRocket": 1004}
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.
