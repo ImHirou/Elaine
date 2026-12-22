@@ -42,7 +42,7 @@ world::Aabb frame_box(proto::BlockPos pos, u32 dir, bool map);
 world::Aabb painting_box(proto::BlockPos pos, u32 dir, i32 width, i32 height);
 // AABB.getCenter: where it stands.
 void centre_of(const world::Aabb& box, double at[3]);
-// Direction.get2DDataValue: south, west, north, east.
+// Direction.get2DDataValue: south, west, north, east. (Of up and down it is -1 there, and 0 here.)
 constexpr u32 quarter(u32 dir) {
     constexpr u8 kQuarter[6] = {0, 0, 2, 0, 1, 3};
     return kQuarter[dir];

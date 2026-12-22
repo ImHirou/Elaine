@@ -19234,6 +19234,11 @@ def a_map_in_a_frame_is_shown_to_who_sees_it(srv: Server):
     # A second frame of the same map; and the first is taken down.
     run_command(a, 'summon item_frame 5 -60 5 {Facing:5b,Fixed:1b,Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}}}')
     map_shows({b: [frame(12, 11, 8), frame(5, 5, 12)]}, (a, b, c))
+    # (...and one on the floor: Direction.get2DDataValue is -1 there, a quarter back from the south.)
+    run_command(a, 'summon item_frame 3 -60 3 {Facing:1b,Tags:["low"],Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}}}')
+    map_shows({b: [frame(12, 11, 8), frame(5, 5, 12), frame(3, 3, 12)]}, (a, b, c))
+    run_command(a, "kill @e[type=item_frame,tag=low]")
+    map_shows({b: [frame(12, 11, 8), frame(5, 5, 12)]}, (a, b, c))
     a.send("attack", varint(next(e.id for e in of_type(a, "kItemFrame").values() if e.pos[0] == 12)))
     map_shows({b: [frame(5, 5, 12)], c: [frame(5, 5, 12)]}, (a, b, c))
 
@@ -24250,6 +24255,14 @@ def what_hangs_falls_when_its_wall_goes(srv: Server):
     assert hung(a)
     step_game(a, 1)
     assert lying(a) == ["kApple", "kItemFrame"]
+    # Of two in one place, looked at in one tick, the first that came is asked first: it goes, and the other is alone then.
+    walled()
+    run_command(a, "kill @e[type=item_frame]")
+    run_command(a, f'summon painting 8 {y + 1} 11 {{facing:2b,variant:"minecraft:kebab"}}')
+    run_command(a, f"summon item_frame 8 {y + 1} 11 {{Facing:2b}}")
+    step_game(a, 101)
+    assert hung(a) and not of_type(a, "kPainting") and lying(a) == ["kPainting"]
+    run_command(a, "kill @e[type=item_frame]")
     walled()
     setblock(a, (8, y + 1, 11), "water")
     step_game(a, 102)
@@ -24448,32 +24461,44 @@ def an_armor_stand_is_put_up_dressed_and_undressed(srv: Server):
     beat(a, b)
     assert len(of_type(b, "kArmorStand")) == 1 and hands(0) == (I["kArmorStand"], 2)
 
-    hold(1), touch(0.2)
+    # (What it wears is looked at as it ticks - LivingEntity.detectEquipmentUpdates -, and this game stands.)
+    told = lambda: (step_game(a, 1), beat(b))       # noqa: E731
+    # On snow of three layers, which do not give way: it is put into the block over them, and comes down on them.
+    run_command(a, "kill @e[type=armor_stand]")
+    setblock(a, (12, y, 12), "snow[layers=3]")
+    click(a, (12, y, 12), 1, seq=5)
     beat(a, b)
+    assert hung(b, "kArmorStand").pos == (12.5, y + 0.25, 12.5) and hands(0) == (I["kArmorStand"], 1), hung(b, "kArmorStand").pos
+    run_command(a, "kill @e[type=armor_stand]")
+    setblock(a, (12, y, 12), "air")
+    click(a, (12, y - 1, 12), 1, seq=6)
+    beat(a, b)
+    hold(1), touch(0.2)
+    told()
     assert worn_by(hung(b, "kArmorStand")) == {5: ("kIronHelmet", 1)} and hands(1) is None, worn_by(hung(b, "kArmorStand"))
     hold(2), touch(1.8)
-    beat(a, b)
+    told()
     assert worn_by(hung(b, "kArmorStand")) == {5: ("kIronHelmet", 1), 2: ("kIronBoots", 1)} and hands(2) is None
     hold(3), touch(1.8)                 # five pumpkins, over a helmet: neither goes
-    beat(a, b)
+    told()
     assert worn_by(hung(b, "kArmorStand"))[5] == ("kIronHelmet", 1) and hands(3) == (I["kCarvedPumpkin"], 5)
     hold(5), touch(0.2)                 # ...one helmet for another
-    beat(a, b)
+    told()
     assert worn_by(hung(b, "kArmorStand"))[5] == ("kDiamondHelmet", 1) and hands(5) == (I["kIronHelmet"], 1)
     hold(4), touch(1.0)                 # it has no arms
-    beat(a, b)
+    told()
     assert 0 not in worn_by(hung(b, "kArmorStand")) and hands(4) == (I["kDiamondSword"], 1)
     hold(8), touch(1.0)                 # nothing is where the empty hand is
-    beat(a, b)
+    told()
     assert len(worn_by(hung(b, "kArmorStand"))) == 2 and hands(8) is None
     touch(0.3)
-    beat(a, b)
+    told()
     assert worn_by(hung(b, "kArmorStand")) == {5: ("kDiamondHelmet", 1)} and hands(8) == (I["kIronBoots"], 1)
     hold(7), touch(1.7)
-    beat(a, b)
+    told()
     assert worn_by(hung(b, "kArmorStand")) == {} and hands(7) == (I["kDiamondHelmet"], 1)
     hold(3), touch(1.0)                 # of a stack one, on a head that has nothing
-    beat(a, b)
+    told()
     assert worn_by(hung(b, "kArmorStand")) == {5: ("kCarvedPumpkin", 1)} and hands(3) == (I["kCarvedPumpkin"], 4)
     run_command(a, "kill @e[type=armor_stand]")
 
@@ -24481,14 +24506,14 @@ def an_armor_stand_is_put_up_dressed_and_undressed(srv: Server):
     run_command(a, f"summon armor_stand 12.5 {y} 12.5 {{ShowArms:1b,DisabledSlots:{1 << 9 | 1 << 20},"
                    'equipment:{feet:{id:"minecraft:iron_boots",count:1}}}')
     hold(4), touch(1.0)
-    beat(a, b)
+    told()
     assert worn_by(hung(b, "kArmorStand")) == {0: ("kDiamondSword", 1), 2: ("kIronBoots", 1)} and hands(4) is None
     hold(3), touch(1.7)
     hold(6), touch(0.3)
-    beat(a, b)
+    told()
     assert worn_by(hung(b, "kArmorStand")) == {0: ("kDiamondSword", 1), 2: ("kIronBoots", 1)} and hands(6) is None
     touch(1.0)
-    beat(a, b)
+    told()
     assert worn_by(hung(b, "kArmorStand")) == {2: ("kIronBoots", 1)} and hands(6) == (I["kDiamondSword"], 1)
     run_command(a, "kill @e[type=armor_stand]")
 
@@ -24500,6 +24525,16 @@ def an_armor_stand_is_put_up_dressed_and_undressed(srv: Server):
     assert e.pos == (11.5, y, 12.5) and e.yaw % 360 == 90.0, (e.pos, e.yaw)
     got = run_command(a, f"data get block 12 {y} 12 Items[0].count")["said"]
     assert "1" in str(got), got
+    # What a stack says of one is merged over what it is by then: turned as the dispenser is, where the stack does not say.
+    for said, yaw in (("ShowArms:1b", 90.0), ("Rotation:[180f,0f]", 180.0)):
+        run_command(a, "kill @e[type=armor_stand]")
+        setblock(a, (12, y + 1, 12), "air")
+        setblock(a, (12, y, 12), 'dispenser[facing=west]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:1,components:{'
+                                 f'"minecraft:entity_data":{{id:"minecraft:armor_stand",{said}}}}}}}]}}')
+        setblock(a, (12, y + 1, 12), "redstone_block")
+        step_game(a, 5)
+        beat(b)
+        assert hung(b, "kArmorStand").yaw % 360 == yaw, (said, hung(b, "kArmorStand").yaw)
 
 
 @test()
@@ -24547,7 +24582,7 @@ def a_cushion_lies_where_it_is_put(srv: Server):
     e = hung(b, "kCushion")
     assert e.pos == (12.5, y + 0.5, 12.5) and colour(e) == 0 and hands(1) == 4, (e.pos, e.data)
     assert _entity_tag(a, "@e[type=cushion,limit=1]", "color") == '"white"'
-    run_command(a, "gamemode adventure Alice")
+    change_mode(a, "gamemode adventure")
     a.send("attack", varint(e.id))
     beat(a, b)
     assert hung(b, "kCushion") is e

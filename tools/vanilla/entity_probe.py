@@ -200,6 +200,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     with open(out_path, "w") as f:
         json.dump({"ids": ids, "steps": steps, "heard": heard}, f, indent=1)
     a.c.close()
+    if placed := sys.modules.get("placed_steps"):
+        assert not placed.IDLE, f"where nothing happened and something should have, or the other way about: {placed.IDLE}"
     print(f"wrote {out_path}: {len(steps)} steps of what is seen ({ids}), {len(heard)} of what is heard")
 
 

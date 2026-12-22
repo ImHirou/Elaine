@@ -36,7 +36,8 @@ constexpr u32 kFramedAtOnce = 8;  // so many whole maps for one player and loop
 // this.trackingPosition)".
 void Game::mark_frame(MapData& map, const Hung& h, u32 dir) {
     if (map.foreign || !map.tracking) return;
-    const i32 turned = static_cast<i32>(hanging::quarter(dir)) * 90;
+    // "getDirection().get2DDataValue() * 90": of one on a floor or under a ceiling that is -1
+    const i32 turned = dir < world::kNorth ? -90 : static_cast<i32>(hanging::quarter(dir)) * 90;
     map.put_frame({h.pos.x, h.pos.y, h.pos.z, turned}, map_rotation(static_cast<double>(turned)));
 }
 

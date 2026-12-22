@@ -3411,7 +3411,7 @@ class Game {
     bool can_spawn(u32 type) const;
     void take_stack_components(u32 row, const ItemStack& stack);
     Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up,
-                   u32* out = nullptr);
+                   u32* out = nullptr, const float* turned = nullptr);
     // Armor stands (server/entities/armor_stands.cpp)
     Used place_armor_stand(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     bool dispense_armor_stand(proto::BlockPos at, u32 facing, const ItemStack& stack);

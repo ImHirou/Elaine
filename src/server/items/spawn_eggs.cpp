@@ -98,7 +98,7 @@ Game::Used Game::use_spawn_egg(u32 pi, const ItemStack& held) {
 // (An armor stand's item makes one the same way: server/entities/armor_stands.cpp. `pi`: kNone where nobody uses it, a dispenser
 // does. `out`: the slot of what was made.)
 Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, BlockPos at, bool try_move_down, bool moved_up,
-                           u32* out) {
+                           u32* out, const float* turned) {
     if (pi != kNone && !may_use(pi, held))
         return Used::kPass;  // (a name, its data, what its tag says: all of it becomes the mob's)
     const u32 type = egg.type;
@@ -121,7 +121,8 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
         y = static_cast<double>(at.y) +
             world::spawn_offset(world_, at.x, at.y, at.z, moved_up, box, phys_scratch_.collide, walls);
     }
-    const float yaw = wrap_degrees(random_float() * 360.0f);
+    float yaw = wrap_degrees(random_float() * 360.0f);
+    if (turned) yaw = *turned;  // (a PostSpawnProcessor of the caller's: it has its say before what the stack brings with it)
 
     // The egg's own tag (its type's id is no part of it). It counts for an operator only on the types vanilla keeps to them
     // (EntityType.onlyOpCanSetNbt).

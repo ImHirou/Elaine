@@ -171,7 +171,7 @@ Game::Used Game::place_cushion(u32 pi, const sb::UseItemOn& u, const ItemStack& 
     // (A click may say that it was at no number, which passes for one on the block: at that height nothing holds a cushion.)
     if (face != world::kUp || !std::isfinite(at[1])) return Used::kFail;
     BlockPos pos = u.pos;  // BlockPlaceContext.getClickedPos
-    if (!world::is_replaceable(clicked)) pos.y += 1;
+    if (!can_be_replaced(pi, clicked, held, u, true)) pos.y += 1;
     const double stands[3] = {static_cast<double>(pos.x) + 0.5, at[1], static_cast<double>(pos.z) + 0.5};
     const world::Aabb box = cushion_box(stands);
     if (!cushion_stays(box) || cushion_buried(box)) return Used::kFail;

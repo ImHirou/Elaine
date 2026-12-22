@@ -219,8 +219,7 @@ void Game::unhang(u32 slot) {
     frame_lets_go(slot, false);
     const u32 at = hung_of_slot_[slot];
     std::vector<u32>& due = hung_due_[hung_[at].due];
-    const auto entry = std::find(due.begin(), due.end(), slot);
-    if (entry != due.end()) *entry = due.back(), due.pop_back();
+    if (const auto entry = std::find(due.begin(), due.end(), slot); entry != due.end()) due.erase(entry);
     hung_of_slot_[slot] = kNone;
     if (at + 1 != hung_.size()) {
         hung_[at] = hung_.back();
@@ -290,17 +289,17 @@ bool Game::hung_survives(u32 row) const {
 // be where it is, takes it down - "discard(); dropItem(level, null)". (checkBelowWorld, which vanilla asks every tick, with it.)
 void Game::tick_hung() {
     std::vector<u32>& due = hung_due_[entity_tick_ % hung_due_.size()];
-    for (usize i = due.size(); i-- > 0;) {  // (one that goes takes its place in the list with it, and the last comes into it)
-        if (i >= due.size()) continue;
+    // (In the order they came, as vanilla ticks them: of two in one place the first is asked first, and goes.)
+    for (usize i = 0; i < due.size();) {
         const u32 slot = due[i], row = ents_.by_slot(slot);
         const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
-        if (!chunk || !chunk->ticking) continue;
-        if (UNLIKELY(ents_.y[row] < static_cast<double>(world_.min_y() - 64)))
-            remove_entity(slot);  // Entity.onBelowWorld
-        else if (is_cushion(row) && check_cushion(slot))
-            continue;
-        else if (!hung_survives(row))
-            take_down(slot, kNone);
+        if (chunk && chunk->ticking) {
+            if (UNLIKELY(ents_.y[row] < static_cast<double>(world_.min_y() - 64)))
+                remove_entity(slot);  // Entity.onBelowWorld
+            else if (!(is_cushion(row) && check_cushion(slot)) && !hung_survives(row))
+                take_down(slot, kNone);
+        }
+        if (i < due.size() && due[i] == slot) ++i;  // (one that is gone has left the list, and the next is in its place)
     }
 }
 

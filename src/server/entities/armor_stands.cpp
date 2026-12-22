@@ -24,7 +24,7 @@ namespace eq = item::equip;
 Game::Used Game::place_armor_stand(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     if (u.direction == world::kDown) return Used::kFail;
     BlockPos at = u.pos;
-    if (!world::is_replaceable(world_.block(at.x, at.y, at.z)))
+    if (!can_be_replaced(pi, world_.block(at.x, at.y, at.z), held, u, true))  // (three layers of snow do not give way)
         at = {at.x + world::kStepX[u.direction], at.y + world::kStepY[u.direction], at.z + world::kStepZ[u.direction]};
     const entity_type::Info& info = entity_type::kInfo[entity_type::kArmorStand];
     const world::Aabb box = world::entity_box(static_cast<double>(at.x) + 0.5, static_cast<double>(at.y),
@@ -54,20 +54,20 @@ Game::Used Game::place_armor_stand(u32 pi, const sb::UseItemOn& u, const ItemSta
 }
 
 // The dispenser's: "EntityTypes.ARMOR_STAND.spawn(level, config, pos, EntitySpawnReason.DISPENSER, false, false)" - on the floor
-// of the block before it, whatever is there, turned as the dispenser is. (By a stack's own tag it is turned as that says, or to
-// the south: the tag is loaded behind it.) False: none was made, and the stack stays as it is.
+// of the block before it, whatever is there, turned as the dispenser is - "armorStand.setYRot(direction.toYRot())", and then what
+// the stack's own data says, which is merged over that. False: none was made, and the stack stays as it is.
 bool Game::dispense_armor_stand(BlockPos at, u32 facing, const ItemStack& stack) {
     EggType stand = egg_type(stack);
     const bool told = stand.ok && stand.type == entity_type::kArmorStand && !stand.rest.empty();
     if (!told) stand.rest = {};
     stand.ok = true, stand.type = entity_type::kArmorStand;
-    u32 slot = kNone;
-    if (hatch_egg(kNone, stack, stand, at, false, false, &slot) != Used::kSuccess) return false;
-    if (told) return true;
     // Direction.toYRot: "(float)((this.data2d & 3) * 90)" - of up and down, which have -1, 270
+    const float yaw = facing < world::kNorth ? 270.0f : static_cast<float>(hanging::quarter(facing) * 90);
+    u32 slot = kNone;
+    if (hatch_egg(kNone, stack, stand, at, false, false, &slot, &yaw) != Used::kSuccess) return false;
+    if (told) return true;
     const u32 row = ents_.by_slot(slot);
-    ents_.yaw[row] = facing < world::kNorth ? 270.0f : static_cast<float>(hanging::quarter(facing) * 90);
-    ents_.head_yaw[row] = random_float() * 6.2831855f;
+    ents_.head_yaw[row] = random_float() * 6.2831855f;  // (as of one put up by hand, above)
     tracker_.created_as_it_is(row);
     return true;
 }
