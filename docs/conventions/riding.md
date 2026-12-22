@@ -124,8 +124,15 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
 ## Death, chunks, dimensions
 
 - Whatever is removed lets everybody off first. A rider that dies gets off where it was; one whose vehicle died is put beside where that was.
-- An entity is saved with what it sits on: `Passengers`, inside the vehicle's record, in the chunk of the vehicle; a vehicle that carries
-  exactly one player goes with that player (`RootVehicle` in its file).
+- An entity is saved with what it sits on, in the chunk of what rides nothing: `write_group` is that one's record and behind it everybody
+  on it and on those, a list and not a nest (`server/save/persist.cpp`), `read_group` makes them again, `take_group` takes them out of
+  the world. `collect_entities` leaves out who rides. Whatever keeps or sends an entity uses these three, never `write_entity` alone.
+- What exactly one player rides (`only_player_on(root)`) is that player's: it is in the player's file (`PlayerData::vehicle`) and in no
+  chunk's bytes, leaves with the player and is made again behind the join (`bring_vehicle`).
+- **In one of the two at every moment.** Vanilla writes chunks and players in one go, here each has its own time. So a chunk keeps what
+  is ridden until the player's file has it, with everybody who is on it (`file_has_vehicle`) - which it does within seconds
+  (`keep_vehicles`) -, and that file is not written without it before a chunk is written with it (`vehicle_let_go`). It may be in both,
+  after a server that ended between: whoever is read second is passed over, for a UUID is here once.
 - To another dimension a vehicle and its riders go together, and arrive together, a loop later (`dimensions.md`).
 
 ## Not here

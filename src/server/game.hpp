@@ -362,6 +362,8 @@ class Game {
         // saving, and a hash of the bytes that were written then.
         u64 saved_tick = 0;
         u64 saved_hash = 0;
+        std::vector<Uuid> kept_vehicle;  // what it rode as its file has it: that one, then who else was on it (file_has_vehicle)
+        u64 let_go_tick = 0;  // when what it got off is written with its chunk; 0: nobody waits for that (vehicle_let_go)
         // ---- health and death (server/entities/damage.cpp). Its health is the entity table's, what a
         // hit leaves behind is its Mover's (Vitals); here is what only a player has.
         float sent_health = -1.0e8f;  // ServerPlayer.lastSentHealth: what its client was last told (set_health)
@@ -740,6 +742,13 @@ class Game {
     bool keeps_players() const { return !info_.player_dir.empty(); }
     std::unique_ptr<Bytes> save_player(u32 pi);
     void autosave_players();
+    void mail_player(u32 pi);  // ...one of them, now
+    // What one player rides is in that player's file and else in its chunk's bytes: which, and how it goes from the one to the
+    // other (docs/conventions/riding.md, "Death, chunks, dimensions").
+    bool file_has_vehicle(u32 pi);
+    void keep_vehicles();
+    bool vehicle_let_go(u32 pi);
+    void bring_vehicle(u32 pi, std::span<const u8> kept);  // ServerPlayer.loadAndSpawnParentVehicle
     void on_leave(u32 ri, const net::InHeader& h);
     void on_packet(u32 pi, const u8* body, u32 n);
     void kick_malformed(u32 pi, u32 id);  // a packet of it, with this id, does not decode
@@ -799,8 +808,17 @@ class Game {
     // ---- what a chunk holds of the game's, as bytes (server/save/persist.cpp)
     void write_block_entities(const world::Chunk& c, base::ByteBuf& out) const;
     void write_entities(u64 chunk_key, base::ByteBuf& out);
+    // What rides nothing, with everybody who sits on it and on those: kept, sent and taken out of the world as one.
+    void group_of(u32 slot, std::vector<u32>& out) const;  // ...it, then they, each behind what it sits on; no players
+    void write_group(u32 slot, base::ByteBuf& out);
+    bool read_group(proto::Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead = 0);
+    void take_group(u32 slot);
+    u32 only_player_on(u32 slot);
+    std::vector<u32> aboard_;  // (only_player_on, file_has_vehicle: for a moment)
+    // One of them alone: these two are write_group's and read_group's.
     void write_entity(u32 slot, base::ByteBuf& out);
     bool read_entity(proto::Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead = 0);
+    bool twin_read_ = false;  // ...the last that was read is in this world already: passed over
     void read_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_made_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_entities(world::Chunk& c, std::span<const u8> bytes);
@@ -2857,6 +2875,7 @@ class Game {
     Saved save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out);
     // NbtPredicate.getEntityTagToCompare: Entity.saveWithoutId, and what a player holds as SelectedItem.
     Saved save_entity(u32 row, base::ByteBuf& out);
+    void write_saved(u32 row, nbt::Writer& w, u32 depth);
     // `leaves`: with its chunk, or for another dimension (RemovalReason.shouldDestroy is false): nobody is put off it, and
     // nothing falls out.
     void remove_entity(u32 slot, bool leaves = false);

@@ -438,8 +438,12 @@ void Game::save_chunk(world::Chunk& c, bool leaving) {
         write_entities(key, part_entities_);
         if (UNLIKELY(fight_ != nullptr)) {
             bool dragon = false;
-            for (auto it = first; it != entities_at_.end() && it->chunk == key; ++it)
+            for (auto it = first; it != entities_at_.end() && it->chunk == key; ++it) {
                 dragon |= fights_with(ents_.by_slot(it->slot));
+                std::vector<u32> riders;
+                ents_.riding.indirect(it->slot, riders);
+                for (const u32 who : riders) dragon |= fights_with(ents_.by_slot(who));
+            }
             dragon_kept(key, dragon);
         }
         c.saved_entities = has_entities;
@@ -448,7 +452,7 @@ void Game::save_chunk(world::Chunk& c, bool leaving) {
         c.saved_tick = tick_;
     }
     if (!leaving) return;
-    for (auto it = first; it != entities_at_.end() && it->chunk == key; ++it) remove_entity(it->slot, true);
+    for (auto it = first; it != entities_at_.end() && it->chunk == key; ++it) take_group(it->slot);
     drop_block_entities(c);
 }
 

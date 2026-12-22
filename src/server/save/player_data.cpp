@@ -88,6 +88,9 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         p = proto::put_be32(proto::put_uuid(p, d.hurt_by_player.id), static_cast<u32>(d.hurt_by_player_time));
     if (d.hurt_by_mob.some) p = proto::put_be32(proto::put_uuid(p, d.hurt_by_mob.id), static_cast<u32>(d.hurt_by_mob_ago));
     out.commit(p);
+    p = proto::put_varint(out.reserve(proto::kVarIntMaxBytes + d.vehicle.size()), static_cast<u32>(d.vehicle.size()));
+    if (!d.vehicle.empty()) p = proto::put_bytes(p, d.vehicle.data(), d.vehicle.size());
+    out.commit(p);
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -278,6 +281,12 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             out.hurt_by_mob_ago = static_cast<i32>(r.be32());
         }
         if (!r.ok || out.hurt_by_player_time < 0) return false;
+    }
+    out.vehicle.clear();
+    if (version >= 16) {
+        const std::span<const u8> vehicle = r.bytes(r.varint());
+        if (!r.ok) return false;
+        out.vehicle.assign(vehicle.begin(), vehicle.end());
     }
     return r.done();
 }
