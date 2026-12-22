@@ -594,7 +594,8 @@ TEST(Maps, AMapsFileHoldsItsFrames) {
     ASSERT_TRUE(server::read_map(file, back));
     EXPECT_EQ(back.frames, map.frames);
     ASSERT_EQ(back.decorations.size(), 2u);
-    EXPECT_EQ(back.decorations[1].shown, (MapData::Mark{static_cast<u8>(kFrame), -6, 10, 0}));
+    // (clampMapCoordinate: "(byte)(int)((double)(deltaFromCenter * 2) + 0.5d)" - minus five and a half is minus five)
+    EXPECT_EQ(back.decorations[1].shown, (MapData::Mark{static_cast<u8>(kFrame), -5, 10, 0}));
     EXPECT_FALSE(back.unsaved);
     // ...and behind colours
     map.update_color(0, 0, 7);
