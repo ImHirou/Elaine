@@ -93,6 +93,8 @@ PoseSize Game::size_by_age(u32 row) const {
         if (ents_.type[row] == entity_type::kVillager) return {0.49f, 0.98f, 0.63f};
         // ZombieVillager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.67f)".
         if (ents_.type[row] == entity_type::kZombieVillager) return {0.49f, 0.98f, 0.67f};
+        // Drowned.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.775f)".
+        if (ents_.type[row] == entity_type::kDrowned) return {0.49f, 0.98f, 0.775f};
         // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; anything else's are LivingEntity's: getAgeScale, a half.
         const float scale = ents_.type[row] == entity_type::kTurtle ? 0.3f : 0.5f;
         return {info.width * scale, info.height * scale, info.eye_height * scale};

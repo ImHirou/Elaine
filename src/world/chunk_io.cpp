@@ -105,8 +105,9 @@ void put_record(base::ByteBuf& out, std::span<const u8> bytes) {
 // A chunk of a version before 5 kept the entities its structures came with among an import's, in Chunk::keep (u8 1,
 // u32 n + the import's other entries, u32 count, count x (u32 n + tag)), and nobody made them. They are told apart by
 // their UUID: an entity that was ever saved has one (Entity.saveWithoutId), and the tag of one that is still to be made
-// never did. These go to where they are made from, once; the import's stay. What does not read as that is left alone.
-void part_made_entities(Chunk& c, ChunkArena& arena) {
+// never did. These go to where they are made from, once; the import's stay. What does not read as that is left alone. And
+// their tags said nothing yet of what vanilla makes of a mob as it spawns - a brute's axe, a cat's coat -: the generator does.
+void part_made_entities(Chunk& c, ChunkArena& arena, ChunkGenerator& gen) {
     In in{c.keep.bytes, c.keep.bytes + c.keep.len};
     if (in.num<u8>() != 1) return;
     const std::span<const u8> other = in.bytes();
@@ -122,7 +123,9 @@ void part_made_entities(Chunk& c, ChunkArena& arena) {
         stay += saved;
     }
     if (!in.ok || in.p != in.end || made.len == 0) return;
-    const std::span<const u8> records = copy_into(arena, {made.data, made.len});
+    base::ByteBuf finalized;
+    gen.finalize_entities(c.x, c.z, {made.data, made.len}, finalized);
+    const std::span<const u8> records = copy_into(arena, {finalized.data, finalized.len});
     c.made_entities = {static_cast<u32>(records.size()), const_cast<u8*>(records.data())};
     c.keep = {};
     if (other.empty() && stay == 0) return;
@@ -315,7 +318,7 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
             if (!made_entities_valid(made)) return fail("entities to be made that are none");
             if (terrain) c.made_entities = {static_cast<u32>(made.size()), const_cast<u8*>(made.data())};
         } else if (terrain && in.ok && c.keep.len) {
-            part_made_entities(c, out.arena);
+            part_made_entities(c, out.arena, gen);
         }
         if (!in.ok) return fail("a chunk that ends too early");
         if (!post_process_valid({c.post_process.bytes, c.post_process.len}, l.sections))

@@ -274,10 +274,11 @@ bool Game::finish_curing(u32 row, const Curing& how) {
 
 // ---------------------------------------------------------------------------- its tag
 
-// ZombieVillager.readAdditionalSaveData, behind Zombie's: "setBaby(input.getBooleanOr("IsBaby", false))", and "conversionTime =
-// input.getIntOr("ConversionTime", -1); if (conversionTime != -1) startConverting(input.read("ConversionPlayer", ...),
-// conversionTime)". (What it is, its trades and the rest are entity::Cold's: server/save/entity_tags.cpp.)
-void Game::zombie_villager_loaded(u32 row, bool baby, i32 time, const Uuid* starter) {
+// Zombie.readAdditionalSaveData, of what has no mind to read it (a drowned too: entity::is_zombie_body): "setBaby(
+// input.getBooleanOr("IsBaby", false))"; and ZombieVillager's behind it: "conversionTime = input.getIntOr("ConversionTime", -1);
+// if (conversionTime != -1) startConverting(input.read("ConversionPlayer", ...), conversionTime)". (What a zombie villager is,
+// its trades and the rest are entity::Cold's: server/save/entity_tags.cpp.)
+void Game::zombie_body_loaded(u32 row, bool baby, i32 time, const Uuid* starter) {
     if (baby) {
         ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBabyZombie);  // (set anew: the speed goes with it)
         set_baby_zombie(row, true);
@@ -286,9 +287,10 @@ void Game::zombie_villager_loaded(u32 row, bool baby, i32 time, const Uuid* star
 }
 
 // ...and addAdditionalSaveData. `all`: also what is as it is made (`/data get`); else for a chunk's bytes.
-void Game::write_zombie_villager_tag(u32 row, nbt::Writer& w, bool all) const {
-    if (LIKELY(ents_.type[row] != entity_type::kZombieVillager)) return;
+void Game::write_zombie_body_tag(u32 row, nbt::Writer& w, bool all) const {
+    if (LIKELY(!entity::is_zombie_body(ents_.type[row]))) return;
     if (const bool baby = baby_zombie(row); all || baby) w.put_byte("IsBaby", baby);
+    if (ents_.type[row] != entity_type::kZombieVillager) return;
     const entity::Handle who = ents_.handle(row);
     const auto it = std::find_if(curing_.begin(), curing_.end(), [&](const Curing& c) { return c.who == who; });
     if (all || it != curing_.end()) w.put_int("ConversionTime", it != curing_.end() ? it->left : -1);

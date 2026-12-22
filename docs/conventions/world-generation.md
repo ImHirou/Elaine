@@ -96,8 +96,8 @@ a rule of ours. A piece is what its structure made it: what placing teaches it a
 made of (`worldgen/mobs.hpp`: `add_mob`, and `add_spawned` for one that has a tag of its own), with what its class's
 `finalizeSpawn` makes of it, drawn from the region's source where vanilla draws it - the next thing in the chunk that asks that
 source (the pyramid's cellar, a patch of sculk) goes on from there, and the golden holds the source after every chunk. A kind is a
-case of `Finalizing::run`, written from its class draw for draw - as in a world that is young, not hard and not peaceful, under a
-full moon -, and `tests/unit/structure_mobs_test.cpp` draws each once more by hand, in the jar's order. The tag is a function of the seed
+case of `Finalizing::run`, written from its class draw for draw - as where the game is easy: how hard it is, and since when, a chunk
+does not know (`worldgen/mobs.hpp` says what that costs) -, and `tests/unit/structure_mobs_test.cpp` draws each once more by hand, in the jar's order. The tag is a function of the seed
 and the place: what a mob draws from a source of its own is drawn from one made of the place, and nothing here asks the game - whether it
 is peace is asked when the chunk first ticks, where the game makes what lives of these tags (`server/mobs/structure_mobs.cpp`;
 `docs/conventions/spawning.md`, "A new chunk"). A block of a structure that a tree or a

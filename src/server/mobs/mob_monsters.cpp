@@ -258,7 +258,7 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
         water_hurts(row);
         if ((row = ents_.by_slot(slot)) == kNone) return false;
     }
-    if (type.burns) burn_undead(row, m);
+    if (type.burns) burn_undead(row);
     // (A silverfish that went into a stone is discarded, and picks up nothing more.)
     if (UNLIKELY(type.classes & mobs::kClassSilverfish) && own<SilverfishOwn>(m, mobs::kClassSilverfish).merged &&
         ents_.by_slot(slot) != kNone)
@@ -282,8 +282,8 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
 
 // Mob.burnUndead: under the sun (isSunBurnTick: while monsters burn, in light over a half, by a draw that the
 // light makes likelier, dry, with the sky over its eyes) it is set alight for eight seconds - unless something
-// is on its head, which wears for it one time in two.
-void Game::burn_undead(u32 row, ai::Mind&) {
+// is on its head, which wears for it one time in two. (Of a body without a mind too: tick_living.)
+void Game::burn_undead(u32 row) {
     if (dead_or_dying(row) || !monsters_burn()) return;
     const float br = brightness_of(row);
     if (!(br > 0.5f)) return;
@@ -300,9 +300,12 @@ void Game::burn_undead(u32 row, ai::Mind&) {
     if (!(random_float() * 30.0f < (br - 0.4f) * 2.0f)) return;
     if (sheltered) return;
     if (!sees_sky({floor_i(x), floor_i(y + static_cast<double>(size.eyes)), floor_i(z)})) return;
-    // (sunProtectionSlot: its head.)
-    if (const ItemStack& on_head = equipment(row, item::equip::kHead); !on_head.empty()) {
-        if (on_head.damageable()) wear(row, item::equip::kHead, static_cast<i32>(random_int(2)));
+    // sunProtectionSlot: its head - of ZombieHorse and ZombieNautilus, which have none of their own to cover, what lies on them.
+    const u32 type = ents_.type[row];
+    const bool rideable = type == entity_type::kZombieHorse || type == entity_type::kZombieNautilus;
+    const u32 covered = rideable ? item::equip::kBody : item::equip::kHead;
+    if (const ItemStack& cover = equipment(row, covered); !cover.empty()) {
+        if (cover.damageable()) wear(row, covered, static_cast<i32>(random_int(2)));
         return;
     }
     ignite(row, 8.0f);

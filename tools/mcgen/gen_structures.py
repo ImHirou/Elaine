@@ -565,22 +565,23 @@ def cat_draws(vanilla) -> tuple[list[int], int]:
                 if "swamp_hut" in names:
                     found.append((selector["priority"], name))
             elif strip(condition["type"]) == "moon_brightness":
-                found.append((selector["priority"], "?"))   # (whether it holds is the night's: it must not be what decides)
+                found.append((selector["priority"], "?"))   # (always so in a chunk in the making - village_draws -; it decides nothing here)
             else:
                 die(f"gen_structures: the cat variant {name} is conditioned on {condition['type']}: src/worldgen knows structures and the moon")
     top = max(priority for priority, _ in found)
     of_top = [name for priority, name in found if priority == top]
     if "?" in of_top:
-        die("gen_structures: which variant a swamp hut's cat is depends on the moon: the draw is among a number src/worldgen cannot know")
+        die("gen_structures: which variant a swamp hut's cat is goes by the moon: read what src/worldgen draws it from again (village_draws)")
     ids = vanilla.entries("cat_variant")
     return [ids.index(name) for name in of_top], len(vanilla.entries("cat_sound_variant"))
 
 
 def village_draws(vanilla) -> tuple[int, int, int]:
     """What the animals of a village's templates are drawn from as they are made (Mob.finalizeSpawn of each): how many
-    variants a cat can be where no structure decides it, under a full moon - a world is made as a young one, and the first
-    of its nights has one; how many sound variants a cow and a pig have. A cow and a pig are of one variant a biome
-    (of each priority the conditions are biomes that no two share, and one variant is for the rest), which is checked."""
+    variants a cat can be where no structure decides it, under a full moon - which it always is in a chunk in the making: a
+    WorldGenRegion's attributes are its dimension's and its biomes' (EnvironmentAttributeSystem.addStaticLayers), no clock's,
+    and MOON_PHASE is its default there -; how many sound variants a cow and a pig have. A cow and a pig are of one variant a
+    biome (of each priority the conditions are biomes that no two share, and one variant is for the rest), which is checked."""
     cats = 0
     for name in vanilla.entries("cat_variant"):
         selectors = json.loads(vanilla.zip.read(f"data/minecraft/cat_variant/{strip(name)}.json"))["spawn_conditions"]
@@ -918,8 +919,8 @@ inline constexpr u8 kHutCats[kHutCatVariants] = {{{", ".join(map(str, hut_cats))
     cats, cow_sounds, pig_sounds = village_draws(vanilla)
     out.append(f"""
 // The same of the animals that stand in a village's templates: the variants of a cat that no
-// structure decides, under a full moon (a world is made as a young one: its first night has one);
-// the sound variants of a cow and of a pig. (A cow and a pig are of one variant a biome.)
+// structure decides, under a full moon (it is always full to a chunk in the making: a WorldGenRegion's
+// attributes are no clock's); the sound variants of a cow and of a pig. (A cow and a pig are of one variant a biome.)
 inline constexpr i32 kVillageCatVariants = {cats}, kCowSoundVariants = {cow_sounds}, kPigSoundVariants = {pig_sounds};
 """)
     out.append("""

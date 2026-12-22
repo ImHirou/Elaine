@@ -12,6 +12,7 @@
 #include "worldgen/climate.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/material.hpp"
+#include "worldgen/mobs.hpp"
 #include "worldgen/pieces.hpp"
 #include "worldgen/starts.hpp"
 
@@ -377,6 +378,24 @@ void NoiseGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 
     for (u32 i = 0; i < 16; ++i) {
         DCHECK(area[i]->version == pass - 1);
         area[i]->version = static_cast<u8>(pass);
+    }
+}
+
+void NoiseGenerator::finalize_entities(i32 cx, i32 cz, std::span<const u8> records, base::ByteBuf& out) {
+    Work& w = work_for(world_);
+    w.starts.reset();
+    StartClimate climate{w.starts, world_.preset()};
+    WorldRandom random = world_.random(proto::gen::worldgen::random_name::kWorldgenRegionRandom).at(cx * 16, 0, cz * 16);
+    base::ByteBuf made;
+    for (const u8 *p = records.data(), *end = p + records.size(); p != end;) {  // (whole records: load_chunk made them)
+        const u32 len = load_le<u32>(p);
+        made.clear();
+        finalize_kept(world_, random, climate, {p + 4, len}, made);
+        u8* to = out.reserve(4 + made.len);
+        store_le<u32>(to, made.len);
+        copy_bytes(to + 4, made.data, made.len);
+        out.commit(to + 4 + made.len);
+        p += 4 + usize{len};
     }
 }
 

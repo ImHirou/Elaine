@@ -6,12 +6,14 @@
 // structure_test.cpp compares the source after every one.)
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "nbt/nbt.hpp"
+#include "worldgen/generator.hpp"
 #include "worldgen/mobs.hpp"
 #include "worldgen/region.hpp"
 #include "worldgen/template.hpp"
@@ -22,6 +24,7 @@
 using namespace worldgen;
 namespace et = proto::gen::entity_type;
 namespace reg = proto::reg;
+namespace st = proto::gen::worldgen::structure;
 namespace tp = proto::gen::worldgen::structure::templates;
 
 namespace {
@@ -104,6 +107,15 @@ Drawn draw_mob(WorldRandom& r) {
     const double a = r.next_double(), b = r.next_double();
     return {0.0 + 0.11485000000000001 * (a - b), r.next_float() < 0.05f};
 }
+// Zombie.finalizeSpawn, of a baby: on 0.05 it rides a chicken that is near - and none is -, else on 0.05 a new one, whose
+// Chicken.finalizeSpawn draws from the same source: its variant, among one, its sound, among two, and Mob's. Whether it did.
+bool draw_chicken(WorldRandom& r) {
+    if (r.next_float() < 0.05 || !(r.next_float() < 0.05)) return false;
+    r.next_int(1);
+    r.next_int(2);
+    draw_mob(r);
+    return true;
+}
 void expect_mob(nbt::Tag mob, const Drawn& drawn, double base) {
     const nbt::Tag range = attribute(mob, "minecraft:follow_range");
     ASSERT_TRUE(range);
@@ -129,12 +141,13 @@ struct Given {
         bytes.insert(bytes.end(), v.begin(), v.end());
         return *this;
     }
-    Given& real(std::string_view key, double v) {
-        name(6, key);
+    Given& bits_of(double v) {
         const u64 bits = std::bit_cast<u64>(v);
         for (int shift = 56; shift >= 0; shift -= 8) bytes.push_back(static_cast<u8>(bits >> shift));
         return *this;
     }
+    Given& real(std::string_view key, double v) { return name(6, key).bits_of(v); }
+    Given& pos(double x, double y, double z) { return name(9, "Pos").raw({6, 0, 0, 0, 3}).bits_of(x).bits_of(y).bits_of(z); }
     Given& byte(std::string_view key, int v) { return name(1, key).raw({v}); }
     std::span<const u8> done() {
         bytes.push_back(0);
@@ -294,19 +307,20 @@ TEST(StructureMobs, WhatATemplateSavedOfItStaysButWhatIsDrawn) {
 TEST(StructureMobs, AZombieVillagerPicksNothingUpAndIsYoungOrArmedByItsDraws) {
     Nine n;
     WorldRandom source = n.region->random();
-    u32 young = 0, armed = 0;
-    for (int i = 0; i < 1500; ++i) {
+    u32 young = 0, armed = 0, jockeys = 0;
+    for (int i = 0; i < 6000; ++i) {
+        n.owned[4]->entities.clear();
         const Region::Pos at{kX + i % 7, kY + i % 50, kZ - i % 9};
         Given given;
         given.string("id", "minecraft:zombie_villager").byte("CanPickUpLoot", 1).byte("CanBreakDoors", 1);
         ASSERT_TRUE(add_spawned(*n.region, et::kZombieVillager, given.done(), at));
-        // Zombie.finalizeSpawn, the special multiplier nought: Mob's, canPickUpLoot, the baby - which may ride a chicken
-        // that is near (0.05) or a new one (0.05) -, canBreakDoors, Mob.populateDefaultEquipmentSlots' one draw, a weapon
-        // (0.01, of six), and the chance that it is enchanted.
+        // Zombie.finalizeSpawn, the special multiplier nought: Mob's, canPickUpLoot, the baby - which may ride a chicken -,
+        // canBreakDoors, Mob.populateDefaultEquipmentSlots' one draw, a weapon (0.01, of six), and the chance that it is
+        // enchanted.
         const Drawn mob = draw_mob(source);
         source.next_float();
         const bool baby = source.next_float() < 0.05f;
-        if (baby && !(source.next_float() < 0.05)) source.next_float();
+        if (baby) jockeys += draw_chicken(source);
         source.next_float();
         source.next_float();
         std::string weapon = "(none)";
@@ -331,13 +345,147 @@ TEST(StructureMobs, AZombieVillagerPicksNothingUpAndIsYoungOrArmedByItsDraws) {
     EXPECT_EQ(n.region->random().next_long(), source.next_long());
     EXPECT_GT(young, 0u);
     EXPECT_GT(armed, 0u);
+    EXPECT_GT(jockeys, 0u);
+    EXPECT_EQ(n.region->counts().unported_shapes, jockeys);  // (the chicken itself is not made)
+}
+
+// Who is put into a chunk in the making is saved there and then (ProtoChunk.addEntity: entity.save), and AbstractHorse
+// writes "Tame": isTamed(), which Camel answers yes to, whatever the template said. So it is a tame one from the first.
+TEST(StructureMobs, ACamelIsTameSinceItWasPutThere) {
+    for (const int said : {0, 1, -1}) {
+        Nine n;
+        WorldRandom source = n.region->random();
+        Given given;
+        given.string("id", "minecraft:camel");
+        if (said >= 0) given.byte("Tame", said);
+        ASSERT_TRUE(add_spawned(*n.region, et::kCamel, given.done(), {kX, kY, kZ}));
+        expect_mob(n.last(), draw_mob(source), 16.0);
+        EXPECT_EQ(number(n.last().get("Tame")), 1) << said;
+        EXPECT_FALSE(n.last().get("LastPoseTick"));
+        EXPECT_EQ(n.region->random().next_long(), source.next_long());
+    }
+}
+
+// A chunk that a server made before it knew any of this holds its mobs as their pieces and templates had them. As it is read
+// they are made what they would be now: by the draws of their classes, one after the other from one source, by the climate
+// where they stand - and what nothing finalizes in vanilla, or is no mob, or cannot be read, is as it was and draws nothing.
+TEST(StructureMobs, WhoWasPutThereBeforeIsFinalizedAsTheChunkIsRead) {
+    const NoiseWorld noise{1};
+    Sampler sampler(noise.noises());
+    StartClimate climate{sampler, noise.preset()};
+    const auto begun = [&] { return noise.random(proto::gen::worldgen::random_name::kWorldgenRegionRandom).at(kX, 0, kZ); };
+    WorldRandom random = begun(), source = begun();
+    base::ByteBuf out;
+    nbt::Doc doc;
+    const auto kept = [&](std::span<const u8> tag) {
+        out.clear();
+        finalize_kept(noise, random, climate, tag, out);
+        EXPECT_EQ(doc.parse({out.data, out.len}), nbt::Error::kNone);
+        return doc.root();
+    };
+    const auto as_it_was = [&](std::span<const u8> tag) {
+        out.clear();
+        finalize_kept(noise, random, climate, tag, out);
+        return out.len == tag.size() && std::equal(tag.begin(), tag.end(), out.data);
+    };
+
+    // A mansion's vindicator, which had no axe.
+    Given vindicator;
+    vindicator.string("id", "minecraft:vindicator").byte("PersistenceRequired", 1).pos(kX + 0.5, kY, kZ + 0.5);
+    nbt::Tag made = kept(vindicator.done());
+    expect_mob(made, draw_mob(source), 12.0);
+    source.next_float();
+    EXPECT_EQ(text(made.get("equipment").get("mainhand").get("id")), "minecraft:iron_axe");
+    EXPECT_EQ(number(made.get("PersistenceRequired")), 1);
+    EXPECT_EQ(made.get("Pos").size(), 3u);
+
+    // An iron golem whose template was saved with the bonus of its follow range: it has it, and draws none.
+    Given golem;
+    golem.string("id", "minecraft:iron_golem").pos(kX, kY, kZ).name(9, "attributes").raw({10, 0, 0, 0, 1});
+    golem.string("id", "minecraft:follow_range").real("base", 16.0).name(9, "modifiers").raw({10, 0, 0, 0, 1});
+    golem.string("id", "minecraft:random_spawn_bonus")
+        .real("amount", 0.25)
+        .string("operation", "add_multiplied_base")
+        .raw({0, 0});
+    made = kept(golem.done());
+    const bool left = source.next_float() < 0.05f;
+    EXPECT_EQ(number(made.get("LeftHanded")), left);
+    EXPECT_EQ(modifier(attribute(made, "minecraft:follow_range"), kBonus, "add_multiplied_base"), 0.25);
+
+    // A cat is a hut's where the climate is one a hut may stand in, and any of a village's elsewhere.
+    const auto cat_at = [&](bool swamp) {
+        for (i32 x = 0;; x += 64) {  // (either is somewhere along a line of a world without end)
+            const QuartCell cell = zoom_cell(noise.zoom_seed(), x, 64, 0);
+            const u32 biome = climate.biome(cell.x, cell.y, cell.z);
+            if ((biome == reg::worldgen_biome::kSwamp) != swamp) continue;
+            Given cat;
+            cat.string("id", "minecraft:cat").pos(x + 0.5, 64.0, 0.5);
+            return text(kept(cat.done()).get("variant"));
+        }
+    };
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ(cat_at(true), "minecraft:all_black");
+        draw_mob(source);
+        source.next_int(static_cast<i32>(std::size(st::kHutCats)));
+        source.next_int(st::kCatSoundVariants);
+    }
+    const std::string villages = cat_at(false);
+    draw_mob(source);
+    EXPECT_EQ(villages, reg::cat_variant::kNames[source.next_int(st::kVillageCatVariants)]);
+    source.next_int(st::kCatSoundVariants);
+
+    // An igloo's two (StructurePlaceSettings.finalizeEntities: nobody asked for it), what is no mob, a mob that is nowhere,
+    // or further off than any world reaches, one of no type, and bytes that are no tag.
+    Given cleric, unemployed, chest, nowhere, beyond, nobody;
+    cleric.string("id", "minecraft:zombie_villager").pos(kX, kY, kZ).name(10, "VillagerData");
+    cleric.string("profession", "minecraft:cleric").raw({0});
+    EXPECT_TRUE(as_it_was(cleric.done()));
+    chest.string("id", "minecraft:chest_minecart").pos(kX, kY, kZ);
+    EXPECT_TRUE(as_it_was(chest.done()));
+    nowhere.string("id", "minecraft:witch");
+    EXPECT_TRUE(as_it_was(nowhere.done()));
+    beyond.string("id", "minecraft:witch").pos(kX, 1.0E300, kZ);
+    EXPECT_TRUE(as_it_was(beyond.done()));
+    nobody.string("id", "minecraft:nobody").pos(kX, kY, kZ);
+    EXPECT_TRUE(as_it_was(nobody.done()));
+    EXPECT_TRUE(as_it_was(std::vector<u8>{10, 8, 0, 9}));
+    // ...where a village's, which has no trade, is finalized: it picks nothing up.
+    unemployed.string("id", "minecraft:zombie_villager").byte("CanPickUpLoot", 1).pos(kX, kY, kZ).name(10, "VillagerData");
+    unemployed.string("profession", "minecraft:none").raw({0});
+    made = kept(unemployed.done());
+    expect_mob(made, draw_mob(source), 35.0);
+    EXPECT_EQ(number(made.get("CanPickUpLoot")), 0);
+
+    // The generator, for all the entities of a chunk: from the source of that chunk, and the same whenever it is asked.
+    NoiseGenerator gen(1);
+    std::vector<u8> records;
+    for (int i = 0; i < 2; ++i) {
+        Given witch;
+        witch.string("id", "minecraft:witch").pos(11 * 16 + i, kY, -6 * 16);
+        const std::span<const u8> tag = witch.done();
+        for (u32 b = 0; b < 4; ++b) records.push_back(static_cast<u8>(tag.size() >> (8 * b)));
+        records.insert(records.end(), tag.begin(), tag.end());
+    }
+    base::ByteBuf once, twice;
+    gen.finalize_entities(11, -6, records, once);
+    gen.finalize_entities(11, -6, records, twice);
+    ASSERT_EQ(once.len, twice.len);
+    EXPECT_TRUE(std::equal(once.data, once.data + once.len, twice.data));
+    source = noise.random(proto::gen::worldgen::random_name::kWorldgenRegionRandom).at(11 * 16, 0, -6 * 16);
+    u32 witches = 0;
+    for (usize at = 0; at < once.len; at += 4 + load_le<u32>(once.data + at), ++witches) {
+        ASSERT_EQ(doc.parse({once.data + at + 4, load_le<u32>(once.data + at)}), nbt::Error::kNone);
+        expect_mob(doc.root(), draw_mob(source), 16.0);
+        EXPECT_EQ(number(doc.root().get("CanJoinRaid")), 1);
+    }
+    EXPECT_EQ(witches, 2u);
 }
 
 TEST(StructureMobs, ADrownedWithATridentMayComeOnANautilus) {
     for (const u32 biome : {reg::worldgen_biome::kColdOcean, reg::worldgen_biome::kWarmOcean, reg::worldgen_biome::kRiver}) {
         Nine n(biome);
         WorldRandom source = n.region->random();
-        u32 ridden = 0, shells = 0, tridents = 0;
+        u32 ridden = 0, shells = 0, tridents = 0, jockeys = 0;
         for (int i = 0; i < 1500; ++i) {
             add_mob(*n.region, et::kDrowned, {kX, kY, kZ});
             // Zombie's, with Drowned.populateDefaultEquipmentSlots in the middle of it: "(double) nextFloat() > 0.9", ten of
@@ -345,7 +493,7 @@ TEST(StructureMobs, ADrownedWithATridentMayComeOnANautilus) {
             const Drawn mob = draw_mob(source);
             source.next_float();
             const bool baby = source.next_float() < 0.05f;
-            if (baby && !(source.next_float() < 0.05)) source.next_float();
+            if (baby) jockeys += draw_chicken(source);
             source.next_float();
             std::string holds = "(none)";
             if (source.next_float() > 0.9) {
@@ -381,6 +529,7 @@ TEST(StructureMobs, ADrownedWithATridentMayComeOnANautilus) {
             ridden += rides, shells += shell, tridents += trident;
         }
         EXPECT_EQ(n.region->random().next_long(), source.next_long());
+        EXPECT_EQ(n.region->counts().unported_shapes, jockeys);  // (the chicken itself is not made)
         EXPECT_GT(shells, 0u);
         EXPECT_GT(tridents, 0u);
         EXPECT_EQ(ridden > 0, biome != reg::worldgen_biome::kRiver);

@@ -81,7 +81,8 @@ every chunk of the area       that ticks, has a player within 128 blocks and tic
 **First who lives in its structures** (`ChunkStatus.FEATURES` is before `SPAWN`): the tags generation left in the chunk
 (`Chunk::made_entities`; `world-generation.md`, "A mob a piece makes"), made as what was saved is (`Game::summon` with a tag) - nothing
 is drawn, no rule of a place is asked, and neither is a game rule: `spawn_mobs` is about those who come by themselves. In peace a type that
-is not allowed in it is gone for good. A type needs no mind to be made: a villager, a witch or an evoker is a body that stands where it was
+is not allowed in it is gone for good - and with a drowned the nautilus it was to come riding, which is a drowned's to make. A type needs no
+mind to be made: a villager, a witch or an evoker is a body that stands where it was
 put, until it has one (`gen_mobs.PORTED_MOBS`), and then the row of what its class saves goes out of `kUnread` (entity_tags.cpp: a
 `static_assert` says so). What the natural caps make of them is vanilla's: a mob that is to stay is not counted, a villager and an iron
 golem are of no category that spawns, a village's camel counts as a creature and an end city's shulkers as monsters. What no entity is made
@@ -191,7 +192,8 @@ before that, the first too, and a frog is drawn like any other and never young f
   ours), the second a cub - what a herd's group makes of each after the first.
 - `a_village_has_its_people`: eighteen of a village of the desert, each where the jar's own classes put it - and a restart that makes
   none twice. `a_ship_of_the_end_and_a_bastion_have_their_keepers`: shulkers and piglins in the other two dimensions, and brutes that a
-  peaceful game does not make. What `finalizeSpawn` makes of each kind: `StructureMobs.*` (`tests/unit/structure_mobs_test.cpp`). On both
+  peaceful game does not make. `who_a_chunk_came_with_is_made_by_the_rules`: tags written into a chunk's file by hand - a player's, of
+  which nobody is made, a rider's and its mount's, in peace and not. What `finalizeSpawn` makes of each kind: `StructureMobs.*` (`tests/unit/structure_mobs_test.cpp`). On both
   servers: `tools/vanilla/structure_probe.py people <exe>`.
 - `a_zombified_piglin_comes_out_of_a_nether_portal`: when one does, when none does, and that it does not go back in.
 - `a_spawner_spawns` (run.py) and `tools/vanilla/block_probe.py`, section `spawners` (`compare.py block_probe -k

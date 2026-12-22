@@ -360,15 +360,26 @@ void Game::extra_knockback(u32 pi, u32 row, float amount, const double old[3]) {
     }
 }
 
+// Who may touch `area`, by the cells they are in: what lives and moves, players among them (push_grid_), and what stays where it
+// was put because nothing here moves it (still_grid_: an allay, an elder guardian - and what does not live, a boat). Slots, which
+// stay where rows move, into push_scratch_; whether the box of one touches is for the caller to see.
+void Game::gather_near(const world::Aabb& area) {
+    push_scratch_.clear();
+    const auto in = [&](const PushGrid& grid, float half_width) {
+        const double reach = static_cast<double>(half_width);
+        grid.for_each(push_cell_of(area.min[0] - reach), push_cell_of(area.min[2] - reach), push_cell_of(area.max[0] + reach),
+                      push_cell_of(area.max[2] + reach), [&](u32 slot) { push_scratch_.push_back(slot); });
+    };
+    in(push_grid_, push_half_width_);
+    if (still_grid_.size() != 0) in(still_grid_, still_half_width_);
+}
+
 // Level.getEntitiesOfClass(LivingEntity.class, box): what lives and touches the box, but for
 // spectators (EntitySelector.NO_SPECTATORS) - as handles, since what is done to one may move the
-// rows. In the order of the grid's cells, where vanilla has that of its entity sections.
+// rows. In the order of the grids' cells, where vanilla has that of its entity sections.
 void Game::living_in(const world::Aabb& box, std::vector<entity::Handle>& found) {
     found.clear();
-    const double reach = static_cast<double>(push_half_width_);
-    push_scratch_.clear();
-    push_grid_.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
-                        push_cell_of(box.max[2] + reach), [&](u32 slot) { push_scratch_.push_back(slot); });
+    gather_near(box);
     const u32 np = static_cast<u32>(players_.size());
     for (const u32 slot : push_scratch_) {
         const u32 row = ents_.by_slot(slot);

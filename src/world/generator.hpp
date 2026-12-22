@@ -3,8 +3,10 @@
 // (heightmaps, sky sources, light) is computed by the Dimension, so a generator cannot get it wrong.
 #pragma once
 
+#include <span>
 #include <vector>
 
+#include "base/buf.hpp"
 #include "world/chunk.hpp"
 #include "world/gen_starts.hpp"
 
@@ -42,6 +44,12 @@ class ChunkGenerator {
     // (2, 1), (1, 2), (2, 2), in that order, each reading and writing the nine around it - and all
     // sixteen leave at version `pass`. One virtual call a task.
     virtual void decorate(GenChunk* const* /*area*/, i32 /*x0*/, i32 /*z0*/, u32 /*pass*/, const GenAround& /*around*/) {}
+    // The entities a chunk was made with by a server that did not know yet what vanilla makes of a mob as it spawns
+    // (world/chunk_io.hpp, a version before 5): `records` as GenChunk::entities has them, and to `out` the same, each as it
+    // would be made now. A generator that makes none leaves them as they are.
+    virtual void finalize_entities(i32 /*cx*/, i32 /*cz*/, std::span<const u8> records, base::ByteBuf& out) {
+        out.append(records.data(), records.size());
+    }
     // Where a world of this generator begins: the block its players are to appear around, if the
     // generator has a say in that (a world of terrain: where the climate is right). False: it has none.
     virtual bool spawn_origin(i32& /*x*/, i32& /*z*/) { return false; }

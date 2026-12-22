@@ -180,8 +180,9 @@ void Game::knockback(u32 row, double power, double xd, double zd) {
     power = power * (1.0 - ents_.attrs.value(ents_.slot[row], attr::kKnockbackResistance));
     if (!(power > 0.0)) return;
     ents_.flags[row] |= flag::kNeedsSync;
-    if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return;  // (Shulker.setDeltaMovement: nothing)
-    while (xd * xd + zd * zd < 9.999999747378752E-6) {               // from nowhere: any way
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker || stays_put(row))) return;  // (Shulker.setDeltaMovement: nothing)
+    // (From nowhere: any way.)
+    while (xd * xd + zd * zd < 9.999999747378752E-6) {
         xd = (random_double() - random_double()) * 0.01;
         zd = (random_double() - random_double()) * 0.01;
     }

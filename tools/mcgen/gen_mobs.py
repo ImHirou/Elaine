@@ -2390,6 +2390,10 @@ inline constexpr unsigned short kSnifferDiggable[] = {""" + ", ".join(str(b) for
 // about it (ZombieVillager.getConversionProgress), by block id. Both sorted.
 inline constexpr unsigned short kZombies[] = {""" + ", ".join(str(t) for t in zombies) + """};
 inline constexpr unsigned short kCuresZombieVillager[] = {""" + ", ".join(str(b) for b in cures) + """};
+// EntityTypeTags.BURN_IN_DAYLIGHT, a bit an entity type: whom the sun sets alight (Mob.aiStep: burnUndead), with a mind here
+// (Mob::burns, of its row) or without one.
+inline constexpr unsigned long long kBurnsInDaylight[""" + str((len(entity_ids) + 63) // 64) + """] = {""" + ", ".join(
+        f"0x{sum(1 << (entity_ids[n] & 63) for n in burns if entity_ids[n] >> 6 == word):016X}ull" for word in range((len(entity_ids) + 63) // 64)) + """};
 // BlockTags.SNAPS_GOAT_HORN: the blocks a goat that runs into one breaks a horn off on (RamTarget.hasRammedHornBreakingBlock),
 // and InstrumentTags.REGULAR_GOAT_HORNS, SCREAMING_GOAT_HORNS: what the horn is an instrument of (Goat.createHorn), by
 // minecraft:instrument's id, in the tag's order - it is drawn from.

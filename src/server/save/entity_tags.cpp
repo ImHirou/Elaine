@@ -120,7 +120,7 @@ constexpr std::string_view kVillagerKeys[] = {
     "Xp",           "LastRestock",           "LastGossipDecay", "RestocksToday", "Brain"};
 constexpr std::string_view kZombieVillagerKeys[] = {
     "VillagerData", "VillagerDataFinalized", "Offers", "Gossips", "Xp", "CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
-constexpr std::string_view kDrownedKeys[] = {"IsBaby", "CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
+constexpr std::string_view kDrownedKeys[] = {"CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
 constexpr std::string_view kCatKeys[] = {"Owner", "Sitting", "CollarColor"};
 constexpr std::string_view kNautilusKeys[] = {"Owner", "Sitting", "Brain"};
 constexpr std::string_view kHorseKeys[] = {"EatingHaystack", "Bred", "Temper", "Tame", "Owner", "Variant"};
@@ -379,8 +379,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             c.villager_profession == gen::villager_profession::kNone && c.villager_level == 1)
             c.villager_level = 0;
     }
-    if (type == entity_type::kZombieVillager) {  // (what a body does something about: server/mobs/mob_zombie_villager.cpp)
-        if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
+    // (What a body does something about: server/mobs/mob_zombie_villager.cpp.)
+    if (entity::is_zombie_body(type) && flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
+    if (type == entity_type::kZombieVillager) {
         out.cure_time = number(tag, "ConversionTime", -1);
         out.has_cure_starter = uuid_of(tag.get("ConversionPlayer"), out.cure_starter);
     }
@@ -640,9 +641,9 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {
-        if (UNLIKELY(ents_.type[ents_.by_slot(slot)] == entity_type::kZombieVillager))
-            zombie_villager_loaded(ents_.by_slot(slot), (monster.monster & cold::kBabyZombie) != 0, t.cure_time,
-                                   t.has_cure_starter ? &t.cure_starter : nullptr);
+        if (UNLIKELY(entity::is_zombie_body(ents_.type[ents_.by_slot(slot)])))
+            zombie_body_loaded(ents_.by_slot(slot), (monster.monster & cold::kBabyZombie) != 0, t.cure_time,
+                               t.has_cure_starter ? &t.cure_starter : nullptr);
         const ai::Mind* m = mind_of(slot);
         if (!m) return;
         const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[m->type]].classes;
@@ -884,7 +885,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_goat_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
-    write_zombie_villager_tag(row, w, false);
+    write_zombie_body_tag(row, w, false);
     write_hurt_by(row, w);
     if (const u32 slot = ents_.slot[row]; is_shot(slot) && shots_[slot].glow != kSpectralDuration)
         w.put_int("Duration", shots_[slot].glow);

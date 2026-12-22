@@ -594,7 +594,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
             if (const i32 its_age = aged ? age : baby ? baby_start_age(type) : 0; its_age != 0) set_age(made, its_age);
         }
         const u8 mob = mobs::kMobOf[type];
-        if ((mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZombie)) || type == entity_type::kZombieVillager) {
+        if ((mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZombie)) || entity::is_zombie_body(type)) {
             if (baby) set_baby_zombie(made, true);
             if (doors) set_can_break_doors(ents_.by_slot(slot), true);
         }

@@ -294,12 +294,12 @@ namespace {
 
 namespace mobs = proto::gen::mobs;
 
-// The ported classes of a mob type's chain (gen::mobs::kClass*); none of a type that does not think - but for a zombie
-// villager, which is a zombie to whoever sees it: it may be young, and may be on the way back to a villager.
+// The ported classes of a mob type's chain (gen::mobs::kClass*); none of a type that does not think - but for what is a
+// zombie to whoever sees it all the same: it may be young, and a zombie villager on the way back to a villager.
 ALWAYS_INLINE mobs::ClassMask classes_of(u32 type) {
     const u8 mob = mobs::kMobOf[type];
     if (mob != mobs::kNoMob) return mobs::kMobs[mob].classes;
-    return UNLIKELY(type == entity_type::kZombieVillager) ? mobs::kClassZombie : 0;
+    return UNLIKELY(is_zombie_body(type)) ? mobs::kClassZombie : 0;
 }
 // Which synchronized values are not what a monster is made with: Cold::monster, by its class.
 u32 monster_data(u32 type, u16 monster) {

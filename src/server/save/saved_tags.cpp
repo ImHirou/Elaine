@@ -1547,7 +1547,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     write_hoglin_tag(row, w, true);      // ---- Hoglin: whether it becomes a zoglin, how soon, whether it is hunted
     write_goat_tag(row, w, true);        // ---- Goat: whether it screams, its horns
     write_monster_tag(row, w, true);     // ---- Zombie, Creeper
-    write_zombie_villager_tag(row, w, true);
+    write_zombie_body_tag(row, w, true);
     if (!c.unread.empty()) w.put_raw({c.unread.data() + 1, c.unread.size() - 2});  // ---- a class nothing here reads for
     if (is_item) {                                                                 // ---- ItemEntity
         const u32 k = item_of_slot_[slot];

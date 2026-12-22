@@ -850,6 +850,59 @@ TEST(ChunkBytes, EntitiesThatAreToBeMadeAreToldFromAnImports) {
     EXPECT_TRUE(kept_is(unknown, all, 2));
 }
 
+// ...and what such an old chunk had them as is what its pieces and templates wrote: the generator, which knows by now what
+// becomes of a mob as it spawns, is asked for them (ChunkGenerator::finalize_entities) - of the chunk they are in, for those
+// that are to be made and not the import's, and never for a chunk of this version, whose generator did it as it made them.
+TEST(ChunkBytes, AnOldChunksEntitiesAreTheGeneratorsToFinalize) {
+    struct Dressing final : ChunkGenerator {
+        void generate(Chunk& c, SectionAllocator& a) override { hills.generate(c, a); }
+        void finalize_entities(i32 cx, i32 cz, std::span<const u8> records, base::ByteBuf& out) override {
+            ++asked, x = cx, z = cz;
+            got.assign(records.begin(), records.end());
+            out.append(dressed.data(), dressed.size());
+        }
+        i32 sea_level() const override { return 0; }
+        i32 spawn_height() const override { return 0; }
+        bool is_flat() const override { return false; }
+        Hills hills;
+        u32 asked = 0;
+        i32 x = 0, z = 0;
+        std::vector<u8> got, dressed;
+    } gen;
+    const u8 brute[] = {10, 8, 0, 2, 'i', 'd', 0, 1, 'b', 0}, armed[] = {10, 8, 0, 2, 'i', 'd', 0, 1, 'b', 1, 0, 1, 'a', 1, 0};
+    const u8 saved[] = {10, 11, 0, 4, 'U', 'U', 'I', 'D', 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0};
+    put_entity(gen.dressed, armed);
+    LoadedChunk made, back, again;
+    std::string err;
+    ASSERT_TRUE(load_chunk({}, -2, 5, kOverworld, gen, made, err)) << err;
+    // As version 4 had it: 1, no other entries, then the two; its bytes end where the seventh part begins.
+    std::vector<u8> kept{1, 0, 0, 0, 0, 2, 0, 0, 0}, records;
+    put_entity(kept, saved);
+    put_entity(kept, brute);
+    put_entity(records, brute);
+    made.chunk.keep = {static_cast<u32>(kept.size()), kept.data()};
+    base::ByteBuf bytes;
+    encode_chunk(made.chunk, {}, bytes);
+    made.chunk.keep = {};
+    std::vector<u8> old(bytes.data, bytes.data + bytes.len - 4);
+    old[0] = 4;
+    ASSERT_TRUE(load_chunk(old, -2, 5, kOverworld, gen, back, err)) << err;
+    EXPECT_EQ(gen.asked, 1u);
+    EXPECT_EQ(gen.x, -2);
+    EXPECT_EQ(gen.z, 5);
+    EXPECT_EQ(gen.got, records);
+    const auto made_of = [](const Chunk& c) {
+        return std::vector<u8>(c.made_entities.bytes, c.made_entities.bytes + c.made_entities.len);
+    };
+    EXPECT_EQ(made_of(back.chunk), gen.dressed);
+    // Written as it is now and read again, it is as it was, and nobody is asked.
+    base::ByteBuf now;
+    encode_chunk(back.chunk, {}, now);
+    ASSERT_TRUE(load_chunk({now.data, now.len}, -2, 5, kOverworld, gen, again, err)) << err;
+    EXPECT_EQ(gen.asked, 1u);
+    EXPECT_EQ(made_of(again.chunk), gen.dressed);
+}
+
 // The game is told of a chunk with somebody to be made as the chunk begins to tick (Dimension::to_spawn), and says of whom it
 // could make nothing (spawned): they stay in the chunk, on disk too, and it is told of them again when the chunk next begins to
 // tick - not whenever somebody comes by.

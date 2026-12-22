@@ -1034,6 +1034,7 @@ class Game {
     void wake_at_players();
     void push(u32 row, double x, double y, double z);
     void add_delta_movement(u32 row, double x, double y, double z);
+    bool stays_put(u32 row) const;
     phys::Motion motion_of(u32 row) const;
     // What moved a player on the server - its client's packet, its own travel (phys::player_tick), a piston - leaves it a
     // velocity and no place: that is its client's to say. And what a teleport gives it: none, as a rule.
@@ -1230,7 +1231,7 @@ class Game {
     u32 count_of_types(std::span<const unsigned short> types) const;
     bool mob_before(u32 slot, u32& row, ai::Mind& mind);
     bool mob_after(u32 slot, u32 row, ai::Mind& mind, bool picks);
-    void burn_undead(u32 row, ai::Mind& mind);
+    void burn_undead(u32 row);
     void finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason);
     // What a mob is made holding and wearing (server/mobs/equipment.cpp): Mob.populateDefaultEquipmentSlots and its
     // classes', populateDefaultEquipmentEnchantments, the pumpkin of Halloween - by slot (an item that is set may
@@ -1292,8 +1293,8 @@ class Game {
     i32 cure_progress(u32 row);
     void tick_curing();
     bool finish_curing(u32 row, const Curing& how);
-    void zombie_villager_loaded(u32 row, bool baby, i32 time, const Uuid* starter);
-    void write_zombie_villager_tag(u32 row, nbt::Writer& w, bool all) const;
+    void zombie_body_loaded(u32 row, bool baby, i32 time, const Uuid* starter);
+    void write_zombie_body_tag(u32 row, nbt::Writer& w, bool all) const;
     // ---- a door a mob breaks down (server/mobs/goals_doors.cpp)
     void set_can_break_doors(u32 row, bool on);
     bool mob_swinging(u32 row) const;
@@ -1677,6 +1678,7 @@ class Game {
     bool can_crit(u32 pi, u32 row) const;
     void attack(u32 pi, u32 row);
     void extra_knockback(u32 pi, u32 row, float amount, const double old[3]);
+    void gather_near(const world::Aabb& area);
     void living_in(const world::Aabb& box, std::vector<entity::Handle>& found);
     void sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target_box, float base, const DamageSource& source,
                       float scale);
