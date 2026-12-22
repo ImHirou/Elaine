@@ -965,16 +965,20 @@ whoever is sent it.
 **Who waits** (`src/entity/purses.hpp`). Copies are paid for by whoever they are sent because of: the player whose packet made or
 changed the thing (`Game::set_acting`; a player's own equipment is its own), while it is here, else the ground the
 thing is on, which has two purses for 8 x 8 chunks: what is heavy there, and what players who have left still owed, is paid out of the
-second, and the short name of a cat waits for none of it. A purse is given 256 KiB a tick and saves up to 16 MiB. What is
-small goes at once while its purse is not empty. The rest is *owed*: each thing once, in the order it came, to the seats that
-have not been told - and is told as it is by then, to as many at a time as there are bytes for
+second, and the short name of a cat waits for none of it. A purse is given 256 KiB a tick and saves up to 32 MiB. What is
+small goes at once while its purse is not empty. The rest is *owed*: each part of a thing once, in the order it came, to the
+seats that have not been told - and is told as it is by then, to as many at a time as there is time for
 (`Purses::settle`, twice a loop, which goes round the purses). So a purse that is empty makes its own things wait and nobody
 else's; an entity is always shown, and only its heavy parts are owed; and what a chunk's frame had no room for
-(`world::TagCut`) is owed to whoever was sent it. Over all purses a tick has room for 2 MiB at once, 4 MiB of
-what is owed, and on the average 1 MiB of what is over 64 KiB a copy, which wait for each other: 7 MiB, 20 ms of
-AES-CFB8, where one purse alone comes to 0.7 ms a tick once it is empty. (One telling of 2 MiB is counted as 8: deflating it is
-taken to cost as much as copying it three times. The next one that is large comes eight ticks later.) Whoever changes the name of an entity
-that is there says whose doing it is (`Tracker::answers_for`).
+(`world::TagCut`) is owed to whoever was sent it. Whoever changes the name of an entity that is there says whose
+doing it is (`Tracker::answers_for`).
+
+**What a tick has room for.** The numbers are time, as bytes at the speed of eight buffers side by side (1 MiB: 3 ms). What one
+player alone is sent goes through the cipher at a quarter of that, so a copy to fewer than four counts as four; and to
+deflate a thing is taken to cost what three copies do. Over all purses there is room for 2 MiB at once, 4 MiB of what is
+owed, and on the average 1 MiB of what is over 64 KiB a copy: 7 MiB, 20 ms - where one purse that is empty comes to 0.8 ms a tick.
+Of what is large one is told at a time, and the next when the ticks have made up for it: a stack of a megabyte is 7 MiB so counted,
+22 ms in one tick, and none in the six behind it; a tag of two, which takes an operator, twice that.
 
 The numbers are first guesses, not measurements. What is not bounded: a
 chest somebody else filled can be emptied into an inventory that then carries more than eight
@@ -3464,7 +3468,7 @@ What a client is sent, and when, is vanilla's:
   `ChunkTrackingView.difference` walks: x, then z); what entered it is marked to be sent.
 - **Sending** is `PlayerChunkSender`, the last thing in a tick: the nearest of what is marked, as
   many as the client's pace allows - nine a tick until its first `chunk_batch_received`, then
-  what it asks for, at most ten batches unanswered - and 4 MiB in one. A chunk whose frame a worker
+  what it asks for, at most ten batches unanswered - and 2 MiB in one. A chunk whose frame a worker
   has not made yet waits a tick; nothing goes out before the chunk the player stands in. What a worker
   makes of a chunk that changes with every tick is stale before it can go: after three of those the
   tick makes the frame itself, of the one whose turn it is (`Dimension::frame_if_ready`).

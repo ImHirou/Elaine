@@ -1437,7 +1437,7 @@ TEST(Tracker, WhatOnePlayerShowsKeepsNobodyElseWaiting) {
     World w;
     const u32 a = w.add_player(0, 64, 0, 10), b = w.add_player(5, 64, 0, 10), c = w.add_player(0, 64, 5, 10);
     w.ticks(2);
-    const auto sees_all = [&](u32 viewer) { return w.view(viewer, b).equipment.size() == 5; };
+    const auto shown_of_b = [&](u32 viewer) { return w.view(viewer, b).equipment.size(); };
 
     // B puts on five megabytes, C a stack of five kilobytes and a light one, in one tick. Two look at each.
     Worn wb, wc;
@@ -1452,29 +1452,33 @@ TEST(Tracker, WhatOnePlayerShowsKeepsNobodyElseWaiting) {
         EXPECT_EQ(w.view(viewer, c).equipment.at(equip::kMainhand).item, it::kDirt);
         EXPECT_EQ(w.view(viewer, c).equipment.at(equip::kHead), (Stack{it::kDiamondHelmet, 1, 3}));
     }
-    // To tell one of B's is several ticks' worth: the other waits for them to pass - and C goes on showing what it likes.
-    EXPECT_EQ(sees_all(a) + sees_all(c), 1);
+    // Of B's five one is told, to both of them, for that is several ticks' worth. The others wait for those to pass, and come one
+    // by one - and C goes on showing what it likes.
+    EXPECT_EQ(shown_of_b(a), 1u);
+    EXPECT_EQ(shown_of_b(c), 1u);
     int waited = 0;
-    for (; waited < 100 && !(sees_all(a) && sees_all(c)); ++waited) {
+    for (; waited < 100 && !(shown_of_b(a) == 5 && shown_of_b(c) == 5); ++waited) {
+        const usize before = shown_of_b(a);
         const u32 item = waited % 2 ? it::kDirt : it::kStone;
         wc.slot[equip::kMainhand] = heavy(item, 1250);
         w.tracker.show_equipment(c, wc.slot, w.outs.data());
         w.tick();
+        EXPECT_LE(shown_of_b(a), before + 1);
         EXPECT_EQ(w.view(a, c).equipment.at(equip::kMainhand).item, item);
     }
     EXPECT_GT(waited, 5);
     EXPECT_LT(waited, 40);
     EXPECT_EQ(w.view(a, b).equipment.at(4), (Stack{it::kStone, 1, -2}));
 
-    // A newcomer sees both of them at once, with what there is room for; the rest comes when it can, and once.
+    // A newcomer sees both of them at once, with what there is room for; the rest comes when B's purse can pay for it, and once.
     const u32 d = w.add_player(3, 64, 3, 10);
     w.tick();
     ASSERT_TRUE(w.shown(d, b));
     ASSERT_TRUE(w.shown(d, c));
     EXPECT_EQ(w.view(d, c).equipment.size(), 2u);
     EXPECT_TRUE(w.view(d, b).equipment.empty());
-    for (waited = 0; waited < 100 && w.view(d, b).equipment.empty(); ++waited) w.tick();
-    EXPECT_EQ(w.view(d, b).equipment.size(), 5u);
+    for (waited = 0; waited < 200 && shown_of_b(d) < 5; ++waited) w.tick();
+    EXPECT_EQ(shown_of_b(d), 5u);
     for (const u32 p : {a, b, c, d}) take(w.client(p).log);
     w.ticks(30);
     for (const u32 p : {a, b, c, d}) EXPECT_TRUE(equips(w.client(p).log).empty()) << p;
@@ -1513,7 +1517,7 @@ TEST(Tracker, ANameIsPaidForByWhoGaveIt) {
     w.tick();
     for (const u32 pig : pigs) EXPECT_EQ(called(b, pig), 150.0);
 
-    // Six of a megabyte, by A, before two who look: that is four times what a purse holds. B gives a seventh a long one, and
+    // Six of a megabyte, by A, before two who look: that is more than a purse holds. B gives a seventh a long one, and
     // it is told. Whatever else is to be said of any of them does not wait.
     for (usize i = 0; i < 6; ++i) name(a, pigs[i], kHeavy);
     name(b, pigs[6], 2000);
@@ -1526,7 +1530,7 @@ TEST(Tracker, ANameIsPaidForByWhoGaveIt) {
     };
     EXPECT_EQ(called(a, pigs[6]), 2000.0);
     EXPECT_EQ(called(b, pigs[6]), 2000.0);
-    EXPECT_EQ(heavy_ones(), 1u);
+    EXPECT_EQ(heavy_ones(), 2u);  // (one of them, to both)
     for (const u32 pig : pigs) EXPECT_EQ(w.view(a, pig).data.at(kFlags), 0x20);
     int ticks = 0;
     for (; ticks < 300 && heavy_ones() < 12; ++ticks) {
@@ -1614,68 +1618,71 @@ TEST(Tracker, OneWhoseBundleIsPutTogetherWithAnEmptyPurseIsSeenAllTheSame) {
 // What is owed is told as it is when its turn comes - of a thing that some have been told of before it changed, too.
 TEST(Tracker, WhatIsOwedIsToldAsItIs) {
     World w;
-    const u32 a = w.add_player(0, 64, 0, 10), b = w.add_player(5, 64, 0, 10), c = w.add_player(0, 64, 5, 10);
+    const u32 b = w.add_player(5, 64, 0, 10);
+    std::vector<u32> viewers;  // (four are told in the time that one is: of these, two have to wait)
+    for (int i = 0; i < 6; ++i) viewers.push_back(w.add_player(0, 64, 2 * i, 10));
     w.ticks(2);
-    Worn worn;
-    worn.slot[equip::kMainhand] = heavy(it::kStone);
-    worn.slot[equip::kOffhand] = damaged(it::kShield, 4);
-    w.tracker.show_equipment(b, worn.slot, w.outs.data());
-    w.tick();
-    const auto in_hand = [&](u32 viewer, u32 hand) {
-        const auto& shown = w.view(viewer, b).equipment;
-        return shown.count(hand) ? shown.at(hand).item : 0;
+    // How many of them see this in that hand.
+    const auto see = [&](u32 hand, u32 item) {
+        u32 n = 0;
+        for (const u32 v : viewers) {
+            const auto& shown = w.view(v, b).equipment;
+            n += shown.count(hand) && shown.at(hand).item == item;
+        }
+        return n;
     };
-    EXPECT_EQ((in_hand(a, 0) == it::kStone) + (in_hand(c, 0) == it::kStone), 1);  // (the other has still to wait)
-    EXPECT_EQ(in_hand(a, 1), it::kShield);
-    EXPECT_EQ(in_hand(c, 1), it::kShield);
-    take(w.client(a).log), take(w.client(c).log);
+    Worn worn;
+    const auto show = [&](u32 hand, item::ItemStack stack) {
+        worn.slot[hand] = std::move(stack);
+        w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    };
+    show(equip::kOffhand, damaged(it::kShield, 4));
+    show(equip::kMainhand, heavy(it::kStone));
+    w.tick();
+    EXPECT_EQ(see(equip::kMainhand, it::kStone), 4u);
+    EXPECT_EQ(see(equip::kOffhand, it::kShield), 6u);
+    for (const u32 v : viewers) take(w.client(v).log);
 
-    // It swaps its hands: viewers do that themselves (entity event 55) - who has not seen what one of them held is told both.
+    // It swaps its hands: viewers do that themselves (entity event 55). Who has not seen what the one held is told of the other.
     std::swap(worn.slot[equip::kMainhand], worn.slot[equip::kOffhand]);
     w.tracker.show_equipment(b, worn.slot, w.outs.data());
-    for (int i = 0; i < 20; ++i) w.tick();
-    for (const u32 viewer : {a, c}) {
-        EXPECT_EQ(in_hand(viewer, 0), it::kShield);
-        EXPECT_EQ(in_hand(viewer, 1), it::kStone);
-    }
-    EXPECT_EQ(equips(take(w.client(a).log)).size() + equips(take(w.client(c).log)).size(), 1u);
+    w.ticks(20);
+    EXPECT_EQ(see(equip::kMainhand, it::kShield), 6u);
+    EXPECT_EQ(see(equip::kOffhand, it::kStone), 6u);
+    usize told = 0;
+    for (const u32 v : viewers) told += equips(take(w.client(v).log)).size();
+    EXPECT_EQ(told, 2u);
 
-    // Another heavy one: one of the two is told of it. Then both look away, and it is a third.
-    worn.slot[equip::kMainhand] = heavy(it::kDirt);
-    w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    // Another heavy one, and four are told of it. Then all of them look away, and it is a third.
+    show(equip::kMainhand, heavy(it::kDirt));
     w.tick();
-    EXPECT_EQ((in_hand(a, 0) == it::kDirt) + (in_hand(c, 0) == it::kDirt), 1);
-    w.move(a, 500, 64, 500), w.move(c, 500, 64, 505);
+    EXPECT_EQ(see(equip::kMainhand, it::kDirt), 4u);
+    for (usize i = 0; i < viewers.size(); ++i) w.move(viewers[i], 500, 64, 500 + 2.0 * static_cast<double>(i));
     w.tick();
-    ASSERT_FALSE(w.shown(a, b) || w.shown(c, b));
-    worn.slot[equip::kMainhand] = heavy(it::kSponge);
-    w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    for (const u32 v : viewers) ASSERT_FALSE(w.shown(v, b));
+    show(equip::kMainhand, heavy(it::kSponge));
     w.tick();
-    w.move(a, 0, 64, 0), w.move(c, 0, 64, 5);
+    for (usize i = 0; i < viewers.size(); ++i) w.move(viewers[i], 0, 64, 2.0 * static_cast<double>(i));
     for (int i = 0; i < 40; ++i) {
         w.tick();
-        for (const u32 viewer : {a, c}) EXPECT_NE(in_hand(viewer, 0), it::kDirt) << i;
+        EXPECT_EQ(see(equip::kMainhand, it::kDirt), 0u) << i;
     }
-    for (const u32 viewer : {a, c}) {
-        EXPECT_EQ(in_hand(viewer, 0), it::kSponge);
-        EXPECT_EQ(in_hand(viewer, 1), it::kStone);
-    }
+    EXPECT_EQ(see(equip::kMainhand, it::kSponge), 6u);
+    EXPECT_EQ(see(equip::kOffhand, it::kStone), 6u);
 
-    // A light one in its place before they were told: everyone is told that, and nobody the other behind it.
-    worn.slot[equip::kMainhand] = heavy(it::kStone);
-    w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    // A light one in its place before all were told: everyone is told that, and nobody the other behind it.
+    show(equip::kMainhand, heavy(it::kStone));
     w.tick();
-    worn.slot[equip::kMainhand] = item::ItemStack(it::kStick, 1);
-    w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    EXPECT_EQ(see(equip::kMainhand, it::kStone), 4u);
+    show(equip::kMainhand, item::ItemStack(it::kStick, 1));
     for (int i = 0; i < 20; ++i) {
         w.tick();
-        for (const u32 viewer : {a, c}) EXPECT_EQ(in_hand(viewer, 0), it::kStick) << i;
+        EXPECT_EQ(see(equip::kMainhand, it::kStick), 6u) << i;
     }
     EXPECT_FALSE(w.tracker.purses().waiting());
 
     // What is gone is owed nobody.
-    worn.slot[equip::kMainhand] = heavy(it::kDirt);
-    w.tracker.show_equipment(b, worn.slot, w.outs.data());
+    show(equip::kMainhand, heavy(it::kDirt));
     EXPECT_TRUE(w.tracker.purses().waiting());
     w.remove(b);
     EXPECT_FALSE(w.tracker.purses().waiting());

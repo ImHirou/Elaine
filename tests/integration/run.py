@@ -15608,13 +15608,13 @@ def nobody_waits_for_anothers_signs(srv: Server):
         """How many of Alice's signs Carol has been told of."""
         return len({where for where, _, _ in c.block_entity_data if where[0] >= 0})
 
-    said = run_command(a, 'fill 0 -60 0 15 -60 15 oak_sign[rotation=8]{front_text:{messages:["%s","","",""]}}' % line)["said"]
-    assert said == [tr("commands.fill.success", 256)], said
+    said = run_command(a, 'fill 0 -60 0 15 -59 15 oak_sign[rotation=8]{front_text:{messages:["%s","","",""]}}' % line)["said"]
+    assert said == [tr("commands.fill.success", 512)], said
     run_command(b, 'setblock -3 -60 3 oak_sign{front_text:{messages:["%s","","",""]}}' % line)
     collect(c)
     his = [tag["front_text"]["messages"][0] for where, _, tag in c.block_entity_data if where == (-3, -60, 3)]
     assert his == [line], [len(text) for text in his]
-    assert 0 < of_hers() < 256, of_hers()
+    assert 0 < of_hers() < 512, of_hers()
 
     # ---- entities: hers is there without its name, his with it.
     for who, letter, x in ((a, "a", -4.5), (b, "b", -6.5)):
@@ -15623,10 +15623,10 @@ def nobody_waits_for_anothers_signs(srv: Server):
     hers, his = (next(e for e in of_type(c, "kPig").values() if e.pos[0] == x) for x in (-4.5, -6.5))
     assert his.data[NAME] == (OPTIONAL_TEXT, "b" * 3000), str(his.data)[:200]
     assert NAME not in hers.data, str(hers.data)[:200]
-    assert of_hers() < 256, of_hers()
+    assert of_hers() < 512, of_hers()
 
     # ---- the field is cleared: no more is told of it, and what comes behind it has its turn.
-    run_command(a, "fill 0 -60 0 15 -60 15 air")
+    run_command(a, "fill 0 -60 0 15 -59 15 air")
     collect(c)
     told = len(c.block_entity_data)
     collect(c, ticks=8)

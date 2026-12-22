@@ -242,11 +242,15 @@ class Tracker {
     struct Equipment {
         item::ItemStack slot[item::equip::kCount];
     };
-    // Which of an entity's parts (Purses::kSlots, kName, kStack) have a size, which of them are heavy, the bytes of those
-    // that are not, and of all.
+    // Which of an entity's parts (Purses::kSlots, kName, kStack) have a size, which of them are heavy, and the bytes of those
+    // that are not.
     struct Sizes {
         u32 sized = 0, heavy = 0;
-        u64 light = 0, bytes = 0;
+        u64 light = 0;
+    };
+    // What is, or was, owed of an entity: the last debt there was of each part (purses_.find: is it one still?). Few have any.
+    struct Owing {
+        u32 debt[Purses::kParts];
     };
     Sizes sizes(u32 e, u32 parts) const;
     u32 part_bytes(u32 e, u32 part) const;
@@ -254,10 +258,13 @@ class Tracker {
     u32 parts_changed(u32 e, u32 parts);
     void owe(u32 e, u32 parts, u32 seat);
     void owe_no_more(u32 e, u32 parts);
+    void swap_owed_hands(u32 e);
     Purses purses_;
     Handle acting_ = 0;
-    Handle* by_ = nullptr;      // per entity that is no player: who made it, or changed last what has a size about it; 0: nobody
-    u32* debt_of_ = nullptr;    // per entity: the last debt there was of it, kNone = none (purses_.find: is it one still?)
+    Handle* by_ = nullptr;  // per entity that is no player: who made it, or changed last what has a size about it; 0: nobody
+    u32* owing_ = nullptr;  // per entity: its record in owings_, kNone = nothing is owed
+    std::vector<Owing> owings_;
+    std::vector<u32> owings_free_;
     std::vector<u32> looking_;  // scratch: who is owed something, as rows
     u32* equip_ = nullptr;      // per entity: its record in equipment_, kNone = shows nothing
     std::vector<Equipment> equipment_;

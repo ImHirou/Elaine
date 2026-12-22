@@ -350,10 +350,10 @@ bool Game::play_head_note(BlockPos note_block) {
     // nobody too. A long one is paid for by the ground it stands on, for as many as hear it - or it is not heard. Those of
     // a resource pack are some thirty characters.)
     if (UNLIKELY(name.size() > entity::Tracker::kHeavyBytes)) {
-        u64 copies = 0;
-        for (u32 i = 0; i < n; ++i) copies += hears(i);
-        const u64 cost = entity::Purses::framing(name.size()) + name.size() * copies;
-        if (copies == 0 || !tracker_.purses().pay(tracker_.purses().ground(note_block.x >> 4, note_block.z >> 4, true), cost))
+        u64 hearers = 0;
+        for (u32 i = 0; i < n; ++i) hearers += hears(i);
+        const u64 cost = entity::Purses::framing(name.size()) + entity::Purses::copies(name.size(), hearers);
+        if (hearers == 0 || !tracker_.purses().pay(tracker_.purses().ground(note_block.x >> 4, note_block.z >> 4, true), cost))
             return true;
     }
     scratch_.clear();

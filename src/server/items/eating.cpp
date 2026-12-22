@@ -97,7 +97,7 @@ void Game::start_using(u32 pi, u32 hand, u32 ticks) {
     if (viewers != 0 && (LIKELY(bytes <= item::kHeavyPatchBytes)
                              ? may_be_loud(1 + bytes / kLoudBytes)
                              : !known() && tracker_.purses().pay(ents_.slot[pi], entity::Purses::framing(bytes) +
-                                                                                     static_cast<u64>(bytes) * viewers))) {
+                                                                                     entity::Purses::copies(bytes, viewers)))) {
         const cb::EquipmentEntry entry{static_cast<u8>(slot), item::view(stack)};
         scratch_.clear();
         write_packet(scratch_, s_.compression_threshold, cb::SetEquipment{ents_.net_id(pi), {&entry, 1}});

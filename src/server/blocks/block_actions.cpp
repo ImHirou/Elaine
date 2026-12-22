@@ -913,9 +913,9 @@ void Game::tell_block_entity(BlockPos at) {
     if (!block_entity_shows(at, shows)) return;
     world::BlockEntityTag& t = *world_.shown_tag(at.x, at.y, at.z);
     entity::Purses& purses = tracker_.purses();
-    const bool owed = t.debt != 0 && purses.find(t.debt - 1, pack_block_pos(at.x, at.y, at.z), true);
+    const bool owed = t.debt != 0 && purses.find(t.debt - 1, pack_block_pos(at.x, at.y, at.z), entity::Purses::kTag);
     if (LIKELY(!owed && t.len <= entity::Tracker::kHeavyBytes) &&
-        LIKELY(purses.pay(tracker_.purse_of(t.by, at.x >> 4, at.z >> 4, false), static_cast<u64>(t.len) * viewers_.size())))
+        LIKELY(purses.pay(tracker_.purse_of(t.by, at.x >> 4, at.z >> 4, false), entity::Purses::copies(t.len, viewers_.size()))))
         return write_shown(shows);
     owe_tag(t, at);
 }
@@ -954,7 +954,7 @@ void Game::tag_goes(BlockPos at) {
     const world::BlockEntityTag* t = world_.shown_tag(at.x, at.y, at.z);
     if (LIKELY(!t || t->debt == 0)) return;
     entity::Purses& purses = tracker_.purses();
-    if (purses.find(t->debt - 1, pack_block_pos(at.x, at.y, at.z), true)) purses.no_more(t->debt - 1, entity::Purses::kTag);
+    if (purses.find(t->debt - 1, pack_block_pos(at.x, at.y, at.z), entity::Purses::kTag)) purses.forgive(t->debt - 1);
 }
 
 i64 Game::tell_owed_tag(entity::Purses::Debt& d, i64 most) {
@@ -962,7 +962,7 @@ i64 Game::tell_owed_tag(entity::Purses::Debt& d, i64 most) {
     world::BlockEntityTag* const t = world_.shown_tag(at.x, at.y, at.z);
     viewers_.clear();
     // (Its chunk may have left and come back meanwhile: then this is owed nobody.)
-    if (t && t->debt != 0 && tracker_.purses().find(t->debt - 1, d.what, true) == &d) {
+    if (t && t->debt != 0 && tracker_.purses().find(t->debt - 1, d.what, d.part) == &d) {
         find_viewers(at.x >> 4, at.z >> 4, false);
         std::erase_if(viewers_, [&](u32 pi) { return !d.owes(ents_.slot[pi]); });
     }
@@ -988,7 +988,7 @@ void Game::settle_debts() {
     entity::Purses& purses = tracker_.purses();
     if (LIKELY(!purses.waiting())) return;
     purses.settle([&](entity::Purses::Debt& d, i64 most) {
-        return d.parts == entity::Purses::kTag ? tell_owed_tag(d, most) : tracker_.tell_owed(d, most, out_.data());
+        return d.part == entity::Purses::kTag ? tell_owed_tag(d, most) : tracker_.tell_owed(d, most, out_.data());
     });
 }
 

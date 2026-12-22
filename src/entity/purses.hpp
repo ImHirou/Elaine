@@ -11,15 +11,17 @@
 //             paid for out of the second: the short name of somebody's cat waits for none of that. A purse is given
 //             kPerTick a tick and saves up to kMost. One that is empty makes its own things wait, and nobody else's.
 //   at once   goes what is small, while its purse is not empty (pay).
-//   owed      is the rest: all that is heavy, and what is small while the purse is empty (owe). A thing is owed once, however
-//             often it changes meanwhile, and told as it is when its turn comes (settle): the things of a purse in the order
-//             they came, the purses in turn, each thing to as many at a time as there are bytes for.
+//   owed      is the rest: all that is heavy, and what is small while the purse is empty (owe). Each part of a thing is owed
+//             once, however often it changes meanwhile, and told as it is when its turn comes (settle): the debts of a purse
+//             in the order they came, the purses in turn, each debt to as many at a time as there is time for.
 //   a tick    has room for so much of all purses together: kAtOnce, kOwed, and kBig for what is so large that telling it
 //             to one is a tick's worth and more - such things wait for each other, and hold nothing else up.
 //
-// What is counted is bytes copied and enciphered, once for each who gets them: 1 MiB of that is 3 ms of AES-CFB8
-// (docs/architecture.md, "Networking"). To deflate them, once, is taken to cost three times as much; that is a guess, and so
-// is every number here: chosen, not measured.
+// What is counted is the time it takes on this thread, as the bytes that are enciphered in as much of it: 1 MiB is 3 ms of
+// AES-CFB8. That is with eight buffers side by side. One that is longer than all others goes through the cipher alone, at a
+// quarter of the speed (docs/architecture.md, "AES-CFB8"), and four such as fast as one: so to tell one player costs what it
+// costs to tell four (copies). To deflate it, once, is taken to cost as much as three copies (framing). That is a guess, and
+// so is every number here: chosen, not measured.
 //
 // Tick thread only.
 #pragma once
@@ -35,7 +37,7 @@ namespace entity {
 class Purses {
   public:
     static constexpr i64 kPerTick = 256 << 10;   // 5 MiB a second
-    static constexpr i64 kMost = 16 << 20;       // a box of thirty kilobytes held up before five hundred
+    static constexpr i64 kMost = 32 << 20;       // a box of thirty kilobytes held up before five hundred, twice
     static constexpr i64 kAtOnce = 2 << 20;      // of all purses together, in a tick: what goes at once,
     static constexpr i64 kOwed = 4 << 20;        // what was owed,
     static constexpr i64 kBig = 1 << 20;         // and of that what is big: a telling may cost more, and the next waits until
@@ -45,13 +47,15 @@ class Purses {
     static constexpr u32 kGrounds = 64;
     static constexpr u32 kNobody = ~0u;
 
-    // What may be owed of a thing (Debt::parts). Of an entity: a bit for each EquipmentSlot, what it holds or wears there; its
-    // name; the stack it is, lying on the ground or in flight. Of a block entity there is but its tag.
+    // The parts of a thing, each owed by itself: a body may have a megabyte in every hand and on every limb. Of an entity: a bit
+    // for each EquipmentSlot, what it holds or wears there; its name; the stack it is, lying on the ground or in flight. Of a
+    // block entity there is but its tag.
     static constexpr u32 kSlots = 0xFF, kName = 1u << 8, kStack = 1u << 9, kTag = 1u << 31;
+    static constexpr u32 kParts = 10;  // of an entity
 
     struct Debt {
         u64 what = 0;                        // an entity's handle; the place of a block entity, packed
-        u32 parts = 0;                       // 0: this one is free
+        u32 part = 0;                        // 0: this one is free
         u32 bytes = 0;                       // of a copy, about
         u32 purse = 0;                       // who pays for it...
         u32 ground = 0;                      // ...and who does when that player has left (a `heavy` one)
@@ -75,40 +79,43 @@ class Purses {
     void open(u32 seat);   // a player comes: its purse is full
     void close(u32 seat);  // it leaves: what it still owed is the ground's to pay (Owed::ground)
 
-    // So many bytes, of all copies together, on this purse, now. False: it is empty, or the tick has no room for them. (What
-    // goes may be more than the purse holds: it is in debt then, and stays empty for as long as that takes.)
-    bool pay(u32 purse, u64 bytes) {
+    // What it costs to frame so many bytes, and to give a copy of them to each of so many players.
+    static constexpr u64 framing(u64 bytes) { return 3 * bytes; }
+    static constexpr u64 copies(u64 bytes, u64 players) { return players ? bytes * std::max<u64>(players, 4) : 0; }
+
+    // So much on this purse, now. False: it is empty, or the tick has no room for that. (What goes may be more than the purse
+    // holds: it is in debt then, and stays empty for as long as that takes.)
+    bool pay(u32 purse, u64 cost) {
         Purse& p = filled(purse);
-        if (p.left <= 0 || static_cast<i64>(bytes) > at_once_) return false;
-        p.left -= static_cast<i64>(bytes);
-        at_once_ -= static_cast<i64>(bytes);
+        if (p.left <= 0 || static_cast<i64>(cost) > at_once_) return false;
+        p.left -= static_cast<i64>(cost);
+        at_once_ -= static_cast<i64>(cost);
         return true;
     }
-    static constexpr u64 framing(u64 bytes) { return 3 * bytes; }
 
-    // The debt `id`, if that is still one of the thing `what` (the parts of an entity, or - `tag` - a block entity's tag).
-    const Debt* find(u32 id, u64 what, bool tag) const {
+    // The debt `id`, if that is still this part of the thing `what`.
+    const Debt* find(u32 id, u64 what, u32 part) const {
         if (id >= debts_.size()) return nullptr;
         const Debt& d = debts_[id];
-        return d.parts != 0 && d.what == what && ((d.parts & kTag) != 0) == tag ? &d : nullptr;
+        return d.part == part && d.what == what ? &d : nullptr;
     }
-    // Something of a thing is owed: to everyone who sees it, for it has changed, or (`seat`) to one who has just come to see it.
-    // `known`: the debt the caller remembers of that thing, if any; what comes back is what it is to remember. One there is
+    // A part of a thing is owed: to everyone who sees it, for it has changed, or (`seat`) to one who has just come to see it.
+    // `known`: the debt the caller remembers of that part, if any; what comes back is what it is to remember. One there is
     // already keeps its place, unless another has to pay for it now.
     struct Owed {
         u64 what;
-        u32 parts, bytes;  // all the parts that are owed, those of before too
+        u32 part, bytes;
         u32 purse, ground;
     };
     u32 owe(u32 known, const Owed& owed, u32 seat = kNobody);
-    // Of a debt there is: these parts of it have been told to everyone, or are gone...
-    void no_more(u32 id, u32 parts);
-    // ...or whoever is owed something is owed these as well.
-    void more(u32 id, u32 parts);
+    // A debt there is: it is owed no more, for everyone has been told or it is gone...
+    void forgive(u32 id);
+    // ...or what was this part of the thing is that one now, and is owed to the same.
+    void becomes(u32 id, u32 part);
 
     bool waiting() const { return !waiting_.empty(); }
     // What is owed is told, as far as the purses and this tick go. `tell(debt, most)` writes one out, to as many as `most`
-    // bytes last for (hand_out), and returns what that came to. It owes nothing new.
+    // lasts for (hand_out), and returns what that came to. It owes nothing new.
     template <class Tell>
     void settle(Tell&& tell) {
         for (usize i = 0; i < waiting_.size();) {
@@ -122,7 +129,7 @@ class Purses {
                 const i64 spent = std::max(tell(d, std::min({turn, p.left, room})), kVisit);
                 turn -= spent, p.left -= spent, room -= spent;
                 paid = true;
-                if (d.done) strike(id);
+                if (d.done) forgive(id);
             }
             if (p.first == kNobody) continue;  // (it waits no more, and the next has come into its place)
             // Who has had its turn goes behind all the others. Who had to be passed over keeps its place before them.
@@ -133,8 +140,8 @@ class Purses {
                 ++i;
         }
     }
-    // `packets`, the debt's, to those of `rows` - players who see the thing and are owed it - whom `most` bytes last for, and to
-    // one at the least. What that came to. (`seat_of`: the seat of a row.)
+    // `packets`, the debt's, to those of `rows` - players who see the thing and are owed it - whom `most` lasts for: four at the
+    // least, which cost what one does. What that came to. (`seat_of`: the seat of a row.)
     i64 hand_out(Debt& d, std::span<const u32> rows, const u32* seat_of, std::span<const u8> packets, i64 most,
                  base::ByteBuf* const* outs);
 
@@ -158,7 +165,6 @@ class Purses {
     }
     void link(u32 id, u32 purse);
     void unlink(u32 id);
-    void strike(u32 id);
 
     u32 seats_;
     u64 tick_ = 0;

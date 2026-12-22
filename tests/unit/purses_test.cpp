@@ -51,18 +51,20 @@ using Told = std::vector<u64>;
 
 TEST(Purses, OneThatIsEmptyHoldsUpItsOwnThingsAndNobodyElses) {
     Till t(10);
-    // Player 1 changes twice as much as a purse holds, and then one small thing more.
-    constexpr u32 kThings = 40, kBytes = 60000;
-    ASSERT_GT(kThings * t.cost(kBytes), 3 * Purses::kMost / 2);
+    // Player 1 changes half as much again as a purse holds, and then one small thing more.
+    constexpr u32 kBytes = 60000;
+    const i64 cost = t.cost(kBytes);
+    const u32 kThings = static_cast<u32>(3 * Purses::kMost / (2 * cost)) + 1;
     for (u32 n = 0; n < kThings; ++n) t.owe(1, 100 + n, kBytes);
     t.owe(1, 1, 2000);
     usize told = 0;
     for (int i = 0; i < 12; ++i) {
         for (const u64 what : t.tick()) EXPECT_EQ(what, 100 + told++);
-        EXPECT_LE(t.spent, Purses::kOwed + t.cost(kBytes));
+        EXPECT_LE(t.spent, Purses::kOwed + cost);
     }
-    EXPECT_GT(told, 20u);
-    EXPECT_LT(told, 30u);
+    EXPECT_GE(told, static_cast<usize>(Purses::kMost / cost));
+    EXPECT_LE(told, static_cast<usize>((Purses::kMost + 12 * Purses::kPerTick) / cost) + 1);
+    ASSERT_LT(told, kThings);
     t.settle();
     EXPECT_FALSE(t.purses.pay(1, 1));  // nothing of it goes at once either
     t.purses.next_tick();
@@ -81,7 +83,7 @@ TEST(Purses, OneThatIsEmptyHoldsUpItsOwnThingsAndNobodyElses) {
     int ticks = 0;
     for (; ticks < 1000 && t.purses.waiting(); ++ticks) t.tick();
     EXPECT_EQ(t.told.back(), 1u);
-    EXPECT_LE(ticks, kThings * t.cost(kBytes) / Purses::kPerTick);
+    EXPECT_LE(ticks, kThings * cost / Purses::kPerTick);
 }
 
 TEST(Purses, AThingIsOwedOnceAndKeepsItsPlace) {
@@ -95,15 +97,16 @@ TEST(Purses, AThingIsOwedOnceAndKeepsItsPlace) {
     t.owe(3, 1, 5000), t.owe(3, 2, 5000), t.owe(4, 3, 5000);
     t.owe(4, 1, 5000);
     EXPECT_EQ(t.tick(), (Told{2, 3, 1}));
-    // What is gone is owed nobody; nor is what was told to everyone, of its parts the last.
+    // What is gone is owed nobody.
     t.owe(3, 1, 5000), t.owe(3, 2, 5000), t.owe(3, 3, 5000);
-    t.purses.no_more(t.known[2], ~0u);
-    EXPECT_EQ(t.purses.find(t.known[2], 2, false), nullptr);
-    t.purses.more(t.known[1], Purses::kStack);
-    t.purses.no_more(t.known[1], Purses::kName);
-    EXPECT_NE(t.purses.find(t.known[1], 1, false), nullptr);
-    EXPECT_EQ(t.purses.find(t.known[1], 1, true),
-              nullptr);  // (a block entity's tag is another thing, though it had the same number)
+    t.purses.forgive(t.known[2]);
+    EXPECT_EQ(t.purses.find(t.known[2], 2, Purses::kName), nullptr);
+    // What was one part of a thing is another now: it keeps its place, and is found as that. (A block entity's tag is another
+    // thing, though it had the same number.)
+    t.purses.becomes(t.known[1], Purses::kStack);
+    EXPECT_NE(t.purses.find(t.known[1], 1, Purses::kStack), nullptr);
+    EXPECT_EQ(t.purses.find(t.known[1], 1, Purses::kName), nullptr);
+    EXPECT_EQ(t.purses.find(t.known[1], 1, Purses::kTag), nullptr);
     EXPECT_EQ(t.tick(), (Told{1, 3}));
 }
 
@@ -184,15 +187,16 @@ TEST(Purses, WhatNobodySeesAnyMoreIsSoonDoneWith) {
 // happens there by itself waits for none of it -, and whoever has the seat next begins afresh.
 TEST(Purses, WhoLeavesOwesNothing) {
     Till t(10);
-    for (u64 what = 1; what <= 50; ++what) t.owe(1, what, 60000);
+    const u64 kThings = static_cast<u64>(2 * Purses::kMost / t.cost(60000)) + 10, kNew = 1000;
+    for (u64 what = 1; what <= kThings; ++what) t.owe(1, what, 60000);
     usize before = 0;
     for (int i = 0; i < 100 && !t.tick().empty(); ++i) before += t.told.size();
     EXPECT_TRUE(t.told.empty());  // (the purse is)
     t.purses.close(1);
     t.purses.open(1);
-    t.owe(1, 77, 60000);
+    t.owe(1, kNew, 60000);
     const Told now = t.tick();
-    EXPECT_EQ(std::count(now.begin(), now.end(), 77u), 1);
+    EXPECT_EQ(std::count(now.begin(), now.end(), kNew), 1);
     EXPECT_GT(now.size(), 1u);
     usize after = now.size();
     int ticks = 0;
@@ -200,8 +204,8 @@ TEST(Purses, WhoLeavesOwesNothing) {
         EXPECT_TRUE(t.purses.pay(t.purses.ground(0, 0, false), 1000)) << ticks;
         after += t.tick().size();
     }
-    EXPECT_EQ(before + after, 51u);  // each once, whoever paid
-    EXPECT_GT(ticks, 6);             // (which was more than that purse held)
+    EXPECT_EQ(before + after, kThings + 1);  // each once, whoever paid
+    EXPECT_GT(ticks, 6);                     // (which was more than that purse held)
 }
 
 // Where there is not enough for everyone who looks, they are told one after the other, each once; and again, all of them, of what
@@ -236,7 +240,7 @@ TEST(Purses, EveryoneIsToldOnce) {
     u32 id = purses.owe(Purses::kNobody, thing);
     tick();
     EXPECT_GE(sum(), 1u);
-    EXPECT_LE(sum(), static_cast<usize>(Purses::kBig) / packet.size() + 1);
+    EXPECT_LE(sum(), static_cast<usize>(Purses::kBig) / packet.size() + 4);
     for (int i = 0; i < 100 && purses.waiting(); ++i) tick();
     for (u32 w = 0; w < kViewers; ++w) EXPECT_EQ(copies(w), 1u) << w;
 
