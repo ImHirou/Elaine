@@ -22,8 +22,9 @@ bot that joins, says a word and leaves - and the time: `/time` on a clock that i
 (so that it is where each command puts it), every set_time that names a clock, and what the
 server suggests for the lines a client asks it about - and health (sections damage and death):
 every way of writing `/damage`, what a hit sends to whom, the cooldown of hits, what is
-invulnerable, a mob's death, a player's with the message everyone reads, the death screen and
-all that comes back with it, and the falls a bot takes by its own packets - and the weather
+invulnerable, what each difficulty makes of a hit on a player, a mob's death, a player's with
+the message everyone reads, the death screen and all that comes back with it, and the falls a
+bot takes by its own packets - and the weather
 (section weather): /weather, each step of the rain and of the thunder everyone is told of, tick by
 tick, and what one who joins in the rain is told. For those two
 sections the world is one a player can be hurt in: the probe puts the difficulty up and the
@@ -1528,6 +1529,29 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run(f"damage {name_b} 1 minecraft:mob_attack by @s", ticks=20)         # a blow from somebody: it is thrown back
     run(f"damage {name_b} 0.5 minecraft:arrow by {hog} from @s", ticks=20)
     run(f"data get entity {name_b} Health")
+    # What each difficulty makes of a hit on a player (Player.hurtServer): of a blast always, of any other when what lives
+    # and is no player is behind it, whatever hit - and in a peaceful world it is no hit. (At the most 17.75 points of B's
+    # twenty: on hard.) A pig takes what the hit is. What comes after this is on normal again. (B's fight is over three
+    # hundred of its loops after the last hit - CombatTracker.recheckStatus - and its death below is to come before that:
+    # the blows are the end of each round.)
+    run('summon pig ~ ~ ~3 {Tags:["dh","dm"],NoAI:1b}')
+    run('summon armor_stand ~ ~ ~4 {Tags:["dh","ds"]}')
+    sow, stand = "@e[tag=dm,limit=1]", "@e[tag=ds,limit=1]"
+    for difficulty in ("easy", "hard", "peaceful"):
+        run(f"difficulty {difficulty}")
+        for line, ticks in ((f"effect give {name_b} minecraft:instant_health 1 4 true", 5),
+                            (f"damage {sow} 2.5 minecraft:mob_attack by {stand}", 5),
+                            (f"data get entity {sow} Health", 5),
+                            (f"damage {name_b} 1 minecraft:mob_attack by {sow}", 20),
+                            (f"damage {name_b} 2.5 minecraft:mob_attack by {sow}", 20),
+                            (f"damage {name_b} 2.5 minecraft:arrow by @s from {stand}", 20),
+                            (f"damage {name_b} 2.5 minecraft:arrow by {sow} from @s", 20),
+                            (f"damage {name_b} 2.5 minecraft:player_explosion by @s", 20),
+                            (f"damage {name_b} 2.5 minecraft:fall", 20),
+                            (f"data get entity {name_b} Health", 5)):
+            step(f"on {difficulty}: /{line}", lambda line=line: a.say(line), ticks=ticks)
+    run("difficulty normal")
+    run("kill @e[tag=dh]", ticks=25)
     run(f"tp {name_b} {home[b]}")
     run("gamemode creative @a")
     run("kill @e[type=item,distance=..8]")
