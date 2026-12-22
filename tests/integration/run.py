@@ -3253,6 +3253,44 @@ def using_the_hand_with_a_chest_open(srv: Server):
     assert server_menu(c)[5] == plain("kDiamondHelmet")
 
 
+@test(tick_rate=50)
+def the_menu_beneath_an_open_one_is_told(srv: Server):
+    """What a creative player writes is its own menu, whichever is open, and a stack that is refused is shown as the slot is here:
+    at once - or later, where the client has been told more of its menus than it is at once, and with the chest open still.
+    (The off hand is in no chest's menu: nothing but its own says what is in it.)"""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    give(c, 36, I["kChest"])
+    click(c, (8, -61, 10), 1, seq=1)
+    collect(c)
+    heavy = mc.item_stack(I["kBarrel"], 1, {"kCustomData": mc.nbt({"a": mc.ByteArray(900_000)})})
+    for slot in (36, 37, 38):
+        c.send("set_creative_mode_slot", struct.pack(">h", slot) + heavy)
+    settle(c)
+    click(c, (8, -60, 10), 1, seq=2)
+    collect(c)
+    assert c.window and c.window["type"] == "kGeneric9x3"
+    refused = mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"selector": "@a"})})
+
+    def shown_within(ticks: int) -> bool:
+        """The client has the stack in its off hand, as it wrote it. Does it learn that there is none?"""
+        c.slots[45] = plain("kStone")
+        c.send("set_creative_mode_slot", struct.pack(">h", 45) + refused)
+        for _ in range(ticks):
+            settle(c, ticks=1)
+            if c.slots[45] is None:
+                return True
+        return False
+
+    assert shown_within(4)
+    for _ in range(8):      # (almost three megabytes each: after six of them it waits, for some twenty ticks each)
+        menu_click(c, -1, 0, PICKUP, state=(c.state_id + 1000) & 32767)
+        settle(c, ticks=1)
+    assert shown_within(200)
+    assert c.window and [c.slots[k][:2] for k in (36, 37, 38)] == [(I["kBarrel"], 1)] * 3
+
+
 @test()
 def a_lid_is_told_once(srv: Server):
     """A chest says how many have it open when that changes, and again with every recount - five
