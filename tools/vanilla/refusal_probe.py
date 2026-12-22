@@ -218,7 +218,7 @@ def main() -> int:
     if len(args) == 6 and args[0] == "record":
         record(int(args[1]), args[2], args[3], args[5], only)
         return 0
-    if len(args) == 3 and args[0] == "diff":
+    if len(args) >= 3 and args[0] == "diff":
         return 1 if diff(args[1], args[2]) else 0
     print(__doc__)
     return 2

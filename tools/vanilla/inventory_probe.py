@@ -471,7 +471,7 @@ def main() -> int:
             raise SystemExit("record <port> <out.json> <name A> <name B> <console>: the console keeps the servers in step - compare.py has one")
         record(int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6])
         return 0
-    if len(sys.argv) == 4 and sys.argv[1] == "diff":
+    if len(sys.argv) >= 4 and sys.argv[1] == "diff":
         return 1 if diff(sys.argv[2], sys.argv[3]) else 0
     print(__doc__)
     return 2
