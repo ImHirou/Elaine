@@ -3,6 +3,8 @@
 // and where its box is. The game's part is server/entities/hanging.cpp.
 #pragma once
 
+#include <string_view>
+
 #include "base/types.hpp"
 #include "proto/wire.hpp"
 #include "world/collide.hpp"
@@ -28,6 +30,11 @@ inline constexpr float kFrameSide = 0.75f;       // ItemFrame.WIDTH, HEIGHT; of 
 inline constexpr float kDropOffset = 0.15f;      // HangingEntity.spawnAtLocation: in front of it
 inline constexpr u32 kCheckInterval = 100;       // BlockAttachedEntity.CHECK_INTERVAL
 inline constexpr i32 kTurns = 8;                 // ItemFrame.NUM_ROTATIONS
+
+// DyeColor.CODEC, by a colour's id: what a cushion's tag calls its own.
+inline constexpr std::string_view kDyes[16] = {"white", "orange", "magenta",    "light_blue", "yellow", "lime",
+                                               "pink",  "gray",   "light_gray", "cyan",       "purple", "blue",
+                                               "brown", "green",  "red",        "black"};
 
 // ItemFrame.createBoundingBox. `dir`: any of the six.
 world::Aabb frame_box(proto::BlockPos pos, u32 dir, bool map);

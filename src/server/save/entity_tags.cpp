@@ -460,7 +460,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.orb_count = count.numeric() && count.as_int() > 0 ? count.as_int() : 1;  // ExtraCodecs.POSITIVE_INT
     } else if (type == entity_type::kTnt) {
         out.fuse = short_or(tag, "fuse", 80);
-    } else if (entity::hangs(type)) {
+    } else if (entity::is_attached(type)) {
         if (!read_hung_tag(type, tag, out, why)) return false;  // server/entities/hanging.cpp
     } else if (type == entity_type::kFallingBlock) {
         if (world::BlockState falling; block_state_of(tag.get("BlockState"), falling)) {
@@ -790,7 +790,7 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
         if (is_shot(slot)) apply_shot_tag(slot, read);
         // (SummonCommand.createEntity: "e.snapTo(pos.x, pos.y, pos.z, ...)", behind the load. The tag's `block_pos` says
         // nothing.)
-        if (UNLIKELY(entity::hangs(type))) read.hung.has_pos = false;
+        if (UNLIKELY(entity::is_attached(type))) read.hung.has_pos = false;
     }
     if (named) ents_.set_uuid(ents_.by_slot(slot), its_own);
     apply_entity_tag(slot, std::move(read));
@@ -865,8 +865,8 @@ bool Game::load_over(u32 slot, nbt::Tag over, std::string& why) {
         return false;
     }
     if (at[0] != ents_.x[row] || at[1] != ents_.y[row] || at[2] != ents_.z[row]) {
-        if (entity::hangs(type))
-            set_hung_pos(slot, {floor_int(at[0]), floor_int(at[1]), floor_int(at[2])});
+        if (entity::is_attached(type))
+            hung_goes(slot, at[0], at[1], at[2]);
         else if (type == entity_type::kShulker)
             shulker_set_pos(row, at[0], at[1], at[2]);  // (reapplyPosition: the middle of a block's floor)
         else

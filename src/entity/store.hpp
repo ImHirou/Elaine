@@ -165,7 +165,7 @@ constexpr bool is_frame(u32 type) {
     return type == proto::gen::entity_type::kItemFrame || type == proto::gen::entity_type::kGlowItemFrame;
 }
 constexpr bool hangs(u32 type) { return is_frame(type) || type == proto::gen::entity_type::kPainting; }
-constexpr bool is_attached(u32 type) { return hangs(type); }
+constexpr bool is_attached(u32 type) { return hangs(type) || type == proto::gen::entity_type::kCushion; }
 
 // What a tag can say of an entity, and few entities are told (Entity.load and the classes below
 // it): a name, whether it is heard, an armor stand's pose. `bits` are cold::k*.
@@ -659,6 +659,13 @@ class Store {
         if (static_cast<i32>(variant) == fuse[ei]) return;
         fuse[ei] = static_cast<i32>(variant);
         dirty[ei] |= 1u << proto::gen::entity_data::painting::kPaintingVariant;
+    }
+
+    // Cushion.setColor, in that column too.
+    void set_cushion(u32 ei, u32 color) {
+        if (static_cast<i32>(color) == fuse[ei]) return;
+        fuse[ei] = static_cast<i32>(color);
+        dirty[ei] |= 1u << proto::gen::entity_data::cushion::kColor;
     }
 
     Columns columns() const { return {n_, players_, x, y, z, vx, vy, vz, yaw, pitch, head_yaw, flags, type, slot}; }

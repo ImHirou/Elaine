@@ -49,7 +49,10 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
     if (p.spectator()) return Used::kPass;
     const u32 slot = ents_.slot[row];
     if (UNLIKELY(row >= players_.size() && hangs(row)))  // (server/entities/hanging.cpp; a painting: PASS)
-        return entity::is_frame(ents_.type[row]) ? use_frame(pi, row, hand) : Used::kPass;
+        return entity::is_frame(ents_.type[row]) ? use_frame(pi, row, hand)
+               : ents_.type[row] == entity_type::kCushion && !p.shift
+                   ? Used::kConsume  // (nobody sits on it yet: startRiding fails)
+                   : Used::kPass;
     if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand))  // (server/entities/armor_stands.cpp)
         if (const Used used = use_armor_stand(pi, row, hand, y); used != Used::kPass) return used;
     // Mob.interact: "if (!isAlive()) return PASS"; a name tag and a spawn egg come before the mob's own answer.

@@ -88,6 +88,7 @@ DATA = {**_constants("entities.hpp", "entity"), **_constants("entities.hpp", "li
 ITEM_DATA = _constants("entities.hpp", "item_entity")   # ...and of an item entity: ITEM_DATA["kItem"]
 HANGING_DATA = _constants("entities.hpp", "hanging_entity")  # ...of what hangs on a block: kDirection
 FRAME_DATA, PAINTING_DATA = _constants("entities.hpp", "item_frame"), _constants("entities.hpp", "painting")
+CUSHION_DATA = _constants("entities.hpp", "cushion")
 COMPONENT = _constants("items.hpp", "proto::gen::component")  # data component type ids: COMPONENT["kDamage"]
 EQUIPMENT_SLOT = _constants("entities.hpp", "proto::gen::equipment_slot")
 SWING = _constants("entities.hpp", "proto::gen::swing_animation")   # SwingAnimationType ids: SWING["kWhack"]
@@ -1858,7 +1859,7 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser == SERIALIZER["kLong"]:                # (EntityDataSerializers.LONG: ByteBufCodecs.VAR_LONG)
             value = r.varlong()
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
-                     SERIALIZER["kSnifferState"]):
+                     SERIALIZER["kSnifferState"], SERIALIZER["kDyeColor"]):
             value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
         elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's, a cat's: a registry id (holderRegistry)
             value = r.varint()

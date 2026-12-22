@@ -3,7 +3,8 @@
 """What does a server tell one player about another? Record it, on vanilla and on ours, and diff.
 
     tools/vanilla/compare.py entity_probe            # both servers, both recordings, the diff
-    tools/vanilla/compare.py entity_probe -k steps   # only that part: "seen" (below), "steps", "frames", "paintings"
+    tools/vanilla/compare.py entity_probe -k steps   # only that part: "seen" (below), "steps", "frames", "maps", "paintings",
+                                                     # "cushions", "stands"
     entity_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
     entity_probe.py diff <vanilla.json> <ours.json>
 
@@ -17,7 +18,7 @@ a step, wades, swims and is held by a cobweb, and what is recorded is every soun
 sent none. Nothing of it is left to chance but the pitch of what is drawn (a stroke, a splash, a chime): the two servers
 hear the same in every line, and the diff exits with 1 where they do not.
 
-The parts "frames" and "paintings" - what hangs on a block: put there, handled, taken down - are placed_steps.py's, compared
+The parts "frames", "maps", "paintings", "cushions" and "stands" - what hangs on a block, and an armor stand: put there, handled, taken down - are placed_steps.py's, compared
 as "steps" is.
 
 The reference is the vanilla server, run under the rules in AGENTS.md - compare.py starts it and
@@ -160,6 +161,9 @@ class Bot:
         self.c.send("move_player_rot", struct.pack(">ffB", yaw, pitch, 1 if ground else 0))
 
 
+PLACED = ("frames", "maps", "paintings", "cushions", "stands")    # (placed_steps.py)
+
+
 def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: frozenset = frozenset()) -> None:
     """The game stands still all the while (pace.py): what is recorded is players, who tick in a
     frozen game as in any - once a loop of the server, which is what a "tick" is here."""
@@ -182,13 +186,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         heard = record_steps(lock, a, b)
         lock.leave(b)
         b.c.close()
-    if not only or any(word in part for word in only for part in ("frames", "paintings")):
+    if not only or any(word in part for word in only for part in PLACED):
         from placed_steps import Acting, record_placed  # (which knows this file)
         watcher, actor = Acting(port, name_a[:-1] + "w"), Acting(port, name_b[:-1] + "v")
         for bot in (watcher, actor):
             bot.begin(lock)
             lock.place((bot,), "placed " + name_a + name_b)
-        heard += record_placed(lock, watcher, actor, only or ("frames", "paintings"))
+        heard += record_placed(lock, watcher, actor, only or PLACED)
         for bot in (watcher, actor):
             lock.leave(bot)
             bot.c.close()

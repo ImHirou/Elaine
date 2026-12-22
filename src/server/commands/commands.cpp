@@ -797,8 +797,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
             ents_.set_state(row, 0, proto::gen::entity_data::shulker::kPeek);
     }
     // BlockAttachedEntity.setPos: what hangs is in the block it is sent to, wherever in it that is.
-    if (UNLIKELY(row >= players_.size() && hangs(row)))
-        set_hung_pos(ents_.slot[row], {floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])});
+    if (UNLIKELY(row >= players_.size() && hangs(row))) hung_goes(ents_.slot[row], ents_.x[row], ents_.y[row], ents_.z[row]);
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
     // (teleportSetPosition: "setYHeadRot(absoluteDestination.yRot())". Whom a block pushes up is put there by snapTo, which
@@ -925,6 +924,10 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
     }
     if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
     // (Entity.load of a tag without a `Facing`: a frame faces down, a painting south.)
+    if (UNLIKELY(type == entity_type::kCushion)) {
+        const double at[3] = {x, y, z};
+        return make_cushion(at);
+    }
     if (UNLIKELY(entity::hangs(type)))
         return make_hung(type, {floor_int(x), floor_int(y), floor_int(z)}, entity::is_frame(type) ? u32{world::kDown} : 3u);
     entity::Store::Moves moved;

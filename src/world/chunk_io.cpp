@@ -123,7 +123,8 @@ void put_record(base::ByteBuf& out, std::span<const u8> bytes) {
 // The entities an import brought that are made here.
 bool made_of_import(u32 type) {
     namespace t = proto::gen::entity_type;
-    return type == t::kItemFrame || type == t::kGlowItemFrame || type == t::kPainting || type == t::kArmorStand;
+    return type == t::kItemFrame || type == t::kGlowItemFrame || type == t::kPainting || type == t::kArmorStand ||
+           type == t::kCushion;
 }
 
 // A chunk of a version before 5 kept the entities its structures came with among an import's, in Chunk::keep (u8 1,

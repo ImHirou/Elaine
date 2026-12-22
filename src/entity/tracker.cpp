@@ -462,6 +462,8 @@ u32 Tracker::non_default(u32 e) const {
         } else if (s_.fuse[e] != 0) {  // (defined as VariantUtils.getAny: the registry's first)
             mask |= bit_of(ed::painting::kPaintingVariant);
         }
+    } else if (s_.type[e] == entity_type::kCushion) {
+        if (s_.fuse[e] != 0) mask |= bit_of(ed::cushion::kColor);  // Cushion.DEFAULT_COLOR: white
     }
     return mask;
 }
@@ -689,6 +691,11 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
     }
     if (s_.type[e] == entity_type::kSmallFireball) {
         if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, stack_view());
+        return p;
+    }
+    if (s_.type[e] == entity_type::kCushion) {
+        if (mask & bit_of(ed::cushion::kColor))
+            p = cb::put_entity_varint(p, ed::cushion::kColor, ed::serializer::kDyeColor, static_cast<u32>(s_.fuse[e]));
         return p;
     }
     if (hangs(s_.type[e])) {

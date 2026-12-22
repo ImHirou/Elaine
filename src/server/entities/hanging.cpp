@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What hangs on a block: item frames, plain and glowing, and paintings.
+// What hangs on a block: item frames, plain and glowing, and paintings - and what lies on one: a cushion, as far as it is one of
+// them (what is its own is server/entities/cushions.cpp's).
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   BlockAttachedEntity (tick, skipAttackInteraction, hurtServer, kill, ignoreExplosion, move, push, setPos, what it saves),
@@ -122,6 +123,8 @@ const FrameSounds& frame_sounds(u32 type) {
     return type == entity_type::kGlowItemFrame ? kGlowing : kPlain;
 }
 
+constexpr u32 kFacing = 1u << gen::entity_data::hanging_entity::kDirection;
+
 constexpr bool is_vertical(u32 dir) { return dir == world::kUp || dir == world::kDown; }
 
 // A stack of the item it was, with its name ("set(DataComponents.CUSTOM_NAME, getCustomName())").
@@ -156,7 +159,15 @@ void Game::hang(u32 slot, BlockPos pos, u32 dir) {
     hung_due_[h.due].push_back(slot);
     const u32 row = ents_.by_slot(slot);
     enter_still_grid(slot, ents_.x[row], ents_.z[row], entity_type::kInfo[ents_.type[row]].width);
-    face(slot, dir);
+    if (is_cushion(row)) {
+        const double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
+        put_cushion(slot, at);
+        ents_.flags[row] = static_cast<u16>(ents_.flags[row] & ~entity::flag::kNeedsSync);
+    } else {
+        face(slot, dir);
+    }
+    // (HangingEntity.DEFAULT_DIRECTION is what it is made as: one that faces to the south has not been set, and nobody is told.)
+    if (dir == 3) ents_.dirty[row] &= ~kFacing;
     tracker_.created_as_it_is(row);
 }
 
@@ -193,6 +204,13 @@ void Game::set_hung_pos(u32 slot, BlockPos pos) {
     rehang(slot);
     if (UNLIKELY(map != kNone)) mark_frame(*maps_[map], h, ents_.hung_dir(row));
     ents_.flags[row] |= entity::flag::kNeedsSync;
+}
+
+// ...with the place itself, where that is a cushion: that is where it lies.
+void Game::hung_goes(u32 slot, double x, double y, double z) {
+    const double at[3] = {x, y, z};
+    if (is_cushion(ents_.by_slot(slot))) return put_cushion(slot, at);
+    set_hung_pos(slot, {floor_int(x), floor_int(y), floor_int(z)});
 }
 
 // It leaves the world, whatever became of it (Game::remove_entity).
@@ -264,6 +282,7 @@ bool Game::hung_fits(u32 type, BlockPos pos, u32 dir, const world::Aabb& box, u3
 
 bool Game::hung_survives(u32 row) const {
     const Hung& h = *hung_of(row);
+    if (is_cushion(row)) return cushion_stays(h.box);
     return h.fixed || hung_fits(ents_.type[row], h.pos, ents_.hung_dir(row), h.box, h.slot);
 }
 
@@ -278,6 +297,8 @@ void Game::tick_hung() {
         if (!chunk || !chunk->ticking) continue;
         if (UNLIKELY(ents_.y[row] < static_cast<double>(world_.min_y() - 64)))
             remove_entity(slot);  // Entity.onBelowWorld
+        else if (is_cushion(row) && check_cushion(slot))
+            continue;
         else if (!hung_survives(row))
             take_down(slot, kNone);
     }
@@ -304,12 +325,23 @@ void Game::take_down(u32 slot, u32 by) {
     const Hung h = hung_[hung_of_slot_[slot]];
     const double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
     const bool frame = entity::is_frame(type), keeps = by != kNone && players_[by].instabuild();
+    const bool cushion = is_cushion(row);
+    const u32 color = cushion ? static_cast<u32>(ents_.fuse[row]) : 0;
     ItemStack framed = ents_.item[row];
     std::vector<u8> name;
     bool silent = false;
     if (const entity::Cold* c = ents_.cold(row)) name = c->name, silent = (c->bits & entity::cold::kSilent) != 0;
     frame_lets_go(slot, true);  // removeFramedMap
     remove_entity(slot);
+    if (cushion) {  // Cushion.dropItem: it is heard, bits of its wool fly, and it lies where it was
+        const entity_type::Info& info = entity_type::kInfo[type];
+        if (!silent) play_sound(gen::sound::kEntityCushionBreak, cb::Sound::kSourceNeutral, at[0], at[1], at[2], 1.0f, 1.0f);
+        const double wide = static_cast<double>(info.width / 4.0f), high = static_cast<double>(info.height / 4.0f);
+        send_particles(gen::particle::kBlock, at[0], at[1] + static_cast<double>(info.height) * 0.6666666666666666, at[2], 10,
+                       wide, high, wide, 0.05, 0, gen::block::kWhiteWool + color);
+        if (!keeps) spawn_item(named_item(gen::item::kWhiteCushion + color, name), at[0], at[1], at[2], 10);
+        return;
+    }
     if (!silent)
         play_sound(frame ? frame_sounds(type).breaks : gen::sound::kEntityPaintingBreak, cb::Sound::kSourceNeutral, at[0], at[1],
                    at[2], 1.0f, 1.0f);
@@ -345,6 +377,8 @@ bool Game::hurt_hung(u32 row, const DamageSource& source) {
     u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
     if (by != kNone && by >= np) by = kNone;
     const Hung& h = hung_[hung_of_slot_[slot]];
+    // Cushion.isBreakingDeniedFor: "source.getEntity() instanceof Player player && !player.mayBuild()"
+    if (UNLIKELY(is_cushion(row)) && by != kNone && !players_[by].may_build()) return false;
     // canHurtWhenFixed: "source.is(DamageTypeTags.BYPASSES_INVULNERABILITY) || source.isCreativePlayer()"
     if (h.fixed && !source.is(dmg::kTagBypassesInvulnerability) && !(by != kNone && players_[by].instabuild())) return false;
     if (invulnerable_to_base(row, source)) return false;
@@ -405,6 +439,7 @@ Game::Used Game::use_frame(u32 pi, u32 row, u32 hand) {
 // getPickResult: what is in a frame, or the frame - with its name -, or a painting.
 ItemStack Game::picked_hung(u32 row) const {
     const u32 type = ents_.type[row];
+    if (is_cushion(row)) return cushion_item(row);
     if (!entity::is_frame(type)) return ItemStack(gen::item::kPainting, 1);
     if (!ents_.item[row].empty()) return ents_.item[row];
     const entity::Cold* c = ents_.cold(row);
@@ -536,6 +571,11 @@ bool Game::read_hung_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& wh
             }
         return true;
     }
+    if (type == entity_type::kCushion) {  // "read("color", DyeColor.CODEC).orElse(DEFAULT_COLOR)"
+        const u8 color = named_entry(tag, "color", hanging::kDyes, false);
+        h.color = color ? static_cast<u8>(color - 1) : u8{0};
+        return true;
+    }
     const nbt::Tag facing = tag.get("facing");
     h.dir = static_cast<u8>(facing.numeric() ? hanging::of_quarter(static_cast<i8>(facing.as_int())) : hanging::of_quarter(0));
     h.variant = named_entry(tag, "variant", reg::painting_variant::kNames, true);
@@ -559,6 +599,7 @@ void Game::apply_hung_tag(u32 slot, EntityTag& t) {
     // block that holds its `Pos`. (Who is put somewhere behind the load has no `block_pos`: Game::summon.)
     if (t.hung.has_pos && hung_near(t.hung.pos, {floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}))
         h.pos = {t.hung.pos[0], t.hung.pos[1], t.hung.pos[2]};
+    if (is_cushion(row)) return ents_.set_cushion(row, t.hung.color);
     if (entity::is_frame(ents_.type[row])) {
         ents_.set_framed(row, t.item.empty() ? ItemStack() : t.item.with_count(1));
         t.item = {};
@@ -569,6 +610,7 @@ void Game::apply_hung_tag(u32 slot, EntityTag& t) {
         ents_.set_painting(row, t.hung.variant - 1u);
     }
     face(slot, t.hung.dir);
+    if (t.hung.dir == 3) ents_.dirty[row] &= ~kFacing;  // (Game::hang)
     if (entity::is_frame(ents_.type[row])) frame_takes(slot);
     tracker_.created_as_it_is(row);
 }
@@ -576,10 +618,15 @@ void Game::apply_hung_tag(u32 slot, EntityTag& t) {
 // addAdditionalSaveData of each: what a client is shown of it with /data get, and what its chunk keeps.
 void Game::write_hung_tag(u32 row, nbt::Writer& w) const {
     const u32 type = ents_.type[row];
-    if (!entity::hangs(type)) return;
+    if (!entity::is_attached(type)) return;
     const Hung& h = *hung_of(row);
     const u32 dir = ents_.hung_dir(row);
     const i32 pos[3] = {h.pos.x, h.pos.y, h.pos.z};
+    if (type == entity_type::kCushion) {
+        w.put_int_array("block_pos", pos);
+        w.put_string("color", hanging::kDyes[static_cast<u32>(ents_.fuse[row])]);
+        return;
+    }
     if (!entity::is_frame(type)) {
         w.put_byte("facing", static_cast<i8>(hanging::quarter(dir)));
         w.put_int_array("block_pos", pos);

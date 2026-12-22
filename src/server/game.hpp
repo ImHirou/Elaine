@@ -1035,14 +1035,15 @@ class Game {
     void leave_still_grid(u32 slot);
     void move_in_still_grid(u32 slot, double x, double z);
 
-    // ---- what hangs on a block (server/entities/hanging.cpp): frames and paintings
+    // ---- what hangs on a block (server/entities/hanging.cpp): frames and paintings, and a cushion, which lies on one
     const Hung* hung_of(u32 row) const;  // null: it does not hang
-    bool hangs(u32 row) const { return entity::hangs(ents_.type[row]); }
+    bool hangs(u32 row) const { return entity::is_attached(ents_.type[row]); }
     void hang(u32 slot, proto::BlockPos pos, u32 dir);
     u32 make_hung(u32 type, proto::BlockPos pos, u32 dir);
     void face(u32 slot, u32 dir);
     void rehang(u32 slot);
     void set_hung_pos(u32 slot, proto::BlockPos pos);
+    void hung_goes(u32 slot, double x, double y, double z);
     void unhang(u32 slot);
     bool hung_alone(u32 type, const world::Aabb& box, u32 dir, u32 but, bool strict) const;
     bool hung_fits(u32 type, proto::BlockPos pos, u32 dir, const world::Aabb& box, u32 but) const;
@@ -1061,6 +1062,17 @@ class Game {
     u32 draw_painting(proto::BlockPos pos, u32 dir);
     Used hang_item(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     void write_hung_tag(u32 row, nbt::Writer& w) const;
+    bool is_cushion(u32 row) const {
+        return ents_.type[row] == proto::gen::entity_type::kCushion;
+    }  // (server/entities/cushions.cpp)
+    bool cushion_stays(const world::Aabb& box) const;
+    bool cushion_buried(const world::Aabb& box) const;
+    Used place_cushion(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    u32 make_cushion(const double at[3]);
+    void put_cushion(u32 slot, const double at[3]);
+    bool burn_cushion(u32 slot);
+    bool check_cushion(u32 slot);
+    ItemStack cushion_item(u32 row) const;
     std::vector<Hung> hung_;         // all there are, in no order
     std::vector<u32> hung_of_slot_;  // by entity slot: its place in hung_, kNone where it does not hang
     // ...and their slots by the pass over the entities they are looked at in, modulo how many lists there are: each in its
@@ -2210,6 +2222,7 @@ class Game {
         i32 pos[3] = {0, 0, 0};  // `block_pos`
         bool has_pos = false, fixed = false;
         u8 dir = 3;      // `Facing`, `facing`
+        u8 color = 0;    // a cushion's
         u8 variant = 0;  // a painting's, and one; 0: the tag has none
         i32 turn = 0;    // `ItemRotation`
         float drop_chance = 1.0f;

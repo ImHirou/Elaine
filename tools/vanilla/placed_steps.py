@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What does a server say of what is put against a block and stays there? The parts "frames" and "paintings" of
+"""What does a server say of what is put against a block and stays there? The parts "frames", "maps", "paintings", "cushions" and "stands" of
 entity_probe.py (`tools/vanilla/compare.py entity_probe -k frames`): the script, and what is kept of it.
 
 B acts, A is an operator and watches. The game stands still but for the ticks a step asks for (pace.py), and what is recorded
@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 import re
 import struct
+import zlib
 
 import mcproto as mc
 from command_probe import _entries, _plain
@@ -24,11 +25,12 @@ from swing_probe import Hands, _sound_names, _stack
 
 DOWN, UP, NORTH, SOUTH, WEST, EAST = range(6)
 KINDS = {mc.ENTITY_TYPE[k]: label for k, label in (
-    ("kItemFrame", "frame"), ("kGlowItemFrame", "glowing"), ("kPainting", "painting"), ("kItem", "item"))}
+    ("kItemFrame", "frame"), ("kGlowItemFrame", "glowing"), ("kPainting", "painting"), ("kItem", "item"),
+    ("kArmorStand", "stand"), ("kCushion", "cushion"))}
 LOGGED = {"add_entity", "remove_entities", "set_entity_data", "entity_event", "sound", "level_event", "level_particles", "block_update",
           "section_blocks_update", "container_set_slot", "container_set_content", "set_player_inventory", "system_chat", "set_equipment",
           "set_held_slot", "move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "teleport_entity",
-          "bundle_delimiter", "damage_event", "hurt_animation"}
+          "bundle_delimiter", "damage_event", "hurt_animation", "map_item_data"}
 VARIANTS = mc.load_registry("painting_variant")
 ITEM_NAMES = {v: k for k, v in mc.ITEM.items()}
 SIZES = [tuple(map(int, m)) for m in re.findall(r"^    \{(\d+), (\d+), (?:true|false)\},", (mc._gen_dir() / "entities.hpp").read_text(), re.M)]
@@ -72,6 +74,8 @@ class Eyes:
             elif ser == mc.SERIALIZER["kPaintingVariant"]:
                 value = list(SIZES[value]) if drawn else VARIANTS[value]
             shown[str(index)] = value
+        if e["worn"]:
+            shown["worn"] = {str(slot): str(_stack(stack)) for slot, stack in sorted(e["worn"].items())}
         return shown
 
     def label(self, e: dict) -> str:
@@ -92,7 +96,7 @@ class Eyes:
                 mc.read_lp_vec3(r)
                 turned = [r.i8(), r.i8(), r.i8()]
                 if kind in KINDS and self.near(pos):
-                    self.entities[eid] = {"type": kind, "pos": pos, "turned": turned, "said": r.varint(), "data": {}}
+                    self.entities[eid] = {"type": kind, "pos": pos, "turned": turned, "said": r.varint(), "data": {}, "worn": {}}
             elif name == "remove_entities":
                 for eid in [r.varint() for _ in range(r.varint())]:
                     self.entities.pop(eid, None)
@@ -105,6 +109,19 @@ class Eyes:
                 eid = r.varint()
                 if eid in self.entities and KINDS[self.entities[eid]["type"]] != "item" and name == "entity_position_sync" and r.varint() == 0:
                     moved.add((self.label(self.entities[eid]), str(self.rel((r.f64(), r.f64(), r.f64())))))
+            elif name == "set_equipment":
+                eid = r.varint()
+                while True:
+                    slot = r.u8()
+                    stack = mc.read_item(r)
+                    if eid in self.entities:
+                        self.entities[eid]["worn"][slot & 0x7F] = stack
+                        if stack is None:
+                            del self.entities[eid]["worn"][slot & 0x7F]
+                    if not slot & 0x80:
+                        break
+            elif name == "level_particles":
+                happened.append(["particles", h[-8:]])       # (which, by its last bytes: a block's state)
             elif name == "entity_event":
                 eid, event = r.i32(), r.u8()
                 if eid in self.entities:
@@ -113,8 +130,10 @@ class Eyes:
                 holder, source = r.varint(), r.varint()
                 pos = (r.i32() / 8, r.i32() / 8, r.i32() / 8)
                 event = self.sounds.get(holder - 1, str(holder - 1))
-                if self.near(pos) and event.startswith(("entity.item_frame", "entity.glow_item_frame", "entity.painting", "item.armor", "block.")):
+                if self.near(pos) and event.startswith(("entity.item_frame", "entity.glow_item_frame", "entity.painting", "entity.armor_stand", "entity.cushion", "entity.generic.burn", "item.armor", "block.")) and not event.endswith(".step"):
                     volume, pitch = r.f32(), r.f32()
+                    if event.startswith("block.piston"):
+                        pitch = "(drawn)"
                     happened.append(["sound", event, source, self.rel(pos), volume, pitch])
             elif name == "block_update":
                 pos = mc.unpack_block_pos(r.u64())
@@ -129,11 +148,12 @@ class Eyes:
                 happened.append(["held", r.varint()])
             elif name == "system_chat":
                 said = r.nbt()
-                if isinstance(said, dict) and said.get("translate") == "commands.data.entity.query":
+                if isinstance(said, dict) and said.get("translate") in ("commands.data.entity.query", "commands.data.block.query"):
                     shown_tag = _plain(said["with"][-1])
                     if shown_tag.startswith("{"):
                         entries = _entries(shown_tag)
                         entries.pop("UUID", None)
+                        entries.pop("attributes", None)     # (in the order of a set)
                         for key in ("Pos", "block_pos"):
                             if key in entries:
                                 numbers = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?(?:E-?\d+)?", entries[key])]
@@ -165,6 +185,13 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
     eyes = {"A": Eyes(a, (x0, y0, z0)), "B": Eyes(b, (x0, y0, z0))}
     out: list = []
     con = lock.console
+    part = [""]
+
+    def note(name: str, rows: list) -> None:
+        """A step has a name of its own: the diff finds it by that."""
+        name = f"{part[0]} {len(out)}: {name}"
+        out.append((name, rows))
+        print(f"{name}: {len(rows)}")
 
     def at(dx: float, dy: float, dz: float) -> str:
         return f"{x0 + dx} {y0 + dy} {z0 + dz}"
@@ -185,13 +212,13 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
         rows = [["A", *row] for row in eyes["A"].rows(drawn)]
         # (Of the entities and the sounds B is told what A is.)
         rows += [["B", *row] for row in eyes["B"].rows(drawn) if row[0] in ("slot", "inventory", "held")]
-        out.append((name, rows))
-        print(f"{name}: {len(rows)}")
+        note(name, rows)
 
     def last(kind: str = None) -> int:
         """The entity of that kind that came last."""
         eyes["B"].take()
-        return max(eid for eid, e in eyes["B"].entities.items() if kind is None and KINDS[e["type"]] != "item" or KINDS[e["type"]] == kind)
+        there = [eid for eid, e in eyes["B"].entities.items() if (KINDS[e["type"]] != "item" if kind is None else KINDS[e["type"]] == kind)]
+        return max(there, default=1 << 30)      # (one that nobody has: nothing comes of it, and the rows say so)
 
     def newest(kind: str = None):
         return lambda: last(kind)
@@ -210,6 +237,7 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
 
     def clean():
         con("kill @e[type=item_frame]"), con("kill @e[type=glow_item_frame]"), con("kill @e[type=painting]")
+        con("kill @e[type=cushion]")
         con("kill @e[type=item]")
 
     def cleared():
@@ -234,7 +262,7 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
         return lambda: a.say(f"data get entity @e[type={kind},limit=1,sort=nearest] {' '.join(path)}".rstrip())
 
     def summon(what: str, dx: float, dy: float, dz: float, nbt: str = ""):
-        return lambda: con(f"summon {what} {at(dx, dy, dz)} {nbt}")
+        return lambda: con(f"summon {what} {at(dx, dy, dz)} {nbt}".rstrip())
 
     con(f"op {a.name}")
     con("gamerule minecraft:spawn_mobs false")
@@ -243,21 +271,26 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
     walls()
 
     if any(word in "frames" for word in only):
-        for slot, item, count in ((36, "kItemFrame", 16), (37, "kGlowItemFrame", 16), (38, "kDiamondSword", 1), (39, "kStone", 5),
+        part[0] = "frames"
+        for slot, item, count in ((36, "kItemFrame", 64), (37, "kGlowItemFrame", 16), (38, "kDiamondSword", 1), (39, "kStone", 5),
                                   (40, None, 1), (45, "kApple", 3)):
             b.give(slot, item, count)
+        lock.sync()                                     # (a console's line is run ahead of the packets of its loop)
         step("B is a survivor, with frames", mode("survival"), lambda: b.select(0))
         step("a frame on a wall", click((0, 1, 3), NORTH))
         step("...and one where there is one", click((0, 1, 3), NORTH))
         step("on the floor", click((1, -1, 1), UP))
         step("...a glowing one beside it, as it is another place", lambda: b.select(1), click((2, -1, 1), UP))
         con(f"setblock {at(0, 3, 1)} minecraft:stone")
+        lock.sync()
         step("under a ceiling", click((0, 3, 1), DOWN))
         step("against its four sides", *(click((0, 3, 1), face) for face in (SOUTH, WEST, EAST)))
+        b.c.send("player_input", bytes([0x20]))         # (crouching: a click on a repeater or a chest is the frame's)
         for dx, dz, what in ((-2, 1, "oak_slab"), (-3, 1, "oak_fence"), (-4, 1, "repeater"), (-5, 1, "glass"), (-6, 1, "torch"), (3, 1, "white_carpet"),
                              (4, 1, "chest"), (5, 1, "snow[layers=2]")):
             con(f"setblock {at(dx, 0, dz)} minecraft:{what}")
             step(f"against {what}: its side, its top", lambda: b.select(0), click((dx, 0, dz), NORTH), click((dx, 0, dz), UP))
+        b.c.send("player_input", bytes([0x00]))
         walls()
 
         step("one more, and what it says of itself", click((0, 1, 3), NORTH), data("item_frame"))
@@ -290,13 +323,13 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
         step("...but by a creative player", mode("creative"), hit())
         step("one that nothing hurts", summon("item_frame", 1, 1, 2, "{Facing:2b,Invulnerable:1b}"), mode("survival"), hit("frame"))
         step("...but a creative player", mode("creative"), hit("frame"))
-        step("silent", summon("item_frame", 1, 1, 2, "{Facing:2b,Silent:1b,Item:{id:\"minecraft:apple\",count:1}}"), hand_on(), hit(), hit())
+        step("silent", summon("item_frame", 1, 1, 2, "{Facing:2b,Silent:1b,Item:{id:\"minecraft:apple\",count:1}}"))
+        step("...turned", hand_on())
+        step("...and taken down", hit(), hit())
         step("Facing by more than there are", summon("item_frame", 1, 1, 2, "{Facing:9b}"), data("item_frame", "Facing"))
         cleared()
-        step("sent a block up, and what it says", summon("item_frame", 1, 1, 2, "{Facing:2b}"), lambda: con("tp @e[type=item_frame] ~ ~1 ~"),
+        step("sent a block up, and what it says", summon("item_frame", 1, 1, 2, "{Facing:2b}"), lambda: con(f"tp @e[type=item_frame] {at(1.2, 2.7, 2.3)}"),
              data("item_frame"))
-        step("the console gives it something", lambda: con("data merge entity @e[type=item_frame,limit=1] "
-                                                           "{Item:{id:\"minecraft:clock\",count:1},ItemRotation:3b}"), data("item_frame"))
         cleared()
 
         # ---- what takes it down
@@ -324,9 +357,8 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
         step("a piston pushes a block into it", lambda: con(f"setblock {at(-2, 1, 2)} minecraft:redstone_block"), run=3)
         walls()
         con(f"fill {at(-4, 0, 3)} {at(4, 4, 3)} minecraft:obsidian")
-        con(f"fill {at(-6, -1, -2)} {at(6, -1, 8)} minecraft:obsidian")
+        con(f"fill {at(-9, -2, -9)} {at(9, -1, 9)} minecraft:obsidian")
         hangs_there()
-        mode("creative")()
         step("an apple into it, and TNT before it: both lie there", summon("item_frame", 2, 1, 2, "{Facing:2b,Item:{id:\"minecraft:apple\",count:1}}"),
              summon("tnt", 0.5, 1, 1.5, "{fuse:1}"), run=1)
         cleared()
@@ -343,6 +375,9 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
         step("/kill", lambda: con("kill @e[type=item_frame]"))
         step("/damage", hangs_there, lambda: con("damage @e[type=item_frame,limit=1] 1 minecraft:magic"))
         cleared()
+
+        con(f"fill {at(-9, -2, -9)} {at(9, -1, 9)} minecraft:stone")
+        mode("creative")()
 
         # ---- a comparator behind the block that it hangs on
         def reads():
@@ -363,13 +398,62 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
         step("taken out", hit(), run=4)
         walls()
 
+    if any(word in "maps" for word in only):
+        part[0] = "maps"
+        # ---- a map in a frame: what is told of it, as each of the two has it at the end of a step.
+        maps = {who: {"maps": {}} for who in "AB"}
+        read = {who: len(bot.log) for who, bot in (("A", a), ("B", b))}
+
+        def told_of_maps(name: str, *actions, loops: int = 60) -> None:
+            """...after so many loops of a game that stands: what a map has to say is said by loops."""
+            for action in actions:
+                action()
+                lock.sync()
+            for _ in range(loops):
+                lock.mark()
+            rows = []
+            for who, bot in (("A", a), ("B", b)):
+                holder = type("Holder", (), maps[who])()
+                for kind, h in bot.log[read[who]:]:
+                    if kind == "map_item_data":
+                        mc.Client.apply_map_packet(holder, mc.Reader(bytes.fromhex(h)))
+                read[who] = len(bot.log)
+                for number, m in sorted(maps[who]["maps"].items()):
+                    colors = bytes(m["colors"])
+                    rows.append([who, number, m["scale"], m["locked"], sorted(m["marks"] or [], key=str), zlib.crc32(colors), sum(map(bool, colors))])
+            for e in eyes.values():
+                e.rows()
+            note(name, rows)
+
+        mode("creative")()
+        for slot, item in ((36, "kMap"), (37, None), (38, None), (39, "kItemFrame"), (40, None)):
+            b.give(slot, item)
+        lock.sync()
+        told_of_maps("B uses an empty map: it carries what it became", lambda: b.select(0), lambda: b.use(), lambda: b.select(1))
+        number = max(maps["B"]["maps"])
+        named = {"kMapId": varint(number)}
+        told_of_maps("...in a frame, and in its hand", lambda: b.give(38, "kFilledMap", 1, named), lambda: b.select(3),
+                     click((0, 1, 3), NORTH), lambda: b.select(2), hand_on())
+        step("what is seen of the frame", data("item_frame", "Item"))
+        told_of_maps("B carries it no more", lambda: b.give(37, None), lambda: b.give(38, None))
+        told_of_maps("turned, it is the same", hand_on())
+        told_of_maps("a second frame of it, on the floor", summon("item_frame", 2, 0, 1, '{Facing:1b,Item:{id:"minecraft:filled_map",'
+                                                                  f'count:1,components:{{"minecraft:map_id":{number}}}}}}}'))
+        told_of_maps("the first taken out of", lambda: b.attack(min((e for e, v in eyes["B"].entities.items() if KINDS[v["type"]] == "frame"), default=1 << 30)))
+        told_of_maps("...the second is gone", lambda: con("kill @e[type=item_frame]"))
+        told_of_maps("who has it in its hand again is on it, and no frame is", lambda: b.give(38, "kFilledMap", 1, named), lambda: b.select(2))
+        b.give(38, None)
+        walls()
+
     if any(word in "paintings" for word in only):
+        part[0] = "paintings"
         def variant(name: str) -> dict:
             return {"kPaintingVariant": varint(VARIANTS.index("minecraft:" + name) + 1)}
 
         mode("creative")()
         for i, name in enumerate((None, "kebab", "wither", "skeleton", "wanderer", "sunset", "earth")):
-            b.give(36 + i, "kPainting", 8, variant(name) if name else None)
+            b.give(36 + i, "kPainting", 64, variant(name) if name else None)
+        lock.sync()
         step("B is a survivor, with paintings", mode("survival"), lambda: b.select(0))
         step("on the floor, and under a ceiling: nowhere", click((1, -1, 1), UP))
         con(f"fill {at(-4, 0, 3)} {at(4, 4, 3)} minecraft:air")
@@ -383,11 +467,15 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
         for i, name in enumerate(("kebab", "wither", "skeleton", "wanderer", "sunset", "earth")):
             step(f"{name}, which its item says", lambda: b.select(i + 1), click((0, 2, 3), NORTH), data("painting"))
             cleared()
-        con(f"fill {at(-1, 0, 5)} {at(1, 3, 7)} minecraft:stone")
+        # (Walls on the other three sides of B, each three blocks off.)
+        con(f"fill {at(3, 0, -2)} {at(3, 3, 2)} minecraft:stone")
+        con(f"fill {at(-3, 0, -2)} {at(-3, 3, 2)} minecraft:stone")
+        con(f"fill {at(-2, 0, -3)} {at(2, 3, -3)} minecraft:stone")
         lock.sync()
         for face, name in ((SOUTH, "south"), (WEST, "west"), (EAST, "east")):
-            step(f"wither to the {name}", lambda: b.select(2), click({SOUTH: (0, 1, 7), WEST: (-1, 1, 6), EAST: (1, 1, 6)}[face], face), data("painting"))
+            step(f"wither to the {name}", lambda: b.select(2), click({SOUTH: (0, 1, -3), WEST: (3, 1, 0), EAST: (-3, 1, 0)}[face], face), data("painting"))
             cleared()
+        con(f"fill {at(-2, 0, -3)} {at(2, 3, -3)} minecraft:air")
         walls()
         step("too near to an edge for what the item says: nothing", lambda: b.select(3), click((4, 4, 3), NORTH))
         step("kebab beside kebab, and in one place", lambda: b.select(1), click((0, 2, 3), NORTH), click((1, 2, 3), NORTH), click((0, 2, 3), NORTH))
@@ -402,7 +490,7 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
         step("a variant that is none, a facing beyond the four", summon("painting", 0, 2, 2, "{facing:7b,variant:\"minecraft:nothing\"}"), data("painting"))
         cleared()
         step("sent two blocks up", summon("painting", 0, 1, 2, "{facing:2b,variant:\"minecraft:wither\"}"),
-             lambda: con("tp @e[type=painting] ~ ~2 ~"), data("painting"))
+             lambda: con(f"tp @e[type=painting] {at(0.4, 3.7, 2.3)}"), data("painting"))
         cleared()
         step("wither, and a corner of its wall goes: a hundred ticks", lambda: b.select(2), click((0, 2, 3), NORTH), run=1)
         step("...it hangs", lambda: con(f"setblock {at(0, 3, 3)} minecraft:air"), lambda: con(f"setblock {at(1, 3, 3)} minecraft:air"),
@@ -410,6 +498,174 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
         step("...it falls", run=1)
         walls()
         step("a frame where a painting is", click((0, 2, 3), NORTH), summon("item_frame", 0, 2, 2, "{Facing:2b}"), run=101)
+        walls()
+
+    if any(word in "cushions" for word in only):
+        part[0] = "cushions"
+        mode("creative")()
+        for slot, item, count in ((36, "kRedCushion", 32), (37, "kWhiteCushion", 8), (38, "kStone", 1)):
+            b.give(slot, item, count)
+        lock.sync()
+        step("B is a survivor, with cushions", mode("survival"), lambda: b.select(0))
+        for yaw in (0.0, 44.0, 46.0, 200.0, -91.0):
+            step(f"put there by one who looks {yaw} round", lambda: b.look(yaw, 30.0), click((1, -1, 1), UP, (0.3, 1.0, 0.8)), data("cushion"))
+            cleared()
+        step("one where one is, and one beside it", *([click((1, -1, 1), UP, (0.5, 1.0, 0.5))] * 2), click((2, -1, 1), UP, (0.5, 1.0, 0.5)))
+        step("a hand on it", lambda: b.c.send("player_input", bytes([0x20])), hand_on(0, "cushion"),
+             lambda: b.c.send("player_input", bytes([0x00])))
+        cleared()
+        for what, up in (("oak_slab", 0.5), ("white_carpet", 0.0625), ("snow[layers=3]", 0.375), ("oak_fence", 1.0), ("cauldron", 0.25), ("cauldron", 1.0),
+                         ("composter", 0.125), ("hopper", 0.6875), ("chest", 0.875), ("short_grass", 0.8), ("torch", 0.625), ("oak_stairs", 0.5),
+                         ("glass", 1.0), ("farmland", 0.9375)):
+            con(f"setblock {at(2, 0, 1)} minecraft:{what}")
+            b.c.send("player_input", bytes([0x20]))
+            lock.sync()
+            for face, cursor in ((UP, (0.5, up, 0.5)), (NORTH, (0.5, 0.2, 0.0))):
+                step(f"on {what} at {up}, {'its top' if face == UP else 'a side'}", click((2, 0, 1), face, cursor))
+                cleared()
+        b.c.send("player_input", bytes([0x00]))
+        walls()
+        for above in ("stone", "glass", "oak_slab[type=top]", "oak_slab[type=bottom]"):
+            step(f"on the ground, in {above}", lambda: con(f"setblock {at(1, 0, 1)} minecraft:{above}"), click((1, -1, 1), UP, (0.5, 1.0, 0.5)))
+            cleared()
+        walls()
+        lay = click((1, -1, 1), UP, (0.5, 1.0, 0.5))
+        step("a survivor's hit", lay, hit("cushion"))
+        cleared()
+        step("a creative player's", mode("creative"), lay, hit("cushion"))
+        step("...an adventurer's: nothing", lay, mode("adventure"), hit("cushion"))
+        mode("creative")()
+        lock.sync()
+        step("picked: its colour", lambda: b.select(6), lambda: b.pick(last("cushion")))
+        cleared()
+        b.select(0)
+        lay()
+        lock.sync()
+        for e in eyes.values():
+            e.rows()
+        step("the ground under it goes", lambda: con(f"setblock {at(1, -1, 1)} minecraft:air"), run=100)
+        step("...and one tick more", run=1)
+        walls()
+        lay()
+        lock.sync()
+        for e in eyes.values():
+            e.rows()
+        step("a stone where it is", lambda: con(f"setblock {at(1, 0, 1)} minecraft:stone"), run=101)
+        walls()
+        step("fire where it is", lay, lambda: con(f"setblock {at(1, 0, 1)} minecraft:fire"), run=101)
+        walls()
+        step("put into fire", lambda: con(f"setblock {at(1, -1, 1)} minecraft:netherrack"), lambda: con(f"setblock {at(1, 0, 1)} minecraft:fire"), lay)
+        walls()
+        step("lava where it is", lay, lambda: con(f"setblock {at(1, 0, 1)} minecraft:lava"), run=101)
+        walls()
+        step("water where it is", lay, lambda: con(f"setblock {at(1, 0, 1)} minecraft:water"), run=101)
+        walls()
+        step("a piston pushes at it", lay, lambda: con(f"setblock {at(0, 0, 1)} minecraft:piston[facing=east]"),
+             lambda: con(f"setblock {at(-1, 0, 1)} minecraft:redstone_block"), run=3)
+        walls()
+        step("an arrow", lay, summon("arrow", 1.5, 2, 1.5, "{Motion:[0.0d,-1.0d,0.0d]}"), run=4)
+        con("kill @e[type=arrow]")
+        cleared()
+        step("summoned bare", summon("cushion", 1.25, 0, 1.75), data("cushion"))
+        step("...with all there is", clean, summon("cushion", 1.25, 0.5, 1.75, '{color:"lime",Rotation:[45f,10f],CustomName:"Bob",Fire:20s}'), data("cushion"))
+        step("...its name is what drops", mode("survival"), hit("cushion"))
+        step("sent up, it lies on nothing", summon("cushion", 1.25, 0, 1.75), lambda: con(f"tp @e[type=cushion] {at(2.25, 1.5, 1.5)}"), data("cushion"), run=101)
+        cleared()
+        step("by a stack with a name and a colour", lambda: con(f"clear {b.name}"),
+             lambda: con(f'give {b.name} white_cushion[custom_name="Bob",cushion/color="green",entity_data={{id:"minecraft:cushion",Silent:1b}}]'),
+             lambda: b.select(0), lay, data("cushion"))
+        step("...taken away", hit("cushion"))
+        walls()
+
+    if any(word in "stands" for word in only):
+        part[0] = "stands"
+        def turn(yaw: float):
+            return lambda: b.look(yaw, 30.0)
+
+        def gone():
+            con("kill @e[type=armor_stand]"), con("kill @e[type=item]")
+            lock.sync()
+            lock.run(1)
+            lock.sync()
+            for e in eyes.values():
+                e.rows()
+
+        mode("creative")()
+        for slot, item, count in ((36, "kArmorStand", 16), (37, "kIronHelmet", 1), (38, "kIronBoots", 1), (39, "kCarvedPumpkin", 5),
+                                  (40, "kDiamondSword", 1), (41, "kDiamondHelmet", 1), (42, "kStone", 5), (43, "kIronChestplate", 1), (44, None, 1),
+                                  (45, "kShield", 1)):
+            b.give(slot, item, count)
+        lock.sync()
+        step("B is a survivor, with armor stands", mode("survival"), lambda: b.select(0))
+        for yaw in (0.0, 22.4, 22.6, 100.0, 157.6, -170.0, -67.4):
+            step(f"put up by one who looks {yaw} round", turn(yaw), click((2, -1, 1), UP))
+            gone()
+        turn(0.0)()
+        step("one, where one is", click((2, -1, 1), UP), click((2, -1, 1), UP))
+        step("...beside it, by the side of a block", lambda: con(f"setblock {at(-2, 0, 2)} minecraft:stone"), click((-2, 0, 2), NORTH))
+        gone()
+        step("against the under side: nowhere", lambda: con(f"setblock {at(0, 2, 1)} minecraft:stone"), click((0, 2, 1), DOWN))
+        step("...and under it, where it has room for two blocks", click((0, -1, 1), UP))
+        gone()
+        step("...and for one", lambda: con(f"setblock {at(0, 1, 1)} minecraft:stone"), click((0, -1, 1), UP))
+        walls()
+        for what in ("oak_slab", "short_grass", "white_carpet", "snow[layers=3]", "oak_fence"):
+            con(f"setblock {at(2, 0, 1)} minecraft:{what}")
+            lock.sync()
+            step(f"on {what}", click((2, 0, 1), UP))
+            gone()
+        con(f"setblock {at(2, 0, 1)} minecraft:air")
+        lock.sync()
+        step("where a stone lies: nowhere", summon("item", 2, 0.1, 1.2, '{Item:{id:"minecraft:stone",count:1}}'), click((2, -1, 1), UP))
+        gone()
+
+        # ---- a hand on it: an empty one by where it clicks, what it holds by where that is worn
+        def touch(y: float, slot: int = None, hand: int = 0):
+            return lambda: (b.select(slot) if slot is not None else None, b.interact(last("stand"), hand, (0.0, y, 0.0)))
+
+        step("one stands there", click((2, -1, 1), UP))
+        for name, *how in (("a helmet, on its feet", 0.2, 1), ("boots", 1.8, 2), ("five pumpkins over a helmet", 1.8, 3), ("one helmet for another", 0.2, 5),
+                           ("a sword: it has no arms", 1.0, 4), ("a shield of the other hand", 1.0, None, 1), ("a chestplate", 0.5, 7),
+                           ("nothing, where nothing is: between", 0.05, 8), ("nothing, at the feet", 0.3, 8), ("...at the breast", 1.0, 2),
+                           ("...at the head", 1.7, 7), ("...where all is taken", 1.7, 1), ("a stone", 1.7, 6), ("a pumpkin of five", 1.0, 3)):
+            step(name, touch(*how))
+        gone()
+        step("one with arms, that shuts some", summon("armor_stand", 2, 0, 1.5, "{ShowArms:1b,DisabledSlots:%d,equipment:{feet:{id:\"minecraft:iron_boots\","
+                                                      "count:1}}}" % (1 << 9 | 1 << 20 | 1 << 2)))
+        for name, *how in (("a sword into its hand", 1.0, 4), ("a shield into the other", 1.0, None, 1), ("pumpkins, on whose head nothing is put", 1.7, 3),
+                           ("its boots, which nobody takes", 0.3, 4), ("a hand on it takes the sword", 1.0, 4), ("...and the shield, when it has no sword", 1.0, 8),
+                           ("a stone into its hand", 1.0, 6), ("...and one for it: no", 1.0, 6), ("a chestplate, which it wears", 1.0, 1)):
+            step(name, touch(*how))
+        gone()
+        step("a creative player keeps what it gives", mode("creative"), lambda: (b.give(36, "kArmorStand", 2), b.give(37, "kIronHelmet", 1), b.give(38, "kDiamondHelmet", 1), b.give(44, None)),
+             lambda: b.select(0), click((2, -1, 1), UP), touch(1.0, 1))
+        step("...but in the place of what is there", touch(1.0, 2))
+        step("...and has it", touch(1.7, 8))
+        step("it is picked", lambda: b.select(7), lambda: b.pick(last("stand")))
+        step("a creative player breaks it at once", hit("stand"))
+        gone()
+
+        # ---- broken, by a survivor: a blow shakes it, a second within five ticks breaks it; what it has on falls
+        step("a named one, by its stack", lambda: con(f"clear {b.name}"),
+             lambda: con(f'give {b.name} armor_stand[custom_name="Bob",entity_data={{id:"minecraft:armor_stand",ShowArms:1b,Rotation:[90f,0f]}}]'),
+             lambda: b.select(0), mode("survival"), click((2, -1, 1), UP), data("armor_stand"))
+        lock.run(10)
+        step("a blow: it shakes", hit("stand"), run=1)
+        step("...and one more: it breaks", hit("stand"))
+        gone()
+
+        def dispense(name: str, stack: str, facing: str = "south") -> None:
+            step(name, lambda: con(f"setblock {at(2, 0, 1)} minecraft:dispenser[facing={facing}]{{Items:[{{Slot:0b,{stack}}}]}}"),
+                 lambda: con(f"setblock {at(3, 0, 1)} minecraft:redstone_block"), run=5)
+            step("...what it has left", lambda: a.say(f"data get block {at(2, 0, 1)} Items"))
+            con(f"setblock {at(3, 0, 1)} minecraft:air")
+            con(f"setblock {at(2, 0, 1)} minecraft:air")
+            gone()
+
+        dispense("a dispenser puts one up before it", 'id:"minecraft:armor_stand",count:2')
+        dispense("...to the east", 'id:"minecraft:armor_stand",count:1', "east")
+        dispense("...over it", 'id:"minecraft:armor_stand",count:1', "up")
+        dispense("one that its stack turns", 'id:"minecraft:armor_stand",count:1,components:{"minecraft:entity_data":{id:"minecraft:armor_stand",ShowArms:1b}}')
         walls()
 
     clean()

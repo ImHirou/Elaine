@@ -24374,8 +24374,13 @@ def what_hangs_is_kept_and_an_import_s_is_made():
         assert first[:5] == ["5b", "0.5f", "1b", "2b", "1b"], first
         pictured = [_entity_tag(a, "@e[type=painting,limit=1]", path) for path in ("variant", "facing", "Pos", "block_pos", "UUID")]
         assert pictured[:2] == ['"minecraft:earth"', "0b"], pictured
+        run_command(a, 'summon cushion 3.25 -60 9.75 {color:"cyan"}')
+        lies = [_entity_tag(a, "@e[type=cushion,limit=1]", path) for path in ("color", "Pos", "block_pos", "UUID")]
+        assert lies[:2] == ['"cyan"', "[3.25d, -60.0d, 9.75d]"], lies
         closed()
         a = opened()
+        assert [_entity_tag(a, "@e[type=cushion,limit=1]", path) for path in ("color", "Pos", "block_pos", "UUID")] == lies
+        run_command(a, "kill @e[type=cushion]")
         assert [_entity_tag(a, "@e[type=item_frame,name=Bob,limit=1]", path) for path in paths] == first
         assert [_entity_tag(a, "@e[type=painting,limit=1]", path) for path in ("variant", "facing", "Pos", "block_pos", "UUID")] == pictured
         run_command(a, "kill @e[type=painting]")
@@ -24495,6 +24500,73 @@ def an_armor_stand_is_put_up_dressed_and_undressed(srv: Server):
     assert e.pos == (11.5, y, 12.5) and e.yaw % 360 == 90.0, (e.pos, e.yaw)
     got = run_command(a, f"data get block 12 {y} 12 Items[0].count")["said"]
     assert "1" in str(got), got
+
+
+@test()
+def a_cushion_lies_where_it_is_put(srv: Server):
+    """CushionItem.useOn and Cushion, of a survivor: on the top of what was clicked, at that height, in the middle of the block,
+    turned the way its owner looks by quarters; not on a side, not where one lies, not where something is over all of it. Any hit
+    takes it away and leaves it as an item of its colour; whether it still lies on something is looked at in its hundred and first
+    tick. Fire burns it, and an adventurer does nothing to it. A hand on it does nothing: nobody sits here yet."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    beat(a, b)
+    y = -60
+    for slot, item, count in ((36, "kRedCushion", 5), (37, "kWhiteCushion", 5)):
+        stock(a, slot, item, count)
+    beat(a)
+    setblock(a, (12, y, 12), "stone_slab")
+    change_mode(a, "gamemode survival")
+    look(a, 100.0, 20.0)                            # (to the west)
+    beat(a, b)
+    heard(b)
+    hands = lambda slot: a.slots[36 + slot][1]      # noqa: E731
+    colour = lambda e: e.data.get(mc.CUSHION_DATA["kColor"], (0, 0))[1]     # noqa: E731
+
+    click(a, (10, y - 1, 12), 1, seq=1)
+    beat(a, b)
+    e = hung(b, "kCushion")
+    assert (e.pos, e.yaw % 360, colour(e), e.object_data) == ((10.5, y, 12.5), 90.0, 14, 0), (e.pos, e.yaw, e.data)
+    assert heard(b) == ["kEntityCushionPlace"] and hands(0) == 4
+    click(a, (10, y - 1, 12), 1, seq=2)             # one lies there
+    click(a, (12, y, 12), 2, seq=3, cursor=(0.5, 0.25, 0.0))    # a side
+    click(a, (8, y - 1, 12), 1, seq=30, cursor=(0.5, math.nan, 0.5))    # nowhere: no number passes for one on the block
+    a.send("interact", mc.interact(e.id))
+    beat(a, b)
+    assert len(of_type(b, "kCushion")) == 1 and hands(0) == 4 and heard(b) == []
+    a.send("attack", varint(e.id))
+    beat(a, b)
+    assert not of_type(b, "kCushion") and lying(a) == ["kRedCushion"] and heard(b) == ["kEntityCushionBreak"]
+
+    # On half a block it lies half a block up: with that gone there is nothing under it.
+    a.send("set_carried_item", struct.pack(">h", 1))
+    click(a, (12, y, 12), 1, seq=4, cursor=(0.5, 0.5, 0.5))
+    beat(a, b)
+    e = hung(b, "kCushion")
+    assert e.pos == (12.5, y + 0.5, 12.5) and colour(e) == 0 and hands(1) == 4, (e.pos, e.data)
+    assert _entity_tag(a, "@e[type=cushion,limit=1]", "color") == '"white"'
+    run_command(a, "gamemode adventure Alice")
+    a.send("attack", varint(e.id))
+    beat(a, b)
+    assert hung(b, "kCushion") is e
+    setblock(a, (12, y, 12), "air")
+    step_game(a, 100)
+    beat(b)
+    assert of_type(b, "kCushion")
+    step_game(a, 1)
+    beat(b)
+    assert not of_type(b, "kCushion") and lying(a) == ["kWhiteCushion"]
+
+    # What a tag makes; a push and a fire.
+    run_command(a, f'summon cushion 10.25 {y} 12.75 {{color:"lime",Rotation:[45f,0f]}}')
+    e = hung(a, "kCushion")
+    assert (e.pos, colour(e)) == ((10.25, y, 12.75), 5), (e.pos, e.data)
+    run_command(a, "setblock 10 -61 12 netherrack")
+    run_command(a, "setblock 10 -60 12 fire")
+    step_game(a, 101)
+    assert not of_type(a, "kCushion")
 
 
 @test()

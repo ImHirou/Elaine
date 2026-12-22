@@ -27,7 +27,7 @@
 //                    Every other block entity is kept as its tag (canonical: nbt::Doc::write): a
 //                    client is told that it is there, and it does nothing.
 //   entities         kept as their tags, with the chunk they were saved in. Of these, what stands where it was put - frames
-//                    and paintings, armor stands - is made when its chunk is read (world/chunk_io.cpp, part_kept_entities);
+//                    and paintings, cushions, armor stands - is made when its chunk is read (world/chunk_io.cpp, part_kept_entities);
 //                    nothing else is in the world. (Those our own generator's structures come with are: Chunk::made_entities.)
 //   fluid ticks      `fluid_ticks`, the scheduled ticks of water and lava: read, and due when
 //                    the chunk next ticks - what vanilla saved in the middle of its flow flows on.

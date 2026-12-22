@@ -310,6 +310,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
             } else if (held.info().kind == gen::item_kind::kItemFrame || held.info().kind == gen::item_kind::kPainting) {
                 used = hang_item(pi, u, held);  // server/entities/hanging.cpp
+            } else if (held.info().kind == gen::item_kind::kCushion) {
+                used = place_cushion(pi, u, held);  // server/entities/cushions.cpp
             } else if (held.info().kind == gen::item_kind::kArmorStand) {
                 used = place_armor_stand(pi, u, held);  // server/entities/armor_stands.cpp
             } else if (place_block(pi, u, held)) {

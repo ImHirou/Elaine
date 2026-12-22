@@ -14,7 +14,7 @@ entity table that nothing moves and a `Hung` by its slot (`Game::hung_`, `server
   (`Painting.trackingPosition`).
 - **What it shows is in columns that others use for something else**, each with one writer in `entity::Store`: `item` (what a frame holds:
   `set_framed`), `fuse` (how that is turned, which picture a painting is: `set_framed_turn`, `set_painting`), `start_pos` and `shot_flags`
-  (the block, the direction: `set_hung`). A new use of one of those columns asks `entity::hangs(type)` first. In the game a frame is
+  (the block, the direction: `set_hung`). A new use of one of those columns asks `entity::is_attached(type)` first. In the game a frame is
   filled and emptied by `Game::set_framed` alone: the sound, the box (a map's is larger) and the comparators behind it go with it.
 - **It has no tick.** `BlockAttachedEntity.tick` counts to a hundred and looks whether it still hangs; here each is in one of a hundred and one
   lists by the tick its count is up in (`hung_due_`), and a list is looked through in its own (`tick_hung`). A wall that goes is noticed
@@ -36,12 +36,17 @@ entity table that nothing moves and a `Hung` by its slot (`Game::hung_`, `server
 - **On disk** it is a row like any other whose tag is always written (`write_entity`: `hangs`), in the keys vanilla has. No version was
   spent on it: a record from before had an empty tag, and hangs as that reads.
 - **In worlds that are there already.** A frame that generation left as a tag - the elytra's, in the ship of an end city - is made when its
-  chunk next begins to tick. An import's frames, paintings and armor stands are moved from what the chunk keeps to what is to be made
+  chunk next begins to tick. An import's frames, paintings, cushions and armor stands are moved from what the chunk keeps to what is to be made
   as the chunk is read, once (`world/chunk_io.cpp`, `part_kept_entities`; the first byte of `Chunk::keep` says that it was). What an import
   brings that moves or thinks stays a tag: enter a type in `made_of_import` only if it stands where it was put.
+- **A cushion** (`server/entities/cushions.cpp`) lies on what is below it, at whatever height that is: it is one of those in `Game::hung_`
+  (`entity::is_attached`), and whatever hurts or pushes them takes it away as well, but it has no face, and stands where it was put, not in
+  the middle of a box (`put_cushion`; `hung_goes` asks which it is). Whether it stays asks the outline of the block below and
+  what suffocates it; with that go fire and lava, which burn it - and burn what falls of it. Its colour is in the column of a painting's
+  picture. Nobody sits on one yet: nothing rides here.
 - **An armor stand** (`server/entities/armor_stands.cpp`) lives and falls, so it is none of these: what is its own there is its item, a hand
   on it (`Game::use_armor_stand`: which slot is by how high it was clicked, `sb::Interact::y`) and a dispenser. What it wears is its Cold's and
   goes on by `Game::equip_in_world`, as a mob's; what hurts and breaks it is `Game::hurt_armor_stand`. It is made by `Game::hatch_egg`, the one way
   a stack makes an entity that stands: its name, its data, its `entity_data`. A small one and a marker are not made (their boxes are others).
-- **Compared by** `tools/vanilla/compare.py entity_probe -k frames`, `-k maps`, `-k paintings` and `-k stands` (the script: `tools/vanilla/placed_steps.py`). What a
+- **Compared by** `tools/vanilla/compare.py entity_probe -k frames`, `-k maps`, `-k paintings`, `-k cushions` and `-k stands` (the script: `tools/vanilla/placed_steps.py`). What a
   step records is what is there at its end, not the packets: an item that drops is compared by where, not how fast.

@@ -11,11 +11,11 @@
 // (entity::Cold::unread). A game rule does not ask about any of them: spawn_mobs is about those who come by themselves.
 // One thing here is not vanilla's: such a body that a block smothers is put beside it (watch_room, make_room).
 //
-// ...and what hangs on a wall, which is what brings an elytra into the world: the frame in the ship of an end city, a tag until
-// there were frames here and made of it as its chunk next begins to tick (server/entities/hanging.cpp).
+// ...and what hangs on a wall or lies as a cushion does, which is what brings an elytra into the world: the frame in the ship of
+// an end city, a tag until there were frames here and made of it as its chunk next begins to tick (server/entities/hanging.cpp).
 //
-// Not here yet: what else does not live and has nothing here to answer for it - a minecart with a chest, an end crystal, a
-// cushion. Made as a thing that only stands there it would lose what it is for: its loot, its colour. It stays in the chunk as
+// Not here yet: what else does not live and has nothing here to answer for it - a minecart with a chest, an end
+// crystal. Made as a thing that only stands there it would lose what it is for: its loot. It stays in the chunk as
 // its tag, which is looked at again when the chunk next begins to tick. And nothing rides: a drowned that comes on a zombie
 // nautilus stands beside it.
 #include <string>
@@ -72,7 +72,7 @@ bool Game::make_generated_entity(nbt::Tag tag) {
     double at[3] = {};
     // (A player is made of no tag, whatever a file says: EntityTypes.PLAYER is "Builder.createNothing(MobCategory.MISC)".)
     // (Of what does not live, what hangs is made: the elytra's frame in the ship of an end city, an import's.)
-    if (type == world::kNoId || !(entity_type::kInfo[type].living || entity::hangs(type)) || !world::summonable(type) ||
+    if (type == world::kNoId || !(entity_type::kInfo[type].living || entity::is_attached(type)) || !world::summonable(type) ||
         !place_in_tag(tag, at))
         return false;
     // "EntityType.create(input, level, reason)" gives nobody in peace of a type that is not allowed in it, nor who rides it
