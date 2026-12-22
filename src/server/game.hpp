@@ -289,8 +289,8 @@ class Game {
         // Bytes of stacks with components this client sent of late, as of heavy_inflow_tick (admit_heavy).
         u32 heavy_inflow = 0;
         u64 heavy_inflow_tick = 0;
-        MapThrottle maps_made;        // the maps it made of late
-        MapThrottle maps_carried;     // ...and those it began to carry (MapThrottle::kCarry)
+        MapThrottle maps_made;     // the maps it made of late
+        MapThrottle maps_carried;  // ...and those it began to carry (MapThrottle::kCarry)
         u16 map_at[inv::kSize] = {};  // where among the holders of the map in each slot it was found last: looked at first
         // ...and commandSpamThrottler: +20 for each command, -1 a tick, up to 20 a second of the threshold.
         u32 command_spam = 0;
@@ -2446,6 +2446,9 @@ class Game {
     void bundle_sound(u32 pi, u32 sound);
     void bundle_tick(u32 pi, u32 hand, i32 remaining);
     void spill_destroyed(const ItemStack& stack, double x, double y, double z);
+    // ---- books in a hand (server/items/books.cpp)
+    void open_book(u32 pi, u32 hand);
+    void on_edit_book(u32 pi, const proto::sb::EditBook& e);
     // ---- the chiseled bookshelf (server/blocks/bookshelves.cpp)
     static constexpr u32 kBookshelfSlots = 6;  // ChiseledBookShelfBlockEntity.MAX_BOOKS_IN_STORAGE
     Used use_bookshelf(u32 pi, proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, const ItemStack& held,

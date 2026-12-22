@@ -967,8 +967,8 @@ a block entity shows, what a client's packets have others told:
 
 | where | the bound | what happens beyond it |
 |---|---|---|
-| reading what a client sends | 4 MiB of stacks with components in a burst, 64 KiB forgiven a tick (`Game::admit_heavy`) | the stack is refused unread, its slot sent back - as for a component that is not read |
-| copying it into what it is used for: a block entity, a mob, what a grid, an anvil or a station makes of it | 16 MiB of components at once, 128 KiB forgiven a tick (`Game::admit_copy`; what a menu makes is counted where it does, and for an eighth: `Menu::works`) | the use does nothing, and its client is sent its menu |
+| reading what a client sends | 4 MiB of stacks with components, or of the pages it writes into a book, in a burst, 64 KiB forgiven a tick (`Game::admit_heavy`) | the stack is refused unread, its slot sent back - as for a component that is not read |
+| copying it into what it is used for: a block entity, a mob, what a grid, an anvil or a station makes of it, a bundle that is clicked | 16 MiB of components at once, 128 KiB forgiven a tick (`Game::admit_copy`; what a menu makes is counted where it does, and for an eighth: `Menu::works`) | the use does nothing, and its client is sent its menu |
 | telling a client of its own menus | 16 MiB at once, 128 KiB forgiven a tick (`Game::menu_in_time`) | what changed is told later, as it is then |
 | what a player comes to carry | 8 MiB, by creative slots, `/give` and picking up (`Game::may_carry`) | refused; an item stays on the ground |
 | copying to those who look: what is worn, the stack an entity is, its name, what a block entity shows, the long name of a sound | a purse for each player, two for each area of ground (`entity::Purses`, below) | what is heavy (names and tags: from a kilobyte on) is owed, and told when its turn comes; until then a stack is shown without its components, an entity without its name |
@@ -1192,7 +1192,8 @@ recording). What differs:
 
 `tools/vanilla/swing_probe.py` does the same for a player's hands: punches in one tick and two,
 five and twelve ticks apart, a hit on the other bot, blocks placed with either hand and clicks
-that place nothing, blocks broken, drops around a punch, a spear. Which swings the watcher is
+that place nothing, blocks broken, drops around a punch, a spear - and, a section each, what else is used in a hand (`-k book`,
+`horn`, `spyglass`, `compass`, `stick`, `map`: no step differs). Which swings the watcher is
 shown, with which hand and animation, comes out the same. What differs:
 
 - vanilla sends a swing that is begun again in the tick it began in every time - two punches, a

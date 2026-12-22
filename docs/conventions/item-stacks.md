@@ -30,3 +30,9 @@ them as vanilla does and keeps them within what a patch may be; that costs all o
 packet asks `Menu::at_work` (a click) or `Game::may_use` (a hand) first. Which stack the wheel has picked is in `ItemStack` beside the count
 (`bundle_pick`), not in the component: no codec has it, and two bundles that differ in it alone are the same. What an item held when it is
 destroyed - hurt until nothing is left of it, not taken away - lies there: `Game::spill_destroyed`, called where an item entity's health ends.
+
+**A book** opens for what is in it, not for which item it is (`written_book_content`: `Game::open_book`), and is resolved first
+(`server::resolve_book`, the lectern's too: there is no text here that resolving changes, so it only says so). What a player wrote comes with
+`edit_book`, for a slot of the hotbar or the off hand that has `writable_book_content`, and is paid for as a creative client's stack is
+(`admit_heavy`): a hundred pages are three hundred kilobytes. Its steps, and those of the other things used in a hand, are
+`compare.py swing_probe -k book` (`horn`, `spyglass`, `compass`, `stick`, `map`).

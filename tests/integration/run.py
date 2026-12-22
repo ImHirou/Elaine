@@ -3842,6 +3842,92 @@ def a_heavy_bundle_is_clicked_so_often(srv: Server):
     assert inside + (1 if c.cursor else 0) == 17, (inside, c.cursor and c.cursor[:2])
 
 
+def edits(slot: int, pages: list, title: str | None = None) -> tuple:
+    """edit_book: what the screen of a book and quill says when it is closed - its pages, and a title if it was signed."""
+    return ("edit_book", varint(slot & 0xFFFFFFFF) + varint(len(pages)) + b"".join(mc.mc_str(p) for p in pages) +
+            (b"\x00" if title is None else b"\x01" + mc.mc_str(title)))
+
+
+@test()
+def a_book_is_written_signed_and_read(srv: Server):
+    """ServerGamePacketListenerImpl.handleEditBook: the pages of a book and quill in the hotbar or the off hand are what its screen
+    says; with a title it is a written book of its player's, resolved, a page a plain text, with whatever else the stack had. Of any
+    other slot, of a stone and of a book that is signed nothing comes; pages and titles that are too long, and too many of them, do
+    not decode. A written book opens in the hand (ServerPlayer.openItemGui) - told to its reader alone, whose arm the others see -
+    and one that nobody has resolved is resolved first, and told before it opens."""
+    c, b = srv.client(), srv.client()
+    join(c, "Alice")
+    join(b, "Bob")
+    for cl in (c, b):
+        cl.send("player_loaded")
+        cl.ignore = {"block_changed_ack"}
+    c.expect("player_info_update")
+    for slot in (36, 45, 9):
+        give(c, slot, I["kWritableBook"])
+    give_stack(c, 38, "kWritableBook", {"kCustomName": mc.nbt("Diary")})
+    give(c, 37, I["kStone"], 2)
+    settle(c, b)
+    pages = ["First.", "\u00e9\u4e16\U0001f600 \u00a74 \"quoted\"\nand a line", ""]
+    content = lambda *texts: [(t, None) for t in texts]     # noqa: E731
+
+    def writes(*packets) -> dict:
+        """What the slots are that change with these."""
+        mark = len(c.menu_log)
+        c.send_together(*packets)
+        settle(c, b)
+        assert all(m[0] == "container_set_slot" for m in c.menu_log[mark:]), c.menu_log[mark:]
+        return {m[1]: m[2] for m in c.menu_log[mark:]}
+
+    assert writes(edits(0, pages)) == {36: (I["kWritableBook"], 1, {"kWritableBookContent": content(*pages)})}
+    assert writes(edits(40, ["off"])) == {45: (I["kWritableBook"], 1, {"kWritableBookContent": content("off")})}
+    assert writes(edits(0, [])) == {36: plain("kWritableBook")}, "no pages are what every new one has"
+    assert writes(edits(9, ["x"]), edits(-1, ["x"]), edits(39, ["x"]), edits(41, ["x"]), edits(2 ** 31 - 1, ["x"]), edits(1, ["x"]),
+                  edits(3, ["x"], "T")) == {}
+    # Signed: another item, which keeps its name.
+    signed = {"title": ("My days", None), "author": "Alice", "generation": 0, "pages": content(*pages), "resolved": True}
+    assert writes(edits(2, pages, "My days")) == {38: (I["kWrittenBook"], 1, {"kCustomName": "Diary", "kWrittenBookContent": signed})}
+    assert writes(edits(2, ["again"]), edits(2, ["again"], "Again")) == {}, "a signed book is written in no more"
+    assert writes(edits(0, [], "")) == {36: (I["kWrittenBook"], 1, {"kWrittenBookContent": {
+        "title": ("", None), "author": "Alice", "generation": 0, "pages": [], "resolved": True}})}
+
+    # Read: by who holds it.
+    def opens(hand: int, slot: int | None = None) -> tuple:
+        if slot is not None:
+            hold(c, slot)
+        settle(c, b)
+        mark, order = len(b.entity_log), len(c.menu_log)
+        c.order = []
+        use(c, 1, 0.0, 0.0, hand)
+        settle(c, b)
+        order, c.order = [n for n in c.order if n in ("open_book", "container_set_slot")], None
+        swung = [e for e in b.entity_log[mark:] if e[0] == "swing_animation"]
+        return order, swung != []
+
+    assert opens(0, 2) == (["open_book"], True) and c.books_opened == [0]
+    assert opens(1) == ([], True) and c.books_opened == [0], "a book and quill its client opens by itself"
+    assert opens(0, 1) == ([], False)
+    book = lambda resolved: {"kWrittenBookContent": mc.mc_str("T") + b"\x00" + mc.mc_str("Who") + varint(2) + varint(2) + mc.nbt("p") + b"\x00" +   # noqa: E731
+                             mc.nbt({"text": "red", "color": "red"}) + b"\x00" + bytes([resolved])}
+    give_stack(c, 45, "kWrittenBook", book(False))
+    assert opens(1) == (["container_set_slot", "open_book"], True) and c.books_opened == [0, 1]
+    assert c.slots[45][2]["kWrittenBookContent"]["resolved"] is True and c.slots[45][2]["kWrittenBookContent"]["generation"] == 2, c.slots[45]
+    assert opens(1) == (["open_book"], True) and c.books_opened == [0, 1, 1]
+    # A heavy one: a hundred pages, each full of three-byte letters.
+    full = ["\u4e16" * 1024] * 100
+    give(c, 36, I["kWritableBook"])
+    settle(c, b)
+    assert writes(edits(0, full))[36][2]["kWritableBookContent"] == content(*full)
+    # What no codec reads.
+    for i, wrong in enumerate((edits(0, ["a" * 1025]), edits(0, [], "a" * 33), edits(0, [""] * 101))):
+        d = srv.client()
+        join(d, f"Dora{i}")
+        d.send("player_loaded")
+        d.send(*wrong)
+        while (got := d.recv()[0]) != "disconnect":
+            pass
+        d.close()
+
+
 # ----------------------------------------------------------------------------- chests, furnaces, crafting, TNT
 
 AIR = 0

@@ -143,6 +143,9 @@ struct Inventory {
 // "stack.getItem() instanceof BundleItem"
 inline bool is_bundle(const ItemStack& s) { return !s.empty() && s.info().kind == proto::gen::item_kind::kBundle; }
 
+// WrittenBookContent.resolveForItem (server/items/books.cpp). True: it was not resolved, and is now.
+bool resolve_book(ItemStack& book);
+
 // The containers behind the menu that is open - resolved by the caller for each operation,
 // never kept: a chest's stacks live in a store that grows.
 struct Containers {

@@ -251,6 +251,7 @@ set(MC_GAME_SOURCES
   src/server/entities/explosion.cpp
   src/server/items/buckets.cpp
   src/server/items/bundles.cpp
+  src/server/items/books.cpp
   src/server/blocks/falling.cpp
   src/server/blocks/fluids.cpp
   src/server/game.cpp

@@ -68,6 +68,7 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     read(id::kContainerSlotStateChanged, 2 * kVar + kBool);
     read(id::kCookieResponse, kUtf + kBool + kVar + 5120);
     read(id::kDebugSubscriptionRequest, kVar + 32 * kVar);
+    read(id::kEditBook, kVar + (kVar + 100 * utf(1024)) + kBool + utf(32));
     read(id::kInteract, 2 * kVar + (6 + kVar) + kBool);  // (Vec3.LP_STREAM_CODEC: six bytes, and a scale)
     read(id::kKeepAlive, kLong);
     read(id::kMovePlayerPos, 3 * kDouble + 1);
@@ -105,7 +106,6 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     unread(id::kBlockEntityTagQuery, kVar + kPos);
     unread(id::kChangeDifficulty, kVar);
     unread(id::kCustomPayload, kUtf + 32767);
-    unread(id::kEditBook, kVar + (kVar + 100 * utf(1024)) + kBool + utf(32));
     unread(id::kEntityTagQuery, 2 * kVar);
     unread(id::kJigsawGenerate, kPos + kVar + kBool);
     unread(id::kLockDifficulty, kBool);

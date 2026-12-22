@@ -1585,6 +1585,13 @@ struct OpenSignEditor {
     usize bound() const { return 8 + 5; }
     u8* encode(u8* p) const { return put_varint(put_be64(p, pack_block_pos(x, y, z)), front ? 1u : 0u); }
 };
+// The written book in a hand opens (ServerPlayer.openItemGui): InteractionHand, 0 the main one, 1 the other.
+struct OpenBook {
+    static constexpr u32 kId = ids::play::cb::kOpenBook;
+    u32 hand;
+    usize bound() const { return 5; }
+    u8* encode(u8* p) const { return put_varint(p, hand); }
+};
 // What a falling block sends to those who see it when it lands (26.x): the block it became,
 // ahead of the chunk's own block update. The layout of block_update.
 struct AddTransientBlock {
@@ -1987,6 +1994,27 @@ struct RenameItem {
     static RenameItem decode(Reader& r) {
         RenameItem p;
         p.name = r.utf(kMaxChars);
+        return p;
+    }
+};
+
+// ServerboundEditBookPacket: the slot of the inventory the book is in (a VarInt), its pages - at most 100, of at most 1024
+// characters - and a title of at most 32, if it was signed (Optional: a bool before it).
+struct EditBook {
+    static constexpr u32 kMaxPages = 100, kPageChars = 1024, kTitleChars = 32;
+    i32 slot = 0;
+    u32 pages = 0;
+    std::string_view page[kMaxPages];
+    bool has_title = false;
+    std::string_view title;
+    static EditBook decode(Reader& r) {
+        EditBook p;
+        p.slot = static_cast<i32>(r.varint());
+        const u32 n = r.varint();
+        if (n > kMaxPages) r.ok = false;  // ("ByteBufCodecs.list(100)": more, or fewer than none, and it does not decode)
+        for (; r.ok && p.pages < n; ++p.pages) p.page[p.pages] = r.utf(kPageChars);
+        p.has_title = r.boolean();
+        if (p.has_title) p.title = r.utf(kTitleChars);
         return p;
     }
 };

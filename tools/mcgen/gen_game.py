@@ -1469,7 +1469,7 @@ def ported_block(game_block: dict):
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
-              "kEmptyMap", "kEnderEye", "kBundle"]
+              "kEmptyMap", "kEnderEye", "kBundle", "kBook"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1540,6 +1540,10 @@ PORTED_ITEMS = {
     # client's: the bar under it, its picture in a tooltip, how the arm holds it.
     "BundleItem": ("kBundle", {"getBarColor", "getBarWidth", "getTooltipImage", "getUseAnimation", "getUseDuration", "isBarVisible",
                                "onDestroyed", "onUseTick", "overrideOtherStackedOnMe", "overrideStackedOnOther", "use"}),
+    # use: openItemGui - a written book opens, resolved; a book and quill its client opens by itself, and says what is
+    # in it when that is closed (edit_book: Game::on_edit_book, server/items/books.cpp).
+    "WritableBookItem": ("kBook", {"use"}),
+    "WrittenBookItem": ("kBook", {"use"}),
 }
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The
 # pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (potions, charges, fireworks,

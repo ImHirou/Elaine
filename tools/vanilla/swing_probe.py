@@ -52,6 +52,8 @@ Reading the diff:
     itself while the game runs (a grunt, a hop) is left out, and a hop in the very tick of a hit would
     show as a difference - run it again. What the tracker tells in a step is compared as a set; of an
     entity it merely sees a client is told fewer attributes by ours (docs/architecture.md, "Attributes").
+  * What else is used in a hand has a section each (`--only=book`): books that are written,
+    signed and opened.
   * Known differences that remain are listed in docs/architecture.md ("Items", "Compared with
     vanilla"): the spear.
 """
@@ -79,7 +81,10 @@ WORLD = {"block_update", "section_blocks_update", "level_event", "block_destruct
 ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 # What a hit brings besides (the section `hit`, and compared of its steps alone).
 OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode"}
-LOGGED = ARM | WORLD | ITEMS | OF_HITS | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
+# What the last sections bring besides (USED, and compared of their steps alone): a book that opens, what is said over the hotbar.
+OF_USED = {"open_book", "system_chat"}
+USED = {"book"}
+LOGGED = ARM | WORLD | ITEMS | OF_HITS | OF_USED | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
                                           "block_changed_ack", "set_entity_data", "cooldown", "update_mob_effect",
                                           "remove_mob_effect", "player_position"}
 
@@ -853,6 +858,45 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("tp {} {} {} {}".format(name_b, *stood)), lock.console(f"attribute {name_b} minecraft:max_health base set 20"),
         lock.console("difficulty peaceful")), ticks=10)
     step("the console makes B creative after eating", lambda: (lock.console(f"gamemode creative {name_b}"), b.select(0)))
+    # ---- what else is used in a hand: books, a horn, a compass on a lodestone, a spyglass, the debug stick
+    def tracker(x: int, y: int, z: int, tracked: bool = True, dimension: str = "minecraft:overworld") -> dict:
+        return {"kLodestoneTracker": b"\x01" + mc.mc_str(dimension) + mc.pack_block_pos(x, y, z) + bytes([tracked])}
+
+    def survivor(on: bool) -> None:
+        lock.console(f"gamemode {'survival' if on else 'creative'} {name_b}")
+
+    def without(slot: int, item: str, component: str) -> None:
+        """A stack whose item's own component is taken away."""
+        b.c.send("set_creative_mode_slot", struct.pack(">h", slot) + mc.item_stack(mc.ITEM[item], 1, {}, (component,)))
+
+    section[0] = "book"
+
+    def written(slot: int, pages: list, title: str | None = None):
+        return lambda: b.c.send("edit_book", varint(slot & 0xFFFFFFFF) + varint(len(pages)) + b"".join(mc.mc_str(p) for p in pages) +
+                                (b"\x00" if title is None else b"\x01" + mc.mc_str(title)))
+    step("books: B has some to write in", lambda: (
+        [b.give(slot, None) for slot in range(9, 46)], b.give(36, "kWritableBook"), b.give(37, "kStone", 5), b.give(45, "kWritableBook"),
+        b.give(9, "kWritableBook"), b.give(38, "kWritableBook", 1, {"kCustomName": mc.nbt("Diary"), "kRarity": varint(2)}), b.select(0)))
+    step("books: a book and quill is opened", b.use)
+    step("books: two pages are written into it", written(0, ["First.", "\u00e9\u4e16\U0001f600 \u00a74 \"quoted\"\nand a line"]))
+    step("books: it is opened again", b.use)
+    step("books: all of its pages are taken out", written(0, []))
+    step("books: into a slot that is not in the hand, and one there is not", lambda: (written(9, ["x"])(), written(-1, ["x"])(), written(41, ["x"])()))
+    step("books: into a stone", written(1, ["x"]))
+    step("books: into the one in the off hand", written(40, ["off", ""]))
+    step("books: one with a name is signed", written(2, ["Dear diary,", "nothing."], "My days"))
+    step("books: it is opened", lambda: (b.select(2), b.use()))
+    step("books: a signed one is not written in", written(2, ["again"], "Again"))
+    step("books: one is signed with no title and no pages", written(0, [], ""))
+    text = lambda *pages: varint(len(pages)) + b"".join(mc.nbt(p) + b"\x00" for p in pages)      # noqa: E731
+    book = lambda resolved, *pages: {"kWrittenBookContent": mc.mc_str("T") + b"\x00" + mc.mc_str("Who") + varint(1) + text(*pages) + bytes([resolved])}  # noqa: E731
+    step("books: one that nobody has resolved is opened with the off hand", lambda: (
+        b.give(45, "kWrittenBook", 1, book(False, "plain", {"text": "red", "color": "red", "extra": ["", "b"]})), b.use(1)))
+    step("books: and opened again", lambda: b.use(1))
+    step("books: a book and quill with a written one's pages, a stone with them", lambda: (
+        b.give(36, "kWritableBook", 1, book(False, "p")), b.give(37, "kStone", 1, book(False, "p")), b.select(0), b.use(), b.select(1), b.use()))
+    step("books: nothing is left of them", lambda: ([b.give(slot, None) for slot in range(9, 46)], b.select(0)))
+
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
 
@@ -910,6 +954,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
     for st in rec["steps"]:
         rows = []
         hits = st.get("part") == "hit"
+        used = st.get("part") in USED
         ends, swung = st.get("ends", {}).get(who), {}
         for index, (name, h) in enumerate(st.get(who, [])):
             r = mc.Reader(bytes.fromhex(h))
@@ -1032,6 +1077,23 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     rows.append((name, "while it waits"))
                 continue
             if name in OF_HITS:
+                continue
+            if used and name in ("open_book", "system_chat", "sound_entity", "container_set_slot"):
+                if name == "open_book":
+                    rows.append((name, f"hand {r.varint()}"))
+                elif name == "system_chat":     # (what an operator is told of others' commands is chat: over the hotbar alone)
+                    said = r.nbt()
+                    if r.bool():
+                        rows.append((name, f"{json.dumps(said, sort_keys=True, default=str)}"))
+                elif name == "sound_entity":
+                    event, source, eid = sounds.get(r.varint() - 1), r.varint(), r.varint()
+                    rows.append((name, f"{event} source {source} of {ids.get(eid, eid)} volume {r.f32():g} pitch {r.f32():g}"))
+                else:
+                    r.varint(), r.varint()
+                    slot, stack = r.i16(), mc.read_item(r)
+                    rows.append((name, f"slot {slot}: {_stack(stack)} {sorted(stack[2].items()) if stack else ''}"))
+                continue
+            if name in OF_USED:
                 continue
             if name == "sound":
                 holder, source = r.varint(), r.varint()
@@ -1164,6 +1226,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             # what a step of mining tells of items is compared by itself, after the rest.
             of_items = [row for row in rows if row[0] in ITEMS or row[0] == "set_entity_data"]
             rows = [row for row in rows if row not in of_items] + of_items
+        if used:
+            # What an entity sounds like goes out once the tracker has shown it, here (Game::send_entity_sounds), and on a vanilla
+            # server where it is made: behind the rest of its step.
+            rows.sort(key=lambda row: row[0] == "sound_entity")
         out[st["step"]] = rows
     return out
 
@@ -1183,7 +1249,8 @@ def diff(path_ref: str, path_ours: str) -> int:
             for i in range(max(len(x), len(y))):
                 lhs = x[i] if i < len(x) else ("", "")
                 rhs = y[i] if i < len(y) else ("", "")
-                print(f"   {lhs[0]:19s}{lhs[1][:52]:52s} {' ' if lhs == rhs else '|'} {rhs[0]:19s}{rhs[1][:52]}")
+                wide = 52 if "-v" not in sys.argv else 200
+                print(f"   {lhs[0]:19s}{lhs[1][:wide]:{wide}s} {' ' if lhs == rhs else '|'} {rhs[0]:19s}{rhs[1][:wide]}")
     print(f"{different} steps differ")
     return different
 

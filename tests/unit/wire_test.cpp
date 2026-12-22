@@ -260,6 +260,60 @@ TEST(Packets, BundleItemSelectedLayout) {
     EXPECT_FALSE(r.ok);
 }
 
+// ServerboundEditBookPacket: a VarInt, at most a hundred strings of at most 1024 characters, an optional string of at most 32.
+TEST(Packets, EditBookLayout) {
+    const u8 bytes[] = {0x28, 0x02, 0x02, 'h', 'i', 0x00, 0x01, 0x03, 'O', 0xC3, 0xA9};
+    Reader r(bytes, sizeof bytes);
+    const auto book = sb::EditBook::decode(r);
+    EXPECT_TRUE(r.done());
+    EXPECT_EQ(book.slot, 40);
+    ASSERT_EQ(book.pages, 2u);
+    EXPECT_EQ(book.page[0], "hi");
+    EXPECT_EQ(book.page[1], "");
+    EXPECT_TRUE(book.has_title);
+    EXPECT_EQ(book.title, "O\xC3\xA9");
+    const u8 plain[] = {0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x00, 0x00};
+    Reader r0(plain, sizeof plain);
+    const auto none = sb::EditBook::decode(r0);
+    EXPECT_TRUE(r0.done());
+    EXPECT_EQ(none.slot, -1);
+    EXPECT_EQ(none.pages, 0u);
+    EXPECT_FALSE(none.has_title);
+    // A page and a title too long by one character, a page too many, fewer pages than none: they do not decode.
+    const auto reads = [](u32 pages, u32 page_chars, u32 title_chars) {
+        std::vector<u8> b = {0x00};
+        const auto text = [&](u32 chars) {
+            u8 n[8];
+            b.insert(b.end(), n, put_varint(n, chars));
+            b.insert(b.end(), chars, 'a');
+        };
+        u8 n[8];
+        b.insert(b.end(), n, put_varint(n, pages));
+        for (u32 i = 0; i < std::min(pages, 101u); ++i) text(page_chars);
+        b.push_back(1);
+        text(title_chars);
+        Reader in(b.data(), b.size());
+        sb::EditBook::decode(in);
+        return in.done();
+    };
+    EXPECT_TRUE(reads(100, 1024, 32));
+    EXPECT_FALSE(reads(1, 1025, 32));
+    EXPECT_FALSE(reads(1, 1024, 33));
+    EXPECT_FALSE(reads(101, 1, 1));
+    EXPECT_FALSE(reads(~0u, 1, 1));
+}
+
+// ClientboundOpenBookPacket: InteractionHand.STREAM_CODEC, an id.
+TEST(Packets, OpenBookLayout) {
+    u8 buf[32];
+    const cb::OpenBook book{1};
+    const usize n = static_cast<usize>(book.encode(buf) - buf);
+    EXPECT_LE(n, book.bound());
+    Reader r(buf, n);
+    EXPECT_EQ(r.varint(), 1u);
+    EXPECT_TRUE(r.done());
+}
+
 // A block position as BlockPos.STREAM_CODEC writes it (x:26 | z:26 | y:12), big-endian, into `p`.
 static u8* pos_bytes(u8* p, i32 x, i32 y, i32 z) {
     const u64 v = (static_cast<u64>(x & 0x3FFFFFF) << 38) | (static_cast<u64>(z & 0x3FFFFFF) << 12) | static_cast<u64>(y & 0xFFF);
@@ -1845,6 +1899,10 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     debug.var(32);
     for (u32 i = 0; i < 32; ++i) debug.var(i);
     check(id::kDebugSubscriptionRequest, debug, [](Reader& r) { r.ok &= sb::DebugSubscriptionRequest::decode(r, 32).ok; });
+    Widest book;
+    book.var(40).var(100);
+    for (u32 i = 0; i < 100; ++i) book.text(1024);
+    check(id::kEditBook, book.raw(1).text(32), sb::EditBook::decode);
     check(id::kInteract, Widest().var(1).var(1).raw(6, 0x05).var(1).raw(1), sb::Interact::decode);  // (bit 2: a long scale)
     check(id::kKeepAlive, Widest().raw(8), [](Reader& r) { r.be64(); });
     check(id::kMovePlayerPos, Widest().raw(25), sb::MovePlayer::decode_pos);
