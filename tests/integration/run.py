@@ -27664,13 +27664,13 @@ def a_goat_jumps_far(srv: Server):
     # twenty-seven finds a place (LandRandomPos: ten tries, at one of fifteen heights), and none off the floor. While it wants
     # to be elsewhere it looks for no jump: it is put there.
     run_command(a, "fill -10 -45 14 -6 -45 18 stone")
-    level = _mob(a, "kGoat", f'summon goat -7.5 -44.0 16.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["level"]}}')
+    level = _mob(a, "kGoat", f'summon goat -7.5 -44.0 16.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000, 2)},Tags:["level"]}}')
     stands, waits = level.pos, None
     for _ in range(40):
         step_game(a, 1)
         memories = _memories(a, level)
-        if memories["long_jump_cooling_down"] != "-":
-            waits = int(memories["long_jump_cooling_down"])
+        if (left := memories["long_jump_cooling_down"]) != "-" and int(left) > 2:
+            waits = int(left)
             break
         if memories["walk_target"] != "-":
             stands = middle(memories["walk_target"])
