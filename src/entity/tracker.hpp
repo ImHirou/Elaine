@@ -209,18 +209,19 @@ class Tracker {
     void regrid(u32 e, u64 from_section, u64 to_section);
     void partial_row(u32 w, base::ByteBuf& out);
     void pair(u32 w, u32 e, base::ByteBuf& out);
-    void write_bundle(u32 e, u32 but);
+    void write_bundle(u32 e, u32 owed);
     void unpair(u32 w, u32 e, base::ByteBuf& out);
     void find_hiding();
     void drop_bundles();
     void send_changes(u32 e);
     void fan_out(const u64* bits, u32 n, base::ByteBuf& out);
     u32 non_default(u32 e) const;
-    u8* put_data(u8* p, u32 e, u32 mask) const;
-    void write_data(u32 e, u32 mask, base::ByteBuf& to);
+    // (`plain`: a stack among it without its components; and the slots of those that are.)
+    u8* put_data(u8* p, u32 e, u32 mask, bool plain) const;
+    void write_data(u32 e, u32 mask, base::ByteBuf& to, bool plain = false);
     void sync_attributes(u32 e);
     bool watched(u32 e) const;
-    void write_equipment(u32 e, const item::ItemStack* stacks, u32 slots, base::ByteBuf& to);
+    void write_equipment(u32 e, const item::ItemStack* stacks, u32 slots, base::ByteBuf& to, u32 plain = 0);
     void drop_equipment(u32 e);
 
     Store& s_;
@@ -290,6 +291,7 @@ class Tracker {
         u32 entity;
         Sizes sizes;
         u32 at[2] = {}, len[2] = {};  // in bundles_; 0 long: not needed yet
+        u32 paid = 0;                 // how many have been given the first
     };
     base::ByteBuf bundles_;
     std::vector<Bundle> bundled_;

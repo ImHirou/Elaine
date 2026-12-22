@@ -516,6 +516,8 @@ class Client:
         self.own_attributes: dict[int, tuple] = {}
         self.attribute_log: list[tuple] = []
         self.in_bundle = False
+        self._bundled: list[int] = []          # the entities that came in the bundle that is open
+        self.vanished: set[int] = set()        # items that were none: this client has taken them away itself (apply_entity_packet)
         self.ignore: set[str] = set()          # play packets recv() skips, for tests with bystanders
         # The player's own menu as the server has described it (InventoryMenu: 46 slots), kept up
         # to date by recv() like the entities. Stacks are (item, count, components) or None.
@@ -844,8 +846,9 @@ class Client:
             # What the level it leaves held: of those it may still be told that they are gone (a server that moves
             # it to another dimension says so behind this packet - ChunkMap.removeEntity, in ServerPlayer.teleport),
             # which the vanilla client takes for nothing.
-            self.left_behind = set(self.entities)
+            self.left_behind = set(self.entities) | self.vanished
             self.entities.clear()
+            self.vanished.clear()
             self.chunks = ChunkCache()
             self._blocks.clear()
             self._block_news.clear()
@@ -1815,13 +1818,24 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
         r.done()
         self.in_bundle = not self.in_bundle
         log.append((name, None, self.in_bundle))
+        if not self.in_bundle:
+            # What came in the bundle is there together, and then a tick of the client's may pass. ItemEntity.tick begins "if
+            # (getItem().isEmpty()) discard()", on this side too; and what comes for such an item later finds nobody
+            # (handleSetEntityData: "if (entity != null)").
+            for eid in self._bundled:
+                if eid in self.entities and self.entities[eid].type == ENTITY_TYPE["kItem"] \
+                        and self.entities[eid].data.get(ITEM_DATA["kItem"], (0, None))[1] is None:
+                    del self.entities[eid]
+                    self.vanished.add(eid)
+            self._bundled.clear()
         return
     if name == "remove_entities":
         ids = [r.varint() for _ in range(r.varint())]
         r.done()
         for eid in ids:
-            if eid not in self.entities and eid in self.left_behind:
+            if eid not in self.entities and (eid in self.left_behind or eid in self.vanished):
                 self.left_behind.discard(eid)   # of the level before the last `respawn`
+                self.vanished.discard(eid)
                 log.append((name, eid, None))
                 continue
             assert eid in self.entities, f"remove_entities for {eid}, which this client was never shown"
@@ -1831,6 +1845,8 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
     if name == "entity_event":   # the one entity packet whose id is a plain int
         eid, event = r.i32(), r.u8()
         r.done()
+        if eid in self.vanished:
+            return
         assert eid == self.entity_id or eid in self.entities, f"entity_event for unknown entity {eid}"
         if 24 <= event <= 28 and eid == self.entity_id:   # LocalPlayer.handleEntityEvent: its permission level
             self.permission_level = event - 24
@@ -1844,6 +1860,8 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
         log.append((name, eid, event))
         return
     eid = r.varint()
+    if eid in self.vanished and name != "add_entity":
+        return
     if name == "set_entity_motion" and eid == self.entity_id:   # handleSetEntityMotion: the player's own, of a hit
         self.own_velocity = read_lp_vec3(r)
         r.done()
@@ -1911,6 +1929,9 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
         assert eid not in self.entities, f"add_entity for {eid}, which this client already has"
         e.bundled = self.in_bundle
         self.entities[eid] = e
+        self.vanished.discard(eid)
+        if self.in_bundle:
+            self._bundled.append(eid)
         log.append((name, eid, e.pos))
         return
     if name == "set_entity_data":

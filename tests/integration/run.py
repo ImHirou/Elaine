@@ -15836,7 +15836,7 @@ def a_chunk_of_signs():
                       or tag["front_text"]["messages"] != front.get(at, [line] * 4)]
             assert not unread, (len(unread), unread[:4])
 
-        collect(a, ticks=5)
+        collect(a, ticks=12)    # (it takes eight: Purses::kOwed)
         read_all(a.block_entity_data)
         assert len(a.block_entity_data) == 512, len(a.block_entity_data)    # (and once)
         b = srv.client()
@@ -15969,6 +15969,89 @@ def nobody_waits_for_anothers_signs(srv: Server):
     assert [tag["front_text"]["messages"][0] for where, _, tag in c.block_entity_data[told:]] == ["again"]
 
 
+# (At vanilla's rate: a chunk that nobody is near leaves within forty ticks here, and what Alice owes lasts for two hundred and more.)
+@test(tick_rate=20, chunk_unload_seconds=1)
+def what_is_owed_when_it_or_its_debtor_goes(srv: Server):
+    """Alice owes those who look more than her purse holds (entity/purses.hpp), and behind all of that what one sign says, far away.
+    Its chunk leaves the world and comes back, with the sign and what it says: that is not told a second time when its turn comes. Then
+    she goes to another dimension: what she owed is told all the same, though she had nothing left - and there, and when she is
+    back, she owes nothing."""
+    a, b = srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob")):
+        join(cl, name, view=2)
+        cl.send("player_loaded")
+        settle(cl)
+    make_op(srv, a, "Alice")
+    collect(b)
+    line = "".join(chr(0x4E00 + i % 50) for i in range(20000))      # (sixty kilobytes)
+
+    def sign(where: tuple) -> None:
+        run_command(a, 'setblock %d %d %d oak_sign{front_text:{messages:["%s","","",""]}}' % (*where, line))
+
+    def field() -> None:
+        said = run_command(a, 'fill 0 -60 0 15 -59 15 oak_sign[rotation=8]{front_text:{messages:["%s","","",""]}}' % line)["said"]
+        assert said == [tr("commands.fill.success", 512)], said
+
+    def told(c: Client, *where: tuple) -> int:
+        """How often this client was told what a sign says: that one, or any of the field."""
+        return len([1 for at, _, tag in c.block_entity_data if tag["front_text"]["messages"][0] == line
+                    and (at in where if where else at[0] in range(16))])
+
+    def goes_to(x: float) -> None:
+        run_command(a, f"tp @s {x} -60 8.5")
+        until(a, lambda _: (int(x) >> 4, 0) in a.chunks)
+
+    def let_pass(ticks: int, *clients: Client) -> None:
+        """collect(), for those who are told of somebody's coming and going too."""
+        left = iter(range(ticks - 1))
+        pass_ticks(clients, lambda got: next(left, None) is None)
+
+    # ---- the chunk goes, and comes back.
+    goes_to(1288.5)
+    field()
+    far, near_it = (1290, -60, 10), (1284, -60, 10)
+    sign(far)
+    goes_to(2568.5)
+    assert (80, 0) not in a.chunks and not told(a, far)
+    mark = len(srv.read_log())
+    collect(a, ticks=45)
+    assert "left the world" in srv.read_log()[mark:]
+    collect(b)
+    assert 0 < told(b) < 512, told(b)
+    goes_to(1288.5)
+    (says,) = [tag for where, _, tag in a.chunks[(80, 0)]["block_entities"] if where == far]
+    assert says["front_text"]["messages"][0] == line
+    sign(near_it)
+    collect(a)
+    assert not told(a, near_it)                             # (her purse is empty yet)
+    run_command(a, "fill 0 -60 0 15 -59 15 air")            # (she owes no more than these two)
+    collect(a, ticks=8)
+    assert told(a, near_it) == 1 and not told(a, far), (told(a, near_it), told(a, far))
+
+    # ---- the debtor goes.
+    field()
+    collect(b, ticks=20)
+    before = told(b)
+    collect(b, ticks=4)
+    assert told(b) - before < 20, (before, told(b))         # (six, for what a purse is given in so many ticks)
+    before = told(b)
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    let_pass(10, b)
+    assert told(b) - before > 60, (before, told(b))         # (the ground's purse was full)
+    here, back = (8, 72, 10), (6, -60, -8)
+    pass_ticks((a, b), lambda got: (0, 0) in a.chunks)
+    sign(here)
+    let_pass(3, a)
+    assert told(a, here) == 1
+    cross_over(a, "execute in minecraft:overworld run tp @s 8.5 -60 -5.5")
+    a.send("player_loaded")
+    pass_ticks((a, b), lambda got: (0, -1) in a.chunks)
+    sign(back)
+    let_pass(3, b)
+    assert told(b, back) == 1
+
+
 # At vanilla's rate: what a client may have others told comes back by the tick.
 @test(tick_rate=20)
 def what_one_client_has_others_told(srv: Server):
@@ -16034,7 +16117,7 @@ def what_one_client_has_others_told(srv: Server):
     a.send(*lower_it)
 
     # ---- what a command does is not counted, be it typed or on a sign that is clicked: two thousand panes break and all are heard.
-    # What is counted is that she clicks: of three thousand clicks in one loop a thousand and some are answered.
+    # What is counted is that she clicks, for sixteen: of three thousand clicks in one loop sixty-four and some are answered.
     give(a, 36, 0, 0)
     blocks, sign = "0 -55 0 9 -36 9", (8, -60, 12)
 
@@ -16060,7 +16143,7 @@ def what_one_client_has_others_told(srv: Server):
     a.send_together(*[("use_item_on", varint(0) + mc.pack_block_pos(*sign) + varint(2) + struct.pack(">fff", 0.5, 0.5, 0.5) +
                        b"\x00\x00" + varint(2 + i)) for i in range(3000)])
     collect(a), collect(b)
-    assert 1000 <= len(b.sounds) - before < 2000, len(b.sounds) - before
+    assert 64 <= len(b.sounds) - before < 100, len(b.sounds) - before
 
 
 @test()

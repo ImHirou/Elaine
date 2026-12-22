@@ -452,8 +452,9 @@ u32 Tracker::non_default(u32 e) const {
 
 // Entries in accessor order, as SynchedEntityData walks its items. Accessor ids continue down
 // the class hierarchy, so the ids past Entity's own mean different things for different types.
-u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
+u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
     const Cold* const c = s_.cold(e);
+    const auto stack_view = [&] { return UNLIKELY(plain) ? item::plain_view(s_.item[e]) : item::view(s_.item[e]); };
     if (mask & bit_of(ed::entity::kSharedFlags)) p = cb::put_entity_byte(p, ed::entity::kSharedFlags, s_.shared_flags[e]);
     if (UNLIKELY(mask & bit_of(ed::entity::kAirSupply)))
         p = cb::put_entity_varint(p, ed::entity::kAirSupply, ed::serializer::kInt, static_cast<u32>(s_.air(e)));
@@ -638,7 +639,7 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
         }
     }
     if (s_.type[e] == entity_type::kItem) {
-        if (mask & bit_of(ed::item_entity::kItem)) p = cb::put_entity_item(p, ed::item_entity::kItem, item::view(s_.item[e]));
+        if (mask & bit_of(ed::item_entity::kItem)) p = cb::put_entity_item(p, ed::item_entity::kItem, stack_view());
         return p;
     }
     if (s_.type[e] == entity_type::kTnt) {  // its block state is always the default one, TNT: never sent
@@ -667,11 +668,11 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
     }
     if (is_thrown_item(s_.type[e])) {
         if (mask & bit_of(ed::throwable_item_projectile::kItemStack))
-            p = cb::put_entity_item(p, ed::throwable_item_projectile::kItemStack, item::view(s_.item[e]));
+            p = cb::put_entity_item(p, ed::throwable_item_projectile::kItemStack, stack_view());
         return p;
     }
     if (s_.type[e] == entity_type::kSmallFireball) {
-        if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, item::view(s_.item[e]));
+        if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, stack_view());
         return p;
     }
     if (mask & bit_of(ed::avatar::kPlayerMainHand))
@@ -738,22 +739,24 @@ void Tracker::sync_attributes(u32 e) {
     }
 }
 
-void Tracker::write_data(u32 e, u32 mask, base::ByteBuf& to) {
+void Tracker::write_data(u32 e, u32 mask, base::ByteBuf& to, bool plain) {
     data_.clear();
     const Cold* const c = s_.cold(e);
     u8* entries = data_.reserve(kDataEntriesMax + 2 + item_bound(item::view(s_.item[e])) + (c ? c->name.size() + 4 : 0) + 7 +
                                 9 * s_.effects.particles(s_.slot[e]).size());
-    const u8* end = put_data(entries, e, mask);
+    const u8* end = put_data(entries, e, mask, plain);
     write_packet(to, threshold_, cb::SetEntityData{s_.net_id(e), {entries, static_cast<usize>(end - entries)}});
 }
 
 // ---------------------------------------------------------------------------- equipment
 
-void Tracker::write_equipment(u32 e, const item::ItemStack* stacks, u32 slots, base::ByteBuf& to) {
+void Tracker::write_equipment(u32 e, const item::ItemStack* stacks, u32 slots, base::ByteBuf& to, u32 plain) {
     cb::EquipmentEntry entries[item::equip::kCount];
     u32 n = 0;
     for (u32 slot = 0; slot < item::equip::kCount; ++slot)
-        if (slots & (1u << slot)) entries[n++] = {static_cast<u8>(slot), item::view(stacks[slot])};
+        if (slots & (1u << slot))
+            entries[n++] = {static_cast<u8>(slot),
+                            plain & (1u << slot) ? item::plain_view(stacks[slot]) : item::view(stacks[slot])};
     const cb::SetEquipment all{s_.net_id(e), {entries, n}};
     if (LIKELY(all.bound() + 16 <= proto::kMaxFrame)) {
         write_packet(to, threshold_, all);
@@ -872,14 +875,16 @@ void Tracker::swap_owed_hands(u32 e) {
 }
 
 // Parts of an entity have changed. What comes back of them is not to be told now: it is owed to everyone who sees it - what is
-// heavy, and with an empty purse whatever has a size.
+// heavy, and with an empty purse whatever has a size. (Of a stack that is its components: what it is, and how many, is told.)
 u32 Tracker::parts_changed(u32 e, u32 parts) {
-    u32 held = 0;
-    if (const u32 viewers = sent_[e].viewers) {
-        const Sizes z = sizes(e, parts);
-        held = UNLIKELY(z.light) && !purses_.pay(purse_of(e, false), Purses::copies(z.light, viewers)) ? z.sized : z.heavy;
-        if (UNLIKELY(held)) owe(e, held, kNone);
+    const u32 viewers = sent_[e].viewers;
+    if (!viewers) {  // nobody is told now, or owed anything: none of it is written
+        owe_no_more(e, parts);
+        return parts;
     }
+    const Sizes z = sizes(e, parts);
+    const u32 held = UNLIKELY(z.light) && !purses_.pay(purse_of(e, false), Purses::copies(z.light, viewers)) ? z.sized : z.heavy;
+    if (UNLIKELY(held)) owe(e, held, kNone);
     owe_no_more(e, parts & ~held);
     return held;
 }
@@ -887,7 +892,7 @@ u32 Tracker::parts_changed(u32 e, u32 parts) {
 i64 Tracker::tell_owed(Purses::Debt& d, i64 most, base::ByteBuf* const* outs) {
     const u32 e = s_.resolve(d.what);
     looking_.clear();
-    if (LIKELY(e != kNone))
+    if (LIKELY(e != kNone) && sent_[e].viewers)
         for (u32 w = 0, np = s_.players(); w < np; ++w)
             if (sees(w, e) && d.owes(s_.slot[w])) looking_.push_back(w);
     if (looking_.empty()) {
@@ -949,12 +954,21 @@ void Tracker::show_equipment(u32 e, const item::ItemStack* now, base::ByteBuf* c
         shown.slot[equip::kOffhand] = now[equip::kOffhand];
         if (UNLIKELY(owing_[e] != kNone)) swap_owed_hands(e);
     }
-    if (changed) {  // handleEquipmentChanges
-        for (u32 slot = 0; slot < equip::kCount; ++slot)
-            if (changed & (1u << slot)) shown.slot[slot] = now[slot];
+    if (changed) {      // handleEquipmentChanges
+        u32 other = 0;  // ...of which these hold another item than before, or another number of it
+        for (u32 slot = 0; slot < equip::kCount; ++slot) {
+            if (!(changed & (1u << slot))) continue;
+            other |=
+                static_cast<u32>(shown.slot[slot].item() != now[slot].item() || shown.slot[slot].count() != now[slot].count())
+                << slot;
+            shown.slot[slot] = now[slot];
+        }
         if (acting_) by_[e] = acting_;  // (who puts something on an armor stand pays for it. A player's own is its own.)
+        // What is owed is a stack's components. Until they come, viewers see the item without them - or with those it had, where
+        // nothing else about it has changed.
         const u32 held = parts_changed(e, changed);
-        if (const u32 slots = changed & ~held; slots && sent_[e].viewers) write_equipment(e, shown.slot, slots, packets);
+        if (const u32 slots = changed & ~(held & ~other); slots && sent_[e].viewers)
+            write_equipment(e, shown.slot, slots, packets, held);
     }
     if (packets.len) broadcast(e, {packets.data, packets.len}, outs);  // (all of it may be owed)
 }
@@ -973,14 +987,17 @@ void Tracker::drop_equipment(u32 e) {
 // all get from now on apply to the newcomer too. Encoded once per entity and tick, however many
 // players it appears to (a player joining a crowd appears to everyone at once).
 // What a player decided the size of is paid for by whoever that was; and what is heavy of it, or cannot be paid, is not in the
-// bundle, but owed the newcomer: the entity is there, if without its name for now, or with an empty hand.
+// bundle, but owed the newcomer: the entity is there, if without its name for now, and what it holds without its components.
 void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
     if (!bundle_of_[e]) {
         bundled_.push_back({e, sizes(e, Purses::kSlots | Purses::kName | Purses::kStack)});
         bundle_of_[e] = static_cast<u32>(bundled_.size());
     }
     Bundle& b = bundled_[bundle_of_[e] - 1];
-    const bool bare = UNLIKELY(b.sizes.light != 0) && !purses_.pay(purse_of(e, false), Purses::copies(b.sizes.light, 1));
+    // (One viewer more: four for the first, which cost what one does.)
+    const u64 cost = Purses::copies(b.sizes.light, b.paid + 1) - Purses::copies(b.sizes.light, b.paid);
+    const bool bare = UNLIKELY(cost != 0) && !purses_.pay(purse_of(e, false), cost);
+    b.paid += !bare;
     const u32 held = bare ? b.sizes.sized : b.sizes.heavy;
     if (!b.len[bare]) {
         b.at[bare] = bundles_.len;
@@ -997,8 +1014,10 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
     ++stats_.added;
 }
 
-// The bundle, onto bundles_, without the parts of it in `but`.
-void Tracker::write_bundle(u32 e, u32 but) {
+// The bundle, onto bundles_, for one who is owed these parts of it: without its name, and with stacks that are only what they are
+// and how many. (Never without a stack: a client takes away an item that lies on the ground and is none, with its next tick -
+// ItemEntity.tick begins "if (getItem().isEmpty()) discard()", on either side -, and what comes for it later finds nothing.)
+void Tracker::write_bundle(u32 e, u32 owed) {
     const Sent& t = sent_[e];
     write_packet(bundles_, threshold_, cb::BundleDelimiter{});
     // Entity.getAddEntityPacket's `data`: of a falling block its state (FallingBlockEntity), of what flies the
@@ -1014,7 +1033,8 @@ void Tracker::write_bundle(u32 e, u32 but) {
     write_packet(
         bundles_, threshold_,
         cb::AddEntity{s_.net_id(e), s_.uuid[e], s_.type[e], t.bx, t.by, t.bz, t.mx, t.my, t.mz, t.pitch, t.yaw, t.head, data});
-    if (const u32 mask = non_default(e) & ~data_of(but)) write_data(e, mask, bundles_);
+    if (const u32 mask = non_default(e) & ~data_of(owed & Purses::kName))
+        write_data(e, mask, bundles_, (owed & Purses::kStack) != 0);
     // sendPairingData: "new ClientboundUpdateAttributesPacket(id, getSyncableAttributes())" -
     // every instance that exists and clients are told of; of those, what a viewer is told.
     if (const u64 attributes = s_.attrs.touched(s_.slot[e]) & attr::kSyncable & kShown; UNLIKELY(attributes))
@@ -1023,7 +1043,7 @@ void Tracker::write_bundle(u32 e, u32 but) {
         const item::ItemStack* shown = equipment_[equip_[e]].slot;
         u32 slots = 0;
         for (u32 slot = 0; slot < item::equip::kCount; ++slot) slots |= static_cast<u32>(!shown[slot].empty()) << slot;
-        if (slots &= ~but) write_equipment(e, shown, slots, bundles_);
+        if (slots) write_equipment(e, shown, slots, bundles_, owed);
     }
     write_packet(bundles_, threshold_, cb::BundleDelimiter{});
 }
@@ -1211,17 +1231,19 @@ HOT void Tracker::send_changes(u32 e) {
             case kNothing: break;
         }
         if (dirty) {  // sendDirtyEntityData
-            // (A name, a stack: what is not told now is owed to those who see it.)
-            u32 later = 0;
-            if (UNLIKELY(dirty & kSizedData))
-                if (const u32 parts = parts_of(dirty, s_.type[e])) later = data_of(parts_changed(e, parts));
+            // (What is not told now is owed to those who see it: a name, the components of a stack.)
+            u32 later = 0, owed = 0;
+            if (UNLIKELY(dirty & kSizedData)) {
+                if (const u32 parts = parts_of(dirty, s_.type[e])) owed = parts_changed(e, parts);
+                later = data_of(owed & Purses::kName);
+            }
             // Its air is its own client's to know, and of whoever looks through it: the one thing
             // a client reads it for is the bubbles over the hotbar of the player it shows (Hud).
             // Vanilla tells everyone who sees it, tick after tick while it is under water.
             const u32 own_bits = dirty & bit_of(ed::entity::kAirSupply);
             if (const u32 shown = dirty & ~(own_bits | later)) {
                 const u32 at = arena_.len;
-                write_data(e, shown, arena_);
+                write_data(e, shown, arena_, (owed & Purses::kStack) != 0);
                 if (e < s_.players()) self_.push_back({e, at, arena_.len - at, false});
             }
             if (own_bits && (e < s_.players() || UNLIKELY(watched(e)))) {
