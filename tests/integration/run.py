@@ -41297,7 +41297,7 @@ def _lead_start(srv: Server) -> tuple:
     return a, b
 
 
-def _goes(a: Client, b: Client, dimension: str, at: tuple) -> None:
+def _is_sent_to(a: Client, b: Client, dimension: str, at: tuple) -> None:
     """Alice sends Bob to a place in another dimension than he is in; it is over when he is there, and she has been answered."""
     bob, mark = b.entity_id, len(a.chat)
     minded, b.ignore, b.order = b.ignore, set(), []
@@ -41398,7 +41398,7 @@ def a_cow_is_put_on_a_lead_and_let_go(srv: Server):
 def a_lead_pulls_and_snaps(srv: Server):
     """Leashable.tickLeash: a cow that does not walk is left where it is while the lead is slack, drawn along where it is stretched,
     and comes off where its holder is more than twelve blocks away - heard where the holder is -, with the lead lying at the
-    cow. One that walks follows to two blocks."""
+    cow. One that walks follows to the block beside the one two blocks off."""
     a, b = _lead_start(srv)
     x, y, z = SPAWN
     cow = _mob(a, "kCow", f'summon cow {x + 3} {y} {z} {{{NO_SPEED},OnGround:1b,Tags:["c"]}}')
@@ -41407,11 +41407,13 @@ def a_lead_pulls_and_snaps(srv: Server):
     step_game(a, 10)
     assert off() == 3.0, off()
 
-    # Nine and a half blocks off: three and a half too long, or three where it looks this way - eight tenths of that is its speed.
+    # Nine and a half blocks off: three and a half too long, or half a block more or less by the way it looks (the lead is at its
+    # breast) - three tenths of that, for a cow that stands still does not go the other way (computeDampenedSpringInteraction:
+    # "objectMotion.dot(displacement) >= 0.0"), and eight tenths of these is its speed.
     run_command(a, f"tp @e[tag=c] {x + 9.5} {y} {z}")
     assert off() == 9.5
     step_game(a, 1)
-    assert 2.4 < 9.5 - off() < 2.9, off()
+    assert 0.7 < 9.5 - off() < 1.0, off()
     step_game(a, 40)
     settle(a)
     assert off() < 7.0 and cow.leash_holder == a.entity_id, off()
@@ -41425,14 +41427,16 @@ def a_lead_pulls_and_snaps(srv: Server):
     assert _no_tag(a, "@e[tag=c,limit=1]", "leash") and _no_tag(a, "@e[tag=c,limit=1]", "home_radius")
     run_command(a, "kill @e[type=!player]")
 
+    # (PathfinderMob.closeRangeLeashBehaviour asks for the place two blocks off, "createPath(x, y, z, 1)": the way ends a block short of
+    # that one, three from its holder, and followThePath is through with it where the cow is within half its width of the middle.)
     walker = _mob(a, "kCow", f"summon cow {x + 5.5} {y} {z} {{OnGround:1b}}")
     _use_on(a, walker, I["kLead"])
     for _ in range(40):
         step_game(a, 5)
         settle(a)
-        if _flat_distance(walker, x, z) < 3.0:
+        if _flat_distance(walker, x, z) < 3.45:
             break
-    assert _flat_distance(walker, x, z) < 3.0, walker.pos
+    assert _flat_distance(walker, x, z) < 3.45, walker.pos
 
 
 @test()
@@ -41468,6 +41472,7 @@ def a_fence_holds_whom_one_leads(srv: Server):
         return knot
 
     lead_both()
+    settle(b)
     mark = len(b.sounds)
     knot = tie()
     settle(b)
@@ -41602,23 +41607,30 @@ def a_lead_falls_when_its_holder_is_gone(srv: Server):
         step_game(a, 1)
         settle(a)
         assert cow.leash_holder == 0 and len(items_of(a, "kLead")) == 1, cow.leash_holder
-        run_command(a, "kill @e[type=item]")
+
+    def cleared() -> None:
+        reaches(a, "kill @e[type=item]", (b,))      # (@e is of every dimension: once there is a second, that is loops later)
+        settle(a)
+        assert not items_of(a, "kLead")
 
     bob_leads()
     run_command(a, "gamemode spectator Bob")
     settle(a, b)
     falls()
+    cleared()
     run_command(a, "gamemode creative Bob")
     settle(a, b)
 
     # To the nether and back.
     bob_leads()
-    _goes(a, b, "the_nether", (x, 100.0, z))
+    _is_sent_to(a, b, "the_nether", (x, 100.0, z))
     step_game(a, 20)
     settle(a)
     assert cow.leash_holder == bob and not items_of(a, "kLead")
-    assert _entity_tag(a, "@e[tag=c,limit=1]", "leash") == "{UUID: %s}" % _uuid_shown(mc.offline_uuid("Bob"))
-    _goes(a, b, "overworld", (x, y, z))
+    (said,) = reaches(a, "data get entity @e[tag=c,limit=1] leash", (b,))
+    assert said.get("translate") == "commands.data.entity.query", said
+    assert shown(said["with"][-1]) == "{UUID: %s}" % _uuid_shown(mc.offline_uuid("Bob")), said
+    _is_sent_to(a, b, "overworld", (x, y, z))
     step_game(a, 3)
     settle(a)
     assert cow.leash_holder == bob and not items_of(a, "kLead")
@@ -41632,6 +41644,7 @@ def a_lead_falls_when_its_holder_is_gone(srv: Server):
     run_command(a, "kill Bob")
     settle(a)
     falls()
+    cleared()
     minded, b.ignore = b.ignore, set()
     come_back(b)
     b.ignore = minded
@@ -41640,7 +41653,7 @@ def a_lead_falls_when_its_holder_is_gone(srv: Server):
     settle(a, b)
 
     bob_leads()
-    _goes(a, b, "the_nether", (x, 100.0, z))
+    _is_sent_to(a, b, "the_nether", (x, 100.0, z))
     a.ignore.discard("player_info_remove")
     b.close()
     a.expect("player_info_remove")
@@ -41654,7 +41667,7 @@ def who_is_led_changes_dimension_alone(srv: Server):
     twelve blocks from it or more, and the lead falls there, where Bob sees it, with the cow's first tick."""
     a, b = _lead_start(srv)
     x, y, z = SPAWN
-    _goes(a, b, "the_nether", (x, 90.0, z + 3.0))
+    _is_sent_to(a, b, "the_nether", (x, 90.0, z + 3.0))
     # (Room for a cow, whatever is there, and a floor.)
     run_command(a, "execute in minecraft:the_nether run fill 4 89 4 13 94 13 stone")
     run_command(a, "execute in minecraft:the_nether run fill 5 90 5 12 93 12 air")
@@ -41696,7 +41709,7 @@ def a_lead_falls_where_its_holder_watches_or_has_won_elsewhere(srv: Server):
         _use_on(b, b.entities[cow.id], I["kLead"])
         settle(a)
         assert cow.leash_holder == bob, cow.leash_holder
-        _goes(a, b, dimension, at)
+        _is_sent_to(a, b, dimension, at)
         waits(20)
         assert cow.leash_holder == bob and not items_of(a, "kLead")
 
@@ -41709,9 +41722,10 @@ def a_lead_falls_where_its_holder_watches_or_has_won_elsewhere(srv: Server):
     bob_leads_from("the_nether", (x, 100.0, z))
     a.send("chat_command", mc.mc_str("gamemode spectator Bob"))
     pass_ticks((a, b), lambda got: fell())
-    run_command(a, "kill @e[type=item]")
+    reaches(a, "kill @e[type=item]", (b,))
     a.send("chat_command", mc.mc_str("gamemode creative Bob"))
-    _goes(a, b, "overworld", SPAWN)
+    waits(4)        # (he is told of that: it is not of the way back)
+    _is_sent_to(a, b, "overworld", SPAWN)
 
     bob_leads_from("the_end", (100.5, 49.0, 0.5))
     run_command(a, "execute in minecraft:the_end run setblock 100 49 2 minecraft:end_portal")
@@ -41771,7 +41785,7 @@ def a_lead_that_snaps_stops_who_was_on_it(srv: Server):
 def who_has_a_home_stays_about_it(srv: Server):
     """Mob.isWithinHome, of a home out of a tag. A blaze that is outside its own walks back into it (MoveTowardsRestrictionGoal). And a
     golem that a player has hurt goes for it (HurtByTargetGoal) - but not where that player stands outside its home
-    (TargetGoal.canAttack)."""
+    (TargetGoal.canAttack). (An operator is told of the goal selector alone: that it has a target is seen by its attack.)"""
     a = monster_start(srv)
     x, y, z = SPAWN
     blaze = _mob(a, "kBlaze", f"summon blaze {x + 14} {y} {z} {{OnGround:1b,home_radius:4,home_pos:[I;8,-60,8]}}")
@@ -41793,7 +41807,7 @@ def who_has_a_home_stays_about_it(srv: Server):
         golem = _mob(a, "kIronGolem", f'summon iron_golem {x + 6} {y} {z} {{{NO_SPEED},{_hurt_by("Alice")}{more}}}')
         step_game(a, 4)
         settle(a)
-        assert ("HurtByTargetGoal" in _running(a, golem)) == goes, (more, _running(a, golem))
+        assert ("MeleeAttackGoal" in _running(a, golem)) == goes, (more, _running(a, golem))
         run_command(a, "kill @e[type=iron_golem]")
         step_game(a, 22)
         run_command(a, "kill @e[type=item]")
