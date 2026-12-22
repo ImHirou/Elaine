@@ -371,12 +371,18 @@ is put.
   of `in_portal_`, and the cooldown the entity's own (`portal_cooldown`: in its saved bytes, in a player's file,
   in `login` and `respawn`), set to what its type has (`entity_type::Info::portal_delay`: ten ticks of a player, two of
   what flies, three hundred of most). Players are run before `tick_players` in every loop - a frozen game too, as a
-  player's tick is its connection's - and everything else before `tick_entities`, but for what flies, which a portal
-  takes in the middle of its tick (`by_portal`), and for what never comes to `handlePortal` (`handles_portal`: a marker, a
-  display, a picture) and so is not in the list. (A falling block's is behind its move as well, and here a tick later:
-  one that touches a portal and lands in one tick lands.) The three game rules a portal
-  asks are constants (a survival player waits 80 ticks in the nether's, a creative one none, everything may
-  enter), and so is the border (29999984).
+  player's tick is its connection's - and everything else before `tick_entities`, but for what flies and what falls, which
+  a portal takes in the middle of its tick (`by_portal`: ahead of what it hit, ahead of its landing), and for what never
+  comes to `handlePortal` (`handles_portal`: a marker, a display, a picture) and so is not in the list. (A falling block
+  that goes into the end or out of it in the tick it lands in is a block on this side all the same, and falls on the other
+  too: `forceTickAfterTeleportToDuplicate`, `tick_falling`.) The three game rules a portal
+  asks are constants (a survival player is let be for 80 ticks in the nether's, a creative one for none, everything may
+  enter), and so is the border (29999984). It is the count as it was that is held against them ("portalTime++ >= ..."): of
+  80 the eighty-first tick in the portal takes a player, of none the first.
+- **Who may go** is asked twice: `can_use_portal` before anything counts (it lives and does not sleep; the types that answer
+  for themselves and have no tick here yet are named at `gen.CAN_USE_PORTAL`), and `pearl_may_go` once it is known where to:
+  out of the end and into the overworld a pearl goes only if who threw it has seen the credits - which the end's roster
+  knows of a player that is elsewhere (`Roster::Row::seen_credits`).
 - **Which way, and how it comes, is `go_through_portal`**; the entity leaves marked as any traveller, with an
   `Arrival` of the portal's kind. An entity goes through the hub as a player does (`MailKind::kCross`,
   `kCrossed`: `Crossers`, each the bytes a chunk keeps of it and its `Arrival`).
@@ -403,7 +409,11 @@ is put.
   taken out of the level, game event 4, `seen_credits` in its file; its client's `client_command` then is
   `PlayerList.respawn(player, true, ...)` - `Player::respawn_whole`: everything kept, `respawn` with data kept 1).
 - **A gateway** takes what is in it to its exit, in its own dimension or - never in a vanilla world - another
-  (`go_through_gateway`, `arrive_here` for the same game: `locals_`, placed by the loop as arrivals are).
+  (`go_through_gateway`, `arrive_here` for the same game: `locals_`, placed by the loop as arrivals are). Until its exit is
+  there what waits has no tick on this side (`InPortal::waits`, `waits_for_exit`; a player's own goes on), or a pearl would
+  fly on and land here. The tick it was taken in it has to the end, but for what it hit: that is left out, where vanilla
+  tells it at the exit - a snowball that comes to a gateway and to the wall behind it in one tick breaks there, and here
+  flies on from there.
 - `ServerLevel.globalLevelEvent` (the end portal that opens) is told to the other games' players where each
   stands: `Tell::kLevelEvent`.
 - **Left out**: a gateway that has no exit yet and stands in the end (vanilla finds an island of the end's

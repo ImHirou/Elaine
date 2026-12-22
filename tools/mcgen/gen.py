@@ -3388,6 +3388,12 @@ BLOCKS_BUILDING = {"Entity": False, "LivingEntity": True, "EndCrystal": True, "P
 # has a portal take what is in it. Held to the jar as PICKABLE is.
 PORTAL_DELAY = {"Entity": 300, "Player": 10, "Projectile": 2, "VehicleEntity": 10}
 NO_PORTAL = {"Marker", "Interaction", "Display", "BlockAttachedEntity"}
+# Entity.canUsePortal, which a portal asks of whoever is in it before anything else: the classes that say. LivingEntity's asks
+# whether it sleeps besides, a ThrowableProjectile's nothing at all: Game::can_use_portal, which is all that anything here needs.
+# FOR WHOEVER PORTS THEM - none of the others has a tick here yet, so nobody asks: an EnderDragon, a WitherBoss and a
+# FishingHook no portal ever takes ("return false"), and a Creaking none while it is heart-bound ("!isHeartBound() &&
+# super.canUsePortal(ignorePassenger)"). can_use_portal has to say so before one of them moves.
+CAN_USE_PORTAL = {"Entity", "LivingEntity", "ThrowableProjectile", "EnderDragon", "WitherBoss", "FishingHook", "Creaking"}
 LIVING = "net.minecraft.world.entity.LivingEntity"
 
 
@@ -3506,7 +3512,8 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
     # Entity.isPickable, canBeCollidedWith, blocksBuilding: of each type, what the first class up its chain that says
     # anything says.
     with zipfile.ZipFile(jar_for(version, client=False)) as z:
-        naming: dict[str, list[str]] = {"isPickable": [], "canBeCollidedWith": [], "blocksBuilding": [], "getDimensionChangingDelay": []}
+        naming: dict[str, list[str]] = {"isPickable": [], "canBeCollidedWith": [], "blocksBuilding": [], "getDimensionChangingDelay": [],
+                                        "canUsePortal": []}
         for n in z.namelist():
             if n.startswith("net/minecraft/world/entity/") and n.endswith(".class"):
                 code = z.read(n)
@@ -3539,7 +3546,8 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
             ("declare isPickable", PICKABLE, "PICKABLE", declaring("isPickable")),
             ("declare canBeCollidedWith", SOLID, "SOLID", declaring("canBeCollidedWith")),
             ("name blocksBuilding", BLOCKS_BUILDING, "BLOCKS_BUILDING", {c.rsplit(".", 1)[1] for c in naming["blocksBuilding"]}),
-            ("declare getDimensionChangingDelay", PORTAL_DELAY, "PORTAL_DELAY", declaring("getDimensionChangingDelay"))):
+            ("declare getDimensionChangingDelay", PORTAL_DELAY, "PORTAL_DELAY", declaring("getDimensionChangingDelay")),
+            ("declare canUsePortal", CAN_USE_PORTAL, "CAN_USE_PORTAL", declaring("canUsePortal"))):
         if classes != set(table):
             die(f"other entity classes {what} than gen.{name} says: {sorted(classes ^ set(table))} - read them")
     pickable = {}

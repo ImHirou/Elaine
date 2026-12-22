@@ -638,9 +638,12 @@ void Game::tick_bullet(u32 slot, u32 row) {
         entities_told(slot);
         if (!is_shot(slot)) return;
     }
-    if (UNLIKELY(!in_portal_.empty()) && by_portal(slot, true)) return;
+    const bool taken = UNLIKELY(!in_portal_.empty()) && by_portal(slot, true);
+    if (UNLIKELY(taken) && !is_shot(slot)) return;
     // "if (hitResult != null && isAlive() && hitResult.getType() != MISS) hitTargetOrDeflectSelf(hitResult)"
-    if (victim != 0) {
+    if (UNLIKELY(taken)) {
+        // (It waits for a portal of this dimension, has hit nothing on this side, and steers on.)
+    } else if (victim != 0) {
         const u32 hit = ents_.resolve(victim);
         if (hit != kNone && !shot_deflected(slot, hit)) {
             // onHitEntity: "target.hurtOrSimulate(damageSources().mobProjectile(this, livingOwner), 4.0f)", and whom

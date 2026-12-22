@@ -304,6 +304,7 @@ void Game::leave(u32 pi, Departure& d) {
     row.mode = static_cast<u8>(p.mode);
     row.latency_ms = p.latency_ms;
     row.listed_ns = p.listed_ns;
+    row.seen_credits = p.seen_credits;
     row.uuid = p.uuid;
     row.name = p.name;
     row.profile = p.profile_wire;

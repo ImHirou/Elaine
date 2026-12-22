@@ -4,7 +4,7 @@
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   FallingBlock (tick: isFree below - that is server/blocks/block_updates.cpp), FallingBlockEntity
-//   (fall, the constructors, tick, getAddEntityPacket, addAdditionalSaveData),
+//   (fall, the constructors, tick, teleport, getAddEntityPacket, addAdditionalSaveData),
 //   ConcretePowderBlock.onLand, Entity.spawnAtLocation, FallingBlockEntity.causeFallDamage (setHurtsEntities),
 //   SpeleothemBlock.onBrokenAfterFall, AnvilBlock (falling, onLand, onBrokenAfterFall, getFallDamageSource, damage),
 //   BrushableBlock.onBrokenAfterFall
@@ -16,8 +16,8 @@
 // entity at once (block_update, add_transient_block), to everyone with the chunk's changes.
 //
 // What is NOT here:
-//   * what one that hurts is kept as on disk: a stalactite or an anvil that falls as its chunk is put away comes
-//     back as one that hurts nothing (HurtEntities, FallHurtAmount, FallHurtMax, CancelDrop);
+//   * what one that hurts is kept as on disk: a stalactite or an anvil that falls as its chunk is put away - or goes to
+//     another dimension - comes back as one that hurts nothing (HurtEntities, FallHurtAmount, FallHurtMax, CancelDrop);
 //   * block entity data that falls with the block (FallingBlockEntity.blockData): what falls of itself takes
 //     none along (suspicious sand loses what it held), and a tag's is not read;
 //   * a falling block's own NBT from /summon: one that is summoned is sand, as in vanilla
@@ -155,13 +155,31 @@ void Game::tick_falling(u32 slot, u32 row) {
             if (row == kNone) return;
         }
     }
-    Falling& f = falling_[slot];
-    phys::Body& body = movers_[slot].body;
+    // (By copy: a portal may take it, and what lands then is not among the entities any more.)
+    const Falling f = falling_[slot];
+    const bool on_ground = movers_[slot].body.on_ground;
     // (What it is set as is what it is by now - an anvil may have chipped as it came down; what it drops as and what
     // its landing does are its block's as the tick found it: "Block block = this.blockState.getBlock()".)
     const BlockState state = ents_.block_state[row];
     const entity::Cold* cold = ents_.cold(row);
     const bool silent = cold && (cold->bits & entity::cold::kSilent);
+    // "applyEffectsFromBlocks(); handlePortal()", between its way and its landing: the plate it comes down on has clicked,
+    // and a portal has taken it by the time it lands. That is for who is still there - "isAlive() ||
+    // forceTickAfterTeleportToDuplicate": or who went into the end or out of it (FallingBlockEntity.teleport: "(oldDimension ==
+    // Level.END || newDimension == Level.END) && oldDimension != newDimension"). So sand that touches such a portal in the
+    // tick it lands in is a block on this side, and falls on the other as well.
+    bool here = true, taken = false;
+    if (UNLIKELY(movers_[slot].body.told != 0 || !in_portal_.empty())) {
+        const entity::Handle self = ents_.handle(row);
+        store_motion(row, m, movers_[slot].body);
+        if (movers_[slot].body.told != 0) entities_told(slot);
+        if ((row = ents_.resolve(self)) == kNone) return;
+        const InPortal* in = in_portal(row);
+        const bool end = dimension_ == kEndDimension || (in && in->kind == PortalKind::kEnd);
+        taken = by_portal(slot, false);
+        here = ents_.resolve(self) != kNone;
+        if (!here && !end) return;
+    }
 
     BlockPos pos{floor_int(m.pos[0]), floor_int(m.pos[1]), floor_int(m.pos[2])};  // blockPosition()
     const bool concrete = info.kind == block_kind::kConcretePowder;
@@ -191,12 +209,14 @@ void Game::tick_falling(u32 slot, u32 row) {
     const bool drops = f.drop_item && info.item != 0;
     // (...and between the two, of one that drops: Fallable.onBrokenAfterFall.)
     const auto discard = [&](bool drop, bool broken = true) {
-        remove_entity(slot);
+        if (LIKELY(here)) remove_entity(slot);
         if (drop && broken) broken_after_fall();
         if (drop) spawn_item(ItemStack(info.item, 1), m.pos[0], m.pos[1], m.pos[2], kDropPickupDelay);
     };
 
-    if (!body.on_ground && !in_water) {
+    if (UNLIKELY(here && taken)) {
+        // (A portal of this very dimension: it lands where that puts it, not here.)
+    } else if (!on_ground && !in_water) {
         if ((f.time > kOutOfWorldTime && (pos.y <= world_.min_y() || pos.y > world_.max_y())) || f.time > kMaxTime)
             return discard(drops, false);
     } else {
@@ -225,7 +245,7 @@ void Game::tick_falling(u32 slot, u32 row) {
                     scratch_.clear();
                     write_packet(scratch_, s_.compression_threshold, cb::BlockUpdate{pos.x, pos.y, pos.z, placed});
                     write_packet(scratch_, s_.compression_threshold, cb::AddTransientBlock{pos.x, pos.y, pos.z, placed});
-                    tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+                    if (LIKELY(here)) tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
                     discard(false);
                     // Fallable.onLand - ConcretePowderBlock: in water, or beside it, it is concrete.
                     if (concrete && (world::holds_water(current) || touches_water(pos))) set_block(pos, info.alt[0]);
@@ -238,6 +258,8 @@ void Game::tick_falling(u32 slot, u32 row) {
             }
         }
     }
+    if (UNLIKELY(!here)) return;
+    phys::Body& body = movers_[slot].body;
     const double drag = static_cast<double>(0.98f);  // Entity.getAirDrag
     m.vel[0] = m.vel[0] * drag, m.vel[1] = m.vel[1] * drag, m.vel[2] = m.vel[2] * drag;
     // setRequiresPrecisePosition(horizontalCollision || verticalCollision), as a primed TNT.

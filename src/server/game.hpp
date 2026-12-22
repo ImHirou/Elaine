@@ -2388,16 +2388,25 @@ class Game {
         i32 time = 0;
         PortalKind kind = PortalKind::kNether;
         bool process = false, inside = false;
+        bool waits = false;  // it is in locals_: the portal moves it within this dimension, and its place is not there yet
     };
     i32 portal_cooldown(u32 row) const;
     void set_portal_cooldown(u32 row);
-    InPortal* in_portal(u32 row);
+    const InPortal* in_portal(u32 row) const;
+    InPortal* in_portal(u32 row) { return const_cast<InPortal*>(static_cast<const Game*>(this)->in_portal(row)); }
+    // ...and such a one has no tick here: in vanilla it is there within the tick that takes it.
+    bool waits_for_exit(u32 row) const {
+        if (LIKELY(locals_.empty())) return false;
+        const InPortal* st = in_portal(row);
+        return st && st->waits;
+    }
     InPortal& watch_portal(u32 row);
     void drop_portal(u32 i);
     i32 portal_transition_time(u32 row, PortalKind kind) const;
     bool handle_portal(u32 i);
     void handle_portals(bool players);
     bool by_portal(u32 slot, bool inside);
+    bool pearl_may_go(u32 row, u32 to);
     void go_through_portal(u32 row, const InPortal& st);
     void go_through_gateway(u32 row, const InPortal& st);
     void show_end_credits(u32 pi);

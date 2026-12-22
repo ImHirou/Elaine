@@ -1589,6 +1589,7 @@ void Game::report_roster(u32 pi, RosterWord::What what) {
     w.latency_ms = p.latency_ms;
     w.uuid_hi = p.uuid.hi, w.uuid_lo = p.uuid.lo;
     w.listed_ns = p.listed_ns;
+    w.seen_credits = p.seen_credits;
     if (what != RosterWord::kArrived) return box_.send_as(kHub, MailKind::kRoster, w);
     w.name_len = static_cast<u32>(p.name.size());
     box_.send(kHub, MailKind::kRoster, word_with(w, {reinterpret_cast<const u8*>(p.name.data()), p.name.size()}, p.profile_wire));

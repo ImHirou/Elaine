@@ -158,6 +158,7 @@ void Game::tick_entities() {
     tick_untickable_effects();
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
+    const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];
         bool thinks = false;
@@ -172,16 +173,19 @@ void Game::tick_entities() {
         }
         const u32 slot = entry & kSlotMask;
         const u32 row = ents_.by_slot(slot);
+        // What a portal moves within this dimension is where that leads by now, in vanilla: here it waits for its exit
+        // (arrive_here), is passed by like what stands where nothing ticks, and nobody asks whether it is too far from all.
+        const bool waits = UNLIKELY(exits) && waits_for_exit(row);
         // Mob.checkDespawn: before the chunk is asked whether it ticks (ServerLevel.tick).
         ai::Mind* const mind = slot < mind_of_slot_.size() ? mind_of_slot_[slot] : nullptr;
-        if (UNLIKELY(mind != nullptr) && !despawn_check(slot, row, *mind)) continue;
+        if (UNLIKELY(mind != nullptr) && !waits && !despawn_check(slot, row, *mind)) continue;
         // inEntityTickingRange: not in a chunk that is not loaded with its neighbours - there
         // would be nothing to stand on. (Vanilla draws that line at the simulation distance of
         // the nearest player; here a chunk ticks while every chunk around it is loaded and lit,
         // which is so within a view and for a while after the last player has gone.)
         const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
         const u8 kind = movers_[slot].kind;
-        if (UNLIKELY(!chunk || !chunk->ticking)) {
+        if (UNLIKELY(!chunk || !chunk->ticking || waits)) {
             // ...and what is passed by is no older for it: Entity.tickCount goes up in commonTick, behind that question
             // (ServerLevel.tickNonPassenger), and what counts by it waits - the seed a sniffer digs for, a bow that is
             // drawn, an effect that lasts for ever -, and so does what its aiStep counts. (Nobody has gone by above that is in
