@@ -729,7 +729,8 @@ Verdict t_known_tag(Reader& in, Out& out) {
 // makes (ByteBufCodecs.fromCodecWithRegistries(CustomData.CODEC)). That is the same compound -
 // but the Codec also takes a string of SNBT in its place (TagParser.FLATTENED_CODEC), which no
 // client sends and nothing here parses.
-Verdict t_compound(Reader& in, Out& out, bool or_snbt = false) {
+// `without`: an entry the class that holds the compound takes out of it.
+Verdict t_compound(Reader& in, Out& out, bool or_snbt = false, std::string_view without = {}) {
     if (out.known == Known::kAll) return t_known_tag(in, out);
     TagLevel level;
     if (const Verdict v = read_tag(in, level); v != Verdict::kOk) return v;
@@ -738,7 +739,7 @@ Verdict t_compound(Reader& in, Out& out, bool or_snbt = false) {
     if (or_snbt && root.type == nbt::kString) return Verdict::kUnsupported;
     if (root.type != nbt::kCompound) return Verdict::kMalformed;
     out.u8v(nbt::kCompound);
-    the_tag.write(root, out.b);
+    the_tag.write(root, out.b, without);
     return Verdict::kOk;
 }
 
@@ -751,7 +752,7 @@ Verdict t_typed_data(Reader& in, Out& out, u32 types, u32 fallback) {
     const u32 id = in.varint();
     if (!in.ok || (id >= types && fallback == kNoDefault)) return Verdict::kMalformed;
     out.varint(id < types ? id : fallback);
-    return t_compound(in, out);
+    return t_compound(in, out, false, "id");  // TypedEntityData.stripId: the type is in front, and nowhere else
 }
 
 // ComponentSerialization.STREAM_CODEC: a tag, read by the component codec and written by it.

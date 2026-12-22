@@ -7730,6 +7730,13 @@ def a_spawner_spawns(srv: Server):
     run_command(a, "gamerule minecraft:spawner_blocks_work true")
     hit((9, -61, 12))
     assert block_data(srv, (9, -61, 12), "SpawnData.entity.id") == '"minecraft:cow"'
+    # What the tag in an egg says beside its type goes into the spawner too, an operator's: but no other type
+    # (TypedEntityData.stripId takes "id" out of a client's tag, where a client may have put it).
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(
+        I["kPigSpawnEgg"], 1, {"kEntityData": varint(mc.ENTITY_TYPE["kPig"]) + mc.nbt({"id": "minecraft:creeper", "NoAI": mc.Byte(1)})}))
+    hit((9, -61, 12))
+    assert block_data(srv, (9, -61, 12), "SpawnData.entity.id") == '"minecraft:pig"'
+    assert block_data(srv, (9, -61, 12), "SpawnData.entity.NoAI") == "1b"
 
 
 @test()

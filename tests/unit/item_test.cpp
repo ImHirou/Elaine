@@ -652,6 +652,16 @@ TEST(Components, EntityDataHasATypeInFront) {
     expect_kept(comp::kEntityData, vi(0xFFFFFFFF) + data, vi(et::kPig) + data);
     EXPECT_EQ(read_value(comp::kEntityData, vi(5)), Verdict::kMalformed);
     EXPECT_EQ(read_value(comp::kEntityData, vi(5) + n::root(8, n::str("x"))), Verdict::kMalformed);
+    // TypedEntityData.stripId: the type is in front, and what the tag calls "id" is taken out - at its top, wherever it stands
+    // and whatever it is. (A client's own stack has lost it, so its click says the hash of one without.)
+    const Bytes named = n::root(10, n::compound({n::s("id", "minecraft:creeper"), n::s("CustomName", "Bob"), n::i("id", 5),
+                                                 n::b("NoAI", 1), n::c("inner", {n::s("id", "kept")})}));
+    const Bytes stripped =
+        n::root(10, n::compound({n::s("CustomName", "Bob"), n::b("NoAI", 1), n::c("inner", {n::s("id", "kept")})}));
+    expect_kept(comp::kEntityData, vi(5) + named, vi(5) + stripped);
+    expect_kept(comp::kBlockEntityData, vi(0) + named, vi(0) + stripped);
+    expect_kept(comp::kBees, vi(1) + vi(et::kBee) + named + vi(5) + vi(2400), vi(1) + vi(et::kBee) + stripped + vi(5) + vi(2400));
+    expect_kept(comp::kCustomData, n::root(10, n::compound({n::s("id", "x")})), n::root(10, n::compound({n::s("id", "x")})));
     // That of block entity types has none.
     expect_kept(comp::kBlockEntityData, vi(sreg::kBlockEntityTypeCount - 1) + data, vi(sreg::kBlockEntityTypeCount - 1) + data);
     EXPECT_EQ(read_value(comp::kBlockEntityData, vi(sreg::kBlockEntityTypeCount) + data), Verdict::kMalformed);
