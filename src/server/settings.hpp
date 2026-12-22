@@ -57,7 +57,10 @@ struct Settings {
     // keeps what it was made with (world.json).
     bool generate_nether_and_end = true;
     bool sync_chunk_writes = true;  // sync-chunk-writes: fdatasync around every write of a region (world/region.hpp)
-    u32 worker_threads = 0;         // worker-threads: threads that read, write and generate chunks; 0 = by the machine
+    // worker-threads: threads that read, write and generate chunks. One of them is kept for what is short (base/workers.hpp),
+    // so of two one generates; a single one does everything. 0: as many as there are processors for the server, two at
+    // least and sixteen at most (base::usable_processors).
+    u32 worker_threads = 0;
     u32 chunk_unload_seconds = 10;  // chunk-unload-seconds: how long a chunk stays loaded once nobody is near
     // generation-cache-mb: how much of what the generator made beyond what was asked for - chunks
     // nobody is near yet, the halves of areas further out - is kept for the next chunk beside it.

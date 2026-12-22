@@ -497,6 +497,7 @@ if(MC_TESTS)
       tests/unit/crypto_test.cpp
       tests/unit/spsc_test.cpp
       tests/unit/workers_test.cpp
+      tests/unit/platform_test.cpp
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
       tests/unit/dimensions_test.cpp

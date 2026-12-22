@@ -3455,11 +3455,21 @@ another's file; the weight an owner picks a worker by counts what the other owne
 it too. One pool, not one a game: the threads that can crowd a tick are the machine's, however
 many dimensions ask at once.
 
-There are as many of them as the machine has threads, sixteen at most (`worker-threads` says otherwise). What
-they do is of two kinds, though. Reading a file or deflating a frame is half a millisecond and somebody waits
-for it; the terrain of sixteen chunks is forty, and there may be hundreds of those to do. A task of the second
-kind is handed over as such (`Workers::submit_long`) and goes to every worker but the last, which is therefore
-free for the first kind whenever it comes. And the workers that take long ones give way
+There are as many of them as there are processors for the server, two at least and sixteen at most (`worker-threads`
+says otherwise). For the server: those it is let run on, and no more than a quota leaves it, of a container or a service
+(`base::usable_processors`: `cpu.max`, a part of a processor as a whole one). More threads than that use up what there
+is of every tenth of a second, and for the rest of it the kernel stops all of the server's, the ticks' as well: with a
+quota of one processor and a player who waited for a view of eight in a new world, a server of eight workers was stopped in
+35 of 40 such periods and its slowest ticks took 112 ms; with two it was none of 70, and 37 ms. (The view was there in 7 s, not
+in 4.)
+
+What they do is of two kinds, though. Reading a file or deflating a frame is half a millisecond and somebody waits
+for it; the terrain of sixteen chunks is forty, there may be hundreds of those to do, and a region that is
+written is up to 256 chunks to deflate and the disk to wait for. A task of the second kind is handed over as
+such (`Workers::submit_long`) and goes to every worker but the last. That one is therefore free when something of the
+first kind comes, or at something as short - the longest are the steps of a search (`/locate`), five
+milliseconds and a ring's end each. (With `worker-threads=2` that leaves one to generate.) And the workers that take
+long ones give way
 (`base::set_thread_background`, a niceness of five): on a machine of four threads three of them make the world
 while a tick runs on the fourth, and when more is asked of the machine than it has processors, it is they who
 wait. (It was one worker there, half of the threads less one: with it the server used eight tenths of one of the four
