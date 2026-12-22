@@ -11499,8 +11499,9 @@ def grass_sleeps_at_night(srv: Server):
     assert changes.get((11, -62, 12)) == grass and dirt not in changes.values(), changes
 
 
-def join_many(srv: Server, n: int, view: int, online: bool = False) -> list:
-    """n bots joined at once, a thread each; returns their clients in order."""
+def join_many(srv: Server, n: int, view: int, online: bool = False, at_once: int = 1000, between=lambda clients: None) -> list:
+    """n bots joined, a thread each and so many `at_once`; returns their clients in order. `between(clients)` is asked, while no
+    other thread runs, of all who are there, after each lot."""
     errors, clients = [], [None] * n
 
     def one(i):
@@ -11512,13 +11513,44 @@ def join_many(srv: Server, n: int, view: int, online: bool = False) -> list:
         except Exception as e:  # noqa: BLE001
             errors.append(f"Bot{i:03d}: {e!r}")
 
-    threads = [threading.Thread(target=one, args=(i,)) for i in range(n)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert not errors, errors[:5]
+    for first in range(0, n, at_once):
+        threads = [threading.Thread(target=one, args=(i,)) for i in range(first, min(first + at_once, n))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert not errors, errors[:5]
+        between(clients[:first + at_once])
     return clients
+
+
+def still_here(clients: list) -> None:
+    """Answers the keep-alives of clients that nobody reads for the while. What else they were sent is dropped, unread."""
+    import select
+    keep_alive = b"\x00" + varint(mc.IDS["play"]["cb"]["keep_alive"])      # (a frame that is stored: it is small)
+    by_sock = {c.sock: c for c in clients}
+    while ready := select.select(list(by_sock), [], [], 0)[0]:
+        for sock in ready:
+            c = by_sock[sock]
+            c._fill()
+            data, at = bytes(c.buf), 0
+            while True:
+                length = shift = 0
+                body = at
+                while body < len(data):
+                    b = data[body]
+                    length |= (b & 0x7F) << shift
+                    shift, body = shift + 7, body + 1
+                    if not b & 0x80:
+                        break
+                else:
+                    break                   # (not all of its length is here)
+                if body + length > len(data):
+                    break
+                if data.startswith(keep_alive, body):
+                    c.send("keep_alive", data[body + len(keep_alive):body + length])
+                at = body + length
+            del c.buf[:at]
 
 
 # (A hundred Python clients: a core of their own, of the eight the pool leaves free. What it asserts
@@ -11560,16 +11592,27 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
     import select
     watchers = 3
     t0 = time.time()
-    clients = join_many(srv, n, view=2, online=online)
+
+    def answer(clients: list) -> None:
+        """The first of them have been there for half a minute when the last has joined, and who leaves a question unanswered for
+        fifteen seconds is out."""
+        for c in clients[:watchers]:
+            c.pump(0.0)
+        still_here(clients[watchers:])
+
+    # (Thirty at a time: more starve each other, and no thread beside them has its turn often enough to answer for the rest.)
+    clients = join_many(srv, n, view=2, online=online, at_once=30, between=answer)
     print(f"    {n} joins in {time.time() - t0:.1f}s (client-side Python is the bottleneck)")
     ids = [c.entity_id for c in clients]
-    assert len(set(ids)) == n and max(ids) == n  # ids are slots: dense, small
+    assert sorted(ids) == list(range(1, n + 1)), sorted(ids)[-5:]    # ids are slots: dense, small
     watch, rest = clients[:watchers], clients[watchers:]
     for c in watch:
         c.pump(1.0)
         assert len(c.entities) == n - 1, len(c.entities)
 
     stop = threading.Event()
+
+    answer(clients)     # (nothing is unanswered: the next question is let stand for fifteen seconds, and this is over in fourteen)
 
     def drain():  # the other 497 only have to keep their sockets empty
         socks = [c.sock for c in rest]
@@ -11590,8 +11633,10 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
     for c in watch:
         c.tick_over()
     cpu0, t1 = srv.cpu_seconds(), time.time()
-    ticks = seconds * 20
-    for tick in range(ticks):
+    walked = 0
+    for tick in range(seconds * 20):
+        if time.time() - t1 > seconds + 1:
+            break       # (bots that cannot keep up walk less: a quarter of a minute of this, and who answers no question is out)
         for i, c in enumerate(clients):
             ang = (tick * 9 + i * 37) % 360
             x = SPAWN[0] - 8 + (i % 23) * 0.6875 + round(math.cos(math.radians(ang)) * 64) / 64
@@ -11600,6 +11645,7 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
             c.send("move_player_pos_rot", struct.pack(">dddffB", x, SPAWN[1], z, float(ang), 0.0, 1))
         for c in watch:
             c.pump(0.0)
+        walked += 1
         time.sleep(max(0.0, t1 + (tick + 1) * 0.05 - time.time()))
     wall = time.time() - t1
     cpu = srv.cpu_seconds() - cpu0
@@ -11611,7 +11657,7 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
             assert e.pos == where[eid], f"entity {eid} is seen at {e.pos}, it is at {where[eid]}"
     stop.set()
     full = [s for s in tick_stats(srv) if int(s[6]) == n]
-    print(f"    {n} players x 20 moves/s for {wall:.1f}s, each seeing {n - 1}, {'encrypted' if online else 'plain'}: "
+    print(f"    {n} players x {walked / wall:.0f} moves/s for {wall:.1f}s, each seeing {n - 1}, {'encrypted' if online else 'plain'}: "
           f"server used {100 * cpu / wall:.0f}% of one core (all threads)")
     for avg, worst, ent, _, flush, kib, *_ in full[-2:]:
         print(f"    tick thread: {avg} ms avg, {worst} ms worst per tick - {ent} ms the entity tracker, {flush} ms the flush "
