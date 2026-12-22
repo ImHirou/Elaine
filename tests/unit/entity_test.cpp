@@ -122,7 +122,18 @@ struct Client {
                      ser == ed::serializer::kPigVariant || ser == ed::serializer::kPigSoundVariant ||
                      ser == ed::serializer::kChickenVariant || ser == ed::serializer::kChickenSoundVariant)
                 into[accessor] = ser * 100.0 + r.varint();
-            else if (ser == ed::serializer::kDirection)  // Direction.STREAM_CODEC: its id (kept with its serializer too)
+            else if (ser == ed::serializer::kLong) {  // ByteBufCodecs.VAR_LONG: seven bits a byte, the lowest first
+                u64 v = 0;
+                u32 shift = 0;
+                u8 b = 0;
+                do {
+                    b = r.u8v();
+                    v |= static_cast<u64>(b & 0x7F) << shift;
+                    shift += 7;
+                } while (r.ok && (b & 0x80) && shift < 70);
+                EXPECT_EQ(b & 0x80, 0) << "a VarLong of more than ten bytes";
+                into[accessor] = static_cast<double>(static_cast<i64>(v));
+            } else if (ser == ed::serializer::kDirection)  // Direction.STREAM_CODEC: its id (kept with its serializer too)
                 into[accessor] = ser * 100.0 + r.varint();
             else
                 FAIL() << "serializer " << ser;
@@ -1572,6 +1583,45 @@ TEST(Tracker, AnIronGolemIsShownBuiltByAPlayer) {
     const u32 b = w.add_player(1.5, 64, 0.5, 10);
     w.ticks(2);
     EXPECT_EQ(w.view(b, built).data, (std::map<u32, double>{{ed::iron_golem::kFlags, 1.0}}));
+}
+
+TEST(Tracker, ACamelIsShownLyingSinceWhen) {
+    // AbstractHorse.DATA_ID_FLAGS is a byte made with 0, Camel.LAST_POSE_CHANGE_TICK a LONG made with 0 - a VarLong: of a
+    // camel that lies it is less than nothing, ten bytes -, and the pose is Entity's. Told when they change, and to who
+    // comes to see it; one as it is made is told of with nothing. A camel husk is a camel; a horse is not.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 plain = w.add(et::kCamel, 2, 64, 2), lies = w.add(et::kCamel, 5, 64, 2), husk = w.add(et::kCamelHusk, 8, 64, 2);
+    EXPECT_EQ(ed::abstract_horse::kIdFlags, 18u);
+    EXPECT_EQ(ed::camel::kLastPoseChangeTick, 20u);
+    w.store.set_pose(lies, static_cast<u8>(pose::kSitting));
+    w.store.set_last_pose_tick(lies, -1234567);
+    w.store.set_horse_flag(lies, entity::horse::kTame, true);
+    w.store.set_last_pose_tick(husk, 77);
+    w.tick();
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    const std::map<u32, double> lying = {{ed::entity::kPose, static_cast<double>(pose::kSitting)},
+                                         {ed::abstract_horse::kIdFlags, 2.0},
+                                         {ed::camel::kLastPoseChangeTick, -1234567.0}};
+    EXPECT_EQ(w.view(a, lies).data, lying);
+    EXPECT_EQ(w.view(a, husk).data, (std::map<u32, double>{{ed::camel::kLastPoseChangeTick, 77.0}}));
+    // It grazes, and its clock says it stands: each is told by itself, and what it was told of before stays.
+    w.store.set_horse_flag(lies, entity::horse::kEating, true);
+    w.store.set_last_pose_tick(lies, 1'300'000'000'000);
+    w.tick();
+    EXPECT_EQ(w.view(a, lies).data.at(ed::abstract_horse::kIdFlags), 18.0);
+    EXPECT_EQ(w.view(a, lies).data.at(ed::camel::kLastPoseChangeTick), 1'300'000'000'000.0);
+    w.store.set_horse_flag(lies, entity::horse::kEating, false);
+    w.store.set_last_pose_tick(lies, -1234567);
+    w.tick();
+    // (A player's row is among the players': the entity that had it has another.)
+    const i32 plain_id = w.store.net_id(plain), lies_id = w.store.net_id(lies);
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_TRUE(w.view(b, w.store.by_net_id(plain_id)).data.empty());
+    EXPECT_EQ(w.view(b, w.store.by_net_id(lies_id)).data, lying);
 }
 
 TEST(Tracker, AnEndermanIsShownWithItsBlock) {

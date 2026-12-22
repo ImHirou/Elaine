@@ -256,7 +256,7 @@ ai::NavEnv Game::nav_env() {
 phys::Kind Game::kind_of(u32 slot, u32 row) const {
     phys::Kind kind =
         movers_[slot].own_physics ? phys::living_kind(ents_.type[row], physics_values(slot)) : phys::living_kind(ents_.type[row]);
-    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && is_small(row, *cold)) {
+    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && has_own_size(row, *cold)) {
         const PoseSize size = size_of_ageable(row);
         kind.width = size.width, kind.height = size.height, kind.eye_height = size.eyes;
     }
@@ -285,7 +285,10 @@ void Game::store_self(u32 row, const ai::Self& self) {
 void Game::think(MobTick& t) {
     ai::Mind& m = t.mind;
     m.steer.xxa *= 0.98f, m.steer.zza *= 0.98f;  // applyInput
-    if (UNLIKELY(dead_or_dying(t.row))) {        // isImmobile: what dies wants nothing
+    // isImmobile: what dies wants nothing. A horse has its own answer to it (AbstractHorse.isImmobile: "super.isImmobile()
+    // && isVehicle() && isSaddled() || isEating() || isStanding()"): one that grazes wants nothing - and one that dies with
+    // nobody on it goes on wanting what it did, for its twenty ticks.
+    if (UNLIKELY(t.type.classes & mobs::kClassAbstractHorse ? horse_immobile(t.row) : dead_or_dying(t.row))) {
         m.steer.jumping = false;
         m.steer.xxa = 0.0f, m.steer.zza = 0.0f;
         return;
@@ -332,6 +335,7 @@ void Game::think(MobTick& t) {
     if (UNLIKELY(t.type.classes & mobs::kClassBlaze)) blaze_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassZombifiedPiglin)) zombified_piglin_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassVindicator)) vindicator_step(t);  // (mob_vindicator.cpp)
+    if (UNLIKELY(t.type.classes & mobs::kClassCamel)) camel_gets_up_to_go(t);  // Camel.CamelMoveControl
     ai::move_control(m, t.self, world_);
     if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
@@ -368,7 +372,7 @@ bool Game::think_at_rest(u32 slot) {
     bool picks = false;  // Mob.canPickUpLoot
     if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr)) {
         picks = (cold->bits & entity::cold::kPickUpLoot) != 0;
-        if (is_small(row, *cold)) {
+        if (has_own_size(row, *cold)) {
             if (kind != &own) own = *kind, kind = &own;
             const PoseSize size = size_of_ageable(row);
             own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
@@ -378,8 +382,10 @@ bool Game::think_at_rest(u32 slot) {
     // stands in, a creeper's fuse, the sun (mob_before, mob_after).
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes;
     const bool monster = (classes & mobs::kClassMonster) != 0;
-    // (a snow golem's: its snow; an iron golem's: its anger; any mob's that may: what lies by it)
-    const bool after = picks || (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem)) != 0;
+    // (a snow golem's: its snow; an iron golem's: its anger; a camel's: a point of health now and then, and the grass; any
+    // mob's that may: what lies by it)
+    const bool after = picks || (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
+                                            mobs::kClassAbstractHorse)) != 0;
     u32 at = row;
     if (UNLIKELY(monster) && !mob_before(slot, at, m)) return false;
     ambient_sound(at, m);
@@ -641,10 +647,9 @@ void Game::paths_near(BlockPos pos, world::BlockState old, world::BlockState now
         ai::Self near{};
         near.x = ents_.x[row], near.y = ents_.y[row], near.z = ents_.z[row];
         if (!ai::nav_should_recompute(m->nav, near, pos)) continue;
-        const Mover& mv = movers_[slot];
-        const phys::Kind kind =
-            mv.own_physics ? phys::living_kind(ents_.type[row], physics_values(slot)) : phys::living_kind(ents_.type[row]);
-        const ai::Self self = self_of(slot, row, kind);
+        // (NodeEvaluator.prepare: "entityWidth = Mth.floor(entity.getBbWidth() + 1)", and its height so - as large as it is
+        // now: a young one, a camel that lies.)
+        const ai::Self self = self_of(slot, row, kind_of(slot, row));
         ai::NavEnv env = nav_env();
         ai::nav_recompute(*m, self, env);
         if (m->nav.done()) {  // (no way any more: it follows none)

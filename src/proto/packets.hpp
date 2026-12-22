@@ -936,6 +936,12 @@ ALWAYS_INLINE u8* put_entity_varint(u8* p, u32 accessor, u32 serializer, u32 v) 
     p[1] = static_cast<u8>(serializer);
     return put_varint(p + 2, v);
 }
+// LONG: "ByteBufCodecs.VAR_LONG" - one below nought takes all ten bytes, more than kEntityDataEntryMax allows for.
+ALWAYS_INLINE u8* put_entity_long(u8* p, u32 accessor, i64 v) {
+    p[0] = static_cast<u8>(accessor);
+    p[1] = static_cast<u8>(entity_data::serializer::kLong);
+    return put_varlong(p + 2, static_cast<u64>(v));
+}
 ALWAYS_INLINE u8* put_entity_bool(u8* p, u32 accessor, bool v) {
     p[0] = static_cast<u8>(accessor);
     p[1] = static_cast<u8>(entity_data::serializer::kBoolean);

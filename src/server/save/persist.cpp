@@ -720,7 +720,8 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
 // that is passed over. False: nothing more can be read (the bytes end, or the world is full). `at`: it stands
 // and moves as that says and not as its record does - an entity that comes from another dimension, whose record
 // is of where it left (Entity.teleportCrossDimension: "newEntity.restoreFrom(this)", then teleportSetPosition).
-bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot) {
+// `ahead`: how far this game's clock is ahead of the one the record's game times are of (rebase).
+bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead) {
     slot = kNone;
     {
         const u8 record = r.u8v();
@@ -902,6 +903,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot) {
             if (doc.parse(told, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
                 read_entity_tag(type, doc.root(), tag, why)) {
                 tag.item = {};  // (of the tag only what is cold: the rest has its record)
+                if (ahead != 0) rebase(tag, ahead);
                 apply_entity_tag(slot, std::move(tag));
             }
         }

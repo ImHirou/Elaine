@@ -51,12 +51,13 @@ PoseSize Game::size_of(u32 row) const {
     if (row < players_.size()) return pose_size(ents_.pose[row]);
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return shulker_size(row);
-    if (const entity::Cold* c = ents_.cold(row); UNLIKELY(c != nullptr) && is_small(row, *c)) return size_of_ageable(row);
+    if (const entity::Cold* c = ents_.cold(row); UNLIKELY(c != nullptr) && has_own_size(row, *c)) return size_of_ageable(row);
     return {info.width, info.height, info.eye_height};
 }
 
 // Entity.getDimensions of what can be a baby: the size it is now.
 PoseSize Game::size_of_ageable(u32 row) const {
+    if (UNLIKELY(entity::is_camel(ents_.type[row]))) return camel_size(row);  // (its pose's too: server/mobs/mob_camel.cpp)
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     const entity::Cold* c = ents_.cold(row);
     if (c && is_small(row, *c)) {

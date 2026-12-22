@@ -369,7 +369,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     const entity::Cold* const cold = ents_.cold(row);
     const bool picks = UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kPickUpLoot);  // Mob.canPickUpLoot
     // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions: a small sniffer).
-    const bool small = UNLIKELY(cold != nullptr) && is_small(row, *cold);
+    const bool small = UNLIKELY(cold != nullptr) && has_own_size(row, *cold);
     if (UNLIKELY(small)) {
         if (!mvp->own_physics) own = phys::living_kind(ents_.type[row]);
         const PoseSize size = size_of_ageable(row);
@@ -384,7 +384,19 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         own.height = size.height, own.eye_height = size.eyes;
         ents_.vx[row] = ents_.vy[row] = ents_.vz[row] = 0.0;
     }
-    const phys::Kind& kind = UNLIKELY(mvp->own_physics || small || shulker) ? own : phys::living_kind(ents_.type[row]);
+    // A camel, and a camel husk, is the body of its pose, and holds still while it lies, or gets down or up
+    // (Camel.getDefaultDimensions, refuseToMove): both as they are now, and again behind a thought, which may change them.
+    const bool camel = UNLIKELY(entity::is_camel(ents_.type[row]));
+    const auto as_it_lies = [&] {
+        const PoseSize size = camel_size(row);
+        own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
+        mvp->body.holds_still = camel_holds_still(row);
+    };
+    if (camel) {
+        if (!mvp->own_physics && !small) own = phys::living_kind(ents_.type[row]);
+        as_it_lies();
+    }
+    const phys::Kind& kind = UNLIKELY(mvp->own_physics || small || shulker || camel) ? own : phys::living_kind(ents_.type[row]);
     const bool first_tick = mvp->body.first_tick;
     // What its effects say of how it moves (levitation, slow falling...): as this tick's turn at
     // the effects - which comes after the move here, before it in vanilla - will leave them.
@@ -440,6 +452,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 store_self(row, t.self);
                 wants = std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
                 yaw = t.self.yaw;
+                if (camel) as_it_lies();
             }
             if (UNLIKELY(put)) {
                 phys::living_stay(w, kind, m, mvp->body);
@@ -514,10 +527,11 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     }
     // ...and Mob's own, of a monster: the sun on what burns in it; then what its class does behind its tick (a
     // spider is at a wall or is not; a husk under water counts towards a zombie - and may be one now, and gone; a
-    // snow golem, which is no monster, melts and leaves snow; an iron golem's anger runs out). And of any mob that may:
-    // it takes up what lies by it.
-    if (UNLIKELY(mind != nullptr) && UNLIKELY(picks || (mobs::kMobs[mobs::kMobOf[mind->type]].classes &
-                                                        (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem)))) {
+    // snow golem, which is no monster, melts and leaves snow; an iron golem's anger runs out; a camel mends and grazes).
+    // And of any mob that may: it takes up what lies by it.
+    if (UNLIKELY(mind != nullptr) &&
+        UNLIKELY(picks || (mobs::kMobs[mobs::kMobOf[mind->type]].classes &
+                           (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem | mobs::kClassAbstractHorse)))) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         wants |= mob_after(slot, row, *mind, picks);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
@@ -527,6 +541,11 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         wants |= shulker_step(slot, row, *mind);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
+    }
+    // ...and of Camel.tick: "if (isCamelSitting() && isInWater()) standUpInstantly()".
+    if (camel) {
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+        if (UNLIKELY(movers_[slot].body.in_water) && ents_.last_pose_tick(row) < 0) camel_stand_up_instantly(row);
     }
     // A tick that left every bit of it as it was, nobody pushing, nothing hurting and nothing wanted: the next
     // will too.

@@ -166,6 +166,7 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     if (group.kind == SpawnGroup::kNone) {
         group.kind = SpawnGroup::kAgeable;
         if (mob->classes & mobs::kClassPolarBear) group.baby_chance = 1.0f;
+        if (mob->classes & mobs::kClassAbstractHorse) group.baby_chance = 0.2f;  // ...and AbstractHorse's: "(0.2f)"
     }
     if (group.kind == SpawnGroup::kAgeable) {
         if (group.size > 0 && random_float() <= group.baby_chance) set_age(row, kBabyAge);
@@ -321,6 +322,7 @@ void Game::mob_ate(u32 row) {
 void Game::mob_made(ai::Mind& m) {
     if (is_a(m, mobs::kClassMonster)) return monster_made(m);      // (server/mobs/mob_monsters.cpp)
     if (is_a(m, mobs::kClassArmadillo)) return armadillo_made(m);  // (server/mobs/mob_armadillo.cpp)
+    if (is_a(m, mobs::kClassCamel)) return camel_made(m);          // (server/mobs/mob_camel.cpp)
     if (!is_a(m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(m, mobs::kClassChicken);
     c.egg_at = kNever;
@@ -687,6 +689,10 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         filled_result(pi, hand, ItemStack(it::kMilkBucket, 1));
         return Used::kSuccess;
     }
+    // ---- Camel.mobInteract: all of it but a golden dandelion's (server/mobs/mob_camel.cpp)
+    if (mob.classes & mobs::kClassCamel)
+        if (const Used used = camel_interact(pi, row, hand, !held.empty() && is_food(mob, item)); used != Used::kPass)
+            return used;
     // ---- Armadillo.mobInteract: a brush; and one that hides takes nothing from a hand (server/mobs/mob_armadillo.cpp)
     const bool armadillo = (mob.classes & mobs::kClassArmadillo) != 0;
     if (armadillo)
@@ -751,6 +757,7 @@ void Game::animal_hurt(u32 row) {
 
 // What of an entity is behind its mind and is saved with it (write_cold_tag: InLove, EggLayTime) - is there any?
 bool Game::has_own_tag(u32 row) const {
+    if (entity::is_camel(ents_.type[row])) return true;  // ("Tame": write_camel_tag)
     const ai::Mind* m = mind_of(ents_.slot[row]);
     if (m && is_a(*m, mobs::kClassCreeper)) {  // (Fuse, ExplosionRadius: write_monster_tag)
         const CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);

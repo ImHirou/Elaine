@@ -662,7 +662,7 @@ class Game {
     void write_block_entities(const world::Chunk& c, base::ByteBuf& out) const;
     void write_entities(u64 chunk_key, base::ByteBuf& out);
     void write_entity(u32 slot, base::ByteBuf& out);
-    bool read_entity(proto::Reader& r, u8 version, const Placed* at, u32& slot);
+    bool read_entity(proto::Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead = 0);
     void read_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_made_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_entities(world::Chunk& c, std::span<const u8> bytes);
@@ -1171,6 +1171,10 @@ class Game {
         return (cold.age < 0 && proto::gen::entity_type::kInfo[ents_.type[row]].ageable) ||
                (cold.monster & entity::cold::kBabyZombie);
     }
+    // ...or of another size than its kind's for any reason: that one, or a camel that lies (Pose.SITTING)?
+    bool has_own_size(u32 row, const entity::Cold& cold) const {
+        return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting;
+    }
     void set_baby_zombie(u32 row, bool baby);
     bool creeper_tick(u32 slot, u32 row, ai::Mind& mind);
     void explode_creeper(u32 slot);
@@ -1318,6 +1322,28 @@ class Game {
     bool player_created(u32 row) const { return ents_.monster(row, entity::cold::kPlayerCreated); }
     void set_player_created(u32 row, bool created);
     void write_iron_golem_tag(u32 row, nbt::Writer& w, bool all) const;
+    // ---- a camel, and what it is for being a horse (server/mobs/mob_camel.cpp); of a camel husk, its body
+    PoseSize camel_size(u32 row) const;
+    i64 camel_pose_time(u32 row) const;
+    bool camel_in_transition(u32 row) const;
+    bool camel_holds_still(u32 row) const;
+    void set_camel_pose(u32 row, u32 pose);
+    void camel_sit_down(u32 row);
+    void camel_stand_up(u32 row);
+    void camel_stand_up_instantly(u32 row);
+    void camel_finalized(u32 row);
+    void camel_made(ai::Mind& mind);
+    void camel_size_changed(MobTick& t);
+    bool camel_can_change_pose(const MobTick& t) const;
+    void camel_gets_up_to_go(MobTick& t);
+    void camel_step(MobTick& t);
+    bool camel_tail(u32 row, const ai::Mind& mind, ai::Self& self);
+    Used camel_interact(u32 pi, u32 row, u32 hand, bool food);
+    bool horse_immobile(u32 row) const { return ents_.horse_flag(row, entity::horse::kEating | entity::horse::kStanding); }
+    bool can_parent(u32 row) const;
+    void horse_step(u32 row, ai::Mind& mind);
+    void horse_fell(u32 row, double distance, float modifier, u32 type);
+    void write_camel_tag(u32 row, nbt::Writer& w, bool all) const;
     phys::Kind kind_of(u32 slot, u32 row) const;
     // How many there are of each entity type in the two grids the living are found in: whom nobody is after is
     // not looked for.
@@ -1490,6 +1516,7 @@ class Game {
     void breathe(u32 row, bool eyes_in_water, double eye_y);
     void fall_on(u32 row, world::BlockState state, proto::BlockPos at, double distance, bool carefully);
     void cause_fall_damage(u32 row, double distance, float modifier, u32 type);
+    void play_block_fall_sound(u32 row, u32 but);
     void knockback(u32 row, double power, double xd, double zd);
     void mark_hurt(u32 row);
     void rest_velocity(u32 pi);
@@ -1839,6 +1866,7 @@ class Game {
         double bullet_steer[3] = {0, 0, 0};
     };
     static bool read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);
+    static void rebase(EntityTag& tag, i64 ahead);  // (of a record another game wrote: server/portals.cpp)
     void apply_entity_tag(u32 slot, EntityTag&& tag);
     void apply_shot_tag(u32 slot, EntityTag& tag);
     u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f);

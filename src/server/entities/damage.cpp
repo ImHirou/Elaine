@@ -414,6 +414,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     wake(slot);
     // What nothing ticks has its counters looked at beside the others' ticks from here on.
     if (!player && was_at_rest && movers_[slot].kind == gp::kMoverNone) vitals_pending_.push_back(ents_.handle(row));
+    if (UNLIKELY(entity::is_camel(type))) camel_stand_up_instantly(row);  // Camel.actuallyHurt, before LivingEntity's
     actually_hurt(row, source, taken.amount);
     if (UNLIKELY(type == entity_type::kArmadillo)) armadillo_hurt(row, source);  // Armadillo.actuallyHurt, behind it
     hurt_by_mob(row, source);                                                    // resolveMobResponsibleForDamage
@@ -777,6 +778,7 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
     if (UNLIKELY(kind == entity_type::kCreeper))
         creeper_fell(row, distance);  // Creeper.causeFallDamage: its fuse is shorter for it
     if (e.flags & dmg::kFallImmune) return;
+    if (UNLIKELY(entity::is_camel(kind))) return horse_fell(row, distance, modifier, type);  // AbstractHorse.causeFallDamage
     // Player.causeFallDamage: "if (abilities.mayfly) return false" - not even the thud.
     if (row < players_.size() && (players_[row].abilities().flags & Abilities::kMayFly)) return;
     // LivingEntity.causeFallDamage: under an impulse - a mace's blow, a burst of wind - a fall counts
@@ -797,16 +799,20 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
         const u32 but = row < players_.size() ? row : kNone;  // (Player.playSound: its own client makes its own)
         const u32 source = gp::kEntity[kind].sound_source;
         play_sound(damage > 4 ? e.fall_big : e.fall_small, source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f, but);
-        // playBlockFallSound: and the block under it, as that sounds when it is landed on.
-        const world::BlockState under =
-            world_.block(floor_int(ents_.x[row]), floor_int(ents_.y[row] - 0.20000000298023224), floor_int(ents_.z[row]));
-        if (!world::is_air(under)) {
-            const world::BlockInfo& on = world::block_info_of(under);
-            play_sound(on.fall_sound, source, ents_.x[row], ents_.y[row], ents_.z[row], on.sound_volume * 0.5f,
-                       on.sound_pitch * 0.75f, but);
-        }
+        play_block_fall_sound(row, but);
     }
     hurt(row, entity::damage_of(type), static_cast<float>(damage));
+}
+
+// LivingEntity.playBlockFallSound: the block under it, as that sounds when it is landed on. (Of what is silent, nothing:
+// its callers ask.) `but`: the player whose own client makes the sound.
+void Game::play_block_fall_sound(u32 row, u32 but) {
+    const world::BlockState under =
+        world_.block(floor_int(ents_.x[row]), floor_int(ents_.y[row] - 0.20000000298023224), floor_int(ents_.z[row]));
+    if (world::is_air(under)) return;
+    const world::BlockInfo& on = world::block_info_of(under);
+    play_sound(on.fall_sound, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row],
+               on.sound_volume * 0.5f, on.sound_pitch * 0.75f, but);
 }
 
 // Block.fallOn, of the block `state` and what lives: what the block makes of the fall.
@@ -840,7 +846,8 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             cause_fall_damage(row, distance, 0.2f, dmg::kFall);
             break;
         case gp::kFallSlime:  // "if (!isSuppressingBounce()) causeFallDamage(distance, 0, fall)": none either way
-            (void)carefully;
+            // (...but a horse is heard to land all the same: AbstractHorse.causeFallDamage.)
+            if (UNLIKELY(entity::is_camel(ents_.type[row])) && !carefully) cause_fall_damage(row, distance, 0.0f, dmg::kFall);
             break;
         case gp::kFallStalagmite: cause_fall_damage(row, distance + 2.5, 2.0f, dmg::kStalagmite); break;
         case gp::kFallPowderSnow: {  // no hurt: the thud alone

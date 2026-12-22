@@ -229,7 +229,9 @@ There is one function that makes one and one that takes one (`Game::pack_travell
 only ones. That is vanilla's own way (`Entity.teleportCrossDimension`: a new entity, `restoreFrom` the old one's
 saved tag, plus `portalCooldown` and the portal it is in), so what survives a save survives a portal, and what a
 tick works out again is worked out again. What rides it and what it rides cross in the same traveller (when
-there is riding).
+there is riding). A game time in those bytes - since when a camel lies, until when an enderman is angry - is of the
+clock of the game that wrote them, and is moved to this game's as they are read (`Crossers::One::time`, `Game::rebase`
+of an `EntityTag`): what it says is how long ago, or how long yet. A key of a tag that is a game time is entered there.
 
 **A player crosses as its file's bytes and its session.**
 

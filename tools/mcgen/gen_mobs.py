@@ -346,6 +346,7 @@ PORTED_MIND = {
 #     volume      getSoundVolume
 #     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes
 #     baby        its BABY_DIMENSIONS: (width, height, eye height)
+#     sitting     its *_SITTING_DIMENSIONS, where a class has any (a camel): as they read - its own code has the numbers
 #     variants    the registry its model's variant is of (DATA_VARIANT_ID), drawn where it spawns by the biome
 #     fall        getMaxFallDistance, where a class has its own: "creeper" (all its health but one point)
 #     nav         createNavigation: "wall_climber" (WallClimberNavigation) - else the ground's
@@ -363,6 +364,8 @@ RAIDS = "left out: raids"
 PATROLS = "left out: patrols"
 NO_FIGHT_BRAIN = ("left out: asked by a Brain that fights alone (MeleeAttack, BehaviorUtils.isWithinAttackRange), and nobody here "
                   "that has another answer than Mob's has one")
+RIDES = "left out: riding"
+HORSES = "left out: a horse's - none of them thinks yet, and a camel does not run it"
 # AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
 SKELETON_GOALS = [
     ("goal", 2, "RestrictSunGoal", "", {}),
@@ -1164,6 +1167,86 @@ PORTED_MOBS = {
             "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "applyRaidBuffs": RAIDS,
         },
     },
+    # ---- a camel (server/mobs/mob_camel.cpp), and what it is of a horse. The goals of a horse, its rearing and its taming
+    # wait for the horses: no class that thinks runs them - a camel's registerGoals is empty, it cannot rear, and
+    # it says it is tamed.
+    "AbstractHorse": {
+        "class": ENTITY + "animal.equine.AbstractHorse",
+        "interval": 400, "volume": 0.8, "food": "#horse_food",
+        "declares": {
+            "registerGoals": HORSES, "addBehaviourGoals": HORSES, "defineSynchedData": "ported", "getFlag": "ported",
+            "setFlag": "ported", "isTamed": HORSES, "getOwnerReference": HORSES, "setOwner": HORSES, "setTamed": "ported",
+            "onElasticLeashPull": "left out: leashes", "supportQuadLeash": "left out: leashes",
+            "getQuadLeashOffsets": "left out: leashes", "isEating": "ported", "isStanding": "ported", "isBred": "ported",
+            "setBred": "ported", "canUseSlot": "left out: saddles", "equipBodyArmor": "left out: saddles",
+            "canDispenserEquipIntoSlot": "left out: saddles", "getTemper": "ported", "setTemper": "ported",
+            # (isPushable: "!isVehicle()" - where LivingEntity's asks "isAlive()" too, and that it climbs nothing.)
+            "modifyTemper": HORSES, "isPushable": "left out: a horse that dies is still pushed",
+            "eating": HORSES, "causeFallDamage": "ported",
+            "getInventorySize": "left out: its inventory", "createInventory": "left out: its inventory",
+            "getEquipSound": "left out: saddles",
+            # (hurtServer: "if (wasHurt && random.nextInt(3) == 0) standIfPossible()" - a draw, and what rears.)
+            "hurtServer": HORSES, "canPerformRearing": HORSES, "getEatingSound": HORSES, "getAngrySound": HORSES,
+            "playStepSound": "left out: footsteps", "isWoodSoundType": "left out: footsteps", "playGallopSound": RIDES,
+            "createBaseHorseAttributes": "engine", "getMaxSpawnClusterSize": "elsewhere", "getMaxTemper": HORSES,
+            "getSoundVolume": "engine", "getAmbientSoundInterval": "engine",
+            "openCustomInventoryScreen": "left out: its inventory", "fedFood": "ported", "handleEating": HORSES,
+            "doPlayerRide": RIDES, "isImmobile": "ported", "isFood": "engine", "moveTail": "client",
+            "dropEquipment": "left out: its inventory", "aiStep": "ported",
+            # (Of a young one whose tag says Bred: setBred has no other caller. "navigation.createPath(mommy, 0)", and the
+            # path is dropped: what is left of it is where a path that is made again would go - targetPos -, and a count
+            # of its being stuck that begins anew.)
+            "followMommy": "left out: nobody follows the path it makes, and only a tag has one make it",
+            "canEatGrass": "ported",
+            # (tick: a mouth shuts thirty ticks after it was opened, and what rears comes down when its count is out - told by
+            # the server too; a camel does neither. The rest is a client's: a tail, and the sizes all of it is drawn with.)
+            "tick": HORSES, "mobInteract": "ported", "openMouth": HORSES, "setEating": "ported",
+            "setStanding": HORSES, "clearStanding": "ported", "getAmbientStandSound": HORSES, "standIfPossible": HORSES,
+            "makeMad": HORSES, "tameWithName": HORSES, "tickRidden": RIDES, "getRiddenRotation": RIDES, "addPassenger": RIDES,
+            "getRiddenInput": RIDES, "getRiddenSpeed": RIDES, "executeRidersJump": RIDES, "playJumpSound": RIDES,
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "canMate": HORSES, "canParent": "ported",
+            "isMobControlled": RIDES, "getBreedOffspring": "engine", "setOffspringAttributes": HORSES,
+            "setOffspringAttribute": HORSES, "createOffspringAttribute": HORSES, "getEatAnim": "client", "getStandAnim": "client",
+            "getMouthAnim": "client", "onPlayerJump": RIDES, "canJump": RIDES, "handleStartJump": RIDES, "handleStopJump": RIDES,
+            "spawnTamingParticles": "client", "handleEntityEvent": "client", "positionRider": RIDES, "generateMaxHealth": HORSES,
+            "generateJumpStrength": HORSES, "generateSpeed": HORSES, "onClimbable": "elsewhere",
+            "getSlot": "left out: its inventory", "getControllingPassenger": RIDES, "getDismountLocationInDirection": RIDES,
+            "getDismountLocationForPassenger": RIDES, "randomizeAttributes": "engine", "finalizeSpawn": "ported",
+            "hasInventoryChanged": "left out: its inventory", "getAmbientStandInterval": HORSES,
+            "getPassengerAttachmentPoint": RIDES, "getInventoryColumns": "left out: its inventory",
+        },
+    },
+    "Camel": {
+        "class": ENTITY + "animal.camel.Camel",
+        "ambient": "entity.camel.ambient", "food": "#camel_food", "offspring": "camel", "baby": (0.95, 1.4, 1.38), "max_head_y": 30,
+        # (The size it has while it lies, young and grown: Game::camel_size answers with them.)
+        "sitting": {"BABY_SITTING_DIMENSIONS": "EntityDimensions.scalable(0.95f, 0.425f).withEyeHeight(0.41f)",
+                    "ADULT_SITTING_DIMENSIONS": "EntityDimensions.scalable(EntityTypes.CAMEL.getWidth(), "
+                                                "EntityTypes.CAMEL.getHeight() - 1.43f).withEyeHeight(0.845f)"},
+        "declares": {
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "createAttributes": "engine",
+            "defineSynchedData": "ported", "finalizeSpawn": "ported", "checkCamelSpawnRules": "elsewhere", "makeBrain": "ported",
+            "getBrain": "engine", "registerGoals": "ported", "getDefaultDimensions": "ported", "customServerAiStep": "ported",
+            "tick": "ported", "setupAnimationStates": "client", "updateWalkAnimation": "client", "travel": "ported",
+            "tickRidden": RIDES, "refuseToMove": "ported", "getRiddenSpeed": RIDES, "getRiddenRotation": RIDES,
+            "getRiddenInput": RIDES, "canJump": RIDES, "onPlayerJump": RIDES, "canSprint": RIDES, "executeRidersJump": RIDES,
+            "isDashing": RIDES, "setDashing": RIDES, "handleStartJump": RIDES, "getDashingSound": RIDES,
+            "getDashReadySound": RIDES, "handleStopJump": RIDES, "getJumpCooldown": RIDES, "getAmbientSound": "engine",
+            "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "playStepSound": "left out: footsteps",
+            "isFood": "engine", "mobInteract": "ported", "onElasticLeashPull": "left out: leashes",
+            "getQuadLeashOffsets": "left out: leashes", "canCamelChangePose": "ported", "handleEating": "ported",
+            "canPerformRearing": "ported", "canMate": "ported", "getBreedOffspring": "ported", "getEatingSound": "ported",
+            "actuallyHurt": "ported", "getPassengerAttachmentPoint": RIDES, "getAgeScale": "client",
+            "getBodyAnchorAnimationYOffset": RIDES, "getLeashOffset": "left out: leashes", "getMaxHeadYRot": "engine",
+            "canAddPassenger": RIDES, "isCamelSitting": "ported", "isCamelVisuallySitting": "client",
+            "isInPoseTransition": "ported", "isVisuallySittingDown": "client", "sitDown": "ported", "standUp": "ported",
+            "getStandUpSound": "ported", "getSitDownSound": "ported", "standUpInstantly": "ported",
+            "resetLastPoseChangeTick": "ported", "resetLastPoseChangeTickToFullStand": "ported", "getPoseTime": "ported",
+            # (onSyncedDataUpdated: "dashCooldown = dashCooldown == 0 ? 55 : dashCooldown" as DASH changes, on either side.)
+            "getEquipSound": "left out: saddles", "getSaddleSound": "left out: saddles", "onSyncedDataUpdated": RIDES,
+            "isTamed": "ported", "openCustomInventoryScreen": "left out: its inventory", "createBodyControl": "ported",
+        },
+    },
 }
 # The classes every mob's chain ends in: the engine's (server/mobs/mobs.cpp, src/ai, src/phys), not entered by class.
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
@@ -1282,7 +1365,12 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
             if method in methods and "this.getSoundSet()." not in first(method):
                 die(f"{where}.sounds: {entry['class']}.{method} reads {first(method)!r}, not its sound set")
     text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"]]), None, fields=True)
-    m = re.search(r"^    BABY_DIMENSIONS = (.*);$", text, re.M)
+    # (A camel's are by its pose: the young one's that stands is what a type's row has, and its sitting ones are entered
+    # beside it - the class's own code answers with them.)
+    m = re.search(r"^    BABY(?:_STANDING)?_DIMENSIONS = (.*);$", text, re.M)
+    sitting = dict(re.findall(r"^    (\w+_SITTING_DIMENSIONS) = (.*);$", text, re.M))
+    if sitting != entry.get("sitting", {}):
+        die(f"{where}.sitting: {entry['class']} has the sizes {sitting}")
     if "baby" in entry and entry["baby"][0] == "scale":
         # ("EntityTypes.ARMADILLO.getDimensions().scale(0.6f).withEyeHeight(0.21875f)": its type's, scaled - emit works them out.)
         _, scale, eye = entry["baby"]
@@ -1341,6 +1429,12 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
     for name, body in entry.get("lambdas", {}).items():
         if methods.get(name) != (body if isinstance(body, list) else [body]):
             die(f"{entry['class']}.{name} reads {methods.get(name)}, gen_mobs.PORTED_MOBS[{die_at}] has {body!r}")
+    # A class whose goals are left out - emit looks that no type that thinks has them.
+    if entry["declares"].get("registerGoals", "").startswith("left out"):
+        if entry.get("goals"):
+            die(f"gen_mobs.PORTED_MOBS[{die_at}]: its registerGoals is left out, and goals are entered")
+        _check_facts(version, die_at, entry, methods)
+        return []
     read = []
     kept: dict[str, tuple] = {}     # a goal the class keeps in a field: the field -> (its class, its arguments)
     classes: list[str] = []         # "new Class[1][0] = ZombifiedPiglin.class;": the array the next call is given
@@ -1964,8 +2058,10 @@ inline constexpr unsigned char kFloor[] = {
             facts.update({k: v for k, v in PORTED_MOBS[cls].items() if k in MOB_DEFAULTS})
         # Mob's constructor runs registerGoals once: the nearest class that declares it - or that declares what it
         # calls (a zombified piglin's addBehaviourGoals, in Zombie.registerGoals: _mob_rows read the two together).
-        goals = next((rows_by_class[c] for c in own
-                      if {"registerGoals", "addBehaviourGoals"} & set(PORTED_MOBS[c]["declares"])), [])
+        adds = next((c for c in own if {"registerGoals", "addBehaviourGoals"} & set(PORTED_MOBS[c]["declares"])), None)
+        if adds and PORTED_MOBS[adds]["declares"].get("registerGoals", "").startswith("left out"):
+            die(f"{t['name']} has the goals of {adds}.registerGoals, which are left out: enter them")
+        goals = rows_by_class[adds] if adds else []
         # ...and behind them, what its classes add and take away while it lives (the outermost class's first).
         late = [(sel, prio, cls, args, params) for c in reversed(own) for sel, prio, cls, args, params, _ in PORTED_MOBS[c].get("late", [])]
         if any(sel != "goal" for sel, *_ in late):

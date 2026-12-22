@@ -3245,6 +3245,9 @@ ENTITY_DATA_CLASSES = [
     # The mobs that think with a Brain.
     ("armadillo", "net.minecraft.world.entity.animal.armadillo.Armadillo", "ageable_mob"),
     ("zoglin", "net.minecraft.world.entity.monster.Zoglin", "mob"),
+    # A camel: what a horse shows of itself (tame, eating ...), whether it dashes, and since when it sits or stands.
+    ("abstract_horse", "net.minecraft.world.entity.animal.equine.AbstractHorse", "ageable_mob"),
+    ("camel", "net.minecraft.world.entity.animal.camel.Camel", "abstract_horse"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),

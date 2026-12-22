@@ -13,6 +13,10 @@
 // the way there, or stops it within two and a half blocks. Which ticks are even is the parity of the id,
 // which the recording carries.
 //
+// A camel has no goals: its Brain leads it (FollowTemptation, MoveToTargetSink) and turns its head (LookAtTargetSink), and
+// when those begin is drawn. The recording of one begins with a camel that stood - its speed nought - until it had its path
+// and looked at the player, and is given its speed.
+//
 // The file (little-endian; see `emit_walks` in the probe):
 //   "WALKVEC1"
 //   u32 scenarios, then per scenario
@@ -172,6 +176,7 @@ TEST(Steering, ReplaysTheWalksAVanillaServerRecorded) {
     ai::PathScratch path_scratch;
     ai::PathPool pool;
     usize ticks = 0, failed = 0, jumps = 0, turned = 0;
+    usize led_walks = 0, led_steps = 0;  // of what a Brain leads: how many, and the ticks in which one of them went on
     for (const Walk& walk : walks) {
         SCOPED_TRACE(walk.name);
         for (const BlockAtPos& b : walk.blocks) dim.set_block(b.x, b.y, b.z, state_of(b.block));
@@ -195,14 +200,27 @@ TEST(Steering, ReplaysTheWalksAVanillaServerRecorded) {
         mind.nav.can_float = true;  // (a FloatGoal: it has one)
         mind.steer.floats = true;
         bool tempted = false;  // TemptGoal runs
-        // The speed its TemptGoal is made with (<Mob>.registerGoals: a cow's 1.25, a pig's 1.2, a chicken's 1.0).
-        double speed_modifier = 0.0;
+        // The speed its TemptGoal is made with (<Mob>.registerGoals: a cow's 1.25, a pig's 1.2, a chicken's 1.0) - or, of
+        // a mob with a Brain, its FollowTemptation, and how near that brings a grown one.
+        double speed_modifier = 0.0, close_enough = 0.0;
+        const proto::gen::mobs::Mob* led = nullptr;  // (a mob that is led by its Brain)
         {
             namespace mobs = proto::gen::mobs;
             ASSERT_NE(mobs::kMobOf[type], mobs::kNoMob) << walk.mob;
             const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[type]];
             for (u32 r = mob.goals; r < static_cast<u32>(mob.goals) + mob.goal_count && speed_modifier == 0.0; ++r)
                 if (mobs::kRows[r].kind == mobs::kGoalTempt) speed_modifier = mobs::kRows[r].speed;
+            if (mob.brain != mobs::kNoBrain) {
+                const mobs::Brain& brain = mobs::kBrains[mob.brain];
+                for (u32 r = brain.rows; r < static_cast<u32>(brain.rows) + brain.row_count; ++r) {
+                    if (mobs::kBehaviorRows[r].kind != mobs::kBehaviorFollowTemptation) continue;
+                    speed_modifier = static_cast<double>(mobs::kBehaviorRows[r].f[0]);
+                    close_enough = static_cast<double>(mobs::kBehaviorRows[r].f[2]);
+                }
+                led = &mob;
+                b.on_ground = s0.on_ground;
+                mind.nav.can_walk_over_fences = type == entity_type::kCamel;  // (Camel's constructor)
+            }
             ASSERT_NE(speed_modifier, 0.0) << walk.mob;
         }
         const double eye = walk.lure[1] + static_cast<double>(1.62f);  // the player's getEyeY()
@@ -228,7 +246,24 @@ TEST(Steering, ReplaysTheWalksAVanillaServerRecorded) {
             self.malus = proto::gen::mobs::kMalus[proto::gen::mobs::kMalusRow[type]];
             self.who.somebody = true, self.who.bottom = m.pos[1];
             ai::NavEnv env{dim, path_scratch, pool, static_cast<i64>(t)};
-            if ((static_cast<i32>(t) + walk.id) % 2 == 0 || t <= 1) {
+            if (led) {
+                self.max_head_x = led->max_head_x, self.max_head_y = led->max_head_y;
+                if (t == 1) {
+                    // MoveToTargetSink.start, some ticks ago ("createPath(targetPos, 0)"): what its navigation made of the
+                    // path while it stood there is made of it in the first few, and is the same from then on.
+                    ai::nav_move_to(mind, self, env, walk.lure[0], walk.lure[1], walk.lure[2], 0, speed_modifier);
+                    for (u32 i = 0; i < 8; ++i) ai::nav_tick(mind, self, env);
+                }
+                // Mob.serverAiStep: the navigation, then the brain (customServerAiStep), then the controls. In one tick of the
+                // brain ("getRunningBehaviors": by priority) FollowTemptation takes the walk target away within so many blocks,
+                // and MoveToTargetSink, which comes behind it, finds none and stops the navigation - which has said where to go
+                // in this tick already: the controls take that step yet, and it is the last.
+                ai::nav_tick(mind, self, env);
+                const double dx = self.x - walk.lure[0], dy = self.y - walk.lure[1], dz = self.z - walk.lure[2];
+                if (dx * dx + dy * dy + dz * dz < close_enough * close_enough) ai::nav_stop(mind.nav, pool);
+                ai::set_look_at(mind, walk.lure[0], eye, walk.lure[2], static_cast<float>(led->head_rot_speed),
+                                static_cast<float>(led->max_head_x));
+            } else if ((static_cast<i32>(t) + walk.id) % 2 == 0 || t <= 1) {
                 // GoalSelector.tick with TemptGoal alone: it starts as it sees the player, and ticks from then on.
                 tempted = true;
                 ai::set_look_at(mind, walk.lure[0], eye, walk.lure[2], static_cast<float>(self.max_head_y + 20),
@@ -239,8 +274,8 @@ TEST(Steering, ReplaysTheWalksAVanillaServerRecorded) {
                 else
                     ai::nav_move_to_entity(mind, self, env, lure_block, 1, speed_modifier);
             }
-            ASSERT_TRUE(tempted);
-            ai::nav_tick(mind, self, env);
+            ASSERT_TRUE(tempted || led);
+            if (!led) ai::nav_tick(mind, self, env);
             ai::move_control(mind, self, dim);
             ai::look_control(mind, self);
             ai::jump_control(mind);
@@ -257,6 +292,7 @@ TEST(Steering, ReplaysTheWalksAVanillaServerRecorded) {
 
             const State& want = walk.states[t];
             ++ticks;
+            led_steps += led && (m.pos[0] != xo || m.pos[2] != zo);
             for (u32 a = 0; a < 3 && diff.empty(); ++a) {
                 if (!same_double(m.pos[a], want.pos[a])) {
                     std::snprintf(text, sizeof text, "tick %u: pos[%u] is %.17g, vanilla %.17g", t, a, m.pos[a], want.pos[a]);
@@ -280,6 +316,12 @@ TEST(Steering, ReplaysTheWalksAVanillaServerRecorded) {
             ++failed;
             ADD_FAILURE() << walk.name << ": " << diff;
         }
+        if (led) {  // (it came to where FollowTemptation lets it go: a recording of one that held still replays as well)
+            ++led_walks;
+            const State& last = walk.states.back();
+            EXPECT_LT(std::hypot(last.pos[0] - walk.lure[0], last.pos[2] - walk.lure[2]), close_enough);
+            EXPECT_GT(std::hypot(last.pos[0] - s0.pos[0], last.pos[2] - s0.pos[2]), 3.0);
+        }
         ai::nav_stop(mind.nav, pool);
         for (const BlockAtPos& b2 : walk.blocks) dim.set_block(b2.x, b2.y, b2.z, flat_at(b2.y));
         dim.update_light();
@@ -290,4 +332,11 @@ TEST(Steering, ReplaysTheWalksAVanillaServerRecorded) {
     EXPECT_GT(ticks, 1500u);
     EXPECT_GE(jumps, 5u);
     EXPECT_GT(turned, 30u);
+    // ...and of what a Brain leads, once any of it is recorded: the probe has six walks of a camel, each of fifty steps or more
+    // (nine blocks less three and a half, at a ninth of one a tick).
+    std::printf("            %zu walks of a mob its Brain leads, %zu steps\n", led_walks, led_steps);
+    if (led_walks != 0) {
+        EXPECT_GE(led_walks, 6u);
+        EXPECT_GE(led_steps, 45 * led_walks);
+    }
 }

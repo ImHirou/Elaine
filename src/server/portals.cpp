@@ -57,6 +57,16 @@ u64 chunk_key(i32 cx, i32 cz) { return (static_cast<u64>(static_cast<u32>(cx)) <
 i32 chunk_x(u64 key) { return static_cast<i32>(static_cast<u32>(key >> 32)); }
 i32 chunk_z(u64 key) { return static_cast<i32>(static_cast<u32>(key)); }
 
+// A game time by a clock that is `ahead` of the one it was read off: as long ago as it was, or as long yet. No earlier than
+// `first`; and one that is too far off for a long - a tag may say any - is as far off as a long says.
+constexpr i64 rebased(i64 at, i64 ahead, i64 first) {
+    i64 now = 0;
+    if (__builtin_add_overflow(at, ahead, &now)) return ahead > 0 ? INT64_MAX : first;
+    return std::max(now, first);
+}
+static_assert(rebased(5000, -4100, 0) == 900 && rebased(5000, 4100, 0) == 9100 && rebased(3000, -4100, 1) == 1);
+static_assert(rebased(INT64_MAX, 1, 0) == INT64_MAX && rebased(INT64_MIN, -1, 1) == 1);
+
 }  // namespace
 
 // ---------------------------------------------------------------------------- leaving
@@ -80,6 +90,7 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     cross_scratch_.clear();
     write_entity(slot, cross_scratch_);
     one.record.assign(cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
+    one.time = time_;
     remove_entity(slot);
     return true;
 }
@@ -367,6 +378,21 @@ Game::Coming Game::coming(const Arrival& a, bool player, const Player::Respawn* 
     return who;
 }
 
+// The game times in what a record says of its entity, moved to this game's clock, which is `ahead` of the one of the game
+// that wrote it. Every dimension counts its own, where vanilla's levels read one number; what such a time means is how
+// long ago, or how long yet - as of a player (rebase, server/travel.cpp). (What is counted down stands as it stood. What a
+// Brain keeps is flags and counts: a memory that is a time would be moved here.)
+void Game::rebase(EntityTag& tag, i64 ahead) {
+    // Camel's "LastPoseTick": since when it stands or - below nought - lies. Nought is one that has stood since the world
+    // began, and it has here too; one that has lain for longer than this game has run lies since its first tick.
+    if (const i64 last = tag.cold.last_pose_tick; last > 0)
+        tag.cold.last_pose_tick = rebased(last, ahead, 0);
+    else if (last < 0)
+        tag.cold.last_pose_tick = -rebased(last == INT64_MIN ? INT64_MAX : -last, ahead, 1);
+    // NeutralMob's "anger_end_time": an anger that is over stays over. (0 and -1 are no time: it is angry at nobody.)
+    if (tag.anger_end > 0) tag.anger_end = rebased(tag.anger_end, ahead, 0);
+}
+
 // Those that came are made entities of this world, each where its arrival says - when that is known.
 // `at_once`: the server stops, and what waits is placed now.
 void Game::place_crossers(bool at_once) {
@@ -402,7 +428,9 @@ void Game::place_crossers(bool at_once) {
         }
         Reader r(c.one.record.data(), c.one.record.size());
         u32 slot = kNone;
-        if (!read_entity(r, c.version, at.as_saved ? nullptr : &at, slot)) {
+        // (What a bounce brings back is of this game's own clock: it never left.)
+        const i64 ahead = c.one.arrival.kind == Arrival::kBounce ? 0 : static_cast<i64>(time_ - c.one.time);
+        if (!read_entity(r, c.version, at.as_saved ? nullptr : &at, slot, ahead)) {
             LOG_ERROR("an entity came from another dimension and the world is full: lost");
             continue;
         }

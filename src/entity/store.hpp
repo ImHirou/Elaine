@@ -169,6 +169,15 @@ inline constexpr u16 kAggressive = 1, kBabyZombie = 2, kBreaksDoors = 4, kPowere
                      kClimbing = 64, kConverting = 128, kSheared = 256, kCreepy = 512, kStaredAt = 1024, kCharged = 2048,
                      kStanding = 4096, kPlayerCreated = 8192;
 }  // namespace cold
+// Cold::horse, as AbstractHorse.DATA_ID_FLAGS has it: tamed, bred by a player, grazing, on its hind legs, its mouth open.
+namespace horse {
+inline constexpr u8 kTame = 2, kBred = 8, kEating = 16, kStanding = 32, kOpenMouth = 64;
+}
+// A camel, and a camel husk (CamelHusk extends Camel): the horses that are here - what Cold::horse is written for, and
+// Cold::last_pose_tick.
+constexpr bool is_camel(u32 type) {
+    return type == proto::gen::entity_type::kCamel || type == proto::gen::entity_type::kCamelHusk;
+}
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
 inline constexpr i32 kFullAir = INT32_MIN;
 inline constexpr u64 kNotGrowing = ~0ull;            // Cold::grows_at of what does not age
@@ -204,7 +213,10 @@ struct Cold {
     // A shulker's: Shulker.DATA_ATTACH_FACE_ID, a Direction (down, as it is made) - and its colour is `variant`,
     // a DyeColor and one (DATA_COLOR_ID; 0: none, which the wire has as 16).
     u8 attach = 0;
-    u32 carried = 0;  // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
+    u8 horse = 0;            // AbstractHorse.DATA_ID_FLAGS: horse::k* (set_horse_flag)
+    i32 temper = 0;          // AbstractHorse.temper: kept, and read by nothing of a camel's
+    i64 last_pose_tick = 0;  // Camel.LAST_POSE_CHANGE_TICK: when it stood up, or - below nought - lay down (set_last_pose_tick)
+    u32 carried = 0;         // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     u64 sleeping_pos = 0;    // LivingEntity.SLEEPING_POS_ID as the wire packs a BlockPos, while cold::kSleeping says there is one
@@ -428,6 +440,26 @@ class Store {
         if (state(ei) == state_now) return;
         make_cold(ei).state = state_now;
         dirty[ei] |= 1u << data;
+    }
+    // AbstractHorse.getFlag / setFlag, of DATA_ID_FLAGS: one of horse::k*. (Asked of several: any of them.)
+    bool horse_flag(u32 ei, u8 of) const {
+        const Cold* c = cold(ei);
+        return c && (c->horse & of) != 0;
+    }
+    void set_horse_flag(u32 ei, u8 of, bool on) {
+        if (horse_flag(ei, of) == on) return;
+        make_cold(ei).horse ^= of;
+        dirty[ei] |= 1u << proto::gen::entity_data::abstract_horse::kIdFlags;
+    }
+    // The game time a camel's pose changed at, below nought while it lies (Camel.resetLastPoseChangeTick).
+    i64 last_pose_tick(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c ? c->last_pose_tick : 0;
+    }
+    void set_last_pose_tick(u32 ei, i64 tick) {
+        if (last_pose_tick(ei) == tick) return;
+        make_cold(ei).last_pose_tick = tick;
+        dirty[ei] |= 1u << proto::gen::entity_data::camel::kLastPoseChangeTick;
     }
     // The face of a block a shulker sits on (Shulker.getAttachFace / setAttachFace): a Direction.
     u32 attach(u32 ei) const {

@@ -278,6 +278,14 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             if (((real ? static_cast<i64>(floor_int(t.as_double())) : t.as_long()) & 255) != 0) c.monster |= cold::kPlayerCreated;
         }
         read_anger(tag, out);
+    } else if (entity::is_camel(type)) {
+        // AbstractHorse.readAdditionalSaveData: "setEating(getBooleanOr("EatingHaystack", false))", "Bred", "Temper",
+        // "Tame" (its "Owner" is nobody's: left out); then Camel's: "LastPoseTick" (getLongOr(.., 0)).
+        c.horse = static_cast<u8>((bool_or(tag, "EatingHaystack", false) ? entity::horse::kEating : 0) |
+                                  (bool_or(tag, "Bred", false) ? entity::horse::kBred : 0) |
+                                  (bool_or(tag, "Tame", false) ? entity::horse::kTame : 0));
+        c.temper = number(tag, "Temper", 0);
+        if (const nbt::Tag at = tag.get("LastPoseTick"); at.numeric()) c.last_pose_tick = at.as_long();
     }
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
     // makeBrain(packed))" - of a kind that thinks with one.
@@ -441,6 +449,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
                    c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f || c.power != 0.1 ||
+                   c.horse || c.temper || c.last_pose_tick ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance);
     return true;
@@ -546,6 +555,13 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         ents_.dirty[row] |= 1u << proto::gen::entity_data::snow_golem::kPumpkin;
     if (ents_.type[row] == entity_type::kIronGolem && (c.monster & cold::kPlayerCreated))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::iron_golem::kFlags;
+    if (entity::is_camel(ents_.type[row])) {
+        if (c.horse) ents_.dirty[row] |= 1u << proto::gen::entity_data::abstract_horse::kIdFlags;
+        if (c.last_pose_tick) ents_.dirty[row] |= 1u << proto::gen::entity_data::camel::kLastPoseChangeTick;
+        // Camel.readAdditionalSaveData: "if (lastPoseTick < 0L) setPose(Pose.SITTING)" - its first tick is still before it,
+        // and it is moved nowhere for the size of that.
+        if (c.last_pose_tick < 0) ents_.set_pose(row, proto::gen::pose::kSitting);
+    }
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
     if (worn) {
@@ -642,6 +658,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_polar_bear_tag(row, w, false);
     write_iron_golem_tag(row, w, false);
     write_raider_tag(row, w, false);
+    write_camel_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);

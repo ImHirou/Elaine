@@ -322,8 +322,10 @@ void Behaviors::panic_stop(T& t, const Row&, void*) { ai::erase_memory(*t.brain,
 
 // ---------------------------------------------------------------------------- AnimalMakeLove
 
-// Animal.canMate(partner): another of its class, both in love.
+// Animal.canMate(partner): another of its class, both in love - and of a camel both fit to be parents (Camel.canMate,
+// AbstractHorse.canParent): neither may have lost any of its health.
 bool Behaviors::can_mate(T& t, u32 partner) {
+    if (UNLIKELY(t.type.classes & mobs::kClassAbstractHorse) && !(t.g.can_parent(t.row) && t.g.can_parent(partner))) return false;
     return partner != t.row && t.g.ents_.type[partner] == t.mind.type && t.g.in_love(t.row) && t.g.in_love(partner);
 }
 // findValidBreedPartner: the nearest it sees of the partner's type that it can mate with and that does not panic.
@@ -492,6 +494,11 @@ const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds] = {
     {Behaviors::ball_up_can_start, Behaviors::ball_up_start, Behaviors::ball_up_can_still_use, Behaviors::ball_up_tick,
      Behaviors::ball_up_stop, sizeof(BallUpState)},
     /* kBehaviorArmadilloRollOut */ {Behaviors::roll_out_trigger, nullptr, nullptr, nullptr, nullptr, 0},
+    /* kBehaviorCamelPanic */
+    {Behaviors::panic_can_start, Behaviors::camel_panic_start, Behaviors::panic_can_still_use, Behaviors::panic_tick,
+     Behaviors::panic_stop, 0},
+    /* kBehaviorRandomSitting */
+    {Behaviors::random_sitting_can_start, Behaviors::random_sitting_start, nullptr, nullptr, nullptr, 0},
 };
 static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 && mobs::kBehaviorMoveToTargetSink == 2 &&
               mobs::kBehaviorCountDownCooldownTicks == 3 && mobs::kBehaviorSetEntityLookTargetSometimes == 4 &&
@@ -502,6 +509,7 @@ static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 &
               mobs::kBehaviorSetWalkTargetFromAttackTargetIfTargetOutOfReach == 15 && mobs::kBehaviorMeleeAttack == 16 &&
               mobs::kBehaviorStopAttackingIfTargetInvalid == 17 && mobs::kBehaviorArmadilloPanic == 18 &&
               mobs::kBehaviorArmadilloMoveToTargetSink == 19 && mobs::kBehaviorArmadilloBallUp == 20 &&
-              mobs::kBehaviorArmadilloRollOut == 21 && mobs::kBehaviorKinds == 22);
+              mobs::kBehaviorArmadilloRollOut == 21 && mobs::kBehaviorKinds >= 22);
+static_assert(mobs::kBehaviorCamelPanic == 22 && mobs::kBehaviorRandomSitting == 23);
 
 }  // namespace server
