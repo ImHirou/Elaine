@@ -3581,7 +3581,7 @@ def a_bundle_takes_and_gives_in_a_menu(srv: Server):
     sixteenth for a pearl, nothing of a shulker box -, the right button takes the topmost out: into an empty slot, onto an empty
     cursor. Each such click has the player's own grid say its result again. Whoever is near hears it, but for who did it; a client
     that has foreseen it is told no more. What the wheel has picked (bundle_item_selected) comes out before the topmost does; one
-    there is not, a slot there is not and any number at all are passed over."""
+    there is not and a slot there is not are passed over, and a number below -1 is no packet."""
     c, b = srv.client(), srv.client()
     join(c, "Alice")
     join(b, "Bob")
@@ -3646,8 +3646,7 @@ def a_bundle_takes_and_gives_in_a_menu(srv: Server):
     give_stack(c, 9, "kBundle", bundle_wire(*three))
     settle(c, b)
     takes(("kStone", 3))
-    for which, want in (((2,), 2), ((1,), 1), ((1, 1), 0), ((2, 0), 0), ((2, 1), 1), ((1, -1), 0), ((1, 3), 0), ((1, 2 ** 31 - 1), 0),
-                        ((1, -2 ** 31), 0)):
+    for which, want in (((2,), 2), ((1,), 1), ((1, 1), 0), ((2, 0), 0), ((2, 1), 1), ((1, -1), 0), ((1, 3), 0), ((1, 2 ** 31 - 1), 0)):
         picks(9, *which)
         takes(three[want])
     # No slot of the menu's, and one with no bundle in it: nothing, and the connection stands.
@@ -3660,6 +3659,15 @@ def a_bundle_takes_and_gives_in_a_menu(srv: Server):
     settle(c, b)
     assert c.menu_log[mark:] == [("container_set_slot", 9, None), ("container_set_slot", 39, bundle(*three))], c.menu_log[mark:]
     does(39, 1, GRID, ("container_set_slot", 39, bundle(three[0], three[2])), ("set_cursor_item", plain("kDirt", 2)), heard=OUT)
+    # "Invalid selectedItemIndex": below nought there is -1, and any other does not decode.
+    for i, wrong in enumerate((-2, -2 ** 31)):
+        d = srv.client()
+        join(d, f"Dora{i}")
+        d.send("player_loaded")
+        d.send("bundle_item_selected", varint(9) + varint(wrong & 0xFFFFFFFF))
+        while (got := d.recv()[0]) != "disconnect":
+            assert got != "keep_alive", wrong
+        d.close()
 
 
 @test()

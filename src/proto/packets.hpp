@@ -2039,13 +2039,15 @@ struct ContainerButtonClick {
 };
 
 // ServerboundSelectBundleItemPacket: the slot of the open menu a bundle is in, and which of its stacks the wheel has picked
-// (-1: none) - two VarInts, each any int.
+// (-1: none) - two VarInts, the first any int. "if (this.selectedItemIndex < 0 && this.selectedItemIndex != -1) throw new
+// IllegalArgumentException(...)": another below nought does not decode.
 struct BundleItemSelected {
     i32 slot, index;
     static BundleItemSelected decode(Reader& r) {
         BundleItemSelected p;
         p.slot = static_cast<i32>(r.varint());
         p.index = static_cast<i32>(r.varint());
+        if (p.index < -1) r.ok = false;
         return p;
     }
 };
