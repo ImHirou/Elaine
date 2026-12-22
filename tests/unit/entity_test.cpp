@@ -1388,7 +1388,7 @@ item::ItemStack heavy(u32 item_id, u32 floats = 250000) {
     Reader r(buf.data(), static_cast<usize>(p - buf.data()));
     item::ItemStack s;
     EXPECT_EQ(item::read_untrusted(r, s), item::Verdict::kOk);
-    EXPECT_GE(item::heavy_bytes(s), 4 * floats);
+    EXPECT_GE(item::patch_bytes(s), 4 * floats);
     return s;
 }
 
