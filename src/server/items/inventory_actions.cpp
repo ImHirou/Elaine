@@ -260,17 +260,22 @@ void Game::on_container_close(u32 pi) { close_menu(pi, false); }
 
 // handlePlayerAction DROP_ITEM / DROP_ALL_ITEMS -> ServerPlayer.drop(all): the Q key.
 void Game::on_drop_key(u32 pi, bool all) {
-    if (players_[pi].use.remaining > 0) stop_using(pi);  // ServerPlayer.drop(all): "if (!useItem.isEmpty()) stopUsingItem()"
-    drop(pi, players_[pi].menu.take_from_hand(all), true, true);
+    // ServerPlayer.drop(all): "removed = inventory.removeFromSelected(all); ...; if (useItem.isEmpty()) stopUsingItem()" - when
+    // the last of what it uses is thrown; of what is left of it, and of what the other hand uses, it goes on.
+    Player& p = players_[pi];
+    ItemStack thrown = p.menu.take_from_hand(all);
+    if (p.use.remaining > 0 && p.use.hand == 0 && p.menu.inv.selected_item().empty()) stop_using(pi, true);
+    drop(pi, std::move(thrown), true, true);
     dirty_[pi] |= kEquipDirty;
 }
 
 // handlePlayerAction SWAP_ITEM_WITH_OFFHAND: the F key. The client waits to be told.
 void Game::on_swap_hands(u32 pi) {
+    // "player.stopUsingItem()", whatever it was doing. (Vanilla's comes behind the swap, and asks the stack itself.)
+    stop_using(pi);
     players_[pi].menu.swap_hands(menu_ctx(pi));
     apply_effects(pi);
     touch_inventory(pi);
-    stop_using(pi);  // "player.stopUsingItem()", whatever it was doing
 }
 
 // ---------------------------------------------------------------------------- per tick

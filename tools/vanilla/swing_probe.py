@@ -776,7 +776,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B is given food", lambda: (b.give(36, "kApple", 3),
                                      b.give(37, "kSuspiciousStew", 1, {"kSuspiciousStewEffects": varint(1) + varint(mc.EFFECT["kNightVision"]) + varint(100)}),
                                      b.give(38, "kHoneyBottle", 2),
-                                     b.give(39, "kGoldenApple", 3), b.give(40, "kMilkBucket"), b.give(41, "kChorusFruit", 2),
+                                     b.give(39, "kGoldenApple", 5), b.give(40, "kMilkBucket"), b.give(41, "kChorusFruit", 2),
                                      b.give(42, "kEnchantedGoldenApple"), b.give(43, "kPotion", 1, potion(SWIFTNESS, (("kJumpBoost", 1, 200),))),
                                      b.give(44, "kOminousBottle", 1, {"kOminousBottleAmplifier": varint(2)}),
                                      b.give(45, None), b.select(0)))
@@ -832,6 +832,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("the console heals B again", lambda: lock.console(f"effect give {name_b} instant_health 1 5"), ticks=6)
     step("another slot ends it", {0: lambda: (b.select(3), b.use()), 10: lambda: b.select(0)}, ticks=45)
     step("letting go ends it", {0: lambda: (b.select(3), b.use()), 10: lambda: b.action(RELEASE_USE)}, ticks=45)
+    step("throwing one of four away does not: another is eaten",
+         {0: lambda: (b.select(3), b.use()), 10: lambda: b.action(DROP_ONE), 40: unseen, 44: lambda: lock.console("kill @e[type=minecraft:item]")}, ticks=50)
     step("the other hand ends it", {0: b.use, 10: lambda: b.action(SWAP_HANDS)}, ticks=45)
     step("eaten with the off hand", {0: lambda: b.use(1), 40: unseen}, ticks=46)
     step("an adventurer eats too", {0: lambda: lock.console(f"gamemode adventure {name_b}"), 3: lambda: b.use(1), 44: unseen}, ticks=50)

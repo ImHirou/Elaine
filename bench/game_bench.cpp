@@ -150,7 +150,10 @@ void game_benchmarks() {
         i32 at = 0;
         const auto thousand = [&](const server::Listeners& l) {
             u32 found = 0;
-            for (i32 i = 0; i < 1000; ++i) found += step(l, (at + i) & 63, 64, (i * 7) & 63);
+            for (i32 i = 0; i < 1000; ++i) {
+                asm volatile("" : : "r"(&l) : "memory");  // (each asks anew whether anybody listens, as each step of a game does)
+                found += step(l, (at + i) & 63, 64, (i * 7) & 63);
+            }
             at = (at + 1) & 63;
             g_sink = found;
         };

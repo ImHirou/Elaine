@@ -123,12 +123,12 @@ void Game::use_vibration(u32 row, const ItemStack& stack, u32 event) {
 void Game::stop_using(u32 pi, bool spent) {
     Player& p = players_[pi];
     // "if (wasUsingItem) useItem.causeUseVibration(this, ITEM_INTERACT_FINISH)" - of the stack as it is by now, wherever that
-    // is: the last of it that was eaten has no components, and is not heard. (Where the hand holds another it is asked of its
-    // item.)
+    // is: the last of it that was eaten, thrown away or taken out of the hand has no components, and is not heard. (Where the
+    // hand holds another it is asked of its item: that one was put in its place, whole.)
     if (UNLIKELY(listeners_.any()) && (ents_.living_flags[pi] & kUsingItem) && !spent && p.use.item != 0) {
         const ItemStack& stack = p.use.hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
-        const ItemStack was = !stack.empty() && stack.item() == p.use.item ? stack : ItemStack(p.use.item, 1);
-        use_vibration(pi, was, events::kItemInteractFinish);
+        if (!stack.empty())
+            use_vibration(pi, stack.item() == p.use.item ? stack : ItemStack(p.use.item, 1), events::kItemInteractFinish);
     }
     p.use = {};
     players_[pi].stabbed.clear();  // "recentKineticEnemies = null"

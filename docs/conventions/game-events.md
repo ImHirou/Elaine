@@ -57,8 +57,11 @@ no EMERGING pose, and as long as it does nobody about is warned again.
 ## Held to vanilla by
 
 - `compare.py block_probe -k sculk`: `sculk_sensors` (phases tick by tick, wool, range, two in a tick, water, what stands on
-  one, amethyst, the calibrated one's inputs), `sculk_events` (what each of forty things done beside a sensor tells),
+  one, amethyst, the calibrated one's inputs), `sculk_events` (what each of some forty things done beside a sensor tells),
   `sculk_shriekers` (four warnings and the warden), and `sculk` (the catalyst).
+  Its steps with `heard=True` take each tick with a loop of a standing game behind it: what a block entity changed is shown a
+  loop later. Whom a *player's own* tick makes heard (a step in the water, a bite) is counted in loops, not in ticks: keep the
+  bots out of it, or let it be over within a step's action.
 - **How to see events**: the debug subscription `game_events`. An operator who asks for it (`mc.debug_subscription_request("kGameEvents")`)
   is told of every event that somebody was near enough to hear, by either server: put a sensor down, do the thing, and diff
   (a step with `heard=True`). New events are compared that way before they are called done.

@@ -637,19 +637,20 @@ def what_an_ancient_city_is_guarded_by_hears(srv):
     srv.console("tick freeze")
     srv.wait_log("The game is frozen")
     c = srv.client()
-    join(c, "Alice", view=3)
+    join(c, "Alice", view=2)
     c.send("player_loaded")
-    taken_to(srv, c, "Alice", -696, -30, -1140, 3)      # (`/locate structure ancient_city`: -656, -1120)
+    taken_to(srv, c, "Alice", -704, -30, -1144, 2)      # (`/locate structure ancient_city`: -656, -1120)
     B = mc.BLOCK
     sensors = blocks_in(c.chunks, B["kSculkSensor"] - 1, 96)
     calls = blocks_in(c.chunks, B["kSculkShrieker"] - 7, 4)
     assert sensors and calls, (sensors, calls)
     assert block_data(srv, calls[0], "warning_level") == "0"
-    at = sx, sy, sz = min(sensors, key=lambda pos: math.dist(pos, (-696, -30, -1140)))      # (the chunks about it must tick)
+    at = sx, sy, sz = min(sensors, key=lambda pos: math.dist(pos, (-704, -30, -1144)))      # (the chunks about it must tick)
     assert block_data(srv, at, "last_vibration_frequency") == "0"
     srv.console(f"setblock {sx} {sy + 1} {sz} glass")
     srv.console(f"setblock {sx} {sy + 1} {sz} air destroy")
     srv.console("tick step 2")
+    srv.wait_log("Stepping 2 tick(s)")      # (its console is read when it is read)
     collect(c, ticks=6)
     assert block_data(srv, at, "last_vibration_frequency") == "12"
 
@@ -15237,7 +15238,7 @@ def a_player_eats(srv: Server):
     to the others - the hand state, the munching - and after its thirty-two ticks eaten: entity
     event 9 to the eater, the last bite and the burp to everyone, the food to its FoodData, one off
     the stack - unless it is a creative player's - and what is left of it (a bowl) in its place.
-    Another slot, the Q key, the F key and letting go end it; chorus fruit takes its eater elsewhere
+    Another slot, the F key, letting go and throwing the last away end it; chorus fruit takes its eater elsewhere
     and may not be eaten again at once. Compared with a vanilla server by tools/vanilla/swing_probe.py
     (section eat)."""
     a, b, ida, idb = hurt_start(srv)
@@ -15325,7 +15326,8 @@ def a_player_eats(srv: Server):
     assert b.slots[HOTBAR + 1] == plain("kBowl"), b.slots[HOTBAR + 1]
     # (Its client is told nothing: the food is what it was, and there was saturation before.)
     assert said_one(a, "data get entity Bob foodSaturationLevel")["with"][1]["extra"][0]["text"] == "9.6"
-    # ---- another slot ends it, and so do the Q key, the F key and letting go
+    # ---- another slot ends it, and so do letting go and the F key; and the Q key where it throws the last away - of two it takes
+    # one, and he eats the other (ServerPlayer.drop: "if (useItem.isEmpty()) stopUsingItem()", behind the throw)
     b.send("set_carried_item", struct.pack(">h", 2))
     begin()
     b.send("set_carried_item", struct.pack(">h", 0))
@@ -15333,18 +15335,21 @@ def a_player_eats(srv: Server):
     settle(a, b, ticks=40)
     assert using() == 0 and finished() == 2 and server_menu(b)[HOTBAR + 2] == plain("kGoldenApple", 2)
     b.send("set_carried_item", struct.pack(">h", 2))
-    for stop in (varint(6), varint(5), varint(7)):               # RELEASE_USE_ITEM, DROP_ITEM, SWAP_ITEM_WITH_OFFHAND
-        begin(1 if server_menu(b)[HOTBAR + 2] is None else 0)
+    RELEASE, THROW, SWAP = varint(6), varint(5), varint(7)       # RELEASE_USE_ITEM, DROP_ITEM, SWAP_ITEM_WITH_OFFHAND
+    for stop, eaten in ((RELEASE, 2), (THROW, 3), (THROW, 3), (SWAP, 3)):
+        if server_menu(b)[HOTBAR + 2] is None:
+            said_one(a, "give Bob golden_apple")
+        begin()
         b.send("player_action", stop + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
         pace(TICK_RATE)
         settle(a, b, ticks=40)
-        assert not using() & 1 and finished() == 2
-    # (One was thrown away, the other is in the off hand now: eaten from there, the flags name that hand.)
+        assert not using() & 1 and finished() == eaten, (stop, using(), finished())
+    # (The last is in the off hand now: eaten from there, the flags name that hand.)
     assert server_menu(b)[45] == plain("kGoldenApple", 1)
     begin(1)
     assert using() == 3
     pace(TICK_RATE)
-    until(lambda: finished() == 3, ticks=60)
+    until(lambda: finished() == 4, ticks=60)
     settle(a, b)
     assert server_menu(b)[45] is None and using() == 2, "the hand it used stays the one the flags name"
     # ---- chorus fruit: somewhere else within eight blocks, and not again for a second (which is one, at this pace)
@@ -15359,10 +15364,10 @@ def a_player_eats(srv: Server):
             if name == "pong_response":
                 break
             seen.append((name, r))
-        if finished() == 4:
+        if finished() == 5:
             break
     moved = [r for name, r in seen if name == "player_position"]
-    assert len(moved) == 1 and finished() == 4, [name for name, _r in seen]
+    assert len(moved) == 1 and finished() == 5, [name for name, _r in seen]
     # He ate it in a tick of his own, which ends with him where it began (tickPlayer: absSnapTo(firstGoodX, ...)): there he is
     # seen until he has answered, and then where the fruit has taken him.
     settle(a, b, ticks=3)
@@ -15390,7 +15395,7 @@ def a_player_eats(srv: Server):
     b.send("set_carried_item", struct.pack(">h", 0))
     settle(a, b)
     eat()
-    until(lambda: finished() == 5, ticks=60)
+    until(lambda: finished() == 6, ticks=60)
     settle(a, b)
     assert server_menu(b)[HOTBAR] == plain("kApple", 2)
 
@@ -22973,25 +22978,37 @@ def what_a_player_does_is_told_to_who_listens(srv: Server):
     assert told() == [("BlockDestroy", at)]
     # What is worn, used and thrown is told of where she stands.
     feet = tuple(math.floor(v) for v in SPAWN)
+
+    def let_go(action: int = 6) -> None:        # RELEASE_USE_ITEM
+        a.send("player_action", mc.varint(action) + mc.pack_block_pos(0, 0, 0) + b"\x00" + mc.varint(0))
+        collect(a)
     hold(0, "kIronHelmet", 1)
     use()
     assert told() == [("Equip", feet)]
     hold(0, "kShield", 1)
     use()
-    a.send("player_action", mc.varint(5) + mc.pack_block_pos(0, 0, 0) + b"\x00" + mc.varint(0))
-    collect(a)
+    let_go()
     assert told() == [("ItemInteractStart", feet), ("ItemInteractFinish", feet)]
+    use()
+    let_go(7)               # SWAP_ITEM_WITH_OFFHAND: it is let down whole, in the other hand by now
+    assert told() == [("ItemInteractStart", feet), ("ItemInteractFinish", feet)]
+    hold(0, "kShield", 1)
+    use()
+    let_go(5)               # DROP_ITEM: of the last of it nothing is left that could be heard
+    assert told() == [("ItemInteractStart", feet)]
+    step_game(a, 20), told()                    # (it has landed)
     hold(0, "kIronSpear", 1)
     use()
-    a.send("player_action", mc.varint(5) + mc.pack_block_pos(0, 0, 0) + b"\x00" + mc.varint(0))
-    collect(a)
+    let_go()
     said = told()
     assert said == [], f"a spear is held out unheard (its use_effects): {said}"
     put((8, -59, 10), "stone")
     hold(0, "kSnowball", 16)
     use()
     step_game(a, 4)
-    assert [e for e in told() if e[0].startswith("Projectile")] == [("ProjectileShoot", (8, -59, 9)), ("ProjectileLand", (8, -59, 10))]
+    said = [e for e in told() if e[0].startswith("Projectile")]
+    # (Shot from where it is after its first move: a block and a half on, give or take the spread of a throw.)
+    assert [e[0] for e in said] == ["ProjectileShoot", "ProjectileLand"] and said[1][1] == (8, -59, 10), said
 
 
 @test(gamemode="survival")

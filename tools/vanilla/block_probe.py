@@ -2640,9 +2640,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
             z = 2 if back == "north" else 4
             for signal in (12, 13):
                 step(f"{signal} from the {back} of one that looks away from it: a block that breaks", ticks=40, heard=True,
-                     action=lambda: (setblock(at(0, 1, z), "minecraft:air"), setblock(at(0, 1, 3), "minecraft:air"), lock.sync(),
-                                     setblock(at(0, 1, 3), f"minecraft:calibrated_sculk_sensor[facing={'south' if back == 'north' else 'north'}]"),
-                                     setblock(at(0, 1, z), f"minecraft:comparator[facing={back},powered=true]{{OutputSignal:{signal}}}"),
+                     # (One after another: in which order several of one tick are told is a hash set's.)
+                     action=lambda: (setblock(at(0, 1, z), "minecraft:air"), lock.sync(), setblock(at(0, 1, 3), "minecraft:air"), lock.sync(),
+                                     setblock(at(0, 1, 3), f"minecraft:calibrated_sculk_sensor[facing={'south' if back == 'north' else 'north'}]"), lock.sync(),
+                                     setblock(at(0, 1, z), f"minecraft:comparator[facing={back},powered=true]{{OutputSignal:{signal}}}"), lock.sync(),
                                      setblock(at(3, 1, 3), "minecraft:glass"), lock.sync(), smash(at(3, 1, 3))))
         clear(at)
         deafen()
@@ -2675,10 +2676,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                                  *(against(at(1, 1, 2), NORTH) for _ in range(times))))
         for name, block in (("a chest", "chest"), ("a barrel", "barrel"), ("a shulker box", "shulker_box"), ("an ender chest", "ender_chest"),
                             ("a furnace", "furnace")):
-            step(f"B opens and shuts {name}", ticks=12, heard=True,
+            step(f"B opens and shuts {name}", ticks=12, heard=True, chance=True,
                  action=lambda: (setblock(at(1, 1, 2), f"minecraft:{block}"), lock.sync(), b.use(at(1, 1, 2)), beat(2),
                                  b.close()))
         step("the console takes what is there", lambda: setblock(at(1, 1, 2), "minecraft:air"), ticks=6, heard=True)
+        console("kill @e[type=minecraft:item]")
+        idle(2)
         step("B empties a bucket of water, and the console takes it", ticks=4, heard=True,
              action=lambda: (b.select(2), b.look(0.0, 60.0), b.c.send("use_item", mc.varint(0) + mc.varint(900) + struct.pack(">ff", 0.0, 60.0)),
                              lock.sync(), fill(at(-6, 1, 0), at(6, 2, 10), "minecraft:air replace minecraft:water"), b.look(0.0, 0.0)))
@@ -2702,7 +2705,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (b.select(6), b.c.send("use_item", mc.varint(0) + mc.varint(902) + struct.pack(">ff", 0.0, 0.0))))
         step("B holds a shield up, and lets it down", ticks=6, heard=True,
              action=lambda: (b.select(7), b.c.send("use_item", mc.varint(0) + mc.varint(903) + struct.pack(">ff", 0.0, 0.0)), beat(2),
-                             b.action(5)))
+                             b.action(6)))
+        step("B holds the shield up, and throws it away", ticks=6, heard=True, chance=True,
+             action=lambda: (b.c.send("use_item", mc.varint(0) + mc.varint(904) + struct.pack(">ff", 0.0, 0.0)), beat(2), b.action(5)))
+        console("kill @e[type=minecraft:item]")
+        idle(2)
         step("the console sets a piston beside a block of redstone, a stone before it, and takes the redstone", ticks=12, heard=True,
              action=lambda: (setblock(at(-3, 1, 5), "minecraft:stone"), setblock(at(-3, 1, 6), "minecraft:piston[facing=north]"), lock.sync(),
                              setblock(at(-3, 1, 7), "minecraft:redstone_block"), beat(4),
@@ -2724,7 +2731,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         idle(3)
         count = lambda: b.c.send("chat_command", mc.mc_str("data get entity @s warden_spawn_tracker.warning_level"))
         step("B sets a shrieker, and steps on it: it shrieks, and warns nobody", ticks=100, heard=True, said=True,
-             action=lambda: (b.select(0), b.use(at(0, 0, 3)), lock.sync(), to(0, 2, 3), lock.sync(), lock.sync(), lock.sync(),
+             action=lambda: (b.select(0), b.use(at(0, 0, 3)), lock.sync(), to(0, 2, 3), *(lock.sync() for _ in range(8)),
                              to(0, 1, 0), count()))     # (a player's own tick goes on in a game that stands)
         step("an armor stand on it: nothing", ticks=20, heard=True,
              action=lambda: stand(0, 3, 3))
@@ -3538,6 +3545,13 @@ def _blocks(log: list) -> dict:
 
 # ----------------------------------------------------------------------------- diff
 
+def _anonymous(text):
+    """A message without who it is about: a UUID is drawn."""
+    if isinstance(text, dict):
+        return {k: _anonymous(v) for k, v in text.items() if k not in ("insertion", "uuid")}
+    return [_anonymous(v) for v in text] if isinstance(text, list) else text
+
+
 def _rel(pos, origin) -> tuple:
     return tuple(p - o for p, o in zip(pos, origin))
 
@@ -3685,6 +3699,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name in ("system_chat", "test_instance_block_status"):
                 if st.get("said"):
                     text = r.nbt()
+                    if st.get("heard") or st["step"] == "it is asked for: one, whole":
+                        text = _anonymous(text)
                     # (what the console's commands say to the operators is not the section's; a block's place, said in
                     # a message, is counted from where the bots stand - as everything else is)
                     if isinstance(text, dict) and text.get("translate") == "chat.type.admin":
@@ -3836,6 +3852,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             rows.append(("items on the ground", str(sorted(items))))
         # A falling block is told where it began twice when it is seen from its first tick: once with the
         # entity, once as a value that changed. Either server does; which comes first is not the point.
+        if st.get("heard"):     # (each of its ticks has loops of a game that stands behind it, by which a tracker's turns come)
+            rows = [r for r in rows if r[0] not in ("move_entity_pos", "move_entity_pos_rot", "set_entity_motion", "entity_position_sync")]
         out[st["step"]] = rows
     return out
 

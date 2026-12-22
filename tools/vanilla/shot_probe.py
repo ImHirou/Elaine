@@ -383,6 +383,8 @@ class Seen:
         self.own_attributes: dict = {}
         self.own_velocity = None
         self.permission_level = 0
+        self.vanished: set = set()
+        self.left_behind: set = set()
 
     apply = mc._apply_entity_packet
 
