@@ -48283,17 +48283,23 @@ DAMAGE = 'SelectedItem.components."minecraft:damage"'
 
 def riding_start(srv: Server, *names: str) -> tuple:
     """`wet_start`, and as many more players who watch, or ride too. (What carries a player is ticked with every loop, frozen game
-    or not - TickRateManager.isEntityFrozen -: what is counted of it is counted in loops, `collect`; of anything else in steps.)"""
+    or not - TickRateManager.isEntityFrozen -: what is counted of it is counted in loops, `collect`; of anything else in steps. Of
+    who joins, plays in another mode, and of blocks the others are told, and no scenario here asks them about it.)"""
     a = wet_start(srv)
     others = []
     for name in names:
-        others.append(srv.client())
-        join(others[-1], name)
-        for c in (a, *others[:-1]):
-            c.expect("player_info_update")
-        others[-1].send("player_loaded")
-        settle(others[-1])
+        others.append(_rider_joins(srv, a, name))
     return a, *others
+
+
+def _rider_joins(srv: Server, a: Client, name: str) -> Client:
+    c = srv.client()
+    join(c, name)
+    a.expect("player_info_update")
+    c.ignore = {"player_info_update", "player_info_remove", "block_update", "section_blocks_update", "light_update"}
+    c.send("player_loaded")
+    collect(c, 4, teleports=[])         # (one that comes back on what it rides is put there once more: ServerPlayer.startRiding)
+    return c
 
 
 def gets_on(c: Client, e, crouched: bool = False) -> bool:
@@ -48416,7 +48422,7 @@ def a_pig_is_ridden_by_its_carrot(srv: Server):
 def a_strider_goes_to_lava_and_stands_on_it(srv: Server):
     """A strider that is out of lava shivers (Strider.setSuffocating) and is a third slower for it, looks for lava within eight
     blocks (StriderGoToLavaGoal) and goes there; it stands on it, half a block over the bottom of the cell - warm, and as fast as it
-    is, unhurt - and stays: nothing but lava is anywhere to go. A pig in the same lava sinks."""
+    is, unhurt - and stays: nothing but lava is anywhere to go. An iron golem, which does not swim (it has no FloatGoal), sinks in it."""
     a = wet_start(srv)
     run_command(a, "difficulty normal")
     x, y, z = (math.floor(v) for v in SPAWN)
@@ -48447,9 +48453,9 @@ def a_strider_goes_to_lava_and_stands_on_it(srv: Server):
     deep = _mob(a, "kStrider", f'summon strider {x + 7.5} {y - 1.8} {z + 0.5} {{Tags:["deep"]}}')
     step_game(a, 100)
     assert abs(deep.pos[1] - (y - 0.5)) < 0.001, deep.pos
-    pig = _mob(a, "kPig", f"summon pig {x + 7.5} {y - 0.5} {z + 0.5}")
+    golem = _mob(a, "kIronGolem", f"summon iron_golem {x + 7.5} {y - 0.5} {z + 0.5}")
     step_game(a, 10)
-    assert pig.pos[1] < y - 0.6, pig.pos
+    assert golem.pos[1] < y - 0.6, golem.pos
 
 
 @test()
@@ -48503,31 +48509,40 @@ def a_strider_is_ridden_over_lava(srv: Server):
 def a_strider_comes_with_a_rider(srv: Server):
     """Strider.finalizeSpawn: one in thirty has a zombified piglin on it, which holds a warped fungus on a stick, and a saddle that it
     always drops; one in ten of the others a young strider. (Four hundred and eighty of them, if it takes so many: without
-    a piglin once in ten million runs.)"""
+    a piglin once in ten million runs. None is there at all where monsters do not spawn, ServerLevel.isSpawningMonsters: the rule
+    is on while they are made.)"""
     a = wet_start(srv)
     run_command(a, "difficulty normal")
+    run_command(a, "gamerule minecraft:spawn_mobs true")
     x, y, z = SPAWN
-    piglins = young = None
+    baby = mc.AGEABLE_DATA["kBaby"]
+    seen = set()
     for _ in range(12):
         said = _ask_all(a, [f"summon strider {x - 6 + i % 8} {y} {z + 3 + i // 8}" for i in range(40)])
         assert all(m["translate"] == "commands.summon.success" for m in said), said
         settle(a)
-        carrying = {i: e for i, e in of_type(a, "kStrider").items() if e.passengers}
-        kinds = lambda kind: [e for e in carrying.values() if a.entities[e.passengers[0]].type == mc.ENTITY_TYPE[kind]]     # noqa: E731
-        piglins, young = piglins or kinds("kZombifiedPiglin")[:1], young or kinds("kStrider")[:1]
-        if piglins and young:
+        for one in [e for e in of_type(a, "kStrider").values() if e.passengers]:
+            (rider,) = one.passengers
+            sits = a.entities[rider]
+            assert baby not in one.data
+            if sits.type == mc.ENTITY_TYPE["kStrider"]:
+                assert one.equipment == {} and sits.data[baby] == (BOOL, True), (one.equipment, sits.data)
+                if "young" not in seen:
+                    assert _entity_tag(a, _by_uuid(sits), "Age") == "-24000"
+                seen.add("young")
+            else:
+                assert sits.type == mc.ENTITY_TYPE["kZombifiedPiglin"], sits.type
+                assert one.equipment == {SADDLE: plain("kSaddle")}, one.equipment
+                assert sits.equipment == {MAINHAND: plain("kWarpedFungusOnAStick")}, sits.equipment
+                if "piglin" not in seen:
+                    assert _entity_tag(a, _by_uuid(one), "drop_chances.saddle") == "2.0f"
+                seen.add("piglin")
+        if len(seen) == 2:
             break
         run_command(a, "kill @e[type=strider]")
         run_command(a, "kill @e[type=zombified_piglin]")
         step_game(a, 22)
-    (one,), (other,) = piglins, young
-    (rider,), (child,) = one.passengers, other.passengers
-    assert one.equipment == {SADDLE: plain("kSaddle")} and other.equipment == {}, (one.equipment, other.equipment)
-    assert a.entities[rider].equipment == {MAINHAND: plain("kWarpedFungusOnAStick")}, a.entities[rider].equipment
-    assert _entity_tag(a, _by_uuid(one), "drop_chances.saddle") == "2.0f"
-    baby = mc.AGEABLE_DATA["kBaby"]
-    assert a.entities[child].data[baby] == (BOOL, True) and baby not in one.data and baby not in other.data
-    assert _entity_tag(a, _by_uuid(a.entities[child]), "Age") == "-24000"
+    assert seen == {"young", "piglin"}, seen
 
 
 @test()
@@ -48633,7 +48648,7 @@ def water_bears_who_carries_somebody(srv: Server):
         lowest = min(lowest, husk.pos[1])
     assert lowest > y - 1.2 and a.rides() == husk.id, lowest
     gets_off(a)
-    step_game(a, 100)
+    step_game(a, 200)       # (a fortieth of a block a tick: gravity's sixteenth, and a fifth of its fall lost)
     assert abs(husk.pos[1] - (y - 3)) < 0.01, husk.pos
 
 
@@ -48672,10 +48687,11 @@ def a_mount_that_runs_leaves_with_its_rider(srv: Server):
         settle(b)
         assert gets_on(b, b.entities[one.id])
         assert runs(b, b.entities[one.id], kind), (kind, one.data)
-        hold(a, 0)
-        a.send("interact", mc.interact(one.id))
+        if kind == "pig":           # (a camel would take her on, shears in hand or not: it has room for two)
+            hold(a, 0)
+            a.send("interact", mc.interact(one.id))
         collect(a, 2, teleports=[])
-        assert one.equipment == {SADDLE: plain("kSaddle")} and one.passengers == [b.entity_id], (kind, one.equipment)
+        assert one.equipment == {SADDLE: plain("kSaddle")} and one.passengers == [b.entity_id], (kind, one.equipment, one.passengers)
         b.close()
         let(a, lambda: one.id not in a.entities)
         other = made(kind)
@@ -48684,10 +48700,7 @@ def a_mount_that_runs_leaves_with_its_rider(srv: Server):
         gets_off(a)
         run_command(a, f"kill @e[type={kind}]")
         step_game(a, 22)
-        b = srv.client()
-        join(b, "Bob")
-        a.expect("player_info_update")
-        b.send("player_loaded")
+        b = _rider_joins(srv, a, "Bob")
         collect(b, 6, teleports=[])
         assert b.rides() is not None, (kind, of_type(b, "k" + kind.capitalize()))
         back = b.entities[b.rides()]
@@ -48726,6 +48739,50 @@ def new_chunks_of_the_nether_have_their_striders(srv: Server):
     assert len(found) >= 3, found
     airs = (AIR, mc.BLOCK["kCaveAir"])
     assert all(pos[1] == math.floor(pos[1]) and lava == LAVA and over in airs for pos, lava, over in found.values()), found
+
+
+@test()
+def who_steers_is_not_set_back(srv: Server):
+    """What a player steers is where its client says, and that client is told nothing that has it elsewhere or stops it: it passes over
+    what says where the mount is (handleMoveEntity, handleEntityPositionSync: isLocalInstanceAuthoritative), but takes a
+    velocity, a teleport, a move_vehicle, a player_position and a new list of passengers for what they say. So, of a ride of a
+    hundred ticks in a game that runs - turning, over flat ground, up a block and down again -, there is none of these."""
+    a = wet_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    run_command(a, f"fill {x + 9} {y} {z - 3} {x + 12} {y} {z + 6} stone")
+    run_command(a, f"fill {x + 1} {y - 1} {z - 3} {x + 6} {y - 1} {z + 6} lava")
+    step_game(a, 120)
+    run_command(a, "tick unfreeze")
+    for kind, name, holds, wide, more in (("kPig", "pig", "kCarrotOnAStick", 0.45, ""), ("kStrider", "strider", "kWarpedFungusOnAStick", 0.45, ""),
+                                          ("kCamel", "camel", None, 0.85, ""), ("kHorse", "horse", None, 0.7, "Tame:1b,")):
+        on_lava = kind == "kStrider"
+        start = x + 2.5 if on_lava else x + 7.0
+        if holds:
+            give(a, 36, I[holds])
+        hold(a, 0 if holds else 8)
+        run_command(a, f"tp @s {start - 0.5} {y} {z - 2.5}")
+        mount = _mob(a, kind, f'summon {name} {start} {y - 0.5 if on_lava else y} {z + 0.5} {{{more}{SADDLED},OnGround:1b,'
+                              f'LastPoseTick:{_game_time(a) - 60}L}}')
+        assert gets_on(a, mount), name
+        collect(a, 10, teleports=[])
+        # (What its mind had it at before is over: that it stands is told once.)
+        mark, backs = len(a.entity_log), len(a.vehicle_moves)
+        put = []
+        at = start
+        for i in range(100):
+            at += 0.03 if on_lava else 0.08
+            high = y - 0.5 if on_lava else y + 1 if x + 9 - wide < at < x + 13 + wide else y
+            yaw = -90.0 + (i % 20)
+            a.send_together(("move_player_rot", struct.pack(">ffB", yaw, 10.0, 0)),
+                            ("move_vehicle", mc.move_vehicle(at, high, z + 0.5, yaw, 5.0, True)))
+            collect(a, 1, teleports=put)
+        told = [(what, who) for what, who, *_ in a.entity_log[mark:] if who in (mount.id, a.entity_id)]
+        assert not [t for t in told if t[0] in ("set_entity_motion", "teleport_entity", "set_passengers", "remove_entities")], (name, set(told))
+        assert not put and a.vehicle_moves[backs:] == [], (name, put, a.vehicle_moves[backs:])
+        assert abs(mount.pos[0] - at) < 0.3, (name, mount.pos, at)        # (it is told where that is, as whoever sees it)
+        gets_off(a)
+        run_command(a, f"kill @e[type={name}]")
+        collect(a, 25, teleports=[])
 
 
 @test()
