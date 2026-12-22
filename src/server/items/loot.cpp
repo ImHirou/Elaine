@@ -298,6 +298,7 @@ struct Run {
             // FishingHookPredicate.matches: "inOpenWater.get() == hook.isOpenWaterFishing()" - of what is a hook.
             case rows::cond::kOpenWater: return ctx.who[c.n] && ctx.who[c.n]->open_water == static_cast<i32>(c.a);
             case rows::cond::kEntityType:
+            case rows::cond::kEntityVehicle:
             case rows::cond::kEntityFlag:
             case rows::cond::kEntityNever:
             case rows::cond::kSlimeSize:
@@ -308,10 +309,12 @@ struct Run {
                 const Who* who = ctx.who[c.n];
                 if (!who) return false;
                 switch (c.kind) {
-                    case rows::cond::kEntityType: {
+                    case rows::cond::kEntityType:
+                    case rows::cond::kEntityVehicle: {
+                        const u32 type = c.kind == rows::cond::kEntityType ? who->type : who->vehicle;
                         const rows::ItemSet& set = rows::kItemSets[c.a];
                         const u16* types = rows::kSetItems + set.first;
-                        return std::binary_search(types, types + set.n, static_cast<u16>(who->type));
+                        return type <= 0xFFFF && std::binary_search(types, types + set.n, static_cast<u16>(type));
                     }
                     case rows::cond::kEntityFlag: return (c.a == 0 ? who->on_fire : who->baby) == (c.b != 0);
                     case rows::cond::kSlimeSize:
@@ -883,7 +886,7 @@ void Game::name_after_block_entity(ItemStack& stack, BlockPos pos) {
 //
 // The draws are the game's, not a sequence by the world's seed and the table's name
 // (RandomSequences): what drops is the table's, which of it this time is not vanilla's.
-// What nothing here keeps is as an entity is made: a slime is the smallest; nothing rides, no pillager
+// What nothing here keeps is as an entity is made: a slime is the smallest; no pillager
 // leads a raid (a vindicator may be a captain; its table does not ask).
 void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     const u32 np = static_cast<u32>(players_.size());
@@ -973,8 +976,9 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
         w.living = living(r);
         const entity::Cold* c = ents_.cold(r);
         w.on_fire = fire_of(r) > 0 && !gen::physics::kEntity[w.type].fire_immune;  // Entity.isOnFire
-        w.baby = c && c->age < 0 && gen::entity_type::kInfo[w.type].ageable;
-        loot_who(r, w);  // (a sheep's colour and whether it is shorn, a chicken's variant, a mooshroom's, a frog's)
+        // (Whether it is young, what it sits on, a sheep's colour and whether it is shorn, a chicken's variant, a mooshroom's, a
+        // frog's.)
+        loot_who(r, w);
         held[i] = r < np ? players_[r].menu.inv.selected_item() : c ? c->worn[item::equip::kMainhand] : ItemStack();
         w.mainhand = &held[i];
         return &w;

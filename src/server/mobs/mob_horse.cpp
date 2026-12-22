@@ -306,12 +306,12 @@ bool Goals::run_crazy_can_use(T& t, const Row&, void* state) {
 
 void Goals::run_crazy_start(T& t, const Row& row, void* state) {
     const RunCrazyState& s = *static_cast<RunCrazyState*>(state);
-    ai::nav_move_to(t.mind, t.self, t.env, s.pos[0], s.pos[1], s.pos[2], 1, row.speed);
+    ai::nav_move_to(t.way(), t.goer(), t.env, s.pos[0], s.pos[1], s.pos[2], 1, row.speed);
 }
 
 bool Goals::run_crazy_can_continue(T& t, const Row&, void*) {
     Game& g = t.g;
-    return !g.ents_.horse_flag(t.row, entity::horse::kTame) && !t.mind.nav.done() && g.is_vehicle(t.row);
+    return !g.ents_.horse_flag(t.row, entity::horse::kTame) && !t.way().nav.done() && g.is_vehicle(t.row);
 }
 
 // Of its looks one in twenty-five settles it: it takes to a player as likely as its temper is good, or it is five points better

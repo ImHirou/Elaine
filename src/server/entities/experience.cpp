@@ -509,7 +509,9 @@ i32 Game::experience_reward(u32 row) {
             // Hoglin.ageBoundaryReached: "if (isBaby()) xpReward = 3; else xpReward = 5" - what its table says of a grown one.
             if (UNLIKELY(ents_.type[row] == gen::entity_type::kHoglin) && age_of(row) < 0) return 3;
             return reward.amount;
-        case gx::kAnimal: return 1 + static_cast<i32>(random_int(3));
+        case gx::kAnimal:
+            // Chicken.getBaseExperienceReward: "isChickenJockey() ? 10 : super.getBaseExperienceReward(level)"
+            return UNLIKELY(chicken_jockey(row)) ? 10 : 1 + static_cast<i32>(random_int(3));
         case gx::kCube: return 1 + static_cast<i32>(random_int(2));
         default: return 0;
     }

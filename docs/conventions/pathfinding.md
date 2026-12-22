@@ -218,8 +218,9 @@ kind, a kind is a byte:
   this - the move control is handed that place (the block's corner, as vanilla's is) until the mob is within its
   own width of the block's middle, or over it and within that of its column. So a spider whose path ends at a
   wall walks on into it, and the physics takes it up (`phys::Body::climbs`). That tick counts nothing: a
-  navigation with no path has no stuck check and no delayed recomputation. (Its `moveTo(entity, speed)`, which
-  goes for an entity it has no path to, is not ported: no goal of a spider asks it.)
+  navigation with no path has no stuck check and no delayed recomputation. Its `moveTo(entity, speed)` has a
+  reach of nought and goes for an entity it has no path to: `nav_move_to_entity` without a reach, which is what every goal asks that
+  says none (a skeleton on a spider: `riding.md`).
 - **The strider's** (`kNavStrider`) is the ground's and one method: a cell of lava is a place to stop at (`isStableDestination`). That
   it stands on lava (`Walker::stands_on_lava`: a search begins at the top of the lava it is in) goes with the navigation, for no
   other class has either. A class with a navigation of its own (the bee's, the warden's, the turtle's)

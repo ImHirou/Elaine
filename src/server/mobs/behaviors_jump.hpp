@@ -39,9 +39,9 @@ void Behaviors::long_jump_pick(T& t, const Row& row, LongJumpState& s, ai::JumpC
         double jump[3];
         if (!long_jump_vector(t, row, pos, jump)) continue;
         set_look_target(t, block_tracker(pos));
-        ai::Path* path = ai::nav_create_path_within(t.mind, t.self, t.env, pos, 0, 8);  // MIN_PATHFIND_DISTANCE_TO_VALID_JUMP
+        ai::Path* path = ai::nav_create_path_within(t.way(), t.goer(), t.env, pos, 0, 8);  // MIN_PATHFIND_DISTANCE_TO_VALID_JUMP
         const bool walks = path && path->reached;
-        if (path && path != t.mind.nav.path) t.env.pool.drop(path);
+        if (path && path != t.way().nav.path) t.env.pool.drop(path);
         if (walks) continue;
         s.jump[0] = jump[0], s.jump[1] = jump[1], s.jump[2] = jump[2];
         s.has_jump = true;

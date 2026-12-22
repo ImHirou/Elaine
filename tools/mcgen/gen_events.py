@@ -60,7 +60,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "LivingEntity.actuallyHurt": ("ENTITY_DAMAGE", "server/entities/damage.cpp"),
     "LivingEntity.updateFallFlying": ("ELYTRA_GLIDE", "server/entities/damage.cpp"),
     "Mob.ate": ("EAT", "server/mobs/mob_animals.cpp"),
-    "Mob.shearItem": ("SHEAR", "left out: shears take nothing off what a mob wears here"),
+    "Mob.shearItem": ("SHEAR", "server/mobs/put_on_others.cpp"),
     "Mob.interact": ("ENTITY_INTERACT ENTITY_INTERACT", "server/mobs/interact.cpp"),
     "OminousItemSpawner.spawnItem": ("ENTITY_PLACE", "server/entities/item_spawners.cpp"),
     "HarvestFarmland.tick": ("BLOCK_PLACE", "left out: it has no mind here"),

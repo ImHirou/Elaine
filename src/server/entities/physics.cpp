@@ -668,7 +668,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         self.max_head_y = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].max_head_y;
         // (Shulker.ShulkerBodyRotationControl.clientTick: nothing - its body is turned as it was made.)
         if (!(UNLIKELY(mind->bits & ai::kHasBrain) && turn_body(row, *mind, self)) && LIKELY(!kind.never_moves))
-            ai::body_rotation(*mind, self, before[0], before[2]);
+            ai::body_rotation(*mind, self, before[0], before[2], UNLIKELY(ents_.mounted(row)) && carries_mob(row));
         ents_.head_yaw[row] = self.head_yaw;
     }
     // LivingEntity.aiStep, of its first tick: removeFrost asks for the speed, and an attribute
@@ -754,10 +754,12 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         wants |= mount_step(slot, row);
         if (UNLIKELY(movers_[slot].body.in_water) && ents_.last_pose_tick(row) < 0) camel_stand_up_instantly(row);
     }
-    // Mob.tick, behind LivingEntity's: updateControlFlags - the goals that a lead which snapped has stopped go on.
-    if (UNLIKELY(mind != nullptr) && UNLIKELY(mind->disabled != 0)) {
-        if (tick_count_in_turn(slot) % leash::kFlagsEvery == 0) mind->disabled = 0;
-        wants = true;
+    // ...and of Mob.tick, of one that carries or is carried: what its goals may do - until, on its own feet again, they may do
+    // all of it.
+    if (UNLIKELY(mind != nullptr) && UNLIKELY(mind->disabled != 0 || !ents_.riding.none())) {
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+        if (mind->disabled != 0 || ents_.mounted(row)) update_control_flags(row, *mind);
+        wants |= mind->disabled != 0;
     }
     // A tick that left every bit of it as it was, nobody pushing, nothing hurting and nothing wanted: the next
     // will too. (But not on a wall that lives, which may go or draw its lid in: phys::World::walled. Nor in a portal:

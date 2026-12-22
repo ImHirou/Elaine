@@ -104,7 +104,7 @@ float Goals::walk_value(void* ctx, BlockPos pos) {
         return -std::numeric_limits<float>::infinity();
     return value;
 }
-ai::PosAsk Goals::pos_ask(T& t) { return {t.env.blocks, t.self, t.mind.nav, t.random(), walk_value, &t}; }
+ai::PosAsk Goals::pos_ask(T& t) { return {t.env.blocks, t.self, t.way().nav, t.random(), walk_value, &t}; }
 
 // ---------------------------------------------------------------------------- FloatGoal
 
@@ -183,13 +183,13 @@ bool Goals::panic_can_use(T& t, const Row& row, void* state) {
 
 void Goals::panic_start(T& t, const Row& row, void* state) {
     PanicState& s = *static_cast<PanicState*>(state);
-    ai::nav_move_to(t.mind, t.self, t.env, s.pos[0], s.pos[1], s.pos[2], 1, row.speed);
+    ai::nav_move_to(t.way(), t.goer(), t.env, s.pos[0], s.pos[1], s.pos[2], 1, row.speed);
     s.running = true;
 }
 
 void Goals::panic_stop(T&, const Row&, void* state) { static_cast<PanicState*>(state)->running = false; }
 
-bool Goals::panic_can_continue(T& t, const Row&, void*) { return !t.mind.nav.done(); }
+bool Goals::panic_can_continue(T& t, const Row&, void*) { return !t.way().nav.done(); }
 
 // ---------------------------------------------------------------------------- TemptGoal
 
@@ -231,7 +231,7 @@ void Goals::tempt_start(T& t, const Row&, void* state) {
 void Goals::tempt_stop(T& t, const Row&, void* state) {
     TemptState& s = *static_cast<TemptState*>(state);
     s.player = 0;
-    ai::nav_stop(t.mind.nav, t.env.pool);  // stopNavigation
+    ai::nav_stop(t.way().nav, t.env.pool);  // stopNavigation
     s.calm_down = ai::reduced_tick_delay(100);
     s.running = false;
 }
@@ -247,9 +247,9 @@ void Goals::tempt_tick(T& t, const Row& row, void* state) {
                     static_cast<float>(t.self.max_head_x));
     constexpr double kStopDistance = 2.5;  // DEFAULT_STOP_DISTANCE: every TemptGoal that is built has it
     if (distance_sqr(t.self, px, py, pz) < kStopDistance * kStopDistance)
-        ai::nav_stop(t.mind.nav, t.env.pool);
+        ai::nav_stop(t.way().nav, t.env.pool);
     else  // navigateTowards: "getNavigation().moveTo(player, speedModifier)"
-        ai::nav_move_to_entity(t.mind, t.self, t.env, {floor_i(px), floor_i(py), floor_i(pz)}, 1, row.speed);
+        ai::nav_move_to_entity(t.way(), t.goer(), t.env, {floor_i(px), floor_i(py), floor_i(pz)}, row.speed);
 }
 
 // ---------------------------------------------------------------------------- WaterAvoidingRandomStrollGoal
@@ -301,17 +301,17 @@ bool Goals::towards_home_can_use(T& t, const Row&, void* state) {
 }
 
 // "return !this.mob.getNavigation().isDone()": whoever steers it.
-bool Goals::towards_home_can_continue(T& t, const Row&, void*) { return !t.mind.nav.done(); }
+bool Goals::towards_home_can_continue(T& t, const Row&, void*) { return !t.way().nav.done(); }
 
 // "!mob.getNavigation().isDone() && !mob.hasControllingPassenger()"
-bool Goals::stroll_can_continue(T& t, const Row&, void*) { return !t.mind.nav.done() && !steered(t); }
+bool Goals::stroll_can_continue(T& t, const Row&, void*) { return !t.way().nav.done() && !steered(t); }
 
 void Goals::stroll_start(T& t, const Row& row, void* state) {
     const StrollState& s = *static_cast<StrollState*>(state);
-    ai::nav_move_to(t.mind, t.self, t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, row.speed);
+    ai::nav_move_to(t.way(), t.goer(), t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, row.speed);
 }
 
-void Goals::stroll_stop(T& t, const Row&, void*) { ai::nav_stop(t.mind.nav, t.env.pool); }
+void Goals::stroll_stop(T& t, const Row&, void*) { ai::nav_stop(t.way().nav, t.env.pool); }
 
 // ---------------------------------------------------------------------------- an iron golem's strolls
 
@@ -523,7 +523,7 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     {Goals::melee_can_use, Goals::melee_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
      Goals::kMeleeState, nullptr},
     /* kGoalSpiderAttack */
-    {Goals::melee_can_use, Goals::spider_attack_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
+    {Goals::spider_attack_can_use, Goals::spider_attack_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
      Goals::kMeleeState, nullptr},
     /* kGoalSkeletonMelee */
     {Goals::melee_can_use, Goals::melee_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,

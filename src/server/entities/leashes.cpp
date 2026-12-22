@@ -349,7 +349,7 @@ void Game::tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, ph
             phys::close_range(m.pos, end.at, to);
             MobTick t = tick_of(slot, row, *mind, kind);
             // (In every tick, and a search each time in vanilla: the ones that would find what the last one found are not made.)
-            ai::nav_move_to_again(led_asked_.make(slot), *mind, t.self, t.env, to[0], to[1], to[2], 1, type.follow);
+            ai::nav_move_to_again(led_asked_.make(slot), t.way(), t.goer(), t.env, to[0], to[1], to[2], 1, type.follow);
         }
         lead.angular_momentum = momentum * static_cast<double>(phys::angular_friction(w, m, b));
     }

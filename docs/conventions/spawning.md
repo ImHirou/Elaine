@@ -254,8 +254,6 @@ what a client is not told.
 - **`spawn_costs`** (`PotentialCalculator`): only two biomes of the nether have them; the generator stops if a
   biome of another kind does.
 - **The custom spawners** (`ServerLevel.tickCustomSpawners`: phantoms, patrols, cats, sieges, the trader).
-- **Jockeys** (`gen_mobs.PORTED_MOBS` says so class by class). What a mob holds and wears is put on as it is made
-  (`server/mobs/equipment.cpp`), what a spawner's entry says it wears (`SpawnData.equipment`) with it.
 - **Of a trial spawner**: a loot table it names that is no container's gives nothing (`loot::named_table`: every one the jar's configs
   name is), and the size of a slime it makes (`Size`) is not kept, as it is of no slime.
 - **A chunk's inhabited time**, which the difficulty of a place grows with (`Game::effective_difficulty`).

@@ -170,6 +170,15 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             the first tick of a peaceful world. (Not here: a chunk that is loaded and does not tick - which that is, is the
             simulation distance's to say there -, and the light of the end.)
 
+  jockeys   a mob that sits on a mob, made with it (Passengers): a young zombie on a chicken, a zombie on a pig and on a
+            spider, a skeleton on a spider, each after B - where it sits, the way what it sits on brings it, tick by tick from the
+            one it sets out in, and what that does of its own meanwhile; a chicken and its seeds with a zombie on it and without; a
+            spider that is after B with somebody on it; how far a zombie reaches on its feet, on a spider, on a chicken; whom
+            water puts off; an enderman on a pig that is hit by an arrow. Spiders and zombies until one comes with another: who that
+            is, what it holds. A chicken that somebody came on: that it lays nothing, is gone where nobody is near, what it is worth.
+            A villager on a pig, with somebody on it, that a zombie kills. A saddle, a harness that a click puts on, and what shears
+            take off: whom it fits, what is heard, where it falls, how the shears wear.
+
   placing   who is in whose way: a stone that B puts where each kind of body is - or its edge, or where it is dying -, what B is
             told of the two blocks it clicked and what stands there then; a slab that would become a block under a pig, a door
             and a bed with a pig where the half is that nobody asks for, sand as it falls, a dispenser's shulker box; a spawner
@@ -230,6 +239,8 @@ LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_updat
           "rotate_head",
           # (...and what a mob is made holding and wearing)
           "set_equipment", "take_item_entity",
+          # (...and who sits on whom)
+          "set_passengers",
           # (...and the cracks of a door it breaks, and how a blow throws)
           "block_destruction", "set_entity_motion",
           # (...and whether a block that is clicked opened)
@@ -286,6 +297,7 @@ PARTS |= {"steps"}
 PARTS |= {"sizes"}
 PARTS |= {"villager"}
 PARTS |= {"placing", "ticks"}
+PARTS |= {"jockeys"}
 PARTS |= {"creaking"}
 PARTS |= {"lightning"}
 PARTS |= {"horse"}
@@ -374,6 +386,7 @@ class Watcher(Actor):
         self.takes: list = []       # (the item's id, the entity that took it, how many): take_item_entity
         self.thrown: list = []      # (entity id, how fast): set_entity_motion
         self.links: dict = {}       # entity id -> the id of who holds its lead, as last told: set_entity_link
+        self.sat: list = []         # (entity id, the ids of who sits on it now): set_passengers
         self.voices: list = []      # (the sound's id, the entity it goes with, how loud, at which pitch): sound_entity
 
     def absorb(self) -> None:
@@ -470,6 +483,9 @@ class Watcher(Actor):
                 self.cracks.append((eid, mc.unpack_block_pos(r.u64()), r.u8()))
             elif name == "set_entity_motion":
                 self.thrown.append((r.varint(), mc.read_lp_vec3(r)))
+            elif name == "set_passengers":
+                eid = r.varint()
+                self.sat.append((eid, tuple(r.varint() for _ in range(r.varint()))))
             elif name == "rotate_head":         # the entity, and its head's yaw as a byte
                 eid = r.varint()
                 self.heads[eid] = r.u8()
@@ -7792,6 +7808,266 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                     return int(said["with"][0])
         raise SystemExit("/time query gametime was not answered")
 
+    def jockeys_part() -> list:
+        """A mob that sits on a mob, step by step: (name, {fact: value}). The one that sits there is made with what it sits on
+        (Passengers), so that nothing of either is drawn."""
+        out = []
+        ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name_b)))
+        HURT = ",OnGround:1b,last_hurt_by_mob:[I;%d,%d,%d,%d],ticks_since_last_hurt_by_mob:1" % ints
+        STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        YOUNG = ",Age:-24000"
+        BOW = ',equipment:{mainhand:{id:"minecraft:bow"}}'
+        origin = w((0, 0, 0))
+
+        def begin(mode: str = "creative", stands: tuple = GOAL) -> None:
+            """A plot with nothing on it, by night, and B where a step wants it, whole."""
+            away()
+            clear_plot()
+            lock.console("time set 18000")
+            x, y, z = w(stands)
+            lock.console(f"tp {name_b} {x + 0.5!r} {y} {z + 0.5!r}")
+            lock.console(f"gamemode {mode} {name_b}")
+            lock.console(f"effect give {name_b} minecraft:instant_health 1 20 true")
+            b.give(36, None)
+            b.select(0)
+            lock.sync()
+            lock.run(24)        # (a MeleeAttackGoal looks for the first time in the game's twentieth tick; and what died is gone)
+            a.absorb()
+            b.absorb()
+
+        def pair(mount: str, its: str, rider: str, more: str, place: tuple = START, dx: float = 0.5) -> tuple:
+            """`rider` on `mount`, which has an even id: (its id, its tag, the rider's id, how a command names that)."""
+            known = len(a.added)
+            x, y, z = w(place)
+            eid, tag = summon_even(mount, x + dx, float(y), z + 0.5, its + f',Passengers:[{{id:"minecraft:{rider}",Tags:["mp"],'
+                                   f"PersistenceRequired:1b{more}}}]")
+            on = [e for e in a.added[known:] if a.mobs.get(e, (None,))[0] == TYPE["k" + "".join(p.capitalize() for p in rider.split("_"))]]
+            return eid, tag, on[-1], str(uuid.UUID(bytes=a.uuids[on[-1]]))
+
+        def numbers(selector: str, path: str) -> list | None:
+            text = query(selector, path)
+            return None if text is None else [float(v) + 0.0 for v in re.findall(r"-?[0-9.]+(?:E-?[0-9]+)?(?=[df])", text)]
+
+        def seat(tag: str, rider: str) -> list | None:
+            """Where who sits there is, from where what it sits on is."""
+            on, who = numbers(f"@e[tag={tag},limit=1]", "Pos"), numbers(rider, "Pos")
+            return on and who and [round(p - q, 9) for p, q in zip(who, on)]
+
+        def way(tag: str, ticks: int, within: int = 40) -> dict:
+            """Where a mount is, how fast and which way it is turned, for so many ticks from the one it first moves in."""
+            facts, at_first, begun = {}, numbers(f"@e[tag={tag},limit=1]", "Pos"), 0
+            for tick in range(1, within + ticks + 1):
+                lock.run(1)
+                pos, vel, rot = (numbers(f"@e[tag={tag},limit=1]", key) for key in ("Pos", "Motion", "Rotation"))
+                if pos is None or (not begun and tick > within):
+                    break
+                if not begun and pos != at_first:
+                    begun = tick
+                    facts["it goes in tick"] = tick
+                if begun:
+                    facts[f"tick {tick - begun + 1}"] = ([p - o for p, o in zip(pos, origin)], vel, rot and rot[0])
+                    if tick - begun + 1 == ticks:
+                        break
+            a.absorb()
+            return facts
+
+        def ran(eid: int, ticks: int) -> list:
+            """The goals of a mob that run in any of so many ticks."""
+            did = set()
+            for _ in range(ticks):
+                lock.run(1)
+                a.absorb()
+                did |= set(running(eid))
+            return sorted(did)
+
+        def hits_b(ticks: int) -> bool:
+            b.absorb()
+            had = b.health
+            for _ in range(ticks):
+                lock.run(1)
+                b.absorb()
+                if b.health is not None and had is not None and b.health < had:
+                    return True
+            return False
+
+        lock.console("difficulty normal")
+        lock.console("gamerule minecraft:natural_health_regeneration false")
+        # ---- who steers: a young zombie its chicken, a skeleton its spider - until its bow has seen B for twenty ticks (what it does
+        # then is drawn), a zombie a pig, a cow a pig (every mob does); and what the one below does of its own meanwhile
+        for name, mount, its, rider, more, ticks in (
+                ("a young zombie on a chicken", "chicken", ",OnGround:1b", "zombie", ",IsBaby:1b" + HURT, 30),
+                ("a zombie on a pig", "pig", ",OnGround:1b", "zombie", HURT, 24),
+                ("a zombie on a spider", "spider", ",OnGround:1b", "zombie", HURT, 20),
+                ("a skeleton on a spider", "spider", ",OnGround:1b", "skeleton", BOW + HURT, 17)):
+            begin("survival")
+            eid, tag, _, who = pair(mount, its, rider, more)
+            facts = {"sits": seat(tag, who), **way(tag, ticks)}
+            facts["it does of its own"] = ran(eid, 10)
+            facts["sits still"] = seat(tag, who)
+            out.append((name, facts))
+        begin()
+        eid, tag, on, who = pair("chicken", ",OnGround:1b", "zombie", ",NoAI:1b")
+        b.give(36, "kWheatSeeds")
+        lock.sync()
+        lock.run(7)
+        a.absorb()
+        facts = {"with a zombie on it": ran(eid, 100)}
+        lock.console(f"kill {who}")
+        lock.run(26)
+        a.absorb()
+        facts["is tempted without it"] = "TemptGoal" in ran(eid, 30)
+        out.append(("a chicken and its seeds", facts))
+        begin("survival")
+        eid, tag, on, who = pair("spider", ",OnGround:1b" + HURT, "skeleton", ",NoAI:1b")
+        lock.run(7)
+        a.absorb()
+        out.append(("a spider that is after B, with a skeleton on it", {"does": ran(eid, 60), "hits": hits_b(20)}))
+        # ---- how far one reaches from there: B is 1.7 blocks from the middle of it
+        facts = {}
+        for name, mount in (("on its feet", None), ("on a spider", "spider"), ("on a chicken", "chicken")):
+            begin("survival", (START[0] + 2, 0, START[2]))
+            x = w(START)[0] + 2.5 - 1.7
+            if mount:
+                pair(mount, ",NoAI:1b", "zombie", STILL + HURT, dx=2.5 - 1.7)
+            else:
+                summon_even("zombie", x, float(w(START)[1]), w(START)[2] + 0.5, STILL + HURT)
+            facts[name] = hits_b(60)
+        out.append(("how far a zombie reaches", facts))
+        # ---- under water: whom that puts off, and where
+        for mount, rider in (("spider", "skeleton"), ("chicken", "zombie"), ("cow", "zombie"), ("camel_husk", "husk"), ("strider", "zombified_piglin")):
+            begin()
+            lock.console(f"fill {at((START[0] - 1, -3, START[2] - 1))} {at((START[0] + 1, -1, START[2] + 1))} minecraft:water")
+            eid, tag, on, who = pair(mount, ",NoAI:1b", rider, ",NoAI:1b" + (",IsBaby:1b" if mount == "chicken" else ""), (START[0], -3, START[2]))
+            facts = {"sits": seat(tag, who)}
+            lock.run(3)
+            facts["three ticks later"] = seat(tag, who)
+            out.append((f"a {rider} on a {mount} under water", facts))
+        # ---- what does not go elsewhere while it sits on something
+        begin()
+        eid, tag, on, who = pair("pig", ",NoAI:1b", "enderman", "")
+        lock.console(f"damage {who} 4 minecraft:arrow")
+        lock.run(2)
+        out.append(("an enderman on a pig, and an arrow", {"health": query(who, "Health"), "sits": seat(tag, who)}))
+        # ---- who comes on whom: as many as it takes until one does - forty at a time, in a game that stands still
+        for name, mount, comes, most in (("a spider that carries somebody", "kSpider", "spider", 1400),
+                                         ("a chicken that somebody came on", "kChicken", "zombie", 6000)):
+            begin()
+            carried = None
+            for _ in range(most // 40):
+                mark = len(a.sat)
+                for i in range(40):         # (no tag at all: with one nobody is asked who comes with it)
+                    x, _, z = w((i % 8, 0, 3 + i // 8))
+                    lock.console(f"summon minecraft:{comes} {x + 0.5!r} {FLOOR} {z + 0.5!r}")
+                lock.sync()
+                lock.sync()
+                a.absorb()
+                carried = next(((on, who) for on, who in a.sat[mark:] if who and a.mobs.get(on, (None,))[0] == TYPE[mount]), None)
+                if carried:
+                    break
+            facts = {"somebody does": carried is not None}
+            if carried:
+                on, (who,) = carried
+                its, theirs = (str(uuid.UUID(bytes=a.uuids[eid])) for eid in (on, who))
+                facts.update({"who": next(name for name, eid in TYPE.items() if eid == a.mobs[who][0]), "holds": query(theirs, "equipment.mainhand.id"),
+                              "is young": query(theirs, "IsBaby"), "IsChickenJockey": query(its, "IsChickenJockey"),
+                              "is kept": [query(of, "PersistenceRequired") for of in (its, theirs)],
+                              "where": [p - q for p, q in zip(a.mobs[who][1], a.mobs[on][1])]})
+            out.append((name, facts))
+        # ---- a chicken that somebody came on: its eggs, who is near, what it is worth
+        begin()
+        _, hen = summon_even("chicken", w(START)[0] + 0.5, float(FLOOR), w(START)[2] + 0.5, STILL + ",EggLayTime:6")
+        _, tag = summon_even("chicken", w(GOAL)[0] + 0.5, float(FLOOR), w(START)[2] + 0.5, STILL + ",EggLayTime:6,IsChickenJockey:1b")
+        known = len(a.added)
+        lock.run(12)
+        a.absorb()
+        facts = {"laid": items_of(known), "is a jockey": [of_tag(of, "IsChickenJockey") for of in (hen, tag)], "counts": of_tag(tag, "EggLayTime")}
+        # (A hundred and fifty blocks over everybody, and not told to stay: "removeWhenFarAway" is asked in its first tick.)
+        x, _, z = w(START)
+        for of, its in (("far", ""), ("rare", ",IsChickenJockey:1b")):
+            lock.console(f'summon minecraft:chicken {x + 0.5!r} {FLOOR + 150} {z + 0.5!r} {{Tags:["mp","{of}"]{its}}}')
+        lock.sync()
+        lock.run(3)
+        facts["with nobody near"] = [of_tag(of, "IsChickenJockey") is not None for of in ("far", "rare")]
+        out.append(("a chicken that is no hen", facts))
+        begin()
+        _, tag = summon_even("chicken", w(START)[0] + 0.5, float(FLOOR), w(START)[2] + 0.5, STILL + ",IsChickenJockey:1b")
+        known = len(a.added)
+        lock.console(f"damage @e[tag={tag},limit=1] 100 minecraft:player_attack by {name_b}")
+        lock.run(21)
+        a.absorb()
+        out.append(("what a chicken's jockey is worth", {"orbs": sorted(
+            query(str(uuid.UUID(bytes=a.uuids[eid])), "Value") or "" for eid in new_of("kExperienceOrb", known))}))
+        # ---- one that becomes another on what it sits on, with who sits on it
+        begin()
+        lock.console("difficulty hard")
+        eid, tag, on, who = pair("pig", ",NoAI:1b", "villager", ',NoAI:1b,Passengers:[{id:"minecraft:silverfish",NoAI:1b,Tags:["mp"]}]')
+        _, biter = summon_even("zombie", w(GOAL)[0] + 0.5, float(FLOOR), w(GOAL)[2] + 0.5, ",NoAI:1b")
+        mark = len(a.sat)
+        lock.console(f"damage {who} 100 minecraft:mob_attack by @e[tag={biter},limit=1]")
+        lock.sync()
+        lock.run(2)
+        a.absorb()
+        name_of = lambda eid: next((name for name, kind in TYPE.items() if kind == a.mobs.get(eid, (None,))[0]), None)     # noqa: E731
+        last = {vehicle: [name_of(rider) for rider in riders] for vehicle, riders in a.sat[mark:]}
+        out.append(("a villager that is bitten on a pig", {"on the pig": last.get(eid), "all": sorted(
+            (str(name_of(vehicle)), riders) for vehicle, riders in last.items())}))
+        lock.console("difficulty normal")
+        # ---- what a click puts on a mob, and shears take off again: B, two blocks from it
+        beside = (w(GOAL)[0] - 1.5, float(FLOOR), w(GOAL)[2] + 0.5)
+
+        def put_on_and_shear(mob: str, item: str, its: str = "") -> dict:
+            begin()
+            eid, tag = summon_even(mob, *beside, ",NoAI:1b" + its)
+            lock.run(2)
+            a.absorb()
+            facts = {}
+            for step, hand in (("put on", item), ("shorn", "kShears")):
+                known, heard = len(a.added), len(a.heard)
+                use_on(eid, hand)
+                lock.run(1)
+                a.absorb()
+                fell = new_of("kItem", known)
+                facts[step] = {"equipment": of_tag(tag, "equipment"), "drop_chances": of_tag(tag, "drop_chances"), "fell": items_of(known),
+                               "where": [[round(p - q, 9) for p, q in zip(a.mobs[of][1], beside)] for of in fell],
+                               "heard": sorted((sound, source, tuple(p - q for p, q in zip(at, beside)), volume, pitch)
+                                               for sound, source, at, volume, pitch in a.heard[heard:])}
+            return facts
+
+        for mob, item, its in (("pig", "kSaddle", ""), ("pig", "kSaddle", YOUNG), ("strider", "kSaddle", ""), ("camel", "kSaddle", ""),
+                               ("camel", "kSaddle", ",LastPoseTick:-1L"), ("camel_husk", "kSaddle", ""), ("cow", "kSaddle", ""),
+                               ("happy_ghast", "kRedHarness", ""), ("happy_ghast", "kRedHarness", YOUNG),
+                               ("nautilus", "kIronNautilusArmor", ""), ("pig", "kIronHorseArmor", "")):
+            out.append((f"{item[1:]} on a {mob}{its}", put_on_and_shear(mob, item, its)))
+        # ...of two pieces one a click, in the order of the slots; none while somebody sits on it, by who crouches, or that is cursed to
+        # stay - a creative player's shears take that, too
+        WEARS, CURSED = ',equipment:{saddle:{id:"minecraft:saddle"%s}%s}', ',components:{"minecraft:enchantments":{"minecraft:binding_curse":1}}'
+        for name, more, mode, crouching in (
+                ("two pieces", WEARS % ("", ',body:{id:"minecraft:iron_horse_armor"},mainhand:{id:"minecraft:white_carpet"}'), "survival", False),
+                ("a saddle with somebody on it", WEARS % ("", "") + ',Passengers:[{id:"minecraft:silverfish",NoAI:1b,Tags:["mp"]}]', "survival", False),
+                ("a saddle, by who crouches", WEARS % ("", ""), "survival", True),
+                ("a cursed saddle", WEARS % (CURSED, ""), "survival", False), ("a cursed saddle, creative", WEARS % (CURSED, ""), "creative", False)):
+            begin(mode)
+            eid, tag = summon_even("cow", *beside, ",NoAI:1b" + more)
+            lock.console(f"give {name_b} minecraft:shears")
+            lock.sync()
+            lock.run(1)
+            facts = {}
+            for click in range(1, 5):
+                known = len(a.added)
+                b.c.send("interact", mc.interact(eid, 0, secondary=crouching))
+                lock.sync()
+                lock.run(1)
+                a.absorb()
+                facts[f"click {click}"] = (of_tag(tag, "equipment"), items_of(known), query(name_b, "SelectedItem"))
+            lock.console(f"clear {name_b}")
+            lock.sync()
+            out.append((f"shears on a cow: {name}", facts))
+        begin()
+        lock.console("gamerule minecraft:natural_health_regeneration true")
+        lock.console("time set 1000")
+        lock.console("difficulty peaceful")
+        return out
+
     def camel_part() -> list:
         """A camel, step by step: (name, {fact: value}). The two servers are not of one age: the tick its pose changed in
         is said from the tick a step begins with (`since`)."""
@@ -9387,6 +9663,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         ticked = ticks_part()
         for name, facts in ticked:
             print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
+    of_jockeys = []
+    if not only & PARTS or "jockeys" in only:
+        of_jockeys = jockeys_part()
+        for name, facts in of_jockeys:
+            print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
     creakings = []
     if not only & PARTS or "creaking" in only:
         creakings = creaking_part()
@@ -9437,7 +9718,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.console(f"deop {name_a}")
     lock.sync()
     lock.close()
-    json.dump({"leash": leads, "sizes": sized, "villager": of_villagers, "lightning": struck_down, "placing": placed, "ticks": ticked,
+    json.dump({"leash": leads, "jockeys": of_jockeys, "sizes": sized, "villager": of_villagers, "lightning": struck_down, "placing": placed, "ticks": ticked,
                "plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
                "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs,
                "doors": doors, "vindicator": vindicators, "pickup": picked, "steps": stepped, "camel": camels,
@@ -9473,6 +9754,8 @@ def _normalise(rec: dict) -> dict[str, list]:
         out[sc["name"]] = rows
     for name, facts in rec.get("steps", []):
         out["steps: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
+    for name, facts in rec.get("jockeys", []):
+        out["jockeys: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("sizes", []):
         out["sizes: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("villager", []):

@@ -16,9 +16,8 @@
 //   * the game rule mob_griefing: as it is made, on ("&& serverLevel.getGameRules().get(GameRules.MOB_GRIEFING)");
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
-//   * "is(ItemTags.EGGS) && isBaby() && isPassenger()", which a zombie does not hold: nothing rides here;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
-//     several of them say otherwise than Mob does of their slots (a horse, a fox...). A camel husk is not passed
+//     several of them say otherwise than Mob does of their slots (a fox, a happy ghast...). A camel husk is not passed
 //     by: what its classes say of its slots is a camel's.
 #include "server/mobs/pickup.hpp"
 #include "base/among.hpp"
@@ -80,19 +79,22 @@ bool fits(const ItemStack& stack, u32 type) {
     return std::find(first, first + row->count, static_cast<unsigned short>(type)) != first + row->count;
 }
 
-bool can_hold(mobs::ClassMask classes, const ItemStack& stack) {
+bool can_hold(mobs::ClassMask classes, const ItemStack& stack, bool young_rider) {
+    // Zombie.canHoldItem: "itemStack.is(ItemTags.EGGS) && isBaby() && isPassenger() ? false : super.canHoldItem(itemStack)": what
+    // the chicken it sits on lays it leaves lying.
+    if (UNLIKELY(young_rider) && (classes & mobs::kClassZombie) && base::among(mobs::kEggs, stack.item())) return false;
     // WitherSkeleton.canHoldItem: "!itemStack.is(ItemTags.WITHER_SKELETON_DISLIKED_WEAPONS) && super.canHoldItem(itemStack)"
     return !(classes & mobs::kClassWitherSkeleton) || !base::among(mobs::kWitherSkeletonDislikedWeapons, stack.item());
 }
 
-bool wants(mobs::ClassMask classes, const ItemStack& stack) {
+bool wants(mobs::ClassMask classes, const ItemStack& stack, bool young_rider) {
     // Zombie.wantsToPickUp: "itemStack.is(Items.GLOW_INK_SAC) ? false : super.wantsToPickUp(level, itemStack)" - but a
     // zombified piglin's, "return canHoldItem(itemStack)": that one takes a glow ink sac as well.
     if ((classes & mobs::kClassZombie) && !(classes & mobs::kClassZombifiedPiglin) && stack.item() == gen::item::kGlowInkSac)
         return false;
     // AbstractSkeleton.wantsToPickUp: "itemStack.is(ItemTags.SPEARS) ? false : super.wantsToPickUp(level, itemStack)"
     if ((classes & mobs::kClassAbstractSkeleton) && base::among(mobs::kSpears, stack.item())) return false;
-    return can_hold(classes, stack);
+    return can_hold(classes, stack, young_rider);
 }
 
 std::span<const unsigned short> preferred_weapons(mobs::ClassMask classes) {
@@ -137,7 +139,6 @@ bool can_replace(const ItemStack& found, const ItemStack& current, u32 slot, con
 namespace {
 
 constexpr u32 kNone = entity::kNone;
-constexpr float kGuaranteedDrop = 2.0f;  // DropChances.PRESERVE_ITEM_DROP_CHANCE: withGuaranteedDrop
 
 // Whose classes have a word of their own on a saddle: a pig, a strider and, by AbstractHorse, a camel and a camel husk. Each has
 // it on while it lives and is no baby (canUseSlot: Pig's and Strider's "isAlive() && !isBaby()"; AbstractHorse's "&& isTamed()"
@@ -165,10 +166,14 @@ u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
 }  // namespace
 
 // LivingEntity.canUseSlot: any - but ArmorStand's ("slot != BODY && slot != SADDLE && !isDisabled(slot)": a slot that its
-// DisabledSlots shut, a hand while it shows no arms), and the saddle of who has a word on it (wears_saddle).
+// DisabledSlots shut, a hand while it shows no arms), the saddle of who has a word on it (wears_saddle), what is on the body of
+// a happy ghast ("slot != BODY ? super.canUseSlot(slot) : isAlive() && !isBaby()"), and both of a nautilus, living or not
+// ("isAlive() && !isBaby() && isTame()": nobody tames one here yet).
 bool Game::can_use_slot(u32 row, u32 slot) const {
     const u32 type = ents_.type[row];
     const entity::Cold* c = ents_.cold(row);
+    if (slot == eq::kBody && type == entity_type::kHappyGhast) return !dead_or_dying(row) && !(c && is_small(row, *c));
+    if (slot >= eq::kBody && (type == entity_type::kNautilus || type == entity_type::kZombieNautilus)) return false;
     if (type == entity_type::kArmorStand) {
         // EquipmentSlot.getFilterBit(0): its id - 0 the main hand, 1..4 feet to head, 5 the off hand.
         static constexpr u8 kFilter[eq::kCount] = {0, 5, 1, 2, 3, 4, 6, 7};
@@ -226,10 +231,6 @@ void Game::equip_in_world(u32 row, u32 slot, ItemStack stack) {
     wake(its);             // (boots of leather stand on powder snow: Body::leather_boots is read by a tick in full)
 }
 
-Game::Used Game::equip_on_target(u32, u32, u32) { return Used::kPass; }
-
-Game::Used Game::shear_equipment(u32, u32, u32) { return Used::kPass; }
-
 // ---------------------------------------------------------------------------- what lies by a mob
 
 // Mob.aiStep, "looting", of a mob that may (`canPickUpLoot()`, the caller's to ask): every item whose box touches its
@@ -255,6 +256,7 @@ bool Game::pick_up_loot(u32 slot) {
     const auto base = [&](u32 a) { return ents_.attrs.has(slot, a) ? ents_.attrs.base(slot, a) : 0.0; };
     const pickup::Bases bases{base(gen::attribute::kArmor), base(gen::attribute::kArmorToughness),
                               base(gen::attribute::kAttackDamage)};
+    const bool young_rider = UNLIKELY(is_passenger(row)) && baby_zombie(row);
     bool took = false;
     for (usize i = 0; i < item_scratch_.size(); ++i) {  // by slot: an item that is dropped or gone moves rows
         const u32 lies = item_scratch_[i], k = item_of_slot_[lies];
@@ -265,7 +267,7 @@ bool Game::pick_up_loot(u32 slot) {
         const u64 ticked = entity_tick_ + (movers_[lies].order < movers_[slot].order ? 1 : 0);
         if (item_pickup_[k] > static_cast<i64>(std::max(item_born_[k], ticked))) continue;
         const ItemStack found = ents_.item[ents_.by_slot(lies)];
-        if (found.empty() || !pickup::wants(type.classes, found)) continue;
+        if (found.empty() || !pickup::wants(type.classes, found, young_rider)) continue;
         // pickUpItem: "ItemStack equippedItem = equipItemIfPossible(level, itemStack.copy()); if (!equippedItem.isEmpty())"
         const u32 count = equip_if_possible(slot, found, bases);
         if (count == 0) continue;
@@ -304,7 +306,7 @@ u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Base
         where = eq::kMainhand;
         replaces = equipment(row, where).empty();
     }
-    if (!replaces || !pickup::can_hold(classes, found)) return 0;
+    if (!replaces || !pickup::can_hold(classes, found, UNLIKELY(is_passenger(row)) && baby_zombie(row))) return 0;
     if (const ItemStack current = equipment(row, where); !current.empty()) {
         const float chance = ents_.cold(row)->drop_chance[where];
         if (std::max(random_float() - 0.1f, 0.0f) < chance) {
@@ -321,7 +323,7 @@ u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Base
 // Mob.setGuaranteedDrop(slot) and setPersistenceRequired()
 void Game::keep_equipped(u32 row, u32 slot) {
     entity::Cold& c = ents_.make_cold(row);
-    c.drop_chance[slot] = kGuaranteedDrop;
+    c.drop_chance[slot] = pickup::kGuaranteedDrop;
     c.bits |= entity::cold::kPersistent;
 }
 

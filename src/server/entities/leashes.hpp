@@ -22,7 +22,6 @@ inline constexpr u64 kKnotLooks = 101;
 inline constexpr double kKnotUp = 0.375;      // LeashFenceKnotEntity.OFFSET_Y
 inline constexpr double kArea = 32.0;         // Leashable.leashableInArea: "AABB.ofSize(pos, 32.0, 32.0, 32.0)"
 inline constexpr u64 kWaits = 100;            // restoreLeashFromSave: "if (entity.tickCount > 100)"
-inline constexpr u64 kFlagsEvery = 5;         // Mob.tick: "if (this.tickCount % 5 == 0) this.updateControlFlags()"
 inline constexpr double kMomentBelow = -0.5;  // Entity.checkFallDistanceAccumulation
 
 // Where the knot of the fence at `pos` is (recalculateBoundingBox).

@@ -17,8 +17,6 @@
 // ...and a mineshaft's cart with its chest, whose loot is rolled when somebody first looks (server/entities/minecarts.cpp).
 // Whatever is not made here stays in the chunk as its tag, which is looked at again when the chunk next begins to tick: so the
 // cart of a chunk from before there were carts is made too.
-//
-// Not here yet: nothing rides - a drowned that comes on a zombie nautilus stands beside it.
 #include <string>
 
 #include "base/log.hpp"
@@ -66,8 +64,8 @@ bool Game::make_room(u32 row) {
 }
 
 // EntityType.loadEntityRecursive, of an entity generation left as a tag, and of who rides it. False: nothing was made of
-// it, and it is still to be made.
-bool Game::make_generated_entity(nbt::Tag tag) {
+// it, and it is still to be made. `made`: its slot, where that is wanted.
+bool Game::make_generated_entity(nbt::Tag tag, u32* made) {
     const nbt::Tag id = tag.get("id");
     const u32 type = id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
     double at[3] = {};
@@ -99,16 +97,21 @@ bool Game::make_generated_entity(nbt::Tag tag) {
                   why.c_str());
         return false;
     }
-    watch_room(slot);
+    if (made)
+        *made = slot;
+    else
+        watch_room(slot);  // (who sits on something is where that is)
     // What hangs is in the block its tag says, beside which it may stand: a painting two blocks wide does.
     if (i32 pos[3]; entity::hangs(type) && three_ints(tag.get("block_pos"), pos) &&
                     hung_near(pos, {floor_int(at[0]), floor_int(at[1]), floor_int(at[2])})) {
         set_hung_pos(slot, {pos[0], pos[1], pos[2]});
         tracker_.created_as_it_is(ents_.by_slot(slot));
     }
-    // (Whom there is no room for any more, or whose tag this server cannot make, is lost with its mount's tag.)
-    if (riders.type == nbt::kList)
-        for (const nbt::Tag rider : riders.elements()) make_generated_entity(rider);
+    // "passenger.startRiding(entity, true, false)". (Whom there is no room for any more, or whose tag this server cannot make, is
+    // lost with its mount's tag.)
+    if (riders.type == nbt::kList && !is_vehicle(ents_.by_slot(slot)))
+        for (const nbt::Tag rider : riders.elements())
+            if (u32 its = kNone; make_generated_entity(rider, &its) && its != kNone) seat_beside(its, slot, true);
     return true;
 }
 

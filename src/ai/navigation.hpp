@@ -4,8 +4,8 @@
 // lines, what walks and swims, AmphibiousPathNavigation, with a frog's class of it, and a creaking's class of the ground's
 // (whose search is bound to its heart; that it does not tick while it may not move is Game::think's) - as arithmetic over a
 // mob's mind (ai::Nav). No object a kind: asking for a path, taking one, walking
-// along it, giving it up. (WallClimberNavigation.moveTo(entity, speed), which goes for an entity it has no path
-// to, is not here: no goal of a spider asks it - an attack's is moveTo(entity, reach, speed).)
+// along it, giving it up. (A goal of a spider's own asks for an entity by moveTo(entity, reach, speed); a skeleton that
+// steers one, by the other, which a spider has a word on: nav_move_to_entity without a reach.)
 // docs/conventions/pathfinding.md, "A path, and whose it is" and "Following one", is the rule of this file.
 //
 // Which path a mob keeps is vanilla's rule and is seen: asked again for where it is already going it is
@@ -87,6 +87,9 @@ bool nav_move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, d
                        double speed_modifier);
 // moveTo(entity, reachRange, speedModifier), of an entity in the block `at`: no path to it leaves the one it has.
 bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, i32 reach, double speed_modifier);
+// moveTo(entity, speed): the same with a reach of one - but for WallClimberNavigation, whose own has none, and which goes for the
+// entity though it finds no path, as fast.
+bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, double speed_modifier);
 // recomputePath(): now, if the last time is more than twenty ticks ago and it can ask; else with a later tick.
 void nav_recompute(Mind& m, const Self& self, NavEnv& env);
 // shouldRecomputePath(pos): a block changed there - is that near the way it has left?
@@ -94,8 +97,9 @@ bool nav_should_recompute(const Nav& nav, const Self& self, proto::BlockPos pos)
 // tick(): the recomputation that was put off, a node passed or the path given up (followThePath,
 // doStuckDetection), and the place to walk to handed to the move control. A wall climber whose path is done
 // goes on for the place it was last asked a path to (WallClimberNavigation.tick), up whatever is in its way -
-// and that is all of its tick then.
-void nav_tick(Mind& m, const Self& self, NavEnv& env);
+// and that is all of its tick then. `moves`: whose move control it is handed to, where that is not its own: of a mob that
+// steers what it sits on ("mob.getMoveControl()").
+void nav_tick(Mind& m, const Self& self, NavEnv& env, Mind* moves = nullptr);
 // isStableDestination(pos): "level.getBlockState(pos.below()).isSolidRender()".
 bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos);
 // ...of the navigation it has: of what walks and swims "!level.getBlockState(pos.below()).isAir()".

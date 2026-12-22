@@ -318,6 +318,31 @@ TEST(Loot, AMobDropsWhatItsTableGives) {
     EXPECT_EQ(dies(et::kItem), Drops{});
 }
 
+// entities/husk.json and zombie.json: a pool of its own for one that dies on its camel husk, on its zombie horse
+// ("minecraft:vehicle"): nothing or one of what it holds, behind the rotten flesh - and no draw for it of any other.
+TEST(Loot, WhoComesOnAMountHasSomethingWithIt) {
+    Death mounted;
+    mounted.dead.vehicle = et::kCamelHusk;
+    EXPECT_EQ(dies(et::kHusk, drawn({1})), (Drops{{it::kRottenFlesh, 1}}));
+    EXPECT_EQ(dies(et::kHusk, drawn({1, 1}), mounted), (Drops{{it::kRottenFlesh, 1}, {it::kRabbitFoot, 1}}));
+    EXPECT_EQ(dies(et::kHusk, drawn({1, 0}), mounted), (Drops{{it::kRottenFlesh, 1}}));
+    EXPECT_EQ(dies(et::kZombie, drawn({1}), mounted), (Drops{{it::kRottenFlesh, 1}}));
+    mounted.dead.vehicle = et::kZombieHorse;
+    EXPECT_EQ(dies(et::kZombie, drawn({1, 1}), mounted).drops.size(), 2u);
+    EXPECT_EQ(dies(et::kHusk, drawn({1}), mounted), (Drops{{it::kRottenFlesh, 1}}));
+    // ...and a young one that a player kills on its chicken a disc, for certain: neither a grown one, nor on its feet, nor by a
+    // fall.
+    Death jockey;
+    jockey.dead.vehicle = et::kChicken, jockey.dead.baby = true, jockey.by_player = true;
+    EXPECT_EQ(dies(et::kZombie, drawn({1}, {0.5f}), jockey), (Drops{{it::kRottenFlesh, 1}, {it::kMusicDiscLavaChicken, 1}}));
+    jockey.by_player = false;
+    EXPECT_EQ(dies(et::kZombie, drawn({1}), jockey), (Drops{{it::kRottenFlesh, 1}}));
+    jockey.by_player = true, jockey.dead.baby = false;
+    EXPECT_EQ(dies(et::kZombie, drawn({1}, {0.5f}), jockey), (Drops{{it::kRottenFlesh, 1}}));
+    jockey.dead.baby = true, jockey.dead.vehicle = ~0u;
+    EXPECT_EQ(dies(et::kZombie, drawn({1}, {0.5f}), jockey), (Drops{{it::kRottenFlesh, 1}}));
+}
+
 TEST(Loot, WhatAFrogEatsGivesWhatTheFrogIs) {
     // entities/slime.json: of the smallest, one of two entries - nought to two slime balls (and more for looting), or, where
     // the source's entity is a frog, one of them and no draw. entities/magma_cube.json: of the smallest nothing, but where a

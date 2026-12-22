@@ -74,7 +74,7 @@ void Game::creaking_looks(MobTick& t) {
     if (can != could) {
         game_event_of(events::kEntityAction, t.row);
         if (!can) {
-            ai::nav_stop(m.nav, path_pool_);
+            ai::nav_stop(t.way().nav, path_pool_);
             m.steer.xxa = m.steer.yya = m.steer.zza = 0.0f;  // (Mob.setSpeed: "super.setSpeed(speed); setZza(speed)")
             m.steer.speed = 0.0f;
             ents_.vx[t.row] = ents_.vy[t.row] = ents_.vz[t.row] = 0.0;

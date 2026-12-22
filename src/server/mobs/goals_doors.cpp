@@ -48,7 +48,7 @@ bool wooden_door(world::BlockState state) {
 // one it is at.
 bool door_in_the_way(const Game::MobTick& t, const world::Dimension& world, bool against_something, BreakDoorState& s) {
     if (!against_something) return false;
-    const ai::Path* path = t.mind.nav.path;
+    const ai::Path* path = t.way().nav.path;
     if (!path || path->done()) return false;
     for (u32 i = 0; i < std::min(path->next + 2, path->count); ++i) {
         const ai::PathNode& node = path->nodes()[i];

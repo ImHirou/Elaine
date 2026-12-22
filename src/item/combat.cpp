@@ -126,6 +126,13 @@ const combat::Blocks* blocks_of(const ItemStack& stack) {
 
 bool swappable(const ItemStack& stack) { return !(combat_row(stack).flags & combat::kNotSwappable); }
 bool wears_when_hurt(const ItemStack& stack) { return (combat_row(stack).flags & combat::kWearsWhenHurt) != 0; }
+bool put_on_others(const ItemStack& stack) {
+    return (combat_row(stack).flags & combat::kPutOnOthers) && stack.equip_slot() != kNoEquipSlot;
+}
+bool shorn_off(const ItemStack& stack) {
+    return (combat_row(stack).flags & combat::kShornOff) && stack.equip_slot() != kNoEquipSlot;
+}
+u32 shearing_sound(const ItemStack& stack) { return combat_row(stack).shearing_sound; }
 
 bool can_glide_with(const ItemStack& stack, u32 slot) {
     if (LIKELY(stack.empty())) return false;

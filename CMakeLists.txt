@@ -308,6 +308,8 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_creaking.cpp
   src/server/mobs/mob_monsters.cpp
   src/server/mobs/mob_mites.cpp
+  src/server/mobs/jockeys.cpp
+  src/server/mobs/put_on_others.cpp
   src/server/mobs/reinforcements.cpp
   src/server/mobs/shearing.cpp
   src/server/mobs/mob_shulker.cpp
@@ -610,6 +612,7 @@ if(MC_TESTS)
       tests/unit/combat_test.cpp
       tests/unit/loot_test.cpp
       tests/unit/pickup_test.cpp
+      tests/unit/jockeys_test.cpp
       tests/unit/horse_test.cpp
       tests/unit/chest_loot_test.cpp
       tests/unit/map_test.cpp

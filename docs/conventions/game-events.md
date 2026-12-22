@@ -155,7 +155,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | `projectile_shoot` | entities/projectiles.cpp; entities/ender_eyes.cpp | - |
 | `resonate_1 .. 15` | blocks/sculk_sensors.cpp | - |
 | `sculk_sensor_tendrils_clicking` | blocks/sculk_sensors.cpp | - |
-| `shear` | mobs/mob_animals.cpp; mobs/shearing.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp; entities/leashes.cpp | shears take nothing off what a mob wears here (Mob.shearItem) |
+| `shear` | mobs/mob_animals.cpp; mobs/shearing.cpp; mobs/put_on_others.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp; entities/leashes.cpp | - |
 | `shriek` | blocks/sculk_shriekers.cpp | - |
 | `splash` | entities/steps.cpp; entities/boats.cpp | - |
 | `step` | entities/steps.cpp | - |

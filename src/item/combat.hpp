@@ -55,6 +55,11 @@ const combat::Blocks* blocks_of(const ItemStack& stack);
 // Equippable.swappable / damageOnHurt, of a stack that has an equip slot.
 bool swappable(const ItemStack& stack);
 bool wears_when_hurt(const ItemStack& stack);
+// ...equipOnInteract: a right click with it puts it on whom it is used on; canBeSheared: shears take it off a mob, which is heard
+// as `shearing_sound`.
+bool put_on_others(const ItemStack& stack);
+bool shorn_off(const ItemStack& stack);
+u32 shearing_sound(const ItemStack& stack);
 // LivingEntity.canGlideUsing(stack, slot): it has GLIDER, is worn where it belongs, and one more use would not be its end.
 bool can_glide_with(const ItemStack& stack, u32 slot);
 // Whether an enchantment of the stack does something where whoever wears it goes (LOCATION_CHANGED, TICK: gen_boots.py).

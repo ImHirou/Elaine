@@ -63,6 +63,13 @@ def _constants(header: str, namespace: str) -> dict[str, int]:
     return {m.group(1): int(m.group(2)) for m in re.finditer(r"inline constexpr unsigned (k\w+) = (\d+);", body)}
 
 
+def load_sound_ids() -> dict[str, int]:
+    """{'item.saddle.unequip': 1913, ...}: every entry of the registry of sounds, by its name without the namespace."""
+    text = (_gen_dir() / "items.hpp").read_text()
+    body = re.search(r"kSoundEventNames\[\d+\] = \{(.*?)\n\};", text, re.S).group(1)
+    return {name: i for i, name in enumerate(re.findall(r'"minecraft:([^"]+)"', body))}
+
+
 def load_registry(ns: str) -> list[str]:
     text = (_gen_dir() / "registries.hpp").read_text()
     body = re.search(r"\nnamespace %s \{.*?\n\}  // namespace %s\n" % (ns, ns), text, re.S).group(0)
@@ -153,6 +160,7 @@ TADPOLE_DATA = _constants("entities.hpp", "tadpole")      # ...of a tadpole: TAD
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
+SOUND_IDS = load_sound_ids()                             # ...and every one there is: SOUND_IDS["item.saddle.unequip"]
 AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith(("Ambient", "AmbientBaby"))}    # Mob.getAmbientSound, of the mobs that think
 AMBIENT_SOUNDS.add(SOUND["kEntitySkeletonHorseAmbientWater"])
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)

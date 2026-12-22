@@ -483,7 +483,8 @@ void Game::forget_pierced(Shot& s) {
 }
 
 // Projectile.isOutsideOwnerCollisionRange: nobody shot it, or who did no longer touches the way it is about to go
-// (and is something that can be touched: EntitySelector.CAN_BE_PICKED).
+// (and is something that can be touched: EntitySelector.CAN_BE_PICKED) - nor does anybody of those they sit with, from what
+// is under them all ("owner.getRootVehicle().getSelfAndPassengers()").
 bool Game::shot_outside_owner(u32, u32 row, u32 owner, const double velocity[3]) {
     if (owner == kNone) return true;
     const world::Aabb way = reach_of(box_of(row), velocity);

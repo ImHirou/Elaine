@@ -230,6 +230,36 @@ TEST(Mind, TheBodyFollowsTheWalkAndThenTheHead) {
     EXPECT_EQ(m.body_yaw, 30.0f);
 }
 
+// "if (notCarryingMobPassengers())": the body of what a mob sits on follows its walk, and never the head of one that stands.
+TEST(Mind, TheBodyOfWhatCarriesAMobStaysAsItWalked) {
+    ai::Mind m;
+    ai::Self self{};
+    self.yaw = 90.0f, self.head_yaw = 30.0f, self.x = 1.0;
+    ai::body_rotation(m, self, 0.0, 0.0, true);
+    EXPECT_EQ(m.body_yaw, 90.0f);
+    for (int i = 0; i < 40; ++i) ai::body_rotation(m, self, 1.0, 0.0, true);
+    EXPECT_EQ(m.body_yaw, 90.0f);
+    for (int i = 0; i < 40; ++i) ai::body_rotation(m, self, 1.0, 0.0);
+    EXPECT_EQ(m.body_yaw, 30.0f) << "(and on its own again it does)";
+}
+
+// LookControl.clampHeadRotationToBody: "if (!mob.getNavigation().isDone())" - which of a mob that steers is what it steers has.
+TEST(Mind, TheHeadIsHeldToTheBodyWhileWhatItSteersIsOnItsWay) {
+    ai::Self self{};
+    self.x = 0.5, self.z = 0.5, self.eye_height = 1.0f, self.head_yaw = 170.0f;
+    ai::Mind m;
+    m.body_yaw = 0.0f;
+    ai::look_control(m, self, false, &m.nav);
+    EXPECT_EQ(self.head_yaw, 160.0f) << "ten degrees back to the body, and no path to hold it to";
+    ai::PathPool pool;
+    ai::Mind mount;
+    mount.nav.path = pool.make(1);
+    mount.nav.path->nodes()[0] = {3, 0, 0, {}};
+    ai::look_control(m, self, false, &mount.nav);
+    EXPECT_EQ(self.head_yaw, static_cast<float>(self.max_head_y));
+    ai::nav_stop(mount.nav, pool);
+}
+
 namespace {
 
 // A RandomSource that says what it is told to, in order - and counts what was asked of it.
@@ -433,6 +463,31 @@ TEST(Mind, AWallClimberGoesOnAndAPathEndsWhereTheSunBegins) {
         EXPECT_EQ(mind.move_op, ai::kMoveWait);
         ai::nav_stop(mind.nav, pool);
         self.x = 0.5;
+    }
+    {
+        // WallClimberNavigation.moveTo(entity, speed), which a skeleton that steers a spider asks: a reach of nought, where
+        // another's is one...
+        for (const bool climbs : {false, true}) {
+            ai::Mind mind;
+            ai::nav_init(mind.nav, 16.0);
+            if (climbs) mind.nav.kind = proto::gen::mobs::kNavWallClimber;
+            ASSERT_TRUE(ai::nav_move_to_entity(mind, self, env, {6, -60, 0}, 1.25));
+            EXPECT_EQ(mind.nav.path->count, climbs ? 7u : 6u);
+            EXPECT_EQ(mind.nav.speed_modifier, 1.25);
+            // ...and where there is no way, as no chunk is there: another's leaves what it has as it was; a spider's goes for it
+            // all the same, as fast as it was told, once it is done with what it has.
+            EXPECT_EQ(ai::nav_move_to_entity(mind, self, env, {160, -60, 0}, 2.0), climbs);
+            EXPECT_EQ(mind.nav.speed_modifier, climbs ? 2.0 : 1.25);
+            ASSERT_TRUE(mind.nav.path);
+            ai::nav_stop(mind.nav, pool);
+            mind.move_op = ai::kMoveWait;
+            ai::nav_tick(mind, self, env);
+            EXPECT_EQ(mind.move_op, climbs ? ai::kMoveTo : ai::kMoveWait);
+            if (climbs) {
+                EXPECT_EQ(mind.wanted[0], 160.0);
+                EXPECT_EQ(mind.speed_modifier, 2.0);
+            }
+        }
     }
     {
         // The sky is over everything east of x = 3: a path of seven nodes ends with the third.

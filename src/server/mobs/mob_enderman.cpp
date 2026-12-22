@@ -305,12 +305,13 @@ bool Game::looking_at(u32 row, u32 pi, double cone, bool narrows, world::ClipBlo
 // Enderman.teleport(x, y, z): LivingEntity.randomTeleport(x, y, z, true, #enderman_does_not_teleport_to) - down from
 // there to the first block that can be stood on (#entities_can_teleport_to), and onto it if that is none of the tag,
 // its body fits in with no liquid and none of the tag in it, and what it would stand on holds no water
-// (canRandomlyTeleportTo) - then the trail from where it was, and the sound, twice, where it is. True: it went.
+// (canRandomlyTeleportTo) - then the trail from where it was, and the sound, twice, where it is. True: it went. ("if
+// (isPassenger()) return false": who sits on something stays there. Who sits on it goes with it: teleportPassengers.)
 bool Game::enderman_teleport_to(u32 slot, double x, double y, double z) {
     constexpr u8 kEventTeleport = 46;          // EntityEvent.TELEPORT
     constexpr u32 kLevelEventTeleport = 2018;  // "level.levelEvent(2018, oldBlockPos, packedDiff)"
     const u32 row = ents_.by_slot(slot);
-    if (row == kNone) return false;
+    if (row == kNone || UNLIKELY(is_passenger(row))) return false;
     const double x0 = ents_.x[row], y0 = ents_.y[row], z0 = ents_.z[row];
     // (BlockPos.containing of a place a tag may have put it at: floor_int saturates, and a chunk that far is not there.)
     const i32 bx = floor_int(x), bz = floor_int(z);
@@ -344,6 +345,7 @@ bool Game::enderman_teleport_to(u32 slot, double x, double y, double z) {
     // Enderman.canRandomlyTeleportTo: "!level().getBlockState(BlockPos.containing(x, y, z).below()).getFluidState().is(WATER)"
     if (world::holds_water(world_.block(bx, floor_int(y) - 1, bz))) return false;
     snap_mob(row, x, y, z);
+    position_passengers(row);
     entity_event(row, kEventTeleport);  // "if (showParticles) level.broadcastEntityEvent(this, 46)"
     if (ai::Mind* m = mind_of(slot)) ai::nav_stop(m->nav, path_pool_);  // "pathfinderMob.getNavigation().stop()"
     game_event(events::kTeleport, x0, y0, z0, row);
@@ -410,12 +412,12 @@ void Game::enderman_step(MobTick& t) {
     moved(t, ents_);
 }
 
-// Enderman.hurtServer: what flies does not hit it - it is elsewhere, by sixty-four tries - and what hurt it that was
-// nobody's doing sends it somewhere nine times in ten.
+// Enderman.hurtServer: what flies does not hit it - it is elsewhere, by sixty-four tries; one that rides is hit -, and what hurt
+// it that was nobody's doing sends it somewhere nine times in ten.
 bool Game::enderman_hurt(u32 row, const DamageSource& source, float damage) {
     if (invulnerable_to_base(row, source) || immune_to(row, source)) return false;  // isInvulnerableTo
     const u32 slot = ents_.slot[row];
-    if (source.is(dmg::kTagIsProjectile)) {  // "&& !isPassenger()": nothing rides
+    if (source.is(dmg::kTagIsProjectile) && LIKELY(!is_passenger(row))) {
         enderman_dodge(slot);
         return false;
     }
@@ -462,7 +464,7 @@ bool Goals::freeze_can_use(T& t, const Row&, void* state) {
     return g.stared_at_by(t.row, target);
 }
 
-void Goals::freeze_start(T& t, const Row&, void*) { ai::nav_stop(t.mind.nav, t.env.pool); }
+void Goals::freeze_start(T& t, const Row&, void*) { ai::nav_stop(t.way().nav, t.env.pool); }
 
 void Goals::freeze_tick(T& t, const Row&, void* state) {
     Game& g = t.g;
@@ -542,9 +544,14 @@ void Goals::take_block_tick(T& t, const Row&, void*) {
 
 // ---------------------------------------------------------------------------- EndermanLookForPlayerGoal
 
-// isAngerInducing: "enderman.isBeingStaredBy((Player) target) || enderman.isAngryAt(target, level)" (and
-// "!enderman.hasIndirectPassenger(target)": nothing rides).
-bool Goals::anger_inducing(const T& t, u32 pi) { return t.g.stared_at_by(t.row, pi) || t.g.angry_at(t.row, t.mind, pi); }
+// isAngerInducing: "(enderman.isBeingStaredBy((Player) target) || enderman.isAngryAt(target, level)) &&
+// !enderman.hasIndirectPassenger(target)": nobody who sits on it, or on who does.
+bool Goals::anger_inducing(const T& t, u32 pi) {
+    return (t.g.stared_at_by(t.row, pi) || t.g.angry_at(t.row, t.mind, pi)) && LIKELY(!carries(t, pi));
+}
+bool Goals::carries(const T& t, u32 who) {
+    return UNLIKELY(t.g.ents_.mounted(t.row)) && t.g.ents_.riding.carries(t.slot, t.g.ents_.slot[who]);
+}
 
 // Every look: the nearest player it may attack and sees, within its follow range, who stares at it or whom it is
 // angry at ("startAggroTargetConditions.range(getFollowDistance())": forCombat, with the selector).
@@ -593,6 +600,7 @@ bool Goals::look_for_player_can_continue(T& t, const Row& row, void* state) {
         return true;
     }
     if (const u32 target = s.base.target ? g.ents_.resolve(s.base.target) : kNone; target != kNone) {
+        if (UNLIKELY(carries(t, target))) return false;
         // "continueAggroTargetConditions.test(level, enderman, target)": forCombat().ignoreLineOfSight(), of any range.
         Game::Targeting how;
         how.combat = true, how.line_of_sight = false;
@@ -615,6 +623,7 @@ void Goals::look_for_player_tick(T& t, const Row& row, void* state) {
     }
     const u32 target = s.base.target ? g.ents_.resolve(s.base.target) : kNone;
     if (target == kNone || target >= g.players_.size()) return;
+    if (UNLIKELY(g.is_passenger(t.row))) return;  // (and none of its counts goes on)
     const double dx = g.ents_.x[target] - t.self.x, dy = g.ents_.y[target] - t.self.y, dz = g.ents_.z[target] - t.self.z;
     const double far = dx * dx + dy * dy + dz * dz;
     if (g.stared_at_by(t.row, target)) {

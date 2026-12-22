@@ -44,7 +44,8 @@ struct SpawnedBy {
 // its template makes it of - puts at `at` (its blockPosition), and the mob into the chunk it stands in
 // (WorldGenRegion.addFreshEntityWithPassengers): what finalizeSpawn draws is drawn from the region's source, in
 // vanilla's order, and what it makes of the mob is put over the tag. A drowned with a trident may come riding a zombie
-// nautilus: then the nautilus is what the chunk gets, with its rider (`Passengers`). What is no mob goes in as it is.
+// nautilus, a young zombie of any kind a chicken: then that is what the chunk gets, with its rider (`Passengers`). What is no mob
+// goes in as it is.
 // False: a type this does not know how to finalize - nothing was drawn, and it went in as it is.
 bool add_spawned(Region& region, u32 type, std::span<const u8> tag, Region::Pos at, const SpawnedBy& by = {});
 

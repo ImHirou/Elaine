@@ -73,8 +73,48 @@ saddled (or holds the item on a stick), else a mob that rides in front of a mob.
   `players_[driver].input`.
 - What the client reads to move it has to be told: attributes (`movement_speed`, `jump_strength`, `step_height`), the boost time, the
   saddle (its equipment), the horse's flags.
-- **A mob steers a mob**: the vehicle's goals that move, jump or look are off (`Mob.updateControlFlags`), and the rider's navigation
-  and controls are its vehicle's.
+- **A mob steers a mob** (`Mob.getControllingPassenger`: whoever sits in front and is no slime, on a mob whose tag does not say NoAI):
+  - *Whom it is asked of.* A goal, a behaviour that goes somewhere asks `getNavigation()` and `getMoveControl()`, which are its
+    vehicle's - and where that steers another, that one's, all the way down (`Game::walks_for`; what an operator is told of its path, too):
+    `MobTick::way()` is the mind to send there, `goer()` who it is that walks (`mob-ai.md`, "Mind and body"). Its own
+    navigation, controls and head are ticked all the same - its own path, if it had one as it got on, moves what it sits on
+    (`ai::nav_tick`'s `moves`) -, and its head is held to its body while its *vehicle* is on its way. The way is found with the vehicle's
+    maluses, a place to go drawn with the rider's own (`getPathfindingMalus`) - but on a strider, which hands on its own.
+  - *What the vehicle still does.* Its goals that move, jump or look are off (`Game::update_control_flags`, on every fifth of its ticks:
+    so for up to five they are not off yet, nor on again), its targets are not: a spider with a skeleton on it is after whoever it would be,
+    and does nothing about it. A stroll and a leap ask besides (`Goals::steered`), a spider's attack whether anybody sits there at all.
+    Its body does not follow its head (`carries_mob`).
+  - *When.* The vehicle has its tick first: what a rider wants is walked in the next one.
+  - *Who hits.* A rider reaches as far as its vehicle is wide (`getAttackBoundingBox`); who is hit on a mount is hit over the seat
+    (`LivingEntity.getHitbox`): both `within_melee_range`. A shot goes through everybody of its owner's vehicle until it has left them all.
+  - A vehicle that has no mind here is not steered: its rider asks itself, and goes nowhere.
+
+## Who comes on whom
+
+A mob's `finalizeSpawn` may make another and sit on it, or have it sit there: `server/mobs/jockeys.cpp`, called from `finalize_monster` (one with
+a mind), `finalize_zombie_body` (a drowned, a zombie villager) and `finalize_spawn` at the place its class has among the draws. All of it goes by
+slot: whoever calls one of these asks for the row again.
+
+| Who | Draws | Made |
+|---|---|---|
+| A young zombie of any kind (`come_on_chicken`; not where `SpawnGroup::can_spawn_jockey` says no) | 0.05: a chicken within five blocks sideways and three up or down that nobody rides (`chicken_near`: the first by section, `jockeys::before`), if there is one; else 0.05 | a chicken, `JOCKEY` |
+| A spider, not a cave spider (`carry_skeleton`) | `nextInt(100) == 0` | a skeleton, for the reason the spider came |
+| A husk that comes by itself, where a camel husk has room (`come_on_camel_husk`; each of a group) | 0.1 | a spear in its hand; a camel husk (`force`), a parched behind it |
+| A drowned that comes by itself (`come_on_nautilus`; none does yet) or with a structure (`worldgen/mobs.cpp`) | with a trident 0.5, grown, not where drowned are many | a zombie nautilus |
+| A zombie horse that comes by itself (`carry_zombie`) | - | a zombie, whatever it held a spear in its hand |
+| A strider | `mob_strider.cpp` | a zombified piglin with a saddle and a stick, or a young strider |
+
+- **A chicken that somebody came on** (`ChickenOwn::jockey`, `IsChickenJockey`; `set_chicken_jockey`) lays nothing, is gone where nobody is near, is worth
+  ten points, and stays one when its rider is gone.
+- **One that becomes another** (`convert_mob`) hands over its seat and who sits in front on it: `hand_over_seats`.
+- **What a structure comes with** is made with `Passengers` (`make_generated_entity`). A chunk in the making saves a young zombie's chicken in the
+  middle of its `finalizeSpawn`, and the zombie with it as it is then: with no weapon, no shell, none of its attributes (`worldgen/mobs.cpp`; drawn all the same). A loot table may ask what somebody dies on (`loot::Who::vehicle`): a zombie
+  on its horse and a husk on its camel leave something more.
+- Every caller of `startRiding` in the jar and where it is here: `ServerPlayer`, `Piglin`, `Shulker` (of themselves: `start_riding`); `RideCommand`,
+  `EntityType.loadEntityRecursive`, `AbstractBoat`, the carts, the hands on a horse, a pig, a camel, a strider, a cushion (their own files); `Zombie`, `Spider`, `Husk`,
+  `Drowned`, `ZombieHorse`, `ConversionType` (above). `SkeletonTrapGoal` is a skeleton horse's
+  (`mob_horse.cpp`). In nobody: `Mount` (a piglin that hunts), `Raid` (none), `HappyGhast` and
+  `AbstractNautilus` (no mind), a leash.
 
 ## What a client says
 
@@ -126,9 +166,13 @@ touches off (`stab_attack`'s `dismounts`), and touches nobody who sits with its 
 
 **A boat, a cart, made by an item**: `summon(type, x, y, z, yaw)` is `EntityType.create` and `addFreshEntity`; `take_stack_components` puts the
 stack's name on it. **Hit**: `hurt` comes to `hurt_vehicle`, which is written; a class's own say is `cart_breaks_of` and `cart_destroyed`.
-**What it wears**: a saddle, an armor, a carpet by hand is `equip_on_target`, off again by shears `shear_equipment`, from a dispenser
-`dispense_equipment` - all of them asked for every mob (`interact_on`): a `*_interact` lets such a click pass. Who may wear what is
-`can_use_slot` (`server/mobs/pickup.cpp`), `saddled(row)` asks. **What it holds**: `make_hold(slot, 27)` in `boat_made` / `cart_made`; `open_hold`, `unpack_hold` before anybody looks, `hold_changed` behind any change,
+**What it wears**: a saddle, a harness, a nautilus' armor by hand is `equip_on_target`, off again by shears `shear_equipment`
+(`server/mobs/put_on_others.cpp`), from a dispenser `dispense_equipment` - all of them asked for every mob (`interact_on`): a `*_interact`
+lets such a click pass. Which items is the table's (`gen_combat.py`: `kPutOnOthers`, `kShornOff` and the sound of it - a horse's armor and a
+llama's carpet are put on in a screen, and shorn off as the rest); who may wear what is `can_use_slot` (`server/mobs/pickup.cpp`),
+`saddled(row)` asks. Shears take one piece a click, in the order of the slots, of who carries nobody, by who does not crouch, and none that is
+cursed to stay but for a creative player; what is taken falls from the middle of the seats (`phys::mean_point`).
+**What it holds**: `make_hold(slot, 27)` in `boat_made` / `cart_made`; `open_hold`, `unpack_hold` before anybody looks, `hold_changed` behind any change,
 the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
 
 ## Death, chunks, dimensions
@@ -209,14 +253,15 @@ one, a dispenser) and `physics_probe` (the run).
   `SetEntityLookTarget` leave out who sits on it, a camel's look control and `RandomSitting` who steers it.
 - **Water** bears a horse and a camel that carry somebody (`phys::Kind::floats_ridden`), if nobody steers it: else it is its client's to float.
 - **Happy ghasts and nautiluses** are in `gen_riding`'s rows and nowhere else: nobody gets on one. A happy ghast is not moved
-  (`gen_physics.OWN_MOVEMENT`: it flies), a nautilus sinks for want of a mind; neither class is ported, so neither has its harness or its
-  taming, the still flight and the four seats of the one, the dash and the breath of the other.
+  (`gen_physics.OWN_MOVEMENT`: it flies), a nautilus sinks for want of a mind; neither class is ported, so a harness (which a click
+  puts on, `put_on_others.cpp`) is of no use to the one, and neither has its taming, the still flight and the four seats of the one, the dash and the breath of the other.
 - Compared by `mount_probe.py` (`-k pig|stick|strider|camel|dash|husk`). What carries a player has a tick with every loop, in a frozen game too:
   what comes of a step is asked once it has come to rest, and what is counted is counted when nobody sits on it.
 
 ## Not here
 
-A llama's caravan (`leashes.md`); the camel's and the happy ghast's harness (nothing equips one yet); `NewMinecartBehavior` (an experiment that is off).
+Who rides a happy ghast by its harness; a wolf's armor under its owner's shears, a nautilus that is tame; `NewMinecartBehavior`
+(an experiment that is off).
 
 ## A boat
 

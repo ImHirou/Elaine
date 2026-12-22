@@ -78,7 +78,7 @@ the class's aiStep            its own - Game::own_step, for the ticks a class co
                                 behind its tick (Spider: is it at a wall; a husk's drowningTracker - it may be
                                 another now, and gone; a horse mends, grazes,
                                 comes down from its hind legs)
-every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no flag is ever disabled)
+every 5th tick: control flags Mob.tick: updateControlFlags (Game::update_control_flags: of who carries or is carried)
 ```
 
 - **`checkDespawn`** is part of a mind: it is what sets `no_action_time` back (a player within 32 blocks), and a
@@ -117,6 +117,9 @@ every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no fl
 
 ## Mind and body
 
+- **A goal that goes somewhere asks `t.way()` and `t.goer()`**, never `t.mind.nav` and `t.self`: `Mob.getNavigation` and
+  `getMoveControl` are those of what the mob sits on where it steers that (`riding.md`, "Who steers"). `t.self` is where it
+  is, looks from and hits from. What a class does in its constructor (`setCanFloat`) and `AvoidEntityGoal` have its own.
 - **The seam is `phys::Steer`**: `xxa`, `yya`, `zza`, `speed` (`LivingEntity.speed`: what `setSpeed` wrote),
   `jumping`, `no_jump_delay`. The mind writes it and the mob's `yRot`; `phys::living_move` reads them, and knows
   no goal. Everything else of `travel` with an input is `src/phys`'s and is recorded (`physics.md`): `moveRelative`
@@ -622,6 +625,7 @@ test of one has to know are `mob-brains.md`.
 | `sizes` | what asks how large a mob is now, of a young one, a camel that lies, an open shulker: a blast, a piston, a selector's volume, farmland, a geyser, a spawner (its young turtle, its camel that lies), water a chick floats in |
 | `placing` | who is in whose way: a stone that B puts where each kind of body is, slabs, a door, a bed, sand, a dispenser's shulker box, a spawner's cow and its shulker; what B is told past the top and the bottom of the world; an eye that goes in under somebody; a shulker and a boat as walls: a pig on a lid that opens, a stick, a cow thrown at one, sand, a shulker box under one, how a player holds itself under one; an armor stand without gravity on a lid, before an arm, in a fire, thrown |
 | `leash` | who is on a lead (`leashes.md`): pulled tick by tick to the bit, snapped, tied to a fence, cut, handed on; which of fifty kinds a lead holds; what a tag of a lead says |
+| `jockeys` | a mob on a mob: how the one steers the other tick by tick, what the other does of its own, how far a rider reaches, whom water puts off; who comes on whom, a chicken that somebody came on, a villager that is bitten on a pig; what a click puts on a mob and shears take off |
 | `villager` | a villager that a zombie, a husk, a player kills, by the difficulty: what gets up; a golden apple on one that is weak and on one that is not, and the end of its cure |
 | `lightning` | a bolt on one of each class that has an answer of its own to it, and on some that have none: who is there after its first two ticks, and how whole |
 | `ticks` | a hit before a mob's first tick, 100 and 101 ticks ago; a mob turned to a place, turned by angles, sent somewhere as it runs; an open shulker sent elsewhere; whom peace takes |
@@ -686,12 +690,11 @@ test of one has to know are `mob-brains.md`.
 Each step ends compared with vanilla and through `tools/check.py full`.
 
 1. **Eyes** (what an operator is told, and a probe that records it), 2. **the pathfinder**, 3. **steering**, 4. **the
-   mind in the game**, 5. **the farm animals**: done. What the five lack are a pig's saddle in a
-   hand, a chicken's jockey, a brown mooshroom's flower, a stack made of a mob (`get` of its components: no
-   path asks) - `gen_mobs.PORTED_MOBS` has every method of a class that thinks with its word.
+   mind in the game**, 5. **the farm animals**: done. What the five lack are a brown mooshroom's flower and a stack made of a
+   mob (`get` of its components: no path asks) - `gen_mobs.PORTED_MOBS` has every method of a class that thinks with its word.
 6. **Goals, by family.** What has been new in kind so far is done, below; the rest is each a class entered, a row or two
    and what its class overrides, the drowned first, and every navigation and control with its first mob. In nobody yet:
-   a zombie's conversion into a drowned, `SpearUseGoal`, `MoveThroughVillageGoal`, who rides.
+   a zombie's conversion into a drowned, `SpearUseGoal`, `MoveThroughVillageGoal`.
 7. **Brains.** `mob-brains.md` says who is in and who is left.
 
 What the next mob does has often been done by one of those that are in:
@@ -705,6 +708,7 @@ What the next mob does has often been done by one of those that are in:
 | has a goal that comes and goes | a skeleton's bow, a zombie's door: "Goals are rows" |
 | shoots | a skeleton (`RangedBowAttackGoal`), a snow golem (`RangedAttackGoal`): both end in `Game::perform_ranged_attack`, which calls the class's own - a mob entered with one of the two has a class in `gen_mobs.RANGED_ATTACKERS` that ported it, or the generator stops (a witch, a wither). With a projectile of its own: a shulker, a blaze (`projectiles.md`) |
 | moves in a way of its own | a spider that climbs (`WALL_CLIMBERS`), a chicken that flutters (`FALL_KEPT`), a blaze whose fall is cut at the head of its tick (`FALL_KEPT_FIRST`), a shulker that never moves (`NEVER_MOVES`), a frog that swims (`pathfinding.md`) - `gen_physics.py` |
+| comes with another, or is steered by one | a spider's skeleton, a husk's camel, a young zombie's chicken: `riding.md`, `jockeys.cpp` |
 | has a pose that holds it, or makes it another size | a camel, a sniffer, a goat: "Mind and body" |
 | sets, breaks or carries blocks | a silverfish, an enderman, a zombie at a door and on a turtle's eggs |
 | is elsewhere at once, or ends itself | an enderman, a shulker; an endermite whose life is over, a silverfish in a stone |

@@ -20,7 +20,6 @@
 // What is NOT here:
 //   * the particles and the sound of digging, and the sound of searching: a client's own, off the state it is shown
 //     (emitDiggingParticles, playSearchingSound) - as is what event 63 starts;
-//   * what it could sit in: canSniff and canDig ask isPassenger() - nothing rides here.
 #include <algorithm>
 #include <cmath>
 
@@ -131,13 +130,13 @@ bool Game::sniffer_before(u32 slot, u32& row) {
 // Sniffer.canSniff
 bool Behaviors::sniffer_can_sniff(T& t) {
     return !ai::has_memory(*t.brain, *t.def, mobs::kMemoryTemptingPlayer) && !t.g.panicking(t.row) && !t.self.in_water &&
-           !t.g.in_love(t.row) && t.self.on_ground && !t.g.leashed(t.row);
+           !t.g.in_love(t.row) && t.self.on_ground && !t.g.leashed(t.row) && !t.g.is_passenger(t.row);
 }
 
-// Sniffer.canDig(): it stands undisturbed, is grown, and can dig in the block under its nose.
+// Sniffer.canDig(): it stands undisturbed on its own feet, is grown, and can dig in the block under its nose.
 bool Behaviors::sniffer_can_dig(T& t) {
     if (t.g.panicking(t.row) || ai::has_memory(*t.brain, *t.def, mobs::kMemoryTemptingPlayer) || is_baby(t.g, t.row) ||
-        t.self.in_water || !t.self.on_ground)
+        t.self.in_water || !t.self.on_ground || t.g.is_passenger(t.row))
         return false;
     BlockPos at = head_block(t.self.x, t.self.y, t.self.z, t.self.pitch, t.self.yaw);
     --at.y;
@@ -152,9 +151,9 @@ bool Behaviors::sniffer_can_dig(T& t, BlockPos pos) {
     const ai::Place here{{pos.x, pos.y, pos.z}, t.g.dimension_};
     for (const ai::Place& explored : ai::places_of(*t.brain, *t.def, mobs::kMemorySnifferExploredPositions))
         if (explored == here) return false;
-    ai::Path* path = ai::nav_create_path(t.mind, t.self, t.env, pos, 1);
+    ai::Path* path = ai::nav_create_path(t.way(), t.goer(), t.env, pos, 1);
     const bool reached = path && path->reached;  // Path.canReach
-    if (path && path != t.mind.nav.path) t.env.pool.drop(path);
+    if (path && path != t.way().nav.path) t.env.pool.drop(path);
     return reached;
 }
 

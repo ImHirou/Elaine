@@ -19,6 +19,8 @@ void turned(const double point[3], float yaw, double out[3]);
 // EntityAttachments.getClamped(PASSENGER, index, yRot), of dimensions that are scaled by `scale` (LivingEntity.getScale): from
 // the vehicle's place.
 void passenger_point(const gr::Seats& seats, i32 index, float scale, float yaw, double out[3]);
+// EntityAttachments.getAverage(PASSENGER): the middle of them all, as it is not turned.
+void mean_point(const gr::Seats& seats, double out[3]);
 // ...and get(VEHICLE, 0, yRot) of who sits: what is taken off that.
 void vehicle_point(const gr::Seats& seats, float scale, float yaw, double out[3]);
 

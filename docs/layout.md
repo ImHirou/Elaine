@@ -162,8 +162,11 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               fight: its target, whom it may attack, who hurt it, its reach and its blow, how hard a place is), equipment.*
               (what a mob is made holding and wearing, its enchantments and a Halloween pumpkin; the drop chances of
               its slots in a tag), pickup.* (what a mob takes of what lies by it, and what a dispenser puts on whom; which of
-              two weapons or two helmets is the better one, as pure functions), shearing.cpp (whom a dispenser's shears shear, a copper golem's flower, a sulfur cube's block, what the young without a mind eat), reinforcements.cpp (the zombie a hurt zombie
-              calls: where it may stand, what both pay), goals.hpp
+              two weapons or two helmets is the better one, as pure functions), shearing.cpp (whom a dispenser's shears shear, a
+              copper golem's flower, a sulfur cube's block, what the young without a mind eat), reinforcements.cpp (the zombie a
+              hurt zombie calls: where it may stand, what both pay), put_on_others.cpp (what a click puts on a mob, and
+              shears take off again), jockeys.* (who comes on whom: a young zombie's chicken, a spider's skeleton,
+              a husk's camel; a chicken that is ridden; who sits where when one mob becomes another), goals.hpp
               (a kind of goal as plain functions over a MobTick; what a mob's classes keep behind its mind), goals_idle.cpp
               (FloatGoal, PanicGoal, TemptGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal; the
               table of kinds), goals_animals.cpp (BreedGoal, FollowParentGoal, EatBlockGoal), goals_blocks.cpp (a mob that

@@ -53,15 +53,17 @@ ALWAYS_INLINE bool move_control_idle(const Mind& m, const proto::gen::mobs::Smoo
 }
 // LookControl.tick: the pitch is nought again; while it looks (two ticks a wish) the head goes to what
 // it looks at, else back to the body, ten degrees a tick; while a path is followed it stays within
-// getMaxHeadYRot of the body. `keeps_pitch`: resetXRotOnTick says no (a frog's, while its tongue is out).
-void look_control(Mind& m, Self& self, bool keeps_pitch = false);
+// getMaxHeadYRot of the body. `keeps_pitch`: resetXRotOnTick says no (a frog's, while its tongue is out). `way`: whose path that
+// is, where it is not its own: of a mob that steers what it sits on ("mob.getNavigation()").
+void look_control(Mind& m, Self& self, bool keeps_pitch = false, const Nav* way = nullptr);
 // JumpControl.tick: the wish of this tick is LivingEntity.jumping, and is over.
 ALWAYS_INLINE void jump_control(Mind& m) {
     m.steer.jumping = (m.bits & kJumpWish) != 0;
     m.bits &= static_cast<u8>(~kJumpWish);
 }
 // BodyRotationControl.clientTick (Mob.tickHeadTurn): the body follows yRot while the mob moves - it was at
-// (xo, zo) as the tick began - and the head once that has been still for ten ticks.
-void body_rotation(Mind& m, Self& self, double xo, double zo);
+// (xo, zo) as the tick began - and the head once that has been still for ten ticks, unless a mob sits on it in front
+// (`carries_mob`: "!notCarryingMobPassengers()").
+void body_rotation(Mind& m, Self& self, double xo, double zo, bool carries_mob = false);
 
 }  // namespace ai

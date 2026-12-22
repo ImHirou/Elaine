@@ -193,7 +193,7 @@ void Goals::caravan_tick(T& t, const Row& row, void* state) {
     normalize(delta);
     const double way = std::max(far - 2.0, 0.0);
     const double speed = static_cast<CaravanState*>(state)->speed;
-    ai::nav_move_to(t.mind, t.self, t.env, t.self.x + delta[0] * way, t.self.y + delta[1] * way, t.self.z + delta[2] * way, 1,
+    ai::nav_move_to(t.way(), t.goer(), t.env, t.self.x + delta[0] * way, t.self.y + delta[1] * way, t.self.z + delta[2] * way, 1,
                     speed == 0.0 ? row.speed : speed);
 }
 

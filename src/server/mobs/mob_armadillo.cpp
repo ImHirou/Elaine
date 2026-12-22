@@ -60,7 +60,8 @@ void Game::set_armadillo_state(u32 row, u32 state) {
 // Armadillo.canStayRolledUp: "!isPanicking() && !isInLiquid() && !isLeashed() && !isPassenger() && !isVehicle()"
 bool Game::armadillo_can_stay_rolled_up(u32 row) const {
     const phys::Body& body = movers_[ents_.slot[row]].body;
-    return !panicking(row) && !body.in_water && !(!body.first_tick && body.lava_height > 0) && !leashed(row);
+    return !panicking(row) && !body.in_water && !(!body.first_tick && body.lava_height > 0) && !leashed(row) &&
+           !ents_.mounted(row);
 }
 
 // Armadillo.rollUp: it stops where it is (Mob.stopInPlace), its love is over, and it begins to roll.
@@ -95,7 +96,7 @@ bool Game::armadillo_scared_by(u32 row, u32 who) {
     if (dmg::kEntity[ents_.type[who]].flags & dmg::kUndead) return true;
     if (last_hurt_by_mob(row) == who) return true;
     if (who >= players_.size() || players_[who].spectator()) return false;
-    return ((ents_.shared_flags[who] >> entity::shared_flag::kSprinting) & 1) != 0;
+    return ((ents_.shared_flags[who] >> entity::shared_flag::kSprinting) & 1) != 0 || is_passenger(who);
 }
 
 // MobSensor.doTick, as SensorType.ARMADILLO_SCARE_DETECTED makes it (every five ticks; Armadillo::isScaredBy,

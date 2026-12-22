@@ -134,7 +134,7 @@ void Goals::blaze_attack_tick(T& t, const Row&, void* state) {
             g.mob_attack(t, target);  // doHurtTarget
             if (t.row == kNone) return;
         }
-        ai::set_wanted_position(t.mind, tx, ty, tz, 1.0);
+        ai::set_wanted_position(t.way(), tx, ty, tz, 1.0);
         return;
     }
     const double follow = g.ents_.attrs.value(t.slot, attr::kFollowRange);  // getFollowDistance
@@ -172,7 +172,7 @@ void Goals::blaze_attack_tick(T& t, const Row&, void* state) {
         ai::set_look_at(t.mind, tx, ty + static_cast<double>(g.size_of(target).eyes), tz, 10.0f, 10.0f);
         return;
     }
-    if (s.last_seen < 5) ai::set_wanted_position(t.mind, tx, ty, tz, 1.0);
+    if (s.last_seen < 5) ai::set_wanted_position(t.way(), tx, ty, tz, 1.0);
 }
 
 const u16 Goals::kBlazeAttackState = sizeof(BlazeAttackState);

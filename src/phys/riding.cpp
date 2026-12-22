@@ -31,6 +31,16 @@ void passenger_point(const gr::Seats& seats, i32 index, float scale, float yaw, 
     turned(at, yaw, out);
 }
 
+// "sum = sum.add(point)" from Vec3.ZERO, and "sum.scale((double)(1.0f / (float)points.size()))".
+void mean_point(const gr::Seats& seats, double out[3]) {
+    const double by = static_cast<double>(1.0f / static_cast<float>(seats.count));
+    for (u32 a = 0; a < 3; ++a) {
+        double sum = 0.0;
+        for (u32 i = 0; i < seats.count; ++i) sum += gr::kPoints[seats.first + i][a];
+        out[a] = sum * by;
+    }
+}
+
 void vehicle_point(const gr::Seats& seats, float scale, float yaw, double out[3]) {
     const double by = static_cast<double>(scale);
     const double at[3] = {seats.vehicle[0] * by, seats.vehicle[1] * by, seats.vehicle[2] * by};

@@ -98,7 +98,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     piercings: list[tuple] = []
     blocks: list[tuple] = []
     reductions: list[tuple] = []
-    rows: list[tuple] = [((), 0, 0, NONE, NONE, NONE, NONE, NONE, 0.0, "nothing of all this")]
+    rows: list[tuple] = [((), 0, 0, NONE, NONE, NONE, NONE, NONE, 0.0, NO_SOUND, "nothing of all this")]
     row_of = [0] * len(item_ids)
 
     def intern(table: list, row: tuple) -> int:
@@ -127,7 +127,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                 die(f"{name}: a slot group {group}")
             mask = sum(1 << EQUIPMENT_SLOTS.index(s) for s in SLOT_GROUPS[group])
             own.append((attribute_ids[m["type"]], OPERATIONS.index(m["operation"]), mask, float(m["amount"]), m["id"]))
-        flags, wear, disables = [], 0, 0.0
+        flags, wear, disables, shorn = [], 0, 0.0, NO_SOUND
         if (weapon := c.get("minecraft:weapon")) is not None:
             fields(weapon, {"item_damage_per_attack", "disable_blocking_for_seconds"}, f"{name}, weapon")
             flags.append("kWeapon")
@@ -192,11 +192,16 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                 flags.append("kNotSwappable")
             if e.get("damage_on_hurt", True):
                 flags.append("kWearsWhenHurt")
+            if e.get("equip_on_interact", False):
+                flags.append("kPutOnOthers")
+            if e.get("can_be_sheared", False):
+                flags.append("kShornOff")
+                shorn = sound(e.get("shearing_sound", "minecraft:item.shears.snip"), f"{name}, equippable")   # (the codec's default)
         if not own and not flags and damage_type == reach == kinetic == piercing == block == NONE:
             continue
-        row = (tuple(own), " | ".join(flags) or "0", wear, damage_type, reach, kinetic, piercing, block, disables,
+        row = (tuple(own), " | ".join(flags) or "0", wear, damage_type, reach, kinetic, piercing, block, disables, shorn,
                name.split(":", 1)[1])
-        same = next((i for i, r in enumerate(rows) if r[:9] == row[:9]), None)
+        same = next((i for i, r in enumerate(rows) if r[:-1] == row[:-1]), None)
         if same is None:
             rows.append(row)
             same = len(rows) - 1
@@ -551,6 +556,8 @@ inline constexpr unsigned char kWeapon = 1;         // it has a WEAPON component
 inline constexpr unsigned char kNotSwappable = 2;   // Equippable.swappable is false: a right click does not put it on
 inline constexpr unsigned char kWearsWhenHurt = 4;  // Equippable.damageOnHurt: what hits its wearer wears it
 inline constexpr unsigned char kGlider = 8;         // GLIDER: who wears it where it belongs can glide (an elytra)
+inline constexpr unsigned char kPutOnOthers = 16;   // Equippable.equipOnInteract: a right click puts it on whom it is used on
+inline constexpr unsigned char kShornOff = 32;      // Equippable.canBeSheared: shears take it off a mob
 
 struct Item {
     unsigned short first_modifier;   // kModifiers[first_modifier .. + modifiers)
@@ -563,13 +570,14 @@ struct Item {
     unsigned char piercing;          // PIERCING_WEAPON: a row of kPiercings; kNone
     unsigned char blocks;            // BLOCKS_ATTACKS: a row of kBlocks; kNone
     float disables_blocking;         // Weapon.disableBlockingForSeconds
+    unsigned short shearing_sound;   // Equippable.shearingSound, of what is kShornOff; kNoSound
 };
 // [0]: an item with none of these components.
 """)
     o.append(f"inline constexpr Item kItems[{len(rows)}] = {{\n")
-    for i, (own, flags, wear, damage_type, reach, kinetic, piercing, block, disables, name) in enumerate(rows):
+    for i, (own, flags, wear, damage_type, reach, kinetic, piercing, block, disables, shorn, name) in enumerate(rows):
         o.append(f"    {{{first_of[i]}, {len(own)}, {flags}, {wear}, {none(damage_type)}, {none(reach)}, {none(kinetic)}, "
-                 f"{none(piercing)}, {none(block)}, {cfloat32(disables)}}},  // {name}\n")
+                 f"{none(piercing)}, {none(block)}, {cfloat32(disables)}, {shorn}}},  // {name}\n")
     o.append(f"}};\n// The row of an item's own components, by item id.\ninline constexpr unsigned char kItemOf[{len(row_of)}] = {{\n")
     for i in range(0, len(row_of), 32):
         o.append("    " + ", ".join(map(str, row_of[i:i + 32])) + ",\n")
