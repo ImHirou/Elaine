@@ -30453,7 +30453,7 @@ def bottles_a_horn_a_crystal_and_a_dragon_are_told_of(srv: Server):
 def a_fishing_rod_is_told_of(srv: Server):
     """FishingRodItem.use: ItemStack.causeUseVibration, by its player - ITEM_INTERACT_START as the hook is cast, ITEM_INTERACT_FINISH as
     it is drawn in -; and of the hook what every projectile tells: PROJECTILE_SHOOT with its first tick, where it is then, and
-    PROJECTILE_LAND in the block it comes down on, for each tick in which that is in its way."""
+    PROJECTILE_LAND in the block that is in its way - and HIT_GROUND, once, as of whatever falls."""
     a, put, hit, hold, told = ears_start(srv)
     look(a, 0.0, 60.0)
     settle(a)
@@ -30469,9 +30469,14 @@ def a_fishing_rod_is_told_of(srv: Server):
     assert told() == [("ItemInteractStart", feet)]
     step_game(a, 1)
     assert told() == [("ProjectileShoot", (8, -59, 8))]        # (its eyes are 1.62 over its feet, and it is 0.3 before them)
+    # It meets the ground twice - the first time it goes on by no more than the square of how far that was (onHitBlock), and is
+    # brought down by its weight -, and comes to it once: Entity.checkFallDamage, which asks for no movement emission. Then it lies:
+    # on the ground every other tick, and there is nothing more to tell.
     step_game(a, 10)
     said = [e for e in told() if not e[0].startswith("Sculk")]
-    assert said and set(said) == {("ProjectileLand", (8, -61, 9))}, said
+    assert said == [("ProjectileLand", (8, -61, 9))] * 2 + [("HitGround", (8, -60, 9))], said
+    step_game(a, 10)
+    assert [e for e in told() if not e[0].startswith("Sculk")] == []
     use(501)
     assert told() == [("ItemInteractFinish", feet)] and not of_type(a, "kFishingBobber")
 
