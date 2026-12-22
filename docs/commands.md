@@ -32,6 +32,9 @@ build/release/bench [filter]                               # micro-benchmarks (r
                                                            # `bench steps` = 500 players who walk within hearing of one another:
                                                            # the tracker alone, with their bodies, with their steps told (ms, KiB) -
                                                            # and 500 who stand, sprint and jump, climb stairs (`bench 'steps: 500 climb'`)
+                                                           # `bench 'gen stages'` = a generated chunk step by step, `'gen terrain'`, `'gen starts'`;
+                                                           # `bench 'gen view'`, `'gen flight'` = how fast a new world comes, by the number of
+                                                           # workers; `bench 'gen hash'` = is it still the same world (before a change and after)
                                                            # `bench 'ai: paths'` = a mob's path search, by length and by ground (us a search)
 build/release/elaine --online-mode=false --server-port=25565   # run; any server.properties key works as --key=value
                                                            # (`level-seed`, `level-type` - minecraft:normal, the default as in

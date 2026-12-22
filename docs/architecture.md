@@ -3455,6 +3455,17 @@ another's file; the weight an owner picks a worker by counts what the other owne
 it too. One pool, not one a game: the threads that can crowd a tick are the machine's, however
 many dimensions ask at once.
 
+There are as many of them as the machine has threads, sixteen at most (`worker-threads` says otherwise). What
+they do is of two kinds, though. Reading a file or deflating a frame is half a millisecond and somebody waits
+for it; the terrain of sixteen chunks is forty, and there may be hundreds of those to do. A task of the second
+kind is handed over as such (`Workers::submit_long`) and goes to every worker but the last, which is therefore
+free for the first kind whenever it comes. And the workers that take long ones give way
+(`base::set_thread_background`, a niceness of five): on a machine of four threads three of them make the world
+while a tick runs on the fourth, and when more is asked of the machine than it has processors, it is they who
+wait. (It was one worker there, half of the threads less one: the world was made at a quarter of the speed, to
+protect a tick that needed a fifth of a core. A niceness of ten did more harm than good: beside a compiler or
+the game itself a world came half as fast by it, and a tick was no quicker.)
+
 A worker is handed a whole thing - bytes, a file descriptor and an offset, a generator to run -
 and hands a whole thing back. It never sees the world, the pools the world's sections and light
 come from (`world::BlockPool` is the tick thread's), or the patch store of item stacks. A chunk it
@@ -3512,9 +3523,9 @@ the data version a world was saved by, and another version refuses it until ther
 ### The stages of a chunk
 
 A chunk's light depends on its neighbours' blocks, so a chunk has the stages vanilla's has:
-*loaded* (its sections registered with the light engine), *lit* (its own sources propagated - all
-eight neighbours must be loaded), *ticking* (all eight neighbours lit: its light is final, it may
-be sent, edited, ticked). A chunk that arrives is promoted as far as its neighbours allow, and so
+*loaded* (its sections registered with the light engine), *lit* (its light and its neighbours' let
+into one another - all eight must be loaded), *ticking* (all eight neighbours lit: its light is
+final, it may be sent, edited, ticked). A chunk that arrives is promoted as far as its neighbours allow, and so
 are they. For a view to tick, then, the chunks around it are lit and the chunks around those
 loaded: the game asks for the view widened by two.
 
@@ -3611,6 +3622,41 @@ place and so puts its first self out, is given what that self had, not what the 
 says: the hub reads the file for the newcomer only when the game has said that the first has
 left. At shutdown everyone is put out, which saves them, and the hub waits for its files before
 the reactors stop.
+
+### The first light of a chunk (`world/light_alone.*`)
+
+The light engine is vanilla's, block by block (`LightEngine`: a queue of blocks whose light went up, one of
+those whose light went down), and for a block that is placed or broken there is nothing better. A chunk that is
+lit for the first time is another matter: nobody sees the steps of it, only what it comes to - every block as
+bright as its neighbours make it, which is one state whatever the order it is reached in. Following it from
+block to block took the tick thread half a millisecond a chunk, six parts in seven of all a new chunk costs a
+tick, and held a dimension at some 240 chunks a second.
+
+Nearly all of that light never leaves the chunk. What it is lit by its own sky and its own lamps is a function
+of its blocks, so whoever makes the blocks makes that light with them - the worker that finishes a generated
+chunk, or reads one that was saved before it was lit. There it is made in another way. A layer of a chunk is 256
+blocks, a bit each; a block lets light through at the loss of a level or stops it (no block of the game does
+anything between, and a test says so when one comes to), so the blocks of level 14 are the neighbours of those of level
+15 that are open and have no light yet: a shift and an `and` for each of the six directions, a whole layer at a
+time. Fifteen such rounds for the sky and fifteen for the lamps, over the layers where anything still spreads.
+Where a face of a stair or a slab shuts the way between two blocks a plane a direction says so. It takes 25
+microseconds.
+
+What is left for the tick thread is what lies between chunks. When the eight around a chunk are there it is held
+against the four beside it (`LightEngine::meet`): sixteen blocks of a border at a time, and where one side is
+brighter than the other by more than the level a step costs, it shines into it, by the engine's own queue.
+
+**What floats is left to the engine.** Under a section that stores no light vanilla takes it to be as light as at
+the bottom of the section above, and passes that on as light first crosses into the next chunk
+(`SkyLightEngine.propagateFromEmptySections`): what comes of it hangs on which chunk was lit first. Only a chunk with a
+gap between its sections has such a thing - an island of the end - and one of those is lit as it always was
+(`Chunk::lit_alone` is nought). A chunk without gaps beside one of them is told what the empty sections show
+(`sky_meet_empty_sections`), which in vanilla it would have been when it was dark.
+
+A chunk that has its own light and has not met the light around it - the edge of what is loaded - is saved
+without any: it is made again with the chunk. Held to the engine's way in worlds of stairs, slabs, lamps and islands
+drawn at random and in real terrain of all three dimensions, chunks arriving in any order
+(`tests/unit/light_test.cpp`).
 
 ### Light, across leaving and coming back
 
@@ -3717,8 +3763,6 @@ What does differ, and is a gap rather than a difference of the import:
 - **Other dimensions**: one dimension is all there is; the nether and the end of an imported world
   are not read.
 - **`save-all`, `save-off`**: the server saves on its own schedule and at shutdown.
-- A chunk is lit on the tick thread, as before. For the flat generator that is nothing; a
-  generator of real terrain will want the first lighting off the tick thread too.
 
 ## World generation (src/worldgen/, tools/mcgen/gen_worldgen.py, tools/mcgen/extract/Worldgen*.java)
 
@@ -3782,9 +3826,18 @@ by block as the chunk is filled, column by column from the top.
 runs it, both ways, lazy where vanilla is lazy, with the cells of a context. It is a
 volume-at-a-time evaluator because vanilla's is - loops over buffers of floats, a noise added to
 a whole box layer by layer - and it takes its buffers from a stack of blocks its thread keeps
-(`Scratch`), as vanilla takes them from a pool. A faster evaluator - one schedule for a chunk,
-the untaken branches of a `range_choice` skipped by a mask, the noise kernels in SIMD lanes - is
-work for when it can be measured, and will be held to this one bit for bit.
+(`Scratch`), as vanilla takes them from a pool. A chunk's own density is not sampled by it any
+more, but by cells ("A chunk by its cells", below), which is held to this one bit for bit.
+
+**What does not hang on who asks.** All of the above says that a function's value may depend on how
+it is asked. For most functions it does not, and the program says for which (`same_either_way`): a
+scale that is a power of two may be multiplied in at any point; a gradient's dot product is a sum of
+three of which one is nothing, so its order changes no more than the sign of a nought; what is not
+interpolated has no steps to add up. The six functions of the overworld's climate and those of its
+surface are of that kind. So the climate of a cell, the level of the surface over a column and the
+fluid of an aquifer's cell are numbers of the *place* - whichever chunk asks, in whatever order - and
+can be found once for all the chunks that need them. `WorldgenWays` holds the claim to the two ways of
+`Sampler` at some thousand places.
 
 ### What a world has one of, and what a chunk has
 
@@ -3799,9 +3852,12 @@ work for when it can be measured, and will be held to this one bit for bit.
   by, the marks of what is to be let flow. A `ProtoChunk`.
 
 A chunk's terrain reads nothing of another chunk: it is a function of the seed and the chunk's
-position, so it is one task of one worker (`OverworldGenerator::generate_whole`), like a chunk
-read from disk. What a thread works with - two contexts, the terrain - is the thread's own and is
-kept between chunks.
+position. What it is *made from* it shares with its neighbours, so the sixteen chunks of an area
+are one task of one worker (`NoiseGenerator::make_bases`): the corners of the cells of their
+densities and the aquifers around them (`TerrainArea`), the climates of their cells and of the ring
+around (`BiomeColumns`), the tunnels that come through any of them (`CarverArea`). A chunk that is
+made by itself is an area of one, and the same chunk. What a thread works with - contexts, an area,
+the terrain, some six megabytes - is the thread's own and is kept between tasks.
 
 ### Biomes (`climate.*`)
 
@@ -3817,6 +3873,16 @@ are therefore asked in vanilla's order (sections from the bottom, then x, y, z).
 first cell vanilla has whatever its thread asked last; here there is nothing, which is what a
 thread that has made no chunk has.
 
+The tree is not gone through any more, though: it was a fifth of a chunk. Along a column of cells
+the climate changes in one number, the depth, and the boxes near the other five are few
+(`ClimateIndex`: the boxes by those five, in cells; whole vectors of them measured at once). A column
+finds them once and each of its heights picks from them. Where one box is nearest that is the
+answer, whatever was asked before; where several are exactly as near, the tree is asked for that
+cell, from the leaf before - so its order is still what decides. And a column is found once for the
+chunks that read it (`BiomeColumns`): with the ring around (next section) a chunk by itself reads
+2.25 times its own cells, a square of sixteen chunks 1.27 times. The columns in which it ever mattered
+what was asked before are marked, and the chunks of those are filled whole in vanilla's order.
+
 ### Aquifers (`aquifer.*`)
 
 The hollows of the terrain are filled by cells of 16 x 12 x 16 blocks, each with a point drawn
@@ -3825,6 +3891,16 @@ below, lava in places. An open block takes the fluid of the nearest point; betwe
 levels differ there may be a wall of the terrain's block instead. Where water stands beside
 something it would run into, the block is marked (`ProtoChunk.markPosForPostProcessing`), to be
 let flow once when the chunk first ticks.
+
+A cell's point and what it holds are functions of the place, and kept for the square of chunks
+(`AquiferCells`), with the level of the surface over the columns around. The twelve cells a block
+looks at are the same for 16 x 12 x 16 blocks: their points lie side by side, and a block is held
+against all twelve in one go. Before that it is asked whether it has to be. Where all twelve hold
+the same there is no wall and nothing flows; and five blocks over the highest of their levels
+there is nothing but air: vanilla's wall between two cells is as strong as the middle of the block
+lies under the higher of the two levels, and far enough over it even its noise is left out
+(`Aquifer::looked_at`). Of the open blocks that are asked about at all that answers five in six, four in a
+row at a time.
 
 ### The surface (`material.*`)
 
@@ -3859,6 +3935,17 @@ What the step reads besides the block:
 - **Chance**, by position: a surface's depth, the gradients of bedrock and deepslate, the blocks
   of a vein - each from the factory vanilla names for it (`kRandomNames`).
 
+The rule is not gone through as a tree. What is asked most - which biome the block is in, and
+whether it lies over the level the surface is built down to - is the same for whole stretches of a
+chunk, so there is a list of steps for each biome with those two answered (`Rules`): ten or so
+conditions of a surface, two of the depths. A third list is the surface's with every condition of a
+*floor* answered no: what is left of it for a block that lies further into the stone than the
+surface goes. In most biomes that is the rule of the depths, and those are not asked at all but laid
+(`Depths`): the gradients of bedrock and of deepslate sixteen blocks at a time, the ore veins in the
+cells whose bounds say there may be one, the last step first and each over what the ones after it
+have laid. Two thirds of what lies over the level, and all that lies under it, is made so. (The sulfur
+caves have more to say down there: their blocks are asked, eight at a time for the noise it takes.)
+
 Two biomes add to the terrain itself on the way: the pillars of the eroded badlands and the
 icebergs of the frozen oceans. Whether an iceberg is two blocks lower is the biome's
 temperature, which varies by a noise of its own, the same in every world (`Biome`'s static
@@ -3874,6 +3961,11 @@ does and where it goes; the tunnel is followed step by step, wherever it leads, 
 longer reach the chunk (`canReach`). All a carver does to the chunk is mark blocks
 (`CarvingMask`).
 
+Where a tunnel goes is its own affair, whichever chunk asks: the chunk only says when it need not be
+followed further. So the tunnels that can come to any chunk of a square are followed once and what
+they dig is written down - ellipsoid by ellipsoid, with the step each is of (`CarverArea`) -, and a
+chunk looks through those that come near it, up to the step vanilla would have stopped at for it.
+
 Then the marks are applied (`applyCarvingMask`): every run of marked blocks, a column at a time
 and each from its top down, is given to the chunk's aquifer as a block of no density, which
 makes it air, water or lava - or leaves it, where a wall holds two waters apart. Bedrock is not
@@ -3882,16 +3974,62 @@ given the top of its column by the material rule (`topMaterial`).
 
 That rule wants the block's biome, and here vanilla does not read the cells the chunk was
 filled with: it asks the climate again (`BiomeSource.createUncachedResolver`) - each function by
-value, without caches, which is not to the last bit what filled the chunk. The search that
-follows begins, as every search does, with the leaf the one before ended at, and that is
-whatever vanilla's worker thread searched last: where two biomes are exactly as near, vanilla's
-own answer depends on which chunks its thread made before. Here a chunk begins with none
-(`CarverBiomes`). The unit test, which is held to vanilla's code run on a new thread, first asks
-what that thread had asked - the biome of each chunk around.
+value, without caches. In the overworld those are the same numbers ("What does not hang on who
+asks", above), so the cell the chunk has is the answer (`CarverBiomes::grid`) - but where two biomes
+are exactly as near: the search begins, as every search does, with the leaf the one before ended
+at, and that is whatever vanilla's worker thread searched last. Vanilla's own answer depends there on
+which chunks its thread made before; here a chunk begins with none, and a search that needs to
+know goes through those that were left out before it. The unit test, which is held to vanilla's
+code run on a new thread, first asks what that thread had asked - the biome of each chunk around.
 
 Which carvers run is a biome's in vanilla, asked for each of the chunks around. Every biome of
 the overworld names the same three; `gen_worldgen.py` checks that and makes one list of them
 (`kCarvers`), and no biome is asked.
+
+### A chunk by its cells (`cells.*`, `noise.*`, `fill_from_noise`)
+
+Vanilla fills a chunk by sampling its final density for all 98 304 blocks: every noise at every
+corner of every cell, both branches of every choice, every interpolated function for every block,
+and then the expression over those. Nearly all of it is thrown away. Of a block one thing is asked,
+whether its density is above nothing - and of an open one near a wall between two waters, how far
+below. So here a density is worked out where something hangs on it, by vanilla's operations in
+vanilla's order (`sampleVolume`'s), and what is left out is what vanilla computes and does not look at.
+
+The final density is taken apart where it is *interpolated*:
+
+- **Under that**, functions sampled at the corners of cells of 4 x 8 x 4 blocks (`CornerGrid`), a
+  column of 49 corners at a time, eight corners a vector. A choice (`range_choice`, a `min` whose left
+  side cannot be beaten, a lerp whose weight is nothing or one) is made first, and each branch is
+  computed for the corners that take it. The corners are kept for the square of chunks: a chunk by
+  itself has 25 columns, a square of sixteen chunks 18 for each.
+- **Over it**, a dozen operations a block. What a cell can come to is bounded from its eight corners
+  (`ChunkCells::bounds`: rounding keeps the order of numbers, so the operations on the bounds bound the
+  operation) - and a cell that can only be above nothing is stone, one that can only be below is
+  open. Of the 768 cells of a chunk some hundred are left to be gone through block by block.
+
+**Before a noise is asked at all.** A layer of Perlin's noise is 1.0364 at the most (a smeared one 1.5353:
+its point is moved after the mean was weighed), so what a function *can* be at a corner is known from
+the rest of it (`CornerGrid::limits`). High over the ground the rest is far below nothing, and those
+cells are open without a noise (`ChunkCells::sides`). Deep under it `sloped_cheese` is over the
+threshold at which the density goes the way of the caves, whatever the forty octaves of the
+terrain's own noise say there, and they are not asked. A quarter of all the noise of a chunk goes that way.
+
+**The noise.** `Perlin::add_to_columns` is eight heights of a column at a time: mostly in one cell of the
+noise, whose corners' gradients are then the same eight times; else each lane picks its own of
+sixteen by a permutation. What a column's x and z say is worked out once for its heights, and what the
+heights say once for all columns. The gradients of a cell's corners lie four bits each in a table
+beside the permutation, so a cell is four loads. Points that lie anywhere go eight at a time as well
+(`add_points`): the surface's functions, a geode.
+
+**What bends the ground** for a structure (`Beard`) is added to the blocks of the cells it reaches,
+piece by piece over the box of each: a chunk of a village is in reach of dozens, a block of a few. What
+those cells are is not told by limits.
+
+`fill_from_every_density` is the chunk filled as vanilla fills it. `WorldgenWays` holds one to the
+other - in all three dimensions, with structures and without, in any square and alone - and a preset
+whose final density should be of another make falls back on it (`CellPlans::whole`). A column that a
+structure asks for (`base_height`) goes by the same cells, eight of them from the top down at a time, as
+far as it is looked at.
 
 ### Held to the jar
 
@@ -4359,9 +4497,9 @@ areas of one pass share no chunk, so they can be made at the same time by two wo
 nothing of each other. (The census of vanilla's own features says the nine chunks are enough:
 none reads further. A feature that did would find an empty chunk here.)
 
-**A chunk moves.** A `world::GenChunk` is in one place at a time. Made - its terrain: version 0 -
-it waits with the area of pass 1 that holds it. That area's task takes its sixteen and hands them
-back at version 1; they go to the two areas of pass 2 they lie in, eight to each. And so on: what
+**A chunk moves.** A `world::GenChunk` is in one place at a time. An area of pass 1 is where chunks
+come from: its task makes the terrain of its sixteen - together, for what they share (above) -,
+decorates them and hands them back at version 1; they go to the two areas of pass 2 they lie in, eight to each. And so on: what
 an area of pass 4 hands back is finished. Nothing is copied, nothing is counted, nothing is
 locked; a worker is handed sixteen chunks and hands sixteen back (`ChunkGenerator::decorate`: one
 `worldgen::Region` over the area, the four decorations, the sections that were touched packed
@@ -4430,6 +4568,15 @@ what the earlier left, or something newer. And in the order of the passes no two
 at once decorate chunks of one such piece - the middles of two areas of a pass lie two chunks
 apart. (The census of vanilla's structures found no piece with such state wider than 28 blocks;
 the tables' generator refuses one that would be.) What starts stays what it was made as.
+
+**What decorating is made of.** Two hundred veins of ore a chunk were two fifths of it. What a vein becomes
+hangs on nothing but its spheres, once those are drawn - unless it shuns the air by chance -, so most are
+gathered as a bit a block and laid by rows of sixteen (`Region::replace_row`), whatever order vanilla
+goes through them in; who keeps a log of what is set, as the golden tests do, has them laid block by
+block in vanilla's order, and a test holds the one to the other. The box of a geode is 27 000 blocks of
+which a few hundred are of it: by rows too. A place a modifier moves or drops goes on to the next
+modifier at once (`Decorator::carry`). What is left is a long tail - trees, sculk and lichen that spread,
+patches - of which nothing is more than a few parts in a hundred.
 
 **Held to** the long way (`tests/unit/gen_pipeline_test.cpp`): a generator whose "features" mix
 what they read in the nine chunks into what they write - any chunk decorated out of turn, twice,

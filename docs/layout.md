@@ -58,13 +58,15 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               noise, stacks of them, every noise of a world made from its seed - sampled as a value and added to a
               volume, which are vanilla's two ways and not the same bits), density.* (the density functions: what each of
               vanilla's compiled samplers does, at a block and over a volume, with the caches of a context - run from
-              the generated program), climate.* (which biome a climate is: vanilla's search tree, and a chunk's biomes asked
-              in vanilla's order - a tie goes to the answer before; the biome of a block, which is a cell's near it), aquifer.* (what fills the hollows of the terrain),
+              the generated program), cells.* (a density over a chunk, worked out only where something hangs on it: at the corners
+              of cells, kept for a square of chunks, and what a cell can come to between them), climate.* (which biome a climate is:
+              vanilla's search tree and the index that stands in for it, the cells of a square of chunks - a tie goes to the answer
+              before; the biome of a block, which is a cell's near it), aquifer.* (what fills the hollows of the terrain),
               material.* (what the terrain's stone becomes: the material rule and its conditions, run from generated
               tables - the surface of each biome, bedrock, deepslate, ore veins, icebergs), carver.* (caves and canyons:
-              what the carvers of the chunks around mark in a chunk, and what becomes of the marks),
-              terrain.* (a chunk's terrain as it is made: what a world has one of, a chunk's context, the steps of
-              vanilla's `terrain` status), region.* (the chunks a decoration works in: vanilla's WorldGenRegion over chunks that
+              where they are dug in a square of chunks, what of it is marked in a chunk, and what becomes of the marks),
+              terrain.* (a chunk's terrain as it is made: what a world has one of, what a square of chunks is made from
+              together, a chunk's context, the steps of vanilla's `terrain` status), region.* (the chunks a decoration works in: vanilla's WorldGenRegion over chunks that
               are being generated - blocks, the six heightmaps, the biome of a block, marks, ticks, block entities),
               feature.* (a chunk's features: applyBiomeDecoration, the placements of a placed feature in FeaturePlacer's
               order, predicates as sets of block states, the features that are ported - run from generated tables),
@@ -96,7 +98,7 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               nether_feature.cpp and end_feature.cpp (the feature types only the nether's and the end's biomes place),
               monument.cpp (the ocean monument: its one piece, and the rooms kept behind it), jigsaw.cpp (jigsaw structures: JigsawPlacement - a start
               assembled of the elements of template pools - a piece's element placed, and what the terrain gives way to),
-              generator.* (the world::ChunkGenerator of it: a worker's whole chunk),
+              generator.* (the world::ChunkGenerator of it: the sixteen chunks of an area, and their decoration),
               mth.hpp (Mth's and Java's arithmetic, as written)
 src/entity/   store.* (the entity table: SoA columns, slots, handles), identity.hpp (Ref: whom somebody keeps in mind, vanilla's
               EntityReference; UuidIndex: the way from a UUID to its entity, which is Store::find's), purses.* (who waits when
@@ -244,7 +246,8 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               what a selector names, the commands themselves), saved_tags.cpp (a block entity and an entity as
               the tag vanilla saves: what `/data get` shows; a block entity out of one), entity_tags.cpp (an entity out
               of a tag), console.* (stdin: lines for the hub), viewers.hpp, settings.*
-src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light.* (light engine),
+src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light.* (light engine), light_alone.* (the light a
+              new chunk has by itself, made by the worker that makes it),
               dimension.* (chunks + light + frame cache + where block entities are; the life of a chunk; which
               sections have random ticks to run), ticks.* (scheduled ticks: LevelTicks, of blocks and of fluids), fluid.* (what a
               fluid asks of the blocks before it moves: FlowingFluid's getNewLiquid, getSpread, canPassThroughWall; which
@@ -269,8 +272,10 @@ tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; h
               and arithmetic; identity_test.cpp: who has a UUID, as entities come and go; purses_test.cpp: who pays and who waits;
               block_entity_tags.hpp: tags for tests, and a block entity read out of a frame; spawn_boxes_test.cpp: a chunk's boxes
               against the starts themselves, a hut's where it was put; structure_mobs_test.cpp: what finalizeSpawn makes of each mob
-              of a structure, and where a template's stands and looks);  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
-bench/        micro-benchmarks (entity_bench.cpp: a crowd within hearing that walks, stands, jumps or climbs stairs too, `bench steps`);  tools/mcgen/  protocol data pipeline (gen.py: wire and state tables; gen_game.py: recipes,
+              of a structure, and where a template's stands and looks; worldgen_ways_test.cpp: every quick way of making a chunk
+              against the plain one beside it);  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
+bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ..."` - a chunk stage by stage, a view and a flight by the
+              number of workers, hashes of finished chunks to hold a change to the code before it; entity_bench.cpp: a crowd within hearing that walks, stands, jumps or climbs stairs too, `bench steps`);  tools/mcgen/  protocol data pipeline (gen.py: wire and state tables; gen_game.py: recipes,
               fuel, the ported block classes; gen_mobs.py and gen_brains.py: a mob's goals and its Brain as rows held to the bytecode; gen_steps.py: what is heard of an entity as it goes - every class of the jar that has a step, a swim sound, a stride or an emission of its own, as a row a type; gen_spawning.py: what natural spawning reads - the categories, who spawns on a block state, an entity type's rule and what its classes say, a biome's lists - with the digests of what was ported; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_mobs.py: what a mob's pathfinder reads - path types and a block state's, how high a state's collision shape reaches, what a path type costs each entity type - the mob types that think with their goals as rows (PORTED_MOBS, GOALS: each held to its class's bytecode), and the digests of the classes src/ai is a port of; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
               attribute registry, every entity type's supplier, the modifiers the game's code adds;
               gen_commands.py: names, block properties, en_us; gen_worldgen.py: the overworld generator's tables, from the jar's JSON and

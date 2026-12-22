@@ -4,9 +4,11 @@
 same seed, block for block. Never from memory, and not from what is known of 1.18 - 1.21: 26.x rewrote it. The density
 functions are run from what vanilla *compiled* (`mcgen.py worldgen` dumps the samplers; `gen_worldgen.py` makes the
 program of them), not from the data pack's JSON: a sampler class that is new in the dump is ported in `density.cpp` -
-both `value` and `volume`, which are two methods in vanilla and not the same bits - and entered in `SAMPLERS`. Keep
+both `value` and `volume`, which are two methods in vanilla and not the same bits - and entered in `SAMPLERS`. (One that comes to stand
+in the final density or an ore vein's gets its case in `cells.cpp` too - `at_corners`, `eval`, `limit`, `CellPlans::add` -; without it
+`CellPlans::whole` is false, `WorldgenWays` says so, and the preset's chunks are filled the plain way: right, and several times slower.) Keep
 vanilla's expressions, in float where it has float, and its *order of questions*: a context's caches answer by what
-they were asked before, a biome search by the search before it, an aquifer by which cell was asked first. A random
+they were asked before - but for the functions `same_either_way` names -, a biome search by the search before it. A random
 draw is of the source vanilla has at that place (`random.hpp`: separate types, no virtual call). The material rule
 is run from tables of the jar's rule files (`MaterialTables` in gen_worldgen.py: a named rule compiled wherever it is
 named, a type that is new stops the generator); what a rule or a condition means is a case in `material.cpp`, written
@@ -17,6 +19,16 @@ chunk step by step through `ChunkMaker` - `mcgen.py worldgen golden --emit`, and
 `tests/unit/worldgen_test.cpp` that replays it, and is then held to a vanilla server
 (`tools/vanilla/compare.py terrain_probe`: what vanilla saved of chunks nothing has run in), before it is called done. A generator is called by several workers
 at once: what a call works with is its thread's (`generator.cpp`), and a chunk's terrain reads nothing of another chunk.
+**Quick, and the same** (`docs/architecture.md`, "A chunk by its cells"): the terrain of a chunk is not made by `Sampler` any more
+but by a quicker way for each of its steps - densities by cells (`cells.*`), climates by an index and once for a square of chunks
+(`BiomeColumns`), aquifers, tunnels and corners likewise (`TerrainArea`, `CarverArea`), the surface by a list a biome and the depths in
+bulk (`material.cpp`), ores by rows - and each of these has the plain way it stands in for beside it in the code or in the test.
+What holds there: a value is computed by vanilla's operations in vanilla's order or not at all; what is left out is left out by a
+bound that is proved in the comment above it (a noise's most, an interval through operations that keep the order of numbers), never by
+"it is always so"; and what several chunks share is a function of the place alone, which is for `same_either_way` to say, not for
+the eye. A change to one of them, or to what it stands in for, runs `WorldgenWays.*` (`tests/unit/worldgen_ways_test.cpp`), the goldens, and the
+hashes: `bench "gen hash"` before the change and after it, the same lines - finished chunks of ten places and two seeds a dimension, by
+the whole pipeline. What a new way brings is said by `bench "gen stages"` in *user cycles*, which a busy machine does not blur.
 What reaches from one chunk into another - features - is done in `ChunkGenerator::decorate`, an area of sixteen chunks a
 task, in the order of `world/gen_pipeline.hpp`; a change there is held to `tests/unit/gen_pipeline_test.cpp` (the same
 chunks the long way, by any order of requests, with what is kept thrown away at random).
