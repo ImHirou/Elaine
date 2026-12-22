@@ -44149,7 +44149,7 @@ def a_creaking_that_is_looked_at_is_not_thrown(srv: Server):
     change_mode(a, "gamemode survival")
     look(a, -90.0, 0.0)
     settle(a)
-    step_game(a, 3)
+    step_game(a, 20)        # (it knows of nobody before its sensor's first turn: Sensor.randomlyDelayStart, "nextInt(scanRate)" of twenty)
     assert _shows(e) == (False, True, False), e.data
     stood = e.pos
     blast()
