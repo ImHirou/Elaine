@@ -66,7 +66,9 @@ long as the server runs. An entity that comes to be wider than its type - a slim
 One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what
 was put there (`wake_touching`: a summon, a teleport, a piston), and what walks there by pushing it (`Game::push`). A shulker
 is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at rest that
-it touches - but not for another shulker, or two that touch would never rest.
+it touches - but not for another shulker, or two that touch would never rest. Where a chunk stops ticking whoever rests in it
+is woken too (`tend_chunks`), and is passed by with the others there; and nobody there is pushed (`LivingEntity.isPushable`:
+`push_entities` asks behind the boxes, once a chunk).
 
 ## What is heard of it
 

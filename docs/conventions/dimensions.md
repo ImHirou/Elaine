@@ -891,9 +891,9 @@ Each step leaves the server whole and the gate green. Steps 1 to 8 are built (20
 6. **Entities cross**: the portal blocks (`docs/blocks-roadmap.md`, section 12), the portal index, bounce.
    (Built: "By a portal". A target of `execute in ... run tp` that is no player crosses too -
    `what_is_no_player_crosses`. Compared with a vanilla server by the portal steps of `command_probe`'s section
-   `dimension` - a new portal on ground nobody is near, back by the one that is there, a golem that has no room
-   in the middle of a portal, the end's platform, the credits and back - and the blocks by `block_probe -k
-   portal`.)
+   `dimension` - a new portal on ground nobody is near, back by the one that is there, what flies into one and
+   the wall behind it, a golem that has no room in the middle of a portal, the end's platform, the credits and
+   back - and the blocks by `block_probe -k portal`.)
 7. **Commands reach across**: find, act, report. (Built: "Commands". `a_command_reaches_into_another_dimension`,
    and the probe's steps.)
 8. Pearls and `Pull`, a spectator that follows, a map held where it is not drawn. (Built: `server/note.hpp`,
