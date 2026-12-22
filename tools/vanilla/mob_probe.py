@@ -972,6 +972,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             if len(made) == 1 and made[0] % 2 == 0:
                 return made[0], tag
             lock.console(f"tp @e[tag={tag}] {ox} -300 {oz}")
+            if more.count("Passengers") % 2:    # (who comes with one or three takes an even number of ids: one more, or the next is odd again)
+                lock.console(f'summon minecraft:armor_stand {ox} -300 {oz} {{Tags:["mp"]}}')
         raise SystemExit(f"no {mob} of an even id in sixty-four")
 
     def running(eid: int) -> list:
@@ -7894,14 +7896,24 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("gamerule minecraft:natural_health_regeneration false")
         # ---- who steers: a young zombie its chicken, a skeleton its spider - until its bow has seen B for twenty ticks (what it does
         # then is drawn), a zombie a pig, a cow a pig (every mob does); and what the one below does of its own meanwhile
-        for name, mount, its, rider, more, ticks in (
-                ("a young zombie on a chicken", "chicken", ",OnGround:1b", "zombie", ",IsBaby:1b" + HURT, 30),
-                ("a zombie on a pig", "pig", ",OnGround:1b", "zombie", HURT, 24),
-                ("a zombie on a spider", "spider", ",OnGround:1b", "zombie", HURT, 20),
-                ("a skeleton on a spider", "spider", ",OnGround:1b", "skeleton", BOW + HURT, 17)):
-            begin("survival")
-            eid, tag, _, who = pair(mount, its, rider, more)
-            facts = {"sits": seat(tag, who), **way(tag, ticks)}
+        for name, mount, its, rider, more, ticks, waits in (
+                ("a young zombie on a chicken", "chicken", ",OnGround:1b", "zombie", ",IsBaby:1b" + HURT, 30, 16),
+                ("a zombie on a pig", "pig", ",OnGround:1b", "zombie", HURT, 24, 16),
+                ("a zombie on a spider", "spider", ",OnGround:1b", "zombie", HURT, 20, 16),
+                ("a skeleton on a spider", "spider", ",OnGround:1b", "skeleton", BOW + HURT, 17, 0)):
+            # (Who was hurt by B goes for it, east - half a block south of that on a spider, which is wide -: with a bow at once, else when
+            # its MeleeAttackGoal first looks, some twenty ticks on. Until then two things are drawn, and make it another pair: that it
+            # strolls, and that the spider sees B for itself in its first tick, which turns it before it goes - WallClimberNavigation.createPath
+            # keeps where B is, 266.6 degrees, and one turns by ninety a tick: from nought to 270.0. Eight that all go otherwise are no
+            # draw, and the last of them is what is compared.)
+            for _ in range(8):
+                begin("survival")
+                eid, tag, _, who = pair(mount, its, rider, more)
+                facts = {"sits": seat(tag, who), **way(tag, ticks)}
+                went = [value[0] for key, value in facts.items() if key.startswith("tick ")]
+                if facts.get("it goes in tick", 0) > waits and facts["tick 1"][2] >= 270.0 and all(
+                        px > START[0] + 0.5 and -0.01 < pz - START[2] - 0.5 < 0.51 for px, _, pz in went):
+                    break
             facts["it does of its own"] = ran(eid, 10)
             facts["sits still"] = seat(tag, who)
             out.append((name, facts))
@@ -7993,7 +8005,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         _, tag = summon_even("chicken", w(START)[0] + 0.5, float(FLOOR), w(START)[2] + 0.5, STILL + ",IsChickenJockey:1b")
         known = len(a.added)
         lock.console(f"damage @e[tag={tag},limit=1] 100 minecraft:player_attack by {name_b}")
-        lock.run(21)
+        lock.run(1)         # (its orbs come with the blow, and fly to whoever is within eight blocks)
         a.absorb()
         out.append(("what a chicken's jockey is worth", {"orbs": sorted(
             query(str(uuid.UUID(bytes=a.uuids[eid])), "Value") or "" for eid in new_of("kExperienceOrb", known))}))
@@ -8015,8 +8027,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         # ---- what a click puts on a mob, and shears take off again: B, two blocks from it
         beside = (w(GOAL)[0] - 1.5, float(FLOOR), w(GOAL)[2] + 0.5)
 
+        PUT_ON = {i for name, i in mc.SOUND_IDS.items() if "equip" in name or "saddle" in name}     # (not what a camel says of itself)
+
         def put_on_and_shear(mob: str, item: str, its: str = "") -> dict:
             begin()
+            beside = (w(GOAL)[0] - (3.5 if mob == "happy_ghast" else 1.5), float(FLOOR), w(GOAL)[2] + 0.5)      # (it is four blocks wide)
             eid, tag = summon_even(mob, *beside, ",NoAI:1b" + its)
             lock.run(2)
             a.absorb()
@@ -8030,7 +8045,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 facts[step] = {"equipment": of_tag(tag, "equipment"), "drop_chances": of_tag(tag, "drop_chances"), "fell": items_of(known),
                                "where": [[round(p - q, 9) for p, q in zip(a.mobs[of][1], beside)] for of in fell],
                                "heard": sorted((sound, source, tuple(p - q for p, q in zip(at, beside)), volume, pitch)
-                                               for sound, source, at, volume, pitch in a.heard[heard:])}
+                                               for sound, source, at, volume, pitch in a.heard[heard:] if sound in PUT_ON)}
             return facts
 
         for mob, item, its in (("pig", "kSaddle", ""), ("pig", "kSaddle", YOUNG), ("strider", "kSaddle", ""), ("camel", "kSaddle", ""),
