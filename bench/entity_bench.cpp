@@ -311,6 +311,8 @@ struct Walkers : Sim {
                 if (to[0] != w.chunk[0] || to[1] != w.chunk[1]) w.chunk[0] = to[0], w.chunk[1] = to[1], stale = true;
                 phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
                 phys::player_moved(world, kind, m, w.body, w.own, w.from, w.on_ground, store.yaw[e], w.leg);
+                if (w.body.needs_sync)
+                    store.flags[e] |= flag::kNeedsSync, w.body.needs_sync = false;  // (how a jump goes is told)
                 store.vx[e] = m.vel[0], store.vy[e] = m.vel[1], store.vz[e] = m.vel[2];
                 for (u32 a = 0; a < 3; ++a) w.from[a] = m.pos[a];
                 if (w.body.heard) step(e);
