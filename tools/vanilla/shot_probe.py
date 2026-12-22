@@ -459,7 +459,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if name == "set_entity_data" and (eid == own or names.get(eid, "").startswith(("player", "item"))):
                     continue        # (who throws: its flags are swing_probe's business)
                 seen.apply(name, mc.Reader(bytes.fromhex(h)))
-                if eid != own:
+                # (Where a pig stands that has not moved is told again every sixty loops, in a game that stands too: in which step
+                # that falls is each server's own.)
+                if eid != own and not (name.startswith("move_entity") and names[eid].startswith("pig")):
                     touched.add(eid)
                 if name == "entity_event":
                     happened.append((name, f"{names.get(eid, eid)} {seen.entity_log[-1][2]}"))

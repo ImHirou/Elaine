@@ -793,7 +793,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         if (can_age_up(row)) {
             consume(pi, hand);
             // "ageUp(getSpeedUpSecondsWhenFeeding(-age), true)": "(int) ((float) (ticksUntilAdult / 20) * 0.1f)"
-            age_up(row, static_cast<i32>(static_cast<float>(-age / 20) * 0.1f), true);
+            age_up(row, static_cast<i32>(static_cast<float>(java_sub(0, age) / 20) * 0.1f), true);
             if ((row = ents_.by_slot(slot)) == kNone) return Used::kSuccess;
             eats(row);
             return Used::kSuccess;

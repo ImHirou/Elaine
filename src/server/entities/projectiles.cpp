@@ -1047,13 +1047,16 @@ void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     mv.gx = push_cell_of(x), mv.gz = push_cell_of(z);
     mv.cell = still_grid_.add(mv.gx, mv.gz, slot);
     mv.in_still_grid = true;
-    count_type(ents_.type[ents_.by_slot(slot)], 1);
+    const u32 type = ents_.type[ents_.by_slot(slot)];
+    count_type(type, 1);
     still_half_width_ = std::max(still_half_width_, width / 2.0f);
+    if (UNLIKELY(entity_type::kInfo[type].solid)) enter_wall_grid(slot), wake_at_wall(ents_.by_slot(slot));  // (a boat)
 }
 
 void Game::leave_still_grid(u32 slot) {
     if (slot >= movers_.size() || !movers_[slot].in_still_grid) return;
     Mover& mv = movers_[slot];
+    if (UNLIKELY(mv.wall != kNone)) leave_wall_grid(slot);
     const u32 filler = still_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.in_still_grid = false;
@@ -1066,10 +1069,13 @@ void Game::move_in_still_grid(u32 slot, double x, double z) {
     Mover& mv = movers_[slot];
     const i32 gx = push_cell_of(x), gz = push_cell_of(z);
     if (gx == mv.gx && gz == mv.gz) return;
+    const bool wall = mv.wall != kNone;
+    if (UNLIKELY(wall)) leave_wall_grid(slot);
     const u32 filler = still_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.gx = gx, mv.gz = gz;
     mv.cell = still_grid_.add(gx, gz, slot);
+    if (UNLIKELY(wall)) enter_wall_grid(slot);
 }
 
 }  // namespace server

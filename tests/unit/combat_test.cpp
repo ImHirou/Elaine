@@ -171,6 +171,7 @@ TEST(Combat, WhatArmorKeepsOff) {
     EXPECT_EQ(hit::armor_wear(9.0f), 2);
     EXPECT_EQ(hit::armor_wear(0.5f), 1);
     EXPECT_EQ(hit::armor_wear(40.0f), 10);
+    EXPECT_EQ(hit::armor_wear(3.4028235e38f), 2147483647);  // "(int)" of more than an int holds
     EXPECT_TRUE(item::wears_when_hurt(ItemStack(it::kIronChestplate, 1)));
     EXPECT_FALSE(item::wears_when_hurt(ItemStack(it::kElytra, 1)));
     EXPECT_TRUE(item::swappable(ItemStack(it::kIronChestplate, 1)));

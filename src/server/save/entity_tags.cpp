@@ -86,19 +86,6 @@ constexpr float kDefaultPose[6][3] = {{0, 0, 0}, {0, 0, 0}, {-10, 0, -10}, {-15,
 bool flag(nbt::Tag tag, std::string_view name) { return bool_or(tag, name, false); }  // getBooleanOr(name, false)
 // getIntOr - and, its low bits, getShortOr and getByteOr.
 i32 number(nbt::Tag tag, std::string_view name, i32 fallback) { return int_or(tag, name, fallback); }
-// A list of `n` numbers (Vec3.CODEC, Vec2.CODEC, Rotations.CODEC), as TagValueInput.read takes one: where the codec complains
-// it takes what the codec got all the same ("error.partialValue()") - without what of the list is no number (ListCodec), and
-// of more than `n` the first (Util.fixedSize). False: there are fewer.
-bool numbers(nbt::Tag t, u32 n, double* out) {
-    if (!t.collection()) return false;
-    u32 i = 0;
-    for (const nbt::Tag e : t.elements()) {
-        if (!e.numeric()) continue;
-        out[i] = e.as_double();
-        if (++i == n) return true;
-    }
-    return false;
-}
 
 // NeutralMob.readPersistentAngerSaveData, of an enderman, a zombified piglin, a polar bear and an iron golem: "anger_end_time" -
 // else the old "AngerTime" -, "angry_at".
@@ -185,14 +172,14 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     // ---- Entity.load
     double v[3];
     // (More than ten blocks a tick is none; and "setDeltaMovement" takes nothing of three one of which is no number.)
-    if (numbers(tag.get("Motion"), 3, v) && !std::isnan(v[0]) && !std::isnan(v[1]) && !std::isnan(v[2])) {
+    if (doubles_of(tag.get("Motion"), v) && !std::isnan(v[0]) && !std::isnan(v[1]) && !std::isnan(v[2])) {
         for (u32 i = 0; i < 3; ++i) out.motion[i] = std::fabs(v[i]) <= 10.0 ? v[i] : 0.0;
         out.has_motion = true;
     }
     // "read("Rotation", Vec2.CODEC).orElse(Vec2.ZERO)" - and neither setYRot nor setXRot takes a float that is not finite
     // ("logAndPauseIfInIde(..); return"): that way the entity stays turned as it was, the other way as the tag says.
     if (const nbt::Tag turned = tag.get("Rotation")) {
-        if (!numbers(turned, 2, v)) v[0] = v[1] = 0.0;
+        if (!doubles_of(turned, {v, 2})) v[0] = v[1] = 0.0;
         out.yaw = static_cast<float>(v[0]), out.pitch = static_cast<float>(v[1]);
         out.has_yaw = std::isfinite(out.yaw), out.has_pitch = std::isfinite(out.pitch);
     }
@@ -202,8 +189,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     out.glowing = flag(tag, "Glowing");
     if (out.glowing) c.bits |= cold::kGlowing;  // Entity.hasGlowingTag: what an effect leaves alone when it ends
     c.fire = static_cast<i16>(number(tag, "Fire", 0));
-    c.air = number(tag, "Air", entity::kFullAir);  // (getIntOr("Air", getMaxAirSupply()))
-    if (c.air == entity::Store::max_air_of(type)) c.air = entity::kFullAir;
+    // "getIntOr("Air", getMaxAirSupply())": any int - but for as much as its kind holds, which is not kept as its own
+    if (const i32 full = entity::Store::max_air_of(type), air = number(tag, "Air", full); air != full) c.air = air;
     c.portal_cooldown = number(tag, "PortalCooldown", 0);
     c.ticks_frozen = number(tag, "TicksFrozen", 0);
     if (flag(tag, "Invulnerable")) c.bits |= cold::kInvulnerable;
@@ -435,7 +422,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         }
         if (const nbt::Tag pose = tag.get("Pose"); pose.type == nbt::kCompound) {
             for (u32 i = 0; i < 6; ++i) {
-                if (!numbers(pose.get(kPoseNames[i]), 3, v)) continue;
+                if (!doubles_of(pose.get(kPoseNames[i]), v)) continue;
                 for (double& d : v) {  // Rotations' constructor: "Float.isInfinite(x) || Float.isNaN(x) ? 0.0f : x % 360.0f"
                     const float f = static_cast<float>(d);
                     d = std::isfinite(f) ? std::fmod(f, 360.0f) : 0.0f;
@@ -758,9 +745,8 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
     u32 slot;
     if (type == entity_type::kItem && !read.item.empty()) {
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
-        const u64 delay = read.pickup_delay == 32767 ? kNever : static_cast<u64>(std::max(read.pickup_delay, 0));
-        slot = add_item(uuid, yaw, std::move(read.item), x, y, z, 0, 0, 0, delay, static_cast<u64>(std::max(read.item_age, 0)),
-                        static_cast<i8>(std::clamp(read.item_health, -128, 127)));  // (kept in a byte: held to it)
+        slot = add_item(uuid, yaw, std::move(read.item), x, y, z, 0, 0, 0, 0, 0, 0);
+        set_item_state(slot, read.pickup_delay, read.item_age, read.item_health);
     } else if (type == entity_type::kFallingBlock && read.has_falling) {
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
         slot = add_falling(uuid, read.falling, x, y, z, read.falling_time, false);
@@ -805,7 +791,7 @@ bool Game::place_in_tag(nbt::Tag tag, double at[3]) {
     const nbt::Tag pos = tag.get("Pos");
     if (!pos) return true;
     double v[3];
-    if (!numbers(pos, 3, v)) v[0] = v[1] = v[2] = 0.0;
+    if (!doubles_of(pos, v)) v[0] = v[1] = v[2] = 0.0;
     if (std::isnan(v[0]) || std::isnan(v[1]) || std::isnan(v[2])) return false;
     at[0] = std::clamp(v[0], -3.0000512E7, 3.0000512E7), at[1] = std::clamp(v[1], -2.0E7, 2.0E7);
     at[2] = std::clamp(v[2], -3.0000512E7, 3.0000512E7);
@@ -889,7 +875,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (c->bits & cold::kNameVisible) w.put_byte("CustomNameVisible", 1);
     if (c->bits & cold::kSilent) w.put_byte("Silent", 1);
     if (c->bits & cold::kInvulnerable) w.put_byte("Invulnerable", 1);
-    if (c->air != entity::kFullAir) w.put_int("Air", c->air);
+    if (c->air != entity::kFullAir) w.put_int("Air", static_cast<i32>(c->air));
     if (c->portal_cooldown) w.put_int("PortalCooldown", c->portal_cooldown);
     if (c->ticks_frozen) w.put_int("TicksFrozen", c->ticks_frozen);
     if (c->power != 0.1) w.put_double("acceleration_power", c->power);

@@ -4,6 +4,8 @@
 // the 26.3 jar - and the table by slot.
 #include <gtest/gtest.h>
 
+#include <limits>
+
 #include "entity/effects.hpp"
 
 using entity::Active;
@@ -104,6 +106,11 @@ TEST(Effects, TicksDownToWhatLiesUnderIt) {
     Active forever{speed(Effect::kInfinite, 0), {}};
     forever.tick_down();
     EXPECT_EQ(forever.now.duration, Effect::kInfinite);
+    // (What lies under it counts too, from any int a tag gave it: Java's wraps.)
+    Active odd{speed(10, 0), {speed(std::numeric_limits<i32>::min(), 1)}};
+    odd.tick_down();
+    EXPECT_EQ(odd.now.duration, 9);
+    EXPECT_EQ(odd.hidden[0].duration, std::numeric_limits<i32>::max());
     Active over{speed(0, 0), {}};
     over.tick_down();
     EXPECT_EQ(over.now.duration, 0) << "mapDuration leaves nought be";
@@ -131,6 +138,13 @@ TEST(Effects, ScaledDuration) {
     EXPECT_EQ(speed(1, 0).scaled(0.125f).duration, 1);
     EXPECT_EQ(speed(0, 0).scaled(0.125f).duration, 0);
     EXPECT_EQ(speed(Effect::kInfinite, 0).scaled(0.25f).duration, Effect::kInfinite);
+    // The most ticks there are, as a float, are one more, and a stack's potion_duration_scale is any float: Mth.floor's cast
+    // stops at an int's ends, and makes nought of what is no number.
+    constexpr i32 kMost = std::numeric_limits<i32>::max();
+    EXPECT_EQ(speed(kMost, 0).scaled(1.0f).duration, kMost);
+    EXPECT_EQ(speed(100, 0).scaled(1e30f).duration, kMost);
+    EXPECT_EQ(speed(100, 0).scaled(-1e30f).duration, 1);
+    EXPECT_EQ(speed(100, 0).scaled(std::numeric_limits<float>::quiet_NaN()).duration, 1);
     EXPECT_TRUE(speed(20, 0).ends_within(20));
     EXPECT_FALSE(speed(21, 0).ends_within(20));
     EXPECT_FALSE(speed(Effect::kInfinite, 0).ends_within(1 << 30));

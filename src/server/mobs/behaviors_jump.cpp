@@ -179,9 +179,7 @@ bool Behaviors::long_jump_vector(T& t, const Row& row, BlockPos pos, double out[
     const double to[3] = {static_cast<double>(pos.x) + 0.5, static_cast<double>(pos.y) + 0.5, static_cast<double>(pos.z) + 0.5};
     // Level.noCollision(body, box): no block's shape, and nothing that can be collided with. (The world's border is not
     // built.)
-    const auto clear = [&](const world::Aabb& box) {
-        return world::no_collision(t.env.blocks, box, world::kAskSections, t.self.who) && !g.shulker_touches(box, t.row);
-    };
+    const auto clear = [&](const world::Aabb& box) { return g.no_collision(box, t.slot, t.self.who); };
     for (const i32 angle : angles)
         if (ai::jump_vector(from, to, fastest, angle, gravity, size.width, size.height, clear, out)) return true;
     return false;
