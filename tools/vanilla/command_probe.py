@@ -3503,8 +3503,12 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     data = mc.read_entity_data(r) if name == "set_entity_data" else {}
                     made = [(name, f"{whose(eid)} {what} {data[mc.DATA[key]][1]}")
                             for key, what in (("kSharedFlags", "flags"), ("kPose", "pose")) if mc.DATA[key] in data]
-                    if name == "set_entity_motion" and (told := (name, f"how fast {whose(eid)} goes")) not in rows:
+                    told = ("set_entity_motion", f"how fast {whose(eid)} goes")
+                    if name == "set_entity_motion" and told not in rows:
                         made = [told]
+                    # (Whether it was said once more before the glide ended goes by whether a loop passed before the server read that.)
+                    if (name, f"{whose(eid)} flags 0") in made and told in rows:
+                        rows.remove(told)
                     rows.extend(made)
                 continue
             if name == "player_chat":
