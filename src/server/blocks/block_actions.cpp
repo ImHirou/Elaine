@@ -72,6 +72,17 @@ BlockState Game::state_for_client(BlockPos pos) const {
     return world_.block(pos.x, pos.y, pos.z);
 }
 
+// BlockEntity.getUpdatePacket of the one that is there: what it shows its viewers, of those that show something (a sign its
+// text). (A block on its way has a tag for the chunk's packet - getUpdateTag - and no packet of its own:
+// PistonMovingBlockEntity.getUpdatePacket is BlockEntity's, null.)
+bool Game::block_entity_shows(BlockPos pos, cb::BlockEntityData& out) const {
+    const std::span<const u8> tag = world_.block_entity_tag(pos.x, pos.y, pos.z);
+    if (tag.empty()) return false;
+    const u32 type = world_.block_entity(pos.x, pos.y, pos.z)->type;
+    out = {pos.x, pos.y, pos.z, type, tag};
+    return type != gen::block_entity_type::kPiston;
+}
+
 // Level.getEntities(null, box): every entity whose box meets `box` - what lies, flies, stands, hangs or is dying - but who
 // watches (NO_SPECTATORS), as rows, in no order that anybody asks about.
 void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
@@ -933,14 +944,8 @@ void Game::broadcast_changes() {
                 // entity shows - of those that show something (a sign's text).
                 const auto block_entity_data = [&](u16 pos) {
                     if (LIKELY(!c->block_entity_tags)) return;
-                    const i32 x = c->x * 16 + (pos >> 8), y = sy * 16 + (pos & 15), z = c->z * 16 + ((pos >> 4) & 15);
-                    const std::span<const u8> tag = world_.block_entity_tag(x, y, z);
-                    if (tag.empty()) return;
-                    // (A block on its way has a tag for the chunk's packet - getUpdateTag - and no packet of its own:
-                    // PistonMovingBlockEntity.getUpdatePacket is BlockEntity's, null.)
-                    const u32 type = world_.block_entity(x, y, z)->type;
-                    if (type == gen::block_entity_type::kPiston) return;
-                    write_packet(scratch_, threshold, cb::BlockEntityData{x, y, z, type, tag});
+                    const BlockPos at{c->x * 16 + (pos >> 8), sy * 16 + (pos & 15), c->z * 16 + ((pos >> 4) & 15)};
+                    if (cb::BlockEntityData shows; block_entity_shows(at, shows)) write_packet(scratch_, threshold, shows);
                 };
                 if (k - j == 1) {
                     const u16 pos = changes[j].pos;
