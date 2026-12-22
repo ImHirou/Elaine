@@ -605,7 +605,10 @@ void Game::tick_bullet(u32 slot, u32 row) {
     const u32 owner = shot_owner(slot);
     if (!s.left_owner) s.left_owner = shot_outside_owner(slot, row, owner, m.vel);  // checkLeftOwner
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
-    const double known[3] = {m.vel[0], m.vel[1], m.vel[2]};  // Entity.lastKnownSpeed: how far its last tick took it
+    // Entity.computeSpeed, of its base tick: "lastKnownSpeed = position().subtract(lastKnownPosition)" - how far it has come
+    // since the tick before, not how fast it is; and in its first tick, which knows no place before it, nothing.
+    const double known[3] = {began[0] - s.old_pos[0], began[1] - s.old_pos[1], began[2] - s.old_pos[2]};
+    for (u32 a = 0; a < 3; ++a) s.old_pos[a] = began[a];
     const float yaw_o = ents_.yaw[row], pitch_o = ents_.pitch[row];
     if (UNLIKELY(phys::shot_base_tick(w, kBullet, m, movers_[slot].body) == phys::Fate::kGone)) return remove_shot(slot);
     if (UNLIKELY(!in_portal_.empty()) && by_portal(slot, false)) return;
@@ -618,7 +621,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
             s.steer[a] = clamp_d(s.steer[a] * 1.025, -1.0, 1.0);
             m.vel[a] = m.vel[a] + (s.steer[a] - m.vel[a]) * 0.2;
         }
-    } else {
+    } else if (!movers_[slot].body.no_gravity) {
         m.vel[1] = m.vel[1] + -kBullet.gravity;  // applyGravity
     }
     // ProjectileUtil.getHitResultOnMoveVector: the way is cut short at a block, and an entity in what is left counts.
@@ -633,6 +636,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
     m.pos[0] = to[0], m.pos[1] = to[1], m.pos[2] = to[2];
     phys::apply_effects_from_blocks(w, kBullet, m, movers_[slot].body, from);
     store_motion(row, m, movers_[slot].body);
+    move_in_target_grid(slot, m.pos[0], m.pos[2]);
     // (What burns it - a fire, lava - hurts it, and a bullet that is hurt is gone: ShulkerBullet.hurtServer.)
     if (const Burnt burnt = took_fire(row, movers_[slot].body, began, false); UNLIKELY(burnt.any())) {
         movers_[slot].body.freezes = 0, movers_[slot].body.ignited = false;

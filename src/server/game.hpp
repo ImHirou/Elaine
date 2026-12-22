@@ -1039,7 +1039,8 @@ class Game {
         entity::Handle attached = 0;
         u8 no_deflect = 5;       // WindCharge.noDeflectTicks: for so many ticks more nothing turns it back (no other shot asks)
         i8 explosion_power = 1;  // LargeFireball.explosionPower, a byte that a tag may say anything of
-        // An arrow in the ground is where a player's reach may find it (arrow_grid_): its place in its cell.
+        // An arrow in the ground is where a player's reach may find it (arrow_grid_), and what can itself be hit where what
+        // flies does (target_grid_): its place in its cell.
         bool in_grid = false;
         u32 cell = 0;
         i32 gx = 0, gz = 0;
@@ -1063,6 +1064,9 @@ class Game {
     static bool hurting_kind(u8 kind) { return fireball_kind(kind) || wind_charge_kind(kind); }
     // #redirectable_projectile: what a blow, and what else flies into it, sends another way (Game::redirect_shot).
     static bool redirectable_kind(u8 kind) { return wind_charge_kind(kind) || kind == kShotLargeFireball; }
+    // Of what flies, what something else that flies can hit, and a spear (ShulkerBullet.isPickable; Projectile.isPickable:
+    // #redirectable_projectile): it is in target_grid_.
+    static bool target_kind(u8 kind) { return kind == kShotBullet || redirectable_kind(kind); }
     static const phys::Kind& body_of_shot(u8 kind);
     bool is_shot(u32 slot) const { return slot < shots_.size() && shots_[slot].kind != kNoShot; }
     u32 add_shot(u32 type, Uuid uuid, double x, double y, double z, const double velocity[3], float yaw, float pitch,
@@ -1075,6 +1079,17 @@ class Game {
     void shot_took_fire(u32 slot, const double began[3]);
     bool can_be_hit(u32 row) const;
     void pickable_in(const world::Aabb& area, std::vector<u32>& rows);
+    void move_in_target_grid(u32 slot, double x, double z);
+    // What flies, can be hit and touches `area`: `f(row)`.
+    template <class F>
+    void targets_in(const world::Aabb& area, F&& f) const {
+        if (LIKELY(target_grid_.size() == 0)) return;
+        target_grid_.for_each(push_cell_of(area.min[0] - kTargetReach), push_cell_of(area.min[2] - kTargetReach),
+                              push_cell_of(area.max[0] + kTargetReach), push_cell_of(area.max[2] + kTargetReach), [&](u32 slot) {
+                                  const u32 row = ents_.by_slot(slot);
+                                  if (world::intersects(area, box_of(row))) f(row);
+                              });
+    }
     bool shot_can_hit(u32 slot, u32 target, u32 owner) const;
     bool shot_outside_owner(u32 slot, u32 row, u32 owner, const double velocity[3]);
     u32 shot_meets(u32 slot, u32 row, const double from[3], const double to[3], const double velocity[3], u32 owner,
@@ -4366,10 +4381,6 @@ class Game {
 
     // Primed TNT, by slot: what an explosion looks through for others to push.
     std::vector<u32> tnt_;
-    // The shulkers' bullets and the wind charges there are: of all that flies, what something else that flies can hit, and a
-    // spear (ShulkerBullet.isPickable; Projectile.isPickable: #redirectable_projectile) - few, and looked through as the primed
-    // TNT is (pickable_in, entities_along).
-    std::vector<u32> bullets_;
 
     // Everything that ticks, in the order it was created (EntityTickList): entity slots, kNone
     // where one was removed. movers_ is by entity slot.
@@ -4392,6 +4403,14 @@ class Game {
     // items of nothing) - by the same cells: what flies may hit one. Its place is kept where a mover's is (Mover::cell).
     PushGrid still_grid_;
     float still_half_width_ = 0.0f;
+    // ...and what flies and can itself be hit (target_kind), by the same cells: every shot, every arrow and every spear that is
+    // held out asks for it each tick (targets_in), with one test where there is none. By count, not measured: five hundred who
+    // throw wind charges as fast as they may (one in ten ticks) keep some 5 300 of them in the air, for nothing slows one, and
+    // it is 107 ticks to the edge of a view of ten chunks. Through a list of them that was 28 million boxes a tick; a look
+    // along a tick's way is about four cells, in each of which one of them flies where they are spread over what they can
+    // reach: some 21 thousand - and about 2 000 that go from one cell to the next.
+    PushGrid target_grid_;
+    static constexpr double kTargetReach = 0.5;  // half as wide as the widest of them: a ghast's fireball
     // ...and who of either is a wall to whatever moves (gen::entity_type::Info::solid), by the same cells: few, or nobody -
     // and then no move asks.
     PushGrid wall_grid_;

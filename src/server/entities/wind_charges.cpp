@@ -20,6 +20,11 @@
 // What is NOT here:
 //   * the breeze and the ghast, which shoot none: neither has a mind yet (one is summoned, or was hit back by somebody);
 //   * the bees that a burst at their hive angers (BeehiveBlock.onExplosionHit): a bee has no mind yet;
+//   * whom its thrower hit last (onHitEntity: "owner.setLastHurtMob(entity)", which OwnerHurtTargetGoal and a fox ask of an
+//     owner): nothing here keeps it, of any hit;
+//   * the look of an owner who is in another dimension: vanilla finds that one in any level, and what its arrow hits goes the
+//     way it looks there; here a game reads its own alone, and the charge goes on as it went - and is that one's all the same
+//     (shot_redirects);
 //   * the game events, the statistic of a charge thrown, and what a client makes of a charge by itself;
 //   * two game rules are as they are made: mob_griefing, by which a breeze's burst leaves the blocks alone
 //     (ServerExplosion.canTriggerBlocks) and a fireball breaks and burns none, and mob_explosion_drop_decay, which lets one in
@@ -231,8 +236,9 @@ bool Game::deflect_projectile(u32 pi, u32 row) {
 }
 
 // Projectile.onRedirectProjectile, of the shot `slot` that has hit `target`, where that is thrown back by it: the way whoever
-// shot it looks by now (AIM_DEFLECT), and it is that one's, here or not. `momentum`: a ShulkerBullet's, by what it was known to
-// move by itself (MOMENTUM_DEFLECT: "getKnownSpeed().normalize()").
+// shot it looks by now (AIM_DEFLECT), and it is that one's, here or not. (Who is in another dimension: its look is not known
+// here, and is not asked for - unlike vanilla's, whose getOwner finds an entity in any level.) `momentum`: a ShulkerBullet's, by
+// what it was known to move by itself (MOMENTUM_DEFLECT: "getKnownSpeed().normalize()").
 void Game::shot_redirects(u32 slot, u32 target, const double* momentum) {
     const u32 its = ents_.slot[target];
     if (LIKELY(!is_shot(its)) || !redirectable_kind(shots_[its].kind)) return;

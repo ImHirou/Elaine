@@ -761,6 +761,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B looks north; a charge hangs south-east of it", lambda: (clear(), b.look(180.0, 0.0), charge(3, 1, 6, HANGS)), run=5)
     step("...an arrow of B's into it", lambda: summon("arrow", 1, 1, 6, f"Motion:[1.5d,0.0d,0.0d],NoGravity:1b,LeftOwner:1b,Owner:{HIS}"), run=2, drawn=True)
     step("...it goes north", lambda: lock.console("kill @e[type=arrow]"), run=2)
+    step("a shulker's bullet into a breeze's: the way that goes", lambda: (
+        clear(), charge(3, 1, 6, HANGS, what="breeze_wind_charge"), summon("shulker_bullet", 1, 1, 6, "Motion:[0.5d,0.0d,0.0d],NoGravity:1b")), run=6)
+    step("...into one it is beside as it is made: that hangs on", lambda: (
+        clear(), charge(3, 1, 6, HANGS, what="breeze_wind_charge"), summon("shulker_bullet", 2.7, 1, 6, "Motion:[0.5d,0.0d,0.0d],NoGravity:1b")), run=2)
     # (High up, where no block goes and no fire stays.)
     step("a ghast's fireball at a pig in the air: six points, and the blast", lambda: (
         clear(), summon("pig", 0, 6, 7, still), charge(0, 6.4, 4.5, "0.0d,0.0d,1.0d", what="fireball")), run=4)

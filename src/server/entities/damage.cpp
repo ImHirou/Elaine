@@ -1343,7 +1343,8 @@ void Game::tick_player_health(u32 pi) {
     if (UNLIKELY(p.impulse || p.impulse_grace)) {
         const phys::Body& body = movers_[ents_.slot[pi]].body;
         const bool landed = (body.in_water || body.lava_height > 0) && ents_.vy[pi] < 9.999999747378752E-6;
-        if ((ents_.flags[pi] & flag::kOnGround) || landed || p.climbed || p.own.glides || body.stuck[0] != 0.0 || p.spectator())
+        if ((ents_.flags[pi] & flag::kOnGround) || landed || p.own.glides || body.stuck[0] != 0.0 || p.spectator() ||
+            on_climbable(pi))  // (now: Player::climbed is what it climbed last, and stays until it lands)
             try_reset_impulse(pi);
         if (p.impulse_grace > 0) --p.impulse_grace;
     }

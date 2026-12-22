@@ -173,7 +173,15 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
     s.index = static_cast<u32>(shot_slots_.size());
     s.old_pos[0] = x, s.old_pos[1] = y, s.old_pos[2] = z;
     shot_slots_.push_back(slot);
-    if (UNLIKELY(kind == kShotBullet || redirectable_kind(kind))) bullets_.push_back(slot);
+    if (UNLIKELY(target_kind(kind))) {
+        static_assert(entity_type::kInfo[entity_type::kFireball].width <= 2 * kTargetReach &&
+                      entity_type::kInfo[entity_type::kShulkerBullet].width <= 2 * kTargetReach &&
+                      entity_type::kInfo[entity_type::kWindCharge].width <= 2 * kTargetReach &&
+                      entity_type::kInfo[entity_type::kBreezeWindCharge].width <= 2 * kTargetReach);
+        s.gx = push_cell_of(x), s.gz = push_cell_of(z);
+        s.cell = target_grid_.add(s.gx, s.gz, slot);
+        s.in_grid = true;
+    }
     start_ticking(slot, gp::kMoverShot);
     return slot;
 }
@@ -183,10 +191,9 @@ void Game::remove_shot(u32 slot) {
     Shot& s = shots_[slot];
     DCHECK(s.kind != kNoShot);
     if (s.in_grid) {
-        const u32 filler = arrow_grid_.remove(s.gx, s.gz, s.cell);
+        const u32 filler = target_kind(s.kind) ? target_grid_.remove(s.gx, s.gz, s.cell) : arrow_grid_.remove(s.gx, s.gz, s.cell);
         if (filler != ~0u) shots_[filler].cell = s.cell;
     }
-    if (UNLIKELY(s.kind == kShotBullet || redirectable_kind(s.kind))) std::erase(bullets_, slot);
     forget_pierced(s);
     shot_slots_[s.index] = shot_slots_.back();
     shots_[shot_slots_.back()].index = s.index;
@@ -348,7 +355,7 @@ bool Game::can_be_hit(u32 row) const {
 
 // Level.getEntities(shot, area, ...), of what can be hit at all: the rows of what is pickable and touches `area`,
 // from the places such entities are kept in - players and what lives and moves, what nothing moves, primed TNT,
-// falling blocks. Rows: good until anything is made or removed.
+// falling blocks, what flies and can be hit. Rows: good until anything is made or removed.
 void Game::pickable_in(const world::Aabb& area, std::vector<u32>& rows) {
     rows.clear();
     const auto in_grid = [&](PushGrid& grid, float half_width) {
@@ -361,9 +368,22 @@ void Game::pickable_in(const world::Aabb& area, std::vector<u32>& rows) {
     };
     in_grid(push_grid_, push_half_width_);
     if (still_grid_.size() != 0) in_grid(still_grid_, still_half_width_);
-    for (const std::vector<u32>* slots : {&tnt_, &falling_slots_, &bullets_})
+    for (const std::vector<u32>* slots : {&tnt_, &falling_slots_})
         for (const u32 slot : *slots)
             if (const u32 row = ents_.by_slot(slot); row != kNone && world::intersects(area, box_of(row))) rows.push_back(row);
+    targets_in(area, [&](u32 row) { rows.push_back(row); });
+}
+
+// What flies and can be hit is somewhere else: whoever moves one says so - its tick (tick_fireball, tick_bullet) and
+// Game::teleport.
+void Game::move_in_target_grid(u32 slot, double x, double z) {
+    Shot& s = shots_[slot];
+    const i32 gx = push_cell_of(x), gz = push_cell_of(z);
+    if (LIKELY(gx == s.gx && gz == s.gz) || !target_kind(s.kind)) return;
+    const u32 filler = target_grid_.remove(s.gx, s.gz, s.cell);
+    if (filler != ~0u) shots_[filler].cell = s.cell;
+    s.gx = gx, s.gz = gz;
+    s.cell = target_grid_.add(gx, gz, slot);
 }
 
 // Projectile.canHitEntity, and AbstractArrow's: what can be hit at all - but not who shot it until it is clear of
@@ -513,8 +533,8 @@ void Game::tick_shot(u32 slot, u32 row) {
     Shot& s = shots_[slot];
     ++s.ticks;
     s.has_been_shot = true;  // (Projectile.tick; the game event of it is nobody's here)
+    if (UNLIKELY(s.kind == kShotBullet)) return tick_bullet(slot, row);  // (server/mobs/mob_shulker.cpp; it asks where it was)
     s.old_pos[0] = ents_.x[row], s.old_pos[1] = ents_.y[row], s.old_pos[2] = ents_.z[row];
-    if (UNLIKELY(s.kind == kShotBullet)) return tick_bullet(slot, row);    // (server/mobs/mob_shulker.cpp)
     if (UNLIKELY(fireball_kind(s.kind))) return tick_fireball(slot, row);  // (server/mobs/mob_blaze.cpp)
     if (UNLIKELY(s.kind == kShotRocket)) return tick_rocket(slot, row);    // (server/entities/fireworks.cpp)
     if (UNLIKELY(s.kind == kShotTrident)) return tick_trident(slot, row);

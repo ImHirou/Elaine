@@ -27679,6 +27679,19 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     assert charge.object_data == 0 and charge.spawned[0] == (17.5, y + 0.5, 12.5), (charge.object_data, charge.spawned)
     assert all(abs(got - want) < 0.0172275 * 6.6666665 + 1e-3 for got, want in zip(charge.spawned[1], (1.0, 0.0, 0.0))), charge.spawned
     clear()
+    # ...with a wall before it: made in the middle of that, and burst there in its first tick - a quarter of a block back, off the
+    # face that looks at the dispenser.
+    setblock(a, (17, y, 12), "stone")
+    booms = len(a.explosions)
+    assert fire("wind_charge") == [(1051, 0), (2000, 5)]
+    if len(a.explosions) == booms:
+        step_game(a, 1)
+        settle(a)
+    (burst,) = a.explosions[booms:]
+    assert all(abs(got - want) < 2e-3 for got, want in zip(burst["center"], (17.25, y + 0.5, 12.5))), burst
+    assert not of_type(a, "kWindCharge")
+    setblock(a, (17, y, 12), "air")
+    clear()
     # A pearl is no ProjectileItem: dropped, like anything.
     assert fire("ender_pearl") == [(1000, 0), (2000, 5)] and len(items_of(a, "kEnderPearl")) == 1 and not of_type(a, "kEnderPearl")
     clear()
@@ -28952,6 +28965,23 @@ def a_brush(srv: Server):
     (out,) = items_of(a, "kDiamond")
     assert out.data[D_ITEM][1][:2] == (I["kDiamond"], 3) and out.spawned[0] == (8.5, -59.375, 10.5), (out.data, out.spawned)
     let_go()
+    run_command(a, "kill @e[type=item]")
+
+    # What is beside the way her brush goes is not in it, however near - a wind charge, which a left click finds within a block of
+    # it (getPickRadius) -, nor is what her eyes are in (AABB.clip); what is in it is.
+    for what, brushed in (("wind_charge 8.9 -59 10 {acceleration_power:0d", True), ("pig 8.5 -59 8.5 {NoAI:1b,NoGravity:1b", True),
+                          ("wind_charge 8.5 -58.8 9.5 {acceleration_power:0d", False)):
+        run_command(a, f'summon {what},Tags:["near"]}}')
+        put(spot, "suspicious_sand")
+        seen = {}
+        brush()
+        for _ in range(60):
+            seen.update(collect(a, ticks=1))
+            if seen.get(spot) == sand + 1:
+                break
+        let_go()
+        assert (seen.get(spot) == sand + 1) == brushed, (what, seen)
+        run_command(a, "kill @e[tag=near]")
     run_command(a, "kill @e[type=item]")
 
     # One that names its table: the first stroke draws the stack. Left alone for forty ticks it settles, and what it
@@ -36016,6 +36046,137 @@ def a_wind_charge_forgives_the_fall_from_where_it_threw(srv: Server):
     assert falls((14.5, -52.0, 8.5), (14.5, -60.0, 8.5)) == 5.0
 
 
+@test(gamemode="survival")
+def what_ends_a_forgiven_fall(srv: Server):
+    """handleMovePlayer: "if (isOnGround || hasLandedInLiquid() || onClimbable() || isSpectator() || isFallFlying || ...)
+    tryResetCurrentImpulseContext()", and Player.makeStuckInBlock: from where a wind charge - or a mace's blow - threw a player he
+    falls as from nowhere for as long as he is in the air; not once he has been in a cobweb, on a ladder, on wings, or in water
+    that he sinks in - but in water that carries him up. What he climbed before he was thrown ends nothing. (Each after the forty
+    ticks that nothing ends. A player ticks in a game that stands, too.)"""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "player_info_update"}
+    WHERE = "current_explosion_impact_pos"
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    home, air = (bx, by, bz), (bx, by + 2.0, bz)
+    WEB, LADDER, WATER, COLUMN = (14, -58, 8), (10, -58, 11), (6, -58, 8), (10, -58, 4)
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    setblock(a, (10, -58, 12), "stone")
+    setblock(a, LADDER, "ladder[facing=north]")
+    run_command(a, "summon pig {} {} {} {{Health:200f,attributes:[{{id:\"minecraft:max_health\",base:200d}},{}]}}".format(*PIG_AT, NO_SPEED_ATTRIBUTE))
+    (pig,) = of_type(b, "kPig")
+    for stack in ("mace", "elytra"):
+        run_command(a, f"give Bob {stack}")
+    hold(b, 0)
+    b.send("move_player_rot", struct.pack(">ffB", 0.0, 0.0, 1))
+    settle(a, b, ticks=6)
+
+    def goes_to(place: tuple, ground: bool = False, ticks: int = 2) -> None:
+        b.send("move_player_pos", struct.pack(">dddB", *place, ground))
+        settle(a, b, ticks=ticks)
+
+    def wind() -> None:
+        """A charge bursts beside him where he stands - and says that he does not, any more."""
+        blasts = len(b.explosions)
+        goes_to(home)
+        _charge(a, (bx + 0.9, by + 0.75, bz), "0.0d,-1.0d,0.0d")
+        step_game(a, 1)
+        settle(b)
+        assert len(b.explosions) == blasts + 1 and _entity_tag(a, "Bob", WHERE) == f"[{bx}d, {by}d, {bz}d]", b.explosions[blasts:]
+
+    def mace() -> None:
+        """He comes down on the pig from two blocks up - which stands where it stood, and has got over the blow before."""
+        run_command(a, "tp @e[type=pig] {} {} {}".format(*PIG_AT))
+        step_game(a, 22)
+        goes_to((bx, by + 2.5, bz), ticks=45)       # (a mace's arm rests for a second and two thirds)
+        b.send_together(("move_player_pos", struct.pack(">dddB", bx, by + 0.5, bz, 0)), ("attack", varint(pig)), ("punch",))
+        settle(a, b, ticks=2)
+        assert _entity_tag(a, "Bob", WHERE) == f"[{bx}d, {by + 0.5}d, {bz}d]"
+
+    def forgiven_in(thrown_by, place: tuple, block: str = "", before: tuple | None = None, glides: bool = False) -> bool:
+        """He is thrown - having been at `before` - and goes to that place, where there is that block by then: is his fall still
+        forgiven when he has been there for more than two seconds? Then he stands at home again, and it is over."""
+        if before:
+            goes_to(before, ticks=3)
+        thrown_by()
+        if block:
+            setblock(a, place, block)
+        goes_to((place[0] + 0.5, place[1], place[2] + 0.5) if place != air else air)
+        if glides:
+            b.send("player_command", varint(idb) + varint(START_FALL_FLYING) + varint(0))
+        settle(a, b, ticks=45)
+        assert _entity_tag(a, "Bob", "FallFlying") == f"{int(glides)}b"
+        left = not _has_no(a, "Bob", WHERE)
+        if block:
+            setblock(a, place, "air")
+            settle(a, b, ticks=3)       # (a web has let go of him)
+        goes_to(home, True, ticks=45)
+        assert _has_no(a, "Bob", WHERE)
+        return left
+
+    for thrown_by in (wind, mace):
+        name = thrown_by.__name__
+        assert forgiven_in(thrown_by, air), name
+        assert not forgiven_in(thrown_by, WEB, "cobweb"), name
+        assert not forgiven_in(thrown_by, LADDER), name
+        assert not forgiven_in(thrown_by, WATER, "water"), name
+        assert forgiven_in(thrown_by, COLUMN, "bubble_column[drag=false]"), name
+    # (LivingEntity.lastClimbablePos is another thing, and stays with him until he lands.)
+    assert forgiven_in(wind, air, before=(LADDER[0] + 0.5, LADDER[1], LADDER[2] + 0.5))
+    hold(b, 1)
+    use(b, 1, 0.0, 0.0)
+    collect(b)
+    settle(a, b)
+    assert b.slots[6] == (I["kElytra"], 1, {}), b.slots[6]
+    assert not forgiven_in(wind, air, glides=True)
+    assert b.health == 20.0 and idb not in [e[0] for e in b.damage_events], (b.health, b.damage_events)
+
+
+@test(gamemode="survival")
+def wind_does_not_throw_who_flies(srv: Server):
+    """SimpleExplosionDamageCalculator.getKnockbackMultiplier: nought, of a player who flies - near a wind charge, and near a mob that
+    dies wind charged, which bursts by the same calculator. He is told of no push, and his velocity has none in it; who only
+    could fly is thrown by both."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "player_abilities",
+                           "game_event", "player_info_update"}
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    said_one(a, "gamemode creative Bob")
+    settle(a, b)
+
+    def charge() -> None:
+        _charge(a, (bx + 0.9, by + 0.75, bz), "0.0d,-1.0d,0.0d")
+
+    def dying() -> None:
+        assert said_one(a, f'summon pig {bx + 1.2} {by} {bz} {{NoAI:1b,Tags:["doomed"]}}')["translate"] == "commands.summon.success"
+        assert said_one(a, "effect give @e[tag=doomed] minecraft:wind_charged 60")["translate"] == "commands.effect.give.success.single"
+        run_command(a, "kill @e[tag=doomed]")
+
+    def thrown_by(what) -> tuple:
+        """What he is told of its burst, and how fast he goes to the west by it, a few of his ticks later."""
+        settle(a, b, ticks=20)
+        blasts = len(b.explosions)
+        what()
+        settle(b)
+        for _ in range(30):
+            if len(b.explosions) > blasts:
+                break
+            step_game(a, 1)
+            settle(b)
+        (burst,) = b.explosions[blasts:]
+        return burst["knockback"], float(_entity_tag(a, "Bob", "Motion[0]").rstrip("d"))
+
+    for flies in (True, False):
+        b.send("player_abilities", b"\x02" if flies else b"\x00")
+        b.send("move_player_pos", struct.pack(">dddB", bx, by + (0.5 if flies else 0.0), bz, not flies))
+        for what in (charge, dying):
+            knockback, west = thrown_by(what)
+            if flies:
+                assert knockback is None and abs(west) < 1e-9, (what.__name__, knockback, west)
+            else:
+                assert knockback[0] < -0.05, (what.__name__, knockback)
+
+
 @test()
 def a_wind_charge_works_what_it_does_not_break(srv: Server):
     """ExplosionInteraction.TRIGGER: what a burst of wind reaches is opened, pressed, pulled, put out - not what is of iron -, and no
@@ -36143,6 +36304,11 @@ def whom_a_wind_charge_hits(srv: Server):
     assert float(_entity_tag(a, "@e[tag=t,limit=1]", "Motion[2]").rstrip("d")) > 0.1
     assert [_entity_tag(a, "@e[tag=c,limit=1]", f"Motion[{i}]") for i in range(3)] == ["0.0d"] * 3
     assert _has_no(a, "@e[tag=c,limit=1]", "Owner")
+    # ...the cow's: it is the cow's again, and hangs where it hung.
+    _charge(a, (gx, y + 0.75, gz), "0.0d,-1.0d,0.0d", ",Owner:[I;7,7,7,7],LeftOwner:1b")
+    step_game(a, 1)
+    assert len(a.explosions) == booms + 2 and _entity_tag(a, "@e[tag=c,limit=1]", "Owner") == "[I; 7, 7, 7, 7]", a.explosions[booms:]
+    assert [_entity_tag(a, "@e[tag=c,limit=1]", f"Motion[{i}]") for i in range(3)] == ["0.0d"] * 3
 
 
 @test()
@@ -36229,6 +36395,35 @@ def what_is_thrown_back(srv: Server):
     settle(a)
     assert goes(0.0, 0.0, 0.0) and _has_no(a, C, "Owner") and _entity_tag(a, C, "acceleration_power") == "0.1d"
     assert ball.id not in a.entities
+    none_left()
+
+    # ---- it is hit where it is by now: twelve blocks on from where it was made, and where a command put it.
+    shoots = f"summon arrow {shoot},LeftOwner:1b,Owner:{ALICE}}}"
+    _charge(a, (x + 4, y + 1, z - 6), "0.0d,0.0d,1.0d", ',Tags:["c"]')
+    step_game(a, 10)
+    _mob(a, "kArrow", shoots)
+    step_game(a, 2)
+    assert goes(0.0, 0.0, -1.0) and told(C, "Pos[2]") == z + 6
+    none_left()
+    _charge(a, (x + 4, y + 1, z + 14), more=',Tags:["c"]', kind="breeze_wind_charge")
+    run_command(a, f"tp {C} {x + 4} {y + 1} {z + 6}")
+    _mob(a, "kArrow", shoots)
+    step_game(a, 2)
+    assert goes(0.0, 0.0, -1.0)
+    none_left()
+
+    # ---- a shulker's bullet of hers: the way that goes, whatever she looks at (MOMENTUM_DEFLECT) - by how far it has come since
+    # the tick before (getKnownSpeed), which in its first tick is nowhere.
+    run_command(a, "difficulty normal")
+    for off, ticks, way in ((2.0, 4, (1.0, 0.0, 0.0)), (3.7, 1, (0.0, 0.0, 0.0))):
+        _charge(a, (x + 4, y + 1, z + 6), more=',Tags:["c"]', kind="breeze_wind_charge")
+        bullet = _mob(a, "kShulkerBullet", f"summon shulker_bullet {x + off} {y + 1} {z + 6} "
+                                           f"{{Motion:[0.5d,0.0d,0.0d],NoGravity:1b,LeftOwner:1b,Owner:{ALICE}}}")
+        step_game(a, ticks)
+        settle(a)
+        assert bullet.id not in a.entities and goes(*way) and _entity_tag(a, C, "Owner") == ALICE, off
+        assert _entity_tag(a, C, "acceleration_power") == "0.1d"
+        none_left()
 
 
 @test()
@@ -36258,6 +36453,13 @@ def a_ghasts_fireball_blows_up(srv: Server):
         assert a.explosions[booms]["radius"] == 3.0 and any(state == 0 for state in changed.values()), (a.explosions[booms:], changed)
         burning |= any(is_fire(state) for state in changed.values())
     assert burning
+    # ---- a crystal of the end, in the air: hit as anything is (a wind charge goes through it), its blast, then the fireball's.
+    crystal = _mob(a, "kEndCrystal", f"summon end_crystal {x} {y + 8} {z + 10}")
+    ball = _charge(a, (x, y + 9, z + 8), "0.0d,0.0d,1.0d", kind="fireball")
+    booms = len(a.explosions)
+    _flown_out(a, ball.id)
+    settle(a)
+    assert [boom["radius"] for boom in a.explosions[booms:]] == [6.0, 1.0] and crystal.id not in a.entities, a.explosions[booms:]
 
 
 @test(chunk_unload_seconds=1)

@@ -262,9 +262,8 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     }
     // What flies, but the charge that bursts: thrown likewise - but an arrow that is in the ground (AbstractArrow.push), and a
     // wind charge (Game::push) - and nothing is taken of it (Projectile.hurtServer: markHurt, no more;
-    // AbstractHurtingProjectile's: not even that). What is thrown back is from now on of who is behind the blast, or nobody's
-    // ("if (entity.is( REDIRECTABLE_PROJECTILE) && entity instanceof Projectile projectile)
-    // projectile.setOwner(damageSource.getEntity())").
+    // AbstractHurtingProjectile's: not even that). What is thrown back is from now on of who is behind the blast, or nobody's: of
+    // what is in EntityTypeTags.REDIRECTABLE_PROJECTILE and a Projectile, "projectile.setOwner(this.damageSource.getEntity())".
     for (const u32 slot : shot_slots_) {
         if (UNLIKELY(slot == source)) continue;
         const u32 row = ents_.by_slot(slot);

@@ -239,6 +239,7 @@ void Game::tick_fireball(u32 slot, u32 row) {
     if (!s.left_owner) s.left_owner = shot_outside_owner(slot, row, owner, m.vel);  // checkLeftOwner
     const phys::Fate fate = phys::shot_base_tick(w, kind, m, body);
     store_motion(row, m, body);
+    move_in_target_grid(slot, m.pos[0], m.pos[2]);
     ents_.yaw[row] = rot[0], ents_.pitch[row] = rot[1];
     if (UNLIKELY(fate == phys::Fate::kGone)) return remove_shot(slot);  // it fell out of the world
     shot_took_fire(slot, began);

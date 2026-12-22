@@ -644,10 +644,10 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
     living_in(area, near);
     // (Primed TNT can be hit too - it is pushed -, what flies and can be hit, and an end crystal; nothing else that is no living
     // thing can.)
-    for (const std::vector<u32>* slots : {&tnt_, &bullets_})
-        for (const u32 slot : *slots)
-            if (const u32 row = ents_.by_slot(slot); row != kNone && world::intersects(area, box_of(row)))
-                near.push_back(ents_.handle(row));
+    for (const u32 slot : tnt_)
+        if (const u32 row = ents_.by_slot(slot); row != kNone && world::intersects(area, box_of(row)))
+            near.push_back(ents_.handle(row));
+    targets_in(area, [&](u32 row) { near.push_back(ents_.handle(row)); });
     crystals_in(area, crystal_rows_);
     for (const u32 row : crystal_rows_) near.push_back(ents_.handle(row));
     const entity::Handle self = ents_.handle(pi);
