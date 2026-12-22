@@ -739,12 +739,15 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
     wake(slot);
     phys::Kind own;
     const bool living = mv.kind == gp::kMoverLiving || mv.kind == gp::kMoverArmorStand;
-    if (living && mv.own_physics) own = phys::living_kind(ents_.type[row], physics_values(slot));
+    // (Entity.collide asks getBoundingBox: a calf is pushed on to where a cow is stopped.)
+    const entity::Cold* const cold = ents_.cold(row);
+    const bool own_body = living && (mv.own_physics || (UNLIKELY(cold != nullptr) && has_own_size(row, *cold)));
+    if (UNLIKELY(own_body)) own = kind_of(slot, row);
     const phys::Kind& kind = mv.kind == gp::kMoverItem           ? phys::kItem
                              : mv.kind == gp::kMoverTnt          ? phys::kTnt
                              : mv.kind == gp::kMoverFallingBlock ? phys::kFallingBlock
                              : mv.kind == gp::kMoverOrb          ? phys::kOrb
-                             : mv.own_physics                    ? own
+                             : own_body                          ? own
                                                                  : phys::living_kind(ents_.type[row]);
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();

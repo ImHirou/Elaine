@@ -895,7 +895,9 @@ class Game {
     // ---- what is not grown up (server/mobs/ageable.cpp): AgeableMob's age, of the kinds that can be a baby here
     static bool can_be_baby(u32 type);
     PoseSize size_of_ageable(u32 row) const;
-    PoseSize size_of(u32 row) const;  // Entity.getDimensions of anything: a player's pose, a young one's size, its type's
+    // Entity.getDimensions of anything as it is now - a player in its pose, a young one, a camel that lies, a shulker as far as
+    // it is open, else its type's: how large one is is asked of this and of box_of, never of its type.
+    PoseSize size_of(u32 row) const;
     // The pass over the entities that what is set now is first counted in: this one's, if none is under way.
     u64 next_pass() const { return entity_tick_ + (entities_ticked_ ? 1 : 0); }
     i32 age_of(u32 row) const;
@@ -1181,9 +1183,11 @@ class Game {
         return (cold.age < 0 && proto::gen::entity_type::kInfo[ents_.type[row]].ageable) ||
                (cold.monster & entity::cold::kBabyZombie);
     }
-    // ...or of another size than its kind's for any reason: that one, or a camel that lies (Pose.SITTING)?
+    // ...or of another size than its kind's for any reason: that one, a camel that lies (Pose.SITTING), a shulker (as far as
+    // it is open)? What size that is, size_of says.
     bool has_own_size(u32 row, const entity::Cold& cold) const {
-        return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting;
+        return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting ||
+               ents_.type[row] == proto::gen::entity_type::kShulker;
     }
     void set_baby_zombie(u32 row, bool baby);
     bool creeper_tick(u32 slot, u32 row, ai::Mind& mind);
@@ -1395,7 +1399,8 @@ class Game {
     bool dark_enough_to_spawn(proto::BlockPos pos);
     bool check_spawn_rules(u32 type, SpawnReason why, proto::BlockPos pos);
     bool spawn_box_free(u32 type, double x, double y, double z) const;
-    bool mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules = true);
+    bool mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules = true,
+                       const PoseSize* size = nullptr);
     float spawn_walk_value(u32 type, proto::BlockPos at) const;
     bool spawn_unobstructed(const world::Aabb& box);
     bool sees_sky_from_below_water(proto::BlockPos pos) const;
@@ -1551,6 +1556,11 @@ class Game {
     void on_attack(u32 pi, const proto::sb::Attack& a);
     void on_interact(u32 pi, const proto::sb::Interact& i);
     world::Aabb box_of(u32 row) const;
+    // ...of one whose size was asked already (size_of): what needs its box and its eyes asks once.
+    world::Aabb box_of(u32 row, const PoseSize& size) const {
+        if (UNLIKELY(ents_.type[row] == proto::gen::entity_type::kShulker)) return shulker_box(row);
+        return world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], size.width, size.height);
+    }
     double eye_y(u32 pi) const;
     float attack_strength(u32 pi, float a) const;
     bool cannot_attack_with(u32 pi, const ItemStack& stack, i32 tolerance) const;

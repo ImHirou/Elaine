@@ -102,6 +102,13 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             blocks, a cow over amethyst (the chimes; their pitch is drawn). And all that is heard of a tick, in its order:
             a poison's hurt and the step, a fall and the step behind it, a fall and the fire that a cauldron puts out.
 
+  sizes     what asks how large a mob is now, of a young one, a camel that lies and a shulker that is open beside one of its
+            kind that is not: how a blast throws it and what it takes, with a slab before it and without; how far a piston
+            pushes it, under a ceiling and by an arm a block over the floor; which volumes of a selector hold it (a player that
+            sneaks too) and how a stand turns to its eyes; the farmland it comes down on; whether it breathes a geyser's gas; how
+            an open shulker on a wall pushes a pig, tick by tick; whether a spawner makes it under a hen; and whether water a
+            third of a block deep lifts it off the floor (when is drawn; that it happens is not).
+
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
 the closed set as a set (it is a HashSet's order there), the targets.
@@ -187,6 +194,7 @@ PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "e
 MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA, mc.ZOMBIE_DATA, mc.SPIDER_DATA
 ENDERMAN_DATA = mc.ENDERMAN_DATA
 PARTS |= {"steps"}
+PARTS |= {"sizes"}
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
 # two words, drawn by a generator of its UUID's hash.
 NAMES_FIRST = ["Slim", "Far", "River", "Silly", "Fat", "Thin", "Fish", "Bat", "Dark", "Oak", "Sly", "Bush", "Zen", "Bark", "Cry",
@@ -862,6 +870,184 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         b.give(36, None)
         clear_plot()
         lock.console("time set 1000")
+        lock.sync()
+        return out
+
+    def sizes_part() -> list:
+        """What asks how large a mob is now, step by step: (name, {fact: value}). None of them goes anywhere by itself: its speed
+        is nought, or it does not think (NoAI)."""
+        out = []
+        X, Y, Z = w((0, 0, 0))
+        HARDY = ',OnGround:1b,Health:100f,attributes:[{id:"minecraft:movement_speed",base:0d},{id:"minecraft:max_health",base:100d}]'
+        YOUNG = ",Age:-24000"
+        BODIES = {"a cow": ("cow", ""), "a calf": ("cow", YOUNG), "a hen": ("chicken", ""), "a chick": ("chicken", YOUNG),
+                  "a pig": ("pig", ""), "a piglet": ("pig", YOUNG), "a polar bear's cub": ("polar_bear", YOUNG),
+                  "a zombie": ("zombie", ""), "a young zombie": ("zombie", ",IsBaby:1b"), "a camel": ("camel", ""),
+                  "a camel that lies": ("camel", ",LastPoseTick:-%dL"), "a young camel that lies": ("camel", ",LastPoseTick:-%dL" + YOUNG),
+                  "a shut shulker": ("shulker", ",NoAI:1b"), "an open shulker": ("shulker", ",NoAI:1b,Peek:100b")}
+
+        def begin() -> None:
+            away()
+            clear_plot()
+
+        def put(what: str, x: float, y: float, z: float, more: str = HARDY) -> str:
+            """One of BODIES at a place of the plot: its tag."""
+            mob, of_it = BODIES[what]
+            summoned[0] += 1
+            lock.console(f'summon minecraft:{mob} {X + x!r} {Y + y!r} {Z + z!r} {{Tags:["mp","mw{summoned[0]}"],PersistenceRequired:1b'
+                         + (of_it % game_time() if "%d" in of_it else of_it) + more + "}")
+            lock.sync()
+            return f"mw{summoned[0]}"
+
+        lock.console("difficulty easy")
+        lock.console("time set 18000")
+        b.give(36, None)
+        b.select(0)
+        lock.console("tp %s %r %d %r" % (name_b, *park))
+        lock.sync()
+
+        # ---- a TNT that goes off in its first tick, three or four blocks from each of them: how fast each is then, and what is
+        # left of its hundred points. (What the blast breaks is drawn, and is broken last.)
+        def blast(name: str, slabs: bool, *around: tuple) -> None:
+            begin()
+            # (Two blocks of them each way, for it is on the corner of four: two blocks from their edge.)
+            for one, two in (((5, 7), (5, 8)), ((10, 7), (10, 8)), ((7, 5), (8, 5)), ((7, 10), (8, 10))) if slabs else ():
+                lock.console(f"fill {at((one[0], 0, one[1]))} {at((two[0], 0, two[1]))} minecraft:smooth_stone_slab")
+            tags = {what: put(what, x, 0.0, z) for what, x, z in around}
+            lock.run(25)        # (a shulker opens by a twentieth a tick)
+            lock.console(f"summon minecraft:tnt {X + 8.0!r} {float(Y)!r} {Z + 8.0!r} {{fuse:1s}}")
+            lock.sync()
+            lock.run(1)
+            out.append((f"a blast {name}", {what: ((asked(tag) or {}).get("vel"), of_tag(tag, "Health")) for what, tag in tags.items()}))
+
+        blast("beside a calf, a cow, a lying camel and an open shulker", False,
+              ("a calf", 5.0, 8.0), ("a cow", 11.0, 8.0), ("a camel that lies", 8.0, 4.0), ("an open shulker", 8.5, 12.5))
+        blast("beside a chick, a piglet, a cub and a young zombie", False,
+              ("a chick", 5.0, 8.0), ("a piglet", 11.0, 8.0), ("a polar bear's cub", 8.0, 5.0), ("a young zombie", 8.0, 11.0))
+        blast("behind slabs of a calf, a cow, a lying camel and a standing one", True,
+              ("a calf", 4.0, 8.0), ("a cow", 12.0, 8.0), ("a camel that lies", 8.0, 3.5), ("a camel", 8.0, 12.5))
+
+        # ---- a piston before each of them: how far it is from the piston's back when the arm is out
+        def pistons(name: str, up: int, ceiling: bool, *before: tuple) -> None:
+            begin()
+            tags = {}
+            for i, (what, x) in enumerate(before):
+                z = 1 + 4 * i
+                if ceiling:
+                    lock.console(f"fill {at((4, 1, z))} {at((6, 1, z))} minecraft:stone")
+                lock.console(f"setblock {at((2, up, z))} minecraft:piston[facing=east]")
+                tags[what] = put(what, 2 + x, 0.0, z + 0.5)
+            lock.run(2)
+            for i in range(len(before)):
+                lock.console(f"setblock {at((1, up, 1 + 4 * i))} minecraft:redstone_block")
+            lock.sync()
+            lock.run(5)
+            out.append((f"a piston {name}", {what: (asked(tag) or {}).get("pos") for what, tag in tags.items()}))
+
+        pistons("on the floor, a ceiling a block over it", 0, True, ("a calf", 1.5), ("a cow", 1.5), ("a hen", 1.5), ("a young zombie", 1.5))
+        pistons("a block over the floor", 1, False, ("a calf", 1.5), ("a cow", 1.5), ("a camel that lies", 1.9), ("a camel", 1.9))
+
+        # ---- which volumes hold it - from a hundredth inside its side and its back on, and from a hundredth outside - and how a
+        # stand turns to its eyes
+        def holds(selector: str, x: float, y: float, z: float) -> bool:
+            return query(f"@e[{selector},x={x:.4f},y={y:.4f},z={z:.4f},dx=0,dy=0,dz=0,limit=1]", "Air") is not None
+
+        def measured(name: str, selector: str, x: float, y: float, z: float, width: float, height: float) -> None:
+            lock.console(f"rotate @e[tag=looks,limit=1] facing entity @e[{selector},limit=1] eyes")
+            lock.sync()
+            out.append((f"the size of {name}", {
+                "its side": [holds(selector, x + width / 2 + off, y, z) for off in (-0.01, 0.01)],
+                "its back": [holds(selector, x, y + height + off, z) for off in (-0.01, 0.01)],
+                "looked at": of_tag("looks", "Rotation")}))
+
+        begin()
+        lock.console(f'summon minecraft:armor_stand {X + 13.5!r} {float(Y)!r} {Z + 8.5!r} {{Tags:["mp","looks"]}}')
+        for what, width, height in (("a cow", 0.9, 1.4), ("a calf", 0.45, 0.7), ("a chick", 0.3, 0.4), ("a piglet", 0.45, 0.45),
+                                    ("a polar bear's cub", 0.7, 0.7), ("a young zombie", 0.49, 0.98), ("a camel", 1.7, 2.375),
+                                    ("a camel that lies", 1.7, 0.945), ("a young camel that lies", 0.95, 0.425),
+                                    ("a shut shulker", 1.0, 1.0), ("an open shulker", 1.0, 2.0)):
+            tag = put(what, 8.5, 0.0, 8.5)
+            lock.run(25 if "shulker" in what else 1)
+            measured(what, f"tag={tag}", X + 8.5, float(Y), Z + 8.5, width, height)
+            lock.console(f"tp @e[tag={tag}] {ox} -300 {oz}")
+        for name, keys, height in (("a player", 0x00, 1.8), ("a player that sneaks", 0x20, 1.5)):
+            b.c.send("player_input", bytes([keys]))
+            lock.sync()
+            lock.sync()     # (its pose is its next tick's)
+            measured(name, f"type=player,name={name_b}", park[0], float(park[1]), park[2], 0.6, height)
+        b.c.send("player_input", bytes([0x00]))
+        lock.sync()
+
+        # ---- down on farmland from three blocks up: what is dirt then
+        begin()
+        fallen = ("a cow", "a calf", "a pig", "a piglet", "a hen", "a zombie", "a young zombie")
+        for i, what in enumerate(fallen):
+            lock.console(f"setblock {at((2 * i + 1, -1, 8))} minecraft:farmland[moisture=7]")
+            put(what, 2 * i + 1.5, 3.0, 8.5, HARDY.replace("OnGround:1b", "OnGround:0b"))
+        lock.run(45)        # (a hen flutters down, by 0.11 a tick at the most)
+        a.absorb()
+        DIRT = mc.BLOCK["kDirt"]
+        out.append(("farmland under what comes down on it", {what: a.block(*w((2 * i + 1, -1, 8))) == DIRT for i, what in enumerate(fallen)}))
+
+        # ---- in the water under a geyser's gas: who breathes it (every tenth tick of the game)
+        begin()
+        lock.console(f"fill {at((7, 0, 7))} {at((9, 3, 9))} minecraft:glass")
+        lock.console(f"fill {at((8, 0, 8))} {at((8, 3, 8))} minecraft:air")
+        lock.console(f"setblock {at((8, 0, 8))} minecraft:potent_sulfur")
+        lock.console(f"setblock {at((8, 1, 8))} minecraft:water")
+        in_it = (("a calf", 1.0), ("a cow", 1.0), ("a calf", 1.75), ("a camel that lies", 1.0), ("a camel", 1.0))
+        tags = {(what, y): put(what, 8.5, y, 8.5, ",NoAI:1b") for what, y in in_it}
+        lock.run(10)
+        out.append(("who breathes a geyser's gas", {f"{what} {y} up": "nausea" in (of_tag(tag, "active_effects") or "")
+                                                    for (what, y), tag in tags.items()}))
+
+        # ---- a pig before a shulker on a wall, tick by tick: it stands in one that is open, and before one that is shut
+        begin()
+        for x, what in ((3, "an open shulker"), (9, "a shut shulker")):
+            lock.console(f"setblock {at((x, 0, 4))} minecraft:stone")
+            put(what, x + 0.5, 0.0, 5.5, ",AttachFace:2b")
+        lock.run(30)
+        pigs = {what: put("a pig", x + 0.5, 0.0, 7.2) for x, what in ((3, "an open shulker"), (9, "a shut shulker"))}
+        facts = {}
+        for tick in range(1, 13):
+            lock.run(1)
+            for what, tag in pigs.items():
+                state = asked(tag) or {}
+                facts[f"{what}, tick {tick:2d}"] = (state.get("pos"), state.get("vel"))
+        out.append(("a pig before a shulker", facts))
+
+        # ---- a spawner that is to make a calf, and one a cow, each where a hen hangs a block over the grass
+        begin()
+        lock.console("time set 1000")
+        for x in (4.5, 11.5):
+            put("a hen", x, 1.0, 8.5, ",NoAI:1b")
+        known = len(a.added)
+        for x, more in ((4, YOUNG), (11, "")):
+            lock.console(f"setblock {at((x, -1, 12))} minecraft:spawner{{Delay:1s,MinSpawnDelay:400s,MaxSpawnDelay:400s,SpawnCount:1s,SpawnData:"
+                         f'{{entity:{{id:"minecraft:cow",Pos:[{X + x + 0.5!r}d,{float(Y)!r}d,{Z + 8.5!r}d]{more}}}}}}}')
+        lock.sync()
+        lock.run(6)
+        a.absorb()
+        out.append(("spawners under hens", {"made at": [[v - o for v, o in zip(a.mobs[eid][1], (X, Y, Z))] for eid in new_of("kCow", known)]}))
+
+        # ---- a channel a block wide each, five blocks from its source: a third of a block of water. Who is lifted off the floor?
+        begin()
+        lock.console(f"fill {at((0, 0, 0))} {at((7, 1, 10))} minecraft:stone")
+        waders = ("a chick", "a hen", "a polar bear's cub", "a piglet", "a calf")
+        for i in range(len(waders)):
+            lock.console(f"fill {at((1, 0, 2 * i + 1))} {at((6, 1, 2 * i + 1))} minecraft:air")
+            lock.console(f"setblock {at((1, 0, 2 * i + 1))} minecraft:water")
+        lock.sync()
+        lock.run(40)
+        tags = {what: put(what, 6.5, 0.0, 2 * i + 1.5) for i, what in enumerate(waders)}
+        lifted = dict.fromkeys(waders, False)
+        for _ in range(10):
+            lock.run(3)
+            for what, tag in tags.items():
+                lifted[what] |= (asked(tag) or {"pos": (0, Y, 0)})["pos"][1] > Y
+        out.append(("in a third of a block of water", {f"{what} is lifted": up for what, up in lifted.items()}))
+        begin()
+        lock.console("difficulty peaceful")
         lock.sync()
         return out
 
@@ -5416,6 +5602,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         stepped = steps_part()
         for name, facts in stepped:
             print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
+    sized = []
+    if not only & PARTS or "sizes" in only:
+        sized = sizes_part()
+        for name, facts in sized:
+            print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
     if not only & PARTS or "farm" in only:
         lock.console("difficulty peaceful")
         farm = farm_part()
@@ -5497,6 +5688,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.close()
     json.dump({"plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
                "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs,
+               "sizes": sized,
                "doors": doors, "vindicator": vindicators, "pickup": picked, "steps": stepped, "camel": camels},
               open(out_path, "w"))
     print(f"{len(recorded)} scenarios, {sum(1 for s in recorded if s.get('path'))} with a path, {len(walked)} walks -> {out_path}")
@@ -5529,6 +5721,8 @@ def _normalise(rec: dict) -> dict[str, list]:
         out[sc["name"]] = rows
     for name, facts in rec.get("steps", []):
         out["steps: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
+    for name, facts in rec.get("sizes", []):
+        out["sizes: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     # What runs when: a fact a row. A place is the plot's own on either server (the bots stand on the same block).
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]

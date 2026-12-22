@@ -104,10 +104,11 @@ void Goals::float_made(ai::Mind& mind, const Row&) {
     mind.steer.floats = true;   // (what Mob.jumpInLiquid asks: phys::Steer)
 }
 
-// "mob.isInFluidDeeperThan(mob.getFluidJumpThreshold(), FluidTags.ENTITY_FLOATABLE) || mob.isInLava()"
+// "mob.isInFluidDeeperThan(mob.getFluidJumpThreshold(), FluidTags.ENTITY_FLOATABLE) || mob.isInLava()" - by where its eyes
+// are now: a chick, a polar bear's cub floats in water its mother stands in.
 bool Goals::float_can_use(T& t, const Row&, void*) {
     const phys::Body& body = t.g.movers_[t.slot].body;
-    return body.water_height > phys::living_kind(t.mind.type).jump_threshold || t.self.in_lava;
+    return body.water_height > phys::fluid_jump_threshold(t.self.eye_height) || t.self.in_lava;
 }
 
 void Goals::float_tick(T& t, const Row&, void*) {

@@ -251,14 +251,24 @@ ai::NavEnv Game::nav_env() {
             this};
 }
 
+// phys::resize goes by Entity.getFluidJumpThreshold, which is that of all that think: of a Breeze, whose row says another,
+// there is no mind.
+static_assert([] {
+    for (u32 type = 0; type < entity_type::kCount; ++type)
+        if (mobs::kMobOf[type] != mobs::kNoMob &&
+            gp::kEntity[type].jump_threshold != phys::fluid_jump_threshold(entity_type::kInfo[type].eye_height))
+            return false;
+    return true;
+}());
+
 // The body a living entity is now, to the physics and to its mind: its type's - a Kind that was made once - or,
-// of one whose attributes are its own or that is a young one, its own.
+// of one whose attributes are its own or that is of another size than its type's, its own.
 phys::Kind Game::kind_of(u32 slot, u32 row) const {
     phys::Kind kind =
         movers_[slot].own_physics ? phys::living_kind(ents_.type[row], physics_values(slot)) : phys::living_kind(ents_.type[row]);
     if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && has_own_size(row, *cold)) {
-        const PoseSize size = size_of_ageable(row);
-        kind.width = size.width, kind.height = size.height, kind.eye_height = size.eyes;
+        const PoseSize size = size_of(row);
+        phys::resize(kind, size.width, size.height, size.eyes);
     }
     return kind;
 }
@@ -374,8 +384,8 @@ bool Game::think_at_rest(u32 slot) {
         picks = (cold->bits & entity::cold::kPickUpLoot) != 0;
         if (has_own_size(row, *cold)) {
             if (kind != &own) own = *kind, kind = &own;
-            const PoseSize size = size_of_ageable(row);
-            own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
+            const PoseSize size = size_of(row);
+            phys::resize(own, size.width, size.height, size.eyes);
         }
     }
     // What a monster's class does before and behind its tick is done of one that stands too: the light it

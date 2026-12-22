@@ -449,7 +449,6 @@ void Game::send_active_effects(u32 pi) {
 // is over. Weaving leaves cobwebs about, wind charged a burst of wind; oozing would leave slimes -
 // of a size, which a slime has none of here: none is made.
 void Game::on_mob_removed(u32 row, const entity::Effect& e) {
-    const u32 type = ents_.type[row];
     switch (fx::kInfo[e.effect].kind) {
         case fx::kKindWeaving: {
             // WeavingMobEffect: "if (mob instanceof Player || mobGriefing)" - the rule is what it is
@@ -491,8 +490,8 @@ void Game::on_mob_removed(u32 row, const entity::Effect& e) {
                              gen::particle::kGustEmitterSmall,
                              gen::particle::kGustEmitterLarge,
                              gen::sound::kEntityBreezeWindBurst};
-            explode(ents_.x[row], ents_.y[row] + static_cast<double>(entity_type::kInfo[type].height / 2.0f), ents_.z[row],
-                    strength, ents_.slot[row], &wind);
+            explode(ents_.x[row], ents_.y[row] + static_cast<double>(size_of(row).height / 2.0f), ents_.z[row], strength,
+                    ents_.slot[row], &wind);
             break;
         }
         default: break;
@@ -514,7 +513,7 @@ void Game::on_mob_hurt(u32 row) {
     for (u32 i = 0; i < count; ++i) {
         if ((row = ents_.resolve(self)) == kNone) return;
         const double x = ents_.x[row], z = ents_.z[row];
-        const double y = ents_.y[row] + static_cast<double>(entity_type::kInfo[ents_.type[row]].height) / 2.0;
+        const double y = ents_.y[row] + static_cast<double>(size_of(row).height) / 2.0;
         // "Mth.randomBetween(random, -1.5707964f, 1.5707964f)"; "mob.getLookAngle().toVector3f().mul(0.3f).mul(1, 1.5f, 1)
         // .rotateY(randomAngle)" - in floats, as JOML has it.
         const float angle = random_float() * (1.5707964f - -1.5707964f) + -1.5707964f;

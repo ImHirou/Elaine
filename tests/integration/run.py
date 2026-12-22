@@ -3764,7 +3764,12 @@ def crops_grow_on_farmland(srv: Server):
     seen = put((7, -60, 6), "oak_fence_gate")
     seen.update(collect(a, ticks=10))
     assert seen.get((7, -61, 6), farmland + 7) == farmland + 7, seen
-    # A cow that comes down on farmland from three blocks up tramples it (a fall of 1.5 and more always does).
+    # A cow that comes down on farmland from three blocks up tramples it (a fall of 1.5 and more always does) - and a calf does
+    # not: it is too small (FarmlandBlock.fallOn: "getBbWidth() * getBbWidth() * getBbHeight() > 0.512f" - 0.14, a cow's 1.13).
+    becomes((7, -61, 4), farmland + 7, put((7, -61, 4), "farmland"))
+    seen = run_command(a, "summon cow 7.5 -57 4.5 {Age:-24000," + NO_SPEED + "}", ticks=24)["blocks"]
+    (calf,) = of_type(a, "kCow").values()
+    assert abs(calf.pos[1] - -60.0625) < 1e-3 and seen.get((7, -61, 4), farmland + 7) == farmland + 7, (calf.pos, seen)
     becomes((6, -61, 4), farmland + 7, put((6, -61, 4), "farmland"))
     becomes((6, -61, 4), soil, run_command(a, "summon cow 6.5 -57 4.5 {" + NO_SPEED + "}")["blocks"])
 
@@ -6705,6 +6710,15 @@ def potent_sulfur_geyser():
         run_command(a, "setblock 16 -60 16 magma_block")
         run_command(a, "setblock 16 -59 16 air")
         run_command(a, "setblock 16 -59 16 potent_sulfur[potent_sulfur_state=dormant]{countdown:7}")
+        # The gas is in the block of air over the water: who is as high as that breathes it, if there is water a block under its eyes
+        # (PotentSulfurBlockEntity: getEntitiesOfClass, canBeReachedByNoxiousGas(getEyePosition)). A cow that stands in the
+        # water does and a calf does not - its back is at 0.7, its eyes at 0.69 -, and a calf three quarters of a block higher
+        # does, where a cow's eyes would be a block over that air.
+        low, cow, high = (_mob(a, "kCow", f"summon cow 16.5 {at} 16.5 {{NoAI:1b,Age:{age}}}")
+                          for at, age in ((-58, -24000), (-58, 0), (-57.25, -24000)))
+        step_game(a, 10)
+        breathes = [mc.DATA["kEffectParticles"] in e.data for e in (low, cow, high)]
+        assert breathes == [False, True, True], (low.data, cow.data, high.data)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         srv = Server(EXE, world=world)
@@ -7154,6 +7168,16 @@ def a_spawner_spawns(srv: Server):
     collect(a, ticks=5)
     pigs = of_type(a, "kPig")
     assert [tuple(p.spawned[0]) for p in pigs.values()] == [(13.5, -60.0, 12.5)], [p.spawned for p in pigs.values()]
+    # A calf comes where a hen hangs a block over the grass, and a cow does not: the hen is in the cow's way alone
+    # (Mob.checkSpawnObstruction, once the tag is read: isUnobstructed by its getBoundingBox - 1.4 and 0.7 high).
+    run_command(a, "summon chicken 16.5 -59 9.5 {NoAI:1b}")
+    put((15, -61, 6), tag('{id:"minecraft:cow",Pos:[16.5d,-60.0d,9.5d]}'))
+    collect(a, ticks=6)
+    assert not of_type(a, "kCow") and block_data(srv, (15, -61, 6), "Delay") == "0s"
+    put((17, -61, 6), tag('{id:"minecraft:cow",Age:-24000,Pos:[16.5d,-60.0d,9.5d]}'))
+    collect(a, ticks=5)
+    (calf,) = of_type(a, "kCow").values()
+    assert tuple(calf.spawned[0]) == (16.5, -60.0, 9.5), calf.spawned
     # An egg on a spawner: its mob is the egg's.
     put((9, -61, 12), "spawner{RequiredPlayerRange:1s}")
     run_command(a, "gamerule minecraft:spawner_blocks_work false")
@@ -12772,9 +12796,9 @@ def effects_of_the_dead_and_the_hurt(srv: Server):
     make_op(srv, a, "Alice")
     COBWEB = mc.BLOCK["kCobweb"]
 
-    def dies(effect: str, at: str) -> dict:
+    def dies(effect: str, at: str, more: str = "") -> dict:
         """A pig with that effect, killed: what its death brought, once it is over."""
-        assert said_one(a, f'summon pig {at} {{NoAI:1b,Tags:["doomed"]}}').get("translate") == "commands.summon.success"
+        assert said_one(a, f'summon pig {at} {{NoAI:1b,Tags:["doomed"]{more}}}').get("translate") == "commands.summon.success"
         assert said_one(a, f"effect give @e[tag=doomed] minecraft:{effect} 60").get("translate") == "commands.effect.give.success.single"
         mark = len(a.level_events), len(a.explosions)
         got = run_command(a, "kill @e[tag=doomed]", ticks=30)
@@ -12797,6 +12821,9 @@ def effects_of_the_dead_and_the_hurt(srv: Server):
     middle = -60.0 + struct.unpack(">f", struct.pack(">f", 0.45))[0]      # "(double) (mob.getBbHeight() / 2.0f)"
     assert burst["center"] == (13.5, middle, 9.5) and burst["block_particles"] == [], burst
     assert not left["blocks"]
+    # ...and a piglet's is half as high as it is: 0.45.
+    (burst,) = dies("wind_charged", "13.5 -60 9.5", ",Age:-24000")["explosions"]
+    assert burst["center"] == (13.5, -60.0 + f32(0.45) / 2, 9.5), burst
     # Oozing: nothing comes of it.
     left = dies("oozing", "9.5 -60 13.5")
     settle(a, ticks=4)
@@ -15609,6 +15636,11 @@ def a_command_answers_once_for_two_dimensions(srv: Server):
     assert said == [tr("commands.rotate.success", alice)], said
     looks = [(r.varint(), (r.f64(), r.f64(), r.f64()), r.bool()) for c, name, r in got if c is a and name == "player_look_at"]
     assert len(looks) == 1 and looks[0][1][0] == 8.5 and abs(looks[0][1][1] - 71.62) < 1e-4 and not looks[0][2], looks
+    # ...a calf's as low as they are (0.69).
+    reaches(a, 'execute in minecraft:the_nether run summon cow 8.5 70 11.5 {NoAI:1b,Age:-24000,Tags:["calf"]}', (b,))
+    said, got = reaching(a, "rotate Alice facing entity @e[tag=calf,limit=1] eyes", (b,))
+    looks = [(r.varint(), (r.f64(), r.f64(), r.f64()), r.bool()) for c, name, r in got if c is a and name == "player_look_at"]
+    assert len(looks) == 1 and looks[0][1][2] == 11.5 and abs(looks[0][1][1] - 70.69) < 1e-4, looks
 
     # ---- what cannot be done across yet, refused before anything is done.
     for line in ("damage Alice 1 generic by Bob", "damage Bob 1 generic by Alice"):
@@ -16555,6 +16587,13 @@ def a_nether_portal_leads_to_the_nether_and_back():
         a.send("player_loaded")
         settle(a, b, ticks=4)
         run_command(a, "tp 44.5 -60 44.5")
+        # ---- a calf 0.3 from the side of the one portal comes out 0.3 from the other's: half its width is 0.225. (Half a cow is
+        # 0.45: a cow, or what is taken for one, stands at least as far from the side - Entity.getRelativePortalPosition,
+        # NetherPortalBlock.createDimensionTransition: "getDimensions(getPose())".)
+        run_command(a, "summon cow 41.3 -60 40.5 {Age:-24000," + NO_SPEED + "}")
+        pass_ticks((a, b), lambda _: of_type(b, "kCow"))
+        (calf,) = of_type(b, "kCow").values()
+        assert abs(calf.spawned[0][0] - 4.3) < 1e-6 and calf.spawned[0][1:] == (70.0, 5.5), calf.spawned
 
         # ---- where the portals are is kept beside the chunks.
         for cl in (a, b):
@@ -22379,6 +22418,200 @@ def a_young_ones_eyes_are_its_own(srv: Server):
         assert shulker.head == want, (age, shulker.head, want)
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)
+
+
+@test()
+def a_blast_finds_what_there_is_of_a_mob(srv: Server):
+    """An explosion throws a mob the way its eyes are now and hurts it by how much of it - as large as it is now - it sees
+    (ServerExplosion.hurtEntities: getEyePosition; getSeenPercent: getBoundingBox): a calf goes less high than a cow as far
+    off, and a slab that a cow's back stands over hides a calf whole."""
+    a = monster_start(srv)
+    y, z = -60, SPAWN[2]
+    hardy = f'attributes:[{NO_SPEED_ATTRIBUTE},{{id:"minecraft:max_health",base:100d}}],Health:100f,OnGround:1b'
+
+    def blast(name: str, x: float, calf_at: float, cow_at: float) -> list:
+        """A TNT at `x` that goes off in its first tick: how it throws a calf and a cow, and what each loses of a hundred points."""
+        mobs = [(tag, _mob(a, "kCow", f'summon cow {at} {y} {z} {{{hardy},Age:{age},Tags:["{tag}"]}}'))
+                for tag, at, age in ((name + "_calf", calf_at, -24000), (name + "_cow", cow_at, 0))]
+        step_game(a, 3)
+        mark = len(a.entity_log)
+        run_command(a, f"summon tnt {x} {y} {z} {{fuse:1s}}")
+        step_game(a, 1)
+        return [(thrown(a, mob.id, mark), 100.0 - float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f")))
+                for tag, mob in mobs]
+
+    near = lambda got, want: all(abs(g - w) < 1e-3 for g, w in zip(got, want))      # noqa: E731
+    # The centre is a sixteenth of the TNT's 0.98 up. Three blocks from it, with nothing between, all of either is seen: each
+    # is thrown by 1 - sqrt(3 ** 2 + 0.06125 ** 2) / 8 = 0.6249 along the line to its eyes, 0.69 or 1.3 up, on top of the
+    # -0.0784 it stands with, and loses (0.6249 ** 2 + 0.6249) / 2 * 7 * 8 + 1. (How far off it is, is asked of its feet.)
+    (calf, calf_lost), (cow, cow_lost) = blast("open", 24.0, 21.0, 27.0)
+    assert near(calf, (-0.6116, 0.0498, 0.0)) and near(cow, (0.5776, 0.1601, 0.0)), (calf, cow)
+    assert abs(calf_lost - 29.4326) < 1e-3 and calf_lost == cow_lost, (calf_lost, cow_lost)
+    # Behind a slab whose edge, 0.43875 over the centre, is two blocks from it: some four blocks off, what is seen is higher than
+    # 0.87 to 1.01. That is no point of a calf's (three rows, at 0, 0.29 and 0.58 of its 0.7), and of a cow's four rows (at 0, 0.37,
+    # 0.74 and 1.11 of its 1.4) the highest: a quarter, of which it loses ((0.49994 / 4) ** 2 + 0.49994 / 4) / 2 * 7 * 8 + 1. The
+    # calf loses the 1, and is not thrown.
+    for cell in (-11, -6):
+        setblock(a, (cell, y, math.floor(z)), "smooth_stone_slab")
+    (calf, calf_lost), (cow, cow_lost) = blast("slab", -8.0, -12.0, -4.0)
+    assert near(calf, (0.0, -0.0784, 0.0)) and calf_lost == 1.0, (calf, calf_lost)
+    assert cow[0] > 0.1 and abs(cow_lost - 4.93699) < 1e-3, (cow, cow_lost)
+
+
+@test()
+def a_piston_pushes_what_there_is_of_a_mob(srv: Server):
+    """What a piston pushes goes as far as it - as large as it is now - fits (Entity.move, collide: getBoundingBox): a calf goes on
+    under a ceiling a block over the floor, a cow is stopped at its edge. And an arm a block over the floor pushes what is
+    higher than that alone (PistonMovingBlockEntity.moveCollidedEntities): a cow and not a calf, a camel that stands and not
+    one that lies."""
+    a = monster_start(srv)
+    x, y = 10, -60
+    lies = f"LastPoseTick:{-_game_time(a)}L"
+
+    def pushed(z: int, up: int, mob: str, at: float, more: str = "") -> float:
+        """How far from the piston's back a mob that stood `at` from it is when the arm is out, two blocks from its back."""
+        setblock(a, (x, y + up, z), "piston[facing=east]")
+        assert run_command(a, f'summon {mob} {x + at} {y} {z + 0.5} {{{NO_SPEED},OnGround:1b,Tags:["m{z}"]{more}}}')["said"][0][
+            "translate"] == "commands.summon.success"
+        step_game(a, 2)
+        setblock(a, (x - 1, y + up, z), "redstone_block")
+        step_game(a, 4)
+        return float(_entity_tag(a, f"@e[tag=m{z},limit=1]", "Pos[0]").rstrip("d")) - x
+
+    # Under the ceiling, which begins where the arm will end: a hundredth ahead of the arm and half a calf's 0.45 on - and a
+    # cow, whose side is 0.05 from the ceiling's, goes that far and no further.
+    for z in (4, 7):
+        run_command(a, f"fill {x + 2} {y + 1} {z} {x + 4} {y + 1} {z} stone")
+    calf, cow = pushed(4, 0, "cow", 1.5, ",Age:-24000"), pushed(7, 0, "cow", 1.5)
+    assert abs(calf - 2.235) < 1e-3 and abs(cow - 1.55) < 1e-3, (calf, cow)
+    # The arm over the floor, a hundredth ahead of which is the side of what it reaches (half a cow is 0.45, half a camel 0.85).
+    calf, cow = pushed(10, 1, "cow", 1.5, ",Age:-24000"), pushed(13, 1, "cow", 1.5)
+    assert calf == 1.5 and abs(cow - 2.46) < 1e-3, (calf, cow)
+    low, high = pushed(16, 1, "camel", 1.9, "," + lies), pushed(20, 1, "camel", 1.9)
+    assert abs(low - 1.9) < 1e-9 and abs(high - 2.86) < 1e-3, (low, high)
+
+
+@test()
+def a_command_finds_what_there_is_of_a_mob(srv: Server):
+    """The volume of a selector holds whose box reaches into it (EntitySelector.getPredicate: getBoundingBox), and the eyes a
+    command turns somebody to are where they are now (EntityAnchorArgument.Anchor: getEyeHeight): of a young one, of a camel
+    that lies, of a shulker as far as it is open, of a player in its pose."""
+    a = monster_start(srv)
+    x, y, z = SPAWN[0] + 6, SPAWN[1], SPAWN[2]
+    lies = f",LastPoseTick:{-_game_time(a)}L"
+
+    def measure(what: str, who: str, at: tuple, width: float, height: float, eyes: float) -> None:
+        # (A volume of nought by nought by nought is a block's: EntitySelectorParser.createAabb adds one to its far side. One that
+        # begins a hundredth inside the box has it, a hundredth outside not.)
+        for axis, far in ((0, width / 2), (1, height)):
+            for off, found in ((-0.01, True), (0.01, False)):
+                corner = [v + (far + off if i == axis else 0.0) for i, v in enumerate(at)]
+                volume = "x={:.4f},y={:.4f},z={:.4f},dx=0,dy=0,dz=0".format(*corner)
+                (said,) = run_command(a, f"data get entity @e[{who},{volume},limit=1] Air")["said"]
+                assert (said.get("translate") == "commands.data.entity.query") == found, (what, axis, far + off, said)
+        (look,) = run_command(a, f"tp @s ~ ~ ~ facing entity @e[{who},limit=1] eyes")["looks"]
+        assert look["to"] == 1 and (look["pos"][0], look["pos"][2]) == (at[0], at[2]), (what, look)
+        assert abs(look["pos"][1] - (at[1] + eyes)) < 1e-6, (what, look, at[1] + eyes)
+
+    # (None of them thinks: nor falls, nor goes. The numbers are their classes' BABY_DIMENSIONS and Camel's ADULT_SITTING_- and
+    # BABY_SITTING_DIMENSIONS; a shulker on a floor is as much higher as it is open, its eyes with it.)
+    for what, mob, more, width, height, eyes in (
+            ("a cow", "cow", "", 0.9, 1.4, 1.3), ("a calf", "cow", ",Age:-24000", 0.45, 0.7, 0.69),
+            ("a chick", "chicken", ",Age:-24000", 0.3, 0.4, 0.28125), ("a young zombie", "zombie", ",IsBaby:1b", 0.49, 0.98, 0.775),
+            ("a camel", "camel", "", 1.7, 2.375, 2.275), ("a camel that lies", "camel", lies, 1.7, 0.945, 0.845),
+            ("a young camel that lies", "camel", lies + ",Age:-24000", 0.95, 0.425, 0.41),
+            ("a shut shulker", "shulker", "", 1.0, 1.0, 0.5), ("an open shulker", "shulker", ",Peek:100b", 1.0, 2.0, 1.0)):
+        assert run_command(a, f'summon {mob} {x} {y} {z} {{NoAI:1b,Tags:["t"]{more}}}')["said"][0]["translate"] == \
+            "commands.summon.success", what
+        if mob == "shulker":
+            step_game(a, 22)        # (it opens by a twentieth a tick)
+        measure(what, "tag=t", (x, y, z), width, height, eyes)
+        run_command(a, "kill @e[tag=t]")        # (what is dying is no longer found)
+    # Alice, on her feet and sneaking (Avatar.POSES).
+    measure("a player", "type=player", SPAWN, 0.6, 1.8, 1.62)
+    a.send("player_input", bytes([INPUT_SHIFT]))
+    settle(a)
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kCrouching"]), a.own_data
+    measure("a player that sneaks", "type=player", SPAWN, 0.6, 1.5, 1.27)
+
+
+@test()
+def a_chick_floats_where_a_hen_stands(srv: Server):
+    """No water is shallow to what has its eyes under 0.4 (Entity.getFluidJumpThreshold): in a third of a block of it a chick
+    floats (FloatGoal, LivingEntity.jumpInLiquid), and a hen stands on the ground."""
+    a = wet_start(srv)
+    y = -60
+    # A channel a block wide, with a source at one end: at the other, five blocks on, three eighths of the water are left -
+    # 3 / 9 of a block (FlowingFluid.getOwnHeight).
+    for z in (4, 12):
+        run_command(a, f"fill 10 {y} {z - 1} 17 {y + 1} {z + 1} stone")
+        run_command(a, f"fill 11 {y} {z} 16 {y + 1} {z} air")
+        setblock(a, (11, y, z), "water")
+    blocks = step_game(a, 40)
+    assert [blocks.get((16, y, z)) for z in (4, 12)] == [mc.BLOCK["kWater"] + 5] * 2, blocks
+    chick, hen = (_mob(a, "kChicken", f"summon chicken 16.5 {y} {z + 0.5} {{{NO_SPEED},Age:{age}}}")
+                  for z, age in ((4, -24000), (12, 0)))
+    mark = len(a.entity_log)
+    step_game(a, 40)
+    heights = lambda bird: [what[1][1] for name, what in log_of(a, bird.id, mark)       # noqa: E731
+                            if name in ("move_entity_pos", "move_entity_pos_rot", "entity_position_sync")]
+    # It is lifted by 0.04 in four ticks of five for as long as it is in the water at all, which leaves it four fifths of its
+    # speed and takes 0.005: to the top of it, a third of a block up, within a dozen ticks. (Told every third tick. Of 200,000
+    # played by these numbers none was told to be less than 0.34 up in forty.)
+    assert heights(chick) and max(heights(chick)) > y + 0.25, heights(chick)
+    assert set(heights(hen)) <= {float(y)} and hen.pos[1] == y, heights(hen)
+
+
+@test()
+def a_shulker_pushes_from_as_far_as_it_is_open(srv: Server):
+    """A shulker that sits on a wall is, open, two blocks long (Shulker.makeBoundingBox), and pushes what stands in that out of it
+    (LivingEntity.pushEntities: getBoundingBox); what stands as far from one that is shut stays there."""
+    a = monster_start(srv)
+    y = -60
+    for x, peek in ((12, 100), (17, 0)):
+        setblock(a, (x, y, 10), "stone")
+        run_command(a, f"summon shulker {x + 0.5} {y} 11.5 {{NoAI:1b,AttachFace:2b,Peek:{peek}b}}")
+    step_game(a, 30)        # (it is open after twenty, and at rest since)
+    # It sits at 11 and is open to 13; the pig's side is at 12.75. (That is in the next four blocks, by which mobs are looked for.)
+    for x in (12, 17):
+        run_command(a, f'summon pig {x + 0.5} {y} 13.2 {{{NO_SPEED},OnGround:1b,Tags:["p{x}"]}}')
+    step_game(a, 15)
+    pushed, left = (float(_entity_tag(a, f"@e[tag=p{x},limit=1]", "Pos[2]").rstrip("d")) for x in (12, 17))
+    # By 0.05 a tick, of which the ground leaves 0.546 for the next, until its side is out: with half its 0.9, at 13.45 - and no
+    # further than what the last push, of at most 0.11 a tick by then, still slides (0.11 / (1 - 0.546)) behind that.
+    assert 13.45 <= pushed < 13.45 + 0.25 and left == 13.2, (pushed, left)
+
+
+@test()
+def who_lies_reaches_and_builds_from_there(srv: Server):
+    """How far a player reaches is asked from its eyes (Player.isWithinBlockInteractionRange: getEyePosition), and it cannot build
+    where its box is (EntityGetter.isUnobstructed: getBoundingBox) - both its pose's, whatever keys it holds: one that lies in a
+    tunnel a block high has its eyes 0.4 up, not 1.62, and is 0.6 high, not 1.8."""
+    a, put, hit, hold = block_start(srv)
+    y, stone = -60, mc.BLOCK["kStone"]
+    far = (8, y + 7, 8)
+    put(far, "stone")
+    # On the line between two blocks, a stone set over the one: there is no room to stand or to crouch, and Alice lies down.
+    assert len(run_command(a, f"tp @s 9.0 {y} 8.5")["teleports"]) == 1
+    put((8, y + 1, 8), "stone")
+    settle(a)
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kSwimming"]), a.own_data
+    # A block seven up is 6.6 from the eyes of one that lies, and 5.38 of one that stands: a creative player breaks what is within
+    # five and one more.
+    hit.seq += 1
+    dig(a, far, hit.seq)
+    assert collect(a).get(far, stone) == stone
+    # Over the back of one that lies there is room for a block, and where it lies there is none.
+    hold(0, "kStone")
+    assert hit((8, y + 1, 8), 5, cursor=(1.0, 0.5, 0.5)).get((9, y + 1, 8)) == stone
+    assert hit((9, y - 1, 8)).get((9, y, 8), AIR) == AIR
+    for cell in (8, 9):
+        put((cell, y + 1, 8), "air")
+    settle(a)
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]), a.own_data
+    hit.seq += 1
+    dig(a, far, hit.seq)
+    assert collect(a).get(far) == AIR
 
 
 @test()
