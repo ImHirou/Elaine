@@ -7,6 +7,8 @@ which writes all of them.
 What can be read off the jar and the generator is read, not kept by hand:
   recipes         every recipe of the jar is made (Recipes is done, so it has no page): one of a kind the generator
                   does not emit (RECIPES_MADE) stops the script
+  blocks          every block of the jar can be placed, or set by a command (Blocks is done, so it has no page either):
+                  one that cannot stops the script; docs/blocks-roadmap.md lists them all
   items           every item that is not a block, by the creative inventory's tabs; done by what its class, its
                   components, its block and the block it is made for are here (ITEM_CLASSES, ITEM_COMPONENTS, MADE_FOR)
   block entities  every block entity type; done when every block that has it can be placed (roadmap.py's rule)
@@ -66,10 +68,10 @@ ENCHANTMENTS = {
     "lunge": ("done", ""),
     "lure": ("todo", "Needs fishing."),
     "mending": ("done", ""),
-    "multishot": ("todo", "Needs the crossbow."),
-    "piercing": ("todo", "Needs the crossbow."),
+    "multishot": ("done", ""),
+    "piercing": ("done", ""),
     "power": ("done", ""), "projectile_protection": ("done", ""), "protection": ("done", ""), "punch": ("done", ""),
-    "quick_charge": ("todo", "Needs the crossbow."),
+    "quick_charge": ("done", ""),
     "respiration": ("done", ""),
     "riptide": ("todo", "Needs a thrown trident."),
     "sharpness": ("done", ""), "silk_touch": ("done", ""), "smite": ("done", ""),
@@ -100,7 +102,7 @@ def enchantments(vanilla) -> list:
 
 # What being placeable does not say of a block entity type: (state, or None for the computed one; what is missing).
 BLOCK_ENTITY_NOTES = {
-    "dispenser": ("part", "Shoots arrows, snowballs and eggs, puts armour, heads and saddles on whoever stands before it, gives a golem or a wither its head, primes TNT, fills an empty bucket, lights with flint and steel, places a shulker box; other special items fail with a click."),
+    "dispenser": ("part", "Shoots arrows, snowballs, eggs, thrown potions, bottles o' enchanting and fireworks, puts armour, heads and saddles on whoever stands before it, gives a golem or a wither its head, primes TNT, fills an empty bucket and a glass bottle, makes mud, lights with flint and steel, places a shulker box; other special items - full buckets, bone meal, spawn eggs, shears, fire charges... - fail with a click."),
 }
 
 
@@ -161,7 +163,7 @@ MOBS_PART = {
                         "forty seconds; carries a golden sword. Now and then one comes out of a nether portal in the overworld. Does not use its spear yet.",
     "polar_bear": "Leaves you alone unless you hit it or come near its cub - then it stands up, growls and swipes; "
                   "a hurt cub runs and calls the grown ones; hunts foxes. Cannot be leashed yet.",
-    "enderman": "Attacks who looks it in the eyes, freezes while stared at, teleports - from arrows, water and daylight too - and carries blocks about; forgives a player who dies. A splash of water does not hurt it yet.",
+    "enderman": "Attacks who looks it in the eyes, freezes while stared at, teleports - from arrows, water and daylight too - and carries blocks about; forgives a player who dies.",
     "snow_golem": "Throws snowballs at monsters, leaves snow where it walks, melts where it is too warm and in water; shears take its pumpkin. Cannot be leashed yet, and the game rule mob_griefing does not stop its snow.",
     "iron_golem": "Hunts monsters (never creepers), hits hard and throws what it hits into the air, turns on whoever hurts "
                   "it - unless a player built it -, cracks as it is hurt and is mended with iron ingots; strolls about. "
@@ -180,6 +182,12 @@ MOBS_PART = {
     "frog": "Croaks, strolls, swims and comes ashore, leaps onto lily pads and big dripleaves, follows slime balls; catches "
             "small slimes and magma cubes with its tongue - a magma cube leaves a froglight of the frog's colour -, and two "
             "that are fed lay frogspawn on the water. No tadpole grows into one yet, and it cannot be leashed.",
+    "creaking": "Comes for whoever looked at it from near, and stands still while anybody looks. One that a creaking heart made is "
+                "hurt by nobody - its heart grows resin for the blow -, stays near it and falls to pieces with it. Sculk does not "
+                "hear it yet.",
+    "ender_dragon": "Circles the island, spits fireballs, lands to breathe and roar, charges, throws you with its wings; healed by "
+                    "its crystals; its head takes a hit whole, the rest of it a quarter. Ten seconds of dying, and 12000 experience "
+                    "the first time. A spectator cannot look through one of its parts.",
 }
 
 
@@ -205,7 +213,7 @@ def mobs(game: dict) -> list:
 
 # ---------------------------------------------------------------------------------------------------- items
 
-# The Items page: every item the Blocks page does not name (an item that is no block of its own name), each in the
+# The Items page: every item that is no block (of its own name), each in the
 # first tab of the creative inventory that shows it, in the order the tab shows them. An item is done when everything
 # vanilla does with it is done here: what its class does (the hooks of Item it overrides: use, useOn,
 # interactLivingEntity...), what its own components do (food, tool, weapon, equippable...), the block it places, and
@@ -219,43 +227,25 @@ QUIET_HOOKS = {"appendHoverText", "getBarColor", "getBarWidth", "getDefaultInsta
 # Item classes the server does not run whole: (state, what is missing). One that is ported (gen_game.PORTED_ITEMS) is
 # here for what its port leaves out. A class that overrides a hook not quiet, in neither table, stops the script.
 ITEM_CLASSES = {
-    # useOn sets any Spawner, a trial spawner's too (here the tag it came with); spawnOffspringFromSpawnEgg makes the
+    # spawnOffspringFromSpawnEgg makes the
     # young of a mob whose class is not ported (a drowned's, a piglin's); EntityType.spawn: "mob.playAmbientSound()",
     # of a mob that has no mind (its sound is not known).
-    "SpawnEggItem": ("part", "Sets no trial spawner yet, makes no baby of a mob that does not think yet, and what hatches of one that does not think makes no sound."),
-    "MapItem": ("part", "Marks no banner."),
+    "SpawnEggItem": ("part", "Makes no baby of a mob that does not think yet, and what hatches of one that does not think makes no sound."),
     "EnderpearlItem": ("part", "A flying pearl keeps no chunk loaded."),
     "BoatItem": ("todo", "No vehicles yet."),
     "MinecartItem": ("todo", "No vehicles yet."),
     "FoodOnAStickItem": ("todo", "Nothing is ridden yet."),
-    "BundleItem": ("todo", "Nothing goes in or out yet."),
     "CushionItem": ("todo", "Places no cushion yet."),
     "MobBucketItem": ("todo", "Is not emptied yet."),
     "ItemFrameItem": ("todo", "No item frames yet."),
     "HangingEntityItem": ("todo", "No paintings yet."),
     "ArmorStandItem": ("todo", "Places no armor stand yet."),
-    "EndCrystalItem": ("todo", "No end crystals yet."),
-    "CompassItem": ("part", "No lodestone binds it yet."),
-    "SpyglassItem": ("part", "The others do not see it raised."),
     "ShearsItem": ("part", "Stops no growing plant yet."),
-    "BottleItem": ("todo", "Is not filled yet."),
-    "PotionItem": ("part", "Makes no mud yet."),
-    "SplashPotionItem": ("todo", "Is not thrown yet."),
-    "LingeringPotionItem": ("todo", "Is not thrown yet."),
-    "ExperienceBottleItem": ("todo", "Is not thrown yet."),
     "WindChargeItem": ("todo", "Is not thrown yet."),
-    # useOn is ported (server/blocks/portal_blocks.cpp); use - the eye thrown to a stronghold (EyeOfEnder) - is not.
-    "EnderEyeItem": ("part", "Goes into an end portal frame, and twelve make the portal; is not thrown yet."),
     "TridentItem": ("part", "Is not thrown yet."),
-    "CrossbowItem": ("todo", "No crossbow yet."),
-    "FireworkRocketItem": ("todo", "No fireworks yet."),
     "FishingRodItem": ("todo", "No fishing yet."),
-    "WritableBookItem": ("todo", "Is not written in yet."),
-    "WrittenBookItem": ("todo", "Does not open yet."),
     "LeadItem": ("todo", "Leashes nothing yet."),
     "KnowledgeBookItem": ("todo", "No recipe book yet."),
-    "DebugStickItem": ("todo", "Changes no block yet."),
-    "InstrumentItem": ("todo", "Is not played yet."),
 }
 
 # Components an item has of its own (reports/item_components) that only a client reads, or that another thing runs:
@@ -283,7 +273,7 @@ ITEM_COMPONENTS = {
     "piercing_weapon": ("done", ""), "minimum_attack_charge": ("done", ""), "blocks_attacks": ("done", ""),
     "death_protection": ("done", ""),   # a totem (server/entities/effects.cpp)
     "damage_resistant": ("done", ""),   # what does not burn, or survives an explosion, as an item on the ground
-    "glider": ("part", "Its wearer glides, and the others see it. It does not wear yet, a wall flown into does not hurt, and no rocket pushes it."),
+    "glider": ("done", ""),             # it wears, a wall flown into hurts, a rocket pushes (server/entities/fireworks.cpp)
 }
 # What an item is made for and nothing else: the block, and what is missing while it cannot be placed. By component,
 # by class or by item.
@@ -366,7 +356,7 @@ def item_state(name: str, item: dict, comps: dict, placeable: dict[str, bool]) -
     parts: list[tuple[int, str]] = []
     cls = item["class"][0]
     if "block" in item:
-        # BlockItem and its kin: placed as the Blocks page has its block, the item's class checked with it (gen.py).
+        # BlockItem and its kin: placed as roadmap.py has its block, the item's class checked with it (gen.py).
         if not placeable[item["block"]]:
             parts.append((TODO, f"Needs {item['block'].split(':', 1)[1]}."))
     else:
@@ -457,7 +447,7 @@ def items(version: str, vanilla, game: dict, placeable: dict[str, bool],
 # (A Done area has no page: the roadmap says it is done.)
 AREAS: list = [
     ("projectiles", "Projectiles",
-     "Arrows, snowballs, eggs and ender pearls fly bit for bit as on a vanilla server; bows and dispensers shoot them, and blocks react to hits.",
+     "Arrows, snowballs, eggs, ender pearls and fireworks fly bit for bit as on a vanilla server; bows, crossbows and dispensers shoot them, and blocks react to hits.",
      [("", [
          ("Arrows", "part", "Pistons do not move them yet."),
          ("Tipped and spectral arrows", "done", ""),
@@ -465,14 +455,15 @@ AREAS: list = [
          ("Snowballs", "done", ""),
          ("Eggs that hatch chicks", "done", ""),
          ("Ender pearls", "part", "A flying pearl does not keep its chunk loaded, as vanilla's does."),
-         ("Dispensers shooting projectiles", "part", "Shoot arrows, snowballs and eggs; potions, fire charges and fireworks are not there."),
+         ("Dispensers shooting projectiles", "part", "Shoot arrows, snowballs, eggs, potions, bottles o' enchanting and fireworks; fire charges and wind charges are not there."),
          ("Blocks that react to hits", "done", ""),
-         ("Crossbow", "todo", "The crossbow is not there yet."),
+         ("Crossbow with multishot, piercing, quick charge", "done", ""),
          ("Trident", "todo", "The trident is not there yet."),
-         ("Splash and lingering potions", "todo", "Potions cannot be thrown yet."),
-         ("Fireballs and wind charges", "part", "A blaze's small fireball flies, burns and lights a fire where it hits; a ghast's fireball, the wither's skulls and wind charges do not fly yet."),
-         ("Fireworks", "todo", "Fireworks are not there yet."),
-         ("Bottle o' enchanting and fishing rod", "todo", "Neither is there yet."),
+         ("Splash and lingering potions", "done", ""),
+         ("Fireballs and wind charges", "part", "A blaze's small fireball flies, burns and lights a fire where it hits, and the dragon's leaves its breath; a ghast's fireball, the wither's skulls and wind charges do not fly yet."),
+         ("Fireworks", "done", ""),
+         ("Bottle o' enchanting and fishing rod", "part", "The bottle is thrown and gives its points; the rod is not there yet."),
+         ("Eyes of ender", "done", ""),
      ])]),
     ("weather", "Weather",
      "Rain and thunder come and go as on a vanilla server, and every client sees the sky change with them. Rain fills cauldrons and puts out fires and what burns; the rest of what it does to the world is not there yet.",
@@ -529,23 +520,23 @@ def areas(version: str, vanilla, game: dict, blocks: list, placeable: dict[str, 
 DONE_AREAS = [
     "Protocol 26.3", "Encryption", "Chunks & light", "World saving", "Anvil worldtype import", "Physics",
     "Entity tracking", "Inventory", "Fluids", "Game modes", "Combat", "Mob effects", "Attributes", "Day & night", "Chat",
-    "Terrain generation", "Experience", "Redstone", "Health & hunger", "Enchanting", "Recipes", "Nether",
+    "Terrain generation", "Experience", "Redstone", "Health & hunger", "Enchanting", "Recipes", "Nether", "The End",
+    "Blocks",
 ]
 # (title, what counts it): one of the site's lists (LISTS) or the id of an area page (AREAS, or one of the pages
 # areas() makes). How far each is, is never written by hand.
 IN_PROGRESS = [
-    ("Blocks", "blocks"), ("Items", "items"), ("Commands", "commands"), ("Block entities", "blockentities"),
+    ("Items", "items"), ("Commands", "commands"), ("Block entities", "blockentities"),
     ("Enchantments", "enchantments"), ("Projectiles", "projectiles"), ("Weather", "weather"), ("Mobs", "mobs"),
 ]
-NEXT = ["The End", "Vehicles", "Fishing"]
+NEXT = ["Vehicles", "Fishing"]
 LATER = [
     "Villagers & trading", "Item frames, paintings & armor stands", "Advancements & statistics",
-    "Scoreboards, teams & boss bars", "World border", "Movement checks", "Whitelist & bans", "RCON", "Proxy support",
+    "Scoreboards & teams", "World border", "Movement checks", "Whitelist & bans", "RCON", "Proxy support",
     "Secure chat", "500 players in online mode", "Lua plugins",
 ]
 # What a name of NEXT or LATER does not say by itself: shown under it on the site.
 ROADMAP_NOTES = {
-    "The End": "Its islands, cities and ships are made; the dragon and its fight are what is left.",
     "Movement checks": "Who moves too quickly is put back; who goes through a wall, or flies, is not yet.",
     "Villagers & trading": "Villagers stand in their villages; that they think and trade is what is left.",
     "500 players in online mode": "Encryption moves off the tick threads.",
@@ -553,6 +544,28 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-22", "The End", "The ender dragon: it circles its island, spits, lands to breathe at you, is healed by its crystals, "
+     "and dies in ten seconds of light, for 12000 experience. Then the way home opens, with the egg on it, and a gateway to the "
+     "outer islands - and four crystals call the dragon back. An eye of ender that is thrown shows the way to a stronghold.", ""),
+    ("2026-12-22", "Blocks", "The last blocks are in. Trial chambers can be fought through, alone or together, with a key for "
+     "everybody at the end - or, for who brings a bad omen, an ominous one. Sculk sensors hear footsteps, doors, chests and "
+     "arrows, wool muffles them, and comparators read what it was; shriekers warn and darken, though no warden comes yet.", ""),
+    ("2026-12-22", "Terrain generation", "New land is there seven times sooner, and who flies over it no longer outruns it: a "
+     "chunk takes an eighth of the work it took, and all of the machine's cores make the world - giving way to the game's own "
+     "tick. Every block is where vanilla puts it, as before.", ""),
+    ("2026-12-22", "Projectiles", "Crossbows, with multishot, piercing and quick charge, and fireworks: set off, shot by dispensers "
+     "and crossbows, bursting with all their stars - and a boost for who glides. An elytra wears now, and a wall flown into "
+     "hurts.", "area.html?a=projectiles"),
+    ("2026-12-22", "Items", "Bundles hold things, picked with the wheel and shaken out in the hand. Books are written, signed and "
+     "read, goat horns are heard across the hills, a compass follows its lodestone, a map shows the banners it was used on, "
+     "a spyglass is seen raised - and the debug stick works.", "items.html"),
+    ("2026-12-22", "Mobs", "The creaking: it comes while nobody looks, and stands still while you do. Its heart wakes at night "
+     "between two pale oak logs and grows resin when the creaking is hit; break it to be rid of both.", "area.html?a=mobs"),
+    ("2026-12-22", "Projectiles", "Splash and lingering potions and bottles o' enchanting are thrown and dispensed: water puts out "
+     "fires and sends endermen away. Glass bottles take water from a lake and the dragon's breath, and a bottle of water makes "
+     "mud out of dirt.", "area.html?a=projectiles"),
+    ("2026-12-22", "Commands", "/bossbar: bars at the top of the screen, with a name, a colour, notches and how full they are - "
+     "for whom you say, in whichever dimension they are, and there again after a restart.", "commands.html"),
     ("2026-12-22", "Mobs", "Structures have who lives in them: villagers, cats, animals and an iron golem in a village - and a "
      "camel in a desert's -, vindicators and evokers in a mansion, shulkers in an end city, piglins and hoglins in a bastion, a "
      "witch and her cat in a hut, drowned in a ruin. Villagers, witches, evokers and piglins only stand there yet. And now and "
@@ -566,7 +579,7 @@ RECENT = [
      "halved by the next, ice carries it further, and a jump is seen by the others as one.", ""),
     ("2026-12-22", "Blocks", "A block can no longer be put into a mob, a boat or a minecart; shulkers and boats are solid to mobs "
      "and items, and a shulker's lid lifts whoever stands on it. A dispenser gives a golem or a wither its head, and who builds "
-     "past the height limit is told so.", "blocks.html"),
+     "past the height limit is told so.", ""),
     ("2026-12-22", "Mobs", "A villager that a zombie kills gets up as a zombie villager - always on hard, every other time on "
      "normal -, and weakness with a golden apple brings it back. A villager out of an egg is of its biome's kind.",
      "area.html?a=mobs"),
@@ -643,7 +656,7 @@ RECENT = [
      "command.", "commands.html"),
     ("2026-12-20", "Blocks", "Portals work: light a frame of obsidian and walk through to the nether - a portal is found or "
      "built on the other side - fill an end portal's frame with eyes to reach the end and come home by the credits, and "
-     "end gateways send what enters them to their exit. Mobs and items go through too.", "blocks.html"),
+     "end gateways send what enters them to their exit. Mobs and items go through too.", ""),
     ("2026-12-20", "Commands", "/execute in <dimension> run tp: players can be sent to the nether and the end and back - "
      "each dimension ticks on a thread of its own - and who dies there comes back in the overworld.", "commands.html"),
     ("2026-12-19", "Mobs", "The first mobs that think with a Brain: armadillos roll up when scared, follow spider eyes and "
@@ -659,27 +672,27 @@ RECENT = [
      "water they become zombies.", "area.html?a=mobs"),
     ("2026-12-14", "Recipes", "Every recipe is made now: the 31 that work out what they make too - dyes, copies of "
      "banners and books, tipped arrows, shields, pots, repairs, fireworks, larger maps.", ""),
-    ("2026-12-14", "Blocks", "The spawner, and the spawn rules of every mob.", "blocks.html"),
+    ("2026-12-14", "Blocks", "The spawner, and the spawn rules of every mob.", ""),
     ("2026-12-14", "Mobs", "Mobs that think come by themselves: monsters in the dark up to the cap, animals on grass, and "
      "the herds a new chunk is made with.", "area.html?a=mobs"),
-    ("2026-12-14", "Blocks", "The command blocks: impulse, chain and repeating.", "blocks.html"),
-    ("2026-12-14", "Blocks", "The bee nest and the beehive: honey, shears, bottles and a campfire's smoke.", "blocks.html"),
+    ("2026-12-14", "Blocks", "The command blocks: impulse, chain and repeating.", ""),
+    ("2026-12-14", "Blocks", "The bee nest and the beehive: honey, shears, bottles and a campfire's smoke.", ""),
     ("2026-12-13", "Enchanting", "The enchanting table: the same three offers as on a vanilla server, from the same seed.",
      ""),
     ("2026-12-13", "Blocks", "The bell, the beacon, the vault, potent sulfur and the blocks of a game master.",
-     "blocks.html"),
+     ""),
     ("2026-12-13", "Mobs", "Zombies, creepers, spiders and skeletons hunt, hit, shoot and blow up.", "area.html?a=mobs"),
     ("2026-12-13", "Mobs", "Cows, mooshrooms, pigs, sheep and chickens wander, follow food and breed.",
      "area.html?a=mobs"),
     ("2026-12-13", "Blocks", "The brewing stand, the lectern, the chiseled bookshelf, the ender chest, the jukebox and "
-     "campfires.", "blocks.html"),
+     "campfires.", ""),
     ("2026-12-13", "Blocks", "The stonecutter, the loom, the grindstone, the smithing and cartography tables; the anvils "
-     "and the brush.", "blocks.html"),
+     "and the brush.", ""),
     ("2026-12-12", "Weather", "Rain and thunder come and go, every client sees the sky change, and rain puts out fire.",
      "area.html?a=weather"),
 ]
-# The site's lists, each a page of its own (blocks.html...); every other count is an area page, area.html?a=<id>.
-LISTS = ("blocks", "items", "commands")
+# The site's lists, each a page of its own (items.html...); every other count is an area page, area.html?a=<id>.
+LISTS = ("items", "commands")
 
 
 def page(key: str) -> str:
