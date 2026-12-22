@@ -1853,7 +1853,8 @@ class Game {
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
                 bool unsorted = false);
     bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true,
-                  const double* moves = nullptr);
+                  const double* moves = nullptr, bool lands = false);
+    bool perform_teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch);
     bool teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
     static bool reaches_across(cmd::Handler run);
     void look_at(u32 row, double x, double y, double z, u32 at_slot = kNone, bool at_eyes = false);
