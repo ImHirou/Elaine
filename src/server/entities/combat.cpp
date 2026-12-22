@@ -67,6 +67,8 @@ world::Aabb Game::box_of(u32 row) const {
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     // (A shulker's is by the face it sits on and how far it is open: Shulker.makeBoundingBox.)
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return shulker_box(row);
+    if (UNLIKELY(hangs(row)))
+        return hung_of(row)->box;  // (...and of what hangs by the way it faces: server/entities/hanging.cpp)
     // (A wind charge's is about its middle: AbstractWindCharge.makeBoundingBox.)
     if (UNLIKELY(ents_.type[row] == entity_type::kWindCharge || ents_.type[row] == entity_type::kBreezeWindCharge))
         return world::entity_box(ents_.x[row], ents_.y[row] - phys::kWindChargeDown, ents_.z[row], info.width, info.height);
@@ -300,8 +302,9 @@ void Game::attack(u32 pi, u32 row, u32 part) {
     Player& p = players_[pi];
     const u32 type = ents_.type[row];
     // cannotAttack: "!entity.isAttackable() || entity.skipAttackInteraction(this)" - the second is
-    // spawn protection's (ArmorStand, BlockAttachedEntity), of which there is none.
+    // spawn protection's (ArmorStand), of which there is none, and what hangs, which is taken down by it.
     if (combat::kAttackable[type] & combat::kNotAttackable) return;
+    if (UNLIKELY(hangs(row)) && hung_struck(pi, row)) return;
     // "isAutoSpinAttack() ? autoSpinAttackDmg : (float) getAttributeValue(Attributes.ATTACK_DAMAGE)"
     const bool spins = UNLIKELY(spinning(pi));
     float base = spins ? p.spin.damage : static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackDamage));
@@ -679,7 +682,12 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
     }
     std::vector<entity::Handle>& near = stab_near_;
     living_in(area, near);
-    // (Primed TNT can be hit too - it is pushed -, what flies and can be hit, and an end crystal; nothing else that is no living
+    // (What hangs can be hit too: it is taken down.)
+    if (UNLIKELY(!hung_.empty()))
+        for (const u32 slot : push_scratch_)  // (living_in has gathered who is there)
+            if (const u32 row = ents_.by_slot(slot); row != kNone && hangs(row) && world::intersects(area, box_of(row)))
+                near.push_back(ents_.handle(row));
+    // (And primed TNT - it is pushed -, what flies and can be hit, and an end crystal; nothing else that is no living
     // thing can.)
     for (const u32 slot : tnt_)
         if (const u32 row = ents_.by_slot(slot); row != kNone && world::intersects(area, box_of(row)))
@@ -738,6 +746,7 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
     const bool whole = LIKELY(touched.part == kNone);  // (else: a part of a dragon, as in attack())
     u32 row = ents_.resolve(target);
     if (row == kNone || (combat::kAttackable[ents_.type[row]] & combat::kNotAttackable)) return false;  // cannotAttack
+    if (UNLIKELY(hangs(row)) && hung_struck(pi, row)) return false;  // (...skipAttackInteraction)
     const DamageSource source = attack_source(pi, equipment(pi, slot));
     const item::Hit who{ents_.type[row], entity_type::kPlayer, entity_type::kPlayer};
     // getEnchantedDamage: "EnchantmentHelper.modifyDamage(level, getWeaponItem(), ...)" - of the main hand's, whichever hand hit

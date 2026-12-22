@@ -279,6 +279,9 @@ set(MC_GAME_SOURCES
   src/server/save/persist.cpp
   src/server/entities/physics.cpp
   src/server/entities/steps.cpp
+  src/server/entities/hanging.cpp
+  src/server/entities/cushions.cpp
+  src/server/entities/armor_stands.cpp
   src/server/mobs/mobs.cpp
   src/server/mobs/equipment.cpp
   src/server/mobs/pickup.cpp
@@ -332,6 +335,7 @@ set(MC_GAME_SOURCES
   src/server/weather.cpp
   src/server/commands/locate.cpp
   src/server/items/maps.cpp
+  src/server/items/map_frames.cpp
 )
 add_library(core STATIC
   ${MC_GAME_SOURCES}
@@ -561,6 +565,7 @@ if(MC_TESTS)
       tests/unit/brain_test.cpp
       tests/unit/goat_test.cpp
       tests/unit/dragon_test.cpp
+      tests/unit/hanging_test.cpp
       tests/unit/light_test.cpp
       tests/unit/listeners_test.cpp
       tests/unit/entity_test.cpp

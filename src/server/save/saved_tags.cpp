@@ -1683,6 +1683,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));
         put_block_state(w, "block_state", gen::block::kTnt);
+    } else if (entity::is_attached(type)) {  // ---- BlockAttachedEntity, ItemFrame, Painting, Cushion
+        write_hung_tag(row, w);
     } else if (type == gen::entity_type::kEndCrystal) {  // ---- EndCrystal
         write_crystal_tag(row, w);
     } else if (type == gen::entity_type::kArmorStand) {  // ---- ArmorStand

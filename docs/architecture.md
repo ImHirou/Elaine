@@ -439,7 +439,7 @@ middle click - the same bytes. What differs, and why:
 - On a trial spawner it sets both its configs to the egg's mob, and the trial begins anew
   (`Game::use_egg_on_trial_spawner`: docs/conventions/spawning.md).
 - Not there: the pick of what this server
-  does not simulate (boats, minecarts, item frames, paintings, an end crystal, a leash knot) and,
+  does not simulate (boats, minecarts, an end crystal, a leash knot) and,
   with ctrl, the profile of a player.
 
 ### Game modes (`server/game_mode.hpp`, `Game::set_game_mode`)
@@ -1326,7 +1326,8 @@ Known differences: a point whose chunk is not loaded is not drawn (vanilla's `le
 loads it - a map does not make this server generate terrain); ice that forms and snow that falls
 are not this server's yet, so a map of a cold place shows water where vanilla's comes to show ice;
 a chest whose chunk is unloaded while its search is out is filled at the next click by a new
-search, which passes over what the first one found; and nothing hangs a map in a frame.
+search, which passes over what the first one found.
+(One that hangs in a frame: `docs/conventions/placed-entities.md`.)
 A map that is used on a banner is marked with it (`Game::use_map`, `MapData::toggle_banner`): a mark by the name of the banner's
 place, with its colour and its name, taken off by the second use - and by whoever draws on the map and passes the place where that
 banner is no more (`MapData::banners`, asked once a column of the map and not once a block: `map_draw`). What a banner is called is
@@ -3773,8 +3774,9 @@ What does differ, and is a gap rather than a difference of the import:
   chunk (`BlockEntity.getUpdateTag`); here every block entity goes out without a tag - right for
   the chests and furnaces, which have none, and a blank sign for a sign. It needs each kind's
   `getUpdateTag`, read from the jar.
-- **Entities** of the imported world are not shown (the armor stand and the emeralds of the
-  fixture): they are kept, unread.
+- **Entities** of the imported world are not shown (the emeralds of the fixture): they are kept, unread - but for what stands
+  where it was put, frames, paintings, cushions and armor stands, which are made when their chunk is read
+  (`docs/conventions/placed-entities.md`).
 - **Blocks the server does not simulate** stand as they were saved: water does not flow, a lamp
   does not react, a button does not click. (`AGENTS.md`, rule 9: a block whose class is not ported
   does nothing rather than something invented.)
@@ -4917,8 +4919,9 @@ the game makes them when the chunk first ticks, before its herds (`Game::make_ge
 is still a function of the seed and its place, and nobody is made twice - a chunk that leaves before it ticks keeps its tags. What
 finalizeSpawn takes from a source that nothing seeds (`Zombie.handleAttributes`: the zombie's own) is taken from one made of the place.
 Whatever lives is made. What has no mind here - a villager, a witch, a cat, an evoker, an elder guardian, a piglin - is a body that
-stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. What does not live and has no entity
-here - a minecart with a chest, an item frame, an end crystal, a cushion - stays a tag in the chunk, and is asked about again whenever
+stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. An item frame and a cushion are made
+too (`docs/conventions/placed-entities.md`): a frame is what holds the elytra in an end city's ship. What does not live and has no
+entity here - a minecart with a chest, an end crystal - stays a tag in the chunk, and is asked about again whenever
 the chunk begins to tick, so the day it can be made it is. Nothing rides: a drowned stands beside the nautilus it came on.
 
 **What comes by itself in a structure** (`worldgen/spawn_boxes.*`, `Chunk::structure_boxes`; `Game::spawns_at`). Vanilla keeps every
@@ -4976,7 +4979,7 @@ game has no class for - the potent sulfur of a spring - is kept with no tag: its
 type, listed for clients and written with the chunk (a kept record of no bytes), and `/data get`
 says that what it holds is not known here (`potent_sulfur_of_a_spring_is_kept`).
 
-Not there yet: what of a structure is an entity and does not live - its minecarts with chests, its item frames: tags the chunk
+Not there yet: what of a structure is an entity and does not live - its minecarts with chests: tags the chunk
 keeps -, and the mobs of its spawn list (`docs/conventions/spawning.md`, "Left out"). Beyond those: only the preset `normal`; an
 imported vanilla world does not go on with this generator yet.
 

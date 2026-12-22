@@ -86,6 +86,9 @@ POSE = _constants("entities.hpp", "proto::gen::pose")
 DATA = {**_constants("entities.hpp", "entity"), **_constants("entities.hpp", "living_entity"),
         **_constants("entities.hpp", "avatar"), **_constants("entities.hpp", "player")}
 ITEM_DATA = _constants("entities.hpp", "item_entity")   # ...and of an item entity: ITEM_DATA["kItem"]
+HANGING_DATA = _constants("entities.hpp", "hanging_entity")  # ...of what hangs on a block: kDirection
+FRAME_DATA, PAINTING_DATA = _constants("entities.hpp", "item_frame"), _constants("entities.hpp", "painting")
+CUSHION_DATA = _constants("entities.hpp", "cushion")
 CRYSTAL_DATA = _constants("entities.hpp", "end_crystal")   # ...of an end crystal: CRYSTAL_DATA["kBeamTarget"]
 COMPONENT = _constants("items.hpp", "proto::gen::component")  # data component type ids: COMPONENT["kDamage"]
 EQUIPMENT_SLOT = _constants("entities.hpp", "proto::gen::equipment_slot")
@@ -1894,6 +1897,19 @@ def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
     return (unpack(buffer >> 3) * scale, unpack(buffer >> 18) * scale, unpack(buffer >> 33) * scale)
 
 
+def lp_vec3(v: tuple) -> bytes:
+    """LpVec3.write: a vector by its longest side - which is told in whole numbers - and a thirty-two thousandth of it."""
+    longest = max(abs(c) for c in v)
+    if longest < 3.051944088384301e-5:
+        return b"\x00"
+    scale = math.ceil(longest)
+    partial = scale & 3 != scale
+    buffer = scale & 3 | (4 if partial else 0)
+    for shift, c in zip((3, 18, 33), v):
+        buffer |= java_round((c / scale * 0.5 + 0.5) * 32766.0) << shift
+    return bytes([buffer & 0xFF, buffer >> 8 & 0xFF]) + struct.pack(">I", buffer >> 16) + (varint(scale >> 2) if partial else b"")
+
+
 VARIANT_SERIALIZERS = {SERIALIZER[k] for k in ("kCowVariant", "kCowSoundVariant", "kPigVariant", "kPigSoundVariant", "kChickenVariant",
                                                "kChickenSoundVariant", "kFrogVariant", "kCatVariant", "kCatSoundVariant",
                                                "kZombieNautilusVariant")}
@@ -1918,10 +1934,13 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser == SERIALIZER["kLong"]:                # (EntityDataSerializers.LONG: ByteBufCodecs.VAR_LONG)
             value = r.varlong()
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
-                     SERIALIZER["kSnifferState"]):
+                     SERIALIZER["kSnifferState"], SERIALIZER["kDyeColor"]):
             value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
         elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's, a cat's: a registry id (holderRegistry)
             value = r.varint()
+        elif ser == SERIALIZER["kPaintingVariant"]:     # PaintingVariant.STREAM_CODEC (holder): one more than a registry id, 0 for one told in full
+            value = r.varint() - 1
+            assert value >= 0, "a painting's variant told in full: not modelled"
         elif ser == SERIALIZER["kVillagerData"]:        # VillagerData.STREAM_CODEC: the kind and the trade, registry ids, then the level
             value = (r.varint(), r.varint(), r.varint())
         elif ser == SERIALIZER["kItemStack"]:
@@ -2365,10 +2384,10 @@ def hashed_stack(stack) -> bytes:
     return out + varint(len(removed)) + b"".join(varint(COMPONENT[name]) for name in removed)
 
 
-def interact(entity_id: int, hand: int = 0, secondary: bool = False) -> bytes:
+def interact(entity_id: int, hand: int = 0, secondary: bool = False, at: tuple = (0.0, 0.0, 0.0)) -> bytes:
     """ServerboundInteractPacket: the right button on an entity - its id, the hand (InteractionHand), where on the
-    entity (Vec3.LP_STREAM_CODEC: one zero byte for no offset from it), and whether the player crouches."""
-    return varint(entity_id) + varint(hand) + b"\x00" + (b"\x01" if secondary else b"\x00")
+    entity (Vec3.LP_STREAM_CODEC: as an offset from it), and whether the player crouches."""
+    return varint(entity_id) + varint(hand) + lp_vec3(at) + (b"\x01" if secondary else b"\x00")
 
 
 def debug_subscription_request(*names: str) -> bytes:

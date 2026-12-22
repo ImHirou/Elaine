@@ -122,11 +122,12 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               locate.cpp, bossbar.cpp), save/ (what is kept on disk and how a tag is read: persist.*, files.*, player_data.*,
               world_info.hpp, world_setup.cpp, import.*, import_structures.*, saved_tags.cpp, entity_tags.cpp, tag_values.hpp, particle_tags.*), blocks/ (a block
               class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
-              to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
+              to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, map_frames.cpp, framed_line.hpp, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
               bundles.cpp, books.cpp, held_up.cpp, compasses.cpp, debug_stick.cpp,
               transformers.cpp, spawn_eggs.cpp, ranged_weapons.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp, fireworks.cpp,
               tridents.cpp, wind_charges.cpp, ender_eyes.cpp, fishing.cpp,
-              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp, item_spawners.cpp),
+              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp, item_spawners.cpp,
+              hanging.*, cushions.cpp, armor_stands.cpp),
               end/ (the end's own: end.hpp, dragon.* - the dragon, its parts and its death -, dragon_phases.* - what it is about -, crystals.cpp,
               fight.cpp, gateways.cpp - where a gateway of the end leads that knows no exit; docs/conventions/end.md),
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, equipment.*, pickup.*,
@@ -150,7 +151,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               what of the stack), explosion.cpp (TNT: the entity's fuse, the explosion), signals.cpp (redstone signals: SignalGetter, and the three blocks that ask the level), wire.cpp (redstone dust: its shape, its power, the order it tells its neighbours in, what is not asked twice), diodes.cpp (the redstone torch, repeater, comparator and observer; what a comparator reads; the hooks of every redstone block begin here), switches.cpp (lever and buttons; placement and clicks of the redstone blocks), detectors.cpp (pressure plates, tripwire, the note block, the copper bulb, the daylight detector, target and rod; who is inside a block), pistons.cpp (pistons: what one moves, the block event, the blocks on their way, what they push and what they are to an entity), hoppers.cpp (containers seen from outside, and the hopper), dispensers.cpp (dropper, dispenser, crafter), rails.cpp (rails: RailState, powered rails), redstone.hpp (how each of them keeps its properties in its state),
               physics.cpp (the entities' own tick in vanilla's order, what is at rest and what wakes it, who pushes whom,
               what a tick said of fire), steps.cpp (what is heard of whoever goes: a mob's step by its type's row, a player's to the others,
-              strokes, splashes, the chime of amethyst, the hiss of a fire put out), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
+              strokes, splashes, the chime of amethyst, the hiss of a fire put out), hanging.* (item frames and paintings: hung by their item, filled, turned, taken down, whether they still hang, their tag; where the box of one is), cushions.cpp (a cushion: where one may lie, what takes it away), armor_stands.cpp (one put up by its item or a dispenser, and what a hand puts on it and takes off - docs/conventions/placed-entities.md), map_frames.cpp (the maps in those frames: who is told what they show, and the frame's mark on the map), framed_line.hpp (whose turn it is to be told a whole one, and how much goes in a loop: pure), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
               who is near, whom it may take, despawning, its ambient sound, what an operator is told of it - and a
               fight: its target, whom it may attack, who hurt it, its reach and its blow, how hard a place is), equipment.*
               (what a mob is made holding and wearing, its enchantments and a Halloween pumpkin; the drop chances of
@@ -323,7 +324,7 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
               (structure_dump.cpp: what src/worldgen says of structures, asked without a server) - and, as `locate`, asks
               both servers where the nearest of every structure is, and, as `herds`, compares the animals new chunks are made with, as `people`, who lives in the structures of new chunks, and, as `spawns`,
               who comes by itself in a trial chamber and in a fortress; entity_probe.py, which has one bot watch another (part
-              `steps`: what is heard of a player that walks); end_probe.py, which starts both servers in a world of one seed and compares what happens in the
+              `steps`: what is heard of a player that walks; parts `frames` and `paintings`, whose script is placed_steps.py: what hangs on a block); end_probe.py, which starts both servers in a world of one seed and compares what happens in the
               middle of the end - crystals, the fight, the way home, the gateways; refusal_probe.py, which sends one packet that should end a connection
               from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow, be taken along by a trident and
               watch a dispenser and the blocks an arrow hits; dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and

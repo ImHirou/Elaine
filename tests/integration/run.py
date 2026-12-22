@@ -1067,7 +1067,7 @@ def a_village_has_its_people():
 def a_ship_of_the_end_and_a_bastion_have_their_keepers():
     """The structures of the other two dimensions come with somebody too, each where the jar's own classes put them
     (structure_test's sites of both). About the ship of this city of the end three shulkers - and the item frame with its
-    elytra, which is no entity here yet, is not shown. In one half of this bastion eight piglins, each with the crossbow or the
+    elytra, at the stern of its hull. In one half of this bastion eight piglins, each with the crossbow or the
     sword its template has it hold. The game is peaceful, and its brutes are not made (EntityType.create:
     isAllowedInPeaceful); they are gone for good: the world comes back in a game that is not, with the same eight piglins, by
     their UUIDs, and no brute. The other half, where nobody had been, has three among ten piglins, each with a golden axe
@@ -1113,7 +1113,8 @@ def a_ship_of_the_end_and_a_bastion_have_their_keepers():
         cross_over(c, "execute in minecraft:the_end run tp Alice %d %d %d" % ship)
         c.send("player_loaded")
         collect(c, ticks=4)
-        assert there(c) == {"kShulker": shulkers}, there(c)
+        assert {kind: places for kind, places in there(c).items() if kind != "kItemFrame"} == {"kShulker": shulkers}, there(c)
+        assert in_frame(hung(c))[0] == plain("kElytra") and hung(c).object_data == faces(hung(c)), hung(c).data
         cross_over(c, "execute in minecraft:the_nether run tp Alice %d %d %d" % half)
         c.send("player_loaded")
         collect(c, ticks=4)
@@ -22415,6 +22416,117 @@ def everybody_who_carries_a_map_is_on_it(srv: Server):
     told({a: [alice]}, here=(a, c))
 
 
+FRAME_MARK = 1      # map_decoration_type: minecraft:frame
+
+
+@test()
+def a_map_in_a_frame_is_shown_to_who_sees_it(srv: Server):
+    """ServerEntity.sendChanges, of an item frame that holds a map: whoever is by it is told all of the map, though it carries
+    nothing, and what changes on it. The frame is on the map (a mark at its block's corner, turned as it faces), and whoever
+    put it there is not, once it carries it no more; with the map gone from it the frame's mark is off. One that comes later is
+    told all of it too. What the map says of its frame is in its file."""
+    a, b = srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob")):
+        join(cl, name)
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    beat(a, b)
+    make_op(srv, a, "Alice")
+    setblock(a, (12, -60, 12), "stone")
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)                                     # (it is beside it, in her second slot: drawn on in a hand alone)
+    a.send("set_carried_item", struct.pack(">h", 1))
+    pass_ticks((a, b), lambda got: 0 in a.maps and any(a.maps[0]["colors"]))
+    beat(a, b, ticks=40)
+    drawn = bytes(a.maps[0]["colors"])
+    alice = on_the_map(8.5, 8.5)
+    assert a.maps[0]["marks"] == [alice] and 0 not in b.maps, a.maps[0]["marks"]
+    frame = lambda x, z, rot: (FRAME_MARK, 2 * x, 2 * z, rot, None)         # noqa: E731
+
+    give(a, 38, I["kItemFrame"])
+    a.send("set_carried_item", struct.pack(">h", 2))
+    click(a, (12, -60, 12), NORTH_FACE, seq=2)
+    beat(a, b)
+    assert hung(b).object_data == 2 and 0 not in b.maps
+    a.send(*naming_a_map(39, 0))
+    a.send("set_carried_item", struct.pack(">h", 3))
+    a.send("interact", mc.interact(hung(a).id))
+    # (She is a creative player and carries it still.)
+    map_shows({a: [alice, frame(12, 11, 8)], b: [alice, frame(12, 11, 8)]}, (a, b))
+    assert bytes(b.maps[0]["colors"]) == drawn, "all of it"
+    a.send("set_creative_mode_slot", struct.pack(">h", 39) + varint(0))
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))
+    map_shows({b: [frame(12, 11, 8)]}, (a, b))
+
+    # Who comes now; and what is drawn on it by who carries it.
+    c = srv.client()
+    join(c, "Carol")
+    c.send("player_loaded")
+    c.ignore.add("block_changed_ack")
+    map_shows({c: [frame(12, 11, 8)]}, (a, b, c))
+    assert bytes(c.maps[0]["colors"]) == bytes(b.maps[0]["colors"]) == drawn
+    reaches(a, "fill 0 -61 0 15 -61 11 minecraft:gold_block", (b, c))
+    b.send(*naming_a_map(36, 0))
+    pass_ticks((a, b, c), lambda got: bytes(c.maps[0]["colors"]) == bytes(a.maps[0]["colors"]) == bytes(b.maps[0]["colors"]) != drawn)
+    bob = on_the_map(8.5, 8.5)
+    map_shows({c: [frame(12, 11, 8), bob]}, (a, b, c))
+    b.send("set_creative_mode_slot", struct.pack(">h", 36) + varint(0))
+    map_shows({c: [frame(12, 11, 8)]}, (a, b, c))
+
+    # A second frame of the same map; and the first is taken down.
+    run_command(a, 'summon item_frame 5 -60 5 {Facing:5b,Fixed:1b,Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}}}')
+    map_shows({b: [frame(12, 11, 8), frame(5, 5, 12)]}, (a, b, c))
+    # (...and one on the floor: Direction.get2DDataValue is -1 there, a quarter back from the south.)
+    run_command(a, 'summon item_frame 3 -60 3 {Facing:1b,Tags:["low"],Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}}}')
+    map_shows({b: [frame(12, 11, 8), frame(5, 5, 12), frame(3, 3, 12)]}, (a, b, c))
+    run_command(a, "kill @e[type=item_frame,tag=low]")
+    map_shows({b: [frame(12, 11, 8), frame(5, 5, 12)]}, (a, b, c))
+    a.send("attack", varint(next(e.id for e in of_type(a, "kItemFrame").values() if e.pos[0] == 12)))
+    map_shows({b: [frame(5, 5, 12)], c: [frame(5, 5, 12)]}, (a, b, c))
+
+
+@test()
+def a_map_in_a_frame_comes_back():
+    """A frame that holds a map, when its world does: whoever comes to it is shown the map, with the frame's mark on it - once,
+    though both its file and the frame say so - and with what the stack in it brings, a treasure's cross, which no file of the
+    map's has (tickCarriedBy ends with the stack's MAP_DECORATIONS, and it is asked of a frame as of who carries the map)."""
+    world = tempfile.mkdtemp(prefix="world-framed-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        a.ignore.add("block_changed_ack")
+        beat(a)
+        make_op(srv, a, "Alice")
+        give(a, 36, I["kMap"])
+        use_empty_map(a, 1)
+        a.send("set_carried_item", struct.pack(">h", 1))
+        pass_ticks((a,), lambda got: 0 in a.maps and any(a.maps[0]["colors"]))
+        beat(a, ticks=40)
+        drawn = bytes(a.maps[0]["colors"])
+        run_command(a, 'summon item_frame 5 -60 5 {Facing:5b,Fixed:1b,Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0,'
+                       '"minecraft:map_decorations":{"+":{type:"minecraft:red_x",x:20.0d,z:-10.0d,rotation:180.0f}}}}}')
+        a.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))
+        framed = [(FRAME_MARK, 10, 10, 12, None), (26, 40, -19, 8, None)]       # (red_x is the 27th kind)
+        map_shows({a: framed}, (a,))
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world)
+        b = srv.client()
+        join(b, "Bob")
+        b.send("player_loaded")
+        map_shows({b: framed}, (b,))
+        assert bytes(b.maps[0]["colors"]) == drawn
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 BANNERS = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
 
 
@@ -22574,6 +22686,131 @@ def the_banners_on_a_map_are_kept():
         if srv:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_frame_leaves_a_mark_where_it_hangs_and_nowhere_else(srv: Server):
+    """What a map says of its frames (MapItemSavedData.frameMarkers). A frame whose stack brings a map with it (ENTITY_DATA) and that
+    does not hang where it was put was never in the world: the map has no mark of it. Of two in one block, which face two ways, one
+    goes: the other's mark is there. And what is no map leaves none, though its stack names one (ServerEntity.sendChanges:
+    "getItem() instanceof MapItem")."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    a.ignore.add("block_changed_ack")
+    beat(a)
+    make_op(srv, a, "Alice")
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)                                     # (it is in her second slot: she carries it, and is on it)
+    alice = on_the_map(8.5, 8.5)
+    map_shows({a: [alice]}, (a,))
+    in_it = 'Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}}'
+    run_command(a, "give Alice item_frame[entity_data={id:\"minecraft:item_frame\"," + in_it + "}]")
+    assert a.slots[38][0] == I["kItemFrame"], a.slots
+    a.send("set_carried_item", struct.pack(">h", 2))
+    setblock(a, (12, -60, 12), "torch")
+    click(a, (12, -60, 12), NORTH_FACE, seq=2)              # (nothing holds it there)
+    beat(a, ticks=60)                                       # (marks are told with every fifth of her ticks that has any)
+    assert not of_type(a, "kItemFrame") and a.maps[0]["marks"] == [alice], a.maps[0]["marks"]
+    # On a stone it does hang, and is marked: at its block's corner, turned to the north.
+    setblock(a, (12, -60, 12), "stone")
+    click(a, (12, -60, 12), NORTH_FACE, seq=3)
+    north, low = (FRAME_MARK, 24, 22, 8, None), (FRAME_MARK, 24, 22, 12, None)
+    map_shows({a: [alice, north]}, (a,))
+    # Another in the same block, on the floor: the mark is a block's, and is that one's now. That gone, it is the first's again.
+    run_command(a, 'summon item_frame 12 -60 11 {Facing:1b,Tags:["low"],' + in_it + "}")
+    map_shows({a: [alice, low]}, (a,))
+    run_command(a, "kill @e[type=item_frame,tag=low]")
+    map_shows({a: [alice, north]}, (a,))
+    # A stone that names the map.
+    run_command(a, 'summon item_frame 5 -60 5 {Facing:5b,Fixed:1b,Tags:["stone"],Item:{id:"minecraft:stone",count:1,'
+                   'components:{"minecraft:map_id":0}}}')
+    beat(a, ticks=60)
+    assert len(of_type(a, "kItemFrame")) == 2 and sorted(a.maps[0]["marks"]) == sorted([alice, north]), a.maps[0]["marks"]
+
+
+@test()
+def who_is_another_player_is_told_the_map_in_the_frame_again(srv: Server):
+    """Who has been told what a map in a frame shows is told what changes on it from then on, and not all of it again - but one that
+    died is another ServerPlayer when it is back, with a level that knows no map; so is who comes to the seat of one that left; and
+    who went to another dimension and comes back is told anew as well. Nothing changes on the map meanwhile, so nothing but that
+    all of it is told can show it to them."""
+    a, b = srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob")):
+        join(cl, name)
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    beat(a, b)
+    make_op(srv, a, "Alice")
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)
+    a.send("set_carried_item", struct.pack(">h", 1))
+    pass_ticks((a, b), lambda got: 0 in a.maps and any(a.maps[0]["colors"]))
+    beat(a, b, ticks=40)
+    drawn = bytes(a.maps[0]["colors"])
+    reaches(a, 'summon item_frame 5 -60 5 {Facing:5b,Fixed:1b,Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}}}', (b,))
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))
+    whole = lambda c: 0 in c.maps and bytes(c.maps[0]["colors"]) == drawn and c.maps[0]["marks"] == [(FRAME_MARK, 10, 10, 12, None)]     # noqa: E731
+    pass_ticks((a, b), lambda got: whole(a) and whole(b))
+    beat(a, b, ticks=60)                                    # (nobody has anything left to hear)
+
+    # It dies, and is back.
+    a.send("chat_command", mc.mc_str("kill Bob"))
+    pass_ticks((a, b), lambda got: b.death_message is not None)
+    b.maps.clear()
+    come_back(b)
+    b.send("player_loaded")
+    pass_ticks((a, b), lambda got: whole(b))
+    beat(a, b, ticks=60)
+
+    # It leaves, and another has its seat - the lowest that is free.
+    b.close()
+    srv.wait_log("Bob left the game")
+    beat(a, ticks=10)
+    c = srv.client()
+    join(c, "Carol")
+    c.send("player_loaded")
+    pass_ticks((a, c), lambda got: whole(c))
+    beat(a, c, ticks=60)
+
+    # Alice goes to the nether, and comes back.
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    beat(a, c, ticks=20)
+    a.maps.clear()
+    cross_over(a, "execute in minecraft:overworld run tp @s 8.5 -60 8.5")
+    a.send("player_loaded")
+    pass_ticks((a, c), lambda got: whole(a))
+
+
+@test()
+def a_map_of_another_dimension_hangs_in_a_frame(srv: Server):
+    """A map of the overworld in a frame in the nether: who sees the frame there is told what the map shows, though nobody
+    carries it, and what is drawn on it at home. (Its game keeps a copy: server/items/map_frames.cpp.)"""
+    a, b = srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob")):
+        join(cl, name)
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    beat(a, b)
+    make_op(srv, a, "Alice")
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)
+    a.send("set_carried_item", struct.pack(">h", 1))
+    pass_ticks((a, b), lambda got: 0 in a.maps and any(a.maps[0]["colors"]))
+    beat(a, b, ticks=40)
+    drawn = bytes(a.maps[0]["colors"])
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))
+    beat(a, b)
+    a.maps.clear()
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    beat(a, b)
+    reaches(a, 'summon item_frame 10 71 8 {Facing:4b,Fixed:1b,Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}}}', (b,))
+    pass_ticks((a, b), lambda got: 0 in a.maps and bytes(a.maps[0]["colors"]) == drawn)
+    reaches(a, "execute in minecraft:overworld run fill 0 -61 0 15 -61 15 minecraft:gold_block", (b,))
+    b.send(*naming_a_map(36, 0))
+    pass_ticks((a, b), lambda got: 0 in b.maps and bytes(a.maps[0]["colors"]) == bytes(b.maps[0]["colors"]) != drawn)
 
 
 @test()
@@ -30165,6 +30402,736 @@ def comparator_reads_what_a_container_holds(srv: Server):
     assert step_game(a, 3) == {}
     click(a, (10, y, 14), 1, seq=1)
     assert shows(collect(a), {(10, y, 14): comparator("west", subtract=True), (11, y, 14): line(0)})
+
+
+# ---- what hangs on a block (server/entities/hanging.cpp)
+
+NORTH_FACE = 2
+FRAME, HANGS = mc.FRAME_DATA, mc.HANGING_DATA
+
+
+def beat(*clients: Client, ticks: int = 4) -> None:
+    """So many ticks pass for everyone, whatever they bring."""
+    for c in clients:
+        collect(c, ticks=ticks)
+
+
+def stock(c: Client, slot: int, item: str, count: int = 1) -> None:
+    """A creative client puts a stack into a slot - and knows that it is there: no server says so."""
+    give(c, slot, I[item], count)
+    c.slots[slot] = plain(item, count)
+
+
+def hung(c: Client, kind: str = "kItemFrame"):
+    """The one of that kind that the client is shown."""
+    (one,) = of_type(c, kind).values()
+    return one
+
+
+def faces(e) -> int:
+    """Which way it is said to face, a Direction by its number: to the south, where nothing is said."""
+    return e.data.get(HANGS["kDirection"], (0, 3))[1]
+
+
+def in_frame(e) -> tuple:
+    """What a frame shows: (its stack, how that is turned)."""
+    return e.data.get(FRAME["kItem"], (0, None))[1], e.data.get(FRAME["kRotation"], (0, 0))[1]
+
+
+def newly_heard(c: Client) -> list:
+    """The sounds the client has heard since it was last asked, by name."""
+    names = {v: k for k, v in mc.SOUND.items()}
+    out = [names[s[0]] for s in c.sounds]
+    c.sounds.clear()
+    return out
+
+
+def lying(c: Client) -> list:
+    """The items that lie about, by name; they are taken away."""
+    names = {v: k for k, v in I.items()}
+    out = sorted(names[e.data[D_ITEM][1][0]] for e in of_type(c, "kItem").values())
+    if out:
+        run_command(c, "kill @e[type=item]")
+        assert not of_type(c, "kItem")
+    return out
+
+
+@test()
+def an_item_frame_is_hung_filled_turned_and_taken_down(srv: Server):
+    """ItemFrame, by hand. It hangs on the face that was clicked, in the block before it (add_entity: that block's corner, and
+    the face's number for data); on nothing that is not solid, and not where another faces the same way. What the hand holds
+    goes into it - one of it -, a hand on it then turns that by an eighth; a survivor's hit takes the thing out, the next the
+    frame down, and both lie there; a creative player's leave nothing. Fixed, it is neither turned nor hurt but by a creative
+    player."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    beat(a, b)
+    y = -60
+    run_command(a, f"fill 6 {y} 12 10 {y + 2} 12 stone")
+    setblock(a, (12, y, 12), "torch")
+    for slot, item, count in ((36, "kItemFrame", 3), (37, "kDiamondSword", 1), (38, "kStone", 5), (39, "kGlowItemFrame", 1)):
+        stock(a, slot, item, count)
+    beat(a)
+    change_mode(a, "gamemode survival")
+    hands = lambda slot: a.slots[36 + slot] and a.slots[36 + slot][1]       # noqa: E731
+    beat(a, b)
+    newly_heard(a), newly_heard(b)
+
+    click(a, (8, y + 1, 12), NORTH_FACE, seq=1)
+    beat(a, b)
+    for c in (a, b):
+        e = hung(c)
+        assert (e.pos, e.object_data, e.yaw, e.pitch) == ((8.0, y + 1.0, 11.0), 2, 180.0 - 360.0, 0.0), (e.pos, e.object_data, e.yaw)
+        assert e.data[HANGS["kDirection"]][1] == 2 and in_frame(e) == (None, 0), e.data
+        assert newly_heard(c) == ["kEntityItemFramePlace"]
+    assert hands(0) == 2, a.slots[36]
+    # Another where one is, one against a torch: neither hangs, and the hand keeps them.
+    click(a, (8, y + 1, 12), NORTH_FACE, seq=2)
+    click(a, (12, y, 12), NORTH_FACE, seq=3)
+    beat(a, b)
+    assert len(of_type(a, "kItemFrame")) == 1 and hands(0) == 2 and newly_heard(a) == []
+    # ...nor does anything go into it out of an empty hand.
+    a.send("set_carried_item", struct.pack(">h", 8))
+    a.send("interact", mc.interact(hung(a).id))
+    beat(a, b)
+    assert in_frame(hung(b)) == (None, 0) and newly_heard(b) == []
+
+    a.send("set_carried_item", struct.pack(">h", 2))
+    a.send("interact", mc.interact(hung(a).id))
+    beat(a, b)
+    assert in_frame(hung(b)) == (plain("kStone"), 0) and hands(2) == 4 and newly_heard(b) == ["kEntityItemFrameAddItem"]
+    for turns in range(1, 9):
+        a.send("interact", mc.interact(hung(a).id))
+        beat(a, b, ticks=2)
+        assert in_frame(hung(b)) == (plain("kStone"), turns % 8) and hands(2) == 4, in_frame(hung(b))
+    assert newly_heard(b) == ["kEntityItemFrameRotateItem"] * 8
+
+    a.send("attack", varint(hung(a).id))
+    beat(a, b)
+    assert in_frame(hung(b)) == (None, 0) and lying(a) == ["kStone"] and newly_heard(b) == ["kEntityItemFrameRemoveItem"]
+    a.send("attack", varint(hung(a).id))
+    beat(a, b)
+    assert not of_type(b, "kItemFrame") and lying(a) == ["kItemFrame"] and newly_heard(b) == ["kEntityItemFrameBreak"]
+
+    # A creative player's: nothing lies there, and the hand has as many.
+    change_mode(a, "gamemode creative")
+    a.send("set_carried_item", struct.pack(">h", 3))
+    click(a, (8, y + 1, 12), NORTH_FACE, seq=4)
+    beat(a, b)
+    a.send("set_carried_item", struct.pack(">h", 1))
+    a.send("interact", mc.interact(hung(a, "kGlowItemFrame").id))
+    beat(a, b)
+    assert in_frame(hung(b, "kGlowItemFrame"))[0] == plain("kDiamondSword") and hands(3) == 1 and hands(1) == 1, (in_frame(hung(b, "kGlowItemFrame")), a.slots[36:40])
+    assert newly_heard(b) == ["kEntityGlowItemFramePlace", "kEntityGlowItemFrameAddItem"]
+    for left in (1, 0):
+        a.send("attack", varint(hung(a, "kGlowItemFrame").id))
+        beat(a, b)
+        assert len(of_type(b, "kGlowItemFrame")) == left and lying(a) == [], left
+
+    # What a tag makes: turned, never dropped, fixed.
+    run_command(a, f"summon item_frame 7 {y + 1} 11 {{Facing:2b,ItemRotation:5b,ItemDropChance:0.0f,Invisible:1b,"
+                   'Item:{id:"minecraft:stone",count:9},Fixed:1b}')
+    beat(b)
+    e = hung(b)
+    assert in_frame(e) == (plain("kStone"), 5) and e.data[0][1] == 0x20, e.data
+    change_mode(a, "gamemode survival")
+    a.send("interact", mc.interact(hung(a).id))
+    a.send("attack", varint(hung(a).id))
+    beat(a, b)
+    assert in_frame(hung(b)) == (plain("kStone"), 5)
+    run_command(a, f"fill 6 {y} 12 10 {y + 2} 12 air")
+    step_game(a, 110)
+    assert in_frame(hung(b)) == (plain("kStone"), 5)
+    change_mode(a, "gamemode creative")
+    a.send("attack", varint(hung(a).id))
+    beat(a, b)
+    assert not of_type(b, "kItemFrame") and lying(a) == []
+
+
+@test()
+def what_hangs_falls_when_its_wall_goes(srv: Server):
+    """BlockAttachedEntity.tick: whether it still hangs is looked at in its hundred and first tick, and every hundred and one
+    from there on. A piston that pushes into it, a blast and an arrow take it down at once; water does not."""
+    a = wet_start(srv)
+    y = -60
+
+    def walled() -> None:
+        run_command(a, f"fill 4 {y} 12 12 {y + 2} 12 obsidian")
+        run_command(a, f"fill 4 {y} 9 12 {y + 2} 11 air")
+        run_command(a, f"summon item_frame 8 {y + 1} 11 {{Facing:2b,Item:{{id:\"minecraft:apple\",count:1}}}}")
+        assert hung(a) and lying(a) == []
+
+    walled()
+    setblock(a, (8, y + 1, 12), "air")
+    step_game(a, 100)
+    assert hung(a)
+    step_game(a, 1)
+    assert not of_type(a, "kItemFrame") and lying(a) == ["kApple", "kItemFrame"]
+    # It is looked at again after as many: a wall that goes a tick after a look is seen to be gone a hundred ticks later.
+    walled()
+    step_game(a, 102)
+    setblock(a, (8, y + 1, 12), "air")
+    step_game(a, 99)
+    assert hung(a)
+    step_game(a, 1)
+    assert lying(a) == ["kApple", "kItemFrame"]
+    # Of two in one place, looked at in one tick, the first that came is asked first: it goes, and the other is alone then.
+    walled()
+    run_command(a, "kill @e[type=item_frame]")
+    run_command(a, f'summon painting 8 {y + 1} 11 {{facing:2b,variant:"minecraft:kebab"}}')
+    run_command(a, f"summon item_frame 8 {y + 1} 11 {{Facing:2b}}")
+    step_game(a, 101)
+    assert hung(a) and not of_type(a, "kPainting") and lying(a) == ["kPainting"]
+    run_command(a, "kill @e[type=item_frame]")
+    walled()
+    setblock(a, (8, y + 1, 11), "water")
+    step_game(a, 102)
+    assert hung(a)
+    run_command(a, "kill @e[type=item_frame]")      # (Entity.kill: it is gone, and nothing is dropped)
+    assert not of_type(a, "kItemFrame") and lying(a) == []
+    walled()
+    setblock(a, (7, y + 1, 11), "piston[facing=east]")
+    setblock(a, (6, y + 1, 11), "redstone_block")
+    step_game(a, 3)
+    assert not of_type(a, "kItemFrame") and lying(a) == ["kApple", "kItemFrame"]
+    walled()
+    run_command(a, f"summon arrow 8.5 {y + 1.5} 9.5 {{Motion:[0.0d,0.0d,1.0d]}}")
+    step_game(a, 3)
+    assert lying(a) == ["kApple"] and in_frame(hung(a))[0] is None          # (a hit takes out what is in it first)
+    run_command(a, "kill @e[type=arrow]")
+    run_command(a, f"summon arrow 8.5 {y + 1.5} 9.5 {{Motion:[0.0d,0.0d,1.0d]}}")
+    step_game(a, 3)
+    assert not of_type(a, "kItemFrame") and lying(a) == ["kItemFrame"]
+    run_command(a, "kill @e[type=arrow]")
+    walled()
+    run_command(a, f"summon tnt 8.5 {y + 1} 10.5 {{fuse:1}}")
+    step_game(a, 1)
+    assert not of_type(a, "kItemFrame")
+
+
+@test()
+def whatever_moves_what_hangs_takes_it_down(srv: Server):
+    """BlockAttachedEntity.push and move: what would send it anywhere takes it down, with what is in it. A blast pushes whether or not
+    it hurts (ServerExplosion.hurtEntities: pushFromExplosion): so does the wind that bursts out of who dies wind charged, which hurts
+    nobody, and TNT where the frame is invulnerable; one that is fixed stays. But not a wind charge's own, which leaves the like
+    of blocks alone (shouldAffectBlocklikeEntities): what that flies into is hit by it, and loses first what is in it. And the lid
+    of a shulker box that opens, and a shulker that does, move what is in their way."""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    y = -60
+
+    def walled(more: str = "") -> None:
+        run_command(a, f"fill 4 {y} 12 12 {y + 2} 12 obsidian")
+        run_command(a, f"fill 4 {y} 9 12 {y + 2} 11 air")
+        lying(a)
+        run_command(a, f"summon item_frame 8 {y + 1} 11 {{Facing:2b{more},Item:{{id:\"minecraft:apple\",count:1}}}}")
+        assert hung(a)
+
+    def fell() -> bool:
+        return not of_type(a, "kItemFrame") and {"kApple", "kItemFrame"} <= set(lying(a))       # (and what else lies there: a pig's)
+
+    walled()
+    run_command(a, f'summon pig 8.5 {y} 9.5 {{NoAI:1b,Tags:["doomed"]}}')
+    run_command(a, "effect give @e[tag=doomed] minecraft:wind_charged 60")
+    run_command(a, "kill @e[tag=doomed]")
+    bursts = len(a.explosions)
+    step_game(a, 25)                    # (it is dead for a second, and then gone)
+    assert len(a.explosions) == bursts + 1 and fell()
+
+    walled()
+    for x, stays, holds, lies in ((10.5, True, True, []), (8.5, True, False, ["kApple"]), (8.5, False, False, ["kItemFrame"])):
+        bursts = len(a.explosions)
+        _charge(a, (x, y + 1.5, 11.0), "0.0d,0.0d,0.6d")
+        step_game(a, 3)
+        settle(a)
+        assert len(a.explosions) == bursts + 1 and not of_type(a, "kWindCharge"), (x, a.explosions[bursts:])
+        assert bool(of_type(a, "kItemFrame")) == stays and lying(a) == lies, (x, stays)
+        assert not stays or in_frame(hung(a))[0] == (plain("kApple") if holds else None), in_frame(hung(a))
+
+    walled()
+    setblock(a, (8, y, 11), "shulker_box")
+    click(a, (8, y, 11), NORTH_FACE, seq=1, cursor=(0.5, 0.5, 0.0))
+    collect(a)
+    assert a.window and hung(a)
+    step_game(a, 10)                    # (a tenth a tick; the frame is an eighth of a block over the box)
+    assert fell()
+    close_window(a)
+    step_game(a, 12)
+    setblock(a, (8, y, 11), "air")
+
+    walled()
+    run_command(a, f"summon shulker 8.5 {y} 11.5 {{NoAI:1b,AttachFace:0b,Peek:100b}}")
+    step_game(a, 30)                    # (a twentieth a tick)
+    assert of_type(a, "kShulker") and fell()
+    run_command(a, "kill @e[type=shulker]")
+    step_game(a, 25)
+
+    for more, stays in ((",Invulnerable:1b", False), (",Fixed:1b", True)):
+        walled(more)
+        run_command(a, f"summon tnt 8.5 {y + 1} 10.5 {{fuse:1}}")
+        step_game(a, 1)
+        assert bool(of_type(a, "kItemFrame")) == stays, more
+        assert stays or fell(), more
+    run_command(a, "kill @e[type=item_frame]")
+
+
+@test()
+def lightning_breaks_a_cushion_and_lets_its_wool_lie(srv: Server):
+    """Cushion.thunderHit: it is killed and drops itself, and a bolt that broke it hurts what fell of it for a second no more than
+    another does ("itemEntity.setInvulnerableTime(20)"); then a bolt destroys that as it does any item. A frame and a painting
+    beside it stay as they are (BlockAttachedEntity.thunderHit: nothing)."""
+    a, bolt = lightning_start(srv)
+    y = -60
+    run_command(a, f"fill 17 {y} 10 19 {y + 2} 10 stone")
+    run_command(a, f'summon item_frame 18 {y + 1} 9 {{Facing:2b,Item:{{id:"minecraft:apple",count:1}}}}')
+    run_command(a, f'summon painting 19 {y + 1} 9 {{facing:2b,variant:"minecraft:kebab"}}')
+    _mob(a, "kCushion", f'summon cushion 18.5 {y} 8.5 {{color:"red"}}')
+
+    def strike(ticks: int) -> None:
+        """A bolt there, which is taken away after so many ticks: it hits in its first two, and nobody knows when again."""
+        it = bolt(18.5, y, 8.5)
+        step_game(a, ticks)
+        assert it.id in a.entities
+        run_command(a, "kill @e[type=lightning_bolt]")
+        assert it.id not in a.entities
+
+    a.sounds.clear()
+    strike(2)
+    assert not of_type(a, "kCushion") and items_of(a, "kRedCushion"), "it lies there, and the bolt's second tick did nothing to it"
+    assert [s[0] for s in a.sounds].count(mc.SOUND["kEntityCushionBreak"]) == 1, a.sounds
+    step_game(a, 15)
+    strike(2)                           # (its seventeenth and eighteenth ticks)
+    assert items_of(a, "kRedCushion"), "nor does another bolt, within its second"
+    step_game(a, 5)
+    strike(1)
+    assert not of_type(a, "kItem"), of_type(a, "kItem")
+    assert in_frame(hung(a))[0] == plain("kApple") and of_type(a, "kPainting")
+
+
+@test()
+def what_is_done_to_what_hangs_is_told_of(srv: Server):
+    """The game events of what is put up by hand: ENTITY_PLACE where it stands (HangingEntityItem, ArmorStandItem, CushionItem) - once,
+    and of a dispenser's armor stand none -; BLOCK_CHANGE of a frame that is filled, turned, emptied (ItemFrame.interact,
+    hurtServer); ENTITY_DIE of what is taken down (BlockAttachedEntity.kill), and of a frame BLOCK_CHANGE behind it (dropItem) -
+    that one alone where the wall went, for then it is no more than gone (tick: discard)."""
+    a, put, hit, hold, told = ears_start(srv)
+    y = -60
+    put((10, y, 8), "sculk_sensor")
+    run_command(a, f"fill 6 {y} 12 10 {y + 2} 12 stone")
+    put((12, y + 1, 12), "stone")
+    for slot, (item, count) in enumerate((("kItemFrame", 8), ("kStone", 8), ("kPainting", 8), ("kArmorStand", 8), ("kRedCushion", 8))):
+        hold(slot, item, count)
+    settle(a)
+    told()
+
+    def said() -> list:
+        """...of those events (what falls is told of as it lands, and the sensor clicks)."""
+        return [e for e in told() if e[0] in ("EntityPlace", "EntityDie", "BlockChange")]
+
+    def strikes(kind: str) -> list:
+        a.send("attack", varint(hung(a, kind).id))
+        collect(a)
+        return said()
+
+    def touches() -> list:
+        a.send("interact", mc.interact(hung(a).id))
+        collect(a)
+        return said()
+
+    frame, picture, wall = (8, y + 1, 11), (12, y + 1, 11), (8, y + 1, 12)
+    middle = (0.5, 0.5, 0.0)
+    hold(0)
+    hit(wall, NORTH_FACE, cursor=middle)
+    assert said() == [("EntityPlace", frame)]
+    hold(1)
+    assert touches() == [("BlockChange", frame)] and in_frame(hung(a)) == (plain("kStone"), 0)
+    assert touches() == [("BlockChange", frame)] and in_frame(hung(a)) == (plain("kStone"), 1)
+    assert strikes("kItemFrame") == [("BlockChange", frame)] and in_frame(hung(a))[0] is None
+    assert strikes("kItemFrame") == [("EntityDie", frame), ("BlockChange", frame)] and not of_type(a, "kItemFrame")
+    hold(0)
+    hit(wall, NORTH_FACE, cursor=middle)
+    assert said() == [("EntityPlace", frame)]
+    put(wall, "air")
+    step_game(a, 101)
+    assert said() == [("BlockChange", frame)] and not of_type(a, "kItemFrame")
+
+    hold(2)
+    hit((12, y + 1, 12), NORTH_FACE, cursor=middle)     # (one block of wall: a picture of one block)
+    assert said() == [("EntityPlace", picture)]
+    assert strikes("kPainting") == [("EntityDie", picture)] and not of_type(a, "kPainting")
+
+    hold(3)
+    hit((10, y - 1, 10))
+    assert said() == [("EntityPlace", (10, y, 10))] and len(of_type(a, "kArmorStand")) == 1
+    put((5, y, 9), 'dispenser[facing=up]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:1}]}')
+    put((5, y, 10), "redstone_block")
+    step_game(a, 5)
+    assert said() == [] and len(of_type(a, "kArmorStand")) == 2
+
+    hold(4)
+    hit((6, y - 1, 9))
+    assert said() == [("EntityPlace", (6, y, 9))]
+    assert strikes("kCushion") == [("EntityDie", (6, y, 9))] and not of_type(a, "kCushion")
+
+
+@test()
+def what_lies_on_a_plate_holds_it_down(srv: Server):
+    """BasePressurePlateBlock.getEntityCount and TripWireBlock.checkPressed count every entity that is no spectator and does not say
+    that it ignores them (isIgnoringBlockTriggers): a cushion that lies on a wooden plate or in a string, a frame on the floor
+    under a weighted one. None of them presses it - they ask no block what they are in - but once something else has, it stays
+    down for as long as they are there. A stone plate counts what lives."""
+    a = wet_start(srv)
+    y = -60
+    wood, stone, gold, trip = (8, y, 12), (10, y, 12), (12, y, 12), (14, y, 12)
+    weighted = mc.BLOCK["kLightWeightedPressurePlate"]
+    for at, what in ((wood, "oak_pressure_plate"), (stone, "stone_pressure_plate"), (gold, "light_weighted_pressure_plate"), (trip, "tripwire")):
+        setblock(a, at, what)
+    for at in (wood, stone, trip):
+        run_command(a, f"summon cushion {at[0] + 0.5} {y} {at[2] + 0.5}")
+    run_command(a, f"summon item_frame {gold[0]} {y} {gold[2]} {{Facing:1b}}")
+    got = step_game(a, 3)
+    assert not {wood, stone, gold, trip} & set(got), got
+    for at in (wood, gold, trip):
+        run_command(a, f'summon item {at[0] + 0.5} {y + 0.1} {at[2] + 0.5} {{Item:{{id:"minecraft:stone",count:1}},PickupDelay:32767s}}')
+    run_command(a, f"summon armor_stand {stone[0] + 0.5} {y} {stone[2] + 0.5}")
+    got = step_game(a, 5)
+    assert shows(got, {wood: plate("kOakPressurePlate", True), stone: plate("kStonePressurePlate", True), gold: weighted + 2,
+                       trip: string(powered=True)}), got
+    run_command(a, "kill @e[type=item]")
+    run_command(a, "kill @e[type=armor_stand]")
+    got = step_game(a, 45)              # (they look again every twenty ticks, ten)
+    assert shows(got, {stone: plate("kStonePressurePlate", False), gold: weighted + 1}) and wood not in got and trip not in got, got
+    run_command(a, "kill @e[type=cushion]")
+    run_command(a, "kill @e[type=item_frame]")
+    got = step_game(a, 25)
+    assert shows(got, {wood: plate("kOakPressurePlate", False), gold: weighted, trip: string()}), got
+
+
+@test()
+def a_comparator_reads_the_frame_on_the_block_behind_it(srv: Server):
+    """ComparatorBlock.getInputSignal: behind a block that conducts it reads the item frame that hangs there and faces as it
+    does: nothing when it is empty, else one more than its thing is turned - and of two of them nothing."""
+    a = wet_start(srv)
+    y = -60
+    setblock(a, (8, y, 12), "stone")
+    setblock(a, (9, y, 12), "comparator[facing=west]")
+    setblock(a, (10, y, 12), "redstone_wire")
+    give(a, 36, I["kItemFrame"], 4)
+    give(a, 37, I["kStone"], 4)
+    step_game(a, 4)
+    click(a, (8, y, 12), 4, seq=1)
+    beat(a)
+    assert hung(a) and step_game(a, 4) == {}
+    a.send("set_carried_item", struct.pack(">h", 1))
+    for power in (1, 2, 3, 4, 5, 6, 7, 8, 1):
+        a.send("interact", mc.interact(hung(a).id))
+        beat(a)
+        got = step_game(a, 4)
+        assert got[(10, y, 12)] == line(power), (power, got)
+    # (Killed by a command it tells no comparator; taken out by a hit it does.)
+    a.send("attack", varint(hung(a).id))
+    beat(a)
+    assert step_game(a, 4)[(10, y, 12)] == line(0)
+
+
+def with_kept_entities(*tags: dict):
+    """What `rewrite_chunk` makes of a chunk that no import brought: the same, with these kept as an import keeps a chunk's
+    entities (server/save/import.hpp: u8 1, u32 n + the other entries, u32 count, count x (u32 n + a nameless compound)) -
+    the third of the parts behind its blocks, of which the two before have nothing."""
+    records = b"".join(struct.pack("<I", len(tag)) + tag for tag in map(mc.nbt, tags))
+    kept = b"\x01" + struct.pack("<I", 0) + struct.pack("<I", len(tags)) + records
+
+    def change(raw: bytes) -> bytes:
+        # (Behind the third: scheduled ticks, those of fluids, marks, who is to be made. Nothing of any, in a chunk nobody touched.)
+        assert raw[0] == 5 and raw[-28:] == bytes(28), (raw[0], raw[-28:])
+        return raw[:-20] + struct.pack("<I", len(kept)) + kept + bytes(16)
+    return change
+
+
+@test()
+def what_hangs_is_kept_and_an_import_s_is_made():
+    """A frame and what it holds, how it is turned, what it drops and that it is fixed; a painting: they are there again when
+    their chunk is, under the UUIDs they had. The frame that generation left in a chunk as a tag before there were frames - the
+    elytra's - is made as the chunk first ticks; and the frames and paintings an import kept are, once, as they were saved: in the
+    block their tag names, beside which a painting may stand. Its cow stays a tag; so does an armor stand that a cow rides, with
+    its rider; and so does a frame with a map in it, whose number would be another map's here - and all of them are in the chunk's
+    file still when it has been written again."""
+    world = tempfile.mkdtemp(prefix="world-frames-")
+    srv = None
+    spot = lambda *v: [mc.Double(float(x)) for x in v]                      # noqa: E731
+    ints = lambda *v: mc.IntArray(v)                                        # noqa: E731
+    elytra = {"id": "minecraft:item_frame", "Pos": spot(6.5, -58.5, 5.96875), "block_pos": ints(6, -59, 5), "Facing": mc.Byte(2),
+              "Item": {"id": "minecraft:elytra", "count": 1}, "ItemRotation": mc.Byte(0), "ItemDropChance": mc.Float(1.0),
+              "Invisible": mc.Byte(0), "Fixed": mc.Byte(0)}
+    old = {**elytra, "Pos": spot(10.5, -58.5, 5.96875), "block_pos": ints(10, -59, 5), "UUID": ints(1, 2, 3, 4), "ItemRotation": mc.Byte(3),
+           "Item": {"id": "minecraft:clock", "count": 1}}
+    painting = {"id": "minecraft:painting", "Pos": spot(12.0, -58.0, 5.96875), "block_pos": ints(12, -59, 5), "facing": mc.Byte(2),
+                "variant": "minecraft:wither", "UUID": ints(5, 6, 7, 8)}
+    cow = {"id": "minecraft:cow", "Pos": spot(8.5, -60, 12.5), "UUID": ints(9, 9, 9, 9)}
+    ridden = {"id": "minecraft:armor_stand", "Pos": spot(4.5, -60, -5.5), "UUID": ints(2, 2, 2, 2),
+              "Passengers": [{**cow, "Pos": spot(4.5, -58, -5.5), "UUID": ints(3, 3, 3, 3)}]}
+    mapped = {**elytra, "Pos": spot(6.5, -58.5, -10.03125), "block_pos": ints(6, -59, -11), "UUID": ints(4, 4, 4, 4),
+              "Item": {"id": "minecraft:filled_map", "count": 1, "components": {"minecraft:map_id": 3}}}
+
+    def opened() -> Client:
+        nonlocal srv
+        srv = Server(EXE, world=world)
+        srv.console("tick freeze")
+        srv.wait_log("The game is frozen")
+        c = srv.client()
+        join(c, "Alice")
+        c.send("player_loaded")
+        beat(c, ticks=6)
+        make_op(srv, c, "Alice")
+        return c
+
+    def closed() -> None:
+        nonlocal srv
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+
+    try:
+        a = opened()
+        run_command(a, "fill 4 -60 6 13 -57 6 stone")
+        run_command(a, "setblock 20 -60 6 stone")
+        closed()
+        rewrite_chunk(world, 0, 0, with_made_entities(elytra))
+        a = opened()
+        e = hung(a)
+        assert e.pos == (6.0, -59.0, 5.0) and in_frame(e) == (plain("kElytra"), 0), (e.pos, e.data)
+        closed()
+        a = opened()
+        assert hung(a).uuid == e.uuid and in_frame(hung(a)) == (plain("kElytra"), 0)
+        run_command(a, 'summon item_frame 20 -60 5 {Facing:2b,ItemRotation:5b,ItemDropChance:0.5f,Fixed:1b,Invisible:1b,'
+                       'CustomName:"Bob",Item:{id:"minecraft:stone",count:1}}')
+        run_command(a, "summon painting 7 -59 9 {facing:0b,variant:\"minecraft:earth\"}")
+        paths = ("ItemRotation", "ItemDropChance", "Fixed", "Facing", "Invisible", "CustomName", "Pos", "block_pos", "Item", "UUID")
+        first = [_entity_tag(a, "@e[type=item_frame,name=Bob,limit=1]", path) for path in paths]
+        assert first[:5] == ["5b", "0.5f", "1b", "2b", "1b"], first
+        pictured = [_entity_tag(a, "@e[type=painting,limit=1]", path) for path in ("variant", "facing", "Pos", "block_pos", "UUID")]
+        assert pictured[:2] == ['"minecraft:earth"', "0b"], pictured
+        run_command(a, 'summon cushion 3.25 -60 9.75 {color:"cyan"}')
+        lies = [_entity_tag(a, "@e[type=cushion,limit=1]", path) for path in ("color", "Pos", "block_pos", "UUID")]
+        assert lies[:2] == ['"cyan"', "[3.25d, -60.0d, 9.75d]"], lies
+        closed()
+        a = opened()
+        assert [_entity_tag(a, "@e[type=cushion,limit=1]", path) for path in ("color", "Pos", "block_pos", "UUID")] == lies
+        run_command(a, "kill @e[type=cushion]")
+        assert [_entity_tag(a, "@e[type=item_frame,name=Bob,limit=1]", path) for path in paths] == first
+        assert [_entity_tag(a, "@e[type=painting,limit=1]", path) for path in ("variant", "facing", "Pos", "block_pos", "UUID")] == pictured
+        run_command(a, "kill @e[type=painting]")
+        closed()
+
+        # An import's: of a chunk beside it, that holds nothing else.
+        rewrite_chunk(world, 0, -1, with_kept_entities({**old, "Pos": spot(10.5, -58.5, -10.03125), "block_pos": ints(10, -59, -11)},
+                                                       {**cow, "Pos": spot(8.5, -60, -3.5)}, ridden, mapped,
+                                                       {**painting, "Pos": spot(12.0, -58.0, -10.03125), "block_pos": ints(12, -59, -11)}))
+        for _ in range(2):
+            a = opened()
+            assert not of_type(a, "kCow") and not of_type(a, "kArmorStand")
+            (e,), picture = [e for e in of_type(a, "kItemFrame").values() if e.pos[2] < 0], hung(a, "kPainting")
+            assert e.pos == (10.0, -59.0, -11.0) and in_frame(e) == (plain("kClock"), 3), (e.pos, e.data)
+            assert e.uuid == "%08x%08x%08x%08x" % (1, 2, 3, 4) and picture.uuid == "%08x%08x%08x%08x" % (5, 6, 7, 8)
+            assert picture.pos == (12.0, -59.0, -11.0), picture.pos
+            assert _entity_tag(a, "@e[type=painting,limit=1]", "Pos") == "[12.0d, -58.0d, -10.03125d]"
+            closed()
+        held: list = []
+        rewrite_chunk(world, 0, -1, lambda raw: held.append(raw) or raw)
+        for tag in ({**cow, "Pos": spot(8.5, -60, -3.5)}, ridden, mapped):
+            assert mc.nbt(tag) in held[0], tag
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+def worn_by(e) -> dict:
+    """What an entity is shown to hold and wear, by slot (0 the hand, 1 the other, 2..5 feet to head), by name."""
+    names = {v: k for k, v in I.items()}
+    return {slot: (names[stack[0]], stack[1]) for slot, stack in e.equipment.items()}
+
+
+@test()
+def an_armor_stand_is_put_up_dressed_and_undressed(srv: Server):
+    """ArmorStandItem.useOn and ArmorStand.interact, of a survivor: it stands on the block that was clicked, turned to who put
+    it up by eighths of a turn, and nowhere that anything is. What the hand holds goes where it is worn, one of it; an empty
+    hand takes off what it is on, by how high it clicks; a stack takes the place of nothing; a hand holds something only of one
+    that shows its arms; and what its tag shuts stays as it is. A dispenser puts one up before it."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    beat(a, b)
+    y = -60
+    for slot, item, count in ((36, "kArmorStand", 3), (37, "kIronHelmet", 1), (38, "kIronBoots", 1), (39, "kCarvedPumpkin", 5),
+                              (40, "kDiamondSword", 1), (41, "kDiamondHelmet", 1)):
+        stock(a, slot, item, count)
+    beat(a)
+    change_mode(a, "gamemode survival")
+    beat(a, b)
+    newly_heard(b)
+    hands = lambda slot: a.slots[36 + slot] and (a.slots[36 + slot][0], a.slots[36 + slot][1])      # noqa: E731
+    hold = lambda slot: a.send("set_carried_item", struct.pack(">h", slot))                         # noqa: E731
+    touch = lambda up, hand=0: a.send("interact", mc.interact(hung(a, "kArmorStand").id, hand, at=(0.0, up, 0.0)))   # noqa: E731
+
+    look(a, 100.0, 0.0)                 # (to the west and a little more: it looks back, by eighths)
+    click(a, (12, y - 1, 12), 1, seq=1)
+    beat(a, b)
+    e = hung(b, "kArmorStand")
+    assert e.pos == (12.5, y, 12.5) and (e.yaw % 360, e.pitch) == (270.0, 0.0), (e.pos, e.yaw)
+    assert hands(0) == (I["kArmorStand"], 2) and newly_heard(b) == ["kEntityArmorStandPlace"]
+    # Where it stands there is no room for another, nor under a ceiling of one block, nor from below.
+    click(a, (12, y - 1, 12), 1, seq=2)
+    setblock(a, (14, y + 1, 12), "stone")
+    click(a, (14, y - 1, 12), 1, seq=3)
+    click(a, (14, y + 1, 12), 0, seq=4)
+    beat(a, b)
+    assert len(of_type(b, "kArmorStand")) == 1 and hands(0) == (I["kArmorStand"], 2)
+
+    # (What it wears is looked at as it ticks - LivingEntity.detectEquipmentUpdates -, and this game stands.)
+    told = lambda: (step_game(a, 1), beat(b))       # noqa: E731
+    # On snow of three layers, which do not give way: it is put into the block over them, and comes down on them.
+    run_command(a, "kill @e[type=armor_stand]")
+    setblock(a, (12, y, 12), "snow[layers=3]")
+    click(a, (12, y, 12), 1, seq=5)
+    beat(a, b)
+    assert hung(b, "kArmorStand").pos == (12.5, y + 0.25, 12.5) and hands(0) == (I["kArmorStand"], 1), hung(b, "kArmorStand").pos
+    run_command(a, "kill @e[type=armor_stand]")
+    setblock(a, (12, y, 12), "air")
+    click(a, (12, y - 1, 12), 1, seq=6)
+    beat(a, b)
+    hold(1), touch(0.2)
+    told()
+    assert worn_by(hung(b, "kArmorStand")) == {5: ("kIronHelmet", 1)} and hands(1) is None, worn_by(hung(b, "kArmorStand"))
+    hold(2), touch(1.8)
+    told()
+    assert worn_by(hung(b, "kArmorStand")) == {5: ("kIronHelmet", 1), 2: ("kIronBoots", 1)} and hands(2) is None
+    hold(3), touch(1.8)                 # five pumpkins, over a helmet: neither goes
+    told()
+    assert worn_by(hung(b, "kArmorStand"))[5] == ("kIronHelmet", 1) and hands(3) == (I["kCarvedPumpkin"], 5)
+    hold(5), touch(0.2)                 # ...one helmet for another
+    told()
+    assert worn_by(hung(b, "kArmorStand"))[5] == ("kDiamondHelmet", 1) and hands(5) == (I["kIronHelmet"], 1)
+    hold(4), touch(1.0)                 # it has no arms
+    told()
+    assert 0 not in worn_by(hung(b, "kArmorStand")) and hands(4) == (I["kDiamondSword"], 1)
+    hold(8), touch(1.0)                 # nothing is where the empty hand is
+    told()
+    assert len(worn_by(hung(b, "kArmorStand"))) == 2 and hands(8) is None
+    touch(0.3)
+    told()
+    assert worn_by(hung(b, "kArmorStand")) == {5: ("kDiamondHelmet", 1)} and hands(8) == (I["kIronBoots"], 1)
+    hold(7), touch(1.7)
+    told()
+    assert worn_by(hung(b, "kArmorStand")) == {} and hands(7) == (I["kDiamondHelmet"], 1)
+    hold(3), touch(1.0)                 # of a stack one, on a head that has nothing
+    told()
+    assert worn_by(hung(b, "kArmorStand")) == {5: ("kCarvedPumpkin", 1)} and hands(3) == (I["kCarvedPumpkin"], 4)
+    run_command(a, "kill @e[type=armor_stand]")
+
+    # One with arms, whose feet nothing is taken off (1 << 1 + 8), and on whose head nothing is put (1 << 4 + 16).
+    run_command(a, f"summon armor_stand 12.5 {y} 12.5 {{ShowArms:1b,DisabledSlots:{1 << 9 | 1 << 20},"
+                   'equipment:{feet:{id:"minecraft:iron_boots",count:1}}}')
+    hold(4), touch(1.0)
+    told()
+    assert worn_by(hung(b, "kArmorStand")) == {0: ("kDiamondSword", 1), 2: ("kIronBoots", 1)} and hands(4) is None
+    hold(3), touch(1.7)
+    hold(6), touch(0.3)
+    told()
+    assert worn_by(hung(b, "kArmorStand")) == {0: ("kDiamondSword", 1), 2: ("kIronBoots", 1)} and hands(6) is None
+    touch(1.0)
+    told()
+    assert worn_by(hung(b, "kArmorStand")) == {2: ("kIronBoots", 1)} and hands(6) == (I["kDiamondSword"], 1)
+    run_command(a, "kill @e[type=armor_stand]")
+
+    setblock(a, (12, y, 12), 'dispenser[facing=west]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:2}]}')
+    setblock(a, (12, y + 1, 12), "redstone_block")
+    step_game(a, 5)
+    beat(b)
+    e = hung(b, "kArmorStand")
+    assert e.pos == (11.5, y, 12.5) and e.yaw % 360 == 90.0, (e.pos, e.yaw)
+    got = run_command(a, f"data get block 12 {y} 12 Items[0].count")["said"]
+    assert "1" in str(got), got
+    # What a stack says of one is merged over what it is by then: turned as the dispenser is, where the stack does not say.
+    for said, yaw in (("ShowArms:1b", 90.0), ("Rotation:[180f,0f]", 180.0)):
+        run_command(a, "kill @e[type=armor_stand]")
+        setblock(a, (12, y + 1, 12), "air")
+        setblock(a, (12, y, 12), 'dispenser[facing=west]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:1,components:{'
+                                 f'"minecraft:entity_data":{{id:"minecraft:armor_stand",{said}}}}}}}]}}')
+        setblock(a, (12, y + 1, 12), "redstone_block")
+        step_game(a, 5)
+        beat(b)
+        assert hung(b, "kArmorStand").yaw % 360 == yaw, (said, hung(b, "kArmorStand").yaw)
+
+
+@test()
+def a_cushion_lies_where_it_is_put(srv: Server):
+    """CushionItem.useOn and Cushion, of a survivor: on the top of what was clicked, at that height, in the middle of the block,
+    turned the way its owner looks by quarters; not on a side, not where one lies, not where something is over all of it. Any hit
+    takes it away and leaves it as an item of its colour; whether it still lies on something is looked at in its hundred and first
+    tick. Fire burns it, and an adventurer does nothing to it. A hand on it does nothing: nobody sits here yet."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    beat(a, b)
+    y = -60
+    for slot, item, count in ((36, "kRedCushion", 5), (37, "kWhiteCushion", 5)):
+        stock(a, slot, item, count)
+    beat(a)
+    setblock(a, (12, y, 12), "stone_slab")
+    change_mode(a, "gamemode survival")
+    look(a, 100.0, 20.0)                            # (to the west)
+    beat(a, b)
+    newly_heard(b)
+    hands = lambda slot: a.slots[36 + slot][1]      # noqa: E731
+    colour = lambda e: e.data.get(mc.CUSHION_DATA["kColor"], (0, 0))[1]     # noqa: E731
+
+    click(a, (10, y - 1, 12), 1, seq=1)
+    beat(a, b)
+    e = hung(b, "kCushion")
+    assert (e.pos, e.yaw % 360, colour(e), e.object_data) == ((10.5, y, 12.5), 90.0, 14, 0), (e.pos, e.yaw, e.data)
+    assert newly_heard(b) == ["kEntityCushionPlace"] and hands(0) == 4
+    click(a, (10, y - 1, 12), 1, seq=2)             # one lies there
+    click(a, (12, y, 12), 2, seq=3, cursor=(0.5, 0.25, 0.0))    # a side
+    click(a, (8, y - 1, 12), 1, seq=30, cursor=(0.5, math.nan, 0.5))    # nowhere: no number passes for one on the block
+    a.send("interact", mc.interact(e.id))
+    beat(a, b)
+    assert len(of_type(b, "kCushion")) == 1 and hands(0) == 4 and newly_heard(b) == []
+    a.send("attack", varint(e.id))
+    beat(a, b)
+    assert not of_type(b, "kCushion") and lying(a) == ["kRedCushion"] and newly_heard(b) == ["kEntityCushionBreak"]
+
+    # On half a block it lies half a block up: with that gone there is nothing under it.
+    a.send("set_carried_item", struct.pack(">h", 1))
+    click(a, (12, y, 12), 1, seq=4, cursor=(0.5, 0.5, 0.5))
+    beat(a, b)
+    e = hung(b, "kCushion")
+    assert e.pos == (12.5, y + 0.5, 12.5) and colour(e) == 0 and hands(1) == 4, (e.pos, e.data)
+    assert _entity_tag(a, "@e[type=cushion,limit=1]", "color") == '"white"'
+    change_mode(a, "gamemode adventure")
+    a.send("attack", varint(e.id))
+    beat(a, b)
+    assert hung(b, "kCushion") is e
+    setblock(a, (12, y, 12), "air")
+    step_game(a, 100)
+    beat(b)
+    assert of_type(b, "kCushion")
+    step_game(a, 1)
+    beat(b)
+    assert not of_type(b, "kCushion") and lying(a) == ["kWhiteCushion"]
+
+    # What a tag makes; a push and a fire.
+    run_command(a, f'summon cushion 10.25 {y} 12.75 {{color:"lime",Rotation:[45f,0f]}}')
+    e = hung(a, "kCushion")
+    assert (e.pos, colour(e)) == ((10.25, y, 12.75), 5), (e.pos, e.data)
+    run_command(a, "setblock 10 -61 12 netherrack")
+    run_command(a, "setblock 10 -60 12 fire")
+    step_game(a, 101)
+    assert not of_type(a, "kCushion")
 
 
 @test()

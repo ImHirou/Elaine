@@ -723,7 +723,7 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         base::ByteBuf& told = record_scratch_;
         told.clear();
         const bool living = entity_type::kInfo[type].living;
-        if (living || ents_.cold(row) || is_cloud(slot) || is_item_spawner(slot) || fire_of(row) != 0 ||
+        if (living || ents_.cold(row) || is_cloud(slot) || is_item_spawner(slot) || fire_of(row) != 0 || hangs(row) ||
             type == entity_type::kEndCrystal || (shot && shot_tells(slot)) ||
             (is_item && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))) {
             nbt::Writer w(told);
@@ -960,6 +960,11 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 keep_untickable(slot);
                 enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
                 attr_pending_.push_back(ents_.handle(row));  // nothing ticks it: Game::refresh_pending_attributes
+            } else if (entity::is_attached(type)) {
+                // (Entity.load: in the block that holds its place, until its tag says which. Of a record from before anything
+                // hung here, that says nothing: the way such a tag is read.)
+                hang(slot, {floor_int(x), floor_int(y), floor_int(z)},
+                     told.empty() && entity::is_frame(type) ? u32{world::kDown} : 3u);
             } else if (type == entity_type::kEndCrystal) {
                 crystal_made(slot);
             } else if (type != entity_type::kItem) {
@@ -977,11 +982,11 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
         // its body then falls no more (Entity.getGravity).
         // (...but what flies and was kept before anything flew, a cloud, and what hangs over a trial spawner's players: it had
-        // the flag only because nothing moved it. Nor of a crystal of before crystals were anything here - its record says
-        // nothing of what it shows.)
+        // the flag only because nothing moved it. Nor of a crystal, or of what hangs on a block, of before they were anything
+        // here - its record says nothing of what it shows.)
         if ((flags & kNoGravity) &&
             !(record == kOther && (shot_kind(type) != kNoShot || is_cloud(slot) || is_item_spawner(slot))) &&
-            !(type == entity_type::kEndCrystal && told.empty()))
+            !((type == entity_type::kEndCrystal || entity::is_attached(type)) && told.empty()))
             take_gravity(slot);
         if (told.empty()) {
             // A record that says nothing is a tag with no keys - and what that reads as is not always what a new one is: an
@@ -994,8 +999,9 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             std::string why;
             if (doc.parse(told, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
                 read_entity_tag(type, doc.root(), tag, why)) {
-                tag.item = {};  // (of the tag only what is cold: the rest has its record)
+                if (!entity::is_attached(type)) tag.item = {};  // (of the tag only what is cold: the rest has its record)
                 if (ahead != 0) rebase(tag, ahead);
+                if (at) tag.hung.has_pos = false;  // (one that hangs is where it is put: teleportSetPosition)
                 if (is_shot(slot)) shot_told(slot, tag);
                 CloudTag cloud = std::move(tag.cloud);
                 ItemSpawnerTag item_spawner = std::move(tag.item_spawner);

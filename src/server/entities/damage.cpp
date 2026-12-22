@@ -342,7 +342,9 @@ bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {
     const u32 np = static_cast<u32>(players_.size());
     if (ents_.flags[row] & flag::kGone) return true;  // isRemoved
     const entity::Cold* cold = ents_.cold(row);
-    if (cold && (cold->bits & entity::cold::kInvulnerable) && !source.is(dmg::kTagBypassesInvulnerability)) {
+    // isInvulnerable: for good, or for a while yet
+    if (((cold && (cold->bits & entity::cold::kInvulnerable)) || (UNLIKELY(!spared_items_.empty()) && item_spared(row))) &&
+        !source.is(dmg::kTagBypassesInvulnerability)) {
         // "...&& !source.isCreativePlayer()": a creative player's hit gets by it
         const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
         if (!(by != kNone && by < np && players_[by].instabuild())) return true;
@@ -373,6 +375,7 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (!living(row)) {
         if (type == entity_type::kExperienceOrb) return hurt_orb(row, source, damage);
         if (UNLIKELY(type == entity_type::kShulkerBullet)) return hurt_bullet(row);         // ShulkerBullet.hurtServer
+        if (UNLIKELY(hangs(row))) return hurt_hung(row, source);                            // (server/entities/hanging.cpp)
         if (UNLIKELY(type == entity_type::kEndCrystal)) return hurt_crystal(row, source);   // (server/end/crystals.cpp)
         if (type != entity_type::kItem || invulnerable_to_base(row, source)) return false;  // (a falling block, a TNT: nothing)
         return hurt_item(row, source, damage);
@@ -751,6 +754,8 @@ void Game::kill(u32 row) {
         hurt(row, entity::damage_of(dmg::kGenericKill), std::numeric_limits<float>::max());
     else if (ents_.type[row] == entity_type::kEndCrystal)
         kill_crystal(row);
+    else if (UNLIKELY(row >= players_.size() && hangs(row)))
+        kill_hung(row, kNone);
     else
         kill_entity(row, kNone);
 }
