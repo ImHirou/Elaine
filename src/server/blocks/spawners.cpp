@@ -413,7 +413,7 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
             spawner_delay(s, pos);
             return;
         }
-        if (!spawn_box_free(type, x, y, z)) continue;  // "level.noCollision(entityType.getSpawnAABB(...))"
+        if (!spawn_box_free(type, SpawnReason::kSpawner, x, y, z)) continue;  // "level.noCollision(entityType.getSpawnAABB(...))"
         const BlockPos at{static_cast<i32>(std::floor(x)), static_cast<i32>(std::floor(y)), static_cast<i32>(std::floor(z))};
         if (next->custom) {
             // CustomSpawnRules.isValidPosition - and nothing unfriendly in peace

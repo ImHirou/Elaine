@@ -864,9 +864,11 @@ def potent_sulfur_of_a_spring_is_kept():
 def a_new_chunk_has_its_animals():
     """A chunk is generated with animals (NaturalSpawner.spawnMobsForChunkGeneration): which, how many and where
     is drawn from the seed and the chunk's place, so the herd is vanilla's - these seven cows were recorded on a
-    vanilla server in a world of this seed (tools/vanilla/structure_probe.py herds), each where it is here. They
-    are made when the chunk first ticks, in a game that stands still too, and once: the world comes back with
-    the same seven, and with none beside them."""
+    vanilla server in a world of this seed (tools/vanilla/structure_probe.py herds), each where it is here. Nobody is
+    in their way: what is generated asks a WorldGenRegion, which has no entities - not the boats that lie where each of
+    them comes to stand, though a boat is a wall to every other mob that spawns. They are made when the chunk first
+    ticks, in a game that stands still too, and once: the world comes back with the same seven, and with none beside
+    them."""
     world = tempfile.mkdtemp(prefix="world-herd-")
     at = (355, -1219)
     herd = [(346.0, 64.0, -1198.0), (347.0, 64.0, -1197.0), (347.0, 64.0, -1197.0), (350.0, 64.0, -1196.0),
@@ -888,6 +890,8 @@ def a_new_chunk_has_its_animals():
 
         args = {"level_type": "minecraft:normal", "level_seed": 20261123, "generate_structures": "false", "spawn_mobs": "true"}
         srv = Server(EXE, world=world, **args)
+        for x, y, z in sorted(set(herd)):      # (before there is a chunk; `look` waits for what is typed behind them)
+            srv.console(f"summon oak_boat {x} {y} {z}")
         assert look("Alice", True) == herd
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)

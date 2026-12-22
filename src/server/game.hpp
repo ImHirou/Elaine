@@ -1484,7 +1484,8 @@ class Game {
     proto::BlockPos top_spawn_pos(u32 type, const world::Chunk& c, i32 x, i32 z) const;
     bool dark_enough_to_spawn(proto::BlockPos pos);
     bool check_spawn_rules(u32 type, SpawnReason why, proto::BlockPos pos);
-    bool spawn_box_free(u32 type, double x, double y, double z) const;
+    bool spawn_no_collision(SpawnReason why, const world::Aabb& box) const;
+    bool spawn_box_free(u32 type, SpawnReason why, double x, double y, double z) const;
     bool mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules = true,
                        const PoseSize* size = nullptr);
     float spawn_walk_value(u32 type, proto::BlockPos at) const;
