@@ -18,8 +18,8 @@
 // hover where they came out (NoGravity, as vanilla makes them) and wait for the mob: none is lost.
 //
 // Not here: bees that are angered (a bee with a mind has a target), a bee's own keys (hive_pos, HasNectar,
-// flower_pos... - kept in the hive, not on the entity until the bee mob is there), BEES_STAY_IN_HIVE, a dispenser's
-// shears and bottle, statistics, the advancement, the honey that drips (the client's).
+// flower_pos... - kept in the hive, not on the entity until the bee mob is there), BEES_STAY_IN_HIVE,
+// statistics, the advancement, the honey that drips (the client's).
 #include <algorithm>
 #include <bitset>
 #include <string>
@@ -450,6 +450,20 @@ bool Game::hive_gives_honey(BlockPos pos) {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (ref && !(ref->data & kOpaqueBlockEntity))
         if (Hive* h = hive_of(ref->data)) release_bees(pos, state, *h, BeeRelease::kBeeReleased);
+    return true;
+}
+
+// ShearsDispenseItemBehavior.tryShearBeehive: a hive full of honey is shorn by a dispenser - heard, its combs out of it, and its
+// bees, whatever smoke there is. False: it is none, or not full.
+bool Game::shear_hive(BlockPos pos, const ItemStack& tool) {
+    const BlockState state = world_.block(pos.x, pos.y, pos.z);
+    if (world::block_info_of(state).kind != block_kind::kBeehive || honey_of(state) < kMaxHoney) return false;
+    play_sound(gen::sound::kBlockBeehiveShear, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+    std::vector<ItemStack> combs;  // dropHoneycomb
+    block_drops(state, pos, tool, true, combs, gen::loot::kHarvestBeehive);
+    for (ItemStack& stack : combs) pop_resource(pos, std::move(stack));
+    hive_gives_honey(pos);
+    game_event(events::kShear, pos);
     return true;
 }
 

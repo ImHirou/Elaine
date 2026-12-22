@@ -224,6 +224,7 @@ set(MC_GAME_SOURCES
   src/server/redstone/rails.cpp
   src/server/redstone/hoppers.cpp
   src/server/redstone/dispensers.cpp
+  src/server/redstone/dispense_items.cpp
   src/server/blocks/double_plants.cpp
   src/server/blocks/crops.cpp
   src/server/blocks/attached.cpp
@@ -303,6 +304,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_monsters.cpp
   src/server/mobs/mob_mites.cpp
   src/server/mobs/reinforcements.cpp
+  src/server/mobs/shearing.cpp
   src/server/mobs/mob_shulker.cpp
   src/server/mobs/mob_sniffer.cpp
   src/server/mobs/mob_snow_golem.cpp

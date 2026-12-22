@@ -191,7 +191,7 @@ bool Game::meal_sea_pickle(BlockState state, const BlockInfo& info, BlockPos pos
 // steps from it, given up at a wall - at seagrass; in a biome that makes corals of bone meal (the warm ocean), a
 // coral fan on the wall that was clicked the first time, and one time in four something of #underwater_bonemeals
 // afterwards. Where the thing can stand and the place is such water, it is set; where seagrass stands already,
-// it grows tall one time in ten.
+// it grows tall one time in ten. (`face`: that was clicked - world::kDown for none, a dispenser's: no fan is set for either.)
 bool Game::grow_water_plant(BlockPos pos, u32 face) {
     const BlockState at = state_for_client(pos);
     if (!water_block(at) || !full_water(at)) return false;

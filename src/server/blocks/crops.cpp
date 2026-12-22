@@ -224,58 +224,60 @@ void Game::tick_stem(BlockState state, BlockPos pos) {
     set_block(pos, static_cast<BlockState>(info.alt[1] + (dir - world::kNorth)));  // `facing`: north, south, west, east
 }
 
-// BoneMealItem.useOn -> growCrop: what the block that was clicked makes of it - if it takes bone meal now
-// (isValidBonemealTarget) it is used up, whether it helped or not (isBonemealSuccess: of these, always),
-// and seen and heard to (level event 1505). A crop is two to five stages older (CropBlock.growCrops; a
-// beetroot a third of that, the torchflower's one); a stem too, and grown it has a random tick of its own
-// at once (StemBlock.performBonemeal).
-Game::Used Game::use_bone_meal(u32, const sb::UseItemOn& u) {
-    const BlockPos pos = u.pos;
+// BoneMealItem.growCrop: what the block at `pos` makes of bone meal - if it takes any now (isValidBonemealTarget) one is used
+// up, whether it helped or not (isBonemealSuccess: of these, always). A crop is two to five stages older (CropBlock.growCrops;
+// a beetroot a third of that, the torchflower's one); a stem too, and grown it has a random tick of its own at once
+// (StemBlock.performBonemeal). False: it takes none.
+bool Game::grow_crop(BlockPos pos) {
     const BlockState state = state_for_client(pos);
     const BlockInfo& info = world::block_info_of(state);
     const u32 age = state - info.first_state;
     switch (info.kind) {
         case block_kind::kCrop: {
             const u32 top = info.alt[1] & 0xFFu;
-            if (age >= top) return Used::kPass;
+            if (age >= top) return false;
             u32 by = 1;
             if (!(info.alt[1] & 0x400)) by = random_int(4) + 2;  // Mth.nextInt(level.getRandom(), 2, 5)
             if (info.alt[1] & 0x200) by /= 3;
             const u32 to = std::min(top, age + by);
             set_block(pos, to < info.state_count ? static_cast<BlockState>(info.first_state + to) : info.alt[2], kUpdateClients);
-            break;
+            return true;
         }
         case block_kind::kStem: {
-            if (age == 7) return Used::kPass;
+            if (age == 7) return false;
             const u32 to = std::min<u32>(7, age + random_int(4) + 2);
             const BlockState now = static_cast<BlockState>(info.first_state + to);
             set_block(pos, now, kUpdateClients);
             if (to == 7) tick_stem(now, pos);
-            break;
+            return true;
         }
         case block_kind::kPitcherCrop: {  // PitcherCropBlock: either half is clicked, the lower one grows an age (getLowerHalf)
             BlockPos lower = pos;
             if (!pitcher_lower(state, info)) lower.y -= 1;
             const BlockState there = state_for_client(lower);
-            if (!pitcher_lower(there, world::block_info_of(there)) || !grow_pitcher_crop(there, lower)) return Used::kPass;
-            break;
+            return pitcher_lower(there, world::block_info_of(there)) && grow_pitcher_crop(there, lower);
         }
         default:  // what grows by itself (server/blocks/growers.cpp) - or a BonemealableBlock that is not ported for it
-            if (meal_grower(state, info, pos)) break;
-            // ...and where the block takes none: growWaterPlant, on the whole face of it that was clicked - into
-            // the water there (server/blocks/water_plants.cpp). SUCCESS: its own client swung the arm already.
-            if (world::face_sturdy(state, u.direction)) {
-                const BlockPos beside{pos.x + world::kStepX[u.direction], pos.y + world::kStepY[u.direction],
-                                      pos.z + world::kStepZ[u.direction]};
-                if (grow_water_plant(beside, u.direction)) {
-                    level_event(1505, beside, 15);
-                    return Used::kSuccess;
-                }
-            }
-            return Used::kPass;
+            return meal_grower(state, info, pos);
     }
-    level_event(1505, pos, 15);  // LevelEvent.PARTICLES_AND_SOUND_PLANT_GROWTH
-    return Used::kSuccessServer;
+}
+
+// BoneMealItem.useOn: the block that was clicked grows - seen and heard to (level event 1505) - or, where it takes none,
+// growWaterPlant on the whole face of it that was clicked: into the water there (server/blocks/water_plants.cpp) - SUCCESS: its
+// own client swung the arm already.
+Game::Used Game::use_bone_meal(u32, const sb::UseItemOn& u) {
+    const BlockPos pos = u.pos;
+    const BlockState state = state_for_client(pos);
+    if (grow_crop(pos)) {
+        level_event(1505, pos, 15);  // LevelEvent.PARTICLES_AND_SOUND_PLANT_GROWTH
+        return Used::kSuccessServer;
+    }
+    if (!world::face_sturdy(state, u.direction)) return Used::kPass;
+    const BlockPos beside{pos.x + world::kStepX[u.direction], pos.y + world::kStepY[u.direction],
+                          pos.z + world::kStepZ[u.direction]};
+    if (!grow_water_plant(beside, u.direction)) return Used::kPass;
+    level_event(1505, beside, 15);
+    return Used::kSuccess;
 }
 
 }  // namespace server

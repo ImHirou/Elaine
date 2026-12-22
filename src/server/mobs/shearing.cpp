@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What a dispenser's shears take off whoever stands before it, and what is done to two mobs that have no mind here. Ports
+// of (26.3):
+//   ShearsDispenseItemBehavior.tryShearEntity   the first of those in the block that is `Shearable` and ready: a sheep, a
+//                                               mooshroom, a snow golem, a bogged - each shorn by its own function, in its
+//                                               class's file -, a copper golem and a sulfur cube, which are here
+//   CopperGolem.shear, readyForShearing         the flower off its antenna - by a hand too (mobInteract)
+//   SulfurCube.shear, readyForShearing, equipItem   the block it has swallowed out of it, and another into it - by a hand
+//                                               too (mobInteract), and by a dispenser: SulfurCubeBlockDispenseItemBehavior
+//
+// Both of the two stand and do nothing here. Of a copper golem's hand what it holds, its wax and its weather are left out
+// (CopperGolem.mobInteract: nothing keeps them); of a sulfur cube what the block in it makes of it (SulfurCubeArchetype: its
+// attributes, what hurts who touches it, whether it floats), that it is hurt by little while it has one, and its fuse - one
+// with TNT in it is lit by nothing, a dispenser's flint and steel included. A cube is of size one here (gen_attributes.py).
+//
+// What is NOT here: a leash that shears cut (Entity.shearOffAllLeashConnections, which a dispenser asks of each before
+// anything else: there is none).
+#include <algorithm>
+#include <iterator>
+
+#include "server/game.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_MOBS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+namespace entity_type = proto::gen::entity_type;
+namespace mobs = proto::gen::mobs;
+namespace eq = item::equip;
+namespace it = proto::gen::item;
+
+namespace {
+
+constexpr float kGuaranteedDrop = 2.0f;  // DropChances.PRESERVE_ITEM_DROP_CHANCE: Mob.setGuaranteedDrop
+constexpr u32 kAntenna = eq::kSaddle;    // CopperGolem.EQUIPMENT_SLOT_ANTENNA
+
+template <usize N>
+bool among(const unsigned short (&items)[N], const ItemStack& stack) {
+    return !stack.empty() && std::binary_search(std::begin(items), std::end(items), static_cast<u16>(stack.item()));
+}
+
+}  // namespace
+
+// Shearable.readyForShearing, of whoever is one. False: no such thing, or nothing to take off it.
+bool Game::shears_ready(u32 row) const {
+    switch (ents_.type[row]) {
+        case entity_type::kSheep: {  // "!isSheared() && !isBaby()"
+            const entity::Cold* c = ents_.cold(row);
+            return !(c && ((c->wool & 16) || is_small(row, *c)));
+        }
+        case entity_type::kMooshroom: {  // "!isBaby()"
+            const entity::Cold* c = ents_.cold(row);
+            return !(c && is_small(row, *c));
+        }
+        case entity_type::kSnowGolem:  // "hasPumpkin()"
+        case entity_type::kBogged:     // "!isSheared()"
+            return !ents_.monster(row, entity::cold::kSheared);
+        case entity_type::kCopperGolem: return among(proto::gen::kShearableFromCopperGolem, equipment(row, kAntenna));
+        case entity_type::kSulfurCube: return !equipment(row, eq::kBody).empty();  // "hasBodyItem()"
+        default: return false;
+    }
+}
+
+// ShearsDispenseItemBehavior.tryShearEntity: of those in the block the first that is alive and ready is shorn, and it is told of
+// where they stand. False: there is none.
+bool Game::shear_somebody(BlockPos at, const ItemStack& tool) {
+    std::vector<u32> there;
+    living_in_block(at, there);
+    for (const u32 slot : there) {
+        const u32 row = ents_.by_slot(slot);
+        if (row == kNone || dead_or_dying(row) || !shears_ready(row)) continue;
+        constexpr u32 kBlocks = cb::Sound::kSourceBlocks;
+        switch (ents_.type[row]) {
+            case entity_type::kSheep: shear_sheep(row, tool, kBlocks); break;
+            case entity_type::kMooshroom: shear_mooshroom(row, tool, kBlocks); break;
+            case entity_type::kSnowGolem: shear_snow_golem(row, tool, kBlocks); break;
+            case entity_type::kBogged: shear_bogged(row, tool, kBlocks); break;
+            case entity_type::kCopperGolem: shear_copper_golem(row, kBlocks); break;
+            default: shear_sulfur_cube(row); break;
+        }
+        game_event(events::kShear, at);
+        return true;
+    }
+    return false;
+}
+
+// CopperGolem.shear: heard, and the flower lies a block and a half over its feet ("spawnAtLocation(level, itemStack, 1.5f)").
+void Game::shear_copper_golem(u32 row, u32 source) {
+    entity_sound(ents_.slot[row], gen::sound::kEntityCopperGolemShear, source, 1.0f, 1.0f);
+    ItemStack flower = equipment(row, kAntenna);
+    const double x = ents_.x[row], y = ents_.y[row] + static_cast<double>(1.5f), z = ents_.z[row];
+    equip_in_world(row, kAntenna, {});
+    spawn_item(std::move(flower), x, y, z, 10);
+}
+
+// SulfurCube.shear: the block it holds lies on top of it (EntityAttachment.PASSENGER, of a type that names no place for one: its
+// height), and it is heard to let go of it. (Its pickupTimer - a hundred ticks in which it takes nothing up - is asked by its
+// mind, which it has none of here.)
+void Game::shear_sulfur_cube(u32 row) {
+    const u32 slot = ents_.slot[row];
+    ItemStack block = equipment(row, eq::kBody);
+    const double x = ents_.x[row], y = ents_.y[row] + static_cast<double>(size_of(row).height), z = ents_.z[row];
+    equip_in_world(row, eq::kBody, {});
+    spawn_item(std::move(block), x, y, z, 10);
+    if ((row = ents_.by_slot(slot)) != kNone) mob_play_sound(row, gen::sound::kEntitySulfurCubeEject, 1.0f, 1.0f);
+}
+
+// SulfurCube.equipItem: a grown one takes one of `stack` in - what was in it lies on top of it - unless it holds one of the same
+// item already. It is left whoever kills it (setItemSlotAndDropWhenKilled). False: it does not take it.
+bool Game::sulfur_cube_swallows(u32 row, const ItemStack& stack) {
+    const u32 slot = ents_.slot[row];
+    if (const entity::Cold* c = ents_.cold(row); c && is_small(row, *c)) return false;  // isBaby
+    if (ItemStack had = equipment(row, eq::kBody); !had.empty()) {
+        if (had.item() == stack.item()) return false;
+        spawn_item(std::move(had), ents_.x[row], ents_.y[row] + static_cast<double>(size_of(row).height), ents_.z[row], 10);
+        row = ents_.by_slot(slot);
+    }
+    equip_in_world(row, eq::kBody, stack.with_count(1));
+    ents_.make_cold(row).drop_chance[eq::kBody] = kGuaranteedDrop;
+    mob_play_sound(row, gen::sound::kEntitySulfurCubeAbsorb, 1.0f, 1.0f);
+    return true;
+}
+
+// SulfurCubeBlockDispenseItemBehavior.dispenseBlock: the first cube in the block that takes one of `stack`, which is one that
+// cubes swallow. False: none does.
+bool Game::feed_sulfur_cube(BlockPos at, const ItemStack& stack) {
+    std::vector<u32> there;
+    living_in_block(at, there);
+    for (const u32 slot : there) {
+        const u32 row = ents_.by_slot(slot);
+        if (row != kNone && ents_.type[row] == entity_type::kSulfurCube && sulfur_cube_swallows(row, stack)) return true;
+    }
+    return false;
+}
+
+// Mob.mobInteract of a mob without a mind: the shears that take a copper golem's flower and a sulfur cube's block, and the block
+// that a cube is given. kPass: there is nothing of it here.
+Game::Used Game::mindless_interact(u32 pi, u32 row, u32 hand) {
+    const Player& p = players_[pi];
+    const ItemStack held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];  // (a copy: it changes)
+    const u32 type = ents_.type[row], slot = ents_.slot[row];
+    if (held.empty() || (type != entity_type::kCopperGolem && type != entity_type::kSulfurCube)) return Used::kPass;
+    if (held.item() == it::kShears && shears_ready(row)) {
+        if (type == entity_type::kCopperGolem)
+            shear_copper_golem(row, cb::Sound::kSourcePlayers);
+        else
+            shear_sulfur_cube(row);
+        mob_sheared(slot, pi);
+        hurt_and_break(pi, hand, 1);
+        return Used::kSuccess;
+    }
+    // SulfurCube.mobInteract: "boolean itWorked = equipItem(heldItem)" - of a grown one; a young one is asked for food alone.
+    if (type != entity_type::kSulfurCube || !among(proto::gen::kSulfurCubeSwallowable, held)) return Used::kPass;
+    if (const entity::Cold* c = ents_.cold(row); c && is_small(row, *c)) return Used::kPass;
+    if (!may_use(pi, held)) return Used::kFail;  // (what the stack says is kept with the cube)
+    if (!sulfur_cube_swallows(row, held)) return Used::kPass;
+    consume(pi, hand);
+    if ((row = ents_.by_slot(slot)) != kNone) game_event_of(events::kEntityInteract, row);
+    return Used::kSuccessServer;
+}
+
+}  // namespace server

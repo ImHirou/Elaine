@@ -600,9 +600,9 @@ bool Game::spider_climbs(u32 row, bool climbing) {
 // Bogged.shear: "level.playSound(null, this, SoundEvents.BOGGED_SHEAR, soundSource, 1.0f, 1.0f)", what the table of
 // a shorn bogged gives - two mushrooms - each where the top of it is ("spawnAtLocation(level, drop, getBbHeight())":
 // a stack as it comes, a tick's hop, ten ticks before it may be picked up), and it is shorn - shown.
-void Game::shear_bogged(u32 row, const ItemStack& tool) {
+void Game::shear_bogged(u32 row, const ItemStack& tool, u32 source) {
     const u32 slot = ents_.slot[row];
-    entity_sound(slot, gen::sound::kEntityBoggedShear, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    entity_sound(slot, gen::sound::kEntityBoggedShear, source, 1.0f, 1.0f);
     loot::Drop drops[loot::kMaxDrops];
     const u32 n = mob_loot(row, gen::loot::kShearBogged, &tool, drops);
     if ((row = ents_.by_slot(slot)) == kNone) return;

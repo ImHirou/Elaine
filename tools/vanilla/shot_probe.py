@@ -475,6 +475,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     dispense("a splash potion of healing", 'splash_potion["minecraft:potion_contents":{potion:"minecraft:healing"}]')
     dispense("a lingering one of poison", 'lingering_potion["minecraft:potion_contents":{potion:"minecraft:poison"}]')
     dispense("a bottle o' enchanting", "experience_bottle")
+    dispense("a fire charge", "fire_charge")
     step("nothing of them is left", lambda: (lock.console("kill @e[type=area_effect_cloud]"), lock.console("kill @e[type=experience_orb]")))
 
     def at_block(name: str, item: str, front: str, count: int = 1) -> None:
@@ -497,6 +498,22 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     at_block("...at nothing: dropped, and it is a failure", "glass_bottle", "air")
     at_block("...at a hive that is full, two of them", "glass_bottle", "beehive[honey_level=5]", 2)
     at_block("...at one that is not", "glass_bottle", "beehive[honey_level=4]")
+    # ---- what is used on a block (server/redstone/dispense_items.cpp), with what it wants before it and without
+    for bucket in ("water", "lava", "powder_snow"):
+        for front in ("air", "oak_slab", "short_grass", "stone", "barrier"):
+            at_block(f"a bucket of {bucket} at {front}", f"{bucket}_bucket", front)
+    at_block("honeycomb on copper, two of it", "honeycomb", "weathered_cut_copper_stairs[facing=east]", 2)
+    at_block("...on copper that is waxed", "honeycomb", "waxed_copper_block")
+    at_block("...on stone: dropped", "honeycomb", "stone")
+    at_block("glowstone into an anchor", "glowstone", "respawn_anchor[charges=1]")
+    at_block("...into one that is full: a failure", "glowstone", "respawn_anchor[charges=4]")
+    at_block("...at stone: dropped", "glowstone", "stone")
+    at_block("bone meal on a sweet berry bush", "bone_meal", "sweet_berry_bush[age=1]")
+    at_block("...on one that is grown: a failure", "bone_meal", "sweet_berry_bush[age=3]")
+    at_block("...at nothing: a failure", "bone_meal", "air")
+    at_block("...into water", "bone_meal", "water")
+    at_block("shears at a hive that is full", "shears", "beehive[honey_level=5]")
+    at_block("...at one that is not: a failure", "shears", "beehive[honey_level=4]")
     step("what was before it is taken away", lambda: (lock.console(f"setblock {block(0, 0, 3)} minecraft:air"),
                                                       lock.console("kill @e[type=item]")))
     step("the dispenser is taken away", lambda: (lock.console(f"setblock {block(1, 0, 2)} minecraft:air"),

@@ -652,11 +652,12 @@ bool Game::can_age_up(u32 row) const {
     return c && c->age < 0 && !(c->bits & entity::cold::kAgeLocked) && can_be_baby(ents_.type[row]);
 }
 
+// (`source`: whose sound it is - a hand's shears are the PLAYERS', a dispenser's the BLOCKS'.)
 // Sheep.shear: it is heard, what the table of a shorn sheep gives - one to three of its wool - lies about it,
 // each thrown a little its own way, and it is shorn.
-void Game::shear_sheep(u32 row, const ItemStack& tool) {
+void Game::shear_sheep(u32 row, const ItemStack& tool, u32 source) {
     const u32 slot = ents_.slot[row];
-    entity_sound(slot, gen::sound::kEntitySheepShear, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    entity_sound(slot, gen::sound::kEntitySheepShear, source, 1.0f, 1.0f);
     loot::Drop drops[loot::kMaxDrops];
     const u32 n = mob_loot(row, gen::loot::kShearSheep, &tool, drops);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
@@ -680,10 +681,10 @@ void Game::shear_sheep(u32 row, const ItemStack& tool) {
 
 // MushroomCow.shear: it is heard, and is a cow from here on (Mob.convertTo) - with a puff where it stood and
 // five of its mushrooms at its head.
-void Game::shear_mooshroom(u32 row, const ItemStack& tool) {
+void Game::shear_mooshroom(u32 row, const ItemStack& tool, u32 source) {
     const u32 slot = ents_.slot[row];
     // (Told now, to whoever sees it: when the tick's sounds go out there is no mooshroom any more.)
-    entity_sound_now(row, gen::sound::kEntityMooshroomShear, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    entity_sound_now(row, gen::sound::kEntityMooshroomShear, source, 1.0f, 1.0f);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const PoseSize size = size_of(row);
     loot::Drop drops[loot::kMaxDrops];
@@ -703,7 +704,7 @@ void Game::shear_mooshroom(u32 row, const ItemStack& tool) {
 Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     if (UNLIKELY(ents_.type[row] == entity_type::kZombieVillager)) return zombie_villager_interact(pi, row, hand);  // (no mind)
     const mobs::Mob* mob_ptr = mob_of(ents_.type[row]);
-    if (!mob_ptr) return Used::kPass;
+    if (!mob_ptr) return mindless_interact(pi, row, hand);  // (server/mobs/shearing.cpp)
     const mobs::Mob& mob = *mob_ptr;
     Player& p = players_[pi];
     const ItemStack held =

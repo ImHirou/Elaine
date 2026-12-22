@@ -12,7 +12,8 @@
 // What hatches is heard (EntityType.spawn: "mob.playAmbientSound()") - of a type that has a mind here.
 //
 // Not here: the sound of a mob
-// of a type that has no mind (nothing here knows its getAmbientSound); a dispenser's egg. An egg on a
+// of a type that has no mind (nothing here knows its getAmbientSound: but of who goes into a bucket). A dispenser's egg is
+// server/redstone/dispense_items.cpp's, and hatches here (Game::hatch). An egg on a
 // spawner is server/blocks/spawners.cpp's, on a trial spawner trial_spawners.cpp's, an egg on a mob of its own kind
 // server/mobs/interact.cpp's (SpawnEggItem.spawnOffspringFromSpawnEgg: EntityType.create, so no sound).
 #include <cmath>
@@ -95,45 +96,57 @@ Game::Used Game::use_spawn_egg(u32 pi, const ItemStack& held) {
     return hatch_egg(pi, held, egg, {hit.x, hit.y, hit.z}, false, false);
 }
 
-// SpawnEggItem.spawnMob -> EntityType.spawn / create.
+// EntityType.create, "tryMoveDown": how high what is made in the block `at` stands. Set at its middle, one block up, it comes
+// down on what that block (and, moved up, the one under it) holds. (EntityType.getYOffset, "level.getCollisions(null, aabb)": who
+// is a wall in those cells holds it up as a block does.)
+double Game::place_to_hatch(u32 type, BlockPos at, bool moved_up) {
+    const entity_type::Info& info = entity_type::kInfo[type];
+    const double x = static_cast<double>(at.x) + 0.5, z = static_cast<double>(at.z) + 0.5;
+    const world::Aabb box = world::entity_box(x, static_cast<double>(at.y + 1), z, info.width, info.height);
+    const world::Aabb cells{
+        {static_cast<double>(at.x), static_cast<double>(at.y - (moved_up ? 1 : 0)), static_cast<double>(at.z)},
+        {static_cast<double>(at.x + 1), static_cast<double>(at.y + 1), static_cast<double>(at.z + 1)}};
+    std::vector<world::Aabb>& walls = phys_scratch_.walls;
+    walls.clear();
+    walls_in(cells, kNone, &walls);
+    return static_cast<double>(at.y) + world::spawn_offset(world_, at.x, at.y, at.z, moved_up, box, phys_scratch_.collide, walls);
+}
+
+// SpawnEggItem.spawnMob, of an egg in a hand.
 Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, BlockPos at, bool try_move_down, bool moved_up) {
     if (!may_use(pi, held)) return Used::kPass;  // (a name, its data, what its tag says: all of it becomes the mob's)
+    if (hatch(pi, held, egg, at, try_move_down, moved_up) == kNone) return Used::kPass;
+    game_event(events::kEntityPlace, at, pi);
+    // (ItemStack.consume is the caller's: a creative player keeps the egg.)
+    return Used::kSuccess;
+}
+
+// EntityType.spawn / create: what the egg makes, in the block `at`; its slot, kNone where nothing was made. `pi`: whose egg it is
+// - kNone: nobody's, a dispenser's.
+u32 Game::hatch(u32 pi, const ItemStack& held, const EggType& egg, BlockPos at, bool try_move_down, bool moved_up) {
     const u32 type = egg.type;
     const std::span<const u8> rest = egg.rest;
-    // EntityType.create: set at the block's middle, one block up, it comes down on what that
-    // block (and, moved up, the one under it) holds - if it is to come down at all; it looks a
-    // way drawn at random.
+    const char* const whose = pi == kNone ? "a dispenser" : players_[pi].name.c_str();
+    // EntityType.create: in the block's middle, on what it holds if it is to come down at all; it looks a way drawn at random.
     const entity_type::Info& info = entity_type::kInfo[type];
-    double x = static_cast<double>(at.x) + 0.5, z = static_cast<double>(at.z) + 0.5;
-    double y = static_cast<double>(at.y);
-    if (try_move_down) {
-        const world::Aabb box = world::entity_box(x, static_cast<double>(at.y + 1), z, info.width, info.height);
-        // EntityType.getYOffset, "level.getCollisions(null, aabb)": who is a wall in those cells holds it up as a block does.
-        const world::Aabb cells{
-            {static_cast<double>(at.x), static_cast<double>(at.y - (moved_up ? 1 : 0)), static_cast<double>(at.z)},
-            {static_cast<double>(at.x + 1), static_cast<double>(at.y + 1), static_cast<double>(at.z + 1)}};
-        std::vector<world::Aabb>& walls = phys_scratch_.walls;
-        walls.clear();
-        walls_in(cells, kNone, &walls);
-        y = static_cast<double>(at.y) +
-            world::spawn_offset(world_, at.x, at.y, at.z, moved_up, box, phys_scratch_.collide, walls);
-    }
+    const double x = static_cast<double>(at.x) + 0.5, z = static_cast<double>(at.z) + 0.5;
+    const double y = try_move_down ? place_to_hatch(type, at, moved_up) : static_cast<double>(at.y);
     const float yaw = wrap_degrees(random_float() * 360.0f);
 
     // The egg's own tag (its type's id is no part of it). It counts for an operator only on the types vanilla keeps to them
     // (EntityType.onlyOpCanSetNbt).
     nbt::Doc egg_doc;
     nbt::Tag over;
-    if (!rest.empty() && (!info.op_only_data || players_[pi].level > 0) &&
+    if (!rest.empty() && (!info.op_only_data || (pi != kNone && players_[pi].level > 0)) &&
         egg_doc.parse(rest, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && egg_doc.root().type == nbt::kCompound)
         over = egg_doc.root();
     // Entity.load takes Pos from it too: the egg's tag may put what it makes elsewhere.
     double to[3] = {x, y, z};
     if (!place_in_tag(over, to)) {
-        LOG_DEBUG("%s: a spawn egg whose tag puts what it makes nowhere", players_[pi].name.c_str());
-        return Used::kPass;
+        LOG_DEBUG("%s: a spawn egg whose tag puts what it makes nowhere", whose);
+        return kNone;
     }
-    if (ents_.full()) return Used::kPass;
+    if (ents_.full()) return kNone;
     std::string why;
     u32 made = kNone;
     if (info.mob) {
@@ -163,21 +176,20 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
             w.end_compound();
         }
         nbt::Doc given_doc, merged_doc;
-        if (given_doc.parse({given.data, given.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
-            return Used::kPass;
+        if (given_doc.parse({given.data, given.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return kNone;
         nbt::Tag tag = given_doc.root();
         if (over) {
             nbt::Writer(merged).root(nbt::kCompound);
             nbt::merge(tag, over, merged);
             if (merged_doc.parse({merged.data, merged.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
-                return Used::kPass;
+                return kNone;
             tag = merged_doc.root();
         }
         made = summon(type, to[0], to[1], to[2], tag, why, yaw);
     }
     if (made == kNone) {
-        LOG_DEBUG("%s: a spawn egg of what this server cannot make: %s", players_[pi].name.c_str(), why.c_str());
-        return Used::kPass;
+        LOG_DEBUG("%s: a spawn egg of what this server cannot make: %s", whose, why.c_str());
+        return kNone;
     }
     // EntityType.spawn: "level.addFreshEntityWithPassengers(entity); if (entity instanceof Mob mob)
     // mob.playAmbientSound()" - what its class says, of a type that thinks here (of one that does not,
@@ -186,9 +198,7 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
     if (const ai::Mind* m = mind_of(made); m && ents_.by_slot(made) != kNone) play_ambient_sound(ents_.by_slot(made), *m);
     if (type == entity_type::kEnderDragon && ents_.by_slot(made) != kNone)  // (...and of a dragon, which has none)
         make_sound(ents_.by_slot(made), gen::sound::kEntityEnderDragonAmbient);
-    game_event(events::kEntityPlace, at, pi);
-    // (ItemStack.consume is the caller's: a creative player keeps the egg.)
-    return Used::kSuccess;
+    return made;
 }
 
 }  // namespace server

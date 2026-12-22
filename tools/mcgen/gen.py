@@ -2135,12 +2135,36 @@ namespace block_flag {
                 "// ProjectileDispenseBehavior of what flies here: the item, what it is shot as (server/redstone/dispensers.cpp),\n"
                 "// and its DispenseConfig - power and uncertainty; in id order.\n"
                 "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg, kShootSplashPotion, kShootLingeringPotion,\n"
-                "                       kShootExperienceBottle, kShootRocket, kShootWindCharge };\n"
+                "                       kShootExperienceBottle, kShootRocket, kShootWindCharge, kShootFireCharge };\n"
                 "struct Shot {\n    unsigned short item;\n    unsigned char what;\n    float power, uncertainty;\n};\n"
                 f"inline constexpr Shot kShots[{len(shots)}] = {{\n" +
                 "".join(f"    {{{i}, {what}, {cfloat32(power)}, {cfloat32(unc)}}},  // {name.split(':', 1)[1]}\n"
                         for i, what, power, unc, name in shots) +
-                "};\n}  // namespace dispenser\n\n}  // namespace proto::gen\n")
+                "};\n}  // namespace dispenser\n\n")
+    # What a sulfur cube swallows (SulfurCube.isSwallowableItem; DispenserBlock.getDefaultDispenseMethod), what shears take off a
+    # copper golem (CopperGolem.readyForShearing).
+    item_tags = flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item")
+    for const, tag, what in (("kSulfurCubeSwallowable", "sulfur_cube_swallowable", "SulfurCube.isSwallowableItem"),
+                             ("kShearableFromCopperGolem", "shearable_from_copper_golem", "CopperGolem.readyForShearing")):
+        if not item_tags.get(f"minecraft:{tag}"):
+            die(f"the item tag #{tag} is gone, or empty: {what} asked it - read it again")
+        ids = sorted(item_tags[f"minecraft:{tag}"])
+        info.append(f"// ItemTags.{tag.upper()} ({what}): item ids, sorted.\n"
+                    f"inline constexpr unsigned short {const}[{len(ids)}] = {{" + ", ".join(map(str, ids)) + "};\n")
+    # MobBucketItem: who is in it, what is poured out with it - water, or nothing - and how that sounds.
+    entity_type_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:entity_type"]["entries"].items()}
+    buckets = []
+    for name in sorted(item_ids, key=item_ids.get):
+        if gen_game.ported_item(game["items"][name]) != "kMobBucket":
+            continue
+        fields = game["items"][name]["fields"]
+        if set(fields) != {"content", "type", "emptySound"} or fields["content"] not in ("minecraft:water", "minecraft:empty"):
+            die(f"{name}: a MobBucketItem of {fields} - server/items/mob_buckets.cpp knows a mob, a sound, and water or nothing")
+        buckets.append(f"    {{{item_ids[name]}, {entity_type_ids[fields['type']]}, {sound_ids[fields['emptySound']]}, "
+                       f"{str(fields['content'] == 'minecraft:water').lower()}}},  // {name.split(':', 1)[1]}\n")
+    info.append("\nnamespace mob_bucket {  // MobBucketItem, in id order\nstruct Row {\n    unsigned short item, type, empty_sound;\n"
+                f"    bool water;  // BucketItem.content: water - or nothing\n}};\ninline constexpr Row kRows[{len(buckets)}] = {{\n" +
+                "".join(buckets) + "};\n}  // namespace mob_bucket\n\n}  // namespace proto::gen\n")
     files["block_info.hpp"] = "".join(info)
 
     t = [hdr, """
@@ -3427,8 +3451,19 @@ ENTITY_DATA_CLASSES = [
     ("ominous_item_spawner", "net.minecraft.world.entity.OminousItemSpawner", "entity"),
     # A creaking: whether it may move, whether it is after somebody, whether it falls to pieces, and where its heart is.
     ("creaking", "net.minecraft.world.entity.monster.creaking.Creaking", "mob"),
+    # Who goes into a bucket (Bucketable: server/items/mob_buckets.cpp), for what it looks like and that it was in one. (WaterAnimal,
+    # between Mob and a fish, and AbstractSchoolingFish define nothing: ENTITY_DATA_NONE.)
+    ("abstract_fish", "net.minecraft.world.entity.animal.fish.AbstractFish", "mob"),
+    ("pufferfish", "net.minecraft.world.entity.animal.fish.Pufferfish", "abstract_fish"),
+    ("salmon", "net.minecraft.world.entity.animal.fish.Salmon", "abstract_fish"),
+    ("tropical_fish", "net.minecraft.world.entity.animal.fish.TropicalFish", "abstract_fish"),
+    ("tadpole", "net.minecraft.world.entity.animal.frog.Tadpole", "abstract_fish"),
+    ("axolotl", "net.minecraft.world.entity.animal.axolotl.Axolotl", "ageable_mob"),
+    ("abstract_cube_mob", "net.minecraft.world.entity.monster.cubemob.AbstractCubeMob", "ageable_mob"),
+    ("sulfur_cube", "net.minecraft.world.entity.monster.cubemob.SulfurCube", "abstract_cube_mob"),
 ]
-ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
+ENTITY_DATA_NONE = ["net.minecraft.world.entity.animal.fish.WaterAnimal", "net.minecraft.world.entity.animal.fish.AbstractSchoolingFish",
+                    "net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
                     "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",
                     "net.minecraft.world.entity.animal.cow.AbstractCow", "net.minecraft.world.entity.monster.Monster",
                     "net.minecraft.world.entity.monster.skeleton.AbstractSkeleton",

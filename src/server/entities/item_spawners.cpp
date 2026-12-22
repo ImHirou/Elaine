@@ -26,12 +26,11 @@ namespace gp = proto::gen::physics;
 
 namespace {
 
-constexpr i64 kHeardBefore = 36;                      // TICKS_BEFORE_ABOUT_TO_SPAWN_SOUND
-constexpr u32 kEventSpawnItem = 3021;                 // LevelEvent.PARTICLES_TRIAL_SPAWNER_SPAWN_ITEM
-constexpr u32 kEventFireCharge = 1018;                // LevelEvent.SOUND_BLAZE_FIREBALL (FireChargeItem's overrideDispenseEvent)
-constexpr u32 kEventRocket = 1004;                    // LevelEvent.SOUND_FIREWORK_SHOOT (FireworkRocketItem's)
-constexpr u32 kEventWindCharge = 1051;                // LevelEvent.SOUND_WIND_CHARGE_SHOOT (WindChargeItem's)
-constexpr float kFireChargeUncertainty = 6.6666665f;  // ...and its uncertainty; its power is 1
+constexpr i64 kHeardBefore = 36;        // TICKS_BEFORE_ABOUT_TO_SPAWN_SOUND
+constexpr u32 kEventSpawnItem = 3021;   // LevelEvent.PARTICLES_TRIAL_SPAWNER_SPAWN_ITEM
+constexpr u32 kEventFireCharge = 1018;  // LevelEvent.SOUND_BLAZE_FIREBALL (FireChargeItem's overrideDispenseEvent)
+constexpr u32 kEventRocket = 1004;      // LevelEvent.SOUND_FIREWORK_SHOOT (FireworkRocketItem's)
+constexpr u32 kEventWindCharge = 1051;  // LevelEvent.SOUND_WIND_CHARGE_SHOOT (WindChargeItem's)
 
 }  // namespace
 
@@ -128,18 +127,11 @@ void Game::item_spawner_lets_go(u32 slot, BlockPos at) {
     const double from[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
     const double down[3] = {0.0, -1.0, 0.0};
     const Uuid its_own = ents_.uuid[row];
-    u32 shot;
-    if (stack.item() == gen::item::kFireCharge) {
-        // (FireChargeItem.asProjectile draws a way for it, and Projectile.shoot another in its place, which is the one it goes.
-        // No dispenser shoots one here yet, so it is not in the table shoot_stack reads.)
-        level_event(kEventFireCharge, at, 0);
-        shot = shoot_towards(entity_type::kSmallFireball, from, down, stack, 1.0f, kFireChargeUncertainty);
-    } else {
-        // DispenseConfig.overrideDispenseEvent
-        if (stack.item() == gen::item::kFireworkRocket) level_event(kEventRocket, at, 0);
-        if (stack.item() == gen::item::kWindCharge) level_event(kEventWindCharge, at, 0);
-        shot = shoot_stack(from, down, stack, kPickupDisallowed);
-    }
+    // DispenseConfig.overrideDispenseEvent
+    if (stack.item() == gen::item::kFireCharge) level_event(kEventFireCharge, at, 0);
+    if (stack.item() == gen::item::kFireworkRocket) level_event(kEventRocket, at, 0);
+    if (stack.item() == gen::item::kWindCharge) level_event(kEventWindCharge, at, 0);
+    const u32 shot = shoot_stack(from, down, stack, kPickupDisallowed);
     u32 made = shot;
     if (shot == kNone) {  // "new ItemEntity(level, getX(), getY(), getZ(), item)": whoever stands there has it at once
         const double vx = random_double() * 0.2 - 0.1, vz = random_double() * 0.2 - 0.1;
