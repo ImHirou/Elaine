@@ -11,7 +11,8 @@ server for the tag of every stack it hands it. The same `to` is what a click's h
 made of (`item::value_hash`: HashOps), and a tag says less than a Codec: a byte the Codec writes as a byte
 (not a boolean) is written with `put_real_byte`, a tag that is passed on as it is with `passed_on`, a list
 of things of different kinds with `put_tags` - and the component gets a case in `inventory_probe.py`'s part
-`hashed` (`compare.py inventory_probe -k hashed`), where a vanilla server says whether the hash is its own. An item class whose use the server implements (beyond
+`hashed` (`compare.py inventory_probe -k hashed`), where a vanilla server says whether the hash is its own. A value that is read again after its
+codec has written it is read as `item::Known` (`check_value`), or what lies deep in it is read twice at every level. An item class whose use the server implements (beyond
 placing a block) is entered in `PORTED_ITEMS` (gen_game.py) with every hook it overrides, as a block class
 is in `PORTED_BLOCKS`; `ItemInfo::kind` says which it is (`item_kind::kSpawnEgg`), and its `useOn` is a
 case where `Game::on_use_item_on` asks the item, its `use` one in `Game::on_use_item`. An item that acts by its
@@ -19,3 +20,7 @@ case where `Game::on_use_item_on` asks the item, its `use` one in `Game::on_use_
 transformer is entered in `PORTED_TRANSFORMERS` (gen_game.py) when every transform of its file is one the
 generator has a table for - it stops at the first that is not - or in `UNPORTED_TRANSFORMERS` with what it
 would take; `world::block_transform` reads the table, `Game::transform_block` runs it.
+
+A use that copies what a stack holds into something that keeps it - a block entity, a mob - asks `Game::may_use`
+before it does, and does nothing where that says no: a stack may be a megabyte, and a click is twenty bytes
+(architecture.md, "A heavy stack").
