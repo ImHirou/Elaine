@@ -273,16 +273,18 @@ void Game::pop_resource_from_face(BlockPos pos, u32 face, ItemStack stack) {
 
 // ServerLevel.levelEvent(source, type, pos, data): to everyone within 64 blocks - but for the
 // player that caused it (`except`), whose client has shown it already.
-void Game::level_event(u32 type, BlockPos pos, i32 data, u32 except) {
-    if (UNLIKELY(!may_be_loud())) return;
+u32 Game::tell_level_event(u32 type, BlockPos pos, i32 data, u32 except) {
+    if (UNLIKELY(!may_be_loud())) return 0;
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, cb::LevelEvent{type, pos.x, pos.y, pos.z, data, false});
     const u32 n = static_cast<u32>(players_.size());
+    u32 told = 0;
     for (u32 i = 0; i < n; ++i) {
         const double dx = pos.x - ents_.x[i], dy = pos.y - ents_.y[i], dz = pos.z - ents_.z[i];
         if (i != except && dx * dx + dy * dy + dz * dz < kLevelEventRange * kLevelEventRange)
-            out(i).append(scratch_.data, scratch_.len);
+            out(i).append(scratch_.data, scratch_.len), ++told;
     }
+    return told;
 }
 
 // ---------------------------------------------------------------------------- the neighbours are told

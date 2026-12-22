@@ -25,7 +25,7 @@
 //   * the look of an owner who is in another dimension: vanilla finds that one in any level, and what its arrow hits goes the
 //     way it looks there; here a game reads its own alone, and the charge goes on as it went - and is that one's all the same
 //     (shot_redirects);
-//   * the game events, the statistic of a charge thrown, and what a client makes of a charge by itself;
+//   * the statistic of a charge thrown, and what a client makes of a charge by itself;
 //   * two game rules are as they are made: mob_griefing, by which a breeze's burst leaves the blocks alone
 //     (ServerExplosion.canTriggerBlocks) and a fireball breaks and burns none, and mob_explosion_drop_decay, which lets one in
 //     `radius` of a block's drops be - and drops do not decay by any blast here (nor by a creeper's:

@@ -66,31 +66,44 @@ Whoever may be warned is warned with everybody within sixteen blocks, by the cou
 too).
 
 **No warden comes yet.** Without a mind (`mob-ai.md`) it would stand where it came up for good, be saved with its chunk, keep every
-shrieker within twenty-four blocks silent, and be killed at no risk. So `Game::summon_warden`, the one place that makes one, says that
-there is no room - and what a player gets of the fourth warning is what vanilla gives where there is none: `WARDEN_LISTENING_ANGRY`,
-and darkness. When the warden has a mind: set `Game::kWardenThinks`, and add what `Warden.finalizeSpawn` does of `TRIGGERED` where
+shrieker within twenty-four blocks silent, and be killed at no risk. `Game::summon_warden`, the one place that makes one, goes through
+vanilla's twenty tries (`SpawnUtil.trySpawnMob`) all the same, for they are heard: vanilla makes a warden at each floor it finds, which
+plays `WARDEN_AGITATED` eighty blocks about (`Warden.finalizeSpawn`), and asks only then whether there is room for it. So
+
+- a floor without room is that voice, a try at a time, as in vanilla;
+- room for one ends the tries and is **silent** here - the voice there is of one that comes up, and nothing does;
+- then, as where vanilla found room nowhere: `WARDEN_LISTENING_ANGRY`, and darkness.
+
+When the warden has a mind: set `Game::kWardenThinks`, and add what else `Warden.finalizeSpawn` does of `TRIGGERED` where
 `summon_warden` says so.
 
 ## Held to vanilla by
 
 - `compare.py block_probe -k sculk`: `sculk_sensors` (phases tick by tick, wool, range, two in a tick, water, what stands on
   one, amethyst, the calibrated one's inputs), `sculk_events` (what each of some forty things done beside a sensor tells),
-  `sculk_shriekers` (four warnings - the fourth on a floor of slabs, where vanilla's warden has no room either), and `sculk` (the
-  catalyst).
+  `sculk_shriekers` (four warnings - the fourth where a warden finds no floor, and again where every floor has no room, for vanilla's
+  finds none either), and `sculk` (the catalyst).
   Its steps with `heard=True` take each tick with a loop of a standing game behind it: what a block entity changed is shown a
   loop later. Whom a *player's own* tick makes heard (a step in the water, a bite) is counted in loops, not in ticks: keep the
   bots out of it, or let it be over within a step's action. A stack of more than an item allows is refused to a bot, and a step
   that has nothing in its hand compares nothing: look with `-v` that the event is there on both sides.
   **Posted here and seen by no step**: `STEP` and `SWIM` (whose sounds `mob_probe -k steps` compares: the same place in the code),
-  `BLOCK_DETACH`, `ELYTRA_GLIDE`, and `ENTITY_ACTION` and `TELEPORT` (what does those two draws when, or where to).
+  `BLOCK_DETACH`, `ELYTRA_GLIDE`, and `ENTITY_ACTION` and `TELEPORT` (what does those two draws when, or where to). Nor what a creaking
+  and its heart post, whose turns are drawn too, nor an eye of ender (it flies only where there is a stronghold): those are held by
+  scenarios alone, `-k creaking_and_its_heart` and `-k eye_of_ender_shows`.
+  Where a step summons something, `summon` puts it in the middle of a block; a coordinate written `f"{x}.5"` is a block off below nought.
 - **How to see events**: the debug subscription `game_events`. An operator who asks for it (`mc.debug_subscription_request("kGameEvents")`)
   is told of every event that somebody was near enough to hear, by either server: put a sensor down, do the thing, and diff
   (a step with `heard=True`). New events are compared that way before they are called done.
-- `tests/integration/run.py -k sculk`, `-k calibrated`, `-k listens`, `-k sneaks`; `unit_tests` `Listeners.*`, `GameEvents.*`, `Steps.*`.
+- `tests/integration/run.py -k sculk`, `-k calibrated`, `-k listens`, `-k sneaks`, `-k told_of`, `-k told_to`, `-k warden`; `unit_tests`
+  `Listeners.*`, `GameEvents.*`, `Steps.*`.
 
 ## Where this differs from vanilla
 
 - No warden comes (above). Beyond what a tick may cost (above) fewer hear, or later.
+- `kMostAsked` is one purse for a dimension, not one for a place: when a field of sensors has emptied it, whatever happens in the rest of
+  that tick is heard by nobody in the whole dimension - a player far off sees a sensor that stays still for a step, a shrieker that does
+  not answer it, a catalyst that does not bloom for a death. The next tick has a full one; what was missed is not made up for.
 - `/warden_spawn_tracker` is not here (`/data get entity @s warden_spawn_tracker` is), nor the advancement of who sneaks by a
   sensor, nor the debug subscription `game_event_listeners`.
 - A chunk that is unloaded stops its jukebox without the event.
@@ -110,22 +123,22 @@ By event; the methods are `gen_events.POSTS`'s.
 | `block_destroy` | mobs/mob_enderman.cpp; blocks/block_updates.cpp; blocks/mining.cpp; blocks/falling.cpp; blocks/block_entities.cpp; blocks/ice.cpp; blocks/attached.cpp; blocks/eggs.cpp; redstone/pistons.cpp | - |
 | `block_detach` | redstone/detectors.cpp | - |
 | `block_open` | blocks/openables.cpp | - |
-| `block_place` | blocks/golems.cpp; redstone/dispensers.cpp; mobs/behaviors_water.cpp; mobs/mob_snow_golem.cpp; mobs/mob_enderman.cpp; blocks/block_actions.cpp, blocks/shulker_boxes.cpp; blocks/candles.cpp; blocks/eggs.cpp | it has no mind here (HarvestFarmland.tick, Turtle$TurtleLayEggGoal.tick, CreakingHeartBlockEntity) |
+| `block_place` | blocks/golems.cpp; blocks/creaking_hearts.cpp; redstone/dispensers.cpp; mobs/behaviors_water.cpp; mobs/mob_snow_golem.cpp; mobs/mob_enderman.cpp; blocks/block_actions.cpp, blocks/shulker_boxes.cpp; blocks/candles.cpp; blocks/eggs.cpp | it has no mind here (HarvestFarmland.tick, Turtle$TurtleLayEggGoal.tick) |
 | `bounce` | entities/steps.cpp | - |
 | `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp | no boat, no minecart (AbstractChestBoat.stopOpen, MinecartChest.stopOpen) |
 | `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp | no boat, no minecart (AbstractChestBoat.interact, AbstractChestBoat.openCustomInventoryScreen, MinecartChest.interact) |
 | `drink` | items/eating.cpp | it has no mind here (Witch.aiStep) |
 | `eat` | mobs/mob_animals.cpp; mobs/mob_camel.cpp; items/eating.cpp; blocks/block_entities.cpp | it has no mind here (AbstractHorse.handleEating, Panda.handleEating) |
 | `elytra_glide` | entities/damage.cpp | - |
-| `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_sniffer.cpp | no leash is here (Entity.interact); nothing rides (Camel.handleStartJump, AbstractNautilus.handleStartJump); it has no mind here (Turtle.aiStep, Wolf.tick, Ravager.roar, Creaking.hurtServer, Creaking.aiStep, Creaking.activate, Creaking.deactivate) |
+| `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_sniffer.cpp | no leash is here (Entity.interact); nothing rides (Camel.handleStartJump, AbstractNautilus.handleStartJump); it has no mind here (Turtle.aiStep, Wolf.tick, Ravager.roar) |
 | `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp | no boat, no minecart (VehicleEntity.hurtServer) |
 | `entity_die` | entities/damage.cpp; end/dragon.cpp; end/crystals.cpp | nothing hangs on a block here (BlockAttachedEntity.kill) |
 | `entity_dismount` | - | nothing rides (Entity.removeVehicle) |
 | `entity_interact` | mobs/interact.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp | no leash is here (Entity.interact); it has no mind here (SulfurCube.mobInteract) |
 | `entity_mount` | - | nothing rides (Entity.startRiding) |
-| `entity_place` | redstone/dispensers.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; end/crystals.cpp | a dispenser does nothing with a spawn egg (SpawnEggItemBehavior.execute); no trial spawner works here (OminousItemSpawner.spawnItem, TrialSpawner.spawnMob); it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting, CreakingHeartBlockEntity.spawnProtector); its item does nothing here (ArmorStandItem.useOn, CushionItem.useOn, MobBucketItem.checkExtraContent); no boat, no minecart (BoatItem.use, MinecartItem.useOn); nothing hangs on a block here (HangingEntityItem.useOn) |
+| `entity_place` | redstone/dispensers.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp | a dispenser does nothing with a spawn egg (SpawnEggItemBehavior.execute); it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting); its item does nothing here (ArmorStandItem.useOn, CushionItem.useOn, MobBucketItem.checkExtraContent); no boat, no minecart (BoatItem.use, MinecartItem.useOn); nothing hangs on a block here (HangingEntityItem.useOn) |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
-| `explode` | entities/explosion.cpp | no firework flies (FireworkRocketEntity.explode) |
+| `explode` | entities/explosion.cpp; entities/fireworks.cpp | - |
 | `flap` | entities/steps.cpp: a chicken's; end/dragon.cpp | what flaps by the count of its ticks (an allay, a bat, a bee, a phantom, a vex), a parrot: none has a mind here |
 | `fluid_pickup` | blocks/cauldrons.cpp; redstone/dispensers.cpp; items/buckets.cpp; items/bottles.cpp; blocks/hives.cpp | - |
 | `fluid_place` | blocks/cauldrons.cpp; items/buckets.cpp; items/bottles.cpp | a dispenser does nothing with a full bucket (SolidBucketItem.emptyContents) |
@@ -135,11 +148,11 @@ By event; the methods are `gen_events.POSTS`'s.
 | `item_interact_start` | items/eating.cpp | - |
 | `jukebox_play` | blocks/jukeboxes.cpp | - |
 | `jukebox_stop_play` | blocks/jukeboxes.cpp (but not of one whose chunk is unloaded) | - |
-| `lightning_strike` | - | no lightning is here (LightningBolt.tick) |
+| `lightning_strike` | lightning.cpp | - |
 | `note_block_play` | redstone/detectors.cpp | - |
 | `prime_fuse` | mobs/mob_monsters.cpp; entities/explosion.cpp | it has no mind here (SulfurCube.primeTime) |
 | `projectile_land` | entities/projectiles.cpp | - |
-| `projectile_shoot` | entities/projectiles.cpp | its item does nothing here (EnderEyeItem.use) |
+| `projectile_shoot` | entities/projectiles.cpp; entities/ender_eyes.cpp | - |
 | `resonate_1 .. 15` | blocks/sculk_sensors.cpp | - |
 | `sculk_sensor_tendrils_clicking` | blocks/sculk_sensors.cpp | - |
 | `shear` | mobs/mob_animals.cpp; blocks/hives.cpp; blocks/block_entities.cpp; blocks/mining.cpp | a dispenser does nothing with shears (ShearsDispenseItemBehavior.tryShearBeehive, ShearsDispenseItemBehavior.tryShearEntity); no leash is here (Entity.dropAllLeashConnections); shears take nothing off what a mob wears here (Mob.shearItem); it has no mind here (CopperGolem.mobInteract, SulfurCube.mobInteract) |

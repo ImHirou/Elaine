@@ -16,7 +16,7 @@
 // Whoever is within forty blocks is in the dark for thirteen seconds.
 //
 // What is NOT here:
-//   * the warden, which has no mind: none is made, as where there is no room for one (summon_warden, the one place);
+//   * the warden, which has no mind: none is made (summon_warden, the one place);
 //   * a player who is ridden to it (tryGetPlayer: getControllingPassenger): nobody rides here;
 //   * `/warden_spawn_tracker`: a developer's command, which no vanilla server registers.
 #include <cmath>
@@ -118,7 +118,7 @@ void Game::try_shriek(BlockPos pos, u32 pi) {
     }
     set_block(pos, with_shrieking(state, true), kUpdateClients);
     schedule_tick(pos, state, kShriekingTicks);
-    if (ears_may_tell(pos)) level_event(kLevelEventShriek, pos, 0);
+    if (ears_may_tell()) ears_told_ += tell_level_event(kLevelEventShriek, pos, 0);
     game_event(events::kShriek, pos, pi);
 }
 
@@ -167,17 +167,22 @@ void Game::apply_darkness_around(double x, double y, double z, double radius) {
 
 // trySummonWarden: SpawnUtil.trySpawnMob(WARDEN, TRIGGERED, level, pos, 20, 5, 6, ON_TOP_OF_COLLIDER, false).
 //
+// Twenty tries, each at a floor somewhere about. Vanilla makes a warden at each it finds, and asks only then whether there is
+// room for it: EntityType.create turns it, and Warden.finalizeSpawn plays "WARDEN_AGITATED, 5.0f, 1.0f" as of one that comes up
+// (TRIGGERED) - so each floor without room is a voice, eighty blocks about, and nobody.
+//
 // THE ONE PLACE THAT MAKES A WARDEN - and it makes none yet: without a mind (docs/conventions/mob-ai.md) one would stand where it
 // came up for good, never dig itself in again, be saved with its chunk, keep every shrieker about it silent (try_warn) and be
-// killed at no risk. So there is never room for one, which is vanilla's own way too where there is none: the fourth warning is
-// answered by its voice and by darkness. Whoever gives it a mind sets kWardenThinks (game.hpp), and gives it here what
-// Warden.finalizeSpawn does of TRIGGERED: the pose EMERGING, the memories IS_EMERGING and DIG_COOLDOWN. What follows is
-// trySpawnMob but for "level.getWorldBorder().isWithinBounds(searchPos)": there is no border here, and nothing stands beyond the
-// blocks there are.
+// killed at no risk. So where vanilla has room for one, that is the end of it here, as if there had been none: without the voice
+// of one that comes up, for nothing does. What the tries before it said is vanilla's, and so is all that is heard where there is
+// room nowhere: they, then the answer to the fourth warning (WARDEN_LISTENING_ANGRY), and darkness. Whoever gives it a mind sets
+// kWardenThinks (game.hpp), and gives it here what else Warden.finalizeSpawn does of TRIGGERED: the pose EMERGING, the memories
+// IS_EMERGING and DIG_COOLDOWN.
+//
+// What follows is trySpawnMob but for "level.getWorldBorder().isWithinBounds(searchPos)": there is no border here, and nothing
+// stands beyond the blocks there are.
 bool Game::summon_warden(BlockPos start) {
-    if constexpr (!kWardenThinks) return false;
     constexpr i32 kAttempts = 20, kRangeXz = 5, kRangeY = 6;
-    if (ents_.full()) return false;
     for (i32 i = 0; i < kAttempts; ++i) {
         const auto within = [&] { return static_cast<i32>(random_int(2 * kRangeXz + 1)) - kRangeXz; };
         BlockPos at{start.x + within(), start.y + kRangeY, 0};
@@ -199,11 +204,13 @@ bool Game::summon_warden(BlockPos start) {
         }
         if (!found) continue;
         const double x = at.x + 0.5, y = at.y, z = at.z + 0.5;
+        const float yaw = ai::wrap_degrees(random_float() * 360.0f);
         // Mob.checkSpawnRules and Warden.checkSpawnObstruction
-        if (!mob_may_spawn(entity_type::kWarden, SpawnReason::kOther, x, y, z, true)) continue;
-        const u32 slot = summon(entity_type::kWarden, x, y, z, random_float() * 360.0f);
-        finalize_spawn(slot, nullptr, SpawnReason::kOther);
+        const bool room = mob_may_spawn(entity_type::kWarden, SpawnReason::kOther, x, y, z, true);
+        if (room && (!kWardenThinks || ents_.full())) return false;
         play_sound(gen::sound::kEntityWardenAgitated, cb::Sound::kSourceHostile, x, y, z, 5.0f, 1.0f);
+        if (!room) continue;
+        finalize_spawn(summon(entity_type::kWarden, x, y, z, yaw), nullptr, SpawnReason::kOther);
         return true;
     }
     return false;
