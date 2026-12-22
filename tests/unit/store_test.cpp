@@ -1368,13 +1368,14 @@ TEST(Import, AStructuresBoxesAreReadWhereItStarts) {
     const auto start = [](std::string_view id, std::initializer_list<Bytes> pieces) {
         return c(id, {s("id", id), i("ChunkX", 3), i("ChunkZ", 5), i("references", 0), l("Children", 10, pieces)});
     };
+    // (A box is six ints: of seven the first, and five are none.)
     // The chunk (3, 5), where three structures start; the chunk (4, 5) beside it, which they reach into - blocks 64 .. 79, 80 ..
     // 95 -, and which refers to a start that is not there, to one that is too far off, and to a structure there is not.
     const Bytes starting = named_root(compound(
         {c("structures",
            {c("References", {}),
-            c("starts", {start("minecraft:trial_chambers", {piece({60, -30, 80, 70, -20, 90}), piece({71, -20, 95, 90, -30, 85}),
-                                                            piece({0, 0, 0, 0, 0, 0}, 5)}),
+            c("starts", {start("minecraft:trial_chambers", {piece({60, -30, 80, 70, -20, 90}),
+                                                            piece({71, -20, 95, 90, -30, 85}, 7), piece({0, 0, 0, 0, 0, 0}, 5)}),
                          start("minecraft:ancient_city", {piece({50, -51, 60, 55, -40, 70}), piece({40, -50, 60, 60, -30, 75})}),
                          start("minecraft:village_plains", {piece({60, 60, 80, 70, 70, 90})}),
                          c("minecraft:monument", {s("id", "INVALID")})})})}));

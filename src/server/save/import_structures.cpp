@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "server/save/tag_values.hpp"
 #include "worldgen/spawn_boxes.hpp"
 #include "worldgen/structure.hpp"
 
@@ -22,10 +23,9 @@ u32 kept_structure(std::string_view key) {
 // BoundingBox.CODEC: six ints, the lower corner first (its constructor turns one round that is not). What a tag says may be
 // any number: no box reaches further than a world does.
 bool box_of(nbt::Tag bb, worldgen::Box& out) {
-    if (bb.type != nbt::kIntArray || bb.size() != 6) return false;
     i32 v[6];
-    u32 n = 0;
-    for (const nbt::Tag e : bb.elements()) v[n++] = std::clamp(e.as_int(), -40'000'000, 40'000'000);
+    if (!ints_of(bb, v)) return false;
+    for (i32& at : v) at = std::clamp(at, -40'000'000, 40'000'000);
     out = {std::min(v[0], v[3]), std::min(v[1], v[4]), std::min(v[2], v[5]),
            std::max(v[0], v[3]), std::max(v[1], v[4]), std::max(v[2], v[5])};
     return true;

@@ -3516,7 +3516,8 @@ block state is saved as its block's name alone when it is the default one and as
   fluid's tick in this world, in which case it is kept as the tag it is.
 - **Entities**, and **the rest of a chunk's tag** (structures, the scheduled ticks of blocks, `InhabitedTime`...):
   kept as tags, with the chunk (`Chunk::keep`). No entity of an imported world is in the game yet - those a structure of our own
-  generator comes with are a part of the chunk apart (`Chunk::made_entities`), and are made.
+  generator comes with are a part of the chunk apart (`Chunk::made_entities`), and are made. Of the structures one thing is
+  read besides: the boxes of those that say themselves what spawns in them (`server/save/import_structures.cpp`).
 - **The generator**: a flat world goes on as it was made (its layers and biome are read from
   `world_gen_settings.dat`). For vanilla's terrain there is no generator here: beyond what was
   explored there, the world ends (`world::EmptyGenerator`). What a stand-in generates is marked as
@@ -4550,6 +4551,14 @@ Whatever lives is made. What has no mind here - a villager, a witch, a cat, an e
 stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. What does not live and has no entity
 here - a minecart with a chest, an item frame, an end crystal, a cushion - stays a tag in the chunk, and is asked about again whenever
 the chunk begins to tick, so the day it can be made it is. Nothing rides: a drowned stands beside the nautilus it came on.
+
+**What comes by itself in a structure** (`worldgen/spawn_boxes.*`, `Chunk::structure_boxes`; `Game::spawns_at`). Vanilla keeps every
+start in the chunk it begins in and a reference to it in each chunk it reaches, for as long as the world is there, and its
+`NaturalSpawner` goes through their pieces at every attempt. Here a start is gone when the chunks about it are made. Six structures
+have lists of mobs of their own, and what is asked of them is only where they are: so a chunk keeps the boxes of those six, cut to
+itself, eight bytes each - nothing is looked up in another chunk, and a chunk that has none, as most, costs an attempt one test. They
+are a function of the seed like the blocks, so a world that was made before chunks kept them is told them by its generator, chunk by
+chunk as they are read; what a vanilla world says of its own is read when it is imported.
 
 **Held to a server.** `compare.py structure_probe` holds all of it to a vanilla server: every start as the tag a chunk saves,
 every list of references, the entities by kind and place, and the blocks of every chunk the server saved before it was a chunk
