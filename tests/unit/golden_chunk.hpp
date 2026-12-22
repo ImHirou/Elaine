@@ -40,7 +40,8 @@ void expect_chunk(In& in, const world::GenChunk& c, const std::string& name,
                 for (u32 si = 0; si < c.sections_count; ++si)
                     for (u32 b = 0; b < 4096; ++b)
                         if (const u32 state = c.sections[si].get(b))
-                            std::fprintf(file, "%u %d %u %u\n", b & 15, min_y + static_cast<i32>(si * 16 + (b >> 8)), b >> 4 & 15, state);
+                            std::fprintf(file, "%u %d %u %u\n", b & 15, min_y + static_cast<i32>(si * 16 + (b >> 8)), b >> 4 & 15,
+                                         state);
                 std::fclose(file);
             }
         }

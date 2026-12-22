@@ -1192,13 +1192,13 @@ PORTED_MOBS = {
             "setFlag": "ported", "isTamed": HORSES, "getOwnerReference": HORSES, "setOwner": HORSES, "setTamed": "ported",
             "onElasticLeashPull": "left out: leashes", "supportQuadLeash": "left out: leashes",
             "getQuadLeashOffsets": "left out: leashes", "isEating": "ported", "isStanding": "ported", "isBred": "ported",
-            "setBred": "ported", "canUseSlot": "left out: saddles", "equipBodyArmor": "left out: saddles",
-            "canDispenserEquipIntoSlot": "left out: saddles", "getTemper": "ported", "setTemper": "ported",
+            "setBred": "ported", "canUseSlot": "ported", "equipBodyArmor": HORSES,
+            "canDispenserEquipIntoSlot": "ported", "getTemper": "ported", "setTemper": "ported",
             # (isPushable: "!isVehicle()" - where LivingEntity's asks "isAlive()" too, and that it climbs nothing.)
             "modifyTemper": HORSES, "isPushable": "left out: a horse that dies is still pushed",
             "eating": HORSES, "causeFallDamage": "ported",
             "getInventorySize": "left out: its inventory", "createInventory": "left out: its inventory",
-            "getEquipSound": "left out: saddles",
+            "getEquipSound": HORSES,
             # (hurtServer: "if (wasHurt && random.nextInt(3) == 0) standIfPossible()" - a draw, and what rears.)
             "hurtServer": HORSES, "canPerformRearing": HORSES, "getEatingSound": HORSES, "getAngrySound": HORSES,
             "playStepSound": "engine", "isWoodSoundType": "engine", "playGallopSound": RIDES,
@@ -1257,7 +1257,7 @@ PORTED_MOBS = {
             "getStandUpSound": "ported", "getSitDownSound": "ported", "standUpInstantly": "ported",
             "resetLastPoseChangeTick": "ported", "resetLastPoseChangeTickToFullStand": "ported", "getPoseTime": "ported",
             # (onSyncedDataUpdated: "dashCooldown = dashCooldown == 0 ? 55 : dashCooldown" as DASH changes, on either side.)
-            "getEquipSound": "left out: saddles", "getSaddleSound": "left out: saddles", "onSyncedDataUpdated": RIDES,
+            "getEquipSound": "ported", "getSaddleSound": "ported", "onSyncedDataUpdated": RIDES,
             "isTamed": "ported", "openCustomInventoryScreen": "left out: its inventory", "createBodyControl": "ported",
         },
     },

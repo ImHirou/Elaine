@@ -929,6 +929,7 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
     Player& p = players_[pi];
     const u32 slot = ents_.slot[pi];
     if (saved.on_ground) ents_.flags[pi] |= entity::flag::kOnGround;
+    tracker_.created_on_ground(pi);
     if (joining) p.flying = saved.flying;
     for (u32 i = 0; i < inv::kSize; ++i) p.menu.inv.items[i] = std::move(saved.items[i]);
     for (u32 i = 0; i < Chest::kSlots; ++i) p.ender[i] = std::move(saved.ender[i]);
@@ -1227,8 +1228,9 @@ void Game::respawn(u32 pi) {
     mv.vitals = {};
     mv.body = {};
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
+    mv.chimed = 0, mv.chime = 0;
     mv.born = entity_tick_;
-    mv.attr_update = false;
+    mv.attr_update = 0;
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
     p.leg_count = 0, p.climbed = 0;
@@ -1275,10 +1277,12 @@ void Game::respawn(u32 pi) {
     // ---- where it stands again (snapTo), and back into the level
     const double x = place[0], y = place[1], z = place[2];
     ents_.x[pi] = x, ents_.y[pi] = y, ents_.z[pi] = z;
-    ents_.vx[pi] = ents_.vy[pi] = ents_.vz[pi] = 0.0;
+    p.own = {};
+    put_down(pi);
     ents_.yaw[pi] = ents_.head_yaw[pi] = place_yaw;
     ents_.pitch[pi] = place_pitch;
-    tracker_.created_with_velocity(pi);  // (a new ServerEntity: no velocity anybody was told)
+    tracker_.created_with_velocity(pi);  // (a new ServerEntity: no velocity anybody was told, and it is in the air)
+    tracker_.created_on_ground(pi);
     // "Your home bed was missing or obstructed", which its client says of this event.
     if (missing_respawn_block) send(pi, cb::GameEvent{cb::GameEvent::kNoRespawnBlockAvailable, 0});
     cb::Respawn packet{};

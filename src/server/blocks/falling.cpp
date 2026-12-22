@@ -136,7 +136,7 @@ void Game::falling_hurts(u32 slot, const double pos[3], BlockState on, double di
 void Game::tick_falling(u32 slot, u32 row) {
     if (world::is_air(ents_.block_state[row])) return remove_entity(slot);
     const world::BlockInfo& info = world::block_info_of(ents_.block_state[row]);
-    ++falling_[slot].time;
+    falling_[slot].time = java_add(falling_[slot].time, 1);
     phys::Motion m = motion_of(row);
     const double from[3] = {m.pos[0], m.pos[1], m.pos[2]};  // xo, yo, zo
     {

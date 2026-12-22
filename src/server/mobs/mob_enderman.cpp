@@ -106,7 +106,7 @@ static_assert(offsetof(LookForPlayerState, base) == 0);
 
 // The classes that implement it, of those that think here: an enderman, a zombified piglin (mob_zombified_piglin.cpp), a
 // polar bear (mob_polar_bear.cpp), an iron golem (mob_iron_golem.cpp). (The jar's others - Bee, Wolf - are a line each
-// here when they think, and one in forgive_dead_player's list and neutral_type's.)
+// here when they think, and one in forgive_dead_player's list.)
 NeutralOwn* Game::neutral_of(ai::Mind& m) {
     if (is_a(m, mobs::kClassEnderman)) return &own<EndermanOwn>(m, mobs::kClassEnderman).anger;
     if (is_a(m, mobs::kClassZombifiedPiglin)) return &own<ZombifiedPiglinOwn>(m, mobs::kClassZombifiedPiglin).anger;
@@ -670,22 +670,15 @@ void Game::anger_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
 
 // NeutralMob's persistentAngerEndTime is 0 where it starts (the field has no initializer): what a mob is that no tag
 // was loaded into - a natural spawn, a birth -, and what an egg's mob keeps (TypedEntityData.loadInto saves the fresh
-// entity, "anger_end_time" 0 with it, and loads that back: neutral_egg_tag). One that /summon makes with no tag was
+// entity, "anger_end_time" 0 with it, and loads that back: load_over). One that /summon makes with no tag was
 // loaded from one all the same (SummonCommand.createEntity: loadEntityRecursive of {id}), and a tag without the key
-// reads as -1 (readPersistentAngerSaveData): this. A type that is no neutral one is not changed.
+// reads as -1 (readPersistentAngerSaveData): this - and so is one whose chunk had nothing to say of it (read_entity). A type
+// that is no neutral one is not changed.
 void Game::loaded_without_tag(u32 slot) {
     const u32 row = ents_.by_slot(slot);
     ai::Mind* m = mind_of(slot);
     if (row == kNone || !m || !neutral_of(*m)) return;
     anger_loaded(row, *m, MonsterTag{});
-}
-
-// Of an egg's tag, "what the new entity would save" that read_entity_tag would not take as said (spawn_eggs.cpp): a
-// neutral type's "anger_end_time" of 0 - read as -1 where it is not there.
-bool Game::neutral_type(u32 type) {
-    const u8 mob = mobs::kMobOf[type];
-    return mob != mobs::kNoMob && (mobs::kMobs[mob].classes & (mobs::kClassEnderman | mobs::kClassZombifiedPiglin |
-                                                               mobs::kClassPolarBear | mobs::kClassIronGolem)) != 0;
 }
 
 }  // namespace server

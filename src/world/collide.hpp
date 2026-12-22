@@ -124,6 +124,7 @@ struct Who {
     // a piece that hangs to who is in it, and else nothing (ScaffoldingBlock.getCollisionShape): `somebody` is
     // an entity, whose `bottom` then is its y whatever it is to snow.
     bool somebody = false;
+    bool sneaks = false;  // isDescending(): it goes down through what it could stand on, of either
 };
 
 // `near`, in the three queries below: what the caller knows the sections around the box to hold
@@ -207,8 +208,8 @@ double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, cons
 // each position once, air included (vanilla counts it), in no order that means anything.
 inline constexpr u32 kBlastRays = 16 * 16 * 16 - 14 * 14 * 14;
 struct BlastScratch {               // reused between explosions
-    std::vector<u64> reached;       // a bit per block of the cube the rays can get to
-    std::vector<float> resistance;  // what each of those blocks resists with, once looked up
+    std::vector<u64> reached;       // a bit per block of the cube the rays can get to, inside the world
+    std::vector<float> resistance;  // what each of those blocks resists with, once looked up (of a blast of no absurd size)
 };
 struct BlockAt {
     i32 x, y, z;

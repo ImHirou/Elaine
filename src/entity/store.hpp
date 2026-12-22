@@ -229,6 +229,9 @@ struct Cold {
     i32 temper = 0;          // AbstractHorse.temper: kept, and read by nothing of a camel's
     i64 last_pose_tick = 0;  // Camel.LAST_POSE_CHANGE_TICK: when it stood up, or - below nought - lay down (set_last_pose_tick)
     u32 carried = 0;         // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
+    // Animal.inLove of a camel husk, which has no mind to keep it behind and is fed by nobody: the pass over the entities in
+    // which what a tag said of it is over.
+    u64 love_until = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
@@ -241,6 +244,14 @@ struct Cold {
     // AbstractHurtingProjectile.accelerationPower, of a small fireball that is not as it is made (a tag said so, or it
     // was deflected): what it speeds up by a tick, and what its viewers are told behind its velocity.
     double power = 0.1;
+    // Villager.DATA_VILLAGER_DATA and ZombieVillager's (VillagerData): of which kind it is (villager_type), of which trade
+    // (villager_profession), and how far in it. Level 0: nothing was said, and it is as its kind is made.
+    u8 villager_type = 0, villager_profession = 0;
+    i32 villager_level = 0;
+    i32 horse_variant = 0;  // Horse.DATA_ID_TYPE_VARIANT: its coat, and its markings << 8
+    // What its class saves of it and nothing here reads yet - a villager's trades, what a piglin remembers -: a compound, type
+    // and payload, of those entries of the tag it was made of (server/save/entity_tags.cpp: kUnread). Empty: none.
+    std::vector<u8> unread;
 };
 
 class Store {
@@ -371,10 +382,11 @@ class Store {
     }
     // Entity.getMaxAirSupply / getAirSupply / setAirSupply (DATA_AIR_SUPPLY_ID: told to the
     // entity's own client and nobody else - the tracker says why).
-    i32 max_air(u32 ei) const {
-        const u32 most = proto::gen::damage::kEntity[type[ei]].max_air;
+    static i32 max_air_of(u32 kind) {
+        const u32 most = proto::gen::damage::kEntity[kind].max_air;
         return most ? static_cast<i32>(most) : 300;  // (what does not live: Entity's)
     }
+    i32 max_air(u32 ei) const { return max_air_of(type[ei]); }
     i32 air(u32 ei) const {
         const Cold* c = cold(ei);
         return c && c->air != kFullAir ? c->air : max_air(ei);

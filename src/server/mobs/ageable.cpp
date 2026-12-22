@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What is not grown up: AgeableMob's age, for the kinds that can be a baby here - the animals that think
-// (gen::mobs: a cow, a pig, a sheep, a chicken, a mooshroom), and a turtle, a sniffer and a happy ghast, which
-// eggs hatch (server/blocks/eggs.cpp). Ports of (26.3):
+// (gen::mobs: a cow, a pig, a sheep, a chicken, a mooshroom), a turtle, a sniffer and a happy ghast, which
+// eggs hatch (server/blocks/eggs.cpp), and a villager, which a village has children of. Ports of (26.3):
 //   AgeableMob (setAge, ageUp, aiStep's count towards nought, isBaby, getSpeedUpSecondsWhenFeeding), the
 //   BABY_DIMENSIONS of each class, Entity.fudgePositionAfterSizeChange, refreshDimensions,
 //   CollisionGetter.findFreePosition, ThrownEgg.onHit (the chicks)
@@ -38,12 +38,12 @@ constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 
 }  // namespace
 
-// The kinds whose young there are: every animal that thinks - its class says how large one is - and what an
-// egg hatches.
+// The kinds whose young there are: every animal that thinks - its class says how large one is -, what an
+// egg hatches, and what a village's templates have.
 bool Game::can_be_baby(u32 type) {
     if (!entity_type::kInfo[type].ageable) return false;
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob) return mobs::kMobs[mob].baby[0] != 0.0f;
-    return type == entity_type::kTurtle || type == entity_type::kHappyGhast;
+    return type == entity_type::kTurtle || type == entity_type::kHappyGhast || type == entity_type::kVillager;
 }
 
 // Entity.getDimensions of anything: a player's are its pose's, a young one's its class's.
@@ -91,6 +91,8 @@ PoseSize Game::young_size(u32 type) {
         return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
     // HappyGhast.BABY_DIMENSIONS: "getDimensions().scale(0.2375f).withEyeHeight(0.46875f)".
     if (type == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
+    // Villager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.63f)".
+    if (type == entity_type::kVillager) return {0.49f, 0.98f, 0.63f};
     // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; anything else's are LivingEntity's: getAgeScale, a half.
     const float scale = type == entity_type::kTurtle ? 0.3f : 0.5f;
     return {info.width * scale, info.height * scale, info.eye_height * scale};
@@ -124,7 +126,9 @@ i32 Game::age_of(u32 row) const {
 // nought that nothing holds back counts up a tick a pass, from its next one on (aiStep: "if (canAgeUp())" - of one that
 // can be a baby: a frog's stays what it is); one above nought counts down.
 // One that is a baby no more is as large as its kind is, where that fits (Entity.refreshDimensions).
-void Game::set_age(u32 row, i32 age) {
+// `loaded`: by a tag, before it had its first tick ("if (... !firstTick ...) fudgePositionAfterSizeChange(oldDim)") - one that
+// was made a baby, and whose spawn egg says that it is grown, stands where it was made.
+void Game::set_age(u32 row, i32 age, bool loaded) {
     const PoseSize before = size_of_ageable(row);
     entity::Cold& c = ents_.make_cold(row);
     const bool was = c.age < 0;
@@ -140,7 +144,7 @@ void Game::set_age(u32 row, i32 age) {
     }
     if (was == (age < 0)) return;
     ents_.dirty[row] |= 1u << ed::ageable_mob::kBaby;
-    if (was) grown(row, before);
+    if (was && !loaded) grown(row, before);
     wake(ents_.slot[row]);
     age_changed(row, was);
 }
@@ -169,7 +173,8 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
     const i32 delta = age - old;
     set_age(row, age);
     if (forced) {
-        ents_.make_cold(row).forced_age += delta;
+        entity::Cold& c = ents_.make_cold(row);
+        c.forced_age = java_add(c.forced_age, delta);
         if (ai::Mind* m = mind_of(ents_.slot[row]); m && is_a(*m, mobs::kClassAgeableMob)) {
             AgeableOwn& a = own<AgeableOwn>(*m, mobs::kClassAgeableMob);
             if (a.forced_age_timer == 0) a.forced_age_timer = 40;

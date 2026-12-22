@@ -14,7 +14,9 @@ tools/check.py -k chest --unit 'Container*'                # build what these ne
                                                            # `tools/check.py full`: everything "done" asks for (the verify skill)
 cmake --preset dev && cmake --build --preset dev           # Debug + ASan/UBSan + DCHECKs; --target server_exe is all the
                                                            # line below needs: no tests, no benchmarks, a third fewer files
-ASAN_OPTIONS=detect_leaks=1 python3 tests/integration/run.py build/dev/elaine   # must be clean before "done"
+ASAN_OPTIONS=detect_leaks=1 python3 tests/integration/run.py build/dev/elaine   # must be clean before "done"; undefined
+                                                           # behaviour stops the server and fails the scenario (run.py sets
+                                                           # UBSAN_OPTIONS=halt_on_error=1; a dev server started by hand goes on)
 
 build/release/unit_tests --gtest_filter='Cfb8*'            # one unit suite
 python3 tests/integration/run.py build/release/elaine -k join   # one scenario; --slow adds the timer tests (15 s .. 5 min);
@@ -27,6 +29,8 @@ build/release/bench [filter]                               # micro-benchmarks (r
                                                            # `bench physics` = an entity's tick, by what it is doing (ns per entity),
                                                            # `bench command` = reading a command line, encoding its answer,
                                                            # `bench attributes` = asking, changing and telling an attribute
+                                                           # `bench steps` = 500 players who walk within hearing of one another:
+                                                           # the tracker alone, with their bodies, with their steps told (ms, KiB)
                                                            # `bench 'ai: paths'` = a mob's path search, by length and by ground (us a search)
 build/release/elaine --online-mode=false --server-port=25565   # run; any server.properties key works as --key=value
                                                            # (`level-seed`, `level-type` - minecraft:normal, the default as in

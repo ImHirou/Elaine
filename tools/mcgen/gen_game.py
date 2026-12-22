@@ -880,8 +880,8 @@ PORTED_BLOCKS = {
     # (EnderEyeItem.useOn), a command sets any. entityInside of each hands what is in it to Game::set_inside_portal
     # (server/portals.cpp: what crosses); getCloneItemStack is nothing; getShape, animateTick, getRenderShape are the
     # client's.
-    # NetherPortalBlock: a block no longer in a whole frame is air (updateShape). randomTick makes a zombified piglin
-    # - left out: the dimension's nether_portal_spawns_piglins, a mob made by a random tick, the portal cooldown.
+    # NetherPortalBlock: a block no longer in a whole frame is air (updateShape). randomTick lets a zombified piglin out
+    # now and then (Game::random_tick_portal).
     "NetherPortalBlock": ("kNetherPortal", None, {
         "entityInside", "getCloneItemStack", "getShape", "randomTick", "rotate", "updateShape", "animateTick",
         "createBlockStateDefinition"}),
@@ -995,9 +995,11 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
             "kChorusFlower", "kSapling", "kPropagule", "kLeaves", "kFlowerPot"}
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer",
-                     "kRedstoneOre", "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid", "kEyeblossom"} | _GROWERS
+                     "kRedstoneOre", "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid", "kEyeblossom",
+                     "kNetherPortal"} | _GROWERS
 RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer", "kRedstoneOre",
-                      "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid", "kEyeblossom"} | _GROWERS
+                      "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid", "kEyeblossom",
+                      "kNetherPortal"} | _GROWERS
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
 # else the class is: it weathers into WeatheringCopper.NEXT_BY_BLOCK's block with the same
 # properties (BlockInfo::next_stage), and may do so whatever stands around it.
@@ -1037,9 +1039,7 @@ SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045)
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
 # here so that a new one stops the generator.
-RANDOM_TICK_GAPS = {"IceBlock": "melts into water where a light is near: not ported, ice stays ice",
-                    "NetherPortalBlock": "makes a zombified piglin on its frame - not yet: it asks the dimension's "
-                                         "nether_portal_spawns_piglins, and the mob it makes is set a portal cooldown"}
+RANDOM_TICK_GAPS = {"IceBlock": "melts into water where a light is near: not ported, ice stays ice"}
 
 # NoteBlockInstrument, in the order of its constants: the values of a note block's `instrument`, and what a state
 # is as the block over or under one (the gamedata column `instrument`). The first twenty are played by the block
@@ -1387,8 +1387,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.polar_bear.warning", "entity.polar_bear.ambient", "entity.polar_bear.ambient_baby",
           # (an iron golem - server/mobs/mob_iron_golem.cpp)
           "entity.iron_golem.attack", "entity.iron_golem.damage", "entity.iron_golem.repair",
-          # (what a dispenser puts on a pig - server/mobs/pickup.cpp)
-          "entity.pig.saddle",
+          # (the saddle a dispenser puts on a pig and on a camel - server/mobs/pickup.cpp)
+          "entity.pig.saddle", "entity.camel.saddle", "entity.camel_husk.saddle",
           # (a zombie on a turtle's eggs - server/mobs/goals_blocks.cpp)
           "entity.zombie.destroy_egg",
           # a camel, and how whatever is a horse lands
@@ -1409,7 +1409,9 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.goat.screaming.hurt", "entity.goat.screaming.death",
           # (a frog - server/mobs/mob_frog.cpp, behaviors_water.cpp, behaviors_jump.cpp - and what the tests hear of it)
           "entity.frog.ambient", "entity.frog.eat", "entity.frog.lay_spawn", "entity.frog.long_jump", "entity.frog.step",
-          "entity.frog.tongue"]
+          "entity.frog.tongue",
+          # (a player that goes into water, to the others; its steps and strokes are gen_steps')
+          "entity.player.splash", "entity.player.splash.high_speed"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
              "item", "block"]
@@ -2403,7 +2405,8 @@ def emit_static_ids(header: str, static_regs: dict) -> str:
                  "namespace proto::gen {\n"]
     for ns, reg, names in (("menu", "menu", None), ("block_entity_type", "block_entity_type", None),
                            ("sound", "sound_event", SOUNDS), ("particle", "particle_type", PARTICLES),
-                           ("debug_subscription", "debug_subscription", None)):
+                           ("debug_subscription", "debug_subscription", None),
+                           ("villager_type", "villager_type", None), ("villager_profession", "villager_profession", None)):
         table = ids(reg)
         o.append(f"\nnamespace {ns} {{  // minecraft:{reg}\n")
         for name in sorted(table, key=table.get) if names is None else names:
@@ -2412,9 +2415,10 @@ def emit_static_ids(header: str, static_regs: dict) -> str:
             o.append(f"inline constexpr unsigned {ident(name)} = {table[name]};\n")
         if names is None:
             o.append(f"inline constexpr unsigned kCount = {len(table)};\n")
-        if ns == "block_entity_type":  # by id: what a saved block entity names its type by ("id": "minecraft:chest")
+        # By id: what a saved block entity names its type by ("id": "minecraft:chest"), what a villager says of itself (VillagerData).
+        if ns in ("block_entity_type", "villager_type", "villager_profession"):
             if sorted(table.values()) != list(range(len(table))):
-                die("minecraft:block_entity_type: protocol ids are not 0..n-1")
+                die(f"minecraft:{reg}: protocol ids are not 0..n-1")
             o.append("inline constexpr std::string_view kNames[kCount] = {\n")
             o.extend(f'    "minecraft:{name}",\n' for name in sorted(table, key=table.get))
             o.append("};\n")

@@ -772,6 +772,150 @@ TEST(ChunkBytes, WhatWasKeptWaitsForBlocksMadeInStages) {
     EXPECT_FALSE(load_chunk({blob.data, blob.len - 3}, 3, -2, kOverworld, gen, broken, err));
 }
 
+namespace {
+
+// An entity's tag among what a chunk holds: its length, then the bytes.
+void put_entity(std::vector<u8>& out, std::span<const u8> tag) {
+    for (u32 i = 0; i < 4; ++i) out.push_back(static_cast<u8>(tag.size() >> (8 * i)));
+    out.insert(out.end(), tag.begin(), tag.end());
+}
+
+}  // namespace
+
+// The entities generation put into a chunk wait in a part of their own until it ticks (Chunk::made_entities). A chunk of
+// the version before had them among an import's, in what is kept unread: they are told from those by the UUID that every
+// saved entity has, and put where they are made from - the import's, and its other entries, stay as they were.
+TEST(ChunkBytes, EntitiesThatAreToBeMadeAreToldFromAnImports) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    LoadedChunk made;
+    std::string err;
+    ASSERT_TRUE(load_chunk({}, 2, 3, kOverworld, gen, made, err)) << err;
+    // {id: "w"}; {UUID: [I; 1, 2, 3, 4]}; {id: "c"}: the second was saved by a vanilla server.
+    const u8 witch[] = {10, 8, 0, 2, 'i', 'd', 0, 1, 'w', 0};
+    const u8 saved[] = {10, 11, 0, 4, 'U', 'U', 'I', 'D', 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0};
+    const u8 cat[] = {10, 8, 0, 2, 'i', 'd', 0, 1, 'c', 0};
+    std::vector<u8> two;
+    put_entity(two, witch);
+    put_entity(two, cat);
+    made.chunk.made_entities = {static_cast<u32>(two.size()), two.data()};
+    base::ByteBuf now;
+    encode_chunk(made.chunk, {}, now);
+    LoadedChunk back;
+    ASSERT_TRUE(load_chunk({now.data, now.len}, 2, 3, kOverworld, gen, back, err)) << err;
+    ASSERT_EQ(back.chunk.made_entities.len, two.size());
+    EXPECT_EQ(0, std::memcmp(back.chunk.made_entities.bytes, two.data(), two.size()));
+    EXPECT_EQ(back.chunk.keep.len, 0u);
+    // One that says it is longer than what is left of the part is none.
+    two[two.size() - sizeof cat - 4] = 200;
+    base::ByteBuf broken;
+    encode_chunk(made.chunk, {}, broken);
+    LoadedChunk refused;
+    EXPECT_FALSE(load_chunk({broken.data, broken.len}, 2, 3, kOverworld, gen, refused, err));
+    made.chunk.made_entities = {};
+
+    // As version 4 had it - whose bytes end where the seventh part begins -: 1, two bytes of other entries, and `entities`.
+    const auto version_4 = [&](std::span<const std::span<const u8>> entities, u8 kept_version, LoadedChunk& out) {
+        std::vector<u8> kept{kept_version, 2, 0, 0, 0, 10, 0, static_cast<u8>(entities.size()), 0, 0, 0};
+        for (const std::span<const u8> e : entities) put_entity(kept, e);
+        made.chunk.keep = {static_cast<u32>(kept.size()), kept.data()};
+        base::ByteBuf bytes;
+        encode_chunk(made.chunk, {}, bytes);
+        made.chunk.keep = {};
+        std::vector<u8> old(bytes.data, bytes.data + bytes.len - 4);
+        old[0] = 4;
+        ASSERT_TRUE(load_chunk(old, 2, 3, kOverworld, gen, out, err)) << err;
+    };
+    const auto kept_is = [](const LoadedChunk& c, std::span<const std::span<const u8>> entities, u8 kept_version = 1) {
+        std::vector<u8> want{kept_version, 2, 0, 0, 0, 10, 0, static_cast<u8>(entities.size()), 0, 0, 0};
+        for (const std::span<const u8> e : entities) put_entity(want, e);
+        return std::vector<u8>(c.chunk.keep.bytes, c.chunk.keep.bytes + c.chunk.keep.len) == want;
+    };
+    const std::span<const u8> all[] = {witch, saved, cat}, imports[] = {saved, saved};
+    LoadedChunk mixed;
+    version_4(all, 1, mixed);
+    std::vector<u8> want;
+    put_entity(want, witch);
+    put_entity(want, cat);
+    EXPECT_EQ(std::vector<u8>(mixed.chunk.made_entities.bytes, mixed.chunk.made_entities.bytes + mixed.chunk.made_entities.len),
+              want);
+    EXPECT_TRUE(kept_is(mixed, {all + 1, 1}));
+    EXPECT_FALSE(mixed.chunk.dirty);  // (nothing of it is made yet: on disk it is what it was)
+    // An import's alone are not touched; nor is what is kept by a version nobody knows.
+    LoadedChunk imported, unknown;
+    version_4(imports, 1, imported);
+    EXPECT_EQ(imported.chunk.made_entities.len, 0u);
+    EXPECT_TRUE(kept_is(imported, imports));
+    version_4(all, 2, unknown);
+    EXPECT_EQ(unknown.chunk.made_entities.len, 0u);
+    EXPECT_TRUE(kept_is(unknown, all, 2));
+}
+
+// The game is told of a chunk with somebody to be made as the chunk begins to tick (Dimension::to_spawn), and says of whom it
+// could make nothing (spawned): they stay in the chunk, on disk too, and it is told of them again when the chunk next begins to
+// tick - not whenever somebody comes by.
+TEST(Persistence, WhoAChunkCameWithIsAskedForAsItBeginsToTick) {
+    struct Peopled final : ChunkGenerator {
+        void generate(Chunk& c, SectionAllocator& a) override {
+            hills.generate(c, a);
+            if (c.x == 0 && c.z == 0) c.made_entities = {static_cast<u32>(people.size()), people.data()};
+        }
+        i32 sea_level() const override { return 0; }
+        i32 spawn_height() const override { return 0; }
+        bool is_flat() const override { return false; }
+        Hills hills;
+        std::vector<u8> people;
+    } gen;
+    const u8 witch[] = {10, 8, 0, 2, 'i', 'd', 0, 1, 'w', 0}, cart[] = {10, 8, 0, 2, 'i', 'd', 0, 1, 'm', 0};
+    put_entity(gen.people, witch);
+    put_entity(gen.people, cart);
+    std::vector<u8> left;
+    put_entity(left, cart);
+    const auto has = [](const Chunk& c, const std::vector<u8>& records) {
+        return std::vector<u8>(c.made_entities.bytes, c.made_entities.bytes + c.made_entities.len) == records;
+    };
+    TempDir dir;
+    {
+        Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression, nullptr,
+                      dir.path);
+        dim.frame(0, 0);
+        Chunk& c = *dim.find(0, 0);
+        ASSERT_EQ(dim.to_spawn(), std::vector<Chunk*>{&c});
+        EXPECT_TRUE(has(c, gen.people));
+        // The witch is made, and the minecart is not.
+        dim.to_spawn().clear();
+        c.dirty = false;
+        dim.spawned(c, left);
+        EXPECT_TRUE(c.dirty);
+        EXPECT_TRUE(has(c, left));
+        // Somebody comes near and goes: the chunk ticks as it did.
+        dim.simulate(c, 1, 1);
+        dim.simulate(c, -1, -1);
+        EXPECT_TRUE(dim.to_spawn().empty());
+        // The chunk beside it leaves, and it stops; that one comes back, and it begins again.
+        Chunk& beside = *dim.find(1, 0);
+        dim.save(beside, {});
+        dim.unload(beside);
+        dim.stopped().clear();
+        EXPECT_FALSE(c.ticking);
+        dim.frame(0, 0);
+        ASSERT_EQ(dim.to_spawn(), std::vector<Chunk*>{&c});
+        dim.to_spawn().clear();
+        c.dirty = false;
+        dim.spawned(c, left);  // (nothing again: nothing to write)
+        EXPECT_FALSE(c.dirty);
+        save_and_unload_all(dim);
+    }
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression, nullptr, dir.path);
+    dim.frame(0, 0);
+    Chunk& c = *dim.find(0, 0);
+    ASSERT_EQ(dim.to_spawn(), std::vector<Chunk*>{&c});
+    EXPECT_TRUE(has(c, left));
+    dim.to_spawn().clear();
+    dim.spawned(c, {});  // (and at last it is)
+    EXPECT_TRUE(c.dirty);
+    EXPECT_EQ(c.made_entities.len, 0u);
+}
+
 // The chunks of a generator that works in stages come into the world as any others do - asked
 // for, adopted in the order of asking - and are what the one order of decoration makes them. One
 // that nobody waits for any more does not come; asked for again, it does. And what was saved is

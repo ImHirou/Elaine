@@ -988,6 +988,13 @@ ALWAYS_INLINE u8* put_entity_particles(u8* p, u32 accessor, const Particles& par
     }
     return p;
 }
+// VILLAGER_DATA (VillagerData.STREAM_CODEC): which kind of villager it is and of which trade - an id each, of
+// villager_type and villager_profession ("ByteBufCodecs.holderRegistry") -, and its level. Nine bytes at most.
+ALWAYS_INLINE u8* put_entity_villager_data(u8* p, u32 accessor, u32 type, u32 profession, i32 level) {
+    p[0] = static_cast<u8>(accessor);
+    p[1] = static_cast<u8>(entity_data::serializer::kVillagerData);
+    return put_varint(put_varint(put_varint(p + 2, type), profession), static_cast<u32>(level));
+}
 // ITEM_STACK: the one value here without a fixed size - 2 + item_bound() bytes.
 ALWAYS_INLINE u8* put_entity_item(u8* p, u32 accessor, const ItemView& v) {
     p[0] = static_cast<u8>(accessor);

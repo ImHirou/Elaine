@@ -69,7 +69,7 @@ bool Active::update(const Effect& take_over) {
 void Active::tick_down() {
     // "if (hiddenEffect != null) hiddenEffect.tickDownDuration(); duration = mapDuration(d -> d - 1)"
     for (usize i = hidden.size(); i-- > 0;)
-        if (!hidden[i].infinite() && hidden[i].duration != 0) --hidden[i].duration;
+        if (!hidden[i].infinite() && hidden[i].duration != 0) hidden[i].duration = java_sub(hidden[i].duration, 1);
     if (!now.infinite() && now.duration != 0) --now.duration;
 }
 
@@ -80,12 +80,14 @@ bool Active::downgrade() {
     return true;
 }
 
-Moving moving_after_tick(std::span<const Active> effects) {
+Moving moving_after_tick(std::span<const Active> effects, bool ticked) {
     Moving out;
     for (const Active& have : effects) {
         if (!((kMovingEffects >> have.now.effect) & 1) || !have.now.remaining()) continue;
         Effect then = have.now;
-        if (UNLIKELY(!have.hidden.empty())) {  // (MobEffectInstance.tickServer, of a copy)
+        if (UNLIKELY(ticked)) {
+            // (as it is)
+        } else if (UNLIKELY(!have.hidden.empty())) {  // (MobEffectInstance.tickServer, of a copy)
             Active copy = have;
             copy.tick_down();
             copy.downgrade();

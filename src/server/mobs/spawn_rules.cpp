@@ -36,6 +36,8 @@ ALWAYS_INLINE bool listed(u32 first, u32 count, world::BlockState s) {
     return false;
 }
 
+}  // namespace
+
 // BlockState.isValidSpawn(level, pos, type): the predicate its block was given.
 bool valid_spawn(world::BlockState s, u32 type) {
     const u32 set = sp::kState[s] & sp::kSpawnSet;
@@ -46,6 +48,8 @@ bool valid_spawn(world::BlockState s, u32 type) {
         if (sp::kSetTypes[i] == type) return true;
     return false;
 }
+
+namespace {
 
 // NaturalSpawner.isValidEmptySpawnBlock: no whole block, no signal source, no fluid, nothing of
 // #prevent_mob_spawning_inside - and nothing that hurts the type (EntityType.isBlockDangerous: what burns one

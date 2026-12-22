@@ -96,6 +96,11 @@ TEST(Effects, TicksDownToWhatLiesUnderIt) {
     EXPECT_TRUE(a.hidden.empty());
     EXPECT_TRUE(a.now.remaining());
 
+    // "duration = mapDuration(d -> d - 1)", of one that a tag gave the least int there is: Java's goes round.
+    Active least{speed(600, 1), {speed(INT32_MIN, 0)}};
+    least.tick_down();
+    EXPECT_EQ(least.hidden[0].duration, INT32_MAX);
+
     Active forever{speed(Effect::kInfinite, 0), {}};
     forever.tick_down();
     EXPECT_EQ(forever.now.duration, Effect::kInfinite);
@@ -104,6 +109,19 @@ TEST(Effects, TicksDownToWhatLiesUnderIt) {
     EXPECT_EQ(over.now.duration, 0) << "mapDuration leaves nought be";
     EXPECT_FALSE(over.now.remaining());
     EXPECT_FALSE(over.downgrade());
+}
+
+// What moves an entity is asked before the tick of its effects as a rule, and so as that will leave them; and as they are where
+// they have had it (a player that uses something: Game::tick_player_body).
+TEST(Effects, WhatMovesItIsAskedAheadOfTheirTickOrBehindIt) {
+    const auto levitation = [](i32 duration, u8 amplifier) {
+        return Effect{duration, static_cast<u8>(fx::kLevitation), amplifier, kShown};
+    };
+    const Active last{levitation(1, 2), {}}, over_another{levitation(1, 2), {levitation(50, 0)}};
+    EXPECT_EQ(entity::moving_after_tick(std::span<const Active>(&last, 1)).levitation, 0);
+    EXPECT_EQ(entity::moving_after_tick(std::span<const Active>(&last, 1), true).levitation, 3);
+    EXPECT_EQ(entity::moving_after_tick(std::span<const Active>(&over_another, 1)).levitation, 1);
+    EXPECT_EQ(entity::moving_after_tick(std::span<const Active>(&over_another, 1), true).levitation, 3);
 }
 
 // withScaledDuration: "Math.max(Mth.floor(duration * scale), 1)", of what has a duration to scale.

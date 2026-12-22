@@ -10,7 +10,7 @@
 //   Consumable.shouldEmitParticlesAndSounds, emitParticlesAndSounds        ->  tick_use()
 //   ServerPlayer.completeUsingItem, Consumable.onConsume, FoodProperties.onConsume,
 //   ItemStack.applyAfterUseComponentSideEffects (UseRemainder, UseCooldown) ->  finish_using()
-//   ItemCooldowns                                                           ->  on_cooldown(), tick_use()
+//   ItemCooldowns                                                           ->  on_cooldown(), tick_cooldowns()
 //
 // What a client is told is little: who sees the eater its hand state (LivingEntity's flags:
 // using, and which hand) and what it holds once more as it begins; the others the munching,
@@ -110,8 +110,7 @@ void Game::use_sound(u32 pi, const item::Edible& e) {
                e.drink ? drink_pitch : eat_pitch, pi);
 }
 
-// A player's own tick, of what it is using (LivingEntity.updatingUsingItem) and of what it may
-// not use yet (ItemCooldowns.tick, later in Player.tick).
+// A player's own tick, of what it is using (LivingEntity.updatingUsingItem): behind its base tick, before its body travels.
 void Game::tick_use(u32 pi) {
     Player& p = players_[pi];
     if (UNLIKELY(p.use.remaining > 0)) {
@@ -149,18 +148,22 @@ void Game::tick_use(u32 pi) {
             }
         }
     }
-    if (UNLIKELY(!p.cooldowns.empty())) {
-        usize kept = 0;
-        for (usize i = 0; i < p.cooldowns.size(); ++i) {
-            const Player::Cooldown c = p.cooldowns[i];
-            if (c.end > p.ticks) {
-                p.cooldowns[kept++] = c;
-            } else {  // ServerItemCooldowns.onCooldownEnded
-                send(pi, cb::Cooldown{world::item_name(c.item), 0});
-            }
+}
+
+// ...and of what it may not use yet (ItemCooldowns.tick, at the end of Player.tick - so of what has just been eaten a tick is
+// over by then).
+void Game::tick_cooldowns(u32 pi) {
+    Player& p = players_[pi];
+    usize kept = 0;
+    for (usize i = 0; i < p.cooldowns.size(); ++i) {
+        const Player::Cooldown c = p.cooldowns[i];
+        if (c.end > p.ticks) {
+            p.cooldowns[kept++] = c;
+        } else {  // ServerItemCooldowns.onCooldownEnded
+            send(pi, cb::Cooldown{world::item_name(c.item), 0});
         }
-        p.cooldowns.resize(kept);
     }
+    p.cooldowns.resize(kept);
 }
 
 // ServerPlayer.completeUsingItem -> ItemStack.finishUsingItem: it is eaten.
@@ -258,9 +261,11 @@ void Game::teleport_randomly(u32 pi, float diameter) {
             break;
         }
         if (!landed) continue;
-        // ServerPlayer.teleportTo(x, y, z): there, turned as it is and moving as it does.
+        // ServerPlayer.teleportTo(x, y, z): there, turned as it is and moving as it does - and on the ground, or not, as it was:
+        // that is a command's to say (TeleportCommand.performTeleport).
+        const double goes[3] = {players_[pi].known[0], players_[pi].known[1], players_[pi].known[2]};
         if (!teleport(pi, xx, y, zz, kRelDeltaX | kRelDeltaY | kRelDeltaZ | kRelYRot | kRelXRot, ents_.yaw[pi], ents_.pitch[pi],
-                      false))
+                      false, goes))
             continue;
         entity_event(pi, kEventTeleport);
         play_sound(gen::sound::kItemChorusFruitTeleport, cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);

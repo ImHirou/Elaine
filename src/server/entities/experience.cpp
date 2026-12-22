@@ -302,7 +302,7 @@ void Game::scan_orb_merges(u32 slot) {
                        });
     for (const u32 other : orb_scratch_) {  // by slot: a removal moves rows
         Orb& o = orbs_[slot];
-        o.count += orbs_[other].count;
+        o.count = java_add(o.count, orbs_[other].count);
         o.age = std::min(o.age, orbs_[other].age);
         remove_orb(other);
     }

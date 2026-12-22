@@ -9,6 +9,9 @@
 //   spread     the same 500 spread over a 5 km square: a handful of neighbours each. The usual case.
 //   mobs       spread players plus 20 000 mobs, a third of them walking. What the design has to
 //              survive once mobs exist.
+//   steps      500 players within hearing of one another - sixteen blocks - who all walk: the
+//              tracker alone, then what each packet and each tick asks of a player's body as well,
+//              then with their steps told, each to 499 others.
 // For each: milliseconds per tick, bytes per tick, and the same bytes through AES-CFB8 as the
 // flush would do in online mode - the number that says where the time really goes.
 #include <cmath>
@@ -24,6 +27,11 @@
 #include "entity/tracker.hpp"
 #include "entity/visibility.hpp"
 #include "phys/physics.hpp"
+#include "proto/frame.hpp"
+#include "proto/gen/current.hpp"
+#include "proto/packets.hpp"
+#include "world/block.hpp"
+#include "world/generator.hpp"
 
 namespace benchmark {
 
@@ -104,8 +112,11 @@ struct Sim {
     void tick(u32 mob_every, bool encrypt) {
         input(mob_every);
         tracker.tick(outs.data());
+        std::copy_n(store.yaw, store.players(), store.head_yaw);
+        flush(encrypt);
+    }
+    void flush(bool encrypt) {
         const u32 np = store.players();
-        std::copy_n(store.yaw, np, store.head_yaw);
         if (encrypt) {
             jobs.clear();
             for (u32 p = 0; p < np; ++p)
@@ -139,6 +150,114 @@ void scenario(const char* name, Sim& sim, u32 mob_every) {
     report((base + ": pairs").c_str(), pairs / 1e3, "K");
     report((base + ": sent").c_str(), per_tick / 1024.0, "KiB/tick");
     report((base + ": + AES-CFB8").c_str(), with_aes / kTicks * 1e3, "ms");
+}
+
+// The crowd that walks, on the ground of a flat world: what Game::on_move and Game::tick_player_body ask of a player's body -
+// the move its packet tells of (phys::player_moved), and in its tick the travel that is its own (phys::player_tick) - and
+// what comes of that: a step every eight or nine ticks of each, written once and appended for the 499 others
+// (Game::play_player_step, Game::sound_to). Not here, for there is no Game: the Kind made of a player's state, the effects
+// it is under, the list of who is near a chunk.
+struct Walkers : Sim {
+    static constexpr double kGround = -60.0;
+    world::FlatGenerator gen{-64, 24, world::FlatGenerator::default_layers(), 39};
+    world::Dimension dim{proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression};
+    phys::Scratch scratch;
+    phys::Kind kind = phys::living_kind(0.6f, 1.8f, 0.6f, 0.08);
+    struct Walker {
+        phys::Body body;
+        phys::OwnWay own;
+        phys::Movement leg{};
+        double from[3] = {0, kGround, 0};
+    };
+    std::vector<Walker> walkers;
+    base::ByteBuf sound{256};
+    u64 steps = 0;
+    bool bodies = false, told = false;
+
+    template <class F>
+    explicit Walkers(F&& uniform) {
+        for (i32 x = -1; x <= 1; ++x)
+            for (i32 z = -1; z <= 1; ++z) dim.ticking(x, z);
+        kind.player = kind.steps = true;
+        // (Circles of two blocks about places seven apart at the most: nobody is sixteen from anybody.)
+        for (u32 i = 0; i < 500; ++i) store.y[add(et::kPlayer, true, 8.0 + uniform(7), 8.0 + uniform(7))] = kGround;
+        walkers.resize(store.players());
+    }
+
+    void step(u32 e) {
+        Walker& w = walkers[e];
+        const world::BlockInfo& on = world::block_info_of(w.body.step_on);
+        w.body.heard = 0;
+        ++steps;
+        if (!told) return;
+        sound.clear();
+        const double x = w.own.heard_at[0], y = w.own.heard_at[1], z = w.own.heard_at[2];
+        proto::write_packet(sound, 256,
+                            proto::cb::Sound{on.step_sound, proto::cb::Sound::kSourcePlayers, x, y, z, on.sound_volume * 0.15f,
+                                             on.sound_pitch, steps});
+        for (u32 p = 0; p < store.players(); ++p) {
+            const double dx = x - store.x[p], dy = y - store.y[p], dz = z - store.z[p];
+            if (p != e && dx * dx + dy * dy + dz * dz < 16.0 * 16.0) outs[p]->append(sound.data, sound.len);
+        }
+    }
+
+    void tick(bool encrypt) {
+        const u32 np = store.players();
+        phys::World world{dim, scratch};
+        input(0);
+        if (bodies) {
+            for (u32 e = 0; e < np; ++e) {
+                Walker& w = walkers[e];
+                phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
+                phys::player_moved(world, kind, m, w.body, w.own, w.from, true, store.yaw[e], w.leg);
+                store.vx[e] = m.vel[0], store.vy[e] = m.vel[1], store.vz[e] = m.vel[2];
+                for (u32 a = 0; a < 3; ++a) w.from[a] = m.pos[a];
+                if (w.body.heard) step(e);
+            }
+        }
+        tracker.tick(outs.data());
+        std::copy_n(store.yaw, np, store.head_yaw);
+        if (bodies) {
+            for (u32 e = 0; e < np; ++e) {
+                Walker& w = walkers[e];
+                phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
+                const double known[3] = {w.leg.to[0] - w.leg.from[0], 0.0, w.leg.to[2] - w.leg.from[2]};
+                phys::player_tick(world, kind, m, w.body, w.own, &w.leg, 1, known, store.yaw[e], 0.0f);
+                store.vx[e] = m.vel[0], store.vy[e] = m.vel[1], store.vz[e] = m.vel[2];
+                if (w.body.heard) step(e);
+            }
+        }
+        flush(encrypt);
+    }
+};
+
+void step_benchmarks(Walkers& crowd) {
+    const struct {
+        const char* name;
+        bool bodies, told;
+    } runs[] = {{"steps: 500 in hearing walk, the tracker", false, false},
+                {"steps: ...and their bodies", true, false},
+                {"steps: ...and their steps", true, true}};
+    for (const auto& run : runs) {
+        const std::string base = run.name;
+        if (!selected(base.c_str())) continue;
+        crowd.bodies = run.bodies, crowd.told = run.told;
+        for (int i = 0; i < 40; ++i) crowd.tick(false);
+        constexpr int kTicks = 200;
+        crowd.bytes = crowd.steps = 0;
+        const double plain = best_seconds(5, [&] {
+            for (int i = 0; i < kTicks; ++i) crowd.tick(false);
+        });
+        const double sent = static_cast<double>(crowd.bytes) / (5.0 * kTicks),
+                     steps = static_cast<double>(crowd.steps) / (5.0 * kTicks);
+        const double with_aes = best_seconds(3, [&] {
+            for (int i = 0; i < kTicks; ++i) crowd.tick(true);
+        });
+        report(base.c_str(), plain / kTicks * 1e3, "ms");
+        report((base + ": taken").c_str(), steps, "a tick");
+        report((base + ": sent").c_str(), sent / 1024.0, "KiB/tick");
+        report((base + ": + AES-CFB8").c_str(), with_aes / kTicks * 1e3, "ms");
+    }
 }
 
 }  // namespace
@@ -247,6 +366,11 @@ void entity_benchmarks() {
         for (u32 i = 0; i < 20000; ++i) mobs.add(i % 5 ? et::kZombie : et::kItem, false, uniform(5000), uniform(5000));
         for (u32 i = 0; i < 500; ++i) mobs.add(et::kPlayer, true, uniform(5000), uniform(5000));
         scenario("500 players + 20000 mobs", mobs, 3);
+    }
+    if (selected("steps: 500 in hearing walk, the tracker") || selected("steps: ...and their bodies: + AES-CFB8") ||
+        selected("steps: ...and their steps: + AES-CFB8")) {
+        const auto crowd = std::make_unique<Walkers>(uniform);
+        step_benchmarks(*crowd);
     }
 }
 
