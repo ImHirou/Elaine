@@ -8405,6 +8405,16 @@ def a_spawner_spawns(srv: Server):
     collect(a, ticks=4)
     assert len(of_type(a, "kZombie")) == 1
     assert 390 <= int(block_data(srv, (10, -61, 17), "Delay")[:-1]) <= 400
+    # One whose entry says what they wear (SpawnData.equipment: EquipmentUser.equip) dresses the next: by the chambers' table, a
+    # sword in its hand, with the chance the entry gives that hand.
+    run_command(a, "kill @e[type=zombie]")
+    put((10, -61, 17), "air")
+    put((10, -61, 15), tag(zombie).removesuffix("}}") + ',equipment:{loot_table:"minecraft:equipment/trial_chamber_melee",'
+                       "slot_drop_chances:{mainhand:0.5f}}}}")
+    collect(a, ticks=26)            # (the dead one lies in the way for twenty)
+    armed = [z for z in of_type(a, "kZombie").values() if z.equipment.get(0, (0,))[0] in (mc.ITEM["kIronSword"], mc.ITEM["kDiamondSword"])]
+    assert len(armed) == 1, of_type(a, "kZombie")
+    assert srv_entity(srv, "zombie", "drop_chances.mainhand") == "0.5f"
     # A pig on grass; and one on stone, which makes none. (It looks a way that is drawn, and level, over its tag's Rotation -
     # "snapTo(getX(), getY(), getZ(), random.nextFloat() * 360.0f, 0)" -, but for its head, which the tag turned.)
     put((12, -61, 12), tag('{id:"minecraft:pig",Pos:[13.5d,-60.0d,12.5d],Rotation:[90f,45f]}'))
@@ -8650,6 +8660,422 @@ def vault_rewards_a_key(srv: Server):
     mark = len(a.sounds)
     hit(vault, face=3, cursor=(0.5, 0.5, 1.0))
     assert any(snd[0] == S["kBlockVaultRejectRewardedPlayer"] for snd in a.sounds[mark:]), a.sounds[mark:]
+
+
+# The states of a trial spawner's block that is not ominous, by TrialSpawnerState (its first is ominous and inactive: six before).
+TRIAL = {name: mc.BLOCK["kTrialSpawner"] + i for i, name in enumerate(("inactive", "waiting", "active", "beaten", "ejecting", "cooldown"))}
+
+
+def trial_start(srv: Server) -> tuple:
+    """Alice, an operator who plays in survival, in a game that stands still; no mob comes by itself but a trial's."""
+    a, put, hit, hold = block_start(srv)
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    # (No grass dies under what stands on it.)
+    for line in ("difficulty easy", "gamerule minecraft:spawn_mobs true", "gamerule minecraft:random_tick_speed 0", "tp @s 8.5 -60 8.5"):
+        run_command(a, line)
+    change_mode(a, "gamemode survival")
+    return a, put, hit, hold
+
+
+def trial_config(entity: str, pos: tuple, more: str = "", data: str = "") -> str:
+    """A trial spawner's config that makes `entity` at a place, and no other."""
+    at = ",".join(f"{v}d" for v in pos)
+    return "{" + more + 'spawn_potentials:[{weight:1,data:{entity:{id:"minecraft:' + entity + '",NoAI:1b,Pos:[' + at + "]}" + data + "}}]}"
+
+
+def trial_until(a: Client, pos: tuple, state: int, most: int = 21) -> int:
+    """Tick by tick until the block at `pos` is `state`: how many it took. (The state it has is told again when what it makes
+    next is drawn: Level.sendBlockUpdated.)"""
+    for n in range(1, most + 1):
+        if step_game(a, 1).get(pos) == state:
+            return n
+    raise AssertionError(f"in {most} ticks the block at {pos} is not {state - TRIAL['inactive']}")
+
+
+@test()
+def a_trial_is_beaten(srv: Server):
+    """A trial spawner that has something to make waits for players; who sees it, and plays in survival, is found within twenty
+    ticks, and forty later the first mob is there. It makes as many as its config says, no more at once than it says, each so many
+    ticks after the last - or after one of them died; when they are all dead its shutter opens in two seconds, it throws out a
+    reward for each player it found, and rests (TrialSpawnerState.tickAndGetNext)."""
+    a, put, hit, hold = trial_start(srv)
+    S, at = mc.SOUND, (8, -60, 13)
+    more = 'total_mobs:2f,simultaneous_mobs:1f,ticks_between_spawn:5,loot_tables_to_eject:[{weight:1,data:"minecraft:spawners/trial_chamber/key"}],'
+    change_mode(a, "gamemode creative")
+    assert put(at, f"trial_spawner{{normal_config:{trial_config('pig', (11.5, -60, 13.5), more)},target_cooldown_length:200}}") == {at: TRIAL["inactive"]}
+    assert step_game(a, 1) == {at: TRIAL["waiting"]}
+    # What a client is shown: what it makes next, and no more.
+    assert [set(tag) for pos, kind, tag in a.block_entity_data if pos == at][-1] == {"spawn_data"}
+    mark = len(a.level_events)
+    assert step_game(a, 41) == {} and a.level_events[mark:] == []       # she is in creative: it does not see her
+    change_mode(a, "gamemode survival")
+    trial_until(a, at, TRIAL["active"])
+    assert [e[:3] for e in a.level_events[mark:]] == [(3013, at, 1)], a.level_events[mark:]
+    due = int(block_data(srv, at, "next_mob_spawns_at")[:-1])
+    assert [tag.get("next_mob_spawns_at") for pos, kind, tag in a.block_entity_data if pos == at][-1] == due, a.block_entity_data
+    mark = len(a.level_events)
+    assert step_game(a, 39) == {} and not of_type(a, "kPig")
+    step_game(a, 1)
+    (pig,) = of_type(a, "kPig").values()
+    assert tuple(pig.spawned[0]) == (11.5, -60.0, 13.5), pig.spawned
+    assert [e[:3] for e in a.level_events[mark:]] == [(3011, at, 0), (3012, (11, -60, 13), 0)], a.level_events[mark:]
+    assert "PersistenceRequired: 1b" in srv_entity(srv, "pig")
+    step_game(a, 20)
+    assert len(of_type(a, "kPig")) == 1, "one at once"
+    assert block_data(srv, at, "total_mobs_spawned") == "1"
+    # It is dead: the next comes when its body is out of the way.
+    run_command(a, "kill @e[type=pig]")
+    step_game(a, 1)
+    assert "current_mobs" not in block_data(srv, at)
+    step_game(a, 25)
+    (second,) = of_type(a, "kPig").values()
+    assert second.uuid != pig.uuid
+    step_game(a, 10)
+    assert len(of_type(a, "kPig")) == 1 and block_data(srv, at, "total_mobs_spawned") == "2"
+    run_command(a, "kill @e[type=pig]")
+    # Beaten; forty ticks and it opens; at sixty it throws out Alice's, at ninety there is nobody left, and it shuts.
+    sounds, events, before = len(a.sounds), len(a.level_events), set(a.entities)
+    assert step_game(a, 1) == {at: TRIAL["beaten"]}
+    assert step_game(a, 39) == {}
+    assert step_game(a, 1) == {at: TRIAL["ejecting"]}
+    assert [s[0] for s in a.sounds[sounds:]] == [S["kBlockTrialSpawnerOpenShutter"]], a.sounds[sounds:]
+    assert step_game(a, 19) == {} and a.level_events[events:] == []
+    step_game(a, 1)
+    assert [e[:3] for e in a.level_events[events:]] == [(3014, at, 0)], a.level_events[events:]
+    (key,) = [e for i, e in a.entities.items() if i not in before and e.type == mc.ENTITY_TYPE["kItem"]]
+    assert key.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kTrialKey"], 1), key.data
+    assert abs(key.spawned[0][1] - (at[1] + 1.075)) < 1e-6 and key.spawned[1][1] > 0, key.spawned       # out of its top
+    assert "registered_players" not in block_data(srv, at)
+    assert step_game(a, 29) == {}
+    assert step_game(a, 1) == {at: TRIAL["cooldown"]}
+    assert S["kBlockTrialSpawnerCloseShutter"] in [s[0] for s in a.sounds[sounds:]]
+    # It rests - and looks for nobody - until two hundred ticks are over from when it was beaten; then all begins again.
+    assert step_game(a, 109) == {}
+    assert step_game(a, 1) == {at: TRIAL["waiting"]}
+    assert "cooldown_ends_at" not in block_data(srv, at)
+    trial_until(a, at, TRIAL["active"])
+
+
+def srv_entity(srv: Server, kind: str, path: str = "") -> str:
+    """`data get entity` on the console, of the one entity of that kind."""
+    since = len(srv.read_log())
+    srv.console(f"data get entity @e[type={kind},limit=1] {path}".rstrip())
+    return srv.wait_log("has the following entity data: ", since=since)[since:].split("has the following entity data: ", 1)[1].splitlines()[0]
+
+
+@test()
+def a_trial_waits(srv: Server):
+    """What a trial spawner does nothing for: a player behind a wall - through glass it sees them -, one further than its range, a
+    world in peace, one where no mobs spawn or spawners do not work; and when that becomes so in the middle of a trial, all it had
+    is forgotten. A mob is not made where the spawner does not see it. One that makes nothing is inactive for good."""
+    a, put, hit, hold = trial_start(srv)
+    at, wait, active = (8, -60, 16), TRIAL["waiting"], TRIAL["active"]
+    fill = lambda what: run_command(a, f"fill 6 -60 14 10 -57 14 {what}")   # noqa: E731
+    run_command(a, "fill 5 -60 14 11 -56 18 stone")
+    run_command(a, "fill 6 -60 15 10 -57 17 air")
+    more = "total_mobs:1f,simultaneous_mobs:1f,ticks_between_spawn:0,"
+    line = lambda extra="", mob=trial_config("pig", (9.5, -60, 16.5), more): f"trial_spawner{{normal_config:{mob}{extra}}}"     # noqa: E731
+    put(at, line())
+    assert step_game(a, 1) == {at: wait}
+    assert step_game(a, 41) == {}
+    fill("glass")
+    trial_until(a, at, active)
+    put(at, "air")
+    # The block Alice stands in is eight from it, which is nearer than nine.
+    for reach, state in ((8, None), (9, active)):
+        put(at, line(f",required_player_range:{reach}"))
+        assert step_game(a, 1) == {at: wait}
+        if state is None:
+            assert step_game(a, 21) == {}
+        else:
+            trial_until(a, at, state)
+        put(at, "air")
+    # In peace, and where a rule says no.
+    for off, on in (("difficulty peaceful", "difficulty easy"), ("gamerule minecraft:spawn_mobs false", "gamerule minecraft:spawn_mobs true"),
+                    ("gamerule minecraft:spawner_blocks_work false", "gamerule minecraft:spawner_blocks_work true")):
+        run_command(a, off)
+        put(at, line())
+        assert step_game(a, 1) == {at: wait}
+        assert step_game(a, 21) == {}, off
+        run_command(a, on)
+        trial_until(a, at, active)
+        assert "registered_players" in block_data(srv, at)
+        run_command(a, off)
+        assert step_game(a, 1) == {at: wait}, off
+        assert "registered_players" not in block_data(srv, at) and "next_mob_spawns_at" not in block_data(srv, at), off
+        run_command(a, on)
+        put(at, "air")
+    # A place behind stone, and one before it: the mob is made in the one it sees.
+    for pos, made in (((9.5, -60, 20.5), 0), ((9.5, -60, 16.5), 1)):
+        put(at, line(mob=trial_config("pig", pos, more)))
+        step_game(a, 1)
+        trial_until(a, at, active)
+        step_game(a, 45)
+        assert len(of_type(a, "kPig")) == made, pos
+        put(at, "air")
+    # Nothing to make, and something there is no such thing as.
+    for line in ("trial_spawner{required_player_range:20}", 'trial_spawner{normal_config:{spawn_potentials:[{weight:1,data:{entity:{id:"minecraft:nobody"}}}]}}'):
+        put(at, line)
+        assert set(step_game(a, 21).values()) <= {TRIAL["inactive"]}, line
+
+
+@test()
+def an_omen_makes_a_trial_ominous(srv: Server):
+    """A player with a bad omen whom a trial spawner sees has a trial omen instead, fifteen minutes for each of its levels, and the
+    spawner is ominous: the mobs it made are gone, and it makes those of its other config, dressed as that says. Every eight
+    seconds something hangs over somebody - it is seen, it is heard - and falls. When it has rested it is as it was."""
+    a, put, hit, hold = trial_start(srv)
+    S, at, E = mc.SOUND, (8, -60, 13), mc.ENTITY_TYPE
+    run_command(a, "effect give @s resistance infinite 255 true")
+    worn = ',equipment:{loot_table:"minecraft:equipment/trial_chamber_melee",slot_drop_chances:0f}'
+    ominous = trial_config("husk", (4.5, -60, 13.5), "total_mobs:1f,simultaneous_mobs:1f,ticks_between_spawn:7,"
+                           'items_to_drop_when_ominous:"minecraft:spawners/trial_chamber/key",', worn)
+    normal = trial_config("pig", (11.5, -60, 13.5), "total_mobs:1f,simultaneous_mobs:1f,")
+    put(at, f"trial_spawner{{normal_config:{normal},ominous_config:{ominous},target_cooldown_length:100}}")
+    step_game(a, 1)
+    trial_until(a, at, TRIAL["active"])
+    step_game(a, 40)
+    (pig,) = of_type(a, "kPig").values()
+    run_command(a, "effect give @s bad_omen 1000 1")
+    mark = len(a.level_events)
+    trial_until(a, at, TRIAL["active"] - 6)
+    assert not of_type(a, "kPig")
+    events = [e[:3] for e in a.level_events[mark:]]
+    assert events == [(3020, (8, -59, 8), 0), (3020, at, 1), (3012, (11, -60, 13), 0)], events
+    mine = a.effects[a.entity_id]
+    assert mc.EFFECT["kBadOmen"] not in mine and mine[mc.EFFECT["kTrialOmen"]][:2] == (0, 36000), mine
+    # Seven ticks to its first mob: in a hand a sword, and what it wears of the chamber's.
+    step_game(a, 6)
+    assert not of_type(a, "kHusk")
+    mark = len(a.level_events)
+    step_game(a, 1)
+    (husk,) = of_type(a, "kHusk").values()
+    assert [e[:3] for e in a.level_events[mark:]] == [(3011, at, 1), (3012, (4, -60, 13), 1)], a.level_events[mark:]
+    assert husk.equipment[0][0] in (I["kIronSword"], I["kDiamondSword"]), husk.equipment
+    assert set(husk.equipment) <= {0, 4, 5}, husk.equipment         # (its hand, its chest, its head)
+    # A hundred and sixty ticks from when it became ominous: a key over somebody.
+    sounds = len(a.sounds)
+    step_game(a, 152)
+    assert not of_type(a, "kOminousItemSpawner")
+    step_game(a, 1)
+    (drop,) = of_type(a, "kOminousItemSpawner").values()
+    assert drop.data[mc.ITEM_SPAWNER_DATA["kItem"]][1][:2] == (I["kTrialKey"], 1), drop.data
+    (begin,) = [s for s in a.sounds[sounds:] if s[0] == S["kBlockTrialSpawnerSpawnItemBegin"]]
+    after = int(srv_entity(srv, "ominous_item_spawner").split("spawn_item_after_ticks: ")[1].split("L")[0])
+    assert 60 <= after <= 120, after
+    mark, sounds = len(a.level_events), len(a.sounds)
+    step_game(a, after - 37)
+    assert S["kBlockTrialSpawnerAboutToSpawnItem"] not in [s[0] for s in a.sounds[sounds:]]
+    step_game(a, 1)
+    assert S["kBlockTrialSpawnerAboutToSpawnItem"] in [s[0] for s in a.sounds[sounds:]]
+    step_game(a, 35)
+    assert of_type(a, "kOminousItemSpawner") and not a.level_events[mark:]
+    step_game(a, 1)
+    assert not of_type(a, "kOminousItemSpawner")
+    assert [(e[0], e[2]) for e in a.level_events[mark:]] == [(3021, 1)], a.level_events[mark:]
+    # Its husk dead, it rewards, rests - and is no longer ominous.
+    run_command(a, "kill @e[type=husk]")
+    assert trial_until(a, at, TRIAL["beaten"] - 6, 2)
+    trial_until(a, at, TRIAL["ejecting"] - 6, 41)
+    trial_until(a, at, TRIAL["cooldown"] - 6, 60)
+    trial_until(a, at, TRIAL["waiting"], 60)
+
+
+@test()
+def what_hangs_over_a_trial_falls(srv: Server):
+    """An ominous item spawner lets go of its stack when its time has come: what flies is shot straight down, and an arrow is
+    nobody's to take; a fire charge is heard; anything else is an item (OminousItemSpawner.spawnItem)."""
+    a, put, hit, hold = trial_start(srv)
+    change_mode(a, "gamemode creative")
+    for i, (item, kind, events) in enumerate((("arrow", "kArrow", [3021]), ("fire_charge", "kSmallFireball", [1018, 3021]),
+                                              ("lingering_potion", "kLingeringPotion", [3021]), ("diamond", "kItem", [3021]))):
+        x = 3 + 3 * i
+        run_command(a, f'summon ominous_item_spawner {x}.5 -50 14.5 {{item:{{id:"minecraft:{item}",count:1}},spawn_item_after_ticks:40L}}')
+        (one,) = of_type(a, "kOminousItemSpawner").values()
+        assert one.data[mc.ITEM_SPAWNER_DATA["kItem"]][1][0] == I["k" + "".join(w.title() for w in item.split("_"))], one.data
+        mark, sounds = len(a.level_events), len(a.sounds)
+        step_game(a, 3)
+        assert mc.SOUND["kBlockTrialSpawnerAboutToSpawnItem"] not in [s[0] for s in a.sounds[sounds:]]
+        step_game(a, 1)
+        assert mc.SOUND["kBlockTrialSpawnerAboutToSpawnItem"] in [s[0] for s in a.sounds[sounds:]]
+        step_game(a, 35)
+        assert not a.level_events[mark:] and of_type(a, "kOminousItemSpawner")
+        step_game(a, 1)
+        assert not of_type(a, "kOminousItemSpawner")
+        assert [e[:3] for e in a.level_events[mark:]] == [(n, (x, -50, 14), 1 if n == 3021 else 0) for n in events], a.level_events[mark:]
+        (fell,) = of_type(a, kind).values()
+        assert fell.spawned[0] == (x + 0.5, -50.0, 14.5) or kind == "kItem", fell.spawned
+        if kind != "kItem":
+            assert fell.spawned[1][1] < -0.4, fell.spawned
+        if kind == "kArrow":
+            assert "pickup: 0b" in srv_entity(srv, "arrow")
+        run_command(a, f"kill @e[type={item if kind != 'kItem' else 'item'}]" if kind != "kSmallFireball" else "kill @e[type=small_fireball]")
+    # The time a tag says is any there is: one that is long past is now.
+    run_command(a, 'summon ominous_item_spawner 8.5 -50 14.5 {item:{id:"minecraft:diamond",count:3},spawn_item_after_ticks:-9223372036854775808L}')
+    step_game(a, 1)
+    assert not of_type(a, "kOminousItemSpawner") and len(of_type(a, "kItem")) == 1
+    run_command(a, "kill @e[type=item]")
+    # One of nothing is gone with its first tick, and nothing falls.
+    run_command(a, "summon ominous_item_spawner 8.5 -50 14.5")
+    mark = len(a.level_events)
+    step_game(a, 1)
+    assert not of_type(a, "kOminousItemSpawner") and not a.level_events[mark:]
+
+
+@test()
+def an_egg_on_a_trial_spawner(srv: Server):
+    """A spawn egg makes both configs of a trial spawner its mob's - whatever entry of the registry they were - and nothing else of
+    them, and it begins anew; not where spawners do not work. What a stack's tag says of a trial spawner counts for an operator
+    in creative alone (BlockEntityType.onlyOpCanSetNbt)."""
+    a, put, hit, hold = trial_start(srv)
+    change_mode(a, "gamemode creative")
+    at = (9, -60, 12)
+    husk = "minecraft:trial_chamber/slow_ranged/stray/ominous"
+    put(at, f'trial_spawner{{normal_config:"{husk}",ominous_config:"{husk}",total_mobs_spawned:3}}')
+    assert block_data(srv, at, "normal_config") == f'"{husk}"'
+    assert step_game(a, 1) == {at: TRIAL["waiting"]}
+    run_command(a, "gamerule minecraft:spawner_blocks_work false")
+    hold(0, "kCowSpawnEgg", 1)
+    mark = len(a.chat)
+    assert hit(at).get(at) == TRIAL["waiting"]          # (whoever clicked is told of the block again)
+    assert ("system", tr("advMode.notEnabled.spawner"), False) in a.chat[mark:], a.chat[mark:]
+    assert block_data(srv, at, "normal_config") == f'"{husk}"'
+    run_command(a, "gamerule minecraft:spawner_blocks_work true")
+    assert hit(at).get(at) == TRIAL["inactive"]
+    for which in ("normal_config", "ominous_config"):
+        assert block_data(srv, at, f"{which}.spawn_potentials") == '[{data: {entity: {id: "minecraft:cow"}}, weight: 1}]'
+        assert block_data(srv, at, f"{which}.ticks_between_spawn") == "160"
+        assert "consumables" in block_data(srv, at, f"{which}.loot_tables_to_eject")
+    assert "total_mobs_spawned" not in block_data(srv, at)
+    assert not of_type(a, "kCow")
+    assert step_game(a, 1) == {at: TRIAL["waiting"]}
+    # A trial spawner put down with a tag, by an operator and by who is none.
+    stack = mc.item_stack(I["kTrialSpawner"], 1, {"kBlockEntityData": varint(mc.BLOCK_ENTITY["kTrialSpawner"]) + mc.nbt({"required_player_range": 3})})
+    for op, there in ((True, True), (False, False)):
+        run_command(a, "setblock 11 -60 12 air")
+        if not op:
+            srv.console("deop Alice")
+            collect(a, ticks=4)
+        a.send("set_creative_mode_slot", struct.pack(">h", 36) + stack)
+        hit((11, -61, 12))
+        assert ("required_player_range" in block_data(srv, (11, -60, 12))) == there, op
+
+
+@test()
+def a_trial_is_kept_across_a_restart():
+    """What a trial spawner saves - whom it found, its mobs, its times, its configs - is there when the server starts again, and so
+    is what hangs over its players; and it goes on from there: its mob, which is in the same chunk, is still its own."""
+    world = tempfile.mkdtemp(prefix="world-trial-")
+    srv, at, name = None, (8, -60, 12), "minecraft:trial_chamber/melee/husk/ominous"
+    try:
+        srv = Server(EXE, world=world, difficulty="easy", spawn_mobs="true")
+        a, put, hit, hold = trial_start(srv)
+        normal = trial_config("pig", (11.5, -60, 12.5), "total_mobs:4f,simultaneous_mobs:1f,")
+        put(at, f'trial_spawner{{normal_config:{normal},ominous_config:"{name}",required_player_range:9}}')
+        step_game(a, 1)
+        trial_until(a, at, TRIAL["active"])
+        step_game(a, 40)
+        assert len(of_type(a, "kPig")) == 1
+        run_command(a, 'summon ominous_item_spawner 5.5 -55 12.5 {item:{id:"minecraft:stone",count:1},spawn_item_after_ticks:4000L}')
+        before = block_data(srv, at)
+        assert "current_mobs" in before and "registered_players" in before and "spawn_data" in before, before
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world, difficulty="easy", spawn_mobs="true")
+        srv.console("tick freeze")
+        srv.wait_log("The game is frozen")
+        c = srv.client()
+        join(c, "Alice", view=2)
+        c.send("player_loaded")
+        settle(c)
+        make_op(srv, c, "Alice")
+        now = block_data(srv, at)
+        assert now == before, (now, before)
+        assert [e.data[mc.ITEM_SPAWNER_DATA["kItem"]][1][0] for e in of_type(c, "kOminousItemSpawner").values()] == [I["kStone"]]
+        assert "spawn_item_after_ticks: 4000L" in srv_entity(srv, "ominous_item_spawner")
+        step_game(c, 45)
+        assert len(of_type(c, "kPig")) == 1         # (no second one: it knows its own)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, difficulty="easy", spawn_mobs="true")
+def the_trials_of_a_new_chamber_are_real(srv):
+    """The trial chambers of a new world have trial spawners that work: each names the two configs of its kind, stands and waits,
+    and finds a player who comes near and sees it."""
+    srv.console("gamerule minecraft:spawn_monsters false")      # (nobody comes but a trial's)
+    srv.console("tick freeze")
+    srv.wait_log("The game is frozen")
+    c = srv.client()
+    join(c, "Alice", view=4)
+    c.send("player_loaded")
+    collect(c, ticks=4)
+    make_op(srv, c, "Alice")
+    kinds, at = "minecraft:trial_chamber/", (-549, -31, -481)
+    taken_to(srv, c, "Alice", at[0], at[1] + 1, at[2], 4)
+    collect(c)
+    step_game(c, 3)
+    # (Creative: those of the room she is in wait, as those do whose room is the next.)
+    found = blocks_in(c.chunks, TRIAL["inactive"] - 6, 12)
+    assert at in found and len(found) > 5, found
+    for x, y, z in found:
+        assert mc.chunk_block(c.chunks[(x >> 4, z >> 4)], x & 15, y, z & 15) == TRIAL["waiting"], (x, y, z)
+        config = [block_data(srv, (x, y, z), f"{which}_config").strip('"') for which in ("normal", "ominous")]
+        assert config[0].startswith(kinds) and config[1] == config[0].removesuffix("normal") + "ominous", config
+    assert block_data(srv, at, "normal_config") == f'"{kinds}small_melee/silverfish/normal"'
+    run_command(c, "effect give @s minecraft:resistance infinite 255 true")
+    change_mode(c, "gamemode survival")
+    for _ in range(40):
+        step_game(c, 5)
+        if of_type(c, "kSilverfish"):
+            break
+    assert of_type(c, "kSilverfish") and "registered_players" in block_data(srv, at), block_data(srv, at)
+
+
+@test()
+def the_trials_of_an_old_world_are_real():
+    """The trial spawners of a vanilla world - a chamber's, whose tag names its two configs - are ones that work as their chunk is
+    read: Alice, in survival beside one, is found, and small zombies come."""
+    world = tempfile.mkdtemp(prefix="world-old-trial-")
+    srv, at = None, (8, -60, 12)
+    try:
+        anvil_world(world)
+        config = "minecraft:trial_chamber/small_melee/baby_zombie/"
+        spawner = {"id": "minecraft:trial_spawner", "x": 8, "y": -60, "z": 12, "keepPacked": mc.Byte(0),
+                   "normal_config": config + "normal", "ominous_config": config + "ominous"}
+        state = {"id": "minecraft:trial_spawner", "properties": {"ominous": "false", "trial_spawner_state": "waiting_for_players"}}
+        region = os.path.join(world, "dimensions", "minecraft", "overworld", "region")
+        chunks = {(x, z): anvil_chunk(x, z) for x in range(3) for z in range(3)}
+        chunks[(0, 0)] = anvil_chunk(0, 0, {(8, 4, 12): state}, [spawner])
+        anvil_region(os.path.join(region, "r.0.0.mca"), chunks)
+        srv = Server(EXE, world=world, start_timeout=30, difficulty="easy", spawn_mobs="true")
+        a = srv.client()
+        join(a, "Alice", view=2)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        run_command(a, "effect give @s resistance infinite 255 true")
+        run_command(a, f"tp @s {at[0]}.5 {at[1]} {at[2] - 3}.5")
+        assert block_data(srv, at, "normal_config") == f'"{config}normal"'
+        change_mode(a, "gamemode survival")
+        for _ in range(30):         # found within a second, and two seconds later there is one
+            collect(a, ticks=10)
+            if of_type(a, "kZombie"):
+                break
+        assert of_type(a, "kZombie"), block_data(srv, at)
+        assert all(z.data[mc.ZOMBIE_DATA["kBaby"]][1] for z in of_type(a, "kZombie").values())
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 LAVA_FIZZ = 1501    # LevelEvent.LAVA_FIZZ
@@ -17279,6 +17705,14 @@ def a_blocks_counters_are_any_int(srv: Server):
         # ...and as many tries as a tag says, each at a place in the ground (here no more than a save keeps of them).
         ((12, y, 15), 'spawner{Delay:0s,SpawnCount:2147483647,SpawnData:{entity:{id:"minecraft:zombie",Pos:[12.5d,-62.5d,15.5d]}}}',
          {"Delay": "0s", "SpawnCount": "-1s"}),
+        # TrialSpawnerStateData.isReadyToOpenShutter: "cooldownEndsAt - targetCooldownLength", and "gameTime >= (float) that + 40.0f" -
+        # which goes round and is never; of one that rests, "gameTime >= cooldownEndsAt" - never as well.
+        ((18, y, 15), "trial_spawner[trial_spawner_state=waiting_for_reward_ejection]{cooldown_ends_at:-9223372036854775808L,"
+                      "target_cooldown_length:2147483647}",
+         {"cooldown_ends_at": "-9223372036854775808L", "target_cooldown_length": "2147483647"}),
+        ((20, y, 15), "trial_spawner[trial_spawner_state=cooldown]{cooldown_ends_at:9223372036854775807L,next_mob_spawns_at:"
+                      "-9223372036854775808L,total_mobs_spawned:2147483647}",
+         {"cooldown_ends_at": "9223372036854775807L", "next_mob_spawns_at": "-9223372036854775808L", "total_mobs_spawned": "2147483647"}),
         # SculkSpreader.updateCursors: a charge that is out of the catalyst's reach is lost (isPosUnreasonable).
         ((14, y, 15), "sculk_catalyst{cursors:[{pos:[I;-2147483648,-60,2147483647],charge:10}]}", {"cursors": "[]"}),
     )
@@ -17379,6 +17813,9 @@ def an_entitys_counters_are_any_int(srv: Server):
          {"Time": "-2147483648", "BlockState": '"minecraft:sand"', "DropItem": "0b", "CancelDrop": "1b"}),
         ("gravel", f'falling_block {x} {y + 30} {z + 3} {{BlockState:{{id:"minecraft:gravel"}},NoGravity:1b,Tags:[gravel],Time:2147483647}}',
          {"Time": "-2147483648", "BlockState": '"minecraft:gravel"', "DropItem": "1b", "CancelDrop": "0b"}),
+        # OminousItemSpawner.tickServer: "tickCount == spawnItemAfterTicks - 36", and "tickCount >= spawnItemAfterTicks";
+        ("hung", f'ominous_item_spawner {x} {y + 30} {z - 3} {{Tags:[hung],spawn_item_after_ticks:9223372036854775807L,item:{{id:stone}}}}',
+         {"spawn_item_after_ticks": "9223372036854775807L", "item.count": "1"}),
         # LivingEntity: "lastHurtByMobTimestamp = tickCount - ticks", and "tickCount - lastHurtByMobTimestamp" is what is told (and
         # forgotten when it is above a hundred): 1 - (0 - 2147483647), and 1 - (0 - -2147483648);
         ("long", f"pig {x - 6} {y} {z - 3} {{NoAI:1b,Tags:[long],last_hurt_by_mob:{by},ticks_since_last_hurt_by_mob:2147483647}}",
