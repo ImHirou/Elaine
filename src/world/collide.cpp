@@ -675,6 +675,20 @@ bool no_collision(const Dimension& w, const Aabb& box, u32 near, Who who) {
     return !block_collisions<false>(w, box, near, who, [](const Collider&) { return true; });
 }
 
+bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, Who who) {
+    return block_collisions<false>(w, box, kAskSections, who, [&](const Collider& c) {
+        if (c.shape == 0) return !intersects(c.box, old);
+        const Voxels v = voxels_of(c.shape, c.x, c.y, c.z);
+        for (u32 x = 0; x < v.n[0]; ++x)
+            for (u32 y = 0; y < v.n[1]; ++y)
+                for (u32 z = 0; z < v.n[2]; ++z)
+                    if (v.full(static_cast<i32>(x), static_cast<i32>(y), static_cast<i32>(z)) &&
+                        intersects({{v.at(0, x), v.at(1, y), v.at(2, z)}, {v.at(0, x + 1), v.at(1, y + 1), v.at(2, z + 1)}}, old))
+                        return false;
+        return true;
+    });
+}
+
 void block_collision_boxes(const Dimension& w, const Aabb& box, std::vector<Aabb>& out, Who who) {
     block_collisions<false>(w, box, kAskSections, who, [&](const Collider& c) {
         if (c.shape == 0) {

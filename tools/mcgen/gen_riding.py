@@ -90,7 +90,7 @@ RIDING = {"getPassengerAttachmentPoint": set(SEAT), "canAddPassenger": set(ROOM)
 # What a tag of entity types says, and the bit it is.
 TAGS = {"can_float_while_ridden": "kFloatsRidden", "dismounts_underwater": "kDismountsUnderwater", "non_controlling_rider": "kSteersNothing", "can_turn_in_boats": "kTurnsInBoats",
         "cannot_be_pushed_onto_boats": "kBoardsNoBoat"}
-FLAGS = ["kCarriesNobody", "kNeverRides", "kTurnsBody", "kBodyOfMount", "kLowInCarts", *TAGS.values()]
+FLAGS = ["kCarriesNobody", "kNeverRides", "kTurnsBody", "kBodyOfMount", "kLowInCarts", *TAGS.values(), "kAnimal"]
 
 
 def f32(v: float) -> float:
@@ -186,6 +186,8 @@ def emit(hdr: str, version: str, game: dict, entity_ids: dict[str, int], entity_
             flags.append("kBodyOfMount")
         if set(chain) & {"Villager", "WanderingTrader"}:       # AbstractMinecart.getPassengerAttachmentPoint
             flags.append("kLowInCarts")
+        if "Animal" in chain:                                  # Camel's and AbstractBoat's: "passenger instanceof Animal"
+            flags.append("kAnimal")
         flags += [bit for tag, bit in TAGS.items() if entity_ids[name] in entity_tags[f"minecraft:{tag}"]]
         climbs = nearest(chain, SPIDERS, 0.0)
         rows[entity_ids[name]] = (
@@ -212,7 +214,8 @@ def emit(hdr: str, version: str, game: dict, entity_ids: dict[str, int], entity_
              "// kBodyOfMount: its body is turned as that of the mob it steers (rideTick); kLowInCarts: it sits on the floor of a cart;\n"
              "// kFloatsRidden: water bears it while it carries somebody (#can_float_while_ridden: LivingEntity.floatInLiquidWhileRidden);\n"
              "// kDismountsUnderwater: who rides it gets off under water (#dismounts_underwater); kSteersNothing: #non_controlling_rider;\n"
-             "// kTurnsInBoats: a boat does not turn it (#can_turn_in_boats); kBoardsNoBoat: #cannot_be_pushed_onto_boats.\n")
+             "// kTurnsInBoats: a boat does not turn it (#can_turn_in_boats); kBoardsNoBoat: #cannot_be_pushed_onto_boats; kAnimal: an\n"
+             "// Animal, which sits a little further ahead on a camel and in a boat that carries two.\n")
     o += [f"inline constexpr unsigned short {n} = {1 << i};\n" for i, n in enumerate(FLAGS)]
     o.append("""
 // EntityAttachments of one size of a type: the points its passengers sit at - kPoints[first .. first + count), the last of them for

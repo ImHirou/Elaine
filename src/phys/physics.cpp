@@ -1123,15 +1123,17 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
     const bool moved_vertically = std::fabs(dy) > 0;
     // (On the server every entity but a player's own body is "authoritative": always judged. A player's stays on the
     // ground, or off it, by a move with no height in it.)
-    if (LIKELY(!k.player) || moved_vertically) {
+    if (LIKELY(!k.player && !k.steered) || moved_vertically) {
         b.vertical_collision = dy != mv[1];
         b.vertical_collision_below = b.vertical_collision && dy < 0;
         b.on_ground = b.vertical_collision_below;
         check_supporting_block(w, k, m, b, b.on_ground, mv);
     }
-    // "if (isLocalInstanceAuthoritative()) checkFallDamage(...)": a player's is counted by its client's moves (player_moved).
-    if (LIKELY(!k.player)) check_fall_damage(w, k, m, b, mv[1]);
-    if ((moved_vertically && b.vertical_collision) || b.horizontal_collision) restitute(w, k, m, b, x_hit, z_hit, mv);
+    // "if (isLocalInstanceAuthoritative()) checkFallDamage(...)": a player's is counted by its client's moves (player_moved), and
+    // so is that of what it steers (steered_moved) - which nothing throws back here ("if (canSimulateMovement() && ...)").
+    if (LIKELY(!k.player && !k.steered)) check_fall_damage(w, k, m, b, mv[1]);
+    if (((moved_vertically && b.vertical_collision) || b.horizontal_collision) && LIKELY(!k.steered))
+        restitute(w, k, m, b, x_hit, z_hit, mv);
     count_way(w, k, m, b, mv, len2);
     // LivingEntity.getBlockSpeedFactor: Mth.lerp((float) MOVEMENT_EFFICIENCY, Entity's, 1) - which is
     // Entity's own for an efficiency of none, to the bit.
@@ -1155,6 +1157,24 @@ bool float_on_lava(World& w, const Kind& k, Motion& m, Body& b) {
     }
     m.vel[0] = m.vel[0] * 0.5 + 0.0, m.vel[1] = m.vel[1] * 0.5 + 0.05, m.vel[2] = m.vel[2] * 0.5 + 0.0;
     return true;
+}
+
+void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double went[3], bool on_ground) {
+    b.on_ground = on_ground;
+    check_supporting_block(w, k, m, b, on_ground, went);
+    check_fall_damage(w, k, m, b, went[1]);
+}
+
+bool steered_astray(World& w, const Kind& k, const Motion& was, const Body& b, const double to[3], bool wrong) {
+    const Aabb old_box = box_of(k, was.pos);
+    const world::Who who = who_of(k, was, b);
+    if (wrong && world::no_collision(w.blocks, old_box, world::kAskSections, who) && !wall_in(w, old_box)) return true;
+    constexpr double kLess = -9.999999747378752e-6;  // AABB.deflate(1.0E-5f), of either box
+    const Aabb now = world::inflated(box_of(k, to), kLess, kLess, kLess), old = world::inflated(old_box, kLess, kLess, kLess);
+    if (UNLIKELY(w.walls_in != nullptr))
+        for (const Aabb& wall : walls_about(w, now))
+            if (world::intersects(wall, now) && !world::intersects(wall, old)) return true;
+    return world::collides_anew(w.blocks, now, old, who);
 }
 
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]) {

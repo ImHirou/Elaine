@@ -4355,9 +4355,11 @@ AIR = 0
 INPUT_SHIFT = 0x20   # player_input: the sneak key
 
 
-def collect(c: Client, ticks: int = 3) -> dict:
+def collect(c: Client, ticks: int = 3, teleports: list | None = None) -> dict:
     """Let `ticks` server ticks pass and return the block changes they brought: {pos: state}.
-    (Menus, entities, sounds, block events and explosions go into the client's model as always.)"""
+    (Menus, entities, sounds, block events and explosions go into the client's model as always.)
+    `teleports`: a list, of who is about to be put somewhere - it gets on something, or off: each player_position is answered
+    (accept_teleport) and put there. Without one none is expected."""
     out = {}
     for i in range(ticks):
         token = 0xB10C00 + i
@@ -4374,6 +4376,12 @@ def collect(c: Client, ticks: int = 3) -> dict:
                 out.update(mc.parse_section_blocks_update(r))
             elif name == "keep_alive":       # a scenario that watches a furnace outlasts the 15 seconds
                 c.send("keep_alive", r.take(8))
+            elif name == "player_position" and teleports is not None:
+                tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                      "rot": (r.f32(), r.f32()), "relative": r.i32()}
+                r.done()
+                teleports.append(tp)
+                accept_teleport(c, tp)
             else:
                 assert name in ("block_changed_ack", "light_update", "player_info_update"), f"unexpected {name}"
     return out
@@ -38308,10 +38316,15 @@ def a_strider_goes_to_lava_and_stands_on_it(srv: Server):
 @test()
 def a_strider_is_ridden_over_lava(srv: Server):
     """A saddled strider, steered by a warped fungus on a stick: over lava, on which it stands; the stick has it run and wears by one.
-    A hand that feeds it does not get on, and it is heard to eat."""
+    A hand that feeds it does not get on, and it is heard to eat; and nobody gets on one whose eyes are under lava
+    (Strider.canAddPassenger)."""
     a, b = riding_start(srv, "Bob")
     x, y, z = (math.floor(v) for v in SPAWN)
     run_command(a, f"fill {x + 1} {y - 2} {z - 1} {x + 9} {y - 1} {z + 1} lava")
+    under = _mob(a, "kStrider", f'summon strider {x + 2.5} {y - 2} {z + 0.5} {{{SADDLED},NoAI:1b,Tags:["under"]}}')
+    assert not gets_on(a, under) and under.passengers == [], under.passengers
+    run_command(a, "kill @e[tag=under]")
+    step_game(a, 22)
     one = _mob(a, "kStrider", f'summon strider {x + 2.5} {y - 0.5} {z + 0.5} {{{SADDLED},OnGround:1b}}')
     settle(b)
     seen = b.entities[one.id]

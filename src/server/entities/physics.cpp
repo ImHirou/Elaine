@@ -149,6 +149,22 @@ void Game::stop_ticking(u32 slot) {
     mv.order = kNone;
 }
 
+// Entity.tick, of one that has its turn: by what moves it.
+void Game::tick_by_kind(u32 slot, u32 row, u8 kind) {
+    if (kind == gp::kMoverItem) return tick_item(slot, row);
+    if (kind == gp::kMoverTnt) return tick_tnt(slot, row);
+    if (kind == gp::kMoverFallingBlock) return tick_falling(slot, row);
+    if (kind == gp::kMoverOrb) return tick_orb(slot, row);
+    if (kind == gp::kMoverShot) return tick_shot(slot, row);
+    if (kind == gp::kMoverDragon) return tick_dragon(slot, row);
+    if (UNLIKELY(kind == kMoverCrystal)) return tick_crystal(slot, row);        // server/end/crystals.cpp
+    if (UNLIKELY(kind == gp::kMoverCloud)) return tick_cloud(slot, row);        // server/entities/clouds.cpp
+    if (UNLIKELY(kind == gp::kMoverBoat)) return tick_boat(slot, row);          // server/entities/boats.cpp
+    if (UNLIKELY(kind == gp::kMoverMinecart)) return tick_minecart(slot, row);  // server/entities/minecarts.cpp
+    if (LIKELY(kind != kMoverEmptyItem)) return tick_living(slot, row);
+    remove_entity(slot);  // ItemEntity.tick: "if (getItem().isEmpty()) discard()"
+}
+
 // ServerLevel.tick: every entity, in the order it was created.
 void Game::tick_entities() {
     const u32 n = static_cast<u32>(tick_order_.size());  // what is created during the pass ticks from the next one on
@@ -166,7 +182,6 @@ void Game::tick_entities() {
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
     const bool sun = monsters_burn();     // (asked once for all of them that are at rest)
-    const bool mounted = !ents_.riding.none();
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];
         bool thinks = false;
@@ -191,6 +206,14 @@ void Game::tick_entities() {
         // Mob.checkDespawn: before the chunk is asked whether it ticks (ServerLevel.tick).
         ai::Mind* const mind = slot < mind_of_slot_.size() ? mind_of_slot_[slot] : nullptr;
         if (UNLIKELY(mind != nullptr) && !waits && !despawn_check(slot, row, *mind)) continue;
+        // "if (vehicle != null) { if (!vehicle.isRemoved() && vehicle.hasPassenger(entity)) return; entity.stopRiding(); }": who
+        // rides has its tick behind its vehicle's (tick_passengers) and none here - this place of it takes one off for that.
+        // (Asked of each, and not once for the pass: a boat may take somebody in within it.)
+        if (UNLIKELY(!ents_.riding.none()) && is_passenger(row)) {
+            ++movers_[slot].born;
+            ticked_ = i + 1;
+            continue;
+        }
         // inEntityTickingRange: not in a chunk that is not loaded with its neighbours - there
         // would be nothing to stand on. (Vanilla draws that line at the simulation distance of
         // the nearest player; here a chunk ticks while every chunk around it is loaded and lit,
@@ -206,6 +229,7 @@ void Game::tick_entities() {
                 freeze_item(slot);
             else
                 passed_by(slot, row);
+            if (UNLIKELY(!ents_.riding.none())) riders_wait(slot);
             // Thrown past everything that is loaded: the chunk it is over is brought in, so that
             // there is a chunk to keep it - an entity is saved with the chunk it stands in.
             if (UNLIKELY(!chunk)) world_.request(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
@@ -217,30 +241,9 @@ void Game::tick_entities() {
             wake(slot);  // the mind moves its body: the rest of this tick is a tick in full
             // (By its slot again: what it hit in its thought may have made or removed entities.)
             if (const u32 now = ents_.by_slot(slot); now != kNone) tick_living(slot, now, true);
-        } else if (kind == gp::kMoverItem)
-            tick_item(slot, row);
-        else if (kind == gp::kMoverTnt)
-            tick_tnt(slot, row);
-        else if (kind == gp::kMoverFallingBlock)
-            tick_falling(slot, row);
-        else if (kind == gp::kMoverOrb)
-            tick_orb(slot, row);
-        else if (kind == gp::kMoverShot)
-            tick_shot(slot, row);
-        else if (kind == gp::kMoverDragon)
-            tick_dragon(slot, row);
-        else if (UNLIKELY(kind == kMoverCrystal))
-            tick_crystal(slot, row);  // server/end/crystals.cpp
-        else if (UNLIKELY(kind == gp::kMoverCloud))
-            tick_cloud(slot, row);  // server/entities/clouds.cpp
-        else if (UNLIKELY(kind == gp::kMoverBoat))
-            tick_boat(slot, row);  // server/entities/boats.cpp
-        else if (UNLIKELY(kind == gp::kMoverMinecart))
-            tick_minecart(slot, row);  // server/entities/minecarts.cpp
-        else if (LIKELY(kind != kMoverEmptyItem))
-            tick_living(slot, row);
-        else
-            remove_entity(slot);  // ItemEntity.tick: "if (getItem().isEmpty()) discard()"
+        } else {
+            tick_by_kind(slot, row, kind);
+        }
         // BlockBehaviour.entityInside of the blocks that do something about it (a plate, string).
         if (UNLIKELY(movers_[slot].body.told)) {
             if (movers_[slot].kind != gp::kMoverNone)
@@ -248,9 +251,11 @@ void Game::tick_entities() {
             else
                 movers_[slot].body.told = 0;
         }
-        if (UNLIKELY(mounted)) tick_passengers(slot);  // ...and who sits on it, behind it (server/riding.cpp)
+        // ...and who sits on it, behind it (server/riding.cpp) - if it is there still: its slot may be another's by now.
+        if (UNLIKELY(!ents_.riding.none()) && tick_order_[i] != kNone) tick_passengers(slot);
     }
     ticked_ = kNone;  // (all of them have had it, whatever their places are from here on)
+    if (UNLIKELY(!still_mounts_.empty())) tick_still_mounts();
     // Pack the list when a quarter of it is holes: the order stays.
     if (UNLIKELY(tick_holes_ > 64 && tick_holes_ * 4 > tick_order_.size())) {
         // (The players' places are between the entries: each stays behind those it was behind.)
@@ -464,14 +469,20 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if (!mvp->own_physics && !small) own = phys::living_kind(ents_.type[row]);
         as_it_lies();
     }
+    // Who rides is not heard to walk (Entity.move: "emission.emitsAnything() && !isPassenger()"), and what a player steers is
+    // moved by that player's client, not here (Entity.isClientAuthoritative): it has no thought, and no velocity.
+    const bool mounted = UNLIKELY(ents_.mounted(row));
+    const bool rides = mounted && is_passenger(row);
+    const u32 driver = mounted ? driver_of(row) : kNone;
     // LivingEntity.floatInLiquidWhileRidden: "isVehicle() && is(EntityTypeTags.CAN_FLOAT_WHILE_RIDDEN)" - a horse, a camel.
-    const bool floats = UNLIKELY(is_vehicle(row)) && (gen::riding::kRows[ents_.type[row]].flags & gen::riding::kFloatsRidden);
-    if (floats) {
-        if (!mvp->own_physics && !small && !camel) own = phys::living_kind(ents_.type[row]);
-        own.floats_ridden = true;
+    const bool floats = mounted && is_vehicle(row) && (gen::riding::kRows[ents_.type[row]].flags & gen::riding::kFloatsRidden);
+    if (rides || floats) {
+        if (!mvp->own_physics && !small && !shulker && !camel) own = phys::living_kind(ents_.type[row]);
+        if (rides) own.steps = false;
+        own.floats_ridden = floats;
     }
     const phys::Kind& kind =
-        UNLIKELY(mvp->own_physics || small || shulker || camel || floats) ? own : phys::living_kind(ents_.type[row]);
+        UNLIKELY(mvp->own_physics || small || shulker || camel || rides || floats) ? own : phys::living_kind(ents_.type[row]);
     const bool first_tick = mvp->body.first_tick;
     moving_effects(slot, mvp->body);
     // PowderSnowBlock.canEntityWalkOnPowderSnow: "getItemBySlot(FEET).is(Items.LEATHER_BOOTS)".
@@ -493,6 +504,21 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     const bool stood = UNLIKELY(mvp->asks_room) && mvp->body.on_ground;  // (asked below: of who is smothered where it stands)
     bool wants = false;                                                  // its mind steers it, or is about to: it does not rest
     phys::Fate fate;
+    // LivingEntity.travelRidden, of what a player steers: tickRidden, of its class - and then "setDeltaMovement(Vec3.ZERO)", for
+    // it is not the server's to move. What the blocks do to it on the way its client took it they do (on_move_vehicle).
+    const auto steered = [&] {
+        if (UNLIKELY(!alive(row))) {  // (one that is dying nobody steers, and nothing moves: "getDeltaMovement().scale(0.98)")
+            for (double& v : m.vel) v = v * 0.98;
+        } else {
+            if (entity::is_horse(ents_.type[row]) && !camel)
+                horse_ridden(row, driver);
+            else
+                mount_ridden(row, driver);
+            mvp = &movers_[slot];
+            m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
+        }
+        phys::living_stay(w, kind, m, mvp->body);
+    };
     if (mind) {
         // What its class does before anything else of its tick (Creeper.tick: the fuse) - it may be gone of it.
         if (!thought && UNLIKELY(mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes &
@@ -501,7 +527,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             mvp = &movers_[slot];
         }
         fate = phys::living_begin(w, kind, m, mvp->body);
-        if (LIKELY(fate == phys::Fate::kStays)) {
+        if (LIKELY(fate == phys::Fate::kStays) && UNLIKELY(driver != kNone)) {
+            if (!thought) ambient_sound(row, *mind);
+            steered();
+        } else if (LIKELY(fate == phys::Fate::kStays)) {
             float yaw = ents_.yaw[row];
             if (!thought) {
                 ambient_sound(row, *mind);
@@ -537,6 +566,9 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                          !ai::move_control_idle(*mind, mobs::kMobs[mobs::kMobOf[mind->type]].smooth);
             }
         }
+    } else if (UNLIKELY(driver != kNone)) {
+        fate = phys::living_begin(w, kind, m, mvp->body);
+        if (LIKELY(fate == phys::Fate::kStays)) steered();
     } else if (put) {
         fate = phys::living_begin(w, kind, m, mvp->body);
         if (LIKELY(fate == phys::Fate::kStays)) phys::living_stay(w, kind, m, mvp->body);
@@ -656,8 +688,10 @@ void Game::burn_at_rest(u32 slot) {
     if (LIKELY(chunk != nullptr) && chunk->ticking) burn_undead(row);
 }
 
-// At rest from now on: tick_entities() passes it by (a living entity) or gives it rest_item().
+// At rest from now on: tick_entities() passes it by (a living entity) or gives it rest_item(). (Not who rides, nor what is
+// ridden: the one is taken along, the other has the ticks of who sits on it behind its own.)
 void Game::sleep(u32 slot) {
+    if (UNLIKELY(!ents_.riding.none()) && ents_.mounted(ents_.by_slot(slot))) return;
     Mover& mv = movers_[slot];
     DCHECK(!mv.asleep && mv.order != kNone);
     mv.asleep = true;
@@ -787,9 +821,12 @@ bool Game::push_entities(u32 row, float width, float height) {
         if (other < np) {
             if (players_[other].spectator()) continue;  // NO_SPECTATORS
         } else {
-            // LivingEntity.isPushable; an armor stand is not. (A dragon can be, and is one of so many that touch it.)
+            // LivingEntity.isPushable; an armor stand is not. (A dragon can be, and is one of so many that touch it.) And a
+            // boat's and a cart's: always.
             const u8 kind = movers_[slot].kind;
-            if (kind != gp::kMoverLiving && (LIKELY(kind != gp::kMoverDragon) || out_of_sections(other, box))) continue;
+            if (kind != gp::kMoverLiving && kind != gp::kMoverBoat && kind != gp::kMoverMinecart &&
+                (LIKELY(kind != gp::kMoverDragon) || out_of_sections(other, box)))
+                continue;
         }
         // (A young one is the box it is now, a shulker the one its lid makes of it.)
         if (!world::intersects(box, box_of(other))) continue;
@@ -801,7 +838,14 @@ bool Game::push_entities(u32 row, float width, float height) {
     // Cramming: with twenty-four of them or more (the rule max_entity_cramming as it is made), one
     // time in four, it is hurt.
     constexpr usize kMaxCramming = 24;
-    if (UNLIKELY(touching > kMaxCramming - 1) && random_int(4) == 0) {
+    // ("int count = 0; for (Entity entity : pushableEntities) if (!entity.isPassenger()) ++count": who rides crams nobody.)
+    const auto on_foot = [&] {
+        if (LIKELY(ents_.riding.none())) return touching;
+        return static_cast<usize>(std::count_if(push_scratch_.begin(),
+                                                push_scratch_.begin() + static_cast<std::ptrdiff_t>(touching),
+                                                [&](u32 slot) { return !is_passenger(ents_.by_slot(slot)); }));
+    };
+    if (UNLIKELY(touching > kMaxCramming - 1) && random_int(4) == 0 && on_foot() > kMaxCramming - 1) {
         cram_scratch_.assign(push_scratch_.begin(), push_scratch_.begin() + static_cast<std::ptrdiff_t>(touching));
         hurt(row, entity::damage_of(gen::damage::kCramming), 6.0f);  // (which may drop things, and tick nothing)
         if ((row = ents_.by_slot(self)) == kNone) return true;
@@ -815,6 +859,12 @@ bool Game::push_entities(u32 row, float width, float height) {
         const u32 slot = push_scratch_[i];
         const u32 other = ents_.by_slot(slot);
         if (other == kNone) continue;
+        // AbstractBoat.push, AbstractMinecart.push: in ways of their own.
+        if (UNLIKELY(movers_[slot].kind == gp::kMoverBoat || movers_[slot].kind == gp::kMoverMinecart)) {
+            push_by(other, row);
+            pushed = true;
+            continue;
+        }
         // IronGolem.doPush, before Entity's: it may take what it pushes for its target (mob_iron_golem.cpp).
         // (Setting a target makes and removes nothing: the rows stay.)
         if (UNLIKELY(ents_.type[row] == entity_type::kIronGolem)) iron_golem_pushes(row, other);
@@ -828,12 +878,14 @@ bool Game::push_entities(u32 row, float width, float height) {
         }
         // Entity.push(Entity): "if (!entity.noPhysics && !this.noPhysics)" - nobody pushes a dragon, nor it anybody.
         if (UNLIKELY(movers_[slot].kind == gp::kMoverDragon)) continue;
-        if (other < np && (row < np || UNLIKELY(sleeping(other)))) continue;  // (and no player by another: see above)
+        if (other < np && (row < np || UNLIKELY(sleeping(other)))) continue;       // (and no player by another: see above)
+        if (UNLIKELY(ents_.mounted(other)) && same_vehicle(other, row)) continue;  // "if (!isPassengerOfSameVehicle(entity))"
         const double from[3] = {ents_.x[other], ents_.y[other], ents_.z[other]};
         double xa, za;
         if (!phys::push_impulse(from, at, xa, za)) continue;
-        push(other, -xa, 0.0, -za);
-        if (pushable) push(row, xa, 0.0, za);
+        // "if (!isVehicle() && isPushable()) push(...)", of either
+        if (LIKELY(!is_vehicle(other))) push(other, -xa, 0.0, -za);
+        if (pushable && LIKELY(!is_vehicle(row))) push(row, xa, 0.0, za);
         pushed = true;
     }
     return pushed;

@@ -219,6 +219,7 @@ u32 Game::add_orb(Uuid uuid, float yaw, double x, double y, double z, double vx,
 
 // Entity.discard: whoever sees it is told at once, then the entity is gone.
 void Game::remove_orb(u32 slot) {
+    unride(ents_.by_slot(slot));
     Orb& o = orbs_[slot];
     DCHECK(o.alive);
     const u32 row = ents_.by_slot(slot);
@@ -397,11 +398,7 @@ bool Game::hurt_orb(u32 row, const DamageSource& source, float damage) {
 // down, one - any of them - is touched a tick.
 void Game::pick_up_orbs(u32 pi) {
     if (UNLIKELY(players_[pi].spectator())) return;
-    const PoseSize size = pose_size(ents_.pose[pi]);
-    const double height = static_cast<double>(size.height);
-    const double half = static_cast<double>(size.width / 2.0f);
-    const world::Aabb area{{ents_.x[pi] - half - 1.0, ents_.y[pi] - 0.5, ents_.z[pi] - half - 1.0},
-                           {ents_.x[pi] + half + 1.0, ents_.y[pi] + height + 0.5, ents_.z[pi] + half + 1.0}};
+    const world::Aabb area = touch_area(pi);
     orb_scratch_.clear();
     orb_grid_.for_each(item_cell_of(area.min[0] - kOrbHalfWidth), item_cell_of(area.min[2] - kOrbHalfWidth),
                        item_cell_of(area.max[0] + kOrbHalfWidth), item_cell_of(area.max[2] + kOrbHalfWidth), [&](u32 slot) {

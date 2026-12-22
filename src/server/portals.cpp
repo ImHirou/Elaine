@@ -88,7 +88,7 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     write_entity(slot, cross_scratch_);
     one.record.assign(cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
     one.time = time_;
-    remove_entity(slot);
+    remove_entity(slot, true);
     return true;
 }
 
