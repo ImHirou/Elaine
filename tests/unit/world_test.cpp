@@ -1417,6 +1417,37 @@ static std::set<std::tuple<i32, i32, i32>> rays_step_by_step(const Dimension& di
     return taken;
 }
 
+TEST(Collide, APrimedCartOfTntLeavesRailsAndWhatIsUnderThem) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    for (i32 x = 4; x <= 12; ++x) ASSERT_TRUE(dim.set_block(x, -60, 8, static_cast<BlockState>(blk::kRail)));
+    float strengths[kBlastRays];
+    for (float& s : strengths) s = 0.5f;
+    BlastScratch scratch;
+    std::vector<BlockAt> out;
+    const auto reached = [&](BlastRule rule, i32 x, i32 y, i32 z) {
+        blast_positions(dim, 8.5, -59.9375, 8.5, 4.0f, strengths, scratch, out, rule);
+        return std::any_of(out.begin(), out.end(), [&](const BlockAt& b) { return b.x == x && b.y == y && b.z == z; });
+    };
+    // Lit it spares the rail, the grass under it, and no more: the grass beside it goes, and so does the dirt below.
+    EXPECT_FALSE(reached(BlastRule::kSparesRails, 9, -60, 8));
+    EXPECT_FALSE(reached(BlastRule::kSparesRails, 9, -61, 8));
+    EXPECT_TRUE(reached(BlastRule::kSparesRails, 9, -61, 9));
+    EXPECT_TRUE(reached(BlastRule::kSparesRails, 8, -62, 8));
+    EXPECT_TRUE(reached(BlastRule::kSparesRails, 9, -59, 8));  // (air: it counts, but under a rail)
+    EXPECT_TRUE(reached(BlastRule::kPlain, 9, -60, 8));
+    EXPECT_TRUE(reached(BlastRule::kPlain, 9, -61, 8));
+    // As hard as a tag can have it (128, and 128 more for every block a tick, five of them, and a half): every place once, and
+    // no memory of the size of the cube.
+    blast_positions(dim, 8.5, -59.9375, 8.5, 1088.0f, strengths, scratch, out);
+    EXPECT_GT(out.size(), 100000u);
+    std::set<std::tuple<i32, i32, i32>> seen;
+    for (const BlockAt& b : out) seen.insert({b.x, b.y, b.z});
+    EXPECT_EQ(seen.size(), out.size());
+    EXPECT_LE(scratch.reached.capacity(), usize{1} << 15);
+}
+
 TEST(Collide, TheRaysOfAnExplosion) {
     // A TNT's worth (radius 4) on flat ground: grass and dirt give way (resistance 0.6 and 0.5),
     // the bedrock under them stops every ray, and nothing beyond seven blocks is reached.

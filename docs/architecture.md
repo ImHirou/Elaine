@@ -405,7 +405,8 @@ their wire bytes (an id of a registry or of an enum, decoded and held to its ran
 is one varint. The same is done for a young one an egg makes of a mob of its kind (`egg_on_mob`), after what
 `getBreedOffspring` gave it. The other direction - `Entity.get` of these components, which `copyFrom` asks when
 an entity becomes a stack (a bucket of a fish, an axolotl) - has no path here: `Mob.getPickResult` gives a bare
-egg. `MobBucketItem`, `ArmorStandItem`, `BoatItem`, `MinecartItem`, `HangingEntityItem`, `CushionItem` and a
+egg. `MinecartItem` does as an egg does (`Game::put_cart`: a hand's, a dispenser's). `MobBucketItem`, `ArmorStandItem`,
+`BoatItem`, `HangingEntityItem`, `CushionItem` and a
 dispensed boat call `applyComponentsFromItemStack` too, and none of them makes its entity here yet, nor does a
 lingering potion its cloud (`AreaEffectCloud`: the potion's contents and duration scale). An arrow does
 (`AbstractArrow`'s constructor, of the stack it is picked up as: `Game::name_after_stack` - a name, custom data; not
@@ -437,7 +438,7 @@ middle click - the same bytes. What differs, and why:
   where that meets a liquid's own block - not a block that holds water - in that block, at its
   bottom (`EntityType.create` without `tryMoveDown`).
 - Not there: an egg on a trial spawner (its block entity is a kept tag: nothing happens); the pick of what this server
-  does not simulate (boats, minecarts, item frames, paintings, an end crystal, a leash knot) and,
+  does not simulate (item frames, paintings, a leash knot) and,
   with ctrl, the profile of a player.
 
 ### Game modes (`server/game_mode.hpp`, `Game::set_game_mode`)
@@ -1919,7 +1920,7 @@ burst, what was wind charged). It used to stop at "nothing here is triggered"; n
 it reaches is asked (`Game::explosion_hit`), and what it reaches is
 `SimpleExplosionDamageCalculator`'s: no block resists it but the two of
 `#blocks_wind_charge_explosions` (`block_flag::kWindProof`), so a ray passes walls
-(`world::blast_positions`, `wind`).
+(`world::blast_positions`, `BlastRule::kWind`).
 
 **Two blocks, one thing.** A door, tall grass, a large fern, the tall flowers, the pitcher
 plant, the small dripleaf and tall seagrass have a `half` (`Game::two_halves`). Placing is
@@ -4712,8 +4713,9 @@ the game makes them when the chunk first ticks, before its herds (`Game::make_ge
 is still a function of the seed and its place, and nobody is made twice - a chunk that leaves before it ticks keeps its tags. What
 finalizeSpawn takes from a source that nothing seeds (`Zombie.handleAttributes`: the zombie's own) is taken from one made of the place.
 Whatever lives is made. What has no mind here - a villager, a witch, a cat, an evoker, an elder guardian, a piglin - is a body that
-stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. What does not live and has no entity
-here - a minecart with a chest, an item frame, an end crystal, a cushion - stays a tag in the chunk, and is asked about again whenever
+stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. So is a mineshaft's minecart with
+its chest - one of an old chunk too, whose tag waited for it. What else does not live and has no entity
+here - an item frame, a cushion - stays a tag in the chunk, and is asked about again whenever
 the chunk begins to tick, so the day it can be made it is. Nothing rides: a drowned stands beside the nautilus it came on.
 
 **What comes by itself in a structure** (`worldgen/spawn_boxes.*`, `Chunk::structure_boxes`; `Game::spawns_at`). Vanilla keeps every
@@ -4771,7 +4773,7 @@ game has no class for - the potent sulfur of a spring - is kept with no tag: its
 type, listed for clients and written with the chunk (a kept record of no bytes), and `/data get`
 says that what it holds is not known here (`potent_sulfur_of_a_spring_is_kept`).
 
-Not there yet: what of a structure is an entity and does not live - its minecarts with chests, its item frames: tags the chunk
+Not there yet: what of a structure is an entity, does not live and is no cart - its item frames: tags the chunk
 keeps -, and the mobs of its spawn list (`docs/conventions/spawning.md`, "Left out"). Beyond those: only the preset `normal`; an
 imported vanilla world does not go on with this generator yet.
 

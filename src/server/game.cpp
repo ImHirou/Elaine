@@ -2043,8 +2043,8 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             break;
         }
         case sbid::kSetCommandMinecart: {
-            sb::SetCommandMinecart::decode(rd);
-            if (rd.done()) on_set_command_minecart(pi);
+            const auto c = sb::SetCommandMinecart::decode(rd);
+            if (rd.done()) on_set_command_minecart(pi, c);
             break;
         }
         case sbid::kSetTestBlock: {

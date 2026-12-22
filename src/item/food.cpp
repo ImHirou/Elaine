@@ -311,6 +311,12 @@ bool is_bookshelf_book(u32 item) {
     return false;
 }
 
+bool is_cart_fuel(u32 item) {
+    for (const u16 fuel : gf::kFurnaceMinecartFuel)
+        if (fuel == item) return true;
+    return false;
+}
+
 bool is_lectern_book(u32 item) {
     for (const u16 book : gf::kLecternBooks)
         if (book == item) return true;

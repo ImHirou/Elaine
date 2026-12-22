@@ -248,6 +248,10 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     if "minecraft:douses_campfires" not in item_tags:
         die("gen_food: the item tag #douses_campfires is gone: read CampfireBlock.useItemOn again")
     dousers = sorted(item_tags["minecraft:douses_campfires"])
+    # ---- #furnace_minecart_fuel: what a cart with a furnace is stoked with (MinecartFurnace.addFuel).
+    if "minecraft:furnace_minecart_fuel" not in item_tags:
+        die("gen_food: the item tag #furnace_minecart_fuel is gone: read MinecartFurnace.addFuel again")
+    cart_fuel = sorted(item_tags["minecraft:furnace_minecart_fuel"])
     # ---- BrewingFuel: the items that have the component, and how many brews one of them is good for. Its two
     # numbers name providers (context_int_provider, context_float_provider) that are plain numbers in the jar: the
     # uses, and a speed of one - server/blocks/brewing.cpp brews at no other.
@@ -368,6 +372,8 @@ inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
              f"inline constexpr unsigned short kBeaconPayments[{len(payments)}] = {{{', '.join(map(str, payments))}}};\n"
              f"// The items of #douses_campfires: what puts a campfire out at a click.\n"
              f"inline constexpr unsigned short kDousers[{len(dousers)}] = {{{', '.join(map(str, dousers))}}};\n"
+             f"// The items of #furnace_minecart_fuel: what a cart with a furnace burns.\n"
+             f"inline constexpr unsigned short kFurnaceMinecartFuel[{len(cart_fuel)}] = {{{', '.join(map(str, cart_fuel))}}};\n"
              f"// BrewingFuel: an item that is fuel to a brewing stand, and the brews one of it is good for (at a\n"
              f"// speed of one).\n"
              f"struct BrewingFuel {{\n    unsigned short item, uses;\n}};\n"

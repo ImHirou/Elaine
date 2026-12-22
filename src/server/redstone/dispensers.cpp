@@ -17,8 +17,8 @@
 //   ...and of a glass bottle, which it fills, and a bottle of water, which makes mud (server/items/bottles.cpp)
 //
 // What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
-//   * what else flies (fire charges, wind charges), boats and minecarts: there are no such entities. (A
-//     pearl is no ProjectileItem: it is dropped, as in vanilla.)
+//   * what else flies (fire charges, wind charges): there are no such entities. (A pearl is no ProjectileItem: it is
+//     dropped, as in vanilla.)
 //   * a full bucket, bone meal, a spawn egg, an armor stand, shears, glowstone, a brush, honeycomb: each is a behaviour of
 //     its own that is not ported yet. (A shulker box is: ShulkerBoxDispenseBehavior, below - dispense_shulker_box.) Which
 //     items have one is the jar's (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial).
@@ -133,7 +133,7 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
     if (info.kind == block_kind::kDropper) {
         // Into the container before it, if there is one - else out, as an item.
         ContainerView into;
-        if (container_at(front, into)) {
+        if (any_container_at(front, into)) {  // HopperBlockEntity.getContainerAt: a block, or a cart, a boat that holds something
             ItemStack one = chests_[id].items[slot].with_count(1);
             add_item_to_container(kNone, into, one, world::opposite(facing));
             if (one.empty()) take_one();
@@ -388,7 +388,7 @@ void Game::crafter_neighbor_changed(BlockState state, const BlockInfo& info, Blo
 void Game::crafter_dispense_item(u32 id, BlockPos pos, u32 front, ItemStack stack) {
     (void)id;
     ContainerView into;
-    if (container_at(step(pos, front), into)) {
+    if (any_container_at(step(pos, front), into)) {
         if (into.kind == block_kind::kCrafter) {
             while (!stack.empty()) {
                 ItemStack one = stack.with_count(1);

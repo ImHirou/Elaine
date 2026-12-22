@@ -1912,6 +1912,7 @@ class Game {
     void tick_minecart(u32 slot, u32 row);
     Used cart_interact(u32 pi, u32 row, u32 hand);
     void cart_pushed(u32 row, u32 by);                                 // AbstractMinecart.push(Entity)
+    static u32 cart_pick(u32 type);                                    // getPickResult
     u32 cart_direction(u32 row) const;                                 // getMotionDirection: a horizontal Direction
     bool cart_breaks_of(u32 row, const entity::DamageSource& source);  // shouldSourceDestroy
     bool cart_destroyed(u32 row, const entity::DamageSource& source);  // destroy, of who has its own (TNT); true: that was all
@@ -1921,6 +1922,22 @@ class Game {
     static void read_cart_tag(u32 type, nbt::Tag tag, EntityTag& out);
     void take_cart_tag(u32 slot, CartTag&& tag);
     void write_cart_tag(u32 row, nbt::Writer& w, bool all) const;
+    // ...and what only that file, a detector rail, a hit and a fall ask for.
+    bool cart_took(u32 slot, const double before[3], u32 pricks);  // what cactus, fire and lava took of it this tick
+    void cart_takes_in(u32 slot);                                  // OldMinecartBehavior.pushAndPickupEntities
+    void activate_cart(u32 slot, bool powered);                    // activateMinecart, of its class
+    void cart_sucks(u32 slot, u32 row);                            // MinecartHopper.tryConsumeItems
+    void show_cart_command(u32 row);                               // MinecartCommandBase.onUpdated
+    bool put_cart(double x, double y, double z, const ItemStack& stack, u32 by);
+    bool lights_tnt(const entity::DamageSource& source) const;  // MinecartTNT.damageSourceIgnitesTnt
+    void light_cart(u32 row, const entity::DamageSource* source);
+    u32 lit_by(const Cart& cart) const;
+    void explode_cart(u32 row, double speed2, u32 cause);
+    bool tnt_cart_shot(u32 row, const entity::DamageSource& source);  // hurtServer's own part; true: that was all
+    bool tnt_cart_fell(u32 row, double distance);                     // causeFallDamage's; true: it is gone
+    u32 cart_on_rail(proto::BlockPos pos, CartKind kind) const;       // DetectorRailBlock.getInteractingMinecartOfType: a row
+    i32 cart_successes(u32 slot) const;                               // MinecartCommandBlock.getCommandBlock().getSuccessCount()
+    std::vector<u32> cart_scratch_;                                   // slots: whom a cart met, what a hopper found
 
     // ---- what is ridden and is no horse (server/mobs/mounts.cpp): a pig, a strider, a camel and its husk.
     entity::BySlot<Steering> steering_;
@@ -2679,6 +2696,7 @@ class Game {
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;
     u32 player_of(const cmd::Source& source) const;
+    u32 entity_of(const cmd::Source& source) const;  // ...or the cart whose command block runs it
     void send_commands(u32 pi);
     void send_permission_level(u32 pi);
     void system_message(u32 pi, const text::Text& message, bool overlay = false);
@@ -3319,12 +3337,24 @@ class Game {
     // ---- hoppers, and one container giving to another (server/redstone/hoppers.cpp)
     static u32 container_size(u32 kind);
     bool container_at(proto::BlockPos pos, ContainerView& out);
+    // ...or a cart or a boat that stands there and holds something (HopperBlockEntity.getContainerAt).
+    bool entity_container_at(double x, double y, double z, ContainerView& out);
+    bool any_container_at(proto::BlockPos pos, double x, double y, double z, ContainerView& out);
+    bool any_container_at(proto::BlockPos pos, ContainerView& out);
     void container_view_changed(const ContainerView& c);
     bool try_move_in_item(u32 from_hopper, ContainerView& c, ItemStack& stack, u32 slot);
     void add_item_to_container(u32 from_hopper, ContainerView& c, ItemStack& stack, u32 face);
     bool hopper_eject(u32 id, proto::BlockPos pos, u32 facing);
-    bool hopper_suck(u32 id, proto::BlockPos pos);
-    bool hopper_take_item_entity(u32 id, proto::BlockPos pos, u32 item_slot);
+    // Who sucks things in (Hopper): a hopper at `pos`, or a cart with one (its slot) - and getLevelX, getLevelY, getLevelZ.
+    struct Sucker {
+        u32 cart = kNone;
+        proto::BlockPos pos{};
+        double x = 0, y = 0, z = 0;
+    };
+    bool sucker_view(const Sucker& by, ContainerView& out);
+    bool hopper_suck(const Sucker& by);
+    bool hopper_suck_items(const Sucker& by, const world::Aabb& box);
+    bool hopper_take_item_entity(const Sucker& by, u32 item_slot);
     bool hopper_try_move(u32 id, proto::BlockPos pos, bool suck, u32 item_slot);
     void tick_hoppers();
     void hopper_check_powered(world::BlockState state, proto::BlockPos pos);
@@ -3344,6 +3374,8 @@ class Game {
     void rail_removed(world::BlockState old, const world::BlockInfo& info, proto::BlockPos pos, bool moved);
     bool rail_find_power(proto::BlockPos pos, world::BlockState state, bool forward, u32 depth) const;
     void detector_rail_check(proto::BlockPos pos, world::BlockState state);
+    void detector_rail_entity_inside(u32 row, world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    i32 detector_rail_output(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void tick_detector_rail(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- the dropper and the dispenser (server/redstone/dispensers.cpp)
     void dispenser_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
@@ -3620,6 +3652,7 @@ class Game {
     u32 spawner_nearby(u32 type, proto::BlockPos pos, i32 range) const;
     // BaseSpawner.load / save: as vanilla's tag. `update`: the tag a client is sent (getUpdateTag: no potentials).
     void read_spawner_tag(nbt::Tag tag, SpawnerState& s, proto::BlockPos pos, bool in_world);
+    static void load_spawner(nbt::Tag tag, SpawnerState& s);
     static bool spawner_tag_reads(nbt::Tag tag);
     void write_spawner(const SpawnerState& s, nbt::Writer& w, bool update) const;
     void spawner_record(u32 gadget, base::ByteBuf& out) const;
@@ -3708,15 +3741,23 @@ class Game {
     void command_block_freed(u32 gadget);
     static bool read_command_block_tag(nbt::Tag tag, CommandBlockState& out, std::string& why);
     void write_command_block(const CommandBlockState& c, nbt::Writer& w) const;
+    static void write_base_command_block(const CommandBlockState& c, nbt::Writer& w);  // BaseCommandBlock.save, less its name
     void command_block_record(u32 gadget, base::ByteBuf& out) const;
     void load_command_block(proto::BlockPos pos, nbt::Tag tag, bool in_world);
     void command_block_from_stack(proto::BlockPos pos, const ItemStack& stack);
+    // The BaseCommandBlock a source is of: a block's, a cart's (cmd::Source::cart) - null once that is gone.
+    CommandBlockState* command_block_of(const cmd::Source& source);
     text::Text command_block_name(const cmd::Source& source) const;
     void command_block_said(const cmd::Source& source, const text::Text& message);
     void command_block_schedule(proto::BlockPos pos);
     void command_block_set_automatic(proto::BlockPos pos, bool automatic, bool in_world);
     bool command_block_condition(proto::BlockPos pos);
+    // BaseCommandBlock.performCommand, of either: `state()` its state as it is now - a command may move or end it -, `source(s)`
+    // createCommandSourceStack.
+    template <class State, class From>
+    bool perform_command(State&& state, From&& source);
     bool command_block_perform(proto::BlockPos pos);
+    bool command_cart_perform(u32 slot);  // MinecartCommandBlock's
     void command_block_chain(proto::BlockPos pos, u32 direction);
     void command_block_tick(world::BlockState state, proto::BlockPos pos);
     void command_block_powered(proto::BlockPos pos, bool powered);
@@ -3725,7 +3766,7 @@ class Game {
     void command_block_placed_by(proto::BlockPos pos, bool with_data);
     Used use_command_block(u32 pi, proto::BlockPos pos, u32 hand);
     void on_set_command_block(u32 pi, const proto::sb::SetCommandBlock& p);
-    void on_set_command_minecart(u32 pi);
+    void on_set_command_minecart(u32 pi, const proto::sb::SetCommandMinecart& p);
     std::vector<CommandBlockState> command_blocks_;
     std::vector<u32> command_block_free_;
     // ---- the enchanting table (server/blocks/enchanting.cpp): a Gadget whose kept tag is its name
@@ -4096,7 +4137,8 @@ class Game {
         u32 cause = kNone;  // ...or somebody else is behind it, by slot (an end crystal's: who destroyed it)
         // Level.ExplosionInteraction.NONE: what it would have taken of the blocks is worked out and told, and left where it is.
         bool keeps_blocks = false;
-        bool from_centre = false;  // its damage comes from the centre (DamageSources.badRespawnPointExplosion(boomPos))
+        bool from_centre = false;   // its damage comes from the centre (DamageSources.badRespawnPointExplosion(boomPos))
+        bool spares_rails = false;  // a cart of TNT that was primed: a rail stays, and what is under it (BlastRule::kSparesRails)
     };
     static Blast tnt_blast();
     void explode(double x, double y, double z, float radius, u32 source = kNone, const Blast* how = nullptr);

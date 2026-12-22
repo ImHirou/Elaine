@@ -232,7 +232,7 @@ struct Chunk {
     // hut's witch, a village's people -: their tags, one after the other, each u32 length and then one
     // nameless NBT compound (GenChunk::entities). The game makes them when the chunk first ticks
     // (Dimension::to_spawn, server/mobs/structure_mobs.cpp), and then they are entities like any other; what it
-    // has no entity for yet - a minecart with a chest - stays, and is asked about again when the chunk next
+    // has no entity for yet - an item frame - stays, and is asked about again when the chunk next
     // begins to tick. (An import's are in `keep`, and are not made.)
     KeptData made_entities;
     // The boxes of the structures that say themselves what spawns in them (boxes_of): the chunk's for good, as a structure's

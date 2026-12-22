@@ -234,7 +234,7 @@ struct Error {
 // Who runs a command: CommandSourceStack.
 struct Source {
     u32 player = kNone;  // index of the player; kNone: the console
-    u64 entity = 0;      // entity::Handle of that player, 0 for the console
+    u64 entity = 0;      // entity::Handle of that player, or of the cart (below); 0 for the console
     u8 level = kAll;     // its permission level
     // CommandSourceStack.getLevel, by the dimension's index: the game the line is read in - until an
     // `execute in` says another (Game::run_command), which is then where "here" is while its entity is not.
@@ -251,6 +251,8 @@ struct Source {
     // what it is told goes into its LastOutput (CloseableCommandBlockSource). kNone: no command block.
     u32 block = kNone;
     i32 block_x = 0, block_y = 0, block_z = 0;
+    // ...or a cart with a command block (MinecartCommandBlock): `block` is its slot, `entity` who runs the line.
+    bool cart = false;
     // The game its player, its block, the console is of - the one that carries out what it is answered
     // (Game::command_success): the dimension's index, kHere for the game that has it at hand. A source that
     // travels with its line (server/commands/errand.hpp) names it, and then says who it is without being looked up:

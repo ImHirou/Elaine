@@ -81,7 +81,7 @@ u32 Game::asks(const cmd::Selector& sel, const cmd::Source& now, bool players_on
         if (d != dimension_ && !game_stands(d)) others |= bit(d);
     if (others == 0) return 0;
     // "@s": the source's own entity, where that is.
-    if (sel.current_entity) return remote(now) && now.player != cmd::kNone ? bit(now.home) & others : 0;
+    if (sel.current_entity) return remote(now) && (now.player != cmd::kNone || now.cart) ? bit(now.home) & others : 0;
     // "if (isWorldLimited()) addEntities(result, sender.getLevel(), ...)": the source's level alone - which is
     // another game's only for the command that is run here for another dimension (`execute in ... run tp`).
     if (sel.world_limited) return now.dimension != dimension_ ? bit(now.dimension) & others : 0;
@@ -229,6 +229,10 @@ void Game::send_errand(std::unique_ptr<Errand> e, const cmd::Source& source) {
             e->source.uuid = players_[pi].uuid;
             base::ByteBuf shown;
             display_name(pi).encode(shown);
+            e->source.shown.assign(shown.data, shown.data + shown.len);
+        } else if (const u32 cart = source.cart ? entity_of(source) : kNone; cart != kNone) {
+            base::ByteBuf shown;
+            display_name(cart).encode(shown);
             e->source.shown.assign(shown.data, shown.data + shown.len);
         }
     }

@@ -365,8 +365,9 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     const u32 type = ents_.type[row];
     if (!living(row)) {
         if (type == entity_type::kExperienceOrb) return hurt_orb(row, source, damage);
-        if (UNLIKELY(type == entity_type::kShulkerBullet)) return hurt_bullet(row);         // ShulkerBullet.hurtServer
-        if (UNLIKELY(type == entity_type::kEndCrystal)) return hurt_crystal(row, source);   // (server/end/crystals.cpp)
+        if (UNLIKELY(type == entity_type::kShulkerBullet)) return hurt_bullet(row);                  // ShulkerBullet.hurtServer
+        if (UNLIKELY(type == entity_type::kEndCrystal)) return hurt_crystal(row, source);            // (server/end/crystals.cpp)
+        if (UNLIKELY(type == entity_type::kTntMinecart) && tnt_cart_shot(row, source)) return true;  // (.../minecarts.cpp)
         if (entity::is_hull(type)) return hurt_vehicle(row, source, damage);                // (server/entities/vehicles.cpp)
         if (type != entity_type::kItem || invulnerable_to_base(row, source)) return false;  // (a falling block, a TNT: nothing)
         return hurt_item(row, source, damage);
@@ -831,6 +832,7 @@ constexpr u8 kFallWater = 1, kFallLadder = 2, kFallVines = 3, kFallWeepingVines 
 void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type) {
     const u32 kind = ents_.type[row], slot = ents_.slot[row];
     const dmg::Entity& e = dmg::kEntity[kind];
+    if (UNLIKELY(kind == entity_type::kTntMinecart) && tnt_cart_fell(row, distance)) return;  // MinecartTNT.causeFallDamage
     if (UNLIKELY(kind == entity_type::kCreeper))
         creeper_fell(row, distance);  // Creeper.causeFallDamage: its fuse is shorter for it
     if (e.flags & dmg::kFallImmune) return;

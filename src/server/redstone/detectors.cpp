@@ -21,8 +21,8 @@
 //   * lightning: the rod is placed, shown and saved, and nothing sets it off (a target is set off by what
 //     flies: server/entities/projectiles.cpp, Game::shot_hits_block);
 //   * an entity that crosses string within one tick is seen only where its tick ends (vanilla clips
-//     its path against the string's shape); a boat or a minecart, which nothing moves here, presses
-//     nothing; game events, statistics, the note's particle (the client's, by the block event).
+//     its path against the string's shape); game events, statistics, the note's particle (the client's, by the
+//     block event).
 #include <cmath>
 #include <cstring>
 
@@ -150,6 +150,7 @@ void Game::entity_inside(u32 row, BlockPos pos) {
         case block_kind::kButton:  // ButtonBlock.entityInside: a wooden one that is out looks for an arrow in it
             if ((info.alt[2] & 0x100) && (state - info.first_state) % 2 != 0) button_check_pressed(state, info, pos);
             break;
+        case block_kind::kDetectorRail: detector_rail_entity_inside(row, state, info, pos); break;  // server/redstone/rails.cpp
         default: break;
     }
 }

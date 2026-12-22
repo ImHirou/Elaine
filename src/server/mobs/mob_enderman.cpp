@@ -683,6 +683,8 @@ void Game::anger_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
 void Game::loaded_without_tag(u32 slot) {
     const u32 row = ents_.by_slot(slot);
     if (row != kNone && UNLIKELY(ents_.type[row] == entity_type::kZombieVillager)) draw_trade(row);
+    // AbstractMinecart: "this.firstTick = input.getBooleanOr("HasTicked", false)".
+    if (row != kNone && UNLIKELY(entity::is_cart(ents_.type[row]))) movers_[slot].body.first_tick = false;
     ai::Mind* m = mind_of(slot);
     if (row == kNone || !m || !neutral_of(*m)) return;
     anger_loaded(row, *m, MonsterTag{});

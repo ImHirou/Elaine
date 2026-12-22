@@ -138,6 +138,12 @@ u32 Game::player_of(const cmd::Source& source) const {
     return row < players_.size() ? row : kNone;
 }
 
+// CommandSourceStack.getEntity, where it is this game's: the player, or the cart whose command block runs the line.
+u32 Game::entity_of(const cmd::Source& source) const {
+    if (LIKELY(!source.cart)) return player_of(source);
+    return remote(source) ? kNone : ents_.resolve(source.entity);
+}
+
 // ServerPlayer.sendSystemMessage: nothing for someone who has the chat hidden, but for what goes
 // above the hotbar (acceptsSystemMessages).
 void Game::system_message(u32 pi, const Text& message, bool overlay) {
@@ -628,7 +634,7 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         return true;
     };
     if (sel.current_entity) {  // @s
-        const u32 row = player_of(source);
+        const u32 row = players ? player_of(source) : entity_of(source);
         if (row != kNone && matches(row)) slots.push_back(ents_.slot[row]);
         return;
     }
@@ -1107,13 +1113,14 @@ struct Game::Commands {
     // CommandSourceStack.getEntityOrException / getPlayerOrException: the source itself. A source of another
     // game (`execute in the_nether run kill`): nothing is said - the line is run where it is (Invocation::away).
     static bool self(Invocation& in, u32& slot, bool must_be_player = false) {
-        const u32 pi = in.game.player_of(in.source);
-        if (pi == kNone && in.source.player != cmd::kNone && in.game.remote(in.source)) {
+        const u32 row = must_be_player ? in.game.player_of(in.source) : in.game.entity_of(in.source);
+        if (row == kNone && (in.source.player != cmd::kNone || (in.source.cart && !must_be_player)) &&
+            in.game.remote(in.source)) {
             in.away = true;
             return false;
         }
-        if (pi == kNone) return in.fail(tr(must_be_player ? "permissions.requires.player" : "permissions.requires.entity"));
-        slot = in.game.ents_.slot[pi];
+        if (row == kNone) return in.fail(tr(must_be_player ? "permissions.requires.player" : "permissions.requires.entity"));
+        slot = in.game.ents_.slot[row];
         return true;
     }
     // Coordinates.getPosition: "~" from where the source stands, "^" along where it looks.
@@ -1930,7 +1937,7 @@ struct Game::Commands {
         const cmd::Value* hide = in.value("hideParticles");
         // "new MobEffectInstance(effect, duration, amplifier, false, particles)": the icon goes with the particles.
         const u8 flags = hide && hide->flag ? 0 : entity::Effect::kVisible | entity::Effect::kShowIcon;
-        const u32 source = g.player_of(in.source);
+        const u32 source = g.entity_of(in.source);
         const u32 by = source == kNone ? kNone : g.ents_.slot[source];
         Tracked t;
         for (const u32 slot : slots)
@@ -2095,8 +2102,8 @@ struct Game::Commands {
     }
     // CommandSourceStack.getDisplayName
     static Text source_name(const Invocation& in) {
-        const u32 pi = in.game.player_of(in.source);
-        if (pi != kNone) return in.game.display_name(pi);
+        const u32 row = in.game.entity_of(in.source);
+        if (row != kNone) return in.game.display_name(row);
         if (in.game.remote(in.source) && !in.source.shown.empty()) return Text::encoded(in.source.shown);  // (its own game's)
         return Text::literal(in.source.name);
     }

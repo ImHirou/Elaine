@@ -109,6 +109,8 @@ struct Kind {
     bool eyes = false;           // its tick asks whether its eyes are in water without its being alive (an orb's)
     bool falling_block = false;  // a FallingBlockEntity: the snow is a block to it
     bool snow_walker = false;    // #powder_snow_walkable_mobs: it walks on it (and so does what wears leather boots: Body)
+    // AbstractMinecart.getBlockSpeedFactor: with a rail where it is, nothing slows it.
+    bool on_wheels = false;
     // ---- what a column of bubbles does to it (Entity.onAboveBubbleColumn / onInsideBubbleColumn)
     u8 bubbles = 0;  // kBubbles*
     // ---- what is heard of it as it moves (gen::steps::kRows has them by type)
@@ -518,6 +520,13 @@ void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, con
 Fate item_tick(World& w, Motion& m, Body& b, u32 tick_count, i32 id, float (*random_float)(void*), void* rng);
 // PrimedTnt.tick: gravity, the move, drag, the hop off the ground, the fluids around it. Not the fuse.
 void tnt_tick(World& w, Motion& m, Body& b);
+// What a tick that is written elsewhere (phys/minecart.cpp) asks of this file. World::near and open, for its length: as far as
+// its velocity takes it, and `beyond` further on every side - so far as it is put elsewhere besides.
+// Entity.updateFluidInteraction, true: some fluid was there. Entity.isInLava, and lavaIgnite.
+void look_about(World& w, const Kind& k, const Motion& m, double beyond);
+bool touch_fluids(World& w, const Kind& k, Motion& m, Body& b);
+bool is_in_lava(const Body& b);
+void lava_ignite(const Kind& k, Body& b);
 // FallingBlockEntity.tick, the part before it looks where it is: gravity, the move, and what the
 // blocks it passed do to it. What follows - landing, or the drag of the air - is the caller's
 // (server/blocks/falling.cpp): it depends on the block the entity is.

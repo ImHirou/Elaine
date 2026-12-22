@@ -8,6 +8,7 @@
 #include "phys/mth.hpp"
 #include "world/block.hpp"
 #include "world/fluid.hpp"
+#include "world/rail.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_PHYSICS_HPP
@@ -131,7 +132,9 @@ bool check_supporting_block(World& w, const Kind& k, const Motion& m, Body& b, b
 // Entity.getBlockSpeedFactor: the block it is in, or else the one it stands on (soul sand, honey) -
 // but in water (the block: not water in something), and in a bubble column, that block's alone.
 float block_speed_factor(const World& w, const Kind& k, const Motion& m, const Body& b) {
-    const gp::Material& in = material(block_at(w, {floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2])}));
+    const BlockState here = block_at(w, {floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2])});
+    if (UNLIKELY(k.on_wheels) && world::rail::is_rail(here)) return 1.0f;
+    const gp::Material& in = material(here);
     if (static_cast<double>(in.speed_factor) != 1.0 || (in.flags & gp::kOwnSpeedFactor)) return in.speed_factor;
     return material(block_at(w, on_pos(w, m, b, k.below_offset))).speed_factor;
 }
@@ -1214,6 +1217,23 @@ void tnt_tick(World& w, Motion& m, Body& b) {
     // push of their currents. (It has no base tick: its first tick is never over, so it makes no
     // splash and is never "in lava".)
     update_fluids(w, kTnt, m, b);
+}
+
+void look_about(World& w, const Kind& k, const Motion& m, double beyond) {
+    Motion wide = m;
+    for (double& v : wide.vel) v = std::fabs(v) + beyond;
+    look_around(w, k, wide);
+}
+
+bool touch_fluids(World& w, const Kind& k, Motion& m, Body& b) { return update_fluids(w, k, m, b); }
+
+bool is_in_lava(const Body& b) { return in_lava(b); }
+
+// "if (!fireImmune()) igniteForSeconds(15.0f)": Entity.igniteForTicks(Mth.floor(300.0f)), which ends with clearFreeze.
+void lava_ignite(const Kind& k, Body& b) {
+    if (b.fire_immune) return;
+    b.fire_ticks = std::max(b.fire_ticks, ceil_i(300.0 * k.burning_time));
+    b.ignited = true;
 }
 
 Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random_float)(void*), void* rng) {
