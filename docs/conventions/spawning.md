@@ -131,7 +131,8 @@ animals when it first ticks (`Dimension::to_spawn`, also in a game that stands s
 drawn from the seed and the chunk's place (`WorldgenRandom.setDecorationSeed`): **they are vanilla's own herds**, as
 long as every creature of the biome has its rules entered - a type that has not is drawn as one that found no place,
 and what follows it in that chunk is another draw than vanilla's. A type whose rules are entered and that has no mind
-(a horse) is drawn exactly and not made. A flat world has none (`FlatLevelSource.spawnOriginalMobs` is empty).
+(a donkey) is drawn exactly and not made. What a herd has in common is its `SpawnGroup`: horses the first one's coat, each with
+markings of its own. A flat world has none (`FlatLevelSource.spawnOriginalMobs` is empty).
 
 ## What a nether portal lets out (`Game::random_tick_portal`)
 

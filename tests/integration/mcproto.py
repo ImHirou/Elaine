@@ -536,6 +536,7 @@ class Client:
         self.entities: dict[int, Entity] = {}
         self.own_data: dict[int, tuple] = {}   # set_entity_data about the player itself
         self.entity_log: list[tuple] = []      # (packet name, entity id, details) in arrival order
+        self.passengers: dict[int, list] = {}  # set_passengers: a vehicle's id -> who sits on it, in order; nobody any more: not there
         # update_attributes: what the client was last told of its own attributes - {attribute id:
         # (base, [(modifier id, amount, operation)])} - and every such packet as it came (the
         # entity's id, what it named, whether it came in a bundle). Others' are with the entity.
@@ -1381,7 +1382,7 @@ class Client:
 ENTITY_PACKETS = {"bundle_delimiter", "add_entity", "remove_entities", "set_entity_data", "update_attributes", "move_entity_pos",
                   "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head", "set_entity_motion",
                   "set_equipment", "take_item_entity", "swing_animation", "entity_event", "teleport_entity",
-                  "projectile_power"}
+                  "projectile_power", "set_passengers"}
 CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_with_light", "chunk_batch_finished",
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
@@ -1455,7 +1456,7 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
-                "block_destruction", "test_instance_block_status"}
+                "block_destruction", "test_instance_block_status", "mount_screen_open"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
 # ItemCombinerMenu.
@@ -1700,6 +1701,15 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
                        "slots": [None] * base + self.slots[9:45] * (types[kind] not in NO_INVENTORY) +
                        [None] * (types[kind] == "kCrafter3x3")}
         self.menu_log.append((name, cid, types[kind], title))
+    elif name == "mount_screen_open":
+        # ClientboundMountScreenOpenPacket: the container's id, how many columns of three its chest has, and the mount as an int
+        # of four bytes. HorseInventoryMenu: the saddle, the armour, the chest, then the inventory.
+        cid, columns, mount = r.varint(), r.varint(), r.i32()
+        assert 1 <= cid <= 100 and mount in self.entities, (cid, mount)
+        base = 2 + 3 * columns
+        self.window = {"id": cid, "type": "mount", "title": None, "base": base, "data": {}, "mount": mount, "columns": columns,
+                       "slots": [None] * base + self.slots[9:45]}
+        self.menu_log.append((name, cid, columns, mount))
     elif name == "container_set_data":
         cid, index, value = r.varint(), r.i16(), r.i16()
         # ClientPacketListener.handleContainerSetData: for the menu that is open, or for nobody -
@@ -1978,7 +1988,17 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
                 continue
             assert eid in self.entities, f"remove_entities for {eid}, which this client was never shown"
             del self.entities[eid]
+            self.passengers.pop(eid, None)
             log.append((name, eid, None))
+        return
+    if name == "set_passengers":    # ClientboundSetPassengersPacket: the vehicle, then who sits on it (a var int array)
+        vehicle, riders = r.varint(), [r.varint() for _ in range(r.varint())]
+        r.done()
+        assert vehicle in self.entities or vehicle == self.entity_id, f"set_passengers of {vehicle}, which this client was never shown"
+        self.passengers.pop(vehicle, None)
+        if riders:
+            self.passengers[vehicle] = riders
+        log.append((name, vehicle, riders))
         return
     if name == "entity_event":   # the one entity packet whose id is a plain int
         eid, event = r.i32(), r.u8()

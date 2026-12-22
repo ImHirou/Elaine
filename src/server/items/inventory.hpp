@@ -36,6 +36,8 @@
 //     cartography (39)  0 map, 1 paper / empty map / glass pane, 2 result, ...
 //     brewing (41)    0..2 the bottles, 3 the reagent, 4 the fuel, 5..31 inventory, 32..40 hotbar
 //     lectern (1)     0 the book
+//     mount (38 ..)   0 the saddle, 1 the body's armour, then its chest row by row: three times its columns, of which a
+//                     horse has none, a mule five; then inventory and hotbar
 //
 // What a click with a bundle does, or on one, is server/items/bundles.cpp's (Menu::bundle_click).
 //
@@ -91,11 +93,14 @@ struct Effect {
         kGrindstoneTaken,
         // BundleItem.playInsertSound, playInsertFailSound, playRemoveOneSound: `value` is which (Game::bundle_sound)
         kBundleSound,
+        // HorseInventoryMenu's two ArmorSlots: what the mount wears in the equipment slot `slot` is another stack; `value`: one
+        // was put on (Game::mount_gear_changed)
+        kMountGear,
     };
     Kind kind;
     bool thrown = false;     // kDrop: thrown from the hand (the item remembers who threw it)
     bool predicted = false;  // kDrop: the client has already swung its arm (Prediction.PREDICTED)
-    u8 slot = 0;             // kInventorySlot: inventory index. kSetSlot: container id
+    u8 slot = 0;             // kInventorySlot: inventory index. kSetSlot: container id. kMountGear: equipment slot
     // kEquipSound, kTakeSound, kBundleSound: sound_event id. kSetSlot: the menu's new state id. kAnvilTaken: the levels.
     // kLevelEvent: which. kGrindstoneTaken: what was ground off cost
     u16 value = 0;
@@ -113,6 +118,9 @@ struct Effect {
         return {kAnvilTaken, false, false, 0, static_cast<u16>(std::clamp(cost, 0, 0xFFFF)), {}};
     }
     static Effect bundle_sound(u32 sound_event) { return {kBundleSound, false, false, 0, static_cast<u16>(sound_event), {}}; }
+    static Effect mount_gear(u32 equip_slot, bool put_on) {
+        return {kMountGear, false, false, static_cast<u8>(equip_slot), static_cast<u16>(put_on), {}};
+    }
     static Effect station(Kind kind, u32 value) { return {kind, false, false, 0, static_cast<u16>(value), {}}; }
     static Effect set_slot(u32 container, u32 state, ItemStack now) {
         return {kSetSlot, false, false, static_cast<u8>(container), static_cast<u16>(state), std::move(now)};
@@ -156,6 +164,11 @@ struct Containers {
     // is (Chest::num: a brewing stand's four, a lectern's page), of a beacon (Beacon::data: its levels and effects).
     const i32* numbers = nullptr;
     const item::CraftWorld* world = nullptr;  // CrafterMenu: the level whose maps a crafter's grid may extend
+    // HorseInventoryMenu: whose it is - chest[0] is what it carries, if anything -, what it wears, by EquipmentSlot
+    // (Cold::worn), and which of those slots its class lets be used now (canUseSlot; a bit each).
+    ItemStack* worn = nullptr;
+    u32 mount_type = 0;
+    u8 mount_slots = 0;
 };
 
 // What a menu asks of the world it is in (ContainerLevelAccess.execute): the maps of a cartography table and of a
@@ -183,6 +196,7 @@ class Menu {
         kBeacon,   // (BeaconMenu: the payment - the menu's own, as a station's inputs are - and the beacon's three numbers)
         // (EnchantmentMenu: the item and the lapis - the menu's own - and ten numbers of its own: server/blocks/enchanting.hpp)
         kEnchantment,
+        kMount,  // (HorseInventoryMenu: the saddle, the armour, and what the chest holds: server/mobs/mob_horse.cpp)
         kStonecutter,
         kLoom,
         kGrindstone,
@@ -221,6 +235,7 @@ class Menu {
     // ServerPlayer.openMenu's new menu: a ChestMenu of `rows` rows, a FurnaceMenu, a
     // CraftingMenu. The player's own menu must be the one open (close() first).
     // (`slots`: of a ChestMenu's kin whose container is no rows of nine - a hopper's five.)
+    // (`rows` of a HorseInventoryMenu: the columns of its chest, each of three.)
     // (`shulker`: a ShulkerBoxMenu - ShulkerBoxSlot.mayPlace: no shulker box goes into its 27.)
     void open(Kind kind, u32 container_id, u32 rows = 0, u32 slots = 0, bool crafter = false, bool shulker = false);
     // CrafterMenu: a ChestMenu of nine slots in all but a slot behind the inventory's that shows what the nine make,
@@ -367,7 +382,8 @@ class Menu {
         kBook,
         kPayment,      // BeaconMenu.PaymentSlot
         kEnchantItem,  // EnchantmentMenu's first slot: one item - its container's setChanged is the menu's slotsChanged
-        kLapis         // ...and its second: lapis lazuli
+        kLapis,        // ...and its second: lapis lazuli
+        kGear          // HorseInventoryMenu's first two: ArmorSlots, of what the mount wears
     };
 
     // What one AbstractContainerMenu has of its own: what its client holds, where it is in a

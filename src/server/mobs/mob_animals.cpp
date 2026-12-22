@@ -155,7 +155,6 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     if (group.kind == SpawnGroup::kNone) {
         group.kind = SpawnGroup::kAgeable;
         if (mob->classes & mobs::kClassPolarBear) group.baby_chance = 1.0f;
-        if (mob->classes & mobs::kClassAbstractHorse) group.baby_chance = 0.2f;  // ...and AbstractHorse's: "(0.2f)"
     }
     if (group.kind == SpawnGroup::kAgeable) {
         if (group.size > 0 && random_float() <= group.baby_chance) set_age(row, baby_start_age(ents_.type[row]));
@@ -232,7 +231,9 @@ bool Game::panicking(u32 row) const {
     if (!m || !m->running[0]) return false;
     const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[m->type]];
     for (u32 left = m->running[0]; left; left &= left - 1)
-        if (mobs::kRows[mob.goals + static_cast<u32>(std::countr_zero(left))].kind == mobs::kGoalPanic) return true;
+        if (const u8 kind = mobs::kRows[mob.goals + static_cast<u32>(std::countr_zero(left))].kind;
+            kind == mobs::kGoalPanic || kind == mobs::kGoalMountPanic)
+            return true;
     return false;
 }
 
@@ -263,6 +264,8 @@ Game::Offspring Game::offspring_of(u32 row, u32 partner) {
         young.wool = mixed != mobs::kNoMix ? mixed : random_int(2) != 0 ? a : b;
     } else if (mob.classes & mobs::kClassGoat) {
         goat_offspring(row, partner, young);
+    } else if (mob.classes & mobs::kClassAbstractHorse) {
+        horse_offspring(row, partner, young);  // (server/mobs/mob_horse.cpp)
     }
     return young;
 }
@@ -279,6 +282,7 @@ u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring youn
     // Hoglin.getBreedOffspring: "if (offspring != null) offspring.setPersistenceRequired()"
     if (type == entity_type::kHoglin) ents_.make_cold(baby).bits |= entity::cold::kPersistent;
     if (young.ram > 0) goat_cooldowns(baby, young.long_jump, young.ram);
+    if (UNLIKELY(entity::is_horse(type))) horse_born(baby, young);  // (its coat, and what its parents gave it)
     set_age(baby, baby_start_age(type));
     return slot;
 }
@@ -294,7 +298,9 @@ void Game::breed(MobTick& t, u32 partner) {
     // canSpawn) - and then nothing of finalizeSpawnChildFromBreeding either. (Sniffer.spawnChildFromBreeding asks for
     // none: what it leaves is an egg - mob_sniffer.cpp. Nor does Frog's: one of the two is pregnant.)
     const bool lays = (mob.classes & mobs::kClassSniffer) != 0, frog = (mob.classes & mobs::kClassFrog) != 0;
-    if (!lays && !frog && (mob.offspring == mobs::kNoOffspring || !can_spawn(mob.offspring))) return;
+    // (Of a horse and a donkey it is a mule: Horse.getBreedOffspring, Donkey's.)
+    const u32 type = UNLIKELY(entity::is_horse(t.mind.type)) ? horse_offspring_type(t.row, partner) : mob.offspring;
+    if (!lays && !frog && (type == mobs::kNoOffspring || !can_spawn(type))) return;
     if (!frog && ents_.room() < 2) return;
     const u32 partner_slot = ents_.slot[partner];
     const double x = t.self.x, y = t.self.y, z = t.self.z;
@@ -312,7 +318,7 @@ void Game::breed(MobTick& t, u32 partner) {
     if (lays)
         sniffer_lays(t.row);
     else if (!frog)
-        spawn_offspring(mob.offspring, x, y, z, young);
+        spawn_offspring(type, x, y, z, young);
     t.row = ents_.by_slot(t.slot);
     if (frog)
         ai::set_unit(*t.brain, *t.def, mobs::kMemoryIsPregnant);  // "setMemory(MemoryModuleType.IS_PREGNANT, Unit.INSTANCE)"

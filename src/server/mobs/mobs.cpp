@@ -486,6 +486,7 @@ void Game::play_ambient_sound(u32 row, const ai::Mind& m) {
         sound = gen::sound::kEntityZombifiedPiglinAngry;
     // PolarBear.getAmbientSound: "isBaby() ? SoundEvents.POLAR_BEAR_AMBIENT_BABY : SoundEvents.POLAR_BEAR_AMBIENT"
     if (UNLIKELY(type.classes & mobs::kClassPolarBear) && age_of(row) < 0) sound = gen::sound::kEntityPolarBearAmbientBaby;
+    if (UNLIKELY(type.classes & mobs::kClassAbstractHorse)) sound = horse_voice(row, sound);  // (mob_horse.cpp)
     if (sound != mobs::kNoSound) make_sound(row, sound);
 }
 

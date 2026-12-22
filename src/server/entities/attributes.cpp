@@ -176,6 +176,7 @@ void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
     if (!group) group = &alone;
     // (The finalizeSpawn of its class - a variant, a sheep's colour, the young of a herd - before Mob's.)
     if (UNLIKELY(entity::villager_data_of(ents_.type[row]) != entity::kNoData)) finalize_villager_kind(row);
+    if (UNLIKELY(entity::is_horse(ents_.type[row]))) finalize_horse(row, *group);  // (server/mobs/mob_horse.cpp)
     finalize_animal(row, *group);
     finalize_raider(row);  // (...and Raider's and PatrollingMonster's: whether it leads - server/mobs/mob_vindicator.cpp)
     change_attribute(row, attr::kFollowRange, [](entity::Attributes& at, u32 s) { at.give_spawn_bonus(s); });

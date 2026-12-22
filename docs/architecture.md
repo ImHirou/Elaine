@@ -270,7 +270,7 @@ command's tag is read by.
 The keys are those of `Entity.load` and of `readAdditionalSaveData` of `LivingEntity`, `Mob`,
 `AgeableMob`, `ItemEntity`, `PrimedTnt`, `FallingBlockEntity` and `ArmorStand`. A tag is read
 whole before an entity is made of it; what this server cannot make is refused in words of our own:
-a young one of a type whose young have no size here (a horse: `Game::can_be_baby`), a small armor
+a young one of a type whose young have no size here (a panda: `Game::can_be_baby`), a small armor
 stand, a marker - each another body to the physics, which has no recording of them - and a name
 with a part of a text that is not read. What the classes below those save is read of a type that
 has a mind (a pig's variant, a vindicator's `PatrolLeader`) and of a camel husk, and not of others
@@ -386,7 +386,7 @@ camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has 
 a horse, when its pose changed and `InLove` are read, `LoveCause` is not; and of the types a structure comes with (a villager,
 a witch, a cat ...) it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
 `server/save/entity_tags.cpp`, `entity::Cold::unread`), but for what a client is shown by: a villager's kind, trade and level,
-the coat of a cat and of a horse, a zombie nautilus's variant.
+the coat of a cat, a zombie nautilus's variant.
 
 It is loaded into the mob that is there, not into a second one, because vanilla's is one object: its id, its UUID (which
 vanilla puts back, whatever the tag says), the tick it was made in, the attributes and modifiers the tag does not name
@@ -397,7 +397,7 @@ the mob, and the tracker is told to take it as it is then (`Tracker::created_as_
 `ServerEntity` when the entity is added to its level).
 
 What is no mob has no `finalizeSpawn`, and a new one saves what a tag without the key reads as: it is what `/summon`
-makes of the egg's tag over the stack's name and custom data. A tag this server cannot make an entity of (a baby horse, a
+makes of the egg's tag over the stack's name and custom data. A tag this server cannot make an entity of (a baby panda, a
 small armor stand) makes nothing, as it makes `/summon` fail - a mob is taken away again before anybody has heard of
 it -; on the three types `EntityType.onlyOpCanSetNbt` names - a falling block, the command block and spawner
 minecarts - the tag counts for an operator only: whoever else gets a falling block of sand. The components are held as
@@ -766,7 +766,7 @@ measurement can show, and none that it can rule out.
   and 24 bytes each). Vanilla has no end to them, and a packet that names them all has to fit
   a frame.
 - What nobody writes: the modifiers of a stack's own `attribute_modifiers` component (an item's own
-  are read: "Combat"), what a horse draws for itself (`AbstractHorse.randomizeAttributes`), what the
+  are read: "Combat"), what the
   size of a slime, a magma cube or a sulfur cube sets (`AbstractCubeMob.setSize`: its `Size` is not
   kept, every one is of size one, and the table says what that is made with - one health, a sulfur
   cube four: `gen_attributes.SMALLEST_CUBE`). (The frost of powder snow on the speed is written:

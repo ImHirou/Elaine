@@ -120,7 +120,6 @@ constexpr std::string_view kZombieVillagerKeys[] = {"Offers",        "Gossips", 
 constexpr std::string_view kDrownedKeys[] = {"CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
 constexpr std::string_view kCatKeys[] = {"Owner", "Sitting", "CollarColor"};
 constexpr std::string_view kNautilusKeys[] = {"Owner", "Sitting", "Brain"};
-constexpr std::string_view kHorseKeys[] = {"EatingHaystack", "Bred", "Temper", "Tame", "Owner", "Variant"};
 constexpr std::string_view kAllayKeys[] = {"Inventory", "listener", "DuplicationCooldown", "Brain"};
 constexpr std::string_view kPiglinKeys[] = {
     "IsImmuneToZombification", "TimeInOverworld", "IsBaby", "CannotHunt", "Inventory", "Brain"};
@@ -134,7 +133,6 @@ constexpr struct {
     {entity_type::kCat, kCatKeys},
     {entity_type::kDrowned, kDrownedKeys},
     {entity_type::kEvoker, kRaiderKeys},
-    {entity_type::kHorse, kHorseKeys},
     {entity_type::kPiglin, kPiglinKeys},
     {entity_type::kPiglinBrute, kPiglinKeys},
     {entity_type::kVillager, kVillagerKeys},
@@ -380,7 +378,6 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.cure_time = number(tag, "ConversionTime", -1);
         out.has_cure_starter = uuid_of(tag.get("ConversionPlayer"), out.cure_starter);
     }
-    if (type == entity_type::kHorse) c.horse_variant = int_or(tag, "Variant", 0);  // Horse.readAdditionalSaveData
     keep_unread(type, tag, c.unread);
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
     // makeBrain(packed))" - of a kind that thinks with one.

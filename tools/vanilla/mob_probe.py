@@ -65,6 +65,11 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             water, in fire; what a hand does with a cactus and with nothing - whole, hurt, in love, young, grazing -; two
             in love, one of them hurt, then whole; for how long one that grazes wants nothing; a fall and a push, tick by
             tick. The tick a pose changed in is told from the step's first: the servers are not of one age.
+  horse     a horse and its kin (-k horse -k donkey: a donkey alone): what each is told to be; forty of each, by what every
+            draw of theirs has in common; a hand with nothing, a thing that is no food, a saddle, an armour, a carpet, a chest,
+            each food - wild, tame, hurt, young -; who sits on a wild one of the worst and of the best temper; how long it
+            stands, has its mouth open, grazes; a blow, a fall; who has a young one of whom, and what that is; its screen,
+            what is put into it and what it leaves; what it follows.
             A hoglin (-k brain -k hoglin: its steps alone): what it is told to be; with a player it may attack, and the
             way it comes, tick by tick; warped fungus (passive, no fight, no love, how far it looks and which of two it
             finds, the ticks it stays passive); two fed; a young one that hits, and is hurt; one hurt beside another; a
@@ -211,7 +216,9 @@ LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_updat
           # (...and the cracks of a door it breaks, and how a blow throws)
           "block_destruction", "set_entity_motion",
           # (...and whether a block that is clicked opened)
-          "open_screen"}
+          "open_screen",
+          # (...and who sits on whom, and the screen of what one rides)
+          "set_passengers", "mount_screen_open", "container_close"}
 PATHS, GOALS = mc.DEBUG_SUBSCRIPTION["kEntityPaths"], mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
 BRAINS = mc.DEBUG_SUBSCRIPTION["kBrains"]
 PATH_TYPE_NAME = {v: k[1:] for k, v in mc.PATH_TYPE.items() if k != "kTypeCount"}
@@ -260,6 +267,9 @@ PARTS |= {"steps"}
 PARTS |= {"sizes"}
 PARTS |= {"villager"}
 PARTS |= {"placing", "ticks"}
+PARTS |= {"horse"}
+# (-k horse -k donkey: of a donkey alone; -k horse -k the_horse: of a horse)
+KINDS_OF_HORSES = {"the_horse": "horse", **{kind: kind for kind in ("donkey", "mule", "skeleton_horse", "zombie_horse", "llama", "trader_llama")}}
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
 # two words, drawn by a generator of its UUID's hash.
 NAMES_FIRST = ["Slim", "Far", "River", "Silly", "Fat", "Thin", "Fish", "Bat", "Dark", "Oak", "Sly", "Bush", "Zen", "Bark", "Cry",
@@ -7946,6 +7956,310 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("difficulty peaceful")
         return out
 
+    def horse_part() -> list:
+        """A horse and its kin, step by step: (name, {fact: value}). What is drawn is compared as what every draw has in
+        common: the range it is in, that it happens within so many ticks."""
+        out = []
+        STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        (sx, sy, sz), (gx, gy, gz) = w(START), w(GOAL)
+        SOUND, FLAGS = mc.SOUND, mc.HORSE_DATA["kIdFlags"]
+        TAME, STANDS, MOUTH = 2, 32, 64
+        KIN = tuple(kind for word, kind in KINDS_OF_HORSES.items() if word in only or not only & KINDS_OF_HORSES.keys())
+        HEARD = {number: name for name, number in SOUND.items()
+                 if any(part in name for part in ("Horse", "Donkey", "Mule", "Llama", "GenericSmallFall", "GenericBigFall"))
+                 and not name.endswith(("Ambient", "AmbientWater")) and "Step" not in name}
+
+        rode = [False]      # whether B has sat on something since it was last let off
+
+        def let_off() -> None:
+            """B off what it sits on, before that is put away - or it goes where that goes -, and able to get on another: who
+            got off gets on nothing for sixty ticks."""
+            if rode[0]:
+                lock.console(f"ride {name_b} dismount")
+                lock.run(62)
+                rode[0] = False
+
+        def begin(stands: tuple | None = None) -> None:
+            """A plot with nothing on it but a floor of stone (on grass a horse grazes), by night; B with an empty hand,
+            where a step wants it - on nothing."""
+            let_off()
+            lock.console("tp %s %r %d %r" % (name_b, *park))
+            lock.sync()
+            away()
+            clear_plot()
+            lock.console(f"fill {at((-1, -1, -1))} {at((SIZE, -1, SIZE))} minecraft:stone")
+            lock.console("time set 18000")
+            if stands is not None:
+                x, y, z = w(stands)
+                lock.console(f"tp {name_b} {x + 0.5!r} {y} {z + 0.5!r}")
+            b.give(36, None)
+            b.select(0)
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            b.absorb()
+            del a.sounds[:]
+            del a.events[:]
+
+        def another(kind: str, more: str) -> tuple:
+            """The next of a row of them on the same plot, B where it was."""
+            let_off()
+            x, y, z = w((START[0] + 2, 0, START[2]))
+            lock.console(f"tp {name_b} {x + 0.5!r} {y} {z + 0.5!r}")
+            away()
+            del a.sounds[:]
+            del a.events[:]
+            return summon_even(kind, sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b" + more)
+
+        def flags(eid: int) -> int:
+            return a.data.get(eid, {}).get(FLAGS, 0)
+
+        def heard() -> list:
+            got = [HEARD[sound] for sound in a.sounds if sound in HEARD]
+            del a.sounds[:]
+            return got
+
+        def rides(eid: int) -> bool | None:
+            """Whether B sits on it, as it was told itself since it last read (ServerPlayer.startRiding); None: it was told nothing."""
+            now = None
+            for name, data in b.log:
+                if name == "set_passengers":
+                    r = mc.Reader(bytes.fromhex(data))
+                    vehicle, on_it = r.varint(), [r.varint() for _ in range(r.varint())]
+                    if vehicle == eid:
+                        now = len(on_it) > 0
+            return now
+
+        def wait(what, ticks: int, by: int = 1) -> int | None:
+            for tick in range(by, ticks + 1, by):
+                lock.run(by)
+                if what():
+                    return tick
+                a.absorb()
+                b.absorb()
+            return None
+
+        def seen(what):
+            """...asked of what A has read by then."""
+            def ask():
+                a.absorb()
+                b.absorb()
+                return what()
+            return ask
+
+        def click(eid: int, item: str | None, sneaks: bool = False) -> bool | None:
+            """B's right button: whether B sits on it then."""
+            b.give(36, item)
+            b.select(0)
+            if sneaks:
+                b.c.send("player_input", bytes([0x20]))
+            lock.sync()
+            a.absorb()
+            b.absorb()
+            b.c.send("interact", mc.interact(eid, 0, sneaks))
+            lock.sync()
+            on_it = rides(eid)
+            rode[0] = rode[0] or bool(on_it)
+            if sneaks:
+                b.c.send("player_input", bytes([0]))
+            b.give(36, None)
+            lock.sync()
+            return on_it
+
+        def tags(tag: str, *more: str) -> dict:
+            return {key: of_tag(tag, key) for key in ("Tame", "Bred", "Temper", "EatingHaystack", "InLove", "Age", "Health", *more)}
+
+        lock.console("difficulty easy")
+        lock.console("weather clear")
+        # ---- what each is told to be, and what a tag that says nothing has it save
+        for kind in KIN:
+            begin()
+            eid, tag = summon_even(kind, sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+            lock.run(3)
+            a.absorb()
+            out.append((f"a {kind}", {"goals": [(priority, name) for priority, _, name in a.values.get((eid, GOALS)) or []],
+                                      "tag": tags(tag, "Owner", "Variant", "ChestedHorse", "SkeletonTrap", "SkeletonTrapTime", "Strength",
+                                                  "DespawnDelay"), "flags": flags(eid)}))
+        # ---- as a command makes it, and an egg: forty of each, by what every draw has in common
+        for kind in KIN:
+            begin()
+            known = len(a.added)
+            for i in range(40):
+                x, _, z = w((1 + i % 8 * 2, 0, 1 + i // 8 * 3))
+                lock.console(f"summon minecraft:{kind} {x + 0.5!r} {sy} {z + 0.5!r}")
+            lock.sync()
+            lock.run(1)
+            a.absorb()
+            made = new_of("k" + "".join(part.capitalize() for part in kind.split("_")), known)
+            told = [query("-".join(a.uuids[eid].hex()[i:j] for i, j in ((0, 8), (8, 12), (12, 16), (16, 20), (20, 32)))) or "" for eid in made]
+            facts = {"made": len(made)}
+            for key in ("max_health", "movement_speed", "jump_strength"):
+                bases = [float(m.group(1)) for text in told
+                         for m in [re.search(r'\{[^{}]*"?id"?: "minecraft:' + key + r'"[^{}]*\}', text)] if m
+                         for m in [re.search(r"base: ([-0-9.E]+)d", m.group(0))] if m]
+                low, high = {"max_health": (15.0, 30.0), "movement_speed": (0.1124, 0.3376), "jump_strength": (0.3999, 1.0001)}[key]
+                facts[key] = {"said by": len(bases), "in range": all(low <= v <= high for v in bases), "drawn": len(set(bases)) > 5}
+            for key in ("Variant", "Strength"):
+                values = [int(m.group(1)) for text in told for m in [re.search(key + r": (-?\d+)", text)] if m]
+                facts[key] = {"said by": len(values), "drawn": len(set(values)) > 1, "coats": max((v & 255 for v in values), default=0) < 7,
+                              "markings": max((v >> 8 for v in values), default=0) < 5}
+            facts["young"] = sum(1 for text in told if re.search(r"\bAge: -", text))
+            out.append((f"forty times a {kind}", facts))
+        # ---- a hand: with nothing, with what is no food, with each food - wild and tame, whole and hurt, a foal
+        FOODS = ("kWheat", "kSugar", "kHayBlock", "kApple", "kRedMushroom", "kCarrot", "kGoldenCarrot", "kGoldenApple", "kEnchantedGoldenApple")
+        STATES = (("wild", ""), ("wild and hurt", ",Health:10.0f,Temper:5"), ("tame", ",Tame:1b"), ("tame and hurt", ",Tame:1b,Health:10.0f"),
+                  ("a foal", ",Age:-24000"), ("a foal of a locked age", ",Age:-24000,AgeLocked:1b"), ("a parent a while ago", ",Tame:1b,Age:3000"))
+        for kind in KIN:
+            begin((START[0] + 2, 0, START[2]))
+            for state, more in STATES:
+                facts = {}
+                for item in (None, "kStick", "kSaddle", "kIronHorseArmor", "kWhiteCarpet", "kChest", *FOODS):
+                    eid, tag = another(kind, more)
+                    on_it = click(eid, item)
+                    a.absorb()
+                    lock.run(1)     # (what it wears is told with its next tick)
+                    a.absorb()
+                    facts[item or "an empty hand"] = (
+                        on_it, flags(eid), sorted(heard()), sorted(what for who, what in a.events if who == eid),
+                        tuple(tags(tag, "ChestedHorse").values()), {slot: ITEM_NAME.get(stack[0]) for slot, stack in a.worn.get(eid, {}).items()})
+                out.append((f"a hand and a {kind}: {state}", facts))
+        # ---- who sits on a wild one: as bad a temper as can be, and as good a one
+        for kind in KIN:
+            for name, temper in (("of no temper", -5), ("of the best temper", 100)):
+                begin((START[0] + 2, 0, START[2]))
+                eid, tag = summon_even(kind, sx + 0.5, float(sy), sz + 0.5, STILL + f",OnGround:1b,Temper:{temper}")
+                on_it = click(eid, None)
+                lock.run(2)
+                a.absorb()
+                facts = {"rides": on_it, "runs": "RunAroundLikeCrazyGoal" in running(eid)}
+                heard()
+                a.events.clear()
+                if on_it:
+                    facts["settled"] = wait(seen(lambda: any(what in (6, 7) for who, what in a.events if who == eid)), 1000, 5) is not None
+                facts.update({"told": sorted(what for who, what in a.events if who == eid), "flags": flags(eid) & ~MOUTH, "heard": sorted(heard()),
+                              "tag": tags(tag), "its owner is B": of_tag(tag, "Owner") is not None and
+                              of_tag(tag, "Owner") == query(name_b, "UUID")})
+                out.append((f"who sits on a {kind} {name}", facts))
+        # ---- how long it stands on its hind legs, has its mouth open, grazes; a blow has it rear, now and then
+        for kind in KIN:
+            begin((START[0] + 2, 0, START[2]))
+            eid, tag = summon_even(kind, sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+            click(eid, "kStick")
+            a.absorb()
+            facts = {"flags": flags(eid), "stands for": wait(seen(lambda: not flags(eid) & STANDS), 40)}
+            click(eid, "kWheat")
+            a.absorb()
+            facts.update({"with food": flags(eid), "its mouth shuts after": wait(seen(lambda: not flags(eid) & MOUTH), 40)})
+            out.append((f"a {kind} is made angry, and fed", facts))
+            begin()
+            eid, tag = summon_even(kind, sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b,EatingHaystack:1b")
+            a.absorb()
+            out.append((f"a {kind} grazes", {"flags": flags(eid), "for": wait(seen(lambda: not flags(eid) & 16), 60)}))
+            begin((START[0] + 2, 0, START[2]))
+            eid, tag = summon_even(kind, sx + 0.5, float(sy), sz + 0.5,
+                                   ',attributes:[{id:"minecraft:movement_speed",base:0d},{id:"minecraft:max_health",base:1000d}],OnGround:1b')
+            reared = False
+            for _ in range(30):
+                b.c.send("attack", mc.varint(eid))
+                b.c.send("punch", b"")
+                lock.sync()
+                a.absorb()
+                reared = reared or bool(flags(eid) & STANDS)
+                lock.run(21)
+            a.absorb()
+            facts = {"rears of a blow": reared, "panics": a.started.get((eid, "MountPanicGoal"), 0) > 0 or a.started.get((eid, "PanicGoal"), 0) > 0}
+            out.append((f"a {kind} is hit", facts))
+        # ---- a fall: what is heard of it, and what it costs
+        for kind in KIN:
+            for name, more, up, lands in (("four blocks", "", 4, 11), ("four blocks, young", ",Age:-24000", 4, 11), ("eleven blocks", "", 11, 19)):
+                begin()
+                eid, tag = summon_even(kind, sx + 0.5, float(sy + up), sz + 0.5, STILL + more)
+                lock.run(lands)
+                a.absorb()
+                out.append((f"a {kind} off {name}", {"health": of_tag(tag, "Health"), "heard": heard(), "at": (asked(tag) or {}).get("pos")}))
+        # ---- two in love: who has a young one of whom, and what it is
+        PAIRS = [(one, other) for one, other in (("horse", "horse"), ("horse", "donkey"), ("donkey", "horse"), ("donkey", "donkey"), ("mule", "mule"),
+                                                 ("skeleton_horse", "skeleton_horse"), ("llama", "llama"), ("llama", "trader_llama"))
+                 if one in KIN and other in KIN]
+        for one, other in PAIRS:
+            for name, more in (("tame", ",Tame:1b"), ("one of them wild", "")):
+                begin()
+                (x1, y1, z1), (x2, _, z2) = w((5, 0, 6)), w((5, 0, 9))
+                bases = (',OnGround:1b,InLove:600,Variant:3,attributes:[{id:"minecraft:max_health",base:%dd},{id:"minecraft:jump_strength",base:0.7d},'
+                         '{id:"minecraft:movement_speed",base:0.2d}]')
+                summon_even(one, x1 + 0.5, float(y1), z1 + 0.5, bases % 20 + ",Tame:1b")
+                summon_even(other, x2 + 0.5, float(y1), z2 + 0.5, bases % 30 + more)
+                known = len(a.added)
+                young = lambda: [(TYPE_NAME[a.mobs[eid][0]], eid) for eid in dict.fromkeys(a.added[known:])       # noqa: E731
+                                 if eid in a.mobs and TYPE_NAME[a.mobs[eid][0]] not in ("kExperienceOrb", "kItem")]
+                born = wait(seen(young), 260, 5) is not None
+                child = "@e[type=!player,type=!experience_orb,type=!item,tag=!mp,limit=1]"
+                facts = {"born": born, "of": [kind for kind, _ in young()]}
+                if born:
+                    text = query(child) or ""
+                    base = {key: float(m.group(1)) for key in ("max_health", "jump_strength", "movement_speed")
+                            for m in [re.search(r'\{[^{}]*"?id"?: "minecraft:' + key + r'"[^{}]*\}', text)] if m
+                            for m in [re.search(r"base: ([-0-9.E]+)d", m.group(0))] if m}
+                    facts.update({"young": (query(child, "Age") or "").startswith("-"), "tame": query(child, "Tame"), "bred": query(child, "Bred"),
+                                  "health": 15.0 <= base.get("max_health", 0) <= 30.0, "jump": 0.6 < base.get("jump_strength", 0) < 0.8,
+                                  "speed": 0.16 < base.get("movement_speed", 0) < 0.24, "persists": query(child, "PersistenceRequired")})
+                out.append((f"a {one} and a {other} in love, {name}", facts))
+        # ---- its screen: whose opens, how wide it is; what is put into it is heard, worn, and dropped with it
+        for kind in KIN:
+            for state, more in (("wild", ""), ("tame", ",Tame:1b"), ("tame and young", ",Tame:1b,Age:-24000"),
+                                ("tame, with a chest", ",Tame:1b,ChestedHorse:1b,Strength:3")):
+                begin((START[0] + 2, 0, START[2]))
+                eid, tag = summon_even(kind, sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b" + more)
+                b.give(37, "kSaddle")
+                b.give(38, "kIronHorseArmor")
+                b.give(39, "kWhiteCarpet")
+                b.give(40, "kStone")
+                lock.sync()
+                b.absorb()
+                b.c.send("player_input", bytes([0x20]))
+                b.c.send("interact", mc.interact(eid, 0, True))
+                b.c.send("player_input", bytes([0]))
+                lock.sync()
+                opened = [mc.Reader(bytes.fromhex(data)) for name, data in b.log if name == "mount_screen_open"]
+                facts = {"opens": len(opened)}
+                if opened:
+                    window, columns, mount = opened[0].varint(), opened[0].varint(), opened[0].i32()
+                    facts.update({"columns": columns, "its own": mount == eid})
+                    first = 2 + 3 * columns + 27
+                    a.absorb()
+                    heard()
+                    for slot in (first + 1, first + 2, first + 3, first + 4):      # (each by a shift click; the server is told nothing of what it does)
+                        b.c.send("container_click", mc.varint(window) + mc.varint(0) + struct.pack(">hb", slot, 0) + mc.varint(1) + mc.varint(0)
+                                 + mc.hashed_stack(None))
+                    lock.sync()
+                    lock.run(1)
+                    a.absorb()
+                    facts.update({"heard": sorted(heard()), "wears": {slot: ITEM_NAME.get(stack[0]) for slot, stack in a.worn.get(eid, {}).items()},
+                                  "holds": of_tag(tag, "Items"), "armor": of_tag(tag, "PersistenceRequired")})
+                    known = len(a.added)
+                    b.absorb()
+                    lock.console(f"kill @e[tag={tag}]")
+                    lock.run(2)
+                    a.absorb()
+                    facts.update({"shuts": sum(1 for name, _ in b.log if name == "container_close"),
+                                  "leaves": [item for item in items_of(known) if item in ("kSaddle", "kIronHorseArmor", "kWhiteCarpet", "kStone", "kChest")]})
+                out.append((f"the screen of a {kind}, {state}", facts))
+        # ---- what it follows
+        for kind, lures in (("horse", ("kGoldenCarrot", "kWheat")), ("donkey", ("kGoldenCarrot",)), ("zombie_horse", ("kRedMushroom", "kGoldenCarrot")),
+                            ("skeleton_horse", ("kGoldenCarrot",)), ("llama", ("kHayBlock", "kWheat"))):
+            for lure in lures if kind in KIN else ():
+                begin(GOAL)
+                eid, tag = summon_even(kind, sx + 0.5, float(sy), sz + 0.5, ",OnGround:1b")
+                b.give(36, lure)
+                lock.sync()
+                lock.run(6)
+                a.absorb()
+                out.append((f"a {kind} and {lure}", {"follows": "TemptGoal" in running(eid)}))
+        begin()
+        clear_plot()
+        lock.console("difficulty peaceful")
+        return out
+
     recorded, walked, fought = [], [], []
     sniffed = []
     if not only & PARTS or "sniffer" in only:
@@ -7963,6 +8277,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     if not only & PARTS or "camel" in only:
         camels = camel_part()
         for name, facts in camels:
+            print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
+    horses = []
+    if not only & PARTS or "horse" in only:
+        horses = horse_part()
+        for name, facts in horses:
             print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
     if not only & PARTS or "breed" in only:
         lock.console("difficulty peaceful")
@@ -8094,7 +8413,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                "plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
                "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs,
                "doors": doors, "vindicator": vindicators, "pickup": picked, "steps": stepped, "camel": camels,
-               "sniffer": sniffed, "goat": goats, "frog": frogs},
+               "sniffer": sniffed, "goat": goats, "frog": frogs, "horse": horses},
               open(out_path, "w"))
     print(f"{len(recorded)} scenarios, {sum(1 for s in recorded if s.get('path'))} with a path, {len(walked)} walks -> {out_path}")
 
@@ -8138,7 +8457,7 @@ def _normalise(rec: dict) -> dict[str, list]:
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for part in ("breed", "farm", "fight", "brain", "end", "golem", "eggs", "doors", "vindicator", "pickup", "camel", "sniffer", "goat",
-                 "frog"):
+                 "frog", "horse"):
         for name, facts in rec.get(part, []):
             out[f"{part}: {name}"] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     if rec.get("idle"):

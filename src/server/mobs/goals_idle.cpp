@@ -604,6 +604,18 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     {},
     {},
     {},
+    // (AbstractHorse.MountPanicGoal.shouldPanic: "!isMobControlled() && super.shouldPanic()" - and no horse that has this goal
+    // is ever steered by a mob: ZombieHorse and SkeletonHorse, which are, have none.)
+    /* kGoalMountPanic */
+    {Goals::panic_can_use, Goals::panic_can_continue, Goals::panic_start, Goals::panic_stop, nullptr, sizeof(PanicState),
+     nullptr},
+    // (mob_horse.cpp)
+    /* kGoalRunAroundLikeCrazy */
+    {Goals::run_crazy_can_use, Goals::run_crazy_can_continue, Goals::run_crazy_start, nullptr, Goals::run_crazy_tick,
+     Goals::kRunCrazyState, nullptr},
+    /* kGoalRandomStand */
+    {Goals::random_stand_can_use, Goals::random_stand_can_continue, Goals::random_stand_start, nullptr, nullptr,
+     Goals::kRandomStandState, nullptr},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -626,6 +638,7 @@ static_assert(mobs::kGoalMoveTowardsTarget == 44 && mobs::kGoalMoveBackToVillage
               mobs::kGoalGolemRandomStrollInVillage == 46 && mobs::kGoalOfferFlower == 47 &&
               mobs::kGoalDefendVillageTarget == 48);
 static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalVindicatorJohnnyAttack == 50 && mobs::kGoalHoldGroundAttack == 58 &&
-              mobs::kGoalKinds == 59);
+              mobs::kGoalMountPanic == 59 && mobs::kGoalRunAroundLikeCrazy == 60 && mobs::kGoalRandomStand == 61 &&
+              mobs::kGoalKinds == 62);
 
 }  // namespace server

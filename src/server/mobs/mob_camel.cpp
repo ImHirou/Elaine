@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The camel (net.minecraft.world.entity.animal.camel.Camel, CamelAi, 26.3), and what it is for being a horse
-// (net.minecraft.world.entity.animal.equine.AbstractHorse). Its brain's rows are generated (gen_brains.BRAINS); what is
+// The camel (net.minecraft.world.entity.animal.camel.Camel, CamelAi, 26.3), but for what it is for being a horse: that is
+// mob_horse.cpp's (AbstractHorse: it mends, grazes, may be a parent). Its brain's rows are generated (gen_brains.BRAINS); what is
 // its classes' own is here, each function named for the method it follows:
 //   Camel.sitDown, standUp, standUpInstantly, getPoseTime, isInPoseTransition, refuseToMove   lying down and getting up
 //   Camel.getDefaultDimensions, canCamelChangePose                          the body of a pose, and whether it fits
 //   Camel.CamelMoveControl, CamelBodyRotationControl, tick's tail           what a pose does to its controls
 //   CamelAi.CamelPanic, CamelAi.RandomSitting, CamelAi.updateActivity       its brain
-//   Camel.mobInteract, handleEating; AbstractHorse.fedFood, canParent       a hand, its food, who may be a parent
-//   AbstractHorse.aiStep, isImmobile, causeFallDamage                       it mends, grazes, and is heard to land
+//   Camel.mobInteract, handleEating; AbstractHorse.fedFood                  a hand, its food
+//   AbstractHorse.causeFallDamage                                           a horse of any kind is heard to land
 //   finalizeSpawn and the tag of both
 //
 // A camel husk (CamelHusk extends Camel) has no mind here: what is of the body - its pose's size, that it holds still,
@@ -39,7 +39,6 @@ namespace pose = proto::gen::pose;
 namespace {
 
 constexpr i64 kSitdownTicks = 40, kStandupTicks = 52;  // SITDOWN_DURATION_TICKS, STANDUP_DURATION_TICKS
-constexpr i32 kGrazingTicks = 50;
 
 // Camel.getDefaultDimensions, of a camel that lies or stands. ADULT_SITTING_DIMENSIONS: "EntityDimensions.scalable(
 // EntityTypes.CAMEL.getWidth(), EntityTypes.CAMEL.getHeight() - 1.43f).withEyeHeight(0.845f)"; BABY_SITTING_DIMENSIONS:
@@ -235,32 +234,7 @@ Game::Used Game::camel_interact(u32 pi, u32 row, u32 hand, bool food) {
     return Used::kFail;
 }
 
-// AbstractHorse.canParent, but for "isInLove()", which canMate asks of both: nobody's mount and no passenger (there are
-// none), tamed - a camel is, whatever its flag says (Camel.isTamed: "return true") -, grown, and in full health.
-bool Game::can_parent(u32 row) const {
-    if (!entity::is_camel(ents_.type[row]) && !ents_.horse_flag(row, entity::horse::kTame)) return false;
-    return age_of(row) >= 0 && !(health(row) < max_health(row));
-}
-
-// ---------------------------------------------------------------------------- a horse's step, and its fall
-
-// AbstractHorse.aiStep, behind Animal's: it mends by a point on a draw in nine hundred, and begins to graze on one in
-// three hundred where it stands on grass - for fifty ticks, in which it wants nothing (horse_immobile).
-void Game::horse_step(u32 row, ai::Mind& m) {
-    if (dead_or_dying(row)) return;
-    if (UNLIKELY(random_int(900) == 0)) heal(row, 1.0f);
-    if (!ents_.horse_flag(row, entity::horse::kEating)) {
-        if (LIKELY(random_int(300) != 0)) return;
-        const world::BlockState below =
-            world_.block(floor_int(ents_.x[row]), floor_int(ents_.y[row]) - 1, floor_int(ents_.z[row]));
-        if (world::block_of(below) != world::block_of(gen::block::kGrassBlock)) return;
-        ents_.set_horse_flag(row, entity::horse::kEating, true);
-    }
-    HorseOwn& h = own<HorseOwn>(m, mobs::kClassAbstractHorse);
-    if (++h.eating_counter <= kGrazingTicks) return;
-    h.eating_counter = 0;
-    ents_.set_horse_flag(row, entity::horse::kEating, false);
-}
+// ---------------------------------------------------------------------------- its fall - and that of every horse
 
 // AbstractHorse.causeFallDamage: it is heard to land from over a block, whatever that does to it, and - behind the hurt -
 // so is the block. LivingEntity's own two thuds are not.

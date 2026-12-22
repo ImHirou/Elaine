@@ -156,9 +156,10 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
 
 // Entity.applyComponentsFromItemStack(stack), of a mob an egg makes: over what finalizeSpawn, or its parent, gave it, and
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own (name_after_stack)
-// and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", MushroomCow
-// "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not), Shulker
-// "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager "villager/variant".
+// and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Horse
+// "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or
+// not), Shulker "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager
+// "villager/variant".
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {
@@ -185,6 +186,13 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
             break;
         case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
         case entity_type::kFrog: variant = co::kFrogVariant, variants = reg::frog_variant::kCount; break;
+        // Horse.setVariant, Llama.setVariant: its coat - of a horse the low byte alone, its markings stay.
+        case entity_type::kHorse:
+            if (const i32 coat = value(co::kHorseVariant, 7); coat >= 0) {
+                const entity::Cold* c = ents_.cold(row);
+                ents_.set_horse_variant(row, coat | ((c ? c->horse_variant : 0) & ~255));
+            }
+            return;
         case entity_type::kVillager:
         case entity_type::kZombieVillager:
             if (const i32 kind = value(co::kVillagerVariant, proto::gen::villager_type::kCount); kind >= 0)

@@ -368,8 +368,9 @@ void Game::apply_effects(u32 pi) {
                 break;
             case Effect::kTakeSound:
             case Effect::kLevelEvent:
-            case Effect::kGrindstoneTaken: station_effect(pi, fx); break;  // server/blocks/stations.cpp
-            case Effect::kBundleSound: bundle_sound(pi, fx.value); break;  // server/items/bundles.cpp
+            case Effect::kGrindstoneTaken: station_effect(pi, fx); break;                    // server/blocks/stations.cpp
+            case Effect::kBundleSound: bundle_sound(pi, fx.value); break;                    // server/items/bundles.cpp
+            case Effect::kMountGear: mount_gear_changed(pi, fx.slot, fx.value != 0); break;  // server/mobs/mob_horse.cpp
         }
     }
     effects_.clear();

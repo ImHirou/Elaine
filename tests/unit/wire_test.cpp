@@ -1294,6 +1294,9 @@ TEST(Packets, ContainerAndExplosionLayoutsAreWhatVanillaSent) {
               "01020a0800097472616e736c617465000f636f6e7461696e65722e636865737400");  // generic_9x3
     EXPECT_EQ(body_hex(cb::OpenScreen{4, 14, furnace}), "040e0a0800097472616e736c6174650011636f6e7461696e65722e6675726e61636500");
     EXPECT_EQ(body_hex(cb::ContainerSetData{4, 3, 200}), "04000300c8");  // the furnace's cooking total
+    // mount_screen_open (from the jar, sent by no probe yet): two VarInts, and whose screen it is as four bytes.
+    EXPECT_EQ(body_hex(cb::MountScreenOpen{5, 0, 300}), "05000000012c");
+    EXPECT_EQ(body_hex(cb::MountScreenOpen{100, 5, 70000}), "640500011170");
     EXPECT_EQ(body_hex(cb::ContainerSetData{4, 0, 0}), "0400000000");
     EXPECT_EQ(body_hex(cb::ContainerClose{2}), "02");
     // A chest's lid at (4, -60, -13): event 1, one opener; block 245 is minecraft:chest.

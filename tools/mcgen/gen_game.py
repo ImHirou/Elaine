@@ -1405,6 +1405,11 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # a camel, and how whatever is a horse lands
           "entity.camel.ambient", "entity.camel.eat", "entity.camel.sit", "entity.camel.stand", "entity.horse.land",
           "entity.baby_horse.land",
+          # (a horse - server/mobs/mob_horse.cpp -, young and grown, and what is put on one)
+          "entity.horse.ambient", "entity.horse.angry", "entity.horse.armor", "entity.horse.breathe", "entity.horse.death",
+          "entity.horse.eat", "entity.horse.gallop", "entity.horse.hurt", "entity.horse.jump", "entity.horse.saddle",
+          "entity.baby_horse.ambient", "entity.baby_horse.angry", "entity.baby_horse.breathe", "entity.baby_horse.death",
+          "entity.baby_horse.eat", "entity.baby_horse.hurt",
           # (a hoglin - server/mobs/mob_hoglins.cpp)
           "entity.hoglin.ambient", "entity.hoglin.angry", "entity.hoglin.attack", "entity.hoglin.retreat",
           "entity.hoglin.converted_to_zombified",

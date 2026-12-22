@@ -218,6 +218,13 @@ struct MoveToBlockState {
 };
 struct HorseOwn {        // AbstractHorse
     i32 eating_counter;  // eatingCounter: the ticks it has grazed for (that it does is shown: Cold::horse)
+    i32 stand_counter;   // standCounter: the ticks it stays on its hind legs for
+    i32 mouth_counter;   // mouthCounter: the ticks its mouth has been open for
+    i32 gallop_sounds;   // gallopSoundCounter: the steps it has taken with somebody on it
+    float stand_anim;    // standAnim, and what it was a tick ago (standAnimO): how far up it is, which its rider's seat goes by
+    float stand_anim_o;
+    Uuid owner;  // owner: who tamed it
+    bool has_owner;
 };
 struct HoglinOwn {          // Hoglin
     i32 time_in_overworld;  // timeInOverworld: the ticks of its mind it has been converting for; over 300 it is a zoglin
@@ -460,6 +467,15 @@ struct Goals {
     // ---- mob_vindicator.cpp: a vindicator's own, of one that is called Johnny
     static bool johnny_can_use(T& t, const Row& row, void* state);
     static void johnny_start(T& t, const Row& row, void* state);
+    // ---- mob_horse.cpp: what is a horse (its MountPanicGoal is a PanicGoal: goals_idle.cpp, and Game::panicking counts it)
+    static bool run_crazy_can_use(T& t, const Row& row, void* state);
+    static bool run_crazy_can_continue(T& t, const Row& row, void* state);
+    static void run_crazy_start(T& t, const Row& row, void* state);
+    static void run_crazy_tick(T& t, const Row& row, void* state);
+    static bool random_stand_can_use(T& t, const Row& row, void* state);
+    static bool random_stand_can_continue(T& t, const Row& row, void* state);
+    static void random_stand_start(T& t, const Row& row, void* state);
+    static const u16 kRunCrazyState, kRandomStandState;
     // ---- goals_blocks.cpp: MoveToBlockGoal, whose classes' functions end in these - and the zombies' own of it
     static i32 next_start_tick(T& t);
     static bool find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);

@@ -1129,6 +1129,8 @@ Containers Game::containers(const Player& p) {
         c.numbers = chests_[p.open_data[0]].num;
     } else if (p.menu.kind() == Menu::Kind::kBeacon) {
         if (Beacon* b = beacon_of(p.open_data[0])) c.numbers = b->data;
+    } else if (UNLIKELY(p.menu.kind() == Menu::Kind::kMount)) {
+        mount_containers(p.open_data[0], c);  // (open_data[0]: the mount's slot)
     }
     return c;
 }
@@ -1187,7 +1189,8 @@ bool Game::menu_still_valid(u32 pi) {
         case Menu::Kind::kBeacon:  // "stillValid(access, player, Blocks.BEACON)"
             return world::block_info_of(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z)).kind == block_kind::kBeacon &&
                    within_reach(pi, p.open_pos, kMenuReach);
-        case Menu::Kind::kLectern:  // LecternBlockEntity's bookAccess: ...and it holds a book
+        case Menu::Kind::kMount: return mount_menu_valid(pi);  // (server/mobs/mob_horse.cpp)
+        case Menu::Kind::kLectern:                             // LecternBlockEntity's bookAccess: ...and it holds a book
             return lectern_has_book(p.open_data[0]) && within_reach(pi, p.open_pos, kMenuReach);
         case Menu::Kind::kCrafting:
             return world::block_info_of(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z)).kind ==

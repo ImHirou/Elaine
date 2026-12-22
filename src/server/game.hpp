@@ -1489,6 +1489,11 @@ class Game {
         u8 variant = 0, wool = 0;    // entity::Cold's, of the young one
         u8 state = 0;                // ...and a goat's: whether it screams
         i32 long_jump = 0, ram = 0;  // a goat's: what GoatAi.initMemories drew
+        // A horse's: its coat (Horse.DATA_ID_TYPE_VARIANT), and what it has of both its parents - health, jump, speed
+        // (setOffspringAttributes), where its class says so.
+        i32 coat = 0;
+        double traits[3] = {0, 0, 0};
+        bool has_traits = false;
     };
     Offspring offspring_of(u32 row, u32 partner);
     void goat_offspring(u32 row, u32 partner, Offspring& young);  // (mob_goat.cpp)
@@ -1741,6 +1746,7 @@ class Game {
     u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
     bool can_use_slot(u32 row, u32 slot) const;
     void equip_in_world(u32 row, u32 slot, ItemStack stack);
+    void equip_heard(u32 row, u32 slot, const ItemStack& stack);
     void keep_equipped(u32 row, u32 slot);
     bool dispense_equipment(proto::BlockPos at, const ItemStack& stack);
     // ---- a snow golem (server/mobs/mob_snow_golem.cpp)
@@ -1775,10 +1781,6 @@ class Game {
     void camel_step(MobTick& t);
     bool camel_tail(u32 row, const ai::Mind& mind, ai::Self& self);
     Used camel_interact(u32 pi, u32 row, u32 hand, bool food);
-    bool horse_immobile(u32 row) const { return ents_.horse_flag(row, entity::horse::kEating | entity::horse::kStanding); }
-    bool can_parent(u32 row) const;
-    void horse_step(u32 row, ai::Mind& mind);
-    void horse_fell(u32 row, double distance, float modifier, u32 type);
     void write_camel_tag(u32 row, nbt::Writer& w, bool all) const;
     phys::Kind kind_of(u32 slot, u32 row) const;
     // ---- who sits on whom (server/riding.cpp; docs/conventions/riding.md). The relation is the entity table's: read
@@ -1953,6 +1955,36 @@ class Game {
     void horse_jump_ends(u32 row);
     void open_horse_inventory(u32 pi, u32 row);  // openCustomInventoryScreen, of whoever has one that is no boat
     bool dispense_chest(proto::BlockPos front);  // a dispenser's: onto a tame donkey, mule or llama that has none
+    // ...what one is made with, and born with; whose kind goes with whose (canMate, getClass)
+    void finalize_horse(u32 row, SpawnGroup& group);
+    void randomize_horse(u32 row);
+    static bool may_mate(u32 type, u32 other);
+    static bool same_class(u32 type, u32 other);
+    bool can_parent(u32 row) const;
+    u32 horse_offspring_type(u32 row, u32 partner) const;
+    void horse_offspring(u32 row, u32 partner, Offspring& young);
+    void horse_born(u32 row, const Offspring& young);
+    // ...its body (a camel's too): AbstractHorse.isImmobile, aiStep and tick, playStepSound's count, hurtServer,
+    // causeFallDamage, dropEquipment; getAmbientSound
+    bool horse_immobile(u32 row) const;
+    void horse_step(u32 row, ai::Mind& mind);
+    i32 horse_gallops(u32 row);
+    bool horse_hurt(u32 row, const entity::DamageSource& source, float damage);
+    void horse_fell(u32 row, double distance, float modifier, u32 type);
+    void horse_drops(u32 row);
+    u32 horse_voice(u32 row, u32 sound) const;
+    void stand_if_possible(u32 row);
+    void clear_standing(u32 row);
+    void make_mad(u32 row);
+    void modify_temper(u32 row, i32 amount);
+    void tame_horse(u32 row, u32 pi);  // tameWithName
+    bool horse_eats(u32 row, u32 pi, u32 item);
+    // ...its screen (HorseInventoryMenu: Menu::Kind::kMount), of the entity in `slot`
+    u32 mount_columns(u32 row) const;
+    void mount_containers(u32 slot, Containers& c);
+    bool mount_menu_valid(u32 pi);
+    void mount_gear_changed(u32 pi, u32 slot, bool put_on);
+    void close_mount_menus(u32 slot);
     static void read_horse_tag(u32 type, nbt::Tag tag, EntityTag& out);
     void take_horse_tag(u32 slot, HorseTag&& tag);
     void write_horse_tag(u32 row, nbt::Writer& w, bool all) const;

@@ -46,6 +46,7 @@ struct SpawnGroup {
     float baby_chance = 0.05f;  // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1 (mob_animals.cpp)
     bool baby = false;          // ZombieGroupData.isBaby (canSpawnJockey is true of every one finalizeSpawn makes)
     i16 effect = -1;            // SpiderEffectsGroupData.effect: a mob effect's id, or none
+    i16 coat = -1;              // HorseGroupData.variant, LlamaGroupData.variant: every one of a herd has the first one's
 };
 
 // DistanceManager.naturalSpawnChunkCounter: the chunks within eight of the chunk a player is in, each with how

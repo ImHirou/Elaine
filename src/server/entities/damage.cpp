@@ -123,6 +123,9 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     // Goat.getHurtSound, getDeathSound: of one that screams, GOAT_SCREAMING_HURT and GOAT_SCREAMING_DEATH
     if (UNLIKELY(type == entity_type::kGoat) && screams(row))
         return death ? gen::sound::kEntityGoatScreamingDeath : gen::sound::kEntityGoatScreamingHurt;
+    // Horse.getHurtSound, getDeathSound: "isBaby() ? SoundEvents.HORSE_HURT_BABY : SoundEvents.HORSE_HURT", and so its death
+    if (UNLIKELY(type == entity_type::kHorse) && age_of(row) < 0)
+        return death ? gen::sound::kEntityBabyHorseDeath : gen::sound::kEntityBabyHorseHurt;
     // Shulker.getHurtSound: "isClosed() ? SoundEvents.SHULKER_HURT_CLOSED : SoundEvents.SHULKER_HURT"
     if (UNLIKELY(type == entity_type::kShulker) && !death)
         return ents_.state(row) == 0 ? gen::sound::kEntityShulkerHurtClosed : gen::sound::kEntityShulkerHurt;
@@ -382,6 +385,7 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (UNLIKELY(type == entity_type::kShulker)) return shulker_hurt(row, source, damage);  // (server/mobs/mob_shulker.cpp)
     if (UNLIKELY(type == entity_type::kSilverfish)) return silverfish_hurt(row, source, damage);
     if (UNLIKELY(type == entity_type::kIronGolem)) return iron_golem_hurt(row, source, damage);  // (mob_iron_golem.cpp)
+    if (UNLIKELY(entity::is_horse(type))) return horse_hurt(row, source, damage);                // (mob_horse.cpp)
     // EnderDragon.hurtServer: "return hurt(level, this.body, source, damage)" (server/end/dragon.cpp)
     if (UNLIKELY(type == entity_type::kEnderDragon)) return hurt_dragon(row, dragon_part::kBody, source, damage);
     return hurt_living(row, source, damage);
@@ -758,6 +762,10 @@ void Game::die(u32 row, const DamageSource& source) {
     if ((row = ents_.resolve(self)) == kNone) return;
     drop_death_loot(row, source);
     if ((row = ents_.resolve(self)) == kNone) return;
+    if (UNLIKELY(entity::is_horse(ents_.type[row]))) {  // AbstractHorse.dropEquipment: what it carries (mob_horse.cpp)
+        horse_drops(row);
+        if ((row = ents_.resolve(self)) == kNone) return;
+    }
     if (!consumed) drop_experience(row);
     if ((row = ents_.resolve(self)) == kNone) return;
     entity_event(row, cb::EntityEvent::kDeath);
@@ -834,7 +842,7 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
     if (UNLIKELY(kind == entity_type::kCreeper))
         creeper_fell(row, distance);  // Creeper.causeFallDamage: its fuse is shorter for it
     if (e.flags & dmg::kFallImmune) return;
-    if (UNLIKELY(entity::is_camel(kind))) return horse_fell(row, distance, modifier, type);  // AbstractHorse.causeFallDamage
+    if (UNLIKELY(entity::is_horse(kind))) return horse_fell(row, distance, modifier, type);  // AbstractHorse.causeFallDamage
     // Player.causeFallDamage: "if (abilities.mayfly) return false" - not even the thud.
     if (row < players_.size() && (players_[row].abilities().flags & Abilities::kMayFly)) return;
     // LivingEntity.causeFallDamage: under an impulse - a mace's blow, a burst of wind - a fall counts
@@ -906,7 +914,7 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             break;
         case gp::kFallSlime:  // "if (!isSuppressingBounce()) causeFallDamage(distance, 0, fall)": none either way
             // (...but a horse is heard to land all the same: AbstractHorse.causeFallDamage.)
-            if (UNLIKELY(entity::is_camel(ents_.type[row])) && !carefully) cause_fall_damage(row, distance, 0.0f, dmg::kFall);
+            if (UNLIKELY(entity::is_horse(ents_.type[row])) && !carefully) cause_fall_damage(row, distance, 0.0f, dmg::kFall);
             break;
         case gp::kFallStalagmite: cause_fall_damage(row, distance + 2.5, 2.0f, dmg::kStalagmite); break;
         case gp::kFallPowderSnow: {  // no hurt: the thud alone
