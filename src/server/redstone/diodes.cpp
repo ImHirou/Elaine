@@ -90,20 +90,20 @@ void Game::tick_redstone_torch(BlockState state, const BlockInfo& info, BlockPos
 // ---------------------------------------------------------------------------- the diodes
 
 // DiodeBlock.getInputSignal: what arrives at its back - and dust there counts by its power whichever way it points.
-u32 Game::diode_input_signal(BlockState state, BlockPos pos) const {
+i32 Game::diode_input_signal(BlockState state, BlockPos pos) const {
     const u32 facing = diode_facing(state, world::block_info_of(state));
     const BlockPos target = step(pos, facing);
-    const u32 input = get_signal(target, facing);
+    const i32 input = get_signal(target, facing);
     if (input >= 15) return input;
     const BlockState there = world_.block(target.x, target.y, target.z);
     const u32 dust = world::block_info_of(there).kind == block_kind::kWire
                          ? (there - props::redstone_wire::kFirst) / props::redstone_wire::kPowerStride % 16
                          : 0u;
-    return std::max(input, dust);
+    return std::max(input, static_cast<i32>(dust));
 }
 
 // DiodeBlock.getAlternateSignal: the stronger of what its two sides take in (a repeater: of diodes alone).
-u32 Game::diode_alternate_signal(BlockState state, const BlockInfo& info, BlockPos pos) const {
+i32 Game::diode_alternate_signal(BlockState state, const BlockInfo& info, BlockPos pos) const {
     const u32 facing = diode_facing(state, info);
     const u32 cw = clockwise(facing), ccw = counter_clockwise(facing);
     const bool only_diodes = info.kind == block_kind::kRepeater;  // sideInputDiodesOnly
@@ -118,9 +118,9 @@ bool Game::diode_locked(BlockState state, const BlockInfo& info, BlockPos pos) c
 // DiodeBlock.shouldTurnOn - and ComparatorBlock's: more arrives at its back than at its sides, or as much while it compares.
 bool Game::diode_should_turn_on(BlockState state, const BlockInfo& info, BlockPos pos) const {
     if (info.kind != block_kind::kComparator) return diode_input_signal(state, pos) > 0;
-    const u32 input = comparator_input_signal(state, pos);
+    const i32 input = comparator_input_signal(state, pos);
     if (input == 0) return false;
-    const u32 side = diode_alternate_signal(state, info, pos);
+    const i32 side = diode_alternate_signal(state, info, pos);
     return input > side || (input == side && !comparator_subtracts(state));
 }
 
@@ -188,8 +188,8 @@ i32 Game::comparator_output(BlockPos pos) const {
 
 // ComparatorBlock.getInputSignal: a signal at its back as any diode takes it - but a block there that a comparator
 // reads is read instead, and so is one behind a block that conducts.
-u32 Game::comparator_input_signal(BlockState state, BlockPos pos) const {
-    u32 result = diode_input_signal(state, pos);
+i32 Game::comparator_input_signal(BlockState state, BlockPos pos) const {
+    i32 result = diode_input_signal(state, pos);
     const u32 facing = diode_facing(state, world::block_info_of(state));
     BlockPos target = step(pos, facing);
     BlockState there = world_.block(target.x, target.y, target.z);
@@ -200,27 +200,29 @@ u32 Game::comparator_input_signal(BlockState state, BlockPos pos) const {
     if (result < 15 && (st::kFlags[there] & st::kRedstoneConductor)) {
         target = step(target, facing);
         there = world_.block(target.x, target.y, target.z);
-        if (st::kRedstone[there] & st::kAnalogOutput) result = game.analog_output_signal(there, target, world::opposite(facing));
+        // (...and there Integer.MIN_VALUE is what stands for "nothing to read".)
+        if (st::kRedstone[there] & st::kAnalogOutput)
+            if (const i32 read = game.analog_output_signal(there, target, world::opposite(facing)); read != INT32_MIN)
+                result = read;
     }
     return result;
 }
 
-// ComparatorBlock.calculateOutputSignal
-u32 Game::comparator_calculate_output(BlockState state, const BlockInfo& info, BlockPos pos) const {
-    const u32 input = comparator_input_signal(state, pos);
+// ComparatorBlock.calculateOutputSignal. (Ints, and not nought to fifteen where what it reads is not: less a side that is
+// below nought it gives more than it takes in.)
+i32 Game::comparator_calculate_output(BlockState state, const BlockInfo& info, BlockPos pos) const {
+    const i32 input = comparator_input_signal(state, pos);
     if (input == 0) return 0;
-    const u32 side = diode_alternate_signal(state, info, pos);
+    const i32 side = diode_alternate_signal(state, info, pos);
     if (side > input) return 0;
-    return comparator_subtracts(state) ? input - side : input;
+    return comparator_subtracts(state) ? java_sub(input, side) : input;
 }
 
 // ComparatorBlock.checkTickOnNeighbor: what it would give is not what it gives - two ticks on it is.
 void Game::comparator_check_tick_on_neighbor(BlockState state, const BlockInfo& info, BlockPos pos) {
     if (will_tick_this_tick(pos, state)) return;
-    const u32 output = comparator_calculate_output(state, info, pos);
-    if (static_cast<i32>(output) == comparator_output(pos) &&
-        diode_powered(state, info) == diode_should_turn_on(state, info, pos))
-        return;
+    const i32 output = comparator_calculate_output(state, info, pos);
+    if (output == comparator_output(pos) && diode_powered(state, info) == diode_should_turn_on(state, info, pos)) return;
     const u32 front = world::opposite(diode_facing(state, info));
     const BlockPos ahead = step(pos, front);
     const BlockState before = world_.block(ahead.x, ahead.y, ahead.z);
@@ -231,7 +233,7 @@ void Game::comparator_check_tick_on_neighbor(BlockState state, const BlockInfo& 
 // ComparatorBlock.refreshOutputState: its block entity takes what it gives now; its block is on or off by that;
 // and what is before it hears of it - always, while it compares.
 void Game::comparator_refresh_output(BlockState state, const BlockInfo& info, BlockPos pos) {
-    const i32 output = static_cast<i32>(comparator_calculate_output(state, info, pos));
+    const i32 output = comparator_calculate_output(state, info, pos);
     i32 old = 0;
     if (const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z); ref && !(ref->data & kOpaqueBlockEntity)) {
         old = gadgets_[ref->data].value;
@@ -266,7 +268,7 @@ u32 Game::container_signal(const ItemStack* const* halves, u32 count, u32 slots)
 }
 
 // BlockState.getAnalogOutputSignal, of the classes that have one and are here.
-u32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
+i32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
     const BlockInfo& info = world::block_info_of(state);
     const u32 off = state - info.first_state;
     switch (info.kind) {
@@ -279,7 +281,7 @@ u32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
         case block_kind::kBeehive: return off % 6;  // BeehiveBlock: its honey_level (server/blocks/hives.cpp)
         case block_kind::kCommandBlock: {           // CommandBlock: its SuccessCount (server/blocks/command_blocks.cpp)
             const CommandBlockState* c = command_block_at(pos);
-            return c ? static_cast<u32>(std::clamp(c->success, 0, 15)) : 0;
+            return c ? c->success : 0;  // "commandBlockEntity.getCommandBlock().getSuccessCount()": as many as there are
         }
         case block_kind::kChest: {  // ChestBlock.getContainer(.., false): both halves of a double one - and none of a chest that
                                     // is blocked

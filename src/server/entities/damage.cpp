@@ -31,8 +31,7 @@
 //
 // What is NOT here, each left out where vanilla has it:
 //   * game rules - the damage a player takes of each kind, keepInventory, showDeathMessages: as
-//     they are in a new vanilla world - teams, statistics, advancements, vibrations;
-//   * of an armor stand's breaking its particles.
+//     they are in a new vanilla world - teams, statistics, advancements, vibrations.
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -207,9 +206,12 @@ bool Game::hurt_item(u32 row, const DamageSource& source, float damage) {
     if (source.is(dmg::kTagIsExplosion) && stack.resists(world::item_flag::kExplosionProof)) return false;
     ents_.flags[row] |= flag::kSyncVelocity;  // markHurt
     wake(slot);
-    i8& left = item_health_[item_of_slot_[slot]];
-    left = static_cast<i8>(std::clamp(java_int(static_cast<double>(static_cast<float>(left) - damage)), -128, 127));
-    if (left <= 0) remove_item(slot);
+    // "health = (int) ((float) health - damage); ... if (health <= 0) { ... discard(); }"
+    const i32 left = java_int(static_cast<double>(static_cast<float>(item_health_[item_of_slot_[slot]]) - damage));
+    if (left <= 0)
+        remove_item(slot);
+    else
+        item_health_[item_of_slot_[slot]] = static_cast<i16>(left);  // (no more than it had, which was a short)
     return true;
 }
 
@@ -232,6 +234,14 @@ bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
             ItemStack stack = worn.take();  // "equipment.set(slot, ItemStack.EMPTY)", whether it drops or not
             if (!loot::never_drops(stack)) pop_resource(above, std::move(stack));
         }
+    };
+    // showBreakingParticles, of what a player broke: ten chips of oak planks, two thirds of the way up
+    // ("getY(0.6666666666666666)").
+    const auto show_breaking = [&] {
+        const PoseSize size = size_of(row);
+        const double wide = static_cast<double>(size.width / 4.0f), high = static_cast<double>(size.height / 4.0f);
+        send_particles(gen::particle::kBlock, ents_.x[row], ents_.y[row] + static_cast<double>(size.height) * 0.6666666666666666,
+                       ents_.z[row], 10, wide, high, wide, 0.05, 0, gen::block::kOakPlanks);
     };
     if (source.is(dmg::kTagBypassesInvulnerability)) {
         remove_entity(slot);  // kill
@@ -272,14 +282,21 @@ bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
     if (by_creative) {
         play_sound(gen::sound::kEntityArmorStandBreak, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
                    1.0f);
+        show_breaking();
         remove_entity(slot);
         return true;
     }
     // A second hit within five ticks breaks it, and it lies there as an item; a first one shakes it.
     if (static_cast<i64>(time_) - mv.vitals.last_hit <= 5 || kills) {
-        ItemStack stand(gen::item::kArmorStand, 1);  // brokenByPlayer (its name is not kept on it yet)
-        pop_resource({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}, std::move(stand));
+        // brokenByPlayer: "result.set(DataComponents.CUSTOM_NAME, getCustomName())" - named as it was, if it was.
+        item::PatchBuilder named;
+        if (cold && !cold->name.empty()) named.set(item::component::kCustomName, cold->name);
+        item::PatchId patch = 0;
+        if (named.build(patch) != item::Verdict::kOk) patch = 0;
+        const BlockPos at{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
+        pop_resource(at, ItemStack(gen::item::kArmorStand, 1, patch));
         broken_by_anything();
+        show_breaking();
         remove_entity(slot);
     } else {
         entity_event(row, kEventArmorStandHit);
@@ -298,7 +315,7 @@ void Game::ignite(u32 row, float seconds) {
     if (living(row)) ticks = java_int(std::ceil(static_cast<double>(ticks) * ents_.attrs.value(slot, attr::kBurningTime)));
     phys::Body& body = movers_[slot].body;
     if (body.fire_ticks < ticks) body.fire_ticks = ticks;
-    if (ents_.frozen(row) > 0) {  // "clearFreeze()"
+    if (ents_.frozen(row) != 0) {  // "clearFreeze()"
         ents_.set_frozen(row, 0);
         frost_speed(row);
     }
@@ -426,7 +443,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     // resolvePlayerResponsibleForDamage: a player's hit is remembered for a hundred ticks.
     if (const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause); by != kNone && by < np) {
         entity::Vitals& v = vitals_of(row);
-        v.by_player = ents_.handle(by);
+        v.by_player = refer_to(by);
         v.by_player_time = entity::kPlayerMemory;
     }
     const bool full = taken.hit == entity::Hit::kFull;
@@ -763,7 +780,7 @@ bool Game::tick_vitals(u32 row) {
     if (now.by_player_time > 0)
         --now.by_player_time;
     else
-        now.by_player = 0;
+        now.by_player = {};
     // LivingEntity.tick: the arrows in it fall out one by one, the sooner the more there are -
     // "if (removeArrowTime <= 0) removeArrowTime = 20 * (30 - arrowCount); if (--removeArrowTime <= 0) setArrowCount(arrowCount -
     // 1)".
@@ -804,8 +821,8 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
     i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
                                      ents_.attrs.value(slot, attr::kFallDamageMultiplier));
     // Goat.calculateFallDamage: "super.calculateFallDamage(fallDistance, damageModifier) - 10"; Frog's: "... - 5"
-    if (UNLIKELY(kind == entity_type::kGoat)) damage = static_cast<i32>(static_cast<u32>(damage) - 10u);
-    if (UNLIKELY(kind == entity_type::kFrog)) damage = static_cast<i32>(static_cast<u32>(damage) - 5u);
+    if (UNLIKELY(kind == entity_type::kGoat)) damage = java_sub(damage, 10);
+    if (UNLIKELY(kind == entity_type::kFrog)) damage = java_sub(damage, 5);
     if (damage <= 0) return;
     if (row < players_.size()) reset_impulse(row);
     const entity::Cold* cold = ents_.cold(row);
@@ -1013,7 +1030,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     }
     // ...which end with the hiss of a fire that one of them put out (Entity.applyEffectsFromBlocks).
     if (phys::Body& now = movers_[ents_.slot[row]].body; UNLIKELY(now.extinguished)) hiss(row, now);
-    if (UNLIKELY(freezes || ignited || ents_.frozen(row) > 0)) {
+    if (UNLIKELY(freezes || ignited || ents_.frozen(row) != 0)) {  // (below nought by a tag: "Math.max(0, ticksFrozen - 2)" too)
         tick_frost(row, freezes, in_powder_snow, ignited);
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
@@ -1194,10 +1211,16 @@ Text Game::death_message(u32 pi) {
         if (named_item(cause, held)) return tr(key + ".item").arg(victim).arg(name).arg(item_display_name(held));
         return tr(key).arg(victim).arg(name);
     }
-    // getKillCredit: whoever hit it last, if that was a player and a while ago at most
-    const entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
-    if (const u32 credit = row_of(v.by_player); credit != kNone && credit < players_.size())
+    // getKillCredit: the player whose hit it remembers - in whichever dimension that one is by now, and nobody else if that
+    // one is nowhere -, or else what hurt it last.
+    if (entity::Ref& hitter = movers_[ents_.slot[pi]].vitals.by_player; hitter.some) {
+        if (const u32 credit = referred(hitter); credit < players_.size())
+            return tr(key + ".player").arg(victim).arg(display_name(credit));
+        if (const Roster::Row* away = others_.who(hitter.id))
+            return tr(key + ".player").arg(victim).arg(player_display_name(away->name, away->uuid));
+    } else if (const u32 credit = last_hurt_by_mob(pi); credit != kNone) {
         return tr(key + ".player").arg(victim).arg(display_name(credit));
+    }
     return tr(key).arg(victim);
 }
 

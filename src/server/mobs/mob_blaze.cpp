@@ -222,7 +222,10 @@ void Game::tick_fireball(u32 slot, u32 row) {
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
     phys::Flight f;
     const u32 owner = shot_owner(slot);
-    phys::hurting_begin(w, kind, m, body, fireball_power(row), f);
+    // (A tag's `acceleration_power` may be any double, and vanilla goes along a way of 1e300 blocks one by one, for ever: here
+    // no tick makes it faster by more than this, which has it out of the chunks there are - and gone - in a few.)
+    constexpr double kMostPower = 256.0;
+    phys::hurting_begin(w, kind, m, body, std::clamp(fireball_power(row), -kMostPower, kMostPower), f);
     // "!level().hasChunkAt(blockPosition())" (BlockPos.containing of a place a tag may have put it at: floor_int
     // saturates, and a chunk that far is not there)
     if (!world_.find(floor_int(m.pos[0]) >> 4, floor_int(m.pos[2]) >> 4)) return remove_shot(slot);

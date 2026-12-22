@@ -3373,6 +3373,15 @@ PICKABLE = {"Entity": False, "Interaction": True, "LivingEntity": True, "EndCrys
             "EnderDragonPart": True, "ArmorStand": True, "BlockAttachedEntity": True, "FallingBlockEntity": True,
             "PrimedTnt": True, "Player": True, "ShulkerBullet": True, "AbstractBoat": True, "AbstractMinecart": True,
             "Projectile": "#redirectable_projectile", "AbstractArrow": "#redirectable_projectile"}
+# Entity.canBeCollidedWith - who is a wall to whatever else moves (EntityGetter.getEntityCollisions) -, likewise. (A shulker is
+# one while it lives: the game asks. A happy ghast is one while it keeps still for somebody who stands on it, and to another
+# one while it is ridden: neither is anything it does here.)
+SOLID = {"Entity": False, "Shulker": True, "AbstractBoat": True, "HappyGhast": False}
+# Entity.blocksBuilding - whom no block is placed into (EntityGetter.isUnobstructed) - is a field: the classes that name it, and
+# whether each sets it for every one that is made. (A FallingBlockEntity's is set by the constructor of one that fell of itself
+# alone: the game keeps it. An ArmorStand takes it off one that is a marker, which has no box to be in the way with.)
+BLOCKS_BUILDING = {"Entity": False, "LivingEntity": True, "EndCrystal": True, "PrimedTnt": True, "AbstractBoat": True,
+                   "AbstractMinecart": True, "Strider": True, "ArmorStand": True, "FallingBlockEntity": False}
 # Entity.getDimensionChangingDelay - how long the portals let whoever has come through one be (Entity.setPortalCooldown):
 # the classes that say, and what each says. (Entity's own is its first passenger's, where that is a player.) And the
 # classes whose tick is their own from end to end: it never comes to Entity.handlePortal, which counts that down and
@@ -3382,30 +3391,15 @@ NO_PORTAL = {"Marker", "Interaction", "Display", "BlockAttachedEntity"}
 LIVING = "net.minecraft.world.entity.LivingEntity"
 
 
-def entity_classes_declaring(version: str, method: str) -> list[str]:
-    """The entity classes that declare a method of this name (javap -p), by their full names."""
-    with zipfile.ZipFile(jar_for(version, client=False)) as z:
-        saying = [n[:-6].replace("/", ".") for n in z.namelist()
-                  if n.startswith("net/minecraft/world/entity/") and n.endswith(".class") and method.encode() in z.read(n)]
-    out, current = [], None
-    for line in mcgen.javap_text(version, ["-p"], sorted(saying)).splitlines():
-        m = re.match(r"^(?:public |protected |private |abstract |final |static )*(?:class|interface|enum) ([\w.$]+)", line)
-        if m:
-            current = m.group(1)
-        elif current and re.search(rf"\b{method}\(", line):
-            out.append(current)
-    return out
-
-
-def portal_delays(version: str, classes: list[str]) -> None:
-    """Holds PORTAL_DELAY and NO_PORTAL to the jar; `classes`: every class an entity type has, and those above them."""
-    declares = entity_classes_declaring(version, "getDimensionChangingDelay")
-    text = pseudo_of(version, declares, r"getDimensionChangingDelay\(")
+def portal_delays(version: str, naming: list[str], classes: list[str]) -> None:
+    """Holds what PORTAL_DELAY and NO_PORTAL say to the bytecode. `naming`: the classes that name getDimensionChangingDelay;
+    `classes`: every class an entity type has, and those above them."""
+    text = pseudo_of(version, naming, r"getDimensionChangingDelay\(")
     says = {cls: int(n) for cls, n in re.findall(
         r"^(?:public |abstract )*class (\w+).*\n  public int getDimensionChangingDelay\(\) \{\n(?:    .*\n|  L\d+:\n)*?"
         r"    return (?:\{firstPassenger\.getDimensionChangingDelay\(\) \| )?(\d+)\}?;$", text, re.M)}
-    if says != PORTAL_DELAY or len(declares) != len(says):
-        die(f"Entity.getDimensionChangingDelay: {says} of {sorted(declares)}, and gen.PORTAL_DELAY says {PORTAL_DELAY} - read them")
+    if says != PORTAL_DELAY:
+        die(f"Entity.getDimensionChangingDelay: {says}, and gen.PORTAL_DELAY says {PORTAL_DELAY} - read them")
     # A tick that calls none of the three, and Entity.baseTick is where the last of them is called.
     own = set()
     for part in re.split(r"^(?=(?:public |abstract |final )*class )", pseudo_of(version, classes, r"\b(?:tick|baseTick)\(\)"), flags=re.M):
@@ -3509,8 +3503,16 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
         if not cls.endswith(".ZombifiedPiglin"):
             die(f"{cls}.isPreventingPlayerRest: read it, and teach emit_entities what it means")
         restful.add(cls)
-    # Entity.isPickable: of each type, what the first class up its chain that says anything says.
+    # Entity.isPickable, canBeCollidedWith, blocksBuilding: of each type, what the first class up its chain that says
+    # anything says.
     with zipfile.ZipFile(jar_for(version, client=False)) as z:
+        naming: dict[str, list[str]] = {"isPickable": [], "canBeCollidedWith": [], "blocksBuilding": [], "getDimensionChangingDelay": []}
+        for n in z.namelist():
+            if n.startswith("net/minecraft/world/entity/") and n.endswith(".class"):
+                code = z.read(n)
+                for word, classes in naming.items():
+                    if word.encode() in code:
+                        classes.append(n[:-6].replace("/", "."))
         redirectable = json.loads(z.read("data/minecraft/tags/entity_type/redirectable_projectile.json"))["values"]
         # PotentSulfurBlockEntity's launch: what a geyser does not throw up.
         unmoved = json.loads(z.read("data/minecraft/tags/entity_type/not_affected_by_geysers.json"))["values"]
@@ -3518,18 +3520,34 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
         die(f"#redirectable_projectile is {redirectable}: a tag in it - teach emit_entities to follow it")
     if any(not isinstance(e, str) or e.startswith("#") for e in unmoved):
         die(f"#not_affected_by_geysers is {unmoved}: a tag in it - teach emit_entities to follow it")
-    declares = {c.rsplit(".", 1)[1] for c in entity_classes_declaring(version, "isPickable")}
-    if declares != set(PICKABLE):
-        die(f"other entity classes declare isPickable than gen.PICKABLE says: {sorted(declares ^ set(PICKABLE))} - read them")
+
+    def declaring(method: str) -> set[str]:
+        """The classes that declare the method, of those that name it."""
+        declares, current = set(), None
+        for line in mcgen.javap_text(version, ["-p"], sorted(naming[method])).splitlines():
+            m = re.match(r"^(?:public |protected |private |abstract |final |static )*(?:class|interface|enum) ([\w.$]+)", line)
+            if m:
+                current = m.group(1).rsplit(".", 1)[1]
+            elif current and re.search(rf"\b{method}\(", line):
+                declares.add(current)
+        return declares
+
+    def said(table: dict, i: int):
+        return next(table[c.rsplit(".", 1)[1]] for c in chain(rows[i][8]) if c.rsplit(".", 1)[1] in table)
+
+    for what, table, name, classes in (
+            ("declare isPickable", PICKABLE, "PICKABLE", declaring("isPickable")),
+            ("declare canBeCollidedWith", SOLID, "SOLID", declaring("canBeCollidedWith")),
+            ("name blocksBuilding", BLOCKS_BUILDING, "BLOCKS_BUILDING", {c.rsplit(".", 1)[1] for c in naming["blocksBuilding"]}),
+            ("declare getDimensionChangingDelay", PORTAL_DELAY, "PORTAL_DELAY", declaring("getDimensionChangingDelay"))):
+        if classes != set(table):
+            die(f"other entity classes {what} than gen.{name} says: {sorted(classes ^ set(table))} - read them")
     pickable = {}
     for i, r in rows.items():
-        says = next(PICKABLE[c.rsplit(".", 1)[1]] for c in chain(r[8]) if c.rsplit(".", 1)[1] in PICKABLE)
+        says = said(PICKABLE, i)
         pickable[i] = ("minecraft:" + r[0]) in redirectable if says == "#redirectable_projectile" else says
-    portal_delays(version, sorted(c for c in parents if c.startswith("net.minecraft.")))
-    portals = {}
-    for i, r in rows.items():
-        up = [c.rsplit(".", 1)[1] for c in chain(r[8]) if "." in c]
-        portals[i] = (next(PORTAL_DELAY[c] for c in up if c in PORTAL_DELAY), not NO_PORTAL & set(up))
+    portal_delays(version, sorted(naming["getDimensionChangingDelay"]), sorted(c for c in parents if c.startswith("net.minecraft.")))
+    portals = {i: (said(PORTAL_DELAY, i), not NO_PORTAL & {c.rsplit(".", 1)[-1] for c in chain(r[8])}) for i, r in rows.items()}
     saved = {}
     for i, r in rows.items():
         up, attrs = chain(r[8]), game.get("minecraft:" + r[0], {}).get("attributes") or {}
@@ -3562,6 +3580,8 @@ struct Info {
     bool enemy;                       // implements Enemy: what a conduit hunts
     bool pickable;                    // Entity.isPickable: what flies can hit it (but a marker, a spectator: the game asks)
     bool geyser_immune;               // #not_affected_by_geysers: a geyser does not throw it up
+    bool blocks_building;             // Entity.blocksBuilding, as each is made: no block is placed into it (but a block that fell: the game asks)
+    bool solid;                       // Entity.canBeCollidedWith: nobody goes through it (a shulker while it lives: the game asks)
     unsigned short portal_delay;      // Entity.getDimensionChangingDelay: the ticks no portal takes it after one has
     bool handles_portal;              // its tick comes to Entity.handlePortal (a marker's, a display's, a picture's does not)
 };
@@ -3575,7 +3595,8 @@ inline constexpr Info kInfo[kCount] = {
         out.append(f"    {{{cfloat32(width)}, {cfloat32(height)}, {cfloat32(eye)}, {tracking}, {interval}, {str(deltas).lower()}, "
                    f"{str(living).lower()}, {str(mob).lower()}, {str(ageable).lower()}, {str(i in op_only).lower()}, "
                    f"{str(prevents_rest).lower()}, {str(enemy).lower()}, {str(pickable[i]).lower()}, "
-                   f"{str(('minecraft:' + name) in unmoved).lower()}, {portals[i][0]}, {str(portals[i][1]).lower()}}},  // {name}\n")
+                   f"{str(('minecraft:' + name) in unmoved).lower()}, {str(said(BLOCKS_BUILDING, i)).lower()}, "
+                   f"{str(said(SOLID, i)).lower()}, {portals[i][0]}, {str(portals[i][1]).lower()}}},  // {name}\n")
     out.append("};\n\ninline constexpr std::string_view kNames[kCount] = {\n")
     out.extend(f'    "minecraft:{rows[i][0]}",\n' for i in range(len(rows)))
     out.append("};\n\n}  // namespace proto::gen::entity_type\n")

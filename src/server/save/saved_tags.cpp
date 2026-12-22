@@ -454,17 +454,6 @@ bool read_sign_tag(nbt::Tag tag, SignTag& out, std::string& why) {
     return true;
 }
 
-// EntityReference.read(input, "Target"): UUIDUtil.CODEC - four ints, the most significant first; anything else is
-// no target.
-bool read_target(nbt::Tag tag, Uuid& out) {
-    const nbt::Tag target = tag.get("Target");
-    if (target.type != nbt::kIntArray || target.size() != 4) return false;
-    u32 parts[4], i = 0;
-    for (const nbt::Tag v : target.elements()) parts[i++] = static_cast<u32>(v.as_int());
-    out = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
-    return true;
-}
-
 // HopperBlockEntity / CrafterBlockEntity.loadAdditional, what they read beyond a container's: a hopper's cooldown;
 // of a crafter how long it still shows that it made something, the empty slots that are shut, and whether a signal
 // holds it.
@@ -661,7 +650,7 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         }
         save_block_entity(pos.x, pos.y, pos.z, before);
         Conduit& c = conduits_[ref->data];
-        c.hunting = read_target(tag, c.target);
+        c.hunting = uuid_of(tag.get("Target"), c.target);  // EntityReference.read(input, "Target")
         if (with_components) {
             drop_kept(c.keep);
             c.keep = keep_tag({rest.data, rest.len});
@@ -1093,7 +1082,7 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         base::ByteBuf rest;
         if (!read_components(doc.root().get("components"), rest)) return false;
         const u32 data = new_conduit(pos);
-        conduits_[data].hunting = read_target(doc.root(), conduits_[data].target);
+        conduits_[data].hunting = uuid_of(doc.root().get("Target"), conduits_[data].target);
         conduits_[data].keep = keep_tag({rest.data, rest.len});
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
         if (conduits_[data].hunting) show_conduit(data);
@@ -1465,15 +1454,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     if (info.living) {  // ---- LivingEntity.addAdditionalSaveData
         const entity::Vitals hit = slot < movers_.size() ? movers_[slot].vitals : entity::Vitals{};
         w.put_float("Health", health(row));
-        // "if (lastHurtByMob != null) { lastHurtByMob.store(output, "last_hurt_by_mob"); output.putInt(
-        // "ticks_since_last_hurt_by_mob", tickCount - lastHurtByMobTimestamp); }"
-        if (const u32 by = last_hurt_by_mob(row); by != kNone) {
-            const Uuid id = ents_.uuid[by];
-            const i32 parts[4] = {static_cast<i32>(static_cast<u32>(id.hi >> 32)), static_cast<i32>(static_cast<u32>(id.hi)),
-                                  static_cast<i32>(static_cast<u32>(id.lo >> 32)), static_cast<i32>(static_cast<u32>(id.lo))};
-            w.put_int_array("last_hurt_by_mob", parts);
-            w.put_int("ticks_since_last_hurt_by_mob", java_sub(tick_count(row), hit.by_mob_tick));
-        }
+        last_hurt_by_mob(row);  // (one that is dead by now is forgotten)
+        write_hurt_by(row, w);
         w.put_short("HurtTime", hit.hurt_time);
         w.put_short("DeathTime", hit.death_time);
         w.put_float("AbsorptionAmount", ents_.absorption(row));
@@ -1557,13 +1539,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     if (!c.unread.empty()) w.put_raw({c.unread.data() + 1, c.unread.size() - 2});  // ---- a class nothing here reads for
     if (is_item) {                                                                 // ---- ItemEntity
         const u32 k = item_of_slot_[slot];
-        const u64 age = std::min<u64>(entity_tick_ - item_age_from_[k], 32766);
-        const u64 delay = item_pickup_[k] == kNever        ? record::kNeverPickUp
-                          : item_pickup_[k] > entity_tick_ ? std::min<u64>(item_pickup_[k] - entity_tick_, 32766)
-                                                           : 0;
+        const i32 age = item_age(k), delay = item_pickup_delay(k);
         w.put_short("Health", item_health_[k]);
         w.put_short("Age", static_cast<i16>(age));
         w.put_short("PickupDelay", static_cast<i16>(delay));
+        if (c.has_taker) put_uuid(w, "Owner", c.taker);
         if (!ents_.item[row].empty()) stack("Item", ents_.item[row]);
     } else if (is_falling) {  // ---- FallingBlockEntity
         const Falling& f = falling_[slot];
@@ -1603,6 +1583,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             w.put_string("SoundEvent", "minecraft:entity.arrow.hit");
             stack("item", ents_.item[row]);
             if (!shot.weapon.empty()) stack("weapon", shot.weapon);
+            if (shot.kind == kShotSpectral) w.put_int("Duration", shot.glow);  // SpectralArrow
         }
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));

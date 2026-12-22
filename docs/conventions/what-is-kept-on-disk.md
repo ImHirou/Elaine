@@ -2,7 +2,10 @@
 
 A chunk's bytes are `world/chunk_io.*`'s, the game's part of them `server/save/persist.cpp`'s;
 both begin with a version byte, and a change of layout is a new version that still reads the old. Ids in them
-are this data version's (`world.json` says which). Anything that is read back goes through a reader that
+are this data version's (`world.json` says which). Whom something names is kept as a UUID, and is looked for when
+it is asked for, not only as it is read: that one's chunk may be the next to come (`entity::Ref`;
+`docs/architecture.md`, "Who an entity is"). An entity whose UUID is in the level already is passed over, and the
+log says so. Anything that is read back goes through a reader that
 refuses what it does not know - a stack through `item::read_untrusted`, a section through `Section::load` - and
 a chunk that cannot be read is generated anew and said so in the log, never half taken. New state that should
 survive a restart is written there, marked (`Dimension::mark_dirty`) when it changes, and gets a line in

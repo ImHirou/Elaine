@@ -18,9 +18,6 @@ namespace blk = proto::gen::block;
 
 namespace {
 
-// An int sum as Java makes it: one that wraps.
-i32 wrapping_add(i32 a, i32 b) { return static_cast<i32>(static_cast<u32>(a) + static_cast<u32>(b)); }
-
 // Mth.nextInt(random, min, max): nothing is drawn where there is nothing to choose.
 i32 next_between(FeatureRandom& random, i32 min, i32 max) { return min >= max ? min : random.next_int(max - min + 1) + min; }
 
@@ -249,7 +246,7 @@ void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, con
         case ft::ModifierOp::kSurfaceRelativeThresholdFilter: {
             // (Where no bound is written it is an int's own, and the sum wraps as Java's does.)
             const i32 surface = region.height(static_cast<u32>(m.a), at.x, at.z);
-            if (wrapping_add(surface, m.b) <= at.y && at.y <= wrapping_add(surface, m.c)) out.push_back(at);
+            if (java_add(surface, m.b) <= at.y && at.y <= java_add(surface, m.c)) out.push_back(at);
             return;
         }
         case ft::ModifierOp::kNoiseThresholdCount: {

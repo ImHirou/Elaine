@@ -394,8 +394,9 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
         c->in_water = mv.body.in_water;
         c->chimed = mv.chimed, c->chime = mv.chime;
     }
-    // (Who hurt it is an entity of this world: a handle that names nobody where it goes.)
-    c->vitals.by_player = 0, c->vitals.by_player_time = 0, c->vitals.last_damage_by = 0, c->vitals.by_mob = 0;
+    // (Who hurt it is an entity of this world, whose handle names nobody where it goes. The two that vanilla keeps as a
+    // reference it is still hurt by: found there by their UUID, if they come after it - or here, if it comes back.)
+    c->vitals.by_player.at = 0, c->vitals.by_mob.at = 0, c->vitals.last_damage_by = 0;
     c->tick = tick_, c->time = time_, c->entity_tick = entity_tick_;
     if (const InPortal* st = in_portal(pi); st && st->process)
         c->portal = static_cast<u8>(st->kind) + 1, c->portal_time = st->time;
@@ -712,11 +713,7 @@ void Game::arrive(Traveller& t) {
             const double at[3] = {a.x, a.y, a.z};
             if (const u32 row = ents_.resolve(who); row != kNone) pearl_lands_with(row, at);
         } else if (UNLIKELY(a.has_camera)) {
-            for (u32 row = 0, n = ents_.size(); row < n; ++row) {
-                if (!(ents_.uuid[row] == a.camera) || row == pi) continue;
-                set_camera(pi, row, false);
-                break;
-            }
+            if (const u32 row = entity_with(a.camera); row != kNone && row != pi) set_camera(pi, row, false);
         } else if (UNLIKELY(a.own_eyes)) {
             teleport(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0, ents_.yaw[pi], ents_.pitch[pi], false);
             send(pi, cb::SetCamera{ents_.net_id(pi)});

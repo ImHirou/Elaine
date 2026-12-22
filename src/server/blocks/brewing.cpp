@@ -102,7 +102,7 @@ void Game::tick_brewing_stand(u32 chest) {
         const float speed = std::bit_cast<float>(static_cast<u32>(c.num[Chest::kBrewSpeed]));
         --c.num[Chest::kBrewFuel];
         // "(int) Math.ceil(400.0F / speedMultiplier)", of a speed that is above nothing - else one
-        c.num[Chest::kBrewTime] = static_cast<i32>(std::ceil(static_cast<double>(400.0f / (speed > 0.0f ? speed : 1.0f))));
+        c.num[Chest::kBrewTime] = java_int(std::ceil(static_cast<double>(400.0f / (speed > 0.0f ? speed : 1.0f))));
         c.num[Chest::kBrewTotal] = c.num[Chest::kBrewTime];
         c.num[Chest::kBrewReagent] = static_cast<i32>(reagent.item());
         changed = true;

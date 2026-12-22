@@ -592,8 +592,9 @@ static bool read_details(nbt::Tag t, entity::Effect& e, std::vector<entity::Effe
     e.flags = static_cast<u8>((flag("ambient", false) ? entity::Effect::kAmbient : 0) | (visible ? entity::Effect::kVisible : 0) |
                               (flag("show_icon", visible) ? entity::Effect::kShowIcon : 0));
     if (const nbt::Tag under = t.get("hidden_effect"); under.type == nbt::kCompound && depth < 8) {
+        const u8 effect = e.effect;  // (`e` is one of `hidden` from the second on, and may not be where it was behind this)
         entity::Effect& below = hidden.emplace_back();
-        below.effect = e.effect;
+        below.effect = effect;
         below.duration = 0, below.amplifier = 0;
         return read_details(under, hidden.back(), hidden, depth + 1);
     }

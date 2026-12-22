@@ -371,10 +371,10 @@ ItemStack without_non_curses(const ItemStack& stack) {
 }
 
 // "remaining1 + remaining2 + durability * 5 / 100" of GrindstoneMenu and RepairItemRecipe, as Java counts it: a
-// max_damage may be any int a stack carries, and where Java's sum wraps C++'s is undefined.
+// max_damage may be any int a stack carries, and where Java's sum wraps C++'s is undefined. (Wrapped, it may be less than
+// nought: what is taken from the durability by it wraps as well.)
 static i32 repaired(i32 remaining1, i32 remaining2, i32 durability) {
-    const i32 bonus = static_cast<i32>(static_cast<u32>(durability) * 5u) / 100;
-    return static_cast<i32>(static_cast<u32>(remaining1) + static_cast<u32>(remaining2) + static_cast<u32>(bonus));
+    return java_add(java_add(remaining1, remaining2), java_mul(durability, 5) / 100);
 }
 
 // GrindstoneMenu.mergeItems: two of one item - what wears, repaired by what both have left and a twentieth more;
@@ -392,7 +392,8 @@ ItemStack merged(const ItemStack& input, const ItemStack& additional) {
     PatchBuilder patch(input.patch());
     if (input.damageable()) {
         patch.set(component::kMaxDamage, Number(static_cast<u32>(durability)).span());
-        patch.set(component::kDamage, Number(static_cast<u32>(std::clamp(durability - remaining, 0, durability))).span());
+        patch.set(component::kDamage,
+                  Number(static_cast<u32>(std::clamp(java_sub(durability, remaining), 0, durability))).span());
     }
     // mergeEnchantsFrom: "if (!isCurse || newEnchantments.getLevel(enchant) == 0) newEnchantments.upgrade(enchant, level)"
     const u32 type = enchantments_type(input);
@@ -950,7 +951,7 @@ bool repair(const Input& in, ItemStack& out) {
     const ItemStack fresh(first->item(), 1);
     PatchBuilder patch;
     patch.set(component::kMaxDamage, Number(static_cast<u32>(durability)).span());
-    patch.set(component::kDamage, Number(static_cast<u32>(std::clamp(durability - remaining, 0, durability))).span());
+    patch.set(component::kDamage, Number(static_cast<u32>(std::clamp(java_sub(durability, remaining), 0, durability))).span());
     // EnchantmentHelper.updateEnchantments: what the new stack has (nothing, or none at all - then it is left so),
     // with each curse of either at the higher of its levels
     const u32 type = enchantments_type(fresh);

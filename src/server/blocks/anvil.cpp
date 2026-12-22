@@ -199,8 +199,10 @@ void Menu::anvil_changed(const Ctx& cx) {
             if (result.damageable() && !book) {
                 // Two of a kind: what both have left, and twelve in a hundred besides.
                 const i32 left = item::max_damage(input) - item::damage_value(input);
-                const i32 more = item::max_damage(addition) - item::damage_value(addition) + item::max_damage(result) * 12 / 100;
-                const i32 damage = std::max(item::max_damage(result) - (left + more), 0);
+                const i32 more =  // (ints that wrap: a stack's max_damage may be any)
+                    java_add(item::max_damage(addition) - item::damage_value(addition),
+                             java_mul(item::max_damage(result), 12) / 100);
+                const i32 damage = std::max(java_sub(item::max_damage(result), java_add(left, more)), 0);
                 if (damage < item::damage_value(result)) {
                     set_damage(result, damage);
                     price += 2;

@@ -37,16 +37,18 @@ constexpr double kShapeEpsilon = 1.0e-7;  // Shapes.joinIsNotEmpty: thinner over
 }  // namespace
 
 // ServerPlayerGameMode.isInRangeOfGround: something in the player's box, or less than a block of
-// room under it. (Blocks only: nothing else collides here.)
+// room under it - a block, or who is a wall (Entity.collectAllColliders).
 bool Game::in_range_of_ground(u32 pi) const {
     const PoseSize size = pose_size(ents_.pose[pi]);
     const world::Aabb box = world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], size.width, size.height);
-    if (!world::no_collision(world_, box)) return true;
+    if (!no_collision(box)) return true;
     // Entity.getAvailableSpaceBelow(1): how far the box can go down, of one block.
     const double down[3] = {0.0, -1.0, 0.0};
     double left[3];
     world::CollideScratch scratch;
-    world::collide(world_, box, down, 0.0f, false, left, scratch);
+    std::vector<world::Aabb> walls;
+    walls_in(world::expand_towards(box, down[0], down[1], down[2]), kNone, &walls);
+    world::collide(world_, box, down, 0.0f, false, left, scratch, world::kAskSections, {}, walls);
     return -left[1] < 1.0;
 }
 
@@ -239,9 +241,9 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
 // a hundredth of a point a block, sprinting on the ground a tenth - by the centimetre, rounded.
 void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting) {
     const Player& p = players_[pi];
-    // "Math.round((float) Math.sqrt(...) * 100.0f)"
+    // "Math.round((float) Math.sqrt(...) * 100.0f)" (of a client that says it is at the other end of the world: an int's most)
     const auto cm = [](double square) {
-        return static_cast<i32>(std::floor(static_cast<double>(static_cast<float>(std::sqrt(square)) * 100.0f) + 0.5));
+        return floor_int(static_cast<double>(static_cast<float>(std::sqrt(square)) * 100.0f) + 0.5);
     };
     if (((ents_.shared_flags[pi] >> shared_flag::kSwimming) & 1) || p.eyes_in_water) {
         if (const i32 distance = cm(dx * dx + dy * dy + dz * dz); distance > 0)
@@ -476,8 +478,7 @@ void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
 // handleTeleportToEntityPacket: a spectator goes to an entity it names, and looks where that looks.
 void Game::on_teleport_to_entity(u32 pi, Uuid uuid) {
     if (!players_[pi].spectator()) return;
-    for (u32 row = 0, n = ents_.size(); row < n; ++row) {
-        if (!(ents_.uuid[row] == uuid)) continue;
+    if (const u32 row = entity_with(uuid); row != kNone) {
         teleport(pi, ents_.x[row], ents_.y[row], ents_.z[row], 0, ents_.yaw[row], ents_.pitch[row]);
         return;
     }
@@ -542,7 +543,7 @@ void Game::update_pose(u32 pi) {
 }
 
 // Player.canPlayerFitWithinBlocksAndEntitiesWhen: Level.noCollision for a box of this height at
-// the player's feet. Blocks only - no entity is solid yet, and there is no world border.
+// the player's feet: the blocks, and who is a wall (a shulker, a boat). There is no world border.
 bool Game::fits(u32 pi, float height) const {
     const double half = static_cast<double>(kWidth / 2.0f);  // EntityDimensions.makeBoundingBox
     const double lo[3] = {ents_.x[pi] - half + kDeflate, ents_.y[pi] + kDeflate, ents_.z[pi] - half + kDeflate};
@@ -565,7 +566,7 @@ bool Game::fits(u32 pi, float height) const {
             }
         }
     }
-    return true;
+    return LIKELY(wall_grid_.size() == 0) || !walls_in({{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}}, kNone);
 }
 
 }  // namespace server

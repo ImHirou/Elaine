@@ -14,11 +14,10 @@
 // mob that stays where it is put (gen::physics::EntityPhysics::never_moves: Game::tick_living), in the middle of a
 // block (setPos). What it shows - the face it sits on, how far it is open, its colour - is the entity's
 // (entity::Cold::attach, state, variant); how far it is open by now (currentPeekAmount) is behind its mind, and its
-// box is by that (Game::box_of).
+// box is by that (Game::box_of). While it lives that box is a wall to whatever moves (canBeCollidedWith: Game::walls_in): it is
+// stood on, walked into and lain on, and its lid lifts who stands on it.
 //
 // What is NOT here:
-//   * a shulker as something to stand on or to walk into (canBeCollidedWith): nothing collides with an entity here -
-//     a player's client does that by itself; another shulker in the way of one is asked (CollisionGetter.noCollision);
 //   * Shulker.ShulkerDefenseAttackGoal: its canUse asks for the shulker's team, and there are no teams;
 //   * a world border to hold a teleport within; a shulker that rides (a boat, a minecart);
 //   * the blocks an open shulker's lid is in, where it does not sit on a floor: the physics asks the blocks of a box
@@ -217,23 +216,6 @@ void Game::set_raw_peek(u32 row, i32 amount) {
 
 // ---------------------------------------------------------------------------- where it can be
 
-// CollisionGetter.getEntityCollisions(shulker, box), of what can be collided with here: another shulker that lives
-// ("canBeCollidedWith() { return isAlive(); }") whose box touches the box grown by 1.0E-7.
-bool Game::shulker_touches(const world::Aabb& box, u32 but) const {
-    if (type_count(entity_type::kShulker) <= (but == kNone ? 0u : 1u)) return false;
-    const world::Aabb wide = world::inflated(box, 1.0E-7, 1.0E-7, 1.0E-7);
-    // (A shulker's box is within a block and a half of where it is.)
-    constexpr double kReach = 1.5;
-    bool found = false;
-    push_grid_.for_each(push_cell_of(wide.min[0] - kReach), push_cell_of(wide.min[2] - kReach),
-                        push_cell_of(wide.max[0] + kReach), push_cell_of(wide.max[2] + kReach), [&](u32 slot) {
-                            const u32 row = ents_.by_slot(slot);
-                            if (row == kNone || row == but || ents_.type[row] != entity_type::kShulker || !alive(row)) return;
-                            found |= world::intersects(wide, shulker_box(row));
-                        });
-    return found;
-}
-
 // Shulker.canStayAt(target, face): the block it would be in is air (isPositionBlocked - or a block a piston is
 // moving, if that is the one it is in already); the block behind `face` is there and has a whole face to sit on
 // (Level.loadedAndEntityCanStandOnFace: its collision shape's); and nothing is in the way of it wide open
@@ -260,7 +242,7 @@ bool Game::shulker_can_stay(u32 row, BlockPos target, u32 face) const {
     const double at[3] = {static_cast<double>(target.x) + 0.5, static_cast<double>(target.y),
                           static_cast<double>(target.z) + 0.5};
     const world::Aabb open = world::inflated(shulker_progress_box(opposite, -1.0f, 1.0f, at), -1.0E-6, -1.0E-6, -1.0E-6);
-    return world::no_collision(world_, open) && !shulker_touches(open, row);
+    return no_collision(open, ents_.slot[row]);
 }
 
 // Shulker.findAttachableSurface: the first face, in Direction's order, it can sit on there; kNoFace: none.
@@ -302,7 +284,7 @@ bool Game::shulker_teleport(u32 row) {
         // "level.noCollision(this, new AABB(target).deflate(1.0E-6))"
         const world::Aabb cell{{target.x + 1.0E-6, target.y + 1.0E-6, target.z + 1.0E-6},
                                {target.x + 1.0 - 1.0E-6, target.y + 1.0 - 1.0E-6, target.z + 1.0 - 1.0E-6}};
-        if (!world::no_collision(world_, cell) || shulker_touches(cell, row)) continue;
+        if (!no_collision(cell, ents_.slot[row])) continue;
         const u32 face = shulker_surface(row, target);
         if (face == kNoFace) continue;
         const BlockPos base = step_of(target, face);
@@ -329,15 +311,17 @@ bool Game::shulker_teleport(u32 row) {
 // The tail of Shulker.tick, behind LivingEntity's: where it cannot stay it finds another face to sit on, or is
 // elsewhere; then it is a twentieth further open or shut, towards what it shows (updatePeekAmount), and what its
 // lid went through is pushed out of the way (onPeekAmountChange: Entity.move(MoverType.SHULKER, ...) of everything
-// but a shulker). True: it is not as far open as it shows - the next tick has more to do.
+// but a shulker and what goes through walls). True: it is not as far open as it shows - the next tick has more to do.
 bool Game::shulker_step(u32 slot, u32 row, ai::Mind& m) {
     const BlockPos at{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
     if (!shulker_can_stay(row, at, ents_.attach(row))) {
         // findNewAttachment
-        if (const u32 face = shulker_surface(row, at); face != kNoFace)
+        if (const u32 face = shulker_surface(row, at); face != kNoFace) {
             ents_.set_attach(row, face);
-        else
+            wake_at_wall(row);  // (one that is open reaches the other way now)
+        } else {
             shulker_teleport(row);
+        }
     }
     ShulkerOwn& o = own<ShulkerOwn>(m, mobs::kClassShulker);
     o.peek_o = o.peek;
@@ -361,6 +345,8 @@ bool Game::shulker_step(u32 slot, u32 row, ai::Mind& m) {
             for (const entity::Handle h : touched) {
                 const u32 other = ents_.resolve(h);
                 if (other == kNone || ents_.slot[other] == slot || ents_.type[other] == entity_type::kShulker) continue;
+                // "if (!entity.noPhysics)": an item that is in a block, or in this shulker, already finds its own way out.
+                if (movers_[ents_.slot[other]].body.no_physics) continue;
                 move_entity(other, d[0], d[1], d[2], false);
             }
         }
@@ -520,32 +506,16 @@ u32 Game::shoot_bullet(u32 owner, u32 target, u32 avoid_axis) {
     // AABB.getCenter: "Mth.lerp(0.5, minX, maxX)"
     const double x = box.min[0] + 0.5 * (box.max[0] - box.min[0]), y = box.min[1] + 0.5 * (box.max[1] - box.min[1]),
                  z = box.min[2] + 0.5 * (box.max[2] - box.min[2]);
-    const entity::Handle whom = ents_.handle(target);
-    const Uuid whose = ents_.uuid[target];
+    const entity::Ref whom = refer_to(target);
     // Mth.createInsecureUUID
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
     const double still[3] = {0, 0, 0};
     const u32 slot = add_shot(entity_type::kShulkerBullet, uuid, x, y, z, still, 0.0f, 0.0f, ItemStack{}, owner);
     Shot& s = shots_[slot];
-    s.target = whom, s.target_uuid = whose, s.has_target = true;
+    s.target = whom;
     s.dir = static_cast<u8>(world::kUp);
-    bullet_selects(slot, avoid_axis, ents_.resolve(whom));
+    bullet_selects(slot, avoid_axis, referred(s.target));
     return slot;
-}
-
-// EntityReference.getEntity(finalTarget, level): whom it is after, if that one is here. One whose handle is of no
-// use - a bullet out of a file or a command, a player that came back - is looked for by its UUID among all there
-// is: once, for a bullet that finds nobody is after nobody from then on.
-u32 Game::bullet_target(u32 slot) {
-    Shot& s = shots_[slot];
-    if (!s.has_target) return kNone;
-    if (const u32 row = ents_.resolve(s.target); row != kNone) return row;
-    for (u32 row = 0, n = ents_.size(); row < n; ++row) {
-        if (!(ents_.uuid[row] == s.target_uuid)) continue;
-        s.target = ents_.handle(row);
-        return row;
-    }
-    return kNone;
 }
 
 // ShulkerBullet.selectNextMoveDirection(avoidAxis, target): towards the middle of its target's block, if that is
@@ -633,8 +603,10 @@ void Game::tick_bullet(u32 slot, u32 row) {
     const float yaw_o = ents_.yaw[row], pitch_o = ents_.pitch[row];
     if (UNLIKELY(phys::shot_base_tick(w, kBullet, m, movers_[slot].body) == phys::Fate::kGone)) return remove_shot(slot);
     if (UNLIKELY(!in_portal_.empty()) && by_portal(slot, false)) return;
-    const u32 target = bullet_target(slot);
-    if (target == kNone) s.has_target = false;  // "if (finalTarget == null) this.finalTarget = null"
+    // "EntityReference.getEntity(finalTarget, level)": one that it does not find once is nobody's from then on - of a bullet
+    // out of a chunk too, whose target's chunk may yet come.
+    const u32 target = referred(s.target);
+    if (target == kNone) s.target = {};  // "if (finalTarget == null) this.finalTarget = null"
     if (target != kNone && alive(target) && !(target < np && players_[target].spectator())) {
         for (u32 a = 0; a < 3; ++a) {
             s.steer[a] = clamp_d(s.steer[a] * 1.025, -1.0, 1.0);
@@ -677,11 +649,12 @@ void Game::tick_bullet(u32 slot, u32 row) {
             source.type = dmg::kMobProjectile;
             source.direct = slot;
             const u32 by = shot_owner(slot);
-            source.cause = by == kNone ? entity::kNoEntity : ents_.slot[by];
+            const u32 giver = by == kNone ? slot : ents_.slot[by];                  // "MoreObjects.firstNonNull(owner, this)"
+            source.cause = by == kNone || !living(by) ? entity::kNoEntity : giver;  // ("owner instanceof LivingEntity")
             if (hurt(hit, source, 4.0f)) {
                 post_attack_effects(victim, source, nullptr);
                 if (const u32 now = ents_.resolve(victim); now != kNone && living(now))
-                    add_effect(now, {200, static_cast<u8>(gen::effect::kLevitation), 0}, by == kNone ? slot : source.cause);
+                    add_effect(now, {200, static_cast<u8>(gen::effect::kLevitation), 0}, giver);
             }
             if (is_shot(slot)) remove_shot(slot);  // onHit: destroy()
             return;
@@ -741,7 +714,7 @@ bool Game::hurt_bullet(u32 row) {
 // where it has a way), "Steps", "TXD", "TYD", "TZD".
 void Game::write_bullet_tag(u32 slot, nbt::Writer& w) const {
     const Shot& s = shots_[slot];
-    if (s.has_target) put_uuid(w, "Target", s.target_uuid);
+    if (s.target.some) put_uuid(w, "Target", s.target.id);
     if (s.dir != kNoBulletDir) w.put_byte("Dir", static_cast<i8>(s.dir));
     w.put_int("Steps", s.steps);
     w.put_double("TXD", s.steer[0]);
