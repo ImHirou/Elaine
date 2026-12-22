@@ -14,7 +14,7 @@
 //               ender_pearls_vanish_on_death - which asks whether the owner lives, wherever it is).
 //   kMapWatch   the players of game `from` that carry map `map`, which is not that game's to draw: their names
 //               follow, each ended by a 0 (none: nobody there carries it any more). The game whose map it is
-//               sends what changes on it from then on.
+//               sends all of it (`whole`: that game has nothing of it yet), and from then on what changes on it.
 //   kMapPart    ...which is this: a MapPart and its bytes (server/items/maps.hpp), for the game that watches.
 #include "base/types.hpp"
 
@@ -35,7 +35,8 @@ struct Note {
     double x = 0, y = 0, z = 0;
     u8 home = 0;
     u8 mite = 0, cooldown = 0;
-    u8 pad[5] = {};
+    u8 whole = 0;  // kMapWatch
+    u8 pad[4] = {};
 };
 
 }  // namespace server

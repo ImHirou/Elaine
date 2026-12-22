@@ -19,6 +19,7 @@
 // mutex is one a thread may take again: what holds it calls what holds it.
 #pragma once
 
+#include <atomic>
 #include <mutex>
 #include <optional>
 #include <string_view>
@@ -57,9 +58,14 @@ class Shared {
                 if (s.name == name) return {s.lo, s.hi};
             return worldgen::sequence_seed(s_.seed_, name);
         }
-        // MapIndex.getNextMapId: from 0.
-        u32 next_map() { return static_cast<u32>(++s_.last_map_); }
-        i32 last_map() const { return s_.last_map_; }
+        // MapIndex.getNextMapId: from 0. (Vanilla's count goes on below nought when it runs over; here the last number
+        // there is stays the last.)
+        u32 next_map() {
+            const i32 last = s_.last_map();
+            if (LIKELY(last < INT32_MAX)) s_.last_map_.store(last + 1, std::memory_order_relaxed);
+            return static_cast<u32>(s_.last_map());
+        }
+        i32 last_map() const { return s_.last_map(); }
         std::vector<MapStart>& map_starts() { return s_.map_starts_; }
 
       private:
@@ -67,11 +73,16 @@ class Shared {
         std::lock_guard<std::recursive_mutex> lock_;
     };
 
+    // The number of the map that was made last, -1: there is none - for whoever only wants to know whether a number was
+    // ever given out, as often as it likes (Game::carry_copy: a stack may name any). Written where a map is made, under
+    // the mutex; read by any thread at any time, as a game's count of loops is.
+    i32 last_map() const { return last_map_.load(std::memory_order_relaxed); }
+
     // What world.json keeps of it, as it is now: for the hub, which writes the file.
     void copy_to(WorldKept& out) {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         out.sequences = sequences_;
-        out.last_map = last_map_;
+        out.last_map = last_map();
         out.map_starts = map_starts_;
     }
 
@@ -79,7 +90,7 @@ class Shared {
     std::recursive_mutex mutex_;
     i64 seed_;
     std::vector<RandomSequence> sequences_;
-    i32 last_map_;
+    std::atomic<i32> last_map_;
     std::vector<MapStart> map_starts_;
 };
 

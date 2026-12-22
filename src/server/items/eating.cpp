@@ -44,8 +44,6 @@ namespace {
 constexpr u8 kEventUseFinished = 9;  // EntityEvent.USE_ITEM_COMPLETE: Player.handleEntityEvent -> completeUsingItem
 // LivingEntity.DATA_LIVING_ENTITY_FLAGS
 constexpr u8 kUsingItem = 1, kOffHand = 2;
-// Relative, of what a teleport leaves as it is (PositionMoveRotation; Game::teleport): the bits of player_position.
-constexpr u32 kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64, kRelDeltaZ = 128;
 
 }  // namespace
 
@@ -241,8 +239,9 @@ void Game::teleport_randomly(u32 pi, float diameter) {
     for (u32 attempt = 0; attempt < 16; ++attempt) {
         const double xx = x0 + (random_double() - 0.5) * static_cast<double>(diameter);
         const double drawn = y0 + (random_double() - 0.5) * static_cast<double>(diameter);
-        // "Mth.clamp(..., level.getMinY(), level.getMinY() + level.getLogicalHeight() - 1)"
-        double y = std::clamp(drawn, static_cast<double>(world_.min_y()), static_cast<double>(world_.max_y()));
+        // "Mth.clamp(..., level.getMinY(), level.getMinY() + level.getLogicalHeight() - 1)": not over the nether's roof
+        const i32 top = world_.min_y() + type_of(kDimensions[dimension_]).logical_height - 1;
+        double y = std::clamp(drawn, static_cast<double>(world_.min_y()), static_cast<double>(top));
         const double zz = z0 + (random_double() - 0.5) * static_cast<double>(diameter);
         // randomTeleport. (No world border to hold it to; and where no chunk is there is air all the way down.)
         const i32 bx = floor_int(xx), bz = floor_int(zz);
@@ -262,12 +261,12 @@ void Game::teleport_randomly(u32 pi, float diameter) {
             break;
         }
         if (!landed) continue;
-        // ServerPlayer.teleportTo(x, y, z): there, turned as it is and moving as it does - and on the ground, or not, as it was:
-        // that is a command's to say (TeleportCommand.performTeleport).
-        const double goes[3] = {players_[pi].known[0], players_[pi].known[1], players_[pi].known[2]};
-        if (!teleport(pi, xx, y, zz, kRelDeltaX | kRelDeltaY | kRelDeltaZ | kRelYRot | kRelXRot, ents_.yaw[pi], ents_.pitch[pi],
-                      false, goes))
-            continue;
+        // ServerPlayer.teleportTo(x, y, z): there, turned as it is and moving as it does. It does not reset where the connection
+        // has it (resetPosition), as a command's does: this tick of its ends where it began (Game::go_back).
+        const std::array<double, 3> began = players_[pi].first_good;
+        constexpr u32 kDelta = kRelDeltaX | kRelDeltaY | kRelDeltaZ | kRelRotateDelta;  // Relative.DELTA
+        if (!teleport(pi, xx, y, zz, kDelta | kRelYRot | kRelXRot, ents_.yaw[pi], ents_.pitch[pi], false)) continue;
+        players_[pi].first_good = began;
         entity_event(pi, kEventTeleport);
         play_sound(gen::sound::kItemChorusFruitTeleport, cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);
         // BlockUtil.clampedPackDifferenceInPosition(origin, target, 127, 127, 127)
@@ -277,6 +276,7 @@ void Game::teleport_randomly(u32 pi, float diameter) {
             kLevelEventTeleport, origin,
             packed(origin.x, floor_int(xx)) << 16 | packed(origin.y, floor_int(y)) << 8 | packed(origin.z, floor_int(zz)));
         movers_[ents_.slot[pi]].body.fall_distance = 0;  // resetFallDistance
+        reset_impulse(pi);                               // resetCurrentImpulseContext
         return;
     }
 }

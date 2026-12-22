@@ -18,6 +18,7 @@
 #include "server/hub.hpp"
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
+#include "server/note.hpp"
 #include "server/save/world_info.hpp"
 #include "server/setting.hpp"
 #include "server/shared.hpp"
@@ -239,6 +240,35 @@ TEST(Hub, WhatAGameTellsEveryoneGoesToTheOthers) {
     EXPECT_EQ(std::string(got[0].bytes.begin() + sizeof(Tell), got[0].bytes.end()), frame);
     EXPECT_EQ(got[1].kind, MailKind::kChat);
     EXPECT_EQ(std::string(got[1].bytes.begin(), got[1].bytes.end()), tail);
+}
+
+// A word of one game for another is passed on whatever its length: three rings' worth here, and what is said behind it
+// follows it.
+TEST(Hub, AWordForAnotherGameIsPassedOnHoweverLongItIs) {
+    Rig rig;
+    Note note;
+    note.kind = Note::kMapPart;
+    note.from = 0;
+    note.to = 1;  // (a dimension's index: game 2)
+    note.map = 7;
+    const std::vector<u8> tail(3u << 20, 0x5A);
+    rig.one.send_as(kHub, MailKind::kNote, note, tail);
+    rig.one.send(kHub, MailKind::kSet, setting(Setting::kDifficulty, 1, i64{2}));
+    rig.pass();
+    std::vector<Got> got = read_mail(rig.two);
+    ASSERT_EQ(got.size(), 2u);
+    EXPECT_EQ(got[0].kind, MailKind::kNote);
+    ASSERT_EQ(got[0].bytes.size(), sizeof note + tail.size());
+    Note heard;
+    std::memcpy(&heard, got[0].bytes.data(), sizeof heard);
+    EXPECT_EQ(heard.map, 7u);
+    EXPECT_TRUE(std::equal(tail.begin(), tail.end(), got[0].bytes.begin() + sizeof note));
+    EXPECT_EQ(got[1].kind, MailKind::kSet);
+    EXPECT_EQ(words(got).size(), 1u);
+    EXPECT_TRUE(rig.one.settled());
+    got = read_mail(rig.one);  // (the note names one game: only the setting comes back)
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].kind, MailKind::kSet);
 }
 
 // A game that has stopped is told nothing more.

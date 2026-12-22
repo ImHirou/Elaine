@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Maps by themselves: where a map lies, where a mark stands on it, what it shows of a place nobody
-// has been to. The numbers are worked out from the jar's formulas (MapItemSavedData.createFresh,
-// addDecoration, MapItem.renderBiomePreviewMap) - and the marks are the ones a vanilla server sent
-// for the same map and the same player (tools/vanilla/map_probe.py).
+// has been to, what its file holds, how fast maps are made. The numbers are worked out from the jar's formulas
+// (MapItemSavedData.createFresh, addDecoration, MapItem.renderBiomePreviewMap) - and the marks are the ones a vanilla
+// server sent for the same map and the same player (tools/vanilla/map_probe.py).
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <limits>
+#include <string>
 #include <vector>
 
 #include "phys/mth.hpp"
+#include "server/dimensions.hpp"
 #include "server/items/maps.hpp"
 #include "worldgen/locate.hpp"
 
@@ -15,6 +19,8 @@ using server::MapData;
 namespace mc = server::map_color;
 
 namespace {
+
+u64 key(std::string_view name) { return MapData::key_of(name); }
 
 TEST(Maps, AMapLiesOnTheGridOfItsScale) {
     // createFresh: "size = 128 << scale; area = floor((origin + 64) / size); centre = area * size + size / 2 - 64"
@@ -42,53 +48,118 @@ TEST(Maps, MarksStandWhereVanillaPutsThem) {
     MapData::Holder& holder = map.holder(Uuid{1, 2});
     holder.dirty_decorations = false;
     // What a vanilla server showed on this map: its treasure at (-295, 57), and the bot at (-271.5, -15.5) facing south.
-    map.add_decoration(cross, "+", -295.0, 57.0, 180.0);
-    map.add_decoration(player, "Bot", -271.5, -15.5, 0.0);
+    map.add_decoration(cross, key("+"), -295.0, 57.0, 180.0);
+    map.add_decoration(player, key("Bot"), -271.5, -15.5, 0.0);
     ASSERT_EQ(map.decorations.size(), 2u);
-    EXPECT_EQ(map.decorations[0].type, cross);
-    EXPECT_EQ(map.decorations[0].x, -102);
-    EXPECT_EQ(map.decorations[0].y, -6);
-    EXPECT_EQ(map.decorations[0].rot, 8);
-    EXPECT_EQ(map.decorations[1].type, player);
-    EXPECT_EQ(map.decorations[1].x, -79);
-    EXPECT_EQ(map.decorations[1].y, -79);
-    EXPECT_EQ(map.decorations[1].rot, 0);
+    EXPECT_EQ(map.decorations[0].shown.type, cross);
+    EXPECT_EQ(map.decorations[0].shown.x, -102);
+    EXPECT_EQ(map.decorations[0].shown.y, -6);
+    EXPECT_EQ(map.decorations[0].shown.rot, 8);
+    EXPECT_EQ(map.decorations[1].shown.type, player);
+    EXPECT_EQ(map.decorations[1].shown.x, -79);
+    EXPECT_EQ(map.decorations[1].shown.y, -79);
+    EXPECT_EQ(map.decorations[1].shown.rot, 0);
     EXPECT_TRUE(holder.dirty_decorations);
     // The same again changes nothing, and nobody is told.
     holder.dirty_decorations = false;
-    map.add_decoration(player, "Bot", -271.5, -15.5, 0.0);
+    map.add_decoration(player, key("Bot"), -271.5, -15.5, 0.0);
     EXPECT_FALSE(holder.dirty_decorations);
-    // calculateRotation: sixteenths of a turn, half a step added the way it turns; "(byte)(int)"
-    map.add_decoration(player, "Bot", -271.5, -15.5, -90.0);
-    EXPECT_EQ(map.decorations[1].rot, -4);
-    map.add_decoration(player, "Bot", -271.5, -15.5, 350.0);
-    EXPECT_EQ(map.decorations[1].rot, 15);
+    // calculateRotation: sixteenths of a turn, half a step added the way it turns; "(byte)(int)", and of that
+    // MapDecoration keeps "rot & 15"
+    map.add_decoration(player, key("Bot"), -271.5, -15.5, -90.0);
+    EXPECT_EQ(map.decorations[1].shown.rot, 12);  // (-98 * 16 / 360: -4)
+    map.add_decoration(player, key("Bot"), -271.5, -15.5, 350.0);
+    EXPECT_EQ(map.decorations[1].shown.rot, 15);
     EXPECT_TRUE(holder.dirty_decorations);
     // Off the map it is a mark at the edge - near by, the small one; far off, on a map that tracks
     // without limit, the smallest; on another, none.
-    map.add_decoration(player, "Bot", 0.0, 64.0, 0.0);  // 96 points east of the middle
-    EXPECT_EQ(map.decorations[1].type, off_map);
-    EXPECT_EQ(map.decorations[1].x, 127);
-    EXPECT_EQ(map.decorations[1].y, 0);
-    map.add_decoration(player, "Bot", -192.0, -2000.0, 0.0);  // a thousand points north
-    EXPECT_EQ(map.decorations[1].type, off_limits);
-    EXPECT_EQ(map.decorations[1].y, -128);
+    map.add_decoration(player, key("Bot"), 0.0, 64.0, 0.0);  // 96 points east of the middle
+    EXPECT_EQ(map.decorations[1].shown.type, off_map);
+    EXPECT_EQ(map.decorations[1].shown.x, 127);
+    EXPECT_EQ(map.decorations[1].shown.y, 0);
+    map.add_decoration(player, key("Bot"), -192.0, -2000.0, 0.0);  // a thousand points north
+    EXPECT_EQ(map.decorations[1].shown.type, off_limits);
+    EXPECT_EQ(map.decorations[1].shown.y, -128);
     map.unlimited = false;
-    map.add_decoration(player, "Bot", -192.0, -2000.0, 0.0);
+    map.add_decoration(player, key("Bot"), -192.0, -2000.0, 0.0);
     ASSERT_EQ(map.decorations.size(), 1u);
-    EXPECT_TRUE(map.has("+"));
-    EXPECT_FALSE(map.has("Bot"));
+    EXPECT_TRUE(map.has(key("+")));
+    EXPECT_FALSE(map.has(key("Bot")));
     // ...and a mark that is no player's is only on such a map where it is on the map.
-    map.add_decoration(cross, "far", 5000.0, 64.0, 180.0);
-    EXPECT_FALSE(map.has("far"));
+    map.add_decoration(cross, key("far"), 5000.0, 64.0, 180.0);
+    EXPECT_FALSE(map.has(key("far")));
     map.unlimited = true;
-    map.add_decoration(cross, "far", 5000.0, 64.0, 180.0);
-    ASSERT_TRUE(map.has("far"));
-    EXPECT_EQ(map.decorations.back().x, 127);
+    map.add_decoration(cross, key("far"), 5000.0, 64.0, 180.0);
+    ASSERT_TRUE(map.has(key("far")));
+    EXPECT_EQ(map.decorations.back().shown.x, 127);
     // The order is that of a LinkedHashMap: who is put again keeps its place.
-    map.add_decoration(cross, "+", -290.0, 57.0, 180.0);
-    EXPECT_EQ(map.decorations[0].key, "+");
-    EXPECT_EQ(map.decorations[0].x, -97);  // "(byte)(int)(-98 + 0.5)": towards nought
+    map.add_decoration(cross, key("+"), -290.0, 57.0, 180.0);
+    EXPECT_EQ(map.decorations[0].key, key("+"));
+    EXPECT_EQ(map.decorations[0].shown.x, -97);  // "(byte)(int)(-98 + 0.5)": towards nought
+    // Where a mark is found last it is looked for first - and found all the same where it is another's place by now.
+    u32 at = 77;
+    map.add_decoration(player, key("Bot"), -271.5, -15.5, 0.0, &at);
+    EXPECT_EQ(at, 2u);
+    map.remove_decoration(key("+"));
+    map.add_decoration(player, key("Bot"), -271.5, -15.5, 90.0, &at);
+    EXPECT_EQ(at, 1u);
+    ASSERT_EQ(map.decorations.size(), 2u);
+    EXPECT_EQ(map.decorations[1].shown.rot, 4);  // (98 * 16 / 360)
+}
+
+// A stack may say anything of its marks: where Java's casts have an answer, so has this.
+TEST(Maps, AMarkAtNoPlaceAtAllIsStillAMark) {
+    const u32 cross = server::map_decoration_type("minecraft:red_x");
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    MapData map;
+    const MapData::Mark nowhere = map.place(cross, nan, nan, nan);
+    EXPECT_EQ(nowhere, (MapData::Mark{static_cast<u8>(cross), 0, 0, 0}));  // "(int) NaN" is nought
+    const MapData::Mark beyond = map.place(cross, inf, -1e300, 1e30);
+    EXPECT_EQ(beyond, (MapData::Mark{static_cast<u8>(cross), 127, -128, 15}));  // "(byte)(int) 1e30 & 15": the int's highest
+    EXPECT_EQ(map.place(cross, 0.0, 0.0, -inf).rot, 0);
+    map.unlimited = false;
+    EXPECT_FALSE(map.place(cross, nan, 0.0, 0.0));  // (isInsideMap: no comparison holds of NaN)
+}
+
+// tickCarriedBy's last: a stack's marks are put on where the map has none of that name - and the one of a player who
+// has the name of a mark lies over it for as long as that player is on the map.
+TEST(Maps, WhatAStackBringsStaysOnTheMap) {
+    const u32 player = server::map_decoration_type("minecraft:player"), cross = server::map_decoration_type("minecraft:red_x"),
+              mansion = server::map_decoration_type("minecraft:mansion");
+    MapData map;
+    MapData::Holder& holder = map.holder(Uuid{1, 2}, "Bot");
+    EXPECT_EQ(holder.key, key("Bot"));
+    holder.dirty_decorations = false;
+    EXPECT_TRUE(map.bring_decoration(cross, key("+"), 10.0, 10.0, 0.0));
+    EXPECT_TRUE(holder.dirty_decorations);
+    holder.dirty_decorations = false;
+    EXPECT_FALSE(map.bring_decoration(mansion, key("+"), 20.0, 20.0, 0.0));  // "if (!this.decorations.containsKey(id))"
+    EXPECT_FALSE(holder.dirty_decorations);
+    EXPECT_EQ(map.decorations[0].shown.type, cross);
+    // A mark that a stack calls "Bot", and Bot himself.
+    EXPECT_TRUE(map.bring_decoration(mansion, key("Bot"), -10.0, 0.0, 0.0));
+    map.add_decoration(player, key("Bot"), 30.0, 0.0, 0.0);
+    ASSERT_EQ(map.decorations.size(), 2u);
+    EXPECT_EQ(map.decorations[1].shown.type, player);
+    EXPECT_FALSE(map.bring_decoration(cross, key("Bot"), 0.0, 0.0, 0.0));
+    map.remove_decoration(key("Bot"));
+    ASSERT_EQ(map.decorations.size(), 2u);
+    EXPECT_EQ(map.decorations[1].shown, (MapData::Mark{static_cast<u8>(mansion), -19, 0, 0}));  // "(byte)(int)(-20 + 0.5)"
+    // The other way about: he was there first.
+    map.add_decoration(player, key("Eve"), 30.0, 0.0, 0.0);
+    EXPECT_TRUE(map.bring_decoration(cross, key("Eve"), 0.0, 0.0, 0.0));
+    EXPECT_EQ(map.decorations.back().shown.type, player);
+    map.remove_decoration(key("Eve"));
+    EXPECT_EQ(map.decorations.back().shown.type, cross);
+    // ...and a player who brought none is off the map when he is.
+    map.add_decoration(player, key("Zoe"), 30.0, 0.0, 0.0);
+    map.remove_decoration(key("Zoe"));
+    EXPECT_FALSE(map.has(key("Zoe")));
+    EXPECT_EQ(map.decorations.size(), 3u);
+    // One that lies beyond the edge of a map that shows nothing there is none.
+    map.unlimited = false;
+    EXPECT_FALSE(map.bring_decoration(cross, key("far"), 5000.0, 0.0, 0.0));
+    EXPECT_FALSE(map.has(key("far")));
 }
 
 TEST(Maps, WhoCarriesAMapIsToldWhatChanged) {
@@ -112,6 +183,125 @@ TEST(Maps, WhoCarriesAMapIsToldWhatChanged) {
     EXPECT_EQ(map.colors[5 + 6 * 128], 61);
     EXPECT_EQ(&map.holder(Uuid{1, 1}), &a);
     EXPECT_EQ(map.find_holder(Uuid{9, 9}), nullptr);
+}
+
+// A map that nothing was drawn on has no colours to hold - and is told, copied and asked as one that shows nothing.
+TEST(Maps, AMapHasNoColoursUntilSomethingIsDrawn) {
+    MapData map;
+    EXPECT_TRUE(map.colors.none());
+    EXPECT_FALSE(map.update_color(5, 6, 0));
+    EXPECT_TRUE(map.colors.none());
+    EXPECT_EQ(map.colors[127 + 127 * 128], 0);
+    std::vector<u8> row(128, 9);
+    map.colors.copy(128, 128, row.data());
+    EXPECT_EQ(row, std::vector<u8>(128, 0));
+    MapData locked;
+    locked.colors.set(1, 7);
+    locked.colors = map.colors;  // (MapItemSavedData.locked of a map that shows nothing)
+    EXPECT_TRUE(locked.colors.none());
+    EXPECT_TRUE(map.update_color(5, 6, 61));
+    EXPECT_FALSE(map.colors.none());
+    locked.colors = map.colors;
+    EXPECT_TRUE(map.update_color(5, 6, 62));  // ...a picture of its own, not the same one
+    EXPECT_EQ(locked.colors[5 + 6 * 128], 61);
+    locked.colors.copy(4 + 6 * 128, 3, row.data());
+    EXPECT_EQ(row[0], 0);
+    EXPECT_EQ(row[1], 61);
+    EXPECT_EQ(row[2], 0);
+}
+
+TEST(Maps, AMapsFileHoldsWhatItIs) {
+    MapData map;
+    map.center_x = -192, map.center_z = 64, map.scale = 1;
+    map.unlimited = false;
+    // Nothing on it: where it lies, and no more.
+    std::vector<u8> file;
+    server::write_map(map, server::kNetherDimension, file);
+    EXPECT_EQ(file, (std::vector<u8>{3, 0xFF, 0xFF, 0xFF, 0x40, 0, 0, 0, 64, 1, 1, 1}));
+    EXPECT_EQ(server::map_dimension(file), server::kNetherDimension);
+    MapData back;
+    ASSERT_TRUE(server::read_map(file, back));
+    EXPECT_EQ(back.center_x, -192);
+    EXPECT_EQ(back.center_z, 64);
+    EXPECT_EQ(back.scale, 1);
+    EXPECT_TRUE(back.tracking);
+    EXPECT_FALSE(back.unlimited || back.locked || back.unsaved);
+    EXPECT_TRUE(back.colors.none());
+    // Something on it: all of its colours, row by row.
+    map.locked = true;
+    map.update_color(3, 2, 99);
+    server::write_map(map, server::kEndDimension, file);
+    ASSERT_EQ(file.size(), 12u + 128 * 128);
+    EXPECT_EQ(file[10], 1 | 4);
+    EXPECT_EQ(file[12 + 3 + 2 * 128], 99);
+    EXPECT_EQ(std::count(file.begin() + 12, file.end(), 0), 128 * 128 - 1);
+    MapData drawn;
+    ASSERT_TRUE(server::read_map(file, drawn));
+    EXPECT_TRUE(drawn.locked);
+    EXPECT_EQ(drawn.colors[3 + 2 * 128], 99);
+
+    // What earlier versions wrote. 2: always all the colours; 1: the same without the dimension, which was the overworld.
+    std::vector<u8> second{2, 0, 0, 0, 128, 0, 0, 1, 0, 0, 3, 1}, first{1, 0, 0, 0, 128, 0, 0, 1, 0, 0, 3};
+    second.resize(12 + 128 * 128), first.resize(11 + 128 * 128);
+    MapData blank;
+    ASSERT_TRUE(server::read_map(second, blank));
+    EXPECT_EQ(server::map_dimension(second), server::kNetherDimension);
+    EXPECT_EQ(blank.center_x, 128);
+    EXPECT_EQ(blank.center_z, 256);
+    EXPECT_TRUE(blank.colors.none());  // (nothing but noughts: nothing was drawn on it)
+    first[11] = 5, second[12] = 5;
+    MapData a, b;
+    ASSERT_TRUE(server::read_map(first, a) && server::read_map(second, b));
+    EXPECT_EQ(server::map_dimension(first), server::kOverworldDimension);
+    EXPECT_EQ(a.colors[0], 5);
+    EXPECT_EQ(b.colors[0], 5);
+
+    // What is none: cut short, too long, of a version or a dimension there is not, of no scale, of a place where nobody was -
+    // and without colours before version 3.
+    const auto refused = [](std::vector<u8> bytes, auto&& spoil) {
+        spoil(bytes);
+        MapData none;
+        return !server::read_map(bytes, none);
+    };
+    EXPECT_TRUE(refused(file, [](auto& f) { f.pop_back(); }));
+    EXPECT_TRUE(refused(file, [](auto& f) { f.push_back(0); }));
+    EXPECT_TRUE(refused(file, [](auto& f) { f[0] = 4; }));
+    EXPECT_TRUE(refused(file, [](auto& f) { f[0] = 0; }));
+    EXPECT_TRUE(refused(file, [](auto& f) { f[9] = 5; }));
+    EXPECT_TRUE(refused(file, [](auto& f) { f[11] = server::kDimensionCount; }));
+    EXPECT_TRUE(refused(file, [](auto& f) { f[1] = 0x7F; }));  // (its middle is two thousand million blocks out)
+    EXPECT_TRUE(refused(file, [](auto& f) { f[5] = 0x80; }));
+    EXPECT_TRUE(refused(second, [](auto& f) { f.resize(12); }));
+    EXPECT_TRUE(refused(first, [](auto& f) { f.resize(12); }));
+    EXPECT_TRUE(refused(file, [](auto& f) { f.resize(11); }));
+    EXPECT_TRUE(refused({}, [](auto&) {}));
+    EXPECT_EQ(server::map_dimension({}), server::kDimensionCount);
+}
+
+// What a client that is not modified can bring is made, whatever it does with the key: held down (a use every fourth
+// tick: Minecraft.rightClickDelay), or a second of it that comes in one loop of the server.
+TEST(Maps, MapsAreMadeAsFastAsAClientAsksAndNoFaster) {
+    constexpr u32 step = server::MapThrottle::kPlayer;
+    server::MapThrottle held;
+    u32 made = 0;
+    for (u64 tick = 1000; tick < 1000 + 20 * 90; tick += 4) made += held.take(tick, step);
+    EXPECT_EQ(made, 20u * 90 / 4);  // a minute and a half: all of them
+    server::MapThrottle late;
+    made = 0;
+    for (u32 i = 0; i < 100; ++i) made += late.take(5, step);  // (twenty seconds of the key, in one loop)
+    EXPECT_EQ(made, 100u);
+    // A packet for each: 370, and then one a second.
+    server::MapThrottle flood;
+    made = 0;
+    for (u32 i = 0; i < 5000; ++i) made += flood.take(1, step);
+    EXPECT_EQ(made, 370u);
+    for (u64 tick = 2; tick <= 1 + 20 * 60; ++tick)
+        for (u32 i = 0; i < 50; ++i) made += flood.take(tick, step);
+    EXPECT_EQ(made, 370u + 60);
+    // ...and who has rested for as long as that took is where he began.
+    made = 0;
+    for (u32 i = 0; i < 5000; ++i) made += flood.take(1'000'000, step);
+    EXPECT_EQ(made, 370u);
 }
 
 TEST(Maps, AMapOfAPlaceNobodyHasBeenToShowsItsWaters) {

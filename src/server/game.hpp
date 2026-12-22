@@ -11,6 +11,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <memory>
 #include <string>
@@ -198,7 +199,7 @@ class Game {
     // Relative: which parts of a teleport its client takes as offsets from where it is.
     static constexpr u32 kRelX = 1, kRelY = 2, kRelZ = 4, kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64,
                          kRelDeltaZ = 128, kRelRotateDelta = 256;
-    static constexpr u32 kRelAll = 255;
+    static constexpr u32 kRelAll = 511;                       // Relative.ALL
     static constexpr u32 kLevelEventLavaFizz = 1501;          // LevelEvent.LAVA_FIZZ: a hiss and smoke where lava met something
     static constexpr u32 kLevelEventExtinguishFire = 1009;    // LevelEvent.SOUND_EXTINGUISH_FIRE: a fire is put out
     static constexpr u32 kLevelEventWaterEvaporating = 2009;  // LevelEvent.PARTICLES_WATER_EVAPORATING: a cloud where water went
@@ -213,6 +214,7 @@ class Game {
         i32 threshold = proto::kNoCompression;
         u32 teleport_id = 0;
         bool awaiting_teleport = false;
+        std::array<double, 3> awaited{};  // awaitingPositionFromClient: where that put it, and it is once it has answered
         bool keepalive_pending = false;
         u64 keepalive_id = 0;
         u64 keepalive_sent_ns = 0;
@@ -264,6 +266,7 @@ class Game {
         // Bytes of heavy stacks this client sent of late, as of heavy_inflow_tick (admit_heavy).
         u32 heavy_inflow = 0;
         u64 heavy_inflow_tick = 0;
+        MapThrottle maps_made;  // the maps it made of late, of empty ones and on tables
         // ...and commandSpamThrottler: +20 for each command, -1 a tick, up to 20 a second of the threshold.
         u32 command_spam = 0;
         u64 command_spam_tick = 0;
@@ -358,6 +361,11 @@ class Game {
         u8 heard = 0;  // how often the others have heard it since then: steps, strokes, splashes (Game::may_be_heard)
         u8 climbed = 0;
         double known[3] = {0, 0, 0};
+        // ServerGamePacketListenerImpl.firstGoodX: where its last tick began - or where it was put since by what says so
+        // (Game::reset_position). There its tick ends as well, wherever that took it (`goes_back`: Game::go_back).
+        std::array<double, 3> first_good{};
+        bool goes_back = false;
+        u32 support_sent = 0;  // lastSupportedBlocksSend, of its `ticks` (Game::send_support_blocks)
         // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
         // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
         phys::OwnWay own;
@@ -428,7 +436,7 @@ class Game {
         // Entity.moveDist and nextStep, wasTouchingWater, lastCrystalSoundPlayTick and crystalSoundIntensity: it goes on
         // walking where it left off.
         float move_dist = 0, next_step = 1;
-        bool in_water = false;
+        bool in_water = false, came_down = false;  // (Entity.wasTouchingWater, verticalCollisionBelow)
         i32 chimed = 0;
         float chime = 0;
         // Entity.portalProcess, which the same ServerPlayer keeps through a change of level: the kind of portal
@@ -767,6 +775,7 @@ class Game {
     Containers containers(const Player& p);
     Menu::Ctx menu_ctx(u32 pi) {
         const Player& p = players_[pi];
+        menu_world_.player = pi;
         return {p.instabuild(), effects_,     containers(p),
                 p.xp.level,     &menu_world_, p.menu.kind() == Menu::Kind::kEnchantment ? enchanting_shelves(p.open_pos) : 0u};
     }
@@ -3025,6 +3034,11 @@ class Game {
     void tick_sleep(u32 pi);
     bool sleeping(u32 row) const { return ents_.sleeping(row); }
     void resend_position(u32 pi);
+    void await_answer(u32 pi);
+    void send_support_blocks(u32 pi, const double from[3]);
+    bool block_entity_shows(proto::BlockPos pos, proto::cb::BlockEntityData& out) const;
+    void reset_position(u32 pi);
+    void go_back(u32 pi);
     bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, double out[3]) const;
     bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, double out[3]) const;
     void set_respawn_position(u32 pi, proto::BlockPos pos, float yaw, float pitch, bool forced, bool show_message,
@@ -3035,6 +3049,8 @@ class Game {
     void tick_sleep_status();
     bool can_sleep_through_nights() const { return sleep::can_sleep_through_nights(sleeping_percentage_); }
     bool climbable(proto::BlockPos pos) const;  // LivingEntity.onClimbable (server/entities/damage.cpp)
+    bool on_climbable(u32 pi) const;            // ...of a player: not of who flies, or watches, or glides through a vine
+    bool has_wings(u32 pi) const;
     // Which chunks are simulated (server/chunks.cpp).
     void move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
     void simulate_adopted(world::Chunk& c);
@@ -3178,14 +3194,16 @@ class Game {
     Used use_empty_map(u32 pi, u32 hand);
     // What a cartography table's menu asks (MenuWorld): of a map, and to make the map a result was marked to be.
     bool map_facts(const ItemStack& stack, u8& scale, bool& locked) const;
-    void map_crafted(ItemStack& stack);
+    void map_crafted(ItemStack& stack, MapThrottle& by, u32 step);
     static bool menu_map_facts(void* game, const ItemStack& map, u8& scale, bool& locked);
     static void menu_crafted(void* game, ItemStack& stack);
     MenuWorld menu_world_{{this, &Game::menu_map_facts}, &Game::menu_crafted};
     u32 new_map(i32 x, i32 z, u32 scale);
     void load_maps();
     void save_maps();
-    void carry_map(u32 pi, const ItemStack& stack, MapData& map);
+    u32 row_of(MapData::Holder& h) const;
+    void carry_map(u32 pi, const ItemStack& stack, u32 id);
+    void bring_marks(MapData& map, const ItemStack& stack);
     void send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder);
     void tick_maps(u32 pi);
     void leave_maps(u32 pi, bool crossing = false);
@@ -3541,6 +3559,11 @@ class Game {
     };
     std::vector<u32> copies_, watched_;
     std::vector<MapGone> map_gone_;
+    // This game's own maps that have a holder - or had one that is gone: where a player leaves, these are looked
+    // through and not every map there ever was (leave_maps).
+    std::vector<u32> carried_maps_;
+    MapThrottle crafter_maps_, chest_maps_;                      // the maps that crafters made of late, and loot tables
+    std::vector<proto::cb::MapItemData::Decoration> map_marks_;  // send_map: the marks being sent
     bool copies_changed_ = false;
     bool maps_elsewhere_ = false;  // another game has a map: what this game's players carry is looked at
     bool maps_told_ = false;       // ...and the others were told that this one has

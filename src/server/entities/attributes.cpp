@@ -91,8 +91,8 @@ void Game::attribute_changed(u32 row, u32 a) {
                                                   : Mover::kOther;
     if (row < players_.size()) {
         // What ServerPlayer.updatePlayerAttributes keeps - every tick, in vanilla - is looked at
-        // again. (Nothing here moves a player; its health is held to what it may have with its
-        // next tick: tick_player_health.)
+        // again. (What its body travels by is read where it does, player_kind; its health is held to
+        // what it may have with its next tick: tick_player_health.)
         if (a == attr::kBlockInteractionRange || a == attr::kEntityInteractionRange || a == attr::kWaypointTransmitRange)
             dirty_[row] |= kAttrDirty;
         if (update != Mover::kOther && slot < movers_.size()) movers_[slot].attr_update |= update;

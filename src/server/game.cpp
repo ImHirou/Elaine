@@ -1086,8 +1086,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // one of the players it speaks to.
     broadcast_system(Text::translatable("multiplayer.player.joined").arg(display_name(pi)).color(text::Color::kYellow), pi);
 
-    p.teleport_id = 1;
-    p.awaiting_teleport = true;
+    await_answer(pi);  // (the first: 1)
+    reset_position(pi);
     send(pi, cb::PlayerPosition{p.teleport_id, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0, 0, 0, yaw, pitch, 0});
 
     // Tab list, as vanilla does it: one packet with everyone already here for the newcomer, then
@@ -1250,6 +1250,7 @@ void Game::respawn(u32 pi) {
     p.take_xp_delay = 0;
     p.sent_food = -1;  // lastSentFood
     p.sent_saturation_zero = true;
+    p.support_sent -= p.ticks;  // (the connection's, which goes on counting)
     p.ticks = 0;
     // What counts by those begins again with them, whatever it keeps of the old one: its arm has not rested
     // (attackStrengthTicker) and does not swing (swingState), nobody has heard it level up (lastLevelUpTime: no part of
@@ -1299,8 +1300,8 @@ void Game::respawn(u32 pi) {
     cb::Respawn packet{};
     fill_respawn(packet, p, whole ? 1 : 0);  // "keepAllPlayerData ? KEEP_ATTRIBUTE_MODIFIERS : 0"
     send(pi, packet);
-    ++p.teleport_id;  // connection.teleport
-    p.awaiting_teleport = true;
+    await_answer(pi);  // connection.teleport
+    reset_position(pi);
     send(pi, cb::PlayerPosition{p.teleport_id, x, y, z, 0, 0, 0, place_yaw, place_pitch, 0});
     send(pi, spawn_position());
     send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});

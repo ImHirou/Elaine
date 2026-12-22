@@ -43,8 +43,8 @@ Reading the diff:
     of a tick count ("counted on", whatever it was). Beside a build or a test run a bot is late by
     more than that now and then, and a step ends a stage further on: run it again.
   * Eating: how loud and how high a bite sounds is each server's own draw, and so is where a
-    chorus fruit takes its eater - the rows say which sound and that it went. A vanilla server
-    swings the arm twice for a slice of cake (one row).
+    chorus fruit takes its eater - the rows say which sound, that it went, and what of the teleport is an
+    offset to its client. A vanilla server swings the arm twice for a slice of cake (one row).
   * Hits (`--only=hit`): what a blow sounds like, whom it hurts by how much, how far it throws, what it
     shows. The pig that takes them has its wits on a vanilla server and none on ours: what it does by
     itself while the game runs (a grunt, a hop) is left out, and a hop in the very tick of a hit would
@@ -78,7 +78,7 @@ ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode"}
 LOGGED = ARM | WORLD | ITEMS | OF_HITS | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
                                           "block_changed_ack", "set_entity_data", "cooldown", "update_mob_effect",
-                                          "remove_mob_effect"}
+                                          "remove_mob_effect", "player_position"}
 
 # ServerboundPlayerActionPacket.Action
 START_DESTROY, ABORT_DESTROY, STOP_DESTROY, DROP_ONE, RELEASE_USE, SWAP_HANDS, STAB = 0, 2, 3, 5, 6, 7, 8
@@ -1037,8 +1037,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     rows.append((name, f"event {holder - 1} source {source} volume {r.f32():g} pitch {r.f32():g}"))
             elif name == "block_update":
                 pos = mc.unpack_block_pos(r.u64())
-                # (A hit changes no block: what a vanilla server sends here is the blocks under a player whose
-                # client stands where its own body of it does not - one that hits from the air.)
+                # (A hit changes no block: what is sent here is the blocks under a player whose client stands where the
+                # server's own body of it does not - one that hits from the air -, every two hundred ticks at most.)
                 if near(pos) and not hits:
                     rows.append((name, f"state {r.varint()}"))
             elif name == "level_event":
@@ -1070,6 +1070,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 continue    # (what the steps of the arm were never held to: see OF_MINING)
             elif name == "cooldown":
                 rows.append((name, f"{r.str()} for {r.varint()}"))
+            elif name == "player_position":     # (where a fruit takes it is drawn: which parts are offsets to its client is not)
+                r.take(r.remaining() - 4)
+                # (...and one that is taken further than ten blocks, one in thirty-five, is told a second time, with none: its
+                # answer is held against where the tick began in which it ate - "moved too quickly!".)
+                if flags := r.i32():
+                    rows.append((name, f"relative {flags:#x}"))
             elif name == "block_changed_ack":
                 rows.append((name, str(r.varint())))
             elif name == "container_set_slot":
