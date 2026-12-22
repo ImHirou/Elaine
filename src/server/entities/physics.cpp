@@ -102,22 +102,11 @@ phys::World Game::phys_world() {
 Game::Burnt Game::took_fire(u32 row, phys::Body& b, const double before[3], bool living) {
     const Burnt burnt{b.burned, b.lava_hurts, b.fire_hurts, b.soul_fire};
     if (UNLIKELY(b.splashed || (b.extinguished && !living))) {
-        static constexpr u32 kSplash[] = {gen::sound::kEntityGenericSplash, gen::sound::kEntityHostileSplash,
-                                          gen::sound::kEntityAxolotlSplash};
-        static_assert(gp::kSplashGeneric == 0 && gp::kSplashHostile == 1 && gp::kSplashAxolotl == 2);
-        const gp::EntityPhysics& how = gp::kEntity[ents_.type[row]];
-        const entity::Cold* cold = ents_.cold(row);
-        const bool silent = cold && (cold->bits & entity::cold::kSilent);  // Entity.playSound: "if (!isSilent())"
-        const auto splash = [&](const double at[3]) {
-            if (silent) return;
-            play_sound(kSplash[how.splash], how.sound_source, at[0], at[1], at[2], b.splash_volume,
-                       1.0f + (random_float() - random_float()) * 0.4f);
-        };
-        const double now[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
-        if (b.splashed == phys::kSplashedBefore) splash(before);
-        if (b.splashed == phys::kSplashedAfter && living) splash(now);
+        const auto now = [&] { splash(row, ents_.x[row], ents_.y[row], ents_.z[row], b.splash_volume); };
+        if (b.splashed == phys::kSplashedBefore) splash(row, before[0], before[1], before[2], b.splash_volume);
+        if (b.splashed == phys::kSplashedAfter && living) now();
         if (b.extinguished && !living) hiss(row, b);
-        if (b.splashed == phys::kSplashedAfter && !living) splash(now);
+        if (b.splashed == phys::kSplashedAfter && !living) now();
     }
     b.burned = false, b.splashed = 0, b.splash_volume = 0, b.lava_hurts = 0;
     b.fire_hurts = 0, b.soul_fire = 0;
@@ -362,6 +351,18 @@ void Game::add_delta_movement(u32 row, double x, double y, double z) {
 
 // ---------------------------------------------------------------------------- the living
 
+// What its effects say of how it moves (levitation, slow falling...): as this tick's turn at
+// the effects - which comes after the move here, before it in vanilla - will leave them.
+void Game::moving_effects(u32 slot, phys::Body& b) const {
+    if (LIKELY(!(ents_.effects.mask(slot) & entity::kMovingEffects) && !b.levitation && !b.slow_falling && !b.dolphins_grace &&
+               !b.weaving && !b.jump_boost))
+        return;
+    const entity::Moving moving = entity::moving_after_tick(ents_.effects.list(slot));
+    b.levitation = moving.levitation, b.slow_falling = moving.slow_falling;
+    b.dolphins_grace = moving.dolphins_grace, b.weaving = moving.weaving;
+    b.jump_boost = moving.jump_boost;
+}
+
 // LivingEntity.tick: aiStep - with what its mind wants, if it has one (Mob.serverAiStep: Game::think) - then
 // pushEntities. `thought`: the mind has had its turn in this tick already (a mob at rest that its mind
 // moves: think_at_rest) - what is left is the body's.
@@ -407,15 +408,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     }
     const phys::Kind& kind = UNLIKELY(mvp->own_physics || small || shulker || camel) ? own : phys::living_kind(ents_.type[row]);
     const bool first_tick = mvp->body.first_tick;
-    // What its effects say of how it moves (levitation, slow falling...): as this tick's turn at
-    // the effects - which comes after the move here, before it in vanilla - will leave them.
-    if (UNLIKELY((ents_.effects.mask(slot) & entity::kMovingEffects) || mvp->body.levitation || mvp->body.slow_falling ||
-                 mvp->body.dolphins_grace || mvp->body.weaving || mvp->body.jump_boost)) {
-        const entity::Moving moving = entity::moving_after_tick(ents_.effects.list(slot));
-        mvp->body.levitation = moving.levitation, mvp->body.slow_falling = moving.slow_falling;
-        mvp->body.dolphins_grace = moving.dolphins_grace, mvp->body.weaving = moving.weaving;
-        mvp->body.jump_boost = moving.jump_boost;
-    }
+    moving_effects(slot, mvp->body);
     // PowderSnowBlock.canEntityWalkOnPowderSnow: "getItemBySlot(FEET).is(Items.LEATHER_BOOTS)".
     if (UNLIKELY(cold != nullptr)) mvp->body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
     // A Mob whose tag says NoAI is not moved (LivingEntity.aiStep travels what "isEffectiveAi"): it stays where

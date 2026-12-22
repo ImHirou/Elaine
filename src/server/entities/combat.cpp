@@ -24,7 +24,8 @@
 // What is NOT here, each left out where vanilla has it:
 //   * a player's own velocity: this server moves no player, so one that is thrown back is thrown
 //     from rest (Game::rest_velocity), and an attacker has nothing to lose "0.6 of" (see
-//     docs/architecture.md, "Combat");
+//     docs/architecture.md, "Combat"). The velocity its body travels by on the server (Game::player_motion) is
+//     told of the hit, and not asked;
 //   * Player.deflectProjectile (a fireball or a wind charge that is hit back): neither flies here;
 //   * teams (isAlliedTo), statistics, advancements, and a mob that minds who hit it.
 #include <algorithm>
@@ -211,7 +212,10 @@ void Game::mace_hurt_enemy(u32 pi, entity::Handle target) {
     Player& p = players_[pi];
     const double fall = movers_[ents_.slot[pi]].body.fall_distance;
     const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
-    ents_.vy[pi] = 0.009999999776482582;  // "getDeltaMovement().with(Direction.Axis.Y, 0.01f)"
+    // "getDeltaMovement().with(Direction.Axis.Y, 0.01f)": in what its client is told, and in what its body falls by here.
+    phys::Motion falls = player_motion(pi);
+    falls.vel[1] = ents_.vy[pi] = p.thrown[1] = 0.009999999776482582;
+    keep_velocity(pi, falls);
     // calculateImpactPosition: where an impulse it is still under began, if that is not above it.
     if (!(p.impulse && p.impulse_y <= y)) p.impulse_y = y;
     p.impulse = true;
@@ -354,13 +358,21 @@ void Game::extra_knockback(u32 pi, u32 row, float amount, const double old[3]) {
                 push(row, static_cast<double>(-phys::mth_sin(yaw) * amount), 0.1,
                      static_cast<double>(phys::mth_cos(yaw) * amount));
         }
-        ents_.vx[pi] = ents_.vx[pi] * 0.6, ents_.vz[pi] = ents_.vz[pi] * 0.6;  // "getDeltaMovement().multiply(0.6, 1.0, 0.6)"
+        // "getDeltaMovement().multiply(0.6, 1.0, 0.6)": of what its client is told, if it was hit itself, and of its body's here
+        ents_.vx[pi] = ents_.vx[pi] * 0.6, ents_.vz[pi] = ents_.vz[pi] * 0.6;
+        players_[pi].thrown[0] *= 0.6, players_[pi].thrown[2] *= 0.6;
+        phys::Motion goes = player_motion(pi);
+        goes.vel[0] = goes.vel[0] * 0.6, goes.vel[2] = goes.vel[2] * 0.6;
+        keep_velocity(pi, goes);
         set_sprinting(pi, false);
     }
     if (row != kNone && row < players_.size() && (ents_.flags[row] & flag::kSyncVelocity)) {
         send(row, cb::SetEntityMotion{ents_.net_id(row), ents_.vx[row], ents_.vy[row], ents_.vz[row]});
         ents_.flags[row] &= static_cast<u16>(~flag::kSyncVelocity);
         ents_.vx[row] = old[0], ents_.vy[row] = old[1], ents_.vz[row] = old[2];
+        // (So its body here is not thrown either: nothing is left over for its tick to add.)
+        if (old[0] == 0.0 && old[1] == 0.0 && old[2] == 0.0)
+            players_[row].thrown[0] = players_[row].thrown[1] = players_[row].thrown[2] = 0.0;
     }
 }
 

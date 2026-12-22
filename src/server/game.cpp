@@ -1227,6 +1227,7 @@ void Game::respawn(u32 pi) {
     mv.vitals = {};
     mv.body = {};
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
+    mv.chimed = 0, mv.chime = 0;
     mv.born = entity_tick_;
     mv.attr_update = false;
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
@@ -1276,6 +1277,8 @@ void Game::respawn(u32 pi) {
     const double x = place[0], y = place[1], z = place[2];
     ents_.x[pi] = x, ents_.y[pi] = y, ents_.z[pi] = z;
     ents_.vx[pi] = ents_.vy[pi] = ents_.vz[pi] = 0.0;
+    p.own = {};
+    put_down(pi);
     ents_.yaw[pi] = ents_.head_yaw[pi] = place_yaw;
     ents_.pitch[pi] = place_pitch;
     tracker_.created_with_velocity(pi);  // (a new ServerEntity: no velocity anybody was told)

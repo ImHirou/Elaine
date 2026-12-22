@@ -790,6 +790,11 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     ents_.flags[row] |= entity::flag::kMoved;
 
     if (row < players_.size()) {  // ServerGamePacketListenerImpl.teleport
+        const double* const known = players_[row].known;
+        if (moves)
+            put_down(row, moves[0], moves[1], moves[2]);
+        else
+            put_down(row, relatives & kRelDeltaX ? known[0] : 0.0, 0.0, relatives & kRelDeltaZ ? known[2] : 0.0);
         Player& p = players_[row];
         if (++p.teleport_id == 0x7FFFFFFF) p.teleport_id = 0;
         p.awaiting_teleport = true;
@@ -817,6 +822,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
             const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
             phys::World w = phys_world();
             if (!moves) phys::set_on_ground(w, info.width, info.height, motion_of(row), mv.body, true);
+            if (!moves && row < players_.size()) players_[row].own.on_ground = true;
         }
     }
     return true;
@@ -851,8 +857,8 @@ Arrival Game::exact_arrival(u32 pi, double x, double y, double z, u32 relatives,
     a.told_pitch = wrap_degrees(relatives & kRelXRot ? pitch - ents_.pitch[pi] : pitch);
     a.yaw = (relatives & kRelYRot ? ents_.yaw[pi] : 0.0f) + a.told_yaw;
     a.pitch = std::clamp((relatives & kRelXRot ? ents_.pitch[pi] : 0.0f) + a.told_pitch, -90.0f, 90.0f);
-    a.vx = relatives & kRelDeltaX ? ents_.vx[pi] : 0.0;
-    a.vz = relatives & kRelDeltaZ ? ents_.vz[pi] : 0.0;
+    a.vx = relatives & kRelDeltaX ? players_[pi].known[0] : 0.0;  // (PositionMoveRotation.of: getKnownMovement)
+    a.vz = relatives & kRelDeltaZ ? players_[pi].known[2] : 0.0;
     // ...then performTeleport takes the fall out of it and puts it on the ground, as Game::teleport does.
     a.vy = 0.0;
     a.on_ground = true;

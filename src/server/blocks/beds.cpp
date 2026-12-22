@@ -240,6 +240,7 @@ bool Game::start_sleeping(u32 pi, BlockPos head) {
 // ServerGamePacketListenerImpl.teleport(x, y, z, yRot, xRot) to where the player is: its client is
 // told its place and how it is turned, and what it says of either counts again once it has answered.
 void Game::resend_position(u32 pi) {
+    put_down(pi);
     Player& p = players_[pi];
     if (++p.teleport_id == 0x7FFFFFFF) p.teleport_id = 0;
     p.awaiting_teleport = true;

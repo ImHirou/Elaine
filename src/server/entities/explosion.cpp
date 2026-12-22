@@ -15,7 +15,8 @@
 // disagree on shows as a jump at the next position update.
 //
 // What is NOT here:
-//   * a player's own velocity is not kept, so its knock-back is the client's alone;
+//   * where a player goes when it is thrown is its client's to say (the velocity its body travels by on the server is
+//     thrown too: Game::throw_player);
 //   * blocks that give experience when blown up by a player's TNT give none (who lit a TNT is not kept);
 // (Its fire - Explosion.fire: a respawn anchor's - is server/blocks/fire.cpp's, explosion_fire.)
 #include <algorithm>
@@ -231,6 +232,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         // and nothing here is one: what grace an impulse had is over.
         players_[pi].impulse_grace = 0;
         if (kind.flying_unmoved && players_[pi].flying) h.power = 0.0;
+        throw_player(pi, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);  // pushFromExplosion
         // "if (!player.isSpectator() && (!player.isCreative() || !player.getAbilities().flying))"
         if (players_[pi].flying && players_[pi].mode == GameType::kCreative) continue;
         knock_[pi] = {true, {h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power}};

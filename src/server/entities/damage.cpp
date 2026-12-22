@@ -180,11 +180,13 @@ void Game::mark_hurt(u32 row) {
 // down, every tick anew. (Taken off again when it has been told: tick_player_health.)
 void Game::rest_velocity(u32 pi) {
     if (ents_.vx[pi] != 0.0 || ents_.vy[pi] != 0.0 || ents_.vz[pi] != 0.0) return;
+    double (&thrown)[3] = players_[pi].thrown;  // (none of what is told is in its own velocity yet - and this is no hit's)
+    thrown[0] = thrown[1] = thrown[2] = 0.0;
     if (!(ents_.flags[pi] & flag::kOnGround) || players_[pi].flying) return;
     // (Who sleeps does not travel - LivingEntity.startSleeping left it with no velocity - and who
     // rose in this tick has not travelled since.)
     if (sleeping(pi) || players_[pi].woke_tick == tick_) return;
-    ents_.vy[pi] = (0.0 - ents_.attrs.value(ents_.slot[pi], attr::kGravity)) * static_cast<double>(0.98f);
+    thrown[1] = ents_.vy[pi] = (0.0 - ents_.attrs.value(ents_.slot[pi], attr::kGravity)) * static_cast<double>(0.98f);
 }
 
 // LivingEntity.knockback(power, xd, zd): thrown away from (xd, zd), half of what it moved by
@@ -1252,10 +1254,13 @@ void Game::tick_player_health(u32 pi) {
     if (v.cooldown > 0) --v.cooldown;
     // LivingEntity.refreshDirtyAttributes: a health that is more than it may have now is cut to that.
     if (UNLIKELY(movers_[ents_.slot[pi]].attr_update)) refresh_attributes(pi);
-    // What a hit made of its velocity has been told (the tracker took the flags): it has none.
-    if (UNLIKELY(ents_.vx[pi] != 0.0 || ents_.vy[pi] != 0.0 || ents_.vz[pi] != 0.0) &&
-        !(ents_.flags[pi] & (flag::kSyncVelocity | flag::kNeedsSync)))
-        ents_.vx[pi] = ents_.vy[pi] = ents_.vz[pi] = 0.0;
+    // What hits have made of the velocity that its client is told, since its last tick, the body travels by here as well:
+    // vanilla has one Entity.deltaMovement for both. And what has been told (the tracker took the flags) is over: it has none.
+    if (UNLIKELY(ents_.vx[pi] != 0.0 || ents_.vy[pi] != 0.0 || ents_.vz[pi] != 0.0)) {
+        throw_player(pi, ents_.vx[pi] - p.thrown[0], ents_.vy[pi] - p.thrown[1], ents_.vz[pi] - p.thrown[2]);
+        if (!(ents_.flags[pi] & (flag::kSyncVelocity | flag::kNeedsSync))) ents_.vx[pi] = ents_.vy[pi] = ents_.vz[pi] = 0.0;
+        p.thrown[0] = ents_.vx[pi], p.thrown[1] = ents_.vy[pi], p.thrown[2] = ents_.vz[pi];
+    }
     // doTick -> LivingEntity.tick: its base tick, and what the blocks do to it. One that is dead and
     // out of the level has its counters alone.
     if (LIKELY(!(ents_.flags[pi] & flag::kGone)))
@@ -1324,8 +1329,9 @@ void Game::tick_food(u32 pi) {
 // around its head, its breath, the counters of its hits - and of aiStep what the blocks it stands
 // on and passed through do to it: magma, a cactus, berries, lava.
 //
-// Vanilla's aiStep also lets the body travel by itself, and puts it back afterwards (see
-// phys::player_tick). This server does not; what vanilla takes from that travel is done by rule:
+// Vanilla's aiStep also lets the body travel by itself, and puts it back afterwards. So does this server, for what is
+// heard of it (phys::OwnWay, phys::player_tick: a step may fall in it); what else vanilla takes from that travel is
+// done by rule:
 //  - the ground under it is where its client says it is (vanilla asks its own collision as well);
 //  - on something to climb its fall is over (LivingEntity.handleOnClimbable), in the air alone
 //    (travelInAir);
@@ -1355,10 +1361,18 @@ void Game::tick_player_body(u32 pi) {
     const bool spectator = p.spectator();
     body.no_physics = spectator;  // ServerPlayer.tick: "noPhysics = isSpectator()"
     const phys::Kind kind = player_kind(pi);
-    phys::Motion m = motion_of(pi);
+    phys::Motion m = player_motion(pi);
+    // What its travel asks of it: its effects, its boots, and whether it holds on to something (LivingEntity.onClimbable,
+    // of the block its feet are in - but for who flies or watches).
+    moving_effects(slot, body);
+    body.leather_boots = equipment(pi, item::equip::kFeet).item() == gen::item::kLeatherBoots;
+    const proto::BlockPos feet{floor_int(m.pos[0]), floor_int(m.pos[1]), floor_int(m.pos[2])};
+    const world::BlockState in = p.flying || spectator ? world::kAir : world_.block(feet.x, feet.y, feet.z);
+    body.climbs = UNLIKELY(in != world::kAir) && climbable(feet);
     {
         phys::World w = phys_world();
-        phys::player_tick(w, kind, m, body, p.legs, p.leg_count, p.known);
+        phys::player_tick(w, kind, m, body, p.own, p.legs, p.leg_count, p.known, ents_.pitch[pi]);
+        keep_velocity(pi, m);
     }
     p.leg_count = 0;
     // LivingEntity.aiStep: "if (hasEffect(SLOW_FALLING) || hasEffect(LEVITATION)) resetFallDistance()".
@@ -1367,25 +1381,19 @@ void Game::tick_player_body(u32 pi) {
         body.fall_distance = 0;
     if (p.flying) {
         body.fall_distance = 0;  // Player.aiStep: "if (abilities.flying) resetFallDistance()"
-    } else if (!spectator && !body.in_water && !(body.lava_height > 0)) {
-        // LivingEntity.onClimbable, as travelInAir asks: the block its feet are in.
-        const proto::BlockPos feet{floor_int(m.pos[0]), floor_int(m.pos[1]), floor_int(m.pos[2])};
-        const world::BlockState in = world_.block(feet.x, feet.y, feet.z);
-        if (UNLIKELY(in != world::kAir) && climbable(feet)) {
-            body.fall_distance = 0;
-            const auto is = [block = world::block_of(in)](u32 state) {  // FallLocation.blockToFallLocation
-                return block == world::block_of(static_cast<world::BlockState>(state));
-            };
-            namespace gb = gen::block;
-            p.climbed = is(gb::kLadder)                                         ? kFallLadder
-                        : is(gb::kVine)                                         ? kFallVines
-                        : is(gb::kWeepingVines) || is(gb::kWeepingVinesPlant)   ? kFallWeepingVines
-                        : is(gb::kTwistingVines) || is(gb::kTwistingVinesPlant) ? kFallTwistingVines
-                        : is(gb::kScaffolding)                                  ? kFallScaffolding
-                                                                                : kFallOtherClimbable;
-        }
+    } else if (UNLIKELY(body.climbs) && !body.in_water && !(body.lava_height > 0)) {  // (asked by travelInAir alone)
+        body.fall_distance = 0;
+        const auto is = [block = world::block_of(in)](u32 state) {  // FallLocation.blockToFallLocation
+            return block == world::block_of(static_cast<world::BlockState>(state));
+        };
+        namespace gb = gen::block;
+        p.climbed = is(gb::kLadder)                                         ? kFallLadder
+                    : is(gb::kVine)                                         ? kFallVines
+                    : is(gb::kWeepingVines) || is(gb::kWeepingVinesPlant)   ? kFallWeepingVines
+                    : is(gb::kTwistingVines) || is(gb::kTwistingVinesPlant) ? kFallTwistingVines
+                    : is(gb::kScaffolding)                                  ? kFallScaffolding
+                                                                            : kFallOtherClimbable;
     }
-    body.splashed = 0, body.splash_volume = 0;  // (a player's splash is its client's to make)
     // BlockBehaviour.entityInside of the blocks that do something about it (a plate, string) - once nothing here
     // holds on to the body any more: what a block does about it may make entities.
     const bool told = body.told != 0;
@@ -1394,6 +1402,7 @@ void Game::tick_player_body(u32 pi) {
     if (LIKELY(!burnt.any() && !body.hurts && !body.stepped && movers_[slot].vitals.at_rest() &&
                ents_.air(pi) == ents_.max_air(pi) && !dead_or_dying(pi) && !body.freezes && !body.melted &&
                ents_.frozen(pi) == 0 && !ents_.effects.any(slot))) {
+        if (UNLIKELY(body.heard)) play_step(pi, body);
         if (UNLIKELY(body.extinguished)) hiss(pi, body);
         if (UNLIKELY(told)) entities_told(slot);
         return;
