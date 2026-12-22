@@ -781,7 +781,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("ride @s dismount")                                  # it sits on nothing
     run(f"ride @s mount {name_b}")                           # a player carries nobody...
     run("ride @s mount @s")                                  # ...itself neither: that is asked first
-    for line in ("/ride @s ", "/ride @s m", "/ride @s mount @", "/ride @s dismount "):
+    # (Not of a selector: the node names no provider, and so a client makes those by itself and asks nobody - Commands, suggestionId. A vanilla
+    # server would answer; this one has none to give.)
+    for line in ("/ride @s ", "/ride @s m", "/ride @s dismount "):
         step(f"suggestions: {line!r}", lambda line=line: a.suggest(line))
     still = "NoAI:1b,NoGravity:1b,Silent:1b"
     for kind, z in (("pig", 3), ("chicken", 5), ("cow", 7)):
