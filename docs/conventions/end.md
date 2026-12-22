@@ -74,8 +74,7 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   That asks for chunks and goes on with the next loop (`GatewaySearch`, one a gateway), while who goes through waits as for any
   portal of its own dimension (`dimensions.md`, "By a portal"). When nobody waits for it any more it is given up (`place_locals`), and
   begins anew with whoever goes in next. It has nothing to do with a fight: an end of nothing has islands made.
-- **Left out**: `waitForLightBeforeSending`, by which vanilla holds back the chunks about a new way home until their light is known; the
-  game events of a crystal that is put down and of one that `/kill` ends; a calling crystal that has gone to another dimension, which
+- **Left out**: `waitForLightBeforeSending`, by which vanilla holds back the chunks about a new way home until their light is known; a calling crystal that has gone to another dimension, which
   vanilla finds there and counts on (`Level.getEntityInAnyDimension`) - here it is as good as destroyed when it was the last; the
   criterion `summoned_entity`; a fight where the end's generator is not (a void, an imported world).
 - **Compared by** `tools/vanilla/compare.py end_probe -k arrive|crystal|killed|respawn|gateway`: both servers in a world of one seed,

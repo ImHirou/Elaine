@@ -115,6 +115,7 @@ void Game::container_view_changed(const ContainerView& c) {
     for (u32 i = 0; i < c.count; ++i) {
         world_.mark_dirty(c.pos[i].x, c.pos[i].z);
         container_changed(c.pos[i]);
+        if (UNLIKELY(c.kind == block_kind::kShelf)) game_event(events::kBlockActivate, c.pos[i]);  // ShelfBlockEntity.setChanged
     }
 }
 

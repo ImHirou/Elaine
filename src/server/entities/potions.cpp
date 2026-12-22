@@ -7,7 +7,7 @@
 // How one flies, and who is in its way, is every thrown thing's (server/entities/projectiles.cpp); the cloud a lingering one
 // leaves is server/entities/clouds.cpp's. A potion reads its stack where it breaks: what the stack holds is what it does.
 //
-// What is NOT here: the smoke of a campfire that is put out (a client's, for its own player); game events; a potion an effect
+// What is NOT here: the smoke of a campfire that is put out (a client's, for its own player); a potion an effect
 // lies under another in (a stack keeps none: item/components.cpp).
 #include <algorithm>
 #include <cmath>
@@ -50,7 +50,7 @@ bool Game::on_fire(u32 row) const {
     const u32 type = ents_.type[row];
     if (UNLIKELY(type == entity_type::kBlaze)) return ents_.monster(row, entity::cold::kCharged);
     if (UNLIKELY(type == entity_type::kStrider || type == entity_type::kMagmaCube)) return false;
-    return fire_of(row) > 0 && !gen::physics::kEntity[type].fire_immune;
+    return fire_of(row) > 0 && !gen::physics::kEntity[type].fire_immune && !heart_bound(row);
 }
 
 // Entity.extinguishFire: "if (isOnFire()) playEntityOnFireExtinguishedSound(); clearFire()" - what of its fire there was to
@@ -72,12 +72,12 @@ void Game::extinguish(u32 row) {
 }
 
 // AbstractThrownPotion.douseFire: a fire is out - broken, and drops nothing -, a candle and a campfire that burn are put out.
-void Game::douse_fire(BlockPos pos) {
+void Game::douse_fire(u32 slot, BlockPos pos) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     const world::BlockInfo& info = world::block_info_of(state);
     switch (info.kind) {
         case block_kind::kFire:  // BlockTags.FIRE
-        case block_kind::kSoulFire: break_block(pos, false); break;
+        case block_kind::kSoulFire: break_block(pos, false, kUpdateLimit, ents_.by_slot(slot)); break;
         case block_kind::kCandle:
         case block_kind::kCandleCake:
             candle_blown(state, pos);
@@ -85,6 +85,7 @@ void Game::douse_fire(BlockPos pos) {
         case block_kind::kCampfire:
             if ((state - info.first_state) / props::campfire::kLitStride % 2 != 0) break;  // CampfireBlock.isLitCampfire
             level_event(kLevelEventExtinguishFire, pos, 0);
+            game_event(events::kBlockChange, pos, shot_owner(slot));  // "CampfireBlock.douse(getOwner(), ..)"
             set_block(pos, static_cast<BlockState>(state + props::campfire::kLitStride));
             break;
         default: break;
@@ -220,12 +221,14 @@ void Game::potion_hit(u32 slot, entity::Handle victim, const double at[3], const
     if (block && (potion.tags & fx::kPotionDousesFire)) {
         const BlockPos beside{block->x + world::kStepX[block->face], block->y + world::kStepY[block->face],
                               block->z + world::kStepZ[block->face]};
-        douse_fire(beside);
-        douse_fire({block->x, block->y, block->z});  // "blockEffectPos.relative(hitDirection.getOpposite())"
+        douse_fire(slot, beside);
+        douse_fire(slot, {block->x, block->y, block->z});  // "blockEffectPos.relative(hitDirection.getOpposite())"
         // Direction.Plane.HORIZONTAL: north, east, south, west
         for (const u32 to : {u32{world::kNorth}, u32{world::kEast}, u32{world::kSouth}, u32{world::kWest}})
-            douse_fire({beside.x + world::kStepX[to], beside.y, beside.z + world::kStepZ[to]});
+            douse_fire(slot, {beside.x + world::kStepX[to], beside.y, beside.z + world::kStepZ[to]});
     }
+    // (Projectile.onHit, of a block: behind onHitBlock. Of one that hit somebody it is posted already: shot_hit_entity.)
+    if (block) shot_landed_in(slot, {block->x, block->y, block->z});
     potion_reaches(slot, potion);
     if (!is_shot(slot)) return;
     if (potion.has_effects) {

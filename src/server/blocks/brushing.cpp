@@ -15,7 +15,7 @@
 //   * the dust (BrushItem.spawnDustParticles): Level.addParticle is the client's, which makes its own;
 //   * the world border in the brush's way (clipIncludingBorder), a spectator in it (it is looked through);
 //   * `hit_direction` of a tag that is loaded: a side is the first stroke's;
-//   * the advancement trigger (GENERATE_LOOT), game events.
+//   * the advancement trigger (GENERATE_LOOT).
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"

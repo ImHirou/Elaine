@@ -59,6 +59,8 @@ PORTED_ENTITY_HOOKS = {
     ("entityInside", "BigDripleafBlock"): "kInsideTold",   # what stands on the leaf tilts it (Game::entity_inside)
     ("entityInside", "LilyPadBlock"): None,            # a boat breaks it - and there are no boats
     ("stepOn", "RedStoneOreBlock"): "kStepTold",       # it lights up (Body::stepped)
+    ("stepOn", "SculkSensorBlock"): "kStepTold",       # it hears it (Body::stepped)
+    ("stepOn", "SculkShriekerBlock"): "kStepTold",
     ("entityInside", "CropBlock"): None,               # a ravager breaks it - and no mob walks here: not done
     ("entityInside", "ButtonBlock"): "kInsideTold",    # an arrow presses a wooden one (ButtonBlock.checkPressed)
     ("entityInside", "BasePressurePlateBlock"): "kInsideTold",   # the block is told what is in it (Body::told)
@@ -90,8 +92,8 @@ FALL_ON = {"HayBlock": "kFallHay", "HoneyBlock": "kFallHoney", "SlimeBlock": "kF
            "FarmlandBlock": "kFallFarmland",    # (trampled first, by what is large enough: Game::trample - then Block's)
            "TurtleEggBlock": "kFallTurtleEgg"}  # (an egg may break under what is no zombie: Game::fall_on - then Block's)
 #   Block.stepOn: of what an entity's health or speed is concerned by
-STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor", "RedStoneOreBlock": "kStepTold", "TurtleEggBlock": "kStepTold"}
-STEP_ON_NOTHING = {"SculkSensorBlock", "SculkShriekerBlock"}   # (they light up, hear)
+STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor", "RedStoneOreBlock": "kStepTold", "TurtleEggBlock": "kStepTold",
+           "SculkSensorBlock": "kStepTold", "SculkShriekerBlock": "kStepTold"}
 #   BlockBehaviour.entityInside
 HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow",
                 "BubbleColumnBlock": "kInsideBubblesUp",
@@ -105,6 +107,7 @@ HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideB
 TOLD_INSIDE = {"NetherPortalBlock": "kInsideTold", "EndPortalBlock": "kInsideTold", "EndGatewayBlock": "kInsideTold"}
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
 CONSTANT_COLLISION_SHAPE = {"LecternBlock",           # (its foot and its post, whichever way it faces)
+                            "SculkShriekerBlock",     # (its lower half: "SHAPE_COLLISION")
                             "SoulSandBlock", "MudBlock", "GrindstoneBlock",  # (the shape of its state)
                             "HoneyBlock", "CrossCollisionBlock", "WallBlock",
                             "SkullBlock",              # (a piglin's head is wider: by its type, a field of the block)
@@ -152,8 +155,8 @@ MATERIAL_FLAGS = [
                               "(Entity.getBlockSpeedFactor)"),
     ("kHotFloor", 0x80, "MagmaBlock.stepOn: what lives and stands on it, not carefully, is burnt"),
     ("kAskedShape", 0x200, "ScaffoldingBlock.getCollisionShape: the shape the table has is what it is to who is above it"),
-    ("kStepTold", 0x100, "RedStoneOreBlock / TurtleEggBlock.stepOn: the block is told what walks on it, not carefully "
-                         "(Body::stepped)"),
+    ("kStepTold", 0x100, "RedStoneOreBlock / TurtleEggBlock / SculkSensorBlock / SculkShriekerBlock.stepOn: the block is told "
+                         "what stands on it (Body::stepped) - of who does so carefully too, which the first two do not mind"),
     ("kBounceTold", 0x400, "ShelfMushroomBlock.bounceOn: what lives and comes down on it is heard to bounce"),
     ("kMovingShape", 0x800, "MovingPistonBlock, ShulkerBoxBlock: its collision shape is its block entity's, which the "
                             "dimension knows while it is not the table's (Dimension::moving_shape)"),
@@ -458,7 +461,7 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         if "stepOn" in gb["hooks"]:
             if gb["hooks"]["stepOn"] in STEP_ON:
                 f |= flag[STEP_ON[gb["hooks"]["stepOn"]]]
-            elif gb["hooks"]["stepOn"] not in STEP_ON_NOTHING:
+            else:
                 die(f"{name}: {gb['hooks']['stepOn']}.stepOn - read it, then gen_physics.STEP_ON")
         if "getFallDistanceReduction" in gb["hooks"]:
             die(f"{name}: {gb['hooks']['getFallDistanceReduction']}.getFallDistanceReduction computes: gen_physics takes the setting")

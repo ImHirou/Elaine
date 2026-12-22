@@ -23,7 +23,6 @@
 // What is NOT here:
 //   * the game rule spread_vines: vines spread;
 //   * a chorus flower that an arrow breaks (onProjectileHit), and the plant a feature makes (generatePlant);
-//   * game events.
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 
@@ -334,8 +333,10 @@ void Game::tick_grower(BlockState state, BlockPos pos) {
             break;
         }
         case block_kind::kBerryBush:  // SweetBerryBushBlock.randomTick
-            if (state - info.first_state < 3 && random_int(5) == 0 && raw_brightness(above, 0) >= 9)
+            if (state - info.first_state < 3 && random_int(5) == 0 && raw_brightness(above, 0) >= 9) {
                 set_block(pos, static_cast<BlockState>(state + 1), kUpdateClients);
+                game_event(events::kBlockChange, pos, kNone, static_cast<BlockState>(state + 1));
+            }
             break;
         case block_kind::kCocoa:  // CocoaBlock.randomTick
             if (random_int(5) == 0 && (state - info.first_state) / props::cocoa::kAgeStride < 2)
@@ -696,7 +697,7 @@ void Game::tick_chorus_flower(BlockState state, BlockPos pos) {
 
 // useItemOn / useWithoutItem of a berry bush and of cave vines: a hand picks the berries (the block's interact
 // loot table, popped out of it), which is heard; the bush is at its second stage again, the vine bare.
-Game::Used Game::use_grower(u32, BlockPos pos, BlockState state, const ItemStack& held, u32 hand) {
+Game::Used Game::use_grower(u32 pi, BlockPos pos, BlockState state, const ItemStack& held, u32 hand) {
     const BlockInfo& info = world::block_info_of(state);
     u32 table = 0, sound = 0;
     BlockState picked = state;
@@ -721,6 +722,7 @@ Game::Used Game::use_grower(u32, BlockPos pos, BlockState state, const ItemStack
     // "0.8F + random.nextFloat() * 0.4F", and of the vines Mth.randomBetween(random, 0.8F, 1.2F): the same float.
     play_sound(sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, low + random_float() * span);
     set_block(pos, picked, kUpdateClients);
+    game_event(events::kBlockChange, pos, pi, picked);
     return Used::kSuccess;
 }
 

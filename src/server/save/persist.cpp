@@ -196,6 +196,7 @@ void Game::free_block_entity(u32 kind, u32 data) {
         if (kind == block_kind::kTrialSpawner) trial_spawner_freed(data);
         if (kind == block_kind::kEndGateway) gateway_freed(data);
         if (kind == block_kind::kCreakingHeart) heart_freed(data);
+        if (ear_kind(kind)) ear_freed(data, kind);
         if (kind == block_kind::kPotentSulfur)  // (tick_geysers takes the entry out)
             for (u32& entry : geysers_)
                 if (entry == data) entry = kNone;
@@ -273,9 +274,10 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
             kept(gadgets_[be.data].keep);
             write_sculk_cursors(gadgets_[be.data], out);
         } else if (kind == block_kind::kBeehive || kind == block_kind::kCommandBlock || kind == block_kind::kSpawner ||
-                   kind == block_kind::kEndGateway || kind == block_kind::kTrialSpawner || kind == block_kind::kCreakingHeart) {
+                   kind == block_kind::kEndGateway || kind == block_kind::kTrialSpawner || kind == block_kind::kCreakingHeart ||
+                   ear_kind(kind)) {
             // (as they are now: a hive's bees count their ticks in it, a command block runs every tick, a spawner waits,
-            // a gateway grows older, a trial goes on)
+            // a gateway grows older, a trial goes on, a vibration is on its way)
             out.commit(put_be32(out.reserve(4), 0));
             if (kind == block_kind::kBeehive)
                 hive_record(be.data, record_scratch_);
@@ -287,6 +289,8 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
                 gateway_record(be.data, record_scratch_);
             else if (kind == block_kind::kCreakingHeart)
                 heart_record(be.data, record_scratch_);
+            else if (ear_kind(kind))
+                ear_record(be.data, kind == block_kind::kSculkShrieker, record_scratch_);
             else
                 command_block_record(be.data, record_scratch_);
             put_counted(out, {record_scratch_.data, record_scratch_.len});
@@ -421,7 +425,11 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             }
             // What an import could not make ours on a worker (a chest with a name, a stack with
             // components) is made ours here, where the item codecs may be used - if it can be.
-            if (r.ok && fits && !adopt_kept_block_entity(pos, state, type, tag))
+            // (A sculk sensor or a shrieker without a tag is one of before they were this server's, as generation or a
+            // catalyst made it: it hears from now on.)
+            if (r.ok && fits && tag.empty() && ear_kind(kind))
+                world_.add_block_entity(pos.x, pos.y, pos.z, type, new_gadget(pos));
+            else if (r.ok && fits && !adopt_kept_block_entity(pos, state, type, tag))
                 world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
         } else if (record == kChest || record == kMachine || record == kNumbered) {
             Chest chest;
@@ -524,7 +532,8 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             if (!r.ok || !fits || !gadget_kind(kind)) continue;
             const u32 data = new_gadget(pos);
             if (kind == block_kind::kBeehive || kind == block_kind::kCommandBlock || kind == block_kind::kSpawner ||
-                kind == block_kind::kEndGateway || kind == block_kind::kTrialSpawner || kind == block_kind::kCreakingHeart) {
+                kind == block_kind::kEndGateway || kind == block_kind::kTrialSpawner || kind == block_kind::kCreakingHeart ||
+                ear_kind(kind)) {
                 // its state into its entry (nothing scheduled: it is no part of the world yet), its components kept
                 nbt::Doc doc;
                 if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) {
@@ -540,6 +549,8 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                         read_gateway_tag(doc.root(), *g);
                     if (CreakingHeart* h = kind == block_kind::kCreakingHeart ? heart_of(data) : nullptr)
                         read_heart_tag(doc.root(), *h);
+                    if (Ear* ear = ear_kind(kind) ? ear_of(data) : nullptr)
+                        read_ear_tag(doc.root(), kind == block_kind::kSculkShrieker, *ear);
                     if (const nbt::Tag components = doc.root().get("components"); components.type == nbt::kCompound) {
                         base::ByteBuf kept_components;
                         nbt::Writer w(kept_components);
@@ -707,7 +718,8 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         told.clear();
         const bool living = entity_type::kInfo[type].living;
         if (living || ents_.cold(row) || is_cloud(slot) || is_item_spawner(slot) || fire_of(row) != 0 ||
-            type == entity_type::kEndCrystal || (shot && shot_tells(slot))) {
+            type == entity_type::kEndCrystal || (shot && shot_tells(slot)) ||
+            (is_item && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
             const usize nothing = told.len;

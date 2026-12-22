@@ -231,6 +231,7 @@ bool Behaviors::lay_spawn_trigger(T& t, const Row&, void*) {
         if (!world::holds_water_source(beside) || !world::is_air(t.env.blocks.block(over.x, over.y, over.z))) continue;
         g.set_block(over, static_cast<world::BlockState>(gen::block::kFrogspawn));  // setBlockAndUpdate
         if (UNLIKELY((t.row = g.ents_.by_slot(t.slot)) == entity::kNone)) return true;
+        g.game_event(events::kBlockPlace, over, t.row, static_cast<world::BlockState>(gen::block::kFrogspawn));
         g.entity_sound(t.slot, gen::sound::kEntityFrogLaySpawn, cb::Sound::kSourceBlocks, 1.0f, 1.0f);
         ai::erase_memory(*t.brain, *t.def, mobs::kMemoryIsPregnant);
         return true;

@@ -29,7 +29,7 @@ Game::Used Game::use_ender_chest(u32 pi, BlockPos pos, u32 hand) {
     if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
     // "container.setActiveChest(enderChest)", then openMenu: new ChestMenu -> PlayerEnderChestContainer.startOpen ->
     // EnderChestBlockEntity.startOpen comes before the screen opens.
-    chest_opened(chest);
+    chest_opened(chest, pi);
     p.open_counted = true;
     open_menu(pi, Menu::Kind::kChest, gen::menu::kGeneric9x3, title_ender_chest_, 3);
     p.open_pos = pos;

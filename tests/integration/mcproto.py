@@ -144,6 +144,7 @@ ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:
 DAMAGE_TYPE = {name: i for i, name in enumerate(load_registry("damage_type"))}   # DAMAGE_TYPE["minecraft:fall"]: its id on the wire
 STEP = _constants("steps.hpp", "sound")                 # what a step or a stroke in water sounds like: STEP["kEntityCowStep"], STEP["kBlockGrassStep"]
 STEP_SOUNDS = set(STEP.values())
+GAME_EVENT = _constants("static_ids.hpp", "game_event")   # minecraft:game_event ids: GAME_EVENT["kBlockPlace"]
 DEBUG_SUBSCRIPTION = _constants("static_ids.hpp", "debug_subscription")   # minecraft:debug_subscription ids: ["kEntityPaths"]
 PATH_TYPE = _constants("mobs.hpp", "proto::gen::path")    # PathType ids: PATH_TYPE["kWalkable"] (kTypeCount is among them)
 
@@ -576,6 +577,8 @@ class Client:
         self.particle_blocks: list[int] = []   # of each BLOCK particle among them: the state
         self.particle_trails: list[tuple] = []   # of each TRAIL: (from, to, its colour, the ticks it takes, overrideLimiter, alwaysShow)
         self.particle_crumbs: list[int] = []   # of each BLOCK_CRUMBLE: the state
+        self.vibrations: list[tuple] = []      # of each VIBRATION particle: (from where, the block it goes to, in how many ticks)
+        self.game_events: list[tuple] = []     # (event id, place) of each debug/event of game_events (read_debug_event)
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
         # very slots 9..44 of self.slots, as in the client, where both menus show one Inventory.
@@ -1459,7 +1462,7 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
-                "block_destruction", "test_instance_block_status"}
+                "block_destruction", "test_instance_block_status", "debug/event"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
 # ItemCombinerMenu.
@@ -1772,6 +1775,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         e["block_particles"] = [(r.varint(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
         e["play_sound"] = r.bool()
         self.explosions.append(e)
+    elif name == "debug/event":
+        self.game_events.append(read_debug_event(r))
     elif name == "animate":   # ClientboundAnimatePacket: writeVarInt(id), writeByte(action)
         self.animations.append((r.varint(), r.u8()))
         r.done()
@@ -1791,11 +1796,14 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
             self.particle_crumbs.append(r.varint())
         if particle == PARTICLE["kTrail"]:
             trail = ((r.f64(), r.f64(), r.f64()), r.i32(), r.varint())
+        way = read_vibration(r) if particle == PARTICLE["kVibration"] else None
         shown = (r.bool(), r.bool())
         self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
                                (r.f32(), r.f32(), r.f32()), r.varint()))
         if trail:
             self.particle_trails.append((self.particles[-1][1], *trail, *shown))
+        if way:
+            self.vibrations.append((self.particles[-1][1], *way))
         assert r.varint() < 3, "a RandomizationType there is none of"
         r.done()
     elif name == "sound":
@@ -2355,6 +2363,22 @@ def debug_subscription_request(*names: str) -> bytes:
     from now on - a count (at most 32) and their registry ids. A server tells them to an operator only
     (ServerDebugSubscribers.hasRequiredPermissions), asked again with every use."""
     return varint(len(names)) + b"".join(varint(DEBUG_SUBSCRIPTION[n]) for n in names)
+
+
+def read_debug_event(r: Reader) -> tuple:
+    """ClientboundDebugEventPacket: a DebugSubscription.Event - the subscription's id, then its value; of `game_events` alone
+    here, a DebugGameEventInfo: the event's id in minecraft:game_event, and where it was as three doubles."""
+    assert r.varint() == DEBUG_SUBSCRIPTION["kGameEvents"], "a debug event of another subscription"
+    said = (r.varint(), (r.f64(), r.f64(), r.f64()))
+    r.done()
+    return said
+
+
+def read_vibration(r: Reader) -> tuple:
+    """VibrationParticleOption.STREAM_CODEC, behind a particle's id: a PositionSource - its type in
+    minecraft:position_source_type, 0 for `block`, and that block - and in how many ticks it is there."""
+    assert r.varint() == 0, "a vibration on its way to no block"
+    return unpack_block_pos(r.u64()), r.varint()
 
 
 def _debug_node(r: Reader) -> dict:

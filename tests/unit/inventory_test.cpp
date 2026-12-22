@@ -245,7 +245,9 @@ TEST(MenuClick, ArmourSlotsTakeWhatBelongsThereOneAtATime) {
     EXPECT_TRUE(f.left(5));
     EXPECT_EQ(f.at(5), is(it::kDiamondHelmet, 1));
     EXPECT_EQ(f.cursor(), kNothing);
-    ASSERT_EQ(f.fx.size(), 1u);  // LivingEntity.onEquipItem: the sound of it going on
+    ASSERT_EQ(f.fx.size(), 2u);  // LivingEntity.onEquipItem: the sound of it going on, and the game event
+    EXPECT_EQ(f.fx[1].kind, Effect::kEquipped);
+    EXPECT_EQ(f.fx[1].value, 1);
     EXPECT_EQ(f.fx[0].kind, Effect::kEquipSound);
     EXPECT_EQ(f.fx[0].value, world::item_info(it::kDiamondHelmet).equip_sound);
     EXPECT_NE(f.fx[0].value, 0);
@@ -257,7 +259,7 @@ TEST(MenuClick, ArmourSlotsTakeWhatBelongsThereOneAtATime) {
     EXPECT_TRUE(f.left(5));
     EXPECT_EQ(f.at(5), is(it::kCarvedPumpkin, 1));
     EXPECT_EQ(f.cursor(), is(it::kCarvedPumpkin, 4));
-    EXPECT_EQ(f.fx.size(), 1u);
+    EXPECT_EQ(f.fx.size(), 2u);
     f.m.at(5) = ItemStack(it::kDiamondHelmet, 1);
     EXPECT_TRUE(f.left(5));
     EXPECT_EQ(f.at(5), is(it::kDiamondHelmet, 1));
@@ -268,14 +270,17 @@ TEST(MenuClick, ArmourSlotsTakeWhatBelongsThereOneAtATime) {
     EXPECT_TRUE(f.left(5));
     EXPECT_EQ(f.at(5), is(it::kCarvedPumpkin, 1));
     EXPECT_EQ(f.cursor(), is(it::kDiamondHelmet, 1));
-    EXPECT_EQ(f.fx.size(), 1u);
-    // Taking it off makes no sound.
+    EXPECT_EQ(f.fx.size(), 2u);
+    // Taking it off makes no sound, and is told of (GameEvent.UNEQUIP).
     f.fx.clear();
     f.m.carried = {};
     EXPECT_TRUE(f.left(5));
     EXPECT_EQ(f.cursor(), is(it::kCarvedPumpkin, 1));
-    EXPECT_TRUE(f.fx.empty());
-    // The shield slot takes anything; a shield going in sounds.
+    ASSERT_EQ(f.fx.size(), 1u);
+    EXPECT_EQ(f.fx[0].kind, Effect::kEquipped);
+    EXPECT_EQ(f.fx[0].value, 0);
+    f.fx.clear();
+    // The shield slot takes anything; a shield going in sounds, and is no armour (Player.doesEmitEquipEvent).
     f.m.carried = stone(3);
     EXPECT_TRUE(f.left(ms::kOffhand));
     EXPECT_EQ(f.at(ms::kOffhand), is(it::kStone, 3));
@@ -332,15 +337,20 @@ TEST(MenuClick, QuickMoveWearsArmourAndShields) {
     EXPECT_EQ(f.at(8), is(it::kLeatherBoots, 1));
     EXPECT_TRUE(f.shift(12));
     EXPECT_EQ(f.at(ms::kOffhand), is(it::kShield, 1));
-    EXPECT_EQ(f.fx.size(), 3u);  // three things went on
-    for (const Effect& e : f.fx) EXPECT_EQ(e.kind, Effect::kEquipSound);
+    const auto count = [&](Effect::Kind kind) {
+        return std::count_if(f.fx.begin(), f.fx.end(), [&](const Effect& e) { return e.kind == kind; });
+    };
+    EXPECT_EQ(f.fx.size(), 5u);  // three things went on, two of them armour
+    EXPECT_EQ(count(Effect::kEquipSound), 3);
+    EXPECT_EQ(count(Effect::kEquipped), 2);
     EXPECT_TRUE(f.shift(13));  // a chestplate is on already: this one goes to the hotbar
     EXPECT_EQ(f.at(36), is(it::kIronChestplate, 1));
-    EXPECT_EQ(f.fx.size(), 3u);
+    EXPECT_EQ(f.fx.size(), 5u);
     EXPECT_TRUE(f.shift(6));  // off the body: the first free slot from 9 up
     EXPECT_EQ(f.at(6), kNothing);
     EXPECT_EQ(f.at(9), is(it::kIronChestplate, 1));
-    EXPECT_EQ(f.fx.size(), 3u);
+    EXPECT_EQ(f.fx.size(), 6u);
+    EXPECT_EQ(f.fx.back().kind, Effect::kEquipped);
     // Horse armour has an equipment slot too, but none a player has: it moves like a rock.
     f.m.at(20) = ItemStack(it::kDiamondHorseArmor, 1);
     EXPECT_TRUE(f.shift(20));
@@ -548,9 +558,11 @@ TEST(Menu, CreativeSlotAndClose) {
     f.m.set_creative(36, stone(64), cx);
     f.m.set_creative(5, stone(1), cx);  // the creative inventory may put anything anywhere
     EXPECT_EQ(f.at(5), is(it::kStone, 1));
-    EXPECT_TRUE(f.fx.empty());
+    ASSERT_EQ(f.fx.size(), 1u);  // (no sound: a stone on a head is UNEQUIP)
+    EXPECT_EQ(f.fx[0].kind, Effect::kEquipped);
+    EXPECT_EQ(f.fx[0].value, 0);
     f.m.set_creative(6, ItemStack(it::kElytra, 1), cx);
-    EXPECT_EQ(f.fx.size(), 1u);
+    EXPECT_EQ(f.fx.size(), 3u);
     f.fx.clear();
     f.m.set_creative(1, dirt(4), cx);
     f.m.set_creative(4, stone(10), cx);

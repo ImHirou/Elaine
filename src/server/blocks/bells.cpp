@@ -98,7 +98,7 @@ BlockState Game::bell_update(BlockState state, const BlockInfo& info, BlockPos p
 
 // BellBlock.attemptToRing and BellBlockEntity.onHit: it swings for the side it was struck on (`dir`; its facing
 // where nobody struck it) - a block event - and is heard. False where it has no block entity of its own.
-bool Game::ring_bell(BlockPos pos, u32 dir) {
+bool Game::ring_bell(BlockPos pos, u32 dir, u32 by) {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return false;
     if (dir == kNone) {
@@ -107,6 +107,7 @@ bool Game::ring_bell(BlockPos pos, u32 dir) {
     }
     block_event(pos.x, pos.y, pos.z, kEventRing, static_cast<u8>(dir));  // (Direction.get3DDataValue is its ordinal)
     play_sound(gen::sound::kBlockBellUse, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 2.0f, 1.0f);
+    game_event(events::kBlockChange, pos, by);
     return true;
 }
 
@@ -124,17 +125,17 @@ bool Game::bell_struck(BlockState state, u32 face, double y) const {
 }
 
 // BellBlock.useWithoutItem -> onHit: a click on the side of it, where it hangs free, rings it.
-Game::Used Game::use_bell(BlockPos pos, BlockState state, u32 hand) {
+Game::Used Game::use_bell(u32 pi, BlockPos pos, BlockState state, u32 hand) {
     if (hand != cb::SwingAnimation::kMainHand || !using_) return Used::kPass;
     const u32 face = using_->direction;
     if (!bell_struck(state, face, static_cast<double>(using_->cursor_y))) return Used::kPass;
-    ring_bell(pos, face);
+    ring_bell(pos, face, pi);
     return Used::kSuccess;
 }
 
 // BellBlock.onProjectileHit -> onHit: what flies into the side of it rings it.
-void Game::bell_shot(BlockState state, BlockPos pos, u32 face, double y) {
-    if (bell_struck(state, face, y)) ring_bell(pos, face);
+void Game::bell_shot(BlockState state, BlockPos pos, u32 face, double y, u32 by) {
+    if (bell_struck(state, face, y)) ring_bell(pos, face, by);
 }
 
 // BellBlock.neighborChanged: a signal that comes rings it; it is `powered` while the signal lasts.

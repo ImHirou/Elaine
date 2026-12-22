@@ -521,6 +521,7 @@ bool Game::creeper_tick(u32 slot, u32 row, ai::Mind& m) {
         if (!(cold_now && (cold_now->bits & cold::kSilent)))
             play_sound(gen::sound::kEntityCreeperPrimed, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
                        ents_.z[row], 1.0f, 0.5f);
+        game_event_of(events::kPrimeFuse, row);
     }
     c.swell = std::max(java_add(c.swell, dir), 0);
     if (c.swell < c.max_swell) return true;
@@ -662,10 +663,17 @@ void Game::mob_start_using(u32 row, ai::Mind& m, u32 hand) {
     o.using_hand = static_cast<u8>(hand);
     o.use_since = tick_count(row);
     ents_.set_living_flags(row, static_cast<u8>(1 | (hand == 1 ? 2 : 0)));
+    use_vibration(row, equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), events::kItemInteractStart);
 }
 
 // LivingEntity.stopUsingItem
-void Game::mob_stop_using(u32 row, ai::Mind&) { ents_.set_living_flags(row, static_cast<u8>(ents_.living_flags[row] & ~1)); }
+void Game::mob_stop_using(u32 row, ai::Mind& m) {
+    const bool was = ents_.living_flags[row] & 1;
+    ents_.set_living_flags(row, static_cast<u8>(ents_.living_flags[row] & ~1));
+    if (!was) return;
+    const u32 hand = own<SkeletonOwn>(m, mobs::kClassAbstractSkeleton).using_hand;
+    use_vibration(row, equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), events::kItemInteractFinish);
+}
 
 // AbstractSkeleton.performRangedAttack(target, power): an arrow - Monster.getProjectile: the arrows it holds in
 // its other hand, else a plain one - made at its eyes as ProjectileUtil.getMobArrow makes it (as hard as the

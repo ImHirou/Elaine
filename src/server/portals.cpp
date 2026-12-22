@@ -726,7 +726,7 @@ void Game::show_end_credits(u32 pi) {
     // "level().removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION)": as one that leaves for another
     // dimension is taken out - what its menus held is put back, whoever saw it is told that it is gone.
     if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, true);
-    stop_using(pi);
+    stop_using(pi, true);  // (nobody hears it: showEndCredits says nothing of what it used, and who comes back is another)
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
     forget_near();

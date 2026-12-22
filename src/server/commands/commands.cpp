@@ -2767,6 +2767,8 @@ struct Game::Commands {
         // Is a player put back that says it is further than it can have got (Game::moved_too_quickly)?
         {"player_movement_check", &Game::player_movement_check_, Setting::kPlayerMovementCheck},
         {"elytra_movement_check", &Game::elytra_movement_check_, Setting::kElytraMovementCheck},
+        // Does a sculk shrieker that can summon warn anybody, and bring a warden (SculkShriekerBlockEntity.canRespond)?
+        {"spawn_wardens", &Game::spawn_wardens_, Setting::kSpawnWardens},
     };
     static constexpr IntRule kIntRules[] = {
         {"max_command_sequence_length", &Game::max_command_sequence_length_, Setting::kMaxCommandSequenceLength}};

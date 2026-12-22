@@ -919,6 +919,19 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
             if (changed) world_.mark_dirty(pos.x, pos.z);
             return Loaded::kOk;
         }
+        if (ear_kind(kind)) {  // SculkSensorBlockEntity / SculkShriekerBlockEntity.loadAdditional (server/vibrations.cpp)
+            base::ByteBuf was, now;
+            save_block_entity(pos.x, pos.y, pos.z, was);
+            if (Ear* ear = ear_of(ref->data)) read_ear_tag(tag, kind == gen::block_kind::kSculkShrieker, *ear);
+            if (with_components) {
+                drop_kept(gadgets_[ref->data].keep);
+                gadgets_[ref->data].keep = keep_tag({rest.data, rest.len});
+            }
+            save_block_entity(pos.x, pos.y, pos.z, now);
+            changed = was.len != now.len || std::memcmp(was.data, now.data, was.len) != 0;
+            if (changed) world_.mark_dirty(pos.x, pos.z);
+            return Loaded::kOk;
+        }
         Gadget& g = gadgets_[ref->data];
         const i32 before = g.value;
         if (kind == gen::block_kind::kComparator) g.value = int_or(tag, "OutputSignal", 0);
@@ -1124,6 +1137,8 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
             gadgets_[data].value = countdown.int_value();
         gadgets_[data].keep = keep_tag({rest.data, rest.len});
         if (info.kind == gen::block_kind::kSculkCatalyst) load_sculk_cursors(data, doc.root().get("cursors"));
+        if (Ear* ear = ear_kind(info.kind) ? ear_of(data) : nullptr)  // one of an ancient city, of a vanilla world
+            read_ear_tag(doc.root(), info.kind == gen::block_kind::kSculkShrieker, *ear);
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
         if (shown_gadget(info.kind)) show_decor(pos);
         world_.mark_dirty(pos.x, pos.z);
@@ -1276,6 +1291,8 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
         }
         if (const Vault* v = kind == gen::block_kind::kVault ? vault_of(ref->data) : nullptr) write_vault(*v, w, false);
         if (kind == gen::block_kind::kSculkCatalyst) save_sculk_cursors(g, w);  // SculkCatalystBlockEntity.saveAdditional
+        if (const Ear* ear = ear_kind(kind) ? ear_of(ref->data) : nullptr)      // SculkSensor-, SculkShriekerBlockEntity's
+            write_ear(*ear, kind == gen::block_kind::kSculkShrieker, w);
         if (decor_kind(kind)) write_decor_entries(kind, g.keep, w);  // SkullBlockEntity / BannerBlockEntity.saveAdditional
         nbt::Doc doc;
         if (kind == gen::block_kind::kBrushable) {  // BrushableBlockEntity.saveAdditional: its table, or else its stack
@@ -1602,6 +1619,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_short("Health", item_health_[k]);
         w.put_short("Age", static_cast<i16>(age));
         w.put_short("PickupDelay", static_cast<i16>(delay));
+        if (!(item_thrower_[k] == Uuid{})) put_uuid(w, "Thrower", item_thrower_[k]);
         if (c.has_taker) put_uuid(w, "Owner", c.taker);
         if (!ents_.item[row].empty()) stack("Item", ents_.item[row]);
     } else if (is_falling) {  // ---- FallingBlockEntity
@@ -1711,6 +1729,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_byte("mayBuild", ab.may_build);
         w.put_float("flySpeed", 0.05f);
         w.put_float("walkSpeed", 0.1f);
+        w.end_compound();
+        w.begin_compound("warden_spawn_tracker");  // WardenSpawnTracker.CODEC
+        w.put_int("ticks_since_last_warning", p.warnings.since);
+        w.put_int("warning_level", p.warnings.level);
+        w.put_int("cooldown_ticks", p.warnings.cooldown);
         w.end_compound();
         // ServerPlayer.storeGameTypes
         w.put_int("playerGameType", static_cast<i32>(p.mode));

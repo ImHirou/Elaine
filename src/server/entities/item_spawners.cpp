@@ -7,8 +7,7 @@
 // with when it lets go. It goes nowhere, and has its turn among the entities that tick, as a cloud does
 // (server/entities/clouds.cpp).
 //
-// Not here: a wind charge and a firework rocket fly nowhere yet (Game::shoot_stack), and come down as items; the particles are
-// its clients'; the game events ENTITY_PLACE and ENTITY_DIE (nothing listens to either).
+// Not here: a wind charge flies nowhere yet (Game::shoot_stack), and comes down as an item; the particles are its clients'.
 #include <algorithm>
 
 #include "item/codec.hpp"
@@ -115,7 +114,8 @@ void Game::tick_item_spawner(u32 slot, u32 row) {
                    1.0f, 1.0f);
     if (LIKELY(age < after)) return;
     item_spawner_lets_go(slot, at);
-    remove_item_spawner(slot);  // kill
+    game_event_of(events::kEntityDie, ents_.by_slot(slot));  // kill
+    remove_item_spawner(slot);
 }
 
 // spawnItem, spawnProjectile: what flies is shot straight down - whose it is, is this, which is gone with it: nobody's to take
@@ -137,13 +137,16 @@ void Game::item_spawner_lets_go(u32 slot, BlockPos at) {
         if (stack.item() == gen::item::kFireworkRocket) level_event(kEventRocket, at, 0);  // DispenseConfig.overrideDispenseEvent
         shot = shoot_stack(from, down, stack, kPickupDisallowed);
     }
+    u32 made = shot;
     if (shot == kNone) {  // "new ItemEntity(level, getX(), getY(), getZ(), item)": whoever stands there has it at once
-        spawn_item(stack, from[0], from[1], from[2], 0);
+        const double vx = random_double() * 0.2 - 0.1, vz = random_double() * 0.2 - 0.1;
+        made = spawn_item(stack, from[0], from[1], from[2], vx, 0.2, vz, 0);
     } else {
         shots_[shot].has_owner = true;  // (EntityReference.of(this): a UUID nobody has from now on)
         shots_[shot].owner_uuid = its_own;
     }
     level_event(kEventSpawnItem, at, 1);
+    game_event(events::kEntityPlace, from[0], from[1], from[2], made == kNone ? kNone : ents_.by_slot(made));
 }
 
 }  // namespace server

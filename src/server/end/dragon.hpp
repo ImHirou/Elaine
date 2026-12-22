@@ -21,6 +21,7 @@ struct Dragon {
     u8 phase = dragon_phase::kHovering;  // EnderDragonPhaseManager.currentPhase (whoever sees it is told: Cold::state)
     i32 death_time = 0;                  // dragonDeathTime
     float sitting_damage = 0;            // sittingDamageReceived
+    float flap = 0, flap_was = 0;        // flapTime, oFlapTime: how far its wings are, which is heard here and seen by its client
     entity::Handle crystal = 0;          // nearestCrystal
     // It has no mind (none of Mob.serverAiStep is ever run of it): of one there is what Mob counts all the same - when it is
     // next heard (ambientSoundTime) - and what BodyRotationControl keeps, which turns its head (Mob.tickHeadTurn).

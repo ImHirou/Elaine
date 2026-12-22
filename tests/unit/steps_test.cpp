@@ -85,12 +85,17 @@ TEST(Steps, HowFarAStepIsAndWhoTakesNoneIsTheTypes) {
     // Turtle.nextStep: "moveDist + 0.15f" - 1.056 at the 8th, then the first past 1.206, 1.47, 1.734, 1.998.
     w.at(2.5, -60.0, 5.5);
     EXPECT_EQ(w.go(phys::living_kind(entity_type::kTurtle), 0.22, kFalls, 0, 16), (Ticks{8, 10, 12, 14, 16}));
-    // Entity.MovementEmission.EVENTS: a silverfish is never heard; NONE: nor is a shulker. What does not live is none's.
-    for (const u32 type : {entity_type::kSilverfish, entity_type::kEndermite, entity_type::kShulker}) {
+    // Entity.MovementEmission.EVENTS: a silverfish is never heard - who plays its steps asks the row - and told of all the same;
+    // NONE: a shulker is neither. What does not live is none's.
+    for (const u32 type : {entity_type::kSilverfish, entity_type::kEndermite}) {
         w.at(2.5, -60.0, 5.5);
-        EXPECT_EQ(w.go(phys::living_kind(type), 0.22, kFalls, 0, 40), Ticks{}) << type;
-        EXPECT_EQ(w.b.move_dist, 0.0f) << type;
+        EXPECT_EQ(w.go(phys::living_kind(type), 0.22, kFalls, 0, 16), (Ticks{8, 16})) << type;
+        EXPECT_TRUE(steps::kRows[type].told && !steps::kRows[type].heard) << type;
     }
+    w.at(2.5, -60.0, 5.5);
+    EXPECT_EQ(w.go(phys::living_kind(entity_type::kShulker), 0.22, kFalls, 0, 40), Ticks{});
+    EXPECT_EQ(w.b.move_dist, 0.0f);
+    EXPECT_FALSE(steps::kRows[entity_type::kShulker].told);
     w.at(2.5, -60.0, 5.5);
     EXPECT_EQ(w.go(phys::kItem, 0.22, kFalls, 0, 40), Ticks{});
 }
@@ -113,9 +118,53 @@ TEST(Steps, TheBlockThatIsHeardIsAFifthOfABlockDown) {
     EXPECT_EQ(w.b.step_on, state_of("minecraft:stone_slab[type=bottom]"));
     // On a trapdoor with air under it: the step is taken - the next is due a whole number on - and nothing is heard.
     w.at(2.5, -50.0 + 0.1875, 8.5);
-    EXPECT_EQ(w.go(pig, 0.22, kFalls, 0, 20), Ticks{});
+    EXPECT_EQ(w.go(pig, 0.22, kFalls, 0, 20, phys::kHeardNothing), (Ticks{8, 16}));
     EXPECT_NEAR(w.b.move_dist, 20 * 0.132, 1e-5);
     EXPECT_EQ(w.b.next_step, 3.0f);
+}
+
+// GameEvent.STEP names the state a hair below the feet (Entity.getOnPos) where STEP's sound is of what lies a fifth of a block
+// down: on a carpet the carpet - which muffles it - and over a trapdoor the trapdoor, whose step nobody hears.
+TEST(Steps, TheBlockThatIsToldOfIsTheOneUnderTheFeet) {
+    Walk w;
+    const phys::Kind& pig = phys::living_kind(entity_type::kPig);
+    for (i32 x = 1; x < 15; ++x) {
+        w.dim.set_block(x, -60, 2, state_of("minecraft:white_carpet"));
+        w.dim.set_block(x, -50, 8, state_of("minecraft:oak_trapdoor[half=bottom,open=false]"));
+    }
+    w.at(2.5, -60.0, 5.5);
+    w.go(pig, 0.22, kFalls, 0, 8);
+    EXPECT_EQ(w.b.step_from, state_of("minecraft:grass_block"));
+    w.at(2.5, -60.0 + 0.0625, 2.5);
+    w.go(pig, 0.22, kFalls, 0, 8);
+    EXPECT_EQ(w.b.step_from, state_of("minecraft:white_carpet"));
+    w.at(2.5, -50.0 + 0.1875, 8.5);
+    EXPECT_EQ(w.go(pig, 0.22, kFalls, 0, 8, phys::kHeardNothing), Ticks{8});
+    EXPECT_EQ(w.b.step_from, state_of("minecraft:oak_trapdoor[half=bottom,open=false]"));
+}
+
+// Entity.checkFallDamage: "if (onGround) { if (fallDistance > 0.0) { ...; gameEvent(HIT_GROUND, position, Context.of(this,
+// mainSupportingBlockPos.map(getBlockState).orElse(onState))) }" - of an item too, and of no ghast, whose own is empty. One that
+// stands falls a hair each tick, and is stopped at once: no fall is counted, and nobody is told.
+TEST(Steps, WhoComesDownIsToldOf) {
+    Walk w;
+    phys::World world{w.dim, w.scratch};
+    for (const phys::Kind* kind : {&phys::living_kind(entity_type::kPig), &phys::kItem}) {
+        w.at(2.5, -59.5, 5.5);
+        phys::move(world, *kind, w.m, w.b, 0, -0.2, 0);
+        EXPECT_EQ(w.b.happened, 0);
+        phys::move(world, *kind, w.m, w.b, 0, -0.4, 0);
+        ASSERT_TRUE(w.b.on_ground);
+        EXPECT_EQ(w.b.happened, phys::kHitGround);
+        EXPECT_EQ(w.b.fell_on, state_of("minecraft:grass_block"));
+        w.b.happened = 0;
+        phys::move(world, *kind, w.m, w.b, 0, kFalls, 0);
+        EXPECT_EQ(w.b.happened, 0);
+    }
+    w.at(8.5, -59.5, 8.5);
+    phys::move(world, phys::living_kind(entity_type::kGhast), w.m, w.b, 0, -0.6, 0);
+    EXPECT_TRUE(w.b.on_ground);
+    EXPECT_EQ(w.b.happened, 0);
 }
 
 TEST(Steps, InTheAirItWaitsForTheGround) {
@@ -455,7 +504,8 @@ TEST(PlayerSteps, OverNothingItIsTakenUnheard) {
     }
     w.stand(2.5, -61.0 + 0.1875, 5.5);
     w.go(0.22, 0, 0, 16);
-    EXPECT_TRUE(w.heard.empty());
+    ASSERT_EQ(w.heard.size(), 2u);  // (the game event of each is posted all the same: GameEvent.STEP)
+    for (const Goer::Heard& h : w.heard) EXPECT_EQ(h.what, phys::kHeardNothing);
     EXPECT_NEAR(w.b.move_dist, 16 * 0.132, 1e-5);
     EXPECT_EQ(w.b.next_step, 3.0f);  // the first at 1.056, the second at 2.112
 }

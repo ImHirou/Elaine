@@ -44,6 +44,7 @@
 #include "server/end/end.hpp"
 #include "server/entities/experience.hpp"
 #include "server/everyone.hpp"
+#include "server/game_events.hpp"
 #include "server/items/food.hpp"
 #include "server/items/inventory.hpp"
 #include "server/items/maps.hpp"
@@ -364,6 +365,7 @@ class Game {
         // Player.enchantmentSeed (XpSeed): what an enchanting table's offers are drawn from - 0 for a player that is
         // new, another of its random source's after every enchantment (server/blocks/enchanting.cpp).
         i32 enchant_seed = 0;
+        Warnings warnings;  // ServerPlayer.wardenSpawnTracker
         // ---- its arm (server/entities/combat.cpp). Player.attackStrengthTicker is `ticks - attack_reset`: the
         // tick the arm last began to rest in - a punch, a hit, another item in the hand.
         u32 attack_reset = 0;
@@ -506,6 +508,7 @@ class Game {
         // it left by + 1 (0: none), and how long it had been in it (the cooldown is in its file).
         u8 portal = 0;
         i32 portal_time = 0;
+        Player::Use used;  // (Departure::used)
         // The three counts of the game it left, as they were: every count of ticks the Player holds is moved
         // by the difference to the counts of the game it arrives in (rebase).
         u64 tick = 0, time = 0, entity_tick = 0;
@@ -520,6 +523,7 @@ class Game {
         base::ByteBuf after;        // framed packets its client is to have behind what its arrival sends
         Strays early;               // what its connection sent behind the mark, in this loop: read where it arrives
         std::vector<BarSeen> bars;  // the bars of /bossbar its client has: Traveller::bars
+        Player::Use used;           // what it was using as it was taken out (none: item 0), which it stops where it arrives
     };
     // PlayerChatMessage, of a sender without a chat session (there are no others here): whose it
     // is, what was typed, and - where a command made something else of it (the selectors in a
@@ -1070,6 +1074,10 @@ class Game {
     float deflect_turn_ = 0.0f;  // ...and by how much the last one was turned
     void shot_hit_block(u32 slot, const world::ClipHit& hit);
     bool shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // true: it was deflected
+    void shot_fired(u32 slot);
+    EventSource shot_source(u32 slot);
+    void shot_landed(u32 slot, const EventSource& itself, double x, double y, double z);
+    void shot_landed_in(u32 slot, proto::BlockPos pos, const EventSource* itself = nullptr);
     void thrown_hit(u32 slot);
     // ---- what breaks and spills (server/entities/potions.cpp): a splash potion, a lingering one, a bottle o' enchanting.
     // `at`: where it hit; `block`: ...a block, null: `victim`.
@@ -1078,7 +1086,7 @@ class Game {
     void splash_effects(u32 slot, const ItemStack& stack, const double at[3]);
     entity::Ref owner_away(u32 slot) const;
     void lingering_cloud(u32 slot, const ItemStack& stack, entity::Handle victim);
-    void douse_fire(proto::BlockPos pos);
+    void douse_fire(u32 slot, proto::BlockPos pos);
     bool on_fire(u32 row) const;
     void extinguish(u32 row);
     void experience_bottle_hit(u32 slot, const double at[3], const world::ClipHit* block);
@@ -1208,6 +1216,13 @@ class Game {
     // the first two of the item at `k` as they are between two ticks.
     void set_item_state(u32 slot, i32 pickup_delay, i32 age, i32 health);
     i32 item_pickup_delay(u32 k) const;
+    void set_item_thrower(u32 slot, const Uuid& who) { item_thrower_[item_of_slot_[slot]] = who; }
+    u32 item_thrower(u32 slot) {  // ItemEntity.getOwner: whoever that is, if it is here
+        // (An item entity without a stack - a spawner's, or a bare /summon's - is none of the item tables': kMoverEmptyItem.)
+        if (slot >= item_of_slot_.size() || item_of_slot_[slot] == kNone) return kNone;
+        const Uuid& who = item_thrower_[item_of_slot_[slot]];
+        return who == Uuid{} ? kNone : entity_with(who);
+    }
     i32 item_age(u32 k) const;
     u32 item_expires(u32 k) const;
 
@@ -1293,6 +1308,10 @@ class Game {
     // What is heard of an entity as it goes, and of its fire that goes out (server/entities/steps.cpp). A player's own client
     // makes a player's: they are the others'.
     void play_step(u32 row, phys::Body& b);
+    void tell_move(u32 row, phys::Body& b);
+    void tell_ticked(u32 slot);
+    void tell_step(u32 row, const phys::Body& b, u8 heard, double x, double y, double z);
+    void stepped_on(u32 row, proto::BlockPos at, bool carefully);
     void play_player_step(u32 pi, phys::Body& b);
     bool may_be_heard(u32 pi);
     void chime(u32 row, double x, double y, double z, bool unheard, u32 but);
@@ -1718,7 +1737,7 @@ class Game {
     void shoot_small_fireball(MobTick& t, const double direction[3]);
     double fireball_power(u32 row) const;
     void tick_fireball(u32 slot, u32 row);
-    void fireball_hit_entity(u32 slot, u32 victim);
+    void fireball_hit_entity(u32 slot, u32 victim, const double at[3]);
     void fireball_hit_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
     void set_mob_item(u32 row, u32 slot, ItemStack stack);
     void equip_from_table(u32 slot, const EquipmentTable& table);
@@ -1735,6 +1754,7 @@ class Game {
     bool snow_golem_melts(u32 row) const;
     void snow_golem_step(u32 slot, u32 row);
     void shear_snow_golem(u32 row, const ItemStack& tool);
+    void mob_sheared(u32 slot, u32 pi);
     void write_snow_golem_tag(u32 row, nbt::Writer& w, bool all) const;
     // ---- an iron golem (server/mobs/mob_iron_golem.cpp)
     bool iron_golem_attack(MobTick& t, u32 target);
@@ -2193,7 +2213,10 @@ class Game {
     void add_cooldown(u32 pi, u32 item, u32 ticks);
     bool use_consumable(u32 pi, const ItemStack& held, u32 hand);
     void start_using(u32 pi, u32 hand, u32 ticks);
-    void stop_using(u32 pi);
+    void stop_using(u32 pi, bool spent = false);                     // spent: it was the last of its stack that it used
+    void stop_used_before(u32 pi, const Player::Use& used);          // ...in the level it left (server/travel.cpp)
+    void use_vibration(u32 row, const ItemStack& stack, u32 event);  // ItemStack.causeUseVibration
+    static bool used_unheard(const ItemStack& stack);                // UseEffects.interactVibrations: no
     void use_sound(u32 pi, const item::Edible& e);
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
@@ -2204,6 +2227,7 @@ class Game {
     void tick_food(u32 pi);
     void set_difficulty(Difficulty difficulty);
     void kill(u32 row);
+    void kill_entity(u32 row, u32 by);
     void ignite(u32 row, float seconds);
     void die(u32 row, const DamageSource& source);
     void drop_death_loot(u32 row, const DamageSource& source);
@@ -2267,8 +2291,10 @@ class Game {
     void post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon);
     // (`item`: what an ITEM particle is a crumb of - ItemParticleOption. `block`: the state a BLOCK particle is a chip of -
     // BlockParticleOption.)
-    void send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
-                        u32 item = 0, u32 block = proto::cb::LevelParticles::kNoBlock);
+    // (How many were told.)
+    u32 send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
+                       u32 item = 0, u32 block = proto::cb::LevelParticles::kNoBlock,
+                       const proto::cb::LevelParticles::Vibration* vibration = nullptr);
     // One TRAIL particle that begins at a place, to whoever is within 512 blocks of it.
     void send_trail(double x, double y, double z, const proto::cb::LevelParticles::Trail& trail);
     void animate(u32 pi, i32 target_id, u8 action);
@@ -2602,6 +2628,7 @@ class Game {
         bool on_ground = false, no_gravity = false, glowing = false, invisible = false;
         ItemStack item;  // an item entity's stack, its age, its pickup delay, its health
         i32 item_age = 0, pickup_delay = 0, item_health = 5;
+        Uuid item_thrower{};                                            // {}: nobody's
         i32 orb_value = 0, orb_count = 1, orb_age = 0, orb_health = 5;  // an experience orb's: Value, Count, Age, Health
         i32 fuse = 80;                                                  // a primed TNT's
         world::BlockState falling = 0;  // a falling block's state, the ticks it has fallen, whether it drops
@@ -2667,7 +2694,7 @@ class Game {
     // ---- a block changes, and what follows from it (server/blocks/block_updates.cpp)
     bool set_block(proto::BlockPos pos, world::BlockState state, u32 flags = kUpdateAll, i32 limit = kUpdateLimit);
     bool remove_block(proto::BlockPos pos);
-    bool break_block(proto::BlockPos pos, bool drop, i32 limit = kUpdateLimit);
+    bool break_block(proto::BlockPos pos, bool drop, i32 limit = kUpdateLimit, u32 by = kNone);
     // ---- what a block drops (server/items/loot.cpp)
     void block_drops(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool by_entity,
                      std::vector<ItemStack>& out, u32 interact = 0);
@@ -2784,7 +2811,7 @@ class Game {
                kind == proto::gen::block_kind::kEnchantingTable || kind == proto::gen::block_kind::kBeehive ||
                kind == proto::gen::block_kind::kCommandBlock || kind == proto::gen::block_kind::kSpawner ||
                kind == proto::gen::block_kind::kEndPortal || kind == proto::gen::block_kind::kEndGateway ||
-               kind == proto::gen::block_kind::kTrialSpawner || kind == proto::gen::block_kind::kCreakingHeart;
+               kind == proto::gen::block_kind::kTrialSpawner || kind == proto::gen::block_kind::kCreakingHeart || ear_kind(kind);
     }
     // ---- the copper golem's statue and the dried ghast (server/blocks/statues.cpp)
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -2894,7 +2921,7 @@ class Game {
     world::BlockState lectern_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block) const;
     Used use_lectern(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
     void lectern_update_below(proto::BlockPos pos, world::BlockState state);
-    void lectern_reset(proto::BlockPos pos, world::BlockState state, bool has_book);
+    void lectern_reset(proto::BlockPos pos, world::BlockState state, bool has_book, u32 by);
     void lectern_set_book(u32 chest, ItemStack book, i32 page);
     void lectern_set_page(u32 chest, i32 page);
     void tick_lectern(world::BlockState state, proto::BlockPos pos);
@@ -2915,7 +2942,7 @@ class Game {
     void show_pot(proto::BlockPos pos);
     Used use_decorated_pot(u32 pi, proto::BlockPos pos, const ItemStack& held, u32 hand);
     world::BlockState pot_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
-    void pot_shot(world::BlockState state, proto::BlockPos pos);
+    void pot_shot(world::BlockState state, proto::BlockPos pos, u32 by);
     void pot_sherds(proto::BlockPos pos, std::vector<ItemStack>& out) const;
     ItemStack pot_item(proto::BlockPos pos);
     void tick_eyeblossom(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, bool random);
@@ -3110,7 +3137,7 @@ class Game {
     Found place_traveller(Traveller& t);
     bool chunks_here(i32 x0, i32 z0, i32 x1, i32 z1, bool at_once, bool open = false);
     u32 plate_signal_strength(proto::BlockPos pos, const world::BlockInfo& info);
-    void plate_check_pressed(proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, u32 old_signal);
+    void plate_check_pressed(proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, u32 old_signal, u32 by);
     static world::Aabb tripwire_box(world::BlockState state, proto::BlockPos pos);
     void tripwire_update_source(proto::BlockPos pos, world::BlockState state);
     void tripwire_set_pressed(proto::BlockPos pos, bool pressed);
@@ -3119,7 +3146,7 @@ class Game {
     void hook_emit_state(proto::BlockPos pos, bool attached, bool powered, bool was_attached, bool was_powered);
     void hook_notify_neighbors(u32 block, proto::BlockPos pos, u32 direction);
     world::BlockState note_with_instrument_at(world::BlockState state, proto::BlockPos pos) const;
-    void play_note(world::BlockState state, proto::BlockPos pos);
+    void play_note(world::BlockState state, proto::BlockPos pos, u32 by = kNone);
     bool note_block_event(world::BlockState state, proto::BlockPos pos);
     // ---- shelves (server/blocks/shelves.cpp): three stacks that are seen, and - under a signal - a row of up to three
     // shelves that swaps with the hotbar. The stacks are a Chest's.
@@ -3210,8 +3237,8 @@ class Game {
     // ---- shulker boxes (server/blocks/shulker_boxes.cpp)
     i32 shulker_shape(proto::BlockPos pos, world::BlockState state, double out[][6]) const;
     bool shulker_can_open(world::BlockState state, proto::BlockPos pos, const Chest& box) const;
-    void shulker_opened(u32 chest);
-    void shulker_closed(u32 chest);
+    void shulker_opened(u32 chest, u32 by);
+    void shulker_closed(u32 chest, u32 by);
     bool shulker_trigger_event(proto::BlockPos pos, u8 b0, u8 b1);
     void tick_shulker_boxes();
     void shulker_move_collided(const Chest& box, world::BlockState state);
@@ -3289,7 +3316,7 @@ class Game {
     bool farmland_survives(proto::BlockPos pos) const;
     bool near_water(proto::BlockPos pos) const;
     void tick_farmland(world::BlockState state, proto::BlockPos pos);
-    void turn_to_base_block(world::BlockState state, proto::BlockPos pos);
+    void turn_to_base_block(world::BlockState state, proto::BlockPos pos, u32 by = kNone);
     void push_entities_up(proto::BlockPos pos, double from);
     void push_entities_up(const world::Aabb& gained);
     void trample(u32 row, proto::BlockPos pos, double distance);
@@ -3363,16 +3390,16 @@ class Game {
     bool meal_lichen(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- what answers a click, a hit or a step (server/blocks/clicked.cpp)
     void teleport_dragon_egg(world::BlockState state, proto::BlockPos pos);
-    void attack_block(world::BlockState state, proto::BlockPos pos);
+    void attack_block(u32 pi, world::BlockState state, proto::BlockPos pos);
     void light_redstone_ore(world::BlockState state, proto::BlockPos pos);
-    world::BlockState compost(world::BlockState state, proto::BlockPos pos, u32 chance);
+    world::BlockState compost(world::BlockState state, proto::BlockPos pos, u32 chance, u32 by);
     void tick_clicked(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void clicked_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- candles (server/blocks/candles.cpp)
     static u32 candles(world::BlockState state, const world::BlockInfo& info);
     world::BlockState candle_for_placement(const world::BlockInfo& block, proto::BlockPos at) const;
-    void extinguish_candle(world::BlockState state, proto::BlockPos pos);
-    void light_candle(world::BlockState state, proto::BlockPos pos);
+    void extinguish_candle(world::BlockState state, proto::BlockPos pos, u32 by = kNone);
+    bool light_candle(world::BlockState state, proto::BlockPos pos);
     void candle_takes_water(world::BlockState state, proto::BlockPos pos);
     void candle_blown(world::BlockState state, proto::BlockPos pos);
     // ---- fire and soul fire (server/blocks/fire.cpp)
@@ -3390,9 +3417,111 @@ class Game {
     bool can_spread_fire_around(proto::BlockPos pos) const;        // ServerLevel.canSpreadFireAround
     void lava_random_tick(proto::BlockPos pos);                    // LavaFluid.randomTick
     void explosion_fire();                                         // ServerExplosion.createFire, of blown_
+    // ---- game events (server/game_events.cpp; docs/conventions/game-events.md): what is done is told to whoever listens
+    // about. `who`: GameEvent.Context.sourceEntity, `state`: its affectedState - neither where vanilla says null. One test while
+    // nobody listens in this dimension.
+    static constexpr world::BlockState kNoState = world::Section::kNoState;
+    void game_event(u32 event, double x, double y, double z, u32 who = kNone, world::BlockState state = kNoState) {
+        if (UNLIKELY(listeners_.any())) post_game_event(event, x, y, z, who, state, nullptr);
+    }
+    void game_event(u32 event, proto::BlockPos pos, u32 who = kNone, world::BlockState state = kNoState) {
+        if (UNLIKELY(listeners_.any())) post_game_event(event, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, who, state, nullptr);
+    }
+    // Entity.gameEvent(event) and gameEvent(event, who): where the entity stands, by itself or by another.
+    void game_event_of(u32 event, u32 row) { game_event_of(event, row, row); }
+    void game_event_of(u32 event, u32 row, u32 who) {
+        if (UNLIKELY(listeners_.any())) post_game_event(event, ents_.x[row], ents_.y[row], ents_.z[row], who, kNoState, nullptr);
+    }
+    void post_game_event(u32 event, double x, double y, double z, u32 who, world::BlockState state, const EventSource* source);
+    void tell_game_event(u32 event, proto::BlockPos at, double x, double y, double z);
+    void catalysts_hear(proto::BlockPos at, double x, double y, double z, i32 r, u32 who);
+    bool somebody_near(proto::BlockPos at, i32 r);
+    EventSource event_source(u32 row);
+    // What a tick asks of listeners at the most (server/game_events.cpp), in units of some twenty nanoseconds: of each that is
+    // near and listens; of each that would choose what it is told, for its block, a signal at its back and the writing down; and
+    // where there is wool about, for the way. All of a cube of ten thousand calibrated sensors are asked for that much, with wool
+    // among them; of plain ones, of whom two thousand are near enough, what happens in five places at once - in sixteen without
+    // wool.
+    static constexpr u32 kMostAsked = 320'000, kAskEar = 3, kAskTaken = 6, kAskWay = 20;
+    bool may_ask(u32 weight);
+    u64 asked_tick_ = ~0ull;
+    u32 asked_ = 0;
+    Listeners listeners_;  // every sculk sensor, shrieker and catalyst that is in the world
+    // ---- vibrations (server/vibrations.cpp): a sensor and a shrieker, each a Gadget and an entry of ears_
+    static bool ear_kind(u32 kind) {
+        return kind == proto::gen::block_kind::kSculkSensor || kind == proto::gen::block_kind::kSculkShrieker;
+    }
+    Ear* ear_of(u32 gadget);
+    Ear* ear_at(proto::BlockPos pos);
+    void new_ear(u32 gadget, const world::BlockInfo& info);
+    void ear_freed(u32 gadget, u32 kind);
+    static i32 ear_radius(const world::BlockInfo& info);
+    static Listeners::Kind ear_listener(u32 kind) {
+        return kind == proto::gen::block_kind::kSculkShrieker ? Listeners::kShriekers : Listeners::kSensors;
+    }
+    void ear_listens(u32 gadget);
+    void ear_state_changed(proto::BlockPos pos);
+    static float vibration_distance(const Gadget& g, double x, double y, double z);
+    bool would_choose(const Vibrations& v, u32 event, float distance) const;
+    bool vibration_audible(u8 flags, u32 who, world::BlockState state) const;
+    void ear_hears(u32 gadget, u32 event, double x, double y, double z, const EventSource& source, i8& wool);
+    void schedule_vibration(u32 gadget, u32 event, double x, double y, double z, const EventSource& source);
+    void force_vibration(u32 gadget, u32 event, u32 who);
+    void wake_ear(Ear& ear);
+    void tick_ears();
+    void tick_vibrations(u32 gadget, proto::BlockPos pos);
+    bool receive_vibration(u32 gadget, proto::BlockPos pos);
+    u32 vibration_entity(const EventSource& source);
+    bool send_vibration_particle(double x, double y, double z, proto::BlockPos to, i32 ticks);
+    void ear_changed(proto::BlockPos pos);
+    bool dampens_vibrations(u32 row) const;
+    static void write_ear(const Ear& ear, bool shrieker, nbt::Writer& w);
+    void read_ear_tag(nbt::Tag tag, bool shrieker, Ear& ear);
+    void ear_record(u32 gadget, bool shrieker, base::ByteBuf& out) const;
+    std::vector<Ear> ears_;  // every sensor and shrieker in the world (gadget ~0: a free entry)
+    std::vector<u32> ear_free_;
+    std::vector<AwakeEar> awake_ears_,
+        waking_ears_;  // those something is on its way to, in the order they were made; the new ones
+    std::vector<AwakeEar> merged_ears_;
+    u64 ears_made_ = 0;
+    // What a tick does for them at the most (tick_ears, ears_may_tell).
+    static constexpr u32 kMostAwake = 16384, kMostArrivals = 1024, kMostEarCopies = 16384;
+    u32 ears_turn_ = 0, arrivals_left_ = 0;
+    bool ears_may_tell(proto::BlockPos pos);
+    u64 ears_told_tick_ = ~0ull;
+    u32 ears_told_ = 0;
+    // ---- the sculk sensors (server/blocks/sculk_sensors.cpp)
+    world::BlockState calibrated_sensor_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
+    void sensor_placed(world::BlockState state, proto::BlockPos pos, world::BlockState old);
+    void sensor_removed(world::BlockState state, proto::BlockPos pos);
+    void sensor_update_neighbours(proto::BlockPos pos, world::BlockState state);
+    void tick_sensor(world::BlockState state, proto::BlockPos pos);
+    void sensor_stepped_on(u32 row, proto::BlockPos pos, world::BlockState state);
+    bool sensor_receives(world::BlockState state, proto::BlockPos pos, u32 event, proto::BlockPos at) const;
+    static bool sensor_ready(world::BlockState state);  // SculkSensorBlock.canActivate
+    void sensor_hears(proto::BlockPos pos, const Vibration& heard, float distance);
+    void resonate(proto::BlockPos pos, i32 frequency, u32 who, const EventSource& by);
+    i32 sensor_output_signal(world::BlockState state, proto::BlockPos pos);
+    // ---- the sculk shrieker, and who was warned (server/blocks/sculk_shriekers.cpp)
+    u32 player_behind(u32 row);  // SculkShriekerBlockEntity.tryGetPlayer
+    static bool shrieker_ready(world::BlockState state);
+    bool shriekers_mind(u32 who, const EventSource* source);
+    void shrieker_hears(proto::BlockPos pos, const Vibration& heard);
+    void shrieker_stepped_on(u32 row, proto::BlockPos pos);
+    bool shrieker_responds(world::BlockState state) const;
+    void try_shriek(proto::BlockPos pos, u32 pi);
+    void tick_shrieker(world::BlockState state, proto::BlockPos pos);
+    void shrieker_gone(u32 gadget, world::BlockState state, proto::BlockPos pos);
+    void shrieker_respond(proto::BlockPos pos, world::BlockState state, i32 level);
+    void apply_darkness_around(double x, double y, double z, double radius);
+    static constexpr bool kWardenThinks = false;  // (the one word to change when it has a mind)
+    bool summon_warden(proto::BlockPos start);    // the one place that makes one: SpawnUtil.trySpawnMob
+    static void tick_warnings(Warnings& w);
+    bool try_warn(proto::BlockPos pos, u32 trigger, i32& level);
     // ---- the sculk catalyst (server/blocks/sculk.cpp)
-    bool catalyst_hears_death(u32 row);  // GameEvent.ENTITY_DIE: true - a catalyst took what it would have left
-    i32 death_experience(u32 row);       // LivingEntity.getExperienceReward
+    static constexpr i32 kCatalystRadius = 8;                                      // CatalystListener.getListenerRadius
+    void catalyst_hears_death(u32 gadget, u32 row, double x, double y, double z);  // GameEvent.ENTITY_DIE
+    i32 death_experience(u32 row);                                                 // LivingEntity.getExperienceReward
     bool should_drop_experience(u32 row) const;
     void add_sculk_cursors(u32 gadget, proto::BlockPos at, i32 charge);
     void tick_catalyst(world::BlockState state, proto::BlockPos pos);
@@ -3402,7 +3531,6 @@ class Game {
     void save_sculk_cursors(const Gadget& g, nbt::Writer& w) const;
     void load_sculk_cursors(u32 gadget, nbt::Tag cursors);
     std::vector<SculkSpread> spreads_;  // the catalysts something spreads from: walked every tick
-    std::vector<u32> catalysts_;        // every sculk catalyst that is in the world, as its Gadget: who hears a death
     std::vector<SculkCursor> cursor_scratch_;
     // ---- potent sulfur, and its geyser (server/blocks/geysers.cpp): a Gadget whose value is its waitingCountdown
     world::BlockState potent_sulfur_state(world::BlockState state, proto::BlockPos pos, bool& starts) const;
@@ -3421,10 +3549,10 @@ class Game {
     world::BlockState bell_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block,
                                          proto::BlockPos at) const;
     world::BlockState bell_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir);
-    bool ring_bell(proto::BlockPos pos, u32 dir);
+    bool ring_bell(proto::BlockPos pos, u32 dir, u32 by = kNone);
     bool bell_struck(world::BlockState state, u32 face, double y) const;
-    Used use_bell(proto::BlockPos pos, world::BlockState state, u32 hand);
-    void bell_shot(world::BlockState state, proto::BlockPos pos, u32 face, double y);
+    Used use_bell(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
+    void bell_shot(world::BlockState state, proto::BlockPos pos, u32 face, double y, u32 by);
     void bell_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- the beacon (server/blocks/beacons.cpp): a Gadget, and an entry of beacons_
     Beacon* beacon_of(u32 gadget);
@@ -3877,9 +4005,9 @@ class Game {
     void close_menu(u32 pi, bool tell_client);
     bool menu_still_valid(u32 pi);
     void close_menus_on(u32 kind, u32 data);
-    void chest_opened(u32 chest);
-    void chest_closed(u32 chest);
-    void lid_moved(u32 chest, bool open);
+    void chest_opened(u32 chest, u32 by);
+    void chest_closed(u32 chest, u32 by);
+    void lid_moved(u32 chest, bool open, u32 by);
     void trapped_chest_count_changed(proto::BlockPos pos);
     void block_event(i32 x, i32 y, i32 z, u8 b0, u8 b1);
     void run_block_events();
@@ -3976,7 +4104,7 @@ class Game {
     i32 random_between(i32 least, i32 most) { return static_cast<i32>(random_int(static_cast<u32>(most - least + 1))) + least; }
 
     // ---- TNT and explosions (server/entities/explosion.cpp)
-    void prime_tnt(proto::BlockPos pos, i32 fuse, bool sound);
+    void prime_tnt(proto::BlockPos pos, i32 fuse, bool sound, u32 by = kNone, u32 event = events::kPrimeFuse);
     void tick_tnt(u32 slot, u32 row);
     // What kind of explosion: TNT's unless it says otherwise (ExplosionDamageCalculator and the
     // ExplosionInteraction of Level.explode).
@@ -4112,6 +4240,7 @@ class Game {
     // max_command_sequence_length.
     bool command_blocks_work_ = true, command_block_output_ = true, send_command_feedback_ = true, log_admin_commands_ = true;
     bool spawner_blocks_work_ = true;
+    bool spawn_wardens_ = true;
     // ...and player_movement_check, elytra_movement_check: is a player put back that moved too quickly (moved_too_quickly)?
     bool player_movement_check_ = true, elytra_movement_check_ = true;
     i32 max_command_sequence_length_ = 65536;
@@ -4301,9 +4430,10 @@ class Game {
     using ItemGrid = entity::BasicGrid<1>;
     static i32 item_cell_of(double v) { return ItemGrid::cell_of(proto::floor_int(v)); }
     ItemGrid item_grid_;
-    std::vector<u32> item_scratch_;  // candidates of one spatial query, as entity slots
-    std::vector<u32> item_dead_;     // entity slots to remove at the end of tick_items()
-    std::vector<i16> item_health_;   // ItemEntity.health: 5, less what explosions took
+    std::vector<u32> item_scratch_;   // candidates of one spatial query, as entity slots
+    std::vector<u32> item_dead_;      // entity slots to remove at the end of tick_items()
+    std::vector<i16> item_health_;    // ItemEntity.health: 5, less what explosions took
+    std::vector<Uuid> item_thrower_;  // ItemEntity.thrower: whose hand it was thrown out of; none: {}
     // Experience orbs: by entity slot, and where they are - by the same 2 x 2 block cells as the
     // items, in a grid of their own (an orb asks only for orbs, a player's touch for either).
     std::vector<Orb> orbs_;

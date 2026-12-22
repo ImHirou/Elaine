@@ -372,6 +372,7 @@ bool Game::death_protection(u32 row, const DamageSource& source) {
         }
     if (hand == item::equip::kCount) return false;
     ItemStack& stack = const_cast<ItemStack&>(equipment(row, hand));  // (the game's own, which nothing else holds)
+    if (row < players_.size()) use_vibration(row, stack, events::kItemInteractFinish);  // protectionItem.causeUseVibration
     stack.shrink(1);
     if (row < players_.size())
         touch_inventory(row);

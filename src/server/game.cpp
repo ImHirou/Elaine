@@ -389,6 +389,7 @@ void Game::run() {
             tick_furnaces();  // block entities tick after the entities
             if (UNLIKELY(!conduits_.empty())) tick_conduits();
             if (UNLIKELY(!spreads_.empty())) tick_catalysts();
+            if (UNLIKELY(!awake_ears_.empty() || !waking_ears_.empty())) tick_ears();
             if (UNLIKELY(!geysers_.empty())) tick_geysers();
             if (UNLIKELY(!beacons_.empty())) tick_beacons();
             if (UNLIKELY(!vaults_.empty())) tick_vaults();
@@ -1083,6 +1084,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         p.enchant_seed = saved->enchant_seed != 0 ? saved->enchant_seed : static_cast<i32>(static_cast<u32>(random()));
         ents_.set_score(pi, saved->score);
         p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
+        p.warnings = saved->warnings;          // ...and warden_spawn_tracker
     }
     if (saved) {  // LivingEntity.readAdditionalSaveData: who hurt it - looked for by the UUID when somebody asks
         entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
@@ -1453,7 +1455,7 @@ void Game::remove_player(u32 pi) {
     apply_effects(pi);
     if (chest_open && p.open_counted) {
         for (const u32 chest : p.open_data)
-            if (chest != kNone && chests_[chest].alive) chest_closed(chest);
+            if (chest != kNone && chests_[chest].alive) chest_closed(chest, pi);
     }
 
     // PlayerList.remove: the entity goes first - whoever saw it gets remove_entities - then the
@@ -1553,6 +1555,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.xp_level = p.xp.level, d.xp_progress = p.xp.progress, d.xp_total = p.xp.total, d.score = ents_.score(pi);
     d.enchant_seed = p.enchant_seed;
     d.seen_credits = p.seen_credits;
+    d.warnings = p.warnings;
     d.portal_cooldown = portal_cooldown(pi);
     {
         last_hurt_by_mob(pi);  // (one that has died since is forgotten)
@@ -1828,6 +1831,7 @@ void Game::hear_number(Setting setting, i64 value) {
         case Setting::kSendCommandFeedback: send_command_feedback_ = on; break;
         case Setting::kLogAdminCommands: log_admin_commands_ = on; break;
         case Setting::kSpawnerBlocksWork: spawner_blocks_work_ = on; break;
+        case Setting::kSpawnWardens: spawn_wardens_ = on; break;
         case Setting::kSpawnMobs: spawn_mobs_ = on; break;
         case Setting::kSpawnMonsters:  // MinecraftServer.onGameRuleChanged
             spawn_monsters_ = on;

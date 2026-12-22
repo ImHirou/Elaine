@@ -17,7 +17,6 @@
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * "is(ItemTags.EGGS) && isBaby() && isPassenger()", which a zombie does not hold: nothing rides here;
-//   * the game events EQUIP and UNEQUIP (LivingEntity.onEquipItem, doesEmitEquipEvent): nothing listens;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
 //     several of them say otherwise than Mob does of their slots (a horse, a fox, a strider...). A camel husk is not passed
 //     by: what its classes say of its slots is a camel's.
@@ -198,6 +197,10 @@ void Game::equip_in_world(u32 row, u32 slot, ItemStack stack) {
         play_sound(equip_sound(type, slot, stack), gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row],
                    ents_.z[row], 1.0f, 1.0f);
     }
+    // "if (doesEmitEquipEvent(slot)) gameEvent(equippable != null ? EQUIP : UNEQUIP)": any slot's - but of a player armor's
+    // alone.
+    if (other && !first_tick && !(player && (players_[row].spectator() || !item::humanoid_armor(slot))))
+        game_event_of(stack.equip_slot() != item::kNoEquipSlot ? events::kEquip : events::kUnequip, row);
     if (player) {
         Inventory& inv = players_[row].menu.inv;
         static constexpr u8 kSlots[eq::kCount] = {0,           inv::kOffhand, inv::kFeet, inv::kLegs,

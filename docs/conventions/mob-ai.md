@@ -726,7 +726,8 @@ so; `gen_mobs.py` stops at whatever is missing):
    zombie villager or a drowned a mind takes it out of `entity::is_zombie_body`, and `finalize_zombie_body` goes with the last of
    them: `finalize_monster` does the same of one that thinks. `Game::watch_room`, which puts a body without a mind beside the block
    that smothers it and is not vanilla's (`spawning.md`, "A new chunk"), asks `mind_of` itself: nothing to do there; it goes
-   when nobody is left without a mind.
+   when nobody is left without a mind. Whoever gives the warden one: `Game::summon_warden` makes it, once `Game::kWardenThinks` says so (`game-events.md`), and it is
+   a listener that moves.
 6. **The scenarios that used it as something that stands**: a type that begins to think strolls, panics, floats
    and is heard (`grep "summon <type>" tests/integration/run.py`: give them `NO_SPEED`, or another type).
 7. **Compared**: steps in the probe part of its family, or in a part of its own (a monster's: with what "...of a fight"

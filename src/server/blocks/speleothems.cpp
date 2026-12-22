@@ -21,7 +21,7 @@
 //
 // What is NOT here:
 //   * a trident that breaks one (onProjectileHit): nothing throws a trident;
-//   * the drops a client sees fall (animateTick: its own), game events.
+//   * the drops a client sees fall (animateTick: its own).
 #include "server/game.hpp"
 #include "world/fluid.hpp"
 
@@ -326,6 +326,7 @@ void Game::transfer_fluid(BlockState state, BlockPos pos, float chance) {
         dripped == world::fluid::kWater) {
         set_block(source, static_cast<BlockState>(gen::block::kClay));
         push_entities_up(source, 0.875);  // (MudBlock.SHAPE: fourteen sixteenths; clay is a whole block)
+        game_event(events::kBlockChange, source, kNone, static_cast<BlockState>(gen::block::kClay));
         level_event(kLevelEventDrip, tip_pos, 0);
         return;
     }

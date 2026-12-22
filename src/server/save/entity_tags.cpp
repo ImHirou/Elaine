@@ -475,8 +475,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             }
         }
     } else if (type == entity_type::kItem) {
-        // (`Thrower` is not kept: who picks it up asks for it for an advancement, a sculk shrieker for whom to warn, and
-        // `/execute on origin` - none of which is here.)
+        // (Whom a sculk shrieker warns: Game::player_behind. Who picks it up asks for it too, for an advancement, and
+        // `/execute on origin`, none of which is here.)
+        if (!uuid_of(tag.get("Thrower"), out.item_thrower)) out.item_thrower = {};
         c.has_taker = uuid_of(tag.get("Owner"), c.taker);
         if (const nbt::Tag stack = tag.get("Item")) {
             const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
@@ -629,6 +630,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         ents_.yaw[row] = t.yaw;
         set_head_yaw(row, t.yaw);
     }
+    if (slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) set_item_thrower(slot, t.item_thrower);
     if (ai::Mind* mind = mind_of(slot)) mind->body_yaw = ents_.yaw[row];
     if (t.has_yaw) ents_.yaw[row] = std::fmod(t.yaw, 360.0f);
     if (t.has_yaw || t.has_pitch) tracker_.created_turned(row);
@@ -1007,6 +1009,9 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_villager_tag(row, w);
     write_hurt_by(row, w);
     if (const u32 slot = ents_.slot[row]; is_shot(slot)) write_shot_told(slot, w);
+    if (const u32 slot = ents_.slot[row]; ents_.type[row] == entity_type::kItem && slot < item_of_slot_.size() &&
+                                          item_of_slot_[slot] != kNone && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))
+        put_uuid(w, "Thrower", item_thrower_[item_of_slot_[slot]]);
     if (const u32 slot = ents_.slot[row]; is_cloud(slot)) {
         write_cloud_tag(slot, w);
         // (The flag of a record is not believed of a cloud: one that was kept before any had a tick had it because nothing moved

@@ -11,7 +11,7 @@
 // drawing what it makes the next time. The draws are the game's random's, in vanilla's order (docs/conventions/
 // spawning.md: the same draws, not the same numbers).
 //
-// Not here: what rides what it makes (loadEntityRecursive's Passengers); the game event ENTITY_PLACE (nothing listens); the
+// Not here: what rides what it makes (loadEntityRecursive's Passengers); the
 // delay a client that comes later is shown, which is the one of the spawner's last update (vanilla writes the chunk's
 // packet as it is sent).
 #include <algorithm>
@@ -327,6 +327,7 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
             return;
         }
         level_event(kSpawnerSpawns, pos, 0);
+        game_event(events::kEntityPlace, at, ents_.by_slot(slot));
         if (sp::kTypes[type].flags & sp::kMob)
             entity_event_of_new(ents_.by_slot(slot), kPoof);  // "mob.spawnAnim()": of one nobody is shown yet
         made = true;
@@ -392,6 +393,7 @@ Game::Used Game::use_egg_on_spawner(u32 pi, BlockPos pos, const EggType& egg) {
     world_.mark_dirty(pos.x, pos.z);  // setChanged
     show_spawner(pos);
     world_.block_changed(pos.x, pos.y, pos.z);  // "level.sendBlockUpdated(pos, blockState, blockState, 3)"
+    game_event(events::kBlockChange, pos, pi);
     return Used::kSuccess;
 }
 

@@ -120,6 +120,7 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
         (was.kind == block_kind::kChest && now.kind == block_kind::kChest && copper_chest(was) && copper_chest(now)) ||
         (was.kind == block_kind::kGolemStatue && now.kind == block_kind::kGolemStatue);
     const bool goes = old_block != new_block && !kept && (world::flags_of(old) & st::kBlockEntity);
+    if (UNLIKELY(ear_kind(now.kind)) && old_block == new_block) ear_state_changed(pos);  // (does it listen still? again?)
     if (goes) tag_goes(pos);
     if (goes && world_.remove_block_entity(pos.x, pos.y, pos.z, gone)) {
         // BaseContainerBlockEntity.preRemoveSideEffects: Containers.dropContents...
@@ -156,6 +157,8 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
             if (UNLIKELY(gone_kind == block_kind::kCreakingHeart) && spill) remove_protector(gone, nullptr);
             // Nothing to spill, nobody to tell: gone at once. (PistonMovingBlockEntity.preRemoveSideEffects is its
             // finalTick, which finds another block where it was and only ends.)
+            // (SculkShriekerBlockEntity.preRemoveSideEffects: one that shrieks is answered at once.)
+            if (UNLIKELY(gone_kind == block_kind::kSculkShrieker) && spill) shrieker_gone(gone, old, pos);
             free_block_entity(gone_kind, gone);
             gone_kind = block_kind::kPlain;
         }
@@ -221,15 +224,17 @@ bool Game::remove_block(BlockPos pos) {
     return set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(world_.block(pos.x, pos.y, pos.z))));
 }
 
-// Level.destroyBlock(pos, dropResources, null, updateLimit): the block breaks by itself - whoever
+// Level.destroyBlock(pos, dropResources, `by`, updateLimit): the block breaks by itself - whoever
 // is near sees and hears it, it drops what its loot table gives no tool and nobody (Block.dropResources:
 // server/items/loot.cpp), and is gone.
-bool Game::break_block(BlockPos pos, bool drop, i32 limit) {
+bool Game::break_block(BlockPos pos, bool drop, i32 limit, u32 by) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     if (world::is_air(state)) return false;
     spawn_destroy_particles(pos, state);
     if (drop) drop_resources(state, pos);
-    return set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(state)), kUpdateAll, limit);
+    if (!set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(state)), kUpdateAll, limit)) return false;
+    game_event(events::kBlockDestroy, pos, by, state);
+    return true;
 }
 
 // Block.spawnDestroyParticles(level, pos, state): whoever is near sees and hears a block break
@@ -333,7 +338,8 @@ void Game::affect_neighbors_after_removal(BlockState old, BlockPos pos, bool mov
         case block_kind::kGolemStatue:  // CopperGolemStatueBlock: what read its pose
         case block_kind::kCreakingHeart:
         case block_kind::kFurnace: update_neighbour_for_output_signal(pos, world::block_of(old)); break;
-        case block_kind::kLectern: lectern_gone(old, pos); break;  // server/blocks/lecterns.cpp
+        case block_kind::kLectern: lectern_gone(old, pos); break;        // server/blocks/lecterns.cpp
+        case block_kind::kSculkSensor: sensor_removed(old, pos); break;  // server/blocks/sculk_sensors.cpp
         case block_kind::kShelf:  // ShelfBlock: ...and the shelves beside it are a row without it
             update_neighbour_for_output_signal(pos, world::block_of(old));
             shelf_removed(old, info, pos);
@@ -669,6 +675,7 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
         case block_kind::kFire:
         case block_kind::kSoulFire: fire_placed(state, pos, old); break;                // server/blocks/fire.cpp
         case block_kind::kPotentSulfur: potent_sulfur_placed(state, pos); break;        // server/blocks/geysers.cpp
+        case block_kind::kSculkSensor: sensor_placed(state, pos, old); break;           // server/blocks/sculk_sensors.cpp
         default: redstone_placed(state, world::block_info_of(state), pos, old); break;  // server/redstone/redstone.cpp
     }
 }
@@ -871,6 +878,8 @@ void Game::tick_block(BlockState state, BlockPos pos) {
         case block_kind::kFire: tick_fire(state, pos); break;                    // server/blocks/fire.cpp
         case block_kind::kSculkCatalyst: tick_catalyst(state, pos); break;       // server/blocks/sculk.cpp
         case block_kind::kCreakingHeart: tick_heart_block(state, pos); break;    // server/blocks/creaking_hearts.cpp
+        case block_kind::kSculkSensor: tick_sensor(state, pos); break;           // server/blocks/sculk_sensors.cpp
+        case block_kind::kSculkShrieker: tick_shrieker(state, pos); break;       // server/blocks/sculk_shriekers.cpp
         default: tick_redstone(state, world::block_info_of(state), pos); break;  // server/redstone/redstone.cpp
     }
 }

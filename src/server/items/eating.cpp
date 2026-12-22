@@ -25,7 +25,7 @@
 // What is NOT here:
 //   * vanilla's own sequence of draws: how loud and how high a bite sounds is drawn from the
 //     game's source, not from the entity's;
-//   * statistics, advancements, vibrations (ITEM_INTERACT_START / FINISH, EAT, DRINK).
+//   * statistics, advancements.
 #include <algorithm>
 #include <cmath>
 
@@ -33,6 +33,7 @@
 #include "server/game.hpp"
 #include "world/collide.hpp"
 
+#include PROTO_GEN_GAME_EVENTS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
@@ -105,13 +106,41 @@ void Game::start_using(u32 pi, u32 hand, u32 ticks) {
         tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());
     }
     ents_.set_living_flags(pi, static_cast<u8>(kUsingItem | (hand == 0 ? 0 : kOffHand)));
+    use_vibration(pi, stack, events::kItemInteractStart);
+}
+
+// "has(USE_EFFECTS) && !get(USE_EFFECTS).interactVibrations()": of its item - no stack has the component of its own here
+// (item/codec.cpp reads none).
+bool Game::used_unheard(const ItemStack& stack) { return events::in(events::kUsedUnheard, stack.item()); }
+
+// ItemStack.causeUseVibration: "useEffects != null && useEffects.interactVibrations()" - a spear's is not heard.
+void Game::use_vibration(u32 row, const ItemStack& stack, u32 event) {
+    if (LIKELY(!listeners_.any()) || used_unheard(stack)) return;  // (nor air, which has no components)
+    game_event_of(event, row);
 }
 
 // LivingEntity.stopUsingItem: the hand it used stays the one its flags name.
-void Game::stop_using(u32 pi) {
-    players_[pi].use = {};
+void Game::stop_using(u32 pi, bool spent) {
+    Player& p = players_[pi];
+    // "if (wasUsingItem) useItem.causeUseVibration(this, ITEM_INTERACT_FINISH)" - of the stack as it is by now, wherever that
+    // is: the last of it that was eaten, thrown away or taken out of the hand has no components, and is not heard. (Where the
+    // hand holds another it is asked of its item: that one was put in its place, whole.)
+    if (UNLIKELY(listeners_.any()) && (ents_.living_flags[pi] & kUsingItem) && !spent && p.use.item != 0) {
+        const ItemStack& stack = p.use.hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+        if (!stack.empty())
+            use_vibration(pi, stack.item() == p.use.item ? stack : ItemStack(p.use.item, 1), events::kItemInteractFinish);
+    }
+    p.use = {};
     players_[pi].stabbed.clear();  // "recentKineticEnemies = null"
     ents_.set_living_flags(pi, static_cast<u8>(ents_.living_flags[pi] & ~kUsingItem));
+}
+
+// ...of what it was using in the level it left, where nobody was told that it stopped (take_out): the same ServerPlayer, that
+// uses it until ServerPlayer.teleport says otherwise - here.
+void Game::stop_used_before(u32 pi, const Player::Use& used) {
+    players_[pi].use = used;
+    ents_.set_living_flags(pi, static_cast<u8>(ents_.living_flags[pi] | kUsingItem | (used.hand == 0 ? 0 : kOffHand)));
+    stop_using(pi);
 }
 
 // Consumable.emitParticlesAndSounds: Entity.playSound - which of a player nobody hears from the
@@ -246,6 +275,7 @@ void Game::finish_using(u32 pi, const item::Edible& e) {
     // ...then the consumable's own effects, in their order.
     if (!e.effects.empty()) consume_effects(pi, e.effects);
     if (e.teleport > 0.0f) teleport_randomly(pi, e.teleport);
+    game_event_of(e.drink ? events::kDrink : events::kEat, pi);
     // What the stack as it was says of afterwards: what is left of it (UseRemainder.convertIntoRemainder:
     // in the hand if that was the last, else with the rest of what it carries, or on the ground) -
     // not for one it killed - and how long before the next (UseCooldown.apply).
@@ -259,7 +289,7 @@ void Game::finish_using(u32 pi, const item::Edible& e) {
         }
     }
     if (e.cooldown) add_cooldown(pi, item, e.cooldown);
-    stop_using(pi);
+    stop_using(pi, !p.instabuild() && used.count() == 1);
     touch_inventory(pi);
 }
 
@@ -303,6 +333,7 @@ void Game::teleport_randomly(u32 pi, float diameter) {
         constexpr u32 kDelta = kRelDeltaX | kRelDeltaY | kRelDeltaZ | kRelRotateDelta;  // Relative.DELTA
         if (!teleport(pi, xx, y, zz, kDelta | kRelYRot | kRelXRot, ents_.yaw[pi], ents_.pitch[pi], false)) continue;
         players_[pi].first_good = began;
+        game_event(events::kTeleport, x0, y0, z0, pi);
         entity_event(pi, kEventTeleport);
         play_sound(gen::sound::kItemChorusFruitTeleport, cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);
         // BlockUtil.clampedPackDifferenceInPosition(origin, target, 127, 127, 127)

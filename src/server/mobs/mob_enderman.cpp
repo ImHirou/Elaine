@@ -358,6 +358,7 @@ bool Game::enderman_teleport_to(u32 slot, double x, double y, double z) {
     snap_mob(row, x, y, z);
     entity_event(row, kEventTeleport);  // "if (showParticles) level.broadcastEntityEvent(this, 46)"
     if (ai::Mind* m = mind_of(slot)) ai::nav_stop(m->nav, path_pool_);  // "pathfinderMob.getNavigation().stop()"
+    game_event(events::kTeleport, x0, y0, z0, row);
     if (const entity::Cold* c = ents_.cold(row); c && (c->bits & cold::kSilent)) return true;
     // BlockUtil.clampedPackDifferenceInPosition(oldBlockPos, blockPosition(), 127, 127, 127)
     const BlockPos origin{floor_int(x0), floor_int(y0), floor_int(z0)};
@@ -518,6 +519,7 @@ void Goals::leave_block_tick(T& t, const Row&, void*) {
         if (other != t.row) return;
     g.set_block(pos, carried);  // setBlockAndUpdate
     if ((t.row = g.ents_.by_slot(slot)) == kNone) return;
+    g.game_event(events::kBlockPlace, pos, t.row, carried);
     g.ents_.set_carried(t.row, 0);
 }
 
@@ -546,6 +548,7 @@ void Goals::take_block_tick(T& t, const Row&, void*) {
     // "level.removeBlock(pos, false)": what its fluid leaves - none of these holds one.
     g.set_block({xt, yt, zt}, world::kAir);
     if ((t.row = g.ents_.by_slot(slot)) == kNone) return;
+    g.game_event(events::kBlockDestroy, BlockPos{xt, yt, zt}, t.row, state);
     g.ents_.set_carried(t.row, world::block_info(world::block_of(state)).default_state);
 }
 

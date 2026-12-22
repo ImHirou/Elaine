@@ -26,8 +26,7 @@
 //     stops ("Tried to set invalid equipment chance");
 //   * the stack an ominous one would let fall is drawn when one is due, not in every tick for nothing;
 //   * what its mob would carry on it (`Passengers`) does not come with it: nothing rides anything yet;
-//   * a player that a tag names among its mobs is not taken out of the world when they are (trial_become_ominous);
-//   * the game event ENTITY_PLACE is not sent (nothing listens to it).
+//   * a player that a tag names among its mobs is not taken out of the world when they are (trial_become_ominous).
 #include <algorithm>
 #include <cmath>
 
@@ -80,12 +79,6 @@ struct Center {
     double at[3];
     explicit Center(BlockPos p) : at{p.x + 0.5, p.y + 0.5, p.z + 0.5} {}
 };
-bool drop(std::vector<Uuid>& from, const Uuid& id) {
-    const auto at = std::find(from.begin(), from.end(), id);
-    if (at == from.end()) return false;
-    from.erase(at);
-    return true;
-}
 
 }  // namespace
 
@@ -326,6 +319,7 @@ bool Game::trial_spawn_mob(TrialTick& t, Uuid& made) {
     const i32 flame = static_cast<i32>(t.ominous ? kOminousFlame : kNormalFlame);
     level_event(kEventSpawn, pos, flame);
     level_event(kEventSpawnAt, block, flame);
+    game_event(events::kEntityPlace, block, row);
     return true;
 }
 

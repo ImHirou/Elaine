@@ -11,8 +11,7 @@
 // end in crystal_made: by the fight (spawn_crystal), put down with the item, summoned, out of a chunk that comes back - and out
 // of the tags generation left on the spikes (server/mobs/structure_mobs.cpp).
 //
-// What is NOT here: `time`, which its client counts for itself; the game events of one that is put down (ENTITY_PLACE) and of one
-// that /kill ends (ENTITY_DIE).
+// What is NOT here: `time`, which its client counts for itself.
 #include "server/game.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -133,11 +132,10 @@ bool Game::hurt_crystal(u32 row, const DamageSource& source) {
 // EndCrystal.kill (/kill): no blast; and the fight is told while the crystal is still there, and counts it still ("onDestroyedBy(
 // level, damageSources().generic()); super.kill(level)").
 void Game::kill_crystal(u32 row) {
-    const u32 slot = ents_.slot[row];
     const entity::Handle self = ents_.handle(row);
     crystal_destroyed(self, ents_.uuid[row], {floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])},
                       entity::damage_of(dmg::kGeneric));
-    if (ents_.resolve(self) != kNone) remove_entity(slot);
+    if (const u32 now = ents_.resolve(self); now != kNone) kill_entity(now, kNone);
 }
 
 // ---------------------------------------------------------------------------- the item
@@ -160,6 +158,7 @@ Game::Used Game::use_end_crystal(u32 pi, const sb::UseItemOn& u) {
     parts_in(over, [&](u32 dragon, u32) { rows.push_back(dragon); });
     if (!rows.empty() || UNLIKELY(ents_.full())) return Used::kFail;
     spawn_crystal(x + 0.5, y, z + 0.5, 0.0f, false, nullptr, false);
+    game_event(events::kEntityPlace, above, pi);
     try_respawn_dragon();
     // ("context.getItemInHand().shrink(1)" - and ServerPlayerGameMode.useItemOn puts the count back for who has no end of them.)
     consume(pi, u.hand);

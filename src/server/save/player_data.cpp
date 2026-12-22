@@ -80,13 +80,14 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         item::write_untrusted(out, pearl.item);
     }
     for (const ItemStack& s : d.ender) item::write_untrusted(out, s);
-    p = proto::put_be32(out.reserve(4 + 1 + 4 + 1 + 2 * (16 + 4)), static_cast<u32>(d.enchant_seed));
+    p = proto::put_be32(out.reserve(4 + 1 + 4 + 1 + 2 * (16 + 4) + 3 * 4), static_cast<u32>(d.enchant_seed));
     p = proto::put_be32(proto::put_u8(p, d.seen_credits ? 1 : 0), static_cast<u32>(d.portal_cooldown));
     p = proto::put_u8(p, static_cast<u8>((d.hurt_by_player.some ? record::kPlayerHurtByPlayer : 0) |
                                          (d.hurt_by_mob.some ? record::kPlayerHurtByMob : 0)));
     if (d.hurt_by_player.some)
         p = proto::put_be32(proto::put_uuid(p, d.hurt_by_player.id), static_cast<u32>(d.hurt_by_player_time));
     if (d.hurt_by_mob.some) p = proto::put_be32(proto::put_uuid(p, d.hurt_by_mob.id), static_cast<u32>(d.hurt_by_mob_ago));
+    for (const i32 v : {d.warnings.since, d.warnings.level, d.warnings.cooldown}) p = proto::put_be32(p, static_cast<u32>(v));
     out.commit(p);
 }
 
@@ -278,6 +279,11 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             out.hurt_by_mob_ago = static_cast<i32>(r.be32());
         }
         if (!r.ok || out.hurt_by_player_time < 0) return false;
+    }
+    out.warnings = {};
+    if (version >= 15) {  // WardenSpawnTracker.CODEC: three NON_NEGATIVE_INTs
+        for (i32* v : {&out.warnings.since, &out.warnings.level, &out.warnings.cooldown}) *v = static_cast<i32>(r.be32());
+        if (!r.ok || (out.warnings.since | out.warnings.level | out.warnings.cooldown) < 0) return false;
     }
     return r.done();
 }

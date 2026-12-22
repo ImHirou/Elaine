@@ -798,6 +798,19 @@ struct TeleportEntity {
     }
 };
 
+// debug/event (ClientboundDebugEventPacket): what an operator who asked (debug_subscription_request) is told of a thing that
+// happens and is over - a DebugSubscription.Event: the subscription's id in minecraft:debug_subscription, then its value. Here
+// of game_events alone, a DebugGameEventInfo: the event's id in minecraft:game_event (holderRegistry: a VarInt) and three
+// doubles.
+struct DebugGameEvent {
+    static constexpr u32 kId = ids::play::cb::kDebugEvent;
+    u32 subscription;
+    u32 event;
+    double x, y, z;
+    usize bound() const { return 5 + 5 + 24; }
+    u8* encode(u8* p) const { return put_f64(put_f64(put_f64(put_varint(put_varint(p, subscription), event), x), y), z); }
+};
+
 // debug/entity_value (ClientboundDebugEntityValuePacket): what an operator who asked is told of an entity
 // (debug_subscription_request). The entity's id, then a DebugSubscription.Update: the subscription's id in
 // minecraft:debug_subscription (a VarInt: the codec is a dispatch), whether there is a value (Optional), and
@@ -1297,7 +1310,8 @@ struct Animate {
 // and a RandomizationType ends it.
 struct LevelParticles {
     static constexpr u32 kId = ids::play::cb::kLevelParticles;
-    u32 particle;  // particle_type id; only particles without options, and those of an item, of a block and of a trail
+    u32 particle;  // particle_type id; only particles without options, and those of an item, of a block, of a trail and of a
+                   // vibration
     bool override_limiter = false, always_show = false;
     double x, y, z;
     float dx, dy, dz;
@@ -1318,7 +1332,15 @@ struct LevelParticles {
         u32 duration;
     };
     const Trail* trail = nullptr;
-    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + 2 + 24 + 24 + 5 + 5; }
+    // VibrationParticleOption (VIBRATION), in the same place: where it goes - a PositionSource: its type in
+    // minecraft:position_source_type, `block` (0) or `entity`, and that type's own, a block's position as a long - and in how
+    // many ticks it is there (a VarInt).
+    struct Vibration {
+        i32 x, y, z;
+        u32 ticks;
+    };
+    const Vibration* vibration = nullptr;
+    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + (1 + 8 + 5) + 2 + 24 + 24 + 5 + 5; }
     u8* encode(u8* p) const {
         p = put_varint(p, particle);
         if (item != 0) p = put_varint(put_varint(put_varint(put_varint(p, item), 1), 0), 0);
@@ -1326,6 +1348,9 @@ struct LevelParticles {
         if (trail)
             p = put_varint(put_be32(put_f64(put_f64(put_f64(p, trail->x), trail->y), trail->z), static_cast<u32>(trail->color)),
                            trail->duration);
+        if (vibration)
+            p = put_varint(put_be64(put_varint(p, 0), pack_block_pos(vibration->x, vibration->y, vibration->z)),
+                           vibration->ticks);
         p = put_bool(put_bool(p, override_limiter), always_show);
         p = put_f64(put_f64(put_f64(p, x), y), z);
         p = put_f32(put_f32(put_f32(p, dx), dy), dz);

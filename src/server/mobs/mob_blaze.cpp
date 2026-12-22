@@ -241,6 +241,7 @@ void Game::tick_fireball(u32 slot, u32 row) {
     ents_.yaw[row] = rot[0], ents_.pitch[row] = rot[1];
     if (UNLIKELY(fate == phys::Fate::kGone)) return remove_shot(slot);  // it fell out of the world
     shot_took_fire(slot, began);
+    shot_fired(slot);
     if (s.kind == kShotSmallFireball) ignite(row, 1.0f);
     if (UNLIKELY(movers_[slot].body.told)) {
         entities_told(slot);
@@ -258,9 +259,10 @@ void Game::tick_fireball(u32 slot, u32 row) {
 // its owner's, or nobody's (DamageSources.fireball: UNATTRIBUTED_FIREBALL, the fireball's own) - and what it did not
 // hurt has the fire it had back; what it hurt answers as to a blow (EnchantmentHelper.doPostAttackEffects: thorns -
 // a fireball holds no weapon). Then it is gone.
-void Game::fireball_hit_entity(u32 slot, u32 victim) {
+void Game::fireball_hit_entity(u32 slot, u32 victim, const double at[3]) {
     const entity::Handle target = ents_.handle(victim);
     const u32 owner = shot_owner(slot);
+    const EventSource itself = shot_source(slot);
     entity::DamageSource source;
     source.type = owner == kNone ? dmg::kUnattributedFireball : dmg::kFireball;
     source.direct = slot;
@@ -280,6 +282,7 @@ void Game::fireball_hit_entity(u32 slot, u32 victim) {
         if (vs < movers_.size() && (movers_[vs].kind != gp::kMoverNone || now < players_.size()))
             movers_[vs].body.fire_ticks = fire_before;
     }
+    shot_landed(slot, itself, at[0], at[1], at[2]);
     if (is_shot(slot)) remove_shot(slot);
 }
 
@@ -291,7 +294,9 @@ void Game::fireball_hit_block(u32 slot, const world::ClipHit& hit, BlockState st
     if (!is_shot(slot)) return;
     const BlockPos pos{hit.x + world::kStepX[hit.face], hit.y + world::kStepY[hit.face], hit.z + world::kStepZ[hit.face]};
     if (world::is_air(world_.block(pos.x, pos.y, pos.z))) set_block(pos, fire_state(pos));
-    if (is_shot(slot)) remove_shot(slot);
+    if (!is_shot(slot)) return;
+    shot_landed_in(slot, {hit.x, hit.y, hit.z});
+    remove_shot(slot);
 }
 
 }  // namespace server

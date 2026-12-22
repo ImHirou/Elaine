@@ -43,8 +43,8 @@
 //     in a wall, its eyes are under water, it stands on what burns or in what pricks, it is below
 //     the world - is said (Body::hurts, Body::landed), and no more: its keeper takes it from there;
 //   * the sounds of movement: that a step or a stroke in water is due, and on what block, is said here
-//     (Body::heard), and its keeper plays it (Game::play_step). The vibrations of the same are not told to
-//     anybody, nor are the honey block's slide sound and particles;
+//     (Body::heard), and its keeper plays it (Game::play_step); so are the game events of a move (Body::happened,
+//     Body::step_from), which its keeper posts. The honey block's slide - its sound, its particles - is not said;
 //   * who is a wall itself (Entity.canBeCollidedWith: a shulker, a boat): the game says where one is (World::walls_in);
 //   * the world border, pistons, climbing a ladder or a vine, of a mob (LivingEntity.onClimbable by the block it is in: a
 //     player's is here, and a spider's own, by what it ran into);
@@ -112,7 +112,9 @@ struct Kind {
     // ---- what a column of bubbles does to it (Entity.onAboveBubbleColumn / onInsideBubbleColumn)
     u8 bubbles = 0;  // kBubbles*
     // ---- what is heard of it as it moves (gen::steps::kRows has them by type)
-    bool steps = false;        // Entity.getMovementEmission().emitsSounds(): else nothing below is counted (nor of who sneaks)
+    bool steps = false;        // Entity.getMovementEmission().emitsAnything(): else nothing below is counted (nor of who sneaks)
+    bool flaps = false;        // Chicken.isFlapping, onFlap: in the air it is told of by the way it flies
+    bool lands = true;         // Entity.checkFallDamage: else its class's is empty (a bat, a ghast), and no ground is told of it
     float step_length = 0.0f;  // Entity.nextStep: moveDist and this - and 0 is Entity's own, the next whole number
 };
 // Kind::bubbles. Entity's own: thrown up or pulled under, as fast as 1.8 and 0.9 where air is above the column
@@ -243,6 +245,11 @@ struct Motion {
 inline constexpr u8 kSplashedBefore = 1, kSplashedAfter = 2;  // Body::splashed
 inline constexpr u8 kHeardStep = 1, kHeardSwim = 2;           // Body::heard
 inline constexpr u8 kHeardWade = 3;                           // ...and a player's step in water, which is a stroke as well
+inline constexpr u8 kHeardNothing = 4;                        // ...and a step that is told of (Body::step_from) and not heard
+// Body::happened: what a move did that is a game event, for its keeper to post (Game::tell_move) and take.
+inline constexpr u8 kHitGround = 1;  // GameEvent.HIT_GROUND: it had fallen, and came down (on fell_on)
+inline constexpr u8 kBounced = 2;    // GameEvent.BOUNCE
+inline constexpr u8 kFlapped = 4;    // GameEvent.FLAP
 // Body::hurts: what a tick found that hurts something alive, each once a tick.
 inline constexpr u8 kHurtInWall = 1;      // Entity.isInWall: its eyes are inside a block that suffocates
 inline constexpr u8 kHurtBelowWorld = 2;  // Entity.checkBelowWorld: more than 64 blocks under the lowest
@@ -289,6 +296,7 @@ struct Body {
     // Entity.applyMovementEmissionAndPlaySound: a step was due as it moved (Entity.walkingStepSound, on step_on) or a
     // stroke in water (waterSwimSound, as loud as swim_volume) - set here; whoever makes the sound takes it.
     u8 heard = 0;
+    u8 happened = 0;  // k*: a game event each, set here; whoever posts them takes it
     float splash_volume = 0;
     double water_height = 0;  // getFluidHeight(FluidTags.WATER): how far over its feet water stands
     double lava_height = 0;   // ...and lava. isInLava() is "not its first tick, and this is not nothing"
@@ -333,6 +341,12 @@ struct Body {
     world::BlockState step_on = 0;
     i32 step_at[3] = {0, 0, 0};
     float swim_volume = 0;
+    // ...and what GameEvent.STEP names with it: the state of Entity.getOnPos, a hair below its feet - of a carpet, the carpet;
+    // kNoStep where the step is not told of.
+    static constexpr world::BlockState kNoStep = 0xFFFF;
+    world::BlockState step_from = kNoStep;
+    world::BlockState fell_on = 0;  // kHitGround: the state of its mainSupportingBlockPos, or of the block under it
+    float fly_dist = 0, next_flap = 1, flap_speed = 0;  // Entity.flyDist, Chicken.nextFlap and flapSpeed (of a chicken alone)
     // BlockBehaviour.entityInside of a block that is told (a pressure plate, a tripwire): it was in the blocks at
     // told_at this tick - the first four of them - which its keeper tells (and takes: told is 0 again).
     static constexpr u32 kMaxTold = 4;

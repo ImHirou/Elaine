@@ -205,6 +205,7 @@ void Game::tick_snow_layer(BlockState state, BlockPos pos) {
     if (world_.light().light(world::LightEngine::kBlock, pos.x, pos.y, pos.z) <= 11) return;
     drop_resources(state, pos);
     remove_block(pos);
+    game_event(events::kBlockDestroy, pos, kNone, state);
 }
 
 // BlockBehaviour.canBeReplaced(state, context) of the classes here that have their own. `clicked`:

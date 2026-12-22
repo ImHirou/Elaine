@@ -81,20 +81,25 @@ double Game::eye_y(u32 pi) const { return ents_.y[pi] + static_cast<double>(pose
 
 // ServerLevel.sendParticles(particle, x, y, z, count, xDist, yDist, zDist, speed): to every player
 // whose block is within 32 blocks of the place (BlockPos.closerToCenterThan). One serialization.
-void Game::send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
-                          u32 item, u32 block) {
-    if (UNLIKELY(!may_be_loud())) return;
+u32 Game::send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
+                         u32 item, u32 block, const cb::LevelParticles::Vibration* vibration) {
+    if (UNLIKELY(!may_be_loud())) return 0;
     scratch_.clear();
     const float s = static_cast<float>(speed);
     write_packet(scratch_, s_.compression_threshold,
                  cb::LevelParticles{particle, false, false, x, y, z, static_cast<float>(dx), static_cast<float>(dy),
-                                    static_cast<float>(dz), s, s, s, count, 0, item, block});
-    for (u32 pi = 0, n = static_cast<u32>(players_.size()); pi < n; ++pi) {
+                                    static_cast<float>(dz), s, s, s, count, 0, item, block, nullptr, vibration});
+    u32 told = 0;
+    // (Of vibrations a tick may bring thousands: asked are those near its chunk, who are all that can be so near.)
+    const std::span<const u32> near = vibration ? players_near(chunk_of(x), chunk_of(z)).players : std::span<const u32>{};
+    for (u32 i = 0, n = static_cast<u32>(vibration ? near.size() : players_.size()); i < n; ++i) {
+        const u32 pi = vibration ? near[i] : i;
         const double cx = static_cast<double>(floor_int(ents_.x[pi])) + 0.5 - x;
         const double cy = static_cast<double>(floor_int(ents_.y[pi])) + 0.5 - y;
         const double cz = static_cast<double>(floor_int(ents_.z[pi])) + 0.5 - z;
-        if (cx * cx + cy * cy + cz * cz < 32.0 * 32.0) out(pi).append(scratch_.data, scratch_.len);
+        if (cx * cx + cy * cy + cz * cz < 32.0 * 32.0) out(pi).append(scratch_.data, scratch_.len), ++told;
     }
+    return told;
 }
 
 // ServerLevel.sendParticles(option, overrideLimiter, alwaysShow, x, y, z, 1, 0, 0, 0, 0), both true, of a TrailParticleOption:

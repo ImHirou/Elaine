@@ -19,6 +19,7 @@
 #include <cmath>
 
 #include "ai/control.hpp"
+#include "phys/mth.hpp"
 #include "server/end/dragon_phases.hpp"
 #include "server/game.hpp"
 
@@ -160,12 +161,32 @@ void Game::tick_dragon(u32 slot, u32 row) {
     if (UNLIKELY(movers_[slot].attr_update)) refresh_attributes(row);
 }
 
+namespace {
+
+// ...how far its wings go in a tick: slower the faster it flies, faster as it climbs; as they do while it sits.
+float flap_speed(const Dragon& d, double vx, double vy, double vz) {
+    if (d.sits()) return 0.1f;
+    float speed = 0.2f / (static_cast<float>(std::sqrt(vx * vx + vz * vz)) * 10.0f + 1.0f);  // Vec3.horizontalDistance
+    speed = speed * static_cast<float>(std::pow(2.0, vy));
+    return d.body.in_wall ? speed * 0.5f : speed;
+}
+
+}  // namespace
+
 // EnderDragon.aiStep. False: it is gone (what it struck struck back).
 bool Game::dragon_ai(u32 slot, u32 row, Dragon& d) {
+    // Entity.processFlappingMovement, isFlapping: "oldFlap <= -0.3f && flap >= -0.3f", of the cosines of a turn of its wings.
+    const auto wings = [](float time) { return phys::mth_cos(static_cast<double>(time * 6.2831855f)); };
+    if (UNLIKELY(listeners_.any()) && wings(d.flap_was) <= -0.3f && wings(d.flap) >= -0.3f) game_event_of(events::kFlap, row);
+    d.flap_was = d.flap;
     if (dead_or_dying(row)) return true;  // (what falls off it is its client's)
     dragon_mends(row, d);
+    d.flap = d.flap + flap_speed(d, ents_.vx[row], ents_.vy[row], ents_.vz[row]);
     ents_.yaw[row] = ai::wrap_degrees(ents_.yaw[row]);
-    if (UNLIKELY(no_ai(row))) return true;  // ("flapTime = 0.5f; return": and its parts are where they were)
+    if (UNLIKELY(no_ai(row))) {
+        d.flap = 0.5f;
+        return true;  // (its parts are where they were)
+    }
     d.body.history.record(ents_.y[row], ents_.yaw[row]);
     // "currentPhase.doServerTick(level); if (getCurrentPhase() != currentPhase) {...}": the one it has come to has its tick in
     // the same - and it is by that one that it flies, though its tick should end it, too.
@@ -371,7 +392,7 @@ bool Game::dragon_tick_death(u32& row) {
     award_experience(x, ents_.y[row], z, floor_int(whole * 0.2f));
     if ((row = ents_.resolve(self)) == kNone) return false;
     if (fights) fight_dragon_killed(row);
-    if ((row = ents_.resolve(self)) != kNone) remove_entity(ents_.slot[row]);
+    if ((row = ents_.resolve(self)) != kNone) kill_entity(row, kNone);  // "remove(KILLED); gameEvent(ENTITY_DIE)"
     return false;
 }
 
@@ -379,6 +400,8 @@ bool Game::dragon_tick_death(u32& row) {
 // and tells the fight of it then: which reads nothing of that.)
 void Game::kill_dragon(u32 row) {
     const entity::Handle self = ents_.handle(row);
+    game_event_of(events::kEntityDie, row);
+    if ((row = ents_.resolve(self)) == kNone) return;
     if (fights_with(row)) {
         fight_sees_dragon(row);
         if ((row = ents_.resolve(self)) != kNone) fight_dragon_killed(row);

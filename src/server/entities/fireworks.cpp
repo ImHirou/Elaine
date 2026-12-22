@@ -158,6 +158,7 @@ void Game::rocket_pulls(u32 who, phys::Motion& m) {
 // it is turned the way it goes, heard in its first tick, and when its time is over it goes off.
 void Game::tick_rocket(u32 slot, u32 row) {
     Shot& s = shots_[slot];
+    shot_fired(slot);
     phys::Motion m = motion_of(row);
     phys::World w = phys_world(slot);
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
@@ -232,10 +233,13 @@ void Game::tick_rocket(u32 slot, u32 row) {
 // none goes on along it. The block is told either way (Projectile.onHitBlock: BlockState.onProjectileHit).
 void Game::rocket_hit_block(u32 slot, const world::ClipHit& hit, world::BlockState state) {
     const u32 row = ents_.by_slot(slot);
-    if (item::fireworks_of(ents_.item[row]).stars == 0) return shot_hits_block(slot, hit, state);
-    // (In vanilla the block is told behind the explosion, of a rocket that is gone by then. What a block here asks of it - whose
-    // it is, whether it burns, where it hit - is what it was a moment before.)
-    explode_rocket(slot, &hit, state);
+    const EventSource itself = shot_source(slot);
+    if (item::fireworks_of(ents_.item[row]).stars == 0)
+        shot_hits_block(slot, hit, state);
+    else  // (In vanilla the block is told behind the explosion, of a rocket that is gone by then. What a block here asks of it -
+          // whose it is, whether it burns, where it hit - is what it was a moment before.)
+        explode_rocket(slot, &hit, state);
+    shot_landed_in(slot, {hit.x, hit.y, hit.z}, &itself);
 }
 
 // FireworkRocketEntity.explode, dealExplosionDamage: seen (entity event 17), and with stars in it felt - in full by whom it is
@@ -244,6 +248,7 @@ void Game::rocket_hit_block(u32 slot, const world::ClipHit& hit, world::BlockSta
 void Game::explode_rocket(u32 slot, const world::ClipHit* hit, world::BlockState state) {
     const u32 row = ents_.by_slot(slot);
     entity_event(row, 17);
+    game_event_of(gen::game_event::kExplode, row, shot_owner(slot));
     const u32 stars = item::fireworks_of(ents_.item[row]).stars;
     if (stars != 0) {
         const float damage = 5.0f + static_cast<float>(stars * 2);

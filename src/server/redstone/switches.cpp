@@ -12,7 +12,7 @@
 //
 // An arrow in a wooden button holds it in (ButtonBlock.entityInside, checkPressed: Game::button_check_pressed).
 //
-// What is NOT here: game events, the lever's particles.
+// What is NOT here: the lever's particles.
 #include "server/game.hpp"
 #include "server/redstone/redstone.hpp"
 
@@ -44,6 +44,7 @@ void Game::pull_lever(BlockState state, BlockPos pos) {
     switch_update_neighbours(now, info, pos);
     play_sound(gen::sound::kBlockLeverClick, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 0.3f,
                on ? 0.6f : 0.5f);
+    game_event(on ? events::kBlockActivate : events::kBlockDeactivate, pos);  // ("this.pull(stateBefore, level, pos, null)")
 }
 
 // ButtonBlock.press: in, and out again after its ticks. `by`: the player whose client has clicked it itself.
@@ -52,6 +53,7 @@ void Game::press_button(BlockState state, const BlockInfo& info, BlockPos pos, u
     switch_update_neighbours(state, info, pos);
     schedule_tick(pos, state, info.alt[2] & 0xFF);
     play_sound(info.alt[0], cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, by);
+    game_event(events::kBlockActivate, pos, by);
 }
 
 // ButtonBlock.checkPressed - when an entity is in one that is out (entityInside), and when the ticks of one that
@@ -60,6 +62,7 @@ void Game::press_button(BlockState state, const BlockInfo& info, BlockPos pos, u
 // .move(pos))" - and looks again after its ticks; any other comes out.
 void Game::button_check_pressed(BlockState state, const BlockInfo& info, BlockPos pos) {
     bool should = false;
+    u32 arrow = kNone;  // firstArrow
     if (info.alt[2] & 0x100) {
         world::Aabb bounds{{1e9, 1e9, 1e9}, {-1e9, -1e9, -1e9}};
         for (const world::Box& b : world::outline_boxes(state))
@@ -72,7 +75,7 @@ void Game::button_check_pressed(BlockState state, const BlockInfo& info, BlockPo
         for (const u32 slot : shot_slots_) {
             const u8 kind = shots_[slot].kind;
             if ((kind == kShotArrow || kind == kShotSpectral) && world::intersects(box_of(ents_.by_slot(slot)), bounds)) {
-                should = true;
+                should = true, arrow = ents_.by_slot(slot);
                 break;
             }
         }
@@ -82,6 +85,7 @@ void Game::button_check_pressed(BlockState state, const BlockInfo& info, BlockPo
         set_block(pos, static_cast<BlockState>(should ? state - 1 : state + 1));
         switch_update_neighbours(state, info, pos);
         play_sound(info.alt[should ? 0 : 1], cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+        game_event(should ? events::kBlockActivate : events::kBlockDeactivate, pos, arrow);
     }
     if (should) schedule_tick(pos, state, info.alt[2] & 0xFF);
 }
@@ -179,6 +183,7 @@ BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
             return game_master(pi) ? static_cast<BlockState>(block.first_state + 1) : world::Section::kNoState;
         case block_kind::kTestInstance:
             return game_master(pi) ? static_cast<BlockState>(block.first_state) : world::Section::kNoState;
+        case block_kind::kSculkSensor: return calibrated_sensor_for_placement(pi, block, at);  // server/blocks/sculk_sensors.cpp
         case block_kind::kPotentSulfur: {  // PotentSulfurBlock.getStateForPlacement (server/blocks/geysers.cpp)
             bool starts = false;           // (a block entity of its own is made new)
             return potent_sulfur_state(static_cast<BlockState>(block.first_state), at, starts);
@@ -243,6 +248,7 @@ Game::Used Game::use_redstone(u32 pi, BlockPos pos, BlockState state, const Bloc
             const BlockState now =
                 static_cast<BlockState>(inverted ? state + day::kInvertedStride : state - day::kInvertedStride);
             set_block(pos, now, kUpdateClients);
+            game_event(events::kBlockChange, pos, pi, now);
             update_daylight_detector(now, pos);
             return Used::kSuccess;
         }
@@ -254,7 +260,7 @@ Game::Used Game::use_redstone(u32 pi, BlockPos pos, BlockState state, const Bloc
             const u32 n = note_of(state);
             const BlockState now = static_cast<BlockState>(n == 24 ? state - 24 * note::kNoteStride : state + note::kNoteStride);
             set_block(pos, now);
-            play_note(now, pos);
+            play_note(now, pos, pi);
             return Used::kSuccessServer;
         }
         default: return Used::kPass;
