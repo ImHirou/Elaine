@@ -24229,6 +24229,220 @@ def a_crash_in_the_fight_costs_five_seconds_of_it():
         shutil.rmtree(world, ignore_errors=True)
 
 
+class OnDisk:
+    """The entities of a dimension as its region files have them (world/region.hpp: `rewrite_chunk`), while a server writes those:
+    each answer is of one moment, for the files are read once more if a table is another by the time all have been."""
+
+    def __init__(self, world: str, dimension: str):
+        self.directory = os.path.join(world, "chunks", "minecraft", dimension)
+        self.tables: dict = {}      # file name -> its table, as it was read last
+        self.chunks: dict = {}      # (file name, number in it) -> the chunk's bytes, inflated
+
+    def _tables(self) -> dict:
+        out = {}
+        for name in sorted(os.listdir(self.directory)):
+            if name.endswith(".rgn"):
+                with open(os.path.join(self.directory, name), "rb") as f:
+                    out[name] = f.read(16 + 16 * 1024)
+        return out
+
+    def _read(self, tables: dict) -> bool:
+        """What is another than it was. False: something is being written just now."""
+        import zlib
+        for name, table in tables.items():
+            if len(table) != 16 + 16 * 1024:
+                return False
+            old = self.tables.get(name, bytes(len(table)))
+            if old == table:
+                continue
+            with open(os.path.join(self.directory, name), "rb") as f:
+                for i in range(1024):
+                    entry = table[16 + 16 * i:32 + 16 * i]
+                    if entry == old[16 + 16 * i:32 + 16 * i]:
+                        continue
+                    sector, length, _, crc = struct.unpack("<4I", entry)
+                    f.seek(sector * 512)
+                    stored = f.read(length) if sector else b""
+                    if zlib.crc32(stored) != crc:
+                        return False
+                    self.chunks[name, i] = zlib.decompress(stored, -15) if sector else b""
+            self.tables[name] = table
+        return True
+
+    def where(self, kind: str, uuid: str) -> dict:
+        """The chunks whose bytes have that entity (its UUID as thirty-two digits), and the place each has it at. A record begins with
+        its type and its UUID (server/save/persist.cpp), which nothing else that names somebody does: an owner has no type."""
+        for _ in range(1000):
+            tables = self._tables()
+            if self._read(tables) and self._tables() == tables:
+                break
+        else:
+            raise AssertionError("the region files never stand still")
+        begins, out = varint(mc.ENTITY_TYPE[kind]) + bytes.fromhex(uuid), {}
+        for (name, i), raw in self.chunks.items():
+            if (at := raw.find(begins)) >= 0:
+                rx, rz = (int(v) for v in name.split(".")[1:3])
+                out[rx * 32 + i % 32, rz * 32 + i // 32] = struct.unpack_from(">3d", raw, at + len(begins))
+        return out
+
+
+@test(heavy=True)
+def the_dragon_is_on_disk_once_or_twice():
+    """Whatever chunk the dragon was written in last, its bytes are replaced by others without it only when newer ones have it
+    (Game::may_be_written): at any moment one chunk on disk has it, or two, and one of them where it was a moment ago. So while it is fought;
+    in a game that stands; with nobody near, and it flies on; and as the last one leaves and the chunks go, three times over. And
+    what else is in a chunk that it was written in and has left is not kept waiting by that: a stand that is put there is on disk
+    with the next autosave, though the game stands, and though nobody is near."""
+    world = tempfile.mkdtemp(prefix="world-on-disk-")
+    srv = None
+    chunk = lambda pos: (math.floor(pos[0]) >> 4, math.floor(pos[2]) >> 4)                                         # noqa: E731
+    try:
+        srv = Server(EXE, **dict(FINALE, tick_rate=200, world=world, autosave_seconds=1, chunk_unload_seconds=2))
+        a = survivor(srv, "Alice")
+        into_the_end(a, "12.5 80 12.5")
+        hears_until(lambda: a.bars and the_dragon(a), a, ticks=4000, what="the fight")
+        dragon = the_dragon(a).uuid
+        it = _dashed(the_dragon(a))
+        disk = OnDisk(world, "the_end")
+
+        def kept() -> dict:
+            now = disk.where("kEnderDragon", dragon)
+            assert len(now) in (1, 2), now
+            return now
+
+        def stands_at() -> tuple:
+            return tuple(float(v.rstrip("d")) for v in reads(a, it, "Pos").strip("[]").split(", "))
+
+        def left_behind() -> tuple:
+            """A chunk that has it on disk, alone, while it is in another."""
+            for _ in range(200):
+                if a.tick_frozen:
+                    types(a, "tick step 10", ticks=14)
+                hears(5, a)
+                now = kept()
+                if len(now) == 1 and chunk(stands_at()) not in now:
+                    return next(iter(now))
+            raise AssertionError("it is written wherever it flies")
+
+        def is_written_there(number: int) -> None:
+            """A stand is put into such a chunk - high over where the dragon flies -, and is on disk there within a few autosaves."""
+            cx, cz = left_behind()
+            said = types(a, f"summon armor_stand {cx * 16 + 8} 200 {cz * 16 + 8} {{NoGravity:1b,Invulnerable:1b,UUID:[I;0,{number},0,{number}]}}")
+            assert [m["translate"] for m in said] == ["commands.summon.success"], said
+            stand = f"{0:08x}{number:08x}" * 2
+            for _ in range(200):
+                hears(5, a)
+                kept()
+                if (cx, cz) in disk.where("kArmorStand", stand):
+                    return
+            raise AssertionError(f"what is in the chunk {cx}, {cz} is not written: the dragon was there once")
+
+        # ---- it is fought
+        hears_until(lambda: disk.where("kEnderDragon", dragon), a, ticks=2000, what="it is written")
+        told, seen = collections.deque(maxlen=400), set()
+        for _ in range(80):
+            for _ in range(10):
+                hears(1, a)
+                if the_dragon(a):
+                    told.append(the_dragon(a).pos)
+            now = kept()
+            seen |= set(now.values())
+            assert len(told) < 400 or min(math.dist(p, q) for p in now.values() for q in told) < 4, (now, told[-1])
+        assert len(seen) >= 4, "every hundred ticks it is written anew"
+
+        # ---- the game stands
+        types(a, "tick freeze")
+        is_written_there(13)
+        hears_until(lambda: min(math.dist(p, stands_at()) for p in kept().values()) < 1e-6, a, ticks=400, what="it is written where it is")
+        types(a, "tick unfreeze")
+
+        # ---- nobody is near: two hundred blocks over the middle she sees all of it, and is in no fight
+        types(a, "tp @s 0.5 330 0.5")
+        hears_until(lambda: not a.bars, a, ticks=100, what="no bar")
+        is_written_there(14)
+        assert not a.bars
+
+        # ---- the last one leaves
+        for _ in range(3):
+            log = len(srv.read_log())
+            goes_through(a, lambda: a.send("chat_command", mc.mc_str("execute in minecraft:overworld run tp @s 8.5 -60 8.5")))
+            for _ in range(2000):
+                hears(3, a)
+                kept()
+                if " left the world, 0 are loaded (the_end)" in srv.read_log()[log:]:
+                    break
+            else:
+                raise AssertionError("the end never unloads")
+            hears_until(lambda: len(kept()) == 1, a, ticks=600, what="the older copy goes")
+            into_the_end(a, "12.5 80 12.5")
+            hears_until(lambda: the_dragon(a), a, ticks=4000, what="the dragon is back")
+            assert the_dragon(a).uuid == dragon
+            hears(150, a)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        assert len(kept()) == 1, kept()
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test(heavy=True)
+def a_dead_dragon_is_not_read_again():
+    """A server that is killed between the writing of the fight's file and of the chunk its dragon died in: the file says that it is
+    dead, and the chunk has it alive. (Made here of two worlds: the chunks of before its death, and the file of after.) Whoever comes
+    finds no dragon and no bar, and when the end is written once more the chunk has it no longer."""
+    world = tempfile.mkdtemp(prefix="world-dead-")
+    srv = None
+    options = dict(FINALE, tick_rate=200, world=world)
+    end = os.path.join(world, "chunks", "minecraft", "the_end")
+    try:
+        srv = Server(EXE, **options)
+        a = survivor(srv, "Alice")
+        into_the_end(a, "12.5 80 12.5")
+        hears_until(lambda: a.bars and the_dragon(a), a, ticks=4000, what="the fight")
+        dragon = the_dragon(a).uuid
+        the_way_home(a)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        assert len(OnDisk(world, "the_end").where("kEnderDragon", dragon)) == 1
+        before = {}
+        for name in os.listdir(end):
+            if name.endswith(".rgn"):
+                with open(os.path.join(end, name), "rb") as f:
+                    before[name] = f.read()
+
+        srv = Server(EXE, **options)
+        a = survivor(srv, "Alice")
+        hears_until(lambda: a.bars and the_dragon(a), a, ticks=4000, what="the same fight")
+        assert the_dragon(a).uuid == dragon
+        types(a, "kill @e[type=ender_dragon]", ticks=20)
+        assert not a.bars and not of_type(a, "kEnderDragon"), a.bars
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        for name, was in before.items():
+            with open(os.path.join(end, name), "wb") as f:
+                f.write(was)
+        assert len(OnDisk(world, "the_end").where("kEnderDragon", dragon)) == 1
+
+        srv = Server(EXE, **options)
+        a = survivor(srv, "Alice")
+        assert a.dimension == "minecraft:the_end", a.dimension
+        the_way_home(a)
+        srv.wait_log("the dragon of the fight is dead", clients=(a,))
+        hears(200, a)
+        assert not a.bars and not of_type(a, "kEnderDragon"), (a.bars, of_type(a, "kEnderDragon"))
+        assert reads(a, "-".join((dragon[:8], dragon[8:12], dragon[12:16], dragon[16:20], dragon[20:])), "Pos") is None
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        # (And as the end was written once more, it is gone from there.)
+        assert not OnDisk(world, "the_end").where("kEnderDragon", dragon)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test(heavy=True, chunk_unload_seconds=1, **FINALE)
 def two_fight_the_dragon_and_a_third_comes_late(srv: Server):
     """The dragon and its bar are one for all who are there. Bob falls into the void: the bar is off his screen and stays on Alice's, and is
@@ -24264,7 +24478,7 @@ def two_fight_the_dragon_and_a_third_comes_late(srv: Server):
     log = len(srv.read_log())
     a.close()
     b.close()
-    srv.wait_log(" left the world, 0 are loaded", since=log)
+    srv.wait_log(" left the world, 0 are loaded (the_end)", since=log)
     a, b = survivor(srv, "Alice"), survivor(srv, "Bob")
     hears_until(lambda: a.bars and b.bars and the_dragon(a) and the_dragon(b), a, b, ticks=4000, what="both are back")
     assert _dashed(the_dragon(a)) == _dashed(the_dragon(b)) == it and a.bars == b.bars
