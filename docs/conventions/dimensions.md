@@ -359,7 +359,8 @@ is put.
   where it stood, which was drawn where the pearl landed), or - if it has gone on - hands the note back to the
   hub, which knows where to. (A `/tp` of somebody who is elsewhere is no pull: the line is run where its target
   is - "Commands".) A player's death is told the other games (`Note::kOwnerDied`): its pearls there are gone
-  (the game rule `ender_pearls_vanish_on_death`, which is as it is made).
+  (the game rule `ender_pearls_vanish_on_death`, which is as it is made), and whom it led is let go of - as where it sees
+  the credits (`Note::kSeesCredits`), and is another player when it is back.
 - **Who looks through what leaves goes with it** (built, step 8: `Game::take_spectators`, at the one place a
   player is marked to leave and the one an entity is - `Entity.teleportSpectators`, which both
   `ServerPlayer.teleport` and `Entity.teleportCrossDimension` end with): the same arrival, so a place the game

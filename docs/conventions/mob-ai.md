@@ -350,8 +350,8 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   numbers (`kSnifferDiggable`).
 - **A place to go** is `ai/random_pos.*`: `RandomPos`, `DefaultRandomPos`, `LandRandomPos` as pure functions with their
   draws handed in - ten tries, the best `getWalkTargetValue` (`Game::walk_target_value`, a column of the type: an
-  animal's is grass below, 10, else the light; a monster's is the dark). No mob has a home yet (a leash, a village's
-  golem). Whether a place is one to stop at is asked of the navigation, `ai::nav_stable_destination(nav, blocks, pos)`:
+  animal's is grass below, 10, else the light; a monster's is the dark). Who has a home (`ai::Self::home_radius`: who is on
+  a lead, `leashes.md`) has its way bent towards it, by two draws more a try, and goes to no place outside it. Whether a place is one to stop at is asked of the navigation, `ai::nav_stable_destination(nav, blocks, pos)`:
   what swims has other places than what walks. The form without a `Nav` is the ground's, for a long jump's landing
   alone.
 - **Draws** come from the game's generator, in the form vanilla draws them and as often: `nextInt(bound)`,
@@ -522,7 +522,7 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   (`WALL_CLIMBERS`), `phys::Body::climbs` is its `onClimbable` - the game sets it behind every tick from what the tick
   ran into (`spider_climbs`) - and what `LivingEntity.travel` does of it is `src/phys`'s.
 - **A method that is ported in part** is entered `left out: <what is missing>`: a zombie's drowning,
-  leashes - each in its entry, and the type is "in part".
+  what rides - each in its entry, and the type is "in part".
 - **What a mob takes of what lies by it** (`Mob.aiStep`, of one that `CanPickUpLoot`) is `Game::pick_up_loot` ->
   `equip_if_possible`, and what a dispenser puts on whom `Game::dispense_equipment`: both ask `can_use_slot` who can
   wear what where, and `equip_in_world` puts it on. A class with a word of its own on a saddle (a pig's, and by
@@ -603,6 +603,7 @@ test of one has to know are `mob-brains.md`.
 | `steps` | what is heard of a mob as it goes (`physics.md`) |
 | `sizes` | what asks how large a mob is now, of a young one, a camel that lies, an open shulker: a blast, a piston, a selector's volume, farmland, a geyser, a spawner (its young turtle, its camel that lies), water a chick floats in |
 | `placing` | who is in whose way: a stone that B puts where each kind of body is, slabs, a door, a bed, sand, a dispenser's shulker box, a spawner's cow and its shulker; what B is told past the top and the bottom of the world; an eye that goes in under somebody; a shulker and a boat as walls: a pig on a lid that opens, a stick, a cow thrown at one, sand, a shulker box under one, how a player holds itself under one; an armor stand without gravity on a lid, before an arm, in a fire, thrown |
+| `leash` | who is on a lead (`leashes.md`): pulled tick by tick to the bit, snapped, tied to a fence, cut, handed on; which of fifty kinds a lead holds; what a tag of a lead says |
 | `villager` | a villager that a zombie, a husk, a player kills, by the difficulty: what gets up; a golden apple on one that is weak and on one that is not, and the end of its cure |
 | `lightning` | a bolt on one of each class that has an answer of its own to it, and on some that have none: who is there after its first two ticks, and how whole |
 | `ticks` | a hit before a mob's first tick, 100 and 101 ticks ago; a mob turned to a place, turned by angles, sent somewhere as it runs; an open shulker sent elsewhere; whom peace takes |
@@ -667,13 +668,12 @@ test of one has to know are `mob-brains.md`.
 Each step ends compared with vanilla and through `tools/check.py full`.
 
 1. **Eyes** (what an operator is told, and a probe that records it), 2. **the pathfinder**, 3. **steering**, 4. **the
-   mind in the game**, 5. **the farm animals**: done. What the five lack are leashes (every mob's), a pig's saddle in a
+   mind in the game**, 5. **the farm animals**: done. What the five lack are a pig's saddle in a
    hand, a chicken's jockey, a brown mooshroom's flower, a stack made of a mob (`get` of its components: no
    path asks) - `gen_mobs.PORTED_MOBS` has every method of a class that thinks with its word.
 6. **Goals, by family.** What has been new in kind so far is done, below; the rest is each a class entered, a row or two
    and what its class overrides, the drowned first, and every navigation and control with its first mob. In nobody yet:
-   a zombie's conversion into a drowned, `SpearUseGoal`, `MoveThroughVillageGoal`, a mob with a home
-   (`MoveTowardsRestrictionGoal`), who rides and who is led.
+   a zombie's conversion into a drowned, `SpearUseGoal`, `MoveThroughVillageGoal`, who rides.
 7. **Brains.** `mob-brains.md` says who is in and who is left.
 
 What the next mob does has often been done by one of those that are in:
