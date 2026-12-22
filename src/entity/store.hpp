@@ -169,6 +169,11 @@ inline constexpr u16 kAggressive = 1, kBabyZombie = 2, kBreaksDoors = 4, kPowere
                      kClimbing = 64, kConverting = 128, kSheared = 256, kCreepy = 512, kStaredAt = 1024, kCharged = 2048,
                      kStanding = 4096, kPlayerCreated = 8192;
 }  // namespace cold
+// Cold::state of a goat, whose class shows three values of a bit each: DATA_IS_SCREAMING_GOAT, and DATA_HAS_LEFT_HORN
+// and DATA_HAS_RIGHT_HORN - of its horns the ones it has lost, for it is made with both.
+namespace goat {
+inline constexpr u8 kScreaming = 1, kNoLeftHorn = 2, kNoRightHorn = 4;
+}  // namespace goat
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
 inline constexpr i32 kFullAir = INT32_MIN;
 inline constexpr u64 kNotGrowing = ~0ull;            // Cold::grows_at of what does not age
@@ -199,7 +204,8 @@ struct Cold {
     u8 variant = 0, sound = 0, wool = 0;
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
-    // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100 (set_state)
+    // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100 (set_state);
+    // a goat's: goat::kScreaming ...
     u8 state = 0;
     // A shulker's: Shulker.DATA_ATTACH_FACE_ID, a Direction (down, as it is made) - and its colour is `variant`,
     // a DyeColor and one (DATA_COLOR_ID; 0: none, which the wire has as 16).

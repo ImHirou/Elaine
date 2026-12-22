@@ -557,7 +557,11 @@ bool Game::has_line_of_sight(const MobTick& t, u32 target) {
 bool Game::can_target(const MobTick& t, u32 target, const Targeting& how) {
     if (target == t.row) return false;
     if (target < players_.size() && (players_[target].spectator() || (ents_.flags[target] & entity::flag::kGone))) return false;
-    if (!alive(target)) return false;  // canBeSeenByAnyone
+    if (!alive(target)) return false;                                // canBeSeenByAnyone
+    if (UNLIKELY(ents_.type[target] == entity_type::kArmorStand)) {  // ...and ArmorStand's: "!isInvisible() && !isMarker()"
+        const entity::Cold* c = ents_.cold(target);
+        if (c && (c->bits & (entity::cold::kInvisible | entity::cold::kMarker))) return false;
+    }
     // Of a fight: "targeter.canAttack(target) && !targeter.isAlliedTo(target)" (there are no teams).
     if (how.combat && !can_attack(t.row, target)) return false;
     if (how.range > 0.0) {

@@ -369,6 +369,11 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->wool && s_.type[e] == entity_type::kSheep) mask |= bit_of(ed::sheep::kWool);
             }
             if (c->state && s_.type[e] == entity_type::kArmadillo) mask |= bit_of(ed::armadillo::kArmadilloState);
+            if (UNLIKELY(c->state && s_.type[e] == entity_type::kGoat)) {
+                if (c->state & goat::kScreaming) mask |= bit_of(ed::goat::kIsScreamingGoat);
+                if (c->state & goat::kNoLeftHorn) mask |= bit_of(ed::goat::kHasLeftHorn);
+                if (c->state & goat::kNoRightHorn) mask |= bit_of(ed::goat::kHasRightHorn);
+            }
             if (UNLIKELY(s_.type[e] == entity_type::kShulker)) {
                 if (c->attach) mask |= bit_of(ed::shulker::kAttachFace);
                 if (c->state) mask |= bit_of(ed::shulker::kPeek);
@@ -545,6 +550,15 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             // A polar bear that stands up: PolarBear.DATA_STANDING_ID.
             if ((mask & bit_of(ed::polar_bear::kStanding)) && s_.type[e] == entity_type::kPolarBear)
                 p = cb::put_entity_bool(p, ed::polar_bear::kStanding, (c->monster & cold::kStanding) != 0);
+            // A goat's: whether it screams, and which of its horns it has.
+            if (UNLIKELY(s_.type[e] == entity_type::kGoat)) {
+                if (mask & bit_of(ed::goat::kIsScreamingGoat))
+                    p = cb::put_entity_bool(p, ed::goat::kIsScreamingGoat, (c->state & goat::kScreaming) != 0);
+                if (mask & bit_of(ed::goat::kHasLeftHorn))
+                    p = cb::put_entity_bool(p, ed::goat::kHasLeftHorn, !(c->state & goat::kNoLeftHorn));
+                if (mask & bit_of(ed::goat::kHasRightHorn))
+                    p = cb::put_entity_bool(p, ed::goat::kHasRightHorn, !(c->state & goat::kNoRightHorn));
+            }
             return p;
         }
     }

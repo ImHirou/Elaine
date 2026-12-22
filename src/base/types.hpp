@@ -65,3 +65,8 @@ struct Uuid {
     u64 lo = 0;
     bool operator==(const Uuid&) const = default;
 };
+// UUID.hashCode
+constexpr i32 java_hash(const Uuid& id) {
+    const u64 hilo = id.hi ^ id.lo;
+    return static_cast<i32>(static_cast<u32>(hilo >> 32) ^ static_cast<u32>(hilo));
+}

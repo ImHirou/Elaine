@@ -80,6 +80,7 @@ union MemoryValue {
     WalkTarget walk;
     Hurt hurt;
     EntityList list;
+    double place[3];  // a Vec3
 };
 // MemorySlot
 struct Memory {

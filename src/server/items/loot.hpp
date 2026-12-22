@@ -70,6 +70,8 @@ struct Drop {
 };
 // One of what a drop is, with all it carries.
 item::ItemStack stack_of(const Drop& d);
+// InstrumentItem.create(Items.GOAT_HORN, instrument): a goat horn, of an entry of minecraft:instrument by its id.
+item::ItemStack goat_horn(u32 instrument);
 
 inline constexpr u32 kMaxDrops = 8;  // (gen::loot::kMaxBlockDrops and kMaxEntityDrops are held to it)
 

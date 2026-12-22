@@ -121,6 +121,9 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     // Armadillo.getHurtSound: "isScared() ? SoundEvents.ARMADILLO_HURT_REDUCED : SoundEvents.ARMADILLO_HURT"
     if (UNLIKELY(type == entity_type::kArmadillo) && !death && ents_.state(row) != 0)
         return gen::sound::kEntityArmadilloHurtReduced;
+    // Goat.getHurtSound, getDeathSound: of one that screams, GOAT_SCREAMING_HURT and GOAT_SCREAMING_DEATH
+    if (UNLIKELY(type == entity_type::kGoat) && screams(row))
+        return death ? gen::sound::kEntityGoatScreamingDeath : gen::sound::kEntityGoatScreamingHurt;
     // Shulker.getHurtSound: "isClosed() ? SoundEvents.SHULKER_HURT_CLOSED : SoundEvents.SHULKER_HURT"
     if (UNLIKELY(type == entity_type::kShulker) && !death)
         return ents_.state(row) == 0 ? gen::sound::kEntityShulkerHurtClosed : gen::sound::kEntityShulkerHurt;
@@ -780,8 +783,10 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
         else
             try_reset_impulse(row);
     }
-    const i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
-                                           ents_.attrs.value(slot, attr::kFallDamageMultiplier));
+    i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
+                                     ents_.attrs.value(slot, attr::kFallDamageMultiplier));
+    // Goat.calculateFallDamage: "super.calculateFallDamage(fallDistance, damageModifier) - 10"
+    if (UNLIKELY(kind == entity_type::kGoat)) damage = static_cast<i32>(static_cast<u32>(damage) - 10u);
     if (damage <= 0) return;
     if (row < players_.size()) reset_impulse(row);
     const entity::Cold* cold = ents_.cold(row);

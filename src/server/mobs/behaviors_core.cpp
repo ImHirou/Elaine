@@ -498,6 +498,13 @@ const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds] = {
     /* kBehaviorLongJumpToRandomPos */
     {Behaviors::long_jump_can_start, Behaviors::long_jump_start, Behaviors::long_jump_can_still_use, Behaviors::long_jump_tick,
      nullptr, sizeof(LongJumpState)},
+    // (mob_goat.cpp)
+    /* kBehaviorRamTarget */
+    {Behaviors::ram_can_still_use, Behaviors::ram_start, Behaviors::ram_can_still_use, Behaviors::ram_tick, nullptr,
+     sizeof(RamState)},
+    /* kBehaviorPrepareRamNearestTarget */
+    {nullptr, Behaviors::prepare_ram_start, Behaviors::prepare_ram_can_still_use, Behaviors::prepare_ram_tick,
+     Behaviors::prepare_ram_stop, sizeof(PrepareRamState)},
 };
 static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 && mobs::kBehaviorMoveToTargetSink == 2 &&
               mobs::kBehaviorCountDownCooldownTicks == 3 && mobs::kBehaviorSetEntityLookTargetSometimes == 4 &&
@@ -510,6 +517,7 @@ static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 &
               mobs::kBehaviorArmadilloMoveToTargetSink == 19 && mobs::kBehaviorArmadilloBallUp == 20 &&
               mobs::kBehaviorArmadilloRollOut == 21);
 static_assert(mobs::kBehaviorLongJumpMidJump == 22 && mobs::kBehaviorLongJumpToRandomPos == 23);
-static_assert(mobs::kBehaviorKinds == 24);
+static_assert(mobs::kBehaviorRamTarget == 24 && mobs::kBehaviorPrepareRamNearestTarget == 25);
+static_assert(mobs::kBehaviorKinds == 26);
 
 }  // namespace server

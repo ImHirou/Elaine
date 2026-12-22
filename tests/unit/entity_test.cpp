@@ -1602,6 +1602,38 @@ TEST(Tracker, AnEndermanIsShownWithItsBlock) {
     EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data, (std::map<u32, double>{{ed::enderman::kCarryState, 9.0}}));
 }
 
+TEST(Tracker, AGoatIsShownByItsVoiceAndItsHorns) {
+    // Goat.DATA_IS_SCREAMING_GOAT, DATA_HAS_LEFT_HORN and DATA_HAS_RIGHT_HORN are booleans of the accessors behind
+    // AgeableMob's two: a goat is made silent and with both horns, so what is told of one is that it screams and which
+    // horn is gone. Told when it changes - each by itself -, and to who comes to see it.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    EXPECT_EQ(ed::goat::kIsScreamingGoat, 18u);
+    EXPECT_EQ(ed::goat::kHasLeftHorn, 19u);
+    EXPECT_EQ(ed::goat::kHasRightHorn, 20u);
+    const u32 plain = w.add(et::kGoat, 2, 64, 2), loud = w.add(et::kGoat, 4, 64, 2);
+    w.tick();
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_TRUE(w.view(a, loud).data.empty());
+    w.store.set_state(loud, entity::goat::kScreaming, ed::goat::kIsScreamingGoat);
+    w.tick();
+    EXPECT_EQ(w.view(a, loud).data, (std::map<u32, double>{{ed::goat::kIsScreamingGoat, 1.0}}));
+    w.store.set_state(loud, entity::goat::kScreaming | entity::goat::kNoRightHorn, ed::goat::kHasRightHorn);
+    w.store.set_state(plain, entity::goat::kNoLeftHorn, ed::goat::kHasLeftHorn);
+    w.tick();
+    EXPECT_EQ(w.view(a, loud).data, (std::map<u32, double>{{ed::goat::kIsScreamingGoat, 1.0}, {ed::goat::kHasRightHorn, 0.0}}));
+    EXPECT_EQ(w.view(a, plain).data, (std::map<u32, double>{{ed::goat::kHasLeftHorn, 0.0}}));
+    // (A player's row is among the players': the entity that had it has another.)
+    const i32 plain_id = w.store.net_id(plain), loud_id = w.store.net_id(loud);
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_EQ(w.view(b, w.store.by_net_id(loud_id)).data,
+              (std::map<u32, double>{{ed::goat::kIsScreamingGoat, 1.0}, {ed::goat::kHasRightHorn, 0.0}}));
+    EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data, (std::map<u32, double>{{ed::goat::kHasLeftHorn, 0.0}}));
+}
+
 TEST(Tracker, AShulkerIsShownWithItsFaceItsLidAndItsColour) {
     // Shulker.DATA_ATTACH_FACE_ID is a DIRECTION - Direction.STREAM_CODEC: its id, a VarInt - and DATA_PEEK_ID and
     // DATA_COLOR_ID are bytes (the colour a DyeColor's id; sixteen, as it is made, is none). Told when they change,

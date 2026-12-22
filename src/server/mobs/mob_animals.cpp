@@ -159,6 +159,7 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
         c = ents_.cold(row);
         if (!c || !c->sound) set_sound_variant(row, sound);
     }
+    if (mob->classes & mobs::kClassGoat) finalize_goat(row);  // (server/mobs/mob_goat.cpp)
     // AgeableMob.finalizeSpawn, behind its class's: of the animals that spawn together (AgeableMobGroupData),
     // each one after the first is a young one on a draw in twenty - of polar bears, every one after the first:
     // PolarBear.finalizeSpawn, "if (groupData == null) groupData = new AgeableMobGroupData(1.0f)" (the draw is made
@@ -263,6 +264,8 @@ Game::Offspring Game::offspring_of(u32 row, u32 partner) {
         const u8 a = mine ? mine->wool & kWoolColor : 0, b = theirs ? theirs->wool & kWoolColor : 0;
         const u8 mixed = mobs::kDyeMix[a][b];
         young.wool = mixed != mobs::kNoMix ? mixed : random_int(2) != 0 ? a : b;
+    } else if (mob.classes & mobs::kClassGoat) {
+        goat_offspring(row, partner, young);
     }
     return young;
 }
@@ -272,10 +275,11 @@ Game::Offspring Game::offspring_of(u32 row, u32 partner) {
 u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring young) {
     const u32 slot = summon(type, x, y, z, 0.0f);
     const u32 baby = ents_.by_slot(slot);
-    if (young.variant || young.wool) {
+    if (young.variant || young.wool || young.state) {
         entity::Cold& c = ents_.make_cold(baby);
-        c.variant = young.variant, c.wool = young.wool;
+        c.variant = young.variant, c.wool = young.wool, c.state = young.state;
     }
+    if (young.ram > 0) goat_cooldowns(baby, young.long_jump, young.ram);
     set_age(baby, kBabyAge);
     return slot;
 }
@@ -321,6 +325,7 @@ void Game::mob_ate(u32 row) {
 void Game::mob_made(ai::Mind& m) {
     if (is_a(m, mobs::kClassMonster)) return monster_made(m);      // (server/mobs/mob_monsters.cpp)
     if (is_a(m, mobs::kClassArmadillo)) return armadillo_made(m);  // (server/mobs/mob_armadillo.cpp)
+    if (is_a(m, mobs::kClassGoat)) return goat_made(m);            // (server/mobs/mob_goat.cpp)
     if (!is_a(m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(m, mobs::kClassChicken);
     c.egg_at = kNever;
@@ -352,9 +357,10 @@ i32 Game::egg_time(u32 row) const {
 }
 
 // AgeableMob.setAge across nought (ageBoundaryReached and what else follows from it): a chicken that is grown
-// counts towards its egg from here, one that is young again does not.
+// counts towards its egg from here, one that is young again does not; a goat hits as hard as its age has it.
 void Game::age_changed(u32 row, bool was_baby) {
     ai::Mind* m = mind_of(ents_.slot[row]);
+    if (m && is_a(*m, mobs::kClassGoat)) return goat_aged(row, !was_baby);
     if (!m || !is_a(*m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
     if (was_baby) {
@@ -687,13 +693,29 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         filled_result(pi, hand, ItemStack(it::kMilkBucket, 1));
         return Used::kSuccess;
     }
+    // ---- Goat.mobInteract: the same, heard as its own voice has it (getMilkingSound)
+    const bool goat = (mob.classes & mobs::kClassGoat) != 0;
+    if (goat && item == it::kBucket && !baby) {
+        play_sound(screams(row) ? gen::sound::kEntityGoatScreamingMilk : gen::sound::kEntityGoatMilk, cb::Sound::kSourcePlayers,
+                   ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
+        filled_result(pi, hand, ItemStack(it::kMilkBucket, 1));
+        return Used::kSuccess;
+    }
     // ---- Armadillo.mobInteract: a brush; and one that hides takes nothing from a hand (server/mobs/mob_armadillo.cpp)
     const bool armadillo = (mob.classes & mobs::kClassArmadillo) != 0;
     if (armadillo)
         if (const Used used = armadillo_interact(pi, row, hand, held); used != Used::kPass) return used;
-    // (playEatingSound: its sound variant's - an armadillo's is its class's.)
+    // (playEatingSound: its sound variant's - an armadillo's and a goat's are their classes'. A goat's is heard once more -
+    // Goat.mobInteract, behind Animal's: "if (interactionResult.consumesAction() && isFood(heldItem)) playEatingSound()" -
+    // unless what it ate was the last of the stack, which is no food any more.)
     const auto eats = [&](u32 who) {
         if (armadillo) return make_sound(who, gen::sound::kEntityArmadilloEat);
+        if (goat) {
+            goat_eats(who);
+            const ItemStack& left = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+            if (!left.empty() && is_food(mob, left.item())) goat_eats(who);
+            return;
+        }
         if (const mobs::SoundSet* set = sound_set(who); set && set->eat != mobs::kNoSound) make_sound(who, set->eat);
     };
     // ---- Animal.mobInteract: its food - a grown one falls in love, a young one grows by a tenth of what it lacks

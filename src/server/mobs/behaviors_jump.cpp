@@ -148,7 +148,10 @@ bool Behaviors::long_jump_take_off(T& t, LongJumpState& s) {
     if (std::isfinite(vel[0]) && std::isfinite(vel[1]) && std::isfinite(vel[2]))
         g.ents_.vx[t.row] = vel[0], g.ents_.vy[t.row] = vel[1], g.ents_.vz[t.row] = vel[2];
     ai::set_flag(*t.brain, *t.def, mobs::kMemoryLongJumpMidJump, true);
-    g.entity_sound(t.slot, jump_sound(t), cb::Sound::kSourceNeutral, 1.0f, 1.0f);
+    // (A goat's getJumpSound is by its voice: "goat.isScreamingGoat() ? GOAT_SCREAMING_LONG_JUMP : GOAT_LONG_JUMP".)
+    const bool screams = t.mind.type == gen::entity_type::kGoat && g.screams(t.row);
+    g.entity_sound(t.slot, screams ? gen::sound::kEntityGoatScreamingLongJump : jump_sound(t), cb::Sound::kSourceNeutral, 1.0f,
+                   1.0f);
     return true;
 }
 

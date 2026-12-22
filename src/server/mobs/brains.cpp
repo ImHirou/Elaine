@@ -22,6 +22,7 @@
 
 #include "server/mobs/behaviors.hpp"
 
+#include "base/java_number.hpp"
 #include "nbt/nbt.hpp"
 #include "worldgen/random.hpp"
 
@@ -162,6 +163,8 @@ void Game::brain_tick(MobTick& t) {
         armadillo_step(t);
     else if (t.type.classes & mobs::kClassZoglin)
         zoglin_step(t);
+    else if (t.type.classes & mobs::kClassGoat)
+        goat_step(t);
 }
 
 // Mob.getTargetFromBrain: "getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null)" - a handle, 0 for none.
@@ -178,11 +181,12 @@ bool Game::brain_panicking(const ai::Mind& mind) const {
 }
 
 // getAmbientSound, of the classes that say by their brain: a zoglin that is after somebody is angry; an armadillo
-// that hides is not heard.
+// that hides is not heard - and a goat that screams, which it does or does not from birth.
 u32 Game::brain_ambient_sound(u32 row, const ai::Mind& mind, u32 sound) const {
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[mind.type]].classes;
     if (classes & mobs::kClassZoglin) return brain_target(mind) != 0 ? u32{gen::sound::kEntityZoglinAngry} : sound;
     if (classes & mobs::kClassArmadillo) return ents_.state(row) != 0 ? u32{mobs::kNoSound} : sound;
+    if (classes & mobs::kClassGoat) return screams(row) ? u32{gen::sound::kEntityGoatScreamingAmbient} : sound;
     return sound;
 }
 
@@ -329,6 +333,7 @@ void Behaviors::sense(T& t, u32 kind) {
         case mobs::kSensorFoodTemptations: return sense_tempting(t);
         case mobs::kSensorNearestAdult: return sense_adult(t);
         case mobs::kSensorArmadilloScareDetected: return sense_armadillo_scare(t);
+        case mobs::kSensorNearestItems: return sense_items(t);  // (mob_goat.cpp)
         default: return;
     }
 }
@@ -500,9 +505,7 @@ constexpr std::string_view kNamesSecond[] = {"Fox",   "Tail",  "Jaw",  "Whisper"
 static_assert(std::size(kNamesFirst) == 33 && std::size(kNamesSecond) == 30);
 
 std::string generated_name(Uuid id) {
-    const u64 hilo = id.hi ^ id.lo;  // UUID.hashCode
-    const i32 hash = static_cast<i32>(static_cast<u32>(hilo >> 32) ^ static_cast<u32>(hilo));
-    worldgen::LegacyRandom random(static_cast<i64>(hash >> 2));
+    worldgen::LegacyRandom random(static_cast<i64>(java_hash(id) >> 2));
     std::string name{kNamesFirst[static_cast<u32>(random.next_int(33))]};  // Util.getRandom(names, random)
     name += kNamesSecond[static_cast<u32>(random.next_int(30))];
     return name;
@@ -581,6 +584,10 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
                     line += m->v.hurt.by ? short_of_entity(m->v.hurt.by) : std::string{"DamageSource"};
                     break;
                 case mobs::kValuePath: line += "Path(length=" + std::to_string(m->v.number) + ")"; break;
+                case mobs::kValuePlace:  // Vec3.toString
+                    line += "(" + base::java_double(m->v.place[0]) + ", " + base::java_double(m->v.place[1]) + ", " +
+                            base::java_double(m->v.place[2]) + ")";
+                    break;
                 default: {  // a list: "[" + its entities, joined by "," + "]"
                     line += "[";
                     const ai::EntityList& list = m->v.list;

@@ -255,6 +255,11 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.scute_time = scute.as_int(), out.has_scute_time = true;
     } else if (type == entity_type::kPolarBear) {  // PolarBear.readAdditionalSaveData: "readPersistentAngerSaveData"
         read_anger(tag, out);
+    } else if (type == entity_type::kGoat) {
+        // Goat.readAdditionalSaveData: "IsScreamingGoat" (or false), "HasLeftHorn" and "HasRightHorn" (or true)
+        if (bool_or(tag, "IsScreamingGoat", false)) c.state |= entity::goat::kScreaming;
+        if (!bool_or(tag, "HasLeftHorn", true)) c.state |= entity::goat::kNoLeftHorn;
+        if (!bool_or(tag, "HasRightHorn", true)) c.state |= entity::goat::kNoRightHorn;
     } else if (type == entity_type::kShulker) {
         // Shulker.readAdditionalSaveData: "AttachFace" (Direction.LEGACY_ID_CODEC: "from3DDataValue", the byte folded
         // into the six), "Peek" and "Color" as they are - a colour that is none of the sixteen is none.
@@ -450,7 +455,10 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         ents_.vx[row] = t.motion[0], ents_.vy[row] = t.motion[1], ents_.vz[row] = t.motion[2];
         tracker_.created_with_velocity(row);
     }
-    if (t.has_rotation) ents_.yaw[row] = t.yaw, ents_.pitch[row] = t.pitch, ents_.head_yaw[row] = t.yaw;  // setYHeadRot
+    if (t.has_rotation) {
+        ents_.yaw[row] = t.yaw, ents_.pitch[row] = t.pitch;
+        set_head_yaw(row, t.yaw);  // (before its body is: a goat's head goes only so far from where that was)
+    }
     // A mob that thinks: its body is turned as it is (Entity.load: "setYBodyRot(getYRot())").
     if (ai::Mind* mind = mind_of(slot)) mind->body_yaw = ents_.yaw[row];
     if (t.on_ground) ents_.flags[row] |= entity::flag::kOnGround;
@@ -542,6 +550,12 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         ents_.dirty[row] |= 1u << proto::gen::entity_data::snow_golem::kPumpkin;
     if (ents_.type[row] == entity_type::kIronGolem && (c.monster & cold::kPlayerCreated))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::iron_golem::kFlags;
+    if (ents_.type[row] == entity_type::kGoat) {  // (each of the three that is not as it is made)
+        namespace ed = proto::gen::entity_data::goat;
+        if (c.state & entity::goat::kScreaming) ents_.dirty[row] |= 1u << ed::kIsScreamingGoat;
+        if (c.state & entity::goat::kNoLeftHorn) ents_.dirty[row] |= 1u << ed::kHasLeftHorn;
+        if (c.state & entity::goat::kNoRightHorn) ents_.dirty[row] |= 1u << ed::kHasRightHorn;
+    }
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
     if (worn) {
@@ -637,6 +651,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_snow_golem_tag(row, w, false);
     write_polar_bear_tag(row, w, false);
     write_iron_golem_tag(row, w, false);
+    write_goat_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);

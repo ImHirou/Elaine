@@ -67,6 +67,16 @@ struct LongJumpState {  // LongJumpToRandomPos (a class of it begins with these:
     bool has_jump;
     bool more;  // jumpCandidates has some left (they are looked through in the tick it starts in: behaviors_jump.hpp)
 };
+struct RamState {         // RamTarget
+    double direction[2];  // ramDirection: its x and its z (it has no y)
+};
+struct PrepareRamState {   // PrepareRamNearestTarget
+    u64 target;            // ramCandidate, if has_candidate: its target...
+    i64 reached_at;        // reachedRamPositionTimestamp, if has_reached: the game time it stood in its place in
+    proto::BlockPos from;  // ...its startPosition...
+    proto::BlockPos at;    // ...and its targetPosition: the block the target was in when it was chosen
+    bool has_candidate, has_reached;
+};
 
 // The behaviours and the sensors, by family (a friend of the game: what they read is the game's).
 struct Behaviors {
@@ -161,6 +171,21 @@ struct Behaviors {
     static bool long_jump_vector(T& t, const Row& row, proto::BlockPos pos, double out[3]);
     template <class Next, class Lands>
     static void long_jump_pick(T& t, const Row& row, LongJumpState& s, ai::JumpCandidates& left, Next&& next, Lands&& lands);
+    // ---- mob_goat.cpp: RamTarget and PrepareRamNearestTarget, and the sensor only a goat has so far
+    static void sense_items(T& t);
+    static bool ram_would_hit(T& t, u32 target);
+    static void ram_finish(T& t);
+    static void ram_hit(T& t, const Row& row, const RamState& s, u32 target);
+    static bool ram_at_horn_breaker(const T& t);
+    static bool ram_can_still_use(T& t, const Row& row, void* state);
+    static void ram_start(T& t, const Row& row, void* state);
+    static void ram_tick(T& t, const Row& row, void* state);
+    static bool ram_start_position(T& t, const Row& row, proto::BlockPos target, proto::BlockPos& out);
+    static void ram_choose(T& t, const Row& row, PrepareRamState& s, u32 target);
+    static void prepare_ram_start(T& t, const Row& row, void* state);
+    static bool prepare_ram_can_still_use(T& t, const Row& row, void* state);
+    static void prepare_ram_tick(T& t, const Row& row, void* state);
+    static void prepare_ram_stop(T& t, const Row& row, void* state);
 };
 
 // NearestVisibleLivingEntities.findClosest(filter): the nearest of them the filter takes and that is seen. kNone: none.

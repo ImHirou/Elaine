@@ -199,6 +199,11 @@ void Game::take_stack_components(u32 row, const ItemStack& stack, nbt::Tag over)
             ents_.dirty[row] |= 1u << ed::shulker::kColor;
             return;
         }
+        case entity_type::kGoat:  // (no component is a goat's - what an egg's tag says of it is put back over finalize_goat's)
+            if (over.get("IsScreamingGoat")) set_goat(row, entity::goat::kScreaming, bool_or(over, "IsScreamingGoat", false));
+            if (over.get("HasLeftHorn")) set_goat(row, entity::goat::kNoLeftHorn, !bool_or(over, "HasLeftHorn", true));
+            if (over.get("HasRightHorn")) set_goat(row, entity::goat::kNoRightHorn, !bool_or(over, "HasRightHorn", true));
+            return;
         default: return;
     }
     const entity::Variants vs = entity::variants_of(ents_.type[row]);
