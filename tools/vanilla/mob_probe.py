@@ -74,7 +74,8 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
   steps     what is heard of a mob as it goes, tick by tick - which sound, where, at which volume and pitch: every kind
             that thinks thrown along the grass, a camel on sand, a creeper on other blocks and on a carpet, one in water
             (which stroke and when: how loud is drawn), and a cow, a pig and a chicken led by their food over a row of
-            blocks, a cow over amethyst (the chimes; their pitch is drawn).
+            blocks, a cow over amethyst (the chimes; their pitch is drawn). And all that is heard of a tick, in its order:
+            a poison's hurt and the step, a fall and the step behind it, a fall and the fire that a cauldron puts out.
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -739,6 +740,30 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         for floor in ("stone", "gold_block", "white_wool", "gravel", "amethyst_block", "oak_planks"):
             thrown(f"creeper on {floor}", "creeper", "", floor)
         thrown("creeper on a carpet on stone", "creeper", "", "stone", 0.0625)
+        # ---- a tick in the order it is heard: what hurt it, where it fell, its step, the hiss of its fire
+        def everything(ticks: int) -> list:
+            """[tick, sound] of all that is heard in so many ticks, in the order it came."""
+            got = []
+            for tick in range(1, ticks + 1):
+                mark = len(a.heard)
+                lock.run(1)
+                a.absorb()
+                got += [[tick, sound_name[heard[0]]] for heard in a.heard[mark:]]
+            return got
+
+        STANDS = THROWN.split(",Motion")[0]
+        for name, floor, up, more, ticks in (
+                ("a poisoned creeper", "", 0.0, THROWN + ',active_effects:[{id:"minecraft:poison",duration:26}]', 8),
+                ("a creeper thrown up onto amethyst", "amethyst_block", 0.0, STANDS + ",Motion:[0.2d,1.5d,0.0d]", 40),
+                ("a burning creeper that falls into a cauldron", "", 5.85, STANDS + ",Fire:219s", 16)):
+            clear_plot()
+            if floor:
+                lock.console(f"fill {at((0, -1, 8))} {at((SIZE, -1, 8))} minecraft:{floor}")
+            if "Fire" in more:
+                lock.console(f"setblock {at((2, 0, 8))} minecraft:water_cauldron[level=3]")
+            x, _, z = w((2, 0, 8))
+            summon_even("creeper", x + 0.5, FLOOR + up, z + 0.5, more)
+            out.append((name, {"heard": everything(ticks)}))
         # ---- in the water, off its bottom: a stroke
         for mob in ("pig", "zombie", "polar_bear"):
             clear_plot()

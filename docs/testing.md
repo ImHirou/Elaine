@@ -25,7 +25,8 @@ The whole of them; AGENTS.md has the gate.
   vanilla server); it still keeps itself up in water (a `FloatGoal`: put a lid on the water of what is to drown).
   What a mob says by itself now and then (`Mob.playAmbientSound`: a draw a tick) is not among a client's `sounds`
   but in its `ambient_sounds`: a scenario that lists the sounds it expects is not asked to expect those. Nor is what is
-  heard of it as it goes: steps and strokes in water are in `step_sounds`.
+  heard of it as it goes: steps and strokes in water are in `step_sounds`. (`heard` has all three lists as one, in the
+  order they came, for a scenario that asks what was heard before what.)
   Its server ticks five times as fast as vanilla's (`tick-rate=100`, `TICK_RATE` in run.py): a scenario counts
   ticks, not seconds, so that is a fifth of the waiting. One that measures ticks or times something by the clock
   asks for vanilla's rate (`@test(tick_rate=20)`: the crowds, `heavy_stacks`), and a window in seconds is a number

@@ -91,16 +91,17 @@ phys::World Game::phys_world() {
 // What a tick said of fire and of the fluids it was in, taken. Its viewers see it burn as its
 // base tick says (Entity.setSharedFlagOnFire), and hear it: the splash as it went into water
 // (Entity.doWaterSplashEffect: where it was at that moment - `before` the tick's move, or where
-// it is now), its step (Entity.applyMovementEmissionAndPlaySound), the hiss of a fire going out in a block
-// (playEntityOnFireExtinguishedSound).
+// it is now), the hiss of a fire going out in a block (Game::hiss).
 // What the fire and the lava took of its health is returned: nothing here has health but an
 // item, so that is whose business it is (Game::tick_item).
 //
 // The order is the tick's: what lives looks at the fluids again inside its move, before the
-// blocks' effects, an item after them.
+// blocks' effects, an item after them. The hiss of what lives is left where it is (Body::extinguished), as its step is
+// (Body::heard): both come behind what hurt it, which is dealt after this - Game::tick_health plays them there, and who
+// has nothing to deal plays them itself. (A splash inside its move belongs there too, and is still heard ahead of it.)
 Game::Burnt Game::took_fire(u32 row, phys::Body& b, const double before[3], bool living) {
     const Burnt burnt{b.burned, b.lava_hurts, b.fire_hurts, b.soul_fire};
-    if (UNLIKELY(b.splashed || b.extinguished || b.heard)) {
+    if (UNLIKELY(b.splashed || (b.extinguished && !living))) {
         static constexpr u32 kSplash[] = {gen::sound::kEntityGenericSplash, gen::sound::kEntityHostileSplash,
                                           gen::sound::kEntityAxolotlSplash};
         static_assert(gp::kSplashGeneric == 0 && gp::kSplashHostile == 1 && gp::kSplashAxolotl == 2);
@@ -115,15 +116,10 @@ Game::Burnt Game::took_fire(u32 row, phys::Body& b, const double before[3], bool
         const double now[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
         if (b.splashed == phys::kSplashedBefore) splash(before);
         if (b.splashed == phys::kSplashedAfter && living) splash(now);
-        // (Behind the look at the fluids inside its move, before the blocks' effects - and behind what the base tick's
-        // fire and the fall that ended in the move did to it, which are dealt later here: tick_health has it then.)
-        if (b.heard && !b.landed && !b.burned) play_step(row, b);
-        if (b.extinguished)  // (this one asks nobody whether it is silent; a player's own client makes its own: Player.playSound)
-            play_sound(gen::sound::kEntityGenericExtinguishFire, how.sound_source, now[0], now[1], now[2], 0.7f,
-                       1.6f + (random_float() - random_float()) * 0.4f, row < players_.size() ? row : kNone);
+        if (b.extinguished && !living) hiss(row, b);
         if (b.splashed == phys::kSplashedAfter && !living) splash(now);
     }
-    b.burned = b.extinguished = false, b.splashed = 0, b.splash_volume = 0, b.lava_hurts = 0;
+    b.burned = false, b.splashed = 0, b.splash_volume = 0, b.lava_hurts = 0;
     b.fire_hurts = 0, b.soul_fire = 0;
     ents_.set_shared_flag(row, entity::shared_flag::kOnFire, b.shows_fire);
     return burnt;
@@ -497,6 +493,12 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                   mvp->body.melted || mvp->body.stepped || ents_.frozen(row) > 0 || ents_.effects.any(slot);
         if (hurting && !tick_health(row, mvp->body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), false)) return;
         movers_[slot].body.hurts = 0;
+    }
+    // The step that its move ended with, then its fire that went out in a block: behind what hurt it (tick_health plays
+    // them in their places among that) - and here, where nothing did.
+    if (!hurting) {
+        if (UNLIKELY(mvp->body.heard)) play_step(row, mvp->body);
+        if (UNLIKELY(mvp->body.extinguished)) hiss(row, mvp->body);
     }
     // (A hit may have made entities - what it dropped - and moved the Movers: `mv` is not used from here on.)
     // ArmorStand.pushEntities: minecarts only.

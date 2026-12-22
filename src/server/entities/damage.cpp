@@ -936,7 +936,8 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         fall_on(row, landed_on, landed_at, landed_distance, carefully);
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
-    if (phys::Body& now = movers_[ents_.slot[row]].body; now.heard) play_step(row, now);  // (Game::took_fire left it for here)
+    // Entity.move ends with its step (applyMovementEmissionAndPlaySound): behind the fall, before the blocks' effects.
+    if (phys::Body& now = movers_[ents_.slot[row]].body; now.heard) play_step(row, now);
     // Block.stepOn of a block that is told who walks on it: redstone ore lights up (server/blocks/clicked.cpp), a turtle's
     // egg may break (server/blocks/eggs.cpp).
     if (UNLIKELY(stepped)) {
@@ -970,6 +971,8 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
             play_sound(gen::sound::kEntityGenericBurn, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
                        ents_.z[row], 0.4f, 2.0f + random_float() * 0.4f);
     }
+    // ...which end with the hiss of a fire that one of them put out (Entity.applyEffectsFromBlocks).
+    if (phys::Body& now = movers_[ents_.slot[row]].body; UNLIKELY(now.extinguished)) hiss(row, now);
     if (UNLIKELY(freezes || ignited || ents_.frozen(row) > 0)) {
         tick_frost(row, freezes, in_powder_snow, ignited);
         if ((row = ents_.resolve(self)) == kNone) return false;
@@ -1370,6 +1373,7 @@ void Game::tick_player_body(u32 pi) {
     if (LIKELY(!burnt.any() && !body.hurts && !body.stepped && movers_[slot].vitals.at_rest() &&
                ents_.air(pi) == ents_.max_air(pi) && !dead_or_dying(pi) && !body.freezes && !body.melted &&
                ents_.frozen(pi) == 0 && !ents_.effects.any(slot))) {
+        if (UNLIKELY(body.extinguished)) hiss(pi, body);
         if (UNLIKELY(told)) entities_told(slot);
         return;
     }
