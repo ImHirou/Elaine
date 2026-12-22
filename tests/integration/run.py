@@ -7831,17 +7831,18 @@ def a_mob_waits_for_its_chunk(srv: Server):
 
 @test()
 def an_age_waits_for_its_chunk(srv: Server):
-    """Nothing of a mob counts in a chunk that does not tick, for its aiStep is not run there: not how young it is, nor
-    how long ago it was bred (AgeableMob.age), not its love (Animal.inLove), not a hen's next egg (Chicken.eggTime) - and
-    not the age of what is moved by nothing here, a turtle. Where the chunk ticks each goes on from where it stood, a tick
-    a tick: the egg is there with its twentieth, the turtle grown with its twenty-fifth, the calf with its thirtieth."""
+    """Nothing of a mob counts in a chunk that does not tick, for its tick is not run there: not how young it is, nor
+    how long ago it was bred (AgeableMob.age), not its love (Animal.inLove), not a hen's next egg (Chicken.eggTime), not what
+    is left of a portal's cooldown (Entity.portalCooldown) - and not the age of what is moved by nothing here, a turtle.
+    Where the chunk ticks each goes on from where it stood, a tick a tick: the egg is there with its twentieth, the turtle
+    grown with its twenty-fifth, the calf with its thirtieth."""
     a = wet_start(srv)
     BABY, YES, NO = mc.AGEABLE_DATA["kBaby"], (mc.SERIALIZER["kBoolean"], True), (mc.SERIALIZER["kBoolean"], False)
-    # (Five chunks off, as above, three blocks apart: nobody else is in love, and none has a speed to go to another by.)
+    # (Five chunks off, as above, two blocks and a half apart: nobody else is in love, and none has a speed to go to another by.)
     counts = {"calf": ("cow", "Age", -30), "bred": ("cow", "Age", 50), "loves": ("cow", "InLove", 45),
-              "hen": ("chicken", "EggLayTime", 20), "turtle": ("turtle", "Age", -25)}
+              "hen": ("chicken", "EggLayTime", 20), "turtle": ("turtle", "Age", -25), "crossed": ("pig", "PortalCooldown", 28)}
     for i, (tag, (kind, key, value)) in enumerate(counts.items()):
-        run_command(a, f'summon {kind} {82.5 + 3 * i} -60 8.5 {{{NO_SPEED},{key}:{value},Tags:["{tag}"]}}')
+        run_command(a, f'summon {kind} {81.5 + 2.5 * i} -60 8.5 {{{NO_SPEED},{key}:{value},Tags:["{tag}"]}}')
 
     def told() -> dict:
         return {tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", key)) for tag, (_, key, _) in counts.items()}
@@ -7856,7 +7857,7 @@ def an_age_waits_for_its_chunk(srv: Server):
     (turtle,), (calf,) = of_type(a, "kTurtle").values(), [e for e in of_type(a, "kCow").values() if e.data.get(BABY) == YES]
     assert turtle.data[BABY] == YES, turtle.data
     step_game(a, 19)
-    assert told() == {"calf": -11, "bred": 31, "loves": 26, "hen": 1, "turtle": -6}, told()
+    assert told() == {"calf": -11, "bred": 31, "loves": 26, "hen": 1, "turtle": -6, "crossed": 9}, told()
     assert not of_type(a, "kItem")
     step_game(a, 1)
     (egg,) = of_type(a, "kItem").values()
@@ -7869,7 +7870,7 @@ def an_age_waits_for_its_chunk(srv: Server):
     assert calf.data[BABY] == YES and told()["calf"] == -1, told()
     step_game(a, 1)
     now = told()
-    assert calf.data[BABY] == NO and (now["calf"], now["bred"], now["loves"]) == (0, 20, 15), now
+    assert calf.data[BABY] == NO and [now[tag] for tag in ("calf", "bred", "loves", "crossed")] == [0, 20, 15, 0], now
 
 
 # ----------------------------------------------------------------------------- commands

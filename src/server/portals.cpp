@@ -434,8 +434,7 @@ void Game::place_crossers(bool at_once) {
         }
         if (slot == kNone) continue;
         const u32 row = ents_.by_slot(slot);
-        if (portal_cooldown(row) > 0) watch_portal(row);  // (Entity.restoreFrom: "portalCooldown = oldEntity.portalCooldown")
-        after_arrival(row, at);
+        after_arrival(row, at);  // (its cooldown came with its tag, and counts on: apply_entity_tag)
     }
 }
 
