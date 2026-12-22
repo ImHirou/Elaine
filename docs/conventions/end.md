@@ -62,7 +62,7 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   That asks for chunks and goes on with the next loop (`GatewaySearch`, one a gateway), while who goes through waits as for any
   portal of its own dimension (`dimensions.md`, "By a portal"). It has nothing to do with a fight: an end of nothing has islands made.
 - **Compared by** `tools/vanilla/compare.py end_probe -k arrive|crystal|killed|respawn|gateway`: both servers in a world of one seed,
-  with the end its generator makes. `killed` and the bar at the end of `respawn` want a dragon that lives. The probe steps the ticks
+  with the end its generator makes. The probe steps the ticks
   of the end one by one: a sprint is counted by the game that was asked for it, the overworld's, and the end's runs one tick on
   until it hears that it is over (`dimensions.md`).
 - **Order**: the fight ticks where `ServerLevel.tick` has `dragonFight.tick()`, ahead of the entities.
@@ -96,6 +96,9 @@ from one phase to another, for it ends the one and begins the other (`EnderDrago
   who stood behind a wall when it first looked is not seen by it until they leave and come back.
 - **Left out**: a spectator that clicks one of its parts does not look through it (`setCamera` takes any entity; here the camera is a
   row's).
-- Held to vanilla by `tools/vanilla/dragon_probe.py`: a part a subject (`-k flight`, `about`, `strike`, `hit`, `shot`, `blast`, `wall`, `sit`, `death`,
+- Held to vanilla by `tools/vanilla/dragon_probe.py`: a part a subject (`-k flight`, `about`, `strike`, `hit`, `shot`, `blast`, `wall`, `sit`, `mend`, `breath`, `death`,
   `tag`). The flights nothing draws - dying, landing, hovering - are compared to the last bit, and are the vectors of
-  `tests/unit/dragon_test.cpp` (`dragon_probe.py emit`). Where it goes as it circles is drawn: that is held by the unit tests of its nodes.
+  `tests/unit/dragon_test.cpp` (`dragon_probe.py emit`). Where it goes as it circles is drawn: that is held by the unit tests of its nodes, and by `about`,
+  which leaves one to itself for forty-five thousand ticks and compares from what to what it goes (five minutes: only after a change of
+  its phases). The probe is played in the overworld, where a dragon has no fight and no crystal counts: with a fight it is
+  `end_probe -k killed -k respawn`, and `the_dragon_of_the_end_is_fought`.
