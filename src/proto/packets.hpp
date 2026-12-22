@@ -1153,6 +1153,7 @@ struct MapItemData {
     struct Decoration {
         u8 type;
         i8 x, y, rot;
+        std::span<const u8> name = {};  // a network NBT tag; empty: none
     };
     u32 map;  // MapId
     u8 scale;
@@ -1161,7 +1162,11 @@ struct MapItemData {
     std::span<const Decoration> decorations;
     u8 width, height, start_x, start_y;  // the patch; width 0: no patch
     std::span<const u8> colors;          // width * height of them
-    usize bound() const { return 5 + 1 + 1 + 1 + 5 + decorations.size() * (5 + 3 + 1) + 4 + 5 + colors.size(); }
+    usize bound() const {
+        usize names = 0;
+        for (const Decoration& d : decorations) names += d.name.size();
+        return 5 + 1 + 1 + 1 + 5 + decorations.size() * (5 + 3 + 1) + names + 4 + 5 + colors.size();
+    }
     u8* encode(u8* p) const {
         p = put_varint(p, map);
         *p++ = scale;
@@ -1172,7 +1177,8 @@ struct MapItemData {
             for (const Decoration& d : decorations) {
                 p = put_varint(p, d.type);
                 *p++ = static_cast<u8>(d.x), *p++ = static_cast<u8>(d.y), *p++ = static_cast<u8>(d.rot);
-                p = put_bool(p, false);  // Optional<Component>
+                p = put_bool(p, !d.name.empty());  // Optional<Component>
+                p = put_bytes(p, d.name.data(), d.name.size());
             }
         }
         *p++ = width;

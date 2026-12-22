@@ -657,6 +657,23 @@ TEST(Packets, MapItemDataLayoutIsTheJars) {
         for (const u8 c : colors) EXPECT_EQ(r.u8v(), c);
         EXPECT_TRUE(r.done());
     }
+    {  // a mark with a name (Optional<Component>: a tag without one of its own)
+        const u8 name[] = {8, 0, 2, 'H', 'i'};
+        const cb::MapItemData::Decoration named[2] = {{10, 1, 2, 8, name}, {11, 3, 4, 8, {}}};
+        Reader r = encoded({7, 0, false, true, named, 0, 0, 0, 0, {}});
+        r.bytes(3);
+        EXPECT_TRUE(r.boolean());
+        EXPECT_EQ(r.varint(), 2u);
+        EXPECT_EQ(r.varint(), 10u);
+        r.bytes(3);
+        EXPECT_TRUE(r.boolean());
+        for (const u8 b : name) EXPECT_EQ(r.u8v(), b);
+        EXPECT_EQ(r.varint(), 11u);
+        r.bytes(3);
+        EXPECT_FALSE(r.boolean());
+        EXPECT_EQ(r.u8v(), 0u);
+        EXPECT_TRUE(r.done());
+    }
     {  // neither: "no marks" is a false, "no colours" a width of 0
         Reader r = encoded({7, 0, true, false, {}, 0, 0, 0, 0, {}});
         EXPECT_EQ(r.varint(), 7u);

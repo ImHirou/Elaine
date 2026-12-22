@@ -1321,8 +1321,12 @@ Known differences: a point whose chunk is not loaded is not drawn (vanilla's `le
 loads it - a map does not make this server generate terrain); ice that forms and snow that falls
 are not this server's yet, so a map of a cold place shows water where vanilla's comes to show ice;
 a chest whose chunk is unloaded while its search is out is filled at the next click by a new
-search, which passes over what the first one found; and nothing hangs a map in a frame or marks one
-with a banner. An empty map that is used makes a map of where its holder stands (`Game::use_empty_map`);
+search, which passes over what the first one found; and nothing hangs a map in a frame.
+A map that is used on a banner is marked with it (`Game::use_map`, `MapData::toggle_banner`): a mark by the name of the banner's
+place, with its colour and its name, taken off by the second use - and by whoever draws on the map and passes the place where that
+banner is no more (`MapData::banners`, asked once a column of the map and not once a block: `map_draw`). What a banner is called is
+compared by a hash of what its block entity keeps, and all the names of a map together are 48 KiB at the most, for every change of
+its marks tells all of them to everybody who carries it. An empty map that is used makes a map of where its holder stands (`Game::use_empty_map`);
 a cartography table makes one larger or locks it: its menu only marks the result (`map_post_processing`),
 and the stack that is taken becomes the new map (`Game::map_crafted`, asked through `server::MenuWorld` -
 the one thing a menu asks of the game).

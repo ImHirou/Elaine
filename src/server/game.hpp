@@ -667,6 +667,7 @@ class Game {
     void owner_died(Uuid who);
     void map_watched(const Note& note, std::span<const u8> tail);
     void map_part(const Note& note, std::span<const u8> tail);
+    void map_banner(const Note& note, std::span<const u8> tail);
     std::vector<std::vector<u8>> notes_in_;
     void take_out(u32 pi, Departure& d);
     Departure* departure_of(u32 pi);
@@ -3478,6 +3479,11 @@ class Game {
     bool is_removed(u32 pi);
     void carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 id, bool hides);
     void bring_marks(MapData& map, const ItemStack& stack);
+    // ...marked with a banner it is used on (MapItem.useOn), for as long as that stands there.
+    Used use_map(const ItemStack& held, proto::BlockPos pos);
+    bool banner_at(proto::BlockPos pos, MapData::Banner& out) const;
+    bool banner_stands(MapData::Banner& banner) const;
+    void draw_map(u32 pi, MapData& map, MapData::Holder& holder);
     void send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder);
     void tick_maps(u32 pi);
     void leave_maps(u32 pi, bool crossing = false);
@@ -3846,6 +3852,7 @@ class Game {
     MapThrottle crafter_maps_, chest_maps_;                      // the maps that crafters made of late, and loot tables
     std::deque<u32> loot_waits_;                                 // containers that are to be filled when those have room
     std::vector<proto::cb::MapItemData::Decoration> map_marks_;  // send_map: the marks being sent
+    std::vector<u32> map_passed_;                                // draw_map: the banners that were passed
     bool copies_changed_ = false;
     u32 copies_wait_ = 0;  // bits of dimensions: whose game stands and is to be told who carries its maps when it ticks again
     bool maps_elsewhere_ = false;  // another game has a map: what this game's players carry is looked at

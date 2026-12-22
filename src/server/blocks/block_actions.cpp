@@ -310,6 +310,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
             } else if (held.info().kind == gen::item_kind::kDebugStick) {
                 used = use_debug_stick(pi, u.hand, pos, true) ? Used::kSuccess : Used::kFail;  // server/items/debug_stick.cpp
+            } else if (held.info().kind == gen::item_kind::kMap) {
+                used = use_map(held, pos);  // server/items/maps.cpp
             } else if (held.info().kind == gen::item_kind::kCompass) {
                 used = use_compass(pi, u, held);  // server/items/compasses.cpp (the one it bound is used up)
             } else if (place_block(pi, u, held)) {

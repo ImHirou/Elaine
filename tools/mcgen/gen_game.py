@@ -1496,7 +1496,7 @@ PORTED_ITEMS = {
     "BoneMealItem": ("kBoneMeal", {"useOn"}),
     # inventoryTick: whoever carries a map is on it, is told what it shows, and - with it in a hand - draws
     # what is around (server/items/maps.cpp). onCraftedPostProcess: a map made larger or locked at a cartography
-    # table (Game::map_crafted). useOn - a banner's mark - is not done.
+    # table (Game::map_crafted). useOn: a banner's mark (Game::use_map).
     "MapItem": ("kMap", {"inventoryTick", "onCraftedPostProcess", "useOn"}),
     # use: a map of where its holder stands (Game::use_empty_map).
     "EmptyMapItem": ("kEmptyMap", {"use"}),

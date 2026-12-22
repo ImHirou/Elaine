@@ -52,8 +52,8 @@ Reading the diff:
     itself while the game runs (a grunt, a hop) is left out, and a hop in the very tick of a hit would
     show as a difference - run it again. What the tracker tells in a step is compared as a set; of an
     entity it merely sees a client is told fewer attributes by ours (docs/architecture.md, "Attributes").
-  * What else is used in a hand has a section each (`--only=book`, `horn`, `spyglass`, `compass`, `stick`): books that are written,
-    signed and opened, a goat's horn, a spyglass, a compass on a lodestone, the debug stick.
+  * What else is used in a hand has a section each (`--only=book`, `horn`, `spyglass`, `compass`, `stick`, `map`): books that are written,
+    signed and opened, a goat's horn, a spyglass, a compass on a lodestone, the debug stick, a map on a banner.
   * Known differences that remain are listed in docs/architecture.md ("Items", "Compared with
     vanilla"): the spear.
 """
@@ -82,8 +82,8 @@ ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 # What a hit brings besides (the section `hit`, and compared of its steps alone).
 OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode"}
 # What the last sections bring besides (USED, and compared of their steps alone): a book that opens, what is said over the hotbar.
-OF_USED = {"open_book", "system_chat"}
-USED = {"book", "horn", "spyglass", "compass", "stick"}
+OF_USED = {"open_book", "system_chat", "map_item_data"}
+USED = {"book", "horn", "spyglass", "compass", "stick", "map"}
 LOGGED = ARM | WORLD | ITEMS | OF_HITS | OF_USED | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
                                           "block_changed_ack", "set_entity_data", "cooldown", "update_mob_effect",
                                           "remove_mob_effect", "player_position"}
@@ -954,6 +954,44 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("stick: all is as it was", lambda: (
         survivor(False), lock.console(f"deop {name_b}"), [lock.console("setblock {} {} {} minecraft:air".format(*p)) for p in (stair, post)],
         lock.console("setblock {} {} {} minecraft:grass_block".format(*plain)), b.give(36, None)))
+    # ---- a map used on banners (MapItem.useOn): what is marked on it, told to who carries it. A mark that is due waits for the fifth
+    # tick, and a banner that is gone for the column of the map it is in: sixteen.
+    section[0] = "map"
+    flag, side = above(ground(1, -2)), above(ground(2, -2))
+    lay = lambda what, at: lock.console("setblock {} {} {} {}".format(*at, what))        # noqa: E731
+    map_of: list = []
+
+    def makes_map():
+        b.give(36, "kMap")
+        b.select(0)
+        b.use()
+
+    def takes_map():
+        told = [mc.Reader(bytes.fromhex(h)).varint() for name, h in b.log if name == "map_item_data"]
+        map_of.append(told[-1])
+        b.give(36, "kFilledMap", 1, {"kMapId": varint(told[-1])})
+        b.give(37, None)
+    step("map: B makes one", makes_map, ticks=20)
+    if not only or "map" in only:
+        step("map: ...and holds it", takes_map, ticks=20)
+    step("map: a banner with a name", lambda: lay('minecraft:red_banner[rotation=3]{CustomName:{text:"Home",color:"gold"}}', flag))
+    step("map: used on it", lambda: b.use_on(flag), ticks=20)
+    step("map: used on it again", lambda: b.use_on(flag), ticks=20)
+    step("map: on two of them, one on a wall, and on the ground", lambda: (
+        lay("minecraft:stone", above(ground(3, -2))), lay("minecraft:light_gray_wall_banner[facing=west]", side), lock.sync(),
+        b.use_on(flag), b.use_on(side), b.use_on(ground(0, -1))), ticks=20)
+    step("map: the one has another name now", lambda: lay('minecraft:red_banner[rotation=3]{CustomName:"Away"}', flag), ticks=24)
+    step("map: used on it", lambda: b.use_on(flag), ticks=20)
+    step("map: put away", lambda: b.select(3))
+    step("map: ...and the banners are gone", lambda: (lay("minecraft:air", flag), lay("minecraft:air", side)), ticks=24)
+    step("map: held", lambda: b.select(0), ticks=24)
+    step("map: another banner", lambda: lay("minecraft:white_banner", flag))
+    step("map: a stack that names none", lambda: (b.give(38, "kFilledMap"), b.select(2)))
+    step("map: ...used on it", lambda: b.use_on(flag))
+    step("map: held again, and used on it", {0: lambda: b.select(0), 3: lambda: b.use_on(flag)}, ticks=20)
+    step("map: another colour, and used on it", {0: lambda: lay("minecraft:black_banner", flag), 4: lambda: b.use_on(flag)}, ticks=24)
+    step("map: it is put away", lambda: (b.give(36, None), b.give(38, None), b.select(0)))
+    step("map: ...and all of it is gone", lambda: [lay("minecraft:air", at) for at in (flag, side, above(ground(3, -2)))])
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
 
@@ -1135,9 +1173,14 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 continue
             if name in OF_HITS:
                 continue
-            if used and name in ("open_book", "system_chat", "sound_entity", "container_set_slot"):
+            if used and name in ("open_book", "system_chat", "sound_entity", "container_set_slot", "map_item_data"):
                 if name == "open_book":
                     rows.append((name, f"hand {r.varint()}"))
+                elif name == "map_item_data":   # (its number and its colours are each server's own: the marks, if any are told)
+                    r.varint(), r.i8(), r.bool()
+                    if r.bool():
+                        marks = [(r.varint(), r.i8(), r.i8(), r.i8(), r.nbt() if r.bool() else None) for _ in range(r.varint())]
+                        rows.append((name, " ".join(f"{m[0]} at {m[1]},{m[2]} turned {m[3]} named {m[4]};" for m in sorted(marks, key=str))))
                 elif name == "system_chat":     # (what an operator is told of others' commands is chat: over the hotbar alone)
                     said = r.nbt()
                     if r.bool():
@@ -1287,6 +1330,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             # What an entity sounds like goes out once the tracker has shown it, here (Game::send_entity_sounds), and on a vanilla
             # server where it is made: behind the rest of its step.
             rows.sort(key=lambda row: row[0] == "sound_entity")
+            # Which column of a map is looked at in a tick is the count of its holder's looks, and a loop more or less between two
+            # steps moves that: what a step leaves on the map is compared, and not on the way to what.
+            told = [i for i, row in enumerate(rows) if row[0] == "map_item_data"]
+            rows = [row for i, row in enumerate(rows) if row[0] != "map_item_data" or i == told[-1]]
         out[st["step"]] = rows
     return out
 

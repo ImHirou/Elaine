@@ -19757,6 +19757,16 @@ def everybody_who_carries_a_map_is_on_it(srv: Server):
     told({a: [alice]}, here=(a, c))
 
 
+BANNERS = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
+
+
+def banner_mark(pos: tuple, color: str, name=None, middle: float = 0.5) -> tuple:
+    """The mark of a banner on a map whose middle is (0, 0), a block a point: MapDecorationTypes.WHITE_BANNER (the tenth) and on, turned
+    half round (180 degrees are eight sixteenths). `middle`: where in its block it is put."""
+    at = [int(v * 2 + 0.5) for v in (pos[0] + middle, pos[2] + middle)]
+    return 10 + BANNERS.index(color), at[0], at[1], 8, name
+
+
 @test()
 def a_map_shows_a_hole_in_the_world(srv: Server):
     """MapItem.update: a column with nothing in it is drawn as bedrock ("Blocks.BEDROCK.defaultBlockState()"), whose colour is a stone's."""
@@ -19773,6 +19783,176 @@ def a_map_shows_a_hole_in_the_world(srv: Server):
     point = lambda x, z: a.maps[0]["colors"][x + 64 + (z + 64) * 128] >> 2     # noqa: E731
     pass_ticks((a,), lambda got: point(2, 3) and point(8, 8), ticks=60)
     assert (point(2, 3), point(8, 8)) == (11, 1), (point(2, 3), point(8, 8))    # MapColor.STONE, GRASS
+
+
+@test()
+def a_banner_is_marked_on_a_map(srv: Server):
+    """MapItem.useOn: a map that is used on a banner shows it - its colour, its name, to everybody who carries the map - and shows it no
+    more when it is used on it again. One that has changed meanwhile is another, which takes its place. Who holds the map where the banner
+    stood sees the mark go when that is gone, or is another by now; who only carries it does not. A banner that the map does not reach,
+    or one beside what is no banner, is not marked; a stack that names no map does nothing."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "block_entity_data"}
+    x, y, z = int(SPAWN[0]) + 1, int(SPAWN[1]), int(SPAWN[2]) + 2
+    here, beside = (x, y, z), (x + 1, y, z)
+    give(b, 36, I["kMap"])
+    use_empty_map(b, 1)
+    pass_ticks((a, b), lambda got: 0 in b.maps)
+    b.send(*naming_a_map(36, 0))
+    a.send(*naming_a_map(38, 0))                            # (Alice carries it, and holds nothing)
+    hold(b, 0)
+    alice, bob = on_the_map(*SPAWN[::2]), on_the_map(SPAWN[0] + 2, SPAWN[2])
+
+    def shows(*marks) -> None:
+        map_shows({a: [alice, bob, *marks], b: [alice, bob, *marks]}, (a, b))
+
+    def lays(block: str, pos: tuple = here) -> None:
+        srv.console("setblock {} {} {} {}".format(*pos, block))
+        settle(a, b)
+
+    def used(pos: tuple = here, face: int = 1) -> bool:
+        """The map is used on it: does the arm swing?"""
+        mark = len(a.entity_log)
+        click(b, pos, face, seq=1)
+        settle(a, b)
+        return "swing_animation" in [e[0] for e in a.entity_log[mark:]]
+
+    shows()
+    lays('red_banner[rotation=3]{CustomName:{text:"Home",color:"gold"}}')
+    assert used()
+    home = banner_mark(here, "red", {"text": "Home", "color": "gold"})
+    shows(home)
+    lays("stone", beside)
+    assert not used(beside)
+    lays('blue_wall_banner[facing=south]', beside)
+    assert used(beside)
+    side = banner_mark(beside, "blue")
+    shows(home, side)
+    assert used(beside)
+    shows(home)
+    assert used(beside)
+    shows(home, side)
+    # Another name, then another colour, at the same place - put there and marked before the map is drawn over it, or the mark went with
+    # the first one: one mark, which is the new one's.
+    lays('red_banner[rotation=3]{CustomName:"Away"}')
+    shows(side)
+    assert used()
+    shows(side, banner_mark(here, "red", "Away"))
+    # Nobody has it in a hand: the banner goes, and the mark stays until somebody looks.
+    hold(b, 5)
+    settle(a, b)
+    lays("air"), lays("green_banner")
+    settle(a, b, ticks=40)
+    shows(side, banner_mark(here, "red", "Away"))
+    hold(b, 0)
+    shows(side)
+    lays("air", beside)
+    shows()
+    # Off the map: the middle of its 128 blocks is (0, 0), and 63 from there is its edge.
+    far = (63, y, 8)
+    for at in range(16, 61, 4):
+        stand(a, at - 1.5, 8.5), stand(b, at + 0.5, 8.5)
+        settle(a, b, ticks=1)
+    lays("white_banner", far), lays("white_banner", (62, y, 8))
+    assert not used(far)
+    assert used((62, y, 8))
+    edge = banner_mark((62, y, 8), "white")
+    pass_ticks((a, b), lambda got: edge in a.maps[0]["marks"] and len(a.maps[0]["marks"]) == 3)
+    # A stack that names no map, or one there is not.
+    for stack in (mc.item_stack(I["kFilledMap"], 1), mc.item_stack(I["kFilledMap"], 1, {"kMapId": varint(77)})):
+        b.send("set_creative_mode_slot", struct.pack(">h", 36) + stack)
+        settle(a, b)
+        assert used((62, y, 8))
+    pass_ticks((a, b), lambda got: edge in a.maps[0]["marks"])
+
+
+@test()
+def the_banners_on_a_map_are_kept():
+    """MapItemSavedData.CODEC: the banners of a map are saved with it, and are on it when it is loaded - at the corner of their blocks, where
+    they were put in the middle: "banner.pos().getX(), banner.pos().getZ()". One that was broken meanwhile goes when the map is held."""
+    world = tempfile.mkdtemp(prefix="world-map-banners-")
+    srv = None
+    x, y, z = int(SPAWN[0]) + 1, int(SPAWN[1]), int(SPAWN[2]) + 2
+    here, there = (x, y, z), (x + 1, y, z)
+    me = on_the_map(*SPAWN[::2])
+
+    def joined() -> Client:
+        c = srv.client()
+        join(c, "Alice")
+        c.send("player_loaded")
+        c.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "block_entity_data"}
+        return c
+
+    try:
+        srv = Server(EXE, world=world)
+        a = joined()
+        give(a, 36, I["kMap"])
+        use_empty_map(a, 1)
+        pass_ticks((a,), lambda got: 0 in a.maps)
+        a.send(*naming_a_map(36, 0))
+        srv.console("setblock {} {} {} lime_banner{{CustomName:\"Kept\"}}".format(*here))
+        srv.console("setblock {} {} {} black_banner".format(*there))
+        settle(a)
+        click(a, here, 1, seq=1), click(a, there, 1, seq=2)
+        map_shows({a: [me, banner_mark(here, "lime", "Kept"), banner_mark(there, "black")]}, (a,))
+        hold(a, 5)
+        settle(a)
+        srv.console("setblock {} {} {} air".format(*there))
+        settle(a)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        a = joined()
+        kept = banner_mark(here, "lime", "Kept", 0.0)
+        map_shows({a: [me, kept, banner_mark(there, "black", None, 0.0)]}, (a,))
+        hold(a, 0)
+        map_shows({a: [me, kept]}, (a,))
+        click(a, here, 1, seq=1)
+        map_shows({a: [me]}, (a,))
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_map_is_marked_from_another_dimension(srv: Server):
+    """MapItem.useOn asks nothing of where the banner stands: a map of the overworld that is used on one in the nether shows it at that place,
+    to who carries it in either - until somebody holds the map at that place in the overworld, where no such banner is."""
+    a, b = srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob")):
+        join(cl, name)
+        cl.send("player_loaded")
+        cl.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "block_entity_data"}
+    pass_ticks((a, b), lambda got: True)
+    give(b, 36, I["kMap"])
+    use_empty_map(b, 1)
+    pass_ticks((a, b), lambda got: 0 in b.maps)
+    b.send(*naming_a_map(37, 0))
+    hold(b, 3)                                              # (Bob carries it and holds nothing)
+    a.send(*naming_a_map(36, 0))
+    alice, bob = on_the_map(8.5, 8.5), on_the_map(*SPAWN[::2])
+    map_shows({b: [alice, bob]}, (a, b))
+    goes_over(srv, a, "Alice", "the_nether")
+    a.send("player_loaded")
+    pos = (9, 70, 10)
+    srv.console("execute in minecraft:the_nether run fill 7 69 7 11 69 11 stone")
+    srv.console("execute in minecraft:the_nether run fill 7 70 7 11 72 11 air")
+    srv.console("execute in minecraft:the_nether run setblock {} {} {} cyan_banner{{CustomName:\"Below\"}}".format(*pos))
+    map_shows({a: [alice, bob]}, (a, b))
+    settle(a, b)
+    click(a, pos, 1, seq=1)
+    below = banner_mark(pos, "cyan", "Below")
+    map_shows({a: [alice, bob, below], b: [alice, bob, below]}, (a, b))
+    click(a, pos, 1, seq=2)
+    map_shows({a: [alice, bob], b: [alice, bob]}, (a, b))
+    click(a, pos, 1, seq=3)
+    map_shows({a: [alice, bob, below], b: [alice, bob, below]}, (a, b))
+    hold(b, 1)
+    map_shows({a: [alice, bob], b: [alice, bob]}, (a, b))
 
 
 @test()

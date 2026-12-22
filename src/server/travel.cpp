@@ -140,6 +140,7 @@ void Game::run_notes() {
             case Note::kOwnerDied: owner_died({note.who_hi, note.who_lo}); break;
             case Note::kMapWatch: map_watched(note, tail); break;
             case Note::kMapPart: map_part(note, tail); break;
+            case Note::kMapBanner: map_banner(note, tail); break;
             default: break;
         }
     }
