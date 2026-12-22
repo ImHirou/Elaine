@@ -28,8 +28,25 @@ as a pure function that is handed its draws); the game changes it through `Game:
 each step there. "Does it rain" is `Game::raining()` / `thundering()` (the levels, as `Level.isRaining` asks them),
 never the flags of `Weather`. What rain takes from the sky's light is `sky_darken`'s (`clock.cpp`), brought up to
 date once a tick (`update_sky_brightness`). Where rain falls is `Game::raining_at` (`Level.isRainingAt`),
-for all who ask: a fire's tick (`server/blocks/fire.cpp`), and - through `phys::World::rains_at`, set only while it rains - whatever burns (`Entity.isInRain`). The rest of what rain does to a block or an entity is not written yet, and begins there. New behaviour gets its steps in `command_probe.py`, section
+for all who ask: a fire's tick (`server/blocks/fire.cpp`), and - through `phys::World::rains_at`, set only while it rains - whatever burns (`Entity.isInRain`). New behaviour gets its steps in `command_probe.py`, section
 `weather` - with durations said, or fewer ticks watched than the least that is drawn (12000).
+
+**What falls, and what freezes**, is `server/precipitation.cpp` (`ServerLevel.tickPrecipitation`): water that turns to ice
+in any weather where it is cold, snow that lies and grows to the rule `max_snow_accumulation_height`, and the hand-over
+to a cauldron. Vanilla draws a column in every chunk and nearly always finds nothing to do; here the chunks where
+something can happen are listed (`sky_chunks_`: cold at some height by `worldgen::may_freeze`, beside one that is, or
+with a cauldron). **A block that comes to care what falls on it is entered there twice**: where a chunk is looked at as
+it comes (`look_at_new_chunk`) and where the block is set (`Game::set_block`).
+
+**Lightning** is `server/lightning.cpp`. When it strikes is drawn by the strike and not by the chunk (`draws_before_hit`:
+how many draws of `nextInt(n)` miss before the next that hits - the same law, and a tick in which nothing is hit asks
+one number); under a clear sky `tick_thunder` is one test. A bolt is made by `Game::strike_lightning` (or `/summon`)
+and acts in its own tick, among the entities. Whom it hits it hands to `struck_by_lightning`, which is
+`Entity.thunderHit`: **a class with one of its own gets its case there**, and its `thunderHit` in
+`gen_mobs.PORTED_MOBS`. Where the rods are is kept by chunk (`rod_chunks_`), and only a rod that is the highest block of
+its column counts. The order of a tick is vanilla's: thunder, the mobs that spawn, what falls, the random ticks.
+The probes: `block_probe.py`, section `lightning` (rods, copper, fire), `mob_probe.py`, part `lightning` (whom it
+hits); a storm and a snowfall are compared with the jar alone, for what they do is drawn.
 
 **Only the overworld has weather** (`can_have_weather`: `Level.canHaveWeather`; `Game::has_weather_`): the other
 games tick none, and `raining()` there is never true. `/weather` typed anywhere is `set_weather`, which tells the

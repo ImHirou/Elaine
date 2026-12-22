@@ -2322,8 +2322,8 @@ tick queue under load and the random pass belong with the first claim that any o
   no game event is made (`BLOCK_OPEN`, `BLOCK_CLOSE`: nothing listens); the signal is a block
   of redstone's and nothing else's; and in a packet that names several blocks of one section -
   both halves of a door - the order is this server's, where vanilla's is a hash set's.
-- **The weather.** Nothing rains or snows on a block (`tickPrecipitation`), no lightning, and
-  rain takes nothing from the sky's light. (The time of day does: see "Time".)
+- **Ice** does not melt beside a light (`IceBlock.randomTick`: `gen_game.RANDOM_TICK_GAPS`). (What falls and what
+  freezes is `server/precipitation.cpp`, lightning `server/lightning.cpp`.)
 - **Game rules.** `random-tick-speed` and `advance-time` are settings of the server; blocks and
   entities always drop.
 - **Comparators** (`updateNeighbourForOutputSignal`) and redstone wire's shape updates at a
@@ -2909,7 +2909,7 @@ told that somebody glides, and when it is over.
 
 The game rules (vanilla's defaults: an inventory drops, everything that can hurt does); a mob's own
 `DeathLootTable`, and what nothing keeps of a mob that a table asks for - a slime's size, a rider, a
-pillager that is a raid's captain - which is as the mob is made; who lit a TNT; lightning, the world
+pillager that is a raid's captain - which is as the mob is made; who lit a TNT; the world
 border, a wither's or a warden's own; statistics and advancements.
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
