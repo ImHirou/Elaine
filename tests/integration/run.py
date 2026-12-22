@@ -26009,6 +26009,13 @@ def looses(c: Client, to: tuple, *others: Client) -> int:
     return ticks
 
 
+def sits_still(c: Client, *others: Client) -> None:
+    """The dragon has just come down: the game stands, and its head is where that of one that sits is. (It hangs by how it flew up to ten
+    ticks ago: EnderDragon.aiStep, flightHistory. It sits for more than sixty ticks yet, whoever is by.)"""
+    types(c, "tick freeze", *others)
+    types(c, "tick step 15", *others, ticks=20)
+
+
 def holds_a(c: Client, item: str) -> int:
     """She takes that into her hand; how many of it."""
     slot = next(i for i in range(36, 45) if c.slots[i] and c.slots[i][0] == I[item])
@@ -26066,9 +26073,13 @@ def the_finale_is_played_to_the_dragons_death(srv: Server):
     stand = (aim[0] + (12 if aim[0] < 0 else -12), aim[1] + 1.0, aim[2] + (12 if aim[2] < 0 else -12))
     types(a, "tp @s {} {} {}".format(*stand))
     assert holds_a(a, "kBow") == 1
-    n = looses(a, (aim[0], aim[1] + 1.0, aim[2]))
     before = len(a.explosions)
-    types(a, f"tick step {n + 3}", ticks=n + 8)
+    for _ in range(10):         # (the dragon may be in the way of one)
+        n = looses(a, (aim[0], aim[1] + 1.0, aim[2]))
+        types(a, f"tick step {n + 3}", ticks=n + 8)
+        if len(a.explosions) > before:
+            break
+        types(a, "tick step 20", ticks=24)
     assert [e["center"] for e in a.explosions[before:]] == [aim] and len(crystals(a)) == SPIKES - 1, a.explosions[before:]
     at = caged[0]
     types(a, "tp @s {} {} {}".format(at[0], at[1], at[2] + 1.4))
@@ -26084,7 +26095,8 @@ def the_finale_is_played_to_the_dragons_death(srv: Server):
     types(a, ground)
     types(a, "tick unfreeze")
     hears_until(lambda: _dragon_phase(dragon) == D_SCANNING, a, what="it sits")
-    types(a, "tick freeze")
+    sits_still(a)
+    types(a, "kill @e[type=arrow]")
     where = lambda along: (lambda p, yaw: (p[0] + math.sin(yaw) * along, p[1], p[2] - math.cos(yaw) * along))(     # noqa: E731
         [float(v.rstrip("d")) for v in reads(a, it, "Pos").strip("[]").split(", ")], math.radians(float(reads(a, it, "Rotation[0]").rstrip("f"))))
     health = float(reads(a, it, "Health").rstrip("f"))
@@ -26107,15 +26119,33 @@ def the_finale_is_played_to_the_dragons_death(srv: Server):
     types(a, "tick unfreeze")
     hears_until(lambda: _dragon_phase(dragon) == D_FLAMING, a, what="it breathes")
     types(a, "tick freeze")
-    types(a, "kill @e[type=area_effect_cloud]")             # (of what it spat before)
-    types(a, "tick step 12", ticks=16)
-    (cloud,) = of_type(a, "kAreaEffectCloud").values()
+    # The cloud of its breath, which it makes with the tenth tick of that: there for two hundred ticks. What it spat before lies about
+    # for six hundred, and is taken away.
+    types(a, "kill @e[type=dragon_fireball]")
+    for _ in range(20):
+        clouds = {c.id: reads(a, _dashed(c), "Duration") for c in of_type(a, "kAreaEffectCloud").values()}
+        if "200" in clouds.values():
+            break
+        types(a, "tick step 2", ticks=5)
+    (cloud,) = [a.entities[i] for i, lasts in clouds.items() if lasts == "200"]
+    for i in clouds:
+        if i != cloud.id:
+            types(a, f"kill {_dashed(a.entities[i])}")
     assert cloud.data[mc.CLOUD_DATA["kParticle"]][1] == [(mc.PARTICLE["kDragonBreath"], 1.0)], cloud.data
+    # She stands in it, five blocks wide, on the far side from its head: what its head and its neck touch is hurt by that with every
+    # tick, and harder, and the cloud's blow then goes for nothing (LivingEntity.hurtServer: invulnerableTime).
+    hx, _, hz = where(6.5)
+    away = [(c - h) / math.hypot(cloud.pos[0] - hx, cloud.pos[2] - hz) for c, h in ((cloud.pos[0], hx), (cloud.pos[2], hz))]
     hits = len(a.damage_events)
-    types(a, "tp @s {} {} {}".format(*cloud.pos))
-    types(a, "tick step 20", ticks=24)
-    # (She is resistant to all of it: told that she is hit, and has lost nothing.)
-    assert mc.DAMAGE_TYPE["minecraft:indirect_magic"] in [e[1] for e in a.damage_events[hits:]] and a.health == 20.0, a.damage_events[hits:]
+    types(a, f"tp @s {cloud.pos[0] + 2 * away[0]} {cloud.pos[1]} {cloud.pos[2] + 2 * away[1]}")
+    by_breath = (a.entity_id, mc.DAMAGE_TYPE["minecraft:indirect_magic"], dragon.id, cloud.id)
+    for _ in range(12):         # (it waits for twenty ticks, and then looks with every fifth)
+        types(a, "tick step 5", ticks=9)
+        if by_breath in [e[:4] for e in a.damage_events[hits:]]:
+            break
+    else:
+        raise AssertionError(f"its breath does not hurt her: {a.damage_events[hits:]}, {cloud.data}")
+    assert a.health == 20.0, "(she is resistant to all of it: told that she is hit, and has lost nothing)"
     assert holds_a(a, "kGlassBottle") == 3
     a.send("use_item", varint(0) + varint(9100) + struct.pack(">ff", 0.0, 0.0))
     hears(3, a)
@@ -26128,7 +26158,7 @@ def the_finale_is_played_to_the_dragons_death(srv: Server):
     deaths = lambda: [e for e in a.level_events if e[0] == 1028]                                                   # noqa: E731
     for left in (health - 67, health - 134, 0):
         hears_until(lambda: _dragon_phase(dragon) in (D_SCANNING, D_FLAMING), a, what="it sits")
-        types(a, "tick freeze")
+        sits_still(a)
         x, up, z = where(6.5)
         types(a, f"tp @s {x + 1.5} {y} {z}", ticks=30)
         assert not deaths()
@@ -26212,8 +26242,11 @@ def what_comes_after_the_dragon(srv: Server):
         events, before = [], len(a.respawns)
         types(a, f"tp @s 1.5 {foot + 2} 1.5", b)
         a.go(1.5, foot + 0.2, 1.5)
-        for _ in range(100):
+        for _ in range(2000):
             hears(1, a, b, events=events)
+            if (4, 0.0) in events or len(a.respawns) > before:
+                break
+        hears(20, a, b, events=events)
         assert ((4, 0.0) in events, len(a.respawns) - before) == ((True, 0) if first else (False, 1)), (first, events, a.respawns[before:])
         if first:
             a.send("client_command", varint(0))             # PERFORM_RESPAWN
@@ -26228,17 +26261,19 @@ def what_comes_after_the_dragon(srv: Server):
 
     # ---- a pearl into the gateway, from a stone before it
     x, y, z = gateways[0]
-    types(a, f"tp @s {x + 0.5} {y + 4} {z + 4.5}", b, ticks=20)
+    types(a, f"tp @s {x + 0.5} {y + 4} {z + 4.5}", b)
+    hears_until(lambda: a.block_at((x, y, z)) == mc.BLOCK["kEndGateway"], a, b, ticks=4000, what="the gateway")
     types(a, f"setblock {x} {y - 2} {z + 4} stone", b)
     types(a, f"tp @s {x + 0.5} {y - 1} {z + 4.5}", b)
-    assert a.block_at((x, y, z)) == mc.BLOCK["kEndGateway"] and holds_a(a, "kEnderPearl") == 4
+    assert holds_a(a, "kEnderPearl") == 4
     a.send("move_player_rot", struct.pack(">ffB", 180.0, 0.0, 1))
     a.send("use_item", varint(0) + varint(1000) + struct.pack(">ff", 180.0, 0.0))
     here = a.feet
     hears_until(lambda: math.dist(a.feet, here) > 500, a, b, what="the outer islands")
-    hears(30, a, b)
     assert 700 < math.hypot(a.feet[0], a.feet[2]) < 1500 and a.health > 0, a.feet
-    assert a.block_at(tuple(math.floor(v) for v in (a.feet[0], a.feet[1] - 0.5, a.feet[2]))) not in (AIR, None), a.feet
+    # (There is land under her: right there, or a little down where the pearl met the side of a block.)
+    under = [(math.floor(a.feet[0]), math.floor(a.feet[1] - 0.5) - down, math.floor(a.feet[2])) for down in range(6)]
+    hears_until(lambda: any(a.block_at(at) not in (AIR, None) for at in under), a, b, ticks=4000, what="land under her")
 
     # ---- the dragon, called
     types(a, "tp @s 20.5 80 20.5", b, ticks=30)
@@ -26266,7 +26301,7 @@ def what_comes_after_the_dragon(srv: Server):
     ground = f"tp @s 3.5 {(y := ground_at(a, 3, 6))} 6.5"
     types(a, ground, b)
     hears_until(lambda: _dragon_phase(dragon) == D_SCANNING, a, b, what="it sits")
-    types(a, "tick freeze", b)
+    sits_still(a, b)
     px, pz = (float(reads(a, it, f"Pos[{i}]").rstrip("d")) for i in (0, 2))
     yaw = math.radians(float(reads(a, it, "Rotation[0]").rstrip("f")))
     types(a, f"tp @s {px + math.sin(yaw) * 6.5 + 1.5} {y} {pz - math.cos(yaw) * 6.5}", b, ticks=30)
@@ -26286,8 +26321,8 @@ def what_comes_after_the_dragon(srv: Server):
     assert worth == 500, worth
     types(a, "tick unfreeze", b, ticks=30)
     assert not a.bars and not podium_is(a, foot, lit=True) and a.block_at((0, foot + 4, 0)) == AIR, a.bars
-    types(a, "tp @s {} 90 {}".format(gateways[1][0] * 0.8, gateways[1][2] * 0.8), b, ticks=30)
-    assert a.block_at(gateways[1]) == mc.BLOCK["kEndGateway"]
+    types(a, "tp @s {} 90 {}".format(gateways[1][0] * 0.8, gateways[1][2] * 0.8), b)
+    hears_until(lambda: a.block_at(gateways[1]) == mc.BLOCK["kEndGateway"], a, b, ticks=4000, what="the second gateway")
 
 @test(heavy=True)
 def a_crash_in_the_fight_costs_five_seconds_of_it():
@@ -26599,15 +26634,18 @@ def two_fight_the_dragon_and_a_third_comes_late(srv: Server):
     types(a, "kill @e[type=end_crystal]", b)
     types(a, "tick freeze", b)
     owner = "Owner:[I;%d,%d,%d,%d],LeftOwner:1b" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
-    for _ in range(80):
+    for _ in range(200):        # (one that sits minds no arrow, and may do so for a thousand ticks)
         x, y, z = (float(v.rstrip("d")) for v in reads(a, it, "Pos").strip("[]").split(", "))
         types(a, f"summon arrow {x} {y + 4.5} {z} {{NoGravity:1b,Motion:[0.0d,-3.0d,0.0d],damage:200d,{owner}}}", b)
         types(a, "tick step 11", b, ticks=14)
         if _dragon_phase(dragon) == D_DYING:
             break
-    types(a, "tick unfreeze", b)
-    hears_until(lambda: its_health(dragon) == 0.0, a, b, what="it dies")
-    types(a, "tick freeze", b)
+    assert _dragon_phase(dragon) == D_DYING, _dragon_phase(dragon)
+    for _ in range(1000):       # (to the middle: stepped, for from there it has but two hundred ticks, half a second here)
+        types(a, "tick step 10", b, ticks=13)
+        if its_health(dragon) == 0.0:
+            break
+    assert its_health(dragon) == 0.0 and dragon.id in a.entities, dragon.pos
     c = survivor(srv, "Carol")
     into_the_end(c, "20.5 80 -20.5", a, b)
     hears_until(lambda: the_dragon(c), a, b, c, what="Carol sees it")
@@ -26622,7 +26660,8 @@ def two_fight_the_dragon_and_a_third_comes_late(srv: Server):
     hears(30, a, b, c)
     assert not a.bars and not b.bars and not c.bars and not of_type(c, "kEnderDragon"), (a.bars, b.bars, c.bars)
     for who in (a, b, c):
-        assert not podium_is(who, foot, lit=True) and who.block_at((0, foot + 4, 0)) == mc.BLOCK["kDragonEgg"]
+        hears_until(lambda: not podium_is(who, foot, lit=True), a, b, c, ticks=4000, what="the way home, open")      # noqa: B023
+        assert who.block_at((0, foot + 4, 0)) == mc.BLOCK["kDragonEgg"]
 
 
 @test()
