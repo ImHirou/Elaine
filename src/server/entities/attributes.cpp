@@ -156,7 +156,7 @@ void Game::refresh_pending_attributes() {
     }
 }
 
-// Mob.finalizeSpawn, of what it does to attributes: the bonus on how far a mob follows. (Run for
+// Mob.finalizeSpawn: the bonus on how far a mob follows, and which hand it uses. (Run for
 // a mob that is made without a tag - /summon without one, a spawn egg - and not for one that is
 // loaded: SummonCommand.createEntity, EntityType.create.)
 // `group`: what the mobs that spawn together share (SpawnGroupData) - null for one that is made alone; `reason`:
@@ -176,6 +176,10 @@ void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
     finalize_animal(row, *group);
     finalize_raider(row);  // (...and Raider's and PatrollingMonster's: whether it leads - server/mobs/mob_vindicator.cpp)
     change_attribute(row, attr::kFollowRange, [](entity::Attributes& at, u32 s) { at.give_spawn_bonus(s); });
+    if (random_float() < 0.05f) {  // "setLeftHanded(random.nextFloat() < 0.05f)" - of a new one, which is right-handed
+        ents_.make_cold(row).bits |= entity::cold::kLeftHanded;
+        ents_.dirty[row] |= 1u << gen::entity_data::mob::kMobFlags;
+    }
     // (...and of a monster's, behind Mob's: a zombie's young and its attributes, a skeleton's bow, a spider's effect.)
     if (const u32 now = ents_.by_slot(slot); now != kNone) finalize_monster(now, *group, reason);
 }

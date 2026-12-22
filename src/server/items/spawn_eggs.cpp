@@ -6,7 +6,8 @@
 // it makes nothing. A mob is made as a new one, finished by Game::finalize_spawn (what of Mob.finalizeSpawn and its
 // class's is done there), takes what the stack's components are of (Game::take_stack_components), and is then loaded
 // with the egg's tag over what it saves (Game::load_over) - in EntityType.create's order, so that the tag has the last word on
-// every key it names. What is no mob is what /summon makes of the same tag (server/save/entity_tags.cpp).
+// every key this server reads (docs/architecture.md, "Spawn eggs", names those it does not). What is no mob is what /summon
+// makes of the same tag (server/save/entity_tags.cpp).
 //
 // What hatches is heard (EntityType.spawn: "mob.playAmbientSound()") - of a type that has a mind here.
 //

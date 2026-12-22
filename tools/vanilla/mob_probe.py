@@ -45,8 +45,9 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             setBaby does nothing - nothing; another type's egg on a zombie - nothing, and nothing either of the
             use_item a client sends behind it. What is left in the hand. And what is heard as an egg on the grass
             hatches a cow, a zombie (young, silent) or a creeper (EntityType.spawn: Mob.playAmbientSound). What the stack's
-            components and the egg's own tag make of what hatches: broods of zombies, skeletons, spiders, hoglins and
-            vindicators on hard, of whom each is as the tag says though finalizeSpawn drew it otherwise.
+            components and the egg's own tag make of what hatches: broods of zombies, skeletons, spiders, hoglins,
+            vindicators and goats on hard, of whom each is as the tag says though finalizeSpawn drew it otherwise; and,
+            one by one, how a tag turns a pig, which hand it gives it, the hits it has in store.
   farm      what the farm animals do of their own and to a hand: a sheep shorn and dyed, the lamb of a red and a
             yellow one, how often twelve lambs eat; a chicken's fall tick by tick, its egg in the tick it is due;
             a bucket on a cow, a bowl and shears on a mooshroom; what spawns in a plain; a name tag.
@@ -1557,14 +1558,16 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             "sight, its base": each(eids, "follow_range base get"),
             "sight, more by": each(eids, "follow_range modifier value get minecraft:zombie_random_spawn_bonus"),
             "knockback resistance is as drawn": len(drawn) > 1 and all(isinstance(v, float) and 0 < v <= 0.0500001 for v in drawn)}))
-        # A leader's bonuses (drawn of one in twenty-three), said of each: 20 * (1 + 2) at the most - and its health is what it
-        # was made with: 20, or of one that was drawn a leader what that made it, held to 60.
+        # A leader's bonuses (drawn of one in twenty-three: of some of sixty, but for one time in fourteen), said of each:
+        # 20 * (1 + 2) at the most - and its health is what it was made with: 20, or of one that was drawn a leader what that made
+        # it, held to 60.
         eids = brood("zombie", ',attributes:[{id:"minecraft:spawn_reinforcements",base:0.5d,modifiers:[{id:"minecraft:leader_zombie_bonus",'
                      'amount:0.25d,operation:"add_value"}]},{id:"minecraft:max_health",base:20d,modifiers:['
-                     '{id:"minecraft:leader_zombie_bonus",amount:2d,operation:"add_multiplied_total"}]}]', 12)
+                     '{id:"minecraft:leader_zombie_bonus",amount:2d,operation:"add_multiplied_total"}]}]', 60)
         health = [float((query(str(uuid.UUID(bytes=a.uuids[eid])), "Health") or "-1f").rstrip("f")) for eid in eids]
-        out.append(("twelve zombies of a leader's egg", {
-            "there are": many(), "reinforcements": each(eids, "spawn_reinforcements get"), "most health": each(eids, "max_health get"),
+        out.append(("sixty zombies of a leader's egg", {
+            "there are": many(), "reinforcements": each(eids[:12], "spawn_reinforcements get"),
+            "most health": each(eids[:12], "max_health get"),
             "health is what it was made with": all(v == 20 or 40 <= v <= 60 for v in health)}))
         # A skeleton is made with a bow, and has the goal for it; its tag's sword - merged over the bow - is no bow.
         eids = brood("skeleton", ',equipment:{mainhand:{id:"minecraft:iron_sword"}}', 10)
@@ -1591,6 +1594,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         for name, leads, n in (("nobody leads", 0, 60), ("each leads", 1, 5)):
             brood("vindicator", f",PatrolLeader:{leads}b", n)
             out.append((f"vindicators of an egg that says {name}", {"there are": many(), "lead": many("{PatrolLeader:1b}")}))
+        # A goat has lost a horn one time in ten, and waits 600 to 6000 ticks to ram: the memory of a tag's Brain is put over that
+        # one, and the other - when it leaps - is as it was drawn (CompoundTag.merge goes into the compounds).
+        ram = 'Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:4321}}}'
+        eids = brood("goat", ",HasLeftHorn:1b,HasRightHorn:1b," + ram, 40)
+        leaps = [query(str(uuid.UUID(bytes=a.uuids[eid])), 'Brain.memories."minecraft:long_jump_cooling_down".value') for eid in eids[:12]]
+        out.append(("forty goats of an egg with two horns", {
+            "there are": many(), "have both": many("{HasLeftHorn:1b,HasRightHorn:1b}"), "ram": many("{" + ram + "}"),
+            "leap is as drawn": all(v and 600 <= int(v) <= 1200 for v in leaps)}))
         away()
         lock.console("difficulty easy")
         lock.console("time set 18000")
@@ -1615,6 +1626,29 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         facts = hatched("", ask=("UUID",), given='pig_spawn_egg[entity_data={id:"minecraft:pig",UUID:[I;1,2,3,4]}]', same_sound=False)
         facts["UUID"] = "the tag's" if facts.get("UUID") == "[I; 1, 2, 3, 4]" else "its own"
         out.append(("a pig's egg that says who it is", facts))
+        # Entity.load: "setRot(getYRot(), getXRot())" - what whole turns leave of the one, the other held to a quarter -, and an
+        # angle too large to be one (1e300 as a float) turns it nowhere: the other is taken all the same.
+        pigs = lambda tag, **more: hatched("", same_sound=False, given=f'pig_spawn_egg[entity_data={{id:"minecraft:pig",{tag}}}]',  # noqa: E731
+                                           **more)
+        out.append(("a pig's egg turned twice about", pigs("Rotation:[725f,100f]", ask=("Rotation",))))
+        out.append(("a pig's egg turned by no angle", pigs("Rotation:[1e300d,30d]", ask=("Rotation[1]",))))
+        out.append(("a left-handed pig's egg", pigs("LeftHanded:1b", ask=("LeftHanded",), shown=(mc.MOB_DATA["kMobFlags"],))))
+        out.append(("a right-handed pig's egg", pigs("LeftHanded:0b", ask=("LeftHanded",))))
+        out.append(("a chicken's egg whose egg is due", hatched("", same_sound=False, ask=("EggLayTime",),
+                    given='chicken_spawn_egg[entity_data={id:"minecraft:chicken",EggLayTime:0}]')))
+        out.append(("a frog's egg of the cold", hatched("", ask=("variant", 'Brain.memories."minecraft:long_jump_cooling_down".value'),
+                    given='frog_spawn_egg[entity_data={id:"minecraft:frog",variant:"minecraft:cold",'
+                    'Brain:{memories:{"minecraft:long_jump_cooling_down":{value:5000}}}}]')))
+        # (Animal.inLove, of one that nobody feeds. Silent: this server has no voice for it.)
+        out.append(("a camel husk's egg in love", hatched("", ask=("InLove", "Tame"),
+                    given='camel_husk_spawn_egg[entity_data={id:"minecraft:camel_husk",Silent:1b,InLove:500}]')))
+        # The hits in store are held to the most of them, which is none, by a blow, or where that changes - and not because its
+        # finalizeSpawn changed how far it sees (onAttributeUpdated asks which attribute it was).
+        known = len(a.added)
+        facts = pigs("NoAI:1b,AbsorptionAmount:8f", ask=("AbsorptionAmount",))
+        lock.run(2)
+        facts["two ticks later"] = [query(str(uuid.UUID(bytes=a.uuids[eid])), "AbsorptionAmount") for eid in new_of("kPig", known)]
+        out.append(("a pig's egg with hits in store", facts))
         away()
         clear_plot()
         return out

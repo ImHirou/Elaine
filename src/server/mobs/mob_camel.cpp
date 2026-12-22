@@ -286,7 +286,8 @@ void Game::horse_fell(u32 row, double distance, float modifier, u32 type) {
 // ---------------------------------------------------------------------------- its tag
 
 // AbstractHorse.addAdditionalSaveData: "EatingHaystack", "Bred", "Temper", "Tame" - "isTamed()", which a camel always says
-// yes to: one that was saved shows the flag from then on, and one that was not does not - and Camel's "LastPoseTick".
+// yes to: one that was saved shows the flag from then on, and one that was not does not - and Camel's "LastPoseTick". Of a
+// camel husk, which has no mind, Animal's "InLove" too (what has one: write_cold_tag, save_entity).
 // `all`: every key, as `/data get` shows them; else what a chunk's bytes need.
 void Game::write_camel_tag(u32 row, nbt::Writer& w, bool all) const {
     if (!entity::is_camel(ents_.type[row])) return;
@@ -299,6 +300,10 @@ void Game::write_camel_tag(u32 row, nbt::Writer& w, bool all) const {
     if (all || temper) w.put_int("Temper", temper);
     w.put_byte("Tame", 1);
     if (all || last) w.put_long("LastPoseTick", last);
+    if (ents_.type[row] == entity_type::kCamelHusk) {
+        const u64 until = c ? c->love_until : 0, next = next_pass();
+        if (all || until > next) w.put_int("InLove", until > next ? static_cast<i32>(until - next) : 0);
+    }
 }
 
 }  // namespace server

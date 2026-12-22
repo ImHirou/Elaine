@@ -14322,7 +14322,8 @@ def spawn_eggs(srv: Server):
         'data:{b:2}}]')
     pig = one(use(a, (8, -61, 11), 1))
     assert pig.yaw == 90.0 and pig.head == 64, (pig.yaw, pig.head)
-    assert pig.data[NAME] == (OPTIONAL_TEXT, "Bob") and pig.data[MOB["kMobFlags"]] == (BYTE, 1), pig.data   # NoAI
+    # (NoAI, and of one in twenty its left hand.)
+    assert pig.data[NAME] == (OPTIONAL_TEXT, "Bob") and pig.data[MOB["kMobFlags"]] in ((BYTE, 1), (BYTE, 3)), pig.data
     assert data("@e[type=pig,limit=1]", "data") == "{a: 1, b: 2}"
     run_command(a, "kill @e[type=pig]")
     # ...where it puts it: Pos.
@@ -23000,11 +23001,34 @@ def _many(a: Client, kind: str, tag: str) -> int:
     return said["with"][0] if said["translate"].endswith(".multiple") else 1
 
 
+# What of a mob is drawn as it is made, by the constructor of its class or its finalizeSpawn - on normal, in a new world, where the
+# special multiplier is nought -: keys of its tag, and names of its attributes, whose base it is.
+DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_variant", "EggLayTime"}, "sheep": {"Color"},
+         "armadillo": {"scute_time"}, "goat": {"IsScreamingGoat", "HasLeftHorn", "HasRightHorn", "Brain"}, "frog": {"Brain"},
+         "hoglin": {"Age"}, "zoglin": {"IsBaby"}, "zombie": {"IsBaby", "spawn_reinforcements"}, "husk": {"IsBaby", "spawn_reinforcements"},
+         "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"}}
+# ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
+# that leads a banner that is sure to fall.
+DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
+                 "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}}
+
+
+def _as_made(kind: str, entries: dict) -> dict:
+    """What `/data get` shows of a mob - of its attributes the base of each -, to be compared with what it shows of another of its
+    type: of what is a mob's own, or is drawn, that it is there; and nothing of what only some of them have."""
+    drawn = {"UUID", "Pos", "Rotation", "Motion", "LeftHanded"} | DRAWN.get(kind, set())
+    told = {key: value for key, value in entries.items() if key != "attributes"}
+    told.update({of["id"].strip('"').removeprefix("minecraft:"): of["base"] for of in map(_entries, _parts(entries["attributes"]))})
+    return {key: "drawn" if key in drawn else value for key, value in told.items() if key not in DRAWN_OF_SOME.get(kind, set())}
+
+
 @test()
 def every_spawn_egg_makes_its_mob(srv: Server):
-    """Each spawn egg there is, used on the grass, makes one mob of its type - one that does not think, too. (Every egg has a
-    tag, if only its type, so what it makes is saved and loaded before anybody sees it, TypedEntityData.loadInto: a type of
-    which this server wrote what it does not read would not hatch.)"""
+    """Each spawn egg there is, used on the grass, makes one mob of its type - one that does not think, too -, and it is what
+    /summon makes of that type without a tag: every entry that `/data get` shows of the one it shows of the other, with the same
+    value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
+    loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) One value is another, as in
+    vanilla: when an anger ends that never was - 0, and -1 where /summon has loaded a tag that says nothing of it."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     eggs = [name for name in I if name.endswith("SpawnEgg")]
@@ -23014,36 +23038,63 @@ def every_spawn_egg_makes_its_mob(srv: Server):
         hold(a, 0)
         click(a, (x + 2 + i % 4, y - 1, z - 2 + i // 4 % 5), 1, seq=12000 + i)
     collect(a)
-    made = {egg: len(of_type(a, egg[:-len("SpawnEgg")])) for egg in eggs}
-    assert set(made.values()) == {1}, {egg: n for egg, n in made.items() if n != 1}
+    hatched = {egg: list(of_type(a, egg[:-len("SpawnEgg")]).values()) for egg in eggs}
+    assert {len(made) for made in hatched.values()} == {1}, {egg: len(made) for egg, made in hatched.items() if len(made) != 1}
+
+    kinds = [re.sub(r"(?<=[a-z])(?=[A-Z])", "_", egg[1:-len("SpawnEgg")]).lower() for egg in eggs]
+    known = set(a.entities)
+    said = _ask_all(a, [f"summon {kind} {x + 2.5 + i % 4} {y} {z + 4.5 + i // 4 % 5}" for i, kind in enumerate(kinds)])
+    assert all(m["translate"] == "commands.summon.success" for m in said), said
+    settle(a)
+    summoned = {e.type: e for eid, e in a.entities.items() if eid not in known}
+    said = _ask_all(a, [f"data get entity {_dashed(e)}" for (one,) in hatched.values() for e in (one, summoned[one.type])])
+    told = [_entries(shown(m["with"][-1])) for m in said]
+    if datetime.date.today().strftime("%m-%d") == "10-31":      # (SpecialDates.isHalloween: a pumpkin on one head in four)
+        told = [{key: value for key, value in tag.items() if key not in ("equipment", "drop_chances")} for tag in told]
+    lost = {}
+    for kind, egg, command in zip(kinds, told[::2], told[1::2]):
+        one, other = _as_made(kind, egg), _as_made(kind, command)
+        if "anger_end_time" in one:
+            assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == ("0L", "-1L"), (kind, egg, command)
+        differs = {key: (one.get(key), other.get(key)) for key in one.keys() | other.keys() if one.get(key) != other.get(key)}
+        if differs:
+            lost[kind] = differs
+    assert not lost, lost
 
 
 @test()
 def what_an_egg_says_of_its_mob_goes_over_what_was_drawn(srv: Server):
     """EntityType.create finishes a mob (Mob.finalizeSpawn) and loads the egg's tag over what that saves
     (TypedEntityData.loadInto), so the tag has the last word on every key it names. On hard in an old world: of the zombies
-    whose egg says no to it none picks up loot, breaks doors or is young - of those whose egg says nothing half pick up loot -,
-    and those whose egg says yes are fast babies, all of them; no spider has an effect that its egg's list has not; no hoglin
-    is young, and none hits as a young one does, but those whose egg says that they are; and no vindicator leads."""
+    whose egg says no to it none picks up loot, breaks doors, is young or uses its left hand - of those whose egg says nothing
+    half pick up loot, and of a hundred and eighty of any kind some are left-handed, and shown so -, and those whose egg says yes
+    are fast babies, all of them; no spider has an effect that its egg's list has not; no hoglin is young, and none hits as a
+    young one does, but those whose egg says that they are; no vindicator leads; every goat has both horns and waits as long as
+    its egg says, and so does a frog, which is of its egg's kind."""
     a = monster_start(srv)
     run_command(a, "difficulty hard")
     run_command(a, "time set 1554000")      # (the special multiplier is 0.875 there)
 
     speeds = lambda made: {round(v, 3) for v in _attribute(a, made, "movement_speed get")}       # noqa: E731
     young = lambda made: sum(e.data.get(mc.ZOMBIE_DATA["kBaby"], (0, False))[1] for e in made)       # noqa: E731
+    left = lambda made: sum(e.data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] >> 1 & 1 for e in made)       # noqa: E731
     # "random.nextFloat() < 0.55f * difficultyModifier": 0.48 of them. (None, or all, of sixty: never.)
-    _brood(a, "zombie", "", 60, 10000)
+    made = _brood(a, "zombie", "", 60, 10000)
     assert 0 < _many(a, "zombie", "{CanPickUpLoot:1b}") < 60
-    # (...0.0875 of them break doors, and 0.04 lead, who do so too; 0.05 are young.)
-    made = _brood(a, "zombie", ",CanPickUpLoot:0b,CanBreakDoors:0b,IsBaby:0b", 60, 10100)
-    assert [_many(a, "zombie", tag) for tag in ("{CanPickUpLoot:1b}", "{CanBreakDoors:1b}", "{IsBaby:1b}")] == [0, 0, 0]
-    assert young(made) == 0 and speeds(made) == {0.23}, (young(made), speeds(made))
-    made = _brood(a, "zombie", ",CanPickUpLoot:1b,CanBreakDoors:1b,IsBaby:1b", 10, 10200)
-    assert [_many(a, "zombie", tag) for tag in ("{CanPickUpLoot:1b}", "{CanBreakDoors:1b}", "{IsBaby:1b}")] == [10, 10, 10]
-    assert young(made) == 10 and speeds(made) == {0.345}, (young(made), speeds(made))
+    left_handed = [_many(a, "zombie", "{LeftHanded:1b}")]
+    assert left_handed[0] == left(made), (left_handed, left(made))
+    # (...0.0875 of them break doors, and 0.04 lead, who do so too; 0.05 are young, and 0.05 left-handed.)
+    EACH = ("CanPickUpLoot", "CanBreakDoors", "IsBaby", "LeftHanded")
+    made = _brood(a, "zombie", "".join(f",{key}:0b" for key in EACH), 60, 10100)
+    assert [_many(a, "zombie", f"{{{key}:1b}}") for key in EACH] == [0, 0, 0, 0]
+    assert (young(made), left(made), speeds(made)) == (0, 0, {0.23}), (young(made), left(made), speeds(made))
+    made = _brood(a, "zombie", "".join(f",{key}:1b" for key in EACH), 10, 10200)
+    assert [_many(a, "zombie", f"{{{key}:1b}}") for key in EACH] == [10, 10, 10, 10]
+    assert (young(made), left(made), speeds(made)) == (10, 10, {0.345}), (young(made), left(made), speeds(made))
     # A spider draws an effect one time in eleven: "activeEffects.clear()", and what the list has. (None of sixty: 0.004.)
     _brood(a, "spider", ",active_effects:[]", 60, 10300)
     assert _many(a, "spider", "{active_effects:[{}]}") == 0
+    left_handed.append(_many(a, "spider", "{LeftHanded:1b}"))
     # A hoglin is young one time in five: "setAge" of the tag's nought crosses it, so it hits as a grown one does - and stands
     # where it was made, though a stone beside it leaves one that has grown no room (refreshDimensions: "!this.firstTick").
     of_young = '{attributes:[{id:"minecraft:attack_damage",base:0.5d}]}'
@@ -23058,8 +23109,22 @@ def what_an_egg_says_of_its_mob_goes_over_what_was_drawn(srv: Server):
     # A vindicator leads six times in a hundred. (None of sixty: one time in forty.)
     _brood(a, "vindicator", ",PatrolLeader:0b", 60, 10600)
     assert _many(a, "vindicator", "{PatrolLeader:1b}") == 0
+    left_handed.append(_many(a, "vindicator", "{LeftHanded:1b}"))
     _brood(a, "vindicator", ",PatrolLeader:1b", 5, 10700)
     assert _many(a, "vindicator", "{PatrolLeader:1b}") == 5
+    # (Nine of a hundred and eighty by the odds; none, or more than thirty: one time in ten thousand, and never.)
+    assert 0 < sum(left_handed) <= 30, left_handed
+    # A goat has lost a horn one time in ten, and waits 600 to 6000 ticks to ram (GoatAi.initMemories). (None of sixty that has
+    # lost one: 0.002.) A frog is of the biome's kind, temperate, and leaps after 100 to 140.
+    ram = 'Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:4321}}}'
+    made = _brood(a, "goat", ",HasLeftHorn:1b,HasRightHorn:1b," + ram, 60, 10800)
+    assert [_many(a, "goat", tag) for tag in ("{HasLeftHorn:1b,HasRightHorn:1b}", "{" + ram + "}")] == [60, 60]
+    horns = [e.data.get(mc.GOAT_DATA[key], (0, True))[1] for e in made for key in ("kHasLeftHorn", "kHasRightHorn")]
+    assert all(horns), horns
+    leap = 'Brain:{memories:{"minecraft:long_jump_cooling_down":{value:5000}}}'
+    made = _brood(a, "frog", ',variant:"minecraft:cold",' + leap, 5, 10900)
+    assert _many(a, "frog", '{variant:"minecraft:cold",' + leap + "}") == 5
+    assert {e.data[mc.FROG_DATA["kVariant"]] for e in made} == {(mc.SERIALIZER["kFrogVariant"], 0)}, [e.data for e in made]
 
 
 @test()
@@ -25528,6 +25593,8 @@ def monsters_are_made_dressed(srv: Server):
     assert 8 <= len(dressed) <= 60, len(dressed)
     assert all(_worn_from_the_head(e) for e in zombies), [e.equipment for e in zombies if not _worn_from_the_head(e)]
     assert any(len(_armour_of(e)) == 4 for e in dressed) and any(len(_armour_of(e)) < 4 for e in dressed) or len(dressed) < 12
+    # (Mob.finalizeSpawn: "setLeftHanded(random.nextFloat() < 0.05f)" - twelve of 240, by a deviation of 3.4.)
+    assert 0 < sum(e.data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] >> 1 & 1 for e in zombies) <= 40
     weapons = [e.equipment[0][0] for e in zombies if 0 in e.equipment]
     assert weapons and len(weapons) <= 30 and set(weapons) <= {I["kIronSword"], I["kIronSpear"], I["kIronShovel"]}, weapons
     assert any(stack[2].get("kEnchantments") for e in dressed for slot, stack in e.equipment.items() if slot != 0)
@@ -25743,12 +25810,10 @@ def monsters_are_kept():
         shutil.rmtree(world, ignore_errors=True)
 
 
-def _entries(text: str) -> dict:
-    """The entries of a compound as `/data get` shows it: each key, and its value as it stands there."""
-    assert text[0] == "{" and text[-1] == "}", text
-    out, depth, quote, at, key = {}, 0, None, 1, None
-    i = 1
-    while i < len(text):
+def _parts(text: str) -> list:
+    """What stands within the brackets of a compound or a list as `/data get` shows it, taken apart at its own commas."""
+    out, depth, quote, at, i = [], 0, None, 1, 1
+    while i < len(text) - 1:
         ch = text[i]
         if quote:
             if ch == "\\":
@@ -25759,16 +25824,20 @@ def _entries(text: str) -> dict:
             quote = ch
         elif ch in "{[":
             depth += 1
-        elif ch in "}]" and depth:
+        elif ch in "}]":
             depth -= 1
-        elif ch == ":" and depth == 0 and key is None:
-            key, at = text[at:i].strip(), i + 1
-        elif ch in ",}" and depth == 0:
-            if key is not None:
-                out[key] = text[at:i].strip()
-            key, at = None, i + 1
+        elif ch == "," and depth == 0:
+            out.append(text[at:i].strip())
+            at = i + 1
         i += 1
-    return out
+    return out + ([text[at:-1].strip()] if text[at:-1].strip() else [])
+
+
+def _entries(text: str) -> dict:
+    """The entries of a compound as `/data get` shows it: each key, and its value as it stands there."""
+    assert text[0] == "{" and text[-1] == "}", text
+    pairs = (re.match(r'("(?:[^"\\]|\\.)*"|[^":]+):\s*(.*)', part, re.S) for part in _parts(text))
+    return {pair.group(1): pair.group(2) for pair in pairs}
 
 
 def _ask_all(c: Client, lines: list) -> list:
@@ -25795,6 +25864,7 @@ OWN_KEYS = {
     "armadillo": {"state": '"scared"', "scute_time": "5000"},
     "camel": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L",
               "Brain": '{memories: {"minecraft:gaze_cooldown_ticks": {value: 33}}}'},
+    "camel_husk": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L", "InLove": "500"},     # (it has no mind)
     "hoglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "CannotBeHunted": "1b"},
     "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
     "frog": {"variant": '"minecraft:cold"'},
@@ -25833,9 +25903,11 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     make_op(srv, a, "Alice")
     # (Nothing ticks from here on: what is read before is what is written, and what is made of it what is read after.)
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
-    kinds = [re.sub(r"(?<=[a-z])(?=[A-Z])", "_", name[1:]).lower() for name in mc.MINDS]
+    kinds = [re.sub(r"(?<=[a-z])(?=[A-Z])", "_", name[1:]).lower() for name in mc.MINDS] + ["camel_husk"]
     made = [(kind, None, None) for kind in kinds]
     made += [(kind, key, value) for kind in kinds for key, value in OWN_KEYS.get(kind, {}).items()]
+    # (An egg that was due when nobody looked is due still, and as late as it was said to be.)
+    made += [("chicken", "EggLayTime", "0"), ("chicken", "EggLayTime", "-7")]
     # In the chunk beside Alice's, a place each: which is which is told by where it is.
     places = [(16.5 + i % 16, SPAWN[1], 0.5 + i // 16) for i in range(len(made))]
     said = _ask_all(a, [f"summon {kind} {x} {y} {z}" + (f" {{{key}:{value}}}" if key else "")
@@ -25874,10 +25946,10 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     walk_to_chunk(a, ja, 8.5, 8.5, 2)
     pass_ticks((a,), lambda _: len(a.entities) >= len(ids))
     lost = {}
-    for (kind, key, _), was, now in zip(made, before, tags()):
+    for (kind, key, value), was, now in zip(made, before, tags()):
         differs = {k: (was.get(k), now.get(k)) for k in was.keys() | now.keys() if was.get(k) != now.get(k)}
         if differs:
-            lost[f"{kind} {key}"] = differs
+            lost[f"{kind} {key}:{value}"] = differs
     assert not lost, lost
 
 

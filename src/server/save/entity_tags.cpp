@@ -237,8 +237,10 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             return false;
         }
     }
-    if (info.ageable || type == entity_type::kFrog) {  // (a frog is an animal too, and never young: no age is read of it)
-        // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints).
+    const bool husk = type == entity_type::kCamelHusk;
+    if (const u8 mob = mobs::kMobOf[type]; husk || (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassAnimal))) {
+        // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints). Of
+        // each that is one here - a frog and a camel husk too, which are never young and have no age read of them.
         out.in_love = number(tag, "InLove", 0);
         if (const nbt::Tag cause = tag.get("LoveCause"); cause.type == nbt::kIntArray && cause.size() == 4) {
             u32 parts[4], i = 0;
@@ -479,7 +481,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
                    c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f || c.power != 0.1 ||
-                   c.horse || c.temper || c.last_pose_tick ||
+                   c.horse || c.temper || c.last_pose_tick || (husk && out.in_love > 0) ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance);
     return true;
@@ -608,6 +610,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (entity::is_camel(ents_.type[row])) {
         if (c.horse) ents_.dirty[row] |= 1u << proto::gen::entity_data::abstract_horse::kIdFlags;
         if (c.last_pose_tick) ents_.dirty[row] |= 1u << proto::gen::entity_data::camel::kLastPoseChangeTick;
+        if (ents_.type[row] == entity_type::kCamelHusk && t.in_love > 0) c.love_until = next_pass() + static_cast<u64>(t.in_love);
         // Camel.readAdditionalSaveData: "if (lastPoseTick < 0L) setPose(Pose.SITTING)" - its first tick is still before it,
         // and it is moved nowhere for the size of that.
         if (c.last_pose_tick < 0) ents_.set_pose(row, proto::gen::pose::kSitting);

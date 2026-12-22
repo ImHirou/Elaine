@@ -296,6 +296,14 @@ and loaded with nothing in it too, and what does not come back as it was is anot
 it is tame, and is shown so. (What a mob is made as and saves is kept: an enderman's anger ends at 0, where
 `/summon`'s `{id}` reads as -1.)
 
+What vanilla's loaders read of a tag and this server does not - an egg's, `/summon`'s, a spawner's: of any entity
+`invulnerable_time`, `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
+`last_hurt_by_player` and how long that is remembered, `current_impulse_context_reset_grace_time`,
+`current_explosion_impact_pos` and `locator_bar_icon`; of a mob its home (`home_radius`, `home_pos`), its `leash` and its
+own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a chicken's `IsChickenJockey`, a
+camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of a camel husk what it is as
+a horse, when its pose changed and `InLove` are read, `LoveCause` is not.
+
 It is loaded into the mob that is there, not into a second one, because vanilla's is one object: its id, its UUID (which
 vanilla puts back, whatever the tag says), the tick it was made in, the attributes and modifiers the tag does not name
 and what `finalizeSpawn` did to its navigation are kept by no save. `Game::apply_entity_tag` therefore takes a mob that
@@ -4819,13 +4827,12 @@ None of it is touched unless a command runs.
   a storage, so every one is the empty compound vanilla gives one nobody wrote to. What an
   entity saves as (`Game::save_entity`) is what `Entity`, `LivingEntity`, `Mob` and
   `AgeableMob` save, and in full an item's, a primed TNT's, a falling block's and an armor
-  stand's; of what the server does not keep, the value a fresh one has. Not written: the
-  entries of the classes below those (a pig's `variant`, an animal's `InLove`); of a player
+  stand's; of what the server does not keep, the value a fresh one has. Not written: what the
+  classes below those add where a type has no mind here (a cat's `variant`, a slime's `Size`); of a player
   everything about what does not exist here (the recipe book, the ender chest; `XpSeed`, which
   is the enchanting table's). `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
   where vanilla's is that of a map of objects; the bonus `Mob.finalizeSpawn` draws for a mob's
-  follow range is made of its UUID here. A mob is never
-  left-handed (one in twenty is). A player's `Motion` is zero where vanilla's stands under one
+  follow range is made of its UUID here. A player's `Motion` is zero where vanilla's stands under one
   tick of gravity.
 - `/tellraw`: a component this server does not read (see "A text component is read by a codec")
   is refused; why a tag is no component is said in words of our own, where vanilla quotes

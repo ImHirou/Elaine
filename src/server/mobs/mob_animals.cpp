@@ -370,7 +370,8 @@ i32 Game::egg_time(u32 row) const {
     const ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassChicken)) return 0;
     const ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
-    if (c.egg_at == kNever) return c.egg_time;
+    // (What a tag says that is less than one is as due, with its next tick, and until then as it was said.)
+    if (c.egg_at == kNever || c.egg_time <= 0) return c.egg_time;
     const u64 next = next_pass();
     return c.egg_at >= next ? static_cast<i32>(std::min<u64>(c.egg_at + 1 - next, 0x7FFFFFFF)) : 0;
 }
