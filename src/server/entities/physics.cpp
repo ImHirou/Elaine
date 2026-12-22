@@ -119,6 +119,7 @@ phys::World Game::phys_world(u32 mover) {
 Game::Burnt Game::took_fire(u32 row, phys::Body& b, const double before[3], bool living) {
     const Burnt burnt{b.burned, b.lava_hurts, b.fire_hurts, b.soul_fire};
     if (UNLIKELY(b.splashed || (b.extinguished && !living))) {
+        b.splash_volume = loud_as_steered(row, b.splash_volume, 0.9f);
         const auto now = [&] { splash(row, ents_.x[row], ents_.y[row], ents_.z[row], b.splash_volume); };
         if (b.splashed == phys::kSplashedBefore) splash(row, before[0], before[1], before[2], b.splash_volume);
         if (b.splashed == phys::kSplashedAfter && living) now();
@@ -186,8 +187,10 @@ void Game::tick_by_kind(u32 slot, u32 row, u8 kind) {
         case gp::kMoverTnt: return tick_tnt(slot, row);
         case gp::kMoverFallingBlock: return tick_falling(slot, row);
         case gp::kMoverDragon: return tick_dragon(slot, row);
-        case gp::kMoverBoat: return tick_boat(slot, row);                 // server/entities/boats.cpp
-        case gp::kMoverMinecart: return tick_minecart(slot, row);         // server/entities/minecarts.cpp
+        case gp::kMoverBoat: return tick_boat(slot, row);  // server/entities/boats.cpp
+        case gp::kMoverMinecart:                           // server/entities/minecarts.cpp
+            tick_minecart(slot, row);
+            return stands_push(slot);
         case gp::kMoverCloud: return tick_cloud(slot, row);               // server/entities/clouds.cpp
         case gp::kMoverItemSpawner: return tick_item_spawner(slot, row);  // server/entities/item_spawners.cpp
         case gp::kMoverBolt: return tick_lightning(slot, row);            // server/lightning.cpp
@@ -588,6 +591,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 mount_ridden(row, driver);
             mvp = &movers_[slot];
             m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
+            w.known = players_[driver].known;
         }
         phys::living_stay(w, kind, m, mvp->body);
     };

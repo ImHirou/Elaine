@@ -12,7 +12,7 @@
 // drawing what it makes the next time. The draws are the game's random's, in vanilla's order (docs/conventions/
 // spawning.md: the same draws, not the same numbers).
 //
-// Not here: what rides what it makes (loadEntityRecursive's Passengers); the
+// Not here: the
 // delay a client that comes later is shown, which is the one of the spawner's last update (vanilla writes the chunk's
 // packet as it is sent).
 #include <algorithm>
@@ -252,7 +252,7 @@ Game::Spawned Game::make_spawned(const SpawnData& d, nbt::Tag tag, const double 
     // "hasNoConfiguration"
     const bool bare = tag.size() == 1 && tag.get("id").type == nbt::kString;
     // (What its tag gives a UUID it makes once, and not again while that one is here.)
-    slot = summon(type, at[0], at[1], at[2], tag, error, 0.0f, true);
+    slot = summon_with_riders(type, at[0], at[1], at[2], tag, error);
     if (slot == kNone) return Spawned::kCannot;
     // "entity.snapTo(entity.getX(), entity.getY(), entity.getZ(), random.nextFloat() * 360.0f, 0)", of what was loaded: over its
     // tag's Rotation - of which its head and its body stay turned.

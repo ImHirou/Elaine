@@ -3,13 +3,15 @@
 // docs/conventions/dimensions.md, step 6: "Entities cross".
 //
 //   Entity.teleportCrossDimension                              ->  cross_entity(), mail_crossers() where it leaves;
-//                                                                  take_crossers(), place_crossers() where it arrives
+//                                                                  take_crossers(), place_crossers() where it arrives;
+//                                                                  with a player on it: cross_with_players(), and it goes
+//                                                                  as that player does (server/travel.cpp)
 //   TeleportCommand.performTeleport, of what is no player      ->  teleport_entity_across()
 //   what a TeleportTransition needs of the level it leads to   ->  find_place()
 //   Entity.setAsInsidePortal, handlePortal, PortalProcessor    ->  set_inside_portal(), ...
 //
-// An entity crosses as the record a chunk keeps of it (server/save/persist.cpp: write_entity, read_entity): vanilla
-// makes a new entity in the other level and loads it from the old one's saved tag ("newEntity.restoreFrom(this)"),
+// An entity crosses as the record a chunk keeps of it, and of who rides it (server/save/persist.cpp: write_group, read_group):
+// vanilla makes a new entity in the other level and loads it from the old one's saved tag ("newEntity.restoreFrom(this)"),
 // so what survives a save survives a crossing, and what a tick works out again is worked out again. It is out of
 // this world where that is decided - whoever saw it is told that it is gone - and in the other one a loop later:
 // the first entry of that file's list of differences. The records go through the hub's hands (MailKind::kCross),
@@ -73,6 +75,12 @@ static_assert(rebased(INT64_MAX, 1, 0) == INT64_MAX && rebased(INT64_MIN, -1, 1)
 // no such game, or that game does not tick ("A game does not send a traveller to a game that stands").
 bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     if (row < players_.size() || dimension == dimension_ || dimension >= kDimensionCount || game_stands(dimension)) return false;
+    if (UNLIKELY(ents_.mounted(row))) {
+        const u32 slot = ents_.slot[row];
+        stop_riding(row);  // "if (!transition.asPassenger()) stopRiding()"
+        if ((row = ents_.by_slot(slot)) == kNone) return false;
+        if (cross_with_players(row, dimension, arrival)) return true;
+    }
     const u32 to = owner_of(dimension), slot = ents_.slot[row];
     if (!crossing_[to]) {
         crossing_[to] = std::make_unique<Crossers>();
@@ -96,6 +104,61 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     take_group(slot);
     for (const entity::Handle holder : holders) led_no_more(holder);
     return true;
+}
+
+// ...of one that a player rides, or several: a player goes as a player does, by its connection's own way, and what it rides is
+// not to be there without it, nor lost on the way. So the first of them has that with it, with everybody else who rides it and is
+// no player - as its file has what it rides (PlayerData::vehicle): whatever becomes of the one becomes of the other -, and each
+// of them is sent to where that goes (Arrival::rides). False: nobody who rides it is a player.
+bool Game::cross_with_players(u32 row, u32 dimension, const Arrival& arrival) {
+    const u32 slot = ents_.slot[row];
+    std::vector<u32> all;
+    ents_.riding.indirect(slot, all);
+    std::erase_if(all, [&](u32 who) { return ents_.by_slot(who) >= players_.size(); });
+    if (LIKELY(all.empty())) return false;
+    Arrival a = arrival;
+    if (a.kind != Arrival::kExact) describe_arrival(row, a);
+    a.from = a.clock = static_cast<u8>(dimension_), a.wrote = time_;
+    a.rides = true, a.root = ents_.uuid[row];
+    cross_scratch_.clear();
+    write_group(slot, cross_scratch_);  // (as they sit)
+    std::vector<Uuid> mounts;
+    for (const u32 who : all) mounts.push_back(ents_.uuid[vehicle_of(ents_.by_slot(who))]);
+    // "ejectPassengers()": they get off, and are told so in the level they leave.
+    for (usize i = all.size(); i-- > 0;) stop_riding(ents_.by_slot(all[i]));
+    row = ents_.by_slot(slot);
+    a.carries = true;
+    for (usize i = 0; i < all.size(); ++i) {
+        const u32 pi = ents_.by_slot(all[i]);
+        a.mount = mounts[i];
+        a.seat = carried(pi, row);
+        if (!mark_leaving(pi, dimension, a) || !a.carries) continue;
+        a.carries = false;
+        std::vector<u8>& has = departure_of(pi)->vehicle;
+        has.resize(17);
+        put_uuid(put_u8(has.data(), record::kEntitiesVersion), a.mount);
+        has.insert(has.end(), cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
+    }
+    if (a.carries) return false;  // (none of them goes)
+    a.rides = false;
+    take_spectators(ents_.handle(row), dimension, a);
+    std::vector<entity::Handle> holders;  // (as cross_entity has it: whoever leads one of them leads nobody any more)
+    if (UNLIKELY(!ents_.leads.none())) holders_of(slot, holders);
+    take_group(slot);
+    for (const entity::Handle holder : holders) led_no_more(holder);
+    return true;
+}
+
+// Entity.calculatePassengerTransition, and what PositionMoveRotation.calculateAbsolute makes of that: where somebody will be who
+// sat there on what will be at `vehicle`.
+Placed Game::behind(const Seat& seat, const Placed& vehicle) {
+    Coming who;
+    who.yaw = seat.yaw, who.pitch = seat.pitch, who.vx = seat.v[0], who.vy = seat.v[1], who.vz = seat.v[2];
+    Placed at = vehicle;
+    settle_motion(who, vehicle.told_yaw + (vehicle.relatives & kRelYRot ? 0.0f : seat.turned[0]),
+                  vehicle.told_pitch + (vehicle.relatives & kRelXRot ? 0.0f : seat.turned[1]), vehicle.relatives, at);
+    at.x = vehicle.x + seat.at[0], at.y = vehicle.y + seat.at[1], at.z = vehicle.z + seat.at[2];
+    return at;
 }
 
 // PositionMoveRotation.of(entity) and Entity.getDimensions(getPose()), for the game it arrives in: how it is turned
@@ -450,10 +513,8 @@ void Game::place_crossers(bool at_once) {
         u32 slot = kNone;
         // (What a bounce brings back is of this game's own clock: it never left.)
         const i64 ahead = c.one.arrival.kind == Arrival::kBounce ? 0 : static_cast<i64>(time_ - c.one.time);
-        if (!read_group(r, c.version, at.as_saved ? nullptr : &at, slot, ahead)) {
+        if (!read_group(r, c.version, at.as_saved ? nullptr : &at, slot, ahead))
             LOG_ERROR("an entity came from another dimension and the world is full: lost");
-            continue;
-        }
         if (slot == kNone) continue;
         const u32 row = ents_.by_slot(slot);
         after_arrival(row, at);  // (its cooldown came with its tag, and counts on: apply_entity_tag)
@@ -474,10 +535,14 @@ void Game::after_arrival(u32 row, const Placed& at) {
 // ---------------------------------------------------------------------------- portals: who is in one
 
 // Entity.setPortalCooldown: "portalCooldown = getDimensionChangingDelay()" - ten ticks of a player and of what is ridden on
-// wheels or in a hull, two of what flies, three hundred of anything else. (Entity's own asks its first passenger, where
-// that is a player: nothing rides here.)
+// wheels or in a hull, two of what flies, three hundred of anything else - which is Entity's own, that asks its first passenger
+// where that is a player.
 void Game::set_portal_cooldown(u32 row) {
-    ents_.make_cold(row).portal_cooldown = entity_type::kInfo[ents_.type[row]].portal_delay;
+    constexpr i32 kEntitys = 300;
+    i32 delay = entity_type::kInfo[ents_.type[row]].portal_delay;
+    if (const u32 first = first_passenger(row); UNLIKELY(first < players_.size()) && delay == kEntitys)
+        delay = entity_type::kInfo[entity_type::kPlayer].portal_delay;
+    ents_.make_cold(row).portal_cooldown = delay;
     watch_portal(row);
 }
 
@@ -543,7 +608,7 @@ void Game::set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos) {
     if (kind == PortalKind::kGateway) trigger_cooldown(pos);
 }
 
-// Entity.canUsePortal(false): "(ignorePassenger || !isPassenger()) && isAlive()" - nothing rides here - and
+// Entity.canUsePortal(false): "(ignorePassenger || !isPassenger()) && isAlive()" - who rides goes where that goes - and
 // LivingEntity's: "super.canUsePortal(ignorePassenger) && !isSleeping()". An EnderDragon's is "return false". (Who else answers
 // for itself: gen.CAN_USE_PORTAL. A player that is out of the level - dead, or on its way to another dimension - is in no block.)
 bool Game::can_use_portal(u32 row) const {
@@ -551,7 +616,7 @@ bool Game::can_use_portal(u32 row) const {
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) return false;
     if (UNLIKELY(ents_.type[row] == entity_type::kFishingBobber)) return false;  // FishingHook.canUsePortal: "return false"
     // Creaking.canUsePortal: "!isHeartBound() && super.canUsePortal(ignorePassenger)"
-    return alive(row) && !sleeping(row) && !heart_bound(row);
+    return alive(row) && !sleeping(row) && !is_passenger(row) && !heart_bound(row);
 }
 
 // Portal.getPortalTransitionTime: NetherPortalBlock's - a player waits for as long as the rule of its game mode
@@ -640,15 +705,19 @@ bool Game::by_portal(u32 slot, bool inside) {
     return row == kNone || waits_for_exit(row);
 }
 
-// ThrownEnderpearl.canTeleport: out of the end and into the overworld a pearl goes only if the player who threw it has seen
+// Entity.canTeleport: out of the end and into the overworld nothing goes that a player sits on who has not seen the credits: that
+// player gets off, and goes through alone. And ThrownEnderpearl's: a pearl goes there only if the player who threw it has seen
 // the credits ("this.getOwner() instanceof ServerPlayer player": "super.canTeleport(from, to) && player.seenCredits") - it
 // would fetch them home without. One that may not stays, and lands on this side: in the portal, and there they are shown.
 // ("getOwner()" finds a player in whichever dimension it is; one that is in no level - its death is over, or it reads the
 // credits - is nobody, and then nobody is asked.)
-bool Game::pearl_may_go(u32 row, u32 to) {
-    if (LIKELY(ents_.type[row] != entity_type::kEnderPearl) || dimension_ != kEndDimension || to != kOverworldDimension)
-        return true;
+bool Game::can_teleport(u32 row, u32 to) {
+    if (dimension_ != kEndDimension || to != kOverworldDimension) return true;
     const u32 slot = ents_.slot[row];
+    if (UNLIKELY(ents_.mounted(row)))
+        for (const u32 who : ents_.riding.passengers(slot))
+            if (const u32 pi = ents_.by_slot(who); pi < players_.size() && !players_[pi].seen_credits) return false;
+    if (LIKELY(ents_.type[row] != entity_type::kEnderPearl)) return true;
     if (const u32 owner = shot_owner(slot); owner != kNone) return owner >= players_.size() || players_[owner].seen_credits;
     const Roster::Row* elsewhere = shots_[slot].has_owner ? others_.who(shots_[slot].owner_uuid) : nullptr;
     return !elsewhere || elsewhere->seen_credits;
@@ -711,8 +780,8 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
         case PortalKind::kGateway: return go_through_gateway(row, st);
     }
     // Entity.teleportToPortalDestination: "newLevel.dimension() == level.dimension() || canTeleport(level, newLevel)" -
-    // which asks about who rides it (nobody), and of a pearl about who threw it.
-    if (UNLIKELY(!pearl_may_go(row, to))) return;
+    // which asks about who rides it, and of a pearl about who threw it.
+    if (UNLIKELY(!can_teleport(row, to))) return;
     describe_arrival(row, a);
     a.from = static_cast<u8>(dimension_);
     LOG_DEBUG("a portal of %.*s takes %s to %.*s", static_cast<int>(dim_.name.size()), dim_.name.data(),
@@ -1313,7 +1382,14 @@ void Game::place_locals() {
         if (player && at.missing_respawn) send(row, cb::GameEvent{cb::GameEvent::kNoRespawnBlockAvailable, 0});
         const double moves[3] = {at.vx, at.vy, at.vz};
         teleport(row, at.x, at.y, at.z, at.relatives, at.yaw, at.pitch, false, moves);
-        after_arrival(ents_.resolve(l.who), at);
+        const u32 now = ents_.resolve(l.who);
+        if (UNLIKELY(now == kNone)) continue;
+        if (UNLIKELY(is_vehicle(now))) {  // (the transition of who sits on it ends as its own does)
+            std::vector<u32> all;
+            ents_.riding.indirect(ents_.slot[now], all);
+            for (const u32 slot : all) after_arrival(ents_.by_slot(slot), at);
+        }
+        after_arrival(now, at);
     }
     // A search nobody waits for any more is given up - who asked went elsewhere, or the gateway was told an exit by somebody
     // else: whoever goes in next begins anew, with the end as it is then.

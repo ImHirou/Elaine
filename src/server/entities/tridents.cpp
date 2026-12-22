@@ -16,8 +16,7 @@
 //   * it is there for its owner alone (Game::pick_up_arrows).
 //
 // The numbers are the enchantments' own, out of their files (tools/mcgen/gen_combat.py; item/ammo.hpp). What nothing here has
-// either: the statistic of an item used, a mob that throws one (a drowned), and somebody who rides, whom riptide leaves where
-// it is.
+// either: the statistic of an item used, and a mob that throws one (a drowned).
 #include <cmath>
 
 #include "item/ammo.hpp"
@@ -80,7 +79,7 @@ void Game::release_trident(u32 pi, u32 hand, i32 held_for) {
     Inventory& inv = p.menu.inv;
     const u32 at = hand == 0 ? static_cast<u32>(inv.selected) : static_cast<u32>(inv::kOffhand);
     const float strength = item::trident_spin_strength(inv.items[at]);
-    if (strength > 0.0f && !in_water_or_rain(pi)) return;
+    if (strength > 0.0f && (!in_water_or_rain(pi) || is_passenger(pi))) return;
     if (item::next_damage_breaks(inv.items[at])) return;
     const bool thrown = !(strength > 0.0f);  // ("if (riptideStrength == 0.0f) ... else if (riptideStrength > 0.0f)")
     if (UNLIKELY(thrown && ents_.full())) return;

@@ -171,8 +171,6 @@ Left out, and why:
 - of the game events of the same place (`STEP`, `SWIM`, `SPLASH`, `HIT_GROUND`, `BOUNCE`, `FLAP`: `Body::step_from`, `Body::happened`,
   posted by `Game::tell_step` and `tell_move` whether or not anybody hears the sound - `game-events.md`) the `FLAP` of what flaps by
   the count of its ticks: nothing here that does so flies;
-- who rides, which takes no step (`isPassenger()`, asked by `Entity.move`), a horse's gallop and what else a rider changes:
-  nobody rides;
 - what does not live: most of it is `NONE`. A boat and a minecart are `EVENTS` (no sound: a boat's paddles are `boat_strokes`): their steps
   are told of (`Kind::steps`), and a cart on a rail stands on nothing for them (`Kind::on_rails`). A firework that goes along the ground is
   heard (`gen_steps.LIFELESS_HEARD`); what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;

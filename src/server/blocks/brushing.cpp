@@ -225,7 +225,8 @@ bool Game::brush_hit(u32 pi, world::ClipHit& hit) {
     for (const u32 row : rows) {
         if (row == pi || !can_be_picked(row)) continue;
         double at[3];
-        if (world::clip_box(box_of(row), from, to, at)) return false;
+        // (What it sits on and who sits there with it are no more in its way than it is itself: getRootVehicle.)
+        if (!same_vehicle(row, pi) && world::clip_box(box_of(row), from, to, at)) return false;
     }
     // ...and a dragon where a part of it is.
     bool part = false;

@@ -826,7 +826,8 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
                 b.fall_distance = 0;
                 b.stuck[0] = 0.800000011920929, b.stuck[1] = 0.75, b.stuck[2] = 0.800000011920929;
                 if (inside == gp::kInsideBerries) {
-                    const double xs = std::fabs(old_pos[0] - m.pos[0]), zs = std::fabs(old_pos[2] - m.pos[2]);
+                    const double xs = std::fabs(UNLIKELY(w.known) ? w.known[0] : old_pos[0] - m.pos[0]);
+                    const double zs = std::fabs(UNLIKELY(w.known) ? w.known[2] : old_pos[2] - m.pos[2]);
                     if (xs * xs + zs * zs > 0 && (xs >= 0.003000000026077032 || zs >= 0.003000000026077032))
                         b.hurts |= kHurtBerries;
                 }

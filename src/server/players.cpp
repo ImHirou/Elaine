@@ -86,10 +86,12 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     broadcast(cb::PlayerInfoGameMode{p.uuid, static_cast<u8>(mode)});
     report_roster(pi, RosterWord::kMode);  // (the tab list is the server's: the other games' players are told too)
     send(pi, cb::GameEvent{cb::GameEvent::kChangeGameMode, static_cast<float>(static_cast<u8>(mode))});
-    if (mode != GameType::kSpectator)
+    if (mode != GameType::kSpectator) {
         set_camera(pi, pi);
-    else
-        stop_using(pi);  // (a spectator uses nothing: "stopUsingItem()")
+    } else {
+        stop_riding(pi);  // a spectator rides nothing
+        stop_using(pi);   // ...and uses nothing: "stopUsingItem()"
+    }
     // "EnchantmentHelper.stopLocationBasedEffects(this)" of who is a spectator from now on, runLocationChangedEffects of who was
     // one.
     if (UNLIKELY(movers_[ents_.slot[pi]].boots)) {
@@ -589,8 +591,14 @@ void Game::set_camera(u32 pi, u32 row, bool move) {
     // behind it the camera hangs - a mere viewer was never told: now, and from now on with the
     // entity's own client (Tracker::set_cameras). (`/spectate` may name what the client has not been
     // shown yet - its set_camera is passed over there, as is anything else about an entity it does not know.)
-    if (row != pi && tracker_.sees(pi, row))
-        tracker_.write_attributes(row, ents_.attrs.touched(ents_.slot[row]) & entity::attr::kSyncable & ~entity::kShown, out(pi));
+    if (row != pi) tell_own_attributes(pi, row);
+}
+
+// The attributes of an entity that a client reads of its own alone, to one that has to do with it from now on as with its own: it
+// looks through it, or rides it. (One it is not shown yet it is told all of as it is shown it: Tracker::set_cameras.)
+void Game::tell_own_attributes(u32 pi, u32 row) {
+    if (!tracker_.sees(pi, row)) return;
+    tracker_.write_attributes(row, ents_.attrs.touched(ents_.slot[row]) & entity::attr::kSyncable & ~entity::kShown, out(pi));
 }
 
 // ServerPlayer.tick, of who looks through another: it is where that is and turned as that is

@@ -104,13 +104,26 @@ bool Game::start_riding(u32 row, u32 vehicle, bool force, bool event) {
     // ServerPlayer.startRiding: it is put where it sits, its client is told so - which goes on looking where it looks -, of the
     // effects its mount is under, and of who sits there.
     position_rider(vehicle, row);
-    teleport(row, ents_.x[row], ents_.y[row], ents_.z[row], kRelYRot | kRelXRot, ents_.yaw[row], ents_.pitch[row], false);
-    if (living(vehicle)) tell_effects(row, vehicle);
+    teleport(row, ents_.x[row], ents_.y[row], ents_.z[row], kRelYRot | kRelXRot, ents_.yaw[row], ents_.pitch[row], false, nullptr,
+             false, true);
+    if (living(vehicle)) {
+        tell_effects(row, vehicle);
+        tell_own_attributes(row, vehicle);  // (which vanilla has told whoever sees it all along)
+    }
     send_passengers(row, vehicle);
     return true;
 }
 
 void Game::stop_riding(u32 row) {
+    const u32 vehicle = vehicle_of(row);
+    if (vehicle == kNone) return;
+    remove_vehicle(row);
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker))  // Shulker.stopRiding: "yBodyRot = 0.0f"
+        if (ai::Mind* mind = mind_of(ents_.slot[row])) mind->body_yaw = 0.0f;
+    if (living(row)) dismount_vehicle(row, vehicle);
+}
+
+void Game::remove_vehicle(u32 row) {
     const u32 vehicle = vehicle_of(row);
     if (vehicle == kNone) return;
     const bool player = row < players_.size();
@@ -136,9 +149,6 @@ void Game::stop_riding(u32 row) {
                 send(row, cb::RemoveMobEffect{ents_.net_id(vehicle), a.now.effect});
         send_passengers(row, vehicle);
     }
-    if (UNLIKELY(ents_.type[row] == entity_type::kShulker))  // Shulker.stopRiding: "yBodyRot = 0.0f"
-        if (ai::Mind* mind = mind_of(ents_.slot[row])) mind->body_yaw = 0.0f;
-    if (living(row)) dismount_vehicle(row, vehicle);
 }
 
 // Where it goes from there: nowhere, if it is itself what is gone; to where it sits, or beside that if something is in the way,
@@ -521,7 +531,7 @@ void Game::dismount_location(u32 vehicle, u32 row, double at[3]) {
 void Game::dismount_to(u32 row, const double at[3]) {
     if (row < players_.size()) {
         teleport(row, at[0], at[1], at[2], kRelDeltaX | kRelDeltaY | kRelDeltaZ | kRelRotateDelta | kRelYRot | kRelXRot,
-                 ents_.yaw[row], ents_.pitch[row], false);
+                 ents_.yaw[row], ents_.pitch[row], false, nullptr, false, true);
         return;
     }
     snap_mob(row, at[0], at[1], at[2]);
@@ -715,6 +725,27 @@ void Game::pushables_in(const world::Aabb& box, u32 but, std::vector<u32>& out) 
                         });
 }
 
+// ArmorStand.pushEntities, whose box a cart is in that somebody could ride: "if (distanceToSqr(entity) <= 0.2) entity.push(this)"
+// - from the cart's side, behind its tick, for a stand that nothing moves has none here.
+void Game::stands_push(u32 slot) {
+    u32 row = ents_.by_slot(slot);
+    if (row == kNone || ents_.type[row] != entity_type::kMinecart) return;
+    const world::Aabb box = box_of(row);
+    const double reach = static_cast<double>(push_half_width_);
+    u32 stands[4], n = 0;  // (as close as that there is hardly room for two)
+    push_grid_.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
+                        push_cell_of(box.max[2] + reach), [&](u32 other) {
+                            const u32 at = ents_.by_slot(other);
+                            if (LIKELY(ents_.type[at] != entity_type::kArmorStand) || n == std::size(stands)) return;
+                            const double dx = ents_.x[at] - ents_.x[row], dy = ents_.y[at] - ents_.y[row],
+                                         dz = ents_.z[at] - ents_.z[row];
+                            if (dx * dx + dy * dy + dz * dz > 0.2 || movers_[other].body.no_physics) return;
+                            if (world::intersects(box, box_of(at))) stands[n++] = other;
+                        });
+    for (u32 i = 0; i < n; ++i)
+        if ((row = ents_.by_slot(slot)) != kNone) push_by(row, ents_.by_slot(stands[i]));
+}
+
 // Entity.push(Entity), of who is asked to be pushed: a boat's and a cart's are their own.
 void Game::push_by(u32 who, u32 by) {
     if (same_vehicle(who, by)) return;
@@ -857,6 +888,55 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
         if (ents_.resolve(self) != kNone)
             movers_[slot].body.fall_distance = 0;  // (a hit may drop things: the Movers may have moved)
     }
+}
+
+// ---------------------------------------------------------------------------- whose movement it is
+
+// Who is asked how it moves where `row` is (Entity.getKnownMovement, getKnownSpeed). A player who does not steer what it sits on
+// moves as that does ("vehicle != null && vehicle.getControllingPassenger() != this"); what a player steers moves as that player,
+// whose client says where both of them are ("if (getControllingPassenger() instanceof Player && isAlive())").
+u32 Game::moves_as(u32 row) const {
+    const u32 np = static_cast<u32>(players_.size());
+    if (LIKELY(!ents_.mounted(row))) return row;
+    if (row < np) {
+        const u32 vehicle = vehicle_of(row);
+        if (vehicle == kNone || controlling_passenger(vehicle) == row) return row;
+        row = vehicle;
+    }
+    const u32 steers = alive(row) ? controlling_passenger(row) : kNone;
+    return steers < np ? steers : row;
+}
+
+// Entity.getKnownMovement: a player's is what its client said last, anybody else's its velocity.
+std::array<double, 3> Game::known_movement(u32 row) const {
+    const u32 by = moves_as(row);
+    if (by < players_.size()) return {players_[by].known[0], players_[by].known[1], players_[by].known[2]};
+    const std::array<double, 3> v{ents_.vx[by], ents_.vy[by], ents_.vz[by]};
+    if (LIKELY(!entity::is_cart(ents_.type[by]))) return v;
+    // OldMinecartBehavior.getKnownMovement: no faster than a cart goes
+    if (std::isnan(v[0]) || std::isnan(v[1]) || std::isnan(v[2])) return {};
+    return {std::clamp(v[0], -0.4, 0.4), v[1], std::clamp(v[2], -0.4, 0.4)};
+}
+
+// KineticWeapon.getMotion, before its "scale(20.0)": Entity.getKnownSpeed - of what is no player and rides, that of what is under
+// them all. What no player moves has its velocity here, which on the ground is not falling (vanilla has where it was a tick ago:
+// Entity.computeSpeed).
+std::array<double, 3> Game::known_speed(u32 row) const {
+    if (row >= players_.size() && is_passenger(row)) row = ents_.by_slot(ents_.riding.root(ents_.slot[row]));
+    const u32 by = moves_as(row);
+    if (by < players_.size()) return {players_[by].known[0], players_[by].known[1], players_[by].known[2]};
+    return {ents_.vx[by], (ents_.flags[by] & flag::kOnGround) ? 0.0 : ents_.vy[by], ents_.vz[by]};
+}
+
+// Entity.waterSwimSound, doWaterSplashEffect: "Entity entity = requireNonNullElse(getControllingPassenger(), this)" - what
+// somebody steers is as loud in the water as that one's velocity makes it (`scale`: as the two have it of such a one), and who
+// sits has next to none. `own`: how loud it is by itself.
+float Game::loud_as_steered(u32 row, float own, float scale) const {
+    const u32 steers = UNLIKELY(ents_.mounted(row)) ? controlling_passenger(row) : kNone;
+    if (LIKELY(steers == kNone)) return own;
+    const double x = ents_.vx[steers], y = ents_.vy[steers], z = ents_.vz[steers];
+    return std::min(1.0f,
+                    static_cast<float>(std::sqrt(x * x * 0.20000000298023224 + y * y + z * z * 0.20000000298023224)) * scale);
 }
 
 // ServerGamePacketListenerImpl.tickPlayer ends with it: what it steers from now on, and where that is as the tick ends - from

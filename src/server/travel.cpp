@@ -82,6 +82,9 @@ bool Game::game_stands(u32 dimension) {
 bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
     if (dirty_[pi] & kLeaving) return false;
     if (dimension == dimension_ || dimension >= kDimensionCount || game_stands(dimension)) return false;
+    // ServerPlayer.teleport: "if (!transition.asPassenger()) removeVehicle()" (of one that goes with what it rides,
+    // cross_with_players has done more than that, and who died sits on nothing).
+    remove_vehicle(pi);
     Departure& d = departures_.emplace_back();
     d.who = ents_.handle(pi);
     d.to = owner_of(dimension);
@@ -107,7 +110,7 @@ void Game::take_spectators(entity::Handle watched, u32 dimension, const Arrival&
     for (u32 q = 0; q < players_.size(); ++q) {
         if (players_[q].camera != watched || (dirty_[q] & kLeaving) || (ents_.flags[q] & entity::flag::kGone)) continue;
         Arrival follows = arrival;
-        follows.pearl = follows.mite = follows.has_camera = false;
+        follows.pearl = follows.mite = follows.has_camera = follows.rides = follows.carries = false;
         follows.own_eyes = true;
         drop_camera(q);  // (said where it arrives: vanilla's setCamera(null) comes behind the teleport)
         mark_leaving(q, dimension, follows);
@@ -283,6 +286,7 @@ void Game::leave_marked() {
                 forget_near();
                 enter_push_grid(ents_.slot[pi], ents_.x[pi], ents_.z[pi], entity_type::kInfo[entity_type::kPlayer].width);
             }
+            if (UNLIKELY(d.arrival.rides)) sit_again(pi, d);
             // ...and what it sent behind the mark is read here after all.
             if (UNLIKELY(d.early.full))  // (more than is kept: closed)
                 post(p.reactor, {p.slot, p.gen, OutKind::SendClose, 0, nullptr});
@@ -302,6 +306,10 @@ void Game::leave(u32 pi, Departure& d) {
     // (Whom it leads here waits for it - but one that died, or saw the credits, does not come back: server/entities/leashes.cpp.)
     // (...nor does who watches: it held none a moment ago, and whom it led has only not had its tick since.)
     holder_leaves(pi, !players_[pi].dead && !players_[pi].respawn_whole && !players_[pi].spectator());
+    // (What it got off here and its file still has as what it rides goes into a chunk's bytes here: no file of its says anything
+    // of this world any more.)
+    vehicle_let_go(pi);
+    players_[pi].let_go_tick = 0;
     std::unique_ptr<Traveller> t = pack_traveller(pi, d);
     Player& p = players_[pi];
 
@@ -384,6 +392,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     Player& p = players_[pi];
     PlayerData data;
     fill_player_data(pi, data, false);
+    data.vehicle = std::move(d.vehicle);  // (what it rides and has with it: there with it, or in its file if it comes to nothing)
     player_scratch_.clear();
     write_player(player_scratch_, data);
     t->has_file = true;
@@ -436,6 +445,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     p.open_data[0] = p.open_data[1] = kNone;
     p.open_ender = false;
     p.open_entity = 0;
+    p.steers = 0;
     p.camera = Player::kNoCamera;
     p.respawn_waiting = false;
     p.jump_waits = false;
@@ -678,7 +688,8 @@ void Game::arrive(Traveller& t) {
         t.session.reset();
         return turn_away(t, "multiplayer.disconnect.generic");
     }
-    others_.drop(t.seat);  // a player here, and no row of somebody who is elsewhere
+    others_.drop(t.seat);                 // a player here, and no row of somebody who is elsewhere
+    t.vehicle = std::move(data.vehicle);  // (arrive_mounted, when everybody of this loop is here)
     if (t.arrival.kind == Arrival::kBounce) {
         // It could be placed nowhere where it was sent, and is back: where it left, as its file has it.
         Arrival& back = t.arrival;
@@ -711,9 +722,14 @@ void Game::arrive(Traveller& t) {
         on.from = static_cast<u8>(dimension_);
         if (mark_leaving(pi, t.placed.on, on)) {
             Departure& d = *departure_of(pi);
+            d.vehicle = std::move(t.vehicle);
             d.before.append(t.before_position.data(), t.before_position.size());
             d.after.append(t.after.data(), t.after.size());
             t.after.clear();
+        } else if (UNLIKELY(on.rides)) {
+            Departure stays;
+            stays.arrival = on, stays.vehicle = std::move(t.vehicle);
+            sit_again(pi, stays);
         }
     } else if (a.kind == Arrival::kExact) {
         p.changing_dimension = true;
@@ -785,6 +801,48 @@ void Game::arrive(Traveller& t) {
         holder_is_lost(p.uuid);  // (it is another ServerPlayer from here on)
     }
     update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingStart
+}
+
+// In between, "newLevel.addDuringTeleport(newEntity); for (Entity newPassenger : newPassengers)
+// newPassenger.startRiding(newEntity, true, false)": what is ridden is there behind those who ride it, and they get on. First
+// whoever has it with it, then all of them.
+void Game::arrive_mounted() {
+    const auto here = [&](const Traveller& t) {  // (it is a player here, and stays: arrive)
+        if (t.waits || !t.session || !t.arrival.rides || t.goes_on) return kNone;
+        const u32 pi = slot_to_player_[t.conn.reactor][t.conn.slot];
+        return pi == kNone || players_[pi].gen != t.conn.gen ? kNone : pi;
+    };
+    for (const auto& t : arrivals_) {
+        const u32 pi = here(*t);
+        if (pi == kNone || t->vehicle.empty()) continue;
+        const Arrival& a = t->arrival;
+        // (What comes back is of this game's own clock: it never left.)
+        const i64 ahead = a.clock == dimension_ ? 0 : static_cast<i64>(time_ - a.wrote);
+        Uuid on{};
+        const u32 slot = make_vehicle(pi, t->vehicle, t->vehicle_at.as_saved ? nullptr : &t->vehicle_at, ahead, on);
+        if (slot != kNone) after_arrival(ents_.by_slot(slot), t->vehicle_at);
+    }
+    for (const auto& t : arrivals_)
+        if (const u32 pi = here(*t); pi != kNone && !(ents_.flags[pi] & entity::flag::kGone))
+            if (const u32 on = ents_.find(t->arrival.mount); on != kNone) start_riding(pi, on, true, false);
+}
+
+// What it is to ride: here, or here with this very loop? It left in the loop this one left in, but each waits for its own
+// connection's reactor to let it go (finish_departures): a loop apart, if at all. One that does not come - whoever had it with it
+// left the server on the way - is not waited for for ever.
+bool Game::mount_is_coming(const Traveller& t) {
+    constexpr u32 kPatience = 20;
+    if (!t.arrival.rides || t.arrival.carries || ents_.find(t.arrival.root) != kNone || t.waited >= kPatience) return false;
+    return std::none_of(arrivals_.begin(), arrivals_.end(), [&](const auto& other) {
+        return !other->waits && other->arrival.rides && other->arrival.carries && other->arrival.root == t.arrival.root;
+    });
+}
+
+// It goes nowhere after all (leave_marked, or the server stops): what it rode is here again, as it left, and so is it on that.
+void Game::sit_again(u32 pi, const Departure& d) {
+    Uuid on{};
+    if (!d.vehicle.empty()) make_vehicle(pi, d.vehicle, nullptr, 0, on);
+    if (const u32 row = ents_.find(d.arrival.mount); row != kNone) start_riding(pi, row, true, false);
 }
 
 // The second step: what was said behind its teleport - where it looks, the answer of the command that sent it:

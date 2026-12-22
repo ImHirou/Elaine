@@ -304,8 +304,8 @@ void Game::finish_using(u32 pi, const item::Edible& e) {
 void Game::teleport_randomly(u32 pi, float diameter) {
     constexpr u8 kEventTeleport = 46;          // EntityEvent.TELEPORT: the particles along its way
     constexpr u32 kLevelEventTeleport = 2017;  // LevelEvent.PARTICLES_TELEPORT_TRAIL: from the block it left, by where it went
-    const float height = pose_size(ents_.pose[pi]).height;
-    const double x0 = ents_.x[pi], y0 = ents_.y[pi], z0 = ents_.z[pi];
+    float height = pose_size(ents_.pose[pi]).height;
+    double x0 = ents_.x[pi], y0 = ents_.y[pi], z0 = ents_.z[pi];
     for (u32 attempt = 0; attempt < 16; ++attempt) {
         const double xx = x0 + (random_double() - 0.5) * static_cast<double>(diameter);
         const double drawn = y0 + (random_double() - 0.5) * static_cast<double>(diameter);
@@ -313,6 +313,11 @@ void Game::teleport_randomly(u32 pi, float diameter) {
         const i32 top = world_.min_y() + type_of(kDimensions[dimension_]).logical_height - 1;
         double y = std::clamp(drawn, static_cast<double>(world_.min_y()), static_cast<double>(top));
         const double zz = z0 + (random_double() - 0.5) * static_cast<double>(diameter);
+        if (UNLIKELY(is_passenger(pi))) {  // "if (user.isPassenger()) user.stopRiding()", whatever comes of the try
+            stop_riding(pi);
+            x0 = ents_.x[pi], y0 = ents_.y[pi], z0 = ents_.z[pi];
+            height = pose_size(ents_.pose[pi]).height;
+        }
         // randomTeleport. (No world border to hold it to; and where no chunk is there is air all the way down.)
         const i32 bx = floor_int(xx), bz = floor_int(zz);
         bool landed = false;

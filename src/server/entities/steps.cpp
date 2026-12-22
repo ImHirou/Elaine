@@ -23,8 +23,6 @@
 // told to whoever listens (server/game_events.cpp) whether anybody hears the sound or not.
 //
 // Left out:
-//   * whoever rides, which takes no step ("!isPassenger()", asked by Entity.move), and the rider's part in a stroke
-//     (getControllingPassenger);
 //   * the hiss of a freeze that a block ended ("wasFreezing && !isFreezing()"): Body::extinguished is a fire's alone.
 #include <algorithm>
 #include <cmath>
@@ -95,6 +93,7 @@ void Game::play_step(u32 row, phys::Body& b) {
     const u8 heard = b.heard;
     const bool stroke = heard == phys::kHeardSwim;
     b.heard = 0;
+    if (UNLIKELY(stroke && ents_.mounted(row))) b.swim_volume = loud_as_steered(row, b.swim_volume, 0.4f);
     const steps::Row& how = steps::kRows[ents_.type[row]];
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     tell_step(row, b, heard, x, y, z);

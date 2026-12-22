@@ -17,6 +17,7 @@
 #include <cmath>
 
 #include "base/each_once.hpp"
+#include "base/log.hpp"
 #include "entity/variants.hpp"
 #include "item/ammo.hpp"
 #include "item/codec.hpp"
@@ -938,15 +939,74 @@ void Game::write_shot_told(u32 slot, nbt::Writer& w) const {
 // spawner) it has the tag's `UUID`, if there is one - and a second of a UUID is not added
 // (ServerLevel.tryAddFreshEntityWithPassengers): kNone, and `why` is empty. An egg's and a hive's bee have one of their own.
 u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw, bool named) {
-    namespace gp = proto::gen::physics;
     EntityTag read;
     if (!read_entity_tag(type, tag, read, why)) return kNone;
-    named = named && read.has_uuid;
-    const Uuid its_own = read.uuid;
-    if (named && ents_.find(its_own) != kNone) {
+    if (named && read.has_uuid && ents_.find(read.uuid) != kNone) {
         why.clear();
         return kNone;
     }
+    return make_tagged(type, x, y, z, std::move(read), yaw, named);
+}
+
+// EntityType.loadEntityRecursive and ServerLevel.tryAddFreshEntityWithPassengers: what the tag describes, and who rides it
+// ("Passengers"), and who rides those - each where the first is ("e.snapTo(pos.x, pos.y, pos.z, ...)", of every one of them), on
+// what it sits on from here on ("passenger.startRiding(entity, true, false)"), and where it sits with that one's first tick. All
+// of them or none: one tag that this server cannot do, or a UUID that is here already or that two of them have, and nothing is
+// made. But for whom vanilla makes nobody of - an `id` there is none of, a monster in peace -, who is left out with whoever is
+// on it.
+u32 Game::summon_with_riders(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw) {
+    if (LIKELY(tag.get("Passengers").type != nbt::kList)) return summon(type, x, y, z, tag, why, yaw, true);
+    constexpr usize kMost = 1024;  // (vanilla has no end of them: a tag as long as a line may be has some thousand)
+    struct One {
+        u32 type, on;
+        EntityTag read;
+    };
+    struct Next {
+        nbt::Tag tag;
+        u32 type, on;
+    };
+    std::vector<One> all;
+    std::vector<Next> left{{tag, type, kNone}};
+    while (!left.empty()) {
+        const Next next = left.back();
+        left.pop_back();
+        if (all.size() == kMost) {
+            LOG_WARN("a tag has more than %zu entities in it, one on the other: the rest of them is not made", kMost);
+            break;
+        }
+        const u32 at = static_cast<u32>(all.size());
+        One& one = all.emplace_back(One{next.type, next.on, {}});
+        if (!read_entity_tag(next.type, next.tag, one.read, why)) return kNone;
+        const auto same = [&](const One& o) { return &o != &one && o.read.has_uuid && o.read.uuid == one.read.uuid; };
+        if (one.read.has_uuid && (ents_.find(one.read.uuid) != kNone || std::any_of(all.begin(), all.end(), same))) {
+            why.clear();
+            return kNone;
+        }
+        const nbt::Tag riders = next.tag.get("Passengers");  // childrenListOrEmpty
+        if (riders.type != nbt::kList) continue;
+        const usize first = left.size();
+        for (const nbt::Tag rider : riders.elements()) {
+            const nbt::Tag id = rider.get("id");
+            const u32 its = id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
+            if (its != world::kNoId && world::summonable(its) && can_spawn(its)) left.push_back({rider, its, at});
+        }
+        std::reverse(left.begin() + static_cast<std::ptrdiff_t>(first), left.end());  // (the first of them is the next)
+    }
+    std::vector<entity::Handle> made;
+    for (One& one : all) {
+        if (ents_.full()) break;
+        const u32 slot = make_tagged(one.type, x, y, z, std::move(one.read), made.empty() ? yaw : 0.0f, true);
+        made.push_back(ents_.handle(ents_.by_slot(slot)));
+        if (one.on == kNone) continue;
+        if (const u32 on = ents_.resolve(made[one.on]); on != kNone) start_riding(ents_.by_slot(slot), on, true, false);
+    }
+    return made.empty() ? kNone : ents_.slot[ents_.resolve(made[0])];
+}
+
+// The entity of a tag that has been read, at this place (summon).
+u32 Game::make_tagged(u32 type, double x, double y, double z, EntityTag&& read, float yaw, bool named) {
+    named = named && read.has_uuid;
+    const Uuid its_own = read.uuid;
     u32 slot;
     if (type == entity_type::kItem && !read.item.empty()) {
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};

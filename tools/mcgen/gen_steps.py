@@ -320,7 +320,7 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
                 elif step[0] in WHENS:
                     by.update(how="kSound", when=WHENS[step[0]], sound=sound(step[1]), other=sound(step[2]), volume=step[3])
                 elif step[0] == "horse":
-                    # (Ridden, it gallops: nothing is ridden here.)
+                    # (With somebody on it, it gallops: that is no row, but a count of its steps - AbstractHorse.playStepSound.)
                     by.update(how="kHorse", when="kYoung", sound=sound("HORSE_STEP"), other=sound("HORSE_STEP_BABY"), volume=0.15)
                 elif step[0] == "copper":
                     # (By how far it has weathered: UNAFFECTED - nothing weathers a golem here, as in gen_damage.)

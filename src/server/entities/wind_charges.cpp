@@ -82,7 +82,7 @@ Game::Used Game::use_wind_charge(u32 pi, const ItemStack& held, u32 hand) {
     float rot[2] = {0, 0};
     double drawn[6];
     for (double& d : drawn) d = random_double();
-    phys::shoot_from_rotation(m, rot, ents_.pitch[pi], ents_.yaw[pi], 0.0f, kThrowPower, 1.0f, drawn, players_[pi].known,
+    phys::shoot_from_rotation(m, rot, ents_.pitch[pi], ents_.yaw[pi], 0.0f, kThrowPower, 1.0f, drawn, known_movement(pi).data(),
                               (ents_.flags[pi] & flag::kOnGround) != 0);
     make_wind_charge(m, rot, held, pi);
     play_sound(gen::sound::kEntityWindChargeThrow, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.5f,

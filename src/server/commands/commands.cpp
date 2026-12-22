@@ -774,8 +774,10 @@ bool Game::perform_teleport(u32 row, double x, double y, double z, u32 relatives
 // "connection.teleport(...)" where the level is the same): how it moves when it is there is given.
 // `lands`: the command's (perform_teleport): it falls no more, and stands.
 // What is no player and has neither is what a block that grew pushed up (Entity.teleportRelative): put there, and nobody told.
+// Whoever sits on something gets off it for this, and whoever sits on what goes goes along - but for `rides_on`: it is where it
+// sits, or gets off, or was pushed up with what it sits on, and is no TeleportTransition of its own.
 bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera,
-                    const double* moves, bool lands) {
+                    const double* moves, bool lands, bool rides_on) {
     if (!spawnable(x, y, z)) return false;
     if (UNLIKELY(!locals_.empty())) forget_exit(row);
     // ServerPlayer.teleportTo: "if (isSleeping()) stopSleepInBed(true, true)" - before it is anywhere else.
@@ -783,16 +785,99 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     // ServerPlayer.teleportTo(..., resetCamera): who looked through another's eyes looks through its own.
     if (reset_camera && row < players_.size()) set_camera(row, row);
     // What travels: offsets for the relative parts, the rest as they are.
-    const double rx = relatives & kRelX ? x - ents_.x[row] : x;
-    const double ry = relatives & kRelY ? y - ents_.y[row] : y;
-    const double rz = relatives & kRelZ ? z - ents_.z[row] : z;
-    const float ryaw = wrap_degrees(relatives & kRelYRot ? yaw - ents_.yaw[row] : yaw);
-    const float rpitch = wrap_degrees(relatives & kRelXRot ? pitch - ents_.pitch[row] : pitch);
+    Transition t;
+    t.x = relatives & kRelX ? x - ents_.x[row] : x;
+    t.y = relatives & kRelY ? y - ents_.y[row] : y;
+    t.z = relatives & kRelZ ? z - ents_.z[row] : z;
+    t.yaw = wrap_degrees(relatives & kRelYRot ? yaw - ents_.yaw[row] : yaw);
+    t.pitch = wrap_degrees(relatives & kRelXRot ? pitch - ents_.pitch[row] : pitch);
+    t.relatives = relatives;
+    if (moves) t.moves = true, std::copy_n(moves, 3, t.v);
+    if (LIKELY(!ents_.mounted(row))) {
+        move_by(row, t, lands);
+    } else if (rides_on) {
+        move_by(row, t, lands);
+        position_passengers(row);  // Entity.teleportTo(x, y, z): "teleportPassengers()"
+    } else {
+        // "if (!transition.asPassenger()) stopRiding()" - and ServerPlayer.teleport's "removeVehicle()", which puts it nowhere.
+        if (row < players_.size())
+            remove_vehicle(row);
+        else
+            stop_riding(row);
+        teleport_riders(row, t);
+        move_by(row, t, lands);
+    }
+    return true;
+}
+
+// How `row`, which sits on `vehicle` or on who sits there, goes along where that is sent (Entity.calculatePassengerTransition,
+// PositionMoveRotation.of).
+Seat Game::carried(u32 row, u32 vehicle) const {
+    Seat s;
+    s.at[0] = ents_.x[row] - ents_.x[vehicle], s.at[1] = ents_.y[row] - ents_.y[vehicle],
+    s.at[2] = ents_.z[row] - ents_.z[vehicle];
+    s.turned[0] = ents_.yaw[row] - ents_.yaw[vehicle], s.turned[1] = ents_.pitch[row] - ents_.pitch[vehicle];
+    s.yaw = ents_.yaw[row], s.pitch = ents_.pitch[row];
+    const double v[3] = {ents_.vx[row], ents_.vy[row], ents_.vz[row]};
+    // (A player's own: it has left its seat by the time ServerPlayer.teleport into another level asks getKnownMovement.)
+    std::copy_n(row < players_.size() ? players_[row].known : v, 3, s.v);
+    return s;
+}
+
+// Entity.teleportSameDimension, ahead of its own: "for (Entity passenger : getPassengers()) passenger.teleport(
+// calculatePassengerTransition(transition, passenger))" - each as far from it as it is now, and those on them. A player's client
+// is told where that is, as of any teleport of it.
+void Game::teleport_riders(u32 row, const Transition& t) {
+    std::vector<u32> all;
+    ents_.riding.indirect(ents_.slot[row], all);
+    std::vector<Transition> to;  // (all of them first: each is taken from where they were)
+    for (const u32 slot : all) {
+        const Seat seat = carried(ents_.by_slot(slot), row);
+        const std::array<double, 3> had = known_movement(ents_.by_slot(slot));  // (it sits there still: whoever steers moves it)
+        Transition of = t;
+        of.as_passenger = true;
+        if (!(t.relatives & kRelX)) of.x = t.x + seat.at[0];
+        if (!(t.relatives & kRelY)) of.y = t.y + seat.at[1];
+        if (!(t.relatives & kRelZ)) of.z = t.z + seat.at[2];
+        if (!(t.relatives & kRelYRot)) of.yaw = t.yaw + seat.turned[0];
+        if (!(t.relatives & kRelXRot)) of.pitch = t.pitch + seat.turned[1];
+        Coming who;
+        who.yaw = seat.yaw, who.pitch = seat.pitch, who.vx = had[0], who.vy = had[1], who.vz = had[2];
+        Placed at;
+        settle_motion(who, of.yaw, of.pitch, t.relatives, at);
+        of.moves = true, of.v[0] = at.vx, of.v[1] = at.vy, of.v[2] = at.vz;
+        to.push_back(of);
+    }
+    for (usize i = 0; i < all.size(); ++i) move_by(ents_.by_slot(all[i]), to[i], false);
+}
+
+// Entity.sendTeleportTransitionToPlayers, to those who sit on it: whoever steers it is told what it was sent to, as its own
+// client would be, and the others where that is.
+void Game::tell_riders(u32 row, const Transition& t) {
+    std::vector<u32> all;
+    ents_.riding.indirect(ents_.slot[row], all);
+    const u32 steers = controlling_passenger(row);
+    const bool on_ground = (ents_.flags[row] & entity::flag::kOnGround) != 0;
+    for (const u32 slot : all) {
+        const u32 pi = ents_.by_slot(slot);
+        if (pi >= players_.size()) continue;
+        if (pi == steers)
+            send(pi, cb::TeleportEntity{ents_.net_id(row), t.x, t.y, t.z, 0, 0, 0, t.yaw, t.pitch, t.relatives, on_ground});
+        else
+            send(pi, cb::TeleportEntity{ents_.net_id(row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.vx[row], ents_.vy[row],
+                                        ents_.vz[row], ents_.yaw[row], ents_.pitch[row], 0, on_ground});
+    }
+}
+
+// Entity.teleportSetPosition, and ServerGamePacketListenerImpl.teleport of a player: it is there, and whoever is to hear of that
+// at once does.
+void Game::move_by(u32 row, const Transition& t, bool lands) {
+    const u32 relatives = t.relatives;
     // PositionMoveRotation.calculateAbsolute
     const double old_x = ents_.x[row], old_z = ents_.z[row];
-    ents_.x[row] = relatives & kRelX ? ents_.x[row] + rx : rx;
-    ents_.y[row] = relatives & kRelY ? ents_.y[row] + ry : ry;
-    ents_.z[row] = relatives & kRelZ ? ents_.z[row] + rz : rz;
+    ents_.x[row] = relatives & kRelX ? ents_.x[row] + t.x : t.x;
+    ents_.y[row] = relatives & kRelY ? ents_.y[row] + t.y : t.y;
+    ents_.z[row] = relatives & kRelZ ? ents_.z[row] + t.z : t.z;
     // Shulker.setPos: the middle of a block's floor - and one that has had a tick and is in another block for it is
     // shut, as far as anybody sees. But teleportSetPosition has put it where it goes before it asks that (setPosRaw, then
     // reapplyPosition): it stays as open as it was wherever it is sent, unless the floor it is nearest to is the next one up.
@@ -804,29 +889,24 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     }
     // BlockAttachedEntity.setPos: what hangs is in the block it is sent to, wherever in it that is.
     if (UNLIKELY(row >= players_.size() && hangs(row))) hung_goes(ents_.slot[row], ents_.x[row], ents_.y[row], ents_.z[row]);
-    if (UNLIKELY(row >= players_.size() && ents_.type[row] == entity_type::kLeashKnot)) {  // (...and a knot in the middle of it)
-        double at[3];
-        leash::knot_place({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}, at);
-        ents_.x[row] = at[0], ents_.y[row] = at[1], ents_.z[row] = at[2];
-    }
-    ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
-    ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
+    ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + t.yaw;
+    ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + t.pitch, -90.0f, 90.0f);
     // (teleportSetPosition: "setYHeadRot(absoluteDestination.yRot())". Whom a block pushes up is put there by snapTo, which
     // leaves its head as it was - but for a player: ServerPlayer.teleportRelative goes through connection.teleport.)
-    if (LIKELY(row < players_.size() || lands || moves)) set_head_yaw(row, ents_.yaw[row]);
+    if (LIKELY(row < players_.size() || lands || t.moves)) set_head_yaw(row, ents_.yaw[row]);
     // The velocity stays along the axes that moved relatively (calculateDelta: the transition's own is zero) - which of a
     // player is what its client's last move was (PositionMoveRotation.of: getKnownMovement).
-    const bool player = row < players_.size();
-    const double had[3] = {player ? players_[row].known[0] : ents_.vx[row], player ? players_[row].known[1] : ents_.vy[row],
-                           player ? players_[row].known[2] : ents_.vz[row]};
+    const std::array<double, 3> had = known_movement(row);
     ents_.vx[row] = relatives & kRelDeltaX ? had[0] + 0.0 : 0.0;
     ents_.vy[row] = relatives & kRelDeltaY ? had[1] + 0.0 : 0.0;
     ents_.vz[row] = relatives & kRelDeltaZ ? had[2] + 0.0 : 0.0;
-    if (moves) ents_.vx[row] = moves[0], ents_.vy[row] = moves[1], ents_.vz[row] = moves[2];
+    if (t.moves) ents_.vx[row] = t.v[0], ents_.vy[row] = t.v[1], ents_.vz[row] = t.v[2];
     // Entity.sendTeleportTransitionToPlayers: whoever sees an entity that clients move by
     // themselves (an item, a primed TNT), or one that is never updated otherwise, is told at
     // once - with what it is at this point; the others hear of it at its next update.
-    if (row >= players_.size() && (lands || moves)) {
+    if (row >= players_.size() && (lands || t.moves) && !t.as_passenger) {
+        const bool ridden = is_vehicle(row);
+        if (UNLIKELY(ridden)) tell_riders(row, t);
         const u32 type = ents_.type[row];
         if (entity_type::kInfo[type].update_interval == 0 || proto::gen::physics::kEntity[type].simulated) {
             scratch_.clear();
@@ -834,7 +914,12 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
                          cb::TeleportEntity{ents_.net_id(row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.vx[row],
                                             ents_.vy[row], ents_.vz[row], ents_.yaw[row], ents_.pitch[row], 0,
                                             (ents_.flags[row] & entity::flag::kOnGround) != 0});
-            tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+            if (LIKELY(!ridden)) {
+                tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+            } else {  // (but those on it, who have been told)
+                for (u32 pi = 0; pi < players_.size(); ++pi)
+                    if (tracker_.sees(pi, row) && !same_vehicle(pi, row)) out(pi).append(scratch_.data, scratch_.len);
+            }
         }
     }
     // ...then TeleportCommand.performTeleport takes the fall out of it and puts it on the ground.
@@ -849,7 +934,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         reset_position(row);
         Player& p = players_[row];
         await_answer(row);
-        send(row, cb::PlayerPosition{p.teleport_id, rx, ry, rz, 0, 0, 0, ryaw, rpitch, relatives});
+        send(row, cb::PlayerPosition{p.teleport_id, t.x, t.y, t.z, 0, 0, 0, t.yaw, t.pitch, relatives});
         view_follows(row);  // ChunkMap.move
     } else if (const u32 slot = ents_.slot[row]; slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) {
         move_item_cell(slot, old_x, old_z);  // an item lies in the grid cell of where it is
@@ -877,7 +962,6 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
             if (lands && row < players_.size()) players_[row].own.on_ground = true;
         }
     }
-    return true;
 }
 
 // ServerPlayer.teleportTo(level, ...) as TeleportCommand.performTeleport calls it, into another dimension: what
@@ -1350,6 +1434,40 @@ struct Game::Commands {
         return feedback(
             in, count, tr("commands.swing.success.single").arg(std::move(first)),
             [](u32 all) { return tr("commands.swing.success.multiple").arg(all); }, &failed);
+    }
+
+    // ---- /ride <target> mount <vehicle> | /ride <target> dismount
+    // RideCommand: onto it whether it wants to or not, and whether there is room or not ("target.startRiding(vehicle, true,
+    // true)"). The vehicle is read: it may be in another dimension, and then it is refused as such.
+    static i32 ride_mount(Invocation& in) {
+        Game& g = in.game;
+        u32 target = kNone;
+        cmd::Named vehicle;
+        if (!entity(in, "target", target) || !entity_read(in, "vehicle", vehicle)) return 0;
+        const u32 row = g.ents_.by_slot(target), on = slot_here(in, vehicle);
+        const Text who = g.display_name(row), what = Text::encoded(vehicle.shown);
+        if (const u32 now = g.vehicle_of(row); now != kNone)
+            return in.fail(tr("commands.ride.already_riding").arg(who).arg(g.display_name(now)));
+        if (vehicle.type == entity_type::kPlayer) return in.fail(tr("commands.ride.mount.failure.cant_ride_players"));
+        if (on == target || (on != kNone && g.ents_.riding.carries(target, on)))
+            return in.fail(tr("commands.ride.mount.failure.loop"));
+        if (on == kNone) return in.fail(tr("commands.ride.mount.failure.wrong_dimension"));
+        if (!g.start_riding(row, g.ents_.by_slot(on), true))
+            return in.fail(tr("commands.ride.mount.failure.generic").arg(who).arg(what));
+        in.success(tr("commands.ride.mount.success").arg(who).arg(what));
+        return 1;
+    }
+    static i32 ride_dismount(Invocation& in) {
+        Game& g = in.game;
+        u32 target = kNone;
+        if (!entity(in, "target", target)) return 0;
+        const u32 row = g.ents_.by_slot(target), vehicle = g.vehicle_of(row);
+        const Text who = g.display_name(row);
+        if (vehicle == kNone) return in.fail(tr("commands.ride.not_riding").arg(who));
+        const Text what = g.display_name(vehicle);
+        g.stop_riding(row);
+        in.success(tr("commands.ride.dismount.success").arg(who).arg(what));
+        return 1;
     }
 
     // ---- /rotate <target> (<rotation> | facing entity <facingEntity> [<facingAnchor>] | facing <facingLocation>)
@@ -1857,7 +1975,7 @@ struct Game::Commands {
         if (tag) {  // SummonCommand.createEntity: the entity the tag describes, here
             if (g.ents_.full()) return in.fail(tr("commands.summon.failed"));
             std::string why;
-            const u32 slot = g.summon(type, at[0], at[1], at[2], tag, why, 0.0f, true);
+            const u32 slot = g.summon_with_riders(type, at[0], at[1], at[2], tag, why);
             // "if (!level.tryAddFreshEntityWithPassengers(entity)) throw ERROR_DUPLICATE_UUID.create()"
             if (slot == kNone && why.empty()) return in.fail(tr("commands.summon.failed.uuid"));
             if (slot == kNone) return in.fail(Text::literal(why + " are not supported by this server yet"));
@@ -3173,6 +3291,8 @@ void Game::init_commands() {
               " [<targets:players> [<pos:vec3> [<volume:float(0)> [<pitch:float(0,2)> "
               "[<minVolume:float(0,1)>]]]]]]",
           cmd::kGamemasters, &C::playsound);
+    r.add("ride <target:entity> mount <vehicle:entity>", cmd::kGamemasters, &C::ride_mount);
+    r.add("ride <target:entity> dismount", cmd::kGamemasters, &C::ride_dismount);
     r.add("rotate <target:entity> <rotation:rotation>", cmd::kGamemasters, &C::rotate);
     r.add("rotate <target:entity> facing entity <facingEntity:entity> [<facingAnchor:anchor>]", cmd::kGamemasters, &C::rotate);
     r.add("rotate <target:entity> facing <facingLocation:vec3>", cmd::kGamemasters, &C::rotate);

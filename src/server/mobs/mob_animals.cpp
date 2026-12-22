@@ -395,6 +395,11 @@ void Game::age_changed(u32 row, bool was_baby) {
     if (ents_.type[row] == entity_type::kHoglin) return hoglin_age_changed(row, !was_baby);  // (server/mobs/mob_hoglins.cpp)
     ai::Mind* m = mind_of(ents_.slot[row]);
     if (m && is_a(*m, mobs::kClassGoat)) return goat_aged(row, !was_baby);
+    // AgeableMob's own, which the two above do not ask: one that has grown too wide for the boat it sits in gets out of it
+    // ("!boat.hasEnoughSpaceFor(this)").
+    if (was_baby && is_passenger(row))
+        if (const u32 boat = vehicle_of(row); entity::is_boat(ents_.type[boat]) && !(size_of(row).width < size_of(boat).width))
+            stop_riding(row);
     if (!m || !is_a(*m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
     if (was_baby) {

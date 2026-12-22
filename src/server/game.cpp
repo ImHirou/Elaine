@@ -530,24 +530,24 @@ void Game::run() {
 // connections' tick. A loop the hub began reads what was mailed before it began and no more
 // (server/mail.hpp); one this game began by itself reads everything there is.
 // What the tracker reads of the players beside the entity table, as of now: which chunks each still waits
-// for, and who looks through whom.
+// for, and who looks through whom, or sits on what.
 void Game::prepare_tracker() {
     pending_views_.resize(players_.size());
-    u32 cameras_away = 0;
+    u32 elsewhere = 0;
     for (u32 pi = 0; pi < players_.size(); ++pi) {
         const ChunkSender& cs = senders_[pi];
         pending_views_[pi] = {cs.bits, cs.x0, cs.z0, cs.side, cs.pending};
-        cameras_away |= ents_.flags[pi] & entity::flag::kCameraAway;
+        elsewhere |= ents_.flags[pi] & (entity::flag::kCameraAway | entity::flag::kMounted);
     }
     tracker_.set_pending_chunks(pending_views_.data());
-    // Who looks through whom, for the tracker - which tells such a one of an entity's
+    // Who looks through whom, or rides whom, for the tracker - which tells such a one of an entity's
     // attributes what the entity's own client is told. Looked up only while somebody does.
-    if (UNLIKELY(cameras_away)) {
+    if (UNLIKELY(elsewhere)) {
         camera_rows_.resize(players_.size());
         for (u32 pi = 0; pi < players_.size(); ++pi)
-            camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? kNone : ents_.resolve(players_[pi].camera);
+            camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? vehicle_of(pi) : ents_.resolve(players_[pi].camera);
     }
-    tracker_.set_cameras(cameras_away ? camera_rows_.data() : nullptr);
+    tracker_.set_cameras(elsewhere ? camera_rows_.data() : nullptr);
 }
 
 void Game::read_mail() {
@@ -644,8 +644,10 @@ void Game::await_begin(u64 due_ns) {
 // last word, when every game is quiet), and who came is turned away - with what is kept of it, which the hub
 // writes: nobody is lost between two dimensions.
 void Game::stop_with_the_hub() {
-    // (Who was marked to leave when this loop ended has left; who was marked in a loop that did not end stays,
-    // and is put out with the others.)
+    // (Who was marked to leave when this loop ended has left; who was marked in a loop that did not end stays - with what it
+    // rides -, and is put out with the others.)
+    for (const Departure& d : departures_)
+        if (const u32 pi = ents_.resolve(d.who); pi < players_.size() && d.arrival.rides) sit_again(pi, d);
     departures_.clear();
     while (UNLIKELY(!departed_.empty())) {
         finish_departures();
@@ -789,10 +791,20 @@ void Game::admit_arrivals() {
     // Who comes by a portal is nobody here until the other side is found - which may wait for chunks (in vanilla
     // the tick that sent it reads them where it stands): it stays a traveller for those loops, and what everyone
     // hears is kept for it with the rest (owed_).
-    for (const auto& t : arrivals_) t->waits = t->session && t->arrival.by_portal() && place_traveller(*t) == Found::kWaits;
+    // (And who comes with what it rides, for as long as that takes: it is not there without that.)
+    bool ridden = false;
+    for (const auto& t : arrivals_) {
+        const bool rides = t->arrival.rides, asks = t->arrival.by_portal() || (rides && !t->found);
+        t->waits = t->session && asks && place_traveller(*t) == Found::kWaits;
+        ridden |= rides;
+    }
+    if (UNLIKELY(ridden))
+        for (const auto& t : arrivals_)
+            if (!t->waits && !t->goes_on && mount_is_coming(*t)) t->waits = true, ++t->waited;
     bound_strays(arrivals_);
     for (const auto& t : arrivals_)
         if (!t->waits) admit(*t);
+    if (UNLIKELY(ridden)) arrive_mounted();
     for (const auto& t : arrivals_)
         if (!t->waits && t->session) settle(*t);
     std::erase_if(arrivals_, [](const std::unique_ptr<Traveller>& t) { return !t->waits; });
@@ -802,8 +814,9 @@ void Game::admit_arrivals() {
 // Where one that came by a portal will stand (find_place), as its arrival says from here on.
 Game::Found Game::place_traveller(Traveller& t) {
     const Crossing& c = static_cast<const Crossing&>(*t.session);
+    const bool rides = t.arrival.rides;  // (then it is what that rides whose place is looked for, and the player's is behind it)
     Placed at;
-    Found found = find_place(t.arrival, coming(t.arrival, true, &c.player.respawn), false, at);
+    Found found = find_place(t.arrival, coming(t.arrival, !rides, rides ? nullptr : &c.player.respawn), false, at);
     if (found == Found::kWaits) return found;
     if (found == Found::kBounces) {  // (it has a place where it left: back it goes)
         at = {};
@@ -811,6 +824,11 @@ Game::Found Game::place_traveller(Traveller& t) {
         found = t.arrival.from == dimension_ ? Found::kPlaced : Found::kGoesOn;
         at.as_saved = found == Found::kPlaced;
     }
+    if (UNLIKELY(rides)) {
+        t.vehicle_at = at;
+        if (found == Found::kPlaced && !at.as_saved) at = behind(t.arrival.seat, at);
+    }
+    t.found = true;
     t.placed = at;
     t.goes_on = found == Found::kGoesOn;
     if (t.goes_on) return found;
@@ -1222,18 +1240,26 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     if (saved && UNLIKELY(!saved->vehicle.empty())) bring_vehicle(pi, saved->vehicle);
 }
 
+// What a player's file, or a player that comes from another dimension, has with it as what it rides (PlayerData::vehicle), with
+// everybody else on it: its slot, and whom of them the player sat on. kNone: it is not made. `at`, `ahead`: read_group's.
+u32 Game::make_vehicle(u32 pi, std::span<const u8> kept, const Placed* at, i64 ahead, Uuid& attach) {
+    Reader r(kept.data(), kept.size());
+    const u8 version = r.u8v();
+    attach = r.uuid();
+    if (!r.ok || version < 1 || version > record::kEntitiesVersion) {
+        LOG_ERROR("what %s rode is of a version this server does not read", players_[pi].name.c_str());
+        return kNone;
+    }
+    u32 slot = kNone;
+    if (!read_group(r, version, at, slot, ahead)) LOG_ERROR("what %s rode ends too early", players_[pi].name.c_str());
+    return slot;
+}
+
 // ServerPlayer.loadAndSpawnParentVehicle. One that is in the world already - of a file older than the chunk that kept it - is
 // that one, and its rider is on its feet ("!serverLevel.addWithUUID(e) ? null : e").
 void Game::bring_vehicle(u32 pi, std::span<const u8> kept) {
-    Reader r(kept.data(), kept.size());
-    const u8 version = r.u8v();
-    const Uuid attach = r.uuid();
-    if (!r.ok || version < 1 || version > record::kEntitiesVersion) {
-        LOG_ERROR("what %s rode is of a version this server does not read", players_[pi].name.c_str());
-        return;
-    }
-    u32 slot = kNone;
-    if (!read_group(r, version, nullptr, slot)) LOG_ERROR("what %s rode ends too early", players_[pi].name.c_str());
+    Uuid attach{};
+    const u32 slot = make_vehicle(pi, kept, nullptr, 0, attach);
     if (slot == kNone) return;
     std::vector<u32> all;
     group_of(slot, all);
@@ -1599,6 +1625,8 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.x = ents_.x[on == kNone ? pi : on];
     d.y = ents_.y[pi];
     d.z = ents_.z[on == kNone ? pi : on];
+    if (const Departure* leaves = departure_of(pi); UNLIKELY(leaves != nullptr) && pearls)
+        d.vehicle = leaves->vehicle;  // (it leaves the server in the loop that was to send it to another dimension, with this)
     if (const u32 root = ents_.riding.root(ents_.slot[pi]); pearls && UNLIKELY(on != kNone) && only_player_on(root) == pi) {
         player_scratch_.clear();
         player_scratch_.commit(put_uuid(put_u8(player_scratch_.reserve(17), record::kEntitiesVersion), ents_.uuid[on]));

@@ -226,6 +226,7 @@ bool Game::start_sleeping(u32 pi, BlockPos head) {
     // (getSleepHeight: a StrawBedBlock's is its foot's, and none without the foot - where a head
     // is asked. The head with its foot is what was clicked.)
     const double sleep_height = static_cast<double>(info.alt[1]) / 16.0;
+    stop_riding(pi);  // "if (isPassenger()) stopRiding()"
     ents_.x[pi] = static_cast<double>(head.x) + 0.5;
     ents_.y[pi] = (static_cast<double>(head.y) + sleep_height) + 0.125;
     ents_.z[pi] = static_cast<double>(head.z) + 0.5;

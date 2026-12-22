@@ -25,8 +25,8 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
 
 - `start_riding(row, vehicle, force, event)` is `Entity.startRiding` of its class. `force` (a tag, `/ride`, an arrival) asks neither
   `can_ride` nor `can_add_passenger`. Nothing else calls `ents_.board`.
-- `stop_riding(row)` is `Entity.stopRiding`: the relation ends first, then who lives is put where the vehicle says
-  (`dismount_location`). `eject_passengers(row)`: the last first. `unride(row)`: what `setRemoved` does, called by `remove_entity`
+- `stop_riding(row)` is `Entity.stopRiding`: the relation ends first (`remove_vehicle`), then who lives is put where the vehicle says
+  (`dismount_location`). `remove_vehicle` alone is for a player that is sent elsewhere: it is where it is until it is there. `eject_passengers(row)`: the last first. `unride(row)`: what `setRemoved` does, called by `remove_entity`
   for whatever is removed; `leaves` where riders go with it (a chunk, a dimension).
 - `remove_entity(slot, leaves)`: whoever takes something out with its chunk or for another dimension says so. Else a boat or a cart spills
   what it holds; either way screens that show it close (`hold_gone`), and `boat_gone`, `horse_gone` ... have only their own records to drop.
@@ -37,6 +37,8 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
 - Behind either of them ask for rows again (`by_slot`): what follows from a dismount may make or remove an entity.
 - A player that gets on is put in front, unless a player sits there already. The first passenger steers.
 - `Entity.boardingCooldown` is a short list (`boarding_`), not a field of everybody.
+- **Out of a tag** (`Passengers`: `/summon`, a spawner) everybody is made by `summon_with_riders`, all of them or none; a list and not a
+  call in a call, a thousand at the most. A spawn egg's tag and a hive's bee say nothing of riders in vanilla either.
 
 ## The tick
 
@@ -89,7 +91,9 @@ saddled (or holds the item on a stick), else a mob that rides in front of a mob.
 `set_passengers` when the list changes, before anything else of that entity's tick, and in the pairing bundle: of what it carries, then of
 what it sits on. A passenger has no movement of its own: it is told how it is turned, its data, its head; its first update on its own feet
 is `entity_position_sync`. A vehicle is shown as far as the farthest of all who sit on it (`Tracker::passengers_changed`). The rider's own
-client is sent `set_passengers` by `start_riding` and `stop_riding`.
+client is sent `set_passengers` by `start_riding` and `stop_riding`, and is told of its mount what a mount's own client would be: its
+effects (`tell_effects`, `effect_to_riders`) and all of its attributes, of which whoever merely sees it is told few (`Tracker::set_cameras`,
+`tell_own_attributes`; vanilla tells everybody).
 
 ## Whom it touches
 
@@ -99,6 +103,12 @@ a cart push and are pushed whoever sits in them: `push_by(who, by)` is `who.push
 `cart_pushed`; `push_apart` of none's own), `pushable(row)` `isPushable` of its class. Boats and carts are in the push grid, with what lives: a search of it that wants
 the living asks `living(row)`. `pushables_in(box, but, slots)` is `getEntities(but, box, pushableBy(but))`. A boat and a cart are stopped by
 whoever can be pushed (`canVehicleCollide`), which `walls_in` knows of them by who moves: give `phys_world` the slot of the one that does.
+An armor stand pushes a cart, once a tick, from the cart's side (`stands_push`): a stand that nothing moves has no tick here.
+
+**How somebody moves** - what a shot is given of who shoots it, how hard a spear comes on, what a berry bush and a relative `/tp` ask - is
+`known_movement(row)` and `known_speed(row)`, never `Player::known` or a row's velocity by itself: a player that does not steer moves as
+what it sits on does, and what a player steers as that player's client says. A held spear that comes on fast enough gets whoever it
+touches off (`stab_attack`'s `dismounts`), and touches nobody who sits with its holder. Who rides lands no critical hit and does not lunge.
 
 ## What a vehicle has to answer
 
@@ -133,7 +143,22 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
   is ridden until the player's file has it, with everybody who is on it (`file_has_vehicle`) - which it does within seconds
   (`keep_vehicles`) -, and that file is not written without it before a chunk is written with it (`vehicle_let_go`). It may be in both,
   after a server that ended between: whoever is read second is passed over, for a UUID is here once.
-- To another dimension a vehicle and its riders go together, and arrive together, a loop later (`dimensions.md`).
+- **What is moved at once** (`Game::teleport`: `/tp`, a gateway, a pearl) gets off what it sits on, and takes with it who sits on it,
+  each as far from it as it was (`teleport_riders`); whoever steers it is told where to as its own client would be (`tell_riders`). A
+  place that is no `TeleportTransition` - where one sits, where one gets off, what a block that grew pushes up - passes `rides_on`.
+- To another dimension a vehicle and its riders go together, and arrive together, a loop later (`dimensions.md`, "What crosses").
+  Who rides uses no portal: the vehicle does.
+- Who lies down to sleep, becomes a spectator, eats a chorus fruit, or is a shulker that goes elsewhere gets off first.
+
+## Tests and probes
+
+- `tests/unit/riding_test.cpp`: the lists, the seats and the ways off against numbers worked out by hand from the jar's expressions, what
+  the tracker tells, the packets. `tests/unit/wire_test.cpp` has the widest of each.
+- `tests/integration/run.py`, "who sits on whom": what holds of any mount, with pigs, sheep and hens. A mob with `NoAI` has no weight, hangs
+  where it is put, and is as good a mount as any; in a game that stands (`wet_start`) only what a player sits on ticks. `_gets_off` is the
+  sneak key and the place that puts one at; `crossed(..., rides=True)` takes the place it gets off to in the level that is left.
+- `tools/vanilla/ride_probe.py`: a hen on every kind that stays, every kind on a pig, to the bit; where one gets off, some 140 times; stacks, a
+  player, falls, the nether, `move_vehicle`. `command_probe.py -k ride`: what `/ride` answers. A vehicle's own ways are in a probe of its own.
 
 ## A cart
 

@@ -275,7 +275,7 @@ stand, a marker - each another body to the physics, which has no recording of th
 with a part of a text that is not read. What the classes below those save is read of a type that
 has a mind (a pig's variant, a vindicator's `PatrolLeader`) and of a camel husk, and not of others
 (a villager's trades); a `UUID` is taken where `EntityType.loadEntityRecursive` makes the entity
-(`/summon`, a spawner: `Game::summon`'s `named`), passengers are not read, and "Spawn eggs" below lists
+(`/summon`, a spawner: `Game::summon`'s `named`), whom its `Passengers` name is made with it (`Game::summon_with_riders`), and "Spawn eggs" below lists
 the keys that are left. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of
 what moves here (a mob, a primed TNT, a falling block: `Entity.getGravity` is 0 for it), and stays
 with its chunk.
@@ -730,7 +730,7 @@ That list was read off the 26.3 client: every class of it that names an attribut
 the getters that read one, and on whose entity each can run - the local player, the camera's
 entity, what the local player rides, or anything it sees. A remote player's `aiStep` is
 `RemotePlayer`'s own, which travels nowhere; a mob is moved by a client only while that client
-rides it (nothing is ridden here: when something is, its rider is told as a camera is). What
+rides it, and is told of that one as a camera is of its own (`Tracker::set_cameras`). What
 vanilla's way costs is the reason: every time anybody starts or stops sprinting, 45 bytes to
 everyone who sees it - 22 KiB a keypress in a crowd of 500 - and with every mob that appears
 its speed, which no client that does not ride it reads. Here a mob that is what its kind is
@@ -3018,8 +3018,8 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
 - Not there: a mob that attacks (`Mob.doHurtTarget`: there is no brain), and one that minds who
   hit it; `Player.deflectProjectile` (no fireball and no wind charge flies); teams; the dust a
   landing raises after a smash (`ServerPlayer.setSpawnExtraParticlesOnFall`) and of any hard
-  landing; what a burst of wind triggers besides what opens (buttons, bells, candles: not ported); the
-  dismounting a spear does (nobody rides); what an entity does when it is clicked (`interact` is
+  landing; what a burst of wind triggers besides what opens (buttons, bells, candles: not ported);
+  what an entity does when it is clicked (`interact` is
   read for the crouch it carries, no more); the impulse context is not kept in a player's file;
   statistics and advancements.
 

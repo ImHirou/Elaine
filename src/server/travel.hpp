@@ -83,6 +83,16 @@ struct Strays {
     }
 };
 
+// Where on something that is moved at once somebody is who sits on it (Entity.calculatePassengerTransition): how far from it, and
+// turned against it by how much - and how that one was turned and moved itself, which what a move takes against its own is
+// taken against.
+struct Seat {
+    double at[3] = {0, 0, 0};
+    float turned[2] = {0, 0};  // yaw, pitch
+    float yaw = 0, pitch = 0;
+    double v[3] = {0, 0, 0};
+};
+
 // How a traveller comes ("Arriving"): a kind and some numbers - never a place that needs a look at
 // the world it goes to, which only the game there can take.
 struct Arrival {
@@ -161,6 +171,15 @@ struct Arrival {
     // A spectator that followed what it looked through (Entity.teleportSpectators): "serverPlayer.teleport(
     // transition); serverPlayer.setCamera(null)" - its own eyes again, said where it arrives.
     bool own_eyes = false;
+    // ---- a player that goes with what it rides (Entity.teleportCrossDimension: each passenger is teleported, "asPassenger",
+    // then the vehicle, and "newPassenger.startRiding(newEntity, true, false)"). All of the above is then what is ridden, how
+    // that was and where it goes; the player is `seat` behind it, sits on `mount` again - which is `root`, or sits on it - and
+    // waits until that is there. One of those who ride it has it with it (`carries`): in its file (PlayerData::vehicle).
+    bool rides = false, carries = false;
+    Uuid root{}, mount{};
+    Seat seat;
+    u8 clock = 0;   // the dimension by whose clock the game times in that record are,
+    u64 wrote = 0;  // and what it said then (Game::rebase)
 };
 
 // Where an arrival stands and how it moves there, once that is known (PositionMoveRotation.calculateAbsolute's
@@ -188,9 +207,14 @@ struct Traveller final : Parcel {
     // It came by a portal and the chunks its place is looked for in are not in the world yet: it is no player
     // of the game it came to until they are (Game::admit_arrivals) - and what that game was told to say to it or
     // do with it meanwhile is kept here (MailKind::kFor, kKick).
-    bool waits = false;
-    Placed placed;         // where it will stand, once that is known (the arrival is a kExact from then on)
-    bool goes_on = false;  // ...or: its place is in yet another dimension (placed.on, placed.on_kind)
+    // Or it rides what has not come yet: `found` - where it will stand is known, and it waits for that alone, for a while
+    // (`waited`).
+    bool waits = false, found = false;
+    u32 waited = 0;
+    Placed vehicle_at;        // ...where what it rides will be,
+    std::vector<u8> vehicle;  // and that itself, if this one has it: PlayerData::vehicle, out of its file
+    Placed placed;            // where it will stand, once that is known (the arrival is a kExact from then on)
+    bool goes_on = false;     // ...or: its place is in yet another dimension (placed.on, placed.on_kind)
     std::vector<std::vector<u8>> words;
     std::vector<std::string> kicks;
     // ---- its connection: which, the seat the hub gave it (its slot in every entity table, and the id
@@ -246,9 +270,9 @@ struct Traveller final : Parcel {
 // brought little is not asked.)
 void bound_strays(std::span<const std::unique_ptr<Traveller>> arrivals, usize most = 64u << 20);
 
-// An entity that is no player on its way from one dimension to another (MailKind::kCross to the hub, kCrossed
-// from it): the record a chunk keeps of it (server/save/persist.cpp: Game::write_entity, of the version it names) - as
-// Entity.teleportCrossDimension makes the new entity of the old one's saved tag - and how it comes. Several that
+// An entity that is no player, and carries none, on its way from one dimension to another (MailKind::kCross to the hub, kCrossed
+// from it): the record a chunk keeps of it and of who rides it (server/save/persist.cpp: Game::write_group, of the version it
+// names) - as Entity.teleportCrossDimension makes the new entity of the old one's saved tag - and how it comes. Several that
 // leave one game for another in one loop go in one parcel, in the order they left.
 struct Crossers final : Parcel {
     // (What no chunk keeps and vanilla's new entity is given beside its tag - Entity.restoreFrom: "portalCooldown

@@ -124,7 +124,8 @@ class Tracker {
     // own eyes; null: everybody has their own. Who looks through an entity is told of its
     // attributes what the entity's own client would be - a camera reads the speed and the
     // camera distance of what it is in - where a viewer is told what a client reads of
-    // something it merely sees (entity::kShown).
+    // something it merely sees (entity::kShown). And so is who sits on one, whose row stands here
+    // then: its client moves that, as fast and as high as that can.
     void set_cameras(const u32* per_player) { cameras_ = per_player; }
     // One update_attributes about entity `e`, of these attributes (bit = id), into `to`.
     void write_attributes(u32 e, u64 attributes, base::ByteBuf& to);

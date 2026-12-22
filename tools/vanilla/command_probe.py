@@ -43,7 +43,8 @@ dimension (section dimension): `execute in ... run tp`, all a player who goes is
 leaves is shown, and the dead who come back in the dimension of their place - and /version, /rotate (a
 player told player_rotation), the bars of /bossbar (section bossbar: every way of writing it, what each bot has on its screen for it -
 one that joins, dies, or goes to another dimension too), /swing (whose arm, which, how and for how long; a mob's in the first half of a swing
-or past it), /spectate, /setidletimeout and /transfer (who is told to leave for where). A player's ticks are its
+or past it), /ride (section ride: every refusal, two players on one mount, whom the tag
+of a /summon has ride), /spectate, /setidletimeout and /transfer (who is told to leave for where). A player's ticks are its
 server's loops, which a step does not count: what belongs together is sent in one write
 (`together`), and a step that waits for a player waits for what it expects (`until=`).
 `diff` lines two recordings up step by step.
@@ -146,7 +147,7 @@ class Prober(Actor):
                     b"\x7f" + mc.varint(1) + b"\x00\x01" + mc.varint(0))
 
 
-SECTIONS = ("basics", "locate", "blocks", "give", "clear", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking",
+SECTIONS = ("basics", "locate", "blocks", "give", "clear", "moving", "entities", "ride", "nbt", "signs", "eggs", "tellraw", "sounds", "talking",
             "time", "tick", "quick", "glide", "gamemode", "attribute", "damage", "death", "sleep", "weather", "spawn", "difficulty", "food", "effect", "experience",
             "dimension", "bed_rule", "bossbar", "permissions")
 
@@ -764,6 +765,71 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("setblock ~ ~ ~3 air")
     run("summon pig ~ ~ ~3 {")
     run("summon pig ~ ~ ~3 {a:}")
+
+    # ---- /ride (RideCommand): who gets on whom, in which words, and what is refused; and whom a tag has ride (/summon). Where
+    # everybody is then is ride_probe.py's.
+    section("ride")
+    run("ride")
+    run("ride @s")
+    run("ride @s mount")
+    run("ride @s sit")
+    run("ride Nobody dismount")
+    run("ride @a dismount")                                  # one, and not all of them
+    run("ride @s mount @a")
+    run("ride @s mount Nobody")
+    run("ride @s mount @e[tag=nobody,limit=1]")
+    run("ride @s dismount")                                  # it sits on nothing
+    run(f"ride @s mount {name_b}")                           # a player carries nobody...
+    run("ride @s mount @s")                                  # ...itself neither: that is asked first
+    for line in ("/ride @s ", "/ride @s m", "/ride @s mount @", "/ride @s dismount "):
+        step(f"suggestions: {line!r}", lambda line=line: a.suggest(line))
+    still = "NoAI:1b,NoGravity:1b,Silent:1b"
+    for kind, z in (("pig", 3), ("chicken", 5), ("cow", 7)):
+        run(f'summon {kind} ~ ~ ~{z} {{Tags:["ridden","{kind}"],Rotation:[0f,0f],{still}}}')
+    pig, hen, cow = (f"@e[tag={kind},limit=1]" for kind in ("pig", "chicken", "cow"))
+    run(f"ride {hen} mount {pig}")
+    run(f"ride {hen} mount {pig} again")
+    run(f"ride {hen} mount {pig}")                           # it does already
+    run(f"ride {hen} mount {cow}")                           # it sits on another
+    run(f"ride {pig} mount {hen}")                           # who sits on it
+    run(f"ride {pig} mount {pig}")
+    run(f"ride {cow} mount {pig}")                           # there is no room for two: all the same
+    run(f"data get entity {pig} Passengers[0].id")
+    run(f"data get entity {pig} Passengers[1].id")
+    run(f"data get entity {pig} Passengers[2]")
+    run(f"data get entity {hen} Pos")                        # (its own height, and the pig's x and z)
+    run(f"ride @s mount {pig}")                              # A itself: in front of them
+    run(f"data get entity {pig} Passengers[0].id")           # (no player is in anybody's tag)
+    run("data get entity @s RootVehicle.Entity.id")
+    run(f"ride {name_b} mount {pig}")
+    run("data get entity @s RootVehicle.Entity.id")          # what two players ride is neither's
+    run(f"ride {name_b} dismount")
+    run("ride @s dismount")
+    run("ride @s dismount")
+    run(f"tp {pig} ~ ~ ~4")                                  # who sits on it goes along...
+    run(f"data get entity {hen} Pos")
+    run(f"tp {hen} ~2 ~ ~4")                                 # ...and gets off, if it is sent itself
+    run(f"ride {hen} dismount")
+    run(f"ride {cow} dismount")
+    run("summon marker ~ ~ ~3 {Tags:[\"ridden\",\"marker\"]}")
+    run(f"ride {hen} mount @e[tag=marker,limit=1]")          # what carries nobody (Entity.couldAcceptPassenger)
+    run("kill @e[tag=ridden]", ticks=22)
+    # Whom a tag names: each on whom it is named for, nobody of what is no entity, no monster in peace; and nobody at all if one is here.
+    run(f'summon pig ~ ~ ~3 {{Tags:["ridden","pig"],{still},Passengers:[{{id:"minecraft:chicken",{still},Passengers:[{{id:"minecraft:bat",{still}}}]}},'
+        f'{{id:"minecraft:no_such_thing",{still}}},{{id:"minecraft:zombie",{still}}},{{id:"minecraft:cow",{still}}}]}}')
+    for path in ("Passengers[0].id", "Passengers[0].Passengers[0].id", "Passengers[1].id", "Passengers[2].id"):
+        run(f"data get entity {pig} {path}")
+    run("kill @e[tag=ridden]", ticks=22)
+    run("kill @e[type=chicken,distance=..10]", ticks=22)
+    run("kill @e[type=bat,distance=..10]")
+    run("kill @e[type=cow,distance=..10]", ticks=22)
+    run(f'summon pig ~ ~ ~3 {{Tags:["ridden","pig"],{still},Passengers:5}}')
+    run(f"data get entity {pig} Passengers")
+    run(f'summon chicken ~ ~ ~5 {{Tags:["ridden"],{still},UUID:[I;5,6,7,8]}}')
+    run(f'summon cow ~ ~ ~7 {{Tags:["ridden","cow"],{still},Passengers:[{{id:"minecraft:pig",{still}}},{{id:"minecraft:chicken",UUID:[I;5,6,7,8]}}]}}')
+    run(f"data get entity {cow} Health")
+    run("ride 00000005-0000-0006-0000-000700000008 mount " + pig)      # by its UUID
+    run("kill @e[tag=ridden]", ticks=22)
 
     section("nbt")
     # (What A carries by now depends on which of the dropped items flew its way: what it holds
@@ -2541,6 +2607,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("list")
     run("list", b)
     run("tp @s ~ ~1 ~")                               # in the nether, a teleport as any
+    # What is to be got on has to be in the same level (RideCommand: ERROR_WRONG_DIMENSION): B is at home still.
+    run("summon marker ~ ~ ~3 {UUID:[I;5,6,7,9]}")     # (which no client is told of)
+    run(f"ride {name_b} mount 00000005-0000-0006-0000-000700000009")
+    run("kill 00000005-0000-0006-0000-000700000009")
     # "~" of another dimension: a block of the nether is eight of the overworld (DimensionType.getTeleportationScale).
     cross("execute in minecraft:overworld run tp @s ~ ~ ~")
     cross("execute in minecraft:the_nether run tp @s ~ ~ ~ ~10 ~-5")

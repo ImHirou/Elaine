@@ -17,7 +17,6 @@
 //
 // What is NOT here:
 //   * the warden, which has no mind: none is made (summon_warden, the one place);
-//   * a player who is ridden to it (tryGetPlayer: getControllingPassenger): nobody rides here;
 //   * `/warden_spawn_tracker`: a developer's command, which no vanilla server registers.
 #include <cmath>
 
@@ -60,11 +59,12 @@ i32 clamp_level(i32 level) { return std::min(std::max(level, 0), kMaxWarningLeve
 
 // ---------------------------------------------------------------------------- whom it hears
 
-// SculkShriekerBlockEntity.tryGetPlayer: a player - or whose shot it is, or whose hand an item was thrown out of. (Each is
-// asked of whoever is in this dimension now; kNone: nobody.)
+// SculkShriekerBlockEntity.tryGetPlayer: a player - or who steers it, or whose shot it is, or whose hand an item was thrown out
+// of. (Each is asked of whoever is in this dimension now; kNone: nobody.)
 u32 Game::player_behind(u32 row) {
     if (row == kNone) return kNone;
     if (row < players_.size()) return row;
+    if (const u32 driver = driver_of(row); driver != kNone) return driver;
     u32 owner = kNone;
     if (const u32 slot = ents_.slot[row]; is_shot(slot))
         owner = shot_owner(slot);

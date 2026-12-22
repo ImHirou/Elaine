@@ -21,7 +21,7 @@ is compared with a real vanilla server before it is called done.
 | ✅ Done                                | 🚧 In progress                     | 🔜 Next   | ⬜ Later                    |
 | ------------------------------------- | --------------------------------- | -------- | -------------------------- |
 | Protocol 26.3                         | Items (354/529, 106 in part)      | Vehicles | Villagers & trading        |
-| Encryption                            | Commands (43/89)                  | Fishing  | Advancements & statistics  |
+| Encryption                            | Commands (44/89)                  | Fishing  | Advancements & statistics  |
 | Chunks & light                        | Block entities (48/49, 1 in part) |          | Scoreboards & teams        |
 | World saving                          | Enchantments (39/43, 1 in part)   |          | World border               |
 | Anvil worldtype import                | Projectiles (10/15, 5 in part)    |          | Movement checks            |

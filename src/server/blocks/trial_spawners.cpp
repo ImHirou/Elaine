@@ -25,7 +25,6 @@
 //   * who is dressed by an equipment table whose drop chance is under nought is dressed, and drops as before: vanilla's server
 //     stops ("Tried to set invalid equipment chance");
 //   * the stack an ominous one would let fall is drawn when one is due, not in every tick for nothing;
-//   * what its mob would carry on it (`Passengers`) does not come with it: nothing rides anything yet;
 //   * a player that a tag names among its mobs is not taken out of the world when they are (trial_become_ominous).
 #include <algorithm>
 #include <cmath>

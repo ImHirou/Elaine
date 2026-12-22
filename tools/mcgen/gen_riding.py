@@ -89,7 +89,7 @@ RIDING = {"getPassengerAttachmentPoint": set(SEAT), "canAddPassenger": set(ROOM)
 
 # What a tag of entity types says, and the bit it is.
 TAGS = {"can_float_while_ridden": "kFloatsRidden", "dismounts_underwater": "kDismountsUnderwater", "non_controlling_rider": "kSteersNothing", "can_turn_in_boats": "kTurnsInBoats",
-        "cannot_be_pushed_onto_boats": "kBoardsNoBoat"}
+        "cannot_be_pushed_onto_boats": "kBoardsNoBoat", "cannot_be_dismounted_by_item_usage": "kHeldFast"}
 FLAGS = ["kCarriesNobody", "kNeverRides", "kTurnsBody", "kBodyOfMount", "kLowInCarts", *TAGS.values(), "kAnimal"]
 
 
@@ -215,7 +215,8 @@ def emit(hdr: str, version: str, game: dict, entity_ids: dict[str, int], entity_
              "// kFloatsRidden: water bears it while it carries somebody (#can_float_while_ridden: LivingEntity.floatInLiquidWhileRidden);\n"
              "// kDismountsUnderwater: who rides it gets off under water (#dismounts_underwater); kSteersNothing: #non_controlling_rider;\n"
              "// kTurnsInBoats: a boat does not turn it (#can_turn_in_boats); kBoardsNoBoat: #cannot_be_pushed_onto_boats; kAnimal: an\n"
-             "// Animal, which sits a little further ahead on a camel and in a boat that carries two.\n")
+             "// Animal, which sits a little further ahead on a camel and in a boat that carries two; kHeldFast: no spear throws it off\n"
+             "// (#cannot_be_dismounted_by_item_usage).\n")
     o += [f"inline constexpr unsigned short {n} = {1 << i};\n" for i, n in enumerate(FLAGS)]
     o.append("""
 // EntityAttachments of one size of a type: the points its passengers sit at - kPoints[first .. first + count), the last of them for

@@ -136,7 +136,21 @@ void Game::on_effect_added(u32 row, const entity::Effect& e) {
     effect_modifiers(row, e.effect, e.amplifier);
     if (row < players_.size())
         send(row, cb::UpdateMobEffect{ents_.net_id(row), e.effect, e.amplifier, e.duration, packet_flags(e, true)});
+    if (UNLIKELY(ents_.mounted(row))) effect_to_riders(row, e, false);
     effect_moves(row, e.effect);
+}
+
+// LivingEntity.sendEffectToPassengers, and onEffectsRemoved's own of the kind: a player's client is told of the effects of what
+// it sits on - whose speed is its client's to work out - as of its own.
+void Game::effect_to_riders(u32 row, const entity::Effect& e, bool gone) {
+    for (const u32 slot : ents_.riding.passengers(ents_.slot[row])) {
+        const u32 pi = ents_.by_slot(slot);
+        if (pi >= players_.size()) continue;
+        if (gone)
+            send(pi, cb::RemoveMobEffect{ents_.net_id(row), e.effect});
+        else
+            send(pi, cb::UpdateMobEffect{ents_.net_id(row), e.effect, e.amplifier, e.duration, packet_flags(e, false)});
+    }
 }
 
 // LivingEntity.onEffectUpdated(effect, doRefreshAttributes, source).
@@ -150,6 +164,7 @@ void Game::on_effect_updated(u32 row, const entity::Effect& e, bool refresh) {
     }
     if (row < players_.size())
         send(row, cb::UpdateMobEffect{ents_.net_id(row), e.effect, e.amplifier, e.duration, packet_flags(e, false)});
+    if (UNLIKELY(ents_.mounted(row))) effect_to_riders(row, e, false);
 }
 
 // LivingEntity.onEffectsRemoved, of one.
@@ -157,6 +172,7 @@ void Game::on_effect_removed(u32 row, const entity::Effect& e) {
     effects_dirty(row);
     effect_modifiers(row, e.effect, -1);
     if (row < players_.size()) send(row, cb::RemoveMobEffect{ents_.net_id(row), e.effect});
+    if (UNLIKELY(ents_.mounted(row))) effect_to_riders(row, e, true);
     effect_moves(row, e.effect);
 }
 

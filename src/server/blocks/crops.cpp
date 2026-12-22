@@ -101,7 +101,8 @@ void Game::push_entities_up(const world::Aabb& gained) {
         // (ServerPlayer.teleportRelative does not reset where its connection has a player, as a command's teleport does.)
         const bool player = row < players_.size();
         const std::array<double, 3> began = player ? players_[row].first_good : std::array<double, 3>{};
-        teleport(row, ents_.x[row], feet + up, ents_.z[row], kRelAll, ents_.yaw[row], ents_.pitch[row], false);
+        teleport(row, ents_.x[row], feet + up, ents_.z[row], kRelAll, ents_.yaw[row], ents_.pitch[row], false, nullptr, false,
+                 true);
         if (player) players_[row].first_good = began;
     }
 }

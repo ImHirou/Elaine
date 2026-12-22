@@ -242,8 +242,14 @@ There is one function that makes one and one that takes one (`Game::pack_travell
 **An entity crosses as the bytes a chunk keeps of it** - the writer and the reader of `server/save/persist.cpp`, the
 only ones. That is vanilla's own way (`Entity.teleportCrossDimension`: a new entity, `restoreFrom` the old one's
 saved tag, plus `portalCooldown` and the portal it is in), so what survives a save survives a portal, and what a
-tick works out again is worked out again. What rides it and what it rides cross in the same traveller (when
-there is riding). A game time in those bytes - since when a camel lies, until when an enderman is angry - is of the
+tick works out again is worked out again. **What rides it crosses in the same record** (`write_group`: the vehicle, then everybody
+on it), and what it rides itself it gets off first, as in vanilla. **With a player on it it crosses as that player does**
+(`cross_with_players`): the bytes are in the player's file on the way (`PlayerData::vehicle`, which is what a file has it as anyway),
+so that whatever becomes of the one - it waits for chunks, bounces, the server stops - becomes of the other. All who ride it are
+sent to where *it* goes: their `Arrival` is the vehicle's (`rides`), and where they are is worked out behind that (`Seat`, `behind`:
+`Entity.calculatePassengerTransition`). Of several players the first has it with it (`carries`); another that comes a loop ahead of
+that one waits for it, twenty loops at the most (`mount_is_coming`). They get on when everybody of the loop is here
+(`arrive_mounted`, between `arrive` and `settle`). A game time in those bytes - since when a camel lies, until when an enderman is angry - is of the
 clock of the game that wrote them, and is moved to this game's as they are read (`Crossers::One::time`, `Game::rebase`
 of an `EntityTag`): what it says is how long ago, or how long yet. A key of a tag that is a game time is entered there.
 
@@ -391,10 +397,10 @@ is put.
   asks are constants (a survival player is let be for 80 ticks in the nether's, a creative one for none, everything may
   enter), and so is the border (29999984). It is the count as it was that is held against them ("portalTime++ >= ..."): of
   80 the eighty-first tick in the portal takes a player, of none the first.
-- **Who may go** is asked twice: `can_use_portal` before anything counts (it lives and does not sleep; the types that answer
-  for themselves and have no tick here yet are named at `gen.CAN_USE_PORTAL`), and `pearl_may_go` once it is known where to:
-  out of the end and into the overworld a pearl goes only if who threw it has seen the credits - which the end's roster
-  knows of a player that is elsewhere (`Roster::Row::seen_credits`).
+- **Who may go** is asked twice: `can_use_portal` before anything counts (it lives, does not sleep, and rides nothing: who does
+  goes where that goes; the types that answer for themselves and have no tick here yet are named at `gen.CAN_USE_PORTAL`), and
+  `can_teleport` once it is known where to: out of the end and into the overworld nothing goes that a player sits on who has not
+  seen the credits, and a pearl only if who threw it has - which the end's roster knows of a player that is elsewhere (`Roster::Row::seen_credits`).
 - **Which way, and how it comes, is `go_through_portal`**; the entity leaves marked as any traveller, with an
   `Arrival` of the portal's kind. An entity goes through the hub as a player does (`MailKind::kCross`,
   `kCrossed`: `Crossers`, each the bytes a chunk keeps of it and its `Arrival`).

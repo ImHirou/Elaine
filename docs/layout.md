@@ -315,7 +315,7 @@ tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; h
               tag, how many mobs and when; pickup_test.cpp: which of two weapons or helmets a mob would rather have, who can
               wear what; horse_test.cpp: what a horse and its kin are made and born with, how one rears, the screen of what it wears and carries; goat_test.cpp: a long jump - the draw among its candidates, its velocity, the arcs that are clear -
               and a goat as tables; amphibious_test.cpp: what walks and swims, with no game; dragon_test.cpp: the dragon's flights as a vanilla server flew
-              them, its parts, its nodes and its ways between them; frog_test.cpp: a frog as tables
+              them, its parts, its nodes and its ways between them; riding_test.cpp: who sits on whom, where, where one gets off, and what is told of it; frog_test.cpp: a frog as tables
               and arithmetic; identity_test.cpp: who has a UUID, as entities come and go; purses_test.cpp: who pays and who waits;
               block_entity_tags.hpp: tags for tests, and a block entity read out of a frame; recording.hpp: what physics_probe.py recorded, as
               physics_test.cpp and boat_test.cpp read it; boat_test.cpp: how a boat goes, against that and by hand; spawn_boxes_test.cpp: a chunk's boxes
@@ -349,7 +349,7 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
               writes their flights as the vectors of tests/unit/dragon_test.cpp; mount_probe.py, which rides a pig, a strider and a camel and lets a
               strider fall into lava; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
-              that make maps: where a map leads and what it shows; mob_probe.py, which has an operator bot ask a server
+              that make maps: where a map leads and what it shows; ride_probe.py, which sits everybody on everybody, a bot too, and sees where they are and get off; mob_probe.py, which has an operator bot ask a server
               what its mobs think (debug subscriptions) and records the paths they find over a plot of fixtures, the
               walks they take, which of their goals run when, how often a herd does what, what comes of a hand, and what each
               kind of mob does of its own, a part at a time (docs/conventions/mob-ai.md, "Tests and probes") - and writes the paths and
