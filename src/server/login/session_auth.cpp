@@ -106,8 +106,10 @@ void SessionAuth::Pool::worker() {
         std::string why;
         if (!http::get(client, url, body, status, why)) {
             res.error = "session server unreachable: " + why;
+            res.unavailable = true;
         } else if (status != 200) {
             res.error = "session server rejected the login (HTTP " + std::to_string(status) + ")";
+            res.unavailable = status >= 500;  // (authlib, MinecraftClientHttpException.toAuthenticationException)
         } else if (!parse_profile_json(body, res)) {
             res.error = "malformed session server response";
         } else {

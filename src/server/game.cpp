@@ -33,6 +33,7 @@ constexpr u64 kKeepAliveEveryNs = 15 * base::kNsPerSec;
 constexpr u64 kKeepAliveTimeoutNs = 30 * base::kNsPerSec;
 // ServerGamePacketListenerImpl: a client that never sends player_loaded counts as loaded after 60 ticks.
 constexpr u64 kClientLoadTimeoutTicks = 60;
+constexpr std::string_view kServerStops = "multiplayer.disconnect.server_shutdown";  // PlayerList.removeAll
 }  // namespace
 
 // MinecraftServer.setInitialSpawn, for a world whose generator says where it begins (a world of
@@ -439,7 +440,7 @@ void Game::run() {
         }
     }
     stop_with_the_hub();
-    while (!players_.empty()) kick(static_cast<u32>(players_.size()) - 1, "Server closed");
+    while (!players_.empty()) kick(static_cast<u32>(players_.size()) - 1, kServerStops);
     for (auto& r : reactors_) r->wake();
     world_.store().stop_generation();  // what is not made yet is not waited for
     stop_locating();
@@ -591,7 +592,7 @@ void Game::stop_with_the_hub() {
         if (hub_last_) break;
         bell.sleep(seen, 50 * base::kNsPerMs);
     }
-    for (const auto& t : arrivals_) turn_away(*t, "Server closed");
+    for (const auto& t : arrivals_) turn_away(*t, kServerStops);
     arrivals_.clear();
     // What is no player and came from another dimension is this world's to keep: placed now, its chunks read
     // here (it has left the other world, and nobody writes it but this one).
@@ -686,11 +687,13 @@ u64 Game::flush() {
 
 // Somebody the hub handed over does not become a player: its connection is closed - told why, if
 // there is something to tell - and the hub has its seat back.
-void Game::turn_away(const Traveller& t, std::string_view reason) {
+void Game::turn_away(const Traveller& t, std::string_view key) {
     base::ByteBuf* b = nullptr;
-    if (!reason.empty()) {
+    if (!key.empty()) {
+        text_scratch_.clear();
+        Text::translatable(key).encode(text_scratch_);
         b = pool_.get(256);
-        write_packet(*b, t.transport.threshold, cb::Disconnect{reason});
+        write_packet(*b, t.transport.threshold, cb::DisconnectComponent{{text_scratch_.data, text_scratch_.len}});
         if (t.transport.encrypted) {
             crypto::Cfb8 enc = t.transport.enc;
             enc.encrypt(b->data, b->len);
@@ -778,7 +781,7 @@ void Game::admit(Traveller& t) {
     }
     if (t.strays.full || kept.full) return turn_away(t, {});  // it sent more than is kept for one who is no player yet
     JoinInfo info;
-    if (!decode_join(t.join.data(), static_cast<u32>(t.join.size()), info)) return turn_away(t, "Internal error");
+    if (!decode_join(t.join.data(), static_cast<u32>(t.join.size()), info)) return turn_away(t, "multiplayer.disconnect.generic");
     // PlayerList.loadPlayerData. A file that cannot be read is not half taken: the player starts
     // anew, and the file is replaced when it is next saved.
     PlayerData data;
@@ -1322,17 +1325,7 @@ void Game::on_leave(u32 ri, const InHeader& h) {
     post(ri, {h.slot, h.gen, OutKind::Release, 0, nullptr});  // the slot is ours to give back either way
 }
 
-void Game::kick(u32 pi, std::string_view reason) {
-    Player& p = players_[pi];
-    LOG_INFO("%s kicked: %.*s", p.name.c_str(), static_cast<int>(reason.size()), reason.data());
-    send(pi, cb::Disconnect{reason});
-    base::ByteBuf* b = out_[pi];
-    if (p.encrypted) p.enc.encrypt(b->data, b->len);
-    b->tag = net::buf_tag(owner_);
-    post(p.reactor, {p.slot, p.gen, OutKind::SendClose, 0, b});
-    out_[pi] = pool_.get(kOutInitial);
-    remove_player(pi);  // the reactor still owns the socket until its Leave record arrives
-}
+void Game::kick(u32 pi, std::string_view key) { kick(pi, Text::translatable(key)); }
 
 void Game::remove_player(u32 pi) {
     Player& p = players_[pi];

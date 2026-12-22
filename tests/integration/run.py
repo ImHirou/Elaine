@@ -197,7 +197,7 @@ class Server:
 
 class MockSessionServer:
     """Stands in for sessionserver.mojang.com: approves everyone except the user 'Denied' - while its gate is shut,
-    nobody yet."""
+    nobody yet - and has no answer about the user 'Broken'."""
 
     def __init__(self):
         self.requests = []
@@ -212,8 +212,8 @@ class MockSessionServer:
                 outer.requests.append((url.path, q))
                 outer.gate.wait(20)
                 name = q.get("username", [""])[0]
-                if name == "Denied":
-                    self.send_response(204)
+                if name in ("Denied", "Broken"):
+                    self.send_response(204 if name == "Denied" else 503)
                     self.end_headers()
                     return
                 # One fixed id for the test that checks it; everyone else gets an id of their own.
@@ -961,13 +961,16 @@ def join_online_encrypted():
         check_join(j, "Notch", view=10, online=True)
         assert j["tab"][0]["props"] == [("textures", "dGV4", "c2ln")]
 
-        d = srv.client()
-        try:
-            d.login("Denied", online=True)
-            raise AssertionError("login of an unverified user succeeded")
-        except ConnectionRefusedError as e:
-            assert "Failed to verify username" in str(e), e
-        d.expect_closed()
+        # Whom the session server does not know is told so, and otherwise that it could not be asked (authlib: an answer from
+        # 500 on is an AuthenticationUnavailableException).
+        for name, told in (("Denied", "unverified_username"), ("Broken", "authservers_down")):
+            d = srv.client()
+            try:
+                d.login(name, online=True)
+                raise AssertionError("login of an unverified user succeeded")
+            except ConnectionRefusedError as e:
+                assert json.loads(str(e)) == tr("multiplayer.disconnect." + told), e
+            d.expect_closed()
     finally:
         code = srv.stop()
         mock.stop()
@@ -1096,7 +1099,7 @@ def tab_list_and_duplicate_login(srv: Server):
     ja2 = join(a2, "Alice")
     assert sorted(t["name"] for t in ja2["tab"]) == ["Alice", "Bob"]
     assert ja2["tab_packets"] == 2  # everyone already online arrives in ONE packet, then the newcomer itself
-    assert a.expect("disconnect").nbt_text() == "You logged in from another location"
+    assert a.expect("disconnect").nbt() == tr("multiplayer.disconnect.duplicate_login")
     a.expect_closed()
     # Bob sees old Alice leave, then new Alice arrive.
     r = b.expect("player_info_remove")
@@ -1187,17 +1190,21 @@ def a_player_s_id_is_its_seat(srv: Server):
 
 @test()
 def rejects_wrong_version_and_bad_input(srv: Server):
-    c = srv.client()
-    c.handshake(2, protocol=META["protocol"] - 1)
-    c.send("hello", mc.mc_str("Old") + bytes(16))
-    msg = json.loads(c.expect("login_disconnect").str())["text"]
-    assert msg == f"Outdated client! Please use {META['version']}", msg
-    c.expect_closed()
-
-    c = srv.client()
-    c.handshake(2, protocol=META["protocol"] + 1)
-    msg = json.loads(c.expect("login_disconnect").str())["text"]
-    assert msg.startswith("Outdated server!"), msg
+    # ServerHandshakePacketListenerImpl: the words for a client of before 1.16.4 are other ones, and a transfer is refused
+    # whatever its client.
+    version = META["version"]
+    for protocol, intent, told in ((META["protocol"] - 1, 2, tr("multiplayer.disconnect.incompatible", version)),
+                                   (META["protocol"] + 1, 2, tr("multiplayer.disconnect.incompatible", version)),
+                                   (754, 2, tr("multiplayer.disconnect.incompatible", version)),
+                                   (753, 2, tr("multiplayer.disconnect.outdated_client", version)),
+                                   (META["protocol"], 3, tr("multiplayer.disconnect.transfers_disabled")),
+                                   (753, 3, tr("multiplayer.disconnect.transfers_disabled"))):
+        c = srv.client()
+        c.handshake(intent, protocol=protocol)
+        c.send("hello", mc.mc_str("Old") + bytes(16))
+        said = json.loads(c.expect("login_disconnect").str())
+        assert said == told, (protocol, intent, said)
+        c.expect_closed()
 
     # Zero length, over-long length varint, unknown handshake id, oversized frame, noise.
     for garbage in (b"\x00", b"\xff\xff\xff\xff\xff", b"\x02\x55\x00", b"\xff\x7f" + bytes(64), os.urandom(4096)):
@@ -1205,15 +1212,23 @@ def rejects_wrong_version_and_bad_input(srv: Server):
         c.send_raw(garbage)
         c.expect_closed()
 
-    c = srv.client()  # invalid player name
-    c.handshake(2)
-    c.send("hello", mc.mc_str("has space") + bytes(16))
-    c.expect_closed()
-
-    c = srv.client()  # login packets out of order
-    c.handshake(2)
-    c.send("login_acknowledged")
-    c.expect_closed()
+    # What throws in a handler of the login, or in a decoder, is what its client is told (Connection.exceptionCaught): a name
+    # that is none, packets out of their order, one that is cut short, an id there is not.
+    def threw(what: str) -> dict:
+        return tr("disconnect.genericReason", "Internal Exception: java.lang.IllegalStateException: " + what)
+    unknown = tr("disconnect.genericReason", "Internal Exception: io.netty.handler.codec.DecoderException: Received unknown packet id 85")
+    for name, body, told in (("hello", mc.mc_str("has space") + bytes(16), threw("Invalid characters in username")),
+                             ("hello", mc.mc_str("Zoë") + bytes(16), threw("Invalid characters in username")),
+                             ("hello", mc.mc_str("Short"), not_decoded("hello")),
+                             ("key", varint(1) + b"\x00" + varint(1) + b"\x00", threw("Unexpected key packet")),
+                             ("login_acknowledged", b"", threw("Unexpected login acknowledgement packet")),
+                             (None, b"\x01\x55", unknown)):
+        c = srv.client()
+        c.handshake(2)
+        c.send(name, body) if name else c.send_raw(body)
+        said = json.loads(c.expect("login_disconnect").str())
+        assert said == told, (name, body, said)
+        c.expect_closed()
 
     c = srv.client()  # client without the vanilla core pack is told why
     c.login("NoPack")
@@ -2034,6 +2049,8 @@ def what_does_not_decode_disconnects(srv: Server):
         ("chat_command", varint(5) + b"list"),
         ("rename_item", mc.mc_str("x" * 32768)),
         ("container_click", varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(PICKUP) + varint(129)),
+        ("container_click", varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(PICKUP) + varint(0) +
+         b"\x01" + varint(99999) + varint(1) + varint(0) + varint(0)),                      # no item has this number
     ]:
         assert told(lambda c: c.send(name, body)) == not_decoded(name), name
     # (0 behind the length: stored, not deflated.)
@@ -2050,8 +2067,9 @@ def what_does_not_decode_disconnects(srv: Server):
 
 @test(gamemode="survival")
 def what_vanilla_passes_over_closes_nothing(srv: Server):
-    """The other side of that: two packets that vanilla skips however they look, those that this server does not read yet,
-    and the longest a client may send of what it does."""
+    """The other side of that: two packets that vanilla skips however they look, a click that throws in its handler -
+    which it logs, and no more (ServerPacketListener.onPacketError) -, those that this server does not read yet, and the
+    longest a client may send of what it does."""
     c = srv.client()
     join(c, "Alice")
     c.send("player_loaded")
@@ -2064,6 +2082,7 @@ def what_vanilla_passes_over_closes_nothing(srv: Server):
         ("command_suggestion", varint(1) + mc.mc_str("/" + "x" * 256)),
         ("command_suggestion", varint(1) + mc.mc_str(wide * 32500)),
         ("command_suggestion", varint(1) + varint(200) + b"/x"),
+        ("container_click", varint(0) + varint(0) + struct.pack(">hb", -999, 0) + varint(SWAP) + varint(0) + b"\x00"),
         ("custom_payload", mc.mc_str("minecraft:register") + bytes(32767)),
         ("edit_book", varint(0) + varint(100) + mc.mc_str(wide * 1024) * 100 + b"\x01" + mc.mc_str(wide * 32)),
         ("seen_advancements", varint(0) + mc.mc_str("minecraft:story/root")),

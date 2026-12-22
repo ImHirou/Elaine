@@ -42,10 +42,29 @@ NO_SUCH_ID = 0x7E
 WIDE = "\u4e16"   # a character of three bytes
 COOKIE = mc.mc_str("minecraft:crumb") + b"\x00"
 BLOCK = mc.pack_block_pos(0, 0, 0)
+PROTOCOL = mc.META["protocol"]
 SURVIVAL = "survival"   # play, as one who has no infinite materials
+
+
+def intention(protocol: int, intent: int) -> bytes:
+    return varint(protocol) + mc.mc_str("localhost") + struct.pack(">H", 25565) + varint(intent)
+
 
 # (what, the state it is sent in, the packet - or an id -, its payload)
 CASES = [
+    ("handshake: an older client", "handshake", "intention", intention(PROTOCOL - 1, 2)),
+    ("handshake: a newer client", "handshake", "intention", intention(PROTOCOL + 1, 2)),
+    ("handshake: a client of 1.16.4", "handshake", "intention", intention(754, 2)),
+    ("handshake: one before that", "handshake", "intention", intention(753, 2)),
+    ("handshake: a transfer", "handshake", "intention", intention(PROTOCOL, 3)),
+    ("handshake: a transfer of an older client", "handshake", "intention", intention(753, 3)),
+    ("login: a name with a space in it", "login", "hello", mc.mc_str("has space") + bytes(16)),
+    ("login: a name with a letter that is not ASCII", "login", "hello", mc.mc_str("Zo\u00eb") + bytes(16)),
+    ("login: a name that is too long", "login", "hello", mc.mc_str("x" * 17) + bytes(16)),
+    ("login: a hello cut short", "login", "hello", mc.mc_str("Short")),
+    ("login: a key", "login", "key", varint(1) + b"\x00" + varint(1) + b"\x00"),
+    ("login: acknowledged too soon", "login", "login_acknowledged", b""),
+    ("login: no such id", "login", NO_SUCH_ID, b""),
     ("login: a cookie", "login", "cookie_response", COOKIE),
     ("login: an answer to a query", "login", "custom_query_answer", varint(0) + b"\x00"),
     ("configuration: a keep-alive", "configuration", "keep_alive", bytes(8)),
@@ -71,6 +90,11 @@ CASES = [
     ("a line cut short", "play", "chat_command", varint(5) + b"list"),
     ("a name too long", "play", "rename_item", mc.mc_str("x" * 32768)),
     ("a name as long as it may be", "play", "rename_item", mc.mc_str(WIDE * 32767)),
+    ("a click with an item there is not", "play", "container_click",
+     varint(0) + varint(0) + struct.pack(">hb", 9, 0) + varint(0) + varint(0) + b"\x01" + varint(99999) + varint(1) +
+     varint(0) + varint(0)),
+    ("a number key pressed beside the slots", "play", "container_click",     # (throws in its handler, which is logged)
+     varint(0) + varint(0) + struct.pack(">hb", -999, 0) + varint(2) + varint(0) + b"\x00"),
     ("a click with 129 slots", "play", "container_click",
      varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(0) + varint(129)),
     ("a beacon's effect there is not", "play", "set_beacon", b"\x01" + varint(999) + b"\x00"),
@@ -107,7 +131,7 @@ def reach(port: int, name: str, state: str, type_line) -> mc.Client:
     c = mc.Client("127.0.0.1", port, timeout=10)
     if state == "configuration":
         c.login(name)
-    else:
+    elif state != "handshake":
         c.handshake(1 if state == "status" else 2)
     return c
 
@@ -157,6 +181,8 @@ def record(port: int, out: str, name: str, console: str, only: list[str]) -> Non
             continue
         c = reach(port, f"{name}{i:02d}", state, type_line)
         data = frame(c, packet, payload)
+        if state == "handshake":
+            c.state = "login"      # (what is said to it is said in the state it asked for)
         if c.state == "play":
             data += c.frame("ping_request", struct.pack(">q", i))
         c.send_raw(data)

@@ -121,7 +121,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     Player& p = players_[pi];
     if (UNLIKELY((has_pos && (std::isnan(m.x) || std::isnan(m.y) || std::isnan(m.z))) ||
                  (has_rot && !(std::isfinite(m.yaw) && std::isfinite(m.pitch))))) {
-        kick(pi, "Invalid move player packet received");
+        kick(pi, text::Text::translatable("multiplayer.disconnect.invalid_player_movement"));
         return;
     }
     const float yaw_before = ents_.yaw[pi], pitch_before = ents_.pitch[pi];

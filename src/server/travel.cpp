@@ -628,7 +628,7 @@ void Game::arrive(Traveller& t) {
         Strays kept;
         routed_.take(t.conn, kept);
         t.session.reset();
-        return turn_away(t, "Internal error");
+        return turn_away(t, "multiplayer.disconnect.generic");
     }
     others_.drop(t.seat);  // a player here, and no row of somebody who is elsewhere
     if (t.arrival.kind == Arrival::kBounce) {

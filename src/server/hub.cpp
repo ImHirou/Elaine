@@ -25,7 +25,11 @@ using net::OutMsg;
 static_assert(kHub == net::kHubOwner);
 
 namespace {
-constexpr std::string_view kElsewhere = "You logged in from another location";
+// Whoever is told to go is told by a key of its client's language file: PlayerList.DUPLICATE_LOGIN_DISCONNECT_MESSAGE,
+// removeAll, canPlayerLogin.
+constexpr std::string_view kElsewhere = "multiplayer.disconnect.duplicate_login";
+constexpr std::string_view kStopped = "multiplayer.disconnect.server_shutdown";
+constexpr std::string_view kFull = "multiplayer.disconnect.server_full";
 }  // namespace
 
 // ---------------------------------------------------------------------------- ops.json
@@ -310,9 +314,11 @@ Hub::Joining* Hub::joining(ConnId conn) {
 
 std::string Hub::player_path(Uuid uuid) const { return info_.player_dir + "/" + text::uuid_string(uuid) + ".bin"; }
 
-void Hub::refuse(ConnId conn, const net::JoinTransport& t, std::string_view reason) {
+void Hub::refuse(ConnId conn, const net::JoinTransport& t, std::string_view key) {
+    base::ByteBuf reason(256);
+    text::Text::translatable(key).encode(reason);
     base::ByteBuf* b = pool_.get(256);
-    proto::write_packet(*b, t.threshold, proto::cb::Disconnect{reason});
+    proto::write_packet(*b, t.threshold, proto::cb::DisconnectComponent{{reason.data, reason.len}});
     if (t.encrypted) {
         crypto::Cfb8 enc = t.enc;
         enc.encrypt(b->data, b->len);
@@ -328,8 +334,8 @@ void Hub::on_join(u32 ri, const InHeader& h, const u8* payload, u32 n) {
     JoinInfo info;
     if (n < sizeof t) return;
     std::memcpy(&t, payload, sizeof t);
-    if (!decode_join(payload + sizeof t, n - sizeof t, info)) return refuse(conn, t, "Internal error");
-    if (stopping_) return refuse(conn, t, "Server closed");
+    if (!decode_join(payload + sizeof t, n - sizeof t, info)) return refuse(conn, t, "multiplayer.disconnect.generic");
+    if (stopping_) return refuse(conn, t, kStopped);
     // A UUID is in the world once. Whoever is still on its way in under this profile is turned
     // away; whoever is here makes way - its game puts it out, which saves it, and what it had is
     // what the newcomer is given (Files answers from memory while a write is out).
@@ -353,7 +359,7 @@ void Hub::on_join(u32 ri, const InHeader& h, const u8* payload, u32 n) {
         break;
     }
     // (Who makes way is not counted: its seat is the newcomer's, as it was when one thread did both.)
-    if (online_count_ - (waits ? 1 : 0) + coming >= s_.max_players) return refuse(conn, t, "The server is full!");
+    if (online_count_ - (waits ? 1 : 0) + coming >= s_.max_players) return refuse(conn, t, kFull);
     Joining& j = joining_.emplace_back();
     j.id = ++join_seq_;
     j.conn = conn;
@@ -419,7 +425,7 @@ bool Hub::route(Joining& j) {
     // way in more than max-players. Should that ever be untrue, it is a full server, not a crash.
     j.seat = seats_.take();
     if (UNLIKELY(j.seat == kNone)) {
-        refuse(j.conn, j.t, "The server is full!");
+        refuse(j.conn, j.t, kFull);
         return false;
     }
     const u32 game = game_of(j);
@@ -807,7 +813,7 @@ void Hub::begin_stop() {
             ++i;
             continue;
         }
-        refuse(j.conn, j.t, "Server closed");
+        refuse(j.conn, j.t, kStopped);
         joining_.erase(joining_.begin() + static_cast<std::ptrdiff_t>(i));
     }
 }

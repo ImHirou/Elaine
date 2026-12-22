@@ -114,10 +114,11 @@ void Game::on_container_click(u32 pi, const sb::ContainerClick& c) {
     bool ok = decodable(c.carried);
     for (u32 i = 0; i < c.changed_count; ++i) ok &= decodable(c.changed[i].stack);
     const bool resync = c.state_id != menu.state_id();  // the client clicked on something older than what it was sent
-    if (ok) ok = menu.click(c.slot, c.button, c.input, menu_ctx(pi));
-    if (!ok) {
+    if (!ok) return kick_malformed(pi, proto::ids::play::sb::kContainerClick);
+    if (!menu.click(c.slot, c.button, c.input, menu_ctx(pi))) {
+        // Vanilla's throws, which it logs and no more (ServerPacketListener.onPacketError). No screen of a client's makes one.
+        LOG_DEBUG("%s: a container click on no slot was passed over", p.name.c_str());
         effects_.clear();
-        kick(pi, "Invalid container click");
         return;
     }
     apply_effects(pi);

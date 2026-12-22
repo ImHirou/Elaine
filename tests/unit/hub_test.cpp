@@ -1473,7 +1473,7 @@ TEST(HubJoins, ASecondLoginWaitsForTheFirstToLeave) {
     ASSERT_GT(got.bytes.size(), sizeof kick);
     std::memcpy(&kick, got.bytes.data(), sizeof kick);
     EXPECT_EQ(kick.conn, one->conn);
-    EXPECT_EQ(std::string(got.bytes.begin() + sizeof kick, got.bytes.end()), "You logged in from another location");
+    EXPECT_EQ(std::string(got.bytes.begin() + sizeof kick, got.bytes.end()), "multiplayer.disconnect.duplicate_login");
     EXPECT_EQ(server.online.load(), 1u);  // (the newcomer is nobody yet)
     // The game puts the first out, and says what is kept of it.
     server.net.post(kGame, {one->conn.slot, one->conn.gen, net::OutKind::SendClose, 0, nullptr});
@@ -1506,7 +1506,7 @@ TEST(HubJoins, OfTwoThatWaitForOneProfileTheLaterStays) {
     third.send(login(kAlice, "alice"));
     std::string said;
     EXPECT_TRUE(second.read_to_the_end(said));  // told why, and hung up on
-    EXPECT_NE(said.find("You logged in from another location"), std::string::npos);
+    EXPECT_NE(said.find("multiplayer.disconnect.duplicate_login"), std::string::npos);
     ASSERT_TRUE(server.next(got));
     EXPECT_EQ(got.kind, MailKind::kKick);  // (the first is asked out again: the game may have it still)
     server.game.send_as(kHub, MailKind::kLeft, Left{one->seat, one->conn});
@@ -1532,7 +1532,7 @@ TEST(HubJoins, AFullServerTurnsANewcomerAway) {
     second.send(login(kBob, "bob"));
     std::string said;
     EXPECT_TRUE(second.read_to_the_end(said));
-    EXPECT_NE(said.find("The server is full!"), std::string::npos);
+    EXPECT_NE(said.find("multiplayer.disconnect.server_full"), std::string::npos);
     EXPECT_EQ(server.online.load(), 1u);
     // The seat is free when its player has left - and is the next one's.
     server.game.send_as(kHub, MailKind::kLeft, Left{one->seat, one->conn});
@@ -1557,7 +1557,7 @@ TEST(HubJoins, AServerThatStopsTurnsEveryoneAway) {
     late.send(login(kAlice, "alice"));
     std::string said;
     EXPECT_TRUE(late.read_to_the_end(said));
-    EXPECT_NE(said.find("Server closed"), std::string::npos);
+    EXPECT_NE(said.find("multiplayer.disconnect.server_shutdown"), std::string::npos);
     server.game.send(kHub, MailKind::kStopped);
     server.game.flush();
     server.thread.join();
