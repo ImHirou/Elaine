@@ -137,11 +137,6 @@ ALWAYS_INLINE FrameStatus frame_split(const u8* p, const u8* end, u32 max_len, s
     return FrameStatus::Ok;
 }
 
-// Turn a compressed-stream frame body into the packet body. Raw bodies are returned in place;
-// deflated ones are inflated into thread-local scratch (valid until the next call on this thread).
-// Returns false on a malformed or oversized frame.
-bool frame_inflate(std::span<const u8> frame, i32 threshold, std::span<const u8>& body, u32 most = kMaxInflated);
-
 // How large the body of a frame is, before anything is inflated: what the frame says of it, and frame_inflate holds it to
 // that. 0: the frame is malformed.
 ALWAYS_INLINE u32 body_size(std::span<const u8> frame, i32 threshold) {
@@ -160,5 +155,10 @@ struct BodyLimit {
     u32 bytes;
     bool read;
 };
+
+// Turn a compressed-stream frame body into the packet body. Raw bodies are returned in place;
+// deflated ones are inflated into thread-local scratch (valid until the next call on this thread).
+// Returns false on a malformed or oversized frame.
+bool frame_inflate(std::span<const u8> frame, i32 threshold, std::span<const u8>& body, u32 most = kMaxInflated);
 
 }  // namespace proto

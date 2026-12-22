@@ -1854,7 +1854,8 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             // send in a while is refused unread - as a stack that is not read is.
             if (rd.ok && rd.remaining() > item::kHeavyPatchBytes && !admit_heavy(p, static_cast<u32>(rd.remaining()))) {
                 LOG_DEBUG("%s sends heavy item stacks too fast, one refused", p.name.c_str());
-                return on_creative_slot(pi, c.slot, {}, true);
+                on_creative_slot(pi, c.slot, {}, true);
+                break;
             }
             const item::Verdict v = rd.ok ? item::read_untrusted(rd, stack) : item::Verdict::kMalformed;
             // Vanilla's decoder throws on such a stack, and on bytes left over behind a good one.
@@ -2022,8 +2023,9 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         default: rd.ok = false;
     }
     // Whatever was not read to its end, and no further, does not decode: vanilla closes the connection over it, and does
-    // nothing of what it says. (Who was put out above had a packet that could be read.)
-    if (UNLIKELY(!rd.done())) kick_malformed(pi, id);
+    // nothing of what it says. (Who was put out above had a packet that could be read. And a creative slot that cannot says
+    // so in its own case, where a stack may be refused that was not read.)
+    if (UNLIKELY(!rd.done()) && id != sbid::kSetCreativeModeSlot) kick_malformed(pi, id);
 }
 
 void Game::kick_malformed(u32 pi, u32 id) {
