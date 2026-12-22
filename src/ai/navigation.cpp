@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ai/navigation.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include "ai/control.hpp"
@@ -62,14 +63,17 @@ void reset_stuck_timeout(Nav& nav) {
 
 // GroundPathNavigation.findSurfacePosition: a target in the air is the ground below it (or, with none, the
 // first block over it), one inside solid blocks the first cell over them.
+//
+// Over the world and under it there is only air, and that is not gone through a cell at a time, as vanilla goes: a target is
+// where a player stands, and that is where its client says - twenty million blocks up, if it says so.
 proto::BlockPos surface_position(const world::Dimension& blocks, proto::BlockPos pos) {
-    const i32 min_y = blocks.min_y(), max_y = min_y + static_cast<i32>(blocks.sections()) * 16 - 1;
     Cells cells(blocks);
+    const i32 min_y = cells.min_y(), max_y = cells.max_y();
     if (world::is_air(cells.block(pos.x, pos.y, pos.z))) {
-        i32 y = pos.y - 1;
+        i32 y = std::min(pos.y - 1, max_y);
         while (y >= min_y && world::is_air(cells.block(pos.x, y, pos.z))) --y;
         if (y >= min_y) return {pos.x, y + 1, pos.z};
-        y = pos.y + 1;
+        y = std::max(pos.y + 1, min_y);
         while (y <= max_y && world::is_air(cells.block(pos.x, y, pos.z))) ++y;
         pos.y = y;
     }

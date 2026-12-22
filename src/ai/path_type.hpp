@@ -33,6 +33,7 @@ class Cells {
 
     const world::Dimension& world() const { return w_; }
     i32 min_y() const { return min_y_; }
+    i32 max_y() const { return min_y_ + static_cast<i32>(sections_) * 16 - 1; }  // inclusive
 
     ALWAYS_INLINE world::BlockState block(i32 x, i32 y, i32 z) {
         const world::Chunk* c = chunk(x >> 4, z >> 4);

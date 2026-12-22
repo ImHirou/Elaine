@@ -332,6 +332,35 @@ TEST(Path, ACellIsTheTypeTheLongWayGives) {
     EXPECT_GT(cells, 100000u);
 }
 
+// WalkNodeEvaluator.getStart, of a mob in the air: it starts from what is below it - from the top of the world down, however
+// high over it the mob is.
+TEST(Path, AMobHighOverTheWorldStartsFromTheGround) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 cx = -2; cx <= 2; ++cx)
+        for (i32 cz = -2; cz <= 2; ++cz) dim.ticking(cx, cz);
+    ai::PathScratch scratch;
+    ai::PathPool pool;
+    const ai::PathAsk ask{16.0f, 1, 256};
+    const proto::BlockPos there[1] = {{7, -60, 0}};
+    const auto from = [&](double y) {
+        const double pos[3] = {0.5, y, 0.5};
+        return ai::find_path(dim, walker_of(entity_type::kCow, pos, false, true, 3), there, ask, scratch, pool);
+    };
+    ai::Path* const near = from(-55.0);
+    ASSERT_NE(near, nullptr);
+    EXPECT_TRUE(near->reached);
+    EXPECT_EQ(near->nodes()[0].y, -60);
+    for (const double y : {319.0, 320.5, 2.0e7}) {
+        ai::Path* const far = from(y);
+        ASSERT_NE(far, nullptr);
+        EXPECT_TRUE(near->same_as(far)) << y;
+        pool.drop(far);
+    }
+    for (u32 round = 0; round < 100; ++round) pool.drop(from(2.0e9));  // (minutes, a cell at a time)
+    pool.drop(near);
+}
+
 // With more than one target the path leads to the one that is reached; with none reached, to where the mob
 // came nearest one. (No vanilla search of several targets is recorded: this is the rule as the jar has it.)
 TEST(Path, SeveralTargets) {

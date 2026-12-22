@@ -573,6 +573,56 @@ TEST(Mind, ANavigationKeepsThePathItHas) {
     EXPECT_TRUE(mind.nav.done());
 }
 
+// ...wherever in the air it is: over the world as under it there is nothing to walk through on the way to what is there. (A
+// player is where its client says, twenty million blocks up if it says so, and whoever is after it asks again whenever it has
+// moved. The heights here are as far as a number goes: a cell at a time that is minutes.)
+TEST(Mind, ATargetBeyondTheWorldIsLookedForInIt) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 cx = -2; cx <= 2; ++cx)
+        for (i32 cz = -2; cz <= 2; ++cz) dim.ticking(cx, cz);
+    dim.set_block(3, 300, 0, blk::kStone);                          // something high up...
+    for (i32 y = -64; y <= -61; ++y) dim.set_block(3, y, 0, kAir);  // ...with nothing under it,
+    for (i32 y = -64; y <= -61; ++y) dim.set_block(0, y, 5, kAir);  // and a column of nothing at all
+    ai::PathScratch scratch;
+    ai::PathPool pool;
+    ai::Mind mind;
+    ai::nav_init(mind.nav, 16.0);
+    ai::Self self{};
+    self.x = 0.5, self.y = -60.0, self.z = 0.5;
+    self.width = 0.9f, self.height = 1.4f, self.max_up_step = 0.6f, self.follow_range = 16.0f;
+    self.on_ground = true, self.max_fall = 3;
+    self.malus = proto::gen::mobs::kMalus[0];
+    self.who.somebody = true, self.who.bottom = self.y;
+    ai::NavEnv env{dim, scratch, pool, 100};
+    const auto looked_for = [&](i32 x, i32 y, i32 z) {
+        ai::Path* path = ai::nav_create_path(mind, self, env, {x, y, z}, 1);
+        const i32 at = path ? path->target.y : INT32_MIN;
+        pool.drop(path);
+        return at;
+    };
+    constexpr i32 kFar = 2'000'000'000;
+    for (u32 round = 0; round < 100; ++round) {
+        // From above, the ground; from below, the first block over it - and out of that, the ground's top again.
+        ASSERT_EQ(looked_for(6, kFar, 0), -60);
+        ASSERT_EQ(looked_for(6, -kFar, 0), -60);
+        // Where the ground is a stone at 300, its top from above; from below that stone too.
+        ASSERT_EQ(looked_for(3, kFar, 0), 301);
+        ASSERT_EQ(looked_for(3, -kFar, 0), 301);
+        // Where there is nothing: the cell over where it stands, or over the world.
+        ASSERT_EQ(looked_for(0, kFar, 5), kFar + 1);
+        ASSERT_EQ(looked_for(0, -kFar, 5), 320);
+    }
+    // As near as makes no difference to how it is looked for: the answers are those of the long way.
+    EXPECT_EQ(looked_for(6, 319, 0), -60);
+    EXPECT_EQ(looked_for(6, 320, 0), -60);
+    EXPECT_EQ(looked_for(6, -65, 0), -60);
+    EXPECT_EQ(looked_for(3, 299, 0), 301);  // (none below it: up, and out of the stone)
+    EXPECT_EQ(looked_for(0, 319, 5), 320);
+    EXPECT_EQ(looked_for(0, 320, 5), 321);
+    EXPECT_EQ(looked_for(0, 100, 5), 320);
+}
+
 // WalkNodeEvaluator.getPathTypeWithinMobBB: a shut door that a hand opens is a way (WALKABLE_DOOR) to a mob whose
 // navigation opens doors (Zombie.setCanBreakDoors: "navigation.setCanOpenDoors(canBreakDoors)") and to no other - and
 // one of iron to nobody.

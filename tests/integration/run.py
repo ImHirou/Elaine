@@ -23813,6 +23813,11 @@ def an_enderman_is_stared_at(srv: Server):
     there = [float(v[:-1]) for v in _entity_tag(a, "@e[type=enderman,limit=1]", "Pos")[1:-1].split(", ")]
     want = tuple(max(-127, min(127, math.floor(v) - math.floor(p))) + 127 for v, p in zip(there, (x + 6, y, z)))
     assert (trails[0][2] >> 16 & 255, trails[0][2] >> 8 & 255, trails[0][2] & 255) == want, (trails, there)
+    # From twenty million blocks up it is on the ground the next moment: down from there that is the first to stand on.
+    run_command(a, f"tp @e[type=enderman] {x + 6} 20000000 {z}")
+    run_command(a, "damage @e[type=enderman,limit=1] 1 minecraft:arrow")
+    there = _entity_tag(a, "@e[type=enderman,limit=1]", "Pos")
+    assert there.split(", ")[1] == "-60.0d", there
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
 

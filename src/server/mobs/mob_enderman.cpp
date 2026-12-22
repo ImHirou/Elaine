@@ -324,6 +324,9 @@ bool Game::enderman_teleport_to(u32 slot, double x, double y, double z) {
     if (!world_.find(bx >> 4, bz >> 4)) return false;  // "level.hasChunkAt(pos)"
     BlockState onto = world::kAir;
     bool found = false;
+    // (Over the world there is only air to go down through, and it is taken in one step: whole numbers off a double that gets
+    // no larger are exact, together as one by one.)
+    if (const i32 over = floor_int(y) - (world_.max_y() + 1); UNLIKELY(over > 0)) y = y - static_cast<double>(over);
     for (i32 by = floor_int(y); by > world_.min_y(); y = y - 1.0) {
         --by;
         onto = world_.block(bx, by, bz);

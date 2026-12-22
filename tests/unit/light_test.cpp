@@ -178,6 +178,21 @@ TEST(Light, FlatWorldIsLitFromTheSurfaceUp) {
     expect_fixed_point(w, -8, 24, -80, -16, "untouched flat world");
 }
 
+// SkyLightSectionStorage.getLightValue: where no light is kept it is that of the first section above that has some - of whoever
+// is far under the world, the world's lowest, which is found without going through all that is between.
+TEST(Light, FarUnderTheWorldItIsAsDarkAsUnderIt) {
+    FlatWorld w;
+    w.settle();
+    for (const i32 y : {-81, -1000, -20'000'000, -2'000'000'000}) {
+        EXPECT_EQ(w.sky(8, y, 8), w.sky(8, -80, 8)) << y;
+        EXPECT_EQ(w.block(8, y, 8), 0u) << y;
+    }
+    u32 lit = 0;
+    for (u32 i = 0; i < 100'000; ++i) lit += w.sky(8, -2'000'000'000, 8);
+    EXPECT_EQ(lit, 0u);
+    EXPECT_EQ(w.sky(8, 2'000'000'000, 8), 15u);
+}
+
 TEST(Light, GlowstoneLightsUpAndGoesDarkAgain) {
     FlatWorld w(1);
     ASSERT_TRUE(w.dim.set_block(8, -55, 8, S(blk::kGlowstone)));
