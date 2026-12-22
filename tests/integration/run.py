@@ -16790,7 +16790,7 @@ def what_one_client_has_others_told(srv: Server):
     make_op(srv, a, "Alice")
     change_mode(a, "gamemode survival")     # (a creative hand takes a block with its first packet)
     at = (10, -61, 10)
-    begin, leave = (("player_action", varint(action) + mc.pack_block_pos(*at) + b"\x01" + varint(1)) for action in (0, 1))
+    begin, leave = (("player_action", varint(action) + mc.pack_block_pos(*at) + b"\x01" + varint(1)) for action in (START_DESTROY, ABORT_DESTROY))
 
     def cracks() -> list:
         return [(pos, stage) for who, pos, stage in b.crack_log if who == alice]
@@ -21125,6 +21125,61 @@ def what_waits_for_a_gateways_exit_has_no_tick(srv: Server):
     # (It is still where it comes out, and falls the ten blocks to the ground: its owner is where it was a tick before that.)
     x, y, z = brought[0]["pos"]
     assert (x, z) == (600.5, 600.5) and -60.0 < y < -59.0 and brought[0]["relative"] == 8 + 16, brought
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false")
+def who_waits_for_a_gateway_and_is_sent_elsewhere_stays_there(srv: Server):
+    """In vanilla a gateway has put whoever it takes at its exit within the same tick, and what moves them later moves them from
+    there. Here the exit may have to be made first (Game::arrive_here) - in a world of terrain that is a hundred and twenty-one
+    chunks -, and then the portal is late, but not the last word: who is sent elsewhere by a command meanwhile stays where that
+    has put it, and who dies and comes back begins where it comes back (Game::forget_exit). A cow in a second gateway that leads
+    beside the first one's exit says when that is there."""
+    a = srv.client()
+    j = join(a, "Alice")
+    a.send("player_loaded")
+    collect(a)                  # (water runs in such a world: settle() would mind)
+    make_op(srv, a, "Alice")
+    x, _, z = (math.floor(v) + 0.5 for v in j["teleport"]["pos"])
+    run_command(a, f"tp {x} 200 {z}")
+    run_command(a, f"fill {x - 2.5:.0f} 199 {z - 2.5:.0f} {x + 5.5:.0f} 199 {z + 4.5:.0f} stone")
+
+    def where(who: str) -> str | None:
+        """Where along x that is; None: in no level any more - it went with the chunks about the exit, which nobody holds."""
+        (said,) = run_command(a, f"data get entity {who} Pos[0]")["said"]
+        return shown(said["with"][-1]) if said.get("translate") == "commands.data.entity.query" else None
+
+    def goes_in(far: int) -> str:
+        """She steps into a gateway that leads there, and a cow is in the other one."""
+        for dz, to in ((0, far), (3, far + 1)):
+            run_command(a, f"setblock {x + 3.5:.0f} 200 {z + dz - 0.5:.0f} "
+                           f"minecraft:end_gateway{{Age:300L,exit_portal:[I;{to},200,{far}],ExactTeleport:1b}}")
+        run_command(a, f'summon cow {x + 4} 200 {z + 3} {{NoAI:1b,Tags:["c{far}"]}}', ticks=1)
+        run_command(a, f"tp {x + 4} 200 {z}", ticks=2)
+        return f"@e[tag=c{far},limit=1,distance=0..]"
+
+    def exit_is_there(cow: str) -> None:
+        for _ in range(600):
+            if where(cow) != f"{x + 4!r}d":
+                return
+            collect(a, ticks=10)
+        raise AssertionError("the exit was never made")
+
+    cow = goes_in(3000)
+    run_command(a, f"tp {x} 200 {z}")
+    assert where(cow) == f"{x + 4!r}d", "the exit was there at once: this says nothing"
+    exit_is_there(cow)
+    collect(a, ticks=10)
+    assert where("@s") == f"{x!r}d", "the portal has pulled her to its exit"
+
+    cow = goes_in(6000)
+    run_command(a, "kill @s", ticks=24)
+    # (Not come_back(): in such a world other things are told beside what it knows of.)
+    a.send("client_command", varint(0))         # PERFORM_RESPAWN
+    home = by_portal(a)["teleport"]["pos"]
+    a.send("player_loaded")
+    exit_is_there(cow)
+    collect(a, ticks=10)
+    assert where("@s") == f"{home[0]!r}d", "the portal has taken who came back to the exit"
 
 
 @test()
@@ -31490,6 +31545,26 @@ def an_endermite_lives_two_minutes(srv: Server):
 
 
 @test()
+def what_burns_melts_the_snow_it_is_in(srv: Server):
+    """PowderSnowBlock.entityInside: what is on fire in powder snow melts it ("level.destroyBlock(pos, false)": nothing of it is
+    left), and the carpet that lay on it drops. Forty at a time: each of those carpets is an entity that is made in the middle of
+    somebody's tick, which goes on all the same - with what it was, wherever the server keeps that by now (under ASan)."""
+    a = wet_start(srv)
+    cells = [(x, z) for x in range(10) for z in range(14, 18)]
+    run_command(a, "fill 0 -60 14 9 -60 17 powder_snow")
+    run_command(a, "fill 0 -59 14 9 -59 17 white_carpet")
+    a.send_together(*(("chat_command", mc.mc_str(f"summon cow {x}.5 -60 {z}.5 {{NoAI:1b,Fire:200s}}")) for x, z in cells))
+    settle(a)
+    assert len(of_type(a, "kCow")) == 40
+    seen = step_game(a, 2)
+    gone = {at for at, state in seen.items() if state == AIR}
+    assert {(x, y, z) for x, z in cells for y in (-60, -59)} <= gone, seen
+    dropped = [e.data[D_ITEM][1][:2] for e in of_type(a, "kItem").values()]
+    assert {kind for kind, _ in dropped} == {I["kWhiteCarpet"]} and sum(n for _, n in dropped) == 40, dropped
+    assert len(of_type(a, "kCow")) == 40, "they are hurt by their fire, and live"
+
+
+@test()
 def an_endermite_climbs_out_of_powder_snow(srv: Server):
     """What walks on powder snow jumps in it until it is on top (ClimbOnTopOfPowderSnowGoal) - and not with a block
     over its head that it would knock against."""
@@ -32431,11 +32506,11 @@ OWN_KEYS = {
     # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; AbstractHorse's and Horse's; Allay's; AbstractPiglin's and
     # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
-    "villager": {"VillagerData": '{level: 2, profession: "minecraft:mason", type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
+    "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
                  "Offers": "{Recipes: []}", "Inventory": "[]",
                  "FoodLevel": "3b", "Gossips": "[]", "Xp": "9", "LastRestock": "12L", "LastGossipDecay": "13L", "RestocksToday": "2",
                  "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
-    "zombie_villager": {"VillagerData": '{level: 1, profession: "minecraft:mason", type: "minecraft:plains"}',
+    "zombie_villager": {"VillagerData": '{profession: "minecraft:mason", level: 1, type: "minecraft:plains"}',
                         "VillagerDataFinalized": "1b", "Offers": "{Recipes: []}",
                         "Gossips": "[]", "ConversionTime": "3000", "Xp": "9", "IsBaby": "1b", "CanBreakDoors": "1b", "InWaterTime": "7",
                         "DrownedConversionTime": "6000"},
@@ -33137,20 +33212,27 @@ def a_camel_crosses_to_another_clock():
         for last in (100 - above, above - 60, 20000 - above, above - 20000):
             _mob(a, "kCamel", f"summon camel {x + 4} {y} {z} {{NoAI:1b,LastPoseTick:{last}L}}")
         _mob(a, "kEnderman", f"summon enderman {x + 4} {y} {z} {{NoAI:1b,anger_end_time:{above + 300}L}}")
+        # ...and a villager, whose times nobody reads yet: they are kept as its tag said them, and moved all the same. (Nought is
+        # never, on any clock.)
+        _mob(a, "kVillager", f"summon villager {x + 4} {y} {z} {{NoAI:1b,LastRestock:{above - 400}L,LastGossipDecay:0L,Xp:7,"
+                             f'Brain:{{memories:{{"minecraft:last_slept":{{value:{above - 600}L}}}}}}}}')
+        kept = ("LastRestock", "LastGossipDecay", 'Brain.memories."minecraft:last_slept".value', "Xp")
 
         def go(to: str) -> tuple:
-            """Everybody goes there, Alice behind them: how the camels are shown to her, and when the enderman's anger ends."""
+            """Everybody goes there, Alice behind them: how the camels are shown to her, when the enderman's anger ends, and what
+            the villager keeps."""
             reaches(a, f"execute in minecraft:{to} run tp @e[type=!player] 12.5 70 8.5")
             cross_over(a, f"execute in minecraft:{to} run tp @s 8.5 70 8.5")
-            pass_ticks((a,), lambda _: len(of_type(a, "kCamel")) == 4 and len(of_type(a, "kEnderman")) == 1)
-            (said,) = reaches(a, "data get entity @e[type=enderman,limit=1] anger_end_time")
-            return sorted(_posed(e) for e in of_type(a, "kCamel").values()), shown(said["with"][-1])
+            pass_ticks((a,), lambda _: len(of_type(a, "kCamel")) == 4 and all(len(of_type(a, k)) == 1 for k in ("kEnderman", "kVillager")))
+            tag = lambda kind, path: shown(reaches(a, f"data get entity @e[type={kind},limit=1] {path}")[0]["with"][-1])     # noqa: E731
+            return (sorted(_posed(e) for e in of_type(a, "kCamel").values()), tag("enderman", "anger_end_time"),
+                    [tag("villager", path) for path in kept])
 
         assert go("the_nether") == (sorted([(SITTING, 100 - below), (STANDING, below - 60), (SITTING, -1), (STANDING, 0)]),
-                                    f"{below + 300}L")
+                                    f"{below + 300}L", [f"{below - 400}L", "0L", f"{below - 600}L", "7"])
         # ...and home again: as it was - but for the two whose pose began with the nether.
         assert go("overworld") == (sorted([(SITTING, 100 - above), (STANDING, above - 60), (SITTING, below - above - 1), (STANDING, 0)]),
-                                   f"{above + 300}L")
+                                   f"{above + 300}L", [f"{above - 400}L", "0L", f"{above - 600}L", "7"])
     finally:
         if srv is not None:
             srv.stop()
