@@ -24241,14 +24241,18 @@ def _place(a: Client, e, key: str) -> tuple | None:
 
 
 SAFE = f"{NO_SPEED},OnGround:1b,IsImmuneToZombification:1b"     # a hoglin that stands, and stays one outside the nether
+# The ticks after which a hoglin knows who of its kind and of piglins is about: HOGLIN_SPECIFIC_SENSOR counts them in the list
+# that NEAREST_LIVING_ENTITIES makes; each has its turn every twenty ticks, the first drawn (Sensor.randomlyDelayStart:
+# nextInt(20)). Of the 400 pairs of first turns it has read a list by the 38th tick in all, by the 25th in 309.
+SETTLED = 40
 
 
 @test()
 def a_hoglin_fights(srv: Server):
     """A hoglin thinks with a Brain (HoglinAi): idle until its sensors show it a player it may attack
     (findNearestValidAttackTarget), then its FIGHT activity: angry, heard, its arms up; it comes and hits (Hoglin.doHurtTarget:
-    three points and a draw of nought to five more, the animation of event 4, a sound), every forty ticks. It lets
-    be who may not be attacked any more. One that is becoming a zoglin shies where another is angry."""
+    three points and a draw of nought to five more, the animation of event 4, a sound), and again when it has cooled down for
+    forty ticks. It lets be who may not be attacked any more. One that is becoming a zoglin shies where another is angry."""
     a = brain_start(srv)
     x, y, z = SPAWN
     S = mc.SOUND
@@ -24282,11 +24286,17 @@ def a_hoglin_fights(srv: Server):
     assert any(sound[0] == S["kEntityHoglinAngry"] for sound in a.sounds), a.sounds
     assert hoglin.data[mc.MOB_DATA["kMobFlags"]][1] & 4, hoglin.data
     had = a.health
-    assert _until(a, lambda: a.health < had, 160) is not None, (hoglin.pos, _brain(a, hoglin))
+    # (In some thirty ticks. One that strolls to within two blocks of her as it takes to her goes on at a stroll, though: a new
+    # path, and with it a new speed, is asked for only where the target is over two blocks from the last - MoveToTargetSink.tick -
+    # or when that walk is given up, after 250 ticks at the most. In one of 850 simulated runs that took over 160.)
+    assert _until(a, lambda: a.health < had, 300) is not None, (hoglin.pos, _brain(a, hoglin))
     assert 3.0 <= had - a.health <= 8.0, (had, a.health)        # (ATTACK_DAMAGE 6: "6 / 2 + nextInt(6)")
     assert any(name == "entity_event" and eid == hoglin.id and what == 4 for name, eid, what in a.entity_log[mark:])
     assert any(sound[0] == S["kEntityHoglinAttack"] for sound in a.sounds), a.sounds
     assert _memories(a, hoglin)["attack_cooling_down"] == "true (ttl)", _memories(a, hoglin)
+    # MeleeAttack.create(40): what has forty ticks to live is there for forty, and gone as the next begins.
+    had = a.health
+    assert _until(a, lambda: a.health < had, 60) == 41, _brain(a, hoglin)
     # She has everything again: it lets her be, and its arms come down.
     change_mode(a, "gamemode creative")
     assert _until(a, lambda: "fight" not in _brain(a, hoglin)["activities"], 10) is not None
@@ -24339,11 +24349,16 @@ def warped_fungus_repels_a_hoglin(srv: Server):
     _use_on(a, shy, I["kCrimsonFungus"])
     assert [e for e in a.entity_log[mark:] if e[0] == "entity_event" and e[2] == 18] == [("entity_event", shy.id, 18)], a.entity_log[mark:]
     assert kept() == ["600", "1b"], kept()
-    # The fungus gone: it is after her when it is passive no more (its sensor's turn, twenty ticks at the most, and 200).
+    # With its next thought it is passive again. The fungus gone (which its sensor knows within twenty ticks), it is so for the two
+    # hundred ticks that has to live, and with the one behind them it is after her.
     change_mode(a, "gamemode survival")
+    step_game(a, 1)
     run_command(a, fungus + "air")
-    assert _until(a, lambda: "fight" in _brain(a, shy)["activities"], 235) is not None, _brain(a, shy)
+    step_game(a, 200)
+    assert _memories(a, shy)["pacified"] == "true (ttl)" and _brain(a, shy)["activities"] == ["core", "idle"], _brain(a, shy)
+    step_game(a, 1)
     assert _memories(a, shy)["pacified"] == "-" and _memories(a, shy)["attack_target"] == "Alice", _memories(a, shy)
+    assert _brain(a, shy)["activities"] == ["core", "fight"], _brain(a, shy)
     # ...and there again: it lets her be in the middle of it.
     run_command(a, fungus + "warped_fungus")
     assert _until(a, lambda: "fight" not in _brain(a, shy)["activities"], 25) is not None, _brain(a, shy)
@@ -24352,9 +24367,16 @@ def warped_fungus_repels_a_hoglin(srv: Server):
     run_command(a, "kill @e[type=hoglin]")
     step_game(a, 22)
 
-    # One that may walk goes from it - two blocks off at first - at its whole speed (a fifth of a block a tick: a stroll,
-    # at 0.4 of it, takes it no four blocks in this time).
-    walker = _mob(a, "kHoglin", f"summon hoglin {fx + 2.5} {y} {z} {{OnGround:1b,IsImmuneToZombification:1b}}")
+    # One that may walk goes from it. It stands at first, two blocks off, for as long as a stroll may last that it chose before its
+    # sensor first looked (19 ticks and 250: it might go on with that one - see a_hoglin_fights). From then on it wants to be
+    # somewhere on its side of the fungus; and given its speed it goes there at the whole of that, a fifth of a block a
+    # tick, until it is eight blocks from it. (The farthest it got in this time was never under 8.0 blocks in 14000 simulated runs,
+    # and never over 5.7 without this rule, strolling at 0.4 of its speed.)
+    walker = _mob(a, "kHoglin", f'summon hoglin {fx + 2.5} {y} {z} {{{SAFE},Tags:["walker"]}}')
+    step_game(a, 272)
+    assert _until(a, lambda: _place(a, walker, "walk_target") is not None, 3) is not None, _memories(a, walker)
+    assert _place(a, walker, "walk_target")[0] + 0.5 - walker.pos[0] > -1.0, (walker.pos, _memories(a, walker))
+    run_command(a, "attribute @e[tag=walker,limit=1] minecraft:movement_speed base reset")
     away = 0.0
     for _ in range(12):
         step_game(a, 10)
@@ -24419,28 +24441,42 @@ def hoglins_are_bred(srv: Server):
 
 @test()
 def a_young_hoglin_flees(srv: Server):
-    """A young hoglin that is hurt does not hit back: it flees from who did it (HoglinAi.wasHurtBy: its AVOID activity, heard),
-    five to twenty seconds. It hits for half a point and leaves three points of experience where a grown one leaves five
-    (Hoglin.ageBoundaryReached; shouldDropExperience: a young one too) - and is a grown one when it has grown up. One
-    in five that nobody says the age of is made young."""
+    """A young hoglin hits for half a point, and sooner again than a grown one (MeleeAttack.create(15)). Hurt, it does not hit back:
+    it lets be whom it was after and flees from who did it (HoglinAi.wasHurtBy: its AVOID activity, heard), five to twenty
+    seconds. It leaves three points of experience where a grown one leaves five (Hoglin.ageBoundaryReached;
+    shouldDropExperience: a young one too) - and is a grown one when it has grown up. One in five that nobody says the
+    age of is made young."""
     a = brain_start(srv)
     x, y, z = SPAWN
     said = lambda line: run_command(a, line)["said"][0]["translate"]
+    change_mode(a, "gamemode survival")
     young = _mob(a, "kHoglin", f'summon hoglin {x + 3} {y} {z} {{OnGround:1b,IsImmuneToZombification:1b,Age:-24000,Tags:["young"]}}')
     assert young.data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), young.data
     assert _entity_tag(a, "@e[tag=young,limit=1]", 'attributes[{id:"minecraft:attack_damage"}].base') == "0.5d"
-    step_game(a, 5)
+    had = a.health
+    assert _until(a, lambda: a.health < had, 300) is not None, (young.pos, _brain(a, young))        # (300: see a_hoglin_fights)
+    assert had - a.health == 0.5, (had, a.health)
+    had = a.health
+    assert _until(a, lambda: a.health < had, 40) == 16, _brain(a, young)
+    # It is after her, and she may be attacked: what lets her be is the blow.
+    assert _brain(a, young)["activities"] == ["core", "fight"] and _memories(a, young)["attack_target"] == "Alice", _brain(a, young)
     del a.sounds[:]
     assert said("damage @e[tag=young,limit=1] 1 minecraft:player_attack by Alice") == "commands.damage.success"
     step_game(a, 1)
     assert _brain(a, young)["activities"] == ["core", "avoid"] and _memories(a, young)["avoid_target"] == "Alice (ttl)", _brain(a, young)
-    assert _memories(a, young)["attack_target"] == "-"
+    assert _memories(a, young)["attack_target"] == "-", _memories(a, young)
     assert any(sound[0] == mc.SOUND["kEntityHoglinRetreat"] for sound in a.sounds), a.sounds
+    # It runs at 1.3 of its speed, a third of a block a tick, to one place away from her after another. (The farthest it got in this
+    # time was never under 11.7 blocks in 36000 simulated runs, and never over 5.0 with no more than its strolls. It would stroll
+    # where it finds no place to flee to: once in a hundred million times - SetWalkTargetAwayFrom looks ten times, among
+    # ten places each, of which none will do 16 times in 100.)
     far = 0.0
     for _ in range(9):          # (the shortest it flees for: a hundred ticks)
         step_game(a, 10)
         far = max(far, _flat_distance(young, x, z))
     assert far > 9.0, (far, _memories(a, young))
+    change_mode(a, "gamemode creative")
+    run_command(a, f"tp @e[tag=young,limit=1] {x + 3} {y} {z}")         # (where she sees what it leaves)
 
     def left_by(tag: str) -> set:
         """What the experience is worth that a kill of Alice's leaves: ExperienceOrb.getExperienceValue cuts three
@@ -24478,7 +24514,7 @@ def hoglins_fight_together(srv: Server):
     two = _mob(a, "kHoglin", f'summon hoglin {x + 6} {y} {z + 3} {{{SAFE},Tags:["two"]}}')
     young = _mob(a, "kHoglin", f'summon hoglin {x + 6} {y} {z - 3} {{{SAFE},Age:-24000,Tags:["young"]}}')
     _mob(a, "kCow", f'summon cow {x + 7.5} {y} {z} {{NoAI:1b,Tags:["cow"]}}')
-    step_game(a, 25)
+    step_game(a, SETTLED)
     assert _memories(a, one)["visible_adult_hoglin_count"] == "1", _memories(a, one)
     after = lambda: [_memories(a, e)["attack_target"] for e in (one, two, young)]
     assert after() == ["-"] * 3 and _entity_tag(a, "@e[tag=cow,limit=1]", "Health") == "10.0f"
@@ -24503,8 +24539,10 @@ def a_hoglin_minds_the_piglins(srv: Server):
     it does not flee."""
     a = brain_start(srv)
     x, y, z = SPAWN[0] + 6, SPAWN[1], SPAWN[2]
-    # Four about a piglin, five blocks off, that stand: whatever each first wanted, after three hundred ticks (a walk is
-    # given up within 250: MoveToTargetSink) it wants to be somewhere on its side of the piglin.
+    # Four about a piglin, five blocks off, that stand: whatever each first wanted, after three hundred ticks (it knows of the
+    # piglin by the 38th, and a walk is given up within 250: MoveToTargetSink) it wants to be somewhere on its side of the
+    # piglin. (It would not once in a hundred million times: see a_young_hoglin_flees. Without this rule all four do once in
+    # sixty simulated runs.)
     run_command(a, f"summon piglin {x} {y} {z} {{NoAI:1b}}")
     sides = [(1, 0), (-1, 0), (0, 1), (0, -1)]
     about = [_mob(a, "kHoglin", f"summon hoglin {x + 5 * dx} {y} {z + 5 * dz} {{{SAFE}}}") for dx, dz in sides]
@@ -24518,10 +24556,12 @@ def a_hoglin_minds_the_piglins(srv: Server):
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
 
-    # One piglin: hurt by it, it hits it, and goes on.
+    # One piglin: hurt by it, it hits it, and goes on. (The blow throws it 0.6 of a block back, and it cannot come again: near enough
+    # to reach it from there - half its width, 0.83 and half the piglin's are 1.83.)
     hoglin = _mob(a, "kHoglin", f'summon hoglin {x} {y} {z} {{{SAFE},Tags:["h"]}}')
-    _mob(a, "kPiglin", f'summon piglin {x + 1.3} {y} {z} {{NoAI:1b,Health:1000f,attributes:[{{id:"minecraft:max_health",base:1000d}}],Tags:["p"]}}')
-    step_game(a, 25)
+    _mob(a, "kPiglin", f'summon piglin {x + 1.1} {y} {z} {{NoAI:1b,Health:1000f,attributes:[{{id:"minecraft:max_health",base:1000d}}],Tags:["p"]}}')
+    step_game(a, SETTLED)
+    assert _memories(a, hoglin)["visible_adult_piglin_count"] == "1", _memories(a, hoglin)       # (one is not more than none and itself)
     health = lambda: _entity_tag(a, "@e[tag=p,limit=1]", "Health")
     before = health()
     assert run_command(a, "damage @e[tag=h,limit=1] 1 minecraft:mob_attack by @e[tag=p,limit=1]")["said"][0]["translate"] == \
@@ -24530,7 +24570,7 @@ def a_hoglin_minds_the_piglins(srv: Server):
     step_game(a, 1)
     memory = _memories(a, hoglin)
     assert memory["attack_target"].endswith(" (ttl)") and memory["avoid_target"] == "-", memory
-    # A second: with its next blow - forty ticks after the last - it flees from the one it hit.
+    # A second: with its next blow - forty ticks behind this one, when it knows of it - it flees from the one it hit.
     run_command(a, f"summon piglin {x} {y} {z + 3} {{NoAI:1b}}")
     del a.sounds[:]
     assert _until(a, lambda: _memories(a, hoglin)["avoid_target"] != "-", 100) is not None, _brain(a, hoglin)
@@ -24631,6 +24671,8 @@ def brains_are_kept():
         for tag, more in (("safe", "IsImmuneToZombification:1b,CannotBeHunted:1b"), ("counts", "TimeInOverworld:123")):
             # (One that does not think counts nothing.)
             run_command(a, f'summon hoglin {x + (4 if tag == "safe" else 8)} {y} {z + 20} {{NoAI:1b,PersistenceRequired:1b,{more},Tags:["{tag}"]}}')
+        # (...and one that has nothing but its count to be kept for: no name, no tag, no flag. It thinks, so that goes on.)
+        run_command(a, f"summon hoglin {x + 12} {y} {z + 20} {{TimeInOverworld:-1000000}}")
         assert _until(a, lambda: _armadillo_state(shy) == 2, 60) is not None, shy.data
         assert _entity_tag(a, "@e[tag=shy,limit=1]", "state") == '"scared"'
         assert srv.stop() == 0, srv.read_log()
@@ -24655,6 +24697,8 @@ def brains_are_kept():
         HOGLIN = ("IsImmuneToZombification", "TimeInOverworld", "CannotBeHunted")
         assert [_entity_tag(c, "@e[tag=safe,limit=1]", key) for key in HOGLIN] == ["1b", "0", "1b"]
         assert [_entity_tag(c, "@e[tag=counts,limit=1]", key) for key in HOGLIN] == ["0b", "123", "0b"]
+        count = int(_entity_tag(c, "@e[type=hoglin,tag=!safe,tag=!counts,limit=1]", "TimeInOverworld"))
+        assert -1000000 < count < -900000, count
         (safe,) = [e for e in of_type(c, "kHoglin").values() if mc.HOGLIN_DATA["kImmuneToZombification"] in e.data]
         assert safe.data[mc.HOGLIN_DATA["kImmuneToZombification"]] == (mc.SERIALIZER["kBoolean"], True), safe.data
         assert srv.stop() == 0, srv.read_log()

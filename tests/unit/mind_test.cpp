@@ -278,8 +278,8 @@ TEST(Mind, APlaceToGoIsTheBestOfTenTries) {
     EXPECT_EQ(out[1], -60.0);
     EXPECT_EQ(out[2], -1.5);
 
-    // A place inside solid blocks: DefaultRandomPos takes it as it is (in the dirt: its floor is dirt), and
-    // LandRandomPos the first cell over the blocks.
+    // A place inside solid blocks: DefaultRandomPos refuses it (a cell of dirt is BLOCKED, which costs -1:
+    // GoalUtils.hasMalus), and LandRandomPos takes the first cell over the blocks.
     Draws under;
     under.ints = {13, 5, 8};  // (3, -2, -2): two below the feet, in the dirt
     const ai::PosAsk ask2{dim, self, mind.nav, under.random(), grass_is_best, &dim};
@@ -349,8 +349,7 @@ TEST(Mind, ALandPlaceAwayIsMovedUpOutOfTheGround) {
     Draws same;
     same.ints = two_below;
     const ai::PosAsk ask2{dim, self, mind.nav, same.random(), grass_is_best, &dim};
-    ASSERT_TRUE(ai::default_random_pos_away(ask2, 16, 7, cat, out));
-    EXPECT_EQ(out[1], -62.0) << "DefaultRandomPos leaves it where it was drawn";
+    EXPECT_FALSE(ai::default_random_pos_away(ask2, 16, 7, cat, out)) << "DefaultRandomPos moves nothing up, and refuses dirt";
 
     // Right in it: the way is drawn before the ten tries, x and then z - 0.0 and 0.5 are straight west.
     struct Doubles {
