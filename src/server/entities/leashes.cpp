@@ -4,14 +4,17 @@
 // what is here, are docs/conventions/leashes.md; the pull itself is phys/leash.hpp's; who can be led is generated
 // (tools/mcgen/gen_leashes.py).
 //
-//   lead_to, let_go      Leashable.setLeashedTo; dropLeash and removeLeash. Beside them only a tag that is read
-//                        (save/entity_tags.cpp), a mob that becomes another and one that is gone write Store::leads
-//   tick_leash           Leashable.tickLeash, of who has a lead: from Entity.baseTick, behind all else of it (tick_living,
-//   tick_boat) tick_still_leads     ...of who has one and no tick of its own here (a bee, a squid, a horse): it is not pulled
-//   leash_interact       a hand on an entity; knot_interact: on a knot; bind_led: on a fence
-//   shear_leads          Entity.shearOffAllLeashConnections; drop_all_leads: dropAllLeashConnections
-//   make_knot, knot_at, tick_knots, hurt_knot, take_knot    the knot
-//   holder_*             a player who holds leads leaves the level: vanilla's lead has hold of the object
+//   lead_to, let_go   Leashable.setLeashedTo; dropLeash and removeLeash. Beside them only a tag that is read
+//                     (save/entity_tags.cpp), a mob that becomes another and one that is gone write Store::leads
+//   tick_leash        Leashable.tickLeash, of who has a lead: from Entity.baseTick, behind all else of it
+//   tick_still_leads  ...of who has one and no tick of its own here (a bee, a squid): it is not pulled
+//   leash_interact    a hand on an entity
+//   knot_interact     ...on a knot
+//   bind_led          ...on a fence
+//   shear_leads       Entity.shearOffAllLeashConnections
+//   drop_all_leads    dropAllLeashConnections
+//   make_knot, knot_at, tick_knot, hurt_knot, take_knot
+//   holder_*          a player who holds leads leaves the level: vanilla's lead has hold of the object
 //
 // What is NOT here:
 //   * HappyGhast.notifyLeashHolder and its onElasticLeashPull: it has no mind here; what four leads hold (a camel, a sniffer: by
@@ -538,25 +541,27 @@ u32 Game::make_knot(BlockPos pos) {
     const u32 slot = ents_.slot[tracker_.spawn(entity_type::kLeashKnot, false, uuid, at[0], at[1], at[2], 0.0f, 0, moved)];
     enter_still_grid(slot, at[0], at[2], entity_type::kInfo[entity_type::kLeashKnot].width);
     const u32 row = ents_.by_slot(slot);
-    knots_.push_back({ents_.handle(row), next_pass() + leash::kKnotLooks - 1});
+    // Its place in the pass over the entities is behind whoever was there before it. (Not by start_ticking: nothing moves it, and
+    // the Mover it has is the grid's already.)
+    movers_[slot].born = next_pass();
+    movers_[slot].order = static_cast<u32>(tick_order_.size());
+    tick_order_.push_back(slot | kAsleep | kAsleepKnot);
     return row;
 }
 
-// BlockAttachedEntity.tick: every hundred and first tick it looks whether its fence is there. (checkBelowWorld: none is ever
-// below it. Where its chunk does not tick it looks later than it would.)
-void Game::tick_knots() {
-    while (!knots_.empty() && knots_.front().due <= entity_tick_) {
-        const KnotCheck check = knots_.front();
-        knots_.pop_front();
-        const u32 row = ents_.resolve(check.who);
-        if (row == kNone) continue;
-        const BlockPos at = block_at(ents_.x[row], ents_.y[row], ents_.z[row]);
-        if (ticks_where_it_is(row) && !is_fence(world_.block(at.x, at.y, at.z))) {
-            take_knot(row, false, kNone);
-            continue;
-        }
-        knots_.push_back({check.who, entity_tick_ + leash::kKnotLooks});
+// BlockAttachedEntity.tick: "if (ticksSinceLastCheck++ >= 100)" - in every hundred and first of its ticks it looks whether its
+// fence is there. (checkBelowWorld: none is ever below it.) In its turn among the entities: whoever is older - as a rule all that
+// it holds, for it was made for one of them - has had its own by then, and is off its lead a tick after the knot is gone; who is
+// younger, in the same.
+void Game::tick_knot(u32 slot) {
+    const u32 row = ents_.by_slot(slot);
+    if (!ticks_where_it_is(row)) {
+        ++movers_[slot].born;  // (it is no older for it: Game::passed_by)
+        return;
     }
+    if (LIKELY((entity_tick_ - movers_[slot].born + 1) % leash::kKnotLooks != 0)) return;
+    const BlockPos at = block_at(ents_.x[row], ents_.y[row], ents_.z[row]);
+    if (!is_fence(world_.block(at.x, at.y, at.z))) take_knot(row, false, kNone);
 }
 
 // BlockAttachedEntity.hurtServer, whatever the damage - and skipAttackInteraction, a player's hand. False: it takes nothing.

@@ -686,8 +686,8 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
         arrow_grid_.for_each(item_cell_of(box.min[0] - 0.25), item_cell_of(box.min[2] - 0.25), item_cell_of(box.max[0] + 0.25),
                              item_cell_of(box.max[2] + 0.25), [&](u32 slot) { take(ents_.by_slot(slot)); });
     }
-    if (UNLIKELY(!hung_.empty() ||
-                 !knots_.empty())) {  // (of what nothing moves, what hangs, a lead's knot too: it is taken down)
+    // (Of what nothing moves, what hangs, and a lead's knot too: it is taken down.)
+    if (UNLIKELY(!hung_.empty() || type_count(proto::gen::entity_type::kLeashKnot) != 0)) {
         const double wide = static_cast<double>(still_half_width_);
         still_grid_.for_each(push_cell_of(box.min[0] - wide), push_cell_of(box.min[2] - wide), push_cell_of(box.max[0] + wide),
                              push_cell_of(box.max[2] + wide), [&](u32 slot) {

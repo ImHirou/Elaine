@@ -258,120 +258,231 @@ TEST(Leash, ABlazeWalksHome) {
 }
 
 // A mob on a lead looks for its way in every tick, and a search that would find what the last one found is not made
-// (ai::nav_move_to_again). Two of one mob, in a pen with its holder outside it: one makes every search, and is what vanilla has;
-// whatever changes about them - a block of the pen, one far off, the place they are in, where they are to go, how far they may
-// fall -, the other's navigation is the same, field for field, after every tick.
-TEST(Leash, AWayIsLookedForOnceAndTheSame) {
-    world::FlatGenerator gen(-64, 24, world::FlatGenerator::default_layers(), 39);
-    world::Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
-    for (i32 cx = -3; cx <= 3; ++cx)
-        for (i32 cz = -3; cz <= 3; ++cz) dim.ticking(cx, cz);
-    constexpr i32 kY = -60, kLow = 10, kHigh = 20;  // (over the edge of a chunk, on either axis)
-    const world::BlockState stone = state_of("minecraft:stone");
-    const auto wall = [&](i32 x, i32 z, world::BlockState s) { dim.set_block(x, kY, z, s), dim.set_block(x, kY + 1, z, s); };
-    for (i32 i = kLow; i <= kHigh; ++i) wall(i, kLow, stone), wall(i, kHigh, stone), wall(kLow, i, stone), wall(kHigh, i, stone);
-    dim.update_light();
-    dim.end_tick();
+// (ai::nav_move_to_again). Two of one mob: one makes every search, and is what vanilla has; whatever changes about them, the
+// other's navigation is the same, field for field, after every tick.
+namespace {
 
+struct TwoOfOne {
+    world::FlatGenerator gen{-64, 24, world::FlatGenerator::default_layers(), 39};
+    world::Dimension dim{proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression};
     struct One {
         ai::Mind mind;
         ai::PathScratch scratch;
         ai::PathPool pool;
     } plain, wise;
     ai::NavAsked asked{};
-    for (One* o : {&plain, &wise}) ai::nav_init(o->mind.nav, 16.0);
     ai::Self self{};
-    self.width = 0.9f, self.height = 1.4f, self.max_up_step = 0.6f, self.follow_range = 16.0f;
-    self.on_ground = true, self.max_fall = 3;
-    self.malus = proto::gen::mobs::kMalus[proto::gen::mobs::kMalusRow[entity_type::kCow]];
-    self.who.somebody = true;
-    self.x = 15.5, self.y = kY, self.z = 15.5;
-    self.who.bottom = self.y;
-    double to[3] = {24.5, kY, 15.5};
-    std::mt19937 rng{26};
-    const auto below = [&](u32 n) { return static_cast<i32>(rng() % n); };
-    u32 searched = 0, spared = 0, missed = 0;
-    for (i64 tick = 1; tick <= 20000; ++tick) {
-        switch (below(64)) {
-            case 0:
-            case 1: {  // a block in the pen or of its wall
-                const i32 x = kLow + below(kHigh - kLow + 1), z = kLow + below(kHigh - kLow + 1);
-                if (x != static_cast<i32>(self.x) || z != static_cast<i32>(self.z)) wall(x, z, below(3) ? world::kAir : stone);
-                break;
-            }
-            case 2: dim.set_block(-40, kY, -40, below(2) ? stone : world::kAir); break;  // one that no search comes near
-            case 3: {                                                                    // it is somewhere else
-                const i32 x = kLow + 1 + below(kHigh - kLow - 1), z = kLow + 1 + below(kHigh - kLow - 1);
-                if (world::is_air(dim.block(x, kY, z))) self.x = x + 0.5, self.z = z + 0.5;
-                break;
-            }
-            case 4: to[0] = 6.5 + below(20), to[2] = 6.5 + below(20); break;
-            case 5: self.max_fall = 3 + below(2); break;
-            case 6: self.on_ground = !self.on_ground; break;
-            case 7: self.x = self.x + 0.0625 * (below(3) - 1); break;
-            case 8:  // the wall whole again
-                for (i32 i = kLow; i <= kHigh; ++i)
-                    wall(i, kLow, stone), wall(i, kHigh, stone), wall(kLow, i, stone), wall(kHigh, i, stone);
-                break;
-            default: self.on_ground = true; break;
-        }
-        ai::NavEnv a{dim, plain.scratch, plain.pool, tick}, b{dim, wise.scratch, wise.pool, tick};
-        const bool could = self.on_ground;
-        const bool went = ai::nav_move_to(plain.mind, self, a, to[0], to[1], to[2], 1, 1.0);
-        wise.scratch.nodes.clear();
-        ASSERT_EQ(ai::nav_move_to_again(asked, wise.mind, self, b, to[0], to[1], to[2], 1, 1.0), went) << tick;
-        if (could && !went) (wise.scratch.nodes.empty() ? spared : searched) += 1;
-        if (went && wise.scratch.nodes.empty()) ++missed;  // (the way it is on: nobody searches)
-        for (int again = 0; again < 2; ++again) {
-            const ai::Nav &p = plain.mind.nav, &w = wise.mind.nav;
-            ASSERT_EQ(p.path == nullptr, w.path == nullptr) << tick;
-            if (p.path) {
-                ASSERT_TRUE(p.path->same_as(w.path)) << tick;
-                ASSERT_EQ(p.path->next, w.path->next) << tick;
-            }
-            ASSERT_EQ(p.has_target, w.has_target) << tick;
-            ASSERT_EQ(p.target, w.target) << tick;
-            ASSERT_EQ(p.reach, w.reach) << tick;
-            ASSERT_EQ(p.stuck, w.stuck) << tick;
-            ASSERT_EQ(p.timeout_timer, w.timeout_timer) << tick;
-            ASSERT_EQ(p.timeout_limit, w.timeout_limit) << tick;
-            for (u32 i = 0; i < 3; ++i) ASSERT_EQ(p.timeout_node[i], w.timeout_node[i]) << tick;
-            ASSERT_EQ(p.last_stuck_check, w.last_stuck_check) << tick;
-            ASSERT_EQ(p.speed_modifier, w.speed_modifier) << tick;
-            if (again == 0) ai::nav_tick(plain.mind, self, a), ai::nav_tick(wise.mind, self, b);
-        }
-        // It walks: at the end of its way it is there, once in a while.
-        if (const ai::Path* p = plain.mind.nav.path; p && !p->done() && below(4) == 0) {
-            const ai::PathNode& n = p->nodes()[p->count - 1];
-            self.x = n.x + 0.5, self.z = n.z + 0.5;
-        }
-        if (tick % 16 == 0) dim.update_light(), dim.end_tick();
-    }
-    EXPECT_GT(searched, 1000u);
-    EXPECT_GT(spared, 2000u);
-    EXPECT_GT(missed, 0u);
+    double to[3] = {24.5, -60.0, 15.5};
+    i64 tick = 0;
+    u32 searched = 0, spared = 0;
+    double lid = 1.0;  // how high every shulker box is: it moves without a change of the block
 
-    // A block whose shape is its block entity's, and moves without a change of the block: nothing is remembered of what was asked
-    // beside one.
-    for (i32 i = kLow; i <= kHigh; ++i) wall(i, kLow, stone), wall(i, kHigh, stone), wall(kLow, i, stone), wall(kHigh, i, stone);
-    for (i32 x = kLow + 1; x < kHigh; ++x)
-        for (i32 z = kLow + 1; z < kHigh; ++z) wall(x, z, world::kAir);
-    self.x = 15.5, self.z = 15.5, self.on_ground = true, to[0] = 24.5, to[2] = 15.5;
-    const auto settles = [&] {
-        for (i64 tick = 1; tick <= 200; ++tick) {
-            ai::NavEnv b{dim, wise.scratch, wise.pool, 20000 + tick};
-            ai::nav_move_to_again(asked, wise.mind, self, b, to[0], to[1], to[2], 1, 1.0);
-            if (const ai::Path* p = wise.mind.nav.path; p && !p->done())
-                self.x = p->nodes()[p->count - 1].x + 0.5, self.z = p->nodes()[p->count - 1].z + 0.5;
-            ai::nav_tick(wise.mind, self, b);
+    static constexpr i32 kY = -60, kLow = 10, kHigh = 20;  // (a pen over the edge of a chunk, on either axis)
+
+    static i32 lids(const void* user, i32 x, i32 y, i32 z, world::BlockState, double out[][6]) {
+        const double lid = static_cast<const TwoOfOne*>(user)->lid;
+        if (lid == 1.0) return world::Dimension::kTableShape;
+        const double box[6] = {x + 0.0, y + 0.0, z + 0.0, x + 1.0, y + lid, z + 1.0};
+        std::copy(box, box + 6, out[0]);
+        return 1;
+    }
+
+    TwoOfOne() {
+        for (i32 cx = -3; cx <= 3; ++cx)
+            for (i32 cz = -3; cz <= 3; ++cz) dim.ticking(cx, cz);
+        dim.set_moving_shapes(&TwoOfOne::lids, this);
+        for (One* o : {&plain, &wise}) ai::nav_init(o->mind.nav, 16.0);
+        becomes(entity_type::kCow);
+        self.follow_range = 16.0f, self.max_up_step = 0.6f;
+        self.on_ground = true, self.max_fall = 3;
+        self.who.somebody = true;
+        stands(15, kY, 15);
+    }
+    ~TwoOfOne() {
+        for (One* o : {&plain, &wise}) ai::nav_stop(o->mind.nav, o->pool);
+    }
+    void becomes(u32 type) {
+        self.width = entity_type::kInfo[type].width, self.height = entity_type::kInfo[type].height;
+        self.malus = proto::gen::mobs::kMalus[proto::gen::mobs::kMalusRow[type]];
+    }
+    void stands(double x, double y, double z) {
+        self.x = x + 0.5, self.y = y, self.z = z + 0.5;
+        self.who.bottom = self.y;
+    }
+    void wall(i32 x, i32 z, world::BlockState s) { dim.set_block(x, kY, z, s), dim.set_block(x, kY + 1, z, s); }
+    void pen(world::BlockState s) {
+        for (i32 i = kLow; i <= kHigh; ++i) wall(i, kLow, s), wall(i, kHigh, s), wall(kLow, i, s), wall(kHigh, i, s);
+    }
+    // One tick of both: they ask, and follow what they have. It goes: from node to node, as a mob does.
+    void goes(bool walks) {
+        ++tick;
+        ai::NavEnv a{dim, plain.scratch, plain.pool, tick}, b{dim, wise.scratch, wise.pool, tick};
+        plain.scratch.nodes.clear(), wise.scratch.nodes.clear();
+        const bool went = ai::nav_move_to(plain.mind, self, a, to[0], to[1], to[2], 1, 1.0);
+        ASSERT_EQ(ai::nav_move_to_again(asked, wise.mind, self, b, to[0], to[1], to[2], 1, 1.0), went) << tick;
+        if (!plain.scratch.nodes.empty()) (wise.scratch.nodes.empty() ? spared : searched) += 1;
+        same();
+        ai::nav_tick(plain.mind, self, a), ai::nav_tick(wise.mind, self, b);
+        same();
+        if (const ai::Path* p = plain.mind.nav.path; walks && p && !p->done())
+            stands(p->nodes()[p->next].x, p->nodes()[p->next].y, p->nodes()[p->next].z);
+    }
+    void same() {
+        const ai::Nav &p = plain.mind.nav, &w = wise.mind.nav;
+        ASSERT_EQ(p.path == nullptr, w.path == nullptr) << tick;
+        if (p.path) {
+            ASSERT_EQ(p.path->count, w.path->count) << tick;
+            for (u32 i = 0; i < p.path->count; ++i) {
+                const ai::PathNode &m = p.path->nodes()[i], &n = w.path->nodes()[i];
+                ASSERT_TRUE(m.x == n.x && m.y == n.y && m.z == n.z) << tick << ", node " << i;
+            }
+            ASSERT_EQ(p.path->next, w.path->next) << tick;
         }
-    };
-    settles();
-    EXPECT_NE(asked.changes, 0u);
-    for (i32 z = kLow + 1; z < kHigh; ++z) dim.set_block(kHigh - 2, kY, z, state_of("minecraft:shulker_box"));
-    settles();
-    EXPECT_EQ(asked.changes, 0u);
-    for (One* o : {&plain, &wise}) ai::nav_stop(o->mind.nav, o->pool);
+        ASSERT_EQ(p.has_target, w.has_target) << tick;
+        ASSERT_EQ(p.target, w.target) << tick;
+        ASSERT_EQ(p.reach, w.reach) << tick;
+        ASSERT_EQ(p.stuck, w.stuck) << tick;
+        ASSERT_EQ(p.timeout_timer, w.timeout_timer) << tick;
+        ASSERT_EQ(p.timeout_limit, w.timeout_limit) << tick;
+        for (u32 i = 0; i < 3; ++i) ASSERT_EQ(p.timeout_node[i], w.timeout_node[i]) << tick;
+        ASSERT_EQ(p.last_stuck_check, w.last_stuck_check) << tick;
+        ASSERT_EQ(p.speed_modifier, w.speed_modifier) << tick;
+    }
+};
+
+}  // namespace
+
+// In a pen with its holder outside it, or beside its holder: once it is where its way ends, it looks no more - and again as soon
+// as a block of the pen is another.
+TEST(Leash, AWayIsLookedForOnce) {
+    TwoOfOne t;
+    t.pen(state_of("minecraft:stone"));
+    for (u32 i = 0; i < 40; ++i) ASSERT_NO_FATAL_FAILURE(t.goes(true));
+    ASSERT_NE(t.asked.changes, 0u);
+    const u32 searched = t.searched, spared = t.spared;
+    for (u32 i = 0; i < 100; ++i) ASSERT_NO_FATAL_FAILURE(t.goes(true));
+    EXPECT_EQ(t.searched, searched);
+    EXPECT_EQ(t.spared, spared + 100);
+    // Far off a block changes: nothing. A gap in the pen: it is out, and with its holder.
+    t.dim.set_block(-40, t.kY, -40, state_of("minecraft:stone"));
+    ASSERT_NO_FATAL_FAILURE(t.goes(true));
+    EXPECT_EQ(t.searched, searched);
+    t.wall(t.kHigh, 15, world::kAir);
+    for (u32 i = 0; i < 40; ++i) ASSERT_NO_FATAL_FAILURE(t.goes(true));
+    EXPECT_GT(t.searched, searched);
+    EXPECT_EQ(t.self.x, t.to[0] - 1.0);  // (a reach of one: the block beside it will do)
+}
+
+// How far a search looks is a part of what was asked: the pen's gap is on the far side, too far round for a cow that looks
+// sixteen blocks far - it stays where it is, and looks no more -, and not for one that is made to look further (its
+// FOLLOW_RANGE).
+TEST(Leash, WhoLooksFurtherLooksAgain) {
+    TwoOfOne t;
+    t.pen(state_of("minecraft:stone"));
+    t.wall(t.kLow, 15, world::kAir);
+    for (u32 i = 0; i < 60; ++i) ASSERT_NO_FATAL_FAILURE(t.goes(true));
+    EXPECT_EQ(t.self.x, t.kHigh - 0.5);
+    ASSERT_NE(t.asked.changes, 0u);
+    t.self.follow_range = 48.0f;
+    for (TwoOfOne::One* o : {&t.plain, &t.wise}) ai::nav_update_max_visited(o->mind.nav, t.self);
+    for (u32 i = 0; i < 80; ++i) ASSERT_NO_FATAL_FAILURE(t.goes(true));
+    EXPECT_GT(t.self.x, static_cast<double>(t.kHigh + 1));
+}
+
+// A block whose shape is its block entity's, and moves without a change of the block: nothing is remembered of what was asked
+// where one is in the way. (The boxes are in the floor: on the ground they would be a step over the pen's wall.) And once the
+// lids are up, there is no way over them.
+TEST(Leash, NoWayIsRememberedOverAMovingShape) {
+    TwoOfOne t;
+    t.pen(state_of("minecraft:stone"));
+    for (i32 z = t.kLow + 1; z < t.kHigh; ++z) t.dim.set_block(t.kHigh - 2, t.kY - 1, z, state_of("minecraft:shulker_box"));
+    for (u32 i = 0; i < 40; ++i) ASSERT_NO_FATAL_FAILURE(t.goes(true));
+    EXPECT_EQ(t.self.x, t.kHigh - 0.5);  // (over them, and at the wall)
+    EXPECT_EQ(t.asked.changes, 0u);
+    EXPECT_EQ(t.spared, 0u);
+    t.stands(12, t.kY, 15), t.lid = 2.5;
+    for (u32 i = 0; i < 40; ++i) ASSERT_NO_FATAL_FAILURE(t.goes(true));
+    EXPECT_LT(t.self.x, t.kHigh - 2.0);
+    EXPECT_EQ(t.asked.changes, 0u);
+    t.lid = 1.0;
+    for (u32 i = 0; i < 40; ++i) ASSERT_NO_FATAL_FAILURE(t.goes(true));
+    EXPECT_EQ(t.self.x, t.kHigh - 0.5);
+    EXPECT_EQ(t.spared, 0u);
+}
+
+// ...whatever is changed about it: the blocks about it, of every kind that a way is found by; where it is, and how high; how
+// large it is, what it may do, how far it may fall and step; where it is to go; and the lids of shulker boxes, of which no chunk
+// tells.
+TEST(Leash, AWayThatIsRememberedIsTheOneThatWouldBeFound) {
+    constexpr std::string_view kBlocks[] = {"minecraft:stone",
+                                            "minecraft:oak_fence",
+                                            "minecraft:stone_slab",
+                                            "minecraft:oak_door[half=lower]",
+                                            "minecraft:oak_fence_gate",
+                                            "minecraft:cactus",
+                                            "minecraft:water",
+                                            "minecraft:lava",
+                                            "minecraft:fire",
+                                            "minecraft:white_carpet",
+                                            "minecraft:powder_snow",
+                                            "minecraft:honey_block",
+                                            "minecraft:oak_trapdoor[open=true]",
+                                            "minecraft:cauldron",
+                                            "minecraft:shulker_box",
+                                            "minecraft:rail"};
+    constexpr u32 kTypes[] = {entity_type::kCow, entity_type::kChicken, entity_type::kIronGolem, entity_type::kCamel};
+    u32 searched = 0, spared = 0;
+    for (u32 seed = 1; seed <= 12; ++seed) {
+        SCOPED_TRACE(seed);
+        TwoOfOne t;
+        std::mt19937 rng{seed};
+        const auto below = [&](u32 n) { return static_cast<i32>(rng() % n); };
+        const auto in_pen = [&] { return t.kLow + below(static_cast<u32>(t.kHigh - t.kLow + 1)); };
+        t.pen(state_of(seed % 3 == 0 ? "minecraft:oak_fence" : "minecraft:stone"));
+        t.becomes(kTypes[seed % 4]);
+        const u32 calm = seed % 2 ? 40 : 12;  // (one change in so many ticks: long enough to come to rest, or hardly)
+        for (u32 i = 0; i < 2500; ++i) {
+            if (below(calm) == 0) {
+                switch (below(15)) {
+                    case 0:
+                    case 1:
+                    case 2: {  // a block in the pen, or of it
+                        const std::string_view what = kBlocks[static_cast<usize>(below(static_cast<u32>(std::size(kBlocks))))];
+                        t.dim.set_block(in_pen(), t.kY + below(2), in_pen(), below(2) ? world::kAir : state_of(what));
+                        break;
+                    }
+                    case 3:
+                        t.dim.set_block(in_pen(), t.kY - 1, in_pen(), below(2) ? world::kAir : state_of("minecraft:stone"));
+                        break;
+                    case 4: t.dim.set_block(-40, t.kY, -40 + below(4), state_of("minecraft:stone")); break;
+                    case 5: t.stands(in_pen(), t.kY + (below(3) == 0 ? 0.5 : 0.0), in_pen()); break;
+                    case 6: t.to[0] = 6.5 + below(20), t.to[1] = t.kY + below(3), t.to[2] = 6.5 + below(20); break;
+                    case 7: t.self.max_fall = 3 + below(3); break;
+                    case 8: t.self.on_ground = !t.self.on_ground; break;
+                    case 9: t.self.x = t.self.x + 0.0625 * (below(5) - 2); break;
+                    case 10: {  // a FloatGoal, a door it may open
+                        const bool floats = below(2), opens = below(2);
+                        for (TwoOfOne::One* o : {&t.plain, &t.wise})
+                            o->mind.nav.can_float = floats, o->mind.nav.can_open_doors = opens;
+                        break;
+                    }
+                    case 11: t.lid = 1.0 + 0.25 * below(3); break;
+                    case 12: t.self.max_up_step = below(2) ? 0.6f : 1.0f; break;
+                    case 13: t.dim.set_block(in_pen(), t.kY - below(2), in_pen(), state_of("minecraft:shulker_box")); break;
+                    default:  // its FOLLOW_RANGE: how long a way may be, and how many cells a search looks at
+                        t.self.follow_range = static_cast<float>(16 * (1 + below(3)));
+                        for (TwoOfOne::One* o : {&t.plain, &t.wise}) ai::nav_update_max_visited(o->mind.nav, t.self);
+                        break;
+                }
+            }
+            ASSERT_NO_FATAL_FAILURE(t.goes(below(3) != 0));
+            if (i % 16 == 0) t.dim.update_light(), t.dim.end_tick();
+        }
+        searched += t.searched, spared += t.spared;
+    }
+    // (That it was tried at all: either comes about by the thousand.)
+    EXPECT_GT(searched, 1000u);
+    EXPECT_GT(spared, 1000u);
 }
 
 // What the store keeps of a lead is gone with who was on it, and the slot's next owner has none.

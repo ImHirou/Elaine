@@ -8,12 +8,6 @@
 
 namespace server {
 
-// A knot, and the pass over the entities in which it looks whether its fence is there still.
-struct KnotCheck {
-    u64 who = 0;  // an entity handle
-    u64 due = 0;
-};
-
 namespace leash {
 
 // BlockAttachedEntity.tick, "if (this.ticksSinceLastCheck++ < 100) return; this.ticksSinceLastCheck = 0": one tick in a

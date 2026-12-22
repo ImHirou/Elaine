@@ -239,8 +239,8 @@ LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_updat
           "rotate_head",
           # (...and what a mob is made holding and wearing)
           "set_equipment", "take_item_entity",
-          # (...and who sits on whom)
-          "set_passengers",
+          # (...and who sits on whom, and who holds whose lead)
+          "set_passengers", "set_entity_link",
           # (...and the cracks of a door it breaks, and how a blow throws)
           "block_destruction", "set_entity_motion",
           # (...and whether a block that is clicked opened)
@@ -443,7 +443,8 @@ class Watcher(Actor):
             elif name == "entity_event":
                 self.events.append((r.i32(), r.u8()))
             elif name == "set_entity_link":
-                self.links[r.i32()] = r.i32()
+                led = r.i32()       # (who is led is told first - and Python reads what stands right of a "=" first)
+                self.links[led] = r.i32()
             elif name == "animate":
                 self.swings.append((r.varint(), r.u8()))
             elif name == "set_entity_data":
@@ -1388,11 +1389,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             begin()
             eid, tag = led("cow", x, 0.0, z)
             out.append((f"a cow at {x}, {z}", way(tag, eid, 16)))
-        # ...one that hangs in the air beside B: how far it has fallen, too
-        for y in (5.0, 9.0):
+        # ...one that hangs in the air beside B: how far it has fallen, too. (The higher one is pulled over B, and followed until it is
+        # as low as B is tall: who comes down on a player is pushed by it, and how hard is a matter of how often the server went
+        # round since the last step - a player's body has its tick in a game that is frozen, too.)
+        for y, ticks in ((5.0, 24), (9.0, 10)):
             begin()
             eid, tag = led("cow", 4.5, y, 8.5)
-            out.append((f"a cow {y} up", way(tag, eid, 24)))
+            out.append((f"a cow {y} up", way(tag, eid, ticks)))
         # ...one that does not think (it stays, and is as fast and as turned as it is pulled), another body, a young one
         for name, mob, more in (("a cow without a mind", "cow", ",NoAI:1b"), ("a calf", "cow", SLOW + ",Age:-24000"), ("a pig", "pig", SLOW)):
             begin()
@@ -1406,14 +1409,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             b.c.send("move_player_pos", struct.pack(">dddB", b_at[0] - 0.25 * tick, float(Y), b_at[1], 1))
             lock.sync()
         out.append(("a cow behind B, who walks", way(tag, eid, 16, steps_west)))
-        # ...on ice, which has other friction for its turning, and in water
-        for name, floor, up in (("on ice", "ice", ""), ("in water", "stone", "water")):
+        # ...on ice, which has other friction for its turning, and in water - no deeper than it wades in (seven eighteenths of a block,
+        # over slabs): in more than two fifths its FloatGoal draws in every tick whether it swims up
+        for name, floor, y in (("on ice", "ice", 0.0), ("in water", "stone_slab[type=bottom,waterlogged=true]", -0.5)):
             begin()
             lock.console(f"fill {at((3, -1, 6))} {at((14, -1, 11))} minecraft:{floor}")
-            if up:
-                lock.console(f"fill {at((2, -2, 5))} {at((15, -2, 12))} minecraft:stone")
-                lock.console(f"fill {at((3, -1, 6))} {at((14, -1, 11))} minecraft:{up}")
-            eid, tag = led("cow", 10.5, -1.0 if up else 0.0, 9.75)
+            eid, tag = led("cow", 10.5, y, 9.75)
             out.append((f"a cow {name}", way(tag, eid, 12)))
         # ...and by four leads: a camel under a happy ghast, neither of which thinks
         begin()
@@ -1559,7 +1560,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         eid, _ = led("hoglin", 6.5, 0.0, 8.5, SLOW + ",TimeInOverworld:290")
         lock.run(20)
         a.absorb()
-        zoglins = [e for e, (kind, _) in a.mobs.items() if kind == TYPE["kZoglin"]]
+        # (Those on the plot: a hoglin that summon_even threw away, for its id, lives for a while under the world, and becomes one too.)
+        zoglins = [e for e, (kind, pos) in a.mobs.items() if kind == TYPE["kZoglin"] and pos[1] > Y - 8]
         out.append(("a hoglin on a lead", {"becomes": len(zoglins), "led": [a.links.get(e, 0) != 0 for e in zoglins]}))
         begin()
         lock.console("time set 1000")

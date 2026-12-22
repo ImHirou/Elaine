@@ -46,7 +46,9 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
 - **`Entity.interact` comes before the mob's own answer** (`interact_on` -> `leash_interact`), and posts its own events: an answer of
   it is final. It is asked of everything that can be clicked: shears cut the leads a player holds, too.
 - **The knot** stands in the still grid at the middle of its block, is shown at the block's corner, is not saved, and is no thing of
-  the fence's: nobody tells it that the fence is gone. It looks in every hundred and first tick (`tick_knots`). It is a
+  the fence's: nobody tells it that the fence is gone. It looks in every hundred and first of its ticks (`tick_knot`), and
+  that in its own place of the pass over the entities (`tick_order_`, `kAsleepKnot`): whoever is older - as a rule all that it holds - is
+  off its lead a tick after the knot is gone, who is younger in the same. It is a
   `BlockAttachedEntity` as a frame is - a blow, a blast, a spear, a push takes it down - but has no `Hung`: it is **not**
   `entity::is_attached`, nor `Game::hangs`. What may push or hit either asks `Game::attached`, and calls `knock_off`.
 - **Who rides and who is led**: a mob that gets on something is let go of (`start_riding`, behind all else: rows have moved), one that is
@@ -70,4 +72,4 @@ and an armadillo, who do some things only when they are on no lead (`leashed`); 
 
 `tests/unit/leash_test.cpp` (the pull against numbers of a second program, the table, the packet, a home, the way that is looked for
 once), `tests/integration/run.py -k lead_ -k leads_are -k a_fence_holds -k who_is_led -k has_a_home -k pulled_up -k moves_a_knot`,
-`compare.py mob_probe -k leash`, `bench 'ai: led'`. Not tested: who is ridden on a lead (nobody can get on a mob yet).
+`compare.py mob_probe -k leash`, `bench 'ai: led'`.
