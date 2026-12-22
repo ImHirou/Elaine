@@ -110,6 +110,7 @@ Fraction contents_weight(proto::Reader& in) {
     Fraction all;
     const u32 stacks = in.varint();
     for (u32 i = 0; i < stacks && in.ok; ++i) {
+        if (UNLIKELY(!another_stack())) return in.ok = false, Fraction::none();
         const u32 item = in.varint(), count = in.varint();
         all = all.plus(weight_of(item, in).times({static_cast<i32>(count), 1}));  // (what is none stays none: it is read on)
     }
@@ -120,6 +121,7 @@ Fraction contents_weight(proto::Reader& in) {
 
 Fraction bundle_weight(const ItemStack& s) {
     static constexpr u8 kNoPatch[] = {0, 0};
+    const StacksAtMost bound(kMostStacksRead);  // (what holds more is none a bundle takes)
     proto::Reader in(s.patch() ? patches().wire(s.patch()) : std::span<const u8>(kNoPatch));
     return weight_of(s.item(), in);
 }
@@ -148,12 +150,25 @@ bool Bundle::open(const ItemStack& bundle) {
     items_.clear();
     weight_ = {};
     picked_ = -1;
-    bytes_ = 0;
+    shut_ = false;
+    other_bytes_ = stack_bytes_ = 0;
     const Patches::Found held = effective(bundle, component::kBundleContents);
     if (bundle.empty() || held.state != State::kSet) return false;
-    bytes_ = patch_bytes(bundle) + 16;  // (the counts and the type in front of what it holds)
+    // (Its patch as it is without the value; or, where that is the item's own, with a type more: the two counts are a byte each.)
+    const bool own = bundle.patch() && patches().find(bundle.patch(), component::kBundleContents).state == State::kSet;
+    other_bytes_ = own ? patch_bytes(bundle) - static_cast<u32>(held.value.size())
+                       : std::max(patch_bytes(bundle), 2u) + proto::varint_size(component::kBundleContents);
     proto::Reader in(held.value);
-    const Fraction weight = contents_weight(in);
+    Fraction weight;
+    {
+        const StacksAtMost bound(kMostStacksRead);
+        weight = contents_weight(in);
+        shut_ = StacksAtMost::spent();
+    }
+    if (shut_) {
+        weight_ = kFull, picked_ = bundle.bundle_pick();
+        return true;
+    }
     if (!weight.ok) return true;
     weight_ = weight;
     picked_ = bundle.bundle_pick();
@@ -164,9 +179,17 @@ bool Bundle::open(const ItemStack& bundle) {
         // ItemStackTemplate.create(). (One that no stack may be - a hundred swords - is ItemStack.EMPTY, and vanilla's
         // toImmutable throws over it, whatever was done; here it is not among the rest.)
         ItemStack s = stack_of(c);
-        if (!s.empty()) items_.push_back(std::move(s));
+        if (s.empty()) continue;
+        stack_bytes_ += template_bytes(s);
+        items_.push_back(std::move(s));
     }
     return true;
+}
+
+// Mutable.findStackIndex: the first of the same, if such stacks stack.
+std::vector<ItemStack>::iterator Bundle::same_as(const ItemStack& s) {
+    if (!s.stackable()) return items_.end();
+    return std::find_if(items_.begin(), items_.end(), [&](const ItemStack& in) { return same_item_same_components(in, s); });
 }
 
 u32 Bundle::room_for(const ItemStack& s) const {
@@ -178,7 +201,11 @@ u32 Bundle::room_for(const ItemStack& s) const {
     if (!times.ok) return 0;
     const u32 n = std::min(s.count(), static_cast<u32>(std::max(times.n / times.d, 0)));
     if (n == 0 || !weight_.plus(each.times({static_cast<i32>(n), 1})).ok) return 0;
-    if (bytes_ + template_bytes(s) > kMaxPatchBytes) return 0;
+    // (What joins others adds no byte. And what came out of it goes back into it, however full that is.)
+    if (same_as(s) == items_.end() &&
+        other_bytes_ + proto::varint_size(static_cast<u32>(items_.size() + 1)) + stack_bytes_ + template_bytes(s) >
+            kMaxPatchBytes)
+        return 0;
     if (s.patch()) {  // as it would lie in the bundle: does it nest no deeper than what is read?
         base::ByteBuf one, read;
         one.commit(proto::put_varint(one.reserve(proto::kVarIntMaxBytes), 1));
@@ -192,17 +219,14 @@ u32 Bundle::insert(ItemStack& s) {
     const u32 n = room_for(s);
     if (n == 0) return 0;
     weight_ = weight_.plus(bundle_weight(s).times({static_cast<i32>(n), 1}));
-    // findStackIndex: the first of the same, if such stacks stack. It comes to lie on top, with what is added.
-    const auto same = s.stackable() ? std::find_if(items_.begin(), items_.end(),
-                                                   [&](const ItemStack& in) { return same_item_same_components(in, s); })
-                                    : items_.end();
-    if (same != items_.end()) {
+    // It comes to lie on top, with what is added.
+    if (const auto same = same_as(s); same != items_.end()) {
         s.shrink(n);
         same->grow(n);  // (no more than a stack: all of it weighs one at the most)
         std::rotate(items_.begin(), same, same + 1);
     } else {
         items_.insert(items_.begin(), s.split(n));
-        bytes_ += template_bytes(items_.front());
+        stack_bytes_ += template_bytes(items_.front());
     }
     return n;
 }
@@ -212,7 +236,7 @@ bool Bundle::take(ItemStack& out) {
     const usize at = picked_ >= 0 && static_cast<usize>(picked_) < items_.size() ? static_cast<usize>(picked_) : 0;
     out = std::move(items_[at]);
     items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(at));
-    bytes_ -= template_bytes(out);
+    stack_bytes_ -= template_bytes(out);
     weight_ = weight_.minus(bundle_weight(out).times({static_cast<i32>(out.count()), 1}));
     toggle(-1);
     return true;
@@ -243,6 +267,7 @@ void toggle_bundle_pick(ItemStack& s, i32 index) { s.set_bundle_pick(toggled(s.b
 bool bundle_empty(const ItemStack& s) { return stacks_in(s) == 0; }
 
 ItemStack Bundle::write(const ItemStack& bundle) const {
+    if (shut_) return bundle;
     base::ByteBuf value;
     value.commit(proto::put_varint(value.reserve(proto::kVarIntMaxBytes), static_cast<u32>(items_.size())));
     for (const ItemStack& s : items_) put_template(value, s);

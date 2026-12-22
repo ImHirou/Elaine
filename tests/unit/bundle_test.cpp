@@ -248,6 +248,123 @@ TEST(Bundle, WhatTheWheelPicks) {
     EXPECT_EQ(in(s), (Held{{it::kEnderPearl, 1}, {it::kStone, 3}}));
 }
 
+// A creative client writes any number of stacks into a bundle, four bytes each, and a click would read them one by one: beyond so
+// many it is shut - too heavy for anything to go in, as in vanilla, and nothing comes out - and no more than so many are read of
+// it.
+TEST(Bundle, WhatHoldsTooManyIsShut) {
+    const auto holding = [](u32 stacks) {
+        Bytes value = vi(stacks);
+        for (u32 i = 0; i < stacks; ++i) {
+            const Bytes one = plain(it::kStone, 1);
+            value.insert(value.end(), one.begin(), one.end());
+        }
+        return with(of(it::kBundle), comp::kBundleContents, value);
+    };
+    Bundle b;
+    ItemStack out, one = of(it::kStone);
+    ASSERT_TRUE(b.open(holding(item::kMostStacksRead)));
+    EXPECT_FALSE(b.shut());
+    EXPECT_EQ(b.items().size(), item::kMostStacksRead);
+    EXPECT_EQ(b.room_for(one), 0u);
+    EXPECT_TRUE(b.take(out));
+    const ItemStack dense = holding(60000);
+    const u64 before = item::stacks_read;
+    ASSERT_TRUE(b.open(dense));
+    EXPECT_TRUE(b.shut());
+    EXPECT_EQ(b.insert(one), 0u);
+    EXPECT_EQ(one.count(), 1u);
+    EXPECT_FALSE(b.take(out));
+    EXPECT_TRUE(item::matches(b.write(dense), dense));
+    EXPECT_LE(item::stacks_read - before, item::kMostStacksRead + 1u);
+    // In another bundle, and in something else that lies in one: the same, however deep.
+    for (const ItemStack& around :
+         {with(
+              of(it::kBundle), comp::kBundleContents,
+              vi(1) + vi(it::kBundle) + vi(1) + vi(1) + vi(0) + vi(comp::kBundleContents) +
+                  [&] {
+                      const auto held = item::patches().find(dense.patch(), comp::kBundleContents).value;
+                      return Bytes(held.begin(), held.end());
+                  }()),
+          with(of(it::kBundle), comp::kBundleContents, [&] {
+              Bytes arrows = vi(1024), all = vi(20);
+              for (u32 i = 0; i < 1024; ++i) arrows = arrows + plain(it::kArrow, 1);
+              for (u32 i = 0; i < 20; ++i)
+                  all = all + vi(it::kStone) + vi(1) + vi(1) + vi(0) + vi(comp::kChargedProjectiles) + arrows;
+              return all;
+          }())}) {
+        const u64 at = item::stacks_read;
+        ASSERT_TRUE(b.open(around));
+        EXPECT_TRUE(b.shut());
+        EXPECT_LE(item::stacks_read - at, item::kMostStacksRead + 1u);
+    }
+    // ...and it goes into none (as in vanilla: it weighs more than a bundle takes).
+    ASSERT_TRUE(b.open(of(it::kBundle)));
+    ItemStack in = dense;
+    const u64 at = item::stacks_read;
+    EXPECT_EQ(b.insert(in), 0u);
+    EXPECT_LE(item::stacks_read - at, item::kMostStacksRead + 1u);
+    EXPECT_FALSE(b.shut());
+}
+
+// A bundle whose patch is as long as a patch may be: what comes out of it goes back into it.
+TEST(Bundle, WhatCameOutOfAFullOneGoesBack) {
+    // Three stones and a stick with a compound of one array of so many bytes: its type, its name, its length, what is in it, the
+    // end.
+    const auto with_array = [](u32 n) {
+        Bytes value = vi(2) + plain(it::kStone, 3) + vi(it::kStick) + vi(1) + vi(1) + vi(0) + vi(comp::kCustomData) +
+                      Bytes{10,
+                            7,
+                            0,
+                            1,
+                            'b',
+                            static_cast<u8>(n >> 24),
+                            static_cast<u8>(n >> 16),
+                            static_cast<u8>(n >> 8),
+                            static_cast<u8>(n)};
+        value.resize(value.size() + n, 1);
+        value.push_back(0);
+        return with(of(it::kBundle), comp::kBundleContents, value);
+    };
+    const ItemStack full = with_array(item::kMaxPatchBytes - item::patch_bytes(with_array(0)));
+    ASSERT_EQ(item::patch_bytes(full), item::kMaxPatchBytes);
+    Bundle b;
+    ItemStack out;
+    ASSERT_TRUE(b.open(full));
+    ASSERT_TRUE(b.take(out));
+    EXPECT_EQ(is(out), (Is{it::kStone, 3}));
+    EXPECT_EQ(b.insert(out), 3u);
+    EXPECT_TRUE(out.empty());
+    EXPECT_TRUE(item::matches(b.write(full), full));
+    // ...what is new, and longer than the few bytes that are left, does not go in.
+    ItemStack more = with(of(it::kDirt), comp::kDamage, vi(5));
+    EXPECT_EQ(b.insert(more), 0u);
+    // By way of a click: the slot of a helmet takes no stone.
+    Clicks c;
+    c.m.carried = full;
+    c.right(ms::kArmorFirst);
+    EXPECT_EQ(is(c.m.at(ms::kArmorFirst)), kNothing);
+    EXPECT_TRUE(item::matches(c.m.carried, full));
+}
+
+// What a click on a bundle is counted for goes by what is read of it: its bytes, and every stack.
+TEST(BundleClick, ItIsPaidForByTheStacks) {
+    Clicks c;
+    ItemStack bundle = of(it::kBundle);
+    for (u32 i = 0; i < 40; ++i) {
+        ItemStack one = with(of(it::kStone), comp::kCustomName, Bytes{8, 0, 1, static_cast<u8>('A' + i)});
+        Bundle b;
+        ASSERT_TRUE(b.open(bundle));
+        ASSERT_EQ(b.insert(one), 1u);
+        bundle = b.write(bundle);
+    }
+    c.m.inv.items[10] = bundle;
+    c.m.worked();
+    c.right(10);
+    const u64 counted = c.m.worked();
+    EXPECT_GE(counted, 40 * item::kStackReadBytes * 8);
+    EXPECT_LE(counted, 400 * item::kStackReadBytes * 8);
+}
+
 // The left button with a bundle on the cursor: what lies in the slot goes in, as much as fits. The right one on an empty slot:
 // what is on top comes out.
 TEST(BundleClick, ABundleOnTheCursor) {

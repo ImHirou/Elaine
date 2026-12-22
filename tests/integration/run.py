@@ -3581,7 +3581,7 @@ def a_bundle_takes_and_gives_in_a_menu(srv: Server):
     sixteenth for a pearl, nothing of a shulker box -, the right button takes the topmost out: into an empty slot, onto an empty
     cursor. Each such click has the player's own grid say its result again. Whoever is near hears it, but for who did it; a client
     that has foreseen it is told no more. What the wheel has picked (bundle_item_selected) comes out before the topmost does; one
-    there is not, a slot there is not and any number at all are passed over."""
+    there is not and a slot there is not are passed over, and a number below -1 is no packet."""
     c, b = srv.client(), srv.client()
     join(c, "Alice")
     join(b, "Bob")
@@ -3646,8 +3646,7 @@ def a_bundle_takes_and_gives_in_a_menu(srv: Server):
     give_stack(c, 9, "kBundle", bundle_wire(*three))
     settle(c, b)
     takes(("kStone", 3))
-    for which, want in (((2,), 2), ((1,), 1), ((1, 1), 0), ((2, 0), 0), ((2, 1), 1), ((1, -1), 0), ((1, 3), 0), ((1, 2 ** 31 - 1), 0),
-                        ((1, -2 ** 31), 0)):
+    for which, want in (((2,), 2), ((1,), 1), ((1, 1), 0), ((2, 0), 0), ((2, 1), 1), ((1, -1), 0), ((1, 3), 0), ((1, 2 ** 31 - 1), 0)):
         picks(9, *which)
         takes(three[want])
     # No slot of the menu's, and one with no bundle in it: nothing, and the connection stands.
@@ -3660,6 +3659,15 @@ def a_bundle_takes_and_gives_in_a_menu(srv: Server):
     settle(c, b)
     assert c.menu_log[mark:] == [("container_set_slot", 9, None), ("container_set_slot", 39, bundle(*three))], c.menu_log[mark:]
     does(39, 1, GRID, ("container_set_slot", 39, bundle(three[0], three[2])), ("set_cursor_item", plain("kDirt", 2)), heard=OUT)
+    # "Invalid selectedItemIndex": below nought there is -1, and any other does not decode.
+    for i, wrong in enumerate((-2, -2 ** 31)):
+        d = srv.client()
+        join(d, f"Dora{i}")
+        d.send("player_loaded")
+        d.send("bundle_item_selected", varint(9) + varint(wrong & 0xFFFFFFFF))
+        while (got := d.recv()[0]) != "disconnect":
+            assert got != "keep_alive", wrong
+        d.close()
 
 
 @test()
@@ -3827,7 +3835,9 @@ def what_was_in_what_is_destroyed_lies_there(srv: Server):
 def a_heavy_bundle_is_clicked_so_often(srv: Server):
     """A bundle of half a megabyte is read and written anew by every click on it: a client may have so much of that done and no more
     (Game::may_work), and beyond it is shown its menu, on which nothing has changed: of a hundred and twenty clicks at once some
-    thirty are done - so many are heard by who stands beside it - and nothing is lost or made on the way."""
+    thirty are done - so many are heard by who stands beside it - and nothing is lost or made on the way. One with twenty
+    thousand stones in it, four bytes each, is not read: it is shut (item::kMostStacksRead). Nothing goes in, as in vanilla - too heavy -,
+    and nothing comes out, in a menu or in the hand; it can be taken up and laid down."""
     c, b = srv.client(), srv.client()
     join(c, "Alice")
     join(b, "Bob")
@@ -3848,6 +3858,64 @@ def a_heavy_bundle_is_clicked_so_often(srv: Server):
     held = server_menu(c)[9]
     inside = len(held[2].get("kBundleContents", ())) if held else 0
     assert inside + (1 if c.cursor else 0) == 17, (inside, c.cursor and c.cursor[:2])
+
+    # Bob's: stones, one by one. (A mebibyte has room for a quarter of a million, which take this client a minute to read.)
+    b.ignore = {"block_changed_ack"}
+    many, stone = 20000, varint(I["kStone"]) + varint(1) + varint(0) + varint(0)
+    give_stack(b, 9, "kBundle", {"kBundleContents": varint(many) + stone * many})
+    give(b, 10, I["kStone"], 5)
+    settle(c, b)
+
+    def clicks(slot: int, button: int, times: int) -> list:
+        """So many clicks in one write; what Alice hears of them."""
+        heard = len(c.sounds)
+        b.send_together(*[("container_click", varint(0) + varint(b.state_id) + struct.pack(">hb", slot, button) + varint(PICKUP) + varint(0) +
+                           mc.hashed_stack(None))] * times)
+        settle(c, b)
+        return [s[0] for s in c.sounds[heard:]]
+
+    assert clicks(9, 1, 8) == [] and b.cursor is None, "nothing comes out"
+    menu_click(b, 10, 0, PICKUP)
+    settle(c, b)
+    assert b.cursor == plain("kStone", 5)
+    assert clicks(9, 0, 4) == [mc.SOUND["kItemBundleInsertFail"]] * 4, "nothing goes in"
+    menu_click(b, 10, 0, PICKUP)
+    menu_click(b, 9, 0, PICKUP)
+    menu_click(b, 36, 0, PICKUP)
+    settle(c, b)
+    held = server_menu(b)
+    assert held[9] is None and held[10] == plain("kStone", 5) and len(held[36][2]["kBundleContents"]) == many and b.cursor is None, held[9:11]
+    hold(b, 0)
+    use(b, 1, 0.0, 0.0)
+    settle(c, b, ticks=16)
+    assert not of_type(c, "kItem") and not of_type(b, "kItem")
+
+
+@test()
+def a_full_bundle_takes_back_what_a_slot_refuses(srv: Server):
+    """BundleItem.overrideStackedOnOther: the right button takes a stack out for the slot, and what the slot does not take - a helmet's,
+    a stone - goes back in. So it does into a bundle whose components are as long as a stack's may be, a mebibyte to the byte."""
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    b.ignore = {"block_changed_ack"}
+    settle(b)
+    kind = lambda name: varint(mc.COMPONENT[name])     # noqa: E731
+    data = lambda n: b"\x0a\x07\x00\x01b" + struct.pack(">i", n) + b"\x01" * n + b"\x00"     # noqa: E731  ({b: [B; 1, 1, ...]})
+    holds = lambda n: (varint(2) + varint(I["kStone"]) + varint(3) + varint(0) + varint(0) +     # noqa: E731
+                       varint(I["kStick"]) + varint(1) + varint(1) + varint(0) + kind("kCustomData") + data(n))
+    # (Its patch: how many components there are and how many are not, a type, a value.)
+    left = (1 << 20) - len(varint(1) + varint(0) + kind("kBundleContents") + holds(0))
+    give_stack(b, 9, "kBundle", {"kBundleContents": holds(left)})
+    settle(b)
+    full = server_menu(b)[9]
+    assert [t[:2] for t in full[2]["kBundleContents"]] == [(I["kStone"], 3), (I["kStick"], 1)], [t[:2] for t in full[2]["kBundleContents"]]
+    menu_click(b, 9, 0, PICKUP)
+    menu_click(b, 5, 1, PICKUP)
+    menu_click(b, 9, 0, PICKUP)
+    settle(b)
+    held = server_menu(b)
+    assert held[5] is None and b.cursor is None and held[9] == full, held[9] and [t[:2] for t in held[9][2]["kBundleContents"]]
 
 
 def edits(slot: int, pages: list, title: str | None = None) -> tuple:
@@ -4098,6 +4166,64 @@ def a_compass_is_bound_to_a_lodestone(srv: Server):
         if b.slots[26] == nowhere:
             break
     assert b.slots[26] == nowhere, b.slots[26]
+
+    # Nowhere to put the one that is bound: it falls, before who bound it.
+    srv.console(f"setblock {x} {y} {z} lodestone")
+    for slot in range(9, 45):
+        give(b, slot, I["kStone"], 64)
+    give(b, 36, I["kCompass"], 3)
+    settle(a, b)
+    srv.console("gamemode survival Bob")
+    settle(a, b)
+    assert binds(0) == {36: plain("kCompass", 2)}
+    (fell,) = items_of(a, "kCompass")
+    assert fell.data[D_ITEM][1] == compass(here), fell.data
+    # One that says so much else that no place fits in stays what it is: no sound, no arm.
+    srv.console("gamemode creative Bob")
+    settle(a, b)
+    # (A line is a string's tag: three bytes and its letters. Seventeen of them, and a few bytes for what is before them, are within
+    # thirty of a mebibyte: LODESTONE_TRACKER has thirty-one.)
+    lines, left = [], (1 << 20) - 20
+    while left > 0:
+        lines.append(mc.nbt("x" * (min(left, 62000) - 3)))
+        left -= 62000
+    give_stack(b, 36, "kCompass", {"kLore": varint(len(lines)) + b"".join(lines)})
+    settle(a, b)
+    srv.console("gamemode survival Bob")
+    settle(a, b)
+    before = server_menu(b)[36]
+    assert before[0] == I["kCompass"] and len(before[2]["kLore"]) == len(lines), before[:2]
+    assert binds(0) == {}
+    assert server_menu(b)[36] == before
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false")
+def a_compass_is_looked_for_until_it_was_seen(srv: Server):
+    """The chunk a compass points into may not be there, and is asked for (Game::look_for_lodestone) - again, when the view it was in goes and
+    takes with it what it had asked for (Game::forget_view): Bob is far away, is given a compass that points to the edge of what he
+    sees there, and is back before that edge is made. No lodestone is there, and he is told so. (A world of terrain: its chunks take
+    their time.)"""
+    b = srv.client()
+    home = join(b, "Bob")["teleport"]["pos"]
+    b.send("player_loaded")
+    b.ignore = {"block_changed_ack", "light_update", "block_update", "section_blocks_update"}
+    settle(b)
+
+    def sent(*to) -> None:
+        srv.console("tp Bob {} {} {}".format(*to))
+        got = pass_ticks((b,), lambda got: any(p == "player_position" for _, p, _ in got))
+        (t,) = [r for _, p, r in got if p == "player_position"]
+        accept_teleport(b, {"id": t.varint(), "pos": (t.f64(), t.f64(), t.f64()), "delta": (t.f64(), t.f64(), t.f64()), "rot": (t.f32(), t.f32()),
+                            "relative": t.i32()})
+
+    far = (20000 + 16 * 2, 64, 16 * 2)
+    points = lambda to: (I["kCompass"], 1, {"kLodestoneTracker": (to, True)})      # noqa: E731
+    sent(20000.5, 200, 8.5)
+    give_stack(b, 36, "kCompass", {"kLodestoneTracker": b"\x01" + mc.mc_str("minecraft:overworld") + mc.pack_block_pos(*far) + b"\x01"})
+    settle(b, ticks=3)
+    sent(*home)
+    assert server_menu(b)[36] == points(("minecraft:overworld", struct.unpack(">q", mc.pack_block_pos(*far))[0])), b.slots[36]
+    pass_ticks((b,), lambda got: b.slots[36] == points(None), ticks=3000)
 
 
 @test()
@@ -26750,6 +26876,20 @@ def a_brush(srv: Server):
 
     # One that names its table: the first stroke draws the stack. Left alone for forty ticks it settles, and what it
     # holds stays.
+    # (ServerPlayer.completeUsingItem: held to stone, to which it does nothing, for all of its two hundred ticks. Its client is told that
+    # it is over, entity event 9, once and not before.)
+    over = lambda: sum(1 for e in a.entity_log if e == ("entity_event", a.entity_id, 9))     # noqa: E731
+    put(spot, "stone")
+    before = over()
+    brush()
+    ticks = 0
+    while over() == before and ticks < 400:
+        collect(a, ticks=1)
+        ticks += 1
+    assert over() == before + 1 and ticks >= 100, ticks
+    collect(a, ticks=8)
+    assert over() == before + 1
+    let_go()
     put(spot, 'suspicious_gravel{LootTable:"minecraft:archaeology/trail_ruins_common",LootTableSeed:7L}')
     assert shown() == {}, shown()
     seen = {}

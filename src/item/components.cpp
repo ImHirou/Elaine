@@ -615,6 +615,7 @@ Verdict t_patch(Reader& in, Out& out) {
 // whether it can be (ItemStack.validatedStreamCodec), where the count of a template is
 // intRange(1, 99) however deep it lies: a vanilla server puts the sender out for a hundred.
 Verdict t_template(Reader& in, Out& out) {
+    if (UNLIKELY(!another_stack())) return Verdict::kUnsupported;
     const u32 item = in.varint();
     const i32 count = vint(in);
     if (!in.ok || item >= proto::gen::item::kCount || item == proto::gen::item::kAir || count < 1 || count > 99)
@@ -1058,7 +1059,7 @@ Verdict Patches::assemble(const Slot* slot, std::span<const u8> values, PatchId&
     return Verdict::kOk;
 }
 
-void contained(u32 type, std::span<const u8> value, std::vector<Contained>& out) {
+void contained(u32 type, std::span<const u8> value, std::vector<Contained>& out, u32 most) {
     DCHECK(type == component::kContainer || type == component::kBundleContents || type == component::kChargedProjectiles ||
            type == component::kPotDecorations);
     const bool sides = type == component::kPotDecorations;  // (no list: four of them, each there or not)
@@ -1066,8 +1067,9 @@ void contained(u32 type, std::span<const u8> value, std::vector<Contained>& out)
     Out to{skipped, Known::kAll};
     Reader in(value);
     const u32 n = sides ? 4 : in.varint();
-    for (u32 i = 0; i < n && in.ok; ++i) {
+    for (u32 i = 0; i < n && in.ok && out.size() < most; ++i) {
         if ((type == component::kContainer || sides) && in.u8v() == 0) continue;
+        if (UNLIKELY(!another_stack())) return;
         const u32 item = in.varint(), count = in.varint();
         const u8* const patch = in.p;
         skipped.clear();

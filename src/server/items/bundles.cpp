@@ -41,6 +41,7 @@ bool Menu::bundle_click(i32 slot, bool primary, const Ctx& cx) {
 bool Menu::bundle_onto(i32 slot, bool primary, const Ctx& cx) {
     if (primary == at(slot).empty()) return false;
     item::Bundle bundle;
+    const u64 before = item::stacks_read;
     if (!bundle.open(carried)) return false;
     works(&carried, 1, kBundleShare), works(&at(slot), 1, kBundleShare);
     if (primary) {
@@ -58,6 +59,7 @@ bool Menu::bundle_onto(i32 slot, bool primary, const Ctx& cx) {
             cx.fx.push_back(Effect::bundle_sound(gen::sound::kItemBundleRemoveOne));
     }
     carried = bundle.write(carried);
+    read_stacks(before);
     bundle_changed(slot, cx);
     return true;
 }
@@ -70,6 +72,7 @@ bool Menu::onto_bundle(i32 slot, bool primary, const Ctx& cx) {
         return false;
     }
     item::Bundle bundle;
+    const u64 before = item::stacks_read;
     if (!bundle.open(at(slot))) return false;
     works(&carried, 1, kBundleShare), works(&at(slot), 1, kBundleShare);
     // Slot.allowModification: "this.mayPickup(player) && this.mayPlace(this.getItem())"
@@ -82,6 +85,7 @@ bool Menu::onto_bundle(i32 slot, bool primary, const Ctx& cx) {
         carried = std::move(one);
     }
     at(slot) = bundle.write(at(slot));
+    read_stacks(before);
     bundle_changed(slot, cx);
     return true;
 }
@@ -136,7 +140,10 @@ void Game::bundle_tick(u32 pi, u32 hand, i32 remaining) {
     if (item::bundle_empty(held) || !may_use(pi, held)) return;
     item::Bundle bundle;
     ItemStack one;
-    if (!bundle.open(held) || !bundle.take(one)) return;
+    const u64 before = item::stacks_read;
+    const bool falls = bundle.open(held) && bundle.take(one);
+    pay_copy(p, (item::stacks_read - before) * item::kStackReadBytes);  // (may_use has asked for its bytes)
+    if (!falls) return;
     held = bundle.write(held);
     touch_inventory(pi);
     bundle_sound(pi, gen::sound::kItemBundleRemoveOne);
@@ -155,7 +162,7 @@ void Game::bundle_tick(u32 pi, u32 hand, i32 remaining) {
 // (A bundle of a creative client's may hold a quarter of a million stacks, each an entity then. One that was filled by hand
 // holds ninety-nine at the most.)
 void Game::spill_destroyed(const ItemStack& stack, double x, double y, double z) {
-    constexpr usize kMostSpilled = 256;  // (as many as a container's component has slots: ItemContainerContents.MAX_SIZE)
+    constexpr u32 kMostSpilled = 256;  // (as many as a container's component has slots: ItemContainerContents.MAX_SIZE)
     if (LIKELY(!stack.has_patch())) return;
     const bool block = stack.info().block != gen::kNoBlock;
     if (!block && !is_bundle(stack)) return;
@@ -163,8 +170,7 @@ void Game::spill_destroyed(const ItemStack& stack, double x, double y, double z)
     const item::Patches::Found held = item::effective(stack, type);
     if (held.state != item::Patches::State::kSet) return;
     std::vector<item::Contained> all;
-    item::contained(type, held.value, all);
-    if (all.size() > kMostSpilled) all.resize(kMostSpilled);
+    item::contained(type, held.value, all, kMostSpilled);
     for (const item::Contained& c : all)
         if (ItemStack s = item::stack_of(c); !s.empty()) spawn_item(std::move(s), x, y, z, 0);
 }
