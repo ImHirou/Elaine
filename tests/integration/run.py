@@ -26637,8 +26637,9 @@ def a_goat_breaks_a_horn_off(srv: Server):
     S, D = mc.SOUND, mc.GOAT_DATA
     INSTRUMENTS = mc.load_registry("instrument")        # (names, in the order of their ids)
     LEFT, RIGHT = D["kHasLeftHorn"], D["kHasRightHorn"]
-    lanes = {"grown": (-11.5, ""), "bare": (-1.5, "HasLeftHorn:0b,HasRightHorn:0b,"), "young": (18.5, "Age:-24000,"),
-             "loud": (28.5, "IsScreamingGoat:1b,HasLeftHorn:0b,")}
+    # (None further from her than fourteen blocks across: she hears sixteen off.)
+    lanes = {"grown": (-5.5, ""), "bare": (3.5, "HasLeftHorn:0b,HasRightHorn:0b,"), "young": (13.5, "Age:-24000,"),
+             "loud": (22.5, "IsScreamingGoat:1b,HasLeftHorn:0b,")}
     # Each in a lane of its own: a wall of logs, somebody to run at in front of it - who is gone as soon as it runs -, and the
     # goat seven blocks east of that block. (Of the four baits a goat sees the one in its lane is the nearest.)
     goats = {}
@@ -26679,7 +26680,7 @@ def a_goat_breaks_a_horn_off(srv: Server):
         code -= (code & 0x80000000) << 1
         seed = (((code ^ 0x5DEECE66D) & (1 << 48) - 1) * 0x5DEECE66D + 0xB) & (1 << 48) - 1
         return INSTRUMENTS.index(f"minecraft:{names[4 * (seed >> 17) >> 31]}_goat_horn")
-    horns = {tag: [e.data[mc.ITEM_DATA["kItem"]][1] for e in of_type(a, "kItem").values() if abs(e.pos[2] - z) < 5]
+    horns = {tag: [e.data[mc.ITEM_DATA["kItem"]][1] for e in of_type(a, "kItem").values() if abs(e.pos[2] - z) < 4.5]
              for tag, (z, _) in lanes.items()}      # (it flies off at a fifth of a block a tick at the most, for a second or less)
     assert horns == {"grown": [(I["kGoatHorn"], 1, {"kInstrument": horn_of(goats["grown"], ("ponder", "sing", "seek", "feel"))})],
                      "bare": [], "young": [],
