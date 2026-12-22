@@ -17,7 +17,11 @@ enum class SpawnReason : u8 {
     kConversion,       // a mob that another became (CONVERSION: Mob.convertTo)
     kOther,            // a command, an egg, a block that makes one
     kReinforcement,    // a zombie that another called when it was hurt (REINFORCEMENT: Zombie.hurtServer)
+    kStructure,  // one a nether portal lets out (STRUCTURE; a structure's own are finalized as it is placed: worldgen/mobs.hpp)
 };
+
+// BlockState.isValidSpawn(level, pos, type): the predicate its block was given (server/mobs/spawn_rules.cpp).
+bool valid_spawn(u16 state, u32 type);
 
 // SpawnGroupData: what the first mob of a group that spawns together decides for the others. One of a kind -
 // a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's).

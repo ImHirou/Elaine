@@ -1930,9 +1930,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B sprints no more", lambda: b.c.send("player_command", mc.varint(b.entity_id) + mc.varint(2) + mc.varint(0)))
     b_moves("...walks: nothing", there_and_back)
     b_moves("...jumps", [(0.0, 1.0, False), (0.0, 0.0, True)])
-    # (A vanilla server moves a player's body by itself too, and that one is in the air for a while
-    # after a jump whatever its client says: ours takes the client's word. A bot's jump is no jump
-    # a client could make - so the next one comes when that body has come down.)
+    # (The server lets a player's body travel by itself too, and that one is in the air for seven loops of a jump whatever its
+    # client says: a second one within them is none, and costs nothing. A bot's jump is over sooner than any client's - so the
+    # next one comes when that body has come down.)
     step("...a while passes", None, ticks=1, loops=40)
     b_moves("...goes up while it is in the air: no jump", [(0.0, 1.0, False), (0.0, 2.0, False), (0.0, 0.0, True)])
     hunger()
@@ -3117,10 +3117,6 @@ def _bed_rule_rows(name: str, hexdata: str, st: dict, origin, blocks: dict):
             return [("  (not compared)", "the blocks under a player, sent again")], []
         blocks.update(near)
         return [], []
-    if name == "set_entity_motion" and st["step"].startswith("B clicks"):
-        # (A vanilla server adds the push of a blast to the motion of a player it hurt, and shows that to its viewers
-        # twice - hurt, and pushed. Game::explode puts a player's push in the packet of the blast alone.)
-        return [("  (not compared)", "the motion of a player that a blast pushed")], []
     if name == "explode":
         centre, radius, _count = rel((r.f64(), r.f64(), r.f64())), r.f32(), r.i32()
         knocked = tuple(round(v, 6) for v in (r.f64(), r.f64(), r.f64())) if r.bool() else None
@@ -3445,9 +3441,8 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     continue
                 if key == "commands.data.entity.query" and re.fullmatch(r"/data get entity \S+", st["step"]):
                     # An entity as a whole: the entries this server writes are compared, the others listed.
-                    # (A player's Motion: vanilla's stands under one tick of gravity, ours is not moved by the server.)
-                    # ...and what it carries depends on which of the dropped items flew its way.)
-                    compared = ENTITY_KEYS - ({"Motion", "Inventory"} if st["step"].endswith(" @s") else set())
+                    # (What a player carries depends on which of the dropped items flew its way.)
+                    compared = ENTITY_KEYS - ({"Inventory"} if st["step"].endswith(" @s") else set())
                     entries = _entries(_plain(value["with"][-1]))
                     rows.append((name, key + " " + ", ".join(f"{k}: {v}" for k, v in sorted(entries.items()) if k in compared)))
                     rows.append(("  (not compared)", "entries " + " ".join(sorted(k for k in entries if k not in compared))))

@@ -6,7 +6,13 @@
 // read already, and is an addition and a comparison for whatever moves, and nothing for what lies still. Here is the
 // rare rest of it - the sound - by the generated row of the type (gen::steps::kRows, tools/mcgen/gen_steps.py):
 //   Entity.walkingStepSound, playStepSound and getStepSound of every class that has its own, AbstractHorse's,
-//   playAmethystStepSound, waterSwimSound, playSwimSound and getSwimSound
+//   playAmethystStepSound, waterSwimSound, playSwimSound and getSwimSound, doWaterSplashEffect
+//   Player.playStepSound, with getPrimaryStepSoundBlockPos, playCombinationStepSounds and playMuffledStepSound
+//
+// A player's are the others': "level().playSound(this, ...)" (Player.playSound) leaves out the one who makes them, whose
+// client has made them for itself (LocalPlayer.playSound) - and no client makes anybody else's (a RemotePlayer's move is
+// not its own to judge). Its step is taken either by a packet of its client's, in the middle of reading it, or by
+// the travel its body has by itself on a server (phys::OwnWay), in its tick.
 //
 // The tick is the entity's, so the sound leaves behind the movement the tracker told of the tick before and ahead of
 // what it will tell of this one, as in vanilla (ServerLevel.tick: the chunk source's tick, then the entities').
@@ -15,8 +21,6 @@
 //   * game events: STEP, SWIM and FLAP (no sculk hears here);
 //   * whoever rides, which takes no step ("!isPassenger()", asked by Entity.move), and whoever is ridden: a horse's
 //     gallop, the rider's part in a stroke (getControllingPassenger);
-//   * a player's own steps: its client makes them for itself, and the server owes them to the others: they are the
-//     next work on this (docs/conventions/physics.md, "What is heard of it");
 //   * the hiss of a freeze that a block ended ("wasFreezing && !isFreezing()"): Body::extinguished is a fire's alone.
 #include <algorithm>
 #include <cmath>
@@ -47,6 +51,7 @@ bool one_of(const unsigned short (&ids)[N], u32 id) {
 
 // What a move said is to be heard (Body::heard), played and taken.
 void Game::play_step(u32 row, phys::Body& b) {
+    if (UNLIKELY(row < players_.size())) return play_player_step(row, b);
     const bool stroke = b.heard == phys::kHeardSwim;
     b.heard = 0;
     const steps::Row& how = steps::kRows[ents_.type[row]];
@@ -98,17 +103,76 @@ void Game::play_step(u32 row, phys::Body& b) {
         }
         default: break;  // kSilent
     }
-    // Entity.shouldPlayAmethystStepSound, playAmethystStepSound: whatever its class plays, or does not, amethyst rings - once
-    // a second at the most, and the louder the longer it is walked on.
-    if (LIKELY(!rings)) return;
+    if (UNLIKELY(rings)) chime(row, x, y, z, unheard, kNone);
+}
+
+// Player.playStepSound, played and taken: from where it was as it took the step (OwnWay::heard_at), which is not where it
+// is by now if that was in the middle of a packet, or at the end of a travel that has been undone.
+void Game::play_player_step(u32 pi, phys::Body& b) {
+    const u8 heard = b.heard;
+    b.heard = 0;
+    const steps::Row& how = steps::kRows[entity_type::kPlayer];
+    const double* const at = players_[pi].own.heard_at;
+    const double x = at[0], y = at[1], z = at[2];
+    // Who walks alone is on the list by itself, and that is all there is to it. (Amethyst counts all the same.)
+    const std::span<const u32> near = players_near(chunk_of(x), chunk_of(z)).players;
+    const bool unheard = near.empty() || (near.size() == 1 && near[0] == pi);
+    const bool rings = heard != phys::kHeardSwim && one_of(steps::kCrystal, world::block_of(b.step_on));
+    if (unheard && LIKELY(!rings)) return;
+    const auto play = [&](u32 sound, float volume, float pitch) {
+        if (!unheard) play_sound_near(sound, gp::kEntity[entity_type::kPlayer].sound_source, x, y, z, volume, pitch, pi);
+    };
+    const world::BlockInfo& block = world::block_info_of(b.step_on);
+    const auto muffled = [&] { play(block.step_sound, block.sound_volume * 0.05f, block.sound_pitch * 0.8f); };
+    if (heard != phys::kHeardStep) {  // Entity.playSwimSound - and of who walks in the water, the block behind it
+        play(how.swim, b.swim_volume, 1.0f + (random_float() - random_float()) * 0.4f);
+        if (heard == phys::kHeardSwim) return;
+        muffled();
+    } else {
+        // getPrimaryStepSoundBlockPos: what lies on the block is heard in its place, or - a carpet, a layer of snow - with
+        // the block under it.
+        const BlockState above = world_.block(b.step_at[0], b.step_at[1] + 1, b.step_at[2]);
+        const u32 on = world::block_of(above);
+        const bool both = one_of(steps::kCombinationStep, on);
+        const world::BlockInfo& first = both || one_of(steps::kInsideStep, on) ? world::block_info_of(above) : block;
+        play(first.step_sound, first.sound_volume * how.volume, first.sound_pitch);
+        if (both) muffled();
+    }
+    if (UNLIKELY(rings)) chime(pi, x, y, z, unheard, pi);
+}
+
+// Entity.shouldPlayAmethystStepSound, playAmethystStepSound: whatever its class plays, or does not, amethyst rings - once
+// a second at the most, and the louder the longer it is walked on.
+void Game::chime(u32 row, double x, double y, double z, bool unheard, u32 but) {
     Mover& mv = movers_[ents_.slot[row]];
     const i32 now = tick_count(row);
     if (now < mv.chimed + 20) return;
     mv.chime = mv.chime * static_cast<float>(std::pow(0.997, static_cast<double>(now - mv.chimed)));
     mv.chime = std::min(1.0f, mv.chime + 0.07f);
     const float pitch = 0.5f + mv.chime * random_float() * 1.2f;
-    play(gen::sound::kBlockAmethystBlockChime, 0.1f + mv.chime * 1.2f, pitch);
+    if (!unheard)
+        play_sound_near(gen::sound::kBlockAmethystBlockChime, gp::kEntity[ents_.type[row]].sound_source, x, y, z,
+                        0.1f + mv.chime * 1.2f, pitch, but);
     mv.chimed = now;
+}
+
+// Entity.doWaterSplashEffect, what of it is heard: its bubbles and drops are its clients' own ("addParticle" says nothing on a
+// server). A player's is the others' - and a spectator has none (Player.doWaterSplashEffect).
+void Game::splash(u32 row, double x, double y, double z, float volume) {
+    const bool player = row < players_.size();
+    if (player && players_[row].spectator()) return;
+    const entity::Cold* cold = ents_.cold(row);
+    if (cold && (cold->bits & entity::cold::kSilent)) return;  // Entity.playSound: "if (!isSilent())"
+    static constexpr u32 kSplash[] = {gen::sound::kEntityGenericSplash, gen::sound::kEntityHostileSplash,
+                                      gen::sound::kEntityAxolotlSplash, gen::sound::kEntityPlayerSplash};
+    static_assert(gp::kSplashGeneric == 0 && gp::kSplashHostile == 1 && gp::kSplashAxolotl == 2 && gp::kSplashPlayer == 3);
+    const gp::EntityPhysics& how = gp::kEntity[ents_.type[row]];
+    // "speed < 0.25f ? getSwimSplashSound() : getSwimHighSpeedSplashSound()" - and only a player has one of its own for the
+    // second: what is hostile comes down hard like anything.
+    const u32 sound = volume < 0.25f ? kSplash[how.splash]
+                      : player       ? gen::sound::kEntityPlayerSplashHighSpeed
+                                     : gen::sound::kEntityGenericSplash;
+    play_sound(sound, how.sound_source, x, y, z, volume, 1.0f + (random_float() - random_float()) * 0.4f, player ? row : kNone);
 }
 
 // Entity.playEntityOnFireExtinguishedSound: its fire went out in a block, or in the rain (Body::extinguished) - played and

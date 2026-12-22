@@ -332,17 +332,21 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
 
 // ---------------------------------------------------------------------------- a chunk that is new
 
-// The chunks whose generation's mobs are still to be made, and that tick now (world::Dimension::to_spawn).
+// The chunks whose generation's mobs are still to be made, and that tick now (world::Dimension::to_spawn): first those its
+// structures came with - which were in the chunk before its herds were, ChunkStatus.FEATURES before SPAWN -, then the herds.
 void Game::spawn_pending_chunks() {
     std::vector<world::Chunk*>& chunks = world_.to_spawn();
+    base::ByteBuf left;
     for (usize i = 0; i < chunks.size(); ++i) {
         world::Chunk& c = *chunks[i];
         if (!c.ticking) {  // it stopped again before its turn: listed anew when it ticks
             c.spawn_listed = false;
             continue;
         }
-        spawn_generation_mobs(c);
-        world_.spawned(c);
+        left.clear();
+        if (c.made_entities.len) make_generated_entities(c, left);  // (server/mobs/structure_mobs.cpp)
+        if (c.spawn_pending) spawn_generation_mobs(c);
+        world_.spawned(c, {left.data, left.len});
     }
     chunks.clear();
 }

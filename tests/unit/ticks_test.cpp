@@ -468,11 +468,12 @@ TEST(ScheduledTicks, AChunkSavedBeforeThereWereTicksIsStillRead) {
     ASSERT_TRUE(load_chunk({}, 2, 3, layout, gen, made, err));
     base::ByteBuf now;
     encode_chunk(made.chunk, {}, now);
-    ASSERT_EQ(now.data[0], 4);
-    // Version 3 is version 4 without its last part - what is left to do when the chunk first
-    // ticks - version 2 without the fluids' ticks before that, and version 1 without the blocks'.
-    std::vector<u8> old(now.data, now.data + now.len - 12), older(now.data, now.data + now.len - 8),
-        before(now.data, now.data + now.len - 4);
+    ASSERT_EQ(now.data[0], 5);
+    // Version 4 is version 5 without its last part - the entities that are to be made when the chunk first
+    // ticks (store_test.cpp) -, version 3 without what else is left to do then, version 2 without the
+    // fluids' ticks before that, and version 1 without the blocks'.
+    std::vector<u8> old(now.data, now.data + now.len - 16), older(now.data, now.data + now.len - 12),
+        before(now.data, now.data + now.len - 8);
     old[0] = 1;
     older[0] = 2;
     before[0] = 3;
@@ -491,7 +492,7 @@ TEST(ScheduledTicks, AChunkSavedBeforeThereWereTicksIsStillRead) {
     LoadedChunk short_one, later_one;
     EXPECT_FALSE(load_chunk(older, 2, 3, layout, gen, short_one, err));
     std::vector<u8> later(now.data, now.data + now.len);
-    later[0] = 5;
+    later[0] = 6;
     EXPECT_FALSE(load_chunk(later, 2, 3, layout, gen, later_one, err));
     // What generation left to do goes with the chunk - section << 12 | x | y << 4 | z << 8, four
     // bytes a block - and marks in a section the chunk does not have, or half a mark, refuse it.

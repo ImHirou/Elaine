@@ -15,6 +15,11 @@ one is written, in whichever game the command is typed: it tells that game's pla
 happen "when the overworld's day begins" happens in the game that asks, by its copy. The game time a client is told
 is its own game's count of ticks (the three begin together and part only when one falls behind).
 
+**A day and a moon are the overworld's alone.** What the timelines make of the overworld's clock is read where they
+run (`dimension::Type::has_day`, `has_moon`): `sky_darken`, `sun_angle` and `turtle_egg_hatch_chance` are handed the
+dimension's type, and in the nether and the end give what the attribute is without a timeline (`dimensions.md`, "What
+of a dimension is its type's").
+
 # Weather
 
 What is kept of the weather is `server::Weather` (`server/weather.hpp`: `WeatherData`, and a tick of its cycle

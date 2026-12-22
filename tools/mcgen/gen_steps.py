@@ -37,6 +37,8 @@ ENGINE = {
     "getSwimSound": "488d0a827596", "walkingStepSound": "05e15adb9e42", "waterSwimSound": "476681df6144",
     "playStepSound": "a40ff5f419bf", "shouldPlayAmethystStepSound": "cfc9315e26e4", "playAmethystStepSound": "180648bca972",
     "playSwimSound": "a0b218ce6c06", "getMovementEmission": "d80cc7610667",
+    # (...and these, which nothing of Entity's calls but Player.playStepSound.)
+    "getPrimaryStepSoundBlockPos": "8cf91690d1b8", "playCombinationStepSounds": "b471d41bd562", "playMuffledStepSound": "f0e5f0d3869b",
 }
 
 # ---- Entity.getMovementEmission: ALL, but for these. EVENTS: game events, and never a sound (Endermite and Silverfish
@@ -45,8 +47,10 @@ EMISSION = {
     "Bat": "EVENTS", "Breeze": "EVENTS", "Endermite": "EVENTS", "Guardian": "EVENTS", "Silverfish": "EVENTS", "Squid": "EVENTS",
     "Shulker": "NONE",
 }
-# ...and a player's: "!flying && (!onGround() || !isDiscrete()) ? ALL : NONE". Its steps are another matter (docs/
-# conventions/physics.md, "What is heard of it"): its row says it is not heard.
+# ...and a player's, which is read as a whole: "!flying && (!onGround() || !isDiscrete()) ? ALL : NONE" is phys' to ask
+# (Kind::steps, Kind::carefully), and its playStepSound - with a stroke in water, with what lies on the block - is
+# Game::play_player_step.
+PLAYER = {"getMovementEmission": "56f0e6bda8b0", "playStepSound": "8f602ea2bc1e"}
 PLAYERS = {"Player"}
 # ...and of what does not live, whose row says so of each of them: left out, by name. NONE is not heard in vanilla either;
 # EVENTS is a game event and no sound (and neither a boat nor a minecart is moved here).
@@ -107,7 +111,7 @@ HORSE_WOOD = ("WOOD", "NETHER_WOOD", "STEM", "CHERRY_WOOD", "BAMBOO_WOOD")
 SWIMS = {
     "Monster": ("HOSTILE_SWIM", None), "Hoglin": ("HOSTILE_SWIM", None), "Drowned": ("DROWNED_SWIM", None),
     "AbstractFish": ("FISH_SWIM", None), "Axolotl": ("AXOLOTL_SWIM", None), "Dolphin": ("DOLPHIN_SWIM", None),
-    "Turtle": ("TURTLE_SWIM", None), "ZombieNautilus": ("ZOMBIE_NAUTILUS_SWIM", None),
+    "Turtle": ("TURTLE_SWIM", None), "ZombieNautilus": ("ZOMBIE_NAUTILUS_SWIM", None), "Player": ("PLAYER_SWIM", None),
     "Nautilus": ("NAUTILUS_SWIM", "BABY_NAUTILUS_SWIM"),
     # (Off the ground: on it, it steps in the water - and what is on the ground takes a step and never a stroke.)
     "SkeletonHorse": ("SKELETON_HORSE_SWIM", None),
@@ -186,7 +190,7 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
     lifeless = {c for t in game["entities"]["types"] if "LivingEntity" not in t["class"] for c in t["class"]} - {"Entity"}
     entered = {"getMovementEmission": set(EMISSION) | PLAYERS | set(LIFELESS), "nextStep": set(NEXT_STEP),
                "playStepSound": set(STEPS) | PLAYERS, "getStepSound": set(STEP_SOUND) | {"AbstractSkeleton"},
-               "getSwimSound": set(SWIMS) | PLAYERS, "playSwimSound": set(SWIM_VOLUME), "onFlap": set(FLAPS)}
+               "getSwimSound": set(SWIMS), "playSwimSound": set(SWIM_VOLUME), "onFlap": set(FLAPS)}
     for method in sorted(asked):    # (what is ported of Entity itself - a stroke, a flap, which block is asked - nobody has of its own)
         has, classes = {c for c, said in declared.items() if method in said}, entered.get(method, set())
         if has != classes:
@@ -237,6 +241,8 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
         held(cls, "playSwimSound", declared[cls]["playSwimSound"], digest)
     for cls, digest in FLAPS.items():
         held(cls, "onFlap", declared[cls]["onFlap"], digest)
+    for method, digest in PLAYER.items():
+        held("Player", method, declared["Player"][method], digest)
 
     # ---- the sounds a horse makes on wood
     placed = {}     # SoundType: (volume, pitch, broken, walked on, placed, hit, landed on)
@@ -279,7 +285,7 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
         chain, name = t["class"], t["name"].split(":", 1)[1]
         by = {"heard": False, "how": "kBlock", "when": "kAlways", "set": False, "next": 0.0, "sound": 0, "other": 0, "volume": 0.0,
               "swim": sound("GENERIC_SWIM"), "swim_young": 0, "scale": 1.0, "most": 2.0}
-        heard = "LivingEntity" in chain and not nearest(chain, PLAYERS) and nearest(chain, EMISSION) is None
+        heard = "LivingEntity" in chain and nearest(chain, EMISSION) is None
         if heard:
             by["heard"] = True
             if c := nearest(chain, NEXT_STEP):
@@ -309,6 +315,8 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
                 # ("cube": nothing of one that holds a block, else the block's own. None here holds one, nor is any moved.)
             if by["how"] == "kBlock":
                 by["volume"] = 0.15
+            if nearest(chain, PLAYERS):
+                by["how"] = "kPlayer"
             if c := nearest(chain, SWIMS):
                 by["swim"] = sound(SWIMS[c][0])
                 by["swim_young"] = sound(SWIMS[c][1]) if SWIMS[c][1] else 0
@@ -333,6 +341,7 @@ enum : unsigned char {
     kSound,   // `sound` at `volume` - or `other`, by `when`
     kHorse,   // AbstractHorse's: by what the block sounds like, and what lies on it
     kSilent,  // nothing
+    kPlayer,  // Player's: the block's own, or what lies on it, and in water a stroke besides (Game::play_player_step)
 };
 // ...and when it is the other of two.
 enum : unsigned char {
@@ -365,6 +374,10 @@ inline constexpr Row kRows[entity_type::kCount] = {
              f"inline constexpr unsigned short kCamelSand{tag('camel_sand_step_sound_blocks')}\n"
              "// #crystal_sound_blocks: a step on one rings as well (Entity.playAmethystStepSound)\n"
              f"inline constexpr unsigned short kCrystal{tag('crystal_sound_blocks')}\n"
+             "// #inside_step_sound_blocks, #combination_step_sound_blocks: what a player's step sounds like, where one lies on the\n"
+             "// block it is on - in its place, or with the block muffled under it (Entity.getPrimaryStepSoundBlockPos)\n"
+             f"inline constexpr unsigned short kInsideStep{tag('inside_step_sound_blocks')}\n"
+             f"inline constexpr unsigned short kCombinationStep{tag('combination_step_sound_blocks')}\n"
              "// AbstractHorse.isWoodSoundType, by the sound the block is placed with\n"
              f"inline constexpr unsigned short kHorseWood[{len(HORSE_WOOD)}] = {{{', '.join(str(sound(w)) for w in wood)}}};\n"
              f"inline constexpr unsigned short kHorseStepWood = {sound('HORSE_STEP_WOOD')};\n\n"
