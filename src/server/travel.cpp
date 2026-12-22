@@ -593,6 +593,7 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
         ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kOnGround) |
                                            (on_ground ? entity::flag::kOnGround : 0) | entity::flag::kMoved);
         tracker_.created_on_ground(pi);
+        tracker_.created_with_velocity(pi);  // (a new ServerEntity: whoever sees it come is told how it moves)
     }
     // What its client knows of it, it knows: the same entity as a loop ago, to its client (`respawn` keeps
     // its data and its attributes: dataToKeep 3) and to vanilla, where no data is dirty because a level

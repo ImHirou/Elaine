@@ -593,8 +593,8 @@ test of one has to know are `mob-brains.md`.
   has hurt (`last_hurt_by_mob`, with `ticks_since_last_hurt_by_mob` not nought): `HurtByTargetGoal` draws nothing,
   `NearestAttackableTargetGoal` looks one time in five. Summon it `OnGround:1b`, in a game that is twenty ticks
   old: a `MeleeAttackGoal` whose first look finds no path - a mob in the air is asked for none - looks again
-  twenty ticks of the game later, and strolls off meanwhile. **Two that touch are noise**: a player pushes what
-  stands in it with every loop of a game that stands still, on both servers, so a walk is compared to the tick of
+  twenty ticks of the game later, and strolls off meanwhile. **Two that touch are noise**: each pushes the other
+  in its own tick, by where the other is to the last bit, so a walk is compared to the tick of
   the first hit (a mob's reach is longer than its box) and no further; hits again and again are compared with
   the player where nothing gets to it (on a fence post, the zombie beside it with no speed). What a player mends
   by itself it mends in its own ticks: the ticks of the hits are compared, not its health between them. A head's

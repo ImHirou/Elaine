@@ -29,8 +29,8 @@
 //     taken in the middle of its tick, here), any other living entity as LivingEntity.travel moves one
 //     that wants nothing - it falls, slides, is pushed and steps up, and that is all. Types that fly,
 //     swim, climb or hang (gen_physics.OWN_MOVEMENT) stay where they are put;
-//   * players: a player's own client moves it. A player pushes what it walks into and is not
-//     pushed back here (vanilla tells its viewers the velocity it gets);
+//   * players: a player's own client moves it, and what the server's copy of its body does is phys::player_tick's. A player
+//     pushes what it walks into and is pushed by it, but not by another player (Game::push_entities says why);
 //   * cramming, vehicles, leashes, fluids, health (see phys/physics.hpp).
 #include <algorithm>
 #include <cmath>
@@ -339,8 +339,8 @@ void Game::push(u32 row, double x, double y, double z) {
 }
 
 // "setDeltaMovement(getDeltaMovement().add(x, y, z))" of another entity: a push without its "needsSync = true" -
-// viewers hear of it when its tracker would anyway (a hit that came through has marked it hurt) - and without
-// Entity.push's test of the numbers (setDeltaMovement has none). (Shulker.setDeltaMovement: nothing.)
+// viewers hear of it when its tracker would anyway (a hit that came through has marked it hurt). (setDeltaMovement takes no
+// vector that is not finite: who calls this has none. Shulker.setDeltaMovement: nothing.)
 void Game::add_delta_movement(u32 row, double x, double y, double z) {
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return;
     wake(ents_.slot[row]);
@@ -656,9 +656,11 @@ bool Game::push_entities(u32 row, float width, float height) {
     push_scratch_.clear();
     push_grid_.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
                         push_cell_of(box.max[2] + reach), [&](u32 slot) { push_scratch_.push_back(slot); });
-    if (LIKELY(push_scratch_.size() <= 1)) return false;  // (itself)
     const u32 np = static_cast<u32>(players_.size());
     const u32 self = ents_.slot[row];
+    // (Nobody but itself - or not even that: a player is in the cell its client is in, and a throw may have taken it to
+    // the next.)
+    if (LIKELY(push_scratch_.empty() || (push_scratch_.size() == 1 && push_scratch_[0] == self))) return false;
     // Level.getPushableEntities: who touches its box and can be pushed (EntitySelector.pushableBy).
     usize touching = 0;
     for (const u32 slot : push_scratch_) {

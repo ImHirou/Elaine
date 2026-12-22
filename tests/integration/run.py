@@ -26509,7 +26509,7 @@ def monsters_are_made_dressed(srv: Server):
         every = set(a.entities)
         bad = []
         for i in range(n):
-            # (...none where Alice stands: what she pushes in every loop of a game that stands still may be pushed off)
+            # (...none where Alice stands: what she pushes in a tick may be pushed off)
             said = run_command(a, f"summon {kind[1:].lower()} {x + 3 + i % 16 + 0.5} {y} {z - 8 + i // 16 % 16 + 0.5}")["said"]
             if said[0].get("translate") != "commands.summon.success":
                 bad.append(said)

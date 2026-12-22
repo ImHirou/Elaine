@@ -113,7 +113,7 @@ There is one, the entity table's (`Entity.deltaMovement`), and what changes it d
   command - as it was given. A test of a throw says which of the two it is, and works its numbers out: the friction of the
   block x 0.91 along the ground, (y - 0.08) x 0.98 up, and then the push of whatever the thrower touched it with;
 - whether it stands is two flags. `flag::kOnGround` is its client's word, and what the game asks; `phys::OwnWay::on_ground` is
-  the server's own body's, which a knockback and a jump ask - and nothing else;
+  the server's own body's, which a knockback, a jump, the start of a glide and `Block.stepOn` ask;
 - whatever but its client puts a player somewhere calls `Game::put_down` behind it: that gives it its velocity there (none, as a
   rule), and leaves the ground for its next travel to find;
 - its velocity is bounded where it is used (`phys::kFastest`), because a client can add to it as often as it likes.
