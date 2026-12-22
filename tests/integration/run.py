@@ -29132,10 +29132,12 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"},
          "drowned": {"IsBaby", "spawn_reinforcements"}, "zombie_villager": {"IsBaby", "spawn_reinforcements", "VillagerData"}}
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
-# that leads a banner that is sure to fall, as is the shell of a drowned.
+# that leads a banner that is sure to fall, as is the shell of a drowned. (And who thinks not yet has an attack only by what it
+# holds: AttributeMap makes the entry with the first that asks for it.)
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"},
-                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"}}
+                 "drowned": {"equipment", "drop_chances", "movement_speed", "attack_damage"},
+                 "zombie_villager": {"equipment", "movement_speed", "attack_damage"}}
 
 
 def _as_made(kind: str, entries: dict) -> dict:
@@ -32176,6 +32178,7 @@ def an_iron_golem_is_after_who_hits_villagers(srv: Server):
     run_command(a, "kill @e[type=villager]")
     step_game(a, 22)
     run_command(a, "kill @s", ticks=24)
+    step_game(a, 4)                             # (the game stands still: it is to see her dead)
     come_back(a)
     a.send("player_loaded")
     settle(a)
