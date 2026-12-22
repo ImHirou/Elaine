@@ -20,3 +20,12 @@ a mob's own draw) is a function in `server/entities/attributes.cpp`, with its ca
 `command_probe.py` before it is called done. What a class sets by something that is not kept here - a slime, a magma cube
 and a sulfur cube by their size (`AbstractCubeMob.setSize`) - is entered as of the one there is
 (`gen_attributes.SMALLEST_CUBE`, held to the classes): it goes with the port that keeps the `Size`.
+
+**What an enchantment does to an attribute while its wearer is somewhere** (LOCATION_CHANGED: soul speed) is not equipment's to give:
+`server/entities/boots.cpp` puts it on and takes it off, and `Mover::quick` says that it is on - whoever makes a new `ServerPlayer` or a
+new body of somebody (a respawn, a crossing) says what becomes of the two together. Its rows are `tools/mcgen/gen_boots.py`'s, which holds
+every enchantment's LOCATION_CHANGED and TICK to the few shapes there are; an effect or a requirement of another shape stops it, and so
+does an enchantment of another slot than the feet. When it is run is vanilla's (`tick_boots`, `run_boots`): in another block than a tick
+ago, down from a fall, just put on - never by a block that changes under who stands still. What is asked of who has no such boots is one
+byte. Who rides has none of it: `run_boots` and `walk_effects` are where that is to be asked once somebody rides here. Compared by
+`compare.py block_probe -k boots`.

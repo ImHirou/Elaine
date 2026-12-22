@@ -514,6 +514,9 @@ class Game {
         bool in_water = false, came_down = false;  // (Entity.wasTouchingWater, verticalCollisionBelow)
         i32 chimed = 0;
         float chime = 0;
+        // LivingEntity.activeLocationDependentEnchantments and lastPos (Mover::quick, boots_at).
+        u8 quick = 0;
+        i32 boots_at[3] = {0, 0, 0};
         // Entity.portalProcess, which the same ServerPlayer keeps through a change of level: the kind of portal
         // it left by + 1 (0: none), and how long it had been in it (the cooldown is in its file).
         u8 portal = 0;
@@ -921,7 +924,7 @@ class Game {
     void send_abilities(u32 pi);
     bool in_range_of_ground(u32 pi) const;
     void sync_menus();
-    void show_equipment(u32 pi);
+    void show_equipment(u32 pi, bool ticks = false);
     void apply_effects(u32 pi);
     void drop(u32 pi, ItemStack stack, bool thrown, bool predicted);
     void throw_velocity(u32 pi, double v[3]);
@@ -1416,6 +1419,12 @@ class Game {
         // Entity.tickCount is counted from (tick_count). (Of a player nothing reads it: Player::ticks.)
         u64 born = 0;
         bool ages_apart = false;  // it is in ages_apart_
+        // What the boots it wears do where it goes (server/entities/boots.cpp): whether they do anything, and have yet to be
+        // run since they were put on; which rows of gen::combat::kQuickens are at work (a bit each: LivingEntity.
+        // activeLocationDependentEnchantments); and the block it was in as they last were (LivingEntity.lastPos).
+        static constexpr u8 kBootsWorn = 1, kBootsFresh = 2;
+        u8 boots = 0, quick = 0;
+        i32 boots_at[3] = {0, 0, 0};
     };
     // What the tick of an item at rest reads, and all it reads: by entity slot like movers_, but
     // 32 bytes to the item where a Mover is over 200. With ten thousand items lying about the pass
@@ -2502,6 +2511,17 @@ class Game {
     void attribute_changed(u32 row, u32 a);
     void equipment_changed(u32 row, const ItemStack* before, const ItemStack* now, bool set = true);
     void attributes_loaded(u32 row);
+    // ---- what enchanted boots do where their wearer goes (server/entities/boots.cpp)
+    void boots_changed(u32 row, const ItemStack& now, bool changed);
+    void stop_boots(u32 row);
+    void quicken(u32 row, const proto::gen::combat::Quicken& q, u32 level);
+    bool stands_on_ground(u32 row) const;
+    bool on_quick_ground(u32 row);
+    void tick_boots(u32 row);
+    void run_boots(u32 row);
+    void lay_disk(u32 row, const proto::gen::combat::Disk& disk, u32 level);
+    bool freezes_over(proto::BlockPos pos) const;
+    void walk_effects(u32 row);
     phys::AttributeValues physics_values(u32 slot) const;
     void refresh_attributes(u32 row);
     void refresh_pending_attributes();

@@ -2375,6 +2375,10 @@ bool block_in_reach(const Motion& m, float width, float height, i32 x, i32 y, i3
     return true;
 }
 
+world::BlockState block_that_affects(const World& w, const Motion& m, const Body& b) {
+    return block_at(w, on_pos(w, m, b, 0.500001f));
+}
+
 void set_on_ground(World& w, float width, float height, const Motion& m, Body& b, bool on_ground) {
     const Kind size{width, height, 0.0f, 0.0, 0.0f, false};  // only the box is asked for
     w.near = world::kAskSections, w.open = false;

@@ -1491,11 +1491,13 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.creaking.ambient", "entity.creaking.activate", "entity.creaking.deactivate", "entity.creaking.attack",
           "entity.creaking.death", "entity.creaking.freeze", "entity.creaking.unfreeze", "entity.creaking.spawn",
           "entity.creaking.sway", "entity.creaking.twitch", "block.creaking_heart.hurt", "block.creaking_heart.spawn",
-          "block.resin.place"]
+          "block.resin.place",
+          # (soul speed - server/entities/boots.cpp plays it by its table's number, the tests by this name)
+          "particle.soul_escape"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "vibration", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
              "item", "block", "splash", "dragon_breath",
-             "trail", "block_crumble"]
+             "trail", "block_crumble", "soul"]
 
 
 def load_gamedata(d) -> dict:

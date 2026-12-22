@@ -274,6 +274,9 @@ void Game::equipment_changed(u32 row, const ItemStack* before, const ItemStack* 
                 at.add_modifier(s, g.attribute, entity::make_modifier(g.id, g.amount, g.operation), false);
             });
     }
+    // ...and of either what its boots do where it goes: EnchantmentHelper.stopLocationBasedEffects, runLocationChangedEffects.
+    const ItemStack& boots = now[item::equip::kFeet];
+    boots_changed(row, boots, !item::matches(before ? before[item::equip::kFeet] : kNothing, boots));
 }
 
 // ServerPlayer.updatePlayerAttributes: a creative player reaches further, a crouching one is

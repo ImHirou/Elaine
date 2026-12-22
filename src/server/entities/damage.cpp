@@ -1059,6 +1059,10 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
     if (landed) {
+        if (UNLIKELY(movers_[ents_.slot[row]].boots)) {  // LivingEntity.checkFallDamage: "onChangedBlock(level, pos)"
+            run_boots(row);
+            if ((row = ents_.resolve(self)) == kNone) return false;
+        }
         fall_on(row, landed_on, landed_at, landed_distance, carefully);
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
@@ -1485,6 +1489,7 @@ void Game::tick_player_body(u32 pi) {
     const u32 slot = ents_.slot[pi];
     const bool spectator = p.spectator();
     movers_[slot].body.no_physics = spectator;  // ServerPlayer.tick: "noPhysics = isSpectator()"
+    if (UNLIKELY(movers_[slot].boots)) tick_boots(pi);
     phys::Kind kind = player_kind(pi);
     phys::Motion m = motion_of(pi);
     world::BlockState in = world::kAir;  // the block its feet are in, but for who flies or watches

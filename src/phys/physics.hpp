@@ -756,6 +756,9 @@ bool same_state(const Motion& a, const Body& x, const Motion& b, const Body& y);
 // the neighbours of those, whose shapes may change with a block set beside them.
 bool block_in_reach(const Motion& m, float width, float height, i32 x, i32 y, i32 z);
 
+// The block at Entity.getBlockPosBelowThatAffectsMyMovement ("getOnPos(0.500001f)"), of what lives.
+world::BlockState block_that_affects(const World& w, const Motion& m, const Body& b);
+
 // Entity.setOnGround(onGround): the flag, and the block it then stands on (a teleport does this).
 void set_on_ground(World& w, float width, float height, const Motion& m, Body& b, bool on_ground);
 

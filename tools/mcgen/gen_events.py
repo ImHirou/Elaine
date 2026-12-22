@@ -159,7 +159,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "Consumable.onConsume": ("DRINK/EAT", "server/items/eating.cpp"),
     "TeleportRandomlyConsumeEffect.apply": ("TELEPORT", "server/items/eating.cpp"),
     "ReplaceBlock.lambda$apply$1": ("*", "left out: no enchantment changes blocks here"),
-    "ReplaceDisk.lambda$apply$1": ("*", "left out: no enchantment changes blocks here"),
+    "ReplaceDisk.lambda$apply$1": ("*", "server/entities/boots.cpp"),
     "SetBlockProperties.lambda$apply$0": ("*", "left out: no enchantment changes blocks here"),
     "BaseSpawner.serverTick": ("ENTITY_PLACE", "server/blocks/spawners.cpp"),
     "Level.destroyBlock": ("BLOCK_DESTROY", "server/blocks/block_updates.cpp"),

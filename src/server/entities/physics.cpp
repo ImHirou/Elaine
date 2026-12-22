@@ -442,6 +442,10 @@ void Game::moving_effects(u32 slot, phys::Body& b, bool ticked) const {
 // pushEntities. `thought`: the mind has had its turn in this tick already (a mob at rest that its mind
 // moves: think_at_rest) - what is left is the body's.
 void Game::tick_living(u32 slot, u32 row, bool thought) {
+    if (UNLIKELY(movers_[slot].boots)) {  // LivingEntity.baseTick, of enchanted boots (server/entities/boots.cpp)
+        tick_boots(row);
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+    }
     // (By pointer: a thought may make entities - an arrow, a calf, what a kill drops - and with one the Movers move.)
     Mover* mvp = &movers_[slot];
     ai::Mind* const mind = mind_of(slot);

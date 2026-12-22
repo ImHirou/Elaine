@@ -431,6 +431,7 @@ add_library(core STATIC
   src/server/entities/projectiles.cpp
   src/server/entities/fireworks.cpp
   src/server/entities/tridents.cpp
+  src/server/entities/boots.cpp
   src/server/entities/wind_charges.cpp
   src/server/entities/ender_eyes.cpp
   src/server/entities/fishing.cpp

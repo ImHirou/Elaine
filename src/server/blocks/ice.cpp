@@ -9,8 +9,8 @@
 // around it, melts at once: a sheet of it goes from the edge in. Whatever a tick did not melt asks for the next
 // one, one to two seconds on.
 //
-// What is NOT here: IceBlock.randomTick (ice that melts beside a light: gen_game.RANDOM_TICK_GAPS), and the
-// enchantment that makes frosted ice - a command sets it.
+// What is NOT here: IceBlock.randomTick (ice that melts beside a light: gen_game.RANDOM_TICK_GAPS). (Who makes
+// frosted ice: a frost walker, server/entities/boots.cpp - and a command.)
 #include "server/game.hpp"
 
 namespace server {

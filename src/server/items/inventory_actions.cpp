@@ -316,8 +316,9 @@ void Game::sync_menus() {
     }
 }
 
-// LivingEntity.detectEquipmentUpdates, for a player: what is in its hands and on its body.
-void Game::show_equipment(u32 pi) {
+// LivingEntity.detectEquipmentUpdates, for a player: what is in its hands and on its body. `ticks`: in its own tick - else what
+// new boots do where it stands waits for that.
+void Game::show_equipment(u32 pi, bool ticks) {
     const Inventory& inv = players_[pi].menu.inv;
     ItemStack now[equip::kCount];
     now[equip::kMainhand] = inv.selected_item();  // PlayerEquipment: the main hand is the selected hotbar slot
@@ -338,6 +339,10 @@ void Game::show_equipment(u32 pi) {
     }
     // collectEquipmentChanges: what the stacks give its attributes, before anybody is shown them.
     equipment_changed(pi, tracker_.shown_equipment(pi), now);
+    if (UNLIKELY(ticks && (movers_[ents_.slot[pi]].boots & Mover::kBootsFresh))) {
+        run_boots(pi);
+        now[equip::kFeet] = inv.items[inv::kFeet];  // (they may have worn by it: that is no other pair with the next tick)
+    }
     tracker_.show_equipment(pi, now, out_.data());
 }
 

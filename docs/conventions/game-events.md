@@ -110,7 +110,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | `block_destroy` | mobs/mob_enderman.cpp; blocks/block_updates.cpp; blocks/mining.cpp; blocks/falling.cpp; blocks/block_entities.cpp; blocks/ice.cpp; blocks/attached.cpp; blocks/eggs.cpp; redstone/pistons.cpp | - |
 | `block_detach` | redstone/detectors.cpp | - |
 | `block_open` | blocks/openables.cpp | - |
-| `block_place` | blocks/golems.cpp; redstone/dispensers.cpp; mobs/behaviors_water.cpp; mobs/mob_snow_golem.cpp; mobs/mob_enderman.cpp; blocks/block_actions.cpp, blocks/shulker_boxes.cpp; blocks/candles.cpp; blocks/eggs.cpp | it has no mind here (HarvestFarmland.tick, Turtle$TurtleLayEggGoal.tick, CreakingHeartBlockEntity) |
+| `block_place` | blocks/golems.cpp; redstone/dispensers.cpp; mobs/behaviors_water.cpp; mobs/mob_snow_golem.cpp; mobs/mob_enderman.cpp; blocks/block_actions.cpp, blocks/shulker_boxes.cpp; blocks/candles.cpp; blocks/eggs.cpp; entities/boots.cpp | it has no mind here (HarvestFarmland.tick, Turtle$TurtleLayEggGoal.tick, CreakingHeartBlockEntity) |
 | `bounce` | entities/steps.cpp | - |
 | `container_close` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp | no boat, no minecart (AbstractChestBoat.stopOpen, MinecartChest.stopOpen) |
 | `container_open` | mobs/mob_shulker.cpp; blocks/block_entities.cpp; blocks/shulker_boxes.cpp | no boat, no minecart (AbstractChestBoat.interact, AbstractChestBoat.openCustomInventoryScreen, MinecartChest.interact) |

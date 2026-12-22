@@ -8550,6 +8550,165 @@ def frosted_ice_melts(srv: Server):
     assert step_game(a, 150) == {}
 
 
+def disk_of(x: float, y: int, z: float, radius: int) -> set:
+    """The blocks ReplaceDisk looks at: a layer of them, what is nearer than the radius to a place, from middle to middle."""
+    cx, cz = math.floor(x), math.floor(z)
+    return {(bx, y, bz) for bx in range(cx - radius, cx + radius + 1) for bz in range(cz - radius, cz + radius + 1)
+            if (bx + 0.5 - x) ** 2 + (bz + 0.5 - z) ** 2 < radius * radius}
+
+
+FEET = 8     # the inventory menu's slot of what is worn at the feet
+
+
+@test()
+def a_frost_walker_walks_on_ice(srv: Server):
+    """Boots with frost walker freeze the water about whoever stands on the ground in them (LOCATION_CHANGED: ReplaceDisk), three
+    blocks far at its first level and one more a level: as they are put on, with every block that is gone on, and where it comes
+    down. Water that is no source, that has something over it, that is in another block, or in which somebody stands, stays water;
+    and nothing freezes of who is in the air, watches, or has taken the boots off. A mob's do as a player's."""
+    a = wet_start(srv)
+    ice = mc.BLOCK["kFrostedIce"]
+    pool = {(x, -61, z) for x in range(1, 16) for z in range(1, 16) if x != 8}      # the ground at x = 8 is a path through it
+    for line in ("fill 1 -61 1 7 -61 15 water", "fill 9 -61 1 15 -61 15 water", "setblock 10 -60 8 stone", "setblock 10 -61 9 water[level=2]",
+                 "setblock 10 -61 7 oak_slab[type=bottom,waterlogged=true]",
+                 'summon armor_stand 6.5 -60.9 8.5 {NoGravity:1b,Tags:["there"]}'):
+        run_command(a, line)
+    spared = {(10, -61, 8), (10, -61, 9), (10, -61, 7), (6, -61, 8)}
+
+    def goes(x: float, y: float, z: float, ground: bool = True) -> dict:
+        a.go(x, y, z, ground)
+        return collect(a, 4)
+
+    left = pool - spared
+    assert goes(8.5, -60.0, 8.5) == {}
+    give_stack(a, FEET, "kDiamondBoots", enchantments(frost_walker=2))
+    want = disk_of(8.5, -61, 8.5, 4) & left
+    assert len(want) == 34 and collect(a, 4) == {pos: ice for pos in want}
+    left -= want
+    # In the air it freezes nothing, wherever it goes; as it comes down - in the block it was last in - it does.
+    assert goes(8.5, -58.5, 7.5, ground=False) == {}
+    assert goes(8.5, -59.5, 6.5, ground=False) == {}
+    want = disk_of(8.5, -61, 6.5, 4) & left
+    assert want and goes(8.5, -60.0, 6.5) == {pos: ice for pos in want}
+    left -= want
+    # A step that stays in its block is none.
+    assert goes(8.5, -60.0, 6.3) == {}
+    # One who watches the game goes over the water and leaves it be; the boots taken off, a player does too.
+    change_mode(a, "gamemode spectator")
+    assert goes(8.5, -60.0, 5.5) == {}
+    change_mode(a, "gamemode creative")
+    collect(a)
+    a.send("player_abilities", b"\x00")
+    give_stack(a, FEET, "kDiamondBoots", {})
+    collect(a)
+    assert goes(8.5, -60.0, 4.5) == {}
+    # A zombie that comes down beside water: three blocks, of the first level.
+    zombie = ('summon zombie 8.5 -58.5 13.5 {' + NO_SPEED + ',equipment:{feet:{id:"minecraft:iron_boots",count:1,components:{'
+              '"minecraft:enchantments":{"minecraft:frost_walker":1}}}}}')
+    run_command(a, zombie)
+    want = disk_of(8.5, -61, 13.5, 3) & left
+    got = step_game(a, 12)      # (...in which the water that was no source runs, too)
+    assert want and {pos for pos, state in got.items() if state == ice} == want, got
+
+
+@test()
+def soul_speed_comes_and_goes(srv: Server):
+    """Soul speed (LOCATION_CHANGED: two attributes of whoever wears it) is at work from the block of soul soil it steps on, stays in
+    the air, and is over on any other ground, with the boots off, and in who flies or watches the game; its client is told, for that
+    is who moves by it. Its souls are seen and heard (TICK), and every step on such a block may wear the boots, no other does. A mob
+    has it too; and it goes along into another dimension, and is over there as here."""
+    a = wet_start(srv)
+    A = mc.ATTRIBUTE
+    run_command(a, "fill 2 -61 2 7 -61 14 soul_soil")
+    name = "minecraft:enchantment.soul_speed/feet"
+    fast = f32(f32(0.0405) + f32(f32(0.0105) * 2.0))
+
+    def has() -> bool:
+        told = [dict((m[0], m[1:]) for m in a.own_attributes.get(A[which], (0, []))[1]).get(name)
+                for which in ("kMovementSpeed", "kMovementEfficiency")]
+        assert told in ([None, None], [(fast, 0), (1.0, 0)]), told
+        return told[0] is not None
+
+    def goes(x: float, y: float = -60.0, z: float = 8.5, ground: bool = True) -> bool:
+        a.go(x, y, z, ground)
+        collect(a, 4)
+        return has()
+
+    give_stack(a, FEET, "kDiamondBoots", enchantments(soul_speed=3))
+    collect(a, 4)
+    assert not has(), "it stands on grass"
+    assert goes(6.5) and goes(5.5)
+    assert goes(5.5, -59.0, ground=False) and goes(8.5, -59.0, ground=False) and goes(9.5, -59.5, ground=False), "it stays in the air"
+    assert not goes(9.5)
+    assert not goes(9.5, -59.0, ground=False) and not goes(6.5, -59.0, ground=False), "it does not come in the air"
+    assert goes(6.5)
+    # Off, and put on again where it stands; the same boots with less of it.
+    give_stack(a, FEET, "kDiamondBoots", {})
+    collect(a, 4)
+    assert not has()
+    give_stack(a, FEET, "kDiamondBoots", enchantments(soul_speed=3))
+    collect(a, 4)
+    assert has()
+    # Who flies has none of it from the next block on, who watches at once - and has it again behind that.
+    a.send("player_abilities", b"\x02")
+    assert not goes(5.5)
+    a.send("player_abilities", b"\x00")
+    assert goes(6.5)
+    change_mode(a, "gamemode spectator")
+    collect(a, 4)
+    assert not has()
+    change_mode(a, "gamemode survival")
+    collect(a, 4)
+    assert has()
+
+    # To and fro, a block a tick: souls rise and are heard, and the boots wear, four steps in a hundred - on that soil alone.
+    def paces(x: tuple, times: int) -> int:
+        for i in range(times):
+            a.go(x[i % 2], -60.0, 8.5)
+            collect(a, 1)
+        collect(a, 4)
+        return server_menu(a)[FEET][2].get("kDamage", 0)
+
+    assert goes(4.5)
+    goes(9.5)
+    before = paces((10.5, 11.5), 60)
+    particles, sounds = len(a.particles), len(a.sounds)
+    assert paces((10.5, 11.5), 60) == before
+    soul, escapes = mc.PARTICLE["kSoul"], mc.SOUND["kParticleSoulEscape"]
+    assert not any(p[0] == soul for p in a.particles[particles:]) and not any(snd[0] == escapes for snd in a.sounds[sounds:])
+    goes(5.5)
+    particles, sounds = len(a.particles), len(a.sounds)
+    assert paces((4.5, 5.5), 300) > before, "three hundred steps and no wear: once in two hundred thousand"
+    souls = [p for p in a.particles[particles:] if p[0] == soul]
+    assert souls and all(p[4] == 0 and abs(p[1][1] - (-60.0 + f32(0.1))) < 1e-9 and 3.9 < p[1][0] < 6.1 for p in souls), souls[:3]
+    assert all(abs(abs(p[2][0]) - 0.2) < 1e-6 and abs(p[2][1] - 0.1) < 1e-6 for p in souls), souls[:3]    # (a block a tick, a fifth of it back)
+    sighs = [snd for snd in a.sounds[sounds:] if snd[0] == escapes]
+    assert sighs and all(snd[1] == 7 and abs(snd[3] - 0.6) < 1e-6 and 0.6 - 1e-6 <= snd[4] <= 1.0 for snd in sighs), sighs[:3]
+
+    # A zombie that comes down on it is as fast as the enchantment makes it - one beside it is not.
+    value = lambda who, of: said_one(a, f"attribute {who} minecraft:{of} get")["with"][-1]      # noqa: E731
+    boots = 'equipment:{feet:{id:"minecraft:iron_boots",count:1,components:{"minecraft:enchantments":{"minecraft:soul_speed":1}}}}'
+    run_command(a, 'summon zombie 3.5 -58.5 12.5 {' + NO_SPEED + ',Tags:["on"],' + boots + "}")
+    run_command(a, 'summon zombie 12.5 -58.5 12.5 {' + NO_SPEED + ',Tags:["off"],' + boots + "}")
+    step_game(a, 12)
+    speeds = [value(f"@e[tag={tag},limit=1]", "movement_speed") for tag in ("on", "off")]
+    assert abs(speeds[0] - f32(0.0405)) < 1e-9 and speeds[1] == 0.0, speeds
+    run_command(a, "kill @e[type=zombie]")
+
+    # It goes along into another dimension, and is over there with the first step on other ground.
+    assert goes(5.5) and value("@s", "movement_efficiency") == 1.0
+    run_command(a, "tick unfreeze")
+    change_mode(a, "gamemode creative")
+    collect(a)
+    a.send("player_abilities", b"\x00")
+    cross_over(a, "execute in minecraft:the_nether run tp @s 5.5 70 8.5")
+    settle(a)
+    run_command(a, "fill 4 69 7 7 69 10 stone")
+    a.go(6.5, 70.0, 8.5)
+    collect(a, 4)
+    assert value("@s", "movement_efficiency") == 0.0 and value("@s", "movement_speed") == f32(0.1)
+
+
 @test()
 def powder_snow(srv: Server):
     """Powder snow is placed out of its bucket (SolidBucketItem) with the bucket's own sound. To an armor stand it
@@ -37980,7 +38139,7 @@ def a_player_breaks_an_armor_stand(srv: Server):
         marks = len(a.entity_log), len(a.sounds), len(a.particles)
         a.send_together(("attack", varint(stand.id)), ("punch",))
         settle(a)
-        return (("entity_event", stand.id, WOBBLE) in a.entity_log[marks[0]:], BREAK in [s[0] for s in a.sounds[marks[1]:]],
+        return (("entity_event", stand.id, WOBBLE) in a.entity_log[marks[0]:], BREAK in [s[0] for s in a.sounds[sounds:]],
                 a.particles[marks[2]:], not of_type(a, "kArmorStand"))
 
     change_mode(a, "gamemode survival")
