@@ -248,7 +248,7 @@ void Game::teleport_randomly(u32 pi, float diameter) {
             if (!item::teleports_onto(world::block_of(world_.block(bx, by, bz)))) continue;
             // checkPositionAndTeleport: this one, or none of this try.
             const world::Aabb box = world::entity_box(xx, y, zz, 0.6f, height);
-            if (!world::no_collision(world_, box)) break;
+            if (!no_collision(box)) break;
             bool liquid = false;  // containsAnyLiquid: a block the box reaches into that holds a fluid
             for (i32 cy = floor_int(box.min[1]); cy <= floor_int(box.max[1]) && !liquid; ++cy)
                 for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]) && !liquid; ++cz)

@@ -947,6 +947,7 @@ class Game {
         // (LivingEntity.refreshDirtyAttributes)? Both are attribute_changed()'s to set.
         bool own_physics = false;
         bool attr_update = false;
+        u32 wall = kNone;  // ...and its place in its cell of wall_grid_, the same (gx, gz); kNone: it is no wall to anybody
         u64 retry = 0;  // ...not before this tick
         // Entity.pistonDeltas, of the tick pistonDeltasGameTime: how far pistons have moved it this tick, an axis each.
         u64 piston_tick = ~0ull;
@@ -980,7 +981,13 @@ class Game {
     // An item entity without a stack (/summon item): its first tick discards it.
     static constexpr u8 kMoverEmptyItem = 0xFF;
     void start_ticking(u32 slot, u8 mover);
-    phys::World phys_world();
+    phys::World phys_world(u32 mover = kNone);
+    // Who is a wall to whatever moves (server/entities/physics.cpp): a shulker that lives, a boat.
+    bool walls_in(const world::Aabb& area, u32 but, std::vector<world::Aabb>* boxes = nullptr) const;
+    bool no_collision(const world::Aabb& box, u32 but = kNone, world::Who who = {}) const;
+    void enter_wall_grid(u32 slot);
+    void leave_wall_grid(u32 slot);
+    void wake_at_wall(u32 row);
     struct Burnt {
         bool burned;  // a tick of burning took a point (Entity.baseTick)
         u32 lava;     // Entity.lavaHurt: once for each cell of lava it was in
@@ -1310,7 +1317,6 @@ class Game {
     PoseSize shulker_size(u32 row) const;
     void shulker_sound(u32 row, u32 sound, float volume, float pitch);
     void set_raw_peek(u32 row, i32 amount);
-    bool shulker_touches(const world::Aabb& box, u32 but) const;
     bool shulker_can_stay(u32 row, proto::BlockPos target, u32 face) const;
     u32 shulker_surface(u32 row, proto::BlockPos target) const;
     void shulker_set_pos(u32 row, double x, double y, double z);
@@ -3558,6 +3564,9 @@ class Game {
     // items of nothing) - by the same cells: what flies may hit one. Its place is kept where a mover's is (Mover::cell).
     PushGrid still_grid_;
     float still_half_width_ = 0.0f;
+    // ...and who of either is a wall to whatever moves (gen::entity_type::Info::solid), by the same cells: few, or nobody -
+    // and then no move asks.
+    PushGrid wall_grid_;
     // What lives and nothing ticks (a bat, a fish: no mover), with something a tick of its own
     // would do about its attributes: looked at when the entities tick (refresh_pending_attributes).
     std::vector<entity::Handle> attr_pending_;

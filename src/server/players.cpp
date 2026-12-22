@@ -35,16 +35,18 @@ constexpr double kShapeEpsilon = 1.0e-7;  // Shapes.joinIsNotEmpty: thinner over
 }  // namespace
 
 // ServerPlayerGameMode.isInRangeOfGround: something in the player's box, or less than a block of
-// room under it. (Blocks only: nothing else collides here.)
+// room under it - a block, or who is a wall (Entity.collectAllColliders).
 bool Game::in_range_of_ground(u32 pi) const {
     const PoseSize size = pose_size(ents_.pose[pi]);
     const world::Aabb box = world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], size.width, size.height);
-    if (!world::no_collision(world_, box)) return true;
+    if (!no_collision(box)) return true;
     // Entity.getAvailableSpaceBelow(1): how far the box can go down, of one block.
     const double down[3] = {0.0, -1.0, 0.0};
     double left[3];
     world::CollideScratch scratch;
-    world::collide(world_, box, down, 0.0f, false, left, scratch);
+    std::vector<world::Aabb> walls;
+    walls_in(world::expand_towards(box, down[0], down[1], down[2]), kNone, &walls);
+    world::collide(world_, box, down, 0.0f, false, left, scratch, world::kAskSections, {}, walls);
     return -left[1] < 1.0;
 }
 
@@ -466,7 +468,7 @@ void Game::update_pose(u32 pi) {
 }
 
 // Player.canPlayerFitWithinBlocksAndEntitiesWhen: Level.noCollision for a box of this height at
-// the player's feet. Blocks only - no entity is solid yet, and there is no world border.
+// the player's feet: the blocks, and who is a wall (a shulker, a boat). There is no world border.
 bool Game::fits(u32 pi, float height) const {
     const double half = static_cast<double>(kWidth / 2.0f);  // EntityDimensions.makeBoundingBox
     const double lo[3] = {ents_.x[pi] - half + kDeflate, ents_.y[pi] + kDeflate, ents_.z[pi] - half + kDeflate};
@@ -489,7 +491,7 @@ bool Game::fits(u32 pi, float height) const {
             }
         }
     }
-    return true;
+    return LIKELY(wall_grid_.size() == 0) || !walls_in({{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}}, kNone);
 }
 
 }  // namespace server

@@ -614,7 +614,7 @@ PORTED_MOBS = {
             "setPos": "ported", "findAttachableSurface": "ported", "canStayAt": "ported", "isPositionBlocked": "ported",
             "teleportSomewhere": "ported", "createInterpolationHandler": "client", "hurtServer": "ported",
             "isClosed": "ported", "hitByShulkerBullet": "ported",
-            "canBeCollidedWith": "left out: nothing collides with an entity yet (a shulker is stood on and walked into)",
+            "canBeCollidedWith": "ported",
             "getAttachFace": "ported", "setAttachFace": "ported", "onSyncedDataUpdated": "client",
             "getRawPeekAmount": "ported", "setRawPeekAmount": "ported", "getClientPeekAmount": "client",
             "recreateFromPacket": "client", "getMaxHeadXRot": "engine", "getMaxHeadYRot": "engine", "push": "engine",

@@ -76,9 +76,17 @@ void Game::start_ticking(u32 slot, u8 mover) {
     if (mover == gp::kMoverLiving && mobs::kMobOf[ents_.type[row]] != mobs::kNoMob) make_mind(slot);
 }
 
-// What a tick of physics reads beside the blocks: the dimension's.
-phys::World Game::phys_world() {
+// What a tick of physics reads beside the blocks: the dimension's. `mover`: who moves, by slot - who is a wall itself, and so
+// has to be told from the others.
+phys::World Game::phys_world(u32 mover) {
     phys::World w{world_, phys_scratch_};
+    // Level.getEntityCollisions: in a world without a shulker or a boat no move asks.
+    if (UNLIKELY(wall_grid_.size() != 0)) {
+        w.mover = mover;
+        w.walls_in = [](void* game, const world::Aabb& area, u32 but, std::vector<world::Aabb>& out) {
+            static_cast<const Game*>(game)->walls_in(area, but, &out);
+        };
+    }
     if (UNLIKELY(world_.fast_lava())) w.lava_flow_scale = 0.007;  // Entity.updateFluidInteraction: LAVA_FAST_FLOW_SCALE
     w.level = this;
     w.random_int = [](void* game, u32 bound) { return static_cast<Game*>(game)->random_int(bound); };
@@ -425,7 +433,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     const bool put = (UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kNoAi) && mvp->kind == gp::kMoverLiving) ||
                      UNLIKELY(kind.never_moves);
     phys::Motion m = motion_of(row);
-    phys::World w = phys_world();
+    phys::World w = phys_world(slot);
     double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
     // Standing still already? Then what it was is kept, to see whether this tick changes any of it.
     const bool still = (mvp->body.on_ground || put) && m.vel[0] == 0 && m.vel[2] == 0;
@@ -563,8 +571,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if (UNLIKELY(movers_[slot].body.in_water) && ents_.last_pose_tick(row) < 0) camel_stand_up_instantly(row);
     }
     // A tick that left every bit of it as it was, nobody pushing, nothing hurting and nothing wanted: the next
-    // will too.
-    if (same && !pushed && !hurting && !wants) sleep(slot);
+    // will too. (But not on a wall that lives, which may go or draw its lid in: phys::World::walled.)
+    if (same && !pushed && !hurting && !wants && LIKELY(!w.walled)) sleep(slot);
 }
 
 // At rest from now on: tick_entities() passes it by (a living entity) or gives it rest_item().
@@ -739,11 +747,13 @@ void Game::enter_push_grid(u32 slot, double x, double z, float width) {
     const u32 type = ents_.type[ents_.by_slot(slot)];
     count_type(type, 1);
     push_half_width_ = std::max(push_half_width_, side_of(type, width));
+    if (UNLIKELY(entity_type::kInfo[type].solid)) enter_wall_grid(slot), wake_at_wall(ents_.by_slot(slot));
 }
 
 void Game::leave_push_grid(u32 slot) {
     if (slot >= movers_.size() || !movers_[slot].in_grid) return;
     Mover& mv = movers_[slot];
+    if (UNLIKELY(mv.wall != kNone)) leave_wall_grid(slot);
     const u32 filler = push_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.in_grid = false;
@@ -754,10 +764,69 @@ void Game::move_in_push_grid(u32 slot, double x, double z) {
     Mover& mv = movers_[slot];
     const i32 gx = push_cell_of(x), gz = push_cell_of(z);
     if (LIKELY(gx == mv.gx && gz == mv.gz) || !mv.in_grid) return;
+    const bool wall = mv.wall != kNone;
+    if (UNLIKELY(wall)) leave_wall_grid(slot);
     const u32 filler = push_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.gx = gx, mv.gz = gz;
     mv.cell = push_grid_.add(gx, gz, slot);
+    if (UNLIKELY(wall)) enter_wall_grid(slot);
 }
+
+// ---------------------------------------------------------------------------- who is a wall
+
+// Who is a wall to whatever moves (Entity.canBeCollidedWith: a shulker, a boat - gen::entity_type::Info::solid) is in a grid
+// of its own beside the one it is found in for everything else, in the same cell of either: every move asks for these, and
+// for nobody else.
+void Game::enter_wall_grid(u32 slot) {
+    Mover& mv = movers_[slot];
+    mv.wall = wall_grid_.add(mv.gx, mv.gz, slot);
+}
+
+void Game::leave_wall_grid(u32 slot) {
+    Mover& mv = movers_[slot];
+    const u32 filler = wall_grid_.remove(mv.gx, mv.gz, mv.wall);
+    if (filler != ~0u) movers_[filler].wall = mv.wall;
+    mv.wall = kNone;
+}
+
+// EntityGetter.getEntityCollisions(source, area): is anybody who is a wall in `area` - but the one in the slot `but` -, and
+// where (`boxes`, if they are wanted)? "getEntities(source, area.inflate(1.0E-7), NO_SPECTATORS.and(source == null ?
+// CAN_BE_COLLIDED_WITH : source::canCollideWith))", each box as it is now. (Nothing that moves here says otherwise than
+// Entity.canCollideWith, and nothing rides.)
+bool Game::walls_in(const world::Aabb& area, u32 but, std::vector<world::Aabb>* boxes) const {
+    if (LIKELY(wall_grid_.size() == 0)) return false;
+    // How far a box of theirs may reach from where its entity is (side_of): a shulker's, open at a wall.
+    constexpr double kReach = 1.5;
+    static_assert([] {
+        for (const entity_type::Info& info : entity_type::kInfo)
+            if (info.solid && static_cast<double>(info.width / 2.0f) > kReach) return false;
+        return true;
+    }());
+    const world::Aabb wide = world::inflated(area, 1.0E-7, 1.0E-7, 1.0E-7);
+    bool found = false;
+    wall_grid_.for_each(push_cell_of(wide.min[0] - kReach), push_cell_of(wide.min[2] - kReach),
+                        push_cell_of(wide.max[0] + kReach), push_cell_of(wide.max[2] + kReach), [&](u32 slot) {
+                            if (slot == but) return;
+                            const u32 row = ents_.by_slot(slot);
+                            // Shulker.canBeCollidedWith: "isAlive()"; AbstractBoat's: always.
+                            if (entity_type::kInfo[ents_.type[row]].living && !alive(row)) return;
+                            const world::Aabb box = box_of(row);
+                            if (!world::intersects(wide, box)) return;
+                            found = true;
+                            if (boxes) boxes->push_back(box);
+                        });
+    return found;
+}
+
+// CollisionGetter.noCollision(entity, box): no block's collision shape reaches into the box, and nobody who is a wall (`but`:
+// the slot of the entity that asks). (There is no world border.)
+bool Game::no_collision(const world::Aabb& box, u32 but, world::Who who) const {
+    return world::no_collision(world_, box, world::kAskSections, who) && !walls_in(box, but);
+}
+
+// Somebody who is a wall is where it was not: an item at rest that it is in now has its own tick again, and looks for a way out
+// (ItemEntity.tick: noPhysics). When it goes nobody has to be told: what it holds up or stops is never at rest.
+void Game::wake_at_wall(u32 row) { wake_near({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}); }
 
 }  // namespace server

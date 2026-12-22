@@ -22874,8 +22874,9 @@ def a_chick_floats_where_a_hen_stands(srv: Server):
 @test()
 def a_shulker_pushes_from_as_far_as_it_is_open(srv: Server):
     """A shulker that sits on a wall is, open, two blocks long (Shulker.makeBoundingBox), and pushes what is in that out of it
-    (LivingEntity.pushEntities: getBoundingBox) - what was put there and what walked in by itself, though it was at rest; what
-    is as far from one that is shut is let be. And when the shulkers are gone those that are left are found as they were."""
+    (LivingEntity.pushEntities: getBoundingBox); what is as far from one that is shut is let be. Who walks does not get in: it
+    is a wall as long as it lives (Shulker.canBeCollidedWith), as far as it is open. And when the shulkers are gone those that
+    are left are found as they were."""
     a = monster_start(srv)
     x, y, z = SPAWN
     # The first two are for what is put before them, the others beside the line two cows will walk.
@@ -22892,10 +22893,9 @@ def a_shulker_pushes_from_as_far_as_it_is_open(srv: Server):
     # further than what the last push, of at most 0.11 a tick by then, still slides (0.11 / (1 - 0.546)) behind that.
     assert 13.45 <= pushed < 13.45 + 0.25 and left == 13.2, (pushed, left)
 
-    # Two cows come to Alice's wheat along z = 8.5 (a_cow_comes_to_wheat), one through the lid of the open one, which ends at 9, the
-    # other past the shut one, which ends at 8: a cow's side is at 8.05. (Vanilla's cow does not get in: a shulker is a wall to
-    # whoever moves, Shulker.canBeCollidedWith, and here nobody is one yet.) It is pushed south by 0.05 a tick for as long as it is
-    # in it, a dozen ticks and more at 0.14 a tick, while it walks on: by these numbers three quarters of a block off its line.
+    # Two cows come to Alice's wheat along z = 8.5 (a_cow_comes_to_wheat). The lid of the open one, from 12 to 13, is across that
+    # line as far as 9 (no path knows of it: a search asks the blocks), and the cow that comes from there stands before it, its side
+    # - half of 0.9 from it - at 13. The other goes past the shut one, which ends at 8: a cow's side is at 8.05.
     by_open, by_shut = (_mob(a, "kCow", f"summon cow {at} {y} {z}") for at in (x + 7, x - 7))
     give(a, 36, I["kWheat"])
     hold(a, 0)
@@ -22904,8 +22904,8 @@ def a_shulker_pushes_from_as_far_as_it_is_open(srv: Server):
     step_game(a, 60)
     off = lambda cow: max(abs(what[1][2] - z) for name, what in log_of(a, cow.id, mark)     # noqa: E731
                           if name in ("move_entity_pos", "move_entity_pos_rot", "entity_position_sync"))
-    assert by_open.pos[0] < 12.0 and by_shut.pos[0] > 5.0, (by_open.pos, by_shut.pos)       # (they came by)
-    assert off(by_open) > 0.3 and off(by_shut) < 0.05, (off(by_open), off(by_shut))
+    assert abs(by_open.pos[0] - 13.45) < 0.002 and by_shut.pos[0] > 5.0, (by_open.pos, by_shut.pos)
+    assert off(by_open) < 0.05 and off(by_shut) < 0.05, (off(by_open), off(by_shut))
 
     # A cow at rest, whose middle is in one four blocks and whose side in the next, and then no shulker any more: a hen that is put
     # at that side is pushed off it (it was at 12.56, and is out of the cow at 12.62).
@@ -22916,6 +22916,60 @@ def a_shulker_pushes_from_as_far_as_it_is_open(srv: Server):
     run_command(a, f'summon chicken 12.56 {y} 20.5 {{{NO_SPEED},OnGround:1b,Tags:["hen"]}}')
     step_game(a, 6)
     assert float(_entity_tag(a, "@e[tag=hen,limit=1]", "Pos[0]").rstrip("d")) >= 12.6, _entity_tag(a, "@e[tag=hen,limit=1]", "Pos")
+
+
+@test()
+def a_shulker_and_a_boat_are_walls(srv: Server):
+    """A shulker while it lives, and a boat, are to whatever moves what a block is (Entity.collide: getEntityCollisions, of who
+    canBeCollidedWith): what falls on one stays there, is lifted by a lid that opens, and falls when the one under it is gone or
+    elsewhere. A shulker box does not open against a shulker (ShulkerBoxBlock.canOpen: noCollision). And a player under a
+    lid that comes down has no room to stand or to crouch, and lies (Player.updatePlayerPose) - which its client is told - until
+    it is gone."""
+    a = monster_start(srv)
+    y = -60
+    height = lambda tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Pos[1]").rstrip("d"))     # noqa: E731
+    stick = 'Item:{id:"minecraft:stick",count:1}'
+    for line in (f'shulker 12.5 {y} 8.5 {{NoAI:1b,AttachFace:0b,Peek:100b,Tags:["lifts"]}}',
+                 f'pig 12.5 {y + 1} 8.5 {{{NO_SPEED},Tags:["pig"]}}',
+                 f'shulker 12.5 {y} 11.5 {{NoAI:1b,AttachFace:0b,Tags:["shut"]}}', f'item 12.5 {y + 2} 11.5 {{{stick},Tags:["on_it"]}}',
+                 f'oak_boat 12.5 {y} 5.5 {{Tags:["boat"]}}', f'item 12.5 {y + 2} 5.5 {{{stick},Tags:["aboard"]}}'):
+        assert run_command(a, "summon " + line, ticks=1)["said"][0]["translate"] == "commands.summon.success", line
+    step_game(a, 45)
+    # Open it is two blocks high (it takes twenty ticks); shut, one; a boat is 0.5625.
+    assert abs(height("pig") - (y + 2)) < 1e-3, height("pig")
+    assert [height(tag) for tag in ("on_it", "aboard")] == [y + 1, y + 0.5625]
+    # Gone - one is dead and no wall any more while it is dying, the others are put elsewhere -, and nobody was told of it.
+    run_command(a, "kill @e[tag=lifts]")
+    run_command(a, f"tp @e[tag=shut] 20.5 {y} 11.5")
+    run_command(a, f"tp @e[tag=boat] 20.5 {y} 5.5")
+    step_game(a, 19)
+    assert [height(tag) for tag in ("pig", "on_it", "aboard")] == [y, y, y]
+
+    # On the lid of a shulker box.
+    box = (5, y, 8)
+    setblock(a, box, "shulker_box")
+    run_command(a, f'summon shulker 5.5 {y + 1} 8.5 {{NoAI:1b,AttachFace:0b,Tags:["over_it"]}}')
+    step_game(a, 2)
+    click(a, box, 5, seq=1, cursor=(1.0, 0.5, 0.5))
+    collect(a)
+    assert a.window is None, a.window
+    run_command(a, "kill @e[tag=over_it]")
+    click(a, box, 5, seq=2, cursor=(1.0, 0.5, 0.5))
+    collect(a)
+    assert a.window and a.window["type"] == "kShulkerBox", a.window
+    close_window(a)
+
+    # Over Alice, on the block above it (1): shut from two blocks up, open from one.
+    setblock(a, (8, y + 3, 8), "stone")
+    run_command(a, f'summon shulker 8.5 {y + 2} 8.5 {{NoAI:1b,AttachFace:1b,Peek:100b,Tags:["over_her"]}}')
+    settle(a)
+    assert a.own_data.get(D_POSE, (POSE_T, mc.POSE["kStanding"])) == (POSE_T, mc.POSE["kStanding"]), a.own_data
+    step_game(a, 25)
+    settle(a)
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kSwimming"]), a.own_data
+    run_command(a, "kill @e[tag=over_her]")
+    settle(a)
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]), a.own_data
 
 
 @test()
@@ -25811,6 +25865,7 @@ def a_shulker_and_its_bullet_are_kept():
         run_command(a, f"summon shulker {x} {y} {z} {{NoAI:1b,AttachFace:3b,Peek:100b,Color:7b}}")
         run_command(a, f"summon shulker_bullet {x + 4} {y + 4} {z} "
                        "{Target:[I;%d,%d,%d,%d],Dir:1b,Steps:1000,TXD:0.0d,TYD:0.0d,TZD:0.0d}" % ints)
+        run_command(a, f'summon item {x} {y + 1} {z} {{Item:{{id:"minecraft:stick",count:1}}}}')     # (it lies on the shulker)
         step_game(a, 2)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
@@ -25832,6 +25887,9 @@ def a_shulker_and_its_bullet_are_kept():
         assert _entity_tag(a, asked, "Target") == "[I; %d, %d, %d, %d]" % ints and _entity_tag(a, asked, "Dir") == "1b"
         assert 900 < int(_entity_tag(a, asked, "Steps")) < 1000
         assert [_entity_tag(a, asked, key) for key in ("TXD", "TYD", "TZD")] == ["0.0d"] * 3
+        # And it is a wall as it was (canBeCollidedWith): nothing else holds up what lies on it, three blocks over the ground.
+        step_game(a, 12)
+        assert float(_entity_tag(a, "@e[type=item,limit=1]", "Pos[1]").rstrip("d")) == y + 1
     finally:
         if srv is not None:
             srv.stop()

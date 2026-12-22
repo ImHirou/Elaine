@@ -32,6 +32,26 @@ the walks a vanilla server's cows took (`tests/unit/walk_test.cpp`, `docs/conven
 says `NoAI` is not moved (`living_stay`): it neither falls nor is thrown. `phys` says what a tick did to an entity's fire and what lava and fire
 took of it (`Body::burned`, `lava_hurts`, `fire_hurts`: a block of fire it was in, `physics_probe.py`'s lot `block_fire_` and the `hurt_fire_block_` ones); whose health that is, is the game's business (`Game::took_fire`: an item's).
 
+## Who is a wall
+
+`Entity.canBeCollidedWith`: a shulker while it lives, a boat - and a happy ghast that holds still for who stands on it, which
+nothing here makes one do. Whoever moves is stopped by such a box, stands on it, steps up onto it, and an item inside one looks
+for a way out, as of a block; what flies hits it as before. Which type is one is `SOLID` in gen.py (held to the classes that
+declare the method). They are in a grid of their own beside the one they are in for everything else (`Game::wall_grid_`), and
+`Game::phys_world` hands a tick the question (`phys::World::walls_in`) only where there is anybody in it: in a world without one
+a move pays a test. Rules that go with it:
+
+- **what `Level.noCollision` is asked for goes through `Game::no_collision`** (the blocks, and who is a wall; the slot of who
+  asks, so that it is not in its own way) - never `world::no_collision`, which is `noBlockCollision` and right only where vanilla
+  calls that (a camel's pose, a place to get out of bed). A path search asks the blocks alone, as vanilla's does.
+- **nothing is at rest that a wall has to do with** (`World::walled`: a query of this tick found one): it goes on being ticked, and
+  so falls when the shulker shuts, teleports or dies, and nobody has to wake it. What *comes* wakes: whoever puts such an entity
+  anywhere calls `Game::wake_at_wall` (what is made, `snap_mob` and `teleport` do), for an item it now stands in.
+- the block under who stands on one is the air that the shulker sits in: the friction of a plain block, a fall that hurts as on
+  one and thuds on none, no step to be heard, and no supporting block (`Body::on_ground_no_blocks`).
+
+What it does is compared by `mob_probe.py -k placing`.
+
 ## What is heard of it
 
 Every so far an entity goes, a step is heard, and in water a stroke (`Entity.applyMovementEmissionAndPlaySound`, the end of

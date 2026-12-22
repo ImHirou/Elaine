@@ -262,12 +262,13 @@ float Game::slime_surface_chance() const {
     return sp::kSurfaceSlimeChance[at / sp::kMoonDay];
 }
 
-// "level.noCollision(type.getSpawnAABB(x, y, z))": room among the blocks for a box of the type's size.
+// "level.noCollision(type.getSpawnAABB(x, y, z))": room among the blocks - and beside a shulker or a boat - for a box of the
+// type's size.
 bool Game::spawn_box_free(u32 type, double x, double y, double z) const {
     const sp::Type& t = sp::kTypes[type];
     const float half = t.scale * t.width / 2.0f, height = t.scale * t.height;
     const double w = static_cast<double>(half);
-    return world::no_collision(world_, world::Aabb{{x - w, y, z - w}, {x + w, y + static_cast<double>(height), z + w}});
+    return no_collision(world::Aabb{{x - w, y, z - w}, {x + w, y + static_cast<double>(height), z + w}});
 }
 
 // PathfinderMob.getWalkTargetValue(pos) of a new mob of the type, by the class that says it.
@@ -339,7 +340,7 @@ bool Game::mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z
             return unobstructed();
         }
         case sp::kObstructWarden:  // Mob's, and "level.noCollision(this, dimensions.makeBoundingBox(position))"
-            return !liquid() && unobstructed() && world::no_collision(world_, box);
+            return !liquid() && unobstructed() && no_collision(box);
         default: return !liquid() && unobstructed();  // Mob's (ZombifiedPiglin's asks the two the other way round)
     }
 }

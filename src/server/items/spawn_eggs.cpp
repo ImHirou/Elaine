@@ -103,7 +103,15 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
     double y = static_cast<double>(at.y);
     if (try_move_down) {
         const world::Aabb box = world::entity_box(x, static_cast<double>(at.y + 1), z, info.width, info.height);
-        y = static_cast<double>(at.y) + world::spawn_offset(world_, at.x, at.y, at.z, moved_up, box, phys_scratch_.collide);
+        // EntityType.getYOffset, "level.getCollisions(null, aabb)": who is a wall in those cells holds it up as a block does.
+        const world::Aabb cells{
+            {static_cast<double>(at.x), static_cast<double>(at.y - (moved_up ? 1 : 0)), static_cast<double>(at.z)},
+            {static_cast<double>(at.x + 1), static_cast<double>(at.y + 1), static_cast<double>(at.z + 1)}};
+        std::vector<world::Aabb>& walls = phys_scratch_.walls;
+        walls.clear();
+        walls_in(cells, kNone, &walls);
+        y = static_cast<double>(at.y) +
+            world::spawn_offset(world_, at.x, at.y, at.z, moved_up, box, phys_scratch_.collide, walls);
     }
     const float yaw = wrap_degrees(random_float() * 360.0f);
 

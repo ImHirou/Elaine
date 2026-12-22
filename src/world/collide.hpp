@@ -24,7 +24,8 @@
 // every block is (air, a full cube, one box), and `slow::` - vanilla's algorithms written out
 // the long way, cell by cell. The unit tests hold the two against each other.
 //
-// Not here: entity colliders (boats, shulkers, happy ghasts) and the world border. The shapes that depend on
+// Not here: the world border. Who is a wall itself (Entity.canBeCollidedWith: a shulker, a boat) is known to the game
+// alone, and is handed in as a box (`walls`). The shapes that depend on
 // who asks are: powder snow's and scaffolding's (`Who`). The ones that are a block entity's - what a piston is
 // moving, a shulker box with its lid up - are asked of the dimension (Dimension::moving_shape), box by box.
 #pragma once
@@ -135,11 +136,13 @@ inline constexpr u32 kAskSections = ~0u;
 // Entity.collide: the part of `move` the blocks leave to something whose box is `box`. Axis by
 // axis in Direction.axisStepOrder - y first, then the longer of x and z - and, for what can
 // step (`max_up_step`: Entity.maxUpStep(); `on_ground`: Entity.onGround() as the move begins),
-// up onto what is in the way.
+// up onto what is in the way. `walls`: the boxes of who is one (Level.getEntityCollisions), asked for where the whole of the
+// move and the step reach: they are in the way as a block is, and are looked at before any.
 void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3],
-             CollideScratch& scratch, u32 near = kAskSections, Who who = {});
+             CollideScratch& scratch, u32 near = kAskSections, Who who = {}, std::span<const Aabb> walls = {});
 
-// CollisionGetter.noCollision(entity, box), blocks only: does no collision shape overlap `box`?
+// CollisionGetter.noBlockCollision(entity, box): does no block's collision shape overlap `box`? (Level.noCollision, which asks
+// for walls that live as well, is Game::no_collision.)
 bool no_collision(const Dimension& w, const Aabb& box, u32 near = kAskSections, Who who = {});
 
 // CollisionGetter.getBlockCollisions(entity, box), each shape as its boxes (VoxelShape.toAabbs, but a box for every
@@ -175,9 +178,10 @@ inline ClipHit clip_outline(const Dimension& w, const double from[3], const doub
 // (set at the block's middle, one block up: x + 0.5, y + 1, z + 0.5) comes to rest - on what
 // stands in that block or, `moved_up` (it was put on top of the block that was clicked), in the
 // one below; it falls one block at most, two when moved up. Only the shapes of that column
-// count (Level.getCollisions(null, its cells)), however wide the box. What a spawn egg's mob
+// count (Level.getCollisions(null, its cells)) - and the `walls` in it -, however wide the box. What a spawn egg's mob
 // stands on when it appears.
-double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, const Aabb& box, CollideScratch& scratch);
+double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, const Aabb& box, CollideScratch& scratch,
+                    std::span<const Aabb> walls = {});
 
 // BlockGetter.clip(new ClipContext(from, to, COLLIDER, Fluid.NONE)).getType() != MISS: does the
 // line from `from` to `to` meet the collision shape of a block?
@@ -189,7 +193,8 @@ bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const do
 
 // The same answers the long way round (see top). For tests and for nothing else.
 namespace slow {
-void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3]);
+void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3],
+             std::span<const Aabb> walls = {});
 bool no_collision(const Dimension& w, const Aabb& box);
 bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, double z, i32 out[3]);
 double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, const Aabb& box);

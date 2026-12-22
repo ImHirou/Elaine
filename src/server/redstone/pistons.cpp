@@ -750,7 +750,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
                              : own_body                          ? own
                                                                  : phys::living_kind(ents_.type[row]);
     phys::Motion m = motion_of(row);
-    phys::World w = phys_world();
+    phys::World w = phys_world(slot);
     const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
     // (A shulker that is open at a wall or a ceiling is no upright body: what stops the box it has - getBoundingBox - stops it.
     // The body that is moved then is as much of that box as stands upright where it is.)
@@ -758,8 +758,12 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         const world::Aabb box = box_of(row);
         const double push[3] = {dx, dy, dz};
         double left[3];
+        std::vector<world::Aabb>& walls = phys_scratch_.walls;
+        walls.clear();
+        walls_in(world::expand_towards(world::expand_towards(box, dx, dy, dz), 0.0, static_cast<double>(kind.max_up_step), 0.0),
+                 slot, &walls);
         world::collide(world_, box, push, kind.max_up_step, mv.body.on_ground, left, phys_scratch_.collide, world::kAskSections,
-                       {world::Who::kSnowNone, m.pos[1], true});
+                       {world::Who::kSnowNone, m.pos[1], true}, walls);
         dx = left[0], dy = left[1], dz = left[2];
         own.height = static_cast<float>(box.max[1] - m.pos[1]);
     }

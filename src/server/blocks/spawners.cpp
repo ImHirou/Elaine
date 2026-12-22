@@ -13,7 +13,7 @@
 //
 // Not here: what a spawned mob wears (SpawnData.equipment is kept and written, not put on: an EquipmentTable is a
 // loot table's); what rides it (loadEntityRecursive's Passengers); the game event ENTITY_PLACE (nothing listens);
-// entities that collide like blocks (a boat, a shulker) in `noCollision`; the delay a client that comes later is
+// the delay a client that comes later is
 // shown, which is the one of the spawner's last update (vanilla writes the chunk's packet as it is sent).
 #include <algorithm>
 #include <cmath>

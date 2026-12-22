@@ -175,7 +175,7 @@ void Game::spawn_orb(double x, double y, double z, i32 value) {
     const double vz = (random_double() * 0.2 - 0.1) * 2.0;
     const u32 slot = add_orb(insecure_uuid(hi, lo), yaw, x, y, z, vx, vy, vz, value, 1, 0, kOrbHealth);
     const u32 row = ents_.by_slot(slot);
-    if (!world::no_collision(world_, orb_box(ents_, row))) unstuck_orb(slot);
+    if (!no_collision(orb_box(ents_, row))) unstuck_orb(slot);
 }
 
 // An orb with everything about it said: a new one (spawn_orb), one out of a tag, or one that
