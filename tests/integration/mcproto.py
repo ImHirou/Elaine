@@ -114,6 +114,8 @@ EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effec
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
 ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:attribute ids: ATTRIBUTE["kGravity"]
 DAMAGE_TYPE = {name: i for i, name in enumerate(load_registry("damage_type"))}   # DAMAGE_TYPE["minecraft:fall"]: its id on the wire
+STEP = _constants("steps.hpp", "sound")                 # what a step or a stroke in water sounds like: STEP["kEntityCowStep"], STEP["kBlockGrassStep"]
+STEP_SOUNDS = set(STEP.values())
 DEBUG_SUBSCRIPTION = _constants("static_ids.hpp", "debug_subscription")   # minecraft:debug_subscription ids: ["kEntityPaths"]
 PATH_TYPE = _constants("mobs.hpp", "proto::gen::path")    # PathType ids: PATH_TYPE["kWalkable"] (kTypeCount is among them)
 
@@ -470,6 +472,10 @@ class Client:
         # ...but for what a mob says now and then by itself (Mob.playAmbientSound: a draw a tick), which is here:
         # a scenario that lists the sounds it expects is not asked to expect those.
         self.ambient_sounds: list[tuple] = []
+        # ...and what a mob is heard to do as it goes (Entity.playStepSound, playSwimSound), kept apart likewise: whatever
+        # is pushed about is heard.
+        self.step_sounds: list[tuple] = []
+        self.heard: list[tuple] = []           # ...and those of all three in arrival order: what was heard before what
         # What an operator who asked is told of entities (debug_subscription_request): (entity id, subscription id) ->
         # the value it was last told, None for none any more - and every telling, in order.
         self.debug_values: dict = {}
@@ -1511,7 +1517,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
             sound = r.str()
             assert not r.bool(), "a sound event with a fixed range"
         heard = (sound, r.varint(), (r.i32() / 8, r.i32() / 8, r.i32() / 8), r.f32(), r.f32())
-        (self.ambient_sounds if sound in AMBIENT_SOUNDS else self.sounds).append(heard)
+        (self.ambient_sounds if sound in AMBIENT_SOUNDS else self.step_sounds if sound in STEP_SOUNDS else self.sounds).append(heard)
+        self.heard.append(heard)
         r.i64()  # seed
     elif name == "sound_entity":
         # ClientboundSoundEntityPacket: the holder as above (only sounds of the registry are sent so), the source,

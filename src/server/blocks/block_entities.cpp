@@ -1333,13 +1333,34 @@ void Game::tick_furnaces() {
 // ServerLevel.playSeededSound -> PlayerList.broadcast: everyone within the sound's range
 // (SoundEvent.getRange: 16 blocks, more for a volume above 1).
 void Game::play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but) {
-    scratch_.clear();
-    write_packet(scratch_, s_.compression_threshold, cb::Sound{sound, source, x, y, z, volume, pitch, random()});
-    const double range = volume > 1.0f ? 16.0 * static_cast<double>(volume) : 16.0;
-    const u32 n = static_cast<u32>(players_.size());
-    for (u32 i = 0; i < n; ++i) {
-        const double dx = x - ents_.x[i], dy = y - ents_.y[i], dz = z - ents_.z[i];
-        if (i != but && dx * dx + dy * dy + dz * dz < range * range) out(i).append(scratch_.data, scratch_.len);
+    sound_to(nullptr, static_cast<u32>(players_.size()), {sound, source, x, y, z, volume, pitch, 0}, but);
+}
+
+// The same broadcast, by the list of who is near: whoever is within the range of such a volume is on it. The list holds
+// for the moment it is asked in, so this may be called at any time of a loop - of a player's step as its packet is
+// read, `but` that player, as of a mob's in the entities' tick.
+void Game::play_sound_near(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but) {
+    if (UNLIKELY(volume > kNearVolume)) return play_sound(sound, source, x, y, z, volume, pitch, but);
+    const std::span<const u32> near = players_near(chunk_of(x), chunk_of(z)).players;
+    sound_to(near.data(), static_cast<u32>(near.size()), {sound, source, x, y, z, volume, pitch, 0}, but);
+}
+
+// Of `n` players - `rows`, or with none given the first of them - whoever is within the sound's range hears it. Written
+// once, for the first who does: its seed is drawn then.
+void Game::sound_to(const u32* rows, u32 n, cb::Sound sound, u32 but) {
+    bool written = false;
+    const double range = sound.volume > 1.0f ? 16.0 * static_cast<double>(sound.volume) : 16.0;
+    for (u32 k = 0; k < n; ++k) {
+        const u32 i = rows ? rows[k] : k;
+        const double dx = sound.x - ents_.x[i], dy = sound.y - ents_.y[i], dz = sound.z - ents_.z[i];
+        if (i == but || !(dx * dx + dy * dy + dz * dz < range * range)) continue;
+        if (!written) {
+            written = true;
+            sound.seed = random();
+            scratch_.clear();
+            write_packet(scratch_, s_.compression_threshold, sound);
+        }
+        out(i).append(scratch_.data, scratch_.len);
     }
 }
 

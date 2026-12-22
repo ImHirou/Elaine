@@ -906,6 +906,7 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
     movers_[seat].born = entity_tick_;
     pcx_.push_back(chunk_of(x));
     pcz_.push_back(chunk_of(z));
+    forget_near();  // (players_near's lists are of the rows there were)
     pview_.push_back(view);
     tracker_.set_view_distance(pi, static_cast<u32>(view));
     senders_.emplace_back();
@@ -1393,6 +1394,7 @@ void Game::drop_player_row(u32 pi) {
         out_[pi] = out_[last];
         slot_to_player_[players_[pi].reactor][players_[pi].slot] = pi;
     }
+    forget_near();  // (players_near's lists are of rows)
     players_.pop_back();
     pcx_.pop_back();
     pcz_.pop_back();

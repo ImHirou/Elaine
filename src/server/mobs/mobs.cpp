@@ -445,10 +445,14 @@ void Game::play_ambient_sound(u32 row, const ai::Mind& m) {
 // ---------------------------------------------------------------------------- who is near
 
 // The players within two chunks of a chunk, and whether any is within eight: one walk over the players a
-// chunk that asks in a tick, however many mobs of it ask.
+// chunk that asks in a tick, however many mobs of it ask. A list is made of the players' rows and of the chunk each
+// is in, and of nothing else, so it stands until one of these changes: Game::move_simulation is told of every such chunk
+// (a walk over a border, a teleport, a pearl in the middle of the entities' tick), and seat_player and drop_player_row
+// change the rows. Each of them says so (forget_near).
 Game::Near Game::players_near(i32 cx, i32 cz) {
     if (UNLIKELY(near_tick_ != tick_)) {
         near_tick_ = tick_;
+        ++near_made_;
         near_players_.clear();
         if (near_cells_.empty()) near_cells_.resize(kNearCells);
         // (EntitySelector.NO_SPECTATORS, of the players that are in the level: is there one at all?)
@@ -458,13 +462,15 @@ Game::Near Game::players_near(i32 cx, i32 cz) {
     }
     NearCell& cell =
         near_cells_[(static_cast<u32>(cx) * 0x9E3779B1u ^ static_cast<u32>(cz) * 0x85EBCA6Bu) >> 22 & (kNearCells - 1)];
-    if (cell.tick != tick_ || cell.cx != cx || cell.cz != cz) {
-        cell.cx = cx, cell.cz = cz, cell.tick = tick_;
+    if (cell.made != near_made_ || cell.cx != cx || cell.cz != cz) {
+        cell.cx = cx, cell.cz = cz, cell.made = near_made_;
         cell.first = static_cast<u32>(near_players_.size());
         cell.within8 = false;
         const u32 np = static_cast<u32>(players_.size());
         for (u32 pi = 0; pi < np; ++pi) {
-            const i32 dx = std::abs(chunk_of(ents_.x[pi]) - cx), dz = std::abs(chunk_of(ents_.z[pi]) - cz);
+            // (The chunk its view is around is the one it stands in: whatever moves a player says so - apply_view.)
+            DCHECK(pcx_[pi] == chunk_of(ents_.x[pi]) && pcz_[pi] == chunk_of(ents_.z[pi]));
+            const i32 dx = std::abs(pcx_[pi] - cx), dz = std::abs(pcz_[pi] - cz);
             const i32 far = std::max(dx, dz);
             if (far <= 8) cell.within8 = true;
             if (far <= 2) near_players_.push_back(pi);

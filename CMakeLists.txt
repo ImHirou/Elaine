@@ -256,6 +256,7 @@ set(MC_GAME_SOURCES
   src/server/entities/item_entities.cpp
   src/server/save/persist.cpp
   src/server/entities/physics.cpp
+  src/server/entities/steps.cpp
   src/server/mobs/mobs.cpp
   src/server/mobs/equipment.cpp
   src/server/mobs/pickup.cpp
@@ -485,6 +486,7 @@ if(MC_TESTS)
       tests/unit/fluid_test.cpp
       tests/unit/redstone_test.cpp
       tests/unit/physics_test.cpp
+      tests/unit/steps_test.cpp
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
       tests/unit/enchanting_test.cpp

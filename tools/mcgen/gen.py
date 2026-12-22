@@ -36,6 +36,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
                       state's (state_path.bin, state_floor.bin) (gen_mobs.py)
   spawning.hpp        what natural spawning reads: the categories, an entity type's rule and what its classes say
                       of a place, what a biome spawns, and a block state's part (state_spawn.bin) (gen_spawning.py)
+  steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
   state_physics.bin   its per-state byte
 
 Inputs beyond the jar itself: `mcgen.py reports` (ids, tags, item components), `mcgen.py blockdata`
@@ -71,6 +72,7 @@ import gen_game
 import gen_mining
 import gen_physics
 import gen_spawning
+import gen_steps
 import gen_worldgen
 import mcgen
 from mcgen import ROOT, die, javap, jar_for, vdir, version_info
@@ -1995,7 +1997,10 @@ struct BlockInfo {
     unsigned char weather;      // ChangeOverTimeBlock.getAge() of a WeatheringCopper block, ordinal + 1; 0: it is none
     unsigned short wet_stride;  // of a ported SimpleWaterloggedBlock: what its `waterlogged` adds to a state - a wet
                                 // state plus this is the same block dry (the values are true, false); 0: it is none
+    unsigned short step_sound;  // sound_event registry id: SoundType's of a step on it (not beside the others: these two
+                                // bytes were padding)
 };
+static_assert(sizeof(BlockInfo) == 52);
 struct ItemInfo {
     unsigned short block;       // block a BlockItem places, kNoBlock = not a block item
     unsigned short equip_sound; // sound_event id of the default EQUIPPABLE's equip sound (0 without one)
@@ -2477,7 +2482,8 @@ namespace proto::gen {
                  f"{cfloat(snd['volume'])}f, {cfloat(snd['pitch'])}f, {cfloat(settings['explosionResistance'])}f, "
                  f"{cfloat(settings['speedFactor'])}f, {cfloat(settings['bounceRestitution'])}f, "
                  f"block_kind::{own_kind}, "
-                 f"{be_ids[be] if be is not None else 'kNoBlockEntity'}, {weather}, {wet_stride.get(name, 0)}}},  "
+                 f"{be_ids[be] if be is not None else 'kNoBlockEntity'}, {weather}, {wet_stride.get(name, 0)}, "
+                 f"{sound(gb['sound']['step'])}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     kinds_of_meal = list(dict.fromkeys(gen_game.MEALS.values()))
     meal_table = ["// BoneMealItem.growCrop of the blocks whose kind does not say what bone meal does to them (gen_game.MEALS):\n"
@@ -3612,6 +3618,8 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                                                  {n: i for i, n in enumerate(data.entries("worldgen/biome"))}, "minecraft:worldgen/biome"),
                                     cfloat32, data))
     stats.update(tables.pop("_stats"))
+    tables["steps.hpp"] = gen_steps.emit(hdr, version, game, {n: e["protocol_id"] for n, e in static_regs["minecraft:sound_event"]["entries"].items()},
+                                         flatten_tags(data.tags("block"), block_ids, "minecraft:block"), cfloat32, data)
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))

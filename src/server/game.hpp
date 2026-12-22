@@ -949,6 +949,9 @@ class Game {
         u64 piston_tick = ~0ull;
         double piston_delta[3] = {0, 0, 0};
         phys::Body body;
+        // Entity.lastCrystalSoundPlayTick and crystalSoundIntensity: what walks on amethyst rings the louder for it.
+        i32 chimed = 0;
+        float chime = 0;
         // What a hit left behind (LivingEntity's cooldown, flinch and death counters): of what
         // lives, a player too. At rest for nearly all - and what is not, is not asleep.
         entity::Vitals vitals;
@@ -982,6 +985,14 @@ class Game {
         float fire_damage(u32 i) const { return (soul >> i & 1) ? 2.0f : 1.0f; }  // BaseFireBlock.fireDamage
     };
     Burnt took_fire(u32 row, phys::Body& b, const double before[3], bool living);
+    // What is heard of an entity as it goes, and of its fire that goes out (server/entities/steps.cpp).
+    void play_step(u32 row, phys::Body& b);
+    void hiss(u32 row, phys::Body& b);
+    // play_sound, of what many make in a tick and few hear: asked are the players near its chunk (players_near), not
+    // all there are. A volume over kNearVolume carries further than that list goes: of one it is play_sound.
+    void play_sound_near(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
+    static constexpr float kNearVolume = 2.0f;  // (SoundEvent.getRange: heard thirty-two blocks off)
+    void sound_to(const u32* rows, u32 n, proto::cb::Sound sound, u32 but);
     i32 fire_of(u32 row) const;
     void stop_ticking(u32 slot);
     void tick_entities();
@@ -1322,12 +1333,14 @@ class Game {
     void paths_near(proto::BlockPos pos, world::BlockState old, world::BlockState now);
     // Who is near (docs/conventions/mob-ai.md, "What a goal may ask"): the players within two chunks of a
     // chunk - whoever is within 32 blocks of anything in it is one of them - found once a tick a chunk that
-    // asks, and whether any is within eight.
+    // asks, and whether any is within eight. It holds at whatever time of a loop it is asked for: a player who comes,
+    // goes or enters another chunk makes every list void (forget_near).
     struct Near {
         std::span<const u32> players;  // their rows
         bool within8;
     };
     Near players_near(i32 cx, i32 cz);
+    void forget_near() { near_tick_ = ~0ull; }
     // TargetingConditions, of what the goals that are built ask.
     struct Targeting {
         double range = -1.0;  // below nought: any
@@ -1414,7 +1427,7 @@ class Game {
     ai::PathPool path_pool_;
     struct NearCell {
         i32 cx = INT32_MIN, cz = 0;
-        u64 tick = ~0ull;
+        u64 made = 0;  // which beginning of the lists it is of: near_made_
         u32 first = 0;
         u16 count = 0;
         bool within8 = false;
@@ -1422,7 +1435,8 @@ class Game {
     static constexpr u32 kNearCells = 1024;
     std::vector<NearCell> near_cells_;
     std::vector<u32> near_players_;
-    u64 near_tick_ = ~0ull;
+    u64 near_tick_ = ~0ull;      // the tick the lists are of (~0: they are void)
+    u64 near_made_ = 0;          // ...and how often they were begun anew
     bool near_anybody_ = false;  // ...and whether there is a player at all that is no spectator
 
     // ---- health and damage (server/entities/damage.cpp). Whatever takes health off anything takes it

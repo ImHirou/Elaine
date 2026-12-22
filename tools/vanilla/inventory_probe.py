@@ -395,8 +395,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 holder, source = r.varint(), r.varint()
                 r.take(12)
                 volume, pitch = r.f32(), r.f32()
-                # Of all the sounds of a vanilla world (animals, footsteps - which ours does not
-                # make yet) only those of a player at full volume: equipment going on.
+                # Of all the sounds of a vanilla world (animals, footsteps - a player's are not made here)
+                # only those of a player at full volume: equipment going on.
                 if source == 7 and volume == 1.0:
                     rows.append((name, f"sound {holder - 1} pitch {pitch}"))
             elif name == "add_entity":

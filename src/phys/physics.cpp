@@ -11,6 +11,7 @@
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_STEPS_HPP
 
 namespace phys {
 
@@ -924,6 +925,46 @@ void move_towards_closest_space(World& w, Motion& m, double x, double y, double 
     m.vel[axis] = static_cast<double>(step * speed);
 }
 
+// Entity.isStateClimbable: #climbable, or powder snow.
+ALWAYS_INLINE bool climbable(BlockState s) {
+    const gp::Material& mat = material(s);
+    return (mat.flags & gp::kClimbable) || mat.inside == gp::kInsidePowderSnow;
+}
+
+// Entity.applyMovementEmissionAndPlaySound from "if (moveDist > nextStep && !supportingState.isAir())" on: it has come
+// as far as its next step. Is there anything to hear of it? In the air there is not, and the step stays due until it
+// comes down. (Entity.processFlappingMovement, of what is in the air: nothing that moves here is heard to flap.)
+//
+// Two blocks are asked, the one it stands on and the one a fifth of a block below its feet, and only the second is
+// heard: a mob on a carpet is heard on what the carpet lies on, and one on a trapdoor with nothing under it takes its
+// step unheard. (getPrimaryStepSoundBlockPos and playCombinationStepSounds are a player's: Player.playStepSound.)
+// Not asked, for nothing that is moved here does any of it yet: "isCrouching() && clippedMovement.y == 0", which is heard
+// off the ground too (a player; a cat, an ocelot and a fox that stalk - none has a mind here), "isOnRails()" (a minecart),
+// and "!isSwimming()" (a drowned that wants to, a cat or an ocelot that sprints under water): a mind that brings one of
+// them brings its question here.
+NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b) {
+    const BlockXyz under = on_pos(w, m, b, 1.0e-5f);
+    const BlockState standing = block_at(w, under);
+    if (world::is_air(standing)) return;
+    const BlockXyz at = on_pos(w, m, b, 0.2f);
+    const BlockState on = block_at(w, at);
+    // Entity.vibrationAndSoundEffectsFromBlock
+    const auto walks_on = [&](BlockState s) { return !world::is_air(s) && (b.on_ground || climbable(s)); };
+    if (walks_on(on)) {
+        b.heard = kHeardStep;
+        b.step_on = on;
+        b.step_at[0] = at.x, b.step_at[1] = at.y, b.step_at[2] = at.z;
+    } else if (!walks_on(standing)) {
+        if (!b.in_water) return;
+        // Entity.waterSwimSound, in floats where vanilla is: how loud, by the velocity the move left it.
+        const double x = m.vel[0], y = m.vel[1], z = m.vel[2];
+        const double speed = std::sqrt(x * x * 0.20000000298023224 + y * y + z * z * 0.20000000298023224);
+        b.heard = kHeardSwim;
+        b.swim_volume = std::min(1.0f, static_cast<float>(speed) * 0.35f);
+    }
+    b.next_step = k.step_length != 0.0f ? b.move_dist + k.step_length : static_cast<float>(static_cast<i32>(b.move_dist) + 1);
+}
+
 }  // namespace
 
 void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, double dz) {
@@ -988,6 +1029,16 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
         b.fall_distance = 0;
     }
     if ((moved_vertically && b.vertical_collision) || b.horizontal_collision) restitute(w, k, m, b, x_hit, z_hit, mv);
+    // Entity.applyMovementEmissionAndPlaySound, down to where a step is due: the way it went counts - without its
+    // height, but on what is climbed. (The block is looked up for that alone: with no height the two are one.)
+    if (k.steps) {
+        if (len2 > 0) {
+            const bool climbs = mv[1] != 0 && !w.open && climbable(block_at(w, on_pos(w, m, b, 1.0e-5f)));
+            const double way = std::sqrt(climbs ? len2 : mv[0] * mv[0] + mv[2] * mv[2]);
+            b.move_dist = b.move_dist + static_cast<float>(way * 0.6000000238418579);
+        }
+        if (UNLIKELY(b.move_dist > b.next_step)) step_due(w, k, m, b);
+    }
     // LivingEntity.getBlockSpeedFactor: Mth.lerp((float) MOVEMENT_EFFICIENCY, Entity's, 1) - which is
     // Entity's own for an efficiency of none, to the bit.
     const float slowed = block_speed_factor(w, k, m, b);
@@ -1775,6 +1826,8 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.eye_height = info.eye_height;
     k.pricked_by_bushes = type != proto::gen::entity_type::kFox && type != proto::gen::entity_type::kBee;
     for (const u16 walker : gp::kSnowWalkers) k.snow_walker |= walker == type;
+    k.steps = proto::gen::steps::kRows[type].heard;
+    k.step_length = proto::gen::steps::kRows[type].next;
     return k;
 }
 

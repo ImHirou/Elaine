@@ -129,8 +129,13 @@ void scenarios(const char* where, std::initializer_list<const char*> blocks) {
         phys::item_tick(f.world, t.m, t.b, tick, static_cast<i32>(i), half, nullptr);
     };
     const auto tnt = [&](Thing& t, u32, u32) { phys::tnt_tick(f.world, t.m, t.b); };
+    // What lives is heard as it goes (gen::steps::kRows): its way is added up in every tick of these.
+    static constexpr auto heard = [](phys::Kind kind) {
+        kind.steps = true;
+        return kind;
+    };
     // A cow: 0.9 x 1.4, a step of 0.6, the gravity of everything alive.
-    static constexpr phys::Kind kCow = phys::living_kind(0.9f, 1.4f, 0.6f, 0.08);
+    static constexpr phys::Kind kCow = heard(phys::living_kind(0.9f, 1.4f, 0.6f, 0.08));
     const auto cow = [&](Thing& t, u32, u32) { phys::living_tick(f.world, kCow, t.m, t.b); };
     // ...and one that keeps walking: what its legs would add every tick, straight into whatever is there.
     const auto walking = [&](Thing& t, u32 i, u32) {
@@ -150,7 +155,7 @@ void scenarios(const char* where, std::initializer_list<const char*> blocks) {
     run(kScenarios[6] + at, f.scatter(1.0, 0.5, 0.0, 0.0), 100, 200, walking);
     // An armor stand: the living thing a vanilla server can be asked to hold ten thousand of
     // without their minds getting in the way of the measurement (tools/vanilla/physics_probe.py perf).
-    static constexpr phys::Kind kStand = phys::living_kind(0.5f, 1.975f, 0.0f, 0.08);
+    static constexpr phys::Kind kStand = heard(phys::living_kind(0.5f, 1.975f, 0.0f, 0.08));
     const auto stand = [&](Thing& t, u32, u32) { phys::living_tick(f.world, kStand, t.m, t.b); };
     run(kScenarios[7] + at, f.scatter(1.0, 0.5, 0.0, 0.0), 100, 200, stand);
     run(kScenarios[8] + at, f.scatter(200.0, 40.0, 0.1, 0.0), 0, 30, stand);

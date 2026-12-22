@@ -181,6 +181,7 @@ void Game::forget_view(i32 cx, i32 cz, i32 distance) {
 // run their scheduled ticks (block-ticking). Counted per chunk, a player at a time, when it
 // crosses into another chunk: nothing is worked out per tick.
 void Game::move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz) {
+    forget_near();                                      // (players_near: who is in which chunk is what its lists are made of)
     move_spawn_area(had, old_cx, old_cz, has, cx, cz);  // (naturalSpawnChunkCounter: the same call's)
     const i32 r = static_cast<i32>(s_.simulation_distance);
     const auto visit = [&](i32 x0, i32 x1, i32 z0, i32 z1) {

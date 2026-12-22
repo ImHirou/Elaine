@@ -440,7 +440,7 @@ PORTED_MOBS = {
         "lambdas": {"lambda$registerGoals$0": "return i.is(ItemTags.COW_FOOD);"},
         "declares": {
             "registerGoals": "ported", "isFood": "engine", "createAttributes": "engine", "getAmbientSound": "engine",
-            "getHurtSound": "engine", "getDeathSound": "engine", "playStepSound": "left out: footsteps",
+            "getHurtSound": "engine", "getDeathSound": "engine", "playStepSound": "engine",
             "getSoundVolume": "engine", "getSoundSet": "engine",
             "mobInteract": "ported", "getDefaultDimensions": "engine",
         },
@@ -525,7 +525,7 @@ PORTED_MOBS = {
             "getHeadEatPositionScale": "client", "getHeadEatAngleScale": "client", "mobInteract": "ported", "shear": "ported",
             "readyForShearing": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "playStepSound": "left out: footsteps", "getColor": "ported", "setColor": "ported", "get": TO_STACK,
+            "playStepSound": "engine", "getColor": "ported", "setColor": "ported", "get": TO_STACK,
             "applyImplicitComponents": "ported", "applyImplicitComponent": "ported", "isSheared": "ported", "setSheared": "ported",
             "getRandomSheepColor": "ported", "getDefaultDimensions": "engine", "getBreedOffspring": "ported", "ate": "ported",
             "finalizeSpawn": "ported",
@@ -550,8 +550,9 @@ PORTED_MOBS = {
             "registerGoals": "ported", "getSoundVariant": "ported", "setSoundVariant": "ported", "getSoundSet": "engine",
             "getDefaultDimensions": "engine", "createAttributes": "engine",
             # aiStep: what it does to its fall is the physics' (gen_physics: kFlutters); its eggs are the game's.
-            "aiStep": "ported", "isFlapping": "client", "onFlap": "client", "getAmbientSound": "engine", "getHurtSound": "engine",
-            "getDeathSound": "engine", "playStepSound": "left out: footsteps", "getBreedOffspring": "ported",
+            "aiStep": "ported", "isFlapping": "left out: the FLAP event, and nothing else comes of it", "onFlap": "left out: the FLAP event",
+            "getAmbientSound": "engine", "getHurtSound": "engine",
+            "getDeathSound": "engine", "playStepSound": "engine", "getBreedOffspring": "ported",
             "finalizeSpawn": "ported", "isFood": "engine",
             "getBaseExperienceReward": "left out: a jockey", "defineSynchedData": "ported", "readAdditionalSaveData": "ported",
             "addAdditionalSaveData": "ported", "setVariant": "ported", "getVariant": "ported", "get": TO_STACK,
@@ -674,7 +675,7 @@ PORTED_MOBS = {
             "doHurtTarget": "ported", "hurtServer": "ported", "getCrackiness": "ported", "handleEntityEvent": "client",
             # (attackAnimationTick and offerFlowerTick: aiStep counts them, and nobody on a server reads them)
             "getAttackAnimationTick": "client", "offerFlower": "ported", "getHurtSound": "elsewhere",
-            "getDeathSound": "elsewhere", "mobInteract": "ported", "playStepSound": "left out: footsteps",
+            "getDeathSound": "elsewhere", "mobInteract": "ported", "playStepSound": "engine",
             "getOfferFlowerTick": "client", "isPlayerCreated": "ported", "setPlayerCreated": "ported",
             "die": "engine",  # ("super.die(source)" and nothing more)
             "checkSpawnObstruction": "elsewhere",  # (gen_spawning: OBSTRUCTION_KINDS)
@@ -686,7 +687,7 @@ PORTED_MOBS = {
         "walk_value": "monster",
         "declares": {
             "getSoundSource": "elsewhere", "aiStep": "ported", "updateNoActionTime": "ported",
-            "getSwimSound": "left out: footsteps", "getSwimSplashSound": "elsewhere", "getHurtSound": "elsewhere",
+            "getSwimSound": "engine", "getSwimSplashSound": "elsewhere", "getHurtSound": "elsewhere",
             "getDeathSound": "elsewhere", "getFallSounds": "elsewhere", "getWalkTargetValue": "ported",
             "isDarkEnoughToSpawn": "elsewhere", "checkMonsterSpawnRules": "elsewhere", "checkAnyLightMonsterSpawnRules": "elsewhere",
             "checkSurfaceMonstersSpawnRules": "elsewhere", "createMonsterAttributes": "engine", "shouldDropExperience": "elsewhere",
@@ -724,8 +725,8 @@ PORTED_MOBS = {
             "tick": DROWNS, "convertVillagerToZombieVillager": "left out: villagers", "isSunSensitive": "engine",
             "hurtServer": "ported",
             "doHurtTarget": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "getStepSound": "left out: footsteps", "getConversionSound": DROWNS, "convertsToWhenDrowning": DROWNS,
-            "playStepSound": "left out: footsteps", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",
+            "getStepSound": "engine", "getConversionSound": DROWNS, "convertsToWhenDrowning": DROWNS,
+            "playStepSound": "engine", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",
             "populateDefaultEquipmentSlots": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "killedEntity": "left out: villagers", "getDefaultDimensions": "engine",
             "canHoldItem": "left out: no egg for a young one that rides (nothing rides)", "wantsToPickUp": "ported",
@@ -741,7 +742,7 @@ PORTED_MOBS = {
         "ambient": "entity.husk.ambient", "baby": (0.49, 0.98, 0.825),
         "declares": {
             "isSunSensitive": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "getStepSound": "left out: footsteps", "doHurtTarget": "ported", "convertsInWater": "ported",
+            "getStepSound": "engine", "doHurtTarget": "ported", "convertsInWater": "ported",
             "getConversionSound": "ported", "convertsToWhenDrowning": "ported", "getDefaultDimensions": "engine",
             "finalizeSpawn": "left out: the camel husk a natural one may ride, with a parched on it and a spear in its hand "
                              "(a jockey: what decides it is drawn, and nothing is made)",
@@ -828,7 +829,7 @@ PORTED_MOBS = {
         "declares": {
             "registerGoals": "ported", "createNavigation": "engine", "defineSynchedData": "ported", "tick": "ported",
             "createAttributes": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "playStepSound": "left out: footsteps", "onClimbable": "ported", "makeStuckInBlock": "ported", "canBeAffected": "elsewhere",
+            "playStepSound": "engine", "onClimbable": "ported", "makeStuckInBlock": "ported", "canBeAffected": "elsewhere",
             "isClimbing": "ported", "setClimbing": "ported",
             "finalizeSpawn": "left out: a jockey",
             "getVehicleAttachmentPoint": "left out: riding",
@@ -853,8 +854,8 @@ PORTED_MOBS = {
             ("goal", 4, "AbstractSkeleton$1", "this, 1.2d, 0", {"speed": 1.2, "follow_unseen": False}, "meleeGoal"),
         ],
         "declares": {
-            "registerGoals": "ported", "createAttributes": "engine", "playStepSound": "left out: footsteps",
-            "getStepSound": "left out: footsteps", "rideTick": "left out: riding", "populateDefaultEquipmentSlots": "ported",
+            "registerGoals": "ported", "createAttributes": "engine", "playStepSound": "engine",
+            "getStepSound": "engine", "rideTick": "left out: riding", "populateDefaultEquipmentSlots": "ported",
             "finalizeSpawn": "ported",
             "reassessWeaponGoal": "ported", "getHardAttackInterval": "ported", "getAttackInterval": "ported",
             "performRangedAttack": "ported", "getArrow": "ported", "canUseNonMeleeWeapon": NO_FIGHT_BRAIN, "getPreferredWeaponType": "ported",
@@ -869,7 +870,7 @@ PORTED_MOBS = {
         "declares": {
             "defineSynchedData": "ported", "isShaking": "client", "tick": "ported", "addAdditionalSaveData": "ported",
             "readAdditionalSaveData": "ported", "startFreezeConversion": "ported", "canFreeze": "elsewhere",
-            "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getStepSound": "left out: footsteps",
+            "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getStepSound": "engine",
         },
     },
     # A skeleton of the snow: its arrows slow (Arrow.addEffect), and it is what a skeleton becomes in powder snow.
@@ -878,7 +879,7 @@ PORTED_MOBS = {
         "ambient": "entity.stray.ambient", "arrow": ("slowness", 600),
         "declares": {
             "checkStraySpawnRules": "elsewhere", "getAmbientSound": "engine", "getHurtSound": "elsewhere",
-            "getDeathSound": "elsewhere", "getStepSound": "left out: footsteps", "getArrow": "ported",
+            "getDeathSound": "elsewhere", "getStepSound": "engine", "getArrow": "ported",
         },
     },
     # A skeleton of the nether: after piglins too, made with a stone sword and a harder hit that withers; what it shoots
@@ -901,7 +902,7 @@ PORTED_MOBS = {
         "ambient": "entity.parched.ambient", "arrow": ("weakness", 600), "bow": (50, 70),
         "declares": {
             "getArrow": "ported", "createAttributes": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere",
-            "getDeathSound": "elsewhere", "getStepSound": "left out: footsteps", "getHardAttackInterval": "ported",
+            "getDeathSound": "elsewhere", "getStepSound": "engine", "getHardAttackInterval": "ported",
             "getAttackInterval": "ported", "canBeAffected": "engine",
         },
     },
@@ -913,12 +914,12 @@ PORTED_MOBS = {
             "createAttributes": "engine", "defineSynchedData": "ported", "addAdditionalSaveData": "ported",
             "readAdditionalSaveData": "ported", "isSheared": "ported", "setSheared": "ported",
             "mobInteract": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "getStepSound": "left out: footsteps", "getArrow": "ported", "getHardAttackInterval": "ported",
+            "getStepSound": "engine", "getArrow": "ported", "getHardAttackInterval": "ported",
             "getAttackInterval": "ported", "shear": "ported", "spawnShearedMushrooms": "ported", "readyForShearing": "ported",
         },
     },
     # What an ender pearl leaves behind (server/mobs/mob_mites.cpp): it lives two minutes unless something keeps it, and its
-    # body is turned the way it is. Its steps are never heard (getMovementEmission: EVENTS) - as no mob's are here.
+    # body is turned the way it is. Its steps are never heard (getMovementEmission: EVENTS; gen_steps.py).
     "Endermite": {
         "class": ENTITY + "monster.Endermite",
         "ambient": "entity.endermite.ambient",
@@ -1006,7 +1007,7 @@ PORTED_MOBS = {
             "readAdditionalSaveData": "ported", "rollUp": "ported", "rollOut": "ported", "hurtServer": "ported",
             "actuallyHurt": "ported", "mobInteract": "ported", "brushOffScute": "ported", "canStayRolledUp": "ported",
             "canFallInLove": "ported", "getAmbientSound": "ported", "playEatingSound": "ported", "getDeathSound": "elsewhere",
-            "getHurtSound": "ported", "playStepSound": "left out: footsteps", "getMaxHeadYRot": "ported",
+            "getHurtSound": "ported", "playStepSound": "engine", "getMaxHeadYRot": "ported",
             "createBodyControl": "ported",
         },
     },
@@ -1026,7 +1027,7 @@ PORTED_MOBS = {
             "updateActivity": "ported", "customServerAiStep": "ported", "setBaby": "ported", "isBaby": "ported",
             "aiStep": "client", "handleEntityEvent": "client", "getAttackAnimationRemainingTicks": "client",
             "getAmbientSound": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "playStepSound": "left out: footsteps", "playAngrySound": "ported", "getTarget": "ported",
+            "playStepSound": "engine", "playAngrySound": "ported", "getTarget": "ported",
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
         },
     },
@@ -1095,7 +1096,7 @@ PORTED_MOBS = {
             "checkPolarBearSpawnRules": "elsewhere", "readAdditionalSaveData": "ported", "addAdditionalSaveData": "ported",
             "startPersistentAngerTimer": "ported", "setPersistentAngerEndTime": "ported", "getPersistentAngerEndTime": "ported",
             "setPersistentAngerTarget": "ported", "getPersistentAngerTarget": "ported", "getAmbientSound": "ported",
-            "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "playStepSound": "left out: footsteps",
+            "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "playStepSound": "engine",
             "playWarningSound": "ported", "defineSynchedData": "ported", "tick": "ported",
             # (its client's stand animation is the client's: a server's polar bear is as large standing as not)
             "getDefaultDimensions": "engine", "isStanding": "ported", "setStanding": "ported",

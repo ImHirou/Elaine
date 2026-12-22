@@ -13184,6 +13184,7 @@ def the_world_hurts_a_player(srv: Server):
     # ...until water puts it out
     run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} water")
     until(lambda: not b.own_data[D_FLAGS][1] & 0x01)
+    assert mc.SOUND["kEntityGenericExtinguishFire"] in [s[0] for s in b.sounds], "and so is the hiss of its fire"
     run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} air")
     run_command(a, "kill @e[type=item]")
     calm()
@@ -21255,6 +21256,215 @@ def a_herd_strolls(srv: Server):
     # (One that walked out of the view is where it was last shown: on the ground like the rest.)
     assert len(moved) > 5 and all(e.pos[1] == SPAWN[1] for e in cows.values()), (len(moved), [e.pos for e in cows.values()][:5])
     assert len(a.ambient_sounds) > 5 and {s[0] for s in a.ambient_sounds} == {mc.SOUND["kEntityCowAmbient"]}, (len(a.ambient_sounds), a.ambient_sounds[:3])
+
+
+# A mob thrown along the ground at two blocks a tick, and what it is heard to do of that. Gravity brings it down in its
+# second tick; the air leaves 0.91 of its speed, the ground 0.6 * 0.91. Six tenths of its way, summed: 1.2, 2.292,
+# 3.286, 3.829, 4.125, 4.287 ... 4.481. A step is due past every whole number and needs the ground: in the ticks 2 (the
+# one of the first too), 3 and 5 - three steps, and never a fifth whole number.
+THROWN = "Motion:[2.0d,0.0d,0.0d]"
+THROWN_STEPS = 3
+
+
+def _heard_going(a: Client, lanes: list, ticks: int = 12) -> list:
+    """Summons a mob a lane - (type, more of its tag, how high over the grass) - throws each east, and hands back what
+    was heard of the step sounds in each: [(sound, source, volume, pitch)]. The mobs are gone again after it."""
+    x, _, _ = SPAWN
+    for i, (kind, more, up) in enumerate(lanes):
+        run_command(a, f"summon {kind} {x - 4} {SPAWN[1] + up} {_lane(i)} {{{NO_SPEED},{THROWN}{more}}}", ticks=1)
+    settle(a)
+    mark = len(a.step_sounds)
+    step_game(a, ticks)
+    heard = [[] for _ in lanes]
+    for sound, source, at, volume, pitch in a.step_sounds[mark:]:
+        (lane,) = [i for i in range(len(lanes)) if _lane(i) == at[2]]
+        heard[lane].append((sound, source, volume, pitch))
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 24)        # (twenty of dying)
+    return heard
+
+
+def _lane(i: int) -> float:
+    """Where the mobs of a scenario go, side by side and out of each other's way: the z of each."""
+    return SPAWN[2] + (-6, -3, 3, 6, 9)[i]
+
+
+@test()
+def mobs_are_heard_as_they_go(srv: Server):
+    """Entity.playStepSound: what every mob sounds like as it goes - its own step at 0.15, an iron golem's at its full
+    volume, and of whoever has none of its own the block's, at 0.15 of the block's volume. A step is due every whole
+    number of six tenths of the way. A silverfish and an endermite are never heard (MovementEmission.EVENTS), nor is
+    what is silent, or is not moved."""
+    a = monster_start(srv)
+    NEUTRAL, HOSTILE = 6, 5
+    grass = "kBlockGrassStep"
+    groups = [
+        [("creeper", "", grass, HOSTILE), ("pig", "", "kEntityPigStep", NEUTRAL), ("sheep", "", "kEntitySheepStep", NEUTRAL),
+         ("chicken", "", "kEntityChickenStep", NEUTRAL), ("cow", ',sound_variant:"minecraft:classic"', "kEntityCowStep", NEUTRAL)],
+        [("cow", ',sound_variant:"minecraft:moody"', "kEntityCowMoodyStep", NEUTRAL), ("pig", ",Age:-24000", "kEntityBabyPigStep", NEUTRAL),
+         ("snow_golem", "", grass, NEUTRAL), ("polar_bear", "", "kEntityPolarBearStep", NEUTRAL), ("armadillo", "", "kEntityArmadilloStep", NEUTRAL)],
+        [("zombie", "", "kEntityZombieStep", HOSTILE), ("husk", "", "kEntityHuskStep", HOSTILE),
+         ("zombified_piglin", "", "kEntityZombieStep", HOSTILE),       # (it has none of its own: Zombie's)
+         ("piglin", "", "kEntityPiglinStep", HOSTILE), ("zoglin", "", "kEntityZoglinStep", HOSTILE)],
+        [("skeleton", "", "kEntitySkeletonStep", HOSTILE), ("stray", "", "kEntityStrayStep", HOSTILE),
+         ("wither_skeleton", "", "kEntityWitherSkeletonStep", HOSTILE), ("spider", "", "kEntitySpiderStep", HOSTILE),
+         ("cave_spider", "", "kEntitySpiderStep", HOSTILE)],
+        [("iron_golem", "", "kEntityIronGolemStep", NEUTRAL), ("hoglin", "", "kEntityHoglinStep", HOSTILE), ("goat", "", "kEntityGoatStep", NEUTRAL),
+         ("sniffer", "", "kEntitySnifferStep", NEUTRAL), ("vindicator", "", grass, HOSTILE)],
+    ]
+    for group in groups:
+        heard = _heard_going(a, [(kind, more, 0) for kind, more, _, _ in group])
+        for (kind, more, sound, source), got in zip(group, heard):
+            volume = 1.0 if kind == "iron_golem" else f32(0.15)
+            assert got == [(mc.STEP[sound], source, volume, 1.0)] * THROWN_STEPS, (kind, more, sound, mc.STEP[sound], got)
+    # Who is not heard. (The last of them beside one that is: the ear is there.)
+    heard = _heard_going(a, [("silverfish", "", 0), ("endermite", "", 0), ("pig", ",Silent:1b", 0), ("pig", ",NoAI:1b", 0), ("pig", "", 0)])
+    assert heard[:4] == [[], [], [], []] and len(heard[4]) == THROWN_STEPS, heard
+
+
+@test()
+def a_step_is_heard_on_the_block_below(srv: Server):
+    """Which block a mob's step sounds like: the one a fifth of a block under its feet - not the carpet it walks on, but
+    what that lies on; at the block's own pitch; and none on a trapdoor with nothing under it. Amethyst rings as well,
+    under who has been about for a second (Entity.playAmethystStepSound)."""
+    a = monster_start(srv)
+    x0, x1 = math.floor(SPAWN[0]) - 5, math.floor(SPAWN[0]) + 6
+    z = [math.floor(_lane(i)) for i in range(5)]
+    for lane, block in enumerate(("stone", "gold_block", "amethyst_block")):
+        run_command(a, f"fill {x0} -61 {z[lane]} {x1} -61 {z[lane]} {block}")
+    run_command(a, f"fill {x0} -60 {z[0]} {x1} -60 {z[0]} white_carpet")
+    run_command(a, f"fill {x0} -62 {z[3]} {x1} -62 {z[3]} air")
+    run_command(a, f"fill {x0} -61 {z[3]} {x1} -61 {z[3]} oak_trapdoor[half=bottom]")
+
+    def chimes() -> list:
+        return [s for s in a.sounds if s[0] == mc.SOUND["kBlockAmethystBlockChime"]]
+
+    heard = _heard_going(a, [("creeper", "", 0.0625), ("creeper", "", 0), ("creeper", "", 0), ("creeper", "", -0.8125), ("creeper", "", 0)])
+    said = [(mc.STEP[sound], 5, f32(0.15), pitch) for sound, pitch in (
+        ("kBlockStoneStep", 1.0), ("kBlockMetalStep", 1.5), ("kBlockAmethystBlockStep", 1.0), ("kBlockGrassStep", 1.0))]
+    assert heard == [[said[0]] * THROWN_STEPS, [said[1]] * THROWN_STEPS, [said[2]] * THROWN_STEPS, [], [said[3]] * THROWN_STEPS], heard
+    assert not chimes(), "it rings under nobody who is not twenty ticks old"
+
+    # Thrown up as well, a creeper comes down on the amethyst in its 36th tick (1.5 a tick up, less 0.08 and a fiftieth
+    # every tick), with the one step due that its way through the air has made (3.22 of six tenths: the next is at 4,
+    # and it stops at 3.24): the step, and the first chime - 0.07 of the way to its loudest: 0.1 + 0.07 * 1.2, and at a
+    # pitch of 0.5 and up to 0.07 * 1.2 more.
+    mark = len(a.step_sounds)
+    creeper = _mob(a, "kCreeper", f"summon creeper {SPAWN[0] - 4} {SPAWN[1]} {_lane(2)} {{{NO_SPEED},Motion:[0.5d,1.5d,0.0d]}}")
+    step_game(a, 30)
+    assert creeper.pos[1] > SPAWN[1] and a.step_sounds[mark:] == [], (creeper.pos, a.step_sounds[mark:])
+    step_game(a, 20)
+    assert [s[:2] + s[3:] for s in a.step_sounds[mark:]] == [said[2]], a.step_sounds[mark:]
+    (rung,) = chimes()
+    assert rung[1] == 5 and rung[2] == a.step_sounds[mark][2] and abs(rung[3] - 0.184) < 1e-6 and 0.5 <= rung[4] <= 0.584 + 1e-6, rung
+    # (Entity.move: the fall it ended first - the thud, the block's, and what they did to it - and the step behind that.)
+    assert len(a.sounds) > 1 and a.sounds[-1] == rung, a.sounds
+
+
+@test()
+def a_mob_is_heard_to_swim(srv: Server):
+    """Off the bottom of the water a step is a stroke (Entity.waterSwimSound): entity.generic.swim, and entity.hostile.swim
+    of a monster - as loud as it is fast, at a pitch that is drawn. On the bottom it walks, and is heard to."""
+    a = monster_start(srv)
+    x, z = math.floor(SPAWN[0]) - 5, math.floor(SPAWN[2]) + 4
+    run_command(a, f"fill {x} -60 {z - 2} {x + 10} -56 {z + 2} glass")
+    run_command(a, f"fill {x + 1} -60 {z - 1} {x + 9} -57 {z + 1} water")
+    # Thrown at a block a tick, less a fifth of its speed every tick: six tenths of its way are 0.6, 1.08, 1.464, 1.771,
+    # 2.017 ... and never 3 - two steps, in its second tick and its fifth.
+    for kind, up, sound, source in (("pig", 1.5, "kEntityGenericSwim", 6), ("zombie", 1.5, "kEntityHostileSwim", 5), ("zombie", 0, "kEntityZombieStep", 5)):
+        mark = len(a.step_sounds)
+        run_command(a, f"summon {kind} {x + 2.5} {SPAWN[1] + up} {z + 0.5} {{{NO_SPEED},Motion:[1.0d,0.0d,0.0d]}}")
+        step_game(a, 12)
+        heard = a.step_sounds[mark:]
+        assert [s[:2] for s in heard] == [(mc.STEP[sound], source)] * 2, (kind, up, heard)
+        if up:
+            # (sqrt(0.2) of its speed, and 0.35 of that: at one block a tick 0.157.)
+            assert all(0.0 < s[3] < 0.157 and 0.6 <= s[4] <= 1.4 for s in heard), heard
+        else:
+            assert all(s[3:] == (f32(0.15), 1.0) for s in heard), heard
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 24)
+
+
+@test()
+def what_hurts_a_mob_is_heard_before_it_steps(srv: Server):
+    """A mob's tick in the order it is heard in. First what its base tick does to it - here the last of that, a point of
+    poison (LivingEntity.tickEffects) -, then the step its move ends with (Entity.move). Then what the blocks do, and the
+    last of it is the hiss of a fire they put out (Entity.applyEffectsFromBlocks): behind the fall that ended in the same
+    tick, the block it fell on, and its cry."""
+    a = monster_start(srv)
+    # Poison hurts where the ticks it has left are a multiple of 25 (PoisonMobEffect): of 26, in the second tick - which is
+    # the one of the first step.
+    mark = len(a.heard)
+    run_command(a, f'summon creeper {SPAWN[0] - 4} {SPAWN[1]} {_lane(0)} {{{NO_SPEED},{THROWN},'
+                   'active_effects:[{id:"minecraft:poison",duration:26}]}', ticks=1)
+    step_game(a, 12)
+    step, heard = mc.STEP["kBlockGrassStep"], [s[0] for s in a.heard[mark:]]
+    assert len(heard) == 1 + THROWN_STEPS and heard[0] != step and heard[1:] == [step] * THROWN_STEPS, heard
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 24)
+
+    # On fire, it falls into a cauldron: 5.6 blocks to the floor of that, a quarter of a block up. Its thirteenth tick begins
+    # 0.755 over the floor and the water is 0.6875 deep: it is in the water, down, and put out in that one tick - before
+    # its fire has taken a point (219 ticks of it: it does at 200).
+    x, z = math.floor(SPAWN[0]) + 4, math.floor(_lane(1))
+    run_command(a, f"setblock {x} -60 {z} water_cauldron[level=3]")
+    mark, hiss = len(a.heard), mc.SOUND["kEntityGenericExtinguishFire"]
+    run_command(a, f"summon creeper {x + 0.5} {-60 + 0.25 + 5.6} {z + 0.5} {{{NO_SPEED},Fire:219s}}", ticks=1)
+    step_game(a, 12)
+    assert a.heard[mark:] == [], a.heard[mark:]
+    step_game(a, 1)
+    heard = [s[0] for s in a.heard[mark:]]
+    assert len(heard) == 4 and heard[-1] == hiss, heard
+
+
+@test()
+def a_step_is_heard_by_who_is_near_it_then(srv: Server):
+    """Who hears a step is asked where and when it is made (PlayerList.broadcast): whoever is within sixteen blocks - or, of
+    a volume above one, within so many times that, and a warden steps at ten. Bob, fifty blocks from Alice, hears nothing
+    of a creeper beside Alice; both hear a warden that is forty blocks from Bob and ninety from Alice. Then a pearl of
+    Bob's takes Bob there in the middle of a tick - behind a mob that has looked who is near it, and ahead of the creeper
+    whose first step falls in that tick: Bob hears that one, and the rest."""
+    a = monster_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    x, y, z = SPAWN
+    far = x + 50
+    run_command(a, f"tp Bob {far} {y} {z}")
+    run_command(b, "tick query")            # (Bob's client answers the teleport meanwhile. The command is not Bob's to give.)
+    b.sync_chunks(2, (math.floor(far) // 16, 0))        # (the warden's chunk is one of these: it ticks)
+
+    (heard,) = _heard_going(a, [("creeper", "", 0)])
+    assert len(heard) == THROWN_STEPS, heard
+    mark = len(a.step_sounds)
+    run_command(a, f"summon warden {far + 40} {y} {z} {{{NO_SPEED},{THROWN}}}", ticks=1)
+    step_game(a, 12)
+    settle(a, b)
+    heard = a.step_sounds[mark:]
+    assert {s[:2] + s[3:] for s in heard} == {(mc.STEP["kEntityWardenStep"], 5, 10.0, 1.0)}, heard
+    assert b.step_sounds == heard, (b.step_sounds, heard)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 24)
+    settle(a, b)
+
+    # (Entities tick in the order they came. Down at a block a tick, the pearl is on the grass in its second.)
+    mark = len(b.step_sounds)
+    owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Bob")))))
+    run_command(a, f"summon cow {x} {y} {_lane(1)} {{{NO_SPEED}}}", ticks=1)
+    run_command(a, f"summon ender_pearl {x} {y + 1.5} {_lane(2)} {{Owner:[I;{owner}],LeftOwner:1b,Motion:[0.0d,-1.0d,0.0d]}}", ticks=1)
+    run_command(a, f"summon creeper {x - 4} {y} {_lane(0)} {{{NO_SPEED},{THROWN}}}", ticks=1)
+    step_game(a, 1)
+    assert of_type(a, "kEnderPearl"), "it is down a tick early"
+    step_game(a, 1)
+    assert not of_type(a, "kEnderPearl"), "it is down a tick late"
+    step_game(a, 10)
+    run_command(b, "tick query")
+    settle(a, b)
+    heard = [s[:2] + s[3:] for s in b.step_sounds[mark:]]
+    assert b.chunk_center == (0, 0) and heard == [(mc.STEP["kBlockGrassStep"], 5, f32(0.15), 1.0)] * THROWN_STEPS, (b.chunk_center, heard)
 
 
 def _use_on(c: Client, e, item: int | None, hand: int = 0) -> None:
