@@ -177,7 +177,7 @@ MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorS
 #   getAirDrag: 0.99 of all of them
 #   AbstractArrow.isPushedByFluid: not while it is in the ground - and then it has no base tick to look at a fluid
 #   AbstractArrow.move, push: one in the ground falls when something else moves it, and is not pushed
-SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball",
+SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball", "LargeFireball",
                 "ThrownSplashPotion", "ThrownLingeringPotion", "ThrownExperienceBottle", "DragonFireball",
                 "FireworkRocketEntity", "ThrownTrident", "WindCharge", "BreezeWindCharge", "EyeOfEnder", "FishingHook"}
 SHOT_DECLARES = {

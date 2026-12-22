@@ -5,7 +5,7 @@ on ours, and diff.
 
     tools/vanilla/compare.py shot_probe                 # both servers, both recordings, the diff
     tools/vanilla/compare.py shot_probe -k throw        # only that part: fly, whose, throw, bow, crossbow, rocket, dispense,
-                                                        # blocks, splash, clouds, breath, eye, trident
+                                                        # blocks, splash, clouds, breath, eye, trident, wind
     shot_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
     shot_probe.py diff <vanilla.json> <ours.json>
 
@@ -40,6 +40,8 @@ on ours, and diff.
             dragon's, and with water; mud.
   eye       eyes of ender, summoned: on as they go, through a wall, at the end of their time; and used by B, in a world without a
             stronghold - nothing comes of it (what does in a world that has them: structure_probe.py eyes).
+  wind      wind charges out of a tag and out of a hand: how fast, whom they hurt and throw, what they open and press and put out,
+            the fall that is forgiven; what a blow and an arrow throw back; a ghast's fireball.
 
 What is compared, step by step, of what each bot was told: the projectiles that appeared (whose they are, the
 data they came with), what happened in order - sounds, entity events, hits, the arm, cooldowns, health, a
@@ -84,14 +86,15 @@ MOVES = {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_po
 LOGGED = MOVES | {"add_entity", "remove_entities", "set_entity_data", "entity_event", "take_item_entity", "swing_animation",
                   "damage_event", "hurt_animation", "sound", "level_event", "cooldown", "set_health", "player_position", "sound_entity",
                   "container_set_slot", "container_set_content", "game_event", "update_mob_effect", "remove_mob_effect",
-                  "block_update", "section_blocks_update", "disconnect", "projectile_power", "level_particles"}
+                  "block_update", "section_blocks_update", "disconnect", "projectile_power", "level_particles", "explode"}
 # The entities a recording is about, by type: what flies, who throws, and what is hit.
 KINDS = {mc.ENTITY_TYPE[k]: label for k, label in (
     ("kArrow", "arrow"), ("kSpectralArrow", "spectral"), ("kSnowball", "ball"), ("kEgg", "egg"), ("kEnderPearl", "pearl"),
     ("kPig", "pig"), ("kItem", "item"), ("kPlayer", "player"), ("kTnt", "tnt"), ("kSmallFireball", "fireball"),
     ("kSplashPotion", "splash"), ("kLingeringPotion", "lingering"), ("kExperienceBottle", "bottle"), ("kDragonFireball", "dragonball"),
     ("kAreaEffectCloud", "cloud"), ("kZombie", "zombie"), ("kBlaze", "blaze"), ("kSnowGolem", "golem"),
-    ("kFireworkRocket", "rocket"), ("kEyeOfEnder", "eye"), ("kTrident", "trident"), ("kCod", "cod"))}
+    ("kFireworkRocket", "rocket"), ("kEyeOfEnder", "eye"), ("kTrident", "trident"), ("kCod", "cod"),
+    ("kWindCharge", "wind"), ("kBreezeWindCharge", "breeze"), ("kFireball", "ghast"))}
 # Who is hit: how healthy a new one of the kind is, which is not said of it by ours.
 LIVE = {"pig": 10.0, "zombie": 20.0, "blaze": 20.0, "golem": 4.0, "cod": 3.0}
 ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
@@ -795,6 +798,97 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         clear(), put(0, 0, 0, "air"), b.give(36, None), lock.console(f"fill {block(-1, 0, 6)} {block(1, 3, 6)} minecraft:air"),
         lock.console("difficulty normal"), lock.console(f"gamemode creative {name_b}")), ticks=10, run=2)
 
+    # ---- wind charges, and what is thrown back.
+    section[0] = "wind"
+    HANGS, DOWN = "0.0d,0.0d,0.0d", "0.0d,-1.0d,0.0d"
+
+    def charge(dx: float, dy: float, dz: float, motion: str, more: str = "", what: str = "wind_charge") -> None:
+        """One that speeds up by nothing, as one that is thrown: a tag that says nothing of that has it speed up as a fireball."""
+        summon(what, dx, dy, dz, f"Motion:[{motion}],acceleration_power:0.0d{',' + more if more else ''}")
+
+    def newest(of_type: str) -> int:
+        """The entity B was shown last of a type: what the console has just summoned."""
+        want = mc.ENTITY_TYPE[of_type]
+        for name, h in reversed(b.log):
+            if name == "add_entity":
+                r = mc.Reader(bytes.fromhex(h))
+                eid = r.varint()
+                r.take(16)
+                if r.varint() == want:
+                    return eid
+        return 0
+
+    def hit(of_type: str) -> None:
+        b.attack(newest(of_type))
+        b.punch()
+
+    step("nothing flies; B stands at home, a survivor that heals by nothing", lambda: (
+        clear(), b.move(dx=home[0] - b.pos[0], dy=home[1] - b.pos[1], dz=home[2] - b.pos[2]), lock.console("difficulty normal"),
+        lock.console("time set 18000"), lock.console("gamerule minecraft:natural_health_regeneration false"),
+        lock.console(f"gamemode survival {name_b}")), ticks=10, run=24)
+    step("a wind charge south: as fast ever after", lambda: charge(0, 2, 2, "0.0d,0.0d,0.3d"), run=12)
+    step("one whose tag says nothing of how it speeds up", lambda: (clear(), summon("wind_charge", 0, 2, 2, "Motion:[0.0d,0.0d,0.1d]")), run=8)
+    step("a breeze's, likewise", lambda: (clear(), summon("breeze_wind_charge", 0, 2, 2, "Motion:[0.0d,0.0d,0.1d]")), run=8)
+    step("one on the ground beside B: B is thrown", lambda: (clear(), charge(1.5, 0.75, 0, DOWN)), run=1)
+    step("a breeze's: wider, and heard as that", lambda: charge(1.5, 0.75, 0, DOWN, what="breeze_wind_charge"), run=1)
+    step("a silent one", lambda: charge(1.5, 0.75, 0, DOWN, "Silent:1b"), run=1)
+    step("one at a pig: a point of its ten", lambda: (summon("pig", 0, 0, 5, still), charge(0, 0.5, 3, "0.0d,0.0d,1.5d")), run=4)
+    step("the pig's flinch from the wind is over", run=20)
+    WIND_SOW = uuid("a pig with a wind charge of " + name_a)
+    step("...one that is another pig's", lambda: (
+        summon("pig", -3, 0, 3, f"{still},UUID:{WIND_SOW}"), charge(0, 0.5, 3, "0.0d,0.0d,1.5d", f"Owner:{WIND_SOW},LeftOwner:1b")), run=4)
+    step("one through a crystal and through another", lambda: (
+        clear(), summon("end_crystal", 0, 0, 5), charge(0, 1, 8, HANGS), charge(0, 1, 2, "0.0d,0.0d,1.0d")), run=9)
+    step("...and they are taken from the way", clear)
+    for what, before in (("a trapdoor", "oak_trapdoor"), ("an iron one", "iron_trapdoor"), ("a gate", "oak_fence_gate"),
+                         ("a lever", "lever[face=floor]"), ("a stone button", "stone_button[face=floor]"),
+                         ("a candle that burns", "candle[lit=true]"), ("glass", "glass"), ("TNT", "tnt")):
+        step(f"a burst beside {what}", lambda: (put(3, 0, 4, "air"), put(3, 0, 4, before), charge(4, 0.75, 4, DOWN)), run=1)
+    step("a chorus flower that it flies into", lambda: (
+        put(3, 0, 4, "air"), put(3, 0, 6, "end_stone"), put(3, 1, 6, "chorus_flower"), charge(2, 1.5, 6, "1.0d,0.0d,0.0d")), run=1)
+    step("a target: fifteen, for eight ticks", lambda: (put(3, 1, 6, "air"), put(3, 0, 6, "target"), charge(2, 0.5, 6, "1.0d,0.0d,0.0d")), run=1)
+    step("...and that is over", run=8)
+    step("what it was about is taken away", lambda: (put(3, 0, 6, "air"), lock.console("kill @e[type=item]")))
+    step("thirty blocks over the top of the world, and one more", lambda: [
+        lock.console(f'summon wind_charge {home[0]} {height} {home[2] + 3} {{Tags:["shot"],acceleration_power:0.0d}}')
+        for height in (349.5, 350.5)], run=2)
+    step("...and the one that is left goes", clear)
+    # (The fall is B's own word: eight blocks up in one packet, and down in another. That it stands on nothing it says before the
+    # burst: on the ground what threw it is forgotten after forty of its ticks, of which a step has as many as it takes.)
+    up_and_down = {1: lambda: b.move(dy=8.0, ground=False), 3: lambda: b.move(dy=-8.0)}
+    step("a burst at B's side", lambda: (b.move(ground=False), charge(0.6, 0.75, 0, DOWN)), run=1)
+    step("...eight blocks up and down again: nothing", up_and_down, ticks=8)
+    step("...as far once more, with nothing behind it: five points", {60 + tick: do for tick, do in up_and_down.items()}, ticks=68)
+    step("a breeze's at B's side", lambda: (b.move(ground=False), charge(1.2, 0.75, 0, DOWN, what="breeze_wind_charge")), run=1)
+    step("...forgives nothing: five more", up_and_down, ticks=8)
+    step("B is well again, and creative, with wind charges; it looks east", lambda: (
+        lock.console(f"effect give {name_b} minecraft:instant_health 1 9"), lock.console(f"gamemode creative {name_b}"),
+        b.give(36, "kWindCharge", 4), b.select(0), b.look(EAST, 0.0)), ticks=10)
+    step("a wind charge thrown: it has as many", {0: b.use, 2: b.use}, ticks=30, drawn=True)
+    step("...by a survivor", lambda: (lock.console("kill @e[type=wind_charge]"), lock.console(f"gamemode survival {name_b}")), ticks=10, drawn=True)
+    step("...one less, and no second one at once", {0: b.use, 2: b.use}, ticks=30, drawn=True)
+    step("...they are gone; one hangs before B, for four ticks", lambda: (
+        lock.console("kill @e[type=wind_charge]"), b.look(0.0, 0.0), charge(0, 1.5, 2, HANGS)), run=4)
+    step("B hits it: it is not to be turned back yet", lambda: hit("kWindCharge"))
+    step("...the fifth tick", run=1)
+    step("...and again: it goes south, and faster", lambda: hit("kWindCharge"), run=3)
+    step("a breeze's, before B", lambda: (clear(), charge(0, 1.5, 2, HANGS, what="breeze_wind_charge")))
+    step("...is hit back at once", lambda: hit("kBreezeWindCharge"), run=3)
+    step("a ghast's fireball, before B", lambda: (clear(), charge(0, 1, 3, HANGS, what="fireball")))
+    step("...is hit back at once, and slowed by the air", lambda: hit("kFireball"), run=3)
+    step("B looks north; a charge hangs south-east of it", lambda: (clear(), b.look(180.0, 0.0), charge(3, 1, 6, HANGS)), run=5)
+    step("...an arrow of B's into it", lambda: summon("arrow", 1, 1, 6, f"Motion:[1.5d,0.0d,0.0d],NoGravity:1b,LeftOwner:1b,Owner:{HIS}"), run=2, drawn=True)
+    step("...it goes north", lambda: lock.console("kill @e[type=arrow]"), run=2)
+    step("a shulker's bullet into a breeze's: the way that goes", lambda: (
+        clear(), charge(3, 1, 6, HANGS, what="breeze_wind_charge"), summon("shulker_bullet", 1, 1, 6, "Motion:[0.5d,0.0d,0.0d],NoGravity:1b")), run=6)
+    step("...into one it is beside as it is made: that hangs on", lambda: (
+        clear(), charge(3, 1, 6, HANGS, what="breeze_wind_charge"), summon("shulker_bullet", 2.7, 1, 6, "Motion:[0.5d,0.0d,0.0d],NoGravity:1b")), run=2)
+    # (High up, where no block goes and no fire stays.)
+    step("a ghast's fireball at a pig in the air: six points, and the blast", lambda: (
+        clear(), summon("pig", 0, 6, 7, still), charge(0, 6.4, 4.5, "0.0d,0.0d,1.0d", what="fireball")), run=4)
+    step("nothing is left of the wind", lambda: (
+        clear(), lock.console("kill @e[type=item]"), lock.console("kill @e[type=experience_orb]"), lock.console(f"gamemode creative {name_b}")), ticks=10, run=2)
+
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
     lock.close()
@@ -949,7 +1043,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                                                            "block.grass.step", "block.stone.step",
                                                            "block.amethyst", "block.candle", "block.chorus", "block.stone_button",
                                                            "entity.splash_potion", "entity.lingering_potion", "entity.ender_eye",
-                                                           "entity.experience_bottle")):
+                                                           "entity.experience_bottle", "entity.wind_charge", "entity.breeze",
+                                                           "entity.player.attack.nodamage")):
                     continue
                 volume, pitch = r.f32(), r.f32()
                 fixed = event in ("entity.player.teleport",) or (
@@ -990,6 +1085,14 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 kind = r.varint()
                 if kind == mc.PARTICLE["kSplash"]:
                     happened.append((name, f"{kind}"))
+            elif name == "explode":     # (how many blocks its rays reached is drawn; whom else's part has one says nothing of it)
+                centre, radius, _ = (r.f64(), r.f64(), r.f64()), r.f32(), r.i32()
+                push = (r.f64(), r.f64(), r.f64()) if r.bool() else None
+                particle, sound = r.varint(), sounds.get(r.varint() - 1)
+                blocks = [(r.varint(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
+                if st["part"] == "wind" and near(centre[0], centre[2]):
+                    happened.append((name, f"{radius:g} at {rel(centre)} throws {push!r} particle {particle} {sound} "
+                                           f"{'heard' if r.bool() else 'unheard'} {len(blocks)} kinds of blocks' particles"))
             elif name == "game_event":
                 event = r.u8()
                 if event == 6:      # PLAY_ARROW_HIT_SOUND: its arrow hit a player

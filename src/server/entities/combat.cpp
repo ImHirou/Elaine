@@ -9,6 +9,7 @@
 //   itemAttackInteraction, damageStatsAndHearts                  ->  extra_knockback(), sweep_attack(), ...
 //   EnchantmentHelper.doPostAttackEffectsWithItemSource          ->  post_attack_effects()
 //   MaceItem (canSmashAttack, getAttackDamageBonus, hurtEnemy)   ->  can_smash(), mace_bonus(), mace_hurt_enemy()
+//   Player.deflectProjectile                                    ->  deflect_projectile() (server/entities/wind_charges.cpp)
 //   PiercingWeapon.attack, ProjectileUtil.getHitEntitiesAlong,
 //   Player.stabAttack                                            ->  piercing_attack(), entities_along(), stab_attack()
 //   KineticWeapon.damageEntities                                 ->  kinetic_tick()
@@ -22,7 +23,6 @@
 // hand - kept as the tick it was last nought in (Player::attack_reset).
 //
 // What is NOT here, each left out where vanilla has it:
-//   * Player.deflectProjectile (a fireball or a wind charge that is hit back): neither flies here;
 //   * teams (isAlliedTo), statistics, advancements, and a mob that minds who hit it.
 #include <algorithm>
 #include <cmath>
@@ -67,6 +67,9 @@ world::Aabb Game::box_of(u32 row) const {
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     // (A shulker's is by the face it sits on and how far it is open: Shulker.makeBoundingBox.)
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return shulker_box(row);
+    // (A wind charge's is about its middle: AbstractWindCharge.makeBoundingBox.)
+    if (UNLIKELY(ents_.type[row] == entity_type::kWindCharge || ents_.type[row] == entity_type::kBreezeWindCharge))
+        return world::entity_box(ents_.x[row], ents_.y[row] - phys::kWindChargeDown, ents_.z[row], info.width, info.height);
     // (A baby is smaller: AgeableMob.DATA_BABY_ID, Zombie.DATA_BABY_ID -> refreshDimensions. So is a camel that lies, a
     // sniffer that digs, a goat that jumps far.)
     if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && has_own_size(row, *cold)) {
@@ -233,9 +236,10 @@ void Game::mace_hurt_enemy(u32 pi, entity::Handle target) {
     const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
     ents_.vy[pi] = 0.009999999776482582;  // "getDeltaMovement().with(Direction.Axis.Y, 0.01f)"
     // calculateImpactPosition: where an impulse it is still under began, if that is not above it.
-    if (!(p.impulse && p.impulse_y <= y)) p.impulse_y = y;
-    p.impulse = true;
-    p.impulse_grace = std::max<u8>(p.impulse_grace, 40);  // applyPostImpulseGraceTime(40)
+    if (p.impulse && p.impulse_y <= y)
+        begin_impulse(pi, p.impulse_x, p.impulse_y, p.impulse_z);
+    else
+        begin_impulse(pi, x, y, z);
     send(pi, cb::SetEntityMotion{ents_.net_id(pi), ents_.vx[pi], ents_.vy[pi], ents_.vz[pi]});
     const u32 row = ents_.resolve(target);
     const bool grounded = row != kNone && (ents_.flags[row] & flag::kOnGround);
@@ -309,6 +313,7 @@ void Game::attack(u32 pi, u32 row, u32 part) {
     const float magic = scale * (item::enchanted_damage(weapon, who, base) - base);
     base = base * hit::damage_scale(scale);
     p.attack_reset = p.ticks;  // onAttack: resetOnlyAttackStrengthTicker
+    if (UNLIKELY(deflect_projectile(pi, row))) return;
     const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
     if (base > 0.0f || magic > 0.0f) {
         const bool full = scale > 0.9f;
@@ -674,10 +679,12 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
     }
     std::vector<entity::Handle>& near = stab_near_;
     living_in(area, near);
-    // (Primed TNT can be hit too - it is pushed - and an end crystal; nothing else that is no living thing can.)
+    // (Primed TNT can be hit too - it is pushed -, what flies and can be hit, and an end crystal; nothing else that is no living
+    // thing can.)
     for (const u32 slot : tnt_)
         if (const u32 row = ents_.by_slot(slot); row != kNone && world::intersects(area, box_of(row)))
             near.push_back(ents_.handle(row));
+    targets_in(area, [&](u32 row) { near.push_back(ents_.handle(row)); });
     crystals_in(area, crystal_rows_);
     for (const u32 row : crystal_rows_) near.push_back(ents_.handle(row));
     const entity::Handle self = ents_.handle(pi);
@@ -740,6 +747,8 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
         magic = magic * attack_strength(pi, 0.5f);
         base = base * hit::damage_scale(attack_strength(pi, 0.5f));
     }
+    // "if (dealsKnockback && deflectProjectile(target)) return true": and it is neither hurt nor thrown.
+    if (deals_knockback && UNLIKELY(deflect_projectile(pi, row))) return true;
     const float total = deals_damage ? base + magic : 0.0f;
     const bool was_living = living(row);
     const float old_health = was_living ? health(row) : 0.0f;

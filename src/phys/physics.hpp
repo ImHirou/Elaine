@@ -116,7 +116,14 @@ struct Kind {
     bool flaps = false;        // Chicken.isFlapping, onFlap: in the air it is told of by the way it flies
     bool lands = true;         // Entity.checkFallDamage: else its class's is empty (a bat, a ghast), and no ground is told of it
     float step_length = 0.0f;  // Entity.nextStep: moveDist and this - and 0 is Entity's own, the next whole number
+    // ---- of an AbstractHurtingProjectile: what the air, and what water, leaves it of its velocity a tick (getInertia,
+    // getLiquidInertia)
+    float inertia = 0.95f, liquid_inertia = 0.8f;
+    // How far under where it is its box begins (AbstractWindCharge.makeBoundingBox): of all else, there.
+    double box_down = 0.0;
 };
+// AbstractWindCharge.makeBoundingBox: "position.y - 0.15000000596046448" ((double) 0.15f)
+inline constexpr double kWindChargeDown = 0.15000000596046448;
 // Kind::bubbles. Entity's own: thrown up or pulled under, as fast as 1.8 and 0.9 where air is above the column
 // and 0.7 and 0.3 inside it. Projectile's: the same push with no end to it. An arrow in the ground: none.
 inline constexpr u8 kBubblesEntity = 0, kBubblesShot = 1, kBubblesNone = 2;
@@ -173,6 +180,14 @@ inline constexpr Kind kRocket = [] {
 inline constexpr Kind kDragonFireball = [] {  // DRAGON_FIREBALL: the same, a block wide
     Kind k = kHurting;
     k.width = k.height = 1.0f;
+    return k;
+}();
+// ...WIND_CHARGE, BREEZE_WIND_CHARGE (AbstractWindCharge: a small fireball's size, about its middle and not over its feet, and
+// as fast in the end as in the beginning: its getInertia is 1, and its getLiquidInertia that).
+inline constexpr Kind kWindCharge = [] {
+    Kind k = kHurting;
+    k.inertia = k.liquid_inertia = 1.0f;
+    k.box_down = kWindChargeDown;
     return k;
 }();
 // ...ARROW, SPECTRAL_ARROW (AbstractArrow: gravity 0.05) - and one that is in the ground, which no current
@@ -637,9 +652,9 @@ Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b);
 Fate still_tick(World& w, const Kind& k, Motion& m, Body& b);
 // ...of one with nobody about: where a block is in the way, it ends there (Flight::block, for whoever asks).
 Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], Flight& f);
-// AbstractHurtingProjectile.tick, of a small fireball:
+// AbstractHurtingProjectile.tick, of a small fireball, the dragon's, a wind charge:
 //   hurting_begin     applyInertia - "movement.add(movement.normalize().scale(accelerationPower)).scale(inertia)",
-//                     0.95, in water 0.8 (getInertia, getLiquidInertia) - and the look along its way
+//                     0.95, in water 0.8, a wind charge's 1 (Kind::inertia, liquid_inertia) - and the look along its way
 //   hurting_move      ProjectileUtil.rotateTowardsMovement(0.2f), setPos(`at`), applyEffectsFromBlocks
 //   shot_base_tick    Projectile.tick -> Entity.baseTick
 // Between begin and move the game asks whether it is gone (no chunk where it is) and who is in its way; between

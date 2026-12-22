@@ -2112,6 +2112,55 @@ TEST(Physics, WhatIsNowhereIsInNoFluid) {
     EXPECT_FALSE(wet_at(8.5, nan, 8.5));
 }
 
+TEST(Physics, NothingSlowsAWindCharge) {
+    // AbstractWindCharge: getInertia 1, getLiquidInertia that, accelerationPower 0 of one that was thrown - and 0.1 of one that
+    // was hit back (AbstractHurtingProjectile.onDeflection). A small fireball in the same water has 0.8 of its speed left a tick.
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    for (i32 x = 5; x < 12; ++x)  // (as deep all about: no current)
+        for (i32 z = 5; z < 12; ++z) dim.set_block(x, -60, z, state_of("minecraft:water"));
+    dim.update_light();
+    dim.end_tick();
+    phys::Scratch scratch;
+    phys::World world{dim, scratch};
+    const auto tick = [&](const phys::Kind& kind, phys::Motion& m, phys::Body& b, double power) {
+        float rot[2] = {0, 0};
+        phys::Flight f;
+        phys::hurting_begin(world, kind, m, b, power, f);
+        EXPECT_FALSE(f.block.hit);
+        const double from[3] = {f.from[0], f.from[1], f.from[2]};
+        phys::hurting_move(world, kind, m, b, from, f.to, rot);
+        EXPECT_EQ(phys::shot_base_tick(world, kind, m, b), phys::Fate::kStays);
+    };
+    phys::Motion m{{8.5, 0.0, 8.5}, {0.3, 0.2, 0.5}};
+    phys::Body b;
+    double z = 8.5;
+    for (u32 i = 0; i < 10; ++i) tick(phys::kWindCharge, m, b, 0.0), z += 0.5;
+    EXPECT_EQ(m.vel[0], 0.3);
+    EXPECT_EQ(m.vel[1], 0.2);
+    EXPECT_EQ(m.vel[2], 0.5);
+    EXPECT_EQ(m.pos[2], z);
+    m = {{8.5, 0.0, 8.5}, {0.0, 0.0, 1.0}};
+    tick(phys::kWindCharge, m, b, 0.1);
+    EXPECT_EQ(m.vel[2], 1.1);
+    phys::Motion charge{{8.5, -59.6, 8.2}, {0.0, 0.0, 0.05}}, ball = charge;
+    phys::Body its, other;
+    for (u32 i = 0; i < 2; ++i) tick(phys::kWindCharge, charge, its, 0.0), tick(phys::kHurting, ball, other, 0.0);
+    EXPECT_TRUE(its.in_water);
+    EXPECT_TRUE(other.in_water);
+    EXPECT_EQ(charge.vel[2], 0.05);
+    EXPECT_LT(ball.vel[2], 0.04);
+    // AbstractWindCharge.makeBoundingBox: from 0.15 under where it is. Over water that stands eight ninths high it is in it where
+    // a fireball, whose box begins where that is, is not.
+    charge = ball = {{8.5, -59.05, 8.5}, {0.0, 0.0, 0.0}};
+    its = other = {};
+    tick(phys::kWindCharge, charge, its, 0.0);
+    tick(phys::kHurting, ball, other, 0.0);
+    EXPECT_TRUE(its.in_water);
+    EXPECT_FALSE(other.in_water);
+}
+
 TEST(Physics, AChickIsLiftedByWaterItsMotherStandsIn) {
     // LivingEntity.aiStep, of one that wants to jump: "if (inWaterAndHasFluidHeight && (!onGround() || fluidHeight >
     // fluidJumpThreshold)) jumpInLiquid(FluidTags.WATER)" - 0.04 up a tick, of one that floats - and else, on the ground,

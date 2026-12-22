@@ -303,8 +303,9 @@ struct Cold {
     // ItemEntity.target (`Owner`): who alone may pick the item up - and it lies with none that is another's.
     bool has_taker = false;
     Uuid taker{};
-    // AbstractHurtingProjectile.accelerationPower, of a small fireball that is not as it is made (a tag said so, or it
-    // was deflected): what it speeds up by a tick, and what its viewers are told behind its velocity.
+    // AbstractHurtingProjectile.accelerationPower, of a fireball that is not as it is made (a tag said so, or it was deflected)
+    // and of a wind charge that was thrown (none): what it speeds up by a tick, and what its viewers are told behind its
+    // velocity.
     double power = 0.1;
     // Villager.DATA_VILLAGER_DATA and ZombieVillager's (VillagerData): of which kind it is (villager_type), of which trade
     // (villager_profession), and how far in it. Level 0: it is what it was made as - of the plains, with no trade, or a zombie

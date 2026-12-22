@@ -67,7 +67,10 @@ ALWAYS_INLINE bool is_thrown_item(u32 type) {
            type == entity_type::kExperienceBottle || type == entity_type::kEyeOfEnder;
 }
 // AbstractHurtingProjectile, of those that fly here: told with what it speeds up by.
-ALWAYS_INLINE bool is_hurting(u32 type) { return type == entity_type::kSmallFireball || type == entity_type::kDragonFireball; }
+ALWAYS_INLINE bool is_hurting(u32 type) {
+    return type == entity_type::kSmallFireball || type == entity_type::kDragonFireball || type == entity_type::kFireball ||
+           type == entity_type::kWindCharge || type == entity_type::kBreezeWindCharge;
+}
 
 // ServerEntity.isFullPrecisionEncodingRequired: an item that lies against a block is not shown
 // 1/4096 of a block into it - when a step of that grid would lose some of where it is along the
@@ -462,7 +465,7 @@ u32 Tracker::non_default(u32 e) const {
     } else if (is_thrown_item(s_.type[e])) {
         // (The stack it is shown as is never the default's: ItemStack has no equals, and SynchedEntityData asks.)
         mask |= bit_of(ed::throwable_item_projectile::kItemStack);
-    } else if (s_.type[e] == entity_type::kSmallFireball) {
+    } else if (s_.type[e] == entity_type::kSmallFireball || s_.type[e] == entity_type::kFireball) {
         // (...and a fireball's is only where a tag set it: one a blaze shot has the stack it was made with.)
         if (s_.shot_flags[e] & shot::kItemSet) mask |= bit_of(ed::fireball::kItemStack);
     } else if (s_.type[e] == entity_type::kFireworkRocket) {
@@ -727,7 +730,7 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
             p = cb::put_entity_item(p, ed::throwable_item_projectile::kItemStack, stack_view());
         return p;
     }
-    if (s_.type[e] == entity_type::kSmallFireball) {
+    if (s_.type[e] == entity_type::kSmallFireball || s_.type[e] == entity_type::kFireball) {
         if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, stack_view());
         return p;
     }
@@ -868,7 +871,7 @@ static_assert(ed::item_entity::kItem == ed::throwable_item_projectile::kItemStac
               ed::item_entity::kItem == ed::ominous_item_spawner::kItem);
 bool shows_stack(u32 type) {
     return type == entity_type::kItem || is_thrown_item(type) || type == entity_type::kSmallFireball ||
-           type == entity_type::kFireworkRocket || type == entity_type::kOminousItemSpawner;
+           type == entity_type::kFireball || type == entity_type::kFireworkRocket || type == entity_type::kOminousItemSpawner;
 }
 
 // The synchronized values among an entity's parts, and the other way round.

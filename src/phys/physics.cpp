@@ -63,7 +63,7 @@ ALWAYS_INLINE void look_around(World& w, const Kind& k, const Motion& m) {
     w.wet = (w.near & world::Dimension::kFluids) != 0;
 }
 ALWAYS_INLINE Aabb box_of(const Kind& k, const double pos[3]) {
-    return world::entity_box(pos[0], pos[1], pos[2], k.width, k.height);
+    return world::entity_box(pos[0], pos[1] - k.box_down, pos[2], k.width, k.height);
 }
 
 // World::walls_in: the boxes of who is a wall in `area`. (Only where there is anybody of the sort: the caller has asked.)
@@ -1554,7 +1554,7 @@ void hurting_begin(World& w, const Kind& k, Motion& m, Body& b, double power, Fl
     // applyInertia, in water as of its last base tick: faster along the way it goes by its power, then the drag.
     double way[3] = {m.vel[0], m.vel[1], m.vel[2]};
     normalize(way);  // Vec3.normalize
-    const double inertia = static_cast<double>(b.in_water ? 0.8f : 0.95f);
+    const double inertia = static_cast<double>(b.in_water ? k.liquid_inertia : k.inertia);
     for (u32 a = 0; a < 3; ++a) m.vel[a] = (m.vel[a] + way[a] * power) * inertia;
     look_around(w, k, m);  // (for the velocity it moves by: the power has added to it)
     look_along(w, m, m.vel, f);

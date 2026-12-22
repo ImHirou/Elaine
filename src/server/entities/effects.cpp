@@ -547,16 +547,11 @@ void Game::on_mob_removed(u32 row, const entity::Effect& e) {
             // WindChargedMobEffect: "level.explode(mob, null, AbstractWindCharge.EXPLOSION_DAMAGE_CALCULATOR, x,
             // y + bbHeight / 2, z, 3.0f + random.nextFloat() * 2.0f, false, TRIGGER, GUST_EMITTER_SMALL,
             // GUST_EMITTER_LARGE, WeightedList.of(), BREEZE_WIND_CHARGE_BURST)" - a burst that hurts nothing,
-            // breaks nothing and throws what is about.
+            // breaks nothing and throws what is about, but for who flies: a breeze's (server/entities/wind_charges.cpp), by
+            // whoever dies here.
             const float strength = 3.0f + random_float() * 2.0f;
-            const Blast wind{1.0f,
-                             false,
-                             false,
-                             false,
-                             false,
-                             gen::particle::kGustEmitterSmall,
-                             gen::particle::kGustEmitterLarge,
-                             gen::sound::kEntityBreezeWindBurst};
+            Blast wind = wind_blast(1.0f, gen::sound::kEntityBreezeWindBurst);
+            wind.by_source = true;
             explode(ents_.x[row], ents_.y[row] + static_cast<double>(size_of(row).height / 2.0f), ents_.z[row], strength,
                     ents_.slot[row], &wind);
             break;
