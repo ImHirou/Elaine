@@ -655,27 +655,23 @@ measurement can show, and none that it can rule out.
 **Not as vanilla, or not there.**
 
 - A `scale` other than 1 is refused - by `/attribute`, in a tag, of an egg. An entity is
-  moved, pushed and hit at the size of its type; one of another size would be shown as what it
+  moved, pushed and hit at the size its type, its age, its pose and what it is at give it
+  (`Game::size_of`), and nothing scales that; one of another size would be shown as what it
   is not here. (Its size is `EntityDimensions.scale`, and a mob that grows is moved clear of
   the blocks around it: `Entity.fudgePositionAfterSizeChange`, a search over voxel shapes.)
 - More than 8 KiB of modifiers on one entity are refused (`Game::kMaxModifierBytes`: the ids
   and 24 bytes each). Vanilla has no end to them, and a packet that names them all has to fit
   a frame.
-- What nobody writes: the modifiers of what is worn and held by itself (the
-  `attribute_modifiers` component is not read: a pickaxe's attack speed, a helmet's armor - what
-  the stack's *enchantments* give is written, "Mining"),
-  what a zombie or a horse draws for
-  itself (`Zombie.handleAttributes`, `AbstractHorse.randomizeAttributes`), what the size of a slime, a
-  magma cube or a sulfur cube sets (`AbstractCubeMob.setSize`: its `Size` is not kept, every one is of size
-  one, and the table says what that is made with - one health, a sulfur cube four:
-  `gen_attributes.SMALLEST_CUBE`), a baby's speed. (The
-  frost of powder snow on the speed is written:
-  `Game::frost_speed`. And `oxygen_bonus` is asked for when something's eyes are under water and
-  it cannot breathe there - `LivingEntity.decreaseAirSupply` - which makes the instance, here as
-  there: "Health and damage".)
-- What nobody reads yet is kept, shown and told all the same: the attack
-  attributes, `armor`, the waypoint ranges (no locator bar), `jump_strength` and a mob's
-  `movement_speed`, `follow_range`, `tempt_range` and `flying_speed` (no brain).
+- What nobody writes: the modifiers of a stack's own `attribute_modifiers` component (an item's own
+  are read: "Combat"), what a horse draws for itself (`AbstractHorse.randomizeAttributes`), what the
+  size of a slime, a magma cube or a sulfur cube sets (`AbstractCubeMob.setSize`: its `Size` is not
+  kept, every one is of size one, and the table says what that is made with - one health, a sulfur
+  cube four: `gen_attributes.SMALLEST_CUBE`). (The frost of powder snow on the speed is written:
+  `Game::frost_speed`. And `oxygen_bonus` is asked for when something's eyes are under water and it
+  cannot breathe there - `LivingEntity.decreaseAirSupply` - which makes the instance, here as there:
+  "Health and damage".)
+- What nobody reads yet is kept, shown and told all the same: the waypoint ranges (no locator bar),
+  `flying_speed` (nothing that flies thinks) and `luck` (no table of the jar asks for it).
 - `ServerPlayer.updatePlayerAttributes` runs when something it asks about changed, not every
   tick: the same modifiers at the same ticks, for everything a command or the game can do.
 - The amount of a mob's spawn bonus is made of its UUID, not drawn.
@@ -1322,12 +1318,12 @@ the probe below compares the height of the hop.
 
 The explosion is `ServerExplosion`: 1352 rays that the blocks wear down, the entities within
 twice the radius by how much of them the centre can see (`world::clip_hits`, the collision
-shapes again), the blocks. What a block drops is its loot table, run for no tool and with what
-set the explosion off as the entity that broke it (stone: cobblestone; glass: nothing;
-glowstone: 2 to 4 dust; `server/items/loot.cpp`, "Mining"). TNT in the blast goes off on a short fuse instead of dropping;
-players get their push in the `explode` packet, which is where a client takes it from; items,
-primed TNT and mobs get theirs as velocity (`Entity.push`), an item its damage first (five
-points of health), and an armor stand in reach is broken, what it wears left where it stood
+shapes again) - each as large as it is now, a calf as a calf -, the blocks. What a block drops is
+its loot table, run for no tool and with what set the explosion off as the entity that broke it
+(stone: cobblestone; glass: nothing; glowstone: 2 to 4 dust; `server/items/loot.cpp`, "Mining").
+TNT in the blast goes off on a short fuse instead of dropping; players get their push in the
+`explode` packet, which is where a client takes it from; items, primed TNT and mobs get theirs as
+velocity (`Entity.push`), an item its damage first (five points of health), and an armor stand in reach is broken, what it wears left where it stood
 (`Game::hurt_armor_stand`) - one that nobody sees is passed by (`ArmorStand.ignoreExplosion`).
 
 ### What it costs
@@ -1348,11 +1344,15 @@ points of health), and an armor stand in reach is broken, what it wears left whe
 
 The rays are what an explosion costs: 25 000 points, each a step of a ray. Asking the world
 for the block at every one of them took 0.23 ms; each block's resistance is now looked up once
-per explosion and kept in a cube around the centre. On the running server one TNT then takes
-0.4 to 1.8 ms of its tick (`--debug=true` logs each one) - the rays on a core that was asleep between
-ticks, plus 0.05 to 0.15 ms for the hundred-odd blocks it changes; the light of the crater is
-the next tick's block changes. A hundred TNT in one tick is a tick lost: explosions are the
-first thing here that a player can make arbitrarily expensive, and vanilla has no limit either.
+per explosion and kept in a cube around the centre, cut to the height of the world. (A tag may
+ask for more than a few blocks: a charged creeper's `ExplosionRadius` of 127 is a radius of 254,
+and its cube three hundred million blocks. Beyond two million nothing is kept of a block but the
+bit that says it was reached: the world is asked at every point, and the bits are given back.)
+On the running server one TNT then takes 0.4 to 1.8 ms of its tick (`--debug=true` logs each one) -
+the rays on a core that was asleep between ticks, plus 0.05 to 0.15 ms for the hundred-odd blocks it
+changes; the light of the crater is the next tick's block changes. A hundred TNT in one tick is a
+tick lost: explosions are the first thing here that a player can make arbitrarily expensive, and
+vanilla has no limit either.
 
 The menus cost what the player's own did: a touched menu with nothing to send is compared in
 0.2 us whichever menu it is (`bench menu`), and only players with a chest, a furnace or a
@@ -2543,6 +2543,11 @@ entity slots - and a place, where it came from one. In vanilla's order:
   or a creative player did it; fire to what is fire immune; a fall to `#fall_damage_immune`),
   and of a player: abilities that say invulnerable, and a client that has not loaded its level
   (`hasClientLoaded`: sixty ticks after it appears or `player_loaded`, and never while dead);
+- of a player, what the difficulty makes of the hit (`Player.hurtServer`: `hit::by_difficulty`, in float
+  and in vanilla's order, of what `Game::scales_with_difficulty` says scales) - and a hit that is
+  nothing then, as all of those are in a peaceful world, is none. Everything below - what is held up,
+  the cooldown, the armor and its wear - sees what came of it. A cause that is gone is nobody, as a
+  removed owner is null in vanilla; one that lies dying is still behind its hit;
 - the cooldown, as pure arithmetic over what `LivingEntity` keeps about its hits
   (`entity::Vitals`, `entity::take_hit`): twenty ticks, in the first ten of which a hit no
   harder than the last is nothing and a harder one takes the difference, telling nobody;
@@ -2674,12 +2679,10 @@ it expects, never for a number of ticks.
 
 ### What is not there
 
-What a mob's attack would be (nothing here attacks but players: "Combat"); damage that scales with
-the difficulty (it counts as on normal) and the game rules (vanilla's defaults: an inventory drops,
-everything that can hurt does); a mob's own `drop_chances` and `DeathLootTable`, and what
-nothing keeps of a mob that a table asks for - a slime's size, a sheep's colour, a
-rider, a raid's captain - which is as the mob is made; who lit a
-TNT; fire as a block, lightning, the world border, a wither's or a warden's own; statistics and advancements.
+The game rules (vanilla's defaults: an inventory drops, everything that can hurt does); a mob's own
+`DeathLootTable`, and what nothing keeps of a mob that a table asks for - a slime's size, a rider, a
+pillager that is a raid's captain - which is as the mob is made; who lit a TNT; lightning, the world
+border, a wither's or a warden's own; statistics and advancements.
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
 
@@ -2825,7 +2828,6 @@ What tires a player comes through `Game::cause_exhaustion`, which is `Player.cau
 The difficulty is the world's (`Game::difficulty_`: the setting, `/difficulty`) and everyone is
 told it (`change_difficulty`). A dedicated vanilla server sets its world's difficulty from
 `server.properties` with every start; so it is a setting here and not kept in `world.json`.
-Hunger is all that asks it yet.
 
 ### An item that is used over time
 

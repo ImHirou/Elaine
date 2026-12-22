@@ -580,6 +580,11 @@ RECENT = [
      "Other players' footsteps are still to come.", "area.html?a=mobs"),
     ("2026-12-22", "Mobs", "Monsters come by themselves in the nether and the end by the light there, whatever the "
      "hour in the overworld: hoglins and zombified piglins, and endermen in the end.", "area.html?a=mobs"),
+    ("2026-12-22", "Mobs", "A young mob is as small as it looks: a calf is hit, thrown, pushed and looked at as a calf and "
+     "not as a cow, and a chick floats in water a hen stands in.", "area.html?a=mobs"),
+    ("2026-12-22", "Health & hunger", "What a monster's blow, its arrow or an explosion takes of you goes by the "
+     "difficulty: less on easy, half as much again on hard - and in a peaceful world nothing, though a blast still "
+     "throws you.", ""),
     ("2026-12-21", "Mobs", "Zombies and skeletons are made dressed: as the world grows older and harder, now and then in a set of armour from leather "
      "to diamond, sometimes enchanted, a zombie with an iron sword, spear or shovel, a skeleton with an enchanted bow - "
      "and a pumpkin on the head on Halloween. What a mob wears drops by the chance its tag gives it.", "area.html?a=mobs"),

@@ -22,7 +22,9 @@ nothing pushes it while it climbs. It is held by the probe (`mob_probe.py`, part
 and by `Physics.ASpiderGoesUpWhatItRanInto`; a ladder and a vine (`onClimbable` by the block) are not ported. What else
 the state of a class says of its body the game tells it in the same way: a camel that lies, or is on its way down or up,
 holds still on the ground whatever pushes it (`Body::holds_still`), who is in the middle of a long jump is slowed by nothing
-(`Body::discard_friction`), a sniffer that jumps all but standing is pushed ahead (`Steer::pushes_off`). How a type
+(`Body::discard_friction`), a sniffer that jumps all but standing is pushed ahead (`Steer::pushes_off`). A body of another
+size than its type's gets it by `phys::resize`, and with its eyes what goes by them: how deep a fluid has to be to float it
+(`Entity.getFluidJumpThreshold`: a chick floats in water a hen stands in). How a type
 moves in a fluid is a row of `gen::physics::kEntity`, read off its classes; the generator stops at a class that
 declares a fluid method it has no word for. A mob with a mind is moved by what the mind wants: its tick is cut around the thought
 (`phys::living_begin`, then `living_move` with a `phys::Steer` - the input, the speed, the jump - and the mob's `yRot`;
@@ -31,6 +33,20 @@ turned and scaled (`moveRelative`, `getFrictionInfluencedSpeed`), the jump and i
 the walks a vanilla server's cows took (`tests/unit/walk_test.cpp`, `docs/conventions/mob-ai.md`). A `Mob` whose tag
 says `NoAI` is not moved (`living_stay`): it neither falls nor is thrown. `phys` says what a tick did to an entity's fire and what lava and fire
 took of it (`Body::burned`, `lava_hurts`, `fire_hurts`: a block of fire it was in, `physics_probe.py`'s lot `block_fire_` and the `hurt_fire_block_` ones); whose health that is, is the game's business (`Game::took_fire`: an item's).
+
+## Who touches whom
+
+`Game::push_entities` is `LivingEntity.pushEntities` over `push_grid_`: the living and the players by cells of four blocks (what
+nothing here moves is in `still_grid_`). **A search looks as far beyond its box as the widest type that is in the grid now
+reaches** (`Game::side_of`: half its width; a shulker, open at a wall, a block and a half): who enters widens that, and
+`left_grid` takes it back when the last of the widest type leaves, or one shulker would have every search look further for as
+long as the server runs. An entity that comes to be wider than its type - a slime's size, a `scale` - has to be told to
+`side_of`.
+
+One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what
+was put there (`wake_touching`: a summon, a teleport, a piston), and what walks there by pushing it (`Game::push`). A shulker
+is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at rest that
+it touches - but not for another shulker, or two that touch would never rest.
 
 ## What is heard of it
 

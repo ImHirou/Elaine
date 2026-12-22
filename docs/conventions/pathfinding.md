@@ -5,8 +5,8 @@
 `net.minecraft.world.entity.ai.navigation` `PathNavigation`, `GroundPathNavigation` and a spider's
 `WallClimberNavigation`; each is held to a vanilla server by recordings (the paths it found, the walks its cows
 took) and by the probe's `fight` part. What walks and swims (2026-12-22: `AmphibiousNodeEvaluator`,
-`AmphibiousPathNavigation`, a frog's classes of both) is ported from the jar; its paths are in the probe
-(`paths`: the scenarios of a frog) and are recorded with the first run of it. The other kinds of navigation and
+`AmphibiousPathNavigation`, a frog's classes of both) is ported from the jar; its paths are compared by the probe
+(`paths`: the seventeen scenarios of a frog, all the same) and are not recorded yet. The other kinds of navigation and
 their evaluators are not built: each comes with its first mob. A part that is built keeps its paragraph as its rule;
 what building it shows to be otherwise is changed here in the same commit. Who asks for a path, and what moves a
 mob along one, is `docs/conventions/mob-ai.md`.
@@ -275,17 +275,16 @@ that is over is told as no value.
   that begins in water, at the bottom of it, and with its middle over an edge; a follow range of 24, whose search
   is stopped at the 384 nodes it may look at. `-k <word>` records the scenarios whose names hold the word.
 - **Compared live** by `compare.py mob_probe -k paths` on both servers, the same script: the same for every mob
-  that thinks here (a cow, a pig: 51 scenarios), and no path for the others until they do (a chicken, a horse,
-  an iron golem).
+  that thinks here, and no path for one that does not (the six scenarios of a horse).
 - **A frog's paths** (`-k paths -k 'a frog'`; `frog` alone is the part about what one does) are asked for by its
   Brain: B's slimeball leads it once its sensor has seen it, up to twenty ticks in, and a frog that set off for
   somewhere else before is played again. (It leapt just now, says its tag: it would be about a leap, and led by
   nobody.) It drifts meanwhile, so where
   it was as the tick began is what is recorded (`asked`), not where it was summoned. A flat world's sea is at -63: no
   cell of it is deep, and the cost of the deep is held by `tests/unit/amphibious_test.cpp` alone.
-- **Following one** is held by the walks (`mob-ai.md`, "Tests and probes"): `tests/unit/walk_test.cpp` replays 22
-  of them - a slab, a block to jump, stairs, a drop, a fence, ice, soul sand, honey, slime, corners to cut, a
-  maze - and `compare.py mob_probe -k walk` walks them on both servers.
+- **Following one** is held by the walks (`mob-ai.md`, "Tests and probes"): `tests/unit/walk_test.cpp` replays
+  them - a slab, a block to jump, stairs, a drop, a fence, ice, soul sand, honey, slime, corners to cut, a maze -
+  and `compare.py mob_probe -k walk` walks them on both servers.
 - **Speed**: `bench 'ai: paths'` - 256 searches of a cow over a flat world, by length and by ground. On a laptop
   that was busy (2026-12-13, i5-9300H; read ten per cent either way): 4 us for six blocks in the open, 9 for
   fourteen; fourteen blocks through clutter 70 us (178 nodes), among ponds 140 (223 nodes: every cell beside
