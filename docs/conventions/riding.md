@@ -150,6 +150,16 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
   Who rides uses no portal: the vehicle does.
 - Who lies down to sleep, becomes a spectator, eats a chorus fruit, or is a shulker that goes elsewhere gets off first.
 
+## Tests and probes
+
+- `tests/unit/riding_test.cpp`: the lists, the seats and the ways off against numbers worked out by hand from the jar's expressions, what
+  the tracker tells, the packets. `tests/unit/wire_test.cpp` has the widest of each.
+- `tests/integration/run.py`, "who sits on whom": what holds of any mount, with pigs, sheep and hens. A mob with `NoAI` has no weight, hangs
+  where it is put, and is as good a mount as any; in a game that stands (`wet_start`) only what a player sits on ticks. `_gets_off` is the
+  sneak key and the place that puts one at; `crossed(..., rides=True)` takes the place it gets off to in the level that is left.
+- `tools/vanilla/ride_probe.py`: a hen on every kind that stays, every kind on a pig, to the bit; where one gets off, some 140 times; stacks, a
+  player, falls, the nether, `move_vehicle`. `command_probe.py -k ride`: what `/ride` answers. A vehicle's own ways are in a probe of its own.
+
 ## Not here
 
 Leashes; the camel's and the happy ghast's harness (nothing equips one yet); `NewMinecartBehavior` (an experiment that is off).
