@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The end's features (net.minecraft.world.level.levelgen.feature of the 26.3 jar): EndIslandFeature,
 // EndGatewayFeature, EndSpikeFeature, ChorusPlantFeature, EndPlatformFeature - what the end's biomes
-// place in a chunk that is made, and nothing of the dragon's fight (its podium, the gateways it opens,
-// crystals made again).
+// place in a chunk that is made - and EndPodiumFeature, which the dragon's fight alone places, as it does a
+// gateway and a spike of its own (server/end/fight.cpp, in a Region of the living world: Game::live_run).
 #include <cmath>
 
 #include "nbt/nbt.hpp"
+#include "worldgen/end_spikes.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/jmath.hpp"
 #include "worldgen/props.hpp"
@@ -93,16 +94,12 @@ struct Chorus {
     }
 };
 
-// EndSpikeFeature.EndSpike: a pillar of obsidian, and whether bars guard its crystal.
-struct EndSpike {
-    i32 x, z, radius, height;
-    bool guarded;
-};
+}  // namespace
 
 // EndSpikeFeature.getSpikesForLevel and SpikeCacheLoader.load: ten pillars on a circle of 42 blocks,
 // their sizes shuffled by a source of sixteen bits of the seed ("random.nextLong() & 65535L" of a
 // SingleThreadedRandomSource - the legacy one - seeded with the level's seed).
-void spikes_of(i64 seed, EndSpike (&out)[10]) {
+void end_spikes_of(i64 seed, EndSpike (&out)[kEndSpikes]) {
     LegacyRandom by_seed(seed);
     const i64 key = by_seed.next_long() & 65535;
     i32 sizes[10];
@@ -128,16 +125,17 @@ void spikes_of(i64 seed, EndSpike (&out)[10]) {
     }
 }
 
-}  // namespace
+namespace {
 
 // EndIslandFeature: a small island of end stone in the void, a disc a layer that narrows downwards.
-bool Decorator::place_end_island(FeatureRandom& random, Pos o) {
+template <class Random>
+bool end_island(Region& region, Random& random, Pos o) {
     float size = static_cast<float>(random.next_int(3)) + 4.0f;
     for (i32 y = 0; size > 0.5f; --y) {
         for (i32 x = floor_float(-size); x <= ceil_float(size); ++x)
             for (i32 z = floor_float(-size); z <= ceil_float(size); ++z) {
                 if (static_cast<float>(x * x + z * z) > (size + 1.0f) * (size + 1.0f)) continue;
-                region_.set_block(o.x + x, o.y + y, o.z + z, blk::kEndStone, 3);
+                region.set_block(o.x + x, o.y + y, o.z + z, blk::kEndStone, 3);
             }
         const float shrink = static_cast<float>(random.next_int(2)) + 0.5f;
         size = size - shrink;
@@ -145,10 +143,22 @@ bool Decorator::place_end_island(FeatureRandom& random, Pos o) {
     return true;
 }
 
+}  // namespace
+
+bool Decorator::place_end_island(FeatureRandom& random, Pos o) { return end_island(region_, random, o); }
+
+// ...as a gateway that finds no ground places it (TheEndGatewayBlockEntity.findOrCreateValidTeleportPos): drawn from the place
+// alone, "RandomSource.create(newExitPortalPos.asLong())" - the legacy source.
+bool Decorator::place_end_island_at(i64 seed, Pos o) {
+    LegacyRandom random(seed);
+    return end_island(region_, random, o);
+}
+
 // EndGatewayFeature: a gateway between bedrock, open to the four sides, whose block entity is told
-// where it leads (TheEndGatewayBlockEntity.setExitPosition), if the feature knows. Every block with
-// Feature.setBlock (flags 3), in BlockPos.betweenClosed's order: x, then y, then z.
-bool Decorator::place_end_gateway(const ft::Feature& gateway, Pos o) {
+// where it leads (TheEndGatewayBlockEntity.setExitPosition), if the feature knows (`exit`: three ints, or null -
+// one that is to find its exit when somebody goes through). Every block with Feature.setBlock (flags 3), in
+// BlockPos.betweenClosed's order: x, then y, then z.
+bool Decorator::place_end_gateway(const i32* exit, bool exact, Pos o) {
     Region& region = region_;
     for (i32 z = o.z - 1; z <= o.z + 1; ++z)
         for (i32 y = o.y - 2; y <= o.y + 2; ++y)
@@ -157,15 +167,14 @@ bool Decorator::place_end_gateway(const ft::Feature& gateway, Pos o) {
                 const bool end = std::abs(y - o.y) == 2;
                 if (same_x && same_y && same_z) {
                     region.set_block(x, y, z, blk::kEndGateway, 3);
-                    if (!(gateway.a & 1) || !region.block_entity(x, y, z)) continue;
+                    if (!exit || !region.block_entity(x, y, z)) continue;
                     // What a gateway's block entity saves (saveAdditional): its age, nought as it is made,
                     // where it leads, and ExactTeleport only where it is true.
-                    const i32* exit = ft::kFixedPositions[gateway.b];
                     base::ByteBuf tag;
                     nbt::Writer w(tag);
                     w.root(nbt::kCompound);
                     w.put_long("Age", 0);
-                    if (gateway.a & 2) w.put_byte("ExactTeleport", 1);
+                    if (exact) w.put_byte("ExactTeleport", 1);
                     w.begin_compound("components");
                     w.end_compound();
                     const i32 exit_portal[3] = {exit[0], exit[1], exit[2]};  // (BlockPos.CODEC: an int array)
@@ -189,43 +198,54 @@ bool Decorator::place_end_gateway(const ft::Feature& gateway, Pos o) {
     return true;
 }
 
-// EndSpikeFeature: of the level's ten spikes, the one whose middle is in the chunk - obsidian up to its
-// height and air around it above y 65, bars round the top of a guarded one, and an end crystal on
-// bedrock with fire under it. Blocks with Feature.setBlock (flags 3).
-bool Decorator::place_end_spike(bool invulnerable, FeatureRandom& random, Pos origin) {
+// EndSpikeFeature.placeSpike, up to its crystal: obsidian up to its height and air around it above y 65, bars round
+// the top of a guarded one. Blocks with Feature.setBlock (flags 3).
+void Decorator::place_spike_pillar(const EndSpike& spike) {
     Region& region = region_;
-    EndSpike spikes[10];
-    spikes_of(region.world().seed(), spikes);
+    const i32 r = spike.radius;
+    const double within = static_cast<double>(r * r + 1);
+    for (i32 z = spike.z - r; z <= spike.z + r; ++z)
+        for (i32 y = region.min_y(); y <= spike.height + 10; ++y)
+            for (i32 x = spike.x - r; x <= spike.x + r; ++x) {
+                // distToLowCornerSqr(centerX, y, centerZ), in doubles
+                const double dx = static_cast<double>(x) - static_cast<double>(spike.x);
+                const double dz = static_cast<double>(z) - static_cast<double>(spike.z);
+                if (dx * dx + dz * dz <= within && y < spike.height)
+                    region.set_block(x, y, z, blk::kObsidian, 3);
+                else if (y > 65)
+                    region.set_block(x, y, z, world::kAir, 3);
+            }
+    if (!spike.guarded) return;
+    for (i32 dx = -2; dx <= 2; ++dx)
+        for (i32 dz = -2; dz <= 2; ++dz)
+            for (i32 dy = 0; dy <= 3; ++dy) {
+                const bool x_side = std::abs(dx) == 2, z_side = std::abs(dz) == 2, top = dy == 3;
+                if (!x_side && !z_side && !top) continue;
+                const bool x_edge = dx == -2 || dx == 2 || top, z_edge = dz == -2 || dz == 2 || top;
+                u16 bars = static_cast<u16>(blk::kIronBars);
+                bars = prop::with_flag(bars, prop::Prop::kNorth, x_edge && dz != -2);
+                bars = prop::with_flag(bars, prop::Prop::kSouth, x_edge && dz != 2);
+                bars = prop::with_flag(bars, prop::Prop::kWest, z_edge && dx != -2);
+                bars = prop::with_flag(bars, prop::Prop::kEast, z_edge && dx != 2);
+                region.set_block(spike.x + dx, spike.height + dy, spike.z + dz, bars, 3);
+            }
+}
+
+// ...and behind the crystal what it stands on: bedrock under its blockPosition, and there FireBlock.getState - which over
+// bedrock is plain fire as it is placed (bedrock is no soul fire's base, and its top is sturdy:
+// FireBlock.getStateForPlacement's default).
+void Decorator::place_spike_top(const EndSpike& spike) {
+    region_.set_block(spike.x, spike.height, spike.z, blk::kBedrock, 3);
+    region_.set_block(spike.x, spike.height + 1, spike.z, blk::kFire, 3);
+}
+
+// EndSpikeFeature, of the level's ten spikes: the one whose middle is in the chunk, and an end crystal on it.
+bool Decorator::place_end_spike(bool invulnerable, FeatureRandom& random, Pos origin) {
+    EndSpike spikes[kEndSpikes];
+    end_spikes_of(region_.world().seed(), spikes);
     for (const EndSpike& spike : spikes) {
         if (spike.x >> 4 != origin.x >> 4 || spike.z >> 4 != origin.z >> 4) continue;  // isCenterWithinChunk
-        const i32 r = spike.radius;
-        const double within = static_cast<double>(r * r + 1);
-        for (i32 z = spike.z - r; z <= spike.z + r; ++z)
-            for (i32 y = region.min_y(); y <= spike.height + 10; ++y)
-                for (i32 x = spike.x - r; x <= spike.x + r; ++x) {
-                    // distToLowCornerSqr(centerX, y, centerZ), in doubles
-                    const double dx = static_cast<double>(x) - static_cast<double>(spike.x);
-                    const double dz = static_cast<double>(z) - static_cast<double>(spike.z);
-                    if (dx * dx + dz * dz <= within && y < spike.height)
-                        region.set_block(x, y, z, blk::kObsidian, 3);
-                    else if (y > 65)
-                        region.set_block(x, y, z, world::kAir, 3);
-                }
-        if (spike.guarded) {
-            for (i32 dx = -2; dx <= 2; ++dx)
-                for (i32 dz = -2; dz <= 2; ++dz)
-                    for (i32 dy = 0; dy <= 3; ++dy) {
-                        const bool x_side = std::abs(dx) == 2, z_side = std::abs(dz) == 2, top = dy == 3;
-                        if (!x_side && !z_side && !top) continue;
-                        const bool x_edge = dx == -2 || dx == 2 || top, z_edge = dz == -2 || dz == 2 || top;
-                        u16 bars = static_cast<u16>(blk::kIronBars);
-                        bars = prop::with_flag(bars, prop::Prop::kNorth, x_edge && dz != -2);
-                        bars = prop::with_flag(bars, prop::Prop::kSouth, x_edge && dz != 2);
-                        bars = prop::with_flag(bars, prop::Prop::kWest, z_edge && dx != -2);
-                        bars = prop::with_flag(bars, prop::Prop::kEast, z_edge && dx != 2);
-                        region.set_block(spike.x + dx, spike.height + dy, spike.z + dz, bars, 3);
-                    }
-        }
+        place_spike_pillar(spike);
         // The crystal (EntityTypes.END_CRYSTAL.create, snapTo the middle of the block over the spike,
         // turned at random), as the tag it is to be made of: what it is, where, and whether it can be hurt
         // (setPermanentlyInvulnerable, saved as Invulnerable). It aims at nothing (gen_features.py).
@@ -243,12 +263,56 @@ bool Decorator::place_end_spike(bool invulnerable, FeatureRandom& random, Pos or
         w.put_float(0.0f);
         if (invulnerable) w.put_byte("Invulnerable", 1);
         w.end_compound();
-        region.add_entity(spike.x, spike.z, {tag.data, tag.len});
-        // Its blockPosition, and under it bedrock: FireBlock.getState there is then plain fire as it is placed
-        // (bedrock is no soul fire's base, and its top is sturdy: FireBlock.getStateForPlacement's default).
-        region.set_block(spike.x, spike.height, spike.z, blk::kBedrock, 3);
-        region.set_block(spike.x, spike.height + 1, spike.z, blk::kFire, 3);
+        region_.add_entity(spike.x, spike.z, {tag.data, tag.len});
+        place_spike_top(spike);
     }
+    return true;
+}
+
+// EndPodiumFeature: the way home, lit (`active`) or not - a bowl of bedrock with a pillar in it and four torches, end stone
+// under its rim, and nothing over it as high as a ball about it reaches. What it is lit over breaks and drops
+// (dropPreviousAndSetBlock); all else is set (Feature.setBlock, flags 3), in BlockPos.betweenClosed's order.
+bool Decorator::place_end_podium(bool active, Pos o) {
+    Region& region = region_;
+    const auto drop_and_set = [&](i32 x, i32 y, i32 z, u16 state) {
+        // "if (!level.getBlockState(pos).is(block)) { level.destroyBlock(pos, true, null); setBlock(level, pos, ...); }"
+        if (world::block_of(region.block(x, y, z)) == world::block_of(state)) return;
+        region.destroy_block(x, y, z);
+        region.set_block(x, y, z, state, 3);
+    };
+    for (i32 z = o.z - 4; z <= o.z + 4; ++z)
+        for (i32 y = o.y - 1; y <= o.y + 32; ++y)
+            for (i32 x = o.x - 4; x <= o.x + 4; ++x) {
+                // Vec3i.closerThan(origin, 2.5) and (origin, 3.5): "distSqr(pos) < Mth.square(distance)"
+                const i32 dx = x - o.x, dy = y - o.y, dz = z - o.z, d2 = dx * dx + dy * dy + dz * dz;
+                const bool inside_rim = d2 <= 6;       // (6.25)
+                if (!inside_rim && d2 > 12) continue;  // (12.25)
+                if (y < o.y) {
+                    if (inside_rim)
+                        region.set_block(x, y, z, blk::kBedrock, 3);
+                    else if (active)
+                        drop_and_set(x, y, z, blk::kEndStone);
+                    else
+                        region.set_block(x, y, z, blk::kEndStone, 3);
+                } else if (y > o.y) {
+                    if (active)
+                        drop_and_set(x, y, z, world::kAir);
+                    else
+                        region.set_block(x, y, z, world::kAir, 3);
+                } else if (!inside_rim) {
+                    region.set_block(x, y, z, blk::kBedrock, 3);
+                } else if (active) {
+                    drop_and_set(x, y, z, blk::kEndPortal);
+                } else {
+                    region.set_block(x, y, z, world::kAir, 3);
+                }
+            }
+    for (i32 up = 0; up < 4; ++up) region.set_block(o.x, o.y + up, o.z, blk::kBedrock, 3);
+    // "centerOfPillar.relative(face)": WALL_TORCH, whose states are its FACING in its order: north, south, west, east.
+    static constexpr u16 kFacing[4] = {0, 3, 1, 2};  // (of kHorizontal's: north, east, south, west)
+    for (u32 d = 0; d < 4; ++d)
+        region.set_block(o.x + kHorizontal[d][0], o.y + 2, o.z + kHorizontal[d][1],
+                         static_cast<u16>(blk::kWallTorch + kFacing[d]), 3);
     return true;
 }
 
