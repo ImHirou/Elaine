@@ -739,16 +739,30 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
     wake(slot);
     phys::Kind own;
     const bool living = mv.kind == gp::kMoverLiving || mv.kind == gp::kMoverArmorStand;
-    if (living && mv.own_physics) own = phys::living_kind(ents_.type[row], physics_values(slot));
+    // (Entity.collide asks getBoundingBox: a calf is pushed on to where a cow is stopped.)
+    const entity::Cold* const cold = ents_.cold(row);
+    const bool own_body = living && (mv.own_physics || (UNLIKELY(cold != nullptr) && has_own_size(row, *cold)));
+    if (UNLIKELY(own_body)) own = kind_of(slot, row);
     const phys::Kind& kind = mv.kind == gp::kMoverItem           ? phys::kItem
                              : mv.kind == gp::kMoverTnt          ? phys::kTnt
                              : mv.kind == gp::kMoverFallingBlock ? phys::kFallingBlock
                              : mv.kind == gp::kMoverOrb          ? phys::kOrb
-                             : mv.own_physics                    ? own
+                             : own_body                          ? own
                                                                  : phys::living_kind(ents_.type[row]);
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    // (A shulker that is open at a wall or a ceiling is no upright body: what stops the box it has - getBoundingBox - stops it.
+    // The body that is moved then is as much of that box as stands upright where it is.)
+    if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) {
+        const world::Aabb box = box_of(row);
+        const double push[3] = {dx, dy, dz};
+        double left[3];
+        world::collide(world_, box, push, kind.max_up_step, mv.body.on_ground, left, phys_scratch_.collide, world::kAskSections,
+                       {world::Who::kSnowNone, m.pos[1], true});
+        dx = left[0], dy = left[1], dz = left[2];
+        own.height = static_cast<float>(box.max[1] - m.pos[1]);
+    }
     phys::move(w, kind, m, mv.body, dx, dy, dz);
     if (effects) phys::apply_effects_from_blocks(w, kind, m, mv.body, before);
     // (Entity.move puts it there by setPos - and a shulker's is the middle of a block: Shulker.setPos.)
@@ -765,8 +779,11 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         move_item_cell(slot, before[0], before[2]);
     else if (mv.kind == gp::kMoverOrb)
         move_orb_cell(slot, before[0], before[2]);
-    else if (living)
+    else if (living) {
         move_in_push_grid(slot, m.pos[0], m.pos[2]);
+        // (It came there by other means than its own tick, as by a teleport: who rests there pushes it in the next.)
+        wake_touching(box_of(row), slot);
+    }
 }
 
 // ---------------------------------------------------------------------------- what it is to an entity

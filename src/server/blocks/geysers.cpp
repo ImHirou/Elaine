@@ -127,14 +127,9 @@ void Game::entities_touching(const world::Aabb& box, bool living_only) {
     const u32 np = static_cast<u32>(players_.size());
     for (u32 pi = 0; pi < np; ++pi) {
         if (players_[pi].spectator() || (ents_.flags[pi] & entity::flag::kGone) || dead_or_dying(pi)) continue;
-        const PoseSize size = pose_size(ents_.pose[pi]);
-        if (world::intersects(world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], size.width, size.height), box))
-            geyser_rows_.push_back(pi);
+        if (world::intersects(box_of(pi), box)) geyser_rows_.push_back(pi);
     }
-    const auto meets = [&](u32 row) {
-        const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
-        return world::intersects(world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height), box);
-    };
+    const auto meets = [&](u32 row) { return world::intersects(box_of(row), box); };
     if (push_grid_.size() > np) {
         const double wide = static_cast<double>(push_half_width_);
         push_grid_.for_each(push_cell_of(box.min[0] - wide), push_cell_of(box.min[2] - wide), push_cell_of(box.max[0] + wide),
@@ -171,8 +166,7 @@ void Game::geyser_gas(BlockPos source) {
     for (const u32 row : geyser_rows_) {
         const bool player = row < players_.size();
         if (!player && !entity_type::kInfo[ents_.type[row]].living) continue;
-        const double eye = ents_.y[row] + static_cast<double>(player ? pose_size(ents_.pose[row]).eyes
-                                                                     : entity_type::kInfo[ents_.type[row]].eye_height);
+        const double eye = ents_.y[row] + static_cast<double>(size_of(row).eyes);  // getEyePosition
         const double ex = ents_.x[row], ez = ents_.z[row];
         // canBeReachedByNoxiousGas
         if (!passable(state_for_client({floor_i(ex), floor_i(eye), floor_i(ez)}))) continue;

@@ -120,10 +120,8 @@ void Game::conduit_hunt(Conduit& c, bool may_hunt) {
              static_cast<double>(c.z + 1 + kKillRange)}};
         u32 found = 0;
         for (u32 row = static_cast<u32>(players_.size()); row < n; ++row) {
-            const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
-            if (!info.enemy || !movers_[ents_.slot[row]].body.in_water) continue;
-            if (!world::intersects(world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height), reach))
-                continue;
+            if (!entity_type::kInfo[ents_.type[row]].enemy || !movers_[ents_.slot[row]].body.in_water) continue;
+            if (!world::intersects(box_of(row), reach)) continue;
             if (random_int(++found) == 0) prey = row;  // (one of them, each as likely: Util.getRandom)
         }
         if (prey != kNone) c.hunting = true, c.target = ents_.uuid[prey];

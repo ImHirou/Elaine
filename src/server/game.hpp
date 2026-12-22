@@ -897,6 +897,8 @@ class Game {
     PoseSize size_of_ageable(u32 row) const;
     PoseSize size_by_age(u32 row) const;
     PoseSize size_of(u32 row) const;  // Entity.getDimensions of anything: a player's pose, a young one's size, its type's
+    // (...as it is now: a camel that lies, a shulker as far as it is open. How large an entity is, is asked of this and of
+    // box_of, never of its type.)
     // The pass over the entities that what is set now is first counted in: this one's, if none is under way.
     u64 next_pass() const { return entity_tick_ + (entities_ticked_ ? 1 : 0); }
     i32 age_of(u32 row) const;
@@ -1012,6 +1014,8 @@ class Game {
     void store_motion(u32 row, const phys::Motion& m, phys::Body& b);
     void enter_push_grid(u32 slot, double x, double z, float width);
     void leave_push_grid(u32 slot);
+    static float side_of(u32 type, float width);
+    void left_grid(u32 type, float& widest, bool still);
     void move_in_push_grid(u32 slot, double x, double z);
     static float random_float_of(void* game) { return static_cast<Game*>(game)->random_float(); }
 
@@ -1216,10 +1220,12 @@ class Game {
         return UNLIKELY(ents_.pose[row] == proto::gen::pose::kLongJumping) && ents_.type[row] == proto::gen::entity_type::kGoat;
     }
     // Is its body of another size than its type's for any reason: a young one's, that of a camel that lies (Pose.SITTING), of a
-    // sniffer that digs (Sniffer.getDefaultDimensions), of a goat that jumps far? size_of_ageable says which.
+    // sniffer that digs (Sniffer.getDefaultDimensions), of a goat that jumps far, of a shulker (as far as it is open)? What
+    // size that is, size_of says.
     bool has_own_size(u32 row, const entity::Cold& cold) const {
         return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting ||
-               (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer) || jumps_small(row);
+               (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer) || jumps_small(row) ||
+               ents_.type[row] == proto::gen::entity_type::kShulker;
     }
     // AgeableMob.getBabyStartAge: what setBaby(true) sets - a sniffer is two days from grown, whatever else one.
     static constexpr i32 baby_start_age(u32 type) { return type == proto::gen::entity_type::kSniffer ? -48000 : -24000; }
@@ -1434,7 +1440,8 @@ class Game {
     bool dark_enough_to_spawn(proto::BlockPos pos);
     bool check_spawn_rules(u32 type, SpawnReason why, proto::BlockPos pos);
     bool spawn_box_free(u32 type, double x, double y, double z) const;
-    bool mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules = true);
+    bool mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules = true,
+                       const PoseSize* size = nullptr);
     float spawn_walk_value(u32 type, proto::BlockPos at) const;
     bool spawn_unobstructed(const world::Aabb& box);
     bool sees_sky_from_below_water(proto::BlockPos pos) const;
@@ -1591,6 +1598,11 @@ class Game {
     void on_attack(u32 pi, const proto::sb::Attack& a);
     void on_interact(u32 pi, const proto::sb::Interact& i);
     world::Aabb box_of(u32 row) const;
+    // ...of one whose size was asked already (size_of): what needs its box and its eyes asks once.
+    world::Aabb box_of(u32 row, const PoseSize& size) const {
+        if (UNLIKELY(ents_.type[row] == proto::gen::entity_type::kShulker)) return shulker_box(row);
+        return world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], size.width, size.height);
+    }
     double eye_y(u32 pi) const;
     float attack_strength(u32 pi, float a) const;
     bool cannot_attack_with(u32 pi, const ItemStack& stack, i32 tolerance) const;
@@ -3536,7 +3548,7 @@ class Game {
     phys::Scratch phys_scratch_;
     // Where the living and the players are, by 4 x 4 block cell and entity slot: who may be
     // touching whom (LivingEntity.pushEntities, an explosion). A query reaches as far as the
-    // widest of them is wide.
+    // widest of them is wide: of those there are now (enter_push_grid, left_grid).
     using PushGrid = entity::BasicGrid<2>;
     static i32 push_cell_of(double v) { return PushGrid::cell_of(proto::floor_int(v)); }
     PushGrid push_grid_;

@@ -318,10 +318,10 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&
                 (!blocklike || ((ents_.shared_flags[row] >> entity::shared_flag::kInvisible) & 1)))
                 continue;
-            const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
-            const Hit h = hit(entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height), ents_.x[row],
-                              ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height),
-                              ents_.attrs.value(slot, entity::attr::kExplosionKnockbackResistance));
+            const PoseSize size = size_of(row);  // (as large as it is now: less of a calf is seen, and its eyes are lower)
+            const Hit h =
+                hit(box_of(row, size), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(size.eyes),
+                    ents_.attrs.value(slot, entity::attr::kExplosionKnockbackResistance));
             if (!h.in_reach) continue;
             push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
             if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);

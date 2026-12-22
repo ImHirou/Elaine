@@ -129,19 +129,15 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     bool wet = false;
     if (e.hurt_wet != e.hurt || e.death_wet != e.death) {
         const u32 slot = ents_.slot[row];
-        const entity_type::Info& info = entity_type::kInfo[type];
+        const PoseSize size = size_of(row);
         if (e.flags & dmg::kWetByEyes) {  // isUnderWater(): its eyes
-            wet =
-                world::water_around(world_, world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height),
-                                    ents_.x[row], ents_.y[row] + static_cast<double>(info.eye_height), ents_.z[row])
-                    .eyes;
+            wet = world::water_around(world_, box_of(row, size), ents_.x[row], ents_.y[row] + static_cast<double>(size.eyes),
+                                      ents_.z[row])
+                      .eyes;
         } else if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
             wet = movers_[slot].body.in_water;  // isInWater(), as its last tick found it
         } else {
-            wet =
-                world::water_around(world_, world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height),
-                                    ents_.x[row], ents_.y[row], ents_.z[row])
-                    .in;
+            wet = world::water_around(world_, box_of(row, size), ents_.x[row], ents_.y[row], ents_.z[row]).in;
         }
     }
     return death ? (wet ? e.death_wet : e.death) : (wet ? e.hurt_wet : e.hurt);

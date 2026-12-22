@@ -176,6 +176,16 @@ AttributeValues default_attributes(u32 type);
 Kind living_kind(u32 type, const AttributeValues& values);
 // ...and with its type's: made once, for every tick of every entity that is what its type is.
 const Kind& living_kind(u32 type);
+// Entity.getFluidJumpThreshold: "(double) getEyeHeight() < 0.4 ? 0.0 : 0.4" - to what has its eyes lower than that, no
+// fluid is shallow. (Two classes have their own: a Breeze's is its eye height, which its type's row says, a SulfurCube's a
+// fifth of its height, which nobody asks. Neither is ever of another size than its type's here.)
+constexpr double fluid_jump_threshold(float eye_height) { return static_cast<double>(eye_height) < 0.4 ? 0.0 : 0.4; }
+// The body of one that is of another size now than its type is - it is young, it lies, it is open (Entity.refreshDimensions):
+// its box, its eyes, and what goes by where those are.
+constexpr void resize(Kind& k, float width, float height, float eye_height) {
+    k.width = width, k.height = height, k.eye_height = eye_height;
+    k.jump_threshold = fluid_jump_threshold(eye_height);
+}
 
 // Position and velocity: Entity.position and deltaMovement. Loaded from the entity table's
 // columns before a tick and stored back after it.

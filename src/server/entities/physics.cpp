@@ -382,8 +382,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     const bool small = resizes || (UNLIKELY(cold != nullptr) && has_own_size(row, *cold));
     if (UNLIKELY(small)) {
         if (!mvp->own_physics) own = phys::living_kind(ents_.type[row]);
-        const PoseSize size = size_of_ageable(row);
-        own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
+        const PoseSize size = size_of(row);
+        phys::resize(own, size.width, size.height, size.eyes);
     }
     // A shulker is the body of how far it is open (Shulker.getDefaultDimensions), and has no velocity: whatever gave
     // it one gave it none ("getDeltaMovement() { return Vec3.ZERO; }").
@@ -391,7 +391,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (shulker) {
         if (!mvp->own_physics && !small) own = phys::living_kind(ents_.type[row]);
         const PoseSize size = shulker_size(row);
-        own.height = size.height, own.eye_height = size.eyes;
+        phys::resize(own, size.width, size.height, size.eyes);
         ents_.vx[row] = ents_.vy[row] = ents_.vz[row] = 0.0;
     }
     // A camel, and a camel husk, is the body of its pose, and holds still while it lies, or gets down or up
@@ -399,7 +399,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     const bool camel = UNLIKELY(entity::is_camel(ents_.type[row]));
     const auto as_it_lies = [&] {
         const PoseSize size = camel_size(row);
-        own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
+        phys::resize(own, size.width, size.height, size.eyes);
         mvp->body.holds_still = camel_holds_still(row);
     };
     if (camel) {
@@ -462,7 +462,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 }
                 if (resizes) {
                     const PoseSize size = size_of(row);
-                    own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
+                    phys::resize(own, size.width, size.height, size.eyes);
                 }
                 store_self(row, t.self);
                 wants = std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
@@ -619,19 +619,15 @@ void Game::wake_near(BlockPos pos) {
 }
 
 // Something that can be pushed was put here by other means than its own tick (a teleport, a
-// summon): the living at rest that it touches have their own tick again, which pushes.
+// summon, a piston): the living at rest that it touches have their own tick again, which pushes.
 void Game::wake_touching(const world::Aabb& box, u32 but) {
     if (LIKELY(asleep_living_ == 0)) return;
     const double reach = static_cast<double>(push_half_width_);
-    push_grid_.for_each(
-        push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
-        push_cell_of(box.max[2] + reach), [&](u32 slot) {
-            if (slot == but || slot >= movers_.size() || !movers_[slot].asleep) return;
-            const u32 row = ents_.by_slot(slot);
-            const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
-            if (world::intersects(box, world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height)))
-                wake(slot);
-        });
+    push_grid_.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
+                        push_cell_of(box.max[2] + reach), [&](u32 slot) {
+                            if (slot == but || slot >= movers_.size() || !movers_[slot].asleep) return;
+                            if (world::intersects(box, box_of(ents_.by_slot(slot)))) wake(slot);
+                        });
 }
 
 // A player moves when its packets say so, not in a tick of its own: before the entities tick,
@@ -652,7 +648,7 @@ void Game::wake_at_players() {
 // the order of the grid's cells. With one neighbour that is the same thing; with several the
 // impulses are added up in another order and may differ in their last bit.
 bool Game::push_entities(u32 row, float width, float height) {
-    const world::Aabb box = world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], width, height);
+    const world::Aabb box = box_of(row, {width, height, 0.0f});
     const double reach = static_cast<double>(push_half_width_);
     push_scratch_.clear();
     push_grid_.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
@@ -665,17 +661,14 @@ bool Game::push_entities(u32 row, float width, float height) {
     for (const u32 slot : push_scratch_) {
         const u32 other = ents_.by_slot(slot);
         if (other == row) continue;
-        float w, h;
         if (other < np) {
             if (players_[other].spectator()) continue;  // NO_SPECTATORS
-            w = player_width(ents_.pose[other]), h = player_height(ents_.pose[other]);
         } else {
             if (movers_[slot].kind != gp::kMoverLiving) continue;  // LivingEntity.isPushable; an armor stand is not
             if (UNLIKELY(movers_[slot].body.climbs)) continue;     // "... && !onClimbable()": a spider at a wall
-            const PoseSize size = size_of(other);                  // (a young one is the box it is now)
-            w = size.width, h = size.height;
         }
-        if (!world::intersects(box, world::entity_box(ents_.x[other], ents_.y[other], ents_.z[other], w, h))) continue;
+        // (A young one is the box it is now, a shulker the one its lid makes of it.)
+        if (!world::intersects(box, box_of(other))) continue;
         if (UNLIKELY(dead_or_dying(other))) continue;  // isPushable: "isAlive() && ..."
         push_scratch_[touching++] = slot;
     }
@@ -698,8 +691,13 @@ bool Game::push_entities(u32 row, float width, float height) {
         // IronGolem.doPush, before Entity's: it may take what it pushes for its target (mob_iron_golem.cpp).
         // (Setting a target makes and removes nothing: the rows stay.)
         if (UNLIKELY(ents_.type[row] == entity_type::kIronGolem)) iron_golem_pushes(row, other);
-        // Entity.push(Entity), as other.push(this) - and Shulker.push(Entity) is nothing: neither is pushed.
-        if (UNLIKELY(ents_.type[other] == entity_type::kShulker)) continue;
+        // Entity.push(Entity), as other.push(this) - and Shulker.push(Entity) is nothing: neither is pushed. It pushes who is in
+        // it in its own tick, though, and has one every tick: one that rests has it again, whoever came in by itself. (Not for
+        // another shulker: between two there is nothing to push, and two that touch would keep each other from ever resting.)
+        if (UNLIKELY(ents_.type[other] == entity_type::kShulker)) {
+            if (ents_.type[row] != entity_type::kShulker) wake(slot);
+            continue;
+        }
         const double a[3] = {ents_.x[other], ents_.y[other], ents_.z[other]}, b[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
         double xa, za;
         if (!phys::push_impulse(a, b, xa, za)) continue;
@@ -712,6 +710,25 @@ bool Game::push_entities(u32 row, float width, float height) {
 
 // ---------------------------------------------------------------------------- where the pushable are
 
+// How far to its side anything of a type may reach from where it is: half its width - and a shulker, open at a wall, a block
+// out of its own (shulker_box).
+float Game::side_of(u32 type, float width) { return UNLIKELY(type == entity_type::kShulker) ? 1.5f : width / 2.0f; }
+
+// One of this type left a grid, whose searches reach as far as the widest in it does (`widest`). If it was the last of a type
+// as wide as any, they reach no further from here on than who is left - else one shulker, or one giant, would have every
+// search look further for as long as the server runs. (All the types there are, looked through once.) `still`: which grid.
+void Game::left_grid(u32 type, float& widest, bool still) {
+    count_type(type, -1);
+    if (LIKELY(type_count(type) != 0 || side_of(type, entity_type::kInfo[type].width) < widest)) return;
+    widest = still ? 0.0f : 0.3f;  // (a player's side)
+    for (u32 left = 0; left < type_counts_.size(); ++left) {
+        if (type_counts_[left] == 0) continue;
+        const u8 mover = gp::kEntity[left].mover;
+        const bool pushed = left == entity_type::kPlayer || mover == gp::kMoverLiving || mover == gp::kMoverArmorStand;
+        if (pushed != still) widest = std::max(widest, side_of(left, entity_type::kInfo[left].width));
+    }
+}
+
 // Mobs and players by 4-block cell: who could be touching whom.
 void Game::enter_push_grid(u32 slot, double x, double z, float width) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
@@ -719,8 +736,9 @@ void Game::enter_push_grid(u32 slot, double x, double z, float width) {
     mv.gx = push_cell_of(x), mv.gz = push_cell_of(z);
     mv.cell = push_grid_.add(mv.gx, mv.gz, slot);
     mv.in_grid = true;
-    count_type(ents_.type[ents_.by_slot(slot)], 1);
-    push_half_width_ = std::max(push_half_width_, width / 2.0f);
+    const u32 type = ents_.type[ents_.by_slot(slot)];
+    count_type(type, 1);
+    push_half_width_ = std::max(push_half_width_, side_of(type, width));
 }
 
 void Game::leave_push_grid(u32 slot) {
@@ -729,7 +747,7 @@ void Game::leave_push_grid(u32 slot) {
     const u32 filler = push_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.in_grid = false;
-    if (const u32 row = ents_.by_slot(slot); row != kNone) count_type(ents_.type[row], -1);
+    if (const u32 row = ents_.by_slot(slot); row != kNone) left_grid(ents_.type[row], push_half_width_, false);
 }
 
 void Game::move_in_push_grid(u32 slot, double x, double z) {

@@ -53,7 +53,7 @@ ai::Path* const kOtherPath = reinterpret_cast<ai::Path*>(static_cast<uintptr_t>(
 // "body.isInFluidDeeperThan(body.getFluidJumpThreshold(), fluid) || body.isInLava()" - canStillUse is the same.
 bool Behaviors::swim_can_start(T& t, const Row&, void*) {
     const phys::Body& body = t.g.movers_[t.slot].body;
-    return body.water_height > phys::living_kind(t.mind.type).jump_threshold || t.self.in_lava;
+    return body.water_height > phys::fluid_jump_threshold(t.self.eye_height) || t.self.in_lava;
 }
 
 void Behaviors::swim_tick(T& t, const Row& row, void*) {
