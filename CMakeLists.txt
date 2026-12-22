@@ -253,6 +253,7 @@ set(MC_GAME_SOURCES
   src/server/items/bundles.cpp
   src/server/items/books.cpp
   src/server/items/held_up.cpp
+  src/server/items/compasses.cpp
   src/server/blocks/falling.cpp
   src/server/blocks/fluids.cpp
   src/server/game.cpp

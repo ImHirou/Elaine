@@ -52,8 +52,8 @@ Reading the diff:
     itself while the game runs (a grunt, a hop) is left out, and a hop in the very tick of a hit would
     show as a difference - run it again. What the tracker tells in a step is compared as a set; of an
     entity it merely sees a client is told fewer attributes by ours (docs/architecture.md, "Attributes").
-  * What else is used in a hand has a section each (`--only=book`, `horn`): books that are written,
-    signed and opened, a goat's horn.
+  * What else is used in a hand has a section each (`--only=book`, `horn`, `compass`): books that are written,
+    signed and opened, a goat's horn, a compass on a lodestone.
   * Known differences that remain are listed in docs/architecture.md ("Items", "Compared with
     vanilla"): the spear.
 """
@@ -83,7 +83,7 @@ ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode"}
 # What the last sections bring besides (USED, and compared of their steps alone): a book that opens, what is said over the hotbar.
 OF_USED = {"open_book", "system_chat"}
-USED = {"book", "horn"}
+USED = {"book", "horn", "compass"}
 LOGGED = ARM | WORLD | ITEMS | OF_HITS | OF_USED | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
                                           "block_changed_ack", "set_entity_data", "cooldown", "update_mob_effect",
                                           "remove_mob_effect", "player_position"}
@@ -906,6 +906,22 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                                                        10: lambda: b.select(1)}, ticks=160)
     step("horn: one that has none", {0: lambda: without(37, "kGoatHorn", "kInstrument"), 2: b.use}, ticks=12)
     step("horn: they are put away", lambda: (b.give(36, None), b.give(37, None), b.give(45, None), b.select(0)))
+
+    section[0] = "compass"
+    stone = above(ground(1, -2))
+    step("compass: a lodestone", lambda: lock.console("setblock {} {} {} minecraft:lodestone".format(*stone)))
+    step("compass: ...and compasses", lambda: (b.give(36, "kCompass", 3), b.give(37, "kCompass"), b.give(38, "kStick")))
+    step("compass: bound by a creative player: another one is", lambda: b.use_on(stone))
+    step("compass: on the block beside it nothing is", lambda: b.use_on(ground(1, -1)))
+    step("compass: by a survivor with three of them, then with one", lambda: (survivor(True), lock.sync(), b.use_on(stone), b.select(1), b.use_on(stone)))
+    step("compass: the same one again", lambda: b.use_on(stone))
+    step("compass: B is creative again, and has others that point at what is no lodestone", lambda: (
+        survivor(False), lock.sync(), b.give(20, "kCompass", 2, tracker(*ground(0, 0))), b.give(21, "kCompass", 1, tracker(*ground(0, 0), tracked=False)),
+        b.give(22, "kCompass", 1, tracker(*ground(0, 0), dimension="minecraft:the_nether")), b.give(23, "kCompass", 1, tracker(stone[0], 400, stone[2])),
+        b.give(24, "kCompass", 1, {"kLodestoneTracker": b"\x00\x01"}), b.give(25, "kStick", 1, tracker(*ground(0, 0)))))
+    step("compass: the lodestone is taken away: all of its compasses are lost", lambda: lock.console("setblock {} {} {} minecraft:air".format(*stone)))
+    step("compass: one that points where nobody is", lambda: b.give(26, "kCompass", 1, tracker(stone[0] + 4000, 64, stone[2] + 4000)), ticks=200)
+    step("compass: they are put away", lambda: ([b.give(slot, None) for slot in range(9, 46)], b.select(0)))
 
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)

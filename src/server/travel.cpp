@@ -533,6 +533,8 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.menu_told_tick);
     move(p.maps_made.as_of);
     move(p.maps_carried.as_of);
+    p.lodestones_sought.clear();  // (by numbers of the other game's store)
+    move(p.lodestone_sought_at);
     move(p.command_spam_tick);
     move(p.chat_spam_tick);
     move(p.loud_tick);

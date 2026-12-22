@@ -283,6 +283,34 @@ TEST(Patches, APatchIsLookedAtForTheFirstTimeOnce) {
     EXPECT_FALSE(item::patches().first_look(was));
 }
 
+// While no patch has a lodestone_tracker nobody's stacks are looked through for one: counted by the patch, not by the stack.
+TEST(Patches, TheOnesThatTrackALodestoneAreCounted) {
+    const u32 before = item::patches().trackers();
+    const auto made = [](bool tracked) {
+        item::PatchBuilder patch;
+        const u8 nowhere[] = {0, tracked};
+        patch.set(comp::kLodestoneTracker, nowhere);
+        item::PatchId id = 0;
+        EXPECT_EQ(patch.build(id), Verdict::kOk);
+        return ItemStack(gen::item::kCompass, 1, id);
+    };
+    ItemStack one = made(true), same = made(true), other = made(false);
+    EXPECT_EQ(item::patches().trackers(), before + 2);
+    one = {};
+    EXPECT_EQ(item::patches().trackers(), before + 2);
+    same = {};
+    EXPECT_EQ(item::patches().trackers(), before + 1);
+    other = {};
+    EXPECT_EQ(item::patches().trackers(), before);
+    const u8 one_less[] = {1};
+    item::PatchBuilder plain;
+    plain.set(comp::kDamage, one_less);
+    item::PatchId id = 0;
+    ASSERT_EQ(plain.build(id), Verdict::kOk);
+    const ItemStack worn(gen::item::kIronSword, 1, id);
+    EXPECT_EQ(item::patches().trackers(), before);
+}
+
 TEST(Patches, LaterEntryWinsAndRemovalBeatsValue) {
     // Vanilla reads the entries into a map: values first, removals after.
     Read r = read_patch(untrusted_patch({{comp::kDamage, vi(1)}, {comp::kDamage, vi(2)}}));

@@ -871,7 +871,9 @@ void Game::tick_maps(u32 pi) {
     bool any = false, hides = false;
     for (u32 i = 0; i < inv::kSize; ++i) {
         const ItemStack& stack = inv.items[i];
-        if (LIKELY(!stack.has_patch()) || stack.info().kind != gen::item_kind::kMap) continue;
+        if (LIKELY(!stack.has_patch())) continue;
+        if (stack.info().kind == gen::item_kind::kCompass) tick_compass(pi, p.menu.inv.items[i]);
+        if (stack.info().kind != gen::item_kind::kMap) continue;
         // (A stack may name any number - a creative client writes its own. One the server never gave out is no map's, and
         // `maps_` has no place for it.)
         const i32 number = map_number_of(stack);
@@ -890,6 +892,7 @@ void Game::tick_maps(u32 pi) {
         if (!map.locked && (i == inv.selected || i == inv::kOffhand))
             map_draw(map, *map.find_holder(p.uuid, p.map_at[i]), world_, type_of(dim_).has_ceiling, ents_.x[pi], ents_.z[pi]);
     }
+    if (UNLIKELY(!p.lodestones_sought.empty())) forget_lodestones(p);
     if (!any) return;
     for (u32 i = 0; i < inv::kSize; ++i) {
         const i32 id = map_number_of(inv.items[i]);

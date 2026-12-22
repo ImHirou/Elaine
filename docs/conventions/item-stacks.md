@@ -40,3 +40,8 @@ destroyed - hurt until nothing is left of it, not taken away - lies there: `Game
 **What is held up and only seen and heard** - a horn, a spyglass - is `server/items/held_up.cpp`: begun by `Game::start_using`, counted down in
 `Game::tick_use`, which every such item has a branch in, and ended by `Game::complete_using`. What an instrument sounds like, how far
 and how long is generated (`gen_food.py`: `item::instrument_of`), by its id in `minecraft:instrument`.
+
+**What a stack does with every tick it is carried** (`inventoryTick`: a map, a compass on a lodestone) is asked in one walk over what a player
+has, `Game::tick_maps`, which passes over every stack without a patch first; another such item is a case there, and no walk of its own.
+A compass (`server/items/compasses.cpp`) reads the one block it points at and nothing else; where no chunk is, one is asked for, once a
+second and once for each compass, for as long as it is carried.

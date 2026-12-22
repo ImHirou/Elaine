@@ -308,6 +308,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_ender_eye(pi, u);  // server/blocks/portal_blocks.cpp (the eye it put in is used up)
             } else if (held.info().kind == gen::item_kind::kBrush) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
+            } else if (held.info().kind == gen::item_kind::kCompass) {
+                used = use_compass(pi, u, held);  // server/items/compasses.cpp (the one it bound is used up)
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);

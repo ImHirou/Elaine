@@ -3977,6 +3977,117 @@ def a_goats_horn_is_blown(srv: Server):
     assert blows() == ([], using()) and not using() & 1 and len(b.cooldowns) == 4, b.cooldowns
 
 
+@test()
+def a_compass_is_bound_to_a_lodestone(srv: Server):
+    """CompassItem.useOn: a click on a lodestone binds the compass in the hand - one alone in a survivor's; of several, and of a
+    creative player's, another, that goes to what it carries - which everybody near hears. CompassItem.inventoryTick: when the lodestone
+    is gone each of them points nowhere - in its own dimension alone, by whoever carries it, and only if it is tracked; one whose
+    lodestone lies where no chunk is loaded is looked for. On any other block nothing is bound."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "player_abilities", "game_event",
+                           "player_info_update"}
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2]) + 2
+    LOCK = mc.SOUND["kItemLodestoneCompassLock"]
+
+    def tracker(pos: tuple | None, tracked: bool = True, dimension: str = "minecraft:overworld") -> tuple:
+        return ((dimension, struct.unpack(">q", mc.pack_block_pos(*pos))[0]) if pos else None, tracked)
+
+    def compass(*args, count: int = 1, **kw) -> tuple:
+        return (I["kCompass"], count, {"kLodestoneTracker": tracker(*args, **kw)})
+
+    def wire(*args, **kw) -> dict:
+        target, tracked = tracker(*args, **kw)
+        return {"kLodestoneTracker": (b"\x01" + mc.mc_str(target[0]) + struct.pack(">q", target[1]) if target else b"\x00") + bytes([tracked])}
+
+    here = (x, y, z)
+    srv.console(f"setblock {x} {y} {z} lodestone")
+    give(b, 36, I["kCompass"], 3)
+    give(b, 37, I["kCompass"])
+    settle(a, b)
+
+    def binds(slot: int, pos: tuple = here) -> dict:
+        """A click with what is in that slot of the hotbar: the slots that change; that it was heard by both, and the arm seen."""
+        hold(b, slot)
+        settle(a, b)
+        mark, heard, own, shown = len(b.menu_log), len(a.sounds), len(b.sounds), len(a.entity_log)
+        click(b, pos, 1, seq=1)
+        settle(a, b)
+        bound = {m[1]: m[2] for m in b.menu_log[mark:]}
+        assert [s[0] for s in a.sounds[heard:]] == [s[0] for s in b.sounds[own:]] == ([LOCK] if bound else []), (a.sounds[heard:], bound)
+        assert ("swing_animation" in [e[0] for e in a.entity_log[shown:]]) == bool(bound)
+        return bound
+
+    assert binds(0) == {38: compass(here)}, "a creative player's three stay three, and another is bound"
+    assert binds(0, (x, y - 1, z + 1)) == {}
+    srv.console("gamemode survival Bob")
+    settle(a, b)
+    assert binds(0) == {36: plain("kCompass", 2), 38: compass(here, count=2)}, "the one that is bound now is like the one that was"
+    assert binds(1) == {37: compass(here)}
+    srv.console("gamemode creative Bob")
+    settle(a, b)
+    # What points elsewhere, or is not tracked, or points at what is none.
+    give_stack(b, 20, "kCompass", wire((x, y - 1, z)))
+    give_stack(b, 21, "kCompass", wire((x, y - 1, z), False))
+    give_stack(b, 22, "kCompass", wire((x, y - 1, z), dimension="minecraft:the_nether"))
+    give_stack(b, 23, "kCompass", wire((x, 5000, z)))
+    give_stack(b, 24, "kCompass", wire((2 ** 25 - 1, y, z)))
+    give_stack(b, 25, "kStick", wire((x, y - 1, z)))
+    settle(a, b)
+    nowhere = compass(None)
+    assert [b.slots[i] for i in (20, 23, 24)] == [nowhere] * 3, b.slots[20:26]
+    held = server_menu(b)
+    assert held[21] == compass((x, y - 1, z), False) and held[22] == compass((x, y - 1, z), dimension="minecraft:the_nether"), held[20:26]
+    assert held[25] == (I["kStick"], 1, {"kLodestoneTracker": tracker((x, y - 1, z))}) and held[37] == compass(here) and held[38] == compass(here, count=2), held[36:40]
+    # The lodestone is broken: whoever carries one of its compasses is told.
+    mark = len(b.menu_log)
+    srv.console(f"setblock {x} {y} {z} air")
+    settle(a, b, ticks=6)
+    assert b.menu_log[mark:] == [("container_set_slot", 37, nowhere), ("container_set_slot", 38, compass(None, count=2))], b.menu_log[mark:]
+    # Four thousand blocks off, where nobody is: no lodestone is there, and that is found out.
+    far = (x + 4000, y, z)
+    give_stack(b, 26, "kCompass", wire(far))
+    for _ in range(600):
+        settle(a, b, ticks=1)
+        if b.slots[26] == nowhere:
+            break
+    assert b.slots[26] == nowhere, b.slots[26]
+
+
+@test()
+def a_compass_across_dimensions(srv: Server):
+    """LodestoneTracker.tick asks in the lodestone's own dimension: a compass that is taken to the nether points at it still when it is
+    broken meanwhile, and nowhere once it is back."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    for cl in (a, b):
+        cl.send("player_loaded")
+        cl.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    a.expect("player_info_update")
+    make_op(srv, a, "Alice")
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2]) + 2
+    srv.console(f"setblock {x} {y} {z} lodestone")
+    give(a, 36, I["kCompass"])
+    settle(a, b)
+    click(a, (x, y, z), 1, seq=1)
+    settle(a, b)
+    bound = a.slots[37]
+    assert bound and bound[2]["kLodestoneTracker"][0][0] == "minecraft:overworld", a.slots[36:39]
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    srv.console(f"setblock {x} {y} {z} air")
+    settle(b)
+    settle(a, ticks=20)
+    assert server_menu(a)[37] == bound, a.slots[37]
+    cross_over(a, "execute in minecraft:overworld run tp @s {} {} {}".format(*SPAWN))
+    a.send("player_loaded")
+    for _ in range(100):
+        settle(a, ticks=1)
+        if a.slots[37] != bound:
+            break
+    assert a.slots[37] == (I["kCompass"], 1, {"kLodestoneTracker": (None, True)}), a.slots[37]
+
+
 # ----------------------------------------------------------------------------- chests, furnaces, crafting, TNT
 
 AIR = 0

@@ -117,6 +117,9 @@ class Patches {
     }
 
     u32 live() const { return live_; }  // distinct patches held by at least one stack
+    // ...and how many of them have a lodestone_tracker: while there is none, nobody's stacks are looked through for a compass
+    // that points at one (Game::tick_compass).
+    u32 trackers() const { return trackers_; }
 
     // The results of the recipes that carry components (item/recipes.cpp), interned in this store
     // the first time a recipe's result is made here, and held as long as it is: an id is this
@@ -139,6 +142,7 @@ class Patches {
         u32 wire_len;
         u32 entries;
         bool looked_at = false;  // first_look
+        bool tracks = false;     // has a lodestone_tracker (trackers)
         const Entry* index() const { return reinterpret_cast<const Entry*>(this + 1); }
         Entry* index() { return reinterpret_cast<Entry*>(this + 1); }
         const u8* wire() const { return reinterpret_cast<const u8*>(index() + entries); }
@@ -155,6 +159,7 @@ class Patches {
     std::vector<PatchId> table_;  // open addressing by Patch::hash, 0 = empty; a power of two, at most half full
     u64 key_[2];                  // what hash_of goes by: drawn with the store, told to nobody
     u32 live_ = 0;
+    u32 trackers_ = 0;
     base::ByteBuf values_;  // read_untrusted: the re-encoded values of the patch being read
     base::ByteBuf wire_;    // ...and the patch being assembled from them
     std::vector<PatchId> recipe_results_;
