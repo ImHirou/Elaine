@@ -974,13 +974,14 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     const double landed_distance = body.landed_distance;
     const u32 freezes = body.freezes;
     const bool in_powder_snow = body.in_powder_snow, ignited = body.ignited;
-    if (UNLIKELY(body.melted))  // powder snow, a cauldron: what burns in it melts it, takes a level of it
-        melt({body.melt_at[0], body.melt_at[1], body.melt_at[2]});
-    const bool stepped = body.stepped;
+    const bool stepped = body.stepped, melted = body.melted;
     const BlockPos stepped_at{body.stepped_at[0], body.stepped_at[1], body.stepped_at[2]};
+    const BlockPos melt_at{body.melt_at[0], body.melt_at[1], body.melt_at[2]};
     body.stepped = false;
-    body.hurts = 0, body.landed = false;  // (and `body` is not touched again: a hit may make entities, and move the Movers)
+    body.hurts = 0, body.landed = false;
     body.freezes = 0, body.ignited = body.melted = false;
+    // (`body` is not touched again: what melts may drop what lay on it, and a hit may make entities - which moves the Movers.)
+    if (UNLIKELY(melted)) melt(melt_at);  // powder snow, a cauldron: what burns in it melts it, takes a level of it
     const entity::Handle self = ents_.handle(row);
     const auto strike = [&](u32 type, float amount) {
         hurt(row, entity::damage_of(type), amount);

@@ -2598,6 +2598,7 @@ class Game {
     void describe_arrival(u32 row, Arrival& a) const;
     void after_arrival(u32 row, const Placed& at);
     void arrive_here(u32 row, const Arrival& a);
+    void forget_exit(u32 row);
     void place_locals();
     // What is no player crosses to another dimension (server/portals.cpp).
     bool cross_entity(u32 row, u32 dimension, const Arrival& arrival);

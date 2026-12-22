@@ -374,11 +374,46 @@ Game::Coming Game::coming(const Arrival& a, bool player, const Player::Respawn* 
     return who;
 }
 
+// ...and those in what is kept of a tag as it said it, for nobody reads it yet (entity::Cold::unread): a villager's, of when it
+// last worked at its restocking and its gossip last faded (Villager: "LastRestock", "LastGossipDecay"; nought is never), and of
+// what its Brain remembers the three that are times. (What else is kept so is flags and counts.)
+void rebase_unread(std::vector<u8>& unread, i64 ahead) {
+    nbt::Doc doc;
+    if (LIKELY(unread.empty()) || doc.parse(unread, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
+    base::ByteBuf times;
+    nbt::Writer w(times);
+    w.root(nbt::kCompound);
+    const auto moved = [&](nbt::Tag at, std::string_view key) {
+        if (at.numeric() && at.as_long() > 0) w.put_long(key, rebased(at.as_long(), ahead, 1));
+    };
+    for (const std::string_view key : {"LastRestock", "LastGossipDecay"}) moved(doc.root().get(key), key);
+    if (const nbt::Tag memories = doc.root().get("Brain").get("memories")) {
+        w.begin_compound("Brain");
+        w.begin_compound("memories");
+        for (const std::string_view key : {"minecraft:last_slept", "minecraft:last_woken", "minecraft:last_worked_at_poi"}) {
+            if (const nbt::Tag memory = memories.get(key)) {  // (ExpirableValue: {value, ttl})
+                w.begin_compound(key);
+                moved(memory.get("value"), "value");
+                w.end_compound();
+            }
+        }
+        w.end_compound();
+        w.end_compound();
+    }
+    w.end_compound();
+    nbt::Doc over;
+    if (over.parse({times.data, times.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
+    base::ByteBuf merged;
+    nbt::Writer(merged).root(nbt::kCompound);
+    nbt::merge(doc.root(), over.root(), merged);
+    unread.assign(merged.data, merged.data + merged.len);
+}
+
 // The game times in what a record says of its entity, moved to this game's clock, which is `ahead` of the one of the game
 // that wrote it. Every dimension counts its own, where vanilla's levels read one number; what such a time means is how
-// long ago, or how long yet - as of a player (rebase, server/travel.cpp). (What is counted down stands as it stood. What a
-// Brain keeps is flags and counts: a memory that is a time would be moved here.)
+// long ago, or how long yet - as of a player (rebase, server/travel.cpp). (What is counted down stands as it stood.)
 void Game::rebase(EntityTag& tag, i64 ahead) {
+    rebase_unread(tag.cold.unread, ahead);
     // Camel's "LastPoseTick": since when it stands or - below nought - lies. Nought is one that has stood since the world
     // began, and it has here too; one that has lain for longer than this game has run lies since its first tick.
     if (const i64 last = tag.cold.last_pose_tick; last > 0)
@@ -1257,6 +1292,15 @@ void Game::arrive_here(u32 row, const Arrival& a) {
     locals_.push_back({ents_.handle(row), a});
 }
 
+// What waits for its exit is moved by something else, or is another body from now on (a player that comes back from death): in
+// vanilla it had been there long since, and that came behind it. The portal takes it nowhere any more.
+void Game::forget_exit(u32 row) {
+    InPortal* st = in_portal(row);
+    if (LIKELY(!st || !st->waits)) return;
+    st->waits = false;
+    std::erase_if(locals_, [&](const Local& l) { return l.who == st->who; });
+}
+
 void Game::place_locals() {
     std::vector<Local> waiting;
     waiting.swap(locals_);
@@ -1264,6 +1308,13 @@ void Game::place_locals() {
         const u32 row = ents_.resolve(l.who);
         if (row == kNone) continue;
         const bool player = row < players_.size();
+        InPortal* const in = in_portal(row);
+        if (UNLIKELY(!in || !in->waits)) continue;  // (forget_exit, by what was done for another of these)
+        // (One that is in no level by now - it died, and that is over - or that goes to another: the same.)
+        if (player && UNLIKELY((ents_.flags[row] & entity::flag::kGone) || (dirty_[row] & kLeaving))) {
+            in->waits = false;
+            continue;
+        }
         Arrival a = l.arrival;
         describe_arrival(row, a);  // (as it is now: it has not left)
         Coming who = coming(a, player, player ? &players_[row].respawn : nullptr);

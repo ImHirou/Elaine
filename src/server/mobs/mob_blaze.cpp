@@ -182,6 +182,7 @@ const u16 Goals::kBlazeAttackState = sizeof(BlazeAttackState);
 // tenth of a block a tick (assignDirectionalMovement: "direction.normalize().scale(accelerationPower)"). Its item is
 // the one it is made with, never set (setItem): whoever sees it is not told of it.
 void Game::shoot_small_fireball(MobTick& t, const double direction[3]) {
+    if (UNLIKELY(ents_.full())) return;
     double v[3] = {direction[0], direction[1], direction[2]};
     normalize(v);
     normalize(v);

@@ -100,7 +100,6 @@ bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
 // transition takes against the traveller's own - how it is turned - a spectator has as its camera has it
 // (ServerPlayer.tick: absSnapTo the camera, every tick).
 void Game::take_spectators(entity::Handle watched, u32 dimension, const Arrival& arrival) {
-    if (LIKELY(camera_rows_.empty())) return;  // (nobody looks through anybody)
     for (u32 q = 0; q < players_.size(); ++q) {
         if (players_[q].camera != watched || (dirty_[q] & kLeaving) || (ents_.flags[q] & entity::flag::kGone)) continue;
         Arrival follows = arrival;

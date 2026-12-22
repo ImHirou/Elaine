@@ -59,6 +59,7 @@ void Behaviors::set_pose(T& t, u8 pose) {
     const PoseSize now = g.size_of(t.row);
     if (now.width > before.width || now.height > before.height) g.grown(t.row, before);
     t.self.x = g.ents_.x[t.row], t.self.y = g.ents_.y[t.row], t.self.z = g.ents_.z[t.row];
+    t.self.who.bottom = t.self.y;
     t.self.width = now.width, t.self.height = now.height, t.self.eye_height = now.eyes;
 }
 

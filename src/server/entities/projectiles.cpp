@@ -197,6 +197,7 @@ u32 Game::shoot_towards(u32 type, const double at[3], const double towards[3], I
 // block and a half a tick, one less in the hand - and of a pearl, a second before the next (its use_cooldown:
 // ItemStack.applyAfterUseComponentSideEffects).
 Game::Used Game::throw_item(u32 pi, const ItemStack& held, u32 hand) {
+    if (UNLIKELY(ents_.full())) return Used::kFail;
     const u32 kind = held.info().kind;
     const bool egg = kind == gen::item_kind::kEgg, pearl = kind == gen::item_kind::kEnderPearl;
     const u32 type = egg ? entity_type::kEgg : pearl ? entity_type::kEnderPearl : entity_type::kSnowball;
@@ -297,7 +298,7 @@ void Game::release_bow(u32 pi, u32 hand, i32 held_for) {
     float pow = static_cast<float>(held_for) / 20.0f;
     pow = (pow * pow + pow * 2.0f) / 3.0f;
     if (pow > 1.0f) pow = 1.0f;
-    if (static_cast<double>(pow) < 0.1) return;
+    if (static_cast<double>(pow) < 0.1 || UNLIKELY(ents_.full())) return;
     const ItemStack weapon = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
     // draw -> useAmmo: "ammoToUse == 0": a copy of one, marked INTANGIBLE_PROJECTILE - which the arrow reads as
     // pickup = CREATIVE_ONLY; else "projectile.split(ammoToUse)", and an empty stack is taken out of the inventory.

@@ -562,7 +562,7 @@ void Game::on_mob_hurt(u32 row) {
     if (!can_spawn(entity_type::kSilverfish)) return;
     const entity::Handle self = ents_.handle(row);
     for (u32 i = 0; i < count; ++i) {
-        if ((row = ents_.resolve(self)) == kNone) return;
+        if ((row = ents_.resolve(self)) == kNone || UNLIKELY(ents_.full())) return;
         const double x = ents_.x[row], z = ents_.z[row];
         const double y = ents_.y[row] + static_cast<double>(size_of(row).height) / 2.0;
         // "Mth.randomBetween(random, -1.5707964f, 1.5707964f)"; "mob.getLookAngle().toVector3f().mul(0.3f).mul(1, 1.5f, 1)

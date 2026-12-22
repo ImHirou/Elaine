@@ -278,7 +278,7 @@ bool Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, Bee
     // inhabits a hive alone; then setNoGravity(true), and a bee's age and love go on by the ticks it was in.
     nbt::Doc doc;
     const nbt::Tag tag = bee_tag(bee, doc);
-    if (tag.type != nbt::kCompound || !inhabits(bee.type)) return false;
+    if (tag.type != nbt::kCompound || !inhabits(bee.type) || UNLIKELY(ents_.full())) return false;
     const bool is_bee = bee.type == entity_type::kBee;
     const bool locked = bool_or(tag, "AgeLocked", false);
     i32 age = int_or(tag, "Age", 0);

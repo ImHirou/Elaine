@@ -771,6 +771,7 @@ bool Game::perform_teleport(u32 row, double x, double y, double z, u32 relatives
 bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera,
                     const double* moves, bool lands) {
     if (!spawnable(x, y, z)) return false;
+    if (UNLIKELY(!locals_.empty())) forget_exit(row);
     // ServerPlayer.teleportTo: "if (isSleeping()) stopSleepInBed(true, true)" - before it is anywhere else.
     if (row < players_.size() && UNLIKELY(sleeping(row))) stop_sleep_in_bed(row, true, true);
     // ServerPlayer.teleportTo(..., resetCamera): who looked through another's eyes looks through its own.

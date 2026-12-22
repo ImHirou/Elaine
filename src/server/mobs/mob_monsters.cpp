@@ -669,6 +669,7 @@ void Game::mob_stop_using(u32 row, ai::Mind&) { ents_.set_living_flags(row, stat
 // bow was drawn and the game is, by a draw; nobody's to pick up), shot at a third of the way up its target and
 // a fifth of the distance higher, at 1.6 blocks a tick, off by more the easier the game is.
 void Game::ranged_attack(MobTick& t, u32 target, float power) {
+    if (UNLIKELY(ents_.full())) return;
     const u32 slot = t.slot;
     const u32 row = t.row;
     const bool main =
