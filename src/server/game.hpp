@@ -3238,8 +3238,8 @@ class Game {
     // It has turned peaceful since the last pass over the entities: the next one looks for the monsters nothing asks about
     // it tick by tick (take_monsters).
     bool turned_peaceful_ = false;
-    bool natural_regeneration_ = true;             // the game rule natural_health_regeneration: the setting, /gamerule
-    bool pvp_ = true;                              // the game rule pvp (ServerLevel.isPvpAllowed): the setting
+    bool natural_regeneration_ = true;  // the game rule natural_health_regeneration: the setting, /gamerule
+    bool pvp_ = true;                   // the game rule pvp (ServerLevel.isPvpAllowed): the setting
     // The game rule players_sleeping_percentage - the setting, /gamerule - and ServerLevel.sleepStatus.
     i32 sleeping_percentage_ = 100;
     i32 random_tick_speed_ = 3;  // the game rule random_tick_speed: the setting, until a command says otherwise

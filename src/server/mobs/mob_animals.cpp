@@ -458,7 +458,9 @@ void Game::passed_by(u32 slot, u32 row) {
     cold_waits(row);
     ai::Mind* m = mind_of(slot);
     if (!m) return;
-    if (m->bits & ai::kInLove) ++own<AnimalOwn>(*m, mobs::kClassAnimal).love_until;
+    // (Not of a love that is over and that nobody has asked about since: it would have a tick again.)
+    if (m->bits & ai::kInLove)
+        if (AnimalOwn& a = own<AnimalOwn>(*m, mobs::kClassAnimal); a.love_until > entity_tick_) ++a.love_until;
     if (is_a(*m, mobs::kClassChicken))
         if (ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken); c.egg_at != kNever) ++c.egg_at;
 }
