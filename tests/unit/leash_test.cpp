@@ -122,12 +122,13 @@ TEST(Leash, WhoCanBeLed) {
     for (const u32 type :
          {entity_type::kCow, entity_type::kIronGolem, entity_type::kSnowGolem, entity_type::kHoglin, entity_type::kZoglin,
           entity_type::kSquid, entity_type::kDolphin, entity_type::kAxolotl, entity_type::kCat, entity_type::kFrog,
-          entity_type::kSniffer, entity_type::kCamel, entity_type::kAllay, entity_type::kStrider, entity_type::kSkeletonHorse})
+          entity_type::kSniffer, entity_type::kCamel, entity_type::kAllay, entity_type::kStrider, entity_type::kSkeletonHorse,
+          entity_type::kOakBoat, entity_type::kBambooChestRaft})
         EXPECT_EQ(can(type), leashes::kCanAlways) << "type " << type;
     for (const u32 type :
          {entity_type::kZombie, entity_type::kCreeper, entity_type::kPiglin, entity_type::kVillager,
           entity_type::kWanderingTrader, entity_type::kCod, entity_type::kBat, entity_type::kTurtle, entity_type::kPanda,
-          entity_type::kGhast, entity_type::kArmorStand, entity_type::kPlayer, entity_type::kLeashKnot})
+          entity_type::kGhast, entity_type::kArmorStand, entity_type::kPlayer, entity_type::kLeashKnot, entity_type::kMinecart})
         EXPECT_EQ(can(type), leashes::kCanNever) << "type " << type;
     EXPECT_EQ(can(entity_type::kWolf), leashes::kCanUnlessAngry);
     EXPECT_EQ(can(entity_type::kZombieHorse), leashes::kCanUnlessMobRides);
@@ -141,6 +142,7 @@ TEST(Leash, WhoCanBeLed) {
     EXPECT_FALSE(leashes::kRows[entity_type::kAllay].flags & leashes::kStaysClose);
     EXPECT_TRUE(leashes::kRows[entity_type::kCamel].flags & leashes::kQuad);
     EXPECT_FALSE(leashes::kRows[entity_type::kLlama].flags & leashes::kQuad);
+    EXPECT_EQ(leashes::kRows[entity_type::kOakBoat].flags, leashes::kLeashable | leashes::kQuad) << "no mob: it does not follow";
     EXPECT_TRUE(leashes::kRows[entity_type::kHappyGhast].flags & leashes::kQuadHolder);
 }
 
