@@ -3,6 +3,7 @@
 // (server/travel.hpp), and which of the hub's words about a setting a game applies (server/setting.hpp).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
 #include <thread>
 #include <vector>
@@ -228,6 +229,61 @@ TEST(Mail, ALongRecordIsReadInItsLoop) {
     EXPECT_TRUE(got[0].bytes == big);
     EXPECT_FALSE(got[0].parcel);
     EXPECT_EQ(got[1].bytes, "behind it");
+}
+
+// A game reads its rings once a loop: what one loop sends goes out together however much of it is long, or what is said
+// behind it - the chat, that the server stops - would come later with every loop.
+TEST(Mail, AsManyLongRecordsAsThereAreGoOutTogether) {
+    Mail mail(2);
+    Mail::Box& game = mail.box(1);
+    const std::string map(16'488, 'm');  // (all of a map, as one game tells it another; eight rings' worth of them)
+    for (u32 i = 0; i < 500; ++i) game.send(kHub, MailKind::kNote, text(map));
+    game.send(kHub, MailKind::kStopped, text("behind them"));
+    game.flush();
+    EXPECT_TRUE(game.settled());
+    const std::vector<Got> got = read_all(mail.box(kHub), 1);
+    ASSERT_EQ(got.size(), 501u);
+    EXPECT_TRUE(std::all_of(got.begin(), got.end() - 1, [&](const Got& g) { return g.bytes == map; }));
+    EXPECT_EQ(got.back().bytes, "behind them");
+}
+
+// A long record that finds no room waits as any other does: behind what was sent before it, in front of what was sent
+// after. And what has gone out is let go of then, not when the last has.
+TEST(Mail, ALongRecordThatHasToWaitKeepsItsPlace) {
+    int freed = 0;
+    Mail mail(2, 4 * Mail::kMaxBytes);
+    Mail::Box& game = mail.box(1);
+    Mail::Box& hub = mail.box(kHub);
+    std::string full(Mail::kMaxBytes - 8, 'f');  // (three of these fill the ring: with their heads they are 4104 bytes)
+    const std::string big(5 * Mail::kMaxBytes, 'b');
+    std::vector<std::string> sent;
+    const auto send = [&](const std::string& bytes, bool parcel = false) {
+        game.send(kHub, MailKind::kNote, text(bytes), parcel ? std::make_unique<Counted>(freed) : nullptr);
+        sent.push_back(bytes);
+    };
+    for (char c = '0'; c <= '9'; ++c) {
+        full[0] = c;
+        send(full);
+    }
+    send(big, true);
+    send("short");
+    send(big);
+    EXPECT_EQ(game.waiting(), 10u);
+    game.flush();
+    EXPECT_EQ(game.waiting(), 10u);  // (nothing was read yet)
+    std::vector<Got> got;
+    for (const usize left : {7u, 4u, 0u, 0u}) {
+        for (Got& g : read_all(hub, 1)) got.push_back(std::move(g));
+        game.flush();
+        EXPECT_EQ(game.waiting(), left);
+    }
+    EXPECT_TRUE(game.settled());
+    ASSERT_EQ(got.size(), sent.size());
+    for (usize i = 0; i < sent.size(); ++i) {
+        EXPECT_TRUE(got[i].bytes == sent[i]) << i;
+        EXPECT_EQ(got[i].parcel, i == 10) << i;
+    }
+    EXPECT_EQ(freed, 1);
 }
 
 TEST(Mail, TwoThreads) {

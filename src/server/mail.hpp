@@ -15,7 +15,8 @@
 //     records to another is the order they were sent in, always.
 //   * Whatever is sent is taken, however large it is: of more bytes than a record may have (kMaxBytes)
 //     the ring carries the address, and neither end knows of it. A record the ring could never hold
-//     would be waited for by everything behind it, for ever.
+//     would be waited for by everything behind it, for ever; and so, longer with every loop, would
+//     long ones that are too many together: a game reads its rings once a loop.
 //   * Nothing is seen before flush(): what one loop sends becomes visible together, and the readers
 //     are rung then.
 //   * A game that is conducted - frozen, stepping or sprinting: the hub starts its loops - reads only
@@ -28,6 +29,7 @@
 #pragma once
 
 #include <atomic>
+#include <list>
 #include <memory>
 #include <span>
 #include <vector>
@@ -107,8 +109,9 @@ class Mail {
 
   public:
     static constexpr u32 kEverything = ~0u;  // read(): no loop is too late
-    // The bytes of one record in a ring at most: more than these are on the heap (Whole).
-    static constexpr u32 kMaxBytes = 64u << 10;
+    // The bytes of one record in a ring at most: more than these are on the heap (Whole), and cost the ring 24. A ring
+    // of a megabyte holds 250 of the longest there are, and forty thousand of any length.
+    static constexpr u32 kMaxBytes = 4u << 10;
 
     explicit Mail(u32 owners, u32 ring_bytes = 1u << 20);
     ~Mail();
@@ -142,10 +145,12 @@ class Mail {
         // What was sent becomes visible, and who was sent something is rung.
         void flush();
         // Nothing waits for room in a ring: everything sent is in one (for a sender that is about to end).
-        bool settled() const {
-            for (const Out& out : out_)
-                if (!out.kept.empty()) return false;
-            return true;
+        bool settled() const { return waiting() == 0; }
+        // ...and how many records do.
+        usize waiting() const {
+            usize n = 0;
+            for (const Out& out : out_) n += out.kept.size();
+            return n;
         }
 
         // The records `from` sent, in order: fn(MailKind, std::span<const u8> bytes,
@@ -213,9 +218,8 @@ class Mail {
             std::unique_ptr<Parcel> parcel;
         };
         struct Out {
-            std::vector<Kept> kept;
-            usize kept_at = 0;    // how many of them have gone out
-            bool unseen = false;  // committed to the ring since the last publish
+            std::list<Kept> kept;  // (each is let go of as it goes out, however many stand behind it)
+            bool unseen = false;   // committed to the ring since the last publish
         };
         bool push(u32 to, MailKind kind, Form form, u32 loop, std::span<const u8> bytes, std::span<const u8> more,
                   std::unique_ptr<Parcel>& parcel);
