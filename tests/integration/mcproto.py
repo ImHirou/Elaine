@@ -1864,11 +1864,12 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser == SERIALIZER["kOptionalUnsignedInt"]:  # one more than the number - nought for none (whom a frog's tongue is out for)
             told = r.varint()
             value = told - 1 if told else None
-        elif ser == SERIALIZER["kParticles"]:
+        elif ser in (SERIALIZER["kParticle"], SERIALIZER["kParticles"]):
             # ParticleTypes.STREAM_CODEC, a list of: the type, then its options - of the types an
             # effect shows, the coloured swirl alone has any (ColorParticleOption: an int, ARGB).
+            # (An area effect cloud, which only a vanilla server has, shows one: that swirl as well, unless a tag says another.)
             value = []
-            for _ in range(r.varint()):
+            for _ in range(1 if ser == SERIALIZER["kParticle"] else r.varint()):
                 kind = r.varint()
                 value.append((kind, r.u32()) if kind == EFFECT["kColouredParticle"] else (kind, None))
         else:
