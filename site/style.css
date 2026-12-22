@@ -471,8 +471,8 @@ li::before {
 }
 
 /* Design: the threads and the rings between them, and a tick's steps. On a narrow screen the boxes stand in a column,
-   joined by lines; on a wide one the players, the reactors and the tick thread are a row, and the workers hang under
-   the tick thread. */
+   joined by lines. On a wide one the players and the reactors are a row, the workers and the hub another under it, and
+   the tick threads stand beside both. */
 .flow {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -501,6 +501,10 @@ li::before {
     margin-left: calc(50% + 12px);
     color: var(--muted);
     white-space: nowrap;
+}
+
+.link.joins {
+    display: none;
 }
 
 .steps {
@@ -537,8 +541,8 @@ li::before {
 
 @media (min-width: 900px) {
     .flow {
-        grid-template-columns: minmax(0, 1fr) 12ch minmax(0, 1.4fr) 12ch minmax(0, 1.4fr);
-        grid-template-rows: auto 64px auto;
+        grid-template-columns: minmax(0, 1.2fr) 12ch minmax(0, 1.4fr) 12ch minmax(0, 1.4fr);
+        grid-template-rows: auto 64px auto auto;
     }
 
     .flow > :nth-child(1) {
@@ -558,22 +562,32 @@ li::before {
     }
 
     .flow > :nth-child(5) {
-        grid-area: 1 / 5;
+        grid-area: 1 / 5 / 4 / 6;
     }
 
     .flow > :nth-child(6) {
-        grid-area: 2 / 5;
+        grid-area: 3 / 4;
     }
 
     .flow > :nth-child(7) {
-        grid-area: 3 / 5;
+        grid-area: 3 / 3;
     }
 
-    /* A tick's steps fill the corner under the players and the reactors. */
+    .flow > :nth-child(8) {
+        grid-area: 3 / 2;
+    }
+
+    .flow > :nth-child(9) {
+        grid-area: 3 / 1;
+    }
+
     .flow > .steps {
-        grid-area: 2 / 1 / 4 / 4;
-        margin: 28px 0 0;
-        align-self: end;
+        grid-area: 4 / 1 / 5 / 6;
+    }
+
+    .link.joins {
+        display: flex;
+        grid-area: 2 / 3;
     }
 
     .link:not(.down) {
