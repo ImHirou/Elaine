@@ -49,6 +49,7 @@
 #include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_SPAWNING_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
@@ -524,6 +525,20 @@ Game::Near Game::players_near(i32 cx, i32 cz) {
         cell.count = static_cast<u16>(near_players_.size() - cell.first);
     }
     return {{near_players_.data() + cell.first, cell.count}, cell.within8};
+}
+
+// Mob.checkDespawn's first question - "level().getDifficulty() == Difficulty.PEACEFUL && !getType().isAllowedInPeaceful()":
+// discard() - of the monsters that have no mind here. What thinks is asked in its turn of every pass (despawn_check);
+// nobody comes to these, whether something moves them or not, so they are looked for once, as the first pass behind the
+// change begins. (One that would come later is not made: can_spawn. And a game that stands still takes nobody, as
+// vanilla's: ServerLevel.tick asks "isEntityFrozen" first.)
+void Game::take_monsters() {
+    turned_peaceful_ = false;
+    constexpr u8 kMonster = gen::spawning::kMob | gen::spawning::kPeaceful;
+    // (From the last row down: what comes into the place of one that goes was behind it, and has been asked.)
+    for (u32 row = ents_.size(); row-- > players_.size();)
+        if ((gen::spawning::kTypes[ents_.type[row]].flags & kMonster) == gen::spawning::kMob && !mind_of(ents_.slot[row]))
+            remove_entity(ents_.slot[row]);
 }
 
 // Mob.checkDespawn. False: it is gone. A mob nobody has been near for a while stops strolling (noActionTime),

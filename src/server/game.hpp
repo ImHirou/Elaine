@@ -1118,6 +1118,7 @@ class Game {
     i32 max_fall_of(u32 slot, u32 row) const;
     ai::NavEnv nav_env();
     bool despawn_check(u32 slot, u32 row, ai::Mind& mind);
+    void take_monsters();
     void ambient_sound(u32 row, ai::Mind& mind);
     void play_ambient_sound(u32 row, const ai::Mind& mind);
     void think(MobTick& t);
@@ -3219,6 +3220,9 @@ class Game {
     i32 idle_timeout_ = 0;                         // DedicatedServer.playerIdleTimeout: `player-idle-timeout`, /setidletimeout
     u64 tick_ms_ = 0;                              // Util.getMillis() as this tick began (what idleness is counted in)
     Difficulty difficulty_ = Difficulty::kNormal;  // LevelData.getDifficulty: `difficulty`, /difficulty
+    // It has turned peaceful since the last pass over the entities: the next one looks for the monsters nothing asks about
+    // it tick by tick (take_monsters).
+    bool turned_peaceful_ = false;
     bool natural_regeneration_ = true;             // the game rule natural_health_regeneration: the setting, /gamerule
     bool pvp_ = true;                              // the game rule pvp (ServerLevel.isPvpAllowed): the setting
     // The game rule players_sleeping_percentage - the setting, /gamerule - and ServerLevel.sleepStatus.

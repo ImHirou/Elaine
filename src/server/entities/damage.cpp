@@ -1307,9 +1307,11 @@ void Game::tick_player_health(u32 pi) {
 }
 
 // MinecraftServer.setDifficulty: everyone is told - here, and by the other games, which hear it from
-// the hub. (Nothing locks it. Whatever goes by it asks `difficulty_` when it comes to it.)
+// the hub (Game::hear_number). (Nothing locks it. Whatever goes by it asks `difficulty_` when it comes to it - but
+// for a monster that has no mind to ask by: turned_peaceful_.)
 void Game::set_difficulty(Difficulty difficulty) {
     difficulty_ = difficulty;
+    turned_peaceful_ = difficulty == Difficulty::kPeaceful;
     broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty)});
     tell_hub(Setting::kDifficulty, static_cast<i64>(difficulty));
 }

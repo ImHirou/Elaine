@@ -82,7 +82,9 @@ every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no fl
 
 - **`checkDespawn`** is part of a mind: it is what sets `no_action_time` back (a player within 32 blocks), and a
   stroll is not begun by a mob that has not been near one for 100 ticks. In peaceful what is not allowed there
-  goes; a mob that is not persistent goes at once beyond its category's `despawn_distance`, and by one draw in
+  goes - what has no mind too, which nobody asks tick by tick: it is looked for once, as the first pass behind the change
+  begins (`take_monsters`; `turned_peaceful_` is set where the difficulty is: `set_difficulty`, `hear_number`); a mob that
+  is not persistent goes at once beyond its category's `despawn_distance`, and by one draw in
   800 a tick after 600 ticks beyond `no_despawn_distance` (`gamedata` `categories`). What is summoned for a test is
   `PersistenceRequired`.
 - **`tickCount`** is `entity_tick_ - born + 1`, and `Mover::born` goes along with every tick that passes where the

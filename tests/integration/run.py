@@ -23170,6 +23170,56 @@ def a_monsters_egg_makes_nothing_in_peace(srv: Server):
 
 
 @test()
+def peace_takes_every_monster(srv: Server):
+    """In the tick behind the one in which the difficulty turned peaceful every monster goes (Mob.checkDespawn: "getDifficulty() ==
+    Difficulty.PEACEFUL && !getType().isAllowedInPeaceful()": discard()) - one that thinks here and one that does not, one
+    that is to stay, one that does nothing: none dies, none leaves anything. What is allowed stays - of the wild too, a
+    shulker, and what is no mob -, a game that stands still takes nobody, and neither does one that was peaceful for no
+    tick. Another dimension's monsters go as well: its game hears of it."""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    x, y, z = SPAWN
+    camel = lambda kind: "k" + "".join(part.capitalize() for part in kind.split("_"))
+    there = lambda kinds: {kind for kind in kinds if of_type(a, camel(kind))}
+    # (Of the monsters the first five have no mind here: gen_mobs.PORTED_MOBS.)
+    MONSTERS = ("witch", "ravager", "ghast", "slime", "zombie_villager", "zombie", "creeper")
+    STAY = ("wolf", "bat", "cow", "shulker", "iron_golem", "armor_stand")
+    for i, kind in enumerate(MONSTERS + STAY):
+        more = {"witch": "PersistenceRequired:1b", "zombie": "PersistenceRequired:1b", "creeper": "NoAI:1b"}.get(kind, "")
+        assert said_one(a, f"summon {kind} {x - 14 + 4 * (i % 7)} {y} {z + 5 + 8 * (i // 7)} {{{more}}}")["translate"] == \
+            "commands.summon.success", kind
+    step_game(a, 3)
+    assert there(MONSTERS) == set(MONSTERS) and there(STAY) == set(STAY)
+    # ---- peaceful, and normal again before a tick has passed: nobody has gone.
+    run_command(a, "difficulty peaceful")
+    settle(a, ticks=10)
+    assert there(MONSTERS) == set(MONSTERS)             # (the game stands still)
+    run_command(a, "difficulty normal")
+    step_game(a, 2)
+    assert there(MONSTERS) == set(MONSTERS)
+    # ---- one tick of peace
+    run_command(a, "difficulty peaceful")
+    mark = len(a.entity_log)
+    step_game(a, 1)
+    assert there(MONSTERS) == set() and there(STAY) == set(STAY), (there(MONSTERS), there(STAY))
+    assert not [e for e in a.entity_log[mark:] if e[0] == "entity_event" and e[2] == 3], a.entity_log[mark:]    # (DEATH)
+    assert not of_type(a, "kItem") and not of_type(a, "kExperienceOrb")
+
+    # ---- in the end, while the console says it in the overworld
+    run_command(a, "tick unfreeze")
+    run_command(a, "difficulty normal")
+    cross_over(a, "execute in minecraft:the_end run tp @s 8.5 70 8.5")
+    run_command(a, "fill 4 69 4 12 69 12 stone")
+    for kind, at in (("witch", "10.5 70 8.5"), ("zombie", "10.5 70 10.5"), ("wolf", "6.5 70 8.5")):
+        run_command(a, f"summon {kind} {at} {{PersistenceRequired:1b}}")
+    collect(a, ticks=10)
+    assert there(("witch", "zombie", "wolf")) == {"witch", "zombie", "wolf"}
+    srv.console("difficulty peaceful")
+    pass_ticks((a,), lambda _: not there(("witch", "zombie")), ticks=60)
+    assert there(("wolf",)) == {"wolf"}
+
+
+@test()
 def what_hatches_takes_the_eggs_components(srv: Server):
     """Entity.applyComponentsFromItemStack: what an egg's components name its mob takes - on the grass, over what
     finalizeSpawn drew (a cow's variant and sound, a sheep's colour, a mooshroom's, a shulker's) and under the egg's

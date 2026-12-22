@@ -151,6 +151,7 @@ void Game::stop_ticking(u32 slot) {
 void Game::tick_entities() {
     const u32 n = static_cast<u32>(tick_order_.size());  // what is created during the pass ticks from the next one on
     entities_ticked_ = true;
+    if (UNLIKELY(turned_peaceful_)) take_monsters();
     if (UNLIKELY(!growing_.empty())) grow_up_due();
     if (UNLIKELY(!laying_.empty())) lay_eggs_due();
     refresh_pending_attributes();
