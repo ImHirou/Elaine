@@ -29485,6 +29485,42 @@ def _of_a_villager(e) -> tuple:
     return e.data[at][1]
 
 
+def _gossip(a: Client, tag: str, i: int) -> tuple:
+    """What a villager of that tag has heard, or made of somebody by itself: of whom, what, and how much of it."""
+    return tuple(_entity_tag(a, f"@e[tag={tag},limit=1]", f"Gossips[{i}].{key}") for key in ("Target", "Type", "Value"))
+
+
+@test()
+def a_villager_minds_who_hits_it(srv: Server):
+    """Villager.setLastHurtByMob: whoever hurts it is the worse for it with every blow it takes (GossipType.MINOR_NEGATIVE, 25), and if
+    that is a player, clouds rise from it (entity event 13) - but not of the blow that kills it, nor of one that it does not take,
+    for it has just been hit."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    v = _mob(a, "kVillager", f'summon villager {x + 2} {y} {z} {{NoAI:1b,Tags:["v"]}}')
+    run_command(a, f'summon zombie {x + 5} {y} {z} {{NoAI:1b,Tags:["zombie"]}}')
+    alice = "[I; %d, %d, %d, %d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    angry = lambda: len([e for e in a.entity_log if e[0] == "entity_event" and e[1] == v.id and e[2] == 13])     # noqa: E731
+
+    def hit(by: str, how: str, points: int = 1) -> None:
+        run_command(a, f"damage @e[tag=v,limit=1] {points} minecraft:{how} by {by}")
+
+    hit("Alice", "player_attack")
+    assert _gossip(a, "v", 0) == (alice, '"minor_negative"', "25") and angry() == 1
+    hit("Alice", "player_attack")
+    assert _gossip(a, "v", 0)[2] == "25" and angry() == 1
+    step_game(a, 11)
+    hit("Alice", "player_attack")
+    assert _gossip(a, "v", 0) == (alice, '"minor_negative"', "50") and angry() == 2
+    step_game(a, 11)
+    hit("@e[tag=zombie,limit=1]", "mob_attack")
+    assert _gossip(a, "v", 0)[2] == "50" and angry() == 2
+    assert _gossip(a, "v", 1) == (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
+    step_game(a, 11)
+    hit("Alice", "player_attack", 100)
+    assert _gossip(a, "v", 1) == (alice, '"minor_negative"', "75") and angry() == 2
+
+
 @test()
 def a_villager_that_a_zombie_kills_is_a_zombie_villager(srv: Server):
     """Zombie.killedEntity, on hard: the villager does not die - it is a zombie villager where it stood, with its kind, trade and
@@ -29506,7 +29542,7 @@ def a_villager_that_a_zombie_kills_is_a_zombie_villager(srv: Server):
                  'Gossips:[{Type:"trading",Value:9,Target:[I;1,2,3,4]}],equipment:{head:{id:"minecraft:iron_helmet",count:1}}}')
     child = _mob(a, "kVillager", f'summon villager {x + 4} {y} {z - 3} {{NoAI:1b,Tags:["child"],Age:-20000,'
                  'VillagerData:{type:"minecraft:snow",profession:"minecraft:none",level:1}}')
-    kept = {key: _entity_tag(a, "@e[tag=mason,limit=1]", key) for key in ("Offers", "Gossips", "Xp", "CustomName")}
+    kept = {key: _entity_tag(a, "@e[tag=mason,limit=1]", key) for key in ("Offers", "Gossips[0]", "Xp", "CustomName")}
     mark, heard = len(a.entity_log), len(a.level_events)
     for who, by in (("mason", "zombie"), ("child", "husk")):
         said = run_command(a, f"damage @e[tag={who},limit=1] 100 minecraft:mob_attack by @e[tag={by},limit=1]")["said"]
@@ -29522,8 +29558,11 @@ def a_villager_that_a_zombie_kills_is_a_zombie_villager(srv: Server):
     assert young(was_child) and not young(was_mason), (was_child.data, was_mason.data)
     assert {key: _entity_tag(a, "@e[tag=mason,limit=1]", key) for key in kept} == kept
     assert _entity_tag(a, "@e[tag=mason,limit=1]", "VillagerDataFinalized") == "1b" and _entity_tag(a, "@e[tag=child,limit=1]", "IsBaby") == "1b"
+    # ...and what it made of the blow it died of: whoever dealt it is the worse for it (Villager.setLastHurtByMob).
+    assert _gossip(a, "mason", 1) == (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
+    assert _gossip(a, "child", 0) == (_entity_tag(a, "@e[tag=husk,limit=1]", "UUID"), '"minor_negative"', "25")
     # (Who has no trade is asked for its offers all the same: none.)
-    assert [_entity_tag(a, "@e[tag=child,limit=1]", key) for key in ("Offers", "Gossips", "Xp")] == ["{}", "[]", "0"]
+    assert [_entity_tag(a, "@e[tag=child,limit=1]", key) for key in ("Offers", "Xp")] == ["{}", "0"]
     assert [e[:3] for e in a.level_events[heard:] if e[0] == INFECTED] == [
         (INFECTED, here(x + 6, z + 3), 0), (INFECTED, here(x + 6, z - 3), 0)], a.level_events[heard:]
     assert not [e for e in a.entity_log[mark:] if e[0] == "entity_event" and e[2] == DEATH], a.entity_log[mark:]

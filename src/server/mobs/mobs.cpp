@@ -974,6 +974,7 @@ void Game::hurt_by_mob(u32 row, const DamageSource& source) {
         for (const unsigned short calm : mobs::kNoAngerFromWindCharge)
             if (calm == ents_.type[row]) return;
     }
+    if (UNLIKELY(ents_.type[row] == entity_type::kVillager)) villager_hurt(row, by);
     entity::Vitals& v = vitals_of(row);
     v.by_mob = refer_to(by);
     v.by_mob_tick = tick_count(row);

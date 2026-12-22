@@ -4,8 +4,8 @@
 // (26.3):
 //   Zombie (killedEntity, convertVillagerToZombieVillager - so a husk's, a drowned's, a zombified piglin's and a zombie
 //   villager's), ZombieVillager (mobInteract, startConverting, tick, getConversionProgress, finishConversion; add /
-//   readAdditionalSaveData: ConversionTime, ConversionPlayer, and Zombie's IsBaby), Villager.onReputationEventFrom, of
-//   ZOMBIE_VILLAGER_CURED
+//   readAdditionalSaveData: ConversionTime, ConversionPlayer, and Zombie's IsBaby), Villager.setLastHurtByMob, and
+//   onReputationEventFrom, of ZOMBIE_VILLAGER_CURED and VILLAGER_HURT
 //   VillagerDataHolder (finalizeVillagerType: of which kind either is, by its biome - VillagerType.byBiome), ZombieVillager.
 //   initializeZombieVillagerData; Zombie.finalizeSpawn and Drowned.finalizeSpawn, of a zombie that has no mind here
 // How the one becomes the other is Mob.convertTo's, whatever the mob (Game::convert_mob, server/mobs/mob_animals.cpp).
@@ -42,6 +42,7 @@ namespace {
 
 constexpr u32 kZombieInfected = 1026, kZombieConverted = 1027;  // LevelEvent.SOUND_ZOMBIE_INFECTED, SOUND_ZOMBIE_CONVERTED
 constexpr u8 kConverting = 16;                                  // EntityEvent.ZOMBIE_CONVERTING: a client hears it be cured
+constexpr u8 kVillagerAngry = 13;                               // EntityEvent.VILLAGER_ANGRY
 
 BlockPos block_position(const entity::Store& ents, u32 row) {
     return {floor_int(ents.x[row]), floor_int(ents.y[row]), floor_int(ents.z[row])};
@@ -281,6 +282,56 @@ bool Game::finish_curing(u32 row, const Curing& how) {
     if ((made = ents_.by_slot(slot)) != kNone) add_effect(made, entity::Effect{200, static_cast<u8>(fx::kNausea), 0});
     if (!quiet) level_event(kZombieConverted, at, 0);
     return true;
+}
+
+// ---------------------------------------------------------------------------- what a villager makes of a blow
+
+// Villager.setLastHurtByMob, ahead of LivingEntity's: "serverLevel.onReputationEvent(VILLAGER_HURT, hurtBy, this)" - it thinks
+// the worse of whoever that was: "gossips.add(source.getUUID(), GossipType.MINOR_NEGATIVE, 25)", two hundred at the most
+// (GossipContainer.add) -, and "if (isAlive() && hurtBy instanceof Player) level.broadcastEntityEvent(this, VILLAGER_ANGRY)", of
+// which clouds rise. (What those who see one die of a blow make of it is a mind's: tellWitnessesThatIWasMurdered.)
+void Game::villager_hurt(u32 row, u32 by) {
+    constexpr std::string_view kType = "minor_negative";
+    constexpr i32 kWorse = 25, kWorst = 200;
+    const Uuid whom = ents_.uuid[by];
+    entity::Cold& c = ents_.make_cold(row);
+    nbt::Doc doc;
+    nbt::Tag own;
+    if (!c.unread.empty() && doc.parse(c.unread, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) own = doc.root();
+    const auto is_it = [&](nbt::Tag gossip) {
+        Uuid of;
+        const nbt::Tag type = gossip.get("Type");
+        return gossip.type == nbt::kCompound && type.type == nbt::kString && type.str() == kType &&
+               uuid_of(gossip.get("Target"), of) && of == whom;
+    };
+    i32 value = 0;
+    u32 others = 0;
+    const nbt::Tag heard = own.get("Gossips");
+    if (heard.type == nbt::kList) {
+        for (const nbt::Tag gossip : heard.elements()) {
+            if (is_it(gossip))
+                value = std::clamp(gossip.get("Value").numeric() ? gossip.get("Value").int_value() : 0, 0, kWorst);
+            else
+                others += gossip.type == nbt::kCompound;
+        }
+    }
+    base::ByteBuf kept;
+    nbt::Writer w(kept);
+    w.root(nbt::kCompound);
+    if (own.type == nbt::kCompound)
+        for (const nbt::Tag e : own.entries())
+            if (e.name() != "Gossips") w.put_raw(e.name(), e.type, e.bytes());
+    w.begin_list("Gossips", nbt::kCompound, others + 1);
+    if (heard.type == nbt::kList)
+        for (const nbt::Tag gossip : heard.elements())
+            if (gossip.type == nbt::kCompound && !is_it(gossip)) w.put_raw(gossip.bytes());
+    put_uuid(w, "Target", whom);
+    w.put_string("Type", kType);
+    w.put_int("Value", std::min(value + kWorse, kWorst));
+    w.end_compound();
+    w.end_compound();
+    c.unread.assign(kept.data, kept.data + kept.len);
+    if (alive(row) && by < players_.size()) entity_event(row, kVillagerAngry);
 }
 
 // ---------------------------------------------------------------------------- what one is made as

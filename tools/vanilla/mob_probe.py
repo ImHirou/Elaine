@@ -6293,7 +6293,16 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             while count < 6 and of_tag(tag, f"Gossips[{count}]") is not None:
                 count += 1
             facts["Gossips"] = sorted(tuple(of_tag(tag, f"Gossips[{i}].{key}") or "" for key in ("Target", "Type", "Value")) for i in range(count))
+            # (Whom it has heard of that nobody named is another on every server; and so is the number in its tag, for of those that
+            # are summoned the odd ones are thrown away.)
+            facts["Gossips"] = sorted(("somebody" if target not in (uuid_b, "[I; 1, 2, 3, 4]", "[I; 9, 9, 9, 9]") else target, *rest)
+                                      for target, *rest in facts["Gossips"])
+            facts["Tags"] = facts["Tags"] == f'["mp", "{tag}"]'
             return facts
+
+        def effects(tag: str) -> list:
+            """(They are kept in no order.)"""
+            return sorted(filter(None, (of_tag(tag, f"active_effects[{i}].id") for i in range(4))))
 
         def told(eid: int, what: int, young: int) -> dict:
             """What a client is told it is (the accessor of either class), and whether it is young."""
@@ -6317,7 +6326,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 facts["told"] = told(turned[0], mc.ZOMBIE_VILLAGER_DATA["kVillagerData"], ZOMBIE_DATA["kBaby"])
             lock.run(22)
             a.absorb()
-            facts["villagers after its death"] = sum(1 for etype, pos in a.mobs.values() if etype == TYPE["kVillager"] and pos[1] > FLOOR - 8)
+            facts["is there after its death"] = eid in a.mobs
             facts["leaves"] = items_of(known)
             out.append((name, facts))
 
@@ -6348,9 +6357,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                            ("a golden apple for one that is weak", ',active_effects:[{id:"minecraft:weakness",duration:900}]')):
             begin("normal")
             eid, tag = summoned_at("zombie_villager", spot, IDLE + more)
-            lock.console(f"gamemode survival {name_b}")
-            b.give(36, "kGoldenApple", 2)
+            b.give(36, "kGoldenApple", 2)       # (while she may: a survivor gives herself nothing)
             b.select(0)
+            lock.sync()
+            lock.console(f"gamemode survival {name_b}")
             lock.sync()
             a.absorb()
             seen = len(a.events)
@@ -6379,7 +6389,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                     became = tick
                     break
             facts = {"is a villager in tick": became, "heard": heard(events), "leaves": items_of(known), **of_it(tag),
-                     "effect": of_tag(tag, "active_effects[0].id")}
+                     "effects": effects(tag)}
             if became:
                 facts["told"] = told(new_of("kVillager", known)[0], mc.VILLAGER_DATA["kVillagerData"], mc.AGEABLE_DATA["kBaby"])
             out.append((name, facts))
