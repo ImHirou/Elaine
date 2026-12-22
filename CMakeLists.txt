@@ -258,6 +258,7 @@ set(MC_GAME_SOURCES
   src/server/entities/physics.cpp
   src/server/mobs/mobs.cpp
   src/server/mobs/equipment.cpp
+  src/server/mobs/pickup.cpp
   src/server/mobs/goals_idle.cpp
   src/server/mobs/goals_animals.cpp
   src/server/mobs/goals_attack.cpp
@@ -498,6 +499,7 @@ if(MC_TESTS)
       tests/unit/spawning_test.cpp
       tests/unit/combat_test.cpp
       tests/unit/loot_test.cpp
+      tests/unit/pickup_test.cpp
       tests/unit/chest_loot_test.cpp
       tests/unit/map_test.cpp
       tests/unit/inventory_test.cpp

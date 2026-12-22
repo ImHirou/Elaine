@@ -15,8 +15,8 @@
 //   * Zombie's reinforcements (hurtServer, on hard: a draw against its chance - not here). Its base chance is nought
 //     (randomizeReinforcementsChance), but a leader's bonus (Zombie.handleAttributes: "nextFloat() < special * 0.05f",
 //     leader_zombie_bonus of 0.5 to 0.75) is put on it as on a zombie (zombie_attributes) - a chance nothing asks yet;
-//   * what it picks up (wantsToPickUp), a pig struck by lightning (no lightning), a portal that makes one
-//     (NetherPortalBlock.randomTick: portal_blocks.cpp);
+//   * a pig struck by lightning (no lightning), a portal that makes one (NetherPortalBlock.randomTick:
+//     portal_blocks.cpp). (What it picks up is any mob's: server/mobs/pickup.cpp - wantsToPickUp.)
 //   * the game rule universal_anger: as it is made, off (ResetUniversalAngerTargetGoal never runs).
 #include "server/mobs/goals.hpp"
 

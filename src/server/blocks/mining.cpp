@@ -426,13 +426,14 @@ void Game::set_damage(u32 row, u32 slot, i32 value) {
 
 // LivingEntity.detectEquipmentUpdates, of what is nobody's inventory and has had something happen
 // to what it wears since its last tick: what the stacks give its attributes now, and who sees it
-// is shown them.
+// is shown them. (None of it was set by setItemSlot - a helmet the sun wears does not begin the drawing of a skeleton's
+// bow anew -, or it was by equip_in_world, which has looked at its goals already.)
 void Game::show_worn() {
     for (usize i = 0; i < worn_pending_.size(); ++i) {
         const u32 row = ents_.resolve(worn_pending_[i]);
         if (row == kNone || !ents_.cold(row)) continue;
         entity::Cold& c = ents_.make_cold(row);
-        equipment_changed(row, tracker_.shown_equipment(row), c.worn);
+        equipment_changed(row, tracker_.shown_equipment(row), c.worn, false);
         tracker_.show_equipment(row, c.worn, out_.data());
     }
     worn_pending_.clear();

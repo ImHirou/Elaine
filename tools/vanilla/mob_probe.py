@@ -70,6 +70,12 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             heard) and how high an endermite it hits rises, tick by tick; hurt by B (after B and angry, unless a player
             built it); its cracks and an ingot (health, sounds); what a tag says of who built it and its anger; one of
             blocks (a player's); its air under water; where no village is, that it strolls and never goes back to one.
+  pickup    what a mob that may (CanPickUpLoot) takes of what lies by it: tick by tick who is shown to take how many, what
+            is heard, then what it holds and wears, the chances it drops that by, whether it is kept, what lies there -
+            nothing of one that may not, of what is too far or too fresh, a better and a worse weapon, two that are
+            worth the same (enchanted, worn, named), helmets, a stack; what a class leaves lying (a glow ink sac, a spear, a
+            wither skeleton's bow), a skeleton's goals with the bow it takes; a saddle on a pig. And what a dispenser
+            puts on who stands before it. What it had falls for certain or not at all (drop_chances): nothing is drawn.
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -118,7 +124,7 @@ LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_updat
           # (...and where a shulker looks: its head is all of it that turns)
           "rotate_head",
           # (...and what a mob is made holding and wearing)
-          "set_equipment"}
+          "set_equipment", "take_item_entity"}
 PATHS, GOALS = mc.DEBUG_SUBSCRIPTION["kEntityPaths"], mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
 BRAINS = mc.DEBUG_SUBSCRIPTION["kBrains"]
 PATH_TYPE_NAME = {v: k[1:] for k, v in mc.PATH_TYPE.items() if k != "kTypeCount"}
@@ -147,7 +153,7 @@ ASKERS = {
     "MoveTowardsTargetGoal": {"reach": 1, "target": True},      # moveTo(x, y, z, speed): createPath(x, y, z, 1)
 }
 START, GOAL = (2, 0, 8), (11, 0, 8)
-PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem", "eggs"}
+PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem", "eggs", "pickup"}
 MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA, mc.ZOMBIE_DATA, mc.SPIDER_DATA
 ENDERMAN_DATA = mc.ENDERMAN_DATA
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
@@ -211,6 +217,7 @@ class Watcher(Actor):
         self.heads: dict = {}       # entity id -> where its head was last told to be turned: a byte, 256 to the circle
         self.swings: list = []      # (entity id, action): animate - 0 a swing of the main hand
         self.worn: dict = {}        # entity id -> {EquipmentSlot ordinal: (item id, count, components)}: set_equipment
+        self.takes: list = []       # (the item's id, the entity that took it, how many): take_item_entity
 
     def absorb(self) -> None:
         """What was read since the last call, into what this bot knows of the world."""
@@ -250,6 +257,10 @@ class Watcher(Actor):
             elif name in ("sound", "sound_entity"):
                 holder = r.varint()
                 self.sounds.append(holder - 1 if holder else r.str())
+            elif name == "take_item_entity":
+                eid, collector, count = r.varint(), r.varint(), r.varint()
+                stack = self.data.get(eid, {}).get(mc.ITEM_DATA["kItem"])
+                self.takes.append((stack[0] if stack else None, collector, count))
             elif name == "set_health":
                 self.health = r.f32()
             elif name == "entity_event":
@@ -4100,6 +4111,163 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("difficulty peaceful")
         return out
 
+    def pickup_part() -> list:
+        """What a mob picks up, and what a dispenser puts on, step by step: (name, {fact: value}). None of them moves (NoAI:
+        what lies by a mob is Mob.aiStep's, whether it thinks or not)."""
+        out = []
+        (sx, sy, sz) = w(START)
+        MAY = ",CanPickUpLoot:1b"
+        CERTAIN = ",drop_chances:{mainhand:2.0f,offhand:2.0f,head:2.0f}"
+        EQUIP = {mc.ITEM_INFO[name]["equip_sound"] for name in ("iron_helmet", "leather_helmet", "diamond_helmet", "carved_pumpkin",
+                                                                "shield", "iron_chestplate", "iron_horse_armor")}
+        EQUIP.add(mc.SOUND["kEntityPigSaddle"])
+        SLOTS = ("mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle")
+
+        def begin() -> None:
+            away()
+            clear_plot()
+            lock.console("time set 18000")
+            lock.console(f"gamemode creative {name_b}")
+            x, y, z = w(GOAL)
+            lock.console(f"tp {name_b} {x + 0.5!r} {y} {z + 0.5!r}")
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            b.absorb()
+
+        def summon(mob: str, more: str, x: float = sx + 0.5, z: float = sz + 0.5) -> tuple:
+            """A mob that does not think, and has stood for two ticks (what is put on in an entity's first is not heard)."""
+            summoned[0] += 1
+            tag, known = f"mw{summoned[0]}", len(a.added)
+            lock.console(f'summon minecraft:{mob} {x!r} {float(sy)!r} {z!r} {{Tags:["mp","{tag}"],NoAI:1b{more}}}')
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            made = [eid for eid in a.added[known:] if a.mobs.get(eid, (None,))[0] == TYPE["k" + "".join(p.capitalize() for p in mob.split("_"))]]
+            return (made[0] if made else None), tag
+
+        def stack(item) -> str:
+            name, count, more = (item, 1, "") if isinstance(item, str) else item
+            return f'{{id:"minecraft:{name}",count:{count}{more}}}'
+
+        def parts(text: str | None) -> list | None:
+            """A compound as it is printed, whatever order its keys are printed in."""
+            return None if text is None else sorted(part for part in re.split(r"[{},]\s*", text) if part)
+
+        def state(eid: int, tag: str, known: int) -> dict:
+            """What it has now - as it is shown, and of each of these its tag -, and what lies there."""
+            shown = sorted(a.worn.get(eid, {}).items())
+            return {"shown": [(SLOTS[slot], ITEM_NAME.get(st[0], st[0]), st[1]) for slot, st in shown],
+                    "has": {SLOTS[slot]: parts(of_tag(tag, f"equipment.{SLOTS[slot]}")) for slot, _ in shown},
+                    "drops by": parts(of_tag(tag, "drop_chances")), "is kept": of_tag(tag, "PersistenceRequired"),
+                    "lies there": items_of(known)}
+
+        def step(name: str, mob: str, more: str, *lies, ticks: int = 4, dx: float = 1.0, delay: int = 0) -> tuple:
+            """A mob, and the items `lies` a block from it, for so many ticks."""
+            begin()
+            eid, tag = summon(mob, more)
+            known = len(a.added)
+            for item in lies:
+                lock.console(f"summon minecraft:item {sx + 0.5 + dx!r} {float(sy)!r} {sz + 0.5!r} {{Item:{stack(item)},PickupDelay:{delay}s}}")
+            lock.sync()
+            a.absorb()
+            facts = {}
+            for tick in range(1, ticks + 1):
+                takes, sounds = len(a.takes), len(a.sounds)
+                lock.run(1)
+                a.absorb()
+                took = [(ITEM_NAME.get(item, item), who == eid, count) for item, who, count in a.takes[takes:]]
+                heard = [sound for sound in a.sounds[sounds:] if sound in EQUIP]
+                if took or heard:
+                    facts[f"tick {tick}"] = {"takes": took, "is heard": heard}
+            facts.update(state(eid, tag, known))
+            out.append((name, facts))
+            return eid, tag
+
+        def holds(item: str, slot: str = "mainhand", more: str = "") -> str:
+            return f',equipment:{{{slot}:{{id:"minecraft:{item}"{more}}}}}{CERTAIN}'
+
+        enchanted = lambda name, level: f',components:{{"minecraft:enchantments":{{"minecraft:{name}":{level}}}}}'
+        lock.console("difficulty normal")
+        # ---- who, where and when
+        step("a zombie that may not", "zombie", "", "iron_sword")
+        step("a zombie and a sword", "zombie", MAY, "stone_sword")
+        step("a zombie and a sword further off", "zombie", MAY, "stone_sword", dx=1.5)
+        step("a zombie and a sword just within reach", "zombie", MAY, "stone_sword", dx=1.42)
+        step("a zombie and a sword that was just dropped", "zombie", MAY, "stone_sword", delay=10, ticks=14)
+        step("a zombie and three things", "zombie", MAY, "stick", "stone_sword", "iron_sword", ticks=6)
+        # ---- one in the place of another
+        step("a harder hit", "zombie", MAY + holds("stone_sword"), "iron_sword")
+        step("a softer hit", "zombie", MAY + holds("iron_sword"), "stone_sword")
+        step("a harder hit by its enchantment alone", "zombie", MAY + holds("iron_sword"), ("stone_sword", 1, enchanted("sharpness", 5)))
+        step("what is gone for it", "zombie", MAY + ',equipment:{mainhand:{id:"minecraft:stone_sword"}},drop_chances:{mainhand:0.0f}', "iron_sword")
+        step("the same", "zombie", MAY + holds("iron_sword"), "iron_sword")
+        step("the same, enchanted", "zombie", MAY + holds("iron_sword"), ("iron_sword", 1, enchanted("unbreaking", 1)))
+        step("the same, less worn", "zombie", MAY + holds("iron_sword", more=',components:{"minecraft:damage":9}'),
+             ("iron_sword", 1, ',components:{"minecraft:damage":8}'))
+        step("the same, named", "zombie", MAY + holds("iron_sword"), ("iron_sword", 1, ',components:{"minecraft:custom_name":"A"}'))
+        step("a stick for dirt", "zombie", MAY + holds("dirt"), "stick")
+        # ---- armour
+        step("a helmet", "zombie", MAY, "iron_helmet")
+        step("a better helmet", "zombie", MAY + holds("leather_helmet", "head"), "iron_helmet")
+        step("a lesser helmet", "zombie", MAY + holds("iron_helmet", "head"), "leather_helmet")
+        step("a helmet over a cursed one", "zombie", MAY + holds("leather_helmet", "head", enchanted("binding_curse", 1)), "diamond_helmet")
+        step("a shield", "zombie", MAY, "shield")
+        step("five pumpkins", "zombie", MAY, ("carved_pumpkin", 5, ""))
+        step("armour of a horse", "zombie", MAY, "iron_horse_armor")
+        # ---- by class
+        for mob in ("zombie", "husk", "zombified_piglin", "skeleton", "cow", "iron_golem"):
+            step(f"a glow ink sac by a {mob}", mob, MAY, "glow_ink_sac")
+        for mob in ("skeleton", "stray", "wither_skeleton", "zombie"):
+            step(f"a spear by a {mob}", mob, MAY, "iron_spear")
+            eid, _ = step(f"a bow by a {mob} with a sword", mob, MAY + holds("iron_sword"), "bow")
+            lock.run(2)
+            a.absorb()
+            out.append((f"the goals of a {mob} that found a bow", {"goals": [(p, n) for p, _, n in a.values.get((eid, GOALS)) or []]}))
+        step("a crossbow by a wither skeleton", "wither_skeleton", MAY, "crossbow")
+        step("a sword by a skeleton with a bow", "skeleton", MAY + holds("bow"), "netherite_sword")
+        step("a saddle by a pig", "pig", MAY, "saddle")
+        step("a saddle by a piglet", "pig", MAY + ",Age:-24000", "saddle")
+        step("a sword by a shulker", "shulker", MAY, "iron_sword")
+
+        # ---- a dispenser, with somebody in the block before it or nobody
+        def dispenses(name: str, item: str, mob: str | None, more: str = "") -> None:
+            begin()
+            x, y, z = START
+            eid = tag = None
+            if mob is not None:
+                eid, tag = summon(mob, more)
+            known, events, sounds = len(a.added), len(a.level_events), len(a.sounds)
+            lock.console(f"setblock {at((x - 1, y, z))} minecraft:dispenser[facing=east]{{Items:[{{Slot:0b,id:\"minecraft:{item}\",count:1}}]}}")
+            lock.console(f"setblock {at((x - 1, y, z + 1))} minecraft:redstone_block")
+            lock.sync()
+            lock.run(6)
+            a.absorb()
+            facts = {"events": sorted(e[0] for e in a.level_events[events:] if e[1] == w((x - 1, y, z))),
+                     "is heard": [sound for sound in a.sounds[sounds:] if sound in EQUIP], "lies there": items_of(known)}
+            if mob is not None:
+                facts.update(state(eid, tag, known))
+            out.append((f"a dispenser: {name}", facts))
+
+        dispenses("nobody", "iron_helmet", None)
+        dispenses("a zombie that may not", "iron_helmet", "zombie")
+        dispenses("a zombie that may", "iron_helmet", "zombie", MAY)
+        dispenses("a zombie with a helmet on", "leather_helmet", "zombie", MAY + ',equipment:{mainhand:{id:"minecraft:stick"},'
+                                                                               'head:{id:"minecraft:iron_helmet"}}' + CERTAIN)
+        dispenses("armour of a horse on a zombie", "iron_horse_armor", "zombie", MAY)
+        dispenses("a shield on a zombie", "shield", "zombie", MAY)
+        dispenses("a saddle on a pig", "saddle", "pig")
+        dispenses("a saddle on a piglet", "saddle", "pig", ",Age:-24000")
+        dispenses("a helmet on a pig", "iron_helmet", "pig")
+        dispenses("a chestplate on an armor stand", "iron_chestplate", "armor_stand")
+        dispenses("a chestplate on an armor stand whose chest is shut", "iron_chestplate", "armor_stand", ",DisabledSlots:8")
+        dispenses("a shield on an armor stand without arms", "shield", "armor_stand")
+        dispenses("a shield on an armor stand with arms", "shield", "armor_stand", ",ShowArms:1b")
+        begin()
+        lock.console("time set 1000")
+        lock.console("difficulty peaceful")
+        return out
+
     recorded, walked, fought = [], [], []
     told_goals, idle = [], {}
     bred, farm = [], []
@@ -4138,6 +4306,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     if not only & PARTS or "end" in only:
         ended = end_part()
         for name, facts in ended:
+            print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
+    picked = []
+    if not only & PARTS or "pickup" in only:
+        picked = pickup_part()
+        for name, facts in picked:
             print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
     if not only & PARTS or "goals" in only:
         lock.console("difficulty peaceful")
@@ -4185,7 +4358,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.sync()
     lock.close()
     json.dump({"plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
-               "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs},
+               "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs, "pickup": picked},
               open(out_path, "w"))
     print(f"{len(recorded)} scenarios, {sum(1 for s in recorded if s.get('path'))} with a path, {len(walked)} walks -> {out_path}")
 
@@ -4218,7 +4391,7 @@ def _normalise(rec: dict) -> dict[str, list]:
     # What runs when: a fact a row. A place is the plot's own on either server (the bots stand on the same block).
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
-    for part in ("breed", "farm", "fight", "brain", "end", "golem", "eggs"):
+    for part in ("breed", "farm", "fight", "brain", "end", "golem", "eggs", "pickup"):
         for name, facts in rec.get(part, []):
             out[f"{part}: {name}"] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     if rec.get("idle"):

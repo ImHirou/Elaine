@@ -225,10 +225,12 @@ void Game::frost_speed(u32 row) {
 // first (a sword's attack damage and speed, a chestplate's armor - the item's own, item/combat.hpp),
 // then its enchantments' ATTRIBUTES effects (efficiency on the hand that mines, aqua affinity on
 // the head...).
-void Game::equipment_changed(u32 row, const ItemStack* before, const ItemStack* now) {
+// `set`: by setItemSlot - not a stack that wore, broke or was used up where it is, which nobody is told of (onEquipItem).
+void Game::equipment_changed(u32 row, const ItemStack* before, const ItemStack* now, bool set) {
     static const ItemStack kNothing;
-    // AbstractSkeleton.onEquipItem: "reassessWeaponGoal()" - its bow goal, or its melee goal, by what it holds now.
-    if (row >= players_.size()) reassess_weapon(row);
+    // AbstractSkeleton.onEquipItem, of whichever slot: "reassessWeaponGoal()" - its bow goal, or its melee goal, by what
+    // it holds now; one that runs is stopped.
+    if (set && row >= players_.size()) reassess_weapon(row);
     std::vector<item::Given> given;
     // stopLocationBasedEffects(previous, slot, attributes): of every slot that changed, first.
     for (u32 slot = 0; slot < item::equip::kCount; ++slot) {

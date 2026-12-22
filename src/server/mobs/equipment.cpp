@@ -17,8 +17,8 @@
 // What is NOT here:
 //   * an EquipmentTable (Mob.equip: a spawner's SpawnData.equipment, a trial spawner's, a structure's): what a
 //     spawner's data says is kept and written, not put on (server/blocks/spawners.cpp);
-//   * what a mob picks up, and the drop chance of 2 that makes it "preserved" (setGuaranteedDrop: a stack picked up,
-//     equipped by a dispenser or a hand) - a tag that says more than 1 is kept, and counts as vanilla counts it.
+//   * what a mob picks up and what a dispenser puts on it, with the drop chance of 2 that makes that "preserved"
+//     (setGuaranteedDrop): server/mobs/pickup.cpp.
 #include "server/mobs/equipment.hpp"
 
 #include <algorithm>

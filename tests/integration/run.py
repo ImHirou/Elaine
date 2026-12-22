@@ -23024,6 +23024,249 @@ def wither_skeletons_and_the_parched(srv: Server):
 
 
 @test()
+def a_zombie_picks_up_what_is_better(srv: Server):
+    """A mob that may (`CanPickUpLoot`) takes what lies within a block of it - as whoever sees the item is shown - if it is
+    better than what it has: a sword that hits harder, a helmet that protects more, one of a stack on its head and the
+    rest into its hand (Mob.aiStep, equipItemIfPossible). What it had falls by its chance, what it took it will leave
+    whole, and it stays (PersistenceRequired). One that may not takes nothing; a zombie leaves a glow ink sac, what is
+    further off, what may not be picked up yet and what is no better."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    at = (x + 4, y, z)
+
+    def made(more: str = "", name: str = "zombie", dz: float = 0.0):
+        kind = "k" + "".join(word.capitalize() for word in name.split("_"))
+        return _mob(a, kind, f'summon {name} {at[0]} {y} {z + dz} {{{NO_SPEED},Tags:["t"]{more}}}')
+
+    def lay(item: str, dx: float = 1.0, count: int = 1, delay: int = 0, dz: float = 0.0):
+        return _mob(a, "kItem", f'summon item {at[0] + dx} {y} {z + dz} '
+                                f'{{Item:{{id:"minecraft:{item}",count:{count}}},PickupDelay:{delay}s}}')
+
+    def tag(path: str) -> str:
+        return _entity_tag(a, "@e[tag=t,limit=1]", path)
+
+    def taken(ticks: int) -> list:
+        """What is shown to be taken in so many ticks: (the item, (by whom, how many))."""
+        mark = len(a.entity_log)
+        step_game(a, ticks)
+        return [(eid, what) for name, eid, what in a.entity_log[mark:] if name == "take_item_entity"]
+
+    def clear() -> None:
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        run_command(a, "kill @e[type=item]")
+        step_game(a, 2)
+
+    MAY = ",CanPickUpLoot:1b"
+    # ---- one that may not
+    idle = made()
+    sword = lay("iron_sword")
+    assert taken(30) == [] and sword.id in a.entities and idle.equipment == {} and tag("PersistenceRequired") == "0b"
+    clear()
+
+    # ---- one that may: not a glow ink sac (Zombie.wantsToPickUp), nor what is a block and three eighths off, where its
+    # box and a block reach a block and three tenths; and a sword into its empty hand, in the first tick there is.
+    zombie = made(MAY)
+    lay("glow_ink_sac")
+    lay("diamond_sword", 1.5)
+    assert taken(30) == [] and tag("PersistenceRequired") == "0b"
+    stone = lay("stone_sword", -1.0)
+    assert taken(1) == [(stone.id, (zombie.id, 1))] and stone.id not in a.entities
+    # (...shown in its hand, and worth something to it, with its next tick: detectEquipmentUpdates)
+    step_game(a, 1)
+    assert zombie.equipment == {MAINHAND: plain("kStoneSword")}, zombie.equipment
+    assert tag("drop_chances.mainhand") == "2.0f" and tag("PersistenceRequired") == "1b"
+    hit = said_one(a, "attribute @e[tag=t,limit=1] minecraft:attack_damage get")
+    assert float(hit["with"][-1]) == 3.0 + 4.0, hit
+
+    # ---- a better one that may be picked up after ten ticks: the item's own tick is behind the zombie's - it is the
+    # younger -, so in the eleventh. What it held was picked up: it falls for certain, where the zombie stands.
+    iron = lay("iron_sword", -1.0, delay=10)
+    assert taken(10) == [] and iron.id in a.entities
+    assert taken(1) == [(iron.id, (zombie.id, 1))]
+    (fell,) = items_of(a, "kStoneSword")
+    assert fell.spawned[0] == at, fell.spawned
+    assert taken(30) == [] and items_of(a, "kStoneSword") == [fell]      # (no better than what it has: it lies there)
+    assert zombie.equipment == {MAINHAND: plain("kIronSword")}, zombie.equipment
+    # Dead, it leaves the sword whole (a guaranteed drop is not worn).
+    run_command(a, "kill @e[tag=t]")
+    step_game(a, 1)
+    assert [e.data[D_ITEM][1] for e in items_of(a, "kIronSword")] == [plain("kIronSword")]
+    clear()
+
+    # ---- what it held with no chance of falling is gone
+    made(MAY + ',equipment:{mainhand:{id:"minecraft:wooden_sword"}},drop_chances:{mainhand:0.0f}')
+    lay("stone_sword")
+    assert len(taken(2)) == 1 and tag("equipment.mainhand.id") == '"minecraft:stone_sword"' and not items_of(a, "kWoodenSword")
+    clear()
+
+    # ---- armour: put on, and heard; a lesser helmet goes into the empty hand, unheard; one that is as good, with its
+    # hand full, lies there; a better one goes on, and the other falls.
+    zombie = made(MAY)
+    step_game(a, 2)
+    del a.sounds[:]
+    heard = lambda item: (mc.ITEM_INFO[item]["equip_sound"], 5, at, 1.0, 1.0)      # (hostile)
+    helmet = lay("iron_helmet")
+    assert taken(1) == [(helmet.id, (zombie.id, 1))] and a.sounds == [heard("iron_helmet")], a.sounds
+    leather = lay("leather_helmet")
+    assert taken(1) == [(leather.id, (zombie.id, 1))]
+    golden = lay("golden_helmet")
+    assert taken(5) == [] and golden.id in a.entities
+    assert zombie.equipment == {HEAD: plain("kIronHelmet"), MAINHAND: plain("kLeatherHelmet")}, zombie.equipment
+    assert a.sounds == [heard("iron_helmet")], a.sounds
+    diamond = lay("diamond_helmet")
+    assert taken(2) == [(diamond.id, (zombie.id, 1))] and len(items_of(a, "kIronHelmet")) == 1
+    assert zombie.equipment[HEAD] == plain("kDiamondHelmet") and a.sounds == [heard("iron_helmet"), heard("diamond_helmet")], a.sounds
+    clear()
+
+    # ---- a stack: one of it on its head, and in the next tick the rest into its hand
+    zombie = made(MAY)
+    pumpkins = lay("carved_pumpkin", count=5)
+    assert taken(1) == [(pumpkins.id, (zombie.id, 1))] and pumpkins.id in a.entities
+    assert _entity_tag(a, "@e[type=item,limit=1]", "Item.count") == "4"
+    assert taken(1) == [(pumpkins.id, (zombie.id, 4))] and pumpkins.id not in a.entities
+    step_game(a, 1)
+    assert zombie.equipment == {HEAD: plain("kCarvedPumpkin"), MAINHAND: plain("kCarvedPumpkin", 4)}, zombie.equipment
+    clear()
+
+    # ---- two that reach one item, neither of which thinks: the elder's, once
+    elder, younger = made(MAY + ",NoAI:1b"), made(MAY + ",NoAI:1b", dz=2.0)
+    between = lay("stick", 0.0, dz=1.0)
+    assert taken(3) == [(between.id, (elder.id, 1))] and younger.equipment == {} and elder.equipment == {MAINHAND: plain("kStick")}
+    clear()
+
+    # ---- a zombified piglin does take a glow ink sac (its wantsToPickUp is not Zombie's)
+    piglin = made(MAY, "zombified_piglin")
+    ink = lay("glow_ink_sac")
+    assert taken(1) == [(ink.id, (piglin.id, 1))]
+
+
+@test()
+def a_skeleton_picks_up_a_bow(srv: Server):
+    """A skeleton would rather have a bow than any sword (getPreferredWeaponType) and leaves a spear lying
+    (wantsToPickUp); with the bow it picks up it has its bow goal in the place of its melee goal
+    (AbstractSkeleton.onEquipItem: reassessWeaponGoal). A wither skeleton holds no bow (canHoldItem) and takes the
+    sword."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    lay = lambda item, dz: _mob(a, "kItem", f'summon item {x + 5} {y} {z + dz} {{Item:{{id:"minecraft:{item}",count:1}},PickupDelay:0s}}')
+    weapon = lambda e: [name for priority, _, name in a.debug_values[(e.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])] if priority == 4]
+    held = 'CanPickUpLoot:1b,equipment:{mainhand:{id:"minecraft:stone_sword"}}'
+    skeleton = _mob(a, "kSkeleton", f"summon skeleton {x + 4} {y} {z} {{{NO_SPEED},{held}}}")
+    wither = _mob(a, "kWitherSkeleton", f"summon wither_skeleton {x + 4} {y} {z + 6} {{{NO_SPEED},{held}}}")
+    spears = [lay("netherite_spear", 0.0), lay("bow", 6.0)]
+    step_game(a, 20)
+    assert all(e.id in a.entities for e in spears), "a skeleton took a spear, or a wither skeleton a bow"
+    assert weapon(skeleton) == [""] and weapon(wither) == [""]      # (the melee goal: an anonymous class's)
+    lay("bow", 0.0)
+    lay("iron_sword", 6.0)
+    step_game(a, 3)
+    assert skeleton.equipment == {MAINHAND: plain("kBow")} and weapon(skeleton) == ["RangedBowAttackGoal"], skeleton.equipment
+    assert wither.equipment == {MAINHAND: plain("kIronSword")} and weapon(wither) == [""], wither.equipment
+    # ...and keeps the bow, whatever sword lies there.
+    sword = lay("netherite_sword", 0.0)
+    step_game(a, 20)
+    assert sword.id in a.entities and skeleton.equipment == {MAINHAND: plain("kBow")}
+
+
+@test()
+def a_helmet_that_wears_stops_no_bow(srv: Server):
+    """By day a skeleton with a helmet shoots as one does by night (a_skeleton_shoots): the sun wears the helmet every
+    so often (Mob.burnUndead: hurtAndBreak, which sets no slot - no onEquipItem), and that does not begin its drawing
+    anew."""
+    a = monster_start(srv, night=False)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 100 4 true")
+    worn = 'equipment:{mainhand:{id:"minecraft:bow"},head:{id:"minecraft:diamond_helmet"}}'
+    _mob(a, "kSkeleton", f"summon skeleton {x + 9} {y} {z} {{{worn},{_hurt_by('Alice')}}}")
+    marks, first = len(a.sounds), None
+    shots = lambda: [snd[0] for snd in a.sounds[marks:]].count(mc.SOUND["kEntitySkeletonShoot"])
+    for tick in range(1, 270):      # (the first with its twenty-first tick, and another every sixty: five)
+        step_game(a, 1)
+        if first is None and shots():
+            first = tick
+    # (The sun asks one tick in twenty-five - 30 * nextFloat() under twice what the light has over 0.4 - and wears it one
+    # time in two: in one run of two hundred not once in these 269 ticks, and then this says nothing.)
+    assert first == 21 and shots() == 5, (first, shots())
+
+
+@test()
+def a_dispenser_puts_on_what_is_worn(srv: Server):
+    """EquipmentDispenseItemBehavior: a dispenser puts what is worn on whoever stands before it with that slot empty - a
+    player, an armour stand whose slot is not shut, a mob that may pick things up (Mob.canDispenserEquipIntoSlot), which
+    is then kept and leaves it for certain, a saddle on any grown pig - heard, and drops it where nobody can wear it."""
+    a = monster_start(srv)
+    y = -60
+    gun, trigger, front = (12, y, 12), (12, y, 13), (13.5, float(y), 12.5)
+
+    def fire(item: str) -> int:
+        """A dispenser with one of it, set off: how many of it lie before it then."""
+        setblock(a, trigger, "air")
+        setblock(a, gun, "air")
+        setblock(a, gun, f'dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1}}]}}')
+        events = len(a.level_events)
+        del a.sounds[:]
+        setblock(a, trigger, "redstone_block")
+        step_game(a, 4)
+        settle(a)
+        # SOUND_DISPENSER_DISPENSE and the smoke to the east, whether it is put on or dropped; and nothing left in it
+        assert [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun] == [(1000, 0), (2000, 5)], a.level_events[events:]
+        assert "minecraft:" not in tag_of(a, gun, "Items"), tag_of(a, gun, "Items")
+        return len(items_of(a, "k" + "".join(word.capitalize() for word in item.split("_"))))
+
+    def stand(kind: str, name: str, more: str):
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        run_command(a, "kill @e[type=item]")
+        step_game(a, 2)
+        return _mob(a, kind, f'summon {name} {front[0]} {y} {front[2]} {{Tags:["t"],{more}}}')
+
+    def tag(path: str) -> str:
+        return _entity_tag(a, "@e[tag=t,limit=1]", path)
+
+    heard = lambda sound, source: [s for s in a.sounds if s[0] == sound] == [(sound, source, front, 1.0, 1.0)]
+    helmet = mc.ITEM_INFO["iron_helmet"]["equip_sound"]
+    assert fire("iron_helmet") == 1                                             # nobody there
+    # ---- a mob: one that may not pick things up, one that may, and the same with a helmet on
+    zombie = stand("kZombie", "zombie", "NoAI:1b")
+    assert fire("iron_helmet") == 1 and zombie.equipment == {}
+    zombie = stand("kZombie", "zombie", "NoAI:1b,CanPickUpLoot:1b")
+    assert fire("iron_helmet") == 0 and zombie.equipment == {HEAD: plain("kIronHelmet")} and heard(helmet, 5), a.sounds
+    assert tag("drop_chances.head") == "2.0f" and tag("PersistenceRequired") == "1b"
+    # What is worn stays on: a dispenser fills what is empty, no more. (Something in its hand, too: what is thrown out may
+    # be picked up at once - no setDefaultPickUpDelay -, and would be by an empty one.)
+    zombie = stand("kZombie", "zombie", 'NoAI:1b,CanPickUpLoot:1b,equipment:{head:{id:"minecraft:iron_helmet"},'
+                                        'mainhand:{id:"minecraft:stick"}}')
+    assert fire("leather_helmet") == 1 and zombie.equipment == {HEAD: plain("kIronHelmet"), MAINHAND: plain("kStick")}
+    # What is made for others to wear is not put on a zombie, nor taken into its hand (isEquippableInSlot); a sword, which
+    # a dispenser throws out, is in its hand in the same tick.
+    zombie = stand("kZombie", "zombie", "NoAI:1b,CanPickUpLoot:1b")
+    assert fire("iron_horse_armor") == 1 and zombie.equipment == {}
+    takes = len(a.entity_log)
+    assert fire("iron_sword") == 0
+    assert [what for name, _, what in a.entity_log[takes:] if name == "take_item_entity"] == [(zombie.id, 1)], a.entity_log[takes:]
+    # ---- a pig takes a saddle whether it may pick things up or not - and a piglet does not
+    pig = stand("kPig", "pig", "NoAI:1b")
+    assert fire("saddle") == 0 and pig.equipment == {mc.EQUIPMENT_SLOT["kSaddle"]: plain("kSaddle")}, pig.equipment
+    assert heard(mc.SOUND["kEntityPigSaddle"], 6), a.sounds                      # (neutral: an animal's)
+    pig = stand("kPig", "pig", "NoAI:1b,Age:-24000")
+    assert fire("saddle") == 1 and pig.equipment == {}
+    # ---- an armour stand, and one whose chest is shut (DisabledSlots: a bit a slot, the chest's the fourth)
+    armor_stand = stand("kArmorStand", "armor_stand", "DisabledSlots:0")
+    assert fire("iron_chestplate") == 0 and armor_stand.equipment == {CHEST: plain("kIronChestplate")}, armor_stand.equipment
+    armor_stand = stand("kArmorStand", "armor_stand", "DisabledSlots:8")
+    assert fire("iron_chestplate") == 1 and armor_stand.equipment == {}
+    # ---- a player: Alice, before it
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    run_command(a, "kill @e[type=item]")
+    run_command(a, f"tp @s {front[0]} {y} {front[2]}")
+    settle(a)
+    assert fire("iron_boots") == 0 and server_menu(a)[8] == plain("kIronBoots"), server_menu(a)[8]
+
+
+@test()
 def an_endermite_bites_and_calls_its_kind(srv: Server):
     """An endermite is after who hurt it, and so is every endermite about that is after nobody yet - one behind a wall
     too, which would not find her by itself (HurtByTargetGoal, setAlertOthers): it comes and bites, two points on
@@ -23823,7 +24066,7 @@ def monsters_are_kept():
     charge and fuse, the bow a skeleton holds - and with it its bow goal - and the chances it drops what it holds by, a
     husk that is becoming a zombie and a skeleton a stray, a bogged that was shorn, how long an endermite has lived,
     whom a zombified piglin - and a polar bear - is angry at and until when - and a snow golem without its pumpkin, an
-    iron golem a player built and whom it is angry at."""
+    iron golem a player built and whom it is angry at, what a parched picked up."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -23864,6 +24107,9 @@ def monsters_are_kept():
         # monsters about it, and angry at them.
         run_command(a, f'summon iron_golem {x + 6} {y} {z - 6} {{NoAI:1b,PlayerCreated:1b,AngerTime:6000,'
                        'angry_at:[I;5,6,7,8],Tags:["i"]}')
+        # ...a parched that picks a sword up: it keeps it, leaves it for certain, and is itself kept.
+        run_command(a, f'summon parched {x + 6} {y} {z + 3} {{{NO_SPEED},CanPickUpLoot:1b,Tags:["u"]}}')
+        run_command(a, f'summon item {x + 7} {y} {z + 3} {{Item:{{id:"minecraft:iron_sword",count:1}},PickupDelay:0s}}')
         step_game(a, 5)
         until = _entity_tag(a, "@e[tag=p,limit=1]", "anger_end_time")
         assert until.endswith("L") and until != "-1L", until
@@ -23915,6 +24161,9 @@ def monsters_are_kept():
         assert _entity_tag(c, "@e[tag=i,limit=1]", "PlayerCreated") == "1b"
         assert _entity_tag(c, "@e[tag=i,limit=1]", "angry_at") == "[I; 5, 6, 7, 8]"
         assert _entity_tag(c, "@e[tag=i,limit=1]", "anger_end_time") == golem_until
+        assert [_entity_tag(c, "@e[tag=u,limit=1]", key) for key in
+                ("equipment.mainhand.id", "drop_chances.mainhand", "PersistenceRequired", "CanPickUpLoot")] == \
+            ['"minecraft:iron_sword"', "2.0f", "1b", "1b"]
         step_game(c, 3)
         assert [_entity_tag(c, "@e[tag=s,limit=1]", f"drop_chances.{slot}") for slot in ("mainhand", "head")] == ["2.0f", "0.0f"]
         none = run_command(c, "data get entity @e[tag=s,limit=1] drop_chances.feet")["said"]
