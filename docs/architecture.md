@@ -3468,17 +3468,29 @@ another's file; the weight an owner picks a worker by counts what the other owne
 it too. One pool, not one a game: the threads that can crowd a tick are the machine's, however
 many dimensions ask at once.
 
-There are as many of them as the machine has threads, sixteen at most (`worker-threads` says otherwise). What
-they do is of two kinds, though. Reading a file or deflating a frame is half a millisecond and somebody waits
-for it; the terrain of sixteen chunks is forty, and there may be hundreds of those to do. A task of the second
-kind is handed over as such (`Workers::submit_long`) and goes to every worker but the last, which is therefore
-free for the first kind whenever it comes. And the workers that take long ones give way
+There are as many of them as there are processors for the server, two at least and sixteen at most (`worker-threads`
+says otherwise). For the server: those it is let run on, and no more than a quota leaves it, of a container or a service
+(`base::usable_processors`: `cpu.max`, a part of a processor as a whole one). More threads than that use up what there
+is of every tenth of a second, and for the rest of it the kernel stops all of the server's, the ticks' as well: with a
+quota of one processor and a player who waited for a view of eight in a new world, a server of eight workers was stopped in
+35 of 40 such periods and its slowest ticks took 112 ms; with two it was none of 70, and 37 ms. (The view was there in 7 s, not
+in 4.)
+
+What they do is of two kinds, though. Reading a file or deflating a frame is half a millisecond and somebody waits
+for it; the terrain of sixteen chunks is forty, there may be hundreds of those to do, and a region that is
+written is up to 256 chunks to deflate and the disk to wait for. A task of the second kind is handed over as
+such (`Workers::submit_long`) and goes to every worker but the last. That one is therefore free when something of the
+first kind comes, or at something as short - the longest are the steps of a search (`/locate`), five
+milliseconds and a ring's end each. (With `worker-threads=2` that leaves one to generate.) And the workers that take
+long ones give way
 (`base::set_thread_background`, a niceness of five): on a machine of four threads three of them make the world
 while a tick runs on the fourth, and when more is asked of the machine than it has processors, it is they who
 wait. (It was one worker there, half of the threads less one: with it the server used eight tenths of one of the four
 while a player waited for the view. How far they give way is a trade: on a laptop whose eight threads were wanted by
 thirty, a view of ten in a new world was there in 3 s when they did not, in 4 with a niceness of five and in 5 to 8 with
-ten, and a tick took 13.5 ms meanwhile, 7.6 and 5.6.)
+ten, and a tick took 13.5 ms meanwhile, 7.6 and 5.6. What it costs falls on whoever waits for a worker: a tick that
+cannot go on without a chunk that is not here (`Dimension::load`) waits the longer, the busier the machine is with
+other things.)
 
 A worker is handed a whole thing - bytes, a file descriptor and an offset, a generator to run -
 and hands a whole thing back. It never sees the world, the pools the world's sections and light
@@ -3643,8 +3655,8 @@ The light engine is vanilla's, block by block (`LightEngine`: a queue of blocks 
 those whose light went down), and for a block that is placed or broken there is nothing better. A chunk that is
 lit for the first time is another matter: nobody sees the steps of it, only what it comes to - every block as
 bright as its neighbours make it, which is one state whatever the order it is reached in. Following it from
-block to block took the tick thread half a millisecond a chunk, six parts in seven of all a new chunk costs a
-tick - and a tick takes in what has arrived for a fifth of its time and no longer (`kAdoptBudgetNs`): three or four
+block to block took the tick thread two thirds of a millisecond a chunk, most of what a new chunk costs a
+tick - and a tick takes in what has arrived for a fifth of its time and no longer (`kAdoptBudgetNs`): two or three
 hundred chunks a second for all who are in a dimension.
 
 Nearly all of that light never leaves the chunk. What it is lit by its own sky and its own lamps is a function
@@ -3665,13 +3677,14 @@ brighter than the other by more than the level a step costs, it shines into it, 
 the bottom of the section above, and passes that on as light first crosses into the next chunk
 (`SkyLightEngine.propagateFromEmptySections`): what comes of it hangs on which chunk was lit first. Only a chunk with a
 gap between its sections has such a thing - an island of the end - and one of those is lit as it always was
-(`Chunk::lit_alone` is nought). A chunk without gaps beside one of them is told what the empty sections show
-(`sky_meet_empty_sections`), which in vanilla it would have been when it was dark.
+(`Chunk::lit_alone` is nought). To a chunk without gaps beside one of them the empty sections say nothing: both store
+light in every section up to its highest block, for the sake of its blocks, and what it stores over that is open sky.
 
 A chunk that has its own light and has not met the light around it - the edge of what is loaded - is saved
-without any: it is made again with the chunk. Held to the engine's way in worlds of stairs, slabs, lamps and islands
-drawn at random and in real terrain of all three dimensions, chunks arriving in any order
-(`tests/unit/light_test.cpp`).
+without any: it is made again with the chunk, and those beside it, lit when they were saved or never gone, meet it
+when it is lit. Held to the engine's way in worlds of stairs, slabs, lamps and islands
+drawn at random and in real terrain of all three dimensions, chunks arriving in any order; and to a world
+that was never saved, where chunks went and came back unlit (`tests/unit/light_test.cpp`).
 
 ### Light, across leaving and coming back
 
@@ -3891,10 +3904,12 @@ thread that has made no chunk has.
 
 The tree is not gone through any more, though: it was a fifth of a chunk. Along a column of cells
 the climate changes in one number, the depth, and the boxes near the other five are few
-(`ClimateIndex`: the boxes by those five, in cells; whole vectors of them measured at once). A column
+(`ClimateIndex`: a grid between the faces the boxes have along those five, each cell of it one box's). A column
 finds them once and each of its heights picks from them. Where one box is nearest that is the
-answer, whatever was asked before; where several are exactly as near, the tree is asked for that
-cell, from the leaf before - so its order is still what decides. And a column is found once for the
+answer, whatever was asked before; where several are exactly as near it is the leaf before, if that is
+one of them, and else the first the tree would come by - so the order of the questions is still what
+decides. (Held to the tree itself by 60 000 climates of each preset, many of them on the faces of boxes or
+far beyond them, each search from the leaf of the one before.) And a column is found once for the
 chunks that read it (`BiomeColumns`): with the ring around (next section) a chunk by itself reads
 2.25 times its own cells, a square of sixteen chunks 1.27 times. The columns in which it ever mattered
 what was asked before are marked, and the chunks of those are filled whole in vanilla's order.
@@ -4020,8 +4035,11 @@ The final density is taken apart where it is *interpolated*:
 - **Under that**, functions sampled at the corners of cells of 4 x 8 x 4 blocks (`CornerGrid`), a
   column of 49 corners at a time, eight corners a vector. A choice (`range_choice`, a `min` whose left
   side cannot be beaten, a lerp whose weight is nothing or one) is made first, and each branch is
-  computed for the corners that take it. The corners are kept for the square of chunks: a chunk by
-  itself has 25 columns, a square of sixteen chunks 18 for each.
+  computed for the corners that take it. (What a left side cannot be beaten by is worked out from what
+  the noises on the right can come to, `CellPlans::least`. Vanilla has a figure of its own there, and it
+  is no bound: six deviations of a noise, beyond which that of the caves' entrances can go by half as
+  much again. Vanilla goes by it where it asks for one value, and never over a volume.) The corners are kept
+  for the square of chunks: a chunk by itself has 25 columns, a square of sixteen chunks 18 for each.
 - **Over it**, a dozen operations a block. What a cell can come to is bounded from its eight corners
   (`ChunkCells::bounds`: rounding keeps the order of numbers, so the operations on the bounds bound the
   operation) - and a cell that can only be above nothing is stone, one that can only be below is
@@ -4052,20 +4070,24 @@ density should be of another make falls back on the first (`CellPlans::whole`). 
 structure asks for (`base_height`) goes by the same cells, eight of them from the top down at a time, as
 far as it is looked at.
 
-**What a chunk costs** - of the overworld, in thousands of cycles of user space, which a busy machine does not blur
-(`bench "gen stages"`, i5-9300H, 2026-12-22): as vanilla goes about it, which is how it was done here until then, and now.
+**What a chunk costs** - of the overworld, in thousands of cycles of user space (`bench "gen stages"`, i5-9300H, 2026-12-22, both
+builds in turn, the least of four runs): as vanilla goes about it, which is how it was done here until then, and now.
 
 | Step | block by block | now |
 |---|---|---|
-| its share of what starts around | 750 | 100 |
-| the climates and the biomes | 21 700 | 320 |
-| densities and aquifers | 28 500 | 3 160 |
-| the surface, the depths, the ore veins | 23 400 | 1 370 |
-| tunnels: where they are, what they open | 3 200 | 940 |
-| decoration, four passes | 9 300 | 4 760 |
-| finished: packed, lit by itself | 380 | 440 |
-| light where it meets its neighbours, on the tick thread | 1 400 | 130 |
-| the packet, deflated | 1 370 | 1 400 |
+| its share of what starts around | 740 | 100 |
+| the climates and the biomes | 21 100 | 310 |
+| densities and aquifers | 28 400 | 2 980 |
+| the surface, the depths, the ore veins | 22 900 | 1 310 |
+| tunnels: where they are, what they open | 3 100 | 900 |
+| decoration, four passes | 9 200 | 4 590 |
+| finished: packed, lit by itself | 380 | 450 |
+| light where it meets its neighbours, on the tick thread | 2 000 | 180 |
+| the packet, deflated | 1 320 | 1 330 |
+
+All eight threads of the machine were wanted by something else meanwhile, and no counter leaves that out, for two of them share a
+core: with the machine nearly idle the same code takes some two thirds as many, before and now. Its instructions are the same to a
+thousandth. Of those the terrain of a chunk was 155 million, and is eight and a half.
 
 A view is more than its chunks, though: for the 473 a player at a view of ten is sent, the terrain of 1216 is made and a
 thousand are decorated - what decorating in one order takes (below) -, and the ring waits for the player to move on. With that
@@ -4556,7 +4578,9 @@ when something more urgent turns up. What a task leaves that nobody asked for - 
 chunks of the area, finished; the halves of areas further out - stays where it is. It is what
 the next request beside it starts from: a player who walks on finds half of every area ahead
 made already. Until it has lain unasked for ten minutes, or what is kept is more than
-`generation-cache-mb` (256 by default, chosen without a measurement); then the oldest goes, and
+`generation-cache-mb` (256 by default, chosen without a measurement; what is out with the workers is not
+in it: up to twice as many tasks as there are workers that generate, of sixteen chunks each, which is
+some 1.1 MiB as they begin); then the oldest goes, and
 is made again if it is ever needed - the same to the bit, which a build with DCHECKs checks
 whenever it makes something a second time while the first is still there. A request can be taken
 back (`Dimension::forget`, when a view has moved on and nobody else is near): what is wanted is

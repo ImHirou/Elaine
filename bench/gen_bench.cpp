@@ -12,8 +12,9 @@
 //                         (GEN_THREADS=n, GEN_WIDE=chunks a side); run only when it is asked for
 //
 // Time is the CPU's (CLOCK_THREAD_CPUTIME_ID, or the process's), not the clock's, and where the kernel lets a process count
-// them, cycles and instructions of its user space stand beside it: these say the same on a machine that is busy with
-// something else.
+// them, cycles and instructions of its user space stand beside it. The instructions are the same on a machine that is busy with
+// something else, to a thousandth. The cycles are not: who has the other thread of the core slows this one down, up to 1.8
+// times (i5-9300H). So two builds are measured in turn, several times, and of each the least is taken.
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
@@ -33,6 +34,7 @@
 #include "bench.hpp"
 
 #include "base/clock.hpp"
+#include "base/platform.hpp"
 #include "proto/frame.hpp"
 #include "server/viewers.hpp"
 #include "world/chunk_codec.hpp"
@@ -296,7 +298,7 @@ void after_terrain() {
     u32 decorated = 0;
     static constexpr At kWhere[] = {{0, 0}, {-2000, 700}, {900, 1300}};
     Cost finish, light, packet, deflate;
-    u32 finished = 0, packets = 0;
+    u32 finished = 0, lit = 0, packets = 0;
     for (const At& corner : kWhere) {
         Squares squares(gen);
         const i32 x0 = (corner.x >> 2) * 4, z0 = (corner.z >> 2) * 4;
@@ -363,7 +365,6 @@ void after_terrain() {
                     }
                     engine.init_chunk(*c);
                 });
-                --light.times;
                 made.push_back(std::move(c));
             }
         for (const auto& c : made) {
@@ -372,6 +373,7 @@ void after_terrain() {
                 for (i32 dx = -1; dx <= 1; ++dx) around = around && map.find(c->x + dx, c->z + dz);
             if (!around) continue;
             light.of([&] { engine.light_chunk(*c); });
+            ++lit;
         }
         base::ByteBuf body, frame;
         for (const auto& c : made) {
@@ -397,7 +399,8 @@ void after_terrain() {
     for (const Cost& c : decorate) all.seconds += c.seconds, all.cycles += c.cycles, all.instructions += c.instructions;
     all.print("gen stages: decoration", decorated, "chunk");
     finish.print("gen stages: finished chunk, its own light", finished, "chunk");
-    light.print("gen stages: light, on the tick thread", finished, "chunk");
+    // (Those at the edge are only taken in: what that costs is in the number, a little more than a chunk's own.)
+    light.print("gen stages: light, on the tick thread", lit, "chunk");
     packet.print("gen stages: packet's body", packets, "chunk");
     deflate.print("gen stages: packet deflated", packets, "chunk");
 }
@@ -531,7 +534,7 @@ struct Views {
 
 std::vector<u32> thread_counts() {
     if (const char* only = std::getenv("GEN_THREADS")) return {static_cast<u32>(std::atoi(only))};
-    const u32 hw = std::max(1u, std::thread::hardware_concurrency());
+    const u32 hw = base::usable_processors();
     std::vector<u32> out = {1, 2, 3};
     if (hw > 3) out.push_back(hw);  // (as many as a server takes)
     return out;

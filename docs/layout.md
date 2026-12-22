@@ -6,7 +6,8 @@ What is in which file. The short map is in AGENTS.md.
 src/base/     types.hpp (u8..u64, LIKELY, DCHECK; Java's sums of ints and longs that wrap: java_add, java_sub, java_mul),
               each_once.hpp (a list read as the LinkedHashSet it stands for), buf.hpp (ByteBuf, BufPool), spsc.hpp (lock-free queues), log, clock,
               platform.hpp (what the operating system is asked for - files, waits, the console's input, the request to
-              stop - with platform_linux.cpp and platform_win.cpp; windows.rc / .manifest: UTF-8 paths), aligned.hpp,
+              stop - with platform_linux.cpp and platform_win.cpp; windows.rc / .manifest: UTF-8 paths), cgroup.hpp (what
+              Linux says of a process's share of the processors, read), aligned.hpp,
               java_number.* (a float as Java prints it),
               workers.* (worker threads: a task out through one SPSC ring, its result back through another; the owner may
               sleep until one is done - WorkerPool is the threads, Workers one owner's port of them: a pair of rings
@@ -288,7 +289,7 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               pool.hpp, bits.hpp
 tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; hub_test.cpp: a reactor and the hub on
               threads, with a socket and games that are the test's own; workers_test.cpp: a pool and its owners'
-              ports; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
+              ports; platform_test.cpp: how many processors there are for the server; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
               which block, and the rows; pickup_test.cpp: which of two weapons or helmets a mob would rather have, who can
               wear what; goat_test.cpp: a long jump - the draw among its candidates, its velocity, the arcs that are clear -
               and a goat as tables; amphibious_test.cpp: what walks and swims, with no game; dragon_test.cpp: the dragon's flights as a vanilla server flew
