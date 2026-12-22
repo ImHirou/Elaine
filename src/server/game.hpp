@@ -699,6 +699,9 @@ class Game {
     // clicked - a /fill that destroys is an operator's doing (run_command) -, nor what a tick does later of what it set off.
     static constexpr u32 kLoudBurst = 1024, kLoudPerTick = 32;
     static constexpr u32 kLoudBytes = 32;  // what one is taken to be, where something of another size is counted with them
+    // What a click on a sign that runs a command is taken to be: whatever that command is. A key that is held down clicks every
+    // four ticks (Minecraft.startUseItem: "rightClickDelay = 4"); five seconds of that, brought at once, are 400.
+    static constexpr u32 kLoudClick = 16;
     bool may_be_loud(u32 weight = 1) { return LIKELY(acting_ >= players_.size()) || count_loud(players_[acting_], weight); }
     bool count_loud(Player& p, u32 weight);
     u32 acting_ = kNone;  // the player whose packet is being handled, and no command of its
@@ -3560,7 +3563,7 @@ class Game {
     // when the two disagree), and what it wants to be shown (ChatVisiblity).
     std::vector<u32> chat_index_;
     std::vector<u8> chat_visibility_;
-    std::vector<u8> dirty_;            // k*Dirty bits: almost always 0, so a tick skips the inventories
+    std::vector<u8> dirty_;  // k*Dirty bits: almost always 0, so a tick skips the inventories
     // (A bit each: two branches that take the same one for two things merge without a word.)
     static_assert(kMenuDirty + kEquipDirty + kAttrDirty + kAttrFresh + kLeaving + kMenuTold ==
                   (kMenuDirty | kEquipDirty | kAttrDirty | kAttrFresh | kLeaving | kMenuTold));

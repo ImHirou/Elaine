@@ -375,7 +375,7 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
     // may (allow_op_features), else a line over the hotbar saying that it may not.
     const auto click_commands = [&] {
         const Side text = read_side(sign.text[side]);
-        bool any = false;
+        bool any = false, asked = false, heard = false;
         std::string command;
         for (const std::vector<u8>& line : text.line) {
             if (!click_action(line, command)) continue;
@@ -383,7 +383,8 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
             if (!sign.allow_op || command.empty()) continue;
             // (What it does is not counted, as with one that is typed; that a client clicks is, and one that clicks more than
             // anybody can has no answer. Vanilla counts typed lines only.)
-            if (UNLIKELY(!may_be_loud())) continue;
+            if (!asked) asked = true, heard = may_be_loud(kLoudClick);
+            if (UNLIKELY(!heard)) continue;
             // createCommandSourceStack: the player, at the middle of the sign, as a game master, unheard.
             cmd::Source source = source_of(pi);
             source.level = cmd::kGamemasters;
