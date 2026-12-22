@@ -144,7 +144,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "HangingEntityItem.useOn": ("ENTITY_PLACE", "server/entities/hanging.cpp"),
     "HoneycombItem.lambda$useOn$0": ("BLOCK_CHANGE BLOCK_CHANGE", "server/items/transformers.cpp"),
     "InstrumentItem.play": ("INSTRUMENT_PLAY", "server/items/held_up.cpp"),
-    "ItemStack.causeUseVibration": ("*", "server/items/eating.cpp"),
+    "ItemStack.causeUseVibration": ("*", "server/items/eating.cpp (Game::use_vibration): what is used, there; a fishing rod, server/entities/fishing.cpp"),
     "JukeboxPlayable.tryInsertIntoJukebox": ("BLOCK_CHANGE", "server/blocks/jukeboxes.cpp"),
     "JukeboxSongPlayer.stop": ("JUKEBOX_STOP_PLAY", "server/blocks/jukeboxes.cpp"),
     "JukeboxSongPlayer.tick": ("JUKEBOX_PLAY", "server/blocks/jukeboxes.cpp"),

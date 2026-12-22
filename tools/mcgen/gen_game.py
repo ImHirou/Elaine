@@ -1400,6 +1400,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime",
           "entity.splash_potion.throw", "entity.lingering_potion.throw", "entity.experience_bottle.throw",
           "item.bottle.fill_dragonbreath",
+          # (a fishing rod - server/entities/fishing.cpp)
+          "entity.fishing_bobber.throw", "entity.fishing_bobber.retrieve", "entity.fishing_bobber.splash",
           # (a trident - server/entities/tridents.cpp -: what riptide and channeling sound like is their tables', gen_combat; the
           # tests name these two)
           "item.trident.throw", "item.trident.hit", "item.trident.hit_ground", "item.trident.return", "item.trident.riptide_3",
@@ -1502,7 +1504,7 @@ SOUNDS += [f"entity.{frame}.{does}" for frame in ("item_frame", "glow_item_frame
            for does in ("add_item", "break", "place", "remove_item", "rotate_item")] + ["entity.armor_stand.place", "entity.painting.break", "entity.painting.place", "entity.cushion.break", "entity.cushion.place", "entity.cushion.sit", "entity.cushion.get_up"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "vibration", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
-             "item", "block", "splash", "dragon_breath",
+             "item", "block", "splash", "bubble", "fishing", "dragon_breath",
              "trail", "block_crumble", "soul"]
 
 

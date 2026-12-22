@@ -2744,6 +2744,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("B holds a shield up, and lets it down", ticks=6, heard=True,
              action=lambda: (b.select(7), b.c.send("use_item", mc.varint(0) + mc.varint(903) + struct.pack(">ff", 0.0, 0.0)), beat(2),
                              b.action(6)))
+        step("B casts a fishing rod at the ground, and draws it in", ticks=14, heard=True,
+             action=lambda: (b.give(40, "kFishingRod", 1), b.select(4), lock.sync(),
+                             b.c.send("use_item", mc.varint(0) + mc.varint(905) + struct.pack(">ff", 0.0, 60.0)), beat(8),
+                             b.c.send("use_item", mc.varint(0) + mc.varint(906) + struct.pack(">ff", 0.0, 60.0)), beat(1),
+                             b.select(7)))      # (the shield again: the next step but one holds it up)
         # From here on a shrieker is who is near enough: it hears none of this, so nothing of one step is left to the next (what a
         # sensor makes of a drop that lands somewhere is chance). Sixteen kinds of event, each by what is always the same.
         step("a shrieker stands where the sensor did", ticks=4, action=lambda: setblock(at(0, 1, 5), "minecraft:sculk_shrieker"))

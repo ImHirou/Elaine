@@ -1558,6 +1558,53 @@ Fate rocket_tick(World& w, Motion& m, Body& b, bool straight, float rot[2], Flig
     return Fate::kStays;
 }
 
+void hook_cast(Motion& m, float rot[2], const double from[3], float x_rot, float y_rot, const double drawn[6]) {
+    const double y = static_cast<double>(-y_rot * 0.017453292f - 3.1415927f), x = static_cast<double>(-x_rot * 0.017453292f);
+    const float y_cos = mth_cos(y), y_sin = mth_sin(y), x_cos = -mth_cos(x), x_sin = mth_sin(x);
+    m.pos[0] = from[0] - static_cast<double>(y_sin) * 0.3;
+    m.pos[1] = from[1];
+    m.pos[2] = from[2] - static_cast<double>(y_cos) * 0.3;
+    // "Mth.clamp(-(xSin / xCos), -5.0F, 5.0F)"
+    const float up = -(x_sin / x_cos);
+    const double way[3] = {static_cast<double>(-y_sin), static_cast<double>(up < -5.0f ? -5.0f : std::min(up, 5.0f)),
+                           static_cast<double>(-y_cos)};
+    const double dist = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+    // "0.6 / dist + this.random.triangle(0.5, 0.0103365)"
+    for (u32 a = 0; a < 3; ++a) m.vel[a] = way[a] * (0.6 / dist + (0.5 + 0.0103365 * (drawn[2 * a] - drawn[2 * a + 1])));
+    rot[0] = y_rot, rot[1] = x_rot;
+    set_rot(rot, yaw_of(m.vel), pitch_of(m.vel));
+}
+
+void hook_look(World& w, const Motion& m, Flight& f) {
+    look_around(w, kHook, m);
+    look_along(w, m, m.vel, f);
+}
+
+void hook_stops_short(Motion& m, const double at[3]) {
+    const double x = at[0] - m.pos[0], y = at[1] - m.pos[1], z = at[2] - m.pos[2];
+    const double far = x * x + y * y + z * z;
+    normalize(m.vel);
+    for (double& v : m.vel) v = v * far;
+}
+
+void hook_bobs(Motion& m, double over, float drawn) {
+    double force = over;
+    if (std::fabs(force) < 0.01) force = force + (force > 0 ? 1.0 : force < 0 ? -1.0 : force) * 0.1;  // Math.signum
+    m.vel[0] = m.vel[0] * 0.9;
+    m.vel[1] = m.vel[1] - force * static_cast<double>(drawn) * 0.2;
+    m.vel[2] = m.vel[2] * 0.9;
+}
+
+void hook_move(World& w, Motion& m, Body& b, bool falls, bool flies, const double old_pos[3], float rot[2]) {
+    if (falls && !b.on_ground) m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + -kHook.gravity, m.vel[2] = m.vel[2] + 0.0;
+    look_around(w, kHook, m);
+    move(w, kHook, m, b, m.vel[0], m.vel[1], m.vel[2]);
+    apply_effects_from_blocks(w, kHook, m, b, old_pos);
+    turn_along(m.vel, rot);
+    if (flies && (b.on_ground || b.horizontal_collision)) m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
+    for (double& v : m.vel) v = v * 0.92;
+}
+
 Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b) { return base_tick(w, k, m, b); }
 
 Fate still_tick(World& w, const Kind& k, Motion& m, Body& b) {

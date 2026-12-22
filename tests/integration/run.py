@@ -15490,6 +15490,445 @@ def _gliding_range(srv: Server, worn: int = 0) -> tuple:
     return a, b, idb, (bx, high, bz), press, glide
 
 
+def _angler(srv: Server) -> tuple:
+    """Alice, an operator, and Bob two blocks east of her with a fishing rod, both survivors in a game that stands still. Hands
+    back them, Bob's place, and what is asked: `press(pitch, hand, yaw)` - the right button goes down, by who looks that way -,
+    `hook()`, the one that is out as Alice sees it, None for none, and `worn(slot)`, by how much a rod of Bob's is."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "game_event", "player_abilities",
+                           "player_info_update", "player_info_remove"}
+    seq = [2300]
+
+    def press(pitch: float = 0.0, hand: int = 0, yaw: float = -90.0) -> None:
+        seq[0] += 1
+        use(b, seq[0], yaw, pitch, hand)
+        settle(a, b, ticks=3)
+
+    def hook():
+        hooks = list(of_type(a, "kFishingBobber").values())
+        assert len(hooks) < 2, hooks
+        return hooks[0] if hooks else None
+
+    def worn(slot: int = 36) -> int:
+        what, count, more = server_menu(b)[slot]
+        assert (what, count) == (I["kFishingRod"], 1), (what, count)
+        return more.get("kDamage", 0)
+
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    said_one(a, "give Bob fishing_rod")
+    settle(a, b)
+    return a, b, ida, idb, (SPAWN[0] + 2, SPAWN[1], SPAWN[2]), press, hook, worn
+
+
+HOOK = "@e[type=fishing_bobber,limit=1]"
+
+
+def _number(a: Client, selector: str, path: str) -> float:
+    return float(_entity_tag(a, selector, path).rstrip("dfsb"))
+
+
+@test(gamemode="survival")
+def a_rod_is_cast_and_drawn_in(srv: Server):
+    """FishingRodItem.use, FishingHook: a hook is cast three tenths of a block before the eyes at eleven tenths of a block a tick,
+    whose it is said; heard either way. It is pulled down by 0.03 and slowed by 0.92, and lies where it lands. The next use draws
+    it in, which wears nothing - but two where it lay on the ground. A player has one out, and none any more once no hand has a
+    rod, it is more than 32 blocks off, or the player watches or is dead. No command makes one."""
+    a, b, _, idb, (bx, by, bz), press, hook, worn = _angler(srv)
+    HOOKED, BITING = mc.HOOK_DATA["kHookedEntity"], mc.HOOK_DATA["kBiting"]
+    THROW, RETRIEVE = mc.SOUND["kEntityFishingBobberThrow"], mc.SOUND["kEntityFishingBobberRetrieve"]
+    eyes = by + struct.unpack(">f", struct.pack(">f", 1.62))[0]
+
+    heard = len(a.sounds)
+    press()
+    h = hook()
+    assert h.object_data == idb and HOOKED not in h.data and BITING not in h.data, (h.object_data, h.data)
+    assert near(h.spawned[0], (bx + 0.3, eyes, bz)), h.spawned
+    assert abs(h.spawned[1][0] - 1.1) < 0.0103365 + 1e-3 and all(abs(h.spawned[1][i]) < 1e-3 for i in (1, 2)), h.spawned
+    ((sound, source, where, volume, pitch),) = a.sounds[heard:]
+    assert (sound, source, where, volume) == (THROW, 6, (bx, by, bz), 0.5) and 0.4 / 1.2 - 1e-6 <= pitch <= 0.5 + 1e-6, a.sounds[heard:]
+    assert worn() == 0
+    fast = _number(a, HOOK, "Motion[0]")
+    step_game(a, 1)
+    assert abs(_number(a, HOOK, "Pos[0]") - (bx + 0.3 + fast)) < 1e-6
+    assert abs(_number(a, HOOK, "Pos[1]") - (eyes - 0.03)) < 1e-6
+    assert abs(_number(a, HOOK, "Motion[0]") - fast * 0.92) < 1e-9 and abs(_number(a, HOOK, "Motion[1]") + 0.03 * 0.92) < 1e-8
+
+    # ---- drawn in with nothing: heard, gone, and the rod is as it was. The use after that casts again.
+    heard = len(a.sounds)
+    press()
+    assert hook() is None and worn() == 0
+    ((sound, source, _, volume, _),) = a.sounds[heard:]
+    assert (sound, source, volume) == (RETRIEVE, 6, 1.0), a.sounds[heard:]
+
+    # ---- one that lies on the ground: two. (It is on the ground every other tick: what lies there moves by nothing in the
+    # next, and what moves by nothing is on no ground - Entity.move. Then it costs nothing.)
+    def lies() -> bool:
+        return _entity_tag(a, HOOK, "OnGround").startswith("1")
+
+    def cast_down() -> None:
+        press(pitch=60.0)
+        for _ in range(60):
+            step_game(a, 1)
+            if lies():
+                return
+        raise AssertionError("it never lands")
+
+    # (A rod that is more worn than it was, its player is told of with the whole menu: ServerPlayerGameMode.useItem.)
+    cast_down()
+    assert abs(_number(a, HOOK, "Pos[1]") - by) < 1e-9 and [_number(a, HOOK, f"Motion[{i}]") for i in range(3)] == [0.0] * 3
+    mark = len(b.menu_log)
+    press()
+    assert [m[0] for m in b.menu_log[mark:]] == ["container_set_content"], b.menu_log[mark:]
+    assert hook() is None and worn() == 2
+    mark = len(b.menu_log)
+    cast_down()
+    step_game(a, 1)
+    assert not lies()
+    press()
+    assert hook() is None and b.menu_log[mark:] == [], b.menu_log[mark:]
+    assert worn() == 2
+
+    # ---- a rod in the other hand is one too, and draws in what this one cast.
+    press()
+    b.send("player_action", varint(7) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # SWAP_ITEM_WITH_OFFHAND
+    settle(a, b)
+    step_game(a, 2)
+    assert hook() is not None
+    press(hand=1)
+    assert hook() is None and worn(45) == 2
+    b.send("player_action", varint(7) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+    settle(a, b)
+
+    # ---- gone by itself, with the next tick, and unheard: no rod in a hand,
+    def goes(why: str) -> None:
+        assert hook() is not None, why
+        heard = len(a.sounds)
+        step_game(a, 1)
+        assert hook() is None and a.sounds[heard:] == [], (why, a.sounds[heard:])
+
+    press()
+    hold(b, 1)
+    settle(b, a)
+    goes("the rod is put away")
+    hold(b, 0)
+    settle(b, a)
+    assert worn() == 2
+    # ...more than 32 blocks off - it hangs 1.62 over its player's feet, and is put thirty higher -,
+    press()
+    run_command(a, "execute as @e[type=fishing_bobber] at @s run tp @s ~ ~30 ~")
+    step_game(a, 1)
+    assert hook() is not None
+    run_command(a, "execute as @e[type=fishing_bobber] at @s run tp @s ~ ~1 ~")
+    goes("it is too far off")
+    # ...a player who only watches,
+    press()
+    run_command(a, "gamemode spectator Bob")
+    settle(b, a)
+    goes("its player watches")
+    run_command(a, "gamemode survival Bob")
+    settle(b, a)
+    # ...and one who is dead.
+    press()
+    run_command(a, "kill Bob")
+    goes("its player is dead")
+
+    assert run_command(a, "summon fishing_bobber")["said"] == [failure(tr("entity.not_summonable", "minecraft:fishing_bobber"))]
+
+
+@test(gamemode="survival")
+def what_bites_is_drawn_out_of_the_water(srv: Server):
+    """FishingHook.catchingFish, retrieve: a hook in water floats; after a while - the sooner the better the rod's lure - something
+    bites, for a second or two: it is told, heard and seen. Drawn in by then it brings something of the table gameplay/fishing,
+    which flies to who fished, and a little experience, for one use of the rod. Much luck leaves treasure alone in that table, and
+    treasure is in open water alone: with this much, and a wall beside the hook, nothing is caught."""
+    a, b, _, _, (bx, by, bz), press, hook, worn = _angler(srv)
+    BITING, BOOL = mc.HOOK_DATA["kBiting"], mc.SERIALIZER["kBoolean"]
+    SPLASH, BUBBLE, WAKE = mc.SOUND["kEntityFishingBobberSplash"], mc.PARTICLE["kBubble"], mc.PARTICLE["kFishing"]
+    x, y, z = int(bx), int(by), int(bz)
+    # (Four deep: what bites takes the hook two or three blocks down, and water is open where there is more of it below that.)
+    said_one(a, f"fill {x + 1} {y - 4} {z - 4} {x + 9} {y - 1} {z + 4} water")
+    FISH = {I[k] for k in ("kCod", "kSalmon", "kTropicalFish", "kPufferfish")}
+    JUNK = {I[k] for k in ("kLilyPad", "kLeatherBoots", "kLeather", "kBone", "kPotion", "kString", "kFishingRod", "kBowl", "kStick", "kInkSac",
+                           "kTripwireHook", "kRottenFlesh")}
+    TREASURE = {I[k] for k in ("kNameTag", "kSaddle", "kBow", "kFishingRod", "kEnchantedBook", "kNautilusShell")}
+
+    def rod(enchantments: str) -> None:
+        run_command(a, "clear Bob")
+        said_one(a, f"give Bob fishing_rod[enchantments={{{enchantments}}}]")
+        settle(a, b)
+
+    def bite():
+        """Cast into the pond, and the game goes on until something bites. (A lure of five takes 500 ticks off the 100 to 600 there
+        are before something comes: a hundred at the most, then eighty at the most until it bites. What bites stays for twenty.)"""
+        press(pitch=40.0)
+        step_game(a, 10)
+        assert BITING not in hook().data and by - 1.0 < _number(a, HOOK, "Pos[1]") < by + 0.1, "it floats"
+        for _ in range(30):
+            heard, shown = len(a.sounds), len(a.particles)
+            step_game(a, 10)
+            if hook().data.get(BITING) == (BOOL, True):
+                return hook(), a.sounds[heard:], a.particles[shown:]
+        raise AssertionError("nothing bites")
+
+    def drawn_in() -> list:
+        """What was drawn out of the water: the items that are there now and were not."""
+        before = set(of_type(a, "kItem"))
+        press()
+        assert hook() is None
+        return [e for i, e in of_type(a, "kItem").items() if i not in before]
+
+    rod("lure:5")
+    h, sounds, particles = bite()
+    assert [s[3] for s in sounds if s[0] == SPLASH] == [0.25], sounds
+    for kind in (BUBBLE, WAKE):
+        assert len([p for p in particles if p[0] == kind and p[4] == 6]) == 1, (kind, particles)
+    at = [_number(a, HOOK, f"Pos[{i}]") for i in range(3)]
+    had = b.xp[1] if b.xp else 0
+    (item,) = drawn_in()
+    (what, count, _) = item.data[mc.ITEM_DATA["kItem"]][1]
+    assert what in FISH | JUNK | TREASURE and count == (10 if what == I["kInkSac"] else 1), (what, count)
+    assert near(item.spawned[0], at), (item.spawned, at)
+    away = (bx - at[0], by - at[1], bz - at[2])
+    thrown = (away[0] * 0.1, away[1] * 0.1 + math.sqrt(math.sqrt(sum(d * d for d in away))) * 0.08, away[2] * 0.1)
+    assert all(abs(got - want) < 1e-3 for got, want in zip(item.spawned[1], thrown)), (item.spawned, thrown)
+    assert worn() == 1
+    # It comes down about where its player is, who has it - and what was learned by it.
+    step_game(a, 60)
+    settle(b, a)
+    assert item.id not in a.entities and server_menu(b)[37][:2] == (what, count), server_menu(b)[37]
+    assert 1 <= b.xp[1] - had <= 6, (b.xp, had)
+
+    # ---- luck of the sea: with this much of it junk and fish weigh nothing.
+    rod("lure:5,luck_of_the_sea:255")
+    bite()
+    (item,) = drawn_in()
+    (what, count, more) = item.data[mc.ITEM_DATA["kItem"]][1]
+    assert what in TREASURE and count == 1, (what, count, more)
+    if what in (I["kBow"], I["kFishingRod"]):
+        assert "kEnchantments" in more, more
+    if what == I["kEnchantedBook"]:
+        assert "kStoredEnchantments" in more, more
+    step_game(a, 60)
+    settle(b, a)
+
+    # ---- the luck of who fishes does the same; and where a wall stands within two blocks of the hook, there is no treasure.
+    rod("lure:5")
+    run_command(a, "attribute Bob minecraft:luck base set 1024")
+    said_one(a, f"fill {x + 1} {y} {z + 1} {x + 9} {y} {z + 1} stone")
+    bite()
+    had = b.xp[1]
+    assert drawn_in() == [] and worn() == 1
+    settle(b, a)
+    assert b.xp[1] == had
+
+
+@test(gamemode="survival")
+def a_hook_pulls_whom_it_is_in(srv: Server):
+    """FishingHook.onHitEntity, pullEntity: a hook that meets somebody stays in them - said by the entity's id and one -, four fifths
+    up their height, and lets go when they die. Drawn in, it pulls them along by a tenth of the way to who fished, for five uses of
+    the rod - an item for three -; and every client is told to do the same (entity event 31), which is how a player is pulled."""
+    a, b, ida, _, (bx, by, bz), press, hook, worn = _angler(srv)
+    HOOKED, INT = mc.HOOK_DATA["kHookedEntity"], mc.SERIALIZER["kInt"]
+    PIG = "@e[type=pig,limit=1]"
+
+    def caught(eid: int, ticks: int) -> None:
+        for _ in range(ticks):
+            step_game(a, 1)
+            if HOOKED in hook().data:
+                break
+        assert hook().data.get(HOOKED) == (INT, eid + 1), (hook().data, eid)
+        step_game(a, 2)      # (it is in them with the next tick, and where they are with the one after)
+
+    def pulled(selector: str) -> list:
+        """The hook is drawn in. What that adds to how somebody moves, by axis: a tenth of the way from the hook to Bob."""
+        h, mark = hook(), len(a.entity_log)
+        at = [_number(a, HOOK, f"Pos[{i}]") for i in range(3)]
+        moved = [_number(a, selector, f"Motion[{i}]") for i in range(3)]
+        press()
+        assert hook() is None
+        assert [e for e in a.entity_log[mark:] if e[0] == "entity_event"] == [("entity_event", h.id, 31)], a.entity_log[mark:]
+        for i, to in enumerate((bx, by, bz)):
+            got = _number(a, selector, f"Motion[{i}]") - moved[i]
+            assert abs(got - (to - at[i]) * 0.1) < 1e-6, (i, got, at)
+        return at
+
+    pig = _mob(a, "kPig", f"summon pig {bx + 4} {by} {bz} {{{NO_SPEED}}}")
+    step_game(a, 2)
+    press(pitch=15.0)
+    caught(pig.id, 8)
+    at = [_number(a, HOOK, f"Pos[{i}]") for i in range(3)]
+    height = struct.unpack(">f", struct.pack(">f", 0.9))[0]
+    assert all(abs(got - want) < 1e-6 for got, want in zip(at, (bx + 4, by + height * 0.8, bz))), at
+    pulled(PIG)
+    assert worn() == 5
+    step_game(a, 10)
+    assert _number(a, PIG, "Pos[0]") < bx + 3.5, "it comes"
+
+    # ---- whom it is in dies: it is in nobody.
+    run_command(a, "kill @e[type=pig]")
+    step_game(a, 25)
+    run_command(a, "kill @e[type=item]")        # (what the pig left)
+    pig = _mob(a, "kPig", f"summon pig {bx + 4} {by} {bz} {{{NO_SPEED}}}")
+    step_game(a, 2)
+    press(pitch=15.0)
+    caught(pig.id, 8)
+    run_command(a, "kill @e[type=pig]")
+    step_game(a, 1)
+    assert hook().data[HOOKED] == (INT, 0), hook().data
+    press()
+    assert hook() is None and worn() == 5
+
+    # ---- an item, which nothing else that flies can hit: three.
+    item = _mob(a, "kItem", f'summon item {bx + 1} {by + 1.495} {bz} {{Item:{{id:"minecraft:stone",count:1}},Tags:[caught],'
+                            f'PickupDelay:32767s,NoGravity:1b}}')
+    press()
+    caught(item.id, 1)
+    pulled("@e[tag=caught,limit=1]")
+    assert worn() == 8
+    run_command(a, "kill @e[type=item]")
+
+    # ---- a breeze is hit by nothing that flies: the hook is sent back, half as fast, and is in nobody.
+    run_command(a, "kill @e[type=item]")
+    run_command(a, f"summon breeze {bx + 4} {by} {bz} {{NoAI:1b}}")
+    heard, wear = len(a.sounds), worn()
+    press()
+    for _ in range(8):
+        step_game(a, 1)
+        if mc.SOUND["kEntityBreezeDeflect"] in [s[0] for s in a.sounds[heard:]]:
+            break
+    else:
+        raise AssertionError("it never came to the breeze")
+    assert HOOKED not in hook().data and _number(a, HOOK, "Motion[0]") < 0, hook().data
+    press()
+    assert hook() is None and worn() == wear
+    run_command(a, "kill @e[type=breeze]")
+
+    # ---- a player. (What their body does by it is their client's to say.)
+    press(yaw=90.0)
+    caught(ida, 4)
+    h, mark = hook(), len(a.entity_log)
+    press(yaw=90.0)
+    assert hook() is None and ("entity_event", h.id, 31) in a.entity_log[mark:] and worn() == 13
+
+
+@test(gamemode="survival", chunk_unload_seconds=600)
+def a_hook_whose_player_has_gone(srv: Server):
+    """Player.fishing is the hook until that is discarded, wherever either is. One that is left in another dimension is, where
+    somebody else is near for it to tick - and there its player casts at once -; where nobody is it stays as it was: the next use,
+    anywhere, only draws it in, for nothing, and the one after casts; and who comes back first finds it. A hook whose player
+    leaves the server is gone."""
+    a, b, _, idb, (bx, by, bz), press, hook, worn = _angler(srv)
+    THROW, RETRIEVE = mc.SOUND["kEntityFishingBobberThrow"], mc.SOUND["kEntityFishingBobberRetrieve"]
+    AWAY = ("the_nether", 108.5, 70.0, 8.5)       # (further from here than 32 blocks, by the numbers alone)
+    seq = [4300]
+
+    def send_bob(to: str, x: float, y: float, z: float) -> None:
+        passed_over, b.ignore, b.order = b.ignore, set(), []
+        a.send("chat_command", mc.mc_str(f"execute in minecraft:{to} run tp Bob {x} {y} {z}"))
+        crossed(b, said=False)
+        b.ignore = passed_over
+        settle(a, b)
+
+    def used() -> tuple:
+        """Bob uses his rod where he is: what he hears of it, and how many hooks he sees then."""
+        seq[0] += 1
+        mark = len(b.sounds)
+        use(b, seq[0], 0.0, 0.0)
+        pass_ticks((a, b), lambda _: len(b.sounds) > mark)
+        settle(a, b)
+        return [s[0] for s in b.sounds[mark:]], len(of_type(b, "kFishingBobber"))
+
+    # ---- Alice stands by the hook that he leaves: it is gone with its next tick, and he hears nothing of it.
+    press(pitch=60.0)
+    send_bob(*AWAY)
+    assert hook() is not None
+    step_game(a, 1)
+    assert hook() is None
+    settle(a, b, ticks=10)
+    assert used() == ([THROW], 1)
+
+    # ---- nobody stands by the one he leaves in the nether: it does not tick, and he has it out still.
+    send_bob("overworld", bx, by, bz)
+    step_game(a, 20)
+    assert used() == ([RETRIEVE], 0) and worn() == 0
+    assert used() == ([THROW], 1)
+    assert used() == ([RETRIEVE], 0)
+    settle(a, b, ticks=10)
+    send_bob(*AWAY)
+    assert not of_type(b, "kFishingBobber"), "he has drawn it in from there"
+
+    # ---- ...and who comes back finds it where it was.
+    assert used() == ([THROW], 1)
+    send_bob("overworld", bx, by, bz)
+    step_game(a, 20)
+    send_bob(*AWAY)
+    pass_ticks((a, b), lambda _: of_type(b, "kFishingBobber"))
+    assert used() == ([RETRIEVE], 0) and worn() == 0
+
+    # ---- he leaves the server.
+    send_bob("overworld", bx, by, bz)
+    assert used() == ([THROW], 1) and hook() is not None
+    b.close()
+    pass_ticks((a,), lambda _: idb not in a.entities)
+    step_game(a, 1)
+    assert hook() is None
+
+
+@test()
+def a_hook_is_not_kept_with_its_chunk():
+    """EntityTypes.FISHING_BOBBER is built with noSave(): a hook leaves with its chunk for good. (Its player, with the rod still in
+    hand, comes back to where it was after a restart: one that had been kept would be theirs again, and stay.) And it is the
+    chunk that takes it: where nobody is, nothing ticks that would find its player gone."""
+    world = tempfile.mkdtemp(prefix="world-hook-")
+    srv = None
+    try:
+        def begin() -> tuple:
+            srv = Server(EXE, world=world, gamemode="survival", chunk_unload_seconds=1)
+            b = srv.client()
+            join(b, "Bob")
+            b.send("player_loaded")
+            settle(b)
+            return srv, b
+
+        def send_bob(to: str, x: float, y: float, z: float) -> None:
+            b.order = []
+            srv.console(f"execute in minecraft:{to} run tp Bob {x} {y} {z}")
+            crossed(b, said=False)
+            settle(b)
+
+        def there() -> bool:
+            since = len(srv.read_log())
+            srv.console("data get entity @e[type=fishing_bobber,limit=1] Pos")
+            pass_ticks((b,), lambda _: re.search("following entity data|No entity was found", srv.read_log()[since:]), ticks=6000)
+            return "following entity data" in srv.read_log()[since:]
+
+        srv, b = begin()
+        srv.console("give Bob fishing_rod")
+        pass_ticks((b,), lambda _: b.slots[36] == plain("kFishingRod"))
+        use(b, 1, 0.0, 60.0)
+        pass_ticks((b,), lambda _: of_type(b, "kFishingBobber"))
+        send_bob("the_nether", 108.5, 70.0, 8.5)
+        for _ in range(2000):
+            if not there():
+                break
+        else:
+            raise AssertionError("its chunk never went")
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv, b = begin()
+        assert b.dimension != "minecraft:overworld" and server_menu(b)[36] == plain("kFishingRod"), b.dimension
+        send_bob("overworld", *SPAWN)
+        settle(b, ticks=20)
+        assert not of_type(b, "kFishingBobber") and not there()
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test(gamemode="survival")
 def who_holds_a_rocket(srv: Server):
     """FireworkRocketEntity.tick, attached: two rockets pull twice, each from where the other left him. One with stars in it goes off
@@ -29294,6 +29733,33 @@ def bottles_a_horn_a_crystal_and_a_dragon_are_told_of(srv: Server):
     run_command(a, "tick rate 20")
     run_command(a, "kill @e[type=ender_dragon]")
     assert [name for name, _ in told()] == ["EntityDie"]
+
+
+@test()
+def a_fishing_rod_is_told_of(srv: Server):
+    """FishingRodItem.use: ItemStack.causeUseVibration, by its player - ITEM_INTERACT_START as the hook is cast, ITEM_INTERACT_FINISH as
+    it is drawn in -; and of the hook what every projectile tells: PROJECTILE_SHOOT with its first tick, where it is then, and
+    PROJECTILE_LAND in the block it comes down on, for each tick in which that is in its way."""
+    a, put, hit, hold, told = ears_start(srv)
+    look(a, 0.0, 60.0)
+    settle(a)
+    put((8, -60, 14), "sculk_sensor")
+    feet = tuple(math.floor(v) for v in SPAWN)
+    hold(0, "kFishingRod", 1)
+    told()
+
+    def use(seq: int) -> None:
+        a.send("use_item", mc.varint(0) + mc.varint(seq) + struct.pack(">ff", 0.0, 60.0))
+        collect(a)
+    use(500)
+    assert told() == [("ItemInteractStart", feet)]
+    step_game(a, 1)
+    assert told() == [("ProjectileShoot", (8, -59, 8))]        # (its eyes are 1.62 over its feet, and it is 0.3 before them)
+    step_game(a, 10)
+    said = [e for e in told() if not e[0].startswith("Sculk")]
+    assert said and set(said) == {("ProjectileLand", (8, -61, 9))}, said
+    use(501)
+    assert told() == [("ItemInteractFinish", feet)] and not of_type(a, "kFishingBobber")
 
 
 @test()

@@ -1653,7 +1653,8 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         w.put_short("Age", static_cast<i16>(orb.age));
         w.put_short("Value", static_cast<i16>(ents_.fuse[row]));
         w.put_int("Count", orb.count);
-    } else if (is_shot(slot)) {  // ---- Projectile, ThrowableItemProjectile, AbstractArrow
+    } else if (is_shot(slot) && shots_[slot].kind == kShotHook) {  // ---- FishingHook: "addAdditionalSaveData(output) {}"
+    } else if (is_shot(slot)) {                                    // ---- Projectile, ThrowableItemProjectile, AbstractArrow
         const Shot& shot = shots_[slot];
         if (shot.kind != kShotEye) {  // (an EyeOfEnder is no Projectile)
             if (shot.has_owner) put_uuid(w, "Owner", shot.owner_uuid);

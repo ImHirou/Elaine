@@ -192,6 +192,13 @@ inline constexpr Kind kRocket = [] {
     k.steps = true;
     return k;
 }();
+// ...FISHING_BOBBER (FishingHook.getDefaultGravity: "0.029999999329447746", a float's 0.03): it moves as other entities do,
+// and nothing is heard of it (getMovementEmission: NONE) -
+inline constexpr Kind kHook = [] {
+    Kind k{0.25f, 0.25f, 0.0f, 0.029999999329447746, 0.500001f, false};
+    k.bubbles = kBubblesShot;
+    return k;
+}();
 inline constexpr Kind kDragonFireball = [] {  // DRAGON_FIREBALL: the same, a block wide
     Kind k = kHurting;
     k.width = k.height = 1.0f;
@@ -698,6 +705,22 @@ void rocket_move(World& w, Motion& m, Body& b, const double old_pos[3]);
 void turn_along(const double vel[3], float rot[2]);
 // ...and all of it, of a rocket with nobody about: what it hits is in `f`.
 Fate rocket_tick(World& w, Motion& m, Body& b, bool straight, float rot[2], Flight& f);
+// FishingHook, in the parts the game puts its own between (Game::tick_fishing_hook):
+//   hook_cast         its constructor: from where who casts it stands (`from`: that place, at the height of its eyes) and the way
+//                     that one looks, off by what is drawn (`drawn`: six of RandomSource.nextDouble(), a triangle an axis)
+//   hook_look         one that flies looks along its way (checkCollision: getHitResultOnMoveVector)
+//   hook_stops_short  onHitBlock: it goes as far as the block that stops it at `at` is away - by the square of that, which is
+//                     what HitResult.distanceTo gives
+//   hook_bobs         one that floats: `over` is how far above the water it would come, `drawn` a RandomSource.nextFloat()
+//   hook_move         the rest of its tick: pulled down (`falls`: out of water, in nobody), the move, the blocks it goes
+//                     through, its turn; one that `flies` lies still where it came down or against a wall; 0.92 of its speed.
+//                     `old_pos`: where it was as the tick began
+// shot_base_tick comes before all of them.
+void hook_cast(Motion& m, float rot[2], const double from[3], float x_rot, float y_rot, const double drawn[6]);
+void hook_look(World& w, const Motion& m, Flight& f);
+void hook_stops_short(Motion& m, const double at[3]);
+void hook_bobs(Motion& m, double over, float drawn);
+void hook_move(World& w, Motion& m, Body& b, bool falls, bool flies, const double old_pos[3], float rot[2]);
 
 // What AbstractArrow keeps that its tick reads and writes.
 struct Arrow {

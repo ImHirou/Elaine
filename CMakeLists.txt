@@ -590,6 +590,7 @@ if(MC_TESTS)
       tests/unit/trial_test.cpp
       tests/unit/ender_eye_test.cpp
       tests/unit/experience_test.cpp
+      tests/unit/fishing_test.cpp
       tests/unit/sleep_test.cpp
       tests/unit/spawning_test.cpp
       tests/unit/combat_test.cpp

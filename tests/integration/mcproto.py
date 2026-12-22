@@ -121,6 +121,7 @@ ITEM_SPAWNER_DATA = _constants("entities.hpp", "ominous_item_spawner")  # ...of 
 BLAZE_DATA = _constants("entities.hpp", "blaze")          # ...of a blaze: BLAZE_DATA["kFlags"] (1 charged)
 FIREBALL_DATA = _constants("entities.hpp", "fireball")    # ...of a fireball: FIREBALL_DATA["kItemStack"]
 ROCKET_DATA = _constants("entities.hpp", "firework_rocket_entity")    # ...of a firework rocket: its stack, whom it is attached to, whether it was shot at an angle
+HOOK_DATA = _constants("entities.hpp", "fishing_hook")    # ...of a fishing hook: the id of whom it is in and one, whether something bites
 SNOW_GOLEM_DATA = _constants("entities.hpp", "snow_golem")  # ...of a snow golem: SNOW_GOLEM_DATA["kPumpkin"] (16 with it, 0 without)
 POLAR_BEAR_DATA = _constants("entities.hpp", "polar_bear")   # ...of a polar bear: POLAR_BEAR_DATA["kStanding"]
 IRON_GOLEM_DATA = _constants("entities.hpp", "iron_golem")  # ...of an iron golem: IRON_GOLEM_DATA["kFlags"] (1 built by a player)

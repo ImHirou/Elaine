@@ -33,6 +33,8 @@ LEFT_OUT: dict[tuple[str, str], str] = {}
 # crossbow's - each an AddValue with no requirement -, and what loads one; and a trident's, whether it comes back or takes its
 # holder along. Another kind of any of them stops the generator.
 SHOT_ADDS = {
+    "minecraft:fishing_time_reduction": "kFishingTimes",    # lure: so many seconds sooner something comes to a rod's hook
+    "minecraft:fishing_luck_bonus": "kFishingLuck",         # luck of the sea: so much more luck in what that is
     "minecraft:projectile_count": "kShotCounts",       # multishot: three for one
     "minecraft:projectile_spread": "kShotSpreads",     # ...ten degrees apart
     "minecraft:projectile_piercing": "kShotPierces",   # piercing: so many more are hit behind the first
@@ -654,7 +656,8 @@ struct Value {
              "// degrees apart the outermost are from the middle (PROJECTILE_SPREAD), how many more an arrow hits behind the first\n"
              "// (PROJECTILE_PIERCING), how many seconds a crossbow takes to load (CROSSBOW_CHARGE_TIME); how hard a trident that\n"
              "// was thrown is drawn back (TRIDENT_RETURN_ACCELERATION), how hard it takes its holder along\n"
-             "// (TRIDENT_SPIN_ATTACK_STRENGTH).\n"
+             "// (TRIDENT_SPIN_ATTACK_STRENGTH). And to a fishing rod: how many seconds sooner something is lured\n"
+             "// (FISHING_TIME_REDUCTION), how much luck it has (FISHING_LUCK_BONUS).\n"
              "struct ShotAdd {\n    unsigned short enchantment;\n    Level value;\n};\n")
     for table_name, rows_ in shot_adds.items():
         o.append(table("ShotAdd", table_name, [f"    {{{eid}, {lv(v)}}},  // {name.split(':', 1)[1]}\n" for eid, v, name in rows_]))

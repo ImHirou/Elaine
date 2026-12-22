@@ -144,8 +144,8 @@ By event; the methods are `gen_events.POSTS`'s.
 | `fluid_place` | blocks/cauldrons.cpp; items/buckets.cpp; items/bottles.cpp | a dispenser does nothing with a full bucket (SolidBucketItem.emptyContents) |
 | `hit_ground` | entities/steps.cpp | - |
 | `instrument_play` | items/held_up.cpp | - |
-| `item_interact_finish` | items/eating.cpp; blocks/shelves.cpp | - |
-| `item_interact_start` | items/eating.cpp | - |
+| `item_interact_finish` | items/eating.cpp; blocks/shelves.cpp; entities/fishing.cpp | - |
+| `item_interact_start` | items/eating.cpp; entities/fishing.cpp | - |
 | `jukebox_play` | blocks/jukeboxes.cpp | - |
 | `jukebox_stop_play` | blocks/jukeboxes.cpp (but not of one whose chunk is unloaded) | - |
 | `lightning_strike` | lightning.cpp | - |

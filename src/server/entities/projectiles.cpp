@@ -18,9 +18,9 @@
 // Every one is made by add_shot, whoever asks: a hand, a bow, a dispenser, a command, a chunk that comes back.
 //
 // What is NOT here:
-//   * the other projectiles - a wither's skull, a hook: they stay where they are put (a firework rocket: server/entities/
-//     fireworks.cpp; a trident: tridents.cpp; a wind charge, a ghast's fireball, and how a blow throws them back:
-//     wind_charges.cpp);
+//   * the other projectiles - a wither's skull: they stay where they are put (a firework rocket: server/entities/
+//     fireworks.cpp; a trident: tridents.cpp; a fishing hook: fishing.cpp; a wind charge, a ghast's fireball, and how a blow
+//     throws them back: wind_charges.cpp);
 //   * the world border, vehicles (who rides with whom).
 #include <algorithm>
 #include <cmath>
@@ -128,6 +128,7 @@ const phys::Kind& Game::body_of_shot(u8 kind) {
         case kShotDragonFireball: return phys::kDragonFireball;
         case kShotWindCharge:
         case kShotBreezeWindCharge: return phys::kWindCharge;
+        case kShotHook: return phys::kHook;
         default: return phys::kThrown;
     }
 }
@@ -194,6 +195,7 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
     DCHECK(static_cast<double>(entity_type::kInfo[type].width) <= 2 * kTargetReach);  // (shots_near)
     if (UNLIKELY(shot_cells_kept_)) enter_shot_cells(slot);
     start_ticking(slot, gp::kMoverShot);
+    if (UNLIKELY(kind == kShotHook)) fishing_hook_made(slot, owner);
     return slot;
 }
 
@@ -207,6 +209,7 @@ void Game::remove_shot(u32 slot) {
         if (filler != ~0u) shots_[filler].cell = s.cell;
     }
     if (UNLIKELY(shot_cells_kept_)) leave_shot_cells(slot);
+    if (UNLIKELY(s.kind == kShotHook)) fishing_hook_gone(slot);
     forget_pierced(s);
     shot_slots_[s.index] = shot_slots_.back();
     shots_[shot_slots_.back()].index = s.index;
@@ -914,6 +917,11 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
     const u8 kind = shots_[slot].kind;
     if (kind == kShotSmallFireball) return fireball_hit_entity(slot, row, at), false;  // (server/mobs/mob_blaze.cpp)
     const EventSource itself = shot_source(slot);
+    if (kind == kShotHook) {  // (server/entities/fishing.cpp)
+        hook_hits_entity(slot, row);
+        shot_landed(slot, itself, at[0], at[1], at[2]);
+        return false;
+    }
     if (UNLIKELY(kind == kShotTrident) || wind_charge_kind(kind)) {  // (a trident is an arrow too)
         bool turned = false;
         if (kind == kShotTrident)
@@ -1070,6 +1078,10 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     }
     if (arrow_kind(kind)) {
         arrow_hit_block(slot, hit, state);
+        return shot_landed_in(slot, {hit.x, hit.y, hit.z});
+    }
+    if (kind == kShotHook) {  // (server/entities/fishing.cpp)
+        hook_hits_block(slot, hit);
         return shot_landed_in(slot, {hit.x, hit.y, hit.z});
     }
     if (kind == kShotLargeFireball) return large_fireball_hit(slot, 0, hit.at, &hit);  // (wind_charges.cpp)
