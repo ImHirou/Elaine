@@ -50,6 +50,9 @@ inline constexpr i32 kNoLeaf = -1;
 i32 climate_search(const ClimateTarget& target, i32 last, u32 root = 0);
 // The same by the tree, node by node as vanilla goes through it: what the other is held to.
 i32 climate_search_tree(const ClimateTarget& target, i32 last, u32 root = 0);
+// Whether climate_search has an index to go by: the boxes of the tree at `root` are of the kind it is made for (climate.cpp), as
+// those of every preset are. Where they are not it goes by the tree.
+bool climate_is_indexed(u32 root);
 // The biome a leaf gives: its network id in worldgen/biome.
 u16 climate_biome(i32 leaf);
 

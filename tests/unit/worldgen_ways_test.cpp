@@ -148,6 +148,7 @@ TEST(WorldgenWays, TheNearestClimateIsTheTreesOwn) {
     };
     for (const u32 preset : {settings::preset::kOverworld, settings::preset::kNether}) {
         const u32 root = settings::kPresets[preset].climate_root;
+        ASSERT_TRUE(climate_is_indexed(root));  // (else both of these go by the tree)
         i32 last = kNoLeaf;
         for (u32 i = 0; i < 60000; ++i) {
             ClimateTarget t{{parameter(), parameter(), parameter(), parameter(), parameter(), parameter(), 0}};
@@ -178,6 +179,56 @@ TEST(WorldgenWays, TheBiomeOfABlockIsThatOfTheNearestCell) {
         }
     }
     EXPECT_GT(several, 1000u);
+}
+
+// The carvers ask the climate of one cell after another, each search from the leaf the one before it ended at - which is the
+// answer where that one is as near as any. What is read off the chunk's grid is no search, so those are made up for before one
+// that hangs on them.
+TEST(WorldgenWays, ACarversBiomeIsTheSearchesAlsoWhereTwoAreAsNear) {
+    const NoiseWorld world(kSeed);
+    ASSERT_TRUE(world.one_climate());
+    Sampler climate(world.noises()), by_value(world.noises(), false);
+    std::vector<u16> own(world.level_sections() * 64);
+    std::mt19937 random(14);
+    BiomeGrid grid;
+    constexpr i32 kW = BiomeGrid::kWidth;
+    u32 columns = 0, hang_on_the_last = 0;
+    for (u32 round = 0; round < 6000 && hang_on_the_last < 40; ++round) {
+        climate.reset();
+        fill_biome_grid(climate, world.preset(), between(random, -9000, 9000), between(random, -9000, 9000), world.level_min_y(),
+                        world.level_sections(), grid, own.data());
+        for (i32 column = 0; column < kW * kW; ++column) {
+            if (grid.sure[column]) continue;
+            ++columns;
+            const i32 x = column / kW, z = column % kW, y = between(random, 0, grid.height - 1);
+            const auto cell = [&](i32 at_x, i32 at_z, i32 at_y) {
+                return QuartCell{grid.qx0 + at_x, grid.qy0 + at_y, grid.qz0 + at_z};
+            };
+            // The cell in which two are as near, behind each of those beside it: the two biomes meet there.
+            i32 first = -1;
+            for (const auto& [bx, bz] : {std::pair{x - 1, z}, {x + 1, z}, {x, z - 1}, {x, z + 1}}) {
+                if (bx < 0 || bz < 0 || bx >= kW || bz >= kW) continue;
+                CarverBiomes by_search{by_value, world.preset()}, by_grid{by_value, world.preset(), kNoLeaf, &grid};
+                std::vector<QuartCell> asked;
+                const auto height = [&] { return between(random, 0, grid.height - 1); };
+                for (i32 i = between(random, 0, 5); i > 0; --i)
+                    asked.push_back(cell(between(random, 0, kW - 1), between(random, 0, kW - 1), height()));
+                asked.push_back(cell(bx, bz, y));
+                asked.push_back(cell(x, z, y));
+                asked.push_back(cell(bx, bz, y));
+                asked.push_back(cell(x, z, height()));
+                for (usize i = 0; i < asked.size(); ++i) {
+                    const u16 want = by_search.at(asked[i]);
+                    ASSERT_EQ(by_grid.at(asked[i]), want)
+                        << asked[i].x << ", " << asked[i].y << ", " << asked[i].z << ", as number " << i;
+                    if (i + 3 != asked.size()) continue;
+                    if (first < 0) first = want;
+                    hang_on_the_last += want != first;
+                }
+            }
+        }
+    }
+    EXPECT_GE(hang_on_the_last, 40u) << "of " << columns << " columns";
 }
 
 Beard some_beard(std::mt19937& random, i32 cx, i32 cz) {
@@ -618,6 +669,67 @@ TEST(WorldgenWays, WithoutCellsAChunkIsMadeBlockByBlock) {
             for (const wg::OreVein& vein : wg::kOreVeins) of_veins += plain->blocks[i] == vein.filler;
     }
     EXPECT_GT(of_veins, 0u);
+}
+
+void expect_same(const world::GenChunk& a, const world::GenChunk& b) {
+    ASSERT_EQ(a.x, b.x);
+    ASSERT_EQ(a.z, b.z);
+    ASSERT_EQ(a.sections_count, b.sections_count);
+    for (u32 si = 0; si < a.sections_count; ++si)
+        for (u32 at = 0; at < 4096; ++at)
+            ASSERT_EQ(a.sections[si].get(at), b.sections[si].get(at)) << "section " << si << ", block " << at;
+    ASSERT_EQ(std::memcmp(a.cells, b.cells, usize{a.sections_count} * 64 * sizeof(u16)), 0);
+    ASSERT_EQ(std::memcmp(a.biomes_present, b.biomes_present, sizeof a.biomes_present), 0);
+    ASSERT_EQ(std::memcmp(a.height, b.height, sizeof a.height), 0);
+    ASSERT_EQ(a.marks, b.marks);
+}
+
+// Sixteen chunks that are made from one area - its corners, its aquifers, its climate, its tunnels - are the sixteen that are
+// made each from its own: with what bends the ground under a village and around a city of the depths, and where there is nothing.
+TEST(WorldgenWays, AChunkOfAnAreaIsTheChunkByItself) {
+    struct Case {
+        u32 preset;
+        const char* structure;
+        i32 cx, cz;
+    };
+    for (const Case& at : {Case{settings::preset::kOverworld, "village_plains", 0, 0},
+                           {settings::preset::kOverworld, "ancient_city", 0, 0},
+                           {settings::preset::kOverworld, nullptr, -1236, 5012},
+                           {settings::preset::kNether, nullptr, 44, -80},
+                           {settings::preset::kEnd, nullptr, 0, 0},
+                           {settings::preset::kEnd, nullptr, 1200, -936}}) {
+        NoiseGenerator generator(kSeed, ported_structures(), at.preset);
+        i32 cx = at.cx, cz = at.cz;
+        if (at.structure) {
+            Search search;
+            search.wanted.push_back(static_cast<u16>(find_structure(at.structure)));
+            while (!search.done) generator.locate(search);
+            ASSERT_TRUE(search.found) << at.structure;
+            cx = search.start.cx, cz = search.start.cz;
+        }
+        const i32 x0 = (cx >> 2) * 4, z0 = (cz >> 2) * 4;
+        std::vector<std::unique_ptr<world::GenStarts>> squares;
+        world::GenAround around;
+        around.sx0 = (x0 - 8) >> world::kStartsShift, around.sz0 = (z0 - 8) >> world::kStartsShift;
+        for (i32 sz = around.sz0; sz <= (z0 + 11) >> world::kStartsShift; ++sz)
+            for (i32 sx = around.sx0; sx <= (x0 + 11) >> world::kStartsShift; ++sx) {
+                squares.emplace_back(generator.make_starts(sx, sz));
+                around.squares[(sx - around.sx0) + (sz - around.sz0) * 3] = squares.back().get();
+            }
+        std::unique_ptr<world::GenChunk> together[16];
+        world::GenChunk* area[16];
+        for (u32 i = 0; i < 16; ++i) {
+            together[i] = std::make_unique<world::GenChunk>();
+            area[i] = together[i].get();
+        }
+        generator.make_bases(x0, z0, around, area);
+        for (i32 i = 0; i < 16; ++i) {
+            world::GenChunk alone;
+            generator.make_base(x0 + (i & 3), z0 + (i >> 2), around, alone);
+            ASSERT_NO_FATAL_FAILURE(expect_same(*together[i], alone))
+                << "preset " << at.preset << ", chunk " << alone.x << ", " << alone.z;
+        }
+    }
 }
 
 TEST(WorldgenWays, WhatIsCarvedOfAChunkIsTheSameInAnySquare) {

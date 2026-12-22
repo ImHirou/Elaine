@@ -3878,10 +3878,12 @@ thread that has made no chunk has.
 
 The tree is not gone through any more, though: it was a fifth of a chunk. Along a column of cells
 the climate changes in one number, the depth, and the boxes near the other five are few
-(`ClimateIndex`: the boxes by those five, in cells; whole vectors of them measured at once). A column
+(`ClimateIndex`: a grid between the faces the boxes have along those five, each cell of it one box's). A column
 finds them once and each of its heights picks from them. Where one box is nearest that is the
-answer, whatever was asked before; where several are exactly as near, the tree is asked for that
-cell, from the leaf before - so its order is still what decides. And a column is found once for the
+answer, whatever was asked before; where several are exactly as near it is the leaf before, if that is
+one of them, and else the first the tree would come by - so the order of the questions is still what
+decides. (Held to the tree itself by 60 000 climates of each preset, many of them on the faces of boxes or
+far beyond them, each search from the leaf of the one before.) And a column is found once for the
 chunks that read it (`BiomeColumns`): with the ring around (next section) a chunk by itself reads
 2.25 times its own cells, a square of sixteen chunks 1.27 times. The columns in which it ever mattered
 what was asked before are marked, and the chunks of those are filled whole in vanilla's order.
