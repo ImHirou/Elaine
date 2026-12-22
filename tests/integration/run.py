@@ -26672,19 +26672,20 @@ def a_goat_breaks_a_horn_off(srv: Server):
         tags = tuple(_entity_tag(a, f"@e[tag={tag},limit=1]", key) for key in ("IsScreamingGoat", "HasLeftHorn", "HasRightHorn"))
         assert tags == ("1b" if tag == "loud" else "0b", "1b" if now[tag].get(LEFT, True) else "0b", "1b" if now[tag].get(RIGHT, True) else "0b"), (tag, tags)
 
-    def horn_of(goat, names: tuple) -> int:
+    def horn_of(goat, names: tuple) -> dict:
         """UUID.hashCode; RandomSource.createThreadLocalInstance of it - java.util.Random's numbers - and the first
         nextInt(4) of that, into the instruments of its voice in the order their tag has them."""
         words = [int(goat.uuid[i:i + 8], 16) for i in range(0, 32, 8)]
         code = words[0] ^ words[1] ^ words[2] ^ words[3]
         code -= (code & 0x80000000) << 1
         seed = (((code ^ 0x5DEECE66D) & (1 << 48) - 1) * 0x5DEECE66D + 0xB) & (1 << 48) - 1
-        return INSTRUMENTS.index(f"minecraft:{names[4 * (seed >> 17) >> 31]}_goat_horn")
+        name = names[4 * (seed >> 17) >> 31]        # (a goat horn's own is ponder: a stack of that one says nothing)
+        return {} if name == "ponder" else {"kInstrument": INSTRUMENTS.index(f"minecraft:{name}_goat_horn")}
     horns = {tag: [e.data[mc.ITEM_DATA["kItem"]][1] for e in of_type(a, "kItem").values() if abs(e.pos[2] - z) < 4.5]
              for tag, (z, _) in lanes.items()}      # (it flies off at a fifth of a block a tick at the most, for a second or less)
-    assert horns == {"grown": [(I["kGoatHorn"], 1, {"kInstrument": horn_of(goats["grown"], ("ponder", "sing", "seek", "feel"))})],
+    assert horns == {"grown": [(I["kGoatHorn"], 1, horn_of(goats["grown"], ("ponder", "sing", "seek", "feel")))],
                      "bare": [], "young": [],
-                     "loud": [(I["kGoatHorn"], 1, {"kInstrument": horn_of(goats["loud"], ("admire", "call", "yearn", "dream"))})]}, horns
+                     "loud": [(I["kGoatHorn"], 1, horn_of(goats["loud"], ("admire", "call", "yearn", "dream")))]}, horns
 
 
 def _cooldowns(ram: int, jump: int | None = None) -> str:

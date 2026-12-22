@@ -13,6 +13,7 @@
 
 #include "ai/long_jump.hpp"
 #include "entity/store.hpp"
+#include "item/codec.hpp"
 #include "item/components.hpp"
 #include "item/stack.hpp"
 #include "phys/physics.hpp"
@@ -246,8 +247,12 @@ TEST(Goat, AHornIsOneOfFourByItsVoice) {
         const item::ItemStack stack = server::loot::goat_horn(instrument);
         EXPECT_EQ(stack.item(), proto::gen::item::kGoatHorn);
         EXPECT_EQ(stack.count(), 1u);
-        EXPECT_EQ(item::patches().entries(stack.patch()).size(), 1u);
-        const item::Patches::Found found = item::patches().find(stack.patch(), comp::kInstrument);
+        // (A horn's own is ponder_goat_horn: that one says nothing.)
+        EXPECT_EQ(stack.patch() == 0, instrument == horn::kPonderGoatHorn);
+        if (stack.patch() != 0) {
+            EXPECT_EQ(item::patches().entries(stack.patch()).size(), 1u);
+        }
+        const item::Patches::Found found = item::effective(stack, comp::kInstrument);
         ASSERT_EQ(found.state, item::Patches::State::kSet);
         ASSERT_EQ(found.value.size(), 1u);
         EXPECT_EQ(found.value[0], instrument + 1);
