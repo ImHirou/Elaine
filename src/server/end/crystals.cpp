@@ -4,13 +4,15 @@
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   EndCrystal (tick, hurtServer, kill, onDestroyedBy, setBeamTarget, setShowBottom, what it saves), EndCrystalItem.useOn
 //
-// A crystal is a row of the entity table that nothing moves: it stands in still_grid_, where whoever looks for what may be hit
-// finds it, and has its turn among what ticks (kMoverCrystal) for the fire it keeps alight, a portal it stands in, and a
-// cactus. What it shows - where its beam goes, whether it has its slab - is in two columns of the table (entity::crystal).
-// It is made in five ways, all of which end in crystal_made: by the fight (spawn_crystal), put down with the item, summoned,
-// out of a chunk that comes back - and out of the tags generation left on the spikes (server/mobs/structure_mobs.cpp).
+// A crystal is a row of the entity table that goes nowhere by itself and falls through nothing: it stands in still_grid_, where
+// whoever looks for what may be hit finds it. What moves it is a piston, a lid, a teleport (Game::move_entity). It has its turn
+// among what ticks (kMoverCrystal) for the fire it keeps alight, a portal it stands in, and a cactus. What it shows - where its
+// beam goes, whether it has its slab - is in two columns of the table (entity::crystal). It is made in five ways, all of which
+// end in crystal_made: by the fight (spawn_crystal), put down with the item, summoned, out of a chunk that comes back - and out
+// of the tags generation left on the spikes (server/mobs/structure_mobs.cpp).
 //
-// What is NOT here: `time`, which its client counts for itself; the game event of one that is put down.
+// What is NOT here: `time`, which its client counts for itself; the game events of one that is put down (ENTITY_PLACE) and of one
+// that /kill ends (ENTITY_DIE).
 #include "server/game.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -25,13 +27,7 @@ namespace {
 
 constexpr float kExplosionPower = 6.0f;  // "level.explode(this, damageSource, null, getX(), getY(), getZ(), 6.0f, false, BLOCK)"
 
-// EntityTypes.END_CRYSTAL: two by two, and it goes nowhere.
-constexpr phys::Kind kCrystal{gen::entity_type::kInfo[gen::entity_type::kEndCrystal].width,
-                              gen::entity_type::kInfo[gen::entity_type::kEndCrystal].height,
-                              0.0f,
-                              0.0,
-                              0.500001f,
-                              false};
+using phys::kCrystal;
 
 }  // namespace
 
@@ -81,8 +77,12 @@ void Game::crystals_in(const world::Aabb& box, std::vector<u32>& rows) const {
 // ---------------------------------------------------------------------------- its tick
 
 // EndCrystal.tick: what the blocks it stands in do to it (applyEffectsFromBlocks), a portal it is in (handlePortal) - and
-// where there is a fight with a dragon, a fire where its feet are, whenever there is nothing.
+// where there is a fight with a dragon, a fire where its feet are, whenever there is nothing. That is asked last and of whatever
+// has become of the crystal: "isRemoved" stops none of it, so one that a cactus blew up, or that is through a portal, leaves a
+// fire where it stood.
 void Game::tick_crystal(u32 slot, u32 row) {
+    const entity::Handle self = ents_.handle(row);
+    const BlockPos feet{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
     phys::Body& body = movers_[slot].body;
     {
         phys::Motion m = motion_of(row);
@@ -94,18 +94,14 @@ void Game::tick_crystal(u32 slot, u32 row) {
         const bool pricked = (std::exchange(body.hurts, u8{0}) & phys::kHurtCactus) != 0;
         body.fire_hurts = 0, body.soul_fire = 0, body.lava_hurts = 0, body.freezes = 0;
         body.ignited = body.extinguished = body.melted = false;
-        if (UNLIKELY(pricked) && hurt(row, entity::damage_of(dmg::kCactus), 1.0f)) return;
+        if (UNLIKELY(pricked)) hurt(row, entity::damage_of(dmg::kCactus), 1.0f);
     }
-    if (UNLIKELY(body.told)) {
-        entities_told(slot);
-        if ((row = ents_.by_slot(slot)) == kNone) return;
-    }
-    if (UNLIKELY(!in_portal_.empty())) {
-        if (by_portal(slot, false)) return;
-        row = ents_.by_slot(slot);
+    if (ents_.resolve(self) != kNone && UNLIKELY(movers_[slot].body.told)) entities_told(slot);
+    if (ents_.resolve(self) != kNone && UNLIKELY(!in_portal_.empty())) {
+        // (One that waits for where a gateway of this end leads is there by now, in vanilla: its fire waits as well.)
+        if (by_portal(slot, false) && ents_.resolve(self) != kNone) return;
     }
     if (!has_dragon_fight()) return;
-    const BlockPos feet{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
     if (UNLIKELY(world::is_air(state_for_client(feet)))) set_block(feet, fire_state(feet));
 }
 

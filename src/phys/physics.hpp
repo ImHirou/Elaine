@@ -131,6 +131,8 @@ inline constexpr Kind kOrb = [] {  // EntityTypes.EXPERIENCE_ORB, ExperienceOrb:
     k.eyes = true;
     return k;
 }();
+// EntityTypes.END_CRYSTAL, EndCrystal: it goes nowhere by itself; a piston or a lid moves it (Game::move_entity).
+inline constexpr Kind kCrystal{2.0f, 2.0f, 0.0f, 0.0, 0.500001f, false};
 // What flies. EntityTypes.SNOWBALL, EGG (ThrowableProjectile: gravity 0.03) -
 inline constexpr Kind kThrown = [] {
     Kind k{0.25f, 0.25f, 0.0f, 0.03, 0.500001f, false};

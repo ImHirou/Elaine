@@ -147,8 +147,9 @@ bool Game::find_gateway_exit(BlockPos entry, BlockPos& exit) {
 }
 
 // findValidSpawnInChunk: of the blocks of end stone from thirty up with nothing whole in the two over them, the one nearest to
-// the middle of the world - its very middle, at nought: so the lowest, as a rule -, the first of several as near (x first, then
-// y, then z).
+// the middle of the world, at nought - a thousand blocks out that is the column nearest to it, and in that the lowest: across a
+// chunk the squared distance changes by some 31 000, over thirty blocks of height by 2 700 -, the first of several as near (x
+// first, then y, then z).
 bool Game::valid_spawn_in_chunk(const world::Chunk& c, BlockPos& out) const {
     const i32 top = highest_filled(c);
     const i32 last = (top < 0 ? world_.min_y() : world_.min_y() + top * 16) + 16 - 1;  // getHighestSectionPosition() + 16 - 1

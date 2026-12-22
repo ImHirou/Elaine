@@ -15,8 +15,10 @@
 // somebody comes near (hold_arena), and until all of them have come nothing of the fight goes on but its bar - which vanilla has
 // too, for a part of them (isArenaLoaded).
 //
-// What is NOT here: the criterion summoned_entity (no advancements); skipArenaLoadedCheck and removeAllGateways, which are a game
-// test's.
+// What is NOT here: the criterion summoned_entity (no advancements); waitForLightBeforeSending, which holds the chunks about a
+// new way home back until their light is known; a calling crystal that has gone to another dimension, which vanilla still finds
+// and counts (Level.getEntityInAnyDimension) and which here is as good as none; skipArenaLoadedCheck and removeAllGateways, which
+// are a game test's.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -110,6 +112,51 @@ constexpr u8 kNeedsScan = 1, kKilled = 2, kKilledBefore = 4, kHasDragon = 8, kHa
 constexpr u32 kMostCrystals = 1024;
 }  // namespace
 
+// u8 version (1), u8 kNeedsScan.., u8 the stage (255: none), i32 its time, the dragon's UUID, three i32 of the exit portal (all
+// nought where there is none), VarInt n + n bytes of the gateways, VarInt n + n UUIDs of the crystals.
+void write_fight(const KeptFight& f, base::ByteBuf& out) {
+    u8* p = out.reserve(3 + 4 + 16 + 12 + 2 * kVarIntMaxBytes + f.gateways.size() + 16 * f.crystals.size());
+    p = put_u8(p, kFightVersion);
+    p = put_u8(
+        p, static_cast<u8>((f.needs_scan ? kNeedsScan : 0) | (f.killed ? kKilled : 0) | (f.killed_before ? kKilledBefore : 0) |
+                           (f.has_dragon ? kHasDragon : 0) | (f.has_portal ? kHasPortal : 0)));
+    p = put_be32(put_u8(p, static_cast<u8>(f.stage)), static_cast<u32>(f.respawn_time));
+    p = proto::put_uuid(p, f.dragon);
+    p = put_be32(put_be32(put_be32(p, static_cast<u32>(f.portal.x)), static_cast<u32>(f.portal.y)), static_cast<u32>(f.portal.z));
+    p = put_varint(p, static_cast<u32>(f.gateways.size()));
+    for (const u8 g : f.gateways) p = put_u8(p, g);
+    p = put_varint(p, static_cast<u32>(f.crystals.size()));
+    for (const Uuid& id : f.crystals) p = proto::put_uuid(p, id);
+    out.commit(p);
+}
+
+bool read_fight(std::span<const u8> bytes, i32 min_y, i32 max_y, KeptFight& f) {
+    Reader r(bytes.data(), bytes.size());
+    const u8 version = r.u8v(), flags = r.u8v(), stage = r.u8v();
+    if (!r.ok || version != kFightVersion) return false;
+    f.needs_scan = (flags & kNeedsScan) != 0, f.killed = (flags & kKilled) != 0, f.killed_before = (flags & kKilledBefore) != 0;
+    f.has_dragon = (flags & kHasDragon) != 0, f.has_portal = (flags & kHasPortal) != 0;
+    f.stage = static_cast<RespawnStage>(stage);
+    if (stage >= static_cast<u8>(RespawnStage::kEnd) && f.stage != RespawnStage::kNone) return false;
+    f.respawn_time = std::clamp(static_cast<i32>(r.be32()), 0, 1 << 20);  // (no stage lasts longer than 401 ticks)
+    f.dragon = r.uuid();
+    f.portal.x = static_cast<i32>(r.be32()), f.portal.y = static_cast<i32>(r.be32()), f.portal.z = static_cast<i32>(r.be32());
+    if (f.has_portal && (std::abs(static_cast<i64>(f.portal.x)) > kPortalReach || f.portal.y < min_y || f.portal.y > max_y ||
+                         std::abs(static_cast<i64>(f.portal.z)) > kPortalReach))
+        return false;
+    const u32 gateways = r.varint();
+    if (!r.ok || gateways > kGatewayCount) return false;
+    f.gateways.clear(), f.crystals.clear();
+    for (u32 i = 0; i < gateways; ++i) {
+        f.gateways.push_back(r.u8v());
+        if (f.gateways.back() >= kGatewayCount) return false;
+    }
+    const u32 crystals = r.varint();
+    if (!r.ok || crystals > kMostCrystals) return false;
+    for (u32 i = 0; i < crystals && r.ok; ++i) f.crystals.push_back(r.uuid());
+    return r.ok;
+}
+
 // EnderDragonFight's constructor and init: as its file has it or, in an end that has none, as createDefault has it - and the
 // twenty places of the gateways, where none is left, in an order drawn from the world's seed. (Which is so of an end of which
 // all twenty have been opened, too: loaded again, it has twenty anew.)
@@ -134,9 +181,8 @@ void Game::begin_fight() {
     f.unsaved = true;
 }
 
-// dragon_fight.bin: u8 version (1), u8 kNeedsScan.., u8 the stage (255: none), i32 its time, the dragon's UUID, three i32 of the
-// exit portal (both nought where there is none), VarInt n + n bytes of the gateways, VarInt n + n UUIDs of the crystals. Read as
-// the world opens, on this thread (as the maps are). What is no such file is as good as none: the end is looked at anew.
+// dragon_fight.bin, read as the world opens, on this thread (as the maps are). What is no such file is as good as none: the end
+// is looked at anew.
 bool Game::load_fight() {
     const std::string dir = info_.chunk_dir(dimension_);
     if (dir.empty()) return false;
@@ -145,29 +191,8 @@ bool Game::load_fight() {
     std::vector<u8> bytes(64u << 10);
     bytes.resize(std::fread(bytes.data(), 1, bytes.size(), file));
     std::fclose(file);
-    Reader r(bytes.data(), bytes.size());
     KeptFight f;
-    const u8 version = r.u8v(), flags = r.u8v(), stage = r.u8v();
-    f.needs_scan = (flags & kNeedsScan) != 0, f.killed = (flags & kKilled) != 0, f.killed_before = (flags & kKilledBefore) != 0;
-    f.has_dragon = (flags & kHasDragon) != 0, f.has_portal = (flags & kHasPortal) != 0;
-    f.stage = static_cast<RespawnStage>(stage);
-    f.respawn_time = std::clamp(static_cast<i32>(r.be32()), 0, 1 << 20);  // (no stage lasts longer than 401 ticks)
-    f.dragon = r.uuid();
-    f.portal.x = static_cast<i32>(r.be32()), f.portal.y = static_cast<i32>(r.be32()), f.portal.z = static_cast<i32>(r.be32());
-    const u32 gateways = r.varint();
-    bool good =
-        r.ok && gateways <= kGatewayCount && (stage < static_cast<u8>(RespawnStage::kEnd) || f.stage == RespawnStage::kNone);
-    for (u32 i = 0; good && i < gateways; ++i) {
-        f.gateways.push_back(r.u8v());
-        good = f.gateways.back() < kGatewayCount;
-    }
-    const u32 crystals = good ? r.varint() : 0;
-    good = good && crystals <= kMostCrystals;
-    for (u32 i = 0; good && r.ok && i < crystals; ++i) f.crystals.push_back(r.uuid());
-    // (The podium stands in the chunks about the middle: a place anywhere else is none that this wrote.)
-    good = good && r.ok && std::abs(static_cast<i64>(f.portal.x)) <= 144 && std::abs(static_cast<i64>(f.portal.z)) <= 144 &&
-           f.portal.y >= world_.min_y() && f.portal.y <= world_.max_y();
-    if (version != kFightVersion || !good) {
+    if (!read_fight(bytes, world_.min_y(), world_.max_y(), f)) {
         LOG_ERROR("%s/dragon_fight.bin is not a file this server reads: the end itself is asked what became of the dragon",
                   dir.c_str());
         return false;
@@ -178,36 +203,37 @@ bool Game::load_fight() {
 
 void Game::save_fight() {
     if (!fight_ || !fight_->unsaved) return;
-    DragonFight& f = *fight_;
     const std::string dir = info_.chunk_dir(dimension_);
     if (dir.empty()) return;
     base::ByteBuf out;
-    u8* p = out.reserve(3 + 4 + 16 + 12 + 2 * kVarIntMaxBytes + f.gateways.size() + 16 * f.crystals.size());
-    p = put_u8(p, kFightVersion);
-    p = put_u8(
-        p, static_cast<u8>((f.needs_scan ? kNeedsScan : 0) | (f.killed ? kKilled : 0) | (f.killed_before ? kKilledBefore : 0) |
-                           (f.has_dragon ? kHasDragon : 0) | (f.has_portal ? kHasPortal : 0)));
-    p = put_be32(put_u8(p, static_cast<u8>(f.stage)), static_cast<u32>(f.respawn_time));
-    p = proto::put_uuid(p, f.dragon);
-    p = put_be32(put_be32(put_be32(p, static_cast<u32>(f.portal.x)), static_cast<u32>(f.portal.y)), static_cast<u32>(f.portal.z));
-    p = put_varint(p, static_cast<u32>(f.gateways.size()));
-    for (const u8 g : f.gateways) p = put_u8(p, g);
-    p = put_varint(p, static_cast<u32>(f.crystals.size()));
-    for (const Uuid& id : f.crystals) p = proto::put_uuid(p, id);
-    out.commit(p);
+    write_fight(*fight_, out);
     files_.write(dir + "/dragon_fight.bin", {out.data, out.len});
-    f.unsaved = false;
+    fight_->unsaved = false;
 }
 
-// SavedData.setDirty, of what changes the fight for good. It is written now, and the middle of the end with the next chunks that
-// are: a machine that stops must not keep a dragon that is dead beside a way home that is shut. (What counts up by the tick is
-// written with the world's other files: save_time.)
+// SavedData.setDirty, of what changes the fight for good. It goes to a worker now - and so, before this loop is over, does every
+// chunk that save_with_fight named: what the fight built, took away or killed is on disk a few loops from when the fight says
+// that it did. (What counts up by the tick is written with the world's other files: save_time.)
 void Game::fight_changed() {
     fight_->unsaved = true;
     save_fight();
-    for (i32 cz = -1; cz <= 1; ++cz)
-        for (i32 cx = -1; cx <= 1; ++cx)
-            if (world::Chunk* c = world_.find(cx, cz)) c->saved_tick = world::Chunk::kSaveSoon;  // (tend_chunks)
+}
+
+// The chunks of the blocks from (x0, z0) to (x1, z1) are written at the end of this loop (tend_chunks), not when their turn
+// comes.
+void Game::save_with_fight(i32 x0, i32 z0, i32 x1, i32 z1) {
+    for (i32 cz = z0 >> 4; cz <= z1 >> 4; ++cz)
+        for (i32 cx = x0 >> 4; cx <= x1 >> 4; ++cx)
+            if (world::Chunk* c = world_.find(cx, cz)) c->saved_tick = world::Chunk::kSaveNow, save_now_ = true;
+}
+
+// A chunk was read or written (server/save/persist.cpp): whether the bytes it has on disk have the fight's dragon in them. When
+// it is dead they are written again - or it would be there, alive, for whoever comes to a world that did not stop in peace.
+void Game::dragon_kept(u64 chunk, bool there) {
+    std::vector<u64>& in = fight_->kept_in;
+    const auto at = std::find(in.begin(), in.end(), chunk);
+    if (there && at == in.end()) in.push_back(chunk);
+    if (!there && at != in.end()) in.erase(at);
 }
 
 // ---------------------------------------------------------------------------- what is asked of it
@@ -228,6 +254,7 @@ void Game::tick_fight() {
         scan_fighters();
         f.since_players = 0;
     }
+    if (UNLIKELY(f.asked)) try_respawn_dragon();
     if (f.bar.players.empty()) {
         if (UNLIKELY(f.held)) hold_arena(false);
         return;
@@ -249,7 +276,9 @@ void Game::tick_fight() {
         respawn_tick(crystals, f.respawn_time++);
     }
     if (f.killed) return;
-    if (!f.has_dragon || ++f.since_seen >= kTicksBeforeDragonRespawn) {
+    // (Vanilla, which always makes one, asks every tick while there is none. Where none could be made - the table is full - the
+    // whole of it would be walked every tick to hear the same.)
+    if ((!f.has_dragon && !f.no_dragon) || ++f.since_seen >= kTicksBeforeDragonRespawn) {
         find_or_create_dragon();
         f.since_seen = 0;
     }
@@ -318,6 +347,9 @@ void Game::scan_for_dragon() {
     if (active) {
         LOG_INFO("Found that the dragon has been killed in this world already.");
         f.killed_before = true;
+        // (Where it stands is remembered as it is seen: vanilla looks for it when a crystal is put down.)
+        if (PodiumMatch match; find_exit_portal(match))
+            LOG_DEBUG("The way home is at %d, %d, %d", f.portal.x, f.portal.y, f.portal.z);
     } else {
         LOG_INFO("Found that the dragon has not yet been killed in this world.");
         f.killed_before = false;
@@ -432,8 +464,11 @@ void Game::find_or_create_dragon() {
 // createNewDragon. False: there is none ("dragon == null").
 bool Game::create_dragon() {
     const u32 row = spawn_dragon(0.0, kDragonSpawnY, 0.0, random_float() * 360.0f, dragon_phase::kHoldingPattern);
+    fight_->no_dragon = row == kNone;
     if (row == kNone) return false;
     fight_->has_dragon = true, fight_->dragon = ents_.uuid[row];
+    fight_->kept_in.clear();
+    save_with_fight(0, 0, 0, 0);
     fight_changed();
     return true;
 }
@@ -458,6 +493,7 @@ void Game::fight_sees_dragon(u32 row) {
 void Game::fight_dragon_killed(u32 row) {
     if (!fights_with(row)) return;
     DragonFight& f = *fight_;
+    const i32 x = floor_int(ents_.x[row]), z = floor_int(ents_.z[row]);
     bar_progress(f.bar, 0.0f);
     bar_visible(f.bar, false);
     spawn_exit_portal(true);
@@ -468,6 +504,13 @@ void Game::fight_dragon_killed(u32 row) {
         const world::Chunk* c = world_.find(0, 0);
         set_block({0, world_.min_y() + static_cast<i32>(c->motion_blocking.get(0)), 0},
                   static_cast<BlockState>(gen::block::kDragonEgg));
+        save_with_fight(0, 0, 0, 0);
+    }
+    // Where it dies, and wherever it stood when a chunk was written.
+    save_with_fight(x, z, x, z);
+    for (const u64 chunk : f.kept_in) {
+        const i32 cx = static_cast<i32>(static_cast<u32>(chunk >> 32)), cz = static_cast<i32>(static_cast<u32>(chunk));
+        save_with_fight(cx * 16, cz * 16, cx * 16, cz * 16);
     }
     f.killed_before = true;
     f.killed = true;
@@ -504,6 +547,7 @@ void Game::spawn_exit_portal(bool active) {
     const worldgen::Pos at{f.portal.x, f.portal.y, f.portal.z};
     have_chunks_about(at.x, at.z);
     live_run(f.portal, [&](worldgen::Decorator& decorator) { decorator.place_end_podium(active, at); });
+    save_with_fight(at.x - 4, at.z - 4, at.x + 4, at.z + 4);
 }
 
 // spawnNewGateway: at the last of the places that are left, on the circle of 96 blocks - EndFeatures.END_GATEWAY_DELAYED, one
@@ -518,6 +562,7 @@ void Game::spawn_gateway() {
     level_event(kEventGatewaySpawn, at, 0);
     have_chunks_about(at.x, at.z);
     live_run(at, [&](worldgen::Decorator& decorator) { decorator.place_end_gateway(nullptr, false, {at.x, at.y, at.z}); });
+    save_with_fight(at.x - 1, at.z - 1, at.x + 1, at.z + 1);
 }
 
 // ---------------------------------------------------------------------------- the crystals
@@ -551,6 +596,7 @@ void Game::reset_spike_crystals() {
         for (const u32 row : rows) {
             set_crystal_invulnerable(row, false);
             set_beam_target(row, nullptr);
+            save_with_fight(floor_int(ents_.x[row]), floor_int(ents_.z[row]), floor_int(ents_.x[row]), floor_int(ents_.z[row]));
         }
     }
 }
@@ -572,10 +618,20 @@ void Game::crystal_destroyed(entity::Handle crystal, const Uuid& id, BlockPos at
 
 // tryRespawn: with the dragon dead and nobody calling it yet, a crystal on each of the four sides of the way home - three blocks
 // from its pillar, on the rim - calls it.
+//
+// Vanilla's findExitPortal has the chunks within eight loaded as it comes to them. Here they are asked for, held, and this is
+// asked again with the next loop until they are there (tick_fight): of an end half of which is missing it would be said that
+// there is no way home, and another built over it.
 void Game::try_respawn_dragon() {
-    if (!fight_ || !fight_->killed || fight_->stage != RespawnStage::kNone) return;
+    if (!fight_) return;
     DragonFight& f = *fight_;
+    f.asked = false;
+    if (!f.killed || f.stage != RespawnStage::kNone) return;
     if (!f.has_portal) {
+        if (!portal_chunks_here()) {
+            f.asked = true;
+            return;
+        }
         LOG_DEBUG("Tried to respawn, but need to find the portal first.");
         if (PodiumMatch match; find_exit_portal(match)) {
             LOG_DEBUG("Found the exit portal & saved its location for next time.");
@@ -594,8 +650,22 @@ void Game::try_respawn_dragon() {
         if (rows.empty()) return;
         for (const u32 row : rows) crystals.push_back(ents_.uuid[row]);
     }
+    if (!portal_chunks_here()) {  // (respawnDragon looks for every way home there is)
+        f.asked = true;
+        return;
+    }
     LOG_DEBUG("Found all crystals, respawning dragon.");
     respawn_dragon(std::move(crystals));
+}
+
+// What find_exit_portal reads: the chunks a portal's block entity may be in, and those its pattern reaches into.
+bool Game::portal_chunks_here() {
+    constexpr i32 kReach = kArenaSizeChunks + 1;
+    bool all = true;
+    for (i32 cz = -kReach; cz <= kReach; ++cz)
+        for (i32 cx = -kReach; cx <= kReach; ++cx)
+            if (!world_.find(cx, cz)) all = false, world_.request(cx, cz);
+    return all;
 }
 
 // respawnDragon: every way home there is becomes end stone - what is bedrock or portal in the box of the pattern -, and in its
@@ -615,6 +685,8 @@ void Game::respawn_dragon(std::vector<Uuid> crystals) {
                     if (block != kBedrock && block != kEndPortal) continue;
                     took |= set_block(at, static_cast<BlockState>(gen::block::kEndStone));
                 }
+        save_with_fight(match.origin.x - kPatternSize, match.origin.z - kPatternSize, match.origin.x + kPatternSize,
+                        match.origin.z + kPatternSize);
     }
     f.stage = RespawnStage::kStart;
     f.respawn_time = 0;
@@ -702,6 +774,7 @@ void Game::respawn_tick(std::vector<entity::Handle>& crystals, i32 time) {
                         standing.push_back({h, {ents_.x[row], ents_.y[row], ents_.z[row]}});
                 Blast blast = tnt_blast();
                 blast.keeps_blocks = true;
+                save_with_fight(fight_->portal.x - 4, fight_->portal.z - 4, fight_->portal.x + 4, fight_->portal.z + 4);
                 for (const Standing& s : standing) {
                     const u32 row = ents_.resolve(s.who), slot = row == kNone ? kNone : ents_.slot[row];
                     if (row != kNone) set_beam_target(row, nullptr);
@@ -738,6 +811,7 @@ void Game::remake_spike(const worldgen::EndSpike& spike) {
         decorator.place_spike_top(spike);
     });
     spawn_crystal(spike.x + 0.5, spike.height + 1, spike.z + 0.5, random_float() * 360.0f, true, &kSummonedAt, true);
+    save_with_fight(spike.x - kRadius, spike.z - kRadius, spike.x + kRadius, spike.z + kRadius);
 }
 
 }  // namespace server

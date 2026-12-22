@@ -677,6 +677,12 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
     if (orb_count_ != 0) in_grid(orb_grid_, entity_type::kExperienceOrb);
     for (const u32 slot : tnt_) take(ents_.by_slot(slot));
     for (const u32 slot : falling_slots_) take(ents_.by_slot(slot));
+    // (Of what stands in still_grid_ an end crystal alone can be moved: Game::move_entity.)
+    if (UNLIKELY(type_count(entity_type::kEndCrystal) != 0)) {
+        std::vector<u32>& rows = crystal_rows_;
+        crystals_in(box, rows);
+        for (const u32 row : rows) out.push_back(ents_.handle(row));
+    }
 }
 
 // PistonMovingBlockEntity.moveEntityByPiston: Entity.move(MoverType.PISTON, ...) - no more than 0.51 a tick along
@@ -764,6 +770,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
                              : mv.kind == gp::kMoverTnt          ? phys::kTnt
                              : mv.kind == gp::kMoverFallingBlock ? phys::kFallingBlock
                              : mv.kind == gp::kMoverOrb          ? phys::kOrb
+                             : mv.kind == kMoverCrystal          ? phys::kCrystal
                              : own_body                          ? own
                                                                  : phys::living_kind(ents_.type[row]);
     phys::Motion m = motion_of(row);
@@ -807,6 +814,8 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         move_item_cell(slot, before[0], before[2]);
     else if (mv.kind == gp::kMoverOrb)
         move_orb_cell(slot, before[0], before[2]);
+    else if (UNLIKELY(mv.kind == kMoverCrystal))
+        move_in_still_grid(slot, m.pos[0], m.pos[2]);
     else if (living) {
         move_in_push_grid(slot, m.pos[0], m.pos[2]);
         // (It came there by other means than its own tick, as by a teleport: who rests there pushes it in the next.)

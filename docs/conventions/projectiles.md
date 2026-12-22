@@ -19,3 +19,5 @@ What flies - an arrow (plain, with a potion, spectral), a snowball, an egg, an e
 - **On disk**: a record of its own in a chunk's entities (`kShot`, version 6; a bullet's target, way, steps and steering stand where an arrow's own stand - no new version: no file had a bullet that was a shot), pearls in their owner's file (version 9) - `docs/conventions/what-is-kept-on-disk.md`.
 - **Compared by** `tools/vanilla/compare.py shot_probe -k fly|whose|throw|bow|dispense|blocks`. Summon with an exact `Motion` where the step is to be exact; mark a step `drawn=True` where the server draws (a throw, a dispenser's spread, a critical hit). `/setblock` takes whole coordinates (`block()`), and an arrow that ends a tick on the very face of a block has not hit it: start it a quarter of a block nearer.
 - **Speed**: `bench 'physics: arrows'`. An arrow in the ground is ticked in full for its minute; a rest for it, like an item's, is not built.
+- **For whoever ports wind charges**: `AbstractWindCharge.canHitEntity` refuses another wind charge and an `END_CRYSTAL`, which all else that
+  flies hits (`pickable_in` finds crystals; `docs/conventions/end.md`).

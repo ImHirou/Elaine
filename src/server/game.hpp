@@ -1672,13 +1672,18 @@ class Game {
     // reaches nine and has the chunks within eight run their scheduled ticks, those within seven their entities'; here a chunk
     // runs any only with two about it in the world.
     static constexpr i32 kArenaHeld = 10, kArenaBlocks = 8, kArenaEntities = 7;
-    bool arena_holds(i32 cx, i32 cz) const {
-        return UNLIKELY(fight_ != nullptr) && fight_->held && std::abs(cx) <= kArenaHeld && std::abs(cz) <= kArenaHeld;
+    bool arena_holds(i32 cx, i32 cz) const {  // ...or while a crystal waits for them (try_respawn_dragon)
+        return UNLIKELY(fight_ != nullptr) && (fight_->held || fight_->asked) && std::abs(cx) <= kArenaHeld &&
+               std::abs(cz) <= kArenaHeld;
     }
+    bool arena_runs(i32 cx, i32 cz) const { return arena_holds(cx, cz) && fight_->held; }
+    bool portal_chunks_here();
     void hold_arena(bool on);
     bool arena_loaded();
     bool load_fight();
     void fight_changed();
+    void save_with_fight(i32 x0, i32 z0, i32 x1, i32 z1);
+    void dragon_kept(u64 chunk, bool there);
     void scan_fighters();
     void scan_for_dragon();
     void find_or_create_dragon();
@@ -2727,7 +2732,7 @@ class Game {
         bool has_ground = false;  // the place of the other gateway is known, once what is under it has been looked at
         proto::BlockPos ground{};
     };
-    std::vector<GatewaySearch> gateway_searches_;
+    std::vector<GatewaySearch> gateway_searches_;  // (each for as long as somebody waits for it: place_locals)
     bool find_gateway_exit(proto::BlockPos entry, proto::BlockPos& exit);
     bool valid_spawn_in_chunk(const world::Chunk& c, proto::BlockPos& out) const;
     proto::BlockPos tallest_block(proto::BlockPos around, i32 dist, bool allow_bedrock) const;
@@ -3687,6 +3692,7 @@ class Game {
     std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
     std::vector<entity::Handle> stab_hits_, stab_near_;
+    std::vector<u32> crystal_rows_;  // (crystals_in, of a spear, a piston and a lid)
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
     base::Workers& workers_;
     const WorldInfo& info_;  // what the server was started with: nothing of it changes
@@ -3817,6 +3823,7 @@ class Game {
     std::vector<Nearest> nearest_;
     // Chunk upkeep: what the walk over the chunks picked this tick, and the entities found in them.
     std::vector<world::Chunk*> leaving_, saving_;
+    bool save_now_ = false;  // some chunk is to be written as this loop ends (Chunk::kSaveNow)
     struct EntityAt {
         u64 chunk;  // packed chunk position
         u32 slot;

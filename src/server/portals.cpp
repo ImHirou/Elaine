@@ -1298,7 +1298,7 @@ void Game::place_locals() {
             in->waits = false;
             continue;
         }
-        if (l.arrival.kind == Arrival::kGatewayWithoutExit) {
+        if (l.arrival.kind == Arrival::kGatewayWithoutExit) {  // (server/end/gateways.cpp)
             BlockPos exit{};
             if (!find_gateway_exit({static_cast<i32>(l.arrival.x), static_cast<i32>(l.arrival.y), static_cast<i32>(l.arrival.z)},
                                    exit)) {
@@ -1325,6 +1325,17 @@ void Game::place_locals() {
         teleport(row, at.x, at.y, at.z, at.relatives, at.yaw, at.pitch, false, moves);
         after_arrival(ents_.resolve(l.who), at);
     }
+    // A search nobody waits for any more is given up - who asked went elsewhere, or the gateway was told an exit by somebody
+    // else: whoever goes in next begins anew, with the end as it is then.
+    std::erase_if(gateway_searches_, [&](const GatewaySearch& s) {
+        const BlockPos at = s.entry;
+        const bool wanted = std::any_of(locals_.begin(), locals_.end(), [&](const Local& l) {
+            return l.arrival.kind == Arrival::kGatewayWithoutExit && l.arrival.x == at.x && l.arrival.y == at.y &&
+                   l.arrival.z == at.z;
+        });
+        if (!wanted) LOG_DEBUG("Nobody waits for where the gateway at %d, %d, %d leads: looked for no more", at.x, at.y, at.z);
+        return !wanted;
+    });
 }
 
 // EndGatewayBlock.getPortalDestination: where the gateway's block entity says (TheEndGatewayBlockEntity.
