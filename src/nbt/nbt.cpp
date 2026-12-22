@@ -362,7 +362,7 @@ void Writer::put_string_raw(std::string_view mutf8) {
     DCHECK(mutf8.size() <= kMaxStringBytes);
     u8* p = open(2 + mutf8.size());
     store_be16(p, static_cast<u16>(mutf8.size()));
-    std::memcpy(p + 2, mutf8.data(), mutf8.size());
+    copy_bytes(p + 2, mutf8.data(), mutf8.size());
     b_.commit(p + 2 + mutf8.size());
 }
 
@@ -374,7 +374,7 @@ void Writer::put_string_raw(std::string_view name, std::string_view mutf8) {
 void Writer::put_byte_array(std::string_view name, std::span<const i8> v) {
     u8* p = header(open(3 + name.size() + 4 + v.size()), kByteArray, name);
     store_be32(p, static_cast<u32>(v.size()));
-    std::memcpy(p + 4, v.data(), v.size());
+    copy_bytes(p + 4, v.data(), v.size());
     b_.commit(p + 4 + v.size());
 }
 
@@ -414,7 +414,7 @@ void Writer::begin_list(std::string_view name, Type element, u32 count) {
 
 void Writer::put_raw(std::string_view name, Type type, std::span<const u8> payload) {
     u8* p = header(open(3 + name.size() + payload.size()), type, name);
-    std::memcpy(p, payload.data(), payload.size());
+    copy_bytes(p, payload.data(), payload.size());
     b_.commit(p + payload.size());
 }
 

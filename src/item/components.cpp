@@ -1170,7 +1170,7 @@ PatchId Patches::intern(std::span<const Entry> index, std::span<const u8> wire) 
     if (UNLIKELY(!p)) std::abort();
     *p = {1, hash, static_cast<u32>(wire.size()), static_cast<u32>(index.size())};
     std::copy(index.begin(), index.end(), p->index());
-    std::memcpy(p->wire(), wire.data(), wire.size());
+    copy_bytes(p->wire(), wire.data(), wire.size());
     PatchId id;
     if (!free_.empty()) {
         id = free_.back();

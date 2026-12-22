@@ -89,7 +89,7 @@ inline void frame_stored(base::ByteBuf& out, i32 threshold, u32 id, u32 head, st
     u8* p = start + 3 + marker;
     p = put_varint(p, id);
     p = put_varint(p, head);
-    std::memcpy(p, tail.data(), tail.size());
+    copy_bytes(p, tail.data(), tail.size());
     p += tail.size();
     DCHECK(static_cast<u32>(p - (start + 3)) <= kMaxFrame);
     put_varint3(start, static_cast<u32>(p - (start + 3)));

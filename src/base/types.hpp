@@ -56,6 +56,10 @@ ALWAYS_INLINE void store_le(void* p, T v) {
 ALWAYS_INLINE u16 load_be16(const void* p) { return __builtin_bswap16(load_le<u16>(p)); }
 ALWAYS_INLINE u32 load_be32(const void* p) { return __builtin_bswap32(load_le<u32>(p)); }
 ALWAYS_INLINE u64 load_be64(const void* p) { return __builtin_bswap64(load_le<u64>(p)); }
+// memcpy, of what may be nothing: string.h declares that neither address is null, and an empty view or vector has none.
+ALWAYS_INLINE void copy_bytes(void* to, const void* from, usize n) {
+    if (LIKELY(n)) std::memcpy(to, from, n);
+}
 ALWAYS_INLINE void store_be16(void* p, u16 v) { store_le<u16>(p, __builtin_bswap16(v)); }
 ALWAYS_INLINE void store_be32(void* p, u32 v) { store_le<u32>(p, __builtin_bswap32(v)); }
 ALWAYS_INLINE void store_be64(void* p, u64 v) { store_le<u64>(p, __builtin_bswap64(v)); }

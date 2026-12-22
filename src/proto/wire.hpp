@@ -39,7 +39,7 @@ ALWAYS_INLINE u8* put_be64(u8* p, u64 v) {
 ALWAYS_INLINE u8* put_f32(u8* p, float v) { return put_be32(p, std::bit_cast<u32>(v)); }
 ALWAYS_INLINE u8* put_f64(u8* p, double v) { return put_be64(p, std::bit_cast<u64>(v)); }
 ALWAYS_INLINE u8* put_bytes(u8* p, const void* src, usize n) {
-    std::memcpy(p, src, n);
+    copy_bytes(p, src, n);
     return p + n;
 }
 ALWAYS_INLINE u8* put_uuid(u8* p, Uuid u) {

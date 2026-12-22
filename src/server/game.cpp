@@ -819,7 +819,7 @@ void Game::run_hub_kicks() {
         std::vector<u8> record(sizeof(Kick) + k.reason.size());
         const Kick kick{k.conn};
         std::memcpy(record.data(), &kick, sizeof kick);
-        std::memcpy(record.data() + sizeof kick, k.reason.data(), k.reason.size());
+        copy_bytes(record.data() + sizeof kick, k.reason.data(), k.reason.size());
         if (on_its_way != departed_.end())
             on_its_way->held.push_back({MailKind::kKick, std::move(record)});
         else

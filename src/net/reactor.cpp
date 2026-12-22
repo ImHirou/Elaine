@@ -367,7 +367,7 @@ bool Reactor::promote_to_play(Conn& c, std::span<const u8> blob) {
     t.encrypted = c.encrypted ? 1 : 0;
     std::memcpy(rec, &h, sizeof h);
     std::memcpy(rec + sizeof h, &t, sizeof t);
-    std::memcpy(rec + sizeof h + sizeof t, blob.data(), blob.size());
+    copy_bytes(rec + sizeof h + sizeof t, blob.data(), blob.size());
     port.inbound.commit();
     port.unseen = true;
     c.owner = kHubOwner;
