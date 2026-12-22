@@ -22719,6 +22719,24 @@ def _many(a: Client, kind: str, tag: str) -> int:
 
 
 @test()
+def every_spawn_egg_makes_its_mob(srv: Server):
+    """Each spawn egg there is, used on the grass, makes one mob of its type - one that does not think, too. (Every egg has a
+    tag, if only its type, so what it makes is saved and loaded before anybody sees it, TypedEntityData.loadInto: a type of
+    which this server wrote what it does not read would not hatch.)"""
+    a = monster_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    eggs = [name for name in I if name.endswith("SpawnEgg")]
+    assert len(eggs) > 80, len(eggs)
+    for i, egg in enumerate(eggs):
+        give(a, 36, I[egg])
+        hold(a, 0)
+        click(a, (x + 2 + i % 4, y - 1, z - 2 + i // 4 % 5), 1, seq=12000 + i)
+    collect(a)
+    made = {egg: len(of_type(a, egg[:-len("SpawnEgg")])) for egg in eggs}
+    assert set(made.values()) == {1}, {egg: n for egg, n in made.items() if n != 1}
+
+
+@test()
 def what_an_egg_says_of_its_mob_goes_over_what_was_drawn(srv: Server):
     """EntityType.create finishes a mob (Mob.finalizeSpawn) and loads the egg's tag over what that saves
     (TypedEntityData.loadInto), so the tag has the last word on every key it names. On hard in an old world: of the zombies
