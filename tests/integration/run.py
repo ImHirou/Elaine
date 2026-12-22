@@ -22131,7 +22131,7 @@ def a_vindicator_called_johnny_goes_for_whatever_lives(srv: Server):
         run_command(a, f"give @s vindicator_spawn_egg{line}")
         hold(a, 0)
         click(a, (math.floor(x) + 2, math.floor(y) - 1, math.floor(z)), 1, seq=8300 + seq)
-        settle(a)
+        collect(a)
         assert (johnny(), _entity_tag(a, one, "CanJoinRaid")) == (called, joins), line
 
 
