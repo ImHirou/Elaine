@@ -23664,8 +23664,14 @@ def the_sun_burns_what_is_undead(srv: Server):
         if {bare.id, bones.id} <= lit:
             break
     assert lit == {bare.id, bones.id}, lit
-    step_game(a, 100)
-    assert "damage" in _entity_tag(a, "@e[tag=hat,limit=1]", "equipment.head"), "the helmet did not wear"
+    # (It wears in one tick of fifty: twice in a hundred is drawn that the sun is felt, and every other time that it wears.)
+    for _ in range(80):
+        if "damage" in _entity_tag(a, "@e[tag=hat,limit=1]", "equipment.head"):
+            break
+        step_game(a, 10)
+    else:
+        raise AssertionError("the helmet did not wear")
+    assert not burning(hat), "a helmet did not keep the sun off"
     run_command(a, "kill @e[type=!player]")
     run_command(a, "time set 18000")
     step_game(a, 24)
@@ -27586,10 +27592,10 @@ def a_goat_jumps_far(srv: Server):
     # it might come down on the pillar's own edge.)
     run_command(a, "fill 14 -61 14 18 -61 18 glass")
     run_command(a, "fill 16 -60 16 16 -57 16 stone")
-    up = _mob(a, "kGoat", f'summon goat 16.5 -56.0 16.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["up"]}}')
+    up = _mob(a, "kGoat", f'summon goat 16.5 -56.0 16.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000, 2)},Tags:["up"]}}')
     run_command(a, "fill 16 -60 0 16 -58 0 stone")
     run_command(a, "setblock 16 -57 0 honey_block")
-    stuck = _mob(a, "kGoat", f'summon goat 16.5 -56.0625 0.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["stuck"]}}')
+    stuck = _mob(a, "kGoat", f'summon goat 16.5 -56.0625 0.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000, 2)},Tags:["stuck"]}}')
     # Falls of thirteen blocks and a half and of twenty and a half: ten points and seventeen, behind the three that cost
     # nobody anything (SAFE_FALL_DISTANCE) - and ten less.
     run_command(a, f'summon goat 0.5 -46.5 -7.5 {{{NO_SPEED},{_cooldowns(6000, 1200)},Tags:["low"]}}')
@@ -27600,15 +27606,18 @@ def a_goat_jumps_far(srv: Server):
         """The middle of the floor of a block, as a memory tells of one."""
         bx, by, bz = (int(v) for v in re.fullmatch(r"BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}", block).groups())
         return bx + 0.5, float(by), bz + 0.5
-    # Two goats in three want to stroll first (_ramming). These find no way down, and give it up in their third tick.
+    # Two goats in three want to stroll first (_ramming). These find no way down, and give it up two ticks later - and may want
+    # to again. (Neither is asked in its second tick, when what is new stands on nothing: they have two ticks to wait.)
     began, looks_at, waits = None, None, None
-    for tick in range(10):
+    for tick in range(38):
         step_game(a, 1)
         if began is None and _does(a, up, "LongJumpToRandomPos"):
             began, looks_at = tick, _memories(a, up)["look_target"]
         assert not _does(a, stuck, "LongJumpToRandomPos"), _brain(a, stuck)
-        if waits is None and (left := _memories(a, stuck)["long_jump_cooling_down"]) != "-":
+        if waits is None and (left := _memories(a, stuck)["long_jump_cooling_down"]) != "-" and int(left) > 2:
             waits = int(left)
+        if began is not None and waits is not None:
+            break
     assert began is not None, _brain(a, up)
     assert "long_jump" in _brain(a, up)["activities"] and _memories(a, up)["long_jump_mid_jump"] == "-", _brain(a, up)
     # Refused: half of what TIME_BETWEEN_LONG_JUMPS, 600 to 1200, gives it, less the tick it was drawn in.
@@ -27617,7 +27626,7 @@ def a_goat_jumps_far(srv: Server):
     # Off, PREPARE_JUMP_DURATION, forty ticks, after it chose.
     del a.entity_sounds[:]
     assert up.pos == (16.5, -56.0, 16.5), up.pos
-    assert _until(a, lambda: _memories(a, up)["long_jump_mid_jump"] == "true", 45) == began + 40 - 9, _brain(a, up)
+    assert _until(a, lambda: _memories(a, up)["long_jump_mid_jump"] == "true", 45) == began + 40 - tick, _brain(a, up)
     assert (S["kEntityGoatLongJump"], NEUTRAL, up.id, 1.0, 1.0) in a.entity_sounds, a.entity_sounds
     assert up.data.get(POSE, (0, 0))[1] == mc.POSE["kStanding"], up.data
 
