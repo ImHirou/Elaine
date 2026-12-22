@@ -519,7 +519,8 @@ def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp
     vanilla = Vanilla()
     ours = Server("ours", [args.exe, "--server-ip=127.0.0.1", f"--server-port={our_port}", "--online-mode=false", "--spawn-mobs=false", "--view-distance=2",
                            "--max-players=20", f"--ops-file={work / 'ops.json'}", f"--level-name={world}", "--random-tick-speed=0",
-                           "--level-type=minecraft:flat", "--difficulty=peaceful", *game_mode_options()],
+                           "--level-type=minecraft:flat", "--generate-structures=false", "--difficulty=peaceful",
+                           *game_mode_options()],
                   work, "listening on", work)
     out = {}
     try:
