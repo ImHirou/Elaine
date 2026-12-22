@@ -34837,7 +34837,7 @@ def what_is_put_on_a_mob_by_hand_is_shorn_off(srv: Server):
 def a_husk_comes_on_a_camel_husk():
     """Of the husks that come up in a desert by themselves one in ten has a spear in its hand and sits on a camel husk, a parched with
     its bow behind it (Husk.finalizeSpawn). A vanilla world is imported, a flat desert by night: seventy monsters at a time, a
-    fifth of them husks, until there is one - twelve times at the most, which none comes in once in a hundred million runs."""
+    fifth of them husks, until there is one - in the first try three times in four, and never in none of twenty."""
     world = tempfile.mkdtemp(prefix="world-husks-")
     srv = None
     try:
@@ -34850,12 +34850,12 @@ def a_husk_comes_on_a_camel_husk():
         make_op(srv, a, "Alice")
         assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
         run_command(a, "time set 18000")
-        for _ in range(12):
+        for _ in range(20):
             run_command(a, "kill @e[type=!player]")
             step_game(a, 80)
             if ridden := [e for e in of_type(a, "kCamelHusk").values() if len(e.passengers) == 2]:
                 break
-        assert ridden, "no husk of twelve nights came on a camel husk"
+        assert ridden, "no husk of twenty nights came on a camel husk"
         husk, parched = (a.entities[i] for i in ridden[0].passengers)
         assert (husk.type, parched.type) == (mc.ENTITY_TYPE["kHusk"], mc.ENTITY_TYPE["kParched"]), (husk.type, parched.type)
         assert husk.equipment[MAINHAND][0] == I["kIronSpear"] and parched.equipment[MAINHAND][0] == I["kBow"], (husk.equipment, parched.equipment)

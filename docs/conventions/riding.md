@@ -91,11 +91,11 @@ slot: whoever calls one of these asks for the row again.
 
 | Who | Draws | Made |
 |---|---|---|
-| A young zombie of any kind (`come_on_chicken`; not where `SpawnGroup::can_spawn_jockey` says no) | 0.05: a chicken within 5 x 3 x 5 that nobody rides (`chicken_near`: the first by section, `jockeys::before`), if there is one; else 0.05 | a chicken, `JOCKEY` |
+| A young zombie of any kind (`come_on_chicken`; not where `SpawnGroup::can_spawn_jockey` says no) | 0.05: a chicken within five blocks sideways and three up or down that nobody rides (`chicken_near`: the first by section, `jockeys::before`), if there is one; else 0.05 | a chicken, `JOCKEY` |
 | A spider, not a cave spider (`carry_skeleton`) | `nextInt(100) == 0` | a skeleton, for the reason the spider came |
 | A husk that comes by itself, where a camel husk has room (`come_on_camel_husk`; each of a group) | 0.1 | a spear in its hand; a camel husk (`force`), a parched behind it |
 | A drowned that comes by itself (`come_on_nautilus`; none does yet) or with a structure (`worldgen/mobs.cpp`) | with a trident 0.5, grown, not where drowned are many | a zombie nautilus |
-| A zombie horse that comes by itself (`carry_zombie`; none does yet) | - | a zombie, whatever it held a spear in its hand |
+| A zombie horse that comes by itself (`carry_zombie`) | - | a zombie, whatever it held a spear in its hand |
 | A strider | `mob_strider.cpp` | a zombified piglin with a saddle and a stick, or a young strider |
 
 - **A chicken that somebody came on** (`ChickenOwn::jockey`, `IsChickenJockey`; `set_chicken_jockey`) lays nothing, is gone where nobody is near, is worth
@@ -105,8 +105,9 @@ slot: whoever calls one of these asks for the row again.
   on its horse and a husk on its camel leave something more.
 - Every caller of `startRiding` in the jar and where it is here: `ServerPlayer`, `Piglin`, `Shulker` (of themselves: `start_riding`); `RideCommand`,
   `EntityType.loadEntityRecursive`, `AbstractBoat`, the carts, the hands on a horse, a pig, a camel, a strider (their own files); `Zombie`, `Spider`, `Husk`,
-  `Drowned`, `ZombieHorse`, `ConversionType` (above). In nobody: `Mount` (a piglin that hunts), `SkeletonTrapGoal`, `Raid` (none), `HappyGhast` and
-  `AbstractNautilus` (no mind), `Cushion` (no such entity), a leash.
+  `Drowned`, `ZombieHorse`, `ConversionType` (above). `SkeletonTrapGoal` is a skeleton horse's
+  (`mob_horse.cpp`). In nobody: `Mount` (a piglin that hunts), `Raid` (none), `HappyGhast` and
+  `AbstractNautilus` (no mind), `Cushion` (nobody sits down on one yet), a leash.
 
 ## What a client says
 

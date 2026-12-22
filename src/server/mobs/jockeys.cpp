@@ -17,7 +17,8 @@
 //
 // What is NOT here:
 //   * piglins on hoglins (Mount, of the brain of a piglin that hunts: it has no mind yet), who boards what a raid sends (Raid);
-//   * the skeletons that a bolt of lightning leaves on their horses (SkeletonTrapGoal: it wants a skeleton horse's mind first);
+//   * the skeletons that a bolt of lightning leaves on their horses (SkeletonTrapGoal, a skeleton horse's:
+//     server/mobs/mob_horse.cpp);
 //   * a strider's, which are its class's (mob_strider.cpp, where that is);
 //   * a drowned's draw of a structure's (worldgen/mobs.cpp makes both there), and what a zombie nautilus remembers.
 #include "server/mobs/jockeys.hpp"
