@@ -2367,6 +2367,55 @@ def drop_and_pick_up(srv: Server):
     assert all(s == plain("kGlowstone", 64) for s in server_menu(a)[9:45])
 
 
+@test(gamemode="survival")
+def an_item_for_one_alone(srv: Server):
+    """ItemEntity.target (`Owner` in its tag): what lies there for one player no other takes up ("target == null ||
+    target.equals(player.getUUID())"), and it goes together with none that is for somebody else, or for anybody (tryToMerge:
+    "Objects.equals(this.target, other.target)"). What /give had no room for lies there so (GiveCommand: setTarget)."""
+    a, b, _, _ = hurt_start(srv)
+    x, y, z = SPAWN                     # (where Alice stands; Bob is two blocks east of her)
+    ints = lambda name: struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name)))
+    hers = "Owner:[I;%d,%d,%d,%d]" % ints("Alice")
+    stone = 'Item:{id:"minecraft:stone",count:1}'
+    counts = lambda: sorted(e.data[D_ITEM][1][1] for e in items_of(a, "kStone"))
+
+    def go(c: Client, where: tuple) -> None:
+        c.send("move_player_pos", struct.pack(">dddB", *where, 1))
+        settle(a, b, ticks=6)
+
+    # At Bob's feet, for Alice: he stands on it and has nothing of it; she comes, and has it at once.
+    run_command(a, f"summon item {x + 2} {y} {z} {{{stone},{hers}}}")
+    settle(a, b, ticks=8)
+    assert counts() == [1] and server_menu(b) == [None] * 46
+    go(a, (x + 2, y, z))
+    assert counts() == [] and server_menu(a)[36] == plain("kStone") and server_menu(b) == [None] * 46
+
+    # Three in one place, two of them hers: those two become one (an item that lies looks about every forty ticks), and the
+    # third stays by itself. It is Bob's for the taking, theirs is not.
+    for owner in ("," + hers, "", "," + hers):
+        run_command(a, f"summon item {x} {y} {z + 6} {{{stone}{owner}}}")
+    a.ticks(45)
+    settle(a, b)
+    assert counts() == [1, 2], counts()
+    go(b, (x, y, z + 6))
+    assert counts() == [2] and server_menu(b)[36] == plain("kStone")
+
+    # Bob has no room for what he is given: it lies at his feet, for him - Alice, who comes for her two stones, leaves it.
+    look(b, 0.0, DOWN)
+    run_command(a, "give Bob glowstone 2240")       # (the thirty-five slots that are left)
+    run_command(a, "give Bob dirt 3")
+    settle(a, b, ticks=8)
+    assert [e.data[D_ITEM][1] for e in items_of(a, "kDirt")] == [plain("kDirt", 3)], "he had room for it"
+    path = run_command(a, "data get entity @e[type=item,nbt={Item:{id:\"minecraft:dirt\"}},limit=1] Owner")["said"]
+    assert shown(path[0]["with"][-1]) == "[I; %d, %d, %d, %d]" % ints("Bob"), path
+    go(a, (x, y, z + 6))
+    assert counts() == [] and server_menu(a)[36] == plain("kStone", 3)
+    assert len(items_of(a, "kDirt")) == 1 and plain("kDirt", 3) not in server_menu(a)
+    run_command(a, "clear Bob glowstone 64")
+    settle(a, b, ticks=6)
+    assert not items_of(a, "kDirt") and plain("kDirt", 3) in server_menu(b)
+
+
 @test()
 def named_items(srv: Server):
     """Text and NBT components travel with the stack: into a hand, onto the ground, back."""
@@ -5810,13 +5859,15 @@ def buckets(srv: Server):
     water, lava = mc.BLOCK["kWater"], mc.BLOCK["kLava"]
     feet, DOWN_AT_FEET = (8, -60, 8), (0.0, 90.0)
     BLOCKS, PLAYERS = 4, 7              # SoundSource
+    SPLASH, splashes = mc.SOUND["kEntityPlayerSplash"], []
     for slot, item in enumerate(("kWaterBucket", "kBucket", "kLavaBucket")):
         give(a, 36 + slot, I[item])
         a.slots[36 + slot] = plain(item)        # (a client knows what it put there)
     settle(a, b)
 
     def used(slot: int, seq: int, looks: tuple, hand: int = 0, ticks: int = 3) -> tuple:
-        """Alice uses what is in that hotbar slot: the blocks that changed, what Bob heard, whether he saw her arm."""
+        """Alice uses what is in that hotbar slot: the blocks that changed, what Bob heard - but for her splash, where water has
+        come to be about her (Entity.doWaterSplashEffect, in her next tick: `splashes`) -, whether he saw her arm."""
         mark = len(b.entity_log)
         b.sounds.clear()
         hold(a, slot)
@@ -5824,13 +5875,16 @@ def buckets(srv: Server):
         changed = collect(a, ticks=ticks)
         settle(b)
         swung = [what for name, e, what in b.entity_log[mark:] if name == "swing_animation" and e == ida]
-        return changed, [(s[0], s[1], s[2]) for s in b.sounds], len(swung)
+        heard = [(s[0], s[1], s[2]) for s in b.sounds]
+        splashes[:] = [h for h in heard if h[0] == SPLASH]
+        return changed, [h for h in heard if h[0] != SPLASH], len(swung)
 
     # Water, looking at her feet: it is met by the ground, and goes on top of it - where she stands.
     assert used(0, 1, DOWN_AT_FEET) == ({feet: water}, [(mc.SOUND["kItemBucketEmpty"], BLOCKS, (8.5, -59.5, 8.5))], 1)
+    assert splashes == [(SPLASH, PLAYERS, (8.5, -60.0, 8.5))], splashes
     assert a.slots[36] == plain("kWaterBucket")                      # still full
     # ...and once more into the source: nothing changes, and it sounds all the same.
-    assert used(0, 2, DOWN_AT_FEET) == ({}, [(mc.SOUND["kItemBucketEmpty"], BLOCKS, (8.5, -59.5, 8.5))], 1)
+    assert used(0, 2, DOWN_AT_FEET) == ({}, [(mc.SOUND["kItemBucketEmpty"], BLOCKS, (8.5, -59.5, 8.5))], 1) and splashes == []
     # The empty bucket: its look is stopped by the source. The water is gone; a full bucket is in the inventory already.
     assert used(1, 3, DOWN_AT_FEET) == ({feet: AIR}, [(mc.SOUND["kItemBucketFill"], PLAYERS, (8.5, -60.0, 8.5))], 1)
     assert a.slots[36:39] == [plain("kWaterBucket"), plain("kBucket"), plain("kLavaBucket")]
@@ -8765,6 +8819,33 @@ def command_teleport_give_summon(srv: Server):
 
 
 @test()
+def a_uuid_is_in_a_level_once(srv: Server):
+    """An entity that a tag gives a UUID has that one (Entity.load: "input.read("UUID", UUIDUtil.CODEC)"), and is not added
+    where somebody in the level has it already (PersistentEntitySectionManager.addEntityUuid) - a mob or a player -, which
+    /summon says. A command finds an entity by it. When that one is gone the UUID is anybody's again."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    ONE = "00000001-0000-0002-0000-000300000004"
+    taken = [failure(tr("commands.summon.failed.uuid"))]
+    pig = f"summon pig {x + 3} {y} {z + 3} {{{NO_SPEED},UUID:%s}}"
+    cow = _mob(a, "kCow", f"summon cow {x + 3} {y} {z} {{{NO_SPEED},UUID:[I;1,2,3,4]}}")
+    assert cow.uuid == ONE.replace("-", "") and _entity_tag(a, ONE, "Health") == "10.0f"
+    for whose in ((1, 2, 3, 4), struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))):
+        assert run_command(a, pig % ("[I;%d,%d,%d,%d]" % whose))["said"] == taken and not of_type(a, "kPig"), whose
+    # What is no UUID gives none: it has one of its own.
+    other = _mob(a, "kPig", pig % "[I;1,2,3]")
+    assert other.uuid != cow.uuid and int(other.uuid[12], 16) == 4, other.uuid      # (one that is drawn: version 4)
+    # Dying, the cow is there still; gone, it is not.
+    assert run_command(a, f"kill {ONE}")["said"][0]["translate"] == "commands.kill.success.single"
+    step_game(a, 10)
+    assert run_command(a, pig % "[I;1,2,3,4]")["said"] == taken
+    step_game(a, 11)
+    assert not of_type(a, "kCow")
+    assert run_command(a, f"data get entity {ONE}")["said"] == [failure(tr("argument.entity.notfound.entity"))]
+    assert _mob(a, "kPig", pig % "[I;1,2,3,4]").uuid == cow.uuid
+
+
+@test()
 def a_teleport_is_no_way_through_what_lies_between(srv: Server):
     """The blocks on a player's way do to it what they do (Entity.applyEffectsFromBlocks, over the moves of its tick), and a
     teleport is no way: Entity.teleportSetPosition ends with clearMovementThisTick(). A survivor who takes a step and is sent
@@ -10999,7 +11080,8 @@ def what_flies(srv: Server):
     """A projectile out of a tag: an arrow falls, stays in what it hits - shown as in the ground - and falls out when
     that is gone; a snowball is shown as the item it is, breaks where it hits (entity event 3) and is gone; a pearl
     nobody threw just goes. An arrow hits what is in its way as hard as it is fast, and is gone; what it cannot hurt
-    sends it back. What `/data get` shows of each is what it would save."""
+    sends it back. A spectral one makes what it hits glow for as long as its tag says. What `/data get` shows of each is
+    what it would save."""
     a = wet_start(srv)      # an operator, creative, in a game that stands still
     BOOL, BYTE, STACK = mc.SERIALIZER["kBoolean"], mc.SERIALIZER["kByte"], mc.SERIALIZER["kItemStack"]
     IN_GROUND, FLAGS, ITEM = mc.ARROW_DATA["kInGround"], mc.ARROW_DATA["kIdFlags"], mc.THROWN_DATA["kItemStack"]
@@ -11111,6 +11193,20 @@ def what_flies(srv: Server):
     assert arrow not in a.entities and a.damage_events[-1][:2] == (hen, mc.DAMAGE_TYPE["minecraft:arrow"]), a.damage_events[-1]
     assert number("data get entity @e[type=chicken,limit=1] Health") == "1.0"
     said("kill @e[type=chicken]")
+
+    # ---- a spectral arrow: "new MobEffectInstance(MobEffects.GLOWING, this.duration, 0)", of `Duration` - gone with the
+    # seventh of the cow's ticks from the hit.
+    said("summon cow ~5 ~ ~9 {" + NO_SPEED + "}")
+    said("summon spectral_arrow ~3 ~0.5 ~9 {Motion:[1.5d,0.0d,0.0d],Duration:7}")
+    assert number("data get entity @e[type=spectral_arrow,limit=1] Duration") == "7"
+    (cow,) = seen("kCow")
+    glows = lambda: bool(a.entities[cow].data.get(D_FLAGS, (BYTE, 0))[1] & 0x40)
+    step_game(a, 2)
+    assert not seen("kSpectralArrow") and glows()
+    for ticks, glowing in ((6, True), (1, False)):
+        step_game(a, ticks)
+        settle(a, ticks=2)
+        assert glows() == glowing, ticks
 
     # ---- what an arrow cannot hurt sends it back, a tenth as fast: a primed TNT.
     said("kill @e[type=pig]")
@@ -11491,6 +11587,150 @@ def a_bow_shoots(srv: Server):
     # a tick: the damage is the ceiling of twice its speed - and up to four more for a critical one.)
     assert a.damage_events[hits:][0][:3] == (ida, mc.DAMAGE_TYPE["minecraft:arrow"], idb) and 9.0 <= a.health <= 14.0, (a.damage_events[hits:], a.health)
     assert a.own_data[ARROWS] == (INT, 1) and b.entities[ida].data[ARROWS] == (INT, 1)
+
+
+@test()
+def whose_a_shot_is(srv: Server):
+    """Projectile.getOwner is an EntityReference: whoever has the UUID that its tag says, a mob as well as a player - and one
+    that comes after the arrow, as when its chunk is the later to load, is found then. The hit is that one's: the damage says
+    so, and what was hurt remembers it for a hundred of its ticks (last_hurt_by_mob). While nobody has the UUID the arrow is
+    its own, and keeps the UUID though it bounces. What a mob hit a moment ago is put down to it, whatever it dies of
+    (LivingEntity.getKillCredit). And an arrow goes by its stack's name (AbstractArrow: applyComponentsFromItemStack)."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    ARROW, HOG, ONE = mc.DAMAGE_TYPE["minecraft:arrow"], "@e[tag=p,limit=1]", "@e[type=arrow,limit=1]"
+    pig = _mob(a, "kPig", f'summon pig {x + 5} {y} {z} {{Tags:["p"],Health:100f,attributes:[{{id:"minecraft:max_health",base:100d}},'
+                          f'{{id:"minecraft:knockback_resistance",base:1d}},{NO_SPEED_ATTRIBUTE}]}}')
+
+    def arrow(owner: str = "1,2,3,4", lane: float = 0.0, motion: float = 1.5):
+        """One that is two blocks from what stands five east, and there with its second tick (what_flies)."""
+        return _mob(a, "kArrow", f"summon arrow {x + 3} {y + 0.5} {z + lane} {{Owner:[I;{owner}],LeftOwner:1b,NoGravity:1b,"
+                                 f"Motion:[{motion}d,0.0d,0.0d]}}")
+
+    def forgotten() -> bool:
+        return run_command(a, f"data get entity {HOG} last_hurt_by_mob")["said"] == [
+            failure(tr("arguments.nbtpath.nothing_found", "last_hurt_by_mob"))]
+
+    # ---- nobody has the UUID: the arrow is its own, as one that nobody shot.
+    shot = arrow()
+    step_game(a, 2)
+    assert a.damage_events[-1] == (pig.id, ARROW, shot.id, shot.id, None), a.damage_events
+    assert shot.object_data == 0 and forgotten()
+    step_game(a, 20)            # (the pig may be hurt again)
+
+    # ---- somebody who has it comes when the arrow is in the air.
+    shot = arrow()
+    skeleton = _mob(a, "kSkeleton", f'summon skeleton {x} {y} {z + 6} {{UUID:[I;1,2,3,4],NoAI:1b,Tags:["s"]}}')
+    hits = len(a.damage_events)
+    step_game(a, 2)
+    assert a.damage_events[hits:] == [(pig.id, ARROW, skeleton.id, shot.id, None)], (a.damage_events[hits:], skeleton.id, shot.id)
+    assert _entity_tag(a, HOG, "last_hurt_by_mob") == "[I; 1, 2, 3, 4]"
+    # ...for a hundred of its ticks: baseTick has "tickCount - lastHurtByMobTimestamp > 100".
+    assert _entity_tag(a, HOG, "ticks_since_last_hurt_by_mob") == "0"
+    step_game(a, 100)
+    assert _entity_tag(a, HOG, "ticks_since_last_hurt_by_mob") == "100"
+    step_game(a, 1)
+    assert forgotten()
+    # Whose it is, whoever comes to see it is told.
+    assert arrow(lane=-3.0, motion=0.0).object_data == skeleton.id
+    run_command(a, "kill @e[type=arrow]")
+
+    # ---- what cannot be hurt it bounces off (Projectile.deflect, with "this.owner"), and is still whose it was.
+    _mob(a, "kPig", f"summon pig {x + 5} {y} {z + 3} {{Invulnerable:1b,{NO_SPEED}}}")
+    arrow("5,6,7,8", lane=3.0)
+    step_game(a, 3)
+    assert _entity_tag(a, ONE, "Motion[0]").startswith("-"), "it flies on"
+    assert _entity_tag(a, ONE, "Owner") == "[I; 5, 6, 7, 8]"
+    run_command(a, "kill @e[type=arrow]")
+
+    # ---- a skeleton hits Alice, and lava ends her: "tried to swim in lava to escape Skeleton".
+    change_mode(a, "gamemode survival")
+    alice = player_name("Alice")
+    run_command(a, "damage @s 1 minecraft:mob_attack by @e[tag=s,limit=1]")
+    run_command(a, "damage @s 100 minecraft:lava")
+    bones = entity_name(skeleton, "entity.minecraft.skeleton", "minecraft:skeleton")
+    assert a.death_message == tr("death.attack.lava.player", alice, bones), a.death_message
+    come_back(a)
+    a.send("player_loaded")
+    settle(a)
+
+    # ---- a dispenser with an arrow that has a name, and Alice two blocks before it with two points left: she is shown the
+    # name, and it is what she dies of. (It is there with the fourth tick, and flies 1.1 a tick - DispenserBlock, ArrowItem.)
+    run_command(a, "tp @s 19.5 -60 12.5")
+    run_command(a, "damage @s 18 minecraft:generic")
+    assert a.health == 2.0
+    setblock(a, (16, -60, 12), 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:arrow",count:1,components:{custom_name:"Sting"}}]}')
+    setblock(a, (16, -60, 13), "redstone_block")
+    step_game(a, 4)
+    settle(a)
+    (shot,) = of_type(a, "kArrow").values()
+    assert shot.data[mc.DATA["kCustomName"]] == (mc.SERIALIZER["kOptionalComponent"], "Sting"), shot.data
+    assert a.death_message is None
+    step_game(a, 4)
+    assert a.death_message and a.death_message["translate"] == "death.attack.arrow", a.death_message
+    assert [shown(who) for who in a.death_message["with"]] == ["Alice", "Sting"], a.death_message
+
+
+@test(chunk_unload_seconds=1)
+def a_shot_comes_back_with_its_chunk(srv: Server):
+    """A skeleton shoots, and before its arrow has gone a step nobody is near: both leave the world with their chunk. When
+    that is back the arrow flies on, and its hit is the skeleton's - found by the UUID in the arrow's record, whoever of the
+    two was read first (EntityReference). A zombie that the skeleton had hurt goes for it as it comes back
+    (`last_hurt_by_mob`). And of a UUID there is one in the level: a pig that another one is by then - where Bob is, far
+    away - does not come back with the chunk ("UUID of added entity already exists")."""
+    a, b = monster_start(srv), srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    x, y, z = SPAWN
+    far = 1000.5
+    run_command(a, f"tp Bob {far} {y} {z + 4}")
+    run_command(b, "list")                      # (his client takes the teleport)
+    b.sync_chunks(2, (62, 0))
+
+    # An arrow that has just been shot, from two and a half blocks: what is drawn for its aim - 6 * 0.0172275 of its way at
+    # the most, a quarter of a block at Alice - does not take it past her (three tenths to either side).
+    change_mode(a, "gamemode survival")
+    _mob(a, "kSkeleton", f'summon skeleton {x + 2.5} {y} {z} {{{NO_SPEED},equipment:{{mainhand:{{id:"minecraft:bow"}}}},{_hurt_by("Alice")}}}')
+    # The skeleton hits a zombie, too - one that goes nowhere, and has had a tick: what is hit before its first lets it be,
+    # for its HurtByTargetGoal begins at that very number. When it is back, nothing but its tag knows by whom.
+    _mob(a, "kZombie", f'summon zombie {x - 4} {y} {z + 4} {{OnGround:1b,Tags:["z"],attributes:[{NO_SPEED_ATTRIBUTE},'
+                       '{id:"minecraft:knockback_resistance",base:1d}]}')
+    step_game(a, 1)
+    hit = run_command(a, "damage @e[tag=z,limit=1] 1 minecraft:mob_attack by @e[type=skeleton,limit=1]")["said"]
+    assert hit[0]["translate"] == "commands.damage.success", hit
+    for _ in range(40):
+        step_game(a, 1)
+        if of_type(a, "kArrow"):
+            break
+    assert len(of_type(a, "kArrow")) == 1 and a.health == 20.0, a.health
+    _mob(a, "kPig", f'summon pig {x + 4} {y} {z - 4} {{UUID:[I;5,6,7,8],NoAI:1b,Tags:["home"]}}')
+
+    # Away, until the chunk has left: the other pig is refused for as long as this one is in the world.
+    run_command(a, f"tp @s {far} {y} {z}")
+    a.sync_chunks(2, (62, 0))
+    twin = f'summon pig {far + 3} {y} {z} {{UUID:[I;5,6,7,8],NoAI:1b,Tags:["far"]}}'
+    for _ in range(1000):
+        said = run_command(a, twin)["said"]
+        if said != [failure(tr("commands.summon.failed.uuid"))]:
+            break
+    assert said[0]["translate"] == "commands.summon.success", said
+
+    # Back: they stand and fly where they did - in a game that stands still.
+    run_command(a, f"tp @s {x} {y} {z}")
+    a.sync_chunks(2, (0, 0))
+    until(a, lambda _: all(of_type(a, kind) for kind in ("kSkeleton", "kArrow", "kZombie")), ticks=1000)
+    (skeleton,), (arrow,), (zombie,) = (of_type(a, kind).values() for kind in ("kSkeleton", "kArrow", "kZombie"))
+    assert not of_type(a, "kPig") and "is here already" in srv.read_log()
+    assert _entity_tag(a, "00000005-0000-0006-0000-000700000008", "Tags") == '["far"]'
+    a.debug_values.clear()
+    hits = len(a.damage_events)
+    step_game(a, 2)
+    assert a.damage_events[hits:] == [(a.entity_id, mc.DAMAGE_TYPE["minecraft:arrow"], skeleton.id, arrow.id, None)], (
+        a.damage_events[hits:], skeleton.id, arrow.id)
+    path = a.debug_values.get((zombie.id, mc.DEBUG_SUBSCRIPTION["kEntityPaths"]))
+    assert path and path["target"] == (math.floor(x + 2.5), -60, math.floor(z)), path
 
 
 @test()
@@ -15184,7 +15424,9 @@ def the_world_is_kept():
                     '{id:"test:more",amount:0.5d,operation:"add_multiplied_base"}]}]}')
         srv.console("summon cow 22.5 -60 20.5")
         # ...and one with effects: slow for ever, and hard to hurt without showing it.
-        srv.console('summon sheep 24.5 -60 20.5 {Tags:["dazed"],NoAI:1b,Glowing:1b}')
+        # (Somebody is remembered to have hurt it: nobody who is here, and for long.)
+        srv.console('summon sheep 24.5 -60 20.5 {Tags:["dazed"],NoAI:1b,Glowing:1b,last_hurt_by_player:[I;9,9,9,9],'
+                    "last_hurt_by_player_memory_time:900000}")
         srv.console("effect give @e[tag=dazed] minecraft:slowness infinite 2")
         srv.console("effect give @e[tag=dazed] minecraft:resistance infinite 1 true")
         srv.console("effect give @e[tag=dazed] minecraft:glowing 1")
@@ -15195,6 +15437,9 @@ def the_world_is_kept():
         srv.console("summon arrow 32.5 -59.95 32.5 {inGround:1b,pickup:1b,damage:3.5d,crit:1b,life:50s,Owner:[I;1,2,3,4],"
                     "LeftOwner:1b,Fire:300s}")
         srv.console("summon snowball 34.5 -58 34.5 {NoGravity:1b,Owner:[I;5,6,7,8]}")
+        srv.console("summon spectral_arrow 36.5 -58 36.5 {NoGravity:1b,Duration:77}")
+        # ...and an item that is for somebody.
+        srv.console('summon item 62.5 -60 44.5 {Item:{id:"minecraft:dirt",count:2},Tags:["theirs"],Owner:[I;7,7,7,7]}')
         settle(a, ticks=3)
         srv.console("data get entity @e[type=cow,limit=1] attributes")
         cows = re.search(r"Cow has the following entity data: (.*)", srv.wait_log("Cow has the following entity data")).group(1)
@@ -15308,6 +15553,10 @@ def the_world_is_kept():
         srv.wait_log("value of modifier minecraft:effect.slowness on attribute Speed for entity Sheep is -0.4500")
         srv.console("data get entity @e[tag=dazed,limit=1] Glowing")
         srv.wait_log("Sheep has the following entity data: 1b")
+        srv.console("data get entity @e[tag=dazed,limit=1] last_hurt_by_player")
+        srv.wait_log("Sheep has the following entity data: [I; 9, 9, 9, 9]")
+        srv.console("data get entity @e[tag=dazed,limit=1] last_hurt_by_player_memory_time")
+        srv.wait_log("Sheep has the following entity data: 89")
         # The orb is what it was, and no younger.
         srv.console("data get entity @e[type=experience_orb,limit=1]")
         orb = re.search(r"Experience Orb has the following entity data: (.*)", srv.wait_log("Experience Orb has the following entity data")).group(1)
@@ -15324,6 +15573,10 @@ def the_world_is_kept():
         ball = re.search(r"Snowball has the following entity data: (.*)", srv.wait_log("Snowball has the following entity data")).group(1)
         assert all(part in ball for part in ("NoGravity: 1b", "Owner: [I; 5, 6, 7, 8]", 'Item: {count: 1, id: "minecraft:snowball"}',
                                              "Pos: [34.5d, -58.0d, 34.5d]")), ball
+        srv.console("data get entity @e[type=spectral_arrow,limit=1] Duration")
+        srv.wait_log("has the following entity data: 77")
+        srv.console("data get entity @e[tag=theirs,limit=1] Owner")
+        srv.wait_log("has the following entity data: [I; 7, 7, 7, 7]")
         # Alice is back where she stood, with what she had; Bob too, and he had nothing.
         a = srv.client()
         ja = join(a, "Alice", view=3)
@@ -23470,7 +23723,7 @@ def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
         assert a.damage_events[hits:] == [(alice, mc.DAMAGE_TYPE["minecraft:mob_attack"], zombie.id, zombie.id, None)]
         told = (-0.4 * friction * 0.91, (0.3608 - 0.08) * 0.98, 0.0)
         assert all(abs(v - w) < 1e-4 for v, w in zip(a.own_velocity, told)), (ground, a.own_velocity, told)
-        settle(b)
+        collect(b)
         assert b.entities[alice].velocity == a.own_velocity, (b.entities[alice].velocity, a.own_velocity)
         run_command(a, "kill @e[type=zombie]")
         step_game(a, 22)
@@ -23479,8 +23732,10 @@ def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
     # A draught of harming: six points, dealt by herself, from where she stands - and what hits from no side at all throws any
     # way there is (LivingEntity.knockback draws one), as hard as the zombie did.
     run_command(a, "fill 0 -61 0 15 -61 15 stone")
+    run_command(a, "clear @s")      # (what the zombies left she has picked up)
     run_command(a, 'give @s potion[potion_contents={potion:"minecraft:harming"}]')
     hold(a, 0)
+    collect(b)
     settle(a, b, ticks=30)      # (nothing is left of the last blow: 0.8918 of it a tick on the ice it was dealt on)
     a.own_velocity, had = None, a.health
     use(a, 1, 0.0, 0.0)
@@ -24263,10 +24518,12 @@ def what_hatches_from_an_egg_is_heard(srv: Server):
         collect(a)
         return a.ambient_sounds + a.sounds
 
-    (heard,) = hatched("kZombieSpawnEgg")
-    sound, source, at, volume, pitch = heard
-    assert sound == mc.SOUND["kEntityZombieAmbient"] and source == 5 and volume == 1.0 and 0.8 <= pitch <= 1.2, heard
-    assert at == (ground[0] + 0.5, ground[1] + 1.0, ground[2] + 0.5), heard
+    for data in (None, {"IsBaby": mc.Byte(0)}):     # (one in twenty of a plain egg is a baby: Zombie.finalizeSpawn)
+        (heard,) = hatched("kZombieSpawnEgg", data)
+        sound, source, at, volume, pitch = heard
+        assert sound == mc.SOUND["kEntityZombieAmbient"] and source == 5 and volume == 1.0, heard
+        assert 0.8 <= pitch <= 1.2 or (data is None and 1.3 <= pitch <= 1.7), (data, heard)
+        assert at == (ground[0] + 0.5, ground[1] + 1.0, ground[2] + 0.5), heard
     (heard,) = hatched("kZombieSpawnEgg", {"IsBaby": mc.Byte(1)})
     assert heard[0] == mc.SOUND["kEntityZombieAmbient"] and 1.3 <= heard[4] <= 1.7, heard
     assert hatched("kZombieSpawnEgg", {"Silent": mc.Byte(1)}) == []

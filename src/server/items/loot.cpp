@@ -920,8 +920,9 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
 u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool player_killed, u32 table) {
     namespace dmg = gen::damage;
     const u32 np = static_cast<u32>(players_.size());
-    const entity::Vitals& vitals = vitals_of(row);
-    const u32 killer_player = vitals.by_player ? ents_.resolve(vitals.by_player) : kNone;
+    // "getLastHurtByPlayer()": in whichever dimension that one is by now (Level.getPlayerInAnyDimension).
+    entity::Ref& by = vitals_of(row).by_player;
+    const bool killer_player = by.some && (referred(by) < np || others_.who(by.id) != nullptr);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
     const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
@@ -953,7 +954,7 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
                       [](void* user, u32 bound) { return static_cast<Asked*>(user)->game->random_int(bound); }};
     ctx.who[0] = fill(0, row), ctx.who[1] = fill(1, killer), ctx.who[2] = fill(2, direct);
     ctx.damage_tags = dmg::kTypes[source.type].tags;
-    ctx.by_player = player_killed && killer_player != kNone;  // LootContextParams.LAST_DAMAGE_PLAYER
+    ctx.by_player = player_killed && killer_player;  // LootContextParams.LAST_DAMAGE_PLAYER
     loot::Drop drops[loot::kMaxDrops];
     const u32 n = table == kNone ? loot::entity_loot(ctx, drops) : loot::table_loot(ctx, table, drops);
     u32 made = 0;

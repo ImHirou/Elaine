@@ -506,6 +506,7 @@ if(MC_TESTS)
       tests/unit/goat_test.cpp
       tests/unit/light_test.cpp
       tests/unit/entity_test.cpp
+      tests/unit/identity_test.cpp
       tests/unit/attributes_test.cpp
       tests/unit/damage_test.cpp
       tests/unit/item_test.cpp

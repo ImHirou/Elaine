@@ -506,32 +506,16 @@ u32 Game::shoot_bullet(u32 owner, u32 target, u32 avoid_axis) {
     // AABB.getCenter: "Mth.lerp(0.5, minX, maxX)"
     const double x = box.min[0] + 0.5 * (box.max[0] - box.min[0]), y = box.min[1] + 0.5 * (box.max[1] - box.min[1]),
                  z = box.min[2] + 0.5 * (box.max[2] - box.min[2]);
-    const entity::Handle whom = ents_.handle(target);
-    const Uuid whose = ents_.uuid[target];
+    const entity::Ref whom = refer_to(target);
     // Mth.createInsecureUUID
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
     const double still[3] = {0, 0, 0};
     const u32 slot = add_shot(entity_type::kShulkerBullet, uuid, x, y, z, still, 0.0f, 0.0f, ItemStack{}, owner);
     Shot& s = shots_[slot];
-    s.target = whom, s.target_uuid = whose, s.has_target = true;
+    s.target = whom;
     s.dir = static_cast<u8>(world::kUp);
-    bullet_selects(slot, avoid_axis, ents_.resolve(whom));
+    bullet_selects(slot, avoid_axis, referred(s.target));
     return slot;
-}
-
-// EntityReference.getEntity(finalTarget, level): whom it is after, if that one is here. One whose handle is of no
-// use - a bullet out of a file or a command, a player that came back - is looked for by its UUID among all there
-// is: once, for a bullet that finds nobody is after nobody from then on.
-u32 Game::bullet_target(u32 slot) {
-    Shot& s = shots_[slot];
-    if (!s.has_target) return kNone;
-    if (const u32 row = ents_.resolve(s.target); row != kNone) return row;
-    for (u32 row = 0, n = ents_.size(); row < n; ++row) {
-        if (!(ents_.uuid[row] == s.target_uuid)) continue;
-        s.target = ents_.handle(row);
-        return row;
-    }
-    return kNone;
 }
 
 // ShulkerBullet.selectNextMoveDirection(avoidAxis, target): towards the middle of its target's block, if that is
@@ -618,8 +602,10 @@ void Game::tick_bullet(u32 slot, u32 row) {
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
     const float yaw_o = ents_.yaw[row], pitch_o = ents_.pitch[row];
     if (UNLIKELY(phys::shot_base_tick(w, kBullet, m, movers_[slot].body) == phys::Fate::kGone)) return remove_shot(slot);
-    const u32 target = bullet_target(slot);
-    if (target == kNone) s.has_target = false;  // "if (finalTarget == null) this.finalTarget = null"
+    // "EntityReference.getEntity(finalTarget, level)": one that it does not find once is nobody's from then on - of a bullet
+    // out of a chunk too, whose target's chunk may yet come.
+    const u32 target = referred(s.target);
+    if (target == kNone) s.target = {};  // "if (finalTarget == null) this.finalTarget = null"
     if (target != kNone && alive(target) && !(target < np && players_[target].spectator())) {
         for (u32 a = 0; a < 3; ++a) {
             s.steer[a] = clamp_d(s.steer[a] * 1.025, -1.0, 1.0);
@@ -661,11 +647,12 @@ void Game::tick_bullet(u32 slot, u32 row) {
             source.type = dmg::kMobProjectile;
             source.direct = slot;
             const u32 by = shot_owner(slot);
-            source.cause = by == kNone ? entity::kNoEntity : ents_.slot[by];
+            const u32 giver = by == kNone ? slot : ents_.slot[by];                  // "MoreObjects.firstNonNull(owner, this)"
+            source.cause = by == kNone || !living(by) ? entity::kNoEntity : giver;  // ("owner instanceof LivingEntity")
             if (hurt(hit, source, 4.0f)) {
                 post_attack_effects(victim, source, nullptr);
                 if (const u32 now = ents_.resolve(victim); now != kNone && living(now))
-                    add_effect(now, {200, static_cast<u8>(gen::effect::kLevitation), 0}, by == kNone ? slot : source.cause);
+                    add_effect(now, {200, static_cast<u8>(gen::effect::kLevitation), 0}, giver);
             }
             if (is_shot(slot)) remove_shot(slot);  // onHit: destroy()
             return;
@@ -725,7 +712,7 @@ bool Game::hurt_bullet(u32 row) {
 // where it has a way), "Steps", "TXD", "TYD", "TZD".
 void Game::write_bullet_tag(u32 slot, nbt::Writer& w) const {
     const Shot& s = shots_[slot];
-    if (s.has_target) put_uuid(w, "Target", s.target_uuid);
+    if (s.target.some) put_uuid(w, "Target", s.target.id);
     if (s.dir != kNoBulletDir) w.put_byte("Dir", static_cast<i8>(s.dir));
     w.put_int("Steps", s.steps);
     w.put_double("TXD", s.steer[0]);
