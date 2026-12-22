@@ -74,7 +74,8 @@ PORTED = {
 #   entity    a LivingEntity, a Player    tracker a PositionTracker      walk      a WalkTarget
 #   damage    a DamageSource              entities  a List of entities   visible   NearestVisibleLivingEntities
 #   path      a Path (its navigation's: the memory says that there is one)
-VALUE_KINDS = ["flag", "number", "time", "entity", "tracker", "walk", "damage", "entities", "visible", "path"]
+#   pos       a BlockPos
+VALUE_KINDS = ["flag", "number", "time", "entity", "tracker", "walk", "damage", "entities", "visible", "path", "pos"]
 MEMORIES = {
     "walk_target": "walk",
     "look_target": "tracker",
@@ -97,12 +98,22 @@ MEMORIES = {
     "danger_detected_recently": "flag",
     "attack_target": "entity",
     "attack_cooling_down": "flag",
+    # ---- a hoglin's (HoglinSpecificSensor, HoglinAi)
+    "nearest_repellent": "pos",
+    "nearest_visible_adult_piglin": "entity",
+    "nearest_visible_adult_hoglins": "entities",
+    "visible_adult_piglin_count": "number",
+    "visible_adult_hoglin_count": "number",
+    "avoid_target": "entity",
+    "pacified": "flag",
 }
 # What MemoryModuleType says a memory's value is, by kind: the type of its field, and - of one that is saved - its codec.
 FIELD_TYPES = {
-    "flag": "Boolean", "number": "Integer", "time": "Long", "entity": ("LivingEntity", "Player", "AgeableMob", "Animal", "Mob"),
-    "tracker": "PositionTracker", "walk": "WalkTarget", "damage": "DamageSource", "entities": ("List<LivingEntity>", "List<Player>"),
-    "visible": "NearestVisibleLivingEntities", "path": "Path",
+    "flag": "Boolean", "number": "Integer", "time": "Long",
+    "entity": ("LivingEntity", "Player", "AgeableMob", "Animal", "Mob", "AbstractPiglin"),
+    "tracker": "PositionTracker", "walk": "WalkTarget", "damage": "DamageSource",
+    "entities": ("List<LivingEntity>", "List<Player>", "List<Hoglin>"),
+    "visible": "NearestVisibleLivingEntities", "path": "Path", "pos": "BlockPos",
 }
 CODECS = {"flag": "Codec.BOOL", "number": "Codec.INT", "time": "Codec.LONG"}
 
@@ -125,6 +136,9 @@ SENSORS = {
                       "requires": ["nearest_visible_adult", "nearest_visible_living_entities"]},
     # "new MobSensor(5, Armadillo::isScaredBy, Armadillo::canStayRolledUp, DANGER_DETECTED_RECENTLY, 80)" - SensorType's.
     "ARMADILLO_SCARE_DETECTED": {"class": "MobSensor", "rate": 5, "digest": "9c97cde3266b", "requires": ["nearest_living_entities"]},
+    "HOGLIN_SPECIFIC_SENSOR": {"class": "HoglinSpecificSensor", "rate": 20, "digest": "2beee5622b44",    # (server/mobs/mob_hoglins.cpp)
+                               "requires": ["nearest_visible_living_entities", "nearest_repellent", "nearest_visible_adult_piglin",
+                                            "nearest_visible_adult_hoglins", "visible_adult_piglin_count", "visible_adult_hoglin_count"]},
 }
 
 # ---- a kind of behaviour: its class - or, of one that a static method makes (BehaviorBuilder.create), the class
@@ -135,9 +149,11 @@ SENSORS = {
 #             "oneshot"    BehaviorBuilder.create: memory conditions, then a trigger - started and stopped in one tick
 #             "nothing"    DoNothing              "gate"  GateBehavior, RunOne: rows with children
 #   requires  entryCondition, or the memories of a one-shot's group(...), in the order they are asked in.
-#             "memory": the row's own memory (CountDownCooldownTicks: present)
+#             "memory": the row's own memory (CountDownCooldownTicks: present) - and in a list, OWN is the one
+#             the row was made with (a memory type that is an argument of the method that makes the behaviour)
 #   duration  (min, max) as its constructor hands them to Behavior's; "args": they are the row's (`duration`)
 #   no_timeout  it overrides timedOut: never
+OWN = "<the row's memory>"
 BEHAVIORS = {
     # ---- what moves and turns it (behaviors_core.cpp)
     "Swim": {"shape": "behavior", "requires": [], "duration": (60, 60), "digest": {"Swim": "4ede7e56cb1a"}},
@@ -195,12 +211,20 @@ BEHAVIORS = {
     # ("super(ImmutableMap.of())": Behavior's own sixty ticks - it goes on for none of them.)
     "CamelAi$RandomSitting": {"shape": "behavior", "requires": [], "duration": (60, 60),
                               "digest": {ENTITY + "animal.camel.CamelAi$RandomSitting": "cd0be8049a18"}},
+    # ---- what a memory drives it from, and what makes it forget (behaviors_away.cpp): a hoglin's, a piglin's
+    "BecomePassiveIfMemoryPresent": {"shape": "oneshot", "requires": [("attack_target", R), ("pacified", A), (OWN, P)],
+                                     "digest": {"BecomePassiveIfMemoryPresent": "1ac03801c8ed"}},
+    "SetWalkTargetAwayFrom": {"shape": "oneshot", "requires": [("walk_target", R), (OWN, P)],
+                              "digest": {"SetWalkTargetAwayFrom": "44c3e98cdf22"}},
+    "EraseMemoryIf": {"shape": "oneshot", "requires": [(OWN, P)], "digest": {"EraseMemoryIf": "aaf2c2c86d07"}},
 }
 
 # What BehaviorBuilder.triggerIf asks before a one-shot: a word of the port for the method it names.
 PREDICATES = {"": "kPreNone", "isAdult": "kPreAdult", "isBaby": "kPreBaby", "not refuseToMove": "kPreMayMove"}
 # Whom a StartAttacking takes (its TargetFinder): a word of the port for the method it names.
-FINDERS = {"Zoglin.findNearestValidAttackTarget": "kFinderZoglin"}
+FINDERS = {"Zoglin.findNearestValidAttackTarget": "kFinderZoglin", "HoglinAi.findNearestValidAttackTarget": "kFinderHoglin"}
+# What an EraseMemoryIf asks of its mob before it forgets (its Predicate): a word of the port for the method it names.
+FORGETS = {"HoglinAi.isBreeding": "kForgetHoglinBreeding", "HoglinAi.wantsToStopFleeing": "kForgetHoglinStopsFleeing"}
 
 
 def kind_id(cls: str) -> str:
@@ -219,12 +243,24 @@ def b(text: str, kind: str, **params) -> dict:
     return {"text": text, "kind": kind, **params}
 
 
+def of_method(method: str, row: dict) -> dict:
+    """A behaviour that a method of the brain's class makes ("createIdleMovementBehaviors()"): what the activity's line
+    has is the call, and the method returns `row` - each is held to its own."""
+    return {**row, "text": f"{method}()", "made_by": method, "made": row["text"]}
+
+
 def run_one(children: list, requires: tuple | list = ()) -> dict:
     """new RunOne([entryCondition,] [(behaviour, weight) ...])"""
     listed = ", ".join(f"Pair.of({c['text']}, Integer.valueOf({w}))" for c, w in children)
     need = ", ".join(f"MemoryModuleType.{m.upper()}, MemoryStatus.{STATUS[s]}" for m, s in requires)
     text = f"new RunOne(ImmutableMap.of({need}), ImmutableList.of({listed}))" if requires else f"new RunOne(ImmutableList.of({listed}))"
     return {"text": text, "kind": "RunOne", "requires": list(requires), "children": children, "shuffled": True, "run_one": True}
+
+
+# HoglinAi.createIdleMovementBehaviors
+HOGLIN_IDLE_MOVEMENT = run_one([(b("RandomStroll.stroll(0.4f)", "RandomStroll", f=[0.4]), 2),
+                                (b("SetWalkTargetFromLookTarget.create(0.4f, 3)", "SetWalkTargetFromLookTarget", f=[0.4], n=[3]), 2),
+                                (b("new DoNothing(30, 60)", "DoNothing", duration=(30, 60)), 1)])
 
 
 # ---- the brains: by the mob class that makes one (makeBrain: BRAIN_PROVIDER).
@@ -342,6 +378,54 @@ BRAINS = {
         "update": ["idle"],
         "constants": {"ADULT_FOLLOW_RANGE": "UniformInt.of(5, 16)"},
     },
+    "Hoglin": {
+        "class": ENTITY + "monster.hoglin.Hoglin",
+        "sensors": ["NEAREST_LIVING_ENTITIES", "NEAREST_PLAYERS", "NEAREST_ADULT", "HOGLIN_SPECIFIC_SENSOR"],
+        "ai": ENTITY + "monster.hoglin.HoglinAi", "ai_digest": "8fbe0ddcd942",
+        "activities": [
+            {"method": "initCoreActivity", "activity": "core", "first": 0, "rows": [
+                b("new LookAtTargetSink(45, 90)", "LookAtTargetSink", duration=(45, 90)),
+                b("new MoveToTargetSink()", "MoveToTargetSink"),
+            ]},
+            {"method": "initIdleActivity", "activity": "idle", "first": 10, "rows": [
+                b("BecomePassiveIfMemoryPresent.create(MemoryModuleType.NEAREST_REPELLENT, 200)", "BecomePassiveIfMemoryPresent",
+                  memory="nearest_repellent", n=[200]),
+                b("new AnimalMakeLove(EntityTypes.HOGLIN, 0.6f, 2)", "AnimalMakeLove", type="hoglin", f=[0.6], n=[2]),
+                b("SetWalkTargetAwayFrom.pos(MemoryModuleType.NEAREST_REPELLENT, 1, 8, 1)", "SetWalkTargetAwayFrom",
+                  memory="nearest_repellent", f=[1.0], n=[8, 1]),
+                b("StartAttacking.create(&HoglinAi.findNearestValidAttackTarget)", "StartAttacking",
+                  finder="HoglinAi.findNearestValidAttackTarget"),
+                b("BehaviorBuilder.triggerIf(&Hoglin.isAdult, SetWalkTargetAwayFrom.entity("
+                  "MemoryModuleType.NEAREST_VISIBLE_ADULT_PIGLIN, 0.4f, 8, 0))", "SetWalkTargetAwayFrom", pre="isAdult",
+                  memory="nearest_visible_adult_piglin", f=[0.4], n=[8, 0]),
+                b("SetEntityLookTargetSometimes.create(8.0f, UniformInt.of(30, 60))", "SetEntityLookTargetSometimes", f=[8.0], n=[30, 60]),
+                b("BabyFollowAdult.create(ADULT_FOLLOW_RANGE, 0.6f)", "BabyFollowAdult", f=[0.6], n=[5, 16]),
+                of_method("createIdleMovementBehaviors", HOGLIN_IDLE_MOVEMENT),
+            ]},
+            {"method": "initFightActivity", "activity": "fight", "first": 10, "memory": "attack_target", "rows": [
+                b("BecomePassiveIfMemoryPresent.create(MemoryModuleType.NEAREST_REPELLENT, 200)", "BecomePassiveIfMemoryPresent",
+                  memory="nearest_repellent", n=[200]),
+                b("new AnimalMakeLove(EntityTypes.HOGLIN, 0.6f, 2)", "AnimalMakeLove", type="hoglin", f=[0.6], n=[2]),
+                b("SetWalkTargetFromAttackTargetIfTargetOutOfReach.create(1)", "SetWalkTargetFromAttackTargetIfTargetOutOfReach", f=[1.0]),
+                b("BehaviorBuilder.triggerIf(&Hoglin.isAdult, MeleeAttack.create(40))", "MeleeAttack", pre="isAdult", n=[40]),
+                b("BehaviorBuilder.triggerIf(&AgeableMob.isBaby, MeleeAttack.create(15))", "MeleeAttack", pre="isBaby", n=[15]),
+                b("StopAttackingIfTargetInvalid.create()", "StopAttackingIfTargetInvalid"),
+                b("EraseMemoryIf.create(&HoglinAi.isBreeding, MemoryModuleType.ATTACK_TARGET)", "EraseMemoryIf",
+                  memory="attack_target", forgets="HoglinAi.isBreeding"),
+            ]},
+            {"method": "initRetreatActivity", "activity": "avoid", "first": 10, "memory": "avoid_target", "rows": [
+                b("SetWalkTargetAwayFrom.entity(MemoryModuleType.AVOID_TARGET, 1.3f, 15, 0)", "SetWalkTargetAwayFrom",
+                  memory="avoid_target", f=[1.3], n=[15, 0]),
+                of_method("createIdleMovementBehaviors", HOGLIN_IDLE_MOVEMENT),
+                b("SetEntityLookTargetSometimes.create(8.0f, UniformInt.of(30, 60))", "SetEntityLookTargetSometimes", f=[8.0], n=[30, 60]),
+                b("EraseMemoryIf.create(&HoglinAi.wantsToStopFleeing, MemoryModuleType.AVOID_TARGET)", "EraseMemoryIf",
+                  memory="avoid_target", forgets="HoglinAi.wantsToStopFleeing"),
+            ]},
+        ],
+        "update": ["fight", "avoid", "idle"],
+        # (ADULT_FOLLOW_RANGE: what a row above says of it; RETREAT_DURATION: Game::hoglin_avoids.)
+        "constants": {"ADULT_FOLLOW_RANGE": "UniformInt.of(5, 16)", "RETREAT_DURATION": "TimeUtil.rangeOfSeconds(5, 20)"},
+    },
 }
 
 
@@ -357,6 +441,14 @@ def bucket_of(name: str, capacity: int = 16) -> int:
     """Where a HashMap of that many buckets keeps a key of this hash: "(h ^ (h >>> 16)) & (n - 1)"."""
     h = java_hash(name)
     return (h ^ (h >> 16)) & (capacity - 1)
+
+
+def _needs(row: dict) -> list:
+    """The entry condition of a behaviour (or the memories of its group), with the row's own memory where it names one."""
+    need = row["requires"] if "requires" in row else BEHAVIORS[row["kind"]]["requires"]
+    if need == "memory":
+        return [(row["memory"], P)]
+    return [(row["memory"] if m == OWN else m, s) for m, s in need]
 
 
 def _activity_line(act: dict) -> str:
@@ -405,7 +497,7 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
         if kind["shape"] not in ("behavior", "oneshot", "nothing", "gate"):
             die(f"gen_brains.BEHAVIORS[{name}]: '{kind['shape']}' is no shape of a behaviour")
         for m, _ in kind.get("requires", []) if isinstance(kind.get("requires"), list) else []:
-            if m not in MEMORIES:
+            if m not in MEMORIES and m != OWN:
                 die(f"gen_brains.BEHAVIORS[{name}] asks for the memory {m}, which gen_brains.MEMORIES does not have")
     # SensorType: the field a sensor is entered by names its class. MemoryModuleType: what a memory's value is.
     sensor_types = fields_of(version, SENSING + "SensorType")
@@ -439,6 +531,10 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
             if methods.get(act["method"]) != [line]:
                 die(f"{where}: {brain['ai']}.{act['method']} reads\n         {methods.get(act['method'])}\n       the entry makes\n"
                     f"         {[line]}\n       read the method again, and enter its rows as it has them")
+            for row in (r[1] if act.get("pairs") else r for r in act["rows"]):
+                if "made_by" in row and methods.get(row["made_by"]) != [f"return {row['made']};"]:
+                    die(f"{where}: {brain['ai']}.{row['made_by']} reads\n         {methods.get(row['made_by'])}\n       the entry makes\n"
+                        f"         {[f'return {row["made"]};']}")
         update = f"setActiveActivityToFirstValid(ImmutableList.of({', '.join('Activity.' + a.upper() for a in brain['update'])}));"
         if not any(line.endswith(update) for line in methods.get("updateActivity", [])):
             die(f"{where}.update: {brain['ai']}.updateActivity reads {methods.get('updateActivity')}")
@@ -530,12 +626,7 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
 
         def required(entry: dict) -> list:
             """BehaviorControl.getRequiredMemories: its entry condition's - a gate's, with its children's."""
-            row = entry["row"]
-            kind = BEHAVIORS[row["kind"]]
-            need = row["requires"] if "requires" in row else kind["requires"]
-            if need == "memory":
-                need = [(row["memory"], P)]
-            out = [m for m, _ in need]
+            out = [m for m, _ in _needs(entry["row"])]
             if "children" in entry:
                 first, count = entry["children"]
                 for child in flat[first:first + count]:
@@ -556,10 +647,7 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
             if kind is None:
                 die(f"{where}: {row['kind']} is no kind of gen_brains.BEHAVIORS")
             shape = kind["shape"]
-            need = row["requires"] if "requires" in row else kind["requires"]
-            if need == "memory":
-                need = [(row["memory"], P)]
-            cond_first, cond_count = conditions_of(need)
+            cond_first, cond_count = conditions_of(_needs(row))
             duration = row.get("duration") if kind.get("duration") == "args" else kind.get("duration", (0, 0))
             if shape in ("behavior", "nothing") and (not duration or not 0 <= duration[0] <= duration[1] <= 0xFFFF):
                 die(f"{where}: {row['text']} runs for {duration} ticks")
@@ -576,6 +664,8 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
             n = list(row.get("n", [])) + [0] * (3 - len(row.get("n", [])))
             if "finder" in row:
                 n[0] = FINDERS[row["finder"]]
+            if "forgets" in row:
+                n[0] = FORGETS[row["forgets"]]
             etype = "kAnyType"
             if "type" in row:
                 if row["type"] not in entity_ids:
@@ -661,18 +751,21 @@ inline constexpr unsigned char kRowChild = 16;      // a gate's child: Brain.tic
 inline constexpr unsigned char kPreNone = 0, kPreAdult = 1, kPreBaby = 2;
 inline constexpr unsigned char kPreMayMove = 3;  // "Predicate.not(Camel::refuseToMove)"
 // Whom a StartAttacking takes (BehaviorRow::n[0]): its TargetFinder.
-""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FINDERS.values())) + """inline constexpr unsigned short kAnyType = 0xFFFF;
+""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FINDERS.values())) + """// What an EraseMemoryIf asks before it forgets (BehaviorRow::n[0]): its Predicate.
+""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FORGETS.values())) + """inline constexpr unsigned short kAnyType = 0xFFFF;
 // A behaviour of a brain, with what it was made with, by kind:
 //   f   Swim: the chance of a jump a tick. AnimalPanic, RandomStroll, SetWalkTargetFromLookTarget, BabyFollowAdult,
-//       AnimalMakeLove, SetWalkTargetFromAttackTargetIfTargetOutOfReach: the speed modifier. FollowTemptation: the speed
-//       modifier, and how near is near enough to a young one and to a grown one. SetEntityLookTargetSometimes: how far it
-//       looks. RandomLookAround: maxYaw, minPitch, maxPitch.
+//       AnimalMakeLove, SetWalkTargetFromAttackTargetIfTargetOutOfReach, SetWalkTargetAwayFrom: the speed modifier.
+//       FollowTemptation: the speed modifier, and how near is near enough to a young one and to a grown one.
+//       SetEntityLookTargetSometimes: how far it looks. RandomLookAround: maxYaw, minPitch, maxPitch.
 //   n   SetEntityLookTargetSometimes, RandomLookAround: the two bounds of its interval. BabyFollowAdult: the two
 //       bounds of the range it follows in. AnimalMakeLove, SetWalkTargetFromLookTarget: closeEnoughDistance.
 //       MeleeAttack: the ticks between two blows. StartAttacking: kFinder*. RandomSitting: the seconds it keeps a pose
-//       at the least.
+//       at the least. BecomePassiveIfMemoryPresent: the ticks it is passive for. SetWalkTargetAwayFrom: desiredDistance,
+//       and interruptCurrentWalk. EraseMemoryIf: kForget*.
 //   type    SetEntityLookTargetSometimes: the entity type it looks at (kAnyType: anybody). AnimalMakeLove: the partner's.
-//   memory  CountDownCooldownTicks: which it counts down.
+//   memory  CountDownCooldownTicks: which it counts down. BecomePassiveIfMemoryPresent: which makes it so.
+//       SetWalkTargetAwayFrom: what it walks away from - a place (kValuePos) or an entity. EraseMemoryIf: what it forgets.
 // `conditions`: kConditions[conditions .. + condition_count), its entry condition. `children`: of a gate, the rows
 // kBehaviorRows[the brain's first + children .. + child_count), each with its `weight` in the gate's ShufflingList.
 struct BehaviorRow {

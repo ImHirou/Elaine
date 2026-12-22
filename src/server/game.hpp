@@ -1060,9 +1060,19 @@ class Game {
     void write_armadillo_tag(u32 row, nbt::Writer& w, bool all) const;
     static u32 armadillo_state_named(std::string_view name);
     void armadillo_loaded(u32 row, bool has_scute_time, i32 scute_time);
-    // The zoglin, and HoglinBase (server/mobs/mob_hoglins.cpp).
+    // The zoglin and the hoglin, and HoglinBase (server/mobs/mob_hoglins.cpp).
     void zoglin_step(MobTick& t);
     void hoglin_throw(u32 row, u32 target);
+    bool hoglin_hurt_and_throw(MobTick& t, u32 target, bool baby);
+    void hoglin_step(MobTick& t);
+    bool hoglin_converting(u32 row) const;
+    bool hoglin_pacified(u32 row) const;
+    u32 hoglin_sound(u32 row, const ai::Mind& mind) const;
+    bool hoglin_attack(MobTick& t, u32 target);
+    void hoglin_hurt(u32 row, const entity::DamageSource& source);
+    void hoglin_age_changed(u32 row, bool baby);
+    void hoglin_loaded(u32 row, i32 time_in_overworld, bool cannot_be_hunted);
+    void write_hoglin_tag(u32 row, nbt::Writer& w, bool all) const;
     bool zoglin_attack(MobTick& t, u32 target);
     void zoglin_hurt(u32 row, const entity::DamageSource& source);
     void set_baby_zoglin(u32 row, bool baby);
@@ -1108,7 +1118,7 @@ class Game {
     const proto::gen::mobs::SoundSet* sound_set(u32 row) const;
     void loot_who(u32 row, loot::Who& who) const;
     u32 mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop* out);
-    u32 convert_mob(u32 row, u32 type, bool keep = false);
+    u32 convert_mob(u32 row, u32 type, bool keep = false, bool keep_pick_up = true);
     void shear_sheep(u32 row, const ItemStack& tool);
     void shear_mooshroom(u32 row, const ItemStack& tool);
     Used mob_interact(u32 pi, u32 row, u32 hand);
@@ -1830,6 +1840,9 @@ class Game {
         bool has_anger_end = false, has_anger_time = false, has_angry_at = false;
         i32 lifetime = 0;  // Endermite's `Lifetime` (readAdditionalSaveData: "getIntOr("Lifetime", 0)")
         RaiderTag raider;  // a vindicator's
+        // Hoglin's `TimeInOverworld` and `CannotBeHunted` (its IsImmuneToZombification is a bit of Cold::monster).
+        i32 time_in_overworld = 0;
+        bool cannot_be_hunted = false;
         bool has_love_cause = false, has_egg_time = false;
         Uuid love_cause{};
         std::vector<TagAttribute> attributes;  // `attributes`

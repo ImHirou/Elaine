@@ -328,3 +328,26 @@ TEST(Brain, AGateRunsOneOfItsChildren) {
     EXPECT_EQ(b.running >> 7 & 1, 0u);
     EXPECT_TRUE(h.log.empty());
 }
+
+// A memory that keeps a place, and one of an entity whose place is asked for also once it is gone (ai::Remembered):
+// whoever asks only who that is finds the handle where every memory of an entity has it.
+TEST(Brain, APlaceAndWhoWasWhereAreKept) {
+    Fixture f;
+    Host h;
+    ai::brain_init(f.brain(), f.def, 0, h);
+    ai::Brain& b = f.brain();
+    ai::set_pos(b, f.def, kWalk, {-3, -60, 12});
+    ASSERT_NE(ai::memory_of(b, f.def, kWalk), nullptr);
+    EXPECT_EQ(ai::memory_of(b, f.def, kWalk)->v.pos.x, -3);
+    EXPECT_EQ(ai::memory_of(b, f.def, kWalk)->v.pos.y, -60);
+    EXPECT_EQ(ai::memory_of(b, f.def, kWalk)->v.pos.z, 12);
+    EXPECT_EQ(ai::time_until_expiry(b, f.def, kWalk), ai::kNeverExpires);
+    ai::set_remembered(b, f.def, kLook, {77, {1.5, -60.0, 2.5}}, 100);
+    ASSERT_NE(ai::memory_of(b, f.def, kLook), nullptr);
+    EXPECT_EQ(ai::memory_of(b, f.def, kLook)->v.entity, 77u);
+    EXPECT_EQ(ai::memory_of(b, f.def, kLook)->v.who.at[2], 2.5);
+    EXPECT_EQ(ai::time_until_expiry(b, f.def, kLook), 100);
+    // (A brain that has no such memory keeps nothing.)
+    ai::set_remembered(b, f.def, kAbsent, {77, {}});
+    EXPECT_EQ(ai::memory_of(b, f.def, kAbsent), nullptr);
+}

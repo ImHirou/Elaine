@@ -42,6 +42,13 @@ TEST(Dimensions, OnlyTheOverworldHasWeather) {
     EXPECT_FALSE(can_have_weather(2));  // a sky's light and no ceiling: the end all the same
 }
 
+// EnvironmentAttributes.PIGLINS_ZOMBIFY ("gameplay/piglins_zombify"): everywhere, but where a type says no - the nether's does.
+TEST(Dimensions, OnlyTheNetherKeepsAHoglinAsItIs) {
+    EXPECT_TRUE(type_of(kDimensions[0]).piglins_zombify);
+    EXPECT_FALSE(type_of(kDimensions[1]).piglins_zombify);
+    EXPECT_TRUE(type_of(kDimensions[kEndDimension]).piglins_zombify);
+}
+
 // DimensionType.defaultClock: the overworld's clock is the overworld's game's, the end's the end's -
 // and the nether, which has none, owns none.
 TEST(Dimensions, AClockIsTheGamesWhoseDefaultItIs) {

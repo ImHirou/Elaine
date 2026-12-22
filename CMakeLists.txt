@@ -273,6 +273,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/brains.cpp
   src/server/mobs/behaviors_core.cpp
   src/server/mobs/behaviors_fight.cpp
+  src/server/mobs/behaviors_away.cpp
   src/server/mobs/mob_monsters.cpp
   src/server/mobs/mob_mites.cpp
   src/server/mobs/reinforcements.cpp

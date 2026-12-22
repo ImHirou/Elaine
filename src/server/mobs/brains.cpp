@@ -165,6 +165,8 @@ void Game::brain_tick(MobTick& t) {
         zoglin_step(t);
     else if (t.type.classes & mobs::kClassCamel)
         camel_step(t);
+    else if (t.type.classes & mobs::kClassHoglin)
+        hoglin_step(t);
 }
 
 // Mob.getTargetFromBrain: "getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null)" - a handle, 0 for none.
@@ -181,11 +183,12 @@ bool Game::brain_panicking(const ai::Mind& mind) const {
 }
 
 // getAmbientSound, of the classes that say by their brain: a zoglin that is after somebody is angry; an armadillo
-// that hides is not heard.
+// that hides is not heard; a hoglin's is that of what it is at (HoglinAi.getSoundForCurrentActivity).
 u32 Game::brain_ambient_sound(u32 row, const ai::Mind& mind, u32 sound) const {
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[mind.type]].classes;
     if (classes & mobs::kClassZoglin) return brain_target(mind) != 0 ? u32{gen::sound::kEntityZoglinAngry} : sound;
     if (classes & mobs::kClassArmadillo) return ents_.state(row) != 0 ? u32{mobs::kNoSound} : sound;
+    if (classes & mobs::kClassHoglin) return hoglin_sound(row, mind);
     return sound;
 }
 
@@ -333,6 +336,7 @@ void Behaviors::sense(T& t, u32 kind) {
         case mobs::kSensorFoodTemptations: return sense_tempting(t);
         case mobs::kSensorNearestAdult: return sense_adult(t);
         case mobs::kSensorArmadilloScareDetected: return sense_armadillo_scare(t);
+        case mobs::kSensorHoglinSpecificSensor: return sense_hoglins(t);
         default: return;
     }
 }
@@ -585,6 +589,10 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
                     line += m->v.hurt.by ? short_of_entity(m->v.hurt.by) : std::string{"DamageSource"};
                     break;
                 case mobs::kValuePath: line += "Path(length=" + std::to_string(m->v.number) + ")"; break;
+                case mobs::kValuePos:  // "obj.toString()": Vec3i.toString
+                    line += "BlockPos{x=" + std::to_string(m->v.pos.x) + ", y=" + std::to_string(m->v.pos.y) +
+                            ", z=" + std::to_string(m->v.pos.z) + "}";
+                    break;
                 default: {  // a list: "[" + its entities, joined by "," + "]"
                     line += "[";
                     const ai::EntityList& list = m->v.list;

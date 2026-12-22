@@ -164,10 +164,11 @@ inline constexpr u16 kSleeping = 16384;       // LivingEntity.SLEEPING_POS_ID is
 // after somebody (Enderman.DATA_CREEPY: its jaw is open) and one that was stared at (DATA_STARED_AT: a client that is
 // told both plays the stare); a blaze that is charged (Blaze.DATA_FLAGS_ID's bit 1: its client shows it burning); a
 // polar bear that stands up (PolarBear.DATA_STANDING_ID - an animal's, kept here all the same); an iron golem a player
-// built (IronGolem.DATA_FLAGS_ID's bit 1 - no monster's either).
+// built (IronGolem.DATA_FLAGS_ID's bit 1 - no monster's either); a hoglin that does not become a zoglin
+// (Hoglin.DATA_IMMUNE_TO_ZOMBIFICATION: an animal's too - the client of one that does shakes it by this and the place).
 inline constexpr u16 kAggressive = 1, kBabyZombie = 2, kBreaksDoors = 4, kPowered = 8, kIgnited = 16, kSwelling = 32,
                      kClimbing = 64, kConverting = 128, kSheared = 256, kCreepy = 512, kStaredAt = 1024, kCharged = 2048,
-                     kStanding = 4096, kPlayerCreated = 8192;
+                     kStanding = 4096, kPlayerCreated = 8192, kImmuneToZombification = 16384;
 }  // namespace cold
 // Cold::horse, as AbstractHorse.DATA_ID_FLAGS has it: tamed, bred by a player, grazing, on its hind legs, its mouth open.
 namespace horse {

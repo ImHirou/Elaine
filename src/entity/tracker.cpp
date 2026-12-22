@@ -320,6 +320,8 @@ u32 monster_data(u32 type, u16 monster) {
         if (monster & cold::kStanding) mask |= bit_of(ed::polar_bear::kStanding);
     } else if (classes & mobs::kClassIronGolem) {
         if (monster & cold::kPlayerCreated) mask |= bit_of(ed::iron_golem::kFlags);
+    } else if (classes & mobs::kClassHoglin) {
+        if (monster & cold::kImmuneToZombification) mask |= bit_of(ed::hoglin::kImmuneToZombification);
     }
     return mask;
 }
@@ -556,6 +558,9 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 if (mask & bit_of(ed::camel::kLastPoseChangeTick))
                     p = cb::put_entity_long(p, ed::camel::kLastPoseChangeTick, c->last_pose_tick);
             }
+            // A hoglin that is safe from becoming a zoglin: Hoglin.DATA_IMMUNE_TO_ZOMBIFICATION.
+            if ((mask & bit_of(ed::hoglin::kImmuneToZombification)) && s_.type[e] == entity_type::kHoglin)
+                p = cb::put_entity_bool(p, ed::hoglin::kImmuneToZombification, (c->monster & cold::kImmuneToZombification) != 0);
             return p;
         }
     }

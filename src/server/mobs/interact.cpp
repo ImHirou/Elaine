@@ -59,7 +59,12 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand) {
             if (const Used used = egg_on_mob(pi, row, hand); used != Used::kPass) return used;
         }
         if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
-        if (const Used used = mob_interact(pi, row, hand); used != Used::kPass) return used;
+        if (const Used used = mob_interact(pi, row, hand); used != Used::kPass) {
+            // Hoglin.mobInteract: "if (interactionSucceeded.consumesAction()) setPersistenceRequired()" - one that was fed stays.
+            if (used != Used::kFail && (row = ents_.by_slot(slot)) != kNone && ents_.type[row] == entity_type::kHoglin)
+                ents_.make_cold(row).bits |= entity::cold::kPersistent;
+            return used;
+        }
         if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
     }
     // "if (!itemStack.isEmpty() && entity instanceof LivingEntity) itemStack.interactLivingEntity(this, entity, hand)"
@@ -110,8 +115,8 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     if (ageable ? mob.offspring == mobs::kNoOffspring : !(mob.classes & (mobs::kClassZombie | mobs::kClassZoglin)))
         return Used::kPass;
     // Both end in EntityType.create: "if (!request.ignoreChecks() && !canSpawn(level)) return null" - in peace, no
-    // monster - before anything is drawn. (The getBreedOffspring of Cow, Sheep, Chicken, Pig, MushroomCow, Armadillo
-    // and Camel: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
+    // monster - before anything is drawn. (The getBreedOffspring of Cow, Sheep, Chicken, Pig, MushroomCow, Armadillo,
+    // Camel and Hoglin: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
     if (!can_spawn(ageable ? mob.offspring : type) || ents_.full()) return Used::kPass;
     u32 slot;
     if (ageable) {
