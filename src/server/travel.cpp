@@ -408,6 +408,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     p.open_ender = false;
     p.camera = Player::kNoCamera;
     p.respawn_waiting = false;
+    p.jump_waits = false;
     p.debug_told = 0;  // (the minds of this world: where it arrives it is told of that one's)
     t->session = std::move(c);
     return t;

@@ -14803,6 +14803,12 @@ def a_spectator_looks_through_a_pig(srv: Server):
     a.send_together(*[to_pig, to_bob] * 150)
     told = camera_packets(a)
     assert told[-1] == bob and 1 < len(told) <= 6 and set(told) <= {bob, ("at", there, looks)}, told
+    # One that waits is done before a command that comes behind it: that finds her with Bob, and the next sends her on from there.
+    mark = len(a.chat)
+    a.send_together(to_pig, to_bob, *(("chat_command", mc.mc_str(line)) for line in ("data get entity @s Pos", "tp @s 1.5 -56 1.5 0 0")))
+    told = camera_packets(a)
+    assert told == [("at", there, looks), bob, ("at", (1.5, -56.0, 1.5), (0.0, 0.0))], told
+    assert tag_numbers(shown(a.said(mark)[0]["with"][-1])) == list(bob[1]), a.said(mark)
 
 
 @test(force_gamemode="true", gamemode="adventure")

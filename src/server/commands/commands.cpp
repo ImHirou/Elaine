@@ -390,7 +390,8 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
         kick(pi, tr("multiplayer.disconnect.illegal_characters"));
         return;
     }
-    acted(pi);  // tryHandleChat
+    acted(pi);                                       // tryHandleChat
+    if (UNLIKELY(jumps_wait_)) run_waiting_jumps();  // (teleport_to_entity: they were asked for before this)
     const entity::Handle who = ents_.handle(pi);
     // A copy: running it may send large packets, and the command is a view into the inflate buffer.
     const std::string line(c.command);

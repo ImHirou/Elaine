@@ -597,9 +597,10 @@ void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
 // handleTeleportToEntityPacket: a spectator goes to an entity it names, and looks where that looks.
 //
 // Whom this game does not have is asked for in the other dimensions, by a command. So the first of a tick is answered
-// as it comes, and of whatever else comes in that tick the last, when the loop's packets have been read: the client is
-// taken to one place on the way instead of to all of them. (Each is a click in its menu: only one that brings a second
-// of its ticks at once has more than one here.)
+// as it comes, and of whatever else comes in that tick the last, when the loop's packets have been read - or before a
+// command, which may ask where somebody is, or take them on from there (on_chat_command): the client is taken to one
+// place on the way instead of to all of them. (Each is a click in its menu: only one that brings a second of its ticks
+// at once has more than one here.)
 void Game::on_teleport_to_entity(u32 pi, Uuid uuid) {
     Player& p = players_[pi];
     if (!p.spectator()) return;
