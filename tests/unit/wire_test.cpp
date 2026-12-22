@@ -245,6 +245,21 @@ TEST(Packets, RenameItemLayout) {
     EXPECT_FALSE(r1.ok);
 }
 
+// ServerboundSelectBundleItemPacket: "readVarInt(), readVarInt()" - the slot, and which of the bundle's stacks; -1 is five bytes.
+TEST(Packets, BundleItemSelectedLayout) {
+    const u8 bytes[] = {0x24, 0x02, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x80, 0x80, 0x80, 0x80, 0x08};
+    Reader r(bytes, sizeof bytes);
+    const auto picked = sb::BundleItemSelected::decode(r);
+    EXPECT_EQ(picked.slot, 36);
+    EXPECT_EQ(picked.index, 2);
+    const auto none = sb::BundleItemSelected::decode(r);
+    EXPECT_EQ(none.slot, -1);
+    EXPECT_EQ(none.index, INT32_MIN);
+    EXPECT_TRUE(r.done());
+    sb::BundleItemSelected::decode(r);
+    EXPECT_FALSE(r.ok);
+}
+
 // A block position as BlockPos.STREAM_CODEC writes it (x:26 | z:26 | y:12), big-endian, into `p`.
 static u8* pos_bytes(u8* p, i32 x, i32 y, i32 z) {
     const u64 v = (static_cast<u64>(x & 0x3FFFFFF) << 38) | (static_cast<u64>(z & 0x3FFFFFF) << 12) | static_cast<u64>(y & 0xFFF);
@@ -1802,6 +1817,7 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     };
     check(id::kAcceptTeleportation, Widest().var(7).raw(32), sb::AcceptTeleportation::decode);
     check(id::kAttack, Widest().var(7), sb::Attack::decode);
+    check(id::kBundleItemSelected, Widest().var(7).var(1), sb::BundleItemSelected::decode);
     check(id::kChangeGameMode, Widest().var(1), sb::ChangeGameMode::decode);
     check(id::kChatAck, Widest().var(1), sb::ChatAck::decode);
     check(id::kChatCommand, Widest().text(32767), sb::ChatCommand::decode);

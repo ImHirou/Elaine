@@ -1843,6 +1843,7 @@ class Game {
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
     void finish_using(u32 pi, const item::Edible& e);
+    void complete_using(u32 pi);
     void teleport_randomly(u32 pi, float diameter);
     void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
     void tick_food(u32 pi);
@@ -2439,6 +2440,12 @@ class Game {
     bool brush_hit(u32 pi, world::ClipHit& hit);
     Used use_brush(u32 pi, u32 hand);
     void brush_tick(u32 pi, u32 hand, i32 remaining);
+    // ---- bundles (server/items/bundles.cpp; in a menu: Menu::bundle_click)
+    static constexpr u32 kBundleTicks = 200;  // BundleItem.getUseDuration
+    void on_bundle_item_selected(u32 pi, const proto::sb::BundleItemSelected& b);
+    void bundle_sound(u32 pi, u32 sound);
+    void bundle_tick(u32 pi, u32 hand, i32 remaining);
+    void spill_destroyed(const ItemStack& stack, double x, double y, double z);
     // ---- the chiseled bookshelf (server/blocks/bookshelves.cpp)
     static constexpr u32 kBookshelfSlots = 6;  // ChiseledBookShelfBlockEntity.MAX_BOOKS_IN_STORAGE
     Used use_bookshelf(u32 pi, proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, const ItemStack& held,

@@ -194,12 +194,16 @@ enum class Known : u8 {
 // and appended as vanilla would write the value it decoded - the decoders of components.cpp, the
 // one place that knows what a value may be. kUnsupported: a component, or a value, that is not read.
 Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Known known = Known::kNothing);
+// ...and one that has been read before (Known::kAll), where it lies in another's bytes: `in` is behind it then. It has no
+// length: a value in a value is as long as reading it takes.
+Verdict skip_value(u32 type, proto::Reader& in);
 
 // A stack in a stack in a stack: a shulker box in a bundle is two. Vanilla recurses for as long as the packet
-// lasts; a patch that lies in more than this many others is not read. They are counted in one place for both forms
-// of a component (the wire's in components.cpp, the tag's in codec.cpp), each of which reads values by way of the other:
-// what a client may send can be read again from the file it was saved in.
-inline constexpr u32 kMaxPatchDepth = 8;
+// lasts; a patch that lies in more than this many others is not read. (Bundles alone make it sixteen, each of which weighs
+// a sixteenth more than what it holds; what lies in the last may have a patch, and all of them in a shulker box.) They are
+// counted in one place for both forms of a component (the wire's in components.cpp, the tag's in codec.cpp), each of which reads
+// values by way of the other: what a client may send can be read again from the file it was saved in.
+inline constexpr u32 kMaxPatchDepth = 18;
 inline constinit thread_local u32 patch_depth = 0;  // patches around the one that is being read
 struct InPatch {
     InPatch() { ++patch_depth; }

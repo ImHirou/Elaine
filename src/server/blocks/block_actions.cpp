@@ -418,6 +418,13 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         if (!p.spectator() && !on_cooldown(p, held) && find_arrows(pi) != kNoArrows) start_using(pi, u.hand, 72000);
         return;
     }
+    // BundleItem.use: "player.startUsingItem(hand); return SUCCESS" - held up, for its contents to fall out - and the arm swings.
+    if (kind == gen::item_kind::kBundle) {
+        if (p.spectator() || on_cooldown(p, held)) return;
+        start_using(pi, u.hand, kBundleTicks);
+        swing(pi, u.hand, {}, false);
+        return;
+    }
     // What is thrown - a snowball, an egg, a pearl - by anybody who is no spectator: a throw is no building.
     if (kind == gen::item_kind::kSnowball || kind == gen::item_kind::kEgg || kind == gen::item_kind::kEnderPearl) {
         if (p.spectator() || on_cooldown(p, held)) return;

@@ -1125,6 +1125,14 @@ Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Kno
     return v == Verdict::kOk && !in.ok ? Verdict::kMalformed : v;
 }
 
+Verdict skip_value(u32 type, Reader& in) {
+    if (type >= component::kCount) return Verdict::kMalformed;
+    base::ByteBuf skipped;
+    Out to{skipped, Known::kAll};
+    const Verdict v = transcode(type, in, to);
+    return v == Verdict::kOk && !in.ok ? Verdict::kMalformed : v;
+}
+
 PatchBuilder::PatchBuilder(PatchId base) {
     if (!base) return;
     for (const Patches::Entry& e : patches().entries(base)) {

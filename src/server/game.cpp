@@ -1989,6 +1989,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             if (rd.done()) on_container_click(pi, c);  // (may kick)
             break;
         }
+        case sbid::kBundleItemSelected: {
+            const auto b = sb::BundleItemSelected::decode(rd);
+            if (rd.done()) on_bundle_item_selected(pi, b);
+            break;
+        }
         // What the screens of a game master's blocks send (server/blocks/game_master.cpp): a name that is no identifier, an
         // enum out of range do not decode.
         case sbid::kSetJigsawBlock: {

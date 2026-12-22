@@ -49,6 +49,7 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     const auto read = [&](u32 which, u32 bytes) { enter(which, bytes, true); };
     read(id::kAcceptTeleportation, kVar + 3 * kDouble + 2 * kFloat);
     read(id::kAttack, kVar);
+    read(id::kBundleItemSelected, 2 * kVar);
     read(id::kChangeGameMode, kVar);
     read(id::kChatAck, kVar);
     read(id::kChatCommand, kUtf);
@@ -102,7 +103,6 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     // ---- what nobody reads: it is not copied. Whoever gives one of these a case there moves it up here.
     const auto unread = [&](u32 which, u32 bytes) { enter(which, bytes, false); };
     unread(id::kBlockEntityTagQuery, kVar + kPos);
-    unread(id::kBundleItemSelected, 2 * kVar);
     unread(id::kChangeDifficulty, kVar);
     unread(id::kCustomPayload, kUtf + 32767);
     unread(id::kEditBook, kVar + (kVar + 100 * utf(1024)) + kBool + utf(32));

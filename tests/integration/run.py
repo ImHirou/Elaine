@@ -3549,6 +3549,299 @@ def clicks_that_come_at_once(srv: Server):
     assert server_menu(c)[12] == plain("kStone", 64)
 
 
+def bundle(*stacks, kind: str = "kBundle") -> tuple:
+    """A bundle with these in it, the one on top first, as the test client reads it: (item, count) or (item, count, components)."""
+    return (I[kind], 1, {"kBundleContents": [(I[s[0]], s[1], s[2] if len(s) > 2 else {}) for s in stacks]} if stacks else {})
+
+
+def bundle_wire(*stacks) -> dict:
+    """...and its component as a creative client sends it: templates without components of their own, the item's name and its count."""
+    return {"kBundleContents": varint(len(stacks)) + b"".join(varint(I[item]) + varint(n) + varint(0) + varint(0) for item, n in stacks)}
+
+
+def bundle_said(*stacks, kind: str = "kBundle") -> tuple:
+    """...and as a client that has foreseen it says it, by the hash of what BundleContents.CODEC makes of it."""
+    named = {"kStone": "stone", "kDirt": "dirt", "kStick": "stick", "kEnderPearl": "ender_pearl"}
+    return (I[kind], 1, {"kBundleContents": [{"id": "minecraft:" + named[i], **({"count": n} if n != 1 else {})} for i, n in stacks]}
+            if stacks else {})
+
+
+@test()
+def a_bundle_takes_and_gives_in_a_menu(srv: Server):
+    """BundleItem.overrideStackedOnOther and overrideOtherStackedOnMe: the left button puts what lies in a slot into the bundle on
+    the cursor, and what is on the cursor into the bundle in a slot - as much as it has room for, a sixty-fourth for a stone, a
+    sixteenth for a pearl, nothing of a shulker box -, the right button takes the topmost out: into an empty slot, onto an empty
+    cursor. Each such click has the player's own grid say its result again. Whoever is near hears it, but for who did it; a client
+    that has foreseen it is told no more. What the wheel has picked (bundle_item_selected) comes out before the topmost does; one
+    there is not, a slot there is not and any number at all are passed over."""
+    c, b = srv.client(), srv.client()
+    join(c, "Alice")
+    join(b, "Bob")
+    for cl in (c, b):
+        cl.send("player_loaded")
+    c.expect("player_info_update")
+    give_stack(c, 9, "kBundle", {})
+    give(c, 10, I["kStone"], 40)
+    give(c, 11, I["kStone"], 40)
+    give(c, 12, I["kShulkerBox"])
+    settle(c, b)
+    IN, FAILS, OUT = mc.SOUND["kItemBundleInsert"], mc.SOUND["kItemBundleInsertFail"], mc.SOUND["kItemBundleRemoveOne"]
+    GRID = ("container_set_slot", 0, None)
+
+    def does(slot: int, button: int, *told, heard: int | None = None, **kw) -> None:
+        """A click, what its client is told of it, and what the other hears."""
+        mark, at, own = len(c.menu_log), len(b.sounds), len(c.sounds)
+        menu_click(c, slot, button, PICKUP, **kw)
+        settle(c, b, ticks=2)
+        assert c.menu_log[mark:] == list(told), (c.menu_log[mark:], told)
+        assert [s[0] for s in b.sounds[at:]] == ([] if heard is None else [heard]) and len(c.sounds) == own, (b.sounds[at:], c.sounds[own:])
+        for _, source, _, volume, pitch in b.sounds[at:]:
+            assert source == PLAYERS and ((volume, pitch) == (1.0, 1.0) if heard == FAILS else abs(volume - 0.8) < 1e-6 and 0.79 < pitch < 1.21)
+
+    does(9, 0, ("container_set_slot", 9, None), ("set_cursor_item", bundle()))
+    # Forty stone go in: foreseen, and said so. Then twenty-four of forty; then none; and no box at all.
+    does(10, 0, GRID, heard=IN, changed={10: None}, carried=bundle_said(("kStone", 40)))
+    c.slots[10] = None
+    does(11, 0, GRID, ("container_set_slot", 11, plain("kStone", 16)), ("set_cursor_item", bundle(("kStone", 64))), heard=IN)
+    does(11, 0, GRID, heard=FAILS, changed={11: (I["kStone"], 16)}, carried=bundle_said(("kStone", 64)))
+    does(12, 0, GRID, heard=FAILS, changed={}, carried=bundle_said(("kStone", 64)))
+    # The right button: all of the topmost into the slot, and out of an empty one nothing.
+    does(20, 1, GRID, ("container_set_slot", 20, plain("kStone", 64)), ("set_cursor_item", bundle()), heard=OUT)
+    does(21, 1, GRID, changed={}, carried=bundle_said())
+    # Put down, it takes what the cursor has.
+    does(9, 0, changed={9: bundle_said()}, carried=None)
+    c.slots[9], c.cursor = bundle(), None
+    does(11, 0, ("container_set_slot", 11, None), ("set_cursor_item", plain("kStone", 16)))
+    does(9, 0, GRID, ("container_set_slot", 9, bundle(("kStone", 16))), heard=IN)      # (its cursor it has said to be empty)
+    c.cursor = None
+    # ...and gives it back.
+    does(9, 1, GRID, ("container_set_slot", 9, bundle()), ("set_cursor_item", plain("kStone", 16)), heard=OUT)
+    does(9, 0, GRID, ("container_set_slot", 9, bundle(("kStone", 16))), heard=IN)
+    c.cursor = None
+    held = {i: st for i, st in enumerate(server_menu(c)) if st}
+    assert held == {9: bundle(("kStone", 16)), 12: plain("kShulkerBox"), 20: plain("kStone", 64)} and c.cursor is None, held
+
+    # ---- the wheel
+    def picks(slot: int, *which) -> None:
+        for index in which:
+            c.send("bundle_item_selected", varint(slot & 0xFFFFFFFF) + varint(index & 0xFFFFFFFF))
+
+    def takes(want: tuple) -> None:
+        """The right button on a new bundle with three things in it, behind what was picked: what it brings."""
+        does(9, 1, GRID, ("container_set_slot", 9, bundle(*[s for s in three if s != want])), ("set_cursor_item", plain(*want)), heard=OUT)
+        does(30, 0, changed={30: (I[want[0]], want[1])}, carried=None)
+        c.cursor = None
+        c.send("set_creative_mode_slot", struct.pack(">h", 30) + varint(0))
+        give_stack(c, 9, "kBundle", bundle_wire(*three))
+
+    three = (("kStone", 3), ("kDirt", 2), ("kEnderPearl", 1))
+    give_stack(c, 9, "kBundle", bundle_wire(*three))
+    settle(c, b)
+    takes(("kStone", 3))
+    for which, want in (((2,), 2), ((1,), 1), ((1, 1), 0), ((2, 0), 0), ((2, 1), 1), ((1, -1), 0), ((1, 3), 0), ((1, 2 ** 31 - 1), 0),
+                        ((1, -2 ** 31), 0)):
+        picks(9, *which)
+        takes(three[want])
+    # No slot of the menu's, and one with no bundle in it: nothing, and the connection stands.
+    for slot in (46, -1, 2 ** 31 - 1, -2 ** 31, 12, 30):
+        picks(slot, 0)
+    # It is told nobody, and what is picked goes where the stack goes: with the number key into the hotbar.
+    picks(9, 1)
+    mark = len(c.menu_log)
+    menu_click(c, 9, 3, SWAP)
+    settle(c, b)
+    assert c.menu_log[mark:] == [("container_set_slot", 9, None), ("container_set_slot", 39, bundle(*three))], c.menu_log[mark:]
+    does(39, 1, GRID, ("container_set_slot", 39, bundle(three[0], three[2])), ("set_cursor_item", plain("kDirt", 2)), heard=OUT)
+
+
+@test()
+def a_bundle_in_a_chest(srv: Server):
+    """In a chest a bundle is filled as in any menu, both who look into it see it, and it is in the chest when that is opened
+    again; and a chest that goes while somebody turns the wheel over a bundle in it, and clicks on it, takes nothing down with it."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    for cl in (a, b):
+        cl.send("player_loaded")
+        cl.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    a.expect("player_info_update")
+    x, y, z = int(SPAWN[0]), int(SPAWN[1]), int(SPAWN[2]) + 2
+    give(a, 36, I["kChest"], 2)
+    give_stack(a, 37, "kBundle", {})
+    give(a, 38, I["kStone"], 40)
+    click(a, (x, y - 1, z), 1, seq=1)
+    settle(a, b)
+    for cl in (a, b):
+        click(cl, (x, y, z), 1, seq=2)
+    settle(a, b)
+    menu_click(a, 27 + 27 + 1, 0, QUICK_MOVE)
+    menu_click(a, 27 + 27 + 2, 0, PICKUP)
+    settle(a, b)
+    assert a.window["slots"][0] == b.window["slots"][0] == bundle() and a.cursor == plain("kStone", 40), (a.window, a.cursor)
+    menu_click(a, 0, 0, PICKUP)     # (that its cursor is empty then it says itself)
+    a.cursor = None
+    settle(a, b)
+    assert a.window["slots"][0] == b.window["slots"][0] == bundle(("kStone", 40)) and a.cursor is None, (a.window, b.window)
+    menu_click(b, 0, 1, PICKUP)
+    settle(a, b)
+    assert a.window["slots"][0] == bundle() and b.cursor == plain("kStone", 40), (a.window, b.cursor)
+    menu_click(b, 0, 0, PICKUP)
+    b.cursor = None
+    settle(a, b)
+    for cl in (a, b):
+        close_window(cl)
+    settle(a, b)
+    click(a, (x, y, z), 1, seq=3)
+    settle(a, b)
+    assert a.window["slots"][0] == bundle(("kStone", 40)), a.window
+    # The chest goes, and in the same write as that is still to be told the wheel turns, and buttons are pressed.
+    for _ in range(3):
+        srv.console(f"setblock {x} {y} {z} air")
+        for _ in range(8):
+            a.send_together(("bundle_item_selected", varint(0) + varint(0)), ("bundle_item_selected", varint(1) + varint(0)),
+                            ("container_click", clicked(a, 0, 1, PICKUP)))
+            settle(a, b, ticks=1)
+        a.window = None
+        settle(a, b, ticks=2)
+        hold(a, 0)
+        click(a, (x, y - 1, z), 1, seq=4)
+        click(a, (x, y, z), 1, seq=5)
+        settle(a, b)
+        assert a.window, "a new chest opens"
+
+
+@test()
+def a_bundle_is_emptied_in_the_hand(srv: Server):
+    """BundleItem.use and onUseTick: held up, it throws out what is on top at once, and from the eleventh tick on a stack every other
+    tick, for as long as the button is down and it holds anything - ten seconds at the most, of which its client is told the end
+    (entity event 9). The others see the arm swing and the bundle grow empty, and hear it; who does it hears what falls out alone."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    D_USING = mc.DATA["kLivingEntityFlags"]
+    OUT, DROPS = mc.SOUND["kItemBundleRemoveOne"], mc.SOUND["kItemBundleDropContents"]
+    four = (("kStone", 3), ("kDirt", 2), ("kEnderPearl", 1), ("kStick", 4))
+    give_stack(b, 36, "kBundle", bundle_wire(*four))
+    look(b, 0.0, 0.0)
+    settle(a, b)
+    assert said_one(a, "tick rate 20") == tr("commands.tick.rate.success", "20.0")     # (its ticks are counted)
+
+    def lying() -> list:
+        return sorted(e.data[D_ITEM][1][:2] for e in of_type(a, "kItem").values() if D_ITEM in e.data)
+
+    heard, own, shown = len(a.sounds), len(b.sounds), len(a.entity_log)
+    use(b, 1, 0.0, 0.0)
+    settle(a, b, ticks=3)
+    assert lying() == [(I["kStone"], 3)], lying()
+    assert a.entities[idb].data[D_USING][1] & 1, "using an item"
+    assert [s[0] for s in a.sounds[heard:]] == [OUT, DROPS] and [s[0] for s in b.sounds[own:]] == [DROPS], (a.sounds[heard:], b.sounds[own:])
+    said = log_of(a, idb, shown)
+    assert ("set_equipment", {0: bundle(*four[1:])}) in said and "swing_animation" in [n for n, _ in said], said
+    assert b.slots[36] == bundle(*four[1:]), b.slots[36]
+    settle(a, b, ticks=5)
+    assert lying() == [(I["kStone"], 3)], "nothing for ten ticks"
+    for _ in range(100):
+        if len(lying()) == 4:
+            break
+        settle(a, b, ticks=1)
+    settle(a, b, ticks=3)
+    assert lying() == sorted((I[i], n) for i, n in four) and b.slots[36] == bundle(), (lying(), b.slots[36])
+    assert [s[0] for s in a.sounds[heard:]] == [OUT, DROPS] * 4 and [s[0] for s in b.sounds[own:]] == [DROPS] * 4, a.sounds[heard:]
+    # Let go of; an empty one is held up as well, and nothing comes of it - for two hundred ticks.
+    release = ("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+    b.send(*release)
+    settle(a, b)
+    assert not a.entities[idb].data[D_USING][1] & 1
+    assert said_one(a, "tick rate 100") == tr("commands.tick.rate.success", "100.0")
+    heard, over = len(a.sounds), lambda: sum(1 for e in b.entity_log if e == ("entity_event", idb, 9))
+    before = over()
+    use(b, 2, 0.0, 0.0)
+    settle(a, b, ticks=3)
+    assert a.entities[idb].data[D_USING][1] & 1 and over() == before
+    for _ in range(260):
+        if over() != before:
+            break
+        settle(a, b, ticks=1)
+    settle(a, b, ticks=3)
+    assert over() == before + 1 and not a.entities[idb].data[D_USING][1] & 1
+    assert not [s for s in a.sounds[heard:] if s[0] in (OUT, DROPS)], a.sounds[heard:]
+
+
+@test()
+def what_was_in_what_is_destroyed_lies_there(srv: Server):
+    """Item.onDestroyed, of an item that is hurt until nothing is left of it: what a bundle held lies where that was, and what a
+    shulker box held - of a hurt that leaves it be, and of an item that holds nothing, nothing. One that was taken away by a
+    command was not destroyed."""
+    a, b, _, _ = hurt_start(srv)
+    b.close()
+    a.expect("player_info_remove")
+    a.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    x, y, z = int(SPAWN[0]) + 5, int(SPAWN[1]), int(SPAWN[2]) + 5
+    held = "[{id:stone,count:3},{id:dirt,count:2}]"
+
+    def lying() -> list:
+        return sorted(e.data[D_ITEM][1][:2] for e in of_type(a, "kItem").values() if D_ITEM in e.data)
+
+    def lies(item: str) -> None:
+        srv.console(f"summon item {x} {y} {z} {{PickupDelay:32767s,Item:{{{item}}}}}")
+        settle(a, ticks=6)
+        assert len(lying()) == 1, lying()
+
+    def gone(line: str, *left) -> None:
+        srv.console(line)
+        settle(a, ticks=6)
+        assert lying() == sorted((I[i], n) for i, n in left), (line, lying())
+
+    for item, left in ((f"id:bundle,components:{{bundle_contents:{held}}}", (("kStone", 3), ("kDirt", 2))),
+                       ("id:shulker_box,components:{container:[{slot:0,item:{id:stone,count:3}},{slot:9,item:{id:dirt,count:2}}]}",
+                        (("kStone", 3), ("kDirt", 2))),
+                       ("id:bundle", ()), ("id:stone,count:9", ())):
+        lies(item)
+        kind = {"bundle": "kBundle", "shulker_box": "kShulkerBox", "stone": "kStone"}[item[3:].split(",")[0]]
+        gone("damage @e[type=item,limit=1] 2 minecraft:cactus", (kind, 9 if kind == "kStone" else 1))
+        gone("damage @e[type=item,limit=1] 5 minecraft:cactus", *left)
+        gone("kill @e[type=item]")
+    lies(f"id:bundle,components:{{bundle_contents:{held}}}")
+    gone("kill @e[type=item]")
+    # Burnt in lava, which takes what falls out of it as well: the dirt and the stone are there first.
+    seen = len(a.entity_log)
+    srv.console(f"setblock {x} {y} {z} lava")
+    settle(a)
+    srv.console(f"summon item {x} {y + 1} {z} {{Item:{{id:bundle,components:{{bundle_contents:{held}}}}}}}")
+    kinds = lambda: {d[D_ITEM][1][0] for n, _, d in a.entity_log[seen:] if n == "set_entity_data" and D_ITEM in d}    # noqa: E731
+    for _ in range(300):
+        if {I["kStone"], I["kDirt"]} <= kinds() and not of_type(a, "kItem"):
+            break
+        settle(a, ticks=1)
+    assert kinds() == {I["kBundle"], I["kStone"], I["kDirt"]} and not of_type(a, "kItem"), (kinds(), lying())
+
+
+@test(tick_rate=20)
+def a_heavy_bundle_is_clicked_so_often(srv: Server):
+    """A bundle of half a megabyte is read and written anew by every click on it: a client may have so much of that done and no more
+    (Game::may_work), and beyond it is shown its menu, on which nothing has changed: of a hundred and twenty clicks at once some
+    thirty are done - so many are heard by who stands beside it - and nothing is lost or made on the way."""
+    c, b = srv.client(), srv.client()
+    join(c, "Alice")
+    join(b, "Bob")
+    for cl in (c, b):
+        cl.send("player_loaded")
+    c.expect("player_info_update")
+    settle(c, b)
+    one = lambda k: varint(I["kStick"]) + varint(1) + varint(1) + varint(0) + varint(mc.COMPONENT["kCustomName"]) + mc.nbt(chr(97 + k) * 30000)  # noqa: E731
+    give_stack(c, 9, "kBundle", {"kBundleContents": varint(17) + b"".join(one(k) for k in range(17))})
+    settle(c, b)
+    # The right button takes one out, the left one puts it back, and so on, all at once.
+    heard = len(b.sounds)
+    c.send_together(*[("container_click", varint(0) + varint(c.state_id) + struct.pack(">hb", 9, 1 - k % 2) + varint(PICKUP) + varint(0) +
+                       mc.hashed_stack(None)) for k in range(120)])
+    settle(c, b)
+    done = [s[0] for s in b.sounds[heard:]]
+    assert set(done) == {mc.SOUND["kItemBundleInsert"], mc.SOUND["kItemBundleRemoveOne"]} and 25 <= len(done) <= 60, done
+    held = server_menu(c)[9]
+    inside = len(held[2].get("kBundleContents", ())) if held else 0
+    assert inside + (1 if c.cursor else 0) == 17, (inside, c.cursor and c.cursor[:2])
+
+
 # ----------------------------------------------------------------------------- chests, furnaces, crafting, TNT
 
 AIR = 0

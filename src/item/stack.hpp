@@ -37,15 +37,16 @@ class ItemStack {
     ItemStack(u32 item, u32 count, PatchId patch) : item_(static_cast<u16>(item)), count_(static_cast<u8>(count)), patch_(patch) {
         DCHECK(item < world::item_count() && count <= kMaxCount);
     }
-    ItemStack(const ItemStack& o) : item_(o.item_), count_(o.count_), patch_(o.patch_) {
+    ItemStack(const ItemStack& o) : item_(o.item_), count_(o.count_), pick_(o.pick_), patch_(o.patch_) {
         if (UNLIKELY(patch_)) patches().retain(patch_);
     }
-    ItemStack(ItemStack&& o) noexcept : item_(o.item_), count_(o.count_), patch_(o.patch_) { o.forget(); }
+    ItemStack(ItemStack&& o) noexcept : item_(o.item_), count_(o.count_), pick_(o.pick_), patch_(o.patch_) { o.forget(); }
     ItemStack& operator=(const ItemStack& o) {
         if (UNLIKELY(o.patch_)) patches().retain(o.patch_);  // first: o may be *this
         if (UNLIKELY(patch_)) patches().release(patch_);
         item_ = o.item_;
         count_ = o.count_;
+        pick_ = o.pick_;
         patch_ = o.patch_;
         return *this;
     }
@@ -54,6 +55,7 @@ class ItemStack {
         if (UNLIKELY(patch_)) patches().release(patch_);
         item_ = o.item_;
         count_ = o.count_;
+        pick_ = o.pick_;
         patch_ = o.patch_;
         o.forget();
         return *this;
@@ -175,6 +177,16 @@ class ItemStack {
         return {static_cast<u8>(packed >> proto::gen::kSwingTypeShift), static_cast<u8>(packed & proto::gen::kSwingTicksMask)};
     }
 
+    // BundleContents.getSelectedItemIndex: which of the stacks in this bundle its holder's wheel has picked, -1 for none
+    // (item/bundle.hpp). No part of the component's value - two bundles that differ in it alone are the same
+    // (BundleContents.equals), no codec has it, it is not kept - but every copy of the stack has it.
+    static constexpr i32 kMaxBundlePick = 255;  // (so many can be told apart)
+    i32 bundle_pick() const { return static_cast<i32>(pick_) - 1; }
+    void set_bundle_pick(i32 index) {
+        DCHECK(index >= -1 && index < kMaxBundlePick);
+        pick_ = static_cast<u8>(index + 1);
+    }
+
   private:
     static constexpr u32 kDamageBits = world::item_flag::kHasMaxDamage | world::item_flag::kHasDamage;
     static u32 varint_of(const Patches::Found& f) {
@@ -189,11 +201,13 @@ class ItemStack {
     void forget() {
         item_ = 0;
         count_ = 0;
+        pick_ = 0;
         patch_ = 0;
     }
 
     u16 item_ = 0;
     u8 count_ = 0;
+    u8 pick_ = 0;  // bundle_pick + 1
     PatchId patch_ = 0;
 };
 static_assert(sizeof(ItemStack) == 8);

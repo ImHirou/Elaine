@@ -2004,6 +2004,18 @@ struct ContainerButtonClick {
     }
 };
 
+// ServerboundSelectBundleItemPacket: the slot of the open menu a bundle is in, and which of its stacks the wheel has picked
+// (-1: none) - two VarInts, each any int.
+struct BundleItemSelected {
+    i32 slot, index;
+    static BundleItemSelected decode(Reader& r) {
+        BundleItemSelected p;
+        p.slot = static_cast<i32>(r.varint());
+        p.index = static_cast<i32>(r.varint());
+        return p;
+    }
+};
+
 // ServerboundPlaceRecipePacket: CONTAINER_ID, RecipeDisplayId (a VarInt), BOOL useMaxItems - a click in the recipe
 // book. (There is no recipe book here: what is read of it is that the player did something.)
 struct PlaceRecipe {

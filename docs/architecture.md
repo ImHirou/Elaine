@@ -930,7 +930,7 @@ what it cannot vouch for. Read today:
   `charged_projectiles`, `sulfur_cube_content`, `pot_decorations` - each holds
   `ItemStackTemplate`s: an item, a count and a patch whose values follow their types *without*
   a length, so that a stack inside can only be read by reading every component in it. The same
-  decoders do that, a level down (`t_patch`; eight levels at most, where vanilla goes on for as
+  decoders do that, a level down (`t_patch`; eighteen levels at most, where vanilla goes on for as
   long as the packet lasts). A count is 1..99 at any depth: vanilla writes what a client sent
   with `ItemStack.CODEC` to see whether it can, and puts the sender out for a hundred. `bees`
   holds entities, as typed data;
@@ -1055,7 +1055,8 @@ and what a text component carries of the item it shows.
   vanilla's `HashMap` (`nbt::write_map_order`). The components hold text components of their
   own: the text codec and the tag reader of the component decoders each work a level at a time.
 - **How deep** is counted for both forms in one place, so that what a client may send can be read
-  again from a file: eight patches in one another (`kMaxPatchDepth`), eight values that are kept as a
+  again from a file: eighteen patches in one another (`kMaxPatchDepth`: more than bundles come to that a hand fills, each
+  a sixteenth heavier than what it holds), eight values that are kept as a
   tag (a lock in a lock), four texts. Vanilla goes as deep as the packet lasts.
 
 Compared with a vanilla 26.3 server by `tools/vanilla/component_probe.py`: with the server's

@@ -15,6 +15,12 @@ is made of the stacks in a menu is counted where it is made (`Menu::works`: a ne
 click, a button or a name asks `Game::may_work` first; its client has done by itself what is not done then, and
 is shown its menu (`Game::owe_menu`).
 
+A click with a **bundle** on the cursor, or on one in a slot, is another click (`AbstractContainerMenu.tryItemClickBehaviourOverride`:
+`Menu::bundle_click`, `server/items/bundles.cpp`), in every menu and on every kind of slot: it changes the stack where it lies, so a slot
+whose change its menu must hear of has its case in `Menu::bundle_changed`, too - the anvil's two, a station's, the enchanting table's - as it
+has in `set`. An item that answers a click in another way than a bundle would be a second case there. Its steps are `compare.py
+container_probe -k bundle`.
+
 A menu whose block keeps nothing is a **station** (`Menu::station`: the stonecutter, the loom, the grindstone,
 the smithing table, the cartography table): its inputs are `table_`, its result `table_result_`, its one
 `DataSlot` `data_`. Its `slotsChanged` is `Menu::station_changed`, called wherever vanilla's container says

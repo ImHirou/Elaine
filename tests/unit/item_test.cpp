@@ -753,7 +753,8 @@ TEST(Components, StacksInStacks) {
     expect_kept(comp::kBundleContents, vi(1) + bundle, vi(1) + bundle_kept);
     {
         Bytes deep = vi(1) + stones;  // ...and one that goes deeper than any real one: not followed
-        for (u32 i = 0; i < 12; ++i) deep = vi(1) + vi(it::kBundle) + vi(1) + trusted_patch({{comp::kBundleContents, deep}});
+        for (u32 i = 0; i < item::kMaxPatchDepth + 1; ++i)
+            deep = vi(1) + vi(it::kBundle) + vi(1) + trusted_patch({{comp::kBundleContents, deep}});
         EXPECT_EQ(read_value(comp::kBundleContents, deep), Verdict::kUnsupported);
     }
     // pot_decorations: back, left, right, front.
@@ -1368,20 +1369,21 @@ TEST(ComponentCodec, WhatLiesDeepIsReadOnce) {
     EXPECT_EQ(read_value(comp::kLock, wire, &again), Verdict::kOk);
     EXPECT_EQ(read_value(comp::kLock, ninth), Verdict::kUnsupported);
 
-    // Stacks in stacks: a patch in eight others is read, one in nine is not - a lock between them or none.
+    // Stacks in stacks: a patch in so many others is read, one in one more is not - a lock between them or none.
+    constexpr u32 kDeep = item::kMaxPatchDepth;
     const std::string bottom = "[{slot:0,item:{id:stone,components:{damage:1}}}]";
-    ASSERT_EQ(stored(comp::kContainer, boxes(7, bottom), wire), Verdict::kOk);
+    ASSERT_EQ(stored(comp::kContainer, boxes(kDeep - 1, bottom), wire), Verdict::kOk);
     EXPECT_EQ(read_value(comp::kContainer, wire, &again), Verdict::kOk);
     EXPECT_EQ(again, wire);
-    EXPECT_EQ(stored(comp::kContainer, boxes(8, bottom), wire), Verdict::kUnsupported);
+    EXPECT_EQ(stored(comp::kContainer, boxes(kDeep, bottom), wire), Verdict::kUnsupported);
     const auto locked = [&](u32 above, u32 below) {
         return boxes(above, "[{slot:0,item:{id:chest,components:{lock:{components:{container:" + boxes(below, bottom) + "}}}}}]");
     };
-    ASSERT_EQ(stored(comp::kContainer, locked(3, 3), wire), Verdict::kOk);
+    ASSERT_EQ(stored(comp::kContainer, locked(kDeep / 2 - 1, kDeep / 2 - 1), wire), Verdict::kOk);
     EXPECT_EQ(read_value(comp::kContainer, wire, &again), Verdict::kOk);
     EXPECT_EQ(again, wire);
-    EXPECT_EQ(stored(comp::kContainer, locked(4, 3), wire), Verdict::kUnsupported);
-    EXPECT_EQ(stored(comp::kContainer, locked(3, 4), wire), Verdict::kUnsupported);
+    EXPECT_EQ(stored(comp::kContainer, locked(kDeep / 2, kDeep / 2 - 1), wire), Verdict::kUnsupported);
+    EXPECT_EQ(stored(comp::kContainer, locked(kDeep / 2 - 1, kDeep / 2), wire), Verdict::kUnsupported);
 
     // An item in a text, whose name is a text that shows an item: four texts, as ever.
     ASSERT_EQ(stored(comp::kCustomName, names(3, "b"), wire), Verdict::kOk);
