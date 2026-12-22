@@ -57,13 +57,13 @@ def unmade_recipes(vanilla) -> dict[str, int]:
 ENCHANTMENTS = {
     "aqua_affinity": ("done", ""), "bane_of_arthropods": ("done", ""), "binding_curse": ("done", ""),
     "blast_protection": ("done", ""), "breach": ("done", ""),
-    "channeling": ("todo", "Needs a thrown trident and thunderstorms."),
+    "channeling": ("done", ""),
     "density": ("done", ""), "depth_strider": ("done", ""), "efficiency": ("done", ""), "feather_falling": ("done", ""),
     "fire_aspect": ("done", ""), "fire_protection": ("done", ""), "flame": ("done", ""), "fortune": ("done", ""),
     "frost_walker": ("part", "Keeps magma blocks from hurting, but freezes no water under the feet."),
-    "impaling": ("part", "A trident's melee hit only: tridents are not thrown yet."),
+    "impaling": ("done", ""),
     "infinity": ("done", ""), "knockback": ("done", ""), "looting": ("done", ""),
-    "loyalty": ("todo", "Needs a thrown trident."),
+    "loyalty": ("done", ""),
     "luck_of_the_sea": ("todo", "Needs fishing."),
     "lunge": ("done", ""),
     "lure": ("todo", "Needs fishing."),
@@ -73,7 +73,7 @@ ENCHANTMENTS = {
     "power": ("done", ""), "projectile_protection": ("done", ""), "protection": ("done", ""), "punch": ("done", ""),
     "quick_charge": ("done", ""),
     "respiration": ("done", ""),
-    "riptide": ("todo", "Needs a thrown trident."),
+    "riptide": ("done", ""),
     "sharpness": ("done", ""), "silk_touch": ("done", ""), "smite": ("done", ""),
     "soul_speed": ("todo", "Does not make its wearer faster on soul sand and soul soil yet."),
     "sweeping_edge": ("done", ""), "swift_sneak": ("done", ""), "thorns": ("done", ""), "unbreaking": ("done", ""),
@@ -102,7 +102,7 @@ def enchantments(vanilla) -> list:
 
 # What being placeable does not say of a block entity type: (state, or None for the computed one; what is missing).
 BLOCK_ENTITY_NOTES = {
-    "dispenser": ("part", "Shoots arrows, snowballs, eggs, thrown potions, bottles o' enchanting and fireworks, puts armour, heads and saddles on whoever stands before it, gives a golem or a wither its head, primes TNT, fills an empty bucket and a glass bottle, makes mud, lights with flint and steel, places a shulker box; other special items - full buckets, bone meal, spawn eggs, shears, fire charges... - fail with a click."),
+    "dispenser": ("part", "Shoots arrows, snowballs, eggs, thrown potions, bottles o' enchanting, fireworks and wind charges, puts armour, heads and saddles on whoever stands before it, gives a golem or a wither its head, primes TNT, fills an empty bucket and a glass bottle, makes mud, lights with flint and steel, places a shulker box; other special items - full buckets, bone meal, spawn eggs, shears, fire charges... - fail with a click."),
 }
 
 
@@ -139,13 +139,13 @@ MOB_GROUPS = [("Monsters", {"monster"}), ("Animals", {"creature", "axolotls"}),
 MOBS_DONE: set[str] = set()
 MOBS_PART = {
     "cow": "Walks, strolls, follows wheat, breeds, gives milk; a calf follows and grows. Cannot be leashed yet.",
-    "mooshroom": "As a cow; gives stew to a bowl, and shears make a cow of it. Lightning does not change it yet.",
-    "pig": "Walks, strolls, follows a carrot, breeds; a dispenser puts a saddle on it. Cannot be saddled by hand or ridden yet.",
+    "mooshroom": "As a cow; gives stew to a bowl, and shears make a cow of it. Lightning turns it from red to brown and back. Cannot be leashed yet.",
+    "pig": "Walks, strolls, follows a carrot, breeds; a dispenser puts a saddle on it, and lightning makes a zombified piglin of it. Cannot be saddled by hand or ridden yet.",
     "sheep": "Walks, strolls, breeds, eats grass; can be shorn and dyed, and a lamb has its parents' colours. Cannot be leashed yet.",
     "chicken": "Walks, flutters down, breeds and lays eggs. No jockey rides it yet.",
     "zombie": "Hunts players, golems and villagers, hits, burns in the sun; babies are small and fast; it may come in armour or with an iron weapon, and picks up what is better. On hard some break down doors, and a hurt one may call another. Tramples turtle eggs. Does not drown into a drowned yet.",
     "husk": "Hunts as a zombie does - doors, calls for help and turtle eggs included - and the sun does not burn it; its hit makes hungry, and under water it becomes a zombie. No camel husk carries it yet.",
-    "creeper": "Sneaks up, swells and blows up; flint and steel lights it, cats scare it; a charged one's blast takes the head off what it kills. Lightning does not charge it yet.",
+    "creeper": "Sneaks up, swells and blows up; flint and steel lights it, cats scare it; a charged one's blast takes the head off what it kills, and lightning charges it. The game rule mob_griefing is not there yet.",
     "spider": "Hunts by night, climbs walls and leaps. No jockey rides it yet.",
     "cave_spider": "As a spider, and smaller; its bite poisons - seven seconds on normal, fifteen on hard. Nothing rides it yet.",
     "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves; in powder snow it becomes a stray. Spawns with a bow, as the world grows older and harder sometimes enchanted and in armour, and picks up a bow or better armour that lies about.",
@@ -241,8 +241,6 @@ ITEM_CLASSES = {
     "HangingEntityItem": ("todo", "No paintings yet."),
     "ArmorStandItem": ("todo", "Places no armor stand yet."),
     "ShearsItem": ("part", "Stops no growing plant yet."),
-    "WindChargeItem": ("todo", "Is not thrown yet."),
-    "TridentItem": ("part", "Is not thrown yet."),
     "FishingRodItem": ("todo", "No fishing yet."),
     "LeadItem": ("todo", "Leashes nothing yet."),
     "KnowledgeBookItem": ("todo", "No recipe book yet."),
@@ -447,7 +445,7 @@ def items(version: str, vanilla, game: dict, placeable: dict[str, bool],
 # (A Done area has no page: the roadmap says it is done.)
 AREAS: list = [
     ("projectiles", "Projectiles",
-     "Arrows, snowballs, eggs, ender pearls and fireworks fly bit for bit as on a vanilla server; bows, crossbows and dispensers shoot them, and blocks react to hits.",
+     "Arrows, snowballs, eggs, ender pearls and fireworks fly bit for bit as on a vanilla server; bows, crossbows and dispensers shoot them, tridents and wind charges are thrown, and blocks react to hits.",
      [("", [
          ("Arrows", "part", "Pistons do not move them yet."),
          ("Tipped and spectral arrows", "done", ""),
@@ -455,18 +453,18 @@ AREAS: list = [
          ("Snowballs", "done", ""),
          ("Eggs that hatch chicks", "done", ""),
          ("Ender pearls", "part", "A flying pearl does not keep its chunk loaded, as vanilla's does."),
-         ("Dispensers shooting projectiles", "part", "Shoot arrows, snowballs, eggs, potions, bottles o' enchanting and fireworks; fire charges and wind charges are not there."),
+         ("Dispensers shooting projectiles", "part", "Shoot arrows, snowballs, eggs, potions, bottles o' enchanting, fireworks and wind charges; fire charges are not there."),
          ("Blocks that react to hits", "done", ""),
          ("Crossbow with multishot, piercing, quick charge", "done", ""),
-         ("Trident", "todo", "The trident is not there yet."),
+         ("Trident with loyalty, riptide, channeling, impaling", "done", ""),
          ("Splash and lingering potions", "done", ""),
-         ("Fireballs and wind charges", "part", "A blaze's small fireball flies, burns and lights a fire where it hits, and the dragon's leaves its breath; a ghast's fireball, the wither's skulls and wind charges do not fly yet."),
+         ("Fireballs and wind charges", "part", "A blaze's fireball burns, a ghast's blows up and the dragon's leaves its breath; wind charges throw whoever is near, open doors and can be hit back. The breeze and the ghast do not shoot yet, and the wither's skulls do not fly."),
          ("Fireworks", "done", ""),
          ("Bottle o' enchanting and fishing rod", "part", "The bottle is thrown and gives its points; the rod is not there yet."),
          ("Eyes of ender", "done", ""),
      ])]),
     ("weather", "Weather",
-     "Rain and thunder come and go as on a vanilla server, and every client sees the sky change with them. Rain fills cauldrons and puts out fires and what burns; the rest of what it does to the world is not there yet.",
+     "Rain and thunder come and go as on a vanilla server, and every client sees the sky change with them. Rain fills cauldrons and puts out fires and what burns, snow settles, water freezes and lightning strikes; what is left is farmland in the rain and the skeleton trap.",
      [("", [
          ("The cycle of rain and thunder", "done", ""),
          ("/weather", "done", ""),
@@ -478,11 +476,11 @@ AREAS: list = [
          ("Rain or snow by biome and height", "done", ""),
          ("Rain puts out fire", "done", ""),
          ("Rain puts out what burns", "done", ""),
-         ("Snow layers and ice", "todo", "Snow does not settle, and water does not freeze."),
-         ("Lightning", "todo", "Nothing is struck yet."),
+         ("Snow layers and ice", "done", ""),
+         ("Lightning", "part", "Skeleton traps do not appear yet."),
          ("Cauldrons filling", "done", ""),
          ("Farmland in the rain", "todo", "Rain does not wet farmland."),
-         ("Riptide and endermen in the rain", "part", "Rain hurts endermen and snow golems; a trident's riptide does not work yet."),
+         ("Riptide and endermen in the rain", "done", ""),
      ])]),
 ]
 
@@ -553,6 +551,11 @@ RECENT = [
     ("2026-12-22", "Terrain generation", "New land is there seven times sooner, and who flies over it no longer outruns it: a "
      "chunk takes an eighth of the work it took, and all of the machine's cores make the world - giving way to the game's own "
      "tick. Every block is where vanilla puts it, as before.", ""),
+    ("2026-12-22", "Weather", "Thunderstorms strike: lightning seeks out rods, lights fires, cleans copper, charges creepers and turns "
+     "pigs into zombified piglins. Snow settles where it is cold, and water freezes over from its edges.", "area.html?a=weather"),
+    ("2026-12-22", "Projectiles", "Tridents: thrown and picked up again, coming back with loyalty, taking whoever holds one along "
+     "through water and rain with riptide, and with channeling calling lightning down on whom they hit in a thunderstorm.",
+     "area.html?a=projectiles"),
     ("2026-12-22", "Projectiles", "Crossbows, with multishot, piercing and quick charge, and fireworks: set off, shot by dispensers "
      "and crossbows, bursting with all their stars - and a boost for who glides. An elytra wears now, and a wall flown into "
      "hurts.", "area.html?a=projectiles"),
@@ -561,6 +564,8 @@ RECENT = [
      "a spyglass is seen raised - and the debug stick works.", "items.html"),
     ("2026-12-22", "Mobs", "The creaking: it comes while nobody looks, and stands still while you do. Its heart wakes at night "
      "between two pale oak logs and grows resin when the creaking is hit; break it to be rid of both.", "area.html?a=mobs"),
+    ("2026-12-22", "Projectiles", "Wind charges: throw one at your feet to leap, and the fall back costs nothing. They swing doors, "
+     "ring bells, and can be hit back.", "area.html?a=projectiles"),
     ("2026-12-22", "Projectiles", "Splash and lingering potions and bottles o' enchanting are thrown and dispensed: water puts out "
      "fires and sends endermen away. Glass bottles take water from a lake and the dragon's breath, and a bottle of water makes "
      "mud out of dirt.", "area.html?a=projectiles"),
