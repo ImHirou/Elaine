@@ -134,6 +134,8 @@ bool Behaviors::random_swim_trigger(T& t, const Row& row, void*) {
             next[2] = t.self.z + way[2] * static_cast<double>(tier[0]);
         }
         if (!world::fluid_of(t.env.blocks.block(floor_int(next[0]), floor_int(next[1]), floor_int(next[2])))) break;
+        // "GoalUtils.isRestricted(GoalUtils.mobRestricted(body, distance[0]), body, targetPos)"
+        if (t.self.restricted(static_cast<double>(tier[0])) && !t.self.within_home(next)) break;
         at[0] = next[0], at[1] = next[1], at[2] = next[2];
         found = true;
     }

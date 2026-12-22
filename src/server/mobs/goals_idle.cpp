@@ -278,6 +278,17 @@ bool Goals::random_stroll_can_use(T& t, const Row&, void* state) {
     return random_stroll_draws(t, s, 120, true, [&] { return ai::default_random_pos(pos_ask(t), 10, 7, s.wanted); });
 }
 
+// MoveTowardsRestrictionGoal.canUse: it is not within its home, and goes to a place that lies towards the middle of that. (Of
+// those that are built a blaze has it, which nobody leads: a home is a tag's to give it.)
+bool Goals::towards_home_can_use(T& t, const Row&, void* state) {
+    if (t.self.within_home(BlockPos{floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)})) return false;
+    StrollState& s = *static_cast<StrollState*>(state);
+    // "Vec3.atBottomCenterOf(mob.getHomePosition())"
+    const double home[3] = {static_cast<double>(t.self.home_position[0]) + 0.5, static_cast<double>(t.self.home_position[1]),
+                            static_cast<double>(t.self.home_position[2]) + 0.5};
+    return ai::default_random_pos_towards(pos_ask(t), 16, 7, home, 1.5707963705062866, s.wanted);
+}
+
 bool Goals::stroll_can_continue(T& t, const Row&, void*) { return !t.mind.nav.done(); }
 
 void Goals::stroll_start(T& t, const Row& row, void* state) {
@@ -547,11 +558,13 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalSilverfishMergeWithStone */
     {Goals::merge_can_use, Goals::merge_can_continue, Goals::merge_start, Goals::stroll_stop, nullptr, Goals::kMergeState,
      nullptr},
-    // (mob_blaze.cpp: a blaze's - and a row of it that never runs, gen_mobs.GOALS `left_out`)
+    // (mob_blaze.cpp: a blaze's)
     /* kGoalBlazeAttack */
     {Goals::blaze_attack_can_use, nullptr, Goals::blaze_attack_start, Goals::blaze_attack_stop, Goals::blaze_attack_tick,
      Goals::kBlazeAttackState, nullptr},
-    /* kGoalMoveTowardsRestriction */ {},
+    /* kGoalMoveTowardsRestriction */
+    {Goals::towards_home_can_use, Goals::stroll_can_continue, Goals::stroll_start, nullptr, nullptr, sizeof(StrollState),
+     nullptr},
     // (goals_attack.cpp: a snow golem's; what it throws, mob_snow_golem.cpp)
     /* kGoalRangedAttack */
     {Goals::ranged_can_use, Goals::ranged_can_continue, nullptr, Goals::ranged_stop, Goals::ranged_tick, Goals::kRangedState,

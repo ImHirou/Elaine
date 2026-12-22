@@ -1370,6 +1370,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "block.sweet_berry_bush.pick_berries", "block.cave_vines.pick_berries",
           "block.copper_chest.close", "block.copper_chest_weathered.open", "block.copper_chest_weathered.close",
           "block.copper_chest_oxidized.open", "block.copper_chest_oxidized.close", "block.chest.locked",
+          "item.lead.tied", "item.lead.untied", "item.lead.break", "item.shears.snip",
           "item.dye.use", "item.ink_sac.use", "item.glow_ink_sac.use", "item.honeycomb.wax_on",
           "item.axe.strip", "item.axe.scrape", "item.axe.wax_off", "block.sign.waxed_interact_fail",
           "entity.generic.splash", "entity.hostile.splash", "entity.axolotl.splash", "entity.generic.extinguish_fire",
@@ -1550,7 +1551,7 @@ ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMea
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
               "kEmptyMap", "kEnderEye", "kEndCrystal", "kBottle", "kPotion", "kSplashPotion", "kLingeringPotion", "kExperienceBottle",
               "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass",
-              "kTrident", "kWindCharge", "kFishingRod"]
+              "kTrident", "kWindCharge", "kFishingRod", "kLead"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1583,6 +1584,9 @@ PORTED_ITEMS = {
     # (dye_sheep; what a dye does to a sign is the sign's, SignApplicator). No kind of their own: nothing else asks.
     "NameTagItem": ("kPlain", {"interactLivingEntity"}),
     "DyeItem": ("kPlain", {"interactLivingEntity"}),
+    # useOn: whom its holder leads is tied to the fence (server/entities/leashes.cpp: Game::bind_led) - as a click on the fence
+    # without it does (FenceBlock.useWithoutItem). That it puts a mob on a lead is the entity's (Entity.interact).
+    "LeadItem": ("kLead", {"useOn"}),
     # use: its block is placed on the water its holder looks at - a source, nothing wet above (the lily pad,
     # frogspawn). useOn: nothing ("PASS"): it is not placed against a block.
     "PlaceOnWaterBlockItem": ("kPlaceOnWater", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "use",

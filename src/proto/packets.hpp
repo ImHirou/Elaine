@@ -1115,6 +1115,14 @@ struct TakeItemEntity {
     }
 };
 
+// set_entity_link (ClientboundSetEntityLinkPacket): who is on a lead and who holds it - 0: nobody any more -, two ints.
+struct SetEntityLink {
+    static constexpr u32 kId = ids::play::cb::kSetEntityLink;
+    i32 id, holder;
+    usize bound() const { return 8; }
+    u8* encode(u8* p) const { return put_be32(put_be32(p, static_cast<u32>(id)), static_cast<u32>(holder)); }
+};
+
 // 26.x: replaces `animate` for arm swings, and carries the animation (SwingAnimation: type, ticks).
 struct SwingAnimation {
     static constexpr u32 kId = ids::play::cb::kSwingAnimation;

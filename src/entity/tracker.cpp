@@ -1128,9 +1128,12 @@ void Tracker::write_bundle(u32 e, u32 owed) {
         if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone && !(s_.flags[owner] & flag::kGone))
             data = static_cast<u32>(s_.net_id(owner));
     }
-    write_packet(
-        bundles_, threshold_,
-        cb::AddEntity{s_.net_id(e), s_.uuid[e], s_.type[e], t.bx, t.by, t.bz, t.mx, t.my, t.mz, t.pitch, t.yaw, t.head, data});
+    double x = t.bx, y = t.by, z = t.bz;
+    // LeashFenceKnotEntity.getAddEntityPacket: "new ClientboundAddEntityPacket(this, 0, getPos())" - the corner of its block, and
+    // where in that it is its client works out.
+    if (UNLIKELY(s_.type[e] == entity_type::kLeashKnot)) x = std::floor(x), y = std::floor(y), z = std::floor(z);
+    write_packet(bundles_, threshold_,
+                 cb::AddEntity{s_.net_id(e), s_.uuid[e], s_.type[e], x, y, z, t.mx, t.my, t.mz, t.pitch, t.yaw, t.head, data});
     if (const u32 mask = non_default(e) & ~data_of(owed & Purses::kName))
         write_data(e, mask, bundles_, (owed & Purses::kStack) != 0);
     // sendPairingData: "new ClientboundUpdateAttributesPacket(id, getSyncableAttributes())" -
@@ -1143,6 +1146,11 @@ void Tracker::write_bundle(u32 e, u32 owed) {
         for (u32 slot = 0; slot < item::equip::kCount; ++slot) slots |= static_cast<u32>(!shown[slot].empty()) << slot;
         if (slots) write_equipment(e, shown, slots, bundles_, owed);
     }
+    // "if (entity instanceof Leashable leashable && leashable.isLeashed()) new ClientboundSetEntityLinkPacket(entity,
+    // leashable.getLeashHolder())": the last of it. (Whoever holds it may be nobody this client sees: it waits for that one.)
+    if (UNLIKELY(!s_.leads.none()))
+        if (const Lead* lead = s_.leads.find(s_.slot[e]); lead && lead->held())
+            write_packet(bundles_, threshold_, cb::SetEntityLink{s_.net_id(e), lead->net_id});
     write_packet(bundles_, threshold_, cb::BundleDelimiter{});
 }
 

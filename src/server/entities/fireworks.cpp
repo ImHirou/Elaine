@@ -17,10 +17,9 @@
 // when that is over, or when it hits: whoever sees it is told (entity event 17) and draws the stars by the stack it is shown
 // as; with stars in it, it hurts what is within five blocks and in its sight.
 //
-// What is NOT here: what a leash does to who takes off with one (dropAllLeashConnections: there are no leashes); that the block
-// it hits has it inside once more than its way says (onHitBlock: BlockState.entityInside - of the blocks that stop a rocket
-// honey alone does anything about it then: it would slow one that comes down along its side for good); the game events and the
-// statistic.
+// What is NOT here: that the block it hits has it inside once more than its way says (onHitBlock: BlockState.entityInside - of
+// the blocks that stop a rocket honey alone does anything about it then: it would slow one that comes down along its side for
+// good); the game events and the statistic.
 #include <algorithm>
 #include <cmath>
 
@@ -94,6 +93,10 @@ Game::Used Game::use_rocket_on(u32 pi, const sb::UseItemOn& u, const ItemStack& 
 bool Game::use_rocket(u32 pi, const ItemStack& held, u32 hand) {
     if (!players_[pi].own.glides) return false;
     if (UNLIKELY(!may_use(pi, held))) return false;
+    // "if (player.dropAllLeashConnections(null)) level.playSound(null, player, SoundEvents.LEAD_BREAK, SoundSource.NEUTRAL, 1,
+    // 1)"
+    if (UNLIKELY(drop_all_leads(pi, kNone)))
+        entity_sound(ents_.slot[pi], gen::sound::kItemLeadBreak, cb::Sound::kSourceNeutral, 1.0f, 1.0f);
     if (LIKELY(!ents_.full())) {
         const double at[3] = {ents_.x[pi], ents_.y[pi], ents_.z[pi]};
         const u32 slot = make_rocket(at, held, pi, false);

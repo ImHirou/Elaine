@@ -796,6 +796,11 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         if (floor_int(ents_.y[row]) != sent_to && tick_count(row) != 0)
             ents_.set_state(row, 0, proto::gen::entity_data::shulker::kPeek);
     }
+    if (UNLIKELY(row >= players_.size() && ents_.type[row] == entity_type::kLeashKnot)) {  // BlockAttachedEntity.setPos
+        double at[3];
+        leash::knot_place({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}, at);
+        ents_.x[row] = at[0], ents_.y[row] = at[1], ents_.z[row] = at[2];
+    }
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
     // (teleportSetPosition: "setYHeadRot(absoluteDestination.yRot())". Whom a block pushes up is put there by snapTo, which
@@ -931,6 +936,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
     if (type == entity_type::kOminousItemSpawner)
         return add_item_spawner(uuid, x, y, z, yaw, 0);                               // (of nothing, and gone at once)
     if (type == entity_type::kLightningBolt) return add_bolt(uuid, x, y, z, yaw, 0);  // server/lightning.cpp
+    if (UNLIKELY(type == entity_type::kLeashKnot))  // (BlockAttachedEntity.setPos: in the block it is put in)
+        return ents_.slot[make_knot({floor_int(x), floor_int(y), floor_int(z)})];
     if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
     entity::Store::Moves moved;
     const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, 0, moved);

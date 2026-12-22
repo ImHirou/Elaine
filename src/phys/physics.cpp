@@ -1923,9 +1923,8 @@ ALWAYS_INLINE void flutter(const Kind& k, Motion& m, Body& b) {
     m.vel[0] = m.vel[0] * 1.0, m.vel[1] = m.vel[1] * k.fall_kept, m.vel[2] = m.vel[2] * 1.0;
 }
 
-}  // namespace
-
-Fate living_begin(World& w, const Kind& k, Motion& m, Body& b) {
+// LivingEntity.baseTick, as far as it is a body's.
+ALWAYS_INLINE Fate base_of_living(World& w, const Kind& k, Motion& m, Body& b) {
     look_around(w, k, m);
     b.was_in_powder_snow = b.in_powder_snow;
     if (UNLIKELY(base_tick(w, k, m, b) == Fate::kGone)) return Fate::kGone;
@@ -1933,6 +1932,11 @@ Fate living_begin(World& w, const Kind& k, Motion& m, Body& b) {
     // the look at the fluids just now found them (what follows looks again, where it has moved to).
     if (UNLIKELY(!w.open) && in_wall(w, k, m, b)) b.hurts |= kHurtInWall;
     if (UNLIKELY(b.eyes_in_water)) b.hurts |= kEyesInWater;
+    return Fate::kStays;
+}
+
+// LivingEntity.aiStep down to "ai": what is left of the velocity.
+ALWAYS_INLINE void settle(const Kind& k, Motion& m, const Body& b) {
     // Blaze.aiStep, before LivingEntity's: "if (!onGround() && getDeltaMovement().y < 0.0)
     // setDeltaMovement(getDeltaMovement().multiply(1.0, 0.6, 1.0))" - of the fall its last tick and this base tick left.
     if (UNLIKELY(k.fall_kept_first != 1.0) && !b.on_ground && m.vel[1] < 0.0)
@@ -1941,7 +1945,27 @@ Fate living_begin(World& w, const Kind& k, Motion& m, Body& b) {
     if (std::fabs(m.vel[0]) < 0.003) m.vel[0] = 0;
     if (std::fabs(m.vel[2]) < 0.003) m.vel[2] = 0;
     if (std::fabs(m.vel[1]) < 0.003) m.vel[1] = 0;
+}
+
+}  // namespace
+
+// (Of who is on a lead alone; who is not has both in one: living_begin.)
+Fate living_base(World& w, const Kind& k, Motion& m, Body& b) { return base_of_living(w, k, m, b); }
+
+void living_settle(World& w, const Kind& k, Motion& m, const Body& b) {
+    settle(k, m, b);
+    look_around(w, k, m);  // (a pull reaches further than what living_base looked about for)
+}
+
+Fate living_begin(World& w, const Kind& k, Motion& m, Body& b) {
+    if (UNLIKELY(base_of_living(w, k, m, b) == Fate::kGone)) return Fate::kGone;
+    settle(k, m, b);
     return Fate::kStays;
+}
+
+float angular_friction(const World& w, const Motion& m, const Body& b) {
+    if (b.on_ground) return material(block_at(w, on_pos(w, m, b, 0.500001f))).friction * 0.91f;
+    return b.in_water || in_lava(b) ? 0.8f : 0.91f;  // isInLiquid
 }
 
 void living_move(World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw) {
@@ -1967,6 +1991,11 @@ void living_stay(World& w, const Kind& k, Motion& m, Body& b) {
 
 Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
     if (UNLIKELY(living_begin(w, k, m, b) == Fate::kGone)) return Fate::kGone;
+    living_drift(w, k, m, b);
+    return Fate::kStays;
+}
+
+void living_drift(World& w, const Kind& k, Motion& m, Body& b) {
     // Mob.serverAiStep, what of it is no mind: MoveControl.tick, which lets a frog float up in
     // water and a drowned sink - every tick, whatever the mob is after.
     if (UNLIKELY(k.control_in_water != 0) && b.in_water)
@@ -1976,7 +2005,6 @@ Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
     if (UNLIKELY(w.wet)) look_around(w, k, m);  // (a current may have given it a velocity that reaches further)
     travel(w, k, m, b, nullptr, 0.0f);
     flutter(k, m, b);
-    return Fate::kStays;
 }
 
 // ---------------------------------------------------------------------------- a player's body

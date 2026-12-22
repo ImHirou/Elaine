@@ -179,6 +179,7 @@ void Store::destroy(u32 ei, Moves& moved) {
     }
     attrs.destroy(s);
     effects.destroy(s);
+    leads.drop(s), homes.drop(s);  // (nobody is told: a knot stays where who was tied to it is gone, as in vanilla)
     slot_gen_[s] = next_generation(slot_gen_[s]);
     if (UNLIKELY(type[ei] == proto::gen::entity_type::kEnderDragon)) {
         resting_runs_.push_back({s, clock_ms});

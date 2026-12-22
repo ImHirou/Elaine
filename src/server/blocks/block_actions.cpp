@@ -311,6 +311,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_ender_eye(pi, u);  // server/blocks/portal_blocks.cpp (the eye it put in is used up)
             } else if (held.info().kind == gen::item_kind::kEndCrystal) {
                 used = use_end_crystal(pi, u);  // server/end/crystals.cpp
+            } else if (held.info().kind == gen::item_kind::kLead) {
+                used = bind_led(pi, pos);  // server/entities/leashes.cpp
             } else if (held.info().kind == gen::item_kind::kBrush) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
             } else if (held.info().kind == gen::item_kind::kPotion || held.info().kind == gen::item_kind::kSplashPotion ||
@@ -973,8 +975,8 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
 
 // handlePickItemFromEntity + Entity.getPickResult: the middle click on an entity. A mob gives its
 // spawn egg (Mob.getPickResult: SpawnEggItem.byId; a mob that has none, nothing), an armor stand
-// its item, an end crystal its own. The other classes that answer - boats, minecarts, item frames,
-// paintings, a leash knot - are nothing this server simulates, and give nothing. (With ctrl an
+// its item, an end crystal its own, a leash knot a lead. The other classes that answer - boats, minecarts, item frames,
+// paintings - are nothing this server simulates, and give nothing. (With ctrl an
 // operator would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar:
 // not here.)
 void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
@@ -985,6 +987,7 @@ void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
     const u32 item = entity_type::kInfo[type].mob       ? world::spawn_egg_of(type)
                      : type == entity_type::kArmorStand ? gen::item::kArmorStand
                      : type == entity_type::kEndCrystal ? gen::item::kEndCrystal
+                     : type == entity_type::kLeashKnot  ? gen::item::kLead
                                                         : 0;
     if (item == 0) return;
     // Player.isWithinEntityInteractionRange(entity, 3.0): from the eyes to its box, within the

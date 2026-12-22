@@ -25,7 +25,7 @@
 // What is NOT here:
 //   * a brown mooshroom that is fed a flower (its stew is a plain one). (What lightning makes of one, and of a
 //     pig: server/lightning.cpp);
-//   * a pig's saddle and whoever rides it; a chicken's jockey; leashes and what shears cut of them;
+//   * a pig's saddle and whoever rides it; a chicken's jockey;
 //   * the statistics and the advancements of whoever bred two (Animal.finalizeSpawnChildFromBreeding);
 //   * the effects of what is converted (Mob.convertTo: its absorption and its tags go over, its effects do not);
 //   * the game rules mob_drops and mob_griefing: as they are made, on.
@@ -591,6 +591,14 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
             ents_.make_cold(ents_.by_slot(slot)).drop_chance[s] = chance;
         }
         row = ents_.by_slot(old_slot), made = ents_.by_slot(slot);
+    }
+    // "if (from.getLeashHolder() != null) to.setLeashedTo(from.getLeashHolder(), true)": before anybody is shown it. (The knot
+    // the old one is tied to hears nothing of its going.)
+    if (UNLIKELY(leashed(row))) {
+        const entity::Lead held = *ents_.leads.find(old_slot);
+        entity::Lead& lead = ents_.leads.make(slot);
+        lead = held;
+        lead.angular_momentum = 0;
     }
     // "to.addEffect(new MobEffectInstance(effect))" of each it has - none of what lies under one.
     if (ents_.effects.any(old_slot)) {

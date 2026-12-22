@@ -122,10 +122,12 @@ bool Goals::melee_can_use(T& t, const Row&, void* state) {
 }
 
 bool Goals::melee_can_continue(T& t, const Row& row, void*) {
-    if (t.g.target_of(t.row, t.mind) == kNone) return false;
+    const u32 target = t.g.target_of(t.row, t.mind);
+    if (target == kNone) return false;
     // "if (!followingTargetEvenIfNotSeen) return !mob.getNavigation().isDone()" - else for as long as the target is
-    // one (within its home: it has none; no player who has become a spectator or has everything: no target is).
-    return (row.opts & mobs::kOptFollowUnseen) || !t.mind.nav.done();
+    // one and within its home (no player who has become a spectator or has everything: no target is).
+    if (!(row.opts & mobs::kOptFollowUnseen)) return !t.mind.nav.done();
+    return t.self.within_home({floor_int(t.g.ents_.x[target]), floor_int(t.g.ents_.y[target]), floor_int(t.g.ents_.z[target])});
 }
 
 // Spider.SpiderAttackGoal.canContinueToUse: in the light, one time in a hundred it is asked, the target is let be.

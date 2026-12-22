@@ -352,6 +352,14 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                     struck.emplace_back(ents_.handle(row), h.damage);
                 continue;
             }
+            // A lead's knot comes off by it, whether it hurts or only throws - but where nothing is done to blocks, and of what
+            // blows up in water (BlockAttachedEntity.ignoreExplosion, hurtServer, push).
+            if (UNLIKELY(ents_.type[row] == entity_type::kLeashKnot)) {
+                if (!blocklike || (source != kNone && source < movers_.size() && movers_[source].body.in_water)) continue;
+                const Hit h = hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row]);
+                if (h.in_reach) struck.emplace_back(ents_.handle(row), h.damage);
+                continue;
+            }
             if (!living(row) || out_of_sections(row, area)) continue;
             // ArmorStand.ignoreExplosion: "explosion.shouldAffectBlocklikeEntities() ? isInvisible() : true"
             if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&

@@ -110,6 +110,7 @@ bool Goals::find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const Bloc
                     if (!goal.wanted(chunks[line][column]->sections[section].get(
                             static_cast<u32>(pos.x & 15), static_cast<u32>(y & 15), static_cast<u32>(pos.z & 15))))
                         continue;
+                    if (!t.self.within_home(pos)) continue;  // "mob.isWithinHome(pos) && isValidTarget(level, pos)"
                     if (goal.fits && !goal.fits(t, pos)) continue;
                     s.at = pos;
                     return true;

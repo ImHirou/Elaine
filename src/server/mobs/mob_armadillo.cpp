@@ -10,7 +10,7 @@
 //   Armadillo.hurtServer, actuallyHurt, mobInteract (a brush), tick's tail, and its tag
 //
 // What is NOT here:
-//   * leashes, and anything that rides: canStayRolledUp asks of neither;
+//   * anything that rides: canStayRolledUp does not ask;
 //   * Armadillo.shouldHideInShell: a client's (its model's).
 #include <cmath>
 
@@ -60,7 +60,7 @@ void Game::set_armadillo_state(u32 row, u32 state) {
 // Armadillo.canStayRolledUp: "!isPanicking() && !isInLiquid() && !isLeashed() && !isPassenger() && !isVehicle()"
 bool Game::armadillo_can_stay_rolled_up(u32 row) const {
     const phys::Body& body = movers_[ents_.slot[row]].body;
-    return !panicking(row) && !body.in_water && !(!body.first_tick && body.lava_height > 0);
+    return !panicking(row) && !body.in_water && !(!body.first_tick && body.lava_height > 0) && !leashed(row);
 }
 
 // Armadillo.rollUp: it stops where it is (Mob.stopInPlace), its love is over, and it begins to roll.
@@ -71,6 +71,7 @@ void Game::armadillo_roll_up(u32 row) {
         m->steer.xxa = 0.0f, m->steer.yya = 0.0f, m->steer.zza = 0.0f, m->steer.speed = 0.0f;  // setXxa, setYya, setSpeed
     }
     ents_.vx[row] = 0.0, ents_.vy[row] = 0.0, ents_.vz[row] = 0.0;
+    still_turning(ents_.slot[row]);
     reset_love(row);
     game_event_of(events::kEntityAction, row);
     make_sound(row, gen::sound::kEntityArmadilloRoll);

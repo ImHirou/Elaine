@@ -1569,6 +1569,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_byte("CanPickUpLoot", (c.bits & cold::kPickUpLoot) != 0);
         w.put_byte("PersistenceRequired", (c.bits & cold::kPersistent) != 0);
         equipment::write_drop_chances(c.drop_chance, w);  // (none where every slot's is DropChances.DEFAULT's)
+        write_leash_tag(row, w);                          // `leash`, `home_radius`, `home_pos` (server/entities/leashes.cpp)
         w.put_byte("LeftHanded", (c.bits & cold::kLeftHanded) != 0);
         if (c.bits & cold::kNoAi) w.put_byte("NoAI", 1);
     }

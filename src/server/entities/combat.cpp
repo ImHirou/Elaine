@@ -302,6 +302,8 @@ void Game::attack(u32 pi, u32 row, u32 part) {
     // cannotAttack: "!entity.isAttackable() || entity.skipAttackInteraction(this)" - the second is
     // spawn protection's (ArmorStand, BlockAttachedEntity), of which there is none.
     if (combat::kAttackable[type] & combat::kNotAttackable) return;
+    // (BlockAttachedEntity.skipAttackInteraction: "hurtOrSimulate(damageSources().playerAttack(player), 0.0f)", and that is all.)
+    if (UNLIKELY(type == entity_type::kLeashKnot) && hurt_knot(row, attack_source(pi, weapon_item(pi)))) return;
     // "isAutoSpinAttack() ? autoSpinAttackDmg : (float) getAttributeValue(Attributes.ATTACK_DAMAGE)"
     const bool spins = UNLIKELY(spinning(pi));
     float base = spins ? p.spin.damage : static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackDamage));

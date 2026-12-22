@@ -5,11 +5,11 @@
 // What the mob itself makes of the hand is its classes' (Game::mob_interact, server/mobs/mob_animals.cpp).
 //
 // What is NOT here:
-//   * Entity.interact: a leash put on, taken off or cut, what shears take of what a mob wears;
+//   * of Entity.interact (server/entities/leashes.cpp: leash_interact) what shears take of what a mob wears;
 //   * what is no mob - an armor stand's slots, a boat or a minecart to board, a frame's item, a villager's trades;
 //   * a spawn egg on a mob whose class is not ported - an AgeableMob's young one is made by getBreedOffspring, a
 //     drowned's, a zombie villager's or a piglin's by EntityType.create and its class's setBaby -, and what else an
-//     item does to something that lives (a saddle, a lead);
+//     item does to something that lives (a saddle);
 //   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY).
 #include "server/mobs/goals.hpp"
 
@@ -64,12 +64,20 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand) {
             if (const Used used = egg_on_mob(pi, row, hand); used != Used::kPass) return told(used);
         }
         if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
+        // "InteractionResult superReaction = super.interact(player, hand, location)": Entity's, which tells of itself.
+        if (const Used used = leash_interact(pi, row, hand); used != Used::kPass) return used;
+        if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
         if (const Used used = mob_interact(pi, row, hand); used != Used::kPass) {
             // Hoglin.mobInteract: "if (interactionSucceeded.consumesAction()) setPersistenceRequired()" - one that was fed stays.
             if (used != Used::kFail && (row = ents_.by_slot(slot)) != kNone && ents_.type[row] == entity_type::kHoglin)
                 ents_.make_cold(row).bits |= entity::cold::kPersistent;
             return told(used);
         }
+        if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
+    } else {
+        const bool knot = UNLIKELY(ents_.type[row] == entity_type::kLeashKnot);
+        if (const Used used = knot ? knot_interact(pi, row, hand) : leash_interact(pi, row, hand); used != Used::kPass)
+            return used;
         if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
     }
     // "if (!itemStack.isEmpty() && entity instanceof LivingEntity) itemStack.interactLivingEntity(this, entity, hand)"

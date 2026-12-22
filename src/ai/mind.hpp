@@ -35,7 +35,34 @@ struct Self {
     u8 max_head_x = 40, max_head_y = 75, head_rot_speed = 10;  // getMaxHeadXRot(), getMaxHeadYRot(), getHeadRotSpeed()
     bool has_home = false;                                     // Creaking.getHomePos() is there: the heart it is bound to...
     i32 home[3] = {0, 0, 0};  // ...and which block that is: what its search goes no further from (kNavCreaking)
+    // Mob.homeRadius and homePosition: what it may not stray from - who leads it, for now (server/entities/leashes.cpp). -1:
+    // hasHome() is no. (Another thing than a creaking's heart, whatever vanilla calls both.)
+    i32 home_radius = -1;
+    i32 home_position[3] = {0, 0, 0};
     double eye_y() const { return y + static_cast<double>(eye_height); }  // getEyeY()
+    // Mob.isWithinHome(BlockPos) - "homePosition.distSqr(pos) < (double) (homeRadius * homeRadius)" - and isWithinHome(Vec3).
+    bool within_home(proto::BlockPos p) const {
+        if (LIKELY(home_radius == -1)) return true;
+        const double dx = static_cast<double>(home_position[0]) - static_cast<double>(p.x);
+        const double dy = static_cast<double>(home_position[1]) - static_cast<double>(p.y);
+        const double dz = static_cast<double>(home_position[2]) - static_cast<double>(p.z);
+        return dx * dx + dy * dy + dz * dz < static_cast<double>(java_mul(home_radius, home_radius));
+    }
+    double home_distance_sqr(double px, double py, double pz) const {  // homePosition.distToCenterSqr(x, y, z)
+        const double dx = static_cast<double>(home_position[0]) + 0.5 - px, dy = static_cast<double>(home_position[1]) + 0.5 - py;
+        const double dz = static_cast<double>(home_position[2]) + 0.5 - pz;
+        return dx * dx + dy * dy + dz * dz;
+    }
+    bool within_home(const double p[3]) const {
+        return home_radius == -1 || home_distance_sqr(p[0], p[1], p[2]) < static_cast<double>(java_mul(home_radius, home_radius));
+    }
+    // GoalUtils.mobRestricted(mob, horizontalDist): it has a home, and is near enough to it that where it goes from here is asked
+    // whether that is within. "homePosition.closerToCenterThan(position(), (double) homeRadius + horizontalDist + 1.0)"
+    bool restricted(double horizontal) const {
+        if (LIKELY(home_radius == -1)) return false;
+        const double within = static_cast<double>(home_radius) + horizontal + 1.0;
+        return home_distance_sqr(x, y, z) < within * within;
+    }
 };
 
 // GlobalPos: a block of a dimension (server::kDimensions) - what a Brain may remember, and its tag keep.

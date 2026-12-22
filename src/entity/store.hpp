@@ -50,8 +50,10 @@
 
 #include "base/types.hpp"
 #include "entity/attributes.hpp"
+#include "entity/by_slot.hpp"
 #include "entity/effects.hpp"
 #include "entity/identity.hpp"
+#include "entity/leads.hpp"
 #include "item/stack.hpp"
 #include "proto/gen/current.hpp"
 
@@ -394,6 +396,10 @@ class Store {
     // ...and what few of them have at a time: mob effects, by slot. Read them freely; write
     // them through the game (server/entities/effects.cpp).
     Effects effects;
+    // ...and who is on a lead, and what a mob may not stray from (entity/leads.hpp), by slot. Read them freely; write them
+    // through the game (server/entities/leashes.cpp).
+    BySlot<Lead> leads;
+    BySlot<Home> homes;
 
     Handle handle(u32 ei) const { return (static_cast<u64>(slot_gen_[slot[ei]]) << kSlotBits) | slot[ei]; }
     // The row a handle refers to, kNone if that entity is gone.

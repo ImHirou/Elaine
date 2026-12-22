@@ -78,6 +78,7 @@ void Game::creaking_looks(MobTick& t) {
             m.steer.xxa = m.steer.yya = m.steer.zza = 0.0f;  // (Mob.setSpeed: "super.setSpeed(speed); setZza(speed)")
             m.steer.speed = 0.0f;
             ents_.vx[t.row] = ents_.vy[t.row] = ents_.vz[t.row] = 0.0;
+            still_turning(t.slot);
         }
         make_sound(t.row, can ? gen::sound::kEntityCreakingUnfreeze : gen::sound::kEntityCreakingFreeze);
     }

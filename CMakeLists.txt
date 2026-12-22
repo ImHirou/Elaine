@@ -430,6 +430,7 @@ add_library(core STATIC
   src/server/entities/experience.cpp
   src/server/entities/projectiles.cpp
   src/server/entities/fireworks.cpp
+  src/server/entities/leashes.cpp
   src/server/entities/tridents.cpp
   src/server/entities/wind_charges.cpp
   src/server/entities/ender_eyes.cpp
@@ -550,6 +551,7 @@ if(MC_TESTS)
       tests/unit/frog_test.cpp
       tests/unit/enchanting_test.cpp
       tests/unit/mind_test.cpp
+      tests/unit/leash_test.cpp
       tests/unit/brain_test.cpp
       tests/unit/goat_test.cpp
       tests/unit/dragon_test.cpp

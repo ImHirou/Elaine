@@ -284,6 +284,21 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (flag(tag, "CanPickUpLoot")) c.bits |= cold::kPickUpLoot;
         // "dropChances = input.read("drop_chances", DropChances.CODEC).orElse(DropChances.DEFAULT)"
         equipment::read_drop_chances(tag.get("drop_chances"), c.drop_chance);
+        // "readLeashData(input)": Leashable.LeashData.CODEC is "Codec.xor(UUIDUtil.CODEC.fieldOf("UUID").codec(),
+        // BlockPos.CODEC)".
+        const nbt::Tag leash = tag.get("leash");
+        entity::Lead said;
+        if (leash.type == nbt::kCompound && uuid_of(leash.get("UUID"), said.who))
+            said.at = entity::Lead::kSaid, out.lead = said;
+        else if (leash.type != nbt::kCompound && three_ints(leash, said.block))
+            said.at = entity::Lead::kFence, out.lead = said;
+        // "homeRadius = input.getIntOr("home_radius", -1); if (homeRadius >= 0) homePosition = input.read("home_pos",
+        // BlockPos.CODEC).orElse(BlockPos.ZERO)" - and hasHome is "homeRadius != -1".
+        if (const i32 radius = number(tag, "home_radius", -1); radius != -1) {
+            entity::Home& home = out.home.emplace();
+            if (i32 at[3]; radius >= 0 && three_ints(tag.get("home_pos"), at)) std::copy_n(at, 3, home.at);
+            home.radius = radius;
+        }
     }
     if (info.ageable) {
         c.age = number(tag, "Age", 0);
@@ -644,6 +659,15 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (t.on_ground) ents_.flags[row] |= entity::flag::kOnGround;
     tracker_.created_on_ground(row);
     if (t.no_gravity) take_gravity(slot);
+    // (Whose lead it is, is looked for with its first tick: Game::restore_lead.)
+    if (UNLIKELY(t.lead.has_value()))
+        ents_.leads.make(slot) = *t.lead;
+    else
+        ents_.leads.drop(slot);
+    if (UNLIKELY(t.home.has_value()))
+        ents_.homes.make(slot) = *t.home;
+    else
+        ents_.homes.drop(slot);
     if (UNLIKELY(ents_.type[row] == entity_type::kEndCrystal)) {
         const BlockPos beam{t.beam[0], t.beam[1], t.beam[2]};
         set_beam_target(row, t.has_beam ? &beam : nullptr);
@@ -1044,6 +1068,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);
     if (c && (c->bits & cold::kInvisible)) w.put_byte("Invisible", 1);
     write_effects_tag(row, w);
+    write_leash_tag(row, w);
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     // Its health - also where nothing ever set it, but it may have more or less than its type:
     // read back without one, it would be given all it may have (apply_entity_tag).

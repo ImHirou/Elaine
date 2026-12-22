@@ -16,7 +16,6 @@
 // What is NOT here:
 //   * riding, and all that is for a rider: the saddle, the seats, the dash and its cooldown (DASH is never set), the
 //     inventory's screen - a hand is answered as vanilla answers it, and nobody gets on;
-//   * leashes (RandomSitting, the move control and onElasticLeashPull ask for one);
 //   * AbstractHorse.followMommy: of a young one whose tag says Bred - nothing else does - it makes a path to its mother,
 //     and nobody follows it; the owner, whom a camel's class never asks for;
 //   * a camel husk's own: its food, the sounds it gets up and lies down with (camel_stand_up and camel_sit_down play a
@@ -155,7 +154,7 @@ bool Game::camel_can_change_pose(const MobTick& t) const {
 // down altogether ("operation == MOVE_TO && !isLeashed() && isCamelSitting() && !isInPoseTransition() &&
 // canCamelChangePose()").
 void Game::camel_gets_up_to_go(MobTick& t) {
-    if (t.mind.move_op != ai::kMoveTo || ents_.last_pose_tick(t.row) >= 0) return;
+    if (t.mind.move_op != ai::kMoveTo || ents_.last_pose_tick(t.row) >= 0 || leashed(t.row)) return;
     if (camel_in_transition(t.row) || !camel_can_change_pose(t)) return;
     camel_stand_up(t.row);
     camel_size_changed(t);
@@ -192,7 +191,7 @@ void Behaviors::camel_panic_start(T& t, const Row& row, void* state) {
 // !body.isLeashed() && body.onGround() && !body.hasControllingPassenger() && body.canCamelChangePose()".
 bool Behaviors::random_sitting_can_start(T& t, const Row& row, void*) {
     if (t.self.in_water || t.g.camel_pose_time(t.row) < static_cast<i64>(row.n[0]) * 20) return false;
-    return t.self.on_ground && t.g.camel_can_change_pose(t);
+    return t.self.on_ground && !t.g.leashed(t.row) && t.g.camel_can_change_pose(t);
 }
 
 // ...start: "if (body.isCamelSitting()) body.standUp(); else if (!body.isPanicking()) body.sitDown();"
