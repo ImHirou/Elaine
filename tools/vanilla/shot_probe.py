@@ -539,6 +539,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("...and up when it is gone", clear, run=22)
     step("the blocks are taken away", lambda: [lock.console(f"setblock {block(dx, dy, dz)} minecraft:air") for dx, dy, dz in (
         (0, 0, 5), (2, 0, 5), (-2, 0, 5), (4, 1, 5), (4, 0, 5), (-4, 0, 5), (6, 0, 3))])
+    # A piston under an arrow, which is in the face of what it pushes, and in what it draws away.
+    step("a sticky piston that points north, a stone before it, an arrow in the stone", lambda: (
+        lock.console(f"setblock {block(0, 0, 7)} minecraft:sticky_piston[facing=north]"), lock.console(f"setblock {block(0, 0, 6)} minecraft:stone"),
+        clear(), summon("arrow", 0, 0.5, 4.75, south)), run=3)
+    step("...the piston pushes the stone, and the arrow before it", lambda: lock.console(f"setblock {block(0, 0, 8)} minecraft:redstone_block"),
+         run=30)
+    step("...another arrow in it", lambda: (clear(), summon("arrow", 0, 0.5, 3.75, south)), run=3)
+    step("...the piston draws the stone back: the arrow falls", lambda: lock.console(f"setblock {block(0, 0, 8)} minecraft:air"), run=30)
+    step("the piston is taken away", lambda: (clear(), [lock.console(f"setblock {block(0, 0, dz)} minecraft:air") for dz in (5, 6, 7)]))
 
     # ---- bottles that break: summoned with what they fly by.
     section[0] = "splash"

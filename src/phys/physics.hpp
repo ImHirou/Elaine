@@ -706,6 +706,9 @@ enum class ArrowTick : u8 { kFlies, kInGround, kGone };
 // anything to it, nothing pulls it down; and it is turned the way it came from.
 ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flight& f, float (*random_float)(void*), void* rng);
 void arrow_move(World& w, Motion& m, Body& b, const double from[3], const double at[3]);
+// AbstractArrow.move, behind Entity's, of one that something else moves (a piston, a lid: "moverType != MoverType.SELF"): does it
+// come loose - "if (shouldFall()) startFalling()"?
+bool arrow_pushed(World& w, Motion& m, Arrow& a, float (*random_float)(void*), void* rng);
 void arrow_stick(Motion& m, Arrow& a, world::BlockState hit);
 Fate arrow_end(World& w, Motion& m, Body& b, const Arrow& a);
 // ...of one with nobody about, whatever it hits (Projectile.hitTargetOrDeflectSelf: a block that is air by

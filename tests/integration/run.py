@@ -25029,6 +25029,47 @@ def a_piston_moves_an_end_crystal(srv: Server):
 
 
 @test()
+def a_piston_pushes_an_arrow_out_of_its_block(srv: Server):
+    """An arrow in the face of a block that a piston pushes goes ahead of it - half a block a tick and a hundredth, both halves of the
+    way (PistonMovingBlockEntity.moveCollidedEntities) - and falls from there (AbstractArrow.move: startFalling); one in the face of
+    a block that is drawn away falls where it is; and a shulker box's lid lifts one that is in its top."""
+    a = wet_start(srv)
+    arrow = lambda tag, path: _entity_tag(a, f"@e[type=arrow,tag={tag},limit=1]", path)     # noqa: E731
+    number = lambda tag, path: float(arrow(tag, path).rstrip("dfbs"))                       # noqa: E731
+
+    def shoot(tag: str, x: float, y: float, z: float, motion: str) -> None:
+        run_command(a, f'summon arrow {x} {y} {z} {{Motion:{motion},Tags:["{tag}"]}}')
+
+    run_command(a, "setblock 2 -60 12 sticky_piston[facing=east]")
+    run_command(a, "setblock 3 -60 12 stone")
+    shoot("ahead", 4.5, -59.5, 12.5, "[-1.0d,0.0d,0.0d]")
+    step_game(a, 3)
+    assert abs(number("ahead", "Pos[0]") - 4.05) < 1e-6 and arrow("ahead", "inGround") == "1b", arrow("ahead", "Pos")
+    run_command(a, "setblock 1 -60 12 redstone_block")
+    step_game(a, 4)
+    x = number("ahead", "Pos[0]")
+    assert 5.0 < x < 5.2 and arrow("ahead", "inGround") == "0b", arrow("ahead", "Pos")
+    step_game(a, 20)
+    assert arrow("ahead", "inGround") == "1b" and abs(number("ahead", "Pos[0]") - x) < 1e-3 and number("ahead", "Pos[1]") < -59.9, arrow("ahead", "Pos")
+    # Another in the same face, where the stone is now - and the piston draws it back.
+    run_command(a, "kill @e[type=arrow]")
+    shoot("behind", 5.5, -59.5, 12.5, "[-1.0d,0.0d,0.0d]")
+    step_game(a, 3)
+    assert abs(number("behind", "Pos[0]") - 5.05) < 1e-6, arrow("behind", "Pos")
+    run_command(a, "setblock 1 -60 12 air")
+    step_game(a, 20)
+    assert abs(number("behind", "Pos[0]") - 5.05) < 1e-3 and number("behind", "Pos[1]") < -59.9, arrow("behind", "Pos")
+    # The lid of a shulker box, which she opens.
+    run_command(a, "setblock 7 -60 11 shulker_box[facing=up]")
+    shoot("above", 7.5, -58.5, 11.5, "[0.0d,-1.0d,0.0d]")
+    step_game(a, 3)
+    assert abs(number("above", "Pos[1]") - -58.95) < 1e-6, arrow("above", "Pos")
+    click(a, (7, -60, 11), 2, seq=1, cursor=(0.5, 0.5, 0.0))
+    step_game(a, 8)      # (a tenth of its half block a tick)
+    assert number("above", "Pos[1]") > -58.8, arrow("above", "Pos")
+
+
+@test()
 def an_end_crystal_is_put_on_obsidian_and_bedrock(srv: Server):
     """EndCrystalItem.useOn: on top of obsidian or bedrock, whichever face was clicked, a crystal without its slab in the middle of
     the block over it - and one item less, but for who has no end of them. Not on anything else, not where that block holds

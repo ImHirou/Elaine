@@ -739,12 +739,13 @@ void Game::tick_arrow(u32 slot, u32 row) {
 }
 
 // An arrow that is in the ground is in arrow_grid_, by where it is; one that is not, is not. (...nor a trident, but for one
-// that comes back, whom its owner takes out of the air: AbstractArrow.playerTouch, "isInGround() || isNoPhysics()".)
+// that comes back, whom its owner takes out of the air: AbstractArrow.playerTouch, "isInGround() || isNoPhysics()" -, and but
+// for the tick after a piston has pushed one loose, which may push it again: Game::collect_entities.)
 void Game::sync_arrow_grid(u32 slot) {
     Shot& s = shots_[slot];
     const u32 row = ents_.by_slot(slot);
     const i32 gx = item_cell_of(ents_.x[row]), gz = item_cell_of(ents_.z[row]);
-    const bool there = s.arrow.in_ground || UNLIKELY(movers_[slot].body.no_physics);
+    const bool there = s.arrow.in_ground || UNLIKELY(movers_[slot].body.no_physics || s.loose_until >= time_);
     if (s.in_grid && (!there || gx != s.gx || gz != s.gz)) {
         const u32 filler = arrow_grid_.remove(s.gx, s.gz, s.cell);
         if (filler != ~0u) shots_[filler].cell = s.cell;

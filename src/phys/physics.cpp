@@ -1575,6 +1575,32 @@ void hurting_move(World& w, const Kind& k, Motion& m, Body& b, const double from
     apply_effects_from_blocks(w, k, m, b, from);
 }
 
+namespace {
+
+// AbstractArrow.shouldFall, of one that is in the ground: "level().noCollision(new AABB(position(), position()).inflate(0.06))".
+bool arrow_should_fall(World& w, const Motion& m) {
+    const Aabb about{{m.pos[0] - 0.06, m.pos[1] - 0.06, m.pos[2] - 0.06}, {m.pos[0] + 0.06, m.pos[1] + 0.06, m.pos[2] + 0.06}};
+    return (w.open || world::no_collision(w.blocks, about, w.near)) && !wall_in(w, about);
+}
+
+// AbstractArrow.startFalling: three draws, each a fifth at the most of what it has of a velocity.
+void arrow_start_falling(Motion& m, Arrow& a, float (*random_float)(void*), void* rng) {
+    a.in_ground = false;
+    const float x = random_float(rng), y = random_float(rng), z = random_float(rng);
+    m.vel[0] = m.vel[0] * static_cast<double>(x * 0.2f);
+    m.vel[1] = m.vel[1] * static_cast<double>(y * 0.2f);
+    m.vel[2] = m.vel[2] * static_cast<double>(z * 0.2f);
+    a.life = 0;
+}
+
+}  // namespace
+
+bool arrow_pushed(World& w, Motion& m, Arrow& a, float (*random_float)(void*), void* rng) {
+    if (!a.in_ground || !arrow_should_fall(w, m)) return false;
+    arrow_start_falling(m, a, random_float, rng);
+    return true;
+}
+
 ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flight& f, float (*random_float)(void*), void* rng) {
     const double movement[3] = {m.vel[0], m.vel[1], m.vel[2]};
     const bool physics = LIKELY(!b.no_physics);  // "boolean physicsEnabled = !isNoPhysics()"
@@ -1607,17 +1633,8 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
         ArrowTick tick = ArrowTick::kInGround;
         // "if (lastState != blockState && shouldFall()) startFalling(); else tickDespawn();" - the block it is
         // in against the one it hit, which it stands a twentieth of a block out of: nearly always another.
-        // shouldFall: "level().noCollision(new AABB(position(), position()).inflate(0.06))".
-        const Aabb about{{m.pos[0] - 0.06, m.pos[1] - 0.06, m.pos[2] - 0.06},
-                         {m.pos[0] + 0.06, m.pos[1] + 0.06, m.pos[2] + 0.06}};
-        if (!(a.has_last_state && a.last_state == in) && (w.open || world::no_collision(w.blocks, about, w.near)) &&
-            !wall_in(w, about)) {
-            a.in_ground = false;  // startFalling
-            const float x = random_float(rng), y = random_float(rng), z = random_float(rng);
-            m.vel[0] = m.vel[0] * static_cast<double>(x * 0.2f);
-            m.vel[1] = m.vel[1] * static_cast<double>(y * 0.2f);
-            m.vel[2] = m.vel[2] * static_cast<double>(z * 0.2f);
-            a.life = 0;
+        if (!(a.has_last_state && a.last_state == in) && arrow_should_fall(w, m)) {
+            arrow_start_falling(m, a, random_float, rng);
         } else if (LIKELY(!a.stays) && ++a.life >= 1200) {  // tickDespawn
             tick = ArrowTick::kGone;
         }

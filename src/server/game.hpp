@@ -1065,6 +1065,8 @@ class Game {
         bool in_grid = false;
         u32 cell = 0;
         i32 gx = 0, gz = 0;
+        // ...and so is one that a piston has pushed loose, up to this time of the game: the rest of the push is to find it.
+        u64 loose_until = 0;
     };
     static u8 shot_kind(u32 type);
     static ItemStack default_shot_item(u8 kind);
