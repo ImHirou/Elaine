@@ -850,6 +850,72 @@ TEST(ChunkBytes, EntitiesThatAreToBeMadeAreToldFromAnImports) {
     EXPECT_TRUE(kept_is(unknown, all, 2));
 }
 
+// The game is told of a chunk with somebody to be made as the chunk begins to tick (Dimension::to_spawn), and says of whom it
+// could make nothing (spawned): they stay in the chunk, on disk too, and it is told of them again when the chunk next begins to
+// tick - not whenever somebody comes by.
+TEST(Persistence, WhoAChunkCameWithIsAskedForAsItBeginsToTick) {
+    struct Peopled final : ChunkGenerator {
+        void generate(Chunk& c, SectionAllocator& a) override {
+            hills.generate(c, a);
+            if (c.x == 0 && c.z == 0) c.made_entities = {static_cast<u32>(people.size()), people.data()};
+        }
+        i32 sea_level() const override { return 0; }
+        i32 spawn_height() const override { return 0; }
+        bool is_flat() const override { return false; }
+        Hills hills;
+        std::vector<u8> people;
+    } gen;
+    const u8 witch[] = {10, 8, 0, 2, 'i', 'd', 0, 1, 'w', 0}, cart[] = {10, 8, 0, 2, 'i', 'd', 0, 1, 'm', 0};
+    put_entity(gen.people, witch);
+    put_entity(gen.people, cart);
+    std::vector<u8> left;
+    put_entity(left, cart);
+    const auto has = [](const Chunk& c, const std::vector<u8>& records) {
+        return std::vector<u8>(c.made_entities.bytes, c.made_entities.bytes + c.made_entities.len) == records;
+    };
+    TempDir dir;
+    {
+        Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression, nullptr,
+                      dir.path);
+        dim.frame(0, 0);
+        Chunk& c = *dim.find(0, 0);
+        ASSERT_EQ(dim.to_spawn(), std::vector<Chunk*>{&c});
+        EXPECT_TRUE(has(c, gen.people));
+        // The witch is made, and the minecart is not.
+        dim.to_spawn().clear();
+        c.dirty = false;
+        dim.spawned(c, left);
+        EXPECT_TRUE(c.dirty);
+        EXPECT_TRUE(has(c, left));
+        // Somebody comes near and goes: the chunk ticks as it did.
+        dim.simulate(c, 1, 1);
+        dim.simulate(c, -1, -1);
+        EXPECT_TRUE(dim.to_spawn().empty());
+        // The chunk beside it leaves, and it stops; that one comes back, and it begins again.
+        Chunk& beside = *dim.find(1, 0);
+        dim.save(beside, {});
+        dim.unload(beside);
+        dim.stopped().clear();
+        EXPECT_FALSE(c.ticking);
+        dim.frame(0, 0);
+        ASSERT_EQ(dim.to_spawn(), std::vector<Chunk*>{&c});
+        dim.to_spawn().clear();
+        c.dirty = false;
+        dim.spawned(c, left);  // (nothing again: nothing to write)
+        EXPECT_FALSE(c.dirty);
+        save_and_unload_all(dim);
+    }
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression, nullptr, dir.path);
+    dim.frame(0, 0);
+    Chunk& c = *dim.find(0, 0);
+    ASSERT_EQ(dim.to_spawn(), std::vector<Chunk*>{&c});
+    EXPECT_TRUE(has(c, left));
+    dim.to_spawn().clear();
+    dim.spawned(c, {});  // (and at last it is)
+    EXPECT_TRUE(c.dirty);
+    EXPECT_EQ(c.made_entities.len, 0u);
+}
+
 // The chunks of a generator that works in stages come into the world as any others do - asked
 // for, adopted in the order of asking - and are what the one order of decoration makes them. One
 // that nobody waits for any more does not come; asked for again, it does. And what was saved is

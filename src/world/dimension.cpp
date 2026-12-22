@@ -193,11 +193,6 @@ void Dimension::status_changed(Chunk& c) {
     // ChunkMap.prepareTickingChunk: what generation left to do in the chunk is done - by the game,
     // which is handed the chunk (to_post_process) - and, ServerLevel.startTickingChunk, the ticks
     // it was loaded with count from now (LevelChunk.unpackTicks: the blocks', then the fluids').
-    // (Before that: what lives in a chunk that was generated is made when it is lit, whoever simulates it.)
-    if (c.ticking && (c.spawn_pending || c.made_entities.len) && !c.spawn_listed) {
-        c.spawn_listed = true;
-        spawn_.push_back(&c);
-    }
     if (c.block_ticking()) {
         if (c.post_process.len && !c.post_listed) {
             c.post_listed = true;
@@ -243,6 +238,13 @@ void Dimension::simulate(Chunk& c, i32 sim_delta, i32 block_delta) {
 
 void Dimension::start_ticking(Chunk& c) {
     c.ticking = true;
+    // What lives in a chunk that was generated is made when the chunk is lit, whoever simulates it. (Here, and not where
+    // anything of its status changes: what nothing could be made of stays, and is not to be read again for every player who
+    // walks by.)
+    if ((c.spawn_pending || c.made_entities.len) && !c.spawn_listed) {
+        c.spawn_listed = true;
+        spawn_.push_back(&c);
+    }
     c.active_sections = active_mask(c);
     status_changed(c);
 }
