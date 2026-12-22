@@ -1168,16 +1168,29 @@ TEST(PlayerThrow, WhoFliesComesToRest) {
     EXPECT_NEAR(w.m.vel[1], 0.3 * 0.36, 1e-12);
 }
 
-// What a client says is any number, and a travel looks at every block on its way: further than vanilla lets a packet take
-// anybody, a way is no step.
+// What a client says is any number. Every way that vanilla lets a packet take somebody counts towards the next step - a tick's
+// first, its fifth, from the fourth's place to the fifth's on the other side of where it began, and that of one that glides -,
+// and one across the world, where nobody is asked, does not.
 TEST(PlayerSteps, AWayWithoutEndIsNone) {
     Goer w;
     w.stand(2.5, -60.0, 5.5);
-    w.go(17.0, 0, 0);
-    EXPECT_NEAR(w.b.move_dist, 17.0 * 0.6, 1e-5);
+    double way = 0;
+    for (const double far : {10.0, -22.3, 42.3, -73.3}) {
+        w.go(far, 0, 0);
+        way += std::fabs(far);
+        EXPECT_NEAR(w.b.move_dist, way * 0.6, 1e-4) << far;
+    }
     const float dist = w.b.move_dist;
-    w.go(2.0e7, 0, 0);
-    EXPECT_EQ(w.b.move_dist, dist);
+    for (const double far : {240.0, 2.0e7}) {
+        w.go(far, 0, 0);
+        EXPECT_EQ(w.b.move_dist, dist) << far;
+    }
+    // The next step lies ahead of whatever way it has behind it.
+    w.stand(2.5, -60.0, 5.5);
+    w.b.move_dist = 3.0e9f;
+    w.go(0.5, 0, 0);
+    EXPECT_EQ(w.when(), Ticks{1});
+    EXPECT_GE(w.b.next_step, 3.0e9f);
 }
 
 // handlePlayerPositionChange, "moved too quickly!": squared, a hundred from where its tick on the server began - three hundred of

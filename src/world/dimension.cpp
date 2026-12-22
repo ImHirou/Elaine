@@ -309,6 +309,7 @@ void Dimension::release_adopted() {
 
 Chunk& Dimension::load(i32 cx, i32 cz) {
     if (Chunk* have = map_.find(cx, cz)) return *have;
+    DCHECK(!store_.stopped());  // (it would never come)
     request(cx, cz);
     for (;;) {
         workers_.kick();

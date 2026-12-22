@@ -401,12 +401,6 @@ struct OwnWay {
 // #can_glide_through: a vine, which can be climbed and which who glides does not hold on to (LivingEntity.onClimbable).
 bool glides_through(world::BlockState state);
 
-// As far as a packet takes a player on a vanilla server, squared: "moved too quickly" is a hundred, and three hundred of who
-// glides (too_quick). A game rule may say that nobody is asked; a way that is longer than this counts towards no step then,
-// and is nobody's velocity (a teleport's, that leaves its client's last move: Game::put_down): what a client says is any
-// number, and a travel looks at every block on its way.
-inline constexpr double kFarthestSquared = 300.0;
-
 // ServerGamePacketListenerImpl.handlePlayerPositionChange, "moved too quickly!": is that further from where the player's tick on
 // the server began (`first`: firstGoodX) than its client is believed? Squared, and less what the velocity the server knows of
 // takes it in a tick: a hundred - three hundred of who glides - for each of the `packets` since that tick, this one among them.
@@ -421,6 +415,13 @@ constexpr bool too_quick(const double first[3], const double to[3], const double
 // As fast as a player is ever taken to go along an axis, in blocks a tick: a tick looks at every block on the way. A blast may
 // well throw it further than a packet may take it.
 inline constexpr double kFastest = 63.0;
+
+// No way is longer than this, squared, that a packet takes a player: no place of a tick is further from where that began than
+// the fifth packet of who glides may be, and what its velocity adds (too_quick), and two of them may lie on either side of it.
+// But a game rule may say that nobody is asked, and nobody is while the game stands still: a longer way counts towards no step
+// then, and is nobody's velocity (a teleport's, that leaves its client's last move: Game::put_down). What a client says is any
+// number.
+inline constexpr double kFarthestSquared = 4.0 * (5 * 300.0 + 3 * kFastest * kFastest);
 
 // So many jumps of one that sprints push it on in one tick of the server's, by 0.2 each (LivingEntity.jumpFromGround); any more
 // lift it, and cost what a jump costs, and push no further. Vanilla has no end to them, and nothing comes off a velocity between

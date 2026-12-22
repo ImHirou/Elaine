@@ -998,7 +998,8 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
         b.heard = kHeardSwim;
         stroke();
     }
-    b.next_step = k.step_length != 0.0f ? b.move_dist + k.step_length : static_cast<float>(static_cast<i32>(b.move_dist) + 1);
+    // ("(float) ((int) moveDist + 1)", with room: a client that goes to and fro for long enough has a way that no int holds.)
+    b.next_step = k.step_length != 0.0f ? b.move_dist + k.step_length : static_cast<float>(static_cast<i64>(b.move_dist) + 1);
 }
 
 // checkFallDamage, of a move that went `dy` up or down and left it on the ground, or not - LivingEntity's first: one that is

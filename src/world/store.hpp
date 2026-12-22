@@ -66,10 +66,15 @@ class ChunkStore {
     // Begin the loads that wait, as far as there is room: done by tick(), and by whatever comes back
     // from a worker. For a caller that takes what is in loaded() and waits for more.
     void begin_loads();
-    // How many loads are begun - with a worker, or waiting for the table of their region - or have
-    // arrived and were not taken yet, before the next has to wait: a quarter of what the way to one
+    // How many loads are begun - with a worker, or waiting for the table of their region - or are in
+    // loaded() and were not taken yet, before the next has to wait: a quarter of what the way to one
     // worker holds (base::Workers::submit: a thread that hands over more than all of it stands still),
     // and more than a tick takes into the world. Chosen without a measurement.
+    //
+    // That is no bound on the chunks that are here. One that is done waits for those that were asked for
+    // before it (ring_), and is not counted: what the generator makes in stages never was in the queue, so
+    // a thousand of those could wait for one load that for their number was never begun. (Somebody wanted
+    // each of them, and they are what the world holds a moment later.)
     static constexpr usize kLoadsAtOnce = 1024;
     // What makes the chunks of a generator that works in stages, or none.
     GenPipeline* generation() { return pipeline_.get(); }
@@ -79,6 +84,7 @@ class ChunkStore {
         stopped_ = true;
         if (pipeline_) pipeline_->stop();
     }
+    bool stopped() const { return stopped_; }
 
     // Keep these bytes (encode_chunk's) as the chunk at (cx, cz); they replace what was waiting.
     void save(i32 cx, i32 cz, std::span<const u8> bytes);

@@ -167,7 +167,8 @@ void Game::view_follows(u32 pi) {
 // client that steps to and fro over a border, or brings a second of packets in one loop, is spared what it would be
 // told between the first step and the last; what it holds in the end is the same. And what a view gives up and asks
 // for is worked out once for all of them, not with every packet: the generator goes through all it has to do when a
-// chunk is wanted no more (world::GenPipeline).
+// chunk is wanted no more (world::GenPipeline). (The views follow one behind the other: a chunk that has not come yet, and
+// leaves one player's view as it enters that of another further down the list, is given up and asked for again.)
 void Game::update_views() {
     views_behind_ = false;
     world::GenPipeline* const generation = world_.store().generation();
