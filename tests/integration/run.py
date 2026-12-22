@@ -38748,11 +38748,12 @@ def boat_pond(srv: Server, *names: str) -> list:
     """Alice, an operator, and who else is named, at the spawn, in a game that stands still - and east of them a pond of sources,
     two deep in the ground (AFLOAT)."""
     all_ = [wet_start(srv)]
+    all_[0].ignore = all_[0].ignore | {"player_info_update"}
     for name in names:
         c = srv.client()
         join(c, name)
         c.send("player_loaded")
-        c.ignore = {"block_update", "section_blocks_update", "light_update", "system_chat"}
+        c.ignore = {"block_update", "section_blocks_update", "light_update", "system_chat", "player_info_update"}
         all_.append(c)
     settle(*all_)
     run_command(all_[0], "fill 10 -62 5 15 -61 11 water")
@@ -38788,7 +38789,11 @@ def a_boat_is_put_on_water_and_rowed(srv: Server):
     BOOL = mc.SERIALIZER["kBoolean"]
     left, right = mc.BOAT_DATA["kIdPaddleLeft"], mc.BOAT_DATA["kIdPaddleRight"]
     ida = next(iter(of_type(b, "kPlayer")))
-    give(a, 36, I["kOakBoat"], 2)
+    # (Not where she stands: with her eyes in him she puts nothing down either.)
+    b.send("move_player_pos", struct.pack(">dddB", 8.5, -60.0, 4.5, 1))
+    settle(b, a)
+    for slot in (36, 37):       # (one to a stack)
+        give(a, slot, I["kOakBoat"])
     hold(a, 0)
     settle(a)
     change_mode(a, "gamemode survival")
@@ -38796,13 +38801,13 @@ def a_boat_is_put_on_water_and_rowed(srv: Server):
     seq = iter(range(1, 100))
 
     def puts(looks: tuple = TO_THE_POND) -> int:
-        """How many boats more there are for the right button, and how many of them it holds then."""
+        """How many boats more there are for the right button."""
         before = len(here(a))
         use(a, next(seq), *looks)
         collect(a)
         return len(here(a)) - before
 
-    left_over = lambda: (server_menu(a)[36] or (None, 0))[1]     # noqa: E731
+    left_over = lambda: sum(stack[1] for stack in server_menu(a)[36:38] if stack)     # noqa: E731
     assert puts((-90.0, -45.0)) == 0 and left_over() == 2
     # A stone beside where its middle would be: it is 1.375 wide.
     setblock(a, (12, -60, 9), "stone")
@@ -38825,14 +38830,15 @@ def a_boat_is_put_on_water_and_rowed(srv: Server):
     want = (8.5 + (-58.38 + 60 + 1 / 9) / math.tan(math.radians(24.0)), -61 + 8 / 9, 8.5)
     assert max(abs(p - q) for p, q in zip(seen.spawned[0], want)) < 2e-3 and seen.faced[0] == -64, (seen.spawned, seen.faced, want)
     # Where one lies there is no room for the second.
+    hold(a, 1)
     assert puts() == 0 and left_over() == 1
     step_game(a, 160)
     settle(b)
     assert abs(seen.pos[1] - AFLOAT) < 5e-3, seen.pos       # (a move of less than a three hundredth of a block is not told)
 
-    # In it: a third of its height over its floor.
+    # In it: a third of its height over its floor, less the six tenths that a player sits lower (Avatar.DEFAULT_VEHICLE_ATTACHMENT).
     ((x, y, z),) = _board(a, boat, b)
-    assert abs(x - seen.pos[0]) < 5e-3 and abs(y - (seen.pos[1] + RIM / 3)) < 5e-3 and abs(z - 8.5) < 5e-3, (x, y, z, seen.pos)
+    assert abs(x - seen.pos[0]) < 5e-3 and abs(y - (seen.pos[1] + RIM / 3 - 0.6)) < 5e-3 and abs(z - 8.5) < 5e-3, (x, y, z, seen.pos)
     assert seen.passengers == [ida] and a.rides() == boat, (seen.passengers, a.entities[boat].passengers)
     # She rows: a paddle on the left, half a block east. (What a boat with a player in it is moved by is that client alone.)
     x, y, z = seen.pos
@@ -38859,6 +38865,56 @@ def a_boat_is_put_on_water_and_rowed(srv: Server):
 
 
 @test()
+def nothing_moves_a_boat_from_under_who_rows_it(srv: Server):
+    """What a client is told of the boat it rows. The tracker tells whoever sees it, the rower too (TrackedEntity.
+    sendToTrackingPlayers), where it is and how it is turned (move_entity_*, every sixtieth tick unasked, entity_position_sync) - which
+    the client that steers it passes over (ClientPacketListener.handleMoveEntity, handleEntityPositionSync:
+    "isLocalInstanceAuthoritative()") -, but nothing that it takes: no move_vehicle (a place that is refused), no teleport_entity, no
+    velocity once it has been told that it has none, and it is never shown the boat anew, across however many chunks. In the water of a
+    pond, and over land for a hundred blocks; in a game that runs."""
+    (a,) = boat_pond(srv)
+    a.ignore = a.ignore | {"block_update", "section_blocks_update", "light_update", "level_event"}
+    run_command(a, "tick unfreeze")
+    run_command(a, f"summon oak_boat 12.0 {AFLOAT} 8.5")
+    (boat,) = of_type(a, "kOakBoat")
+    settle(a, ticks=40)
+    assert len(_board(a, boat)) == 1 and a.rides() == boat
+    settle(a, ticks=10)
+
+    def row(x: float, y: float, z: float, dx: float, ticks: int, on_ground: bool) -> float:
+        for _ in range(ticks):
+            x += dx
+            a.send("move_vehicle", mc.move_vehicle(x, y, z, -90.0, 0.0, on_ground))
+            a.send("paddle_boat", mc.paddle_boat(True, True))
+            settle(a, ticks=1)
+        return x
+
+    def passed_over(mark: int) -> None:
+        names = {name for name, _ in log_of(a, boat, mark)}
+        assert "move_entity_pos" in names, names
+        assert names <= {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "set_entity_data"}, names
+        assert a.vehicle_moves == [] and a.rides() == boat, (a.vehicle_moves, a.rides())
+
+    y, mark = a.entities[boat].pos[1], len(a.entity_log)
+    x = row(12.0, y, 8.5, 0.1, 20, False)
+    row(x, y, 8.5, -0.05, 62, False)        # (the bank is at 10: it is met at 10.6875)
+    passed_over(mark)
+    _sneak(a, True)
+    _sneak(a, False)
+    run_command(a, "kill @e[type=oak_boat]")
+    run_command(a, "tp @s 8.5 -60 14.5")
+    run_command(a, "summon oak_boat 11.5 -60 14.5")
+    (boat,) = of_type(a, "kOakBoat")
+    settle(a, ticks=5)
+    assert len(_board(a, boat)) == 1 and a.rides() == boat
+    settle(a, ticks=10)
+    mark = len(a.entity_log)
+    x = row(11.5, -60.0, 14.5, 0.4, 250, True)
+    passed_over(mark)
+    assert abs(a.entities[boat].pos[0] - x) < 1.3 and x > 111.0, (a.entities[boat].pos, x)
+
+
+@test()
 def two_sit_in_a_boat_and_one_beside_a_chest(srv: Server):
     """AbstractBoat.interact: who sneaks does not get in; two have room, the first in front of the second, and the third has none;
     when the first is out the second is it. A chest has the second seat (AbstractChestBoat.interact): it is opened by who
@@ -38870,22 +38926,27 @@ def two_sit_in_a_boat_and_one_beside_a_chest(srv: Server):
     settle(a, b, c)
     (boat,), (chest,) = of_type(c, "kOakBoat"), of_type(c, "kOakChestBoat")
     on = lambda which: c.entities[which].passengers     # noqa: E731
-    along = lambda name: float(_entity_tag(a, f"@a[name={name}]", "Pos[2]").rstrip("d"))     # noqa: E731
+
+    def sits(name: str, z: float) -> bool:
+        """Is that where it is? (The tag of who rides says where its vehicle is: Entity.saveWithoutId. A selector asks itself.)"""
+        near = f"@a[name={name},x=10.7,y={-60 + RIM / 3 - 0.6},z={z},distance=..0.001,limit=1]"
+        return [t.get("translate") for t in run_command(a, f"data get entity {near} OnGround")["said"]] == ["commands.data.entity.query"]
 
     assert _sneak(c, True, c) == [] and _board(c, boat, c, sneaks=True) == [] and on(boat) == [], on(boat)
     _sneak(c, False)
     assert len(_board(a, boat, c)) == 1 and on(boat) == [ida]
-    assert abs(along("Alice") - 13.5) < 1e-6
+    assert sits("Alice", 13.5) and not sits("Alice", 13.7)
     assert len(_board(b, boat, c)) == 1 and on(boat) == [ida, idb]
     settle(a)
-    assert abs(along("Alice") - 13.7) < 1e-6 and abs(along("Bob") - 12.9) < 1e-6, (along("Alice"), along("Bob"))
+    assert sits("Alice", 13.7) and sits("Bob", 12.9)
     assert _board(c, boat, c) == [] and on(boat) == [ida, idb] and c.window is None, (on(boat), c.window)
     _sneak(a, True, c)
     assert on(boat) == [idb]
     _sneak(a, False)
+    run_command(a, "tp @s 8.5 -60 8.5")         # (she got off out of reach of the other)
     # The one with a chest: she sits in it, and Carl, for whom there is no room, looks into it.
     assert len(_board(a, chest, c)) == 1 and on(chest) == [ida]
-    assert abs(along("Alice") - (3.5 + 0.15)) < 1e-6, along("Alice")
+    assert sits("Alice", 3.5 + 0.15)
     assert _board(c, chest, c) == [] and on(chest) == [ida]
     assert c.window and c.window["type"] == "kGeneric9x3", c.window
     close_window(c)
@@ -38985,7 +39046,7 @@ def a_boat_burns_and_breaks_in_a_blast(srv: Server):
     run_command(a, f'summon spruce_boat 18.5 {y} 2.5 {{Tags:["near"]}}')
     run_command(a, f'summon oak_boat 23.5 {y} 2.5 {{Tags:["far"]}}')
     step_game(a, 5)
-    run_command(a, f"summon tnt 16 {y} 2.5 {{fuse:1}}")
+    run_command(a, f"summon tnt 16.0 {y} 2.5 {{fuse:1}}")
     step_game(a, 2)
     assert not of_type(a, "kSpruceBoat") and len(items_of(a, "kSpruceBoat")) == 1, of_type(a, "kSpruceBoat")
     (far,) = of_type(a, "kOakBoat").values()
@@ -39159,22 +39220,23 @@ def bubbles_throw_a_boat_up_and_drag_one_down(srv: Server):
 @test()
 def who_sits_in_a_boat_is_dry(srv: Server):
     """AbstractBoat.modifyPassengerFluidInteractionBox: who sits in a boat is in no water that stands lower than its rim, though its
-    feet are lower than that. A cow that burns goes on burning in one; one in the water is out at once - and so is the other when
-    the boat has gone under."""
+    feet are lower than that. A blaze, which water hurts (LivingEntity.aiStep: "isSensitiveToWater() && isInWaterOrRain()"), is as
+    well in one as on land; one in the water is not - and so is the other when the boat has gone under. (What burns goes out in
+    it all the same: that is the water's own, WaterFluid.entityInside, and asks where its box is.)"""
     (a,) = boat_pond(srv)
     run_command(a, f"summon oak_boat 12.0 {AFLOAT} 6.5")
     (boat,) = of_type(a, "kOakBoat").values()
     step_game(a, 5)
-    aboard = _mob(a, "kCow", f'summon cow {12.0 + 0.6875 + 0.1 + 0.45} {AFLOAT} 6.5 {{{NO_SPEED},Fire:400s,Tags:["aboard"]}}')
-    _mob(a, "kCow", f'summon cow 12.5 {AFLOAT} 10.0 {{{NO_SPEED},Fire:400s,Tags:["afloat"]}}')
+    aboard = _mob(a, "kBlaze", f'summon blaze {12.0 + 0.6875 + 0.1 + 0.3} {AFLOAT} 6.5 {{NoAI:1b,Tags:["aboard"]}}')
+    _mob(a, "kBlaze", f'summon blaze 12.5 {AFLOAT} 10.0 {{NoAI:1b,Tags:["afloat"]}}')
     step_game(a, 10)
     assert boat.passengers == [aboard.id], boat.passengers
-    burns = lambda tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", "Fire").rstrip("s"))     # noqa: E731
+    health = lambda tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f"))     # noqa: E731
     assert float(_entity_tag(a, "@e[tag=aboard,limit=1]", "Pos[1]").rstrip("d")) < -61 + 8 / 9
-    assert 380 <= burns("aboard") < 400 and burns("afloat") <= 0, (burns("aboard"), burns("afloat"))
-    run_command(a, "fill 10 -60 5 15 -59 11 water")
+    assert health("aboard") == 20.0 and health("afloat") < 20.0, (health("aboard"), health("afloat"))
+    run_command(a, "fill 10 -60 5 15 -58 11 water")
     step_game(a, 2)
-    assert burns("aboard") <= 0, burns("aboard")
+    assert boat.passengers == [aboard.id] and health("aboard") < 20.0, (boat.passengers, health("aboard"))
 
 
 @test()
@@ -39229,14 +39291,15 @@ def a_boat_goes_through_a_portal_and_not_back(srv: Server):
     assert got.get((41, -60, 40)) == mc.BLOCK["kNetherPortal"], got
 
     stick = 'Item:{id:"minecraft:stick",count:1},PickupDelay:32767s'
-    for kind, name, more, wait, beside in (("kOakBoat", "oak_boat", "", 10, "stone"), ("kPig", "pig", NO_SPEED, 300, "dirt"),
-                                           ("kItem", "item", stick, 300, "glass")):
+    # (The pig comes last: what it drops lies in the portal as new as it was, and goes.)
+    for kind, name, more, wait, beside in (("kOakBoat", "oak_boat", "", 10, "stone"), ("kItem", "item", stick, 300, "glass"),
+                                           ("kPig", "pig", NO_SPEED, 300, "dirt")):
         run_command(a, f"summon {name} 42.0 -60 40.5 {{{more}}}")
         pass_ticks((a, b), lambda got: len(of_type(b, kind)) == 1 and not of_type(a, kind))
         (it,) = of_type(b, kind).values()
         settle(a, b, ticks=40)
         assert max(abs(p - q) for p, q in zip(it.pos, (5.0, 70.0, 5.5))) < 2e-2, (kind, it.pos)
-        assert _entity_tag(b, f"@e[type={name},limit=1]", "PortalCooldown") == str(wait), kind
+        assert _entity_tag(b, f"@e[type={name},limit=1,distance=..64]", "PortalCooldown") == str(wait), kind
         setblock(b, (3, 70, 7), beside)
         settle(a, b, ticks=10)
         assert list(of_type(b, kind)) == [it.id] and not of_type(a, kind), (kind, of_type(a, kind))
@@ -39284,7 +39347,7 @@ def a_boat_at_rest_is_woken(srv: Server):
     step_game(a, 3)
     assert at("golem", 0) < 12.5 - 0.01, at("golem", 0)
 
-    run_command(a, f"summon tnt 16 {y} 20.5 {{fuse:1}}")
+    run_command(a, f"summon tnt 16.0 {y} 20.5 {{fuse:1}}")
     step_game(a, 2)
     (far,) = (e for e in of_type(a, "kOakBoat").values() if e.spawned[0][0] == 23.5)
     assert 5.0 < far.data[D["kIdDamage"]][1] < 40.0, far.data

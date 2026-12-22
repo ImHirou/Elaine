@@ -298,8 +298,15 @@ about it. A boat that a player rows does all of that but float and move, and has
 **Who sits in it**: `boat_turns_rider` behind `Entity.positionRider` - a mob looks where the boat does, one of two animals across it by its id,
 a player at most 105 degrees aside, a breeze as it likes. Nobody gets in while its eyes are under water (`boat_eyes_in_water`: as its last
 base tick found, `Kind::eyes`). A rider is in no water that stands lower than the rim (`dry_below`, `phys::World::fluid_from`: whoever makes a
-`phys::World` for somebody hands `phys_world` its slot, or that is lost). What gets in by itself is seen at the end of the boat's tick
+`phys::World` for somebody hands `phys_world` its slot, or that is lost) - which is what `isInWater` asks; the water's own `EXTINGUISH`
+(`WaterFluid.entityInside`) asks for its box, so what burns goes out in a boat on water. What gets in by itself is seen at the end of the boat's tick
 (`boat_meets`), and never where a player sits in front.
+
+**Who rows it** is sent of it what everybody is who sees it (`sendToTrackingPlayers`: moves, `entity_position_sync`, data), and its client passes
+over where it is said to be, for it steers it itself. What it does take is `move_vehicle` (a place that was refused), `teleport_entity` (a
+command's) and `set_entity_motion` - of that one as it gets in, for a boat that is rowed has no velocity here, and one for each hit
+(`markHurt`), as in vanilla. Anything else that sent one of these three would jerk the boat under its rower
+(`-k nothing_moves_a_boat`).
 
 **Its item** is `use_boat` (a look that a fluid of any height stops, refused with the eyes in anything that can be picked, and where the
 boat would touch a block, a wall or whoever can be pushed: `boat_fits`) and `dispense_boat`; both go through `make_boat`, which puts the
