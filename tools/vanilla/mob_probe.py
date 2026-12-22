@@ -5434,15 +5434,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a frog at the bottom of a deep pool, tick by tick", facts))
         # ---- where there is no land within eight blocks: it is in water, and swims - to a place in it (a stroll it had
         # drawn before it knew goes to the land beyond: this one has no speed until then)
-        begin(((-1, -3, -1), (SIZE, -1, SIZE), "water"))
-        # (Where one goes is drawn - into the water or to the land beyond -, and it keeps to that for up to 250 ticks: of nine
-        # that have made up their minds twice and more one has long gone for the water.)
-        pool = [frog((x, -2, z)) for x in (3, 7, 11) for z in (3, 7, 11)]
-        eid, tag = pool[4]
-        knows = wait(lambda: remembers(eid, "is_in_water") == "INSTANCE", 21)
-        facts = {"knows within 21": knows is not None, "activities": activities(eid)}
-        swims = lambda: next((one for one in pool if (goes_to(one[0]) or (0, 0, 0))[1] < 0), None)
-        facts["swims within 500"] = wait(lambda: swims() is not None, 500) is not None
+        # (Where one goes is drawn - into the water or to the land beyond, where it is out of this step -, and it keeps to that for
+        # up to 250 ticks: of nine now and then all have gone ashore, and nine more are put in.)
+        for _ in range(4):
+            begin(((-1, -3, -1), (SIZE, -1, SIZE), "water"))
+            pool = [frog((x, -2, z)) for x in (3, 7, 11) for z in (3, 7, 11)]
+            eid, tag = pool[4]
+            knows = wait(lambda: remembers(eid, "is_in_water") == "INSTANCE", 21)
+            facts = {"knows within 21": knows is not None, "activities": activities(eid)}
+            swims = lambda: next((one for one in pool if (goes_to(one[0]) or (0, 0, 0))[1] < 0), None)
+            facts["one of them swims"] = wait(lambda: swims() is not None, 500) is not None
+            if facts["one of them swims"]:
+                break
         eid, tag = swims() or pool[4]
         first = asked(tag)
         walked(tag, 60)
