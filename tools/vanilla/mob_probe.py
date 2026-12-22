@@ -875,16 +875,19 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 
     def sizes_part() -> list:
         """What asks how large a mob is now, step by step: (name, {fact: value}). None of them goes anywhere by itself: its speed
-        is nought, or it does not think (NoAI)."""
+        is nought - and what would still jump, beside a block, or lie down does not think (NoAI)."""
         out = []
         X, Y, Z = w((0, 0, 0))
         HARDY = ',OnGround:1b,Health:100f,attributes:[{id:"minecraft:movement_speed",base:0d},{id:"minecraft:max_health",base:100d}]'
-        YOUNG = ",Age:-24000"
+        YOUNG, STILL = ",Age:-24000", ",NoAI:1b"
+        # A camel that is made with a tag is as old in its pose as the game, if the tag does not say: from its four hundredth tick
+        # on it may lie down in its first. One that stands has stood for sixty (as in `camel`), one that lies lies since now.
+        STANDS, LIES = (lambda now: f",LastPoseTick:{now - 60}L"), (lambda now: f",LastPoseTick:{-now}L")     # noqa: E731
         BODIES = {"a cow": ("cow", ""), "a calf": ("cow", YOUNG), "a hen": ("chicken", ""), "a chick": ("chicken", YOUNG),
                   "a pig": ("pig", ""), "a piglet": ("pig", YOUNG), "a polar bear's cub": ("polar_bear", YOUNG),
-                  "a zombie": ("zombie", ""), "a young zombie": ("zombie", ",IsBaby:1b"), "a camel": ("camel", ""),
-                  "a camel that lies": ("camel", ",LastPoseTick:-%dL"), "a young camel that lies": ("camel", ",LastPoseTick:-%dL" + YOUNG),
-                  "a shut shulker": ("shulker", ",NoAI:1b"), "an open shulker": ("shulker", ",NoAI:1b,Peek:100b")}
+                  "a zombie": ("zombie", ""), "a young zombie": ("zombie", ",IsBaby:1b"), "a camel": ("camel", STANDS),
+                  "a camel that lies": ("camel", LIES), "a young camel that lies": ("camel", lambda now: LIES(now) + YOUNG),
+                  "a shut shulker": ("shulker", ""), "an open shulker": ("shulker", ",Peek:100b")}
 
         def begin() -> None:
             away()
@@ -895,16 +898,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             mob, of_it = BODIES[what]
             summoned[0] += 1
             lock.console(f'summon minecraft:{mob} {X + x!r} {Y + y!r} {Z + z!r} {{Tags:["mp","mw{summoned[0]}"],PersistenceRequired:1b'
-                         + (of_it % game_time() if "%d" in of_it else of_it) + more + "}")
+                         + (of_it(game_time()) if callable(of_it) else of_it) + more + "}")
             lock.sync()
             return f"mw{summoned[0]}"
 
         lock.console("difficulty easy")
         lock.console("time set 18000")
+        lock.console(f"gamemode creative {name_b}")
         b.give(36, None)
         b.select(0)
         lock.console("tp %s %r %d %r" % (name_b, *park))
         lock.sync()
+        lock.run(max(0, 100 - game_time()))     # (a camel that has stood for a while, in a game that is younger than that)
 
         # ---- a TNT that goes off in its first tick, three or four blocks from each of them: how fast each is then, and what is
         # left of its hundred points. (What the blast breaks is drawn, and is broken last.)
@@ -913,7 +918,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             # (Two blocks of them each way, for it is on the corner of four: two blocks from their edge.)
             for one, two in (((5, 7), (5, 8)), ((10, 7), (10, 8)), ((7, 5), (8, 5)), ((7, 10), (8, 10))) if slabs else ():
                 lock.console(f"fill {at((one[0], 0, one[1]))} {at((two[0], 0, two[1]))} minecraft:smooth_stone_slab")
-            tags = {what: put(what, x, 0.0, z) for what, x, z in around}
+            tags = {what: put(what, x, 0.0, z, HARDY + (STILL if "shulker" in what else "")) for what, x, z in around}
             lock.run(25)        # (a shulker opens by a twentieth a tick)
             lock.console(f"summon minecraft:tnt {X + 8.0!r} {float(Y)!r} {Z + 8.0!r} {{fuse:1s}}")
             lock.sync()
@@ -927,16 +932,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         blast("behind slabs of a calf, a cow, a lying camel and a standing one", True,
               ("a calf", 4.0, 8.0), ("a cow", 12.0, 8.0), ("a camel that lies", 8.0, 3.5), ("a camel", 8.0, 12.5))
 
-        # ---- a piston before each of them: how far it is from the piston's back when the arm is out
-        def pistons(name: str, up: int, ceiling: bool, *before: tuple) -> None:
+        # ---- a piston before each of them: how far it is from the piston's back when the arm is out. `ceiling`: how far from there
+        # one begins, a block over the floor. (None of them thinks: beside a block one that begins a stroll jumps.)
+        def pistons(name: str, up: int, ceiling: int, *before: tuple) -> None:
             begin()
             tags = {}
             for i, (what, x) in enumerate(before):
                 z = 1 + 4 * i
                 if ceiling:
-                    lock.console(f"fill {at((4, 1, z))} {at((6, 1, z))} minecraft:stone")
+                    lock.console(f"fill {at((2 + ceiling, 1, z))} {at((7, 1, z))} minecraft:stone")
                 lock.console(f"setblock {at((2, up, z))} minecraft:piston[facing=east]")
-                tags[what] = put(what, 2 + x, 0.0, z + 0.5)
+                tags[what] = put(what, 2 + x, 0.0, z + 0.5, STILL)
             lock.run(2)
             for i in range(len(before)):
                 lock.console(f"setblock {at((1, up, 1 + 4 * i))} minecraft:redstone_block")
@@ -944,8 +950,24 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.run(5)
             out.append((f"a piston {name}", {what: (asked(tag) or {}).get("pos") for what, tag in tags.items()}))
 
-        pistons("on the floor, a ceiling a block over it", 0, True, ("a calf", 1.5), ("a cow", 1.5), ("a hen", 1.5), ("a young zombie", 1.5))
-        pistons("a block over the floor", 1, False, ("a calf", 1.5), ("a cow", 1.5), ("a camel that lies", 1.9), ("a camel", 1.9))
+        pistons("on the floor, a ceiling a block over it", 0, 2, ("a calf", 1.5), ("a cow", 1.5), ("a hen", 1.5), ("a young zombie", 1.5))
+        pistons("on the floor, the ceiling a block further on", 0, 3, ("a camel that lies", 1.9), ("a camel", 1.9))
+        pistons("a block over the floor", 1, 0, ("a calf", 1.5), ("a cow", 1.5))
+        # ...and a shulker on the south side of a stone, which open is a block longer to the south, with a stone beside that block
+        begin()
+        lanes = ((3, "a shut shulker"), (10, "an open shulker"))
+        for z, _ in lanes:
+            lock.console(f"setblock {at((3, 0, z - 1))} minecraft:stone")
+            lock.console(f"setblock {at((4, 0, z + 1))} minecraft:stone")
+            lock.console(f"setblock {at((2, 0, z))} minecraft:piston[facing=east]")
+        tags = {what: put(what, 3.5, 0.0, z + 0.5, STILL + ",AttachFace:2b") for z, what in lanes}
+        lock.run(25)
+        for z, _ in lanes:
+            lock.console(f"setblock {at((1, 0, z))} minecraft:redstone_block")
+        lock.sync()
+        lock.run(5)
+        out.append(("a piston before a shulker on a wall", {
+            what: ((asked(tag) or {}).get("pos"), of_tag(tag, "AttachFace"), of_tag(tag, "Peek")) for what, tag in tags.items()}))
 
         # ---- which volumes hold it - from a hundredth inside its side and its back on, and from a hundredth outside - and how a
         # stand turns to its eyes
@@ -966,7 +988,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                                     ("a polar bear's cub", 0.7, 0.7), ("a young zombie", 0.49, 0.98), ("a camel", 1.7, 2.375),
                                     ("a camel that lies", 1.7, 0.945), ("a young camel that lies", 0.95, 0.425),
                                     ("a shut shulker", 1.0, 1.0), ("an open shulker", 1.0, 2.0)):
-            tag = put(what, 8.5, 0.0, 8.5)
+            tag = put(what, 8.5, 0.0, 8.5, STILL)
             lock.run(25 if "shulker" in what else 1)
             measured(what, f"tag={tag}", X + 8.5, float(Y), Z + 8.5, width, height)
             lock.console(f"tp @e[tag={tag}] {ox} -300 {oz}")
@@ -989,23 +1011,25 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         DIRT = mc.BLOCK["kDirt"]
         out.append(("farmland under what comes down on it", {what: a.block(*w((2 * i + 1, -1, 8))) == DIRT for i, what in enumerate(fallen)}))
 
-        # ---- in the water under a geyser's gas: who breathes it (every tenth tick of the game)
+        # ---- in the water under a geyser's gas: who breathes it (every tenth tick of the game). Its eyes have to be over the water,
+        # a block over what is water: a calf's are at 0.69 and a cow's at 1.3, a camel's at 0.845 and, standing, at 2.275.
         begin()
         lock.console(f"fill {at((7, 0, 7))} {at((9, 3, 9))} minecraft:glass")
         lock.console(f"fill {at((8, 0, 8))} {at((8, 3, 8))} minecraft:air")
         lock.console(f"setblock {at((8, 0, 8))} minecraft:potent_sulfur")
         lock.console(f"setblock {at((8, 1, 8))} minecraft:water")
-        in_it = (("a calf", 1.0), ("a cow", 1.0), ("a calf", 1.75), ("a camel that lies", 1.0), ("a camel", 1.0))
-        tags = {(what, y): put(what, 8.5, y, 8.5, ",NoAI:1b") for what, y in in_it}
+        in_it = (("a calf", 1.0), ("a cow", 1.0), ("a calf", 1.75), ("a camel that lies", 1.75), ("a camel", 1.75))
+        tags = {(what, y): put(what, 8.5, y, 8.5, STILL) for what, y in in_it}
         lock.run(10)
         out.append(("who breathes a geyser's gas", {f"{what} {y} up": "nausea" in (of_tag(tag, "active_effects") or "")
                                                     for (what, y), tag in tags.items()}))
 
-        # ---- a pig before a shulker on a wall, tick by tick: it stands in one that is open, and before one that is shut
+        # ---- a pig before a shulker on a wall, tick by tick: it stands in one that is open, and before one that is shut. (It is put
+        # there: by itself it would not get in on a vanilla server, where a shulker is a wall to whoever moves.)
         begin()
         for x, what in ((3, "an open shulker"), (9, "a shut shulker")):
             lock.console(f"setblock {at((x, 0, 4))} minecraft:stone")
-            put(what, x + 0.5, 0.0, 5.5, ",AttachFace:2b")
+            put(what, x + 0.5, 0.0, 5.5, STILL + ",AttachFace:2b")
         lock.run(30)
         pigs = {what: put("a pig", x + 0.5, 0.0, 7.2) for x, what in ((3, "an open shulker"), (9, "a shut shulker"))}
         facts = {}
@@ -1020,7 +1044,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         begin()
         lock.console("time set 1000")
         for x in (4.5, 11.5):
-            put("a hen", x, 1.0, 8.5, ",NoAI:1b")
+            put("a hen", x, 1.0, 8.5, STILL)
         known = len(a.added)
         for x, more in ((4, YOUNG), (11, "")):
             lock.console(f"setblock {at((x, -1, 12))} minecraft:spawner{{Delay:1s,MinSpawnDelay:400s,MaxSpawnDelay:400s,SpawnCount:1s,SpawnData:"
