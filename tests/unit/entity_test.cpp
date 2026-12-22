@@ -136,7 +136,7 @@ struct Client {
                 into[accessor] = static_cast<double>(static_cast<i64>(v));
             } else if (ser == ed::serializer::kOptionalUnsignedInt)  // "VarInt.write(output, value.orElse(-1) + 1)"; -1: none
                 into[accessor] = ser * 100.0 + r.varint() - 1.0;
-            else if (ser == ed::serializer::kDirection ||  // Direction.STREAM_CODEC: its id (kept with its serializer too)
+            else if (ser == ed::serializer::kDirection ||   // Direction.STREAM_CODEC: its id (kept with its serializer too)
                      ser == ed::serializer::kSnifferState)  // Sniffer.State.STREAM_CODEC: likewise
                 into[accessor] = ser * 100.0 + r.varint();
             else

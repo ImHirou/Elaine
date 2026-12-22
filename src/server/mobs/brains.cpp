@@ -618,7 +618,7 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
                             ", z=" + std::to_string(m->v.pos.z) + "}";
                     break;
                 case mobs::kValueUnit: line += "INSTANCE"; break;  // (Unit is an enum: its toString)
-                case mobs::kValuePlaces: {  // each GlobalPos by its block
+                case mobs::kValuePlaces: {                         // each GlobalPos by its block
                     line += "[";
                     for (u32 i = 0; i < m->v.places.count; ++i) {
                         if (i) line += ", ";

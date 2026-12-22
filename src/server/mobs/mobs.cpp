@@ -362,7 +362,7 @@ void Game::think(MobTick& t) {
     if (UNLIKELY(t.type.classes & mobs::kClassBlaze)) blaze_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassZombifiedPiglin)) zombified_piglin_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassVindicator)) vindicator_step(t);  // (mob_vindicator.cpp)
-    if (UNLIKELY(t.type.classes & mobs::kClassCamel)) camel_gets_up_to_go(t);  // Camel.CamelMoveControl
+    if (UNLIKELY(t.type.classes & mobs::kClassCamel)) camel_gets_up_to_go(t);   // Camel.CamelMoveControl
     if (UNLIKELY(t.type.smooth.max_turn_y != 0)) {
         // SmoothSwimmingMoveControl.tick: "if (applyGravity && mob.isInWater())
         // mob.setDeltaMovement(mob.getDeltaMovement().add(0.0, 0.005, 0.0))", whatever it wants.
@@ -424,8 +424,9 @@ bool Game::think_at_rest(u32 slot) {
     const bool before = (classes & (mobs::kClassMonster | mobs::kClassSniffer)) != 0;
     // (a snow golem's: its snow; an iron golem's: its anger; a camel's: a point of health now and then, and the grass; any
     // mob's that may: what lies by it)
-    const bool after = picks || (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
-                                            mobs::kClassAbstractHorse)) != 0;
+    const bool after =
+        picks ||
+        (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem | mobs::kClassAbstractHorse)) != 0;
     u32 at = row;
     if (UNLIKELY(before) && !mob_before(slot, at, m)) return false;
     ambient_sound(at, m);
