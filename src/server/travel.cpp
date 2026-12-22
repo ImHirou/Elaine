@@ -145,6 +145,7 @@ void Game::run_notes() {
             case Note::kMapWatch: map_watched(note, tail); break;
             case Note::kMapPart: map_part(note, tail); break;
             case Note::kMapBanner: map_banner(note, tail); break;
+            case Note::kHookGone: on_hook_gone(note); break;
             default: break;
         }
     }
@@ -196,7 +197,9 @@ void Game::take_out(u32 pi, Departure& d) {
     if (ents_.flags[pi] & entity::flag::kGone) return;
     if (d.arrival.comes_back()) return player_gone(pi);
     if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, true);
-    stop_using(pi);
+    // ("this.stopUsingItem()" stands behind the teleport: it is in the level it comes to that it is heard - arrive.)
+    d.used = players_[pi].use;
+    stop_using(pi, true);
     // What leaving the level tells its client vanilla sends behind `respawn`, the difficulty and the permission
     // level - where removePlayerImmediately stands in ServerPlayer.teleport: those bytes are taken out of this
     // loop's and go along (Departure::before). Player.remove: "super.remove(reason)" - ChunkMap.removeEntity:
@@ -412,6 +415,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
         c->move_dist = mv.body.move_dist, c->next_step = mv.body.next_step;
         c->in_water = mv.body.in_water, c->came_down = mv.body.vertical_collision_below;
         c->chimed = mv.chimed, c->chime = mv.chime;
+        c->quick = mv.quick, std::copy_n(mv.boots_at, 3, c->boots_at);
     }
     // (Who hurt it is an entity of this world, whose handle names nobody where it goes. The two that vanilla keeps as a
     // reference it is still hurt by: found there by their UUID, if they come after it - or here, if it comes back.)
@@ -419,6 +423,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     c->tick = tick_, c->time = time_, c->entity_tick = entity_tick_;
     if (const InPortal* st = in_portal(pi); st && st->process)
         c->portal = static_cast<u8>(st->kind) + 1, c->portal_time = st->time;
+    c->used = d.used;
 
     // ---- and the Player, which leave() moves: without a stack, and with nothing that names a thing here.
     p.menu = Menu{};
@@ -430,6 +435,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     p.respawn_waiting = false;
     p.jump_waits = false;
     p.debug_told = 0;  // (the minds of this world: where it arrives it is told of that one's)
+    // (But for Player::fishing, which goes along: a handle says which dimension it is of, and there the hook is out still.)
     t->session = std::move(c);
     return t;
 }
@@ -615,8 +621,13 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     mv.body.in_water = c.in_water, mv.body.first_tick = false;
     mv.body.vertical_collision_below = c.came_down;
     mv.chimed = c.chimed, mv.chime = c.chime;
+    // Its boots are the ones it wore (show_equipment took them for new): what they do to it they do still - the modifiers came
+    // with the others -, and are run where it is in another block than it was in there.
+    mv.boots &= static_cast<u8>(~Mover::kBootsFresh);
+    mv.quick = c.quick, std::copy_n(c.boots_at, 3, mv.boots_at);
     ents_.shared_flags[pi] = c.shared_flags;
     ents_.pose[pi] = c.pose;
+    if (UNLIKELY(p.spin.ticks > 0)) ents_.living_flags[pi] |= entity::living_flag::kSpinAttack;  // (the same trident takes it on)
     ents_.skin_parts[pi] = c.skin_parts;
     ents_.main_hand[pi] = c.main_hand;
     if (p.spectator()) ents_.flags[pi] |= entity::flag::kSpectator;
@@ -722,6 +733,7 @@ void Game::arrive(Traveller& t) {
         apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
         prepare_tracker();
         tracker_.appear(pi, out_.data());
+        if (UNLIKELY(c.used.item != 0)) stop_used_before(pi, c.used);  // "this.stopUsingItem()"
         send(pi, cb::PlayerAbilities{p.abilities().flags});
         send_level_info(pi);
         // PlayerList.sendAllPlayerInfo: "inventoryMenu.sendAllDataToRemote(); resetSentInfo(); set_held_slot".

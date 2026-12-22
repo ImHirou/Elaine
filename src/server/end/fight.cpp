@@ -40,6 +40,7 @@ namespace {
 constexpr i32 kTicksBeforeDragonRespawn = 1200;  // MAX_TICKS_BEFORE_DRAGON_RESPAWN
 constexpr i32 kTicksBetweenCrystalScans = 100;   // TIME_BETWEEN_CRYSTAL_SCANS
 constexpr i32 kTicksBetweenPlayerScans = 20;     // TIME_BETWEEN_PLAYER_SCANS
+constexpr i32 kTicksBetweenKeeps = 100;          // (ours: Game::keep_fight)
 constexpr i32 kArenaSizeChunks = 8;              // ARENA_SIZE_CHUNKS
 constexpr u32 kGatewayCount = 20;                // GATEWAY_COUNT
 constexpr double kGatewayDistance = 96.0;        // GATEWAY_DISTANCE
@@ -49,6 +50,9 @@ constexpr double kFightRange = 192.0;            // "EntitySelector.withinDistan
 constexpr u32 kEventGatewaySpawn = 3000;         // LevelEvent.ANIMATION_END_GATEWAY_SPAWN
 constexpr u32 kEventDragonSummoned = 3001;       // LevelEvent.ANIMATION_DRAGON_SUMMON_ROAR
 constexpr BlockPos kSummonedAt{0, 128, 0};       // where the crystals' beams meet, in every stage but that of the pillars
+
+// (As the game's other files have it: chunks.cpp, save/persist.cpp.)
+u64 chunk_key(i32 cx, i32 cz) { return (static_cast<u64>(static_cast<u32>(cx)) << 32) | static_cast<u32>(cz); }
 
 // (Each a block of one state.)
 constexpr BlockState kBedrock = static_cast<BlockState>(gen::block::kBedrock);
@@ -227,13 +231,97 @@ void Game::save_with_fight(i32 x0, i32 z0, i32 x1, i32 z1) {
             if (world::Chunk* c = world_.find(cx, cz)) c->saved_tick = world::Chunk::kSaveNow, save_now_ = true;
 }
 
-// A chunk was read or written (server/save/persist.cpp): whether the bytes it has on disk have the fight's dragon in them. When
-// it is dead they are written again - or it would be there, alive, for whoever comes to a world that did not stop in peace.
-void Game::dragon_kept(u64 chunk, bool there) {
-    std::vector<u64>& in = fight_->kept_in;
-    const auto at = std::find(in.begin(), in.end(), chunk);
-    if (there && at == in.end()) in.push_back(chunk);
-    if (!there && at != in.end()) in.erase(at);
+// ---- where the dragon is on disk
+//
+// Each chunk is written when its own turn comes, every few minutes, and a dragon flies from one to the next: the one it was in
+// was written without it, the one it is in had been long before. It was on disk nowhere, and whoever came back to a server that
+// had been killed looked at an empty sky for a minute, and then at another dragon in its full health. (Vanilla writes all its
+// entities in one pass, PersistentEntitySectionManager.autoSave: its dragon is there, as it was up to five minutes before.)
+//
+// So it is written where it is every five seconds of a fight, and of every chunk whose bytes have it there is one rule, asked by
+// whatever writes a chunk or has it leave (Game::tend_chunks: the clock, save_with_fight, nobody near), in every loop - in a game
+// that stands, and with nobody in the end, too: may_be_written. By it the dragon is on disk once, or twice, and what else is in
+// such a chunk waits a few loops and no longer.
+
+// A chunk was read or written (server/save/persist.cpp): whether the bytes that it has have the fight's dragon in them. `newest`:
+// as it is now; not so of a second copy that was come upon. True: they have, or had until now.
+bool Game::dragon_kept(u64 chunk, bool there, bool newest) {
+    DragonFight& f = *fight_;
+    const auto at = std::find(f.kept_in.begin(), f.kept_in.end(), chunk);
+    const bool had = at != f.kept_in.end();
+    if (there && !had) f.kept_in.push_back(chunk);
+    if (!there && had) f.kept_in.erase(at), f.going.push_back(chunk);
+    if (there && newest) f.kept_at = chunk;
+    return there || had;
+}
+
+// It is to be written where it is, and so are the chunks of the crystals that are gone.
+void Game::keep_fight() {
+    DragonFight& f = *fight_;
+    f.since_kept = 0;
+    f.keep_asked = true;
+    for (const BlockPos at : f.crystals_gone) save_with_fight(at.x, at.z, at.x, at.z);
+    f.crystals_gone.clear();
+}
+
+bool Game::chunk_written(u64 chunk) {
+    return world_.store().written(static_cast<i32>(static_cast<u32>(chunk >> 32)), static_cast<i32>(static_cast<u32>(chunk)));
+}
+
+// Whether the bytes with the dragon as it is now - if any have it - are in their file: until then nothing is done about others.
+bool Game::dragon_is_kept() {
+    DragonFight& f = *fight_;
+    return std::find(f.kept_in.begin(), f.kept_in.end(), f.kept_at) == f.kept_in.end() || chunk_written(f.kept_at);
+}
+
+// Bytes with the dragon are replaced by bytes without it once newer ones have it and are in their file - the middle of the end is
+// where four region files meet, each written by a job of its own, and nobody says which is first. And no third copy is made while
+// there are two. False: not in this loop.
+bool Game::may_be_written(u64 chunk) {
+    DragonFight& f = *fight_;
+    if (LIKELY(f.killed || (f.kept_in.empty() && !f.dragon_here))) return true;
+    const auto kept = [&](u64 c) { return std::find(f.kept_in.begin(), f.kept_in.end(), c) != f.kept_in.end(); };
+    const bool in = kept(chunk), newest = kept(f.kept_at);
+    if (f.dragon_here && f.dragon_in == chunk) return in || f.kept_in.size() + f.going.size() < 2 || !newest;
+    if (!in) return true;
+    if (newest && f.kept_at != chunk) return dragon_is_kept();  // (which is a matter of a few loops)
+    if (!f.dragon_here) return true;                            // (it was here last, and is in this game no more)
+    f.keep_waited = true;                                       // it has flown on since: first it is written where it is now
+    return false;
+}
+
+// In every loop, ahead of what is written in it (tend_chunks; no entity moves in between): where the dragon is; the older of two
+// copies goes, as soon as it may; and the dragon is written where it is, if that was asked for or something waits for it - behind
+// the bytes it was in last, never in place of them, or a slow disk would not see the end of it. One that has flown into a chunk
+// that is not here is in no chunk's bytes: if something waits for it, that chunk is asked for.
+void Game::tend_kept_dragon() {
+    DragonFight& f = *fight_;
+    f.dragon_here = false;
+    if (f.killed || !f.has_dragon || (f.kept_in.empty() && !f.keep_asked)) return;
+    const auto save = [&](u64 chunk) {
+        const i32 cx = static_cast<i32>(static_cast<u32>(chunk >> 32)), cz = static_cast<i32>(static_cast<u32>(chunk));
+        save_with_fight(cx * 16, cz * 16, cx * 16, cz * 16);
+    };
+    i32 cx = 0, cz = 0;
+    if (const u32 row = ents_.find(f.dragon); row != kNone) {
+        cx = chunk_of(ents_.x[row]), cz = chunk_of(ents_.z[row]);
+        f.dragon_here = true;
+        f.dragon_in = chunk_key(cx, cz);
+    } else {
+        f.keep_asked = f.keep_waited = false;
+    }
+    std::erase_if(f.going, [&](u64 chunk) { return chunk_written(chunk); });
+    if (LIKELY(f.kept_in.size() < 2 && !f.keep_asked && !f.keep_waited)) return;
+    if (!dragon_is_kept()) return;
+    for (const u64 chunk : f.kept_in)
+        if (chunk != f.kept_at && f.kept_in.size() > 1) save(chunk);
+    if (!f.keep_asked && !f.keep_waited) return;
+    if (!world_.find(cx, cz)) {
+        if (f.keep_waited) world_.request(cx, cz);
+    } else if (may_be_written(f.dragon_in)) {
+        save(f.dragon_in);
+        f.keep_asked = f.keep_waited = false;
+    }
 }
 
 // ---------------------------------------------------------------------------- what is asked of it
@@ -256,7 +344,10 @@ void Game::tick_fight() {
     }
     if (UNLIKELY(f.asked)) try_respawn_dragon();
     if (f.bar.players.empty()) {
-        if (UNLIKELY(f.held)) hold_arena(false);
+        if (UNLIKELY(f.held)) {
+            hold_arena(false);
+            keep_fight();  // (it flies on for as long as its chunks are here)
+        }
         return;
     }
     if (UNLIKELY(!f.held)) hold_arena(true);
@@ -283,6 +374,7 @@ void Game::tick_fight() {
         f.since_seen = 0;
     }
     if (++f.since_crystals >= kTicksBetweenCrystalScans) count_crystals();
+    if (++f.since_kept >= kTicksBetweenKeeps) keep_fight();
 }
 
 // updatePlayers: the bar is for whoever lives and is within 192 blocks of the place the dragon is made at (validPlayer:
@@ -314,7 +406,7 @@ void Game::hold_arena(bool on) {
     for (i32 cz = -kArenaBlocks; cz <= kArenaBlocks; ++cz)
         for (i32 cx = -kArenaBlocks; cx <= kArenaBlocks; ++cx)
             if (world::Chunk* c = world_.find(cx, cz))
-                world_.simulate(*c, std::max(std::abs(cx), std::abs(cz)) <= kArenaEntities ? by : 0, by);
+                world_.simulate(*c, std::max(std::abs(cx), std::abs(cz)) <= kArenaEntities ? by : 0, by, true);
 }
 
 // isArenaLoaded - which in vanilla asks for one row of the arena's chunks, that at its southern edge, and for the entities of the
@@ -359,6 +451,7 @@ void Game::scan_for_dragon() {
         f.killed = true;
     } else {
         f.has_dragon = true, f.dragon = ents_.uuid[dragon];
+        f.keep_asked = true;
         LOG_INFO("Found that there's a dragon still alive (%s)", text::uuid_string(f.dragon).c_str());
         f.killed = false;
         if (!active) {
@@ -434,8 +527,23 @@ bool Game::find_exit_portal(PodiumMatch& match) {
         }
     const world::Chunk* c = world_.find(0, 0);
     if (!c) return false;
-    for (i32 y = world_.min_y() + static_cast<i32>(c->motion_blocking.get(0)); y >= world_.min_y(); --y)
-        if (podium_at({0, y, 0}, match)) return found();
+    // Down the column in the middle - in vanilla through every way the pattern can lie about every block of it, half a million
+    // of them where there is none: as an end is first come to, and as its dragon is called. What has no bedrock in its reach is
+    // no place for it: six blocks back from where it begins, and twelve on.
+    constexpr i32 kBack = kPatternSize - 1, kOn = 2 * (kPatternSize - 1);
+    const i32 top = world_.min_y() + static_cast<i32>(c->motion_blocking.get(0));
+    const auto bedrock_in = [&](i32 y) {
+        for (i32 z = -kBack; z <= kOn; ++z)
+            for (i32 x = -kBack; x <= kOn; ++x)
+                if (world_.block(x, y, z) == kBedrock) return true;
+        return false;
+    };
+    i32 looked = top + kOn + 1, lowest = looked + kOn + 1;  // the layers from `looked` up are known, and `lowest` has bedrock
+    for (i32 y = top; y >= world_.min_y(); --y) {
+        for (; looked > y - kBack; --looked)
+            if (bedrock_in(looked - 1)) lowest = looked - 1;
+        if (lowest <= y + kOn && podium_at({0, y, 0}, match)) return found();
+    }
     return false;
 }
 
@@ -457,7 +565,9 @@ void Game::find_or_create_dragon() {
         return;
     }
     LOG_DEBUG("Haven't seen our dragon, but found another one to use.");
+    if (!fight_->has_dragon || fight_->dragon != ents_.uuid[dragon]) fight_->kept_in.clear(), fight_->going.clear();
     fight_->has_dragon = true, fight_->dragon = ents_.uuid[dragon];
+    fight_->keep_asked = true;
     fight_changed();
 }
 
@@ -467,8 +577,8 @@ bool Game::create_dragon() {
     fight_->no_dragon = row == kNone;
     if (row == kNone) return false;
     fight_->has_dragon = true, fight_->dragon = ents_.uuid[row];
-    fight_->kept_in.clear();
-    save_with_fight(0, 0, 0, 0);
+    fight_->kept_in.clear(), fight_->going.clear();
+    fight_->keep_asked = true;
     fight_changed();
     return true;
 }
@@ -493,7 +603,14 @@ void Game::fight_sees_dragon(u32 row) {
 void Game::fight_dragon_killed(u32 row) {
     if (!fights_with(row)) return;
     DragonFight& f = *fight_;
+    // It is gone from where it dies, and from wherever it stood when a chunk was written.
+    keep_fight();
     const i32 x = floor_int(ents_.x[row]), z = floor_int(ents_.z[row]);
+    save_with_fight(x, z, x, z);
+    for (const u64 chunk : f.kept_in) {
+        const i32 cx = static_cast<i32>(static_cast<u32>(chunk >> 32)), cz = static_cast<i32>(static_cast<u32>(chunk));
+        save_with_fight(cx * 16, cz * 16, cx * 16, cz * 16);
+    }
     bar_progress(f.bar, 0.0f);
     bar_visible(f.bar, false);
     spawn_exit_portal(true);
@@ -505,12 +622,6 @@ void Game::fight_dragon_killed(u32 row) {
         set_block({0, world_.min_y() + static_cast<i32>(c->motion_blocking.get(0)), 0},
                   static_cast<BlockState>(gen::block::kDragonEgg));
         save_with_fight(0, 0, 0, 0);
-    }
-    // Where it dies, and wherever it stood when a chunk was written.
-    save_with_fight(x, z, x, z);
-    for (const u64 chunk : f.kept_in) {
-        const i32 cx = static_cast<i32>(static_cast<u32>(chunk >> 32)), cz = static_cast<i32>(static_cast<u32>(chunk));
-        save_with_fight(cx * 16, cz * 16, cx * 16, cz * 16);
     }
     f.killed_before = true;
     f.killed = true;
@@ -609,6 +720,7 @@ void Game::crystal_destroyed(entity::Handle crystal, const Uuid& id, BlockPos at
     if (f.stage != RespawnStage::kNone && std::find(f.crystals.begin(), f.crystals.end(), id) != f.crystals.end())
         return abort_respawn();
     count_crystals();
+    if (!f.killed && f.crystals_gone.size() < kMostCrystals) f.crystals_gone.push_back(at);
     if (!f.has_dragon) return;
     const u32 row = ents_.find(f.dragon);
     if (row != kNone && ents_.type[row] == entity_type::kEnderDragon) dragon_lost_crystal(row, crystal, at, source);

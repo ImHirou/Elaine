@@ -13,6 +13,9 @@
 // Which carvers run is the same for every biome of a preset (generated: kCarvers, a list a preset).
 #pragma once
 
+#include <algorithm>
+#include <vector>
+
 #include "worldgen/climate.hpp"
 #include "worldgen/terrain.hpp"
 
@@ -33,16 +36,90 @@ struct CarvingMask {
         const u32 i = static_cast<u32>((y - min_y) + (z + (x << 4)) * column);
         words[i >> 6] |= 1ull << (i & 63);
     }
+    // ...the blocks from (x, y, z) up that `run` has a bit of, the lowest its first.
+    void carve_run(i32 x, i32 y, i32 z, u64 run) {
+        const u32 i = static_cast<u32>((y - min_y) + (z + (x << 4)) * column);
+        words[i >> 6] |= run << (i & 63);
+        if ((i & 63) && run >> (64 - (i & 63))) words[(i >> 6) + 1] |= run >> (64 - (i & 63));
+    }
 };
 
-// What the carvers that begin in the chunks around (chunk_x, chunk_z) mark in it.
+// Where the carvers dig that can come to a square of chunks. The way a tunnel goes is its own - by the numbers of the chunk it
+// begins in - whichever chunk asks: followed once, for all the chunks of the square, what is left for each is to look which of
+// it is in reach. (A chunk that stands alone follows those of 289 chunks; the sixteen of a square share those of 400.)
+class CarverArea {
+  public:
+    // The chunks (chunk_x, chunk_z) .. `chunks` a side.
+    void begin(const NoiseWorld& world, i32 chunk_x, i32 chunk_z, i32 chunks);
+    // What is dug of one of them, added to its mask.
+    void mark(i32 chunk_x, i32 chunk_z, CarvingMask& mask) const;
+
+  private:
+    static constexpr i32 kReach = 8;  // the chunks around a chunk whose carvers it asks
+    static constexpr u32 kNoWidths = ~0u;
+
+    class Recorder;
+    // An ellipsoid, and at which step of its tunnel.
+    struct Dig {
+        double x, y, z, horizontal_radius, vertical_radius;
+        i32 step;
+    };
+    // What an ellipsoid is cut by: a cave's floor, or how wide a canyon is at each height (widths_, from the mask's lowest up).
+    struct Shape {
+        double floor_level;
+        u32 widths;
+    };
+    // The columns of blocks something goes through.
+    struct Reach {
+        i32 min_x, min_z, max_x, max_z;
+        bool meets(i32 x0, i32 z0, i32 size) const {
+            return max_x >= x0 && min_x < x0 + size && max_z >= z0 && min_z < z0 + size;
+        }
+        void take_in(const Reach& o) {
+            min_x = std::min(min_x, o.min_x), min_z = std::min(min_z, o.min_z);
+            max_x = std::max(max_x, o.max_x), max_z = std::max(max_z, o.max_z);
+        }
+    };
+    static constexpr Reach kNowhere{INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
+    // A tunnel: what it digs (digs_), and behind it in tunnels_ those it splits into, up to `next`.
+    struct Tunnel {
+        u32 first, count, next;
+        i32 total;  // its steps
+        float thickness;
+        Shape shape;
+        Reach reach;  // of all of it, and of those it splits into
+        i32 source_x = 0, source_z = 0;
+    };
+    // WorldCarver.canReach, of the way to the middle of a chunk, squared: whether a tunnel with so many steps left can still
+    // come there. The first step that cannot is a tunnel's last, for that chunk.
+    static bool reaches(double xx, double zz, i32 step, i32 total, float thickness) {
+        const double remaining = static_cast<double>(total - step);
+        const double rr = static_cast<double>(thickness + 2.0f + 16.0f);
+        return xx + zz - remaining * remaining <= rr * rr;
+    }
+
+    i32 chunk_x_ = 0, chunk_z_ = 0, chunks_ = 0;
+    i32 min_y_ = 0, max_y_ = 0;  // of what can be carved
+    std::vector<Dig> digs_;
+    std::vector<Tunnel> tunnels_;
+    std::vector<double> widths_;
+};
+
+// What the carvers that begin in the chunks around (chunk_x, chunk_z) mark in it, by itself.
 void mark_carved(const NoiseWorld& world, i32 chunk_x, i32 chunk_z, CarvingMask& mask);
 
 // NoiseBasedChunkGenerator.applyCarvingMask
 void apply_carving_mask(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, const CarvingMask& mask,
                         Terrain& terrain);
 
-// generateCarvers: both. `mask` is the caller's to keep between chunks.
+// generateCarvers: both. `mask` is the caller's to keep between chunks, `area` one the chunk is in.
+inline void carve(const NoiseWorld& world, NoiseChunk& chunk, const CarverArea& area, CarverBiomes& biomes, CarvingMask& mask,
+                  Terrain& terrain) {
+    mask.begin(world);
+    area.mark(terrain.chunk_x, terrain.chunk_z, mask);
+    if (!mask.empty()) apply_carving_mask(world, chunk, biomes, mask, terrain);
+}
+// ...of a chunk by itself.
 inline void carve(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, CarvingMask& mask, Terrain& terrain) {
     mark_carved(world, terrain.chunk_x, terrain.chunk_z, mask);
     if (!mask.empty()) apply_carving_mask(world, chunk, biomes, mask, terrain);

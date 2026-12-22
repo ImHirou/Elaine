@@ -21,6 +21,18 @@ const double* moved_collision_box(BlockState s) {
     return physics::kMovedBoxes[physics::kMovedBoxOf[at - physics::kMovedStates]];
 }
 
+std::span<const Box> collision_boxes_at(BlockState s, i32 x, i32 z, Box& own) {
+    bool dynamic = false;
+    const std::span<const Box> boxes = collision_boxes(s, dynamic);
+    if (LIKELY(!dynamic)) return boxes;
+    const double* const b = moved_collision_box(s);  // x0 x1 y0 y1 z0 z1
+    if (!b) return {};
+    double off[3];
+    outline_offset(s, x, z, off);
+    own = {{b[0] + off[0], b[2] + off[1], b[4] + off[2]}, {b[1] + off[0], b[3] + off[1], b[5] + off[2]}};
+    return {&own, 1};
+}
+
 namespace {
 
 namespace physics = proto::gen::physics;
@@ -317,6 +329,8 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                 static constexpr double kSnowFalling[6] = {0.0, 1.0, 0.0, 0.8999999761581421, 0.0, 1.0};
                 // ScaffoldingBlock.SHAPE_UNSTABLE_BOTTOM: Block.column(16, 0, 2).
                 static constexpr double kScaffoldFloor[6] = {0.0, 1.0, 0.0, 0.125, 0.0, 1.0};
+                // Strider.getLiquidCollisionShape: Block.column(16, 0, 8).
+                static constexpr double kLavaFloor[6] = {0.0, 1.0, 0.0, 0.5, 0.0, 1.0};
                 const double* own_box = nullptr;
                 // A shape that is its block entity's (kMovingShape: only such a block is "large" with no shape, or
                 // as a whole block): what a piston is moving, wherever on the faces and edges of the range it is
@@ -350,14 +364,24 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                     if (type == 2) continue;
                 }
                 if (kind == physics::kShapeNone) {
-                    // Powder snow, to somebody it is something to (PowderSnowBlock.getCollisionShape: see Who).
-                    if (LIKELY(who.snow == Who::kSnowNone) ||
-                        physics::kMaterials[p >> physics::kMaterialShift].inside != physics::kInsidePowderSnow)
+                    if (UNLIKELY(who.lava) && s == static_cast<BlockState>(proto::gen::block::kLava)) {
+                        // Lava, to a strider (LiquidBlock.getCollisionShape): "state.getValue(LEVEL) == 0",
+                        // "context.isAbove(shape, pos, true)" and "context.canStandOnFluid(level.getFluidState(pos.above()),
+                        // state.getFluidState())" - which is no if the one above is lava too.
+                        if (!(who.bottom > static_cast<double>(y) + 0.5 - 9.999999747378752e-6) ||
+                            holds_lava(cells.at(x, y + 1, z)))
+                            continue;
+                        own_box = kLavaFloor;
+                    } else if (LIKELY(who.snow == Who::kSnowNone) ||
+                               physics::kMaterials[p >> physics::kMaterialShift].inside != physics::kInsidePowderSnow) {
+                        // Powder snow, to somebody it is something to (PowderSnowBlock.getCollisionShape: see Who).
                         continue;
-                    if (who.snow == Who::kSnowFalling) own_box = kSnowFalling;
-                    // (isAbove: "entityBottom > pos.getY() + shape.max(Y) - 1.0E-5F")
-                    else if (who.snow == Who::kSnowAbove && !(who.bottom > static_cast<double>(y) + 1.0 - 9.999999747378752e-6))
-                        continue;
+                    } else if (who.snow == Who::kSnowFalling) {
+                        own_box = kSnowFalling;
+                    } else if (who.snow == Who::kSnowAbove &&
+                               !(who.bottom > static_cast<double>(y) + 1.0 - 9.999999747378752e-6)) {
+                        continue;  // (isAbove: "entityBottom > pos.getY() + shape.max(Y) - 1.0E-5F")
+                    }
                     kind = own_box ? physics::kShapeBox : physics::kShapeCube;
                 } else if (UNLIKELY(kind == physics::kShapeGrid) && who.somebody &&
                            UNLIKELY(physics::kMaterials[p >> physics::kMaterialShift].flags & physics::kAskedShape)) {
@@ -677,6 +701,27 @@ bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, Who who
     });
 }
 
+Reach collision_reach(const Dimension& w, i32 x, i32 y, i32 z) {
+    Reach r;
+    const double bx = x, by = y, bz = z;
+    // (Its whole shape, and so whatever of it is over the block's own cube - a fence's, a wall's: only that it meets the cube.)
+    block_collisions<false>(w, {{bx, by, bz}, {bx + 1.0, by + 1.0, bz + 1.0}}, kAskSections, Who{}, [&](const Collider& c) {
+        if (c.x != x || c.y != y || c.z != z) return false;
+        if (c.shape == 0) {
+            r.low = std::min(r.low, c.box.min[1] - by), r.high = std::max(r.high, c.box.max[1] - by);
+            return false;
+        }
+        const Voxels v = voxels_of(c.shape, 0, 0, 0);
+        for (u32 vx = 0; vx < v.n[0]; ++vx)
+            for (u32 vy = 0; vy < v.n[1]; ++vy)
+                for (u32 vz = 0; vz < v.n[2]; ++vz)
+                    if (v.full(static_cast<i32>(vx), static_cast<i32>(vy), static_cast<i32>(vz)))
+                        r.low = std::min(r.low, v.at(1, vy)), r.high = std::max(r.high, v.at(1, vy + 1));
+        return false;
+    });
+    return r;
+}
+
 void block_collision_boxes(const Dimension& w, const Aabb& box, std::vector<Aabb>& out, Who who) {
     block_collisions<false>(w, box, kAskSections, who, [&](const Collider& c) {
         if (c.shape == 0) {
@@ -700,6 +745,47 @@ bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, d
 double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, const Aabb& box, CollideScratch& scratch,
                     std::span<const Aabb> walls) {
     return spawn_offset_impl<false>(w, x, y, z, moved_up, box, scratch.colliders, walls);
+}
+
+bool block_meets(const Dimension& w, BlockState s, i32 x, i32 y, i32 z, const Aabb& box) {
+    const u32 p = physics::kState[s];
+    const u32 kind = p & physics::kShapeMask;
+    static constexpr unsigned long long kOneCell = 1;
+    BoxShape asked;
+    // (A shape that is its block entity's: see block_collisions, whose cases these are.)
+    if (UNLIKELY((p & 6) == physics::kLarge) &&
+        (physics::kMaterials[p >> physics::kMaterialShift].flags & physics::kMovingShape)) {
+        double boxes[Dimension::kMovingBoxes][6];
+        const i32 count = w.moving_shape(x, y, z, s, boxes);
+        if (count != Dimension::kTableShape || kind == physics::kShapeNone) {
+            if (count <= 0) return false;
+            make_box_shape(box, asked);
+            if (asked.empty) return false;
+            for (i32 i = 0; i < count; ++i) {
+                const double* b = boxes[i];
+                const double coords[6] = {b[0], b[3], b[1], b[4], b[2], b[5]};
+                if (join_is_not_empty({{coords, coords + 2, coords + 4}, {0.0, 0.0, 0.0}, {1, 1, 1}, &kOneCell}, asked.v))
+                    return true;
+            }
+            return false;
+        }
+    }
+    if (kind == physics::kShapeNone) return false;
+    make_box_shape(box, asked);
+    if (asked.empty) return false;
+    const double bx = static_cast<double>(x), by = static_cast<double>(y), bz = static_cast<double>(z);
+    const u32 shape = state::collision_of(s);
+    if (UNLIKELY(shape == state::kDynamicCollision)) {  // (moved by where it stands: bamboo, a speleothem)
+        double off[3];
+        outline_offset(s, x, z, off);
+        const double* b = moved_collision_box(s);
+        const double m[6] = {b[0] + off[0], b[1] + off[0], b[2] + off[1], b[3] + off[1], b[4] + off[2], b[5] + off[2]};
+        return join_is_not_empty({{m, m + 2, m + 4}, {bx, by, bz}, {1, 1, 1}, &kOneCell}, asked.v);
+    }
+    if (LIKELY(kind == physics::kShapeCube && asked.plain))
+        return cells_meet(0.0 + bx, 1.0 + bx, box.min[0], box.max[0]) && cells_meet(0.0 + by, 1.0 + by, box.min[1], box.max[1]) &&
+               cells_meet(0.0 + bz, 1.0 + bz, box.min[2], box.max[2]);
+    return join_is_not_empty(voxels_of(shape, x, y, z), asked.v);
 }
 
 namespace slow {
@@ -866,10 +952,13 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
         if (LIKELY(s == kAir)) return false;
         ClipHit block, liquid, inner;
         bool dynamic = false;
-        const std::span<const Box> boxes = shape == ClipBlock::kOutline ? outline_boxes(s) : collision_boxes(s, dynamic);
-        // (An outline that vanilla moves by where the block stands - a flower's - is moved. A
-        // collision shape that it moves - bamboo's, a dripstone's - is where it is in the
-        // middle of its cell, as everywhere here.)
+        std::span<const Box> boxes = shape == ClipBlock::kOutline  ? outline_boxes(s)
+                                     : shape == ClipBlock::kVisual ? visual_boxes(s, dynamic)
+                                                                   : collision_boxes(s, dynamic);
+        // (What vanilla moves by where the block stands is moved: an outline, a flower's, and the shape that stops a body -
+        // bamboo's, a dripstone's -, which is what is seen of those, too: BlockBehaviour.getVisualShape.)
+        Box own;
+        if (UNLIKELY(dynamic)) boxes = collision_boxes_at(s, x, z, own);
         double moved[3];
         const bool moves = shape == ClipBlock::kOutline && outline_offset(s, x, z, moved);
         if (clip_shape(boxes, x, y, z, from, to, block, moves ? moved : nullptr) &&
@@ -915,10 +1004,8 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
 }
 
 bool clip_hits(const Dimension& w, const double from[3], const double to[3]) {
-    return clip_impl(w, from, to, [](BlockState s, i32, i32, i32) {
-        bool dynamic = false;
-        return collision_boxes(s, dynamic);
-    });
+    Box own;
+    return clip_impl(w, from, to, [&](BlockState s, i32 x, i32, i32 z) { return collision_boxes_at(s, x, z, own); });
 }
 
 bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const double to[3]) {

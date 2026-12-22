@@ -23,8 +23,8 @@
 // whoever sees it.
 //
 // What is NOT here:
-//   * a brown mooshroom that is fed a flower (its stew is a plain one), lightning (a mooshroom's colour, a pig
-//     that becomes a zombified piglin);
+//   * a brown mooshroom that is fed a flower (its stew is a plain one). (What lightning makes of one, and of a
+//     pig: server/lightning.cpp);
 //   * leashes and what shears cut of them;
 //   * the statistics and the advancements of whoever bred two (Animal.finalizeSpawnChildFromBreeding);
 //   * the effects of what is converted (Mob.convertTo: its absorption and its tags go over, its effects do not);
@@ -134,6 +134,10 @@ u8 Game::random_sheep_color(u32 climate) {
 void Game::finalize_animal(u32 row, SpawnGroup& group) {
     const mobs::Mob* mob = mob_of(ents_.type[row]);
     if (!mob || !(mob->classes & mobs::kClassAnimal)) return;
+    if (UNLIKELY(mob->classes & mobs::kClassStrider)) {  // Strider's: who sits on it (server/mobs/mob_strider.cpp)
+        finalize_strider(row, group);
+        if (row == kNone) return;
+    }
     const u16 biome = biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
     const u32 climate = biome < std::size(mobs::kClimate) ? mobs::kClimate[biome] : mobs::kTemperate;
     // Hoglin.finalizeSpawn, before AgeableMob's: "if (level.getRandom().nextFloat() < 0.2f) setBaby(true)"
@@ -158,7 +162,6 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     if (group.kind == SpawnGroup::kNone) {
         group.kind = SpawnGroup::kAgeable;
         if (mob->classes & mobs::kClassPolarBear) group.baby_chance = 1.0f;
-        if (mob->classes & mobs::kClassAbstractHorse) group.baby_chance = 0.2f;  // ...and AbstractHorse's: "(0.2f)"
     }
     if (group.kind == SpawnGroup::kAgeable) {
         if (group.size > 0 && random_float() <= group.baby_chance) set_age(row, baby_start_age(ents_.type[row]));
@@ -235,7 +238,9 @@ bool Game::panicking(u32 row) const {
     if (!m || !m->running[0]) return false;
     const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[m->type]];
     for (u32 left = m->running[0]; left; left &= left - 1)
-        if (mobs::kRows[mob.goals + static_cast<u32>(std::countr_zero(left))].kind == mobs::kGoalPanic) return true;
+        if (const u8 kind = mobs::kRows[mob.goals + static_cast<u32>(std::countr_zero(left))].kind;
+            kind == mobs::kGoalPanic || kind == mobs::kGoalMountPanic)
+            return true;
     return false;
 }
 
@@ -266,6 +271,8 @@ Game::Offspring Game::offspring_of(u32 row, u32 partner) {
         young.wool = mixed != mobs::kNoMix ? mixed : random_int(2) != 0 ? a : b;
     } else if (mob.classes & mobs::kClassGoat) {
         goat_offspring(row, partner, young);
+    } else if (mob.classes & mobs::kClassAbstractHorse) {
+        horse_offspring(row, partner, young);  // (server/mobs/mob_horse.cpp)
     }
     return young;
 }
@@ -282,6 +289,7 @@ u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring youn
     // Hoglin.getBreedOffspring: "if (offspring != null) offspring.setPersistenceRequired()"
     if (type == entity_type::kHoglin) ents_.make_cold(baby).bits |= entity::cold::kPersistent;
     if (young.ram > 0) goat_cooldowns(baby, young.long_jump, young.ram);
+    if (UNLIKELY(entity::is_horse(type))) horse_born(baby, young);  // (its coat, and what its parents gave it)
     set_age(baby, baby_start_age(type));
     return slot;
 }
@@ -297,7 +305,9 @@ void Game::breed(MobTick& t, u32 partner) {
     // canSpawn) - and then nothing of finalizeSpawnChildFromBreeding either. (Sniffer.spawnChildFromBreeding asks for
     // none: what it leaves is an egg - mob_sniffer.cpp. Nor does Frog's: one of the two is pregnant.)
     const bool lays = (mob.classes & mobs::kClassSniffer) != 0, frog = (mob.classes & mobs::kClassFrog) != 0;
-    if (!lays && !frog && (mob.offspring == mobs::kNoOffspring || !can_spawn(mob.offspring))) return;
+    // (Of a horse and a donkey it is a mule: Horse.getBreedOffspring, Donkey's.)
+    const u32 type = UNLIKELY(entity::is_horse(t.mind.type)) ? horse_offspring_type(t.row, partner) : mob.offspring;
+    if (!lays && !frog && (type == mobs::kNoOffspring || !can_spawn(type))) return;
     if (!frog && ents_.room() < 2) return;
     const u32 partner_slot = ents_.slot[partner];
     const double x = t.self.x, y = t.self.y, z = t.self.z;
@@ -315,15 +325,21 @@ void Game::breed(MobTick& t, u32 partner) {
     if (lays)
         sniffer_lays(t.row);
     else if (!frog)
-        spawn_offspring(mob.offspring, x, y, z, young);
+        spawn_offspring(type, x, y, z, young);
     t.row = ents_.by_slot(t.slot);
     if (frog)
         ai::set_unit(*t.brain, *t.def, mobs::kMemoryIsPregnant);  // "setMemory(MemoryModuleType.IS_PREGNANT, Unit.INSTANCE)"
     wake(partner_slot);
 }
 
-// Mob.ate, of a sheep: its wool is back, and a young one is a minute older.
+// "gameEvent(GameEvent.SHEAR, player)", behind what shears took off a mob.
+void Game::mob_sheared(u32 slot, u32 pi) {
+    if (const u32 row = ents_.by_slot(slot); row != kNone) game_event_of(events::kShear, row, pi);
+}
+
+// Mob.ate, and of a sheep: its wool is back, and a young one is a minute older.
 void Game::mob_ate(u32 row) {
+    game_event_of(events::kEat, row);
     const mobs::Mob* mob = mob_of(ents_.type[row]);
     if (!mob || !(mob->classes & mobs::kClassSheep)) return;
     if (const entity::Cold* c = ents_.cold(row); c && (c->wool & kWoolSheared)) set_wool(row, c->wool & kWoolColor);
@@ -335,11 +351,13 @@ void Game::mob_ate(u32 row) {
 // Mob's constructor, of a type whose classes keep something (make_mind): a chicken's first egg is between five
 // and ten minutes away ("eggTime = random.nextInt(6000) + 6000").
 void Game::mob_made(ai::Mind& m) {
+    if (is_a(m, mobs::kClassCreaking)) return creaking_made(m);    // (a Monster too, of which nothing is made: mob_creaking.cpp)
     if (is_a(m, mobs::kClassMonster)) return monster_made(m);      // (server/mobs/mob_monsters.cpp)
     if (is_a(m, mobs::kClassArmadillo)) return armadillo_made(m);  // (server/mobs/mob_armadillo.cpp)
     if (is_a(m, mobs::kClassCamel)) return camel_made(m);          // (server/mobs/mob_camel.cpp)
     if (is_a(m, mobs::kClassSniffer)) return sniffer_made(m);      // (server/mobs/mob_sniffer.cpp)
     if (is_a(m, mobs::kClassGoat)) return goat_made(m);            // (server/mobs/mob_goat.cpp)
+    if (is_a(m, mobs::kClassLlama)) return llama_made(m);          // (server/mobs/mob_llama.cpp)
     if (!is_a(m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(m, mobs::kClassChicken);
     c.egg_at = kNever;
@@ -433,6 +451,7 @@ void Game::lay_eggs_due() {
             const entity::Cold* cold = ents_.cold(row);
             if (!(cold && (cold->bits & entity::cold::kSilent)))
                 play_sound(gen::sound::kEntityChickenEgg, gp::kEntity[ents_.type[row]].sound_source, x, y, z, 1.0f, pitch);
+            game_event_of(events::kEntityPlace, row);
         }
         set_egg_time(row, static_cast<i32>(random_int(6000)) + 6000);
     }
@@ -548,7 +567,7 @@ u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loo
 // (keepEquipment) and whether it picks things up (preserveCanPickUpLoot: with `keep_pick_up` too - a hoglin's conversion
 // keeps the one and not the other) - and this one is gone.
 // kNone: none could be made, and this one stays. (Not carried: the flag of a fire that is not its, which its first
-// tick puts out - setSharedFlagOnFire -, and Entity.invulnerableTime, which nothing that lives counts.)
+// tick puts out - setSharedFlagOnFire.)
 u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     namespace cold = entity::cold;
     if (!can_spawn(type) || ents_.full()) return kNone;  // Mob.convertTo: "entityType.create(level(), spawnReason)" - null
@@ -608,6 +627,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         // ("to.setAbsorptionAmount(from.getAbsorptionAmount())" comes before the effects and is clamped to what the
         // new mob may hold, which is nothing yet: what it has is what its absorption effect gave it above, in full.)
         to.forced_age = from->forced_age, to.portal_cooldown = from->portal_cooldown;
+        to.safe_until = safe_for(row);  // "to.setInvulnerableTime(from.getInvulnerableTime())": counted from its first tick
         if (to.portal_cooldown > 0) watch_portal(made);
         to.bits |= from->bits & (cold::kNameVisible | cold::kSilent | cold::kInvulnerable | cold::kNoAi | cold::kPersistent |
                                  cold::kLeftHanded | (keep && keep_pick_up ? cold::kPickUpLoot : 0));
@@ -634,28 +654,19 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
 
 // ---------------------------------------------------------------------------- a hand on an animal
 
-namespace {
-
-// Animal.isFood: the item is of its class's tag (gen::mobs::Mob::food).
-bool is_food(const mobs::Mob& mob, u32 item) {
-    for (u32 i = 0; i < mob.food_count; ++i)
-        if (mobs::kItems[mob.food + i] == item) return true;
-    return false;
-}
-
-}  // namespace
-
-// AgeableMob.canAgeUp: "isBaby() && !isAgeLocked()" - and isBaby: "canBeABaby() && getAge() < 0"
+// AgeableMob.canAgeUp: "isBaby() && !isAgeLocked()" - and isBaby: "canBeABaby() && getAge() < 0". (Not of a dead horse:
+// grows_up.)
 bool Game::can_age_up(u32 row) const {
     const entity::Cold* c = ents_.cold(row);
-    return c && c->age < 0 && !(c->bits & entity::cold::kAgeLocked) && can_be_baby(ents_.type[row]);
+    return c && c->age < 0 && !(c->bits & entity::cold::kAgeLocked) && grows_up(ents_.type[row]);
 }
 
+// (`source`: whose sound it is - a hand's shears are the PLAYERS', a dispenser's the BLOCKS'.)
 // Sheep.shear: it is heard, what the table of a shorn sheep gives - one to three of its wool - lies about it,
 // each thrown a little its own way, and it is shorn.
-void Game::shear_sheep(u32 row, const ItemStack& tool) {
+void Game::shear_sheep(u32 row, const ItemStack& tool, u32 source) {
     const u32 slot = ents_.slot[row];
-    entity_sound(slot, gen::sound::kEntitySheepShear, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    entity_sound(slot, gen::sound::kEntitySheepShear, source, 1.0f, 1.0f);
     loot::Drop drops[loot::kMaxDrops];
     const u32 n = mob_loot(row, gen::loot::kShearSheep, &tool, drops);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
@@ -679,10 +690,10 @@ void Game::shear_sheep(u32 row, const ItemStack& tool) {
 
 // MushroomCow.shear: it is heard, and is a cow from here on (Mob.convertTo) - with a puff where it stood and
 // five of its mushrooms at its head.
-void Game::shear_mooshroom(u32 row, const ItemStack& tool) {
+void Game::shear_mooshroom(u32 row, const ItemStack& tool, u32 source) {
     const u32 slot = ents_.slot[row];
     // (Told now, to whoever sees it: when the tick's sounds go out there is no mooshroom any more.)
-    entity_sound_now(row, gen::sound::kEntityMooshroomShear, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    entity_sound_now(row, gen::sound::kEntityMooshroomShear, source, 1.0f, 1.0f);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const PoseSize size = size_of(row);
     loot::Drop drops[loot::kMaxDrops];
@@ -712,7 +723,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         if ((row = ents_.by_slot(its_slot)) == kNone) return Used::kPass;
     }
     const mobs::Mob* mob_ptr = mob_of(ents_.type[row]);
-    if (!mob_ptr) return Used::kPass;
+    if (!mob_ptr) return mindless_interact(pi, row, hand);  // (server/mobs/shearing.cpp)
     const mobs::Mob& mob = *mob_ptr;
     Player& p = players_[pi];
     const ItemStack held =
@@ -743,7 +754,8 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     // ---- Bogged.mobInteract: shears take its mushrooms - once ("readyForShearing: !isSheared()"; else Mob's: nothing)
     if ((mob.classes & mobs::kClassBogged) && item == it::kShears && !ents_.monster(row, entity::cold::kSheared)) {
         shear_bogged(row, held);
-        hurt_and_break(pi, hand, 1);  // (gameEvent SHEAR: nothing listens)
+        mob_sheared(slot, pi);
+        hurt_and_break(pi, hand, 1);
         return Used::kSuccess;
     }
     // ---- SnowGolem.mobInteract: shears take its pumpkin - while it has one ("readyForShearing: hasPumpkin()"; else
@@ -751,7 +763,8 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     if (mob.classes & mobs::kClassSnowGolem) {
         if (item != it::kShears || ents_.monster(row, entity::cold::kSheared)) return Used::kPass;
         shear_snow_golem(row, held);
-        hurt_and_break(pi, hand, 1);  // (gameEvent SHEAR: nothing listens)
+        mob_sheared(slot, pi);
+        hurt_and_break(pi, hand, 1);
         return Used::kSuccess;
     }
     // ---- IronGolem.mobInteract: an iron ingot mends it (mob_iron_golem.cpp; else nothing: it asks no class above it)
@@ -761,6 +774,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         const entity::Cold* c = ents_.cold(row);
         if ((c && (c->wool & kWoolSheared)) || baby) return Used::kConsume;  // readyForShearing
         shear_sheep(row, held);
+        mob_sheared(slot, pi);
         hurt_and_break(pi, hand, 1);
         return Used::kSuccessServer;
     }
@@ -775,7 +789,9 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
             return Used::kSuccess;
         }
         if (item == it::kShears && !baby) {
+            const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
             shear_mooshroom(row, held);
+            game_event(events::kShear, x, y, z, pi);  // (by the mooshroom that is no more: MushroomCow.shear converts it first)
             hurt_and_break(pi, hand, 1);
             return Used::kSuccess;
         }
@@ -787,10 +803,6 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         filled_result(pi, hand, ItemStack(it::kMilkBucket, 1));
         return Used::kSuccess;
     }
-    // ---- Camel.mobInteract: all of it but a golden dandelion's (server/mobs/mob_camel.cpp)
-    if (mob.classes & mobs::kClassCamel)
-        if (const Used used = camel_interact(pi, row, hand, !held.empty() && is_food(mob, item)); used != Used::kPass)
-            return used;
     // ---- Goat.mobInteract: the same, heard as its own voice has it (getMilkingSound)
     const bool goat = (mob.classes & mobs::kClassGoat) != 0;
     if (goat && item == it::kBucket && !baby) {
@@ -809,6 +821,12 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     // stack, which is no food any more.)
     const auto eats = [&](u32 who) {
         if (mob.classes & mobs::kClassSniffer) return sniffer_eats(who);
+        if (UNLIKELY(mob.classes & mobs::kClassStrider)) {
+            // Strider.mobInteract, behind Animal's: "if (hasFood && !isSilent()) level().playSound(null, getX(), getY(), getZ(),
+            // STRIDER_EAT, getSoundSource(), 1.0f, 1.0f + (random.nextFloat() - random.nextFloat()) * 0.2f)"
+            const float pitch = 1.0f + (random_float() - random_float()) * 0.2f;
+            return mob_play_sound(who, gen::sound::kEntityStriderEat, 1.0f, pitch);
+        }
         if (armadillo) return make_sound(who, gen::sound::kEntityArmadilloEat);
         if (goat) {
             goat_eats(who);
@@ -824,8 +842,10 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     // ---- Animal.mobInteract: its food - a grown one falls in love, a young one grows by a tenth of what it lacks
     if ((mob.classes & mobs::kClassAnimal) && !held.empty() && is_food(mob, item)) {
         const bool loving = love_time(row) > 0;
-        // "age == 0 && canFallInLove()" (an armadillo that hides is not asked: above; Hoglin.canFallInLove: "!isPacified")
-        if (age == 0 && !loving && !((mob.classes & mobs::kClassHoglin) && hoglin_pacified(row))) {
+        // "age == 0 && canFallInLove()" (an armadillo that hides is not asked: above; Hoglin.canFallInLove: "!isPacified";
+        // ZombieHorse's: "return false")
+        if (age == 0 && !loving && !((mob.classes & mobs::kClassHoglin) && hoglin_pacified(row)) &&
+            !(mob.classes & mobs::kClassZombieHorse)) {
             consume(pi, hand);  // usePlayerItem (none of these foods leaves anything behind)
             set_in_love(row, pi);
             eats(row);
@@ -842,32 +862,46 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     }
     // ---- AgeableMob.mobInteract: a golden dandelion keeps a young one young, or lets it grow again
     if ((mob.classes & mobs::kClassAgeableMob) && item == it::kGoldenDandelion && baby) {
+        // canUseGoldenDandelion: its cooldown, and who takes none
         ai::Mind* m = mind_of(slot);
-        bool refused =
-            !m || own<AgeableOwn>(*m, mobs::kClassAgeableMob).age_lock_timer != 0;  // canUseGoldenDandelion: its cooldown
-        for (const unsigned short type : mobs::kCannotBeAgeLocked) refused |= type == ents_.type[row];
-        if (!refused) {
-            // setAgeLockedData: "setAgeLocked(!isAgeLocked()); setAge(getBabyStartAge()); ageLockParticleTimer = 40"
-            entity::Cold& c = ents_.make_cold(row);
-            c.bits ^= entity::cold::kAgeLocked;
-            const bool locked = (c.bits & entity::cold::kAgeLocked) != 0;
-            ents_.dirty[row] |= 1u << ed::ageable_mob::kAgeLocked;
-            set_age(row, baby_start_age(ents_.type[row]));
+        if (m && own<AgeableOwn>(*m, mobs::kClassAgeableMob).age_lock_timer == 0 && can_lock_age(ents_.type[row], item)) {
             own<AgeableOwn>(*m, mobs::kClassAgeableMob).age_lock_timer = 40;
             m->bits |= ai::kOwnStep;
-            wake(slot);
-            // AgeableMob.setAgeLocked(mob, ...): the flower is used up, one that is kept young is kept (setPersistenceRequired),
-            // and it is heard - at the block it stands in, by everybody.
-            consume(pi, hand);
-            if (locked) ents_.make_cold(row).bits |= entity::cold::kPersistent;
-            play_sound(locked ? gen::sound::kItemGoldenDandelionUse : gen::sound::kItemGoldenDandelionUnuse,
-                       cb::Sound::kSourcePlayers, static_cast<double>(floor_int(ents_.x[row])) + 0.5,
-                       static_cast<double>(floor_int(ents_.y[row])) + 0.5, static_cast<double>(floor_int(ents_.z[row])) + 0.5,
-                       1.0f, 1.0f);
+            lock_age(pi, row, hand);
             return Used::kSuccess;
         }
     }
     return Used::kPass;
+}
+
+// AgeableMob.canUseGoldenDandelion, but for how old the mob is and its cooldown.
+bool Game::can_lock_age(u32 type, u32 item) {
+    if (item != it::kGoldenDandelion) return false;
+    for (const unsigned short never : mobs::kCannotBeAgeLocked)
+        if (never == type) return false;
+    return true;
+}
+
+// AgeableMob.setAgeLocked(mob, ...) around its class's setAgeLockedData: "setAgeLocked(!isAgeLocked());
+// setAge(getBabyStartAge()); ageLockParticleTimer = 40" - the timer is the caller's -; the flower is used up, one that is kept
+// young is kept (setPersistenceRequired), and it is heard - at the block it stands in, by everybody.
+void Game::lock_age(u32 pi, u32 row, u32 hand) {
+    entity::Cold& c = ents_.make_cold(row);
+    c.bits ^= entity::cold::kAgeLocked;
+    const bool locked = (c.bits & entity::cold::kAgeLocked) != 0;
+    if (UNLIKELY(ents_.type[row] == entity_type::kTadpole)) {  // (no AgeableMob: "setAge(0)", of the age that counts upwards)
+        ents_.dirty[row] |= 1u << ed::tadpole::kAgeLocked;
+        set_figure(row, 0);
+    } else {
+        ents_.dirty[row] |= 1u << ed::ageable_mob::kAgeLocked;
+        set_age(row, baby_start_age(ents_.type[row]));
+    }
+    wake(ents_.slot[row]);
+    consume(pi, hand);
+    if (locked) ents_.make_cold(row).bits |= entity::cold::kPersistent;
+    play_sound(locked ? gen::sound::kItemGoldenDandelionUse : gen::sound::kItemGoldenDandelionUnuse, cb::Sound::kSourcePlayers,
+               static_cast<double>(floor_int(ents_.x[row])) + 0.5, static_cast<double>(floor_int(ents_.y[row])) + 0.5,
+               static_cast<double>(floor_int(ents_.z[row])) + 0.5, 1.0f, 1.0f);
 }
 
 // Animal.actuallyHurt: "resetLove()" - what is hurt is in love no more.

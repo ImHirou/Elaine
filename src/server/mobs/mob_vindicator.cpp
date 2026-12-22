@@ -99,7 +99,7 @@ void Game::finalize_raider(u32 row) {
 
 // Vindicator.customServerAiStep: "getNavigation().setCanOpenDoors(level.isRaided(blockPosition()))" - of no raid, no. So
 // what finalizeSpawn says of doors holds for one thought: the first way it looks for may lead through a shut one.
-void Game::vindicator_step(MobTick& t) { t.mind.nav.can_open_doors = false; }
+void Game::vindicator_step(MobTick& t) { t.way().nav.can_open_doors = false; }
 
 // ---------------------------------------------------------------------------- one that is called Johnny
 

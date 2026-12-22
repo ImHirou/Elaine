@@ -90,6 +90,14 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
         set_camera(pi, pi);
     else
         stop_using(pi);  // (a spectator uses nothing: "stopUsingItem()")
+    // "EnchantmentHelper.stopLocationBasedEffects(this)" of who is a spectator from now on, runLocationChangedEffects of who was
+    // one.
+    if (UNLIKELY(movers_[ents_.slot[pi]].boots)) {
+        if (mode == GameType::kSpectator)
+            stop_boots(pi);
+        else if (p.prev_mode == static_cast<i8>(GameType::kSpectator))
+            run_boots(pi);
+    }
 
     send_abilities(pi);
     touch_inventory(pi);       // what a menu does with a click is the mode's
@@ -251,11 +259,17 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     if (UNLIKELY(b.landed)) {
         // Block.fallOn. The fall is the body's until the hit is taken: what it died of says how far it fell.
         const world::BlockState on = b.landed_on;
+        const BlockPos at{b.landed_at[0], b.landed_at[1], b.landed_at[2]};
+        const double fell = b.landed_distance;
         b.landed = false;
-        b.fall_distance = b.landed_distance;
-        fall_on(pi, on, {b.landed_at[0], b.landed_at[1], b.landed_at[2]}, b.landed_distance, p.shift);
+        b.fall_distance = fell;
+        // LivingEntity.checkFallDamage: "if (onGround && fallDistance > 0.0) { onChangedBlock(level, pos); ..." (`b` is not good
+        // behind it: ice may make something of what grew in the water.)
+        if (UNLIKELY(movers_[slot].boots) && !p.spectator()) run_boots(pi);
+        fall_on(pi, on, at, fell, p.shift);
         movers_[slot].body.fall_distance = 0;  // (a death drops things: the Movers may have moved)
     }
+    if (UNLIKELY(movers_[slot].body.happened)) tell_move(pi, movers_[slot].body);
     if (on_ground) players_[pi].climbed = 0;  // LivingEntity.checkFallDamage: lastClimbablePos is no more
     moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting);
 }
@@ -481,7 +495,7 @@ void Game::tick_players() {
         // inventory something touched since the last look.
         if (UNLIKELY(dirty_[pi] & kEquipDirty)) {
             dirty_[pi] &= static_cast<u8>(~kEquipDirty);
-            show_equipment(pi);
+            show_equipment(pi, true);
         }
         if (UNLIKELY(dirty_[pi] & kSwingOwed)) show_owed_swing(pi);
         // Inventory.tick, of what ticks there: a map, a compass on a lodestone (and nothing, in a world that has neither).
@@ -704,11 +718,14 @@ world::Aabb Game::touch_area(u32 pi) const {
 void Game::update_pose(u32 pi) {
     if (UNLIKELY(sleeping(pi))) return;  // getDesiredPose: SLEEPING before anything, and a fifth of a block fits in a bed
     // getDesiredPose: one that swims (Player.isSwimming: the flag, which nobody has who flies) lies in the water, and one that
-    // glides in the air. Either is as low as the other: where the one fits that is asked first, so does the one that is wanted.
+    // glides in the air, one whom a trident takes along spins ("isAutoSpinAttack() ? Pose.SPIN_ATTACK"). Any is as low as the
+    // others: where the one fits that is asked first, so does the one that is wanted.
     if (const u32 flags = ents_.shared_flags[pi];
-        UNLIKELY(flags & ((1u << shared_flag::kSwimming) | (1u << shared_flag::kFallFlying)))) {
+        UNLIKELY((flags & ((1u << shared_flag::kSwimming) | (1u << shared_flag::kFallFlying))) || spinning(pi))) {
         if (fits(pi, kSwimmingHeight))
-            ents_.set_pose(pi, (flags >> shared_flag::kSwimming) & 1 ? pose::kSwimming : pose::kFallFlying);
+            ents_.set_pose(pi, (flags >> shared_flag::kSwimming) & 1     ? pose::kSwimming
+                               : (flags >> shared_flag::kFallFlying) & 1 ? pose::kFallFlying
+                                                                         : pose::kSpinAttack);
         return;
     }
     const u8 desired = static_cast<u8>(crouching(players_[pi]) ? pose::kCrouching : pose::kStanding);

@@ -25,7 +25,9 @@
 //   EnchantmentHelper.selectEnchantment / getAvailableEnchantmentResults / filterCompatibleEnchantments,
 //   SetEnchantmentsFunction, SetStewEffectFunction, SetInstrumentFunction, SetNameFunction,
 //   FilteredFunction, DiscardItem, ExplorationMapFunction; LocationCheck of a biome.
-// There is no luck: a pool's bonus rolls and an entry's quality are nought in every table of the jar.
+// What is fished (LootContextParamSets.FISHING) is the one table that asks for luck: its entries have a quality, by which that
+// makes more or less of what each weighs (UniformContainerBase.EntryBase.getWeight), and what weighs nothing is not among those
+// that are drawn (LootPool.addRandomItem). A pool's bonus rolls are nought in every table of the jar.
 // A stack two enchantments are put on holds them in the order of a map by the JVM's identities
 // (ItemEnchantments): which is first is nobody's to say, and here it is the smaller id.
 #include "server/items/loot.hpp"
@@ -232,7 +234,7 @@ struct Run {
     struct Funcs {
         u32 first, n;
     };
-    Funcs chain[8] = {};
+    Funcs chain[12] = {};  // (a mob's weapon table names one of armour, which has tables written into it: three deep)
     u32 depth = 0;
 
     float next_float() { return ctx.next_float(ctx.user); }
@@ -293,6 +295,8 @@ struct Run {
                 return next_float() < chance;
             }
             case rows::cond::kDamageTag: return ((ctx.damage_tags >> c.a) & 1) == c.b;
+            // FishingHookPredicate.matches: "inOpenWater.get() == hook.isOpenWaterFishing()" - of what is a hook.
+            case rows::cond::kOpenWater: return ctx.who[c.n] && ctx.who[c.n]->open_water == static_cast<i32>(c.a);
             case rows::cond::kEntityType:
             case rows::cond::kEntityVehicle:
             case rows::cond::kEntityFlag:
@@ -507,6 +511,19 @@ struct Run {
                     put(d, std::move(stack));
                     break;
                 }
+                case rows::func::kSetComponent: {  // SetComponentsFunction, of one component: its value as its codec reads it
+                    const rows::Name& name = rows::kNames[f.a];
+                    nbt::Doc doc;
+                    base::ByteBuf value;
+                    if (doc.parse({rows::kNameBytes + name.at, name.len}, nbt::Form::kNameless, nbt::kTrusted) !=
+                            nbt::Error::kNone ||
+                        item::value_from_nbt(name.component, doc.root(), value) != item::Verdict::kOk)
+                        break;
+                    ItemStack stack = take(d);
+                    set_component(stack, name.component, {value.data, value.len});
+                    put(d, std::move(stack));
+                    break;
+                }
                 case rows::func::kFiltered: {  // FilteredFunction: an ItemPredicate that asks for a MAP_ID
                     const bool has = d.item != 0 && d.count > 0 && !d.shaped.empty() &&
                                      item::effective(d.shaped, item::component::kMapId).state == item::Patches::State::kSet;
@@ -563,7 +580,7 @@ struct Run {
     struct Valid {
         u16 entry;
         u16 item;  // of a kTagItems entry
-        u8 weight;
+        i32 weight;
     };
     static constexpr u32 kMaxValid = std::max(16u, rows::kMaxPoolEntries);
     void expand(u32 id, Valid* valid, u32& n) {
@@ -577,11 +594,17 @@ struct Run {
             }
             return;
         }
+        // LootPoolEntry.getWeight: "Math.max(Mth.floor((float) weight + (float) quality * luck), 0)" - and of none it is no entry
+        // ("if (weight > 0)").
+        i32 weight = e.weight;
+        if (UNLIKELY(e.quality != 0))
+            weight = floor_int(static_cast<double>(static_cast<float>(e.weight) + static_cast<float>(e.quality) * ctx.luck));
+        if (weight <= 0) return;
         if (e.kind == rows::entry::kTagItems) {
-            for (u32 i = 0; i < e.n && n < kMaxValid; ++i) valid[n++] = {static_cast<u16>(id), rows::kRefs[e.refs + i], e.weight};
+            for (u32 i = 0; i < e.n && n < kMaxValid; ++i) valid[n++] = {static_cast<u16>(id), rows::kRefs[e.refs + i], weight};
             return;
         }
-        if (n < kMaxValid) valid[n++] = {static_cast<u16>(id), 0, e.weight};
+        if (n < kMaxValid) valid[n++] = {static_cast<u16>(id), 0, weight};
     }
     // LootPoolEntry.createItemStack
     void create(const Valid& v) {
@@ -680,21 +703,36 @@ std::string_view chest_table_name(u32 index) {
     return index < std::size(rows::kChests) ? rows::kChests[index].name : std::string_view();
 }
 
-void fill(const Context& ctx, u32 table, ItemStack* slots, u32 n) {
-    if (table >= std::size(rows::kChests)) return;
-    // ---- getRandomItems: what the table makes, through createStackSplitter - more than a stack holds as several
+u32 named_table(std::string_view name) {
+    if (const i32 chest = chest_table(name); chest >= 0) return rows::kChests[chest].table;
+    for (const rows::Chest& worn : rows::kEquipment)
+        if (worn.name == name) return worn.table;
+    return 0;
+}
+std::string_view equipment_table_name(u32 index) {
+    return index < std::size(rows::kEquipment) ? rows::kEquipment[index].name : std::string_view();
+}
+
+void table_stacks(const Context& ctx, u32 table, std::vector<ItemStack>& out) {
+    if (!table) return;
+    static_assert(rows::kMaxWornDrops <= rows::kMaxChestDrops);
     Drop drops[rows::kMaxChestDrops];
     Run run{ctx, drops, rows::kMaxChestDrops};
-    run.run(rows::kTables[rows::kChests[table].table]);
-    std::vector<ItemStack> stacks;
+    run.run(rows::kTables[table]);
     for (u32 i = 0; i < run.made; ++i) {
         const Drop& d = drops[i];
         if (d.item == 0 || d.count <= 0) continue;  // (an empty stack is in vanilla's list until the next step takes it out)
         const ItemStack stack = stack_of(d);
         const i32 most = static_cast<i32>(stack.max_stack());
-        for (i32 left = d.count; left > 0; left -= most)
-            stacks.push_back(stack.with_count(static_cast<u32>(std::min(left, most))));
+        for (i32 left = d.count; left > 0; left -= most) out.push_back(stack.with_count(static_cast<u32>(std::min(left, most))));
     }
+}
+
+void fill(const Context& ctx, u32 table, ItemStack* slots, u32 n) {
+    if (table >= std::size(rows::kChests)) return;
+    // ---- getRandomItems: what the table makes, through createStackSplitter - more than a stack holds as several
+    std::vector<ItemStack> stacks;
+    table_stacks(ctx, rows::kChests[table].table, stacks);
     // ---- getAvailableSlots: the empty ones, shuffled
     std::vector<u32> available;
     for (u32 i = 0; i < n; ++i)

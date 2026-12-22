@@ -31,6 +31,9 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
 - `remove_entity(slot, leaves)`: whoever takes something out with its chunk or for another dimension says so. Else a boat or a cart spills
   what it holds; either way screens that show it close (`hold_gone`), and `boat_gone`, `horse_gone` ... have only their own records to drop.
 - `removed_` is the slot of what is going, for as long as that takes: who gets off it is put beside where it was, not where it lets off.
+- Where one gets off is `dismount_location`, by `kRows[type].exit`: the places in vanilla's order, each asked for a floor (`floor_height`)
+  and for room (`can_dismount_to`) in each pose, and what fits first is the pose it is left in; nothing fits: on top (a horse: where the
+  horse is). What a block is to somebody looking for a floor is `world::collision_reach`, which knows moving blocks and lids too.
 - Behind either of them ask for rows again (`by_slot`): what follows from a dismount may make or remove an entity.
 - A player that gets on is put in front, unless a player sits there already. The first passenger steers.
 - `Entity.boardingCooldown` is a short list (`boarding_`), not a field of everybody.
@@ -106,10 +109,10 @@ slot: whoever calls one of these asks for the row again.
   middle of its `finalizeSpawn`, and the zombie with it as it is then: with no weapon, no shell, none of its attributes (`worldgen/mobs.cpp`; drawn all the same). A loot table may ask what somebody dies on (`loot::Who::vehicle`): a zombie
   on its horse and a husk on its camel leave something more.
 - Every caller of `startRiding` in the jar and where it is here: `ServerPlayer`, `Piglin`, `Shulker` (of themselves: `start_riding`); `RideCommand`,
-  `EntityType.loadEntityRecursive`, `AbstractBoat`, the carts, the hands on a horse, a pig, a camel, a strider (their own files); `Zombie`, `Spider`, `Husk`,
+  `EntityType.loadEntityRecursive`, `AbstractBoat`, the carts, the hands on a horse, a pig, a camel, a strider, a cushion (their own files); `Zombie`, `Spider`, `Husk`,
   `Drowned`, `ZombieHorse`, `ConversionType` (above). `SkeletonTrapGoal` is a skeleton horse's
   (`mob_horse.cpp`). In nobody: `Mount` (a piglin that hunts), `Raid` (none), `HappyGhast` and
-  `AbstractNautilus` (no mind), `Cushion` (nobody sits down on one yet), a leash.
+  `AbstractNautilus` (no mind), a leash.
 
 ## What a client says
 
@@ -133,7 +136,7 @@ client is sent `set_passengers` by `start_riding` and `stop_riding`.
 Who sits on the same thing (`same_vehicle(a, b)`) is not pushed, not hit by what the other shoots, no wall to it. What carries somebody is
 not pushed (`!isVehicle()`). A rider is, and pushes, but has none of it: its next tick begins with no velocity. It crams nobody. A boat and
 a cart push and are pushed whoever sits in them: `push_by(who, by)` is `who.push(by)` of its class (`boat_pushed`,
-`cart_pushed`), `pushable(row)` `isPushable` of its class. Boats and carts are in the push grid, with what lives: a search of it that wants
+`cart_pushed`; `push_apart` of none's own), `pushable(row)` `isPushable` of its class. Boats and carts are in the push grid, with what lives: a search of it that wants
 the living asks `living(row)`. `pushables_in(box, but, slots)` is `getEntities(but, box, pushableBy(but))`. A boat and a cart are stopped by
 whoever can be pushed (`canVehicleCollide`), which `walls_in` knows of them by who moves: give `phys_world` the slot of the one that does.
 
@@ -142,7 +145,7 @@ whoever can be pushed (`canVehicleCollide`), which `walls_in` knows of them by w
 | Question | A table | A hook |
 |---|---|---|
 | Where who sits on it sits | `seat`, the points | `horse_stand_anim`; `boat_turns_rider` behind it |
-| How many, and when none | `room`, `eyes` | `boat_eyes_in_water` |
+| How many, and when none | `room`, `eyes` | `boat_eyes_in_water`, `mount_eyes_in_lava` |
 | Who steers | `driver` | - |
 | Where one gets off | `exit` | `cart_direction` |
 | Its tick | - | `tick_boat`, `tick_minecart`; `mount_ridden`, `mount_step`, `horse_ridden` |
@@ -165,11 +168,94 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
 ## Death, chunks, dimensions
 
 - Whatever is removed lets everybody off first. A rider that dies gets off where it was; one whose vehicle died is put beside where that was.
-- An entity is saved with what it sits on: `Passengers`, inside the vehicle's record, in the chunk of the vehicle; a vehicle that carries
-  exactly one player goes with that player (`RootVehicle` in its file).
+- An entity is saved with what it sits on, in the chunk of what rides nothing: `write_group` is that one's record and behind it everybody
+  on it and on those, a list and not a nest (`server/save/persist.cpp`), `read_group` makes them again, `take_group` takes them out of
+  the world. `collect_entities` leaves out who rides. Whatever keeps or sends an entity uses these three, never `write_entity` alone.
+- What exactly one player rides (`only_player_on(root)`) is that player's: it is in the player's file (`PlayerData::vehicle`) and in no
+  chunk's bytes, leaves with the player and is made again behind the join (`bring_vehicle`).
+- **In one of the two at every moment.** Vanilla writes chunks and players in one go, here each has its own time. So a chunk keeps what
+  is ridden until the player's file has it, with everybody who is on it (`file_has_vehicle`) - which it does within seconds
+  (`keep_vehicles`) -, and that file is not written without it before a chunk is written with it (`vehicle_let_go`). It may be in both,
+  after a server that ended between: whoever is read second is passed over, for a UUID is here once.
 - To another dimension a vehicle and its riders go together, and arrive together, a loop later (`dimensions.md`).
+
+## A pig, a strider, a camel (`server/mobs/mounts.cpp`)
+
+- **`mount_interact`** answers for a pig and a strider only what is of getting on (saddled, nobody on it, not its food in the hand, not
+  sneaking: `SUCCESS`, whatever comes of `start_riding`), and all of it for a camel and a camel husk (`camel_interact`, `mob_camel.cpp`): there a
+  saddle in the hand comes before getting on, so it asks `equip_on_target` itself.
+- **`mount_ridden`** is all of `tickRidden` for the four of them. A camel's is `AbstractHorse`'s too (`horse_ridden` is not called of one): it is
+  turned as its rider - but while it lies or gets up (`camel_holds_still`), when it stays as it is (`getRiddenRotation`). It does not get up by
+  its rider's pressing forward: `Camel.tickRidden` asks `controller.zza`, which nobody sets of a `ServerPlayer`; the client has its own do so.
+- **What is on a stick** (`use_food_on_stick`): `controlled_vehicle` of its type, `ItemBasedSteering.boost`, the wear. `steering_` holds a row while
+  it runs and is ticked by `mount_ridden` alone (a pig whose rider lets go of the stick waits with it, as vanilla's does); `Cold::boost_time` is
+  only what the client was told. How much faster that is is the client's reckoning (`boostFactor`).
+- **A dash** (`dashes_`): `set_dashing` is the one writer of `mount::kDash`, for a change of it - on or off - begins the cooldown where there is
+  none (`onSyncedDataUpdated`). `mount_step` ends it and counts it down, called by `tick_living` behind the rest of a camel's tick, ridden or not.
+  The server never refuses one for its cooldown: `canJump` is a saddle and that it stands; the client counts for itself.
+- **What a mount of your own needs of its mind**: the goals of a mob that a player steers do not run (`tick_living`); with a mob in front, or a
+  player who does not steer, they do - and `RandomStrollGoal` asks `hasControllingPassenger` (`Goals::steered`), `LookAtPlayerGoal` and
+  `SetEntityLookTarget` leave out who sits on it, a camel's look control and `RandomSitting` who steers it.
+- **Water** bears a horse and a camel that carry somebody (`phys::Kind::floats_ridden`), if nobody steers it: else it is its client's to float.
+- **Happy ghasts and nautiluses** are in `gen_riding`'s rows and nowhere else: nobody gets on one. A happy ghast is not moved
+  (`gen_physics.OWN_MOVEMENT`: it flies), a nautilus sinks for want of a mind; neither class is ported, so a harness (which a click
+  puts on, `put_on_others.cpp`) is of no use to the one, and neither has its taming, the still flight and the four seats of the one, the dash and the breath of the other.
+- Compared by `mount_probe.py` (`-k pig|stick|strider|camel|dash|husk`). What carries a player has a tick with every loop, in a frozen game too:
+  what comes of a step is asked once it has come to rest, and what is counted is counted when nobody sits on it.
 
 ## Not here
 
 Leashes, and what shears cut of them; who rides a happy ghast by its harness; a wolf's armor under its owner's shears,
 a nautilus that is tame; `NewMinecartBehavior` (an experiment that is off).
+
+## A boat
+
+`AbstractBoat` and what is below it (`server/entities/boats.*`; how it goes: `src/phys/boat.*`). A raft is a boat that seats its riders
+higher, a chest boat one whose second seat is a `Hold`; the twenty-two types and their items are one name each.
+
+**Its tick** (`tick_boat`), in vanilla's order: what it is in (`phys::boat_status`: in water, under it, under water that runs, on land, in the
+air), sixty ticks under water and everybody is out, the hit it forgets, the base tick, how it floats and moves, the blocks it is in -
+**twice**, as vanilla asks them: a cactus counts double, and so does the push of a column of bubbles -, the bubbles, its paddles, who is
+about it. A boat that a player rows does all of that but float and move, and has no velocity.
+
+- **What it is in** is asked of three rows of cells: those its top is in (a thousandth of a block higher), those its floor is in, those
+  under its floor, a block out to each side. On land its friction is the mean over the blocks whose shape is under it
+  (`world::block_meets`) - a lily pad is none, so on pads alone it is in the air. On ice that is 0.98, and it slides for as long as that says.
+- **Out of the air into water** it is put on top of the water at once, if there is room for it (`boat_float`), and has no speed up or down
+  then; how far up that is looked for is how fast it last fell (`BoatWay::last_yd`: `lastYd`, which `checkFallDamage` writes, so whoever
+  moves a boat by other means calls `boat_moved`).
+- **No fall hurts it or anybody in it**, and it lands on nothing: `Kind::boat` sends `phys::move` to `boat_fall`. What a bounce loses of it
+  is `Kind::air_drag` (a boat's 1, a cart's 0.95).
+- **Hurts have no cooldown** (`VehicleEntity.hurtServer`): each block of fire, each cell of lava, each cactus is a hit (`boat_burnt`;
+  `Body::cacti` counts those).
+- **Bubbles** (`kBubblesBoat`): inside a column it is pushed as anybody is; over one `phys` says only that it is there
+  (`Body::over_bubbles`), and `boat_bubbles` counts the sixty ticks. The event it then sends is what a client that rows it goes by.
+- **What its blocks say** beside the hits is taken in `boat_burnt`: what it stands on is told (`stepped_on`), and powder snow freezes it for
+  good - only what lives thaws by itself. It is in up to nine cells that are told of who is in them (lily pads): `Body::told_at` has four,
+  `Scratch::told_past` the rest, which `tick_boat` reads at once.
+- **At rest** (`kAsleepBoat`): a tick that left every bit of it as it was, with nobody in it or about it - and not in a portal
+  (`portal_counts`, which mobs and items ask too: its wait begins anew with every tick in there), nor on what is told each tick that it is
+  stood on (`Body::stepped`: ore, a sculk sensor). The pass then asks one thing of
+  it, who is within its reach (`boat_stirs`) - a cow that walks up touches nothing, so nothing else would wake it. One that slid takes
+  minutes to rest: its speed sideways is a tenth less each tick, down to the smallest double there is.
+- **It is a wall** (`physics.md`, "Who is a wall") that moves: `wake_at_wall` behind every tick that took it anywhere (`Boat::at`).
+
+**Who sits in it**: `boat_turns_rider` behind `Entity.positionRider` - a mob looks where the boat does, one of two animals across it by its id,
+a player at most 105 degrees aside, a breeze as it likes. Nobody gets in while its eyes are under water (`boat_eyes_in_water`: as its last
+base tick found, `Kind::eyes`). A rider is in no water that stands lower than the rim (`dry_below`, `phys::World::fluid_from`: whoever makes a
+`phys::World` for somebody hands `phys_world` its slot, or that is lost). What gets in by itself is seen at the end of the boat's tick
+(`boat_meets`), and never where a player sits in front.
+
+**Its item** is `use_boat` (a look that a fluid of any height stops, refused with the eyes in anything that can be picked, and where the
+boat would touch a block, a wall or whoever can be pushed: `boat_fits`) and `dispense_boat`; both go through `make_boat`, which puts the
+stack's name and data on it.
+
+**What is told of it** (`game-events.md`): `ENTITY_PLACE` by `use_boat`, `ENTITY_DAMAGE` by `hurt_vehicle`, `SPLASH` for each cell of a column under
+it, one time in a hundred, `STEP` and `SWIM` of its own way (`Kind::steps`: told, never heard). A hold's `CONTAINER_OPEN` is posted by whoever calls
+`open_hold` - a spectator calls it too (`interact_on`), and is told of nowhere -, its `CONTAINER_CLOSE` by `hold_closed`.
+
+Not here: leashes; `controlBoat`, the rocking and the splashes, which are its client's.
+
+How one drifts is held to the bit by `physics_probe.py`'s lot `boat_` (`tests/unit/data/physics_boats.bin`, `Boat.ReplaysWhatAVanillaServerRecorded`,
+and once more with what is at rest left out); what is seen of one by `boat_probe.py` (`put`, `seats`, `chest`, `mobs`, `bubbles`, `hurt`,
+`dispense`); the scenarios are `-k boat`.

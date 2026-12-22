@@ -237,6 +237,9 @@ Walker walker_of(const Self& self, const Nav& nav) {
     // "new Frog.FrogNodeEvaluator(true)" (whose malus is a search's own: create_path).
     w.amphibious = amphibious(nav);
     w.shallow = w.frog = nav.kind == mobs::kNavFrog;
+    // WalkNodeEvaluator.getStart asks the mob itself (canStandOnFluid): only a strider says yes, and only it has this navigation.
+    w.stands_on_lava = nav.kind == mobs::kNavStrider;
+    if (UNLIKELY(self.has_home) && nav.kind == mobs::kNavCreaking) bind_to_home(w, self.home);  // "new HomeNodeEvaluator(this)"
     return w;
 }
 
@@ -392,6 +395,8 @@ bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos)
 }
 bool nav_stable_destination(const Nav& nav, const world::Dimension& blocks, proto::BlockPos pos) {
     if (UNLIKELY(amphibious(nav))) return !world::is_air(blocks.block(pos.x, pos.y - 1, pos.z));
+    // Strider.StriderPathNavigation: "level.getBlockState(pos).is(Blocks.LAVA) || super.isStableDestination(pos)"
+    if (UNLIKELY(nav.kind == mobs::kNavStrider) && world::holds_lava(blocks.block(pos.x, pos.y, pos.z))) return true;
     return nav_stable_destination(blocks, pos);
 }
 

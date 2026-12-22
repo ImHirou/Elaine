@@ -95,6 +95,8 @@ ALWAYS_INLINE BlockState fluid_block(FluidState f) { return fluid::kLegacy[f]; }
 // and FluidState.is(Fluids.WATER): a source of it.
 ALWAYS_INLINE bool holds_water(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kInWater; }
 ALWAYS_INLINE bool holds_water_source(BlockState s) { return fluid::kType[state::kFluid[s]] == fluid::kWater; }
+// FluidState.is(FluidTags.LAVA): lava, still or flowing.
+ALWAYS_INLINE bool holds_lava(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kInLava; }
 // FlowingFluid.canPassThroughWall(dir, from, to): the collision shapes of two blocks that touch
 // do not, between them, cover the face they share - a fluid gets from one to the other.
 ALWAYS_INLINE bool fluid_passes(BlockState from, BlockState to, u32 dir) {
@@ -140,6 +142,10 @@ u32 spawn_egg_of(u32 type);  // SpawnEggItem.byId: the egg that makes this entit
 // HoneycombItem.WAXABLES: the first state of the block this one is with wax on - a state keeps its
 // offset (withPropertiesOf). 0: it takes none, or becomes a block the server cannot simulate.
 u32 waxed_block(u32 block);
+// WeatheringCopper.PREVIOUS_BY_BLOCK: the first state of the block this one has weathered from - a state keeps its offset. 0: it
+// is as new, or does not weather. And HoneycombItem.WAX_OFF_BY_BLOCK: is it one with wax on?
+u32 weathered_from(u32 block);
+bool has_wax_on(u32 block);
 // The item's default BLOCK_TRANSFORMER component: what block_transform takes, 0 = it has none.
 u32 transformer_of(u32 item);
 // BlockTransformer.transformBlock, as far as the tables go: the first transform of the transformer
@@ -171,10 +177,15 @@ std::span<const Box> collision_boxes(BlockState s, bool& dynamic);
 // ...and of the ones vanilla moves by where the block stands (bamboo, a speleothem: state::kDynamicCollision with
 // a box of its own): that box, x0 x1 y0 y1 z0 z1, before it is moved (outline_offset). Null for any other state.
 const double* moved_collision_box(BlockState s);
+// ...the same boxes where vanilla has them of such a state that stands at (x, z): `own` is room for the one that is moved.
+std::span<const Box> collision_boxes_at(BlockState s, i32 x, i32 z, Box& own);
 // What a look is stopped by: the state's outline (BlockState.getShape for nobody in particular),
 // and the shape that says which face was clicked where the outline is hollow
 // (getInteractionShape: a cauldron, a hopper; nothing for nearly every state).
 std::span<const Box> outline_boxes(BlockState s);
+// BlockState.getVisualShape: what of a block is in the way of seeing somebody through it (ClipContext.Block.VISUAL) - what
+// stops a body, but nothing of glass and bars, and of a fence or snow the outline. `dynamic` as collision_boxes has it.
+std::span<const Box> visual_boxes(BlockState s, bool& dynamic);
 std::span<const Box> interaction_boxes(BlockState s);
 // BlockState.getOffset: by how much the outline of a flower, of bamboo, of a dripstone is moved
 // from the middle of its cell - by where the block stands (x, z), the same every time. False,

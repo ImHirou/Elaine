@@ -15,7 +15,7 @@
 //   * the dust (BrushItem.spawnDustParticles): Level.addParticle is the client's, which makes its own;
 //   * the world border in the brush's way (clipIncludingBorder), a spectator in it (it is looked through);
 //   * `hit_direction` of a tag that is loaded: a side is the first stroke's;
-//   * the advancement trigger (GENERATE_LOOT), game events.
+//   * the advancement trigger (GENERATE_LOOT).
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
@@ -208,28 +208,30 @@ bool Game::brush_hit(u32 pi, world::ClipHit& hit) {
     double to[3] = {from[0] + view[0] * reach, from[1] + view[1] * reach, from[2] + view[2] * reach};
     hit = world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone);
     if (hit.hit) to[0] = hit.at[0], to[1] = hit.at[1], to[2] = hit.at[2];
-    // getEntityHitResult: in "source.getBoundingBox().expandTowards(delta).inflate(1.0)", what the way to there
-    // passes through, or begins in.
+    // getEntityHitResult(level, source, from, to, "source.getBoundingBox().expandTowards(delta).inflate(1)", matching, 0): what
+    // the way to there enters - by "entity.getBoundingBox().inflate(entityMargin)", which is the box itself, and by AABB.clip,
+    // which finds no way into a box from inside it: what its holder stands in is in nobody's way.
     const world::Aabb area =
         world::inflated(world::expand_towards(box_of(pi), view[0] * reach, view[1] * reach, view[2] * reach), 1.0, 1.0, 1.0);
     std::vector<u32> rows;
     pickable_in(area, rows);
+    // CAN_BE_PICKED: "entity.isPickable()", and nobody who watches - of an armor stand that is a marker no, and of a dragon no.
+    const auto can_be_picked = [&](u32 row) {
+        if (row < players_.size()) return !players_[row].spectator();
+        const entity::Cold* cold = ents_.cold(row);
+        return entity_type::kInfo[ents_.type[row]].pickable &&
+               !(ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker));
+    };
     for (const u32 row : rows) {
-        if (row == pi) continue;
-        const world::Aabb box = box_of(row);
+        if (row == pi || !can_be_picked(row)) continue;
         double at[3];
-        const bool inside = from[0] >= box.min[0] && from[0] < box.max[0] && from[1] >= box.min[1] && from[1] < box.max[1] &&
-                            from[2] >= box.min[2] && from[2] < box.max[2];
-        if (inside || world::clip_box(box, from, to, at)) return false;
+        if (world::clip_box(box_of(row), from, to, at)) return false;
     }
     // ...and a dragon where a part of it is.
     bool part = false;
     parts_in(area, [&](u32 row, u32 which) {
-        const world::Aabb box = dragon_part_box(row, which);
         double at[3];
-        const bool inside = from[0] >= box.min[0] && from[0] < box.max[0] && from[1] >= box.min[1] && from[1] < box.max[1] &&
-                            from[2] >= box.min[2] && from[2] < box.max[2];
-        part |= inside || world::clip_box(box, from, to, at);
+        part |= world::clip_box(dragon_part_box(row, which), from, to, at);
     });
     return hit.hit && !part;
 }

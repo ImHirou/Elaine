@@ -111,6 +111,7 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
     for (const std::vector<u32>* slots : {&tnt_, &falling_slots_, &shot_slots_})
         for (const u32 slot : *slots) add(slot);
     for (const Cloud& c : clouds_) add(c.slot);
+    for (const ItemSpawner& s : item_spawners_) add(s.slot);
 }
 
 // EntityGetter.isUnobstructed(source, shape), inverted: is somebody who blocks building (Entity.blocksBuilding) where one
@@ -312,6 +313,12 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_end_crystal(pi, u);  // server/end/crystals.cpp
             } else if (held.info().kind == gen::item_kind::kBrush) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
+            } else if (held.info().kind == gen::item_kind::kItemFrame || held.info().kind == gen::item_kind::kPainting) {
+                used = hang_item(pi, u, held);  // server/entities/hanging.cpp
+            } else if (held.info().kind == gen::item_kind::kCushion) {
+                used = place_cushion(pi, u, held);  // server/entities/cushions.cpp
+            } else if (held.info().kind == gen::item_kind::kArmorStand) {
+                used = place_armor_stand(pi, u, held);  // server/entities/armor_stands.cpp
             } else if (held.info().kind == gen::item_kind::kPotion || held.info().kind == gen::item_kind::kSplashPotion ||
                        held.info().kind == gen::item_kind::kLingeringPotion) {
                 used = use_potion_on(pi, u, held);  // server/items/bottles.cpp (water makes mud, and it is an empty bottle)
@@ -327,6 +334,9 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_map(held, pos);  // server/items/maps.cpp
             } else if (held.info().kind == gen::item_kind::kCompass) {
                 used = use_compass(pi, u, held);  // server/items/compasses.cpp (the one it bound is used up)
+            } else if (held.info().kind == gen::item_kind::kShears) {
+                used = use_shears(pi, u);  // server/blocks/growers.cpp (what they stopped wore them)
+                if (used == Used::kPass) used = transform_block(pi, u, held);  // "return super.useOn(context)"
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);
@@ -365,8 +375,9 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         const bool under = u.direction == world::kDown && pos.y <= world_.min_y();
         if (UNLIKELY(over || under) && (used == Used::kPass || used == Used::kFail)) {
             // wasBlockPlacementAttempt: a BlockItem, or a BucketItem that is not empty, and not on its cooldown. (One with a
-            // fish in it is such a bucket, too: MobBucketItem, of which no use is ported.)
-            const bool bucket = held.info().kind == gen::item_kind::kBucket && held.item() != gen::item::kBucket;
+            // fish in it is such a bucket, too - "bucketItem.getContent() != Fluids.EMPTY": all but a sulfur cube's.)
+            const bool bucket = (held.info().kind == gen::item_kind::kBucket && held.item() != gen::item::kBucket) ||
+                                (held.info().kind == gen::item_kind::kMobBucket && held.item() != gen::item::kSulfurCubeBucket);
             if (!held.empty() && (held.info().block != gen::kNoBlock || bucket) && !on_cooldown(p, held))
                 for (u32 i = 0; i < (over ? 2u : 1u); ++i) build_limit_message(pi, over);
         }
@@ -396,6 +407,18 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // may give the inventory another.) Nothing else implemented answers anything but PASS.
     const ItemStack held = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
     const u32 kind = held.info().kind;
+    // ServerPlayerGameMode.useItem: "if (resultStack == itemStack && resultStack.getCount() == oldCount && ... &&
+    // resultStack.getDamageValue() == oldDamage) return result; ... if (!player.isUsingItem())
+    // player.inventoryMenu.sendAllDataToRemote()": where the hand holds another stack than it did, less of it - which is not so
+    // of a creative player's - or one that is more worn, the whole menu is told anew.
+    const auto told_anew = [&] {
+        const ItemStack& now = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+        if (p.use.remaining > 0 ||
+            (now.item() == held.item() && now.count() == held.count() && item::damage_value(now) == item::damage_value(held)))
+            return false;
+        resend_menu(pi);
+        return true;
+    };
     // ServerPlayerGameMode.useItem: PASS for a spectator and for what is on its cooldown, before
     // anything. Then Item.use, which asks the components first: what is consumed is begun on -
     // CONSUME, which swings no arm; and while it is used its client is sent nothing of its menu.
@@ -469,21 +492,17 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         kind == gen::item_kind::kExperienceBottle) {
         if (p.spectator() || on_cooldown(p, held)) return;
         if (!may_use(pi, held)) return;  // (its components become the thing's that flies - and of a potion the cloud's)
-        const u32 before = held.count();
         throw_item(pi, held, u.hand);
-        // ServerPlayerGameMode.useItem: the hand holds one less than it did - not a creative player's - and
-        // the whole menu is told anew (sendAllDataToRemote). Then the arm, which its own client predicted.
-        if ((u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]).count() != before) resend_menu(pi);
-        swing(pi, u.hand, {}, false);
+        told_anew();
+        swing(pi, u.hand, {}, false);  // (its own client predicted that)
         dirty_[pi] |= kEquipDirty;
         return;
     }
     // FireworkRocketItem.use: held on to by who glides, and nothing by anybody else (server/entities/fireworks.cpp).
     if (kind == gen::item_kind::kFireworkRocket) {
         if (p.spectator() || on_cooldown(p, held)) return;
-        const u32 before = held.count();
         if (!use_rocket(pi, held, u.hand)) return;
-        if ((u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]).count() != before) resend_menu(pi);  // (as above)
+        told_anew();
         swing(pi, u.hand, {}, false);
         dirty_[pi] |= kEquipDirty;
         return;
@@ -493,7 +512,6 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     if (kind == gen::item_kind::kTrident || kind == gen::item_kind::kWindCharge || kind == gen::item_kind::kEnderEye ||
         kind == gen::item_kind::kFishingRod || kind == gen::item_kind::kBoat || kind == gen::item_kind::kFoodOnAStick) {
         if (p.spectator() || on_cooldown(p, held) || !may_use(pi, held)) return;
-        const u32 before = held.count();
         const Used used = kind == gen::item_kind::kTrident        ? use_trident(pi, held, u.hand)
                           : kind == gen::item_kind::kWindCharge   ? use_wind_charge(pi, held, u.hand)
                           : kind == gen::item_kind::kEnderEye     ? throw_ender_eye(pi, held, u.hand)
@@ -501,26 +519,19 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
                           : kind == gen::item_kind::kFoodOnAStick ? use_food_on_stick(pi, held, u.hand)
                                                                   : use_fishing_rod(pi, held, u.hand);
         // (kPass and kFail: nothing was done; one that is held up - CONSUME, a trident - swings no arm.)
-        if (used != Used::kSuccess) return;
-        if ((u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]).count() != before) resend_menu(pi);  // (as above)
-        swing(pi, u.hand, {}, false);
+        if (used != Used::kSuccess && used != Used::kSuccessServer) return;
+        told_anew();  // (who threw an eye holds its hand up: not then)
+        swing(pi, u.hand, {}, used == Used::kSuccessServer);
         dirty_[pi] |= kEquipDirty;
         return;
     }
     // EmptyMapItem.use: a map of where its holder stands, by anybody who is no spectator. BottleItem.use: breath, or water.
     if (kind == gen::item_kind::kEmptyMap || kind == gen::item_kind::kBottle) {
         if (p.spectator() || on_cooldown(p, held)) return;
-        const u32 before = held.count();
-        const u32 item_before = held.item();
         if (const Used used = kind == gen::item_kind::kBottle ? use_bottle(pi, u.hand) : use_empty_map(pi, u.hand);
             used == Used::kFail || used == Used::kPass)
             return;
-        // ServerPlayerGameMode.useItem: another stack in the hand, or one less of it - the whole menu is told anew.
-        const ItemStack& now = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
-        if (now.count() != before || now.item() != item_before)
-            resend_menu(pi);
-        else
-            tell_menu(pi);
+        if (!told_anew()) tell_menu(pi);
         swing(pi, u.hand, {}, false);
         dirty_[pi] |= kEquipDirty;
         return;
@@ -529,6 +540,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // and FAIL: who may not build uses neither.)
     if (!p.may_build()) return;
     const Used used = kind == gen::item_kind::kBucket         ? use_bucket(pi, held, u.hand)
+                      : kind == gen::item_kind::kMobBucket    ? use_mob_bucket(pi, held, u.hand)
                       : kind == gen::item_kind::kSpawnEgg     ? use_spawn_egg(pi, held)
                       : kind == gen::item_kind::kPlaceOnWater ? place_on_water(pi, held, u.hand)
                                                               : Used::kPass;
@@ -576,6 +588,8 @@ Game::Used Game::use_equippable(u32 pi, const ItemStack& held, u32 hand) {
     // Player.setItemSlot -> LivingEntity.onEquipItem: what went on is heard, by everybody.
     if (!item::same_item_same_components(before, worn) && worn.equip_slot() == slot)
         play_sound(worn.info().equip_sound, ents_.x[pi], ents_.y[pi], ents_.z[pi]);
+    if (!item::same_item_same_components(before, worn) && item::humanoid_armor(slot))  // (Player.doesEmitEquipEvent)
+        game_event_of(events::kEquip, pi);
     return Used::kSuccess;
 }
 
@@ -725,6 +739,7 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     play_sound(solid_bucket ? static_cast<u32>(gen::sound::kItemBucketEmptyPowderSnow) : placed.place_sound,
                cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5, (placed.sound_volume + 1.0f) / 2.0f,
                placed.sound_pitch * 0.8f, pi);
+    game_event(events::kBlockPlace, at, pi, world_.block(at.x, at.y, at.z));  // (placedState)
     return true;
 }
 
@@ -973,18 +988,22 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
 
 // handlePickItemFromEntity + Entity.getPickResult: the middle click on an entity. A mob gives its
 // spawn egg (Mob.getPickResult: SpawnEggItem.byId; a mob that has none, nothing), an armor stand
-// its item, an end crystal its own. The other classes that answer - boats, minecarts, item frames,
-// paintings, a leash knot - are nothing this server simulates, and give nothing. (With ctrl an
-// operator would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar:
-// not here.)
+// its item, an end crystal its own, what hangs its own (Game::picked_hung), a boat the one it drops (AbstractBoat.getPickResult:
+// "new ItemStack(dropItem.get())" - without its name). The other classes that answer - minecarts, a leash knot - give nothing.
+// (With ctrl an operator would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar: not here.)
 void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
     // Level.getEntityOrPart. (EnderDragonPart.getPickResult: "parentMob.getPickResult()".)
     u32 part = kNone, row = named_by(pi, pk.id);
     if (row == kNone && (row = part_named_by(pi, pk.id, part)) == kNone) return;
     const u32 type = ents_.type[row];
+    if (UNLIKELY(hangs(row))) {
+        if (within_entity_reach(pi, row, 3.0)) pick_item(pi, picked_hung(row));
+        return;
+    }
     const u32 item = entity_type::kInfo[type].mob       ? world::spawn_egg_of(type)
                      : type == entity_type::kArmorStand ? gen::item::kArmorStand
                      : type == entity_type::kEndCrystal ? gen::item::kEndCrystal
+                     : entity::is_boat(type)            ? vehicle_item(type)
                                                         : 0;
     if (item == 0) return;
     // Player.isWithinEntityInteractionRange(entity, 3.0): from the eyes to its box, within the

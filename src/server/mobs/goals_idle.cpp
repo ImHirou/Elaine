@@ -97,7 +97,12 @@ float Goals::walk_value(void* ctx, BlockPos pos) {
     // Hoglin.getWalkTargetValue: "if (HoglinAi.isPosNearNearestRepellent(this, pos)) return -1.0f" - of its brain, not
     // of the place.
     if (UNLIKELY(t.type.walk_value == mobs::kWalkValueHoglin) && Behaviors::near_repellent(t, pos)) return -1.0f;
-    return t.g.walk_target_value(t.type.walk_value, pos);
+    const float value = t.g.walk_target_value(t.type.walk_value, pos);
+    // Strider.getWalkTargetValue: "... is(FluidTags.LAVA) ? 10.0f : (isInLava() ? Float.NEGATIVE_INFINITY : 0.0f)": one that is
+    // in lava goes nowhere but to more of it (RandomPos takes no place that is worth no more than that).
+    if (UNLIKELY(t.type.walk_value == mobs::kWalkValueStrider) && value == 0.0f && t.self.in_lava)
+        return -std::numeric_limits<float>::infinity();
+    return value;
 }
 ai::PosAsk Goals::pos_ask(T& t) { return {t.env.blocks, t.self, t.way().nav, t.random(), walk_value, &t}; }
 
@@ -277,11 +282,11 @@ bool Goals::stroll_can_use(T& t, const Row& row, void* state) {
 }
 
 // RandomStrollGoal.canUse, as WaterAvoidingRandomStrollGoal's above, with its own getPosition: "DefaultRandomPos.getPos(mob,
-// 10, 7)" - in water or out. (Every one that is built is made with DEFAULT_INTERVAL, 120, and checks the mob's no
-// action time.)
-bool Goals::random_stroll_can_use(T& t, const Row&, void* state) {
+// 10, 7)" - in water or out. (Every one that is built checks the mob's no action time; its interval is the row's: the 120 of
+// DEFAULT_INTERVAL, a strider's 60.)
+bool Goals::random_stroll_can_use(T& t, const Row& row, void* state) {
     StrollState& s = *static_cast<StrollState*>(state);
-    return random_stroll_draws(t, s, 120, true, [&] { return ai::default_random_pos(pos_ask(t), 10, 7, s.wanted); });
+    return random_stroll_draws(t, s, row.n, true, [&] { return ai::default_random_pos(pos_ask(t), 10, 7, s.wanted); });
 }
 
 // "!mob.getNavigation().isDone() && !mob.hasControllingPassenger()"
@@ -358,7 +363,8 @@ bool Goals::golem_stroll_can_use(T& t, const Row&, void* state) {
 
 // ---------------------------------------------------------------------------- LookAtPlayerGoal
 
-// (Of Player.class - or, kOptMobs, of Mob.class, which looks through the entities about. No other class has one here.)
+// (Of Player.class - or, kOptMobs, of Mob.class, or of the row's types, a strider's Strider.class: these look through the
+// entities about.)
 bool Goals::look_at_player_can_use(T& t, const Row& row, void* state) {
     LookAtState& s = *static_cast<LookAtState*>(state);
     if (t.next_float() >= row.f[1]) return false;  // probability: DEFAULT_PROBABILITY, 0.02f, where a goal is given none
@@ -368,14 +374,16 @@ bool Goals::look_at_player_can_use(T& t, const Row& row, void* state) {
     Game::Targeting how;
     how.range = static_cast<double>(row.f[0]);
     u32 found;
-    if (UNLIKELY(row.opts & mobs::kOptMobs)) {
-        // A lookAtType that is not Player.class - Mob.class: "getNearestEntity(getEntitiesOfClass(lookAtType,
+    if (UNLIKELY((row.opts & mobs::kOptMobs) || row.type_count != 0)) {
+        // A lookAtType that is not Player.class: "getNearestEntity(getEntitiesOfClass(lookAtType,
         // getBoundingBox().inflate(lookDistance, 3.0, lookDistance), e -> true), lookAtContext, mob, getX(), getEyeY(), getZ())".
         world::Aabb area = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
         for (u32 a = 0; a < 3; ++a) area.min[a] -= a == 1 ? 3.0 : how.range, area.max[a] += a == 1 ? 3.0 : how.range;
-        found = t.g.nearest_where(
-            t, [](u32 type) { return entity_type::kInfo[type].mob; }, area, how, t.self.x, t.self.eye_y(), t.self.z,
-            [](u32) { return true; });
+        found = row.type_count != 0 ? t.g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x,
+                                                     t.self.eye_y(), t.self.z, [](u32) { return true; })
+                                    : t.g.nearest_where(
+                                          t, [](u32 type) { return entity_type::kInfo[type].mob; }, area, how, t.self.x,
+                                          t.self.eye_y(), t.self.z, [](u32) { return true; });
     } else {
         found = t.g.nearest_player(t, how, t.self.x, t.self.eye_y(), t.self.z, [&](u32 player) {
             for (u32 on = player; UNLIKELY(t.g.is_passenger(on));)
@@ -615,6 +623,36 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     {},
     {},
     {},
+    // (goals_blocks.cpp: a strider's own MoveToBlockGoal)
+    /* kGoalStriderGoToLava */
+    {Goals::to_lava_can_use, Goals::to_lava_can_continue, Goals::to_lava_start, nullptr, Goals::to_lava_tick,
+     sizeof(MoveToBlockState), nullptr},
+    // (AbstractHorse.MountPanicGoal.shouldPanic: "!isMobControlled() && super.shouldPanic()" - and no horse that has this goal
+    // is ever steered by a mob: ZombieHorse and SkeletonHorse, which are, have none.)
+    /* kGoalMountPanic */
+    {Goals::panic_can_use, Goals::panic_can_continue, Goals::panic_start, Goals::panic_stop, nullptr, sizeof(PanicState),
+     nullptr},
+    // (mob_horse.cpp)
+    /* kGoalRunAroundLikeCrazy */
+    {Goals::run_crazy_can_use, Goals::run_crazy_can_continue, Goals::run_crazy_start, nullptr, Goals::run_crazy_tick,
+     Goals::kRunCrazyState, nullptr},
+    /* kGoalRandomStand */
+    {Goals::random_stand_can_use, Goals::random_stand_can_continue, Goals::random_stand_start, nullptr, nullptr,
+     Goals::kRandomStandState, nullptr},
+    /* kGoalSkeletonTrap */
+    {Goals::skeleton_trap_can_use, nullptr, nullptr, nullptr, Goals::skeleton_trap_tick, 0, nullptr},
+    // (mob_llama.cpp)
+    /* kGoalLlamaFollowCaravan */
+    {Goals::caravan_can_use, Goals::caravan_can_continue, nullptr, Goals::caravan_stop, Goals::caravan_tick, Goals::kCaravanState,
+     nullptr},
+    /* kGoalLlamaHurtByTarget */
+    {Goals::hurt_by_can_use, Goals::llama_hurt_by_can_continue, Goals::hurt_by_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    /* kGoalLlamaAttackWolf */
+    {Goals::nearest_target_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    /* kGoalTraderLlamaDefendWanderingTrader */
+    {},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -637,6 +675,9 @@ static_assert(mobs::kGoalMoveTowardsTarget == 44 && mobs::kGoalMoveBackToVillage
               mobs::kGoalGolemRandomStrollInVillage == 46 && mobs::kGoalOfferFlower == 47 &&
               mobs::kGoalDefendVillageTarget == 48);
 static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalVindicatorJohnnyAttack == 50 && mobs::kGoalHoldGroundAttack == 58 &&
-              mobs::kGoalKinds == 59);
+              mobs::kGoalStriderGoToLava == 59 && mobs::kGoalMountPanic == 60 && mobs::kGoalRunAroundLikeCrazy == 61 &&
+              mobs::kGoalRandomStand == 62 && mobs::kGoalSkeletonTrap == 63 && mobs::kGoalLlamaFollowCaravan == 64 &&
+              mobs::kGoalLlamaHurtByTarget == 65 && mobs::kGoalLlamaAttackWolf == 66 &&
+              mobs::kGoalTraderLlamaDefendWanderingTrader == 67 && mobs::kGoalKinds == 68);
 
 }  // namespace server

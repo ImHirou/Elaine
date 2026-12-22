@@ -213,10 +213,17 @@ kind, a kind is a byte:
   own width of the block's middle, or over it and within that of its column. So a spider whose path ends at a
   wall walks on into it, and the physics takes it up (`phys::Body::climbs`). That tick counts nothing: a
   navigation with no path has no stuck check and no delayed recomputation. Its `moveTo(entity, speed)` has a
-  reach of nought and goes for an entity it has no path to: `nav_move_to_entity` without a reach, which is what every goal asks that says none
-  (a skeleton on a spider: `riding.md`). A class with a navigation of its own (the bee's, the warden's,
-  the strider's, the turtle's, the creaking's) overrides a method or two: an option of its kind, entered
+  reach of nought and goes for an entity it has no path to: `nav_move_to_entity` without a reach, which is what every goal asks that
+  says none (a skeleton on a spider: `riding.md`).
+- **The strider's** (`kNavStrider`) is the ground's and one method: a cell of lava is a place to stop at (`isStableDestination`). That
+  it stands on lava (`Walker::stands_on_lava`: a search begins at the top of the lava it is in) goes with the navigation, for no
+  other class has either. A class with a navigation of its own (the bee's, the warden's, the turtle's)
+  overrides a method or two: an option of its kind, entered
   in `gen_mobs.NAVIGATIONS` - a navigation class nobody entered stops the generator.
+- **A creaking's** (`kNavCreaking`) is the ground's with a node evaluator of its own, `HomeNodeEvaluator`: to one that is bound to a
+  heart a cell more than thirty-two blocks from that is `BLOCKED`, unless it is nearer than the mob is itself (`Walker::bound`,
+  `ai::bind_to_home`; asked before anything else of a cell, `own_type`). That it does not tick while the mob may not move is
+  `Game::think`'s.
 - **`tick`** in vanilla's order: the delayed recomputation, `followThePath` when `canUpdatePath` (on the ground, in
   a liquid, riding), else the step past a node it is falling by; then the wanted position goes to the move control:
   the next node's `getEntityPosAtNode` (the node plus half of `(int)(width + 1)`), at `getGroundY`.

@@ -12,7 +12,7 @@
 //   * the leashes that shears cut (Entity.shearOffAllLeashConnections, which goes first): nobody is led here;
 //   * a wolf's armor: only its owner's shears take that (Wolf.canShearEquipment), and a wolf has no mind that knows one;
 //   * what a Shearable leaves (a sheep, a mooshroom, a snow golem, a bogged): its class's (Game::mob_interact);
-//   * the advancement of it (PLAYER_SHEARED_EQUIPMENT), game events.
+//   * the advancement of it (PLAYER_SHEARED_EQUIPMENT).
 #include "entity/riding.hpp"
 #include "entity/variants.hpp"
 #include "item/combat.hpp"
@@ -78,8 +78,9 @@ Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
     }
     if (where == eq::kCount) return Used::kPass;
 
-    // Mob.shearItem: the shears wear; it lies where who rides the mob would sit, as it is not turned with it
-    // ("getAttachments().getAverage(PASSENGER)", "spawnAtLocation(level, itemStackToShear, offset)"); and it is heard last.
+    // Mob.shearItem: the shears wear; it is off, "gameEvent(GameEvent.SHEAR, player)", and lies where who rides the mob would
+    // sit, as it is not turned with it ("getAttachments().getAverage(PASSENGER)", "spawnAtLocation(level, itemStackToShear,
+    // offset)"); and it is heard last.
     const ItemStack taken = equipment(row, where);
     const u32 slot = ents_.slot[row], sound = item::shearing_sound(taken);
     hurt_and_break(pi, hand, 1);
@@ -92,6 +93,7 @@ Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
         phys::mean_point(Behaviors::is_baby(*this, row) ? seats.young : seats.grown, at);
     }
     equip_in_world(row, where, ItemStack());
+    game_event_of(events::kShear, row, pi);
     spawn_item(taken, ents_.x[row] + at[0], ents_.y[row] + at[1], ents_.z[row] + at[2], 10);
     if ((row = ents_.by_slot(slot)) == kNone) return Used::kSuccess;
     if (const entity::Cold* c = ents_.cold(row); !(c && (c->bits & entity::cold::kSilent)))

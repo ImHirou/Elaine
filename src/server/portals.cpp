@@ -85,10 +85,10 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     if (arrival.kind != Arrival::kExact) describe_arrival(row, one.arrival);
     take_spectators(ents_.handle(row), dimension, one.arrival);  // Entity.teleportSpectators
     cross_scratch_.clear();
-    write_entity(slot, cross_scratch_);
+    write_group(slot, cross_scratch_);
     one.record.assign(cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
     one.time = time_;
-    remove_entity(slot, true);
+    take_group(slot);
     return true;
 }
 
@@ -444,7 +444,7 @@ void Game::place_crossers(bool at_once) {
         u32 slot = kNone;
         // (What a bounce brings back is of this game's own clock: it never left.)
         const i64 ahead = c.one.arrival.kind == Arrival::kBounce ? 0 : static_cast<i64>(time_ - c.one.time);
-        if (!read_entity(r, c.version, at.as_saved ? nullptr : &at, slot, ahead)) {
+        if (!read_group(r, c.version, at.as_saved ? nullptr : &at, slot, ahead)) {
             LOG_ERROR("an entity came from another dimension and the world is full: lost");
             continue;
         }
@@ -543,7 +543,9 @@ void Game::set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos) {
 bool Game::can_use_portal(u32 row) const {
     if (row < players_.size() && ((ents_.flags[row] & entity::flag::kGone) || players_[row].dead)) return false;
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) return false;
-    return alive(row) && !sleeping(row);
+    if (UNLIKELY(ents_.type[row] == entity_type::kFishingBobber)) return false;  // FishingHook.canUsePortal: "return false"
+    // Creaking.canUsePortal: "!isHeartBound() && super.canUsePortal(ignorePassenger)"
+    return alive(row) && !sleeping(row) && !heart_bound(row);
 }
 
 // Portal.getPortalTransitionTime: NetherPortalBlock's - a player waits for as long as the rule of its game mode
@@ -676,8 +678,9 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
                 describe_arrival(row, size);
                 relative_portal_position(area, a.axis, row, size.width, size.height, a.offset);
                 // LivingEntity.getRelativePortalPosition: "resetForwardDirectionOfRelativePortalPosition" - what
-                // lives comes out in the middle of the portal's plane, however far out of it it stood.
-                if (ents_.flags[row] & entity::flag::kLiving) a.offset[2] = 0.0;
+                // lives comes out in the middle of the portal's plane, however far out of it it stood. (So do a boat and a cart:
+                // AbstractBoat's and AbstractMinecart's are the same.)
+                if ((ents_.flags[row] & entity::flag::kLiving) || entity::is_hull(ents_.type[row])) a.offset[2] = 0.0;
             }
             break;
         }
@@ -725,7 +728,7 @@ void Game::show_end_credits(u32 pi) {
     // "level().removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION)": as one that leaves for another
     // dimension is taken out - what its menus held is put back, whoever saw it is told that it is gone.
     if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, true);
-    stop_using(pi);
+    stop_using(pi, true);  // (nobody hears it: showEndCredits says nothing of what it used, and who comes back is another)
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
     forget_near();
@@ -991,7 +994,7 @@ bool Game::chunk_held(i32 cx, i32 cz) {
     if (!world_.find(cx, cz)) return false;
     for (u32 pi = 0; pi < players_.size(); ++pi)
         if (std::abs(pcx_[pi] - cx) <= s_.view_distance && std::abs(pcz_[pi] - cz) <= s_.view_distance) return true;
-    return ticketed(cx, cz);
+    return ticketed(cx, cz, true);
 }
 
 // PortalForcer.createPortal(origin, portalAxis): a frame of obsidian, two by three inside, as near `origin` as
@@ -1234,31 +1237,7 @@ void Game::create_end_platform(BlockPos origin) {
 // PortalForcer.TICKET_RADIUS: "addTicketWithRadius(TicketType.PORTAL, ChunkPos.containing(pos), 3)" - the chunks
 // about where something came through a portal stay in the world for a while with nobody near (TicketType.PORTAL:
 // 300 ticks), so that what came is not left standing in a chunk that does not tick.
-void Game::place_portal_ticket(i32 cx, i32 cz) {
-    constexpr u64 kPortalTicketTicks = 300;
-    for (Ticket& t : tickets_) {
-        if (t.cx != cx || t.cz != cz) continue;
-        t.until = tick_ + kPortalTicketTicks;
-        return;
-    }
-    tickets_.push_back({cx, cz, tick_ + kPortalTicketTicks});
-    for (i32 z = cz - 3; z <= cz + 3; ++z)
-        for (i32 x = cx - 3; x <= cx + 3; ++x)
-            if (!world_.find(x, z)) world_.request(x, z);
-}
-
-bool Game::ticketed(i32 cx, i32 cz) {
-    for (usize i = 0; i < tickets_.size();) {
-        if (tickets_[i].until <= tick_) {
-            tickets_[i] = tickets_.back();
-            tickets_.pop_back();
-            continue;
-        }
-        if (std::abs(tickets_[i].cx - cx) <= 3 && std::abs(tickets_[i].cz - cz) <= 3) return true;
-        ++i;
-    }
-    return false;
-}
+void Game::place_portal_ticket(i32 cx, i32 cz) { place_ticket(cx, cz, 3, 300); }
 
 // ---------------------------------------------------------------------------- a portal that leads here
 

@@ -127,7 +127,7 @@ KeptData kept_copy(const KeptData& from) {
 
 // A chunk a worker made becomes a chunk of the world: its sections and light layers are copied out
 // of the worker's arena into the pools here, and the light engine is told of it - with the layers
-// it was saved with queued, to be taken up section by section (LightEngine::init_chunk).
+// it was saved with, or that a worker made for it, queued, to be taken up section by section (LightEngine::init_chunk).
 Chunk& Dimension::adopt(LoadedChunk& lc) {
     const Chunk& from = lc.chunk;
     Chunk* c = new (chunk_pool_.alloc()) Chunk(from);
@@ -156,7 +156,7 @@ Chunk& Dimension::adopt(LoadedChunk& lc) {
     c->saved_tick = tick_;
     large_shapes_ |= (lc.traits & 1) != 0;
     entity_blocks_ |= (lc.traits & 2) != 0;
-    c->sim_refs = c->block_refs = 0;  // whoever simulates says so again (Dimension::simulate)
+    c->sim_refs = c->block_refs = c->random_refs = 0;  // whoever simulates says so again (Dimension::simulate)
     c->active_sections = 0;
     c->random_slot = Chunk::kUnlisted;
     c->block_ticks = c->fluid_ticks = nullptr;
@@ -193,17 +193,27 @@ void Dimension::refresh_active(Chunk& c) {
     status_changed(c);
 }
 
+// ChunkMap.prepareTickingChunk: what generation left to do in the chunk is done as it begins to run its ticks - by the game,
+// which is handed the chunk (to_post_process) - once the four beside it take what flows out of it. Vanilla's do from the moment
+// they are full; here a chunk takes a block when it ticks (set_block), and the last of the four may be a player's step away from
+// that: what flowed towards it would be lost, for this is done once.
+void Dimension::finish_if_ready(Chunk& c) {
+    if (LIKELY(!c.post_process.len) || c.post_listed || !c.block_ticking()) return;
+    for (u32 side = 0; side < 4; ++side) {
+        const Chunk* n = map_.find(c.x + (side == 0) - (side == 1), c.z + (side == 2) - (side == 3));
+        if (!n || !n->ticking) return;
+    }
+    c.post_listed = true;
+    post_process_.push_back(&c);
+}
+
 // Something that decides what ticks in the chunk changed: whether it ticks at all, who simulates
 // it, which of its sections have random ticks to run.
 void Dimension::status_changed(Chunk& c) {
-    // ChunkMap.prepareTickingChunk: what generation left to do in the chunk is done - by the game,
-    // which is handed the chunk (to_post_process) - and, ServerLevel.startTickingChunk, the ticks
-    // it was loaded with count from now (LevelChunk.unpackTicks: the blocks', then the fluids').
+    finish_if_ready(c);
+    // ServerLevel.startTickingChunk: the ticks it was loaded with count from now (LevelChunk.unpackTicks: the blocks', then the
+    // fluids').
     if (c.block_ticking()) {
-        if (c.post_process.len && !c.post_listed) {
-            c.post_listed = true;
-            post_process_.push_back(&c);
-        }
         if (c.block_ticks && c.block_ticks->saved_n) ticks_.unpack(c, static_cast<i64>(time_));
         if (c.fluid_ticks && c.fluid_ticks->saved_n) fluid_ticks_.unpack(c, static_cast<i64>(time_));
     }
@@ -236,9 +246,10 @@ void Dimension::spawned(Chunk& c, std::span<const u8> left) {
     c.made_entities.len = static_cast<u32>(left.size());
 }
 
-void Dimension::simulate(Chunk& c, i32 sim_delta, i32 block_delta) {
+void Dimension::simulate(Chunk& c, i32 sim_delta, i32 block_delta, bool ticket) {
     c.sim_refs = static_cast<u16>(c.sim_refs + sim_delta);
     c.block_refs = static_cast<u16>(c.block_refs + block_delta);
+    c.random_refs = static_cast<u16>(c.random_refs + (random_further_ && !ticket ? block_delta : sim_delta));
     status_changed(c);
 }
 
@@ -253,11 +264,21 @@ void Dimension::start_ticking(Chunk& c) {
     }
     c.active_sections = active_mask(c);
     status_changed(c);
+    for (u32 side = 0; side < 4; ++side)  // (...and one beside it may have waited for this)
+        if (Chunk* n = map_.find(c.x + (side == 0) - (side == 1), c.z + (side == 2) - (side == 3))) finish_if_ready(*n);
 }
 
 void Dimension::stop_ticking(Chunk& c) {
     c.ticking = false;
     status_changed(c);
+    // Neither it nor one beside it is finished in the meantime: what is on the list waits again.
+    const auto wait = [&](Chunk* n) {
+        if (LIKELY(!n || !n->post_listed)) return;
+        n->post_listed = false;
+        std::erase(post_process_, n);
+    };
+    wait(&c);
+    for (u32 side = 0; side < 4; ++side) wait(map_.find(c.x + (side == 0) - (side == 1), c.z + (side == 2) - (side == 3)));
 }
 
 // Around a chunk that has just come: what can be lit now is lit, what can tick now ticks.
@@ -323,15 +344,14 @@ Chunk& Dimension::load(i32 cx, i32 cz) {
         workers_.poll();
         std::vector<LoadedChunk*>& loaded = store_.loaded();
         for (LoadedChunk* lc : loaded) {
-            const bool mine = lc->chunk.x == cx && lc->chunk.z == cz;
             Chunk& c = adopt(*lc);
             if (keep_adopted_)
                 adopted_.push_back({&c, lc});
             else
                 delete lc;
-            // One that was asked for through request() goes its usual way; the one asked for here
-            // is the caller's to light.
-            if (!mine) promote_around(c.x, c.z);
+            // Whoever asked for it, it goes its usual way: what is around it may have been there all along and wait for it
+            // alone, as when a chunk is wanted again that has just left. Nobody would come later to light it for.
+            promote_around(c.x, c.z);
         }
         loaded.clear();
         store_.begin_loads();  // (as many as there was no room for)
@@ -356,7 +376,7 @@ Chunk& Dimension::ticking(i32 cx, i32 cz) {
     for (i32 dz = -1; dz <= 1; ++dz)
         for (i32 dx = -1; dx <= 1; ++dx) lit(cx + dx, cz + dz);
     c = map_.find(cx, cz);
-    start_ticking(*c);
+    if (!c->ticking) start_ticking(*c);  // (else the last of those that came has seen to it)
     return *c;
 }
 

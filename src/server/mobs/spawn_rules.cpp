@@ -85,14 +85,25 @@ bool Game::spawn_position_ok(u32 type, BlockPos pos) const {
     }
 }
 
-// NaturalSpawner.getTopNonCollidingPos, of a world without a ceiling: the first free cell of the column by the
-// heightmap the type spawns on - and one lower where what is under it can be walked through
-// (SpawnPlacementTypes.ON_GROUND.adjustSpawnPosition: grass, snow).
+// "do { pos.move(DOWN) } while (!level.getBlockState(pos).isAir()); do { pos.move(DOWN) } while (level.getBlockState(pos).isAir()
+// && pos.getY() > level.getMinY())". (Below the world all is air: the first of the two ends there.)
+i32 under_the_roof(const world::Dimension& blocks, i32 x, i32 y, i32 z) {
+    do --y;
+    while (!world::is_air(blocks.block(x, y, z)));
+    do --y;
+    while (world::is_air(blocks.block(x, y, z)) && y > blocks.min_y());
+    return y;
+}
+
+// NaturalSpawner.getTopNonCollidingPos: the first free cell of the column by the heightmap the type spawns on - of a
+// dimension with a ceiling, whose top is the roof's, the first block under the first air there is: the lava a strider spawns
+// in, and for what spawns on the ground the ground itself, where it finds no room - and one lower where what is under
+// it can be walked through (SpawnPlacementTypes.ON_GROUND.adjustSpawnPosition: grass, snow).
 BlockPos Game::top_spawn_pos(u32 type, const world::Chunk& c, i32 x, i32 z) const {
     const sp::Type& t = sp::kTypes[type];
     const world::ColumnMap& map = t.heightmap == sp::kMotionBlocking ? c.motion_blocking : c.motion_blocking_no_leaves;
-    const BlockPos top{
-        x, world_.min_y() + static_cast<i32>(map.get((static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4)), z};
+    BlockPos top{x, world_.min_y() + static_cast<i32>(map.get((static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4)), z};
+    if (type_of(dim_).has_ceiling) top.y = under_the_roof(world_, x, top.y, z);
     if (t.placement == sp::kOnGround && (sp::kState[world_.block(x, top.y - 1, z)] & sp::kLandPath)) return {x, top.y - 1, z};
     return top;
 }
@@ -146,16 +157,21 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
     const sp::Type& t = sp::kTypes[type];
     const bool peaceful = difficulty_ == Difficulty::kPeaceful;
     if (!(t.flags & sp::kPeaceful) && peaceful) return false;
-    const bool spawner = why == SpawnReason::kSpawner;  // (EntitySpawnReason.isSpawner; a trial spawner is not here)
+    const bool any_light = why == SpawnReason::kTrialSpawner;        // EntitySpawnReason.ignoresLightRequirements
+    const bool spawner = why == SpawnReason::kSpawner || any_light;  // EntitySpawnReason.isSpawner
     const world::BlockState below = world_.block(pos.x, pos.y - 1, pos.z);
     const i32 sea = sea_level_;
     // Animal.isBrightEnoughToSpawn: "level.getRawBrightness(pos, 0) > 8" - the sky's light at noon, whatever the hour.
     const auto bright = [&] { return raw_brightness(pos, 0) > 8; };
     // Mob.checkMobSpawnRules: a spawner asks nothing of the block.
     const auto mob = [&] { return spawner || valid_spawn(below, type); };
+    // "EntitySpawnReason.ignoresLightRequirements(reason) || isDarkEnoughToSpawn(level, pos, random)": Monster's rules, Drowned's
+    const auto dark = [&] { return any_light || dark_enough_to_spawn(pos); };
+    // Animal.checkAnimalSpawnRules, on what animals may be made on (a rabbit's rule and its like ask the light whoever makes it)
+    const auto animal = [&] { return listed(sp::kAnimalsOn.first, sp::kAnimalsOn.count, below) && (any_light || bright()); };
     // Monster.checkMonsterSpawnRules: dark enough (only a trial spawner does not ask), and a mob's. (Peace is not
     // its question - check_spawn_rules has asked by now - and is asked again here, to no effect.)
-    const auto monster = [&] { return !peaceful && dark_enough_to_spawn(pos) && mob(); };
+    const auto monster = [&] { return !peaceful && dark() && mob(); };
     const auto water_at = [&](i32 y) {
         return (world::fluid::kFlags[world::fluid_of(world_.block(pos.x, y, pos.z))] & world::fluid::kInWater) != 0;
     };
@@ -171,13 +187,13 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
     const auto surface_water = [&] { return pos.y >= sea - 13 && pos.y <= sea && water_at(pos.y - 1) && water_block_above(); };
     switch (t.rule) {
         case sp::kRuleNone: return true;
-        case sp::kRuleBrightOn: return listed(t.on, t.on_count, below) && bright();
+        case sp::kRuleBrightOn: return t.on == sp::kAnimalsOn.first ? animal() : listed(t.on, t.on_count, below) && bright();
         case sp::kRulePolarBear:
             if (biome_in(sp::kPolarBearAlternate)) return bright() && listed(t.on, t.on_count, below);
-            return listed(sp::kAnimalsOn.first, sp::kAnimalsOn.count, below) && bright();
+            return animal();
         case sp::kRuleTurtle: return pos.y < sea + 4 && listed(t.on, t.on_count, below) && bright();
-        case sp::kRuleMonster: return dark_enough_to_spawn(pos) && mob();
-        case sp::kRuleSurfaceMonster: return dark_enough_to_spawn(pos) && mob() && (spawner || sees_sky(pos));
+        case sp::kRuleMonster: return dark() && mob();
+        case sp::kRuleSurfaceMonster: return dark() && mob() && (spawner || sees_sky(pos));
         case sp::kRuleMob: return mob();
         case sp::kRuleOn: return listed(t.on, t.on_count, below);
         case sp::kRuleBat: {
@@ -197,7 +213,7 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
         case sp::kRuleDrowned: {
             if (!water_at(pos.y - 1) && !spawner) return false;
             const bool more = biome_in(sp::kMoreDrowned);  // ("level.getBiome(pos)", before anything is drawn)
-            const bool can = !peaceful && dark_enough_to_spawn(pos) && (spawner || water_at(pos.y));
+            const bool can = !peaceful && dark() && (spawner || water_at(pos.y));
             if (can && (spawner || why == SpawnReason::kReinforcement)) return true;
             if (more) return random_int(15) == 0 && can;
             return random_int(40) == 0 && pos.y < sea - 5 && can;  // Drowned.isDeepEnoughToSpawn
@@ -219,8 +235,8 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
         case sp::kRulePatrolling:  // "level.getBrightness(LightLayer.BLOCK, pos) <= 8", then any light's monster
             return world_.light().light(world::LightEngine::kBlock, pos.x, pos.y, pos.z) <= 8 && !peaceful && mob();
         case sp::kRuleSkeletonHorse:
-            if (spawner) return bright();
-            return listed(sp::kAnimalsOn.first, sp::kAnimalsOn.count, below) && bright();  // Animal.checkAnimalSpawnRules
+            if (spawner) return any_light || bright();
+            return animal();  // Animal.checkAnimalSpawnRules
         case sp::kRuleSlime: {
             if (peaceful) return false;
             if (spawner) return mob();

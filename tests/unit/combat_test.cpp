@@ -35,7 +35,10 @@ namespace {
 ItemStack enchanted(u32 what, std::initializer_list<std::pair<u32, u32>> levels) {  // (by enchantment id, as a patch holds them)
     std::vector<u8> value{static_cast<u8>(levels.size())};
     for (const auto& [enchantment, level] : levels)
-        value.push_back(static_cast<u8>(enchantment)), value.push_back(static_cast<u8>(level));
+        for (const u32 number : {enchantment, level}) {
+            u8 bytes[8];  // (put_varint stores eight bytes, whatever the number's length)
+            value.insert(value.end(), bytes, proto::put_varint(bytes, number));
+        }
     item::PatchBuilder b;
     b.set(comp::kEnchantments, value);
     item::PatchId id = 0;
@@ -273,6 +276,33 @@ TEST(Combat, WhatEnchantmentsAddToAHit) {
     EXPECT_FLOAT_EQ(item::enchanted_armor_effectiveness(enchanted(it::kMace, {{ench::kBreach, 2}}), pig, 0.8f), 0.5f);
 }
 
+// What boots do where their wearer goes (LOCATION_CHANGED, TICK: gen_boots.py), as the jar's files say it.
+TEST(Combat, WhatEnchantmentsDoWhereTheirWearerGoes) {
+    namespace c = item::combat;
+    ASSERT_EQ(c::kDisksCount, 1u);
+    const c::Disk& disk = c::kDisks[0];
+    EXPECT_EQ(disk.enchantment, ench::kFrostWalker);
+    EXPECT_EQ(item::level_value(disk.radius, 1), 3.0f);  // "clamped" of "linear", base 3, a block a level more
+    EXPECT_EQ(item::level_value(disk.radius, 2), 4.0f);
+    EXPECT_EQ(disk.least, 0.0f);
+    EXPECT_EQ(disk.most, 16.0f);
+    EXPECT_EQ(disk.offset[1], -1);
+    EXPECT_EQ(disk.state, proto::gen::block::kFrostedIce);
+    ASSERT_EQ(c::kQuickensCount, 1u);
+    EXPECT_EQ(c::kQuickens[0].enchantment, ench::kSoulSpeed);
+    ASSERT_EQ(c::kQuickens[0].count, 2);
+    EXPECT_EQ(item::level_value(c::kQuickenGives[0].amount, 3), 0.0405f + 0.0105f * 2.0f);
+    EXPECT_EQ(item::level_value(c::kQuickenGives[1].amount, 3), 1.0f);
+    ASSERT_EQ(c::kWalkWearsCount, 1u);
+    EXPECT_EQ(item::level_value(c::kWalkWears[0].chance, 1), 0.04f);  // whatever its level
+    EXPECT_EQ(item::level_value(c::kWalkWears[0].chance, 3), 0.04f);
+    EXPECT_TRUE(item::acts_where_it_goes(enchanted(it::kIronBoots, {{ench::kFrostWalker, 1}})));
+    EXPECT_TRUE(item::acts_where_it_goes(enchanted(it::kIronBoots, {{ench::kFeatherFalling, 4}, {ench::kSoulSpeed, 1}})));
+    EXPECT_FALSE(item::acts_where_it_goes(enchanted(it::kIronBoots, {{ench::kDepthStrider, 3}})));
+    EXPECT_FALSE(item::acts_where_it_goes(ItemStack(it::kIronBoots, 1)));
+    EXPECT_FALSE(item::acts_where_it_goes(ItemStack{}));
+}
+
 // Enchantment.modifyDamageProtection / isImmuneToDamage: by the slot the stack is in and the tags of the damage.
 TEST(Combat, WhatEnchantmentsKeepOff) {
     const u64 plain = dmg::kTypes[dmg::kPlayerAttack].tags, fire = dmg::kTypes[dmg::kOnFire].tags,
@@ -333,6 +363,68 @@ TEST(Combat, WhatEnchantmentsMakeOfAShot) {
         EXPECT_EQ(quick.start == before, level == 4) << level;
         before = quick.start;
     }
+}
+
+// ThrownTrident.getLoyaltyFromItem, EnchantmentHelper.getTridentSpinAttackStrength and pickHighestLevel(TRIDENT_SOUND), by the
+// values of the jar's loyalty.json, riptide.json and impaling.json; and which tridents are not used once more.
+TEST(Combat, WhatEnchantmentsMakeOfATrident) {
+    const ItemStack plain(it::kTrident, 1);
+    EXPECT_EQ(item::trident_loyalty(plain), 0);
+    EXPECT_EQ(item::trident_spin_strength(plain), 0.0f);
+    namespace snd = proto::gen::sound;
+    EXPECT_EQ(item::trident_sound(plain), snd::kItemTridentThrow);
+    EXPECT_FALSE(item::shines(plain));
+    // Loyalty: one a level - a byte's worth of it, and no more ("Mth.clamp(..., 0, 127)").
+    for (const u32 level : {1u, 2u, 3u, 127u, 255u})
+        EXPECT_EQ(item::trident_loyalty(enchanted(it::kTrident, {{ench::kLoyalty, level}})),
+                  std::min(static_cast<i32>(level), 127));
+    EXPECT_TRUE(item::shines(enchanted(it::kTrident, {{ench::kLoyalty, 1}})));
+    // Riptide: one and a half, and three quarters more a level; heard by its level, a level past the third as the third.
+    const float strength[] = {1.5f, 2.25f, 3.0f, 3.75f};
+    u32 before = snd::kItemTridentThrow;
+    for (u32 level = 1; level <= 4; ++level) {
+        const ItemStack riptide = enchanted(it::kTrident, {{ench::kRiptide, level}});
+        EXPECT_EQ(item::trident_spin_strength(riptide), strength[level - 1]) << level;
+        EXPECT_EQ(item::trident_loyalty(riptide), 0);
+        EXPECT_EQ(item::trident_sound(riptide) == before, level == 4) << level;
+        before = item::trident_sound(riptide);
+    }
+    EXPECT_EQ(before, snd::kItemTridentRiptide3);
+    // Impaling: two and a half a level, of what lives in water - thrown as in the hand.
+    const ItemStack impaling = enchanted(it::kTrident, {{ench::kImpaling, 5}});
+    const item::Hit cod{et::kCod, et::kPlayer, et::kTrident}, pig{et::kPig, et::kPlayer, et::kTrident};
+    EXPECT_EQ(item::enchanted_damage(impaling, cod, 8.0f), 20.5f);
+    EXPECT_EQ(item::enchanted_damage(impaling, pig, 8.0f), 8.0f);
+    // ItemStack.nextDamageWillBreak: at one use less than it has.
+    const i32 most = item::max_damage(plain);
+    EXPECT_EQ(most, 250);
+    EXPECT_FALSE(item::next_damage_breaks(plain));
+    EXPECT_FALSE(item::next_damage_breaks(item::with_damage(plain, most - 2)));
+    EXPECT_TRUE(item::next_damage_breaks(item::with_damage(plain, most - 1)));
+    EXPECT_FALSE(item::next_damage_breaks(ItemStack(it::kStick, 1)));
+}
+
+// What calls lightning down (gen_combat.py: channeling), and on which blocks: a trident, on a lightning rod however old.
+TEST(Combat, WhatChannelingStrikes) {
+    namespace combat = proto::gen::combat;
+    ASSERT_EQ(combat::kStrikesCount, 1u);
+    ASSERT_EQ(combat::kBlockStrikesCount, 1u);
+    const auto of = [](const combat::Strike& e, u32 type) { return (combat::kTypeSets[e.types][type >> 6] >> (type & 63)) & 1; };
+    for (const combat::Strike& e : {combat::kStrikes[0], combat::kBlockStrikes[0]}) {
+        EXPECT_EQ(e.enchantment, ench::kChanneling);
+        EXPECT_TRUE(of(e, et::kTrident));
+        EXPECT_FALSE(of(e, et::kArrow));
+        EXPECT_FALSE(of(e, et::kPlayer));
+        EXPECT_EQ(e.volume, 5.0f);
+        EXPECT_EQ(e.pitch, 1.0f);
+        EXPECT_EQ(e.sound, proto::gen::sound::kItemTridentThunder);
+    }
+    const auto struck = [](u32 state) {
+        const u32 block = world::block_of(static_cast<world::BlockState>(state));
+        return ((combat::kStruckBlocks[block >> 6] >> (block & 63)) & 1) != 0;
+    };
+    EXPECT_TRUE(struck(proto::gen::block::kLightningRod));
+    EXPECT_FALSE(struck(proto::gen::block::kStone));
 }
 
 // CHARGED_PROJECTILES: a crossbow is loaded with stacks, each as it was, and is as it was made when they are gone.

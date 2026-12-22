@@ -797,6 +797,34 @@ TEST(Dimension, FlatGeneratorMatchesVanillaDefaults) {
     for (u32 si = 1; si < 24; ++si) EXPECT_TRUE(c.sections[si].uniform());
 }
 
+TEST(Dimension, AChunkReadAtOnceIsNoHoleInWhatIsAroundIt) {
+    // Chunks leave the middle of a world that is there, and one of them is wanted at once (a command, a portal: ticking()), which
+    // reads what it takes to light the three by three about it. What comes at the edge of that comes between chunks that never
+    // left: nobody comes later to light it for, and it and all around it would stand still.
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 z = -6; z <= 6; ++z)
+        for (i32 x = -6; x <= 6; ++x) dim.request(x, z);
+    for (u64 tick = 1; dim.chunk_count() < 13 * 13; ++tick) dim.pump(tick, 0);
+    const auto still = [&] {  // (of those with two about them, who can tick)
+        u32 n = 0;
+        for (i32 z = -4; z <= 4; ++z)
+            for (i32 x = -4; x <= 4; ++x) n += !dim.find(x, z)->ticking;
+        return n;
+    };
+    ASSERT_EQ(still(), 0u);
+    for (const i32 z : {0, -1, -2}) dim.unload(*dim.find(0, z));
+    dim.ticking(0, 0);
+    ASSERT_TRUE(dim.find(0, -2));
+    EXPECT_EQ(dim.find(0, -2)->status, ChunkStatus::Lit);
+    EXPECT_EQ(still(), 0u);
+    // ...and one that is only read (load()).
+    dim.unload(*dim.find(0, -3));
+    dim.load(0, -3);
+    EXPECT_EQ(dim.find(0, -3)->status, ChunkStatus::Lit);
+    EXPECT_EQ(still(), 0u);
+}
+
 TEST(Dimension, HeightmapsFollowBlockChanges) {
     VoidGenerator gen;
     Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
@@ -996,7 +1024,8 @@ TEST(Blocks, WhatAChangeAndATickAskOfAState) {
     EXPECT_EQ(st::kRandom[blk::kOxidizedCopper] & st::kRandomTick, 0);  // nothing comes after it
     EXPECT_EQ(st::kRandom[blk::kWaxedCopperBlock] & st::kRandomTick, 0);
     EXPECT_TRUE(st::kRandom[blk::kBuddingAmethyst] & st::kRandomAlways);
-    EXPECT_EQ(st::kRandom[blk::kIce] & st::kRandomTick, 0);  // ticks at random in vanilla; its tick is not ported
+    EXPECT_EQ(st::kRandom[blk::kIce] & (st::kRandomTick | st::kRandomAlways), st::kRandomTick | st::kRandomAlways);  // it melts
+    EXPECT_EQ(st::kRandom[blk::kFrostedIce] & st::kRandomTick, 0);  // FrostedIceBlock.isRandomlyTicking: its ticks are scheduled
     EXPECT_TRUE(flags_of(blk::kIce) & st::kRandomTicks);
     const u32 over = st::kSmothers | st::kNoSpread | st::kSmothersNylium;
     EXPECT_EQ(st::kRandom[kAir] & over, 0);
@@ -1030,6 +1059,28 @@ TEST(Blocks, WhatAChangeAndATickAskOfAState) {
     // ...and what weathers with a shape keeps it: the next block's states lie as its own do.
     EXPECT_EQ(block_info_of(blk::kCutCopperStairs).next_stage, block_info_of(blk::kExposedCutCopperStairs).first_state);
     EXPECT_EQ(block_info_of(blk::kWaxedCutCopperStairs).next_stage, 0);
+    // Both ways round (lightning takes a stage back - WeatheringCopper.getPrevious -, and starts from what has wax on too):
+    // fifteen families of four, of which three have weathered from another, and each of the sixty has its own with wax.
+    EXPECT_EQ(weathered_from(block_of(blk::kExposedCopper)), blk::kCopperBlock);
+    EXPECT_EQ(weathered_from(block_of(blk::kCopperBlock)), 0u);
+    EXPECT_EQ(weathered_from(block_of(blk::kExposedCutCopperStairs)), block_info_of(blk::kCutCopperStairs).first_state);
+    EXPECT_EQ(weathered_from(block_of(blk::kWaxedExposedCopper)), 0u);
+    EXPECT_TRUE(has_wax_on(block_of(blk::kWaxedCopperBlock)));
+    EXPECT_FALSE(has_wax_on(block_of(blk::kCopperBlock)));
+    EXPECT_FALSE(has_wax_on(block_of(blk::kStone)));
+    EXPECT_EQ(weathered_from(block_of(blk::kStone)), 0u);
+    u32 from = 0, waxed = 0;
+    for (u32 b = 0; b < st::kBlockCount; ++b) {
+        if (const u32 back = weathered_from(b)) {
+            ++from;
+            EXPECT_EQ(block_info(b).weather, block_info_of(static_cast<BlockState>(back)).weather + 1) << block_name(b);
+            EXPECT_EQ(block_info(b).state_count, block_info_of(static_cast<BlockState>(back)).state_count) << block_name(b);
+        }
+        waxed += has_wax_on(b);
+        EXPECT_FALSE(has_wax_on(b) && block_info(b).weather) << block_name(b);
+    }
+    EXPECT_EQ(from, 45u);
+    EXPECT_EQ(waxed, 60u);
     EXPECT_EQ(st::kRandom[blk::kCutCopperStairs] & (st::kRandomTick | st::kRandomAlways), st::kRandomTick | st::kRandomAlways);
     EXPECT_EQ(st::kRandom[blk::kOxidizedCutCopperStairs] & st::kRandomTick, 0);
     // A block whose updateShape only asks for the tick of the water in it has a shape hook while

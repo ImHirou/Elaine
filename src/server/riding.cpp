@@ -6,12 +6,16 @@
 #include "phys/riding.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/mobs/behaviors.hpp"
+#include "server/mobs/pickup.hpp"
+#include "world/fluid.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -56,13 +60,13 @@ bool Game::can_add_passenger(u32 vehicle, u32) const {
     const gr::Row& v = rides_as(ents_.type[vehicle]);
     if (passenger_count(vehicle) >= v.room) return false;
     if (v.eyes == gr::kEyesWater) return !boat_eyes_in_water(vehicle);
-    // (kEyesLava: Strider.canAddPassenger, "!isEyeInFluid(FluidTags.LAVA)" - server/mobs/mounts.cpp is to say it.)
+    if (v.eyes == gr::kEyesLava) return !mount_eyes_in_lava(vehicle);  // Strider: "!isEyeInFluid(FluidTags.LAVA)"
     return true;
 }
 
 // ---------------------------------------------------------------------------- on and off
 
-bool Game::start_riding(u32 row, u32 vehicle, bool force, [[maybe_unused]] bool event) {
+bool Game::start_riding(u32 row, u32 vehicle, bool force, bool event) {
     // Piglin.startRiding: "if (isBaby() && entityToRide.is(HOGLIN)) entityToRide = getTopPassenger(entityToRide, 3)"
     if (UNLIKELY(ents_.type[row] == entity_type::kPiglin && ents_.type[vehicle] == entity_type::kHoglin) &&
         Behaviors::is_baby(*this, row))
@@ -90,7 +94,7 @@ bool Game::start_riding(u32 row, u32 vehicle, bool force, [[maybe_unused]] bool 
         std::find(still_mounts_.begin(), still_mounts_.end(), on) == still_mounts_.end())
         still_mounts_.push_back(on);
     if (entity::is_horse(ents_.type[vehicle])) horse_boarded(vehicle, row);
-    // gameEvent(ENTITY_MOUNT, passenger) - "if (sendEventAndTriggers)", where its vehicle is
+    if (event) game_event(events::kEntityMount, ents_.x[vehicle], ents_.y[vehicle], ents_.z[vehicle], row);
     if (!player) return true;
     // ServerPlayer.startRiding: it is put where it sits, its client is told so - which goes on looking where it looks -, of the
     // effects its mount is under, and of who sits there.
@@ -116,7 +120,11 @@ void Game::stop_riding(u32 row) {
         });
         boarding_.push_back({ents_.handle(row), java_add(tick_count(row), 60)});
     }
-    // gameEvent(ENTITY_DISMOUNT, passenger) - where its vehicle is; not of who leaves with its chunk (unride)
+    if (UNLIKELY(is_cushion(vehicle)) && ents_.slot[vehicle] != removed_)  // Cushion.removePassenger
+        play_sound(gen::sound::kEntityCushionGetUp, cb::Sound::kSourceNeutral, ents_.x[vehicle], ents_.y[vehicle],
+                   ents_.z[vehicle], 1.0f, 1.0f);
+    // Entity.removeVehicle. (Who leaves with its chunk tells nobody: unride.)
+    game_event(events::kEntityDismount, ents_.x[vehicle], ents_.y[vehicle], ents_.z[vehicle], row);
     if (player) {  // ServerPlayer.removeVehicle
         if (living(vehicle))
             for (const entity::Active& a : ents_.effects.list(ents_.slot[vehicle]))
@@ -178,12 +186,17 @@ void Game::unride(u32 row, bool leaves) {
 
 // ---------------------------------------------------------------------------- who steers
 
-bool Game::saddled(u32 row) const {
+// Mob.hasValidEquippableItemForSlot: "hasItemInSlot(slot) && isEquippableInSlot(getItemBySlot(slot), slot)" - something is there
+// that belongs there, of what it may wear and where it may: a tag puts a saddle on a donkey that nobody has tamed, or on a llama,
+// and neither is saddled by it.
+bool Game::wears_rightly(u32 row, u32 slot) const {
     const entity::Cold* c = ents_.cold(row);
     if (!c) return false;
-    const ItemStack& saddle = c->worn[equip::kSaddle];
-    return !saddle.empty() && saddle.equip_slot() == equip::kSaddle;
+    const ItemStack& worn = c->worn[slot];
+    return !worn.empty() && worn.equip_slot() == slot && can_use_slot(row, slot) && pickup::fits(worn, ents_.type[row]);
 }
+
+bool Game::saddled(u32 row) const { return wears_rightly(row, equip::kSaddle); }
 
 void Game::turn_ridden(u32 row, float yaw, float pitch) {
     // Entity.setRot, and setXRot: "Math.clamp(xRot % 360.0f, -90.0f, 90.0f)"
@@ -342,14 +355,166 @@ void Game::position_passengers(u32 row) {
 
 // ---------------------------------------------------------------------------- where it gets off
 
-// (What the classes of vehicles say of it is not here yet: everybody gets off on top, as Entity's has it.)
-void Game::dismount_location(u32 vehicle, u32, double at[3]) {
-    at[0] = ents_.x[vehicle], at[1] = ents_.y[vehicle] + static_cast<double>(size_of(vehicle).height), at[2] = ents_.z[vehicle];
+// BlockGetter.getBlockFloorHeight: how high one stands in the block, on what is in it or on what comes up into it from below.
+// Minus infinity: on nothing. `climbs`: of DismountHelper.nonClimbableShape - a ladder and an open trapdoor are no floor.
+double Game::floor_height(BlockPos at, bool climbs) const {
+    namespace st = world::state;
+    constexpr double kNothing = -std::numeric_limits<double>::infinity();
+    const auto top = [&](i32 y) {
+        if (climbs && (st::kStand[world_.block(at.x, y, at.z)] & st::kStandNoFloor)) return kNothing;
+        return world::collision_reach(world_, at.x, y, at.z).high;
+    };
+    if (const double in = top(at.y); in != kNothing) return in;
+    const double below = top(at.y - 1);
+    return below >= 1.0 ? below - 1.0 : kNothing;
 }
 
-double Game::floor_height(BlockPos, bool) const { return 0.0; }
+// DismountHelper.canDismountTo: is it in no block there, as large as it is in that pose (LivingEntity.getLocalBoundsForPose)?
+// Whoever stands there is nothing to it, nor is what else is a wall. (There is no world border.) `width`: another than its own.
+bool Game::can_dismount_to(u32 row, const double at[3], u32 pose, float width) const {
+    const bool player = row < players_.size();
+    PoseSize size = player ? pose_size(pose) : size_of(row);
+    if (width != 0.0f) size.width = width;
+    const u32 slot = ents_.slot[row];
+    world::Who who;
+    who.somebody = true, who.bottom = ents_.y[row];
+    if (player)
+        who = phys::who_is(player_kind(row), motion_of(row), movers_[slot].body);
+    else if (slot < movers_.size() && movers_[slot].kind == gp::kMoverLiving)
+        who = phys::who_is(kind_of(slot, row), motion_of(row), movers_[slot].body);
+    return world::no_collision(world_, world::entity_box(at[0], at[1], at[2], size.width, size.height), world::kAskSections, who);
+}
 
-bool Game::can_dismount_to(u32, const double[3], u32, float) const { return true; }
+// getDismountLocationForPassenger, of the vehicle's class: beside it, where there is a floor and room - for a player that stands,
+// or crouches, or lies: whatever fits first is what it is left in ("passenger.setPose(dismountPose)") - and where nothing of
+// all that is, on top of it.
+void Game::dismount_location(u32 vehicle, u32 row, double at[3]) {
+    const PoseSize size = size_of(vehicle);
+    const double x = ents_.x[vehicle], y = ents_.y[vehicle], z = ents_.z[vehicle], top = y + static_cast<double>(size.height);
+    const bool player = row < players_.size();
+    // LivingEntity.getDismountPoses, Player's
+    constexpr u8 kPoses[3] = {gen::pose::kStanding, gen::pose::kCrouching, gen::pose::kSwimming};
+    const std::span<const u8> poses(kPoses, player ? 3 : 1);
+    const auto valid = [](double floor) { return !std::isinf(floor) && floor < 1.0; };  // DismountHelper.isBlockFloorValid
+    const auto takes = [&](double to_x, double to_y, double to_z, u8 pose, float width = 0.0f) {
+        const double to[3] = {to_x, to_y, to_z};
+        if (!can_dismount_to(row, to, pose, width)) return false;
+        ents_.set_pose(row, pose);
+        std::copy_n(to, 3, at);
+        return true;
+    };
+    const auto middle = [](i32 block) { return static_cast<double>(block) + 0.5; };  // Vec3.upFromBottomCenterOf
+    const double wide = static_cast<double>(size.width), its = static_cast<double>(size_of(row).width);
+    const BlockPos block{floor_int(x), floor_int(y), floor_int(z)};
+    switch (rides_as(ents_.type[vehicle]).exit) {
+        case gr::kExitAnimal: {
+            i32 offsets[8][2];
+            phys::dismount_offsets(horizontal_direction(ents_.yaw[vehicle]), offsets);  // getMotionDirection: getDirection
+            for (const u8 pose : poses)
+                for (const auto& o : offsets) {
+                    const BlockPos to{block.x + o[0], block.y, block.z + o[1]};
+                    const double floor = floor_height(to);
+                    if (valid(floor) && takes(middle(to.x), static_cast<double>(to.y) + floor, middle(to.z), pose)) return;
+                }
+            break;
+        }
+        case gr::kExitHorse: {  // on the side of its rider's right hand - or left, if that is its main one - and then on the
+                                // other
+            const entity::Cold* const c = ents_.cold(row);
+            const bool right =
+                player ? ents_.main_hand[row] == entity::kMainHandRight : !(c && (c->bits & entity::cold::kLeftHanded));
+            const double limit = top + 0.75;  // dismountJumpLimit
+            for (const float side : {right ? 90.0f : -90.0f, right ? -90.0f : 90.0f}) {
+                double way[3];
+                phys::escape_vector(wide, its, ents_.yaw[vehicle] + side, way);
+                const double to_x = x + way[0], to_z = z + way[2];
+                for (const u8 pose : poses) {
+                    BlockPos to{floor_int(to_x), floor_int(y), floor_int(to_z)};
+                    do {
+                        const double floor = floor_height(to), stands = static_cast<double>(to.y) + floor;
+                        if (stands > limit) break;
+                        if (valid(floor) && takes(to_x, stands, to_z, pose)) return;
+                        ++to.y;
+                    } while (static_cast<double>(to.y) < limit);
+                }
+            }
+            at[0] = x, at[1] = y, at[2] = z;  // "return position()"
+            return;
+        }
+        case gr::kExitStrider: {  // where its rider looks, and to either side of that; out of the lava
+            BlockPos seen[5 * 4];
+            u32 n = 0;
+            for (const float turn : {0.0f, -22.5f, 22.5f, -45.0f, 45.0f}) {
+                double way[3];
+                phys::escape_vector(wide, its, ents_.yaw[row] + turn, way);
+                BlockPos to{floor_int(x + way[0]), floor_int(top), floor_int(z + way[2])};
+                for (double from = top; from > y - 0.5 && n < std::size(seen); from = from - 1.0, --to.y)
+                    if (std::none_of(seen, seen + n, [&](BlockPos s) { return s.x == to.x && s.y == to.y && s.z == to.z; }))
+                        seen[n++] = to;
+            }
+            for (u32 i = 0; i < n; ++i) {
+                const BlockPos to = seen[i];
+                if (const world::FluidState f = world::fluid_of(world_.block(to.x, to.y, to.z));
+                    f && world::fluid_family(f) == world::fluid::kLavaFamily)
+                    continue;
+                const double floor = floor_height(to);
+                if (!valid(floor)) continue;
+                for (const u8 pose : poses)
+                    if (takes(middle(to.x), static_cast<double>(to.y) + floor, middle(to.z), pose)) return;
+            }
+            break;
+        }
+        case gr::kExitBoat: {  // where its rider looks, unless that is water: at the height of its rim, or a block below
+            double way[3];
+            phys::escape_vector(static_cast<double>(size.width * 1.4142135f), its, ents_.yaw[row], way);
+            const double to_x = x + way[0], to_z = z + way[2];
+            const BlockPos to{floor_int(to_x), floor_int(top), floor_int(to_z)}, below{to.x, to.y - 1, to.z};
+            if (const world::FluidState f = world::fluid_of(world_.block(below.x, below.y, below.z));
+                f && world::fluid_family(f) == world::fluid::kWaterFamily)
+                break;
+            const double floors[2] = {floor_height(to), floor_height(below)};
+            for (const u8 pose : poses)
+                for (u32 i = 0; i < 2; ++i)
+                    if (valid(floors[i]) && takes(to_x, static_cast<double>(to.y - static_cast<i32>(i)) + floors[i], to_z, pose))
+                        return;
+            break;
+        }
+        case gr::kExitCart: {
+            i32 offsets[8][2];
+            phys::dismount_offsets(cart_direction(vehicle), offsets);
+            for (const u8 pose : poses) {
+                const float room = std::min((player ? pose_size(pose) : size_of(row)).width, 1.0f);  // dismountAreaReach, twice
+                // POSE_DISMOUNT_HEIGHTS: who lies does not get down a block
+                static constexpr i32 kHeights[3] = {0, 1, -1};
+                for (const i32 up : std::span<const i32>(kHeights, pose == kPoses[2] ? 2 : 3))
+                    for (const auto& o : offsets) {
+                        const BlockPos to{block.x + o[0], block.y + up, block.z + o[1]};
+                        const double floor = floor_height(to, true);
+                        if (valid(floor) && takes(middle(to.x), static_cast<double>(to.y) + floor, middle(to.z), pose, room))
+                            return;
+                    }
+            }
+            // On top of it, then, as tall as what is over it lets it be (DismountHelper.findCeilingFrom).
+            const i32 from = floor_int(top);
+            for (const u8 pose : poses) {
+                const double height = static_cast<double>((player ? pose_size(pose) : size_of(row)).height);
+                double ceiling = std::numeric_limits<double>::infinity();
+                const i32 most = static_cast<i32>(std::ceil(top - static_cast<double>(from) + height));
+                for (i32 up = 0; up < most; ++up)
+                    if (const world::Reach r = world::collision_reach(world_, block.x, from + up, block.z); r.low <= r.high) {
+                        ceiling = static_cast<double>(from + up) + r.low;
+                        break;
+                    }
+                if (top + height > ceiling) continue;
+                ents_.set_pose(row, pose);
+                break;
+            }
+            break;
+        }
+        default: break;  // Entity's, HappyGhast's
+    }
+    at[0] = x, at[1] = top, at[2] = z;
+}
 
 // Entity.teleportTo(x, y, z): there at once, turned as it was, and who sits on it with it. ServerPlayer's is its connection's:
 // its client is told, and goes on turned and moving as it was.
@@ -457,6 +622,7 @@ void Game::tick_out_of_turn(u32 slot, u32 row, u8 kind) {
     in_turn_ = other;
     if (ents_.resolve(self) == kNone) return;
     if (!passed) --movers_[slot].born;
+    if (UNLIKELY(movers_[slot].body.happened | movers_[slot].body.stepped)) tell_ticked(slot);  // (as Game::tick_entities)
     if (UNLIKELY(movers_[slot].body.told)) entities_told(slot);
 }
 
@@ -465,8 +631,10 @@ void Game::tick_out_of_turn(u32 slot, u32 row, u8 kind) {
 void Game::rider_waits(u32 slot) {
     const u32 row = ents_.by_slot(slot);
     if (row < players_.size() || slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone) return;
-    if (movers_[slot].kind == gp::kMoverItem) return freeze_item(slot);
-    passed_by(slot, row);
+    if (movers_[slot].kind == gp::kMoverItem)
+        freeze_item(slot);
+    else
+        passed_by(slot, row);
     --movers_[slot].born;
 }
 
@@ -552,6 +720,16 @@ void Game::push_by(u32 who, u32 by) {
     if (same_vehicle(who, by)) return;
     if (entity::is_boat(ents_.type[who])) return boat_pushed(who, by);
     if (entity::is_cart(ents_.type[who])) return cart_pushed(who, by);
+    push_apart(who, by);
+}
+
+// ...of no class's own: both are thrown apart, but whoever carries somebody.
+void Game::push_apart(u32 who, u32 by) {
+    const auto no_physics = [&](u32 row) {  // "if (!entity.noPhysics && !this.noPhysics)"
+        const u32 slot = ents_.slot[row];
+        return slot < movers_.size() && (movers_[slot].body.no_physics || movers_[slot].kind == gp::kMoverDragon);
+    };
+    if (UNLIKELY(no_physics(who) || no_physics(by))) return;
     const double a[3] = {ents_.x[who], ents_.y[who], ents_.z[who]}, b[3] = {ents_.x[by], ents_.y[by], ents_.z[by]};
     double xa, za;
     if (!phys::push_impulse(a, b, xa, za)) return;
@@ -667,7 +845,15 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
         body.landed = false;
         body.fall_distance = body.landed_distance;
         const entity::Handle self = ents_.handle(row);
-        fall_on(row, body.landed_on, {body.landed_at[0], body.landed_at[1], body.landed_at[2]}, body.landed_distance, false);
+        const world::BlockState on = body.landed_on;
+        const BlockPos at{body.landed_at[0], body.landed_at[1], body.landed_at[2]};
+        const double fell = body.landed_distance;
+        // LivingEntity.checkFallDamage: "onChangedBlock(level, pos)" (`body` is not good behind it)
+        if (UNLIKELY(movers_[slot].boots)) {
+            run_boots(row);
+            if (ents_.resolve(self) == kNone) return;
+        }
+        fall_on(ents_.resolve(self), on, at, fell, false);
         if (ents_.resolve(self) != kNone)
             movers_[slot].body.fall_distance = 0;  // (a hit may drop things: the Movers may have moved)
     }
@@ -693,7 +879,7 @@ void Game::on_riding_command(u32 pi, const sb::PlayerCommand& c) {
         const u32 vehicle = vehicle_of(pi);
         if (vehicle == kNone) return;
         if (entity::is_boat(ents_.type[vehicle])) {
-            if (holds_.find(ents_.slot[vehicle])) open_hold(pi, vehicle);
+            if (open_hold(pi, vehicle)) game_event_of(events::kContainerOpen, vehicle, pi);
         } else {
             open_horse_inventory(pi, vehicle);
         }

@@ -59,11 +59,11 @@ void Game::teleport_dragon_egg(BlockState state, BlockPos pos) {
 }
 
 // BlockBehaviour.attack: a player begins to break the block (ServerPlayerGameMode.handleBlockBreakAction).
-void Game::attack_block(BlockState state, BlockPos pos) {
+void Game::attack_block(u32 pi, BlockState state, BlockPos pos) {
     switch (world::block_info_of(state).kind) {
         case block_kind::kDragonEgg: teleport_dragon_egg(state, pos); break;
         case block_kind::kRedstoneOre: light_redstone_ore(state, pos); break;
-        case block_kind::kNoteBlock: play_note(state, pos); break;  // NoteBlock.attack
+        case block_kind::kNoteBlock: play_note(state, pos, pi); break;  // NoteBlock.attack
         default: break;
     }
 }
@@ -77,14 +77,24 @@ void Game::light_redstone_ore(BlockState state, BlockPos pos) {
 
 // ComposterBlock.addLayer: one layer more, by the chance of what was put in - always into an empty one.
 // Full, it is ready a second later. Returns the state it is in then.
-BlockState Game::compost(BlockState state, BlockPos pos, u32 chance) {
+BlockState Game::compost(BlockState state, BlockPos pos, u32 chance, u32 by) {
     const BlockInfo& info = world::block_info_of(state);
     const u32 level = state - info.first_state;
     if (!(level == 0 || chance >= 100 || random_int(100) < chance)) return state;
     const BlockState filled = static_cast<BlockState>(state + 1);  // (Mth.clamp(level + 1, 0, 7): it is below seven here)
     set_block(pos, filled);
+    game_event(events::kBlockChange, pos, by, filled);
     if (level + 1 == 7) schedule_tick(pos, state, kComposterDelay);
     return filled;
+}
+
+// RespawnAnchorBlock.charge: one more, of an anchor that holds fewer than four; heard by everybody. (`by`: kNone, a dispenser.)
+void Game::charge_anchor(BlockPos pos, BlockState state, u32 by) {
+    const BlockState charged = static_cast<BlockState>(state + 1);
+    set_block(pos, charged);
+    game_event(events::kBlockChange, pos, by, charged);
+    play_sound(gen::sound::kBlockRespawnAnchorCharge, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
+               1.0f);
 }
 
 // useItemOn and useWithoutItem of the blocks of this file.
@@ -103,7 +113,7 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
             if (level < 8 && chance) {
                 // (A full one that is not ready takes nothing, and the click is its all the same.)
                 if (level < 7) {
-                    const BlockState now = compost(state, pos, chance);
+                    const BlockState now = compost(state, pos, chance, pi);
                     level_event(kLevelEventComposterFill, pos, now != state ? 1 : 0);
                     consume(pi, hand);
                 }
@@ -115,6 +125,7 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
             const double z = pos.z + 0.5 + static_cast<double>((random_float() - 0.5f) * 0.7f);
             spawn_item(ItemStack(gen::item::kBoneMeal, 1), x, pos.y + 1.01, z, 10);
             set_block(pos, static_cast<BlockState>(info.first_state));
+            game_event(events::kBlockChange, pos, pi, static_cast<BlockState>(info.first_state));
             play_sound(gen::sound::kBlockComposterEmpty, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
                        1.0f);
             return Used::kSuccess;
@@ -122,10 +133,8 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
         case block_kind::kRespawnAnchor: {
             const u32 charges = state - info.first_state;
             const auto fuel = [](const ItemStack& s) { return !s.empty() && s.item() == gen::item::kGlowstone; };
-            if (fuel(held) && charges < 4) {  // RespawnAnchorBlock.charge
-                set_block(pos, static_cast<BlockState>(state + 1));
-                play_sound(gen::sound::kBlockRespawnAnchorCharge, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
-                           1.0f, 1.0f);
+            if (fuel(held) && charges < 4) {
+                charge_anchor(pos, state, pi);
                 consume(pi, hand);
                 return Used::kSuccess;
             }

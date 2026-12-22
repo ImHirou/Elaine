@@ -148,6 +148,14 @@ i32 piercing_count(const ItemStack& weapon) {
     return std::max(0, static_cast<i32>(add(combat::kShotPierces, combat::kShotPiercesCount, weapon, 0.0f)));
 }
 
+i32 fishing_lure_ticks(const ItemStack& rod) {
+    // (A level is 255 at the most: five seconds each.)
+    return static_cast<i32>(std::max(0.0f, add(combat::kFishingTimes, combat::kFishingTimesCount, rod, 0.0f)) * 20.0f);
+}
+i32 fishing_luck(const ItemStack& rod) {
+    return std::max(0, static_cast<i32>(add(combat::kFishingLuck, combat::kFishingLuckCount, rod, 0.0f)));
+}
+
 i32 crossbow_charge_ticks(const ItemStack& crossbow) {
     // "Mth.floor(EnchantmentHelper.modifyCrossbowChargingTime(crossbow, user, 1.25f) * 20.0f)", of what is no less than nought
     const float seconds = std::max(0.0f, add(combat::kChargeTimes, combat::kChargeTimesCount, crossbow, 1.25f));
@@ -167,6 +175,32 @@ ChargingSounds crossbow_charging_sounds(const ItemStack& crossbow) {
         if (found) return {found->start, found->mid, found->end};
     }
     return {snd::kItemCrossbowLoadingStart, snd::kItemCrossbowLoadingMiddle, snd::kItemCrossbowLoadingEnd};
+}
+
+i32 trident_loyalty(const ItemStack& trident) {
+    // "(byte) Mth.clamp(Math.max(0, modifiedAcceleration.intValue()), 0, 127)"
+    return std::clamp(static_cast<i32>(add(combat::kTridentReturns, combat::kTridentReturnsCount, trident, 0.0f)), 0, 127);
+}
+
+float trident_spin_strength(const ItemStack& trident) {
+    return add(combat::kTridentSpins, combat::kTridentSpinsCount, trident, 0.0f);
+}
+
+u32 trident_sound(const ItemStack& trident) {
+    u32 found = proto::gen::sound::kItemTridentThrow;
+    if (LIKELY(!trident.enchanted())) return found;
+    for (u32 i = 0; i < combat::kTridentSoundsCount; ++i) {  // (as crossbow_charging_sounds: a row a level, the lowest first)
+        const combat::TridentSound& row = combat::kTridentSounds[i];
+        if (trident.enchantment_level(row.enchantment) >= row.level) found = row.sound;
+    }
+    return found;
+}
+
+bool shines(const ItemStack& stack) {
+    if (stack.empty()) return false;
+    const Patches::Found says = effective(stack, component::kEnchantmentGlintOverride);
+    if (says.state == Patches::State::kSet && !says.value.empty()) return says.value[0] != 0;
+    return stack.enchanted();
 }
 
 }  // namespace item

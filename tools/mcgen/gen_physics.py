@@ -57,8 +57,10 @@ PORTED_ENTITY_HOOKS = {
     ("entityInside", "WitherRoseBlock"): "kInsideWitherRose",    # what lives withers in it (Body::hurts: kInWitherRose)
     ("entityInside", "EyeblossomBlock"): None,         # a bee is poisoned in it - and no bee flies here: not done
     ("entityInside", "BigDripleafBlock"): "kInsideTold",   # what stands on the leaf tilts it (Game::entity_inside)
-    ("entityInside", "LilyPadBlock"): None,            # a boat breaks it - and there are no boats
+    ("entityInside", "LilyPadBlock"): "kInsideTold",   # a boat breaks it (Game::entity_inside)
     ("stepOn", "RedStoneOreBlock"): "kStepTold",       # it lights up (Body::stepped)
+    ("stepOn", "SculkSensorBlock"): "kStepTold",       # it hears it (Body::stepped)
+    ("stepOn", "SculkShriekerBlock"): "kStepTold",
     ("entityInside", "CropBlock"): None,               # a ravager breaks it - and no mob walks here: not done
     ("entityInside", "ButtonBlock"): "kInsideTold",    # an arrow presses a wooden one (ButtonBlock.checkPressed)
     ("entityInside", "BasePressurePlateBlock"): "kInsideTold",   # the block is told what is in it (Body::told)
@@ -90,8 +92,8 @@ FALL_ON = {"HayBlock": "kFallHay", "HoneyBlock": "kFallHoney", "SlimeBlock": "kF
            "FarmlandBlock": "kFallFarmland",    # (trampled first, by what is large enough: Game::trample - then Block's)
            "TurtleEggBlock": "kFallTurtleEgg"}  # (an egg may break under what is no zombie: Game::fall_on - then Block's)
 #   Block.stepOn: of what an entity's health or speed is concerned by
-STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor", "RedStoneOreBlock": "kStepTold", "TurtleEggBlock": "kStepTold"}
-STEP_ON_NOTHING = {"SculkSensorBlock", "SculkShriekerBlock"}   # (they light up, hear)
+STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor", "RedStoneOreBlock": "kStepTold", "TurtleEggBlock": "kStepTold",
+           "SculkSensorBlock": "kStepTold", "SculkShriekerBlock": "kStepTold"}
 #   BlockBehaviour.entityInside
 HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow",
                 "BubbleColumnBlock": "kInsideBubblesUp",
@@ -105,6 +107,7 @@ HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideB
 TOLD_INSIDE = {"NetherPortalBlock": "kInsideTold", "EndPortalBlock": "kInsideTold", "EndGatewayBlock": "kInsideTold"}
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
 CONSTANT_COLLISION_SHAPE = {"LecternBlock",           # (its foot and its post, whichever way it faces)
+                            "SculkShriekerBlock",     # (its lower half: "SHAPE_COLLISION")
                             "SoulSandBlock", "MudBlock", "GrindstoneBlock",  # (the shape of its state)
                             "HoneyBlock", "CrossCollisionBlock", "WallBlock",
                             "SkullBlock",              # (a piglin's head is wider: by its type, a field of the block)
@@ -152,8 +155,8 @@ MATERIAL_FLAGS = [
                               "(Entity.getBlockSpeedFactor)"),
     ("kHotFloor", 0x80, "MagmaBlock.stepOn: what lives and stands on it, not carefully, is burnt"),
     ("kAskedShape", 0x200, "ScaffoldingBlock.getCollisionShape: the shape the table has is what it is to who is above it"),
-    ("kStepTold", 0x100, "RedStoneOreBlock / TurtleEggBlock.stepOn: the block is told what walks on it, not carefully "
-                         "(Body::stepped)"),
+    ("kStepTold", 0x100, "RedStoneOreBlock / TurtleEggBlock / SculkSensorBlock / SculkShriekerBlock.stepOn: the block is told "
+                         "what stands on it (Body::stepped) - of who does so carefully too, which the first two do not mind"),
     ("kBounceTold", 0x400, "ShelfMushroomBlock.bounceOn: what lives and comes down on it is heard to bounce"),
     ("kMovingShape", 0x800, "MovingPistonBlock, ShulkerBoxBlock: its collision shape is its block entity's, which the "
                             "dimension knows while it is not the table's (Dimension::moving_shape)"),
@@ -165,7 +168,7 @@ INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInside
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock", "kMoverOrb",
-          "kMoverShot", "kMoverDragon", "kMoverCloud", "kMoverBoat", "kMoverMinecart"]
+          "kMoverShot", "kMoverDragon", "kMoverCloud", "kMoverItemSpawner", "kMoverBolt", "kMoverBoat", "kMoverMinecart"]
 # What flies and is moved here (phys::throwable_*, phys::arrow_*): the classes whose types are, and what each
 # class of their chains declares of MOVE_METHODS, as of the version the port was written against - each read in
 # the jar, and ported there. A chain that changes stops the generator. (The other projectiles - a fireball, a
@@ -174,9 +177,9 @@ MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorS
 #   getAirDrag: 0.99 of all of them
 #   AbstractArrow.isPushedByFluid: not while it is in the ground - and then it has no base tick to look at a fluid
 #   AbstractArrow.move, push: one in the ground falls when something else moves it, and is not pushed
-SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball",
+SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball", "LargeFireball",
                 "ThrownSplashPotion", "ThrownLingeringPotion", "ThrownExperienceBottle", "DragonFireball",
-                "FireworkRocketEntity", "ThrownTrident", "WindCharge", "BreezeWindCharge", "EyeOfEnder", "FishingHook"}
+                "FireworkRocketEntity", "ThrownTrident", "WindCharge", "BreezeWindCharge", "EyeOfEnder", "FishingHook", "LlamaSpit"}
 SHOT_DECLARES = {
     "AbstractArrow": {"getAirDrag", "getDefaultGravity", "isPushedByFluid", "move", "push"},
     "ThrowableProjectile": {"getAirDrag", "getDefaultGravity"},
@@ -190,6 +193,8 @@ SHOT_DECLARES = {
     # (Its ticks are their own as well: server/entities/wind_charges.cpp, fishing.cpp - which say what they make of these.)
     "AbstractWindCharge": {"makeBoundingBox", "push"},
     "FishingHook": {"getDefaultGravity"},
+    # (Its tick is its own: server/mobs/mob_llama.cpp, tick_spit - whose kSpit and kSpitDrag say what these answer.)
+    "LlamaSpit": {"getAirDrag", "getDefaultGravity"},
 }
 # The attributes a living entity's tick reads (LivingEntity.getAttributeValue in travel, move and what they
 # call): src/phys takes them as values, of the entity's own instances. The methods that read them are among
@@ -248,7 +253,8 @@ LIVING_DECLARES = {
 #   getFluidJumpThreshold: how deep "shallow" ends - 0.4, or nothing for what has its eyes lower; a breeze's eye height
 # Drowned.isPushedByFluid and travelInWater ask whether it swims, and it swims only when its brain wants it to:
 # LivingEntity's. jumpInLiquid (Mob, MagmaCube, Bee) is what a jump does in a fluid, and nothing jumps.
-# Strider walks on lava - canStandOnFluid, and a collision shape of lava that depends on who asks: OWN_MOVEMENT.
+# Strider walks on lava - canStandOnFluid, a collision shape of lava that depends on who asks, and no fall while it is in it:
+# LAVA_WALKERS.
 # Sniffer.jumpFromGround: a jump like any other, and a push ahead of one that hardly moves and is on its way somewhere -
 # of a sniffer's mind alone (phys::Steer::pushes_off, which server/mobs/mob_sniffer.cpp sets): no OWN_MOVEMENT.
 # Turtle: its MoveControl gives it a speed that is not its attribute's, in water and out of it - a turtle on a
@@ -272,19 +278,21 @@ WATER_SLOW_DOWN = {"PolarBear": 0.98, "SkeletonHorse": 0.96}
 SPLASHES = ["kSplashGeneric", "kSplashHostile", "kSplashAxolotl",     # entity.generic.splash, entity.hostile.splash, entity.axolotl.splash
             "kSplashPlayer"]                                          # entity.player.splash, entity.player.splash.high_speed
 SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl", "Player": "kSplashPlayer"}
-SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "EnderDragon": 5, "AbstractCubeMob": 5, "Shulker": 5, "ShulkerBullet": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7}
+SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "EnderDragon": 5, "AbstractCubeMob": 5, "SulfurCube": 6, "Shulker": 5, "ShulkerBullet": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7}
 SOUND_AS_ENTITY = {"Rabbit"}
 EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
 FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the fluid methods, and move as LivingEntity does)
 # Classes that move in a way of their own - by one of the methods above, or by writing their
 # velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop, the wither
 # falls slowly, a bat hangs, a vex passes through walls, a spider climbs what it runs into).
-# Their types are left where they are put, as before there was physics. (Who ports the WitherBoss or the Creaking: they answer a
-# portal themselves too - gen.CAN_USE_PORTAL.) The EnderDragon has a mover of its own, kMoverDragon: its aiStep is not LivingEntity's
-# at all (server/end/dragon.cpp, phys/dragon.hpp).
-OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Creaking", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
+# Their types are left where they are put, as before there was physics. (Who ports the WitherBoss: it answers a portal itself
+# too - gen.CAN_USE_PORTAL.) The EnderDragon has a mover of its own, kMoverDragon: its aiStep is not LivingEntity's at all
+# (server/end/dragon.cpp, phys/dragon.hpp).
+# (Creaking.isPushable and push, "only while canMove()": Game::creaking_frozen, which Game::push and push_entities ask - it is ported
+# with its mind, server/mobs/mob_creaking.cpp, and moves as LivingEntity does.)
+OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
                 "SulfurCube", "AbstractFish", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss",
-                "Strider", "Turtle", "Player"}
+                "Turtle", "Player"}
 # ...and the one that climbs what it runs into, which is ported with its mind (gen_mobs.PORTED_MOBS: Spider).
 # Spider.onClimbable answers by a flag of its own - "setClimbing(horizontalCollision)" at the end of its tick - where
 # LivingEntity's asks the block it is in; and its makeStuckInBlock lets a cobweb be. phys::Body::climbs is that
@@ -309,6 +317,14 @@ FALL_KEPT_FIRST = {"Blaze": 0.6}
 # how far it is open (Game::box_of) and its push does nothing (nobody pushes it). It stays where it is, as a mob whose
 # tag says NoAI does (phys::living_stay), and thinks.
 NEVER_MOVES = {"Shulker"}
+# ...and the one to whom lava is a floor, which is ported with its mind (gen_mobs.PORTED_MOBS: Strider): a source of lava with no
+# lava over it is half a block high to one that is above that (LiquidBlock.getCollisionShape asks "getLiquidCollisionShape()",
+# Block.column(16.0, 0.0, 8.0), and "canStandOnFluid(fluid)": fluid.is(FluidTags.LAVA) - world::Who::lava), where the cell it
+# stands in holds lava it travels as in the air (LivingEntity.shouldTravelInFluid), and in lava it does not fall
+# (Strider.checkFallDamage: "if (isInLava()) resetFallDistance(); else super.checkFallDamage(...)"). phys::Kind::lava_walker. What
+# keeps it up in lava that is deeper is the tail of its tick (Strider.floatStrider: server/mobs/mob_strider.cpp). Its walks on
+# lava and off it are compared tick by tick (mob_probe.py, the part `strider`).
+LAVA_WALKERS = {"Strider"}
 # ...and the one whose own way is a line at the head of its travel, which is ported with its mind (gen_mobs.PORTED_MOBS:
 # Camel). Camel.travel: "if (refuseToMove() && onGround()) { setDeltaMovement(getDeltaMovement().multiply(0.0, 1.0, 0.0));
 # input = input.multiply(0.0, 1.0, 0.0); } super.travel(input)" - one that sits, or is on its way down or up, goes
@@ -459,7 +475,7 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         if "stepOn" in gb["hooks"]:
             if gb["hooks"]["stepOn"] in STEP_ON:
                 f |= flag[STEP_ON[gb["hooks"]["stepOn"]]]
-            elif gb["hooks"]["stepOn"] not in STEP_ON_NOTHING:
+            else:
                 die(f"{name}: {gb['hooks']['stepOn']}.stepOn - read it, then gen_physics.STEP_ON")
         if "getFallDistanceReduction" in gb["hooks"]:
             die(f"{name}: {gb['hooks']['getFallDistanceReduction']}.getFallDistanceReduction computes: gen_physics takes the setting")
@@ -695,8 +711,12 @@ struct Shape {
             mover = "kMoverFallingBlock"
         elif chain[0] == "ExperienceOrb":
             mover = "kMoverOrb"             # (phys::kOrb, phys::orb_tick)
+        elif chain[0] == "LightningBolt":
+            mover = "kMoverBolt"            # (it is where it came down, for a second: server/lightning.cpp)
         elif chain[0] == "AreaEffectCloud":
             mover = "kMoverCloud"           # (it stays where it is, and has a tick: server/entities/clouds.cpp)
+        elif chain[0] == "OminousItemSpawner":
+            mover = "kMoverItemSpawner"     # (likewise: server/entities/item_spawners.cpp)
         elif "AbstractBoat" in chain:
             mover = "kMoverBoat"            # (Game::tick_boat: server/entities/boats.cpp)
         elif "AbstractMinecart" in chain:
@@ -725,7 +745,7 @@ struct Shape {
             for c in chain:
                 if declared.get(c, set()) & fluid_methods and c not in (
                         NOT_PUSHED_BY_FLUID | set(WATER_TRAVEL) | set(WATER_SLOW_DOWN) | EYE_HIGH_JUMP_THRESHOLD | FLUID_AS_LIVING |
-                        set(SPLASH) | set(SOUND_SOURCE) | SOUND_AS_ENTITY):
+                        set(SPLASH) | set(SOUND_SOURCE) | SOUND_AS_ENTITY | LAVA_WALKERS):
                     die(f"{name}: {c} declares {sorted(declared[c] & fluid_methods)}, and the port has no word for it")
         eye = t.get("eye_height")
         if not isinstance(eye, (int, float)) or not isinstance(t.get("fire_immune"), bool):
@@ -743,7 +763,8 @@ struct Shape {
         source = next((SOUND_SOURCE[c] for c in chain if c in SOUND_SOURCE), 6)
         rows[entity_ids[name.split(":", 1)[1]]] = (name, mover, bool(set(chain) & CLIENT_SIMULATED),
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
-                                                   control, splash, source, kept, climber, stays, bool(set(chain) & PUSHED_ANYHOW))
+                                                   control, splash, source, kept, climber, stays, bool(set(chain) & PUSHED_ANYHOW),
+                                                   bool(set(chain) & LAVA_WALKERS))
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("""
@@ -774,6 +795,7 @@ struct Shape {
     bool wall_climber;     // a Spider: it climbs what it ran into (its own onClimbable), and no cobweb holds it
     bool never_moves;      // a Shulker: it has no velocity (getDeltaMovement is nought), and is where it is put
     bool pushed_anyhow;    // an AbstractHorse: its isPushable asks neither whether it lives nor whether its chunk ticks
+    bool lava_walker;      // a Strider: lava is a floor to it (canStandOnFluid), and no fall
     // ---- what is heard of it
     unsigned char splash;        // kSplash*: Entity.getSwimSplashSound()
     unsigned char sound_source;  // Entity.getSoundSource(): a SoundSource, by ordinal
@@ -781,10 +803,10 @@ struct Shape {
 """)
     o.append(f"inline constexpr EntityPhysics kEntity[entity_type::kCount] = {{\n")
     for i in range(len(rows)):
-        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays, anyhow = rows[i]
+        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays, anyhow, on_lava = rows[i]
         o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
-                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {'true' if anyhow else 'false'}, {splash}, {source}}},  "
+                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {'true' if anyhow else 'false'}, {'true' if on_lava else 'false'}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     # PowderSnowBlock.canEntityWalkOnPowderSnow: the types of #powder_snow_walkable_mobs.
     with zipfile.ZipFile(jar_for(version, client=False)) as z:

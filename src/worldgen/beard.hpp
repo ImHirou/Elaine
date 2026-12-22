@@ -52,7 +52,22 @@ class Beard {
     // Beardifier.sampleVolume: all of `out`, v.size() floats.
     void volume(float* out, const Volume& v) const;
 
+    // The same of a chunk: every piece and joint adds something within a few blocks of itself, and a nought, which changes no
+    // sum, everywhere else. (A chunk of a village is in reach of dozens of them.)
+    struct Part {
+        Box reach;  // where it can add anything
+        u32 index;
+        bool junction;
+    };
+    // Those that reach into a box, in the order their numbers are added up in.
+    void parts(const Box& box, std::vector<Part>& out) const;
+    // What they add to each block of the chunk's columns from y0 up, `size_y` of them: to sums[y << 8 | z << 4 | x], which
+    // is aligned as a vector is, and nothing before. (x0, z0): the chunk's corner.
+    void add_parts(const std::vector<Part>& parts, i32 x0, i32 y0, i32 z0, i32 size_y, float* sums) const;
+
   private:
+    static float rigid_part(const Rigid& rigid, i32 dx, i32 y, i32 dz);
+    static float junction_part(const Junction& junction, i32 x, i32 y, i32 z);
     float unchecked(i32 x, i32 y, i32 z) const;
     void reach(const Box& box);
 

@@ -1,28 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The camel (net.minecraft.world.entity.animal.camel.Camel, CamelAi, 26.3), and what it is for being a horse
-// (net.minecraft.world.entity.animal.equine.AbstractHorse). Its brain's rows are generated (gen_brains.BRAINS); what is
+// The camel (net.minecraft.world.entity.animal.camel.Camel, CamelAi, 26.3), but for what it is for being a horse: that is
+// mob_horse.cpp's (AbstractHorse: it mends, grazes, may be a parent). Its brain's rows are generated (gen_brains.BRAINS); what is
 // its classes' own is here, each function named for the method it follows:
 //   Camel.sitDown, standUp, standUpInstantly, getPoseTime, isInPoseTransition, refuseToMove   lying down and getting up
 //   Camel.getDefaultDimensions, canCamelChangePose                          the body of a pose, and whether it fits
 //   Camel.CamelMoveControl, CamelBodyRotationControl, tick's tail           what a pose does to its controls
 //   CamelAi.CamelPanic, CamelAi.RandomSitting, CamelAi.updateActivity       its brain
-//   Camel.mobInteract, handleEating; AbstractHorse.fedFood, canParent       a hand, its food, who may be a parent
-//   AbstractHorse.aiStep, isImmobile, causeFallDamage                       it mends, grazes, and is heard to land
+//   Camel.mobInteract, handleEating; AbstractHorse.fedFood, doPlayerRide   a hand, its food, its rider
+//   AbstractHorse.causeFallDamage                                           a horse of any kind is heard to land
 //   finalizeSpawn and the tag of both
 //
 // A camel husk (CamelHusk extends Camel) has no mind here: what is of the body - its pose's size, that it holds still,
-// that a blow and water have it stand, its fall, its tag - is asked by type (entity::is_camel) and is both's.
+// that a blow and water have it stand, its fall, its tag -, a hand, its rider and its dash (mounts.cpp) are asked by type
+// (entity::is_camel) and are both's.
 //
 // What is NOT here:
-//   * riding, and all that is for a rider: the saddle, the seats, the dash and its cooldown (DASH is never set), the
-//     inventory's screen - a hand is answered as vanilla answers it, and nobody gets on;
 //   * leashes (RandomSitting, the move control and onElasticLeashPull ask for one);
 //   * AbstractHorse.followMommy: of a young one whose tag says Bred - nothing else does - it makes a path to its mother,
 //     and nobody follows it; the owner, whom a camel's class never asks for;
-//   * a camel husk's own: its food, the sounds it gets up and lies down with (camel_stand_up and camel_sit_down play a
-//     camel's), that a hand has it stay (setPersistenceRequired), whom it carries; and of a horse's step all of it - without
-//     a mind it neither mends nor grazes (horse_step keeps its count behind one);
-//   * the game events of all of it (nothing listens), and what is a client's: the tail, the mouth, the animations.
+//   * a camel husk's mind, and of a horse's step all of it - without a mind it neither mends nor grazes (horse_step keeps its
+//     count behind one) -, and who comes with it (Husk.finalizeSpawn);
+//   * what is a client's: the tail, the mouth, the animations.
 #include "server/mobs/behaviors.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -39,7 +37,9 @@ namespace pose = proto::gen::pose;
 namespace {
 
 constexpr i64 kSitdownTicks = 40, kStandupTicks = 52;  // SITDOWN_DURATION_TICKS, STANDUP_DURATION_TICKS
-constexpr i32 kGrazingTicks = 50;
+
+// CamelHusk extends Camel: what it sounds like, and what it eats, is another's.
+constexpr bool husk(u32 type) { return type == entity_type::kCamelHusk; }
 
 // Camel.getDefaultDimensions, of a camel that lies or stands. ADULT_SITTING_DIMENSIONS: "EntityDimensions.scalable(
 // EntityTypes.CAMEL.getWidth(), EntityTypes.CAMEL.getHeight() - 1.43f).withEyeHeight(0.845f)"; BABY_SITTING_DIMENSIONS:
@@ -96,16 +96,18 @@ void Game::set_camel_pose(u32 row, u32 now) {
 // Camel.sitDown
 void Game::camel_sit_down(u32 row) {
     if (ents_.last_pose_tick(row) < 0) return;
-    make_sound(row, gen::sound::kEntityCamelSit);
+    make_sound(row, husk(ents_.type[row]) ? gen::sound::kEntityCamelHuskSit : gen::sound::kEntityCamelSit);
     set_camel_pose(row, pose::kSitting);
+    game_event_of(events::kEntityAction, row);
     ents_.set_last_pose_tick(row, -static_cast<i64>(time_));
 }
 
 // Camel.standUp
 void Game::camel_stand_up(u32 row) {
     if (ents_.last_pose_tick(row) >= 0) return;
-    make_sound(row, gen::sound::kEntityCamelStand);
+    make_sound(row, husk(ents_.type[row]) ? gen::sound::kEntityCamelHuskStand : gen::sound::kEntityCamelStand);
     set_camel_pose(row, pose::kStanding);
+    game_event_of(events::kEntityAction, row);
     ents_.set_last_pose_tick(row, static_cast<i64>(time_));
 }
 
@@ -113,6 +115,7 @@ void Game::camel_stand_up(u32 row) {
 // (resetLastPoseChangeTickToFullStand: "Math.max(0L, currentTime - 52L - 1L)") - whether it lay or not, and unheard.
 void Game::camel_stand_up_instantly(u32 row) {
     set_camel_pose(row, pose::kStanding);
+    game_event_of(events::kEntityAction, row);
     ents_.set_last_pose_tick(row, std::max<i64>(0, static_cast<i64>(time_) - kStandupTicks - 1));
 }
 
@@ -205,69 +208,65 @@ void Behaviors::random_sitting_start(T& t, const Row&, void*) {
 
 // ---------------------------------------------------------------------------- a hand
 
-// Camel.mobInteract. Who sneaks would see a grown one's inventory (openCustomInventoryScreen: left out, the answer is
-// not); its food is fedFood; anybody else would get on a grown one (doPlayerRide: which has it graze no more - and,
-// here, that is all); a young one takes nothing, but where either hand has a golden dandelion - kPass: AgeableMob's.
-Game::Used Game::camel_interact(u32 pi, u32 row, u32 hand, bool food) {
-    const bool baby = age_of(row) < 0;
-    if (players_[pi].shift && !baby) return Used::kSuccess;  // isSecondaryUseActive
+// Camel.mobInteract, of a camel and a camel husk. Who sneaks sees a grown one's inventory (openCustomInventoryScreen); then
+// "itemStack.interactLivingEntity(player, this, hand)" - a saddle is put on -; its food is fedFood; anybody else gets on a grown
+// one, while there are less than two on it; and a young one takes nothing, but where either hand has a golden dandelion - kPass:
+// AgeableMob's.
+Game::Used Game::camel_interact(u32 pi, u32 row, u32 hand) {
+    const entity::Cold* c = ents_.cold(row);
+    const bool baby = c && is_small(row, *c);  // isBaby
+    if (players_[pi].shift && !baby) {         // isSecondaryUseActive
+        open_horse_inventory(pi, row);
+        return Used::kSuccess;
+    }
+    const u32 slot = ents_.slot[row];
+    if (const Used used = equip_on_target(pi, row, hand); used != Used::kPass) return used;
+    if ((row = ents_.by_slot(slot)) == entity::kNone) return Used::kPass;
+    const ItemStack& held = equipment(pi, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand);
+    const bool is_husk = husk(ents_.type[row]);
+    // isFood: #camel_food, #camel_husk_food
+    const bool food = !held.empty() && (is_husk ? listed(mobs::kCamelHuskFood, held.item())
+                                                : is_food(mobs::kMobs[mobs::kMobOf[entity_type::kCamel]], held.item()));
     if (food) {
         // handleEating: it mends by two points, falls in love if it may, grows by ten seconds if it is young - each on its
         // own - and is heard to eat if any of the three was to be had.
         const bool heals = health(row) < max_health(row);
         if (heals) heal(row, 2.0f);
-        const bool loves = age_of(row) == 0 && love_time(row) <= 0;  // "isTamed() && getAge() == 0 && canFallInLove()"
+        // "isTamed() && getAge() == 0 && canFallInLove()" - CamelHusk's: "return false"
+        const bool loves = !is_husk && age_of(row) == 0 && love_time(row) <= 0;
         if (loves) set_in_love(row, pi);
         const bool grows = can_age_up(row);
         if (grows) age_up(row, 10, false);
         if (!heals && !loves && !grows) return Used::kPass;
         const float pitch = 1.0f + (random_float() - random_float()) * 0.2f;
-        mob_play_sound(row, gen::sound::kEntityCamelEat, 1.0f, pitch);
+        mob_play_sound(row, is_husk ? gen::sound::kEntityCamelHuskEat : gen::sound::kEntityCamelEat, 1.0f, pitch);
+        game_event_of(events::kEat, row);
         consume(pi, hand);  // AbstractHorse.fedFood
         return Used::kSuccessServer;
     }
-    if (!baby) {
+    if (!baby && passenger_count(row) < 2) {
+        // AbstractHorse.doPlayerRide: "setEating(false); clearStanding(); player.setYRot(getYRot()); player.setXRot(getXRot());
+        // player.startRiding(this)"
         ents_.set_horse_flag(row, entity::horse::kEating, false);
-        ents_.set_horse_flag(row, entity::horse::kStanding, false);  // clearStanding
+        clear_standing(row);
+        ents_.yaw[pi] = ents_.yaw[row], ents_.pitch[pi] = ents_.pitch[row];
+        start_riding(pi, row);
         return Used::kConsume;
     }
-    for (const u32 of : {item::equip::kMainhand, item::equip::kOffhand})  // "player.isHolding(Items.GOLDEN_DANDELION)"
-        if (const ItemStack& held = equipment(pi, of); !held.empty() && held.item() == it::kGoldenDandelion) return Used::kPass;
+    if (baby)
+        for (const u32 of : {item::equip::kMainhand, item::equip::kOffhand})  // "player.isHolding(Items.GOLDEN_DANDELION)"
+            if (const ItemStack& in = equipment(pi, of); !in.empty() && in.item() == it::kGoldenDandelion) return Used::kPass;
     return Used::kFail;
 }
 
-// AbstractHorse.canParent, but for "isInLove()", which canMate asks of both: nobody's mount and no passenger (there are
-// none), tamed - a camel is, whatever its flag says (Camel.isTamed: "return true") -, grown, and in full health.
-bool Game::can_parent(u32 row) const {
-    if (!entity::is_camel(ents_.type[row]) && !ents_.horse_flag(row, entity::horse::kTame)) return false;
-    return age_of(row) >= 0 && !(health(row) < max_health(row));
-}
-
-// ---------------------------------------------------------------------------- a horse's step, and its fall
-
-// AbstractHorse.aiStep, behind Animal's: it mends by a point on a draw in nine hundred, and begins to graze on one in
-// three hundred where it stands on grass - for fifty ticks, in which it wants nothing (horse_immobile).
-void Game::horse_step(u32 row, ai::Mind& m) {
-    if (dead_or_dying(row)) return;
-    if (UNLIKELY(random_int(900) == 0)) heal(row, 1.0f);
-    if (!ents_.horse_flag(row, entity::horse::kEating)) {
-        if (LIKELY(random_int(300) != 0)) return;
-        const world::BlockState below =
-            world_.block(floor_int(ents_.x[row]), floor_int(ents_.y[row]) - 1, floor_int(ents_.z[row]));
-        if (world::block_of(below) != world::block_of(gen::block::kGrassBlock)) return;
-        ents_.set_horse_flag(row, entity::horse::kEating, true);
-    }
-    HorseOwn& h = own<HorseOwn>(m, mobs::kClassAbstractHorse);
-    if (++h.eating_counter <= kGrazingTicks) return;
-    h.eating_counter = 0;
-    ents_.set_horse_flag(row, entity::horse::kEating, false);
-}
+// ---------------------------------------------------------------------------- its fall - and that of every horse
 
 // AbstractHorse.causeFallDamage: it is heard to land from over a block, whatever that does to it, and - behind the hurt -
 // so is the block. LivingEntity's own two thuds are not.
 void Game::horse_fell(u32 row, double distance, float modifier, u32 type) {
     const entity::Cold* cold = ents_.cold(row);
-    if (distance > 1.0) {
+    const bool llama = entity::is_llama(ents_.type[row]);  // Llama.causeFallDamage: it is not, and a fall of six blocks hurts it
+    if (distance > 1.0 && !llama) {
         const bool baby = cold && is_small(row, *cold);
         mob_play_sound(row, baby ? gen::sound::kEntityBabyHorseLand : gen::sound::kEntityHorseLand, 0.4f, 1.0f);
     }
@@ -275,11 +274,13 @@ void Game::horse_fell(u32 row, double distance, float modifier, u32 type) {
     const i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
                                            ents_.attrs.value(slot, attr::kFallDamageMultiplier));
     if (damage <= 0) return;
-    const entity::Handle self = ents_.handle(row);
-    hurt(row, entity::damage_of(type), static_cast<float>(damage));
-    if ((row = ents_.resolve(self)) == kNone) return;
-    fall_to_passengers(row, distance, modifier, type);  // (behind its own hurt, and of a fall that hurts it alone)
-    if ((row = ents_.resolve(self)) == kNone) return;
+    if (!llama || distance >= 6.0) {
+        const entity::Handle self = ents_.handle(row);
+        hurt(row, entity::damage_of(type), static_cast<float>(damage));
+        if ((row = ents_.resolve(self)) == kNone) return;
+        fall_to_passengers(row, distance, modifier, type);  // (behind its own hurt, and of a fall that hurts it alone)
+        if ((row = ents_.resolve(self)) == kNone) return;
+    }
     cold = ents_.cold(row);
     if (!(cold && (cold->bits & entity::cold::kSilent))) play_block_fall_sound(row, kNone);
 }

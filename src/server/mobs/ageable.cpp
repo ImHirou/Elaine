@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What is not grown up: AgeableMob's age, for the kinds that can be a baby here - whatever thinks and has young
-// (gen::mobs: a `baby` size), a turtle and a happy ghast, which hatch (server/blocks/eggs.cpp), and a
-// villager, which a village has children of. Ports of (26.3):
+// (gen::mobs: a `baby` size), a turtle and a happy ghast, which hatch (server/blocks/eggs.cpp), a
+// villager, which a village has children of, and an axolotl and a sulfur cube, which a bucket may hold young. Ports of (26.3):
 //   AgeableMob (setAge, ageUp, aiStep's count towards nought, isBaby, getSpeedUpSecondsWhenFeeding), the
 //   BABY_DIMENSIONS of each class, Entity.fudgePositionAfterSizeChange, refreshDimensions,
 //   CollisionGetter.findFreePosition, ThrownEgg.onHit (the chicks)
@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "entity/bucketed.hpp"
 #include "item/codec.hpp"
 #include "server/mobs/goals.hpp"
 
@@ -47,7 +48,14 @@ constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 bool Game::can_be_baby(u32 type) {
     if (!entity_type::kInfo[type].ageable) return false;
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob) return mobs::kMobs[mob].baby[0] != 0.0f;
-    return type == entity_type::kTurtle || type == entity_type::kHappyGhast || type == entity_type::kVillager;
+    return type == entity_type::kTurtle || type == entity_type::kHappyGhast || type == entity_type::kVillager ||
+           type == entity_type::kAxolotl || type == entity_type::kSulfurCube;
+}
+
+// Whether its age is counted up while it is young (AgeableMob.canAgeUp, but for its age and what locks it): of a skeleton horse
+// and a zombie horse "return false".
+bool Game::grows_up(u32 type) {
+    return can_be_baby(type) && type != entity_type::kSkeletonHorse && type != entity_type::kZombieHorse;
 }
 
 // Entity.getDimensions of anything: a player's are its pose's, a young one's its class's.
@@ -88,7 +96,9 @@ PoseSize Game::size_by_age(u32 row) const {
         return {info.width * scale, (info.height - 0.4f) * scale, 0.81f * scale};
     }
     if (c && is_small(row, *c)) return young_size(ents_.type[row]);
-    return {info.width, info.height, info.eye_height};
+    // (Of a salmon and of a pufferfish by what it is: "getDefaultDimensions(pose).scale(...)".)
+    const float scale = UNLIKELY(sized_by_figure(ents_.type[row])) ? entity::body_scale(ents_.type[row], figure(row)) : 1.0f;
+    return {info.width * scale, info.height * scale, info.eye_height * scale};
 }
 
 // ...and as large as a young one of a type is.
@@ -105,6 +115,10 @@ PoseSize Game::young_size(u32 type) {
     if (type == entity_type::kZombieVillager) return {0.49f, 0.98f, 0.67f};
     // Drowned.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.775f)".
     if (type == entity_type::kDrowned) return {0.49f, 0.98f, 0.775f};
+    // Axolotl.BABY_DIMENSIONS: "EntityDimensions.scalable(0.375f, 0.21f).withEyeHeight(0.09375f)".
+    if (type == entity_type::kAxolotl) return {0.375f, 0.21f, 0.09375f};
+    // (A sulfur cube's is by its size alone, and a young one is of size one - as every cube is here: gen_attributes.py.)
+    if (type == entity_type::kSulfurCube) return {info.width, info.height, info.eye_height};
     // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; anything else's are LivingEntity's: getAgeScale, a half.
     const float scale = type == entity_type::kTurtle ? 0.3f : 0.5f;
     return {info.width * scale, info.height * scale, info.eye_height * scale};
@@ -118,7 +132,8 @@ PoseSize Game::size_to_be(u32 type, const entity::Cold& cold) {
     const bool young = (cold.age < 0 && info.ageable) || (cold.monster & entity::cold::kBabyZombie);
     if (entity::is_camel(type)) return camel_size_in(cold.last_pose_tick < 0, young);
     if (young) return young_size(type);
-    return {info.width, info.height, info.eye_height};
+    const float scale = entity::body_scale(type, java_add(cold.figure, entity::bucketed_of(type).standard));
+    return {info.width * scale, info.height * scale, info.eye_height * scale};
 }
 
 // AgeableMob.getAge: what a tag said, or - of one that is growing up, or is counting down from having been bred -
@@ -148,7 +163,7 @@ void Game::set_age(u32 row, i32 age, bool loaded) {
     c.age = age;
     c.grows_at = entity::kNotGrowing;
     const u64 first = next_pass();
-    if (age < 0 && !(c.bits & entity::cold::kAgeLocked) && can_be_baby(ents_.type[row])) {
+    if (age < 0 && !(c.bits & entity::cold::kAgeLocked) && grows_up(ents_.type[row])) {
         c.grows_at = c.grows_entered = first + static_cast<u64>(-static_cast<i64>(age)) - 1;
         growing_.push_back({c.grows_at, ents_.handle(row)});
         std::push_heap(growing_.begin(), growing_.end(), [](const GrowingUp& a, const GrowingUp& b) { return a.at > b.at; });

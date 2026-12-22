@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a weapon that shoots holds, and what its enchantments make of a shot: the projectiles a crossbow is loaded with
 // (CHARGED_PROJECTILES), what is nobody's to pick up again (INTANGIBLE_PROJECTILE), and the values of EnchantmentHelper
-// that a bow and a crossbow ask for (tools/mcgen/gen_combat.py: ShotAdd, ChargeSounds). Pure: who shoots is the game's
-// (server/items/ranged_weapons.cpp).
+// that a bow, a crossbow and a trident ask for (tools/mcgen/gen_combat.py: ShotAdd, ChargeSounds, TridentSound). Pure: who
+// shoots is the game's (server/items/ranged_weapons.cpp, server/entities/tridents.cpp).
 #pragma once
 
 #include <span>
@@ -48,6 +48,11 @@ i32 projectile_count(const ItemStack& weapon, i32 count);
 float projectile_spread(const ItemStack& weapon, float angle);
 // EnchantmentHelper.getPiercingCount(weapon, ammo) - PROJECTILE_PIERCING: how many more an arrow hits behind the first.
 i32 piercing_count(const ItemStack& weapon);
+// FishingRodItem.use: what a hook that is cast with this rod knows of it - "(int)
+// (EnchantmentHelper.getFishingTimeReduction(level, rod, player) * 20.0f)", FISHING_TIME_REDUCTION (lure): how many ticks sooner
+// something comes; and getFishingLuckBonus, FISHING_LUCK_BONUS (luck of the sea).
+i32 fishing_lure_ticks(const ItemStack& rod);
+i32 fishing_luck(const ItemStack& rod);
 // CrossbowItem.getChargeDuration - CROSSBOW_CHARGE_TIME (quick charge): the ticks a crossbow takes to load. May be none.
 i32 crossbow_charge_ticks(const ItemStack& crossbow);
 // CrossbowItem.getChargingSounds - CROSSBOW_CHARGING_SOUNDS: sound events, combat::kNoSound for none.
@@ -55,6 +60,18 @@ struct ChargingSounds {
     u32 start, mid, end;
 };
 ChargingSounds crossbow_charging_sounds(const ItemStack& crossbow);
+
+// ThrownTrident.getLoyaltyFromItem - TRIDENT_RETURN_ACCELERATION (loyalty): how hard a trident that was thrown is drawn back to
+// whoever threw it, 0 (it is not) to 127.
+i32 trident_loyalty(const ItemStack& trident);
+// EnchantmentHelper.getTridentSpinAttackStrength - TRIDENT_SPIN_ATTACK_STRENGTH (riptide): how hard it takes its holder along;
+// nought, and it is one that is thrown.
+float trident_spin_strength(const ItemStack& trident);
+// EnchantmentHelper.pickHighestLevel(trident, TRIDENT_SOUND).orElse(SoundEvents.TRIDENT_THROW): what is heard of it as it is let
+// go of.
+u32 trident_sound(const ItemStack& trident);
+// ItemStack.hasFoil: it shines - as its ENCHANTMENT_GLINT_OVERRIDE says, else where it is enchanted (Item.isFoil).
+bool shines(const ItemStack& stack);
 
 // Whether the crossbow is loaded with one of `item` (ChargedProjectiles.contains): how hard it shoots goes by a rocket in it.
 bool charged_with(const ItemStack& crossbow, u32 item);

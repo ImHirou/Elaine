@@ -1294,6 +1294,9 @@ TEST(Packets, ContainerAndExplosionLayoutsAreWhatVanillaSent) {
               "01020a0800097472616e736c617465000f636f6e7461696e65722e636865737400");  // generic_9x3
     EXPECT_EQ(body_hex(cb::OpenScreen{4, 14, furnace}), "040e0a0800097472616e736c6174650011636f6e7461696e65722e6675726e61636500");
     EXPECT_EQ(body_hex(cb::ContainerSetData{4, 3, 200}), "04000300c8");  // the furnace's cooking total
+    // mount_screen_open (from the jar, sent by no probe yet): two VarInts, and whose screen it is as four bytes.
+    EXPECT_EQ(body_hex(cb::MountScreenOpen{5, 0, 300}), "05000000012c");
+    EXPECT_EQ(body_hex(cb::MountScreenOpen{100, 5, 70000}), "640500011170");
     EXPECT_EQ(body_hex(cb::ContainerSetData{4, 0, 0}), "0400000000");
     EXPECT_EQ(body_hex(cb::ContainerClose{2}), "02");
     // A chest's lid at (4, -60, -13): event 1, one opener; block 245 is minecraft:chest.
@@ -1650,6 +1653,43 @@ TEST(Packets, AttackInteractAnimateAndParticlesLayouts) {
     }
 }
 
+// VibrationParticleOption, behind its particle's id: a PositionSource - its type in minecraft:position_source_type, 0 for
+// `block`, and a block's place - and the ticks it takes. ClientboundDebugEventPacket: a subscription's id and its value, of
+// game_events a DebugGameEventInfo: the event's id, and three doubles.
+TEST(Packets, VibrationParticleAndDebugEventLayouts) {
+    const cb::LevelParticles::Vibration way{-3, 70, 12, 300};
+    cb::LevelParticles pkt{58, false, false, 0.5, -59.25, 8.5, 0, 0, 0, 0, 0, 0, 1, 0};
+    pkt.vibration = &way;
+    u8 buf[96];
+    usize len = static_cast<usize>(pkt.encode(buf) - buf);
+    EXPECT_LE(len, pkt.bound());
+    Reader r(buf, len);
+    EXPECT_EQ(r.varint(), 58u);
+    EXPECT_EQ(r.varint(), 0u);  // PositionSourceType.BLOCK
+    EXPECT_EQ(r.be64(), (static_cast<u64>(-3 & 0x3FFFFFF) << 38) | (12ull << 12) | 70ull);
+    EXPECT_EQ(r.varint(), 300u);
+    EXPECT_FALSE(r.boolean());
+    EXPECT_FALSE(r.boolean());
+    EXPECT_EQ(r.f64(), 0.5);
+    EXPECT_EQ(r.f64(), -59.25);
+    EXPECT_EQ(r.f64(), 8.5);
+    for (int i = 0; i < 6; ++i) EXPECT_EQ(r.f32(), 0.0f);
+    EXPECT_EQ(r.varint(), 1u);
+    EXPECT_EQ(r.varint(), 0u);
+    EXPECT_TRUE(r.done());
+
+    const cb::DebugGameEvent said{15, 200, -1.5, 64.25, 3.0};
+    len = static_cast<usize>(said.encode(buf) - buf);
+    EXPECT_LE(len, said.bound());
+    Reader d(buf, len);
+    EXPECT_EQ(d.varint(), 15u);
+    EXPECT_EQ(d.varint(), 200u);
+    EXPECT_EQ(d.f64(), -1.5);
+    EXPECT_EQ(d.f64(), 64.25);
+    EXPECT_EQ(d.f64(), 3.0);
+    EXPECT_TRUE(d.done());
+}
+
 // ItemParticleOption (ItemStackTemplate.STREAM_CODEC: the item's id, the count, a DataComponentPatch - how many
 // components are added, how many removed) stands behind its particle's id, before the two booleans
 // (ParticleTypes.STREAM_CODEC: the type, then the type's own).
@@ -1704,6 +1744,34 @@ TEST(Packets, ParticlesOfABlockLayout) {
         EXPECT_EQ(r.varint(), 0u);
         EXPECT_TRUE(r.done());
     }
+}
+
+// TrailParticleOption.STREAM_CODEC, in the same place: "Vec3.STREAM_CODEC" - three doubles, where it flies to -,
+// "ByteBufCodecs.INT"
+// - its colour - and "ByteBufCodecs.VAR_INT": the ticks it takes.
+TEST(Packets, ParticlesOfATrailLayout) {
+    const cb::LevelParticles::Trail trail{-3.25, -57.5, 1.0e7, 16545810, 300};
+    cb::LevelParticles pkt{77, true, true, 0.5, -59.3, 8.5, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1};
+    pkt.trail = &trail;
+    u8 buf[160];
+    const usize len = static_cast<usize>(pkt.encode(buf) - buf);
+    EXPECT_LE(len, pkt.bound());
+    Reader r(buf, len);
+    EXPECT_EQ(r.varint(), 77u);
+    EXPECT_EQ(r.f64(), -3.25);
+    EXPECT_EQ(r.f64(), -57.5);
+    EXPECT_EQ(r.f64(), 1.0e7);
+    EXPECT_EQ(r.be32(), 16545810u);
+    EXPECT_EQ(r.varint(), 300u);
+    EXPECT_TRUE(r.boolean());  // overrideLimiter
+    EXPECT_TRUE(r.boolean());  // alwaysShow
+    EXPECT_EQ(r.f64(), 0.5);
+    EXPECT_EQ(r.f64(), -59.3);
+    EXPECT_EQ(r.f64(), 8.5);
+    for (int i = 0; i < 6; ++i) EXPECT_EQ(r.f32(), 0.0f);
+    EXPECT_EQ(r.varint(), 1u);
+    EXPECT_EQ(r.varint(), 0u);
+    EXPECT_TRUE(r.done());
 }
 
 TEST(Packets, ChunkBatchReceivedLayout) {

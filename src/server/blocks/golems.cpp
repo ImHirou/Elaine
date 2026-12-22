@@ -186,6 +186,7 @@ bool Game::dispense_head(BlockPos at, u32 item, u32 facing) {
             !find(kCopperGolemBase, at, state_at, m))
             return false;
         set_block(at, static_cast<BlockState>(gen::block::kCarvedPumpkin));
+        game_event(events::kBlockPlace, at);
         return true;
     }
     // WitherSkullBlock.canSpawnMob: not in the two lowest layers, where the whole one asks for the lowest alone.
@@ -195,6 +196,7 @@ bool Game::dispense_head(BlockPos at, u32 item, u32 facing) {
     static constexpr u8 kSegment[6] = {0, 0, 8, 0, 4, 12};
     set_block(at,
               static_cast<BlockState>(gen::block::kWitherSkeletonSkull + kSegment[facing] * gen::props::skull::kRotationStride));
+    game_event(events::kBlockPlace, at);
     try_spawn_wither(at);
     return true;
 }

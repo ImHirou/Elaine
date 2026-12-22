@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/feature.hpp"
 
+#include <immintrin.h>
+
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 #include "phys/mth.hpp"
@@ -175,78 +178,74 @@ bool test(const ft::Rule& rule, u32 state, i32 y) {
     return false;
 }
 
-void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, const Top* top, std::vector<Pos>& out) {
+// The modifiers that make one place of a place, or none: `at` is where it is moved to.
+Decorator::Carried Decorator::carry(const ft::Modifier& m, FeatureRandom& random, Pos& at, const Top* top) {
     Region& region = region_;
+    const auto on = [](bool yes) { return yes ? Carried::kOn : Carried::kGone; };
     switch (m.op) {
-        case ft::ModifierOp::kCount: {
-            const i32 count = sample(ft::kInts[m.a], random);
-            for (i32 i = 0; i < count; ++i) out.push_back(at);
-            return;
-        }
         case ft::ModifierOp::kInSquare: {
             const i32 x = random.next_int(16) + at.x;
             const i32 z = random.next_int(16) + at.z;
-            out.push_back({x, at.y, z});
-            return;
+            at = {x, at.y, z};
+            return Carried::kOn;
         }
-        case ft::ModifierOp::kHeightRange:
-            out.push_back({at.x, sample(ft::kHeights[m.a], random, region.world().preset()), at.z});
-            return;
-        case ft::ModifierOp::kHeightmap: {
-            const i32 height = region.height(static_cast<u32>(m.a), at.x, at.z);
-            if (height > region.min_y()) out.push_back({at.x, height, at.z});
-            return;
-        }
+        case ft::ModifierOp::kHeightRange: at.y = sample(ft::kHeights[m.a], random, region.world().preset()); return Carried::kOn;
+        case ft::ModifierOp::kHeightmap:
+            at.y = region.height(static_cast<u32>(m.a), at.x, at.z);
+            return on(at.y > region.min_y());
         case ft::ModifierOp::kBiome: {
             DCHECK(top != nullptr);  // (vanilla throws: gen_features.py stops at a feature within a feature that asks)
-            if (!top) return;
+            if (!top) return Carried::kGone;
             const u32 biome = region.biome(at.x, at.y, at.z);
-            if (ft::kBiomeFeatures[biome][top->step][top->index >> 6] >> (top->index & 63) & 1) out.push_back(at);
-            return;
+            return on(ft::kBiomeFeatures[biome][top->step][top->index >> 6] >> (top->index & 63) & 1);
         }
-        case ft::ModifierOp::kRarityFilter:
-            if (random.next_float() < 1.0f / static_cast<float>(m.a)) out.push_back(at);
-            return;
-        case ft::ModifierOp::kRandomChance:
-            if (random.next_float() < m.f) out.push_back(at);
-            return;
-        case ft::ModifierOp::kBlockPredicateFilter:
-            if (test(region, ft::kPredicates[m.a], at)) out.push_back(at);
-            return;
+        case ft::ModifierOp::kRarityFilter: return on(random.next_float() < 1.0f / static_cast<float>(m.a));
+        case ft::ModifierOp::kRandomChance: return on(random.next_float() < m.f);
+        case ft::ModifierOp::kBlockPredicateFilter: return on(test(region, ft::kPredicates[m.a], at));
         case ft::ModifierOp::kOffset: {
             const i32 x = sample(ft::kInts[m.a], random);
             const i32 y = sample(ft::kInts[m.b], random);
             const i32 z = sample(ft::kInts[m.c], random);
-            out.push_back({at.x + x, at.y + y, at.z + z});
-            return;
+            at = {at.x + x, at.y + y, at.z + z};
+            return Carried::kOn;
         }
         case ft::ModifierOp::kEnvironmentScan: {
             const ft::Predicate& target = ft::kPredicates[m.a];
             const ft::Predicate& allowed = ft::kPredicates[m.b];
-            Pos pos = at;
-            if (!test(region, allowed, pos)) return;
+            if (!test(region, allowed, at)) return Carried::kGone;
             for (u32 i = 0; i < m.d; ++i) {
-                if (test(region, target, pos)) {
-                    out.push_back(pos);
-                    return;
-                }
-                pos.y += m.flags & 1 ? 1 : -1;
-                if (region.outside_height(pos.y)) return;
-                if (!test(region, allowed, pos)) break;
+                if (test(region, target, at)) return Carried::kOn;
+                at.y += m.flags & 1 ? 1 : -1;
+                if (region.outside_height(at.y)) return Carried::kGone;
+                if (!test(region, allowed, at)) break;
             }
-            if (test(region, target, pos)) out.push_back(pos);
-            return;
+            return on(test(region, target, at));
         }
         case ft::ModifierOp::kSurfaceWaterDepthFilter: {
             const i32 floor = region.height(hm::kOceanFloor, at.x, at.z);
             const i32 surface = region.height(hm::kWorldSurface, at.x, at.z);
-            if (surface - floor <= m.a) out.push_back(at);
-            return;
+            return on(surface - floor <= m.a);
         }
         case ft::ModifierOp::kSurfaceRelativeThresholdFilter: {
             // (Where no bound is written it is an int's own, and the sum wraps as Java's does.)
             const i32 surface = region.height(static_cast<u32>(m.a), at.x, at.z);
-            if (java_add(surface, m.b) <= at.y && at.y <= java_add(surface, m.c)) out.push_back(at);
+            return on(java_add(surface, m.b) <= at.y && at.y <= java_add(surface, m.c));
+        }
+        default: return Carried::kMany;
+    }
+}
+
+void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, const Top* top, std::vector<Pos>& out) {
+    Region& region = region_;
+    Pos to = at;
+    if (const Carried carried = carry(m, random, to, top); carried != Carried::kMany) {
+        if (carried == Carried::kOn) out.push_back(to);
+        return;
+    }
+    switch (m.op) {
+        case ft::ModifierOp::kCount: {
+            const i32 count = sample(ft::kInts[m.a], random);
+            for (i32 i = 0; i < count; ++i) out.push_back(at);
             return;
         }
         case ft::ModifierOp::kNoiseThresholdCount: {
@@ -320,6 +319,7 @@ void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, con
                 if (p[0] >> 4 == at.x >> 4 && p[2] >> 4 == at.z >> 4) out.push_back({p[0], p[1], p[2]});
             }
             return;
+        default: DCHECK(false);  // (carry's)
     }
 }
 
@@ -341,10 +341,20 @@ bool Decorator::place(u32 placed_at, FeatureRandom& random, Pos origin, const To
     w.waiting.push_back(origin);
     w.waiting_at.push_back(0);
     while (w.waiting.size() > waiting) {
-        const Pos at = w.waiting.back();
-        const u32 index = w.waiting_at.back();
+        Pos at = w.waiting.back();
+        u32 index = w.waiting_at.back();
         w.waiting.pop_back();
         w.waiting_at.pop_back();
+        // What one place is made of goes on at once - it is the next in line -, up to a modifier that makes several.
+        Carried carried = Carried::kOn;
+        while (index < placed.modifiers &&
+               (carried = carry(ft::kModifiers[placed.first + index], random, at, top)) == Carried::kOn)
+            ++index;
+        if (carried == Carried::kGone) continue;
+        if (index == placed.modifiers) {
+            any |= feature(at);
+            continue;
+        }
         modify(ft::kModifiers[placed.first + index], random, at, top, w.made);
         if (index + 1 < placed.modifiers) {
             for (usize i = w.made.size(); i-- > made;) {
@@ -441,110 +451,226 @@ bool Decorator::place_feature(u32 feature, FeatureRandom& random, Pos at) {
 
 namespace {
 
+// The rows along z of the largest box an ore lies in: of one of 64, 26 blocks wide and 14 high.
+constexpr i32 kOreRows = 26 * 14;
+
 // Mth.ceil(float)
 i32 ceil_int(float v) {
     const i32 truncated = static_cast<i32>(v);
     return v > static_cast<float>(truncated) ? truncated + 1 : truncated;
 }
 
-// java.util.BitSet as OreFeature.doPlace uses one: bits that are set and asked for by a number
-// that may lie beyond what the set was made for - it grows. The words are the thread's, kept
-// from one ore to the next.
-struct Tested {
-    std::vector<u64>& words;
-
-    Tested(std::vector<u64>& kept, u32 bits) : words(kept) { words.assign((bits + 63) >> 6, 0); }
-    bool get(u32 bit) const { return bit >> 6 < words.size() && (words[bit >> 6] >> (bit & 63) & 1); }
-    void set(u32 bit) {
-        if (UNLIKELY(bit >> 6 >= words.size())) words.resize((bit >> 6) + 1, 0);
-        words[bit >> 6] |= u64{1} << (bit & 63);
-    }
+// What an ore of so many spheres has of each whatever its place: how far along its line it lies, and how much it swells there.
+struct OreLine {
+    static constexpr i32 kMost = 64;
+    double along[kMost], swell[kMost];
 };
+const OreLine& ore_line(i32 size) {
+    static const std::vector<OreLine> all = [] {
+        std::vector<OreLine> made(OreLine::kMost + 1);
+        for (i32 of = 1; of <= OreLine::kMost; ++of)
+            for (i32 i = 0; i < of; ++i) {
+                const float step = static_cast<float>(i) / static_cast<float>(of);
+                OreLine& line = made[static_cast<usize>(of)];
+                line.along[i] = static_cast<double>(step);
+                line.swell[i] = static_cast<double>(phys::mth_sin(static_cast<double>(3.1415927f * step)) + 1.0f);
+            }
+        return made;
+    }();
+    return all[static_cast<usize>(size)];
+}
+
+// A sphere of an ore is no more than four and a half blocks from its middle to its end: a dozen blocks across.
+constexpr i32 kOreAcross = 12;
+// ((from + k + 0.5 - middle) / r) squared, of so many blocks in a row.
+ALWAYS_INLINE void squares(double* to, i32 from, i32 n, double middle, double r) {
+    const __m256d half = _mm256_set1_pd(0.5), m = _mm256_set1_pd(middle), by = _mm256_set1_pd(r);
+    for (i32 k = 0; k < n; k += 4) {
+        const __m256d at = _mm256_add_pd(_mm256_set1_pd(static_cast<double>(from + k)), _mm256_setr_pd(0.0, 1.0, 2.0, 3.0));
+        const __m256d d = _mm256_div_pd(_mm256_sub_pd(_mm256_add_pd(at, half), m), by);
+        _mm256_store_pd(to + k, _mm256_mul_pd(d, d));
+    }
+}
+
+// Whether all an ore asks of a block is which state it is.
+bool ore_by_states(const ft::Ore& ore) {
+    for (u32 t = ore.first; t < static_cast<u32>(ore.first) + ore.targets; ++t)
+        if (ft::kRules[ft::kOreTargets[t].rule].op != ft::RuleOp::kStateIn) return false;
+    return true;
+}
+
+struct Spheres {
+    const double *x, *y, *z, *r;  // (a radius under nothing: it lies within another)
+    i32 count;
+};
+
+// The blocks of the spheres together, laid by rows along x, which lie side by side in a section.
+bool lay_ore(Region& region, const ft::Ore& ore, const Spheres& spheres, Region::Pos start, i32 size_xz, i32 size_y) {
+    u32 rows[kOreRows];  // a bit a block along x, by y * size_xz + z
+    std::fill_n(rows, size_xz * size_y, 0u);
+    const __m256d one = _mm256_set1_pd(1.0);
+    for (i32 i = 0; i < spheres.count; ++i) {
+        const double r = spheres.r[i];
+        if (r < 0.0) continue;
+        const double xx = spheres.x[i], yy = spheres.y[i], zz = spheres.z[i];
+        const i32 x_min = std::max(floor_int(xx - r), start.x), y_min = std::max(floor_int(yy - r), start.y),
+                  z_min = std::max(floor_int(zz - r), start.z);
+        const i32 x_max = std::max(floor_int(xx + r), x_min), y_max = std::max(floor_int(yy + r), y_min),
+                  z_max = std::max(floor_int(zz + r), z_min);
+        const i32 count = x_max - x_min + 1;
+        DCHECK(x_max < start.x + size_xz && y_max < start.y + size_y && z_max < start.z + size_xz && count <= kOreAcross);
+        alignas(32) double along[kOreAcross], up[kOreAcross], across[kOreAcross], so_far[kOreAcross];
+        squares(along, x_min, count, xx, r);
+        squares(up, y_min, y_max - y_min + 1, yy, r);
+        squares(across, z_min, z_max - z_min + 1, zz, r);
+        const i32 y_low = std::max(y_min, region.min_y()), y_high = std::min(y_max, region.min_y() + region.world_height() - 1);
+        for (i32 y = y_low; y <= y_high; ++y) {
+            for (i32 k = 0; k < count; k += 4)
+                _mm256_store_pd(so_far + k, _mm256_add_pd(_mm256_load_pd(along + k), _mm256_set1_pd(up[y - y_min])));
+            for (i32 z = z_min; z <= z_max; ++z) {
+                const __m256d last = _mm256_set1_pd(across[z - z_min]);
+                u32 inside = 0;
+                for (i32 k = 0; k < count; k += 4)
+                    inside |= static_cast<u32>(_mm256_movemask_pd(
+                                  _mm256_cmp_pd(_mm256_add_pd(_mm256_load_pd(so_far + k), last), one, _CMP_NGE_UQ)))
+                              << k;
+                rows[(y - start.y) * size_xz + (z - start.z)] |= (inside & ((1u << count) - 1)) << (x_min - start.x);
+            }
+        }
+    }
+    const auto becomes = [&](u16 state) {
+        for (u32 t = ore.first; t < static_cast<u32>(ore.first) + ore.targets; ++t)
+            if (in_state_set(static_cast<u32>(ft::kRules[ft::kOreTargets[t].rule].a), state))
+                return u32{ft::kOreTargets[t].state};
+        return Region::kStays;
+    };
+    u32 placed = 0;
+    for (i32 y = 0; y < size_y; ++y)
+        for (i32 z = 0; z < size_xz; ++z)
+            if (const u32 run = rows[y * size_xz + z])
+                placed += region.replace_row(start.x, start.y + y, start.z + z, run, becomes);
+    return placed > 0;
+}
 
 }  // namespace
 
 // OreFeature.place and doPlace: a blob of ore along a line through the origin - a string of
 // spheres, each a random size, the middle ones larger - laid into whatever its targets say it may
 // replace. It reads and writes the sections themselves (BulkSectionAccess): no heightmap moves.
+//
+// (A chunk has two hundred of these, and they were two fifths of what decorating it costs: an ore for which nothing more is
+// drawn is laid by rows (lay_ore); of the others four blocks along z are looked at at a time, and of all of them four
+// spheres. What is drawn is drawn block by block - x, then y, then z -, as vanilla has it.)
 bool Decorator::place_ore(const ft::Ore& ore, FeatureRandom& random, Pos origin) {
     Region& region = region_;
     const i32 size = ore.size;
+    DCHECK(size >= 1 && size <= OreLine::kMost);
     const float dir = random.next_float() * 3.1415927f;
     const float spread_xy = static_cast<float>(size) / 8.0f;
     const i32 max_radius = ceil_int((static_cast<float>(size) / 16.0f * 2.0f + 1.0f) / 2.0f);
-    const double sine = jmath::sin(static_cast<double>(dir)), cosine = jmath::cos(static_cast<double>(dir));
-    const double x0 = static_cast<double>(origin.x) + sine * static_cast<double>(spread_xy);
-    const double x1 = static_cast<double>(origin.x) - sine * static_cast<double>(spread_xy);
-    const double z0 = static_cast<double>(origin.z) + cosine * static_cast<double>(spread_xy);
-    const double z1 = static_cast<double>(origin.z) - cosine * static_cast<double>(spread_xy);
-    const i32 first_y = random.next_int(3);
-    const double y0 = static_cast<double>(origin.y + first_y - 2);
-    const double y1 = static_cast<double>(origin.y + random.next_int(3) - 2);
+    const i32 first_y = random.next_int(3), second_y = random.next_int(3);
     const i32 x_start = origin.x - ceil_int(spread_xy) - max_radius;
     const i32 y_start = origin.y - 2 - max_radius;
     const i32 z_start = origin.z - ceil_int(spread_xy) - max_radius;
     const i32 size_xz = 2 * (ceil_int(spread_xy) + max_radius), size_y = 2 * (2 + max_radius);
     // Only where the box the blob lies in reaches down to the ground somewhere.
+    if (y_start > region.highest_floor()) return false;
     bool buried = false;
     for (i32 x = x_start; x <= x_start + size_xz && !buried; ++x)
         for (i32 z = z_start; z <= z_start + size_xz && !buried; ++z)
             buried = y_start <= region.height(world::heightmap::kOceanFloorWg, x, z);
     if (!buried) return false;
+    const double sine = jmath::sin(static_cast<double>(dir)), cosine = jmath::cos(static_cast<double>(dir));
+    const double x0 = static_cast<double>(origin.x) + sine * static_cast<double>(spread_xy);
+    const double x1 = static_cast<double>(origin.x) - sine * static_cast<double>(spread_xy);
+    const double z0 = static_cast<double>(origin.z) + cosine * static_cast<double>(spread_xy);
+    const double z1 = static_cast<double>(origin.z) - cosine * static_cast<double>(spread_xy);
+    const double y0 = static_cast<double>(origin.y + first_y - 2);
+    const double y1 = static_cast<double>(origin.y + second_y - 2);
 
-    double data[64 * 4];
+    alignas(32) double sx[OreLine::kMost], sy[OreLine::kMost], sz[OreLine::kMost], sr[OreLine::kMost];
+    const OreLine& line = ore_line(size);
     for (i32 i = 0; i < size; ++i) {
-        const float step = static_cast<float>(i) / static_cast<float>(size);
-        const double xx = lerp(static_cast<double>(step), x0, x1);
-        const double yy = lerp(static_cast<double>(step), y0, y1);
-        const double zz = lerp(static_cast<double>(step), z0, z1);
+        sx[i] = lerp(line.along[i], x0, x1);
+        sy[i] = lerp(line.along[i], y0, y1);
+        sz[i] = lerp(line.along[i], z0, z1);
         const double ss = random.next_double() * static_cast<double>(size) / 16.0;
-        const double r = (static_cast<double>(phys::mth_sin(static_cast<double>(3.1415927f * step)) + 1.0f) * ss + 1.0) / 2.0;
-        data[i * 4 + 0] = xx;
-        data[i * 4 + 1] = yy;
-        data[i * 4 + 2] = zz;
-        data[i * 4 + 3] = r;
+        sr[i] = (line.swell[i] * ss + 1.0) / 2.0;
     }
-    // A sphere that lies wholly within another is not gone through.
-    for (i32 i1 = 0; i1 < size - 1; ++i1) {
-        if (data[i1 * 4 + 3] <= 0.0) continue;
-        for (i32 i2 = i1 + 1; i2 < size; ++i2) {
-            if (data[i2 * 4 + 3] <= 0.0) continue;
-            const double dx = data[i1 * 4 + 0] - data[i2 * 4 + 0];
-            const double dy = data[i1 * 4 + 1] - data[i2 * 4 + 1];
-            const double dz = data[i1 * 4 + 2] - data[i2 * 4 + 2];
-            const double dr = data[i1 * 4 + 3] - data[i2 * 4 + 3];
-            if (dr * dr <= dx * dx + dy * dy + dz * dz) continue;
-            if (dr > 0.0)
-                data[i2 * 4 + 3] = -1.0;
-            else
-                data[i1 * 4 + 3] = -1.0;
+    for (i32 i = size; i % 4 != 0; ++i) sx[i] = sy[i] = sz[i] = 0.0, sr[i] = -1.0;
+    // A sphere that lies wholly within another is not gone through: each is held against those behind it, until it is
+    // found to lie in one itself.
+    const __m256d nothing = _mm256_setzero_pd(), one = _mm256_set1_pd(1.0);
+    for (i32 i = 0; i < size - 1; ++i) {
+        if (sr[i] <= 0.0) continue;
+        const __m256d x = _mm256_set1_pd(sx[i]), y = _mm256_set1_pd(sy[i]), z = _mm256_set1_pd(sz[i]), r = _mm256_set1_pd(sr[i]);
+        for (i32 k = (i + 1) & ~3; k < size; k += 4) {
+            const __m256d dx = _mm256_sub_pd(x, _mm256_load_pd(sx + k)), dy = _mm256_sub_pd(y, _mm256_load_pd(sy + k));
+            const __m256d dz = _mm256_sub_pd(z, _mm256_load_pd(sz + k)), other = _mm256_load_pd(sr + k);
+            const __m256d dr = _mm256_sub_pd(r, other);
+            const __m256d apart =
+                _mm256_add_pd(_mm256_add_pd(_mm256_mul_pd(dx, dx), _mm256_mul_pd(dy, dy)), _mm256_mul_pd(dz, dz));
+            const __m256d within = _mm256_cmp_pd(_mm256_mul_pd(dr, dr), apart, _CMP_GT_OQ);
+            u32 hit = static_cast<u32>(_mm256_movemask_pd(_mm256_and_pd(within, _mm256_cmp_pd(other, nothing, _CMP_GT_OQ))));
+            if (k <= i) hit &= ~((2u << (i - k)) - 1);
+            if (!hit) continue;
+            const u32 larger = static_cast<u32>(_mm256_movemask_pd(_mm256_cmp_pd(dr, nothing, _CMP_GT_OQ)));
+            const u32 ends = hit & ~larger;
+            u32 gone = hit & larger;
+            if (ends) gone &= (ends & (~ends + 1)) - 1;
+            for (; gone; gone &= gone - 1) sr[k + std::countr_zero(gone)] = -1.0;
+            if (ends) {
+                sr[i] = -1.0;
+                break;
+            }
         }
     }
 
+    // An ore nothing more is drawn for - most are - is what its spheres cover together, in whatever order they are gone through.
+    DCHECK(size_xz <= 32 && size_xz * size_y <= kOreRows);
+    if (ore.discard_chance_on_air_exposure <= 0.0f && ore_by_states(ore) && !region.logged()) {
+        const Pos start{x_start, y_start, z_start};
+        return lay_ore(region, ore, Spheres{sx, sy, sz, sr, size}, start, size_xz, size_y);
+    }
     i32 placed = 0;
-    Tested tested(work_.tested, static_cast<u32>(size_xz * size_y * size_xz));
+    // What has been looked at: a bit a block along z, a word a row. (Vanilla numbers the blocks of the box in a BitSet; no
+    // block of a sphere lies beyond the box, so each has a number of its own there.)
+    u32 tested[kOreRows];
+    std::fill_n(tested, size_xz * size_y, 0u);
     const float discard = ore.discard_chance_on_air_exposure;
     for (i32 i = 0; i < size; ++i) {
-        const double r = data[i * 4 + 3];
+        const double r = sr[i];
         if (r < 0.0) continue;
-        const double xx = data[i * 4 + 0], yy = data[i * 4 + 1], zz = data[i * 4 + 2];
+        const double xx = sx[i], yy = sy[i], zz = sz[i];
         const i32 x_min = std::max(floor_int(xx - r), x_start), y_min = std::max(floor_int(yy - r), y_start),
                   z_min = std::max(floor_int(zz - r), z_start);
         const i32 x_max = std::max(floor_int(xx + r), x_min), y_max = std::max(floor_int(yy + r), y_min),
                   z_max = std::max(floor_int(zz + r), z_min);
+        DCHECK(x_max < x_start + size_xz && y_max < y_start + size_y && z_max < z_start + size_xz);
+        // How far each layer and each row is from the middle, squared.
+        alignas(32) double up[kOreAcross], across[kOreAcross];
+        const i32 count = z_max - z_min + 1;
+        DCHECK(count <= kOreAcross && y_max - y_min < kOreAcross);
+        squares(up, y_min, y_max - y_min + 1, yy, r);
+        squares(across, z_min, count, zz, r);
+        const i32 y_low = std::max(y_min, region.min_y()), y_high = std::min(y_max, region.min_y() + region.world_height() - 1);
         for (i32 x = x_min; x <= x_max; ++x) {
             const double xd = (static_cast<double>(x) + 0.5 - xx) / r;
             if (xd * xd >= 1.0) continue;
-            for (i32 y = y_min; y <= y_max; ++y) {
-                const double yd = (static_cast<double>(y) + 0.5 - yy) / r;
-                if (xd * xd + yd * yd >= 1.0) continue;
-                for (i32 z = z_min; z <= z_max; ++z) {
-                    const double zd = (static_cast<double>(z) + 0.5 - zz) / r;
-                    if (xd * xd + yd * yd + zd * zd >= 1.0) continue;
-                    if (region.outside_height(y)) continue;
-                    const u32 bit = static_cast<u32>((x - x_start) + (y - y_start) * size_xz + (z - z_start) * size_xz * size_y);
-                    if (tested.get(bit)) continue;
-                    tested.set(bit);
+            for (i32 y = y_low; y <= y_high; ++y) {
+                const double so_far = xd * xd + up[y - y_min];
+                if (so_far >= 1.0) continue;
+                u32 inside = 0;
+                for (i32 k = 0; k < count; k += 4)
+                    inside |= static_cast<u32>(_mm256_movemask_pd(_mm256_cmp_pd(
+                                  _mm256_add_pd(_mm256_set1_pd(so_far), _mm256_load_pd(across + k)), one, _CMP_NGE_UQ)))
+                              << k;
+                inside &= (1u << count) - 1;
+                u32& row = tested[(x - x_start) * size_y + (y - y_start)];
+                u32 fresh = (inside << (z_min - z_start)) & ~row;
+                row |= fresh;
+                for (; fresh; fresh &= fresh - 1) {
+                    const i32 z = z_start + std::countr_zero(fresh);
                     if (!region.can_write(x, z)) continue;
                     const u16 state = region.raw(x, y, z);
                     for (u32 t = ore.first; t < static_cast<u32>(ore.first) + ore.targets; ++t) {
@@ -617,6 +743,7 @@ const Noise& provider_noise(u32 first, u32 count) {
             made[i].noise.offset_z = from.offsets[2];
             made[i].noise.fudge_y_scale = 0.0;
             std::copy(std::begin(from.perms), std::end(from.perms), made[i].noise.perms);
+            made[i].noise.pair_up();
             made[i].frequency = from.frequency;
             made[i].amplitude = from.amplitude;
         }

@@ -16,7 +16,7 @@
 //     turtle and a bat (a zombie that sets out to: server/mobs/goals_blocks.cpp);
 //   * a turtle's home (Turtle.setHomePos): data of its own, which nothing keeps of an entity here;
 //   * a tadpole growing into a frog (Tadpole.ageUp), and a frog's kind by the biome it grows up in;
-//   * a falling block that lands in frogspawn (entityInside), game events.
+//   * a falling block that lands in frogspawn (entityInside).
 #include <algorithm>
 
 #include "server/clock.hpp"
@@ -73,6 +73,7 @@ void Game::egg_placed(BlockState state, const BlockInfo& info, BlockPos pos) {
         case block_kind::kSnifferEgg: {  // a third of its time to the next crack - of half the time on moss - and a little more
             const bool boosted = one_of(gen::attached::kSnifferEggBoost, below);
             if (boosted) level_event(kLevelEventEggCrack, pos, 0);
+            game_event(events::kBlockPlace, pos, kNone, state);
             schedule_tick(pos, state,
                           (boosted ? kSnifferBoostedHatchTicks : kSnifferHatchTicks) / 3 +
                               static_cast<i32>(random_int(kSnifferHatchOffset)));
@@ -134,10 +135,12 @@ void Game::tick_turtle_egg(BlockState state, BlockPos pos) {
     if (hatch_of(state, info) < 2) {
         play_sound(gen::sound::kEntityTurtleEggCrack, cb::Sound::kSourceBlocks, cx, cy, cz, 0.7f, pitch);
         set_block(pos, static_cast<BlockState>(state + props::turtle_egg::kHatchStride), kUpdateClients);
+        game_event(events::kBlockChange, pos, kNone, state);
         return;
     }
     play_sound(gen::sound::kEntityTurtleEggHatch, cb::Sound::kSourceBlocks, cx, cy, cz, 0.7f, pitch);
     remove_block(pos);
+    game_event(events::kBlockDestroy, pos, kNone, state);
     for (u32 i = 0; i < eggs_of(state, info); ++i) {
         level_event(kLevelEventDestroyBlock, pos, state);
         if (ents_.full()) continue;
@@ -157,6 +160,7 @@ void Game::decrease_eggs(BlockState state, BlockPos pos) {
         return;
     }
     set_block(pos, static_cast<BlockState>(state - props::turtle_egg::kEggsStride), kUpdateClients);
+    game_event(events::kBlockDestroy, pos, kNone, state);
     level_event(kLevelEventDestroyBlock, pos, state);
 }
 

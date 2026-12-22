@@ -17,12 +17,14 @@
 // physics (phys::Body::told: the cells an entity's box passed through), and looks for itself
 // with a box when its tick comes (Game::count_entities).
 //
+// A rod is set off by a bolt (server/lightning.cpp: LightningRodBlock.onLightningStrike), a target by what flies
+// (server/entities/projectiles.cpp, Game::shot_hits_block).
+//
 // What is NOT here:
-//   * lightning: the rod is placed, shown and saved, and nothing sets it off (a target is set off by what
-//     flies: server/entities/projectiles.cpp, Game::shot_hits_block);
 //   * an entity that crosses string within one tick is seen only where its tick ends (vanilla clips
-//     its path against the string's shape); a boat or a minecart, which nothing moves here, presses
-//     nothing; game events, statistics, the note's particle (the client's, by the block event).
+//     its path against the string's shape); a boat or a minecart, which nothing moves here, does not press
+//     a plate that is up - it holds down one that something else has pressed, as a cushion does in vanilla too;
+//     statistics, the note's particle (the client's, by the block event).
 #include <cmath>
 #include <cstring>
 
@@ -62,8 +64,21 @@ bool string_joins(BlockState there, u32 dir) {
 
 // ---------------------------------------------------------------------------- who is there
 
+// Entity.isIgnoringBlockTriggers, of the classes that say so. (A marker armor stand is not made.)
+static bool ignores_block_triggers(u32 type) {
+    switch (type) {
+        case entity_type::kBat:
+        case entity_type::kBlockDisplay:
+        case entity_type::kItemDisplay:
+        case entity_type::kTextDisplay:
+        case entity_type::kInteraction:
+        case entity_type::kMarker:
+        case entity_type::kOminousItemSpawner: return true;
+        default: return false;
+    }
+}
+
 // Level.getEntitiesOfClass(Entity / LivingEntity, box, NO_SPECTATORS and not isIgnoringBlockTriggers): how many.
-// (What ignores block triggers and can be here: a bat. A marker armor stand is not made.)
 u32 Game::count_entities(const world::Aabb& box, bool living_only) {
     u32 count = 0;
     const u32 np = static_cast<u32>(players_.size());
@@ -78,6 +93,16 @@ u32 Game::count_entities(const world::Aabb& box, bool living_only) {
                                 if (living_only && !living(row)) return;  // (a boat, a cart)
                                 count += there(row);
                             });
+    }
+    // ...and of what nothing moves here (still_grid_): a cushion that lies on it, a frame on the floor under it, a boat.
+    if (still_grid_.size() != 0) {
+        const double wide = static_cast<double>(still_half_width_);
+        still_grid_.for_each(push_cell_of(box.min[0] - wide), push_cell_of(box.min[2] - wide), push_cell_of(box.max[0] + wide),
+                             push_cell_of(box.max[2] + wide), [&](u32 slot) {
+                                 const u32 row = ents_.by_slot(slot), type = ents_.type[row];
+                                 if (ignores_block_triggers(type) || (living_only && !entity_type::kInfo[type].living)) return;
+                                 count += there(row);
+                             });
     }
     if (living_only) return count;
     const auto in_grid = [&](const ItemGrid& grid, u32 type) {
@@ -133,7 +158,7 @@ void Game::entity_inside(u32 row, BlockPos pos) {
     switch (info.kind) {
         case block_kind::kPlate:
         case block_kind::kWeightedPlate:  // BasePressurePlateBlock.entityInside: one that is up looks who is on it
-            if (plate_signal(state, info) == 0) plate_check_pressed(pos, state, info, 0);
+            if (plate_signal(state, info) == 0) plate_check_pressed(pos, state, info, 0, row);
             break;
         case block_kind::kTripwire: {  // TripWireBlock.entityInside: by its own shape, and not while it waits to look again
             if (trip_flag(state, trip::kPoweredStride) || has_scheduled_tick(pos, state)) break;
@@ -149,6 +174,10 @@ void Game::entity_inside(u32 row, BlockPos pos) {
         case block_kind::kEndGateway: portal_entity_inside(row, info, pos); break;  // server/blocks/portal_blocks.cpp
         case block_kind::kButton:  // ButtonBlock.entityInside: a wooden one that is out looks for an arrow in it
             if ((info.alt[2] & 0x100) && (state - info.first_state) % 2 != 0) button_check_pressed(state, info, pos);
+            break;
+        case block_kind::kLilyPad:  // LilyPadBlock.entityInside: "if (entity instanceof AbstractBoat) level.destroyBlock(pos,
+                                    // true, entity)"
+            if (entity::is_boat(ents_.type[row])) break_block(pos, true, kUpdateLimit, row);
             break;
         default: break;
     }
@@ -170,7 +199,7 @@ u32 Game::plate_signal_strength(BlockPos pos, const BlockInfo& info) {
 }
 
 // BasePressurePlateBlock.checkPressed
-void Game::plate_check_pressed(BlockPos pos, BlockState state, const BlockInfo& info, u32 old_signal) {
+void Game::plate_check_pressed(BlockPos pos, BlockState state, const BlockInfo& info, u32 old_signal, u32 by) {
     const u32 signal = plate_signal_strength(pos, info);
     const bool was = old_signal > 0, is = signal > 0;
     if (old_signal != signal) {
@@ -180,6 +209,7 @@ void Game::plate_check_pressed(BlockPos pos, BlockState state, const BlockInfo& 
         update_neighbors_at({pos.x, pos.y - 1, pos.z}, block);
     }
     if (is != was) play_sound(info.alt[is ? 0 : 1], cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+    if (is != was) game_event(is ? events::kBlockActivate : events::kBlockDeactivate, pos, by);
     if (is) schedule_tick(pos, state, info.kind == block_kind::kWeightedPlate ? 10 : 20);  // getPressedTime
 }
 
@@ -298,12 +328,16 @@ void Game::hook_emit_state(BlockPos pos, bool attached, bool powered, bool was_a
     namespace snd = gen::sound;
     if (powered && !was_powered) {
         play_sound(snd::kBlockTripwireClickOn, cb::Sound::kSourceBlocks, x, y, z, 0.4f, 0.6f);
+        game_event(events::kBlockActivate, pos);
     } else if (!powered && was_powered) {
         play_sound(snd::kBlockTripwireClickOff, cb::Sound::kSourceBlocks, x, y, z, 0.4f, 0.5f);
+        game_event(events::kBlockDeactivate, pos);
     } else if (attached && !was_attached) {
         play_sound(snd::kBlockTripwireAttach, cb::Sound::kSourceBlocks, x, y, z, 0.4f, 0.7f);
+        game_event(events::kBlockAttach, pos);
     } else if (!attached && was_attached) {
         play_sound(snd::kBlockTripwireDetach, cb::Sound::kSourceBlocks, x, y, z, 0.4f, 1.2f / (random_float() * 0.2f + 0.9f));
+        game_event(events::kBlockDetach, pos);
     }
 }
 
@@ -325,9 +359,10 @@ BlockState Game::note_with_instrument_at(BlockState state, BlockPos pos) const {
 }
 
 // NoteBlock.playNote: a block event - unless something that is not a head stands on it.
-void Game::play_note(BlockState state, BlockPos pos) {
-    if (note_instrument(state) >= kNoteBaseInstruments || world::is_air(world_.block(pos.x, pos.y + 1, pos.z)))
-        block_event(pos.x, pos.y, pos.z, 0, 0);
+void Game::play_note(BlockState state, BlockPos pos, u32 by) {
+    if (note_instrument(state) < kNoteBaseInstruments && !world::is_air(world_.block(pos.x, pos.y + 1, pos.z))) return;
+    block_event(pos.x, pos.y, pos.z, 0, 0);
+    game_event(events::kNoteBlockPlay, pos, by);
 }
 
 // ---------------------------------------------------------------------------- the daylight detector
@@ -512,7 +547,7 @@ void Game::tick_detector(BlockState state, const BlockInfo& info, BlockPos pos) 
     switch (info.kind) {
         case block_kind::kPlate:
         case block_kind::kWeightedPlate:  // BasePressurePlateBlock.tick: one that is down looks who is still on it
-            if (const u32 signal = plate_signal(state, info); signal > 0) plate_check_pressed(pos, state, info, signal);
+            if (const u32 signal = plate_signal(state, info); signal > 0) plate_check_pressed(pos, state, info, signal, kNone);
             break;
         case block_kind::kTripwire: {  // TripWireBlock.tick: one that is pressed looks what is in it
             const BlockState now = world_.block(pos.x, pos.y, pos.z);

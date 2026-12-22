@@ -146,6 +146,11 @@ namespace shared_flag {
 inline constexpr u32 kOnFire = 0, kShiftKeyDown = 1, kSprinting = 3, kSwimming = 4, kInvisible = 5, kGlowing = 6, kFallFlying = 7;
 }  // namespace shared_flag
 
+// Store::living_flags: LivingEntity.DATA_LIVING_ENTITY_FLAGS (LIVING_ENTITY_FLAG_IS_USING, _OFF_HAND, _SPIN_ATTACK).
+namespace living_flag {
+inline constexpr u8 kUsingItem = 1, kOffHand = 2, kSpinAttack = 4;
+}  // namespace living_flag
+
 inline constexpr u8 kMainHandLeft = 0, kMainHandRight = 1;  // HumanoidArm ids; right is Avatar.DEFAULT_MAIN_HAND
 
 // Store::shot_flags, of an arrow: AbstractArrow.FLAG_CRIT and FLAG_NOPHYSICS as ID_FLAGS has them, and IN_GROUND; of a
@@ -159,8 +164,10 @@ inline constexpr u8 kItemSet = 8;
 inline constexpr u8 kWaiting = 16;
 // A firework rocket: FireworkRocketEntity.DATA_SHOT_AT_ANGLE.
 inline constexpr u8 kAtAngle = 32;
-static_assert((kCritical | kNoPhysics | kInGround | kItemSet | kWaiting | kAtAngle) ==
-              kCritical + kNoPhysics + kInGround + kItemSet + kWaiting + kAtAngle);
+// A fishing hook: FishingHook.DATA_BITING.
+inline constexpr u8 kBiting = 64;
+static_assert((kCritical | kNoPhysics | kInGround | kItemSet | kWaiting | kAtAngle | kBiting) ==
+              kCritical + kNoPhysics + kInGround + kItemSet + kWaiting + kAtAngle + kBiting);
 inline constexpr i32 kNoColor = -1;  // Arrow.NO_EFFECT_COLOR: ID_EFFECT_COLOR of an arrow that carries no potion
 }  // namespace shot
 
@@ -189,6 +196,15 @@ struct Columns {
 constexpr bool is_zombie_body(u32 type) {
     return type == proto::gen::entity_type::kZombieVillager || type == proto::gen::entity_type::kDrowned;
 }
+
+// "extends ItemFrame"; "extends HangingEntity", which hangs on a wall and faces away from it (Store::hung_dir); "extends
+// BlockAttachedEntity", which is put to a block (Store::hung_at) and goes nowhere: server/entities/hanging.cpp. (A leash's knot
+// is one too, and is nothing here.)
+constexpr bool is_frame(u32 type) {
+    return type == proto::gen::entity_type::kItemFrame || type == proto::gen::entity_type::kGlowItemFrame;
+}
+constexpr bool hangs(u32 type) { return is_frame(type) || type == proto::gen::entity_type::kPainting; }
+constexpr bool is_attached(u32 type) { return hangs(type) || type == proto::gen::entity_type::kCushion; }
 
 // What a tag can say of an entity, and few entities are told (Entity.load and the classes below
 // it): a name, whether it is heard, an armor stand's pose. `bits` are cold::k*.
@@ -236,6 +252,11 @@ constexpr bool is_camel(u32 type) {
 namespace goat {
 inline constexpr u8 kScreaming = 1, kNoLeftHorn = 2, kNoRightHorn = 4;
 }  // namespace goat
+// ...and of a creaking, whose class shows three values of a bit each - CAN_MOVE (made with it: kFrozen is the want of it),
+// IS_ACTIVE, IS_TEARING_DOWN - and where its heart is: HOME_POS, which is Cold::home_pos while kHasHome says there is one.
+namespace creaking {
+inline constexpr u8 kFrozen = 1, kActive = 2, kTearingDown = 4, kHasHome = 8;
+}  // namespace creaking
 // VillagerData.DEFAULT_TYPE by its id (gen::villager_type::kPlains: server/save/entity_tags.cpp holds the two together).
 inline constexpr u8 kPlainsVillager = 2;
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply). No int: a tag's `Air`
@@ -278,8 +299,9 @@ struct Cold {
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
     // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100;
-    // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state); a goat's: goat::kScreaming ...;
-    // EnderDragon.DATA_PHASE: an EnderDragonPhase's id and one (0: it is made as one that hovers).
+    // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state); a goat's: goat::kScreaming ...; a
+    // creaking's: creaking::kFrozen ... (set_creaking); EnderDragon.DATA_PHASE: an EnderDragonPhase's id and one (0: it
+    // is made as one that hovers).
     u8 state = 0;
     // A shulker's: Shulker.DATA_ATTACH_FACE_ID, a Direction (down, as it is made) - and its colour is `variant`,
     // a DyeColor and one (DATA_COLOR_ID; 0: none, which the wire has as 16).
@@ -292,10 +314,14 @@ struct Cold {
     // which what a tag said of it is over - later by those it waited in, as an age (Game::cold_waits). `love_below`: what it said
     // where that is below nought, which nothing counts.
     u64 love_until = 0;
+    // AgeableMob.ageLockParticleTimer of a young one that has no mind to keep it behind: the pass over the entities from which on
+    // a golden dandelion is taken again (Game::lock_age_mindless).
+    u64 age_lock_until = 0;
     i32 love_below = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;
-    i64 air = kFullAir;  // Entity.DATA_AIR_SUPPLY_ID, an int
+    i32 home_pos[3] = {0, 0, 0};  // Creaking.HOME_POS: the block of the creaking heart that made it (set_creaking_home)
+    i64 air = kFullAir;           // Entity.DATA_AIR_SUPPLY_ID, an int
     i32 portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     i32 drop_seed_at = 0;    // Sniffer.DATA_DROP_SEED_AT_TICK: the tick of its own its digging gives a seed at (0: as it is made)
@@ -306,8 +332,9 @@ struct Cold {
     // ItemEntity.target (`Owner`): who alone may pick the item up - and it lies with none that is another's.
     bool has_taker = false;
     Uuid taker{};
-    // AbstractHurtingProjectile.accelerationPower, of a small fireball that is not as it is made (a tag said so, or it
-    // was deflected): what it speeds up by a tick, and what its viewers are told behind its velocity.
+    // AbstractHurtingProjectile.accelerationPower, of a fireball that is not as it is made (a tag said so, or it was deflected)
+    // and of a wind charge that was thrown (none): what it speeds up by a tick, and what its viewers are told behind its
+    // velocity.
     double power = 0.1;
     // Villager.DATA_VILLAGER_DATA and ZombieVillager's (VillagerData): of which kind it is (villager_type), of which trade
     // (villager_profession), and how far in it. Level 0: it is what it was made as - of the plains, with no trade, or a zombie
@@ -316,12 +343,19 @@ struct Cold {
     u8 villager_type = kPlainsVillager, villager_profession = 0;
     bool villager_settled = false;
     i32 villager_level = 0;
+    // Entity.invulnerableTime, as the count of its own ticks (Entity.tickCount) it is over at: nothing hurts it before. 0: none.
+    i32 safe_until = 0;
     i32 horse_variant = 0;  // Horse.DATA_ID_TYPE_VARIANT: its coat, and its markings << 8; Llama.DATA_VARIANT_ID
     // What is ridden: Pig.DATA_BOOST_TIME and Strider's (for how long it runs: a client counts it down by itself), and of
     // mount::k*: Camel.DASH, Strider.DATA_SUFFOCATING, AbstractChestedHorse.DATA_ID_CHEST. Llama.DATA_STRENGTH_ID.
     i32 boost_time = 0;
     u8 mount = 0;
     i32 llama_strength = 0;
+    // Of who goes into a bucket (entity/bucketed.hpp): the int its class shows - an axolotl's and a tropical fish's variant, a
+    // salmon's size, how far a pufferfish is blown up; of a tadpole its age, which is shown to nobody - less what one is made as
+    // (Game::set_figure); and FROM_BUCKET.
+    i32 figure = 0;
+    bool from_bucket = false;
     // AreaEffectCloud.DATA_PARTICLE as the wire has it - the particle's type, its options (set_cloud_particle); empty: as it is
     // made.
     std::vector<u8> particle;
@@ -349,8 +383,9 @@ class Store {
     };
 
     // `seats`: max-players - the slots [0, seats) are players' (see the top). `dimension`: the
-    // index every handle of this store names, below kDimensions.
-    explicit Store(u32 seats = 0, u32 dimension = 0);
+    // index every handle of this store names, below kDimensions. `most`: how many slots there may be - fewer than a handle can
+    // name in a test alone, which would need sixteen million rows to come to the end of them.
+    explicit Store(u32 seats = 0, u32 dimension = 0, u32 most = kMaxEntities);
     ~Store();
     Store(const Store&) = delete;
     Store& operator=(const Store&) = delete;
@@ -369,14 +404,14 @@ class Store {
     u32 clock_ms = 0;
 
     // How many more entities that are not players can be made: their slots are those from
-    // seats() up to kMaxEntities, one each - but for what dragons have, or had. Whatever is not a player asks this before
+    // seats() up to the last (`most`), one each - but for what dragons have, or had. Whatever is not a player asks this before
     // it is made (the game's "create gave none"), not size(), which counts the players - they have their seats.
     u32 room() const {
         const u32 dragons = dragon_runs_ - static_cast<u32>(resting_runs_.size());
-        return kMaxEntities - seats_ - dragon_runs_ * kDragonSlots - (n_ - players_ - dragons);
+        return most_ - seats_ - dragon_runs_ * kDragonSlots - (n_ - players_ - dragons);
     }
     // (Whoever asks may be about to make a dragon: a table that has no nine slots for one is full.)
-    bool full() const { return room() == 0 || (resting_runs_.empty() && slot_dense_.size() + kDragonSlots > kMaxEntities); }
+    bool full() const { return room() == 0 || (resting_runs_.empty() && slot_dense_.size() + kDragonSlots > most_); }
 
     // Adds a row and returns its index: players() - 1 for a player (the row that was there, if
     // any, moves to the end and is reported), size() - 1 for anything else. A player is given its
@@ -666,6 +701,27 @@ class Store {
         make_cold(ei).tongue_target = id;
         dirty[ei] |= 1u << proto::gen::entity_data::frog::kTongueTarget;
     }
+    // A creaking's: whether it stands still, is after somebody, falls to pieces (creaking::k*) - and the block its heart is,
+    // which nothing takes from it again (Creaking.setHomePos).
+    bool creaking(u32 ei, u8 of) const {
+        const Cold* c = cold(ei);
+        return c && (c->state & of) != 0;
+    }
+    void set_creaking(u32 ei, u8 of, bool on) {
+        if (creaking(ei, of) == on) return;
+        make_cold(ei).state ^= of;
+        namespace ed = proto::gen::entity_data::creaking;
+        dirty[ei] |= 1u << (of == creaking::kFrozen   ? ed::kCanMove
+                            : of == creaking::kActive ? ed::kIsActive
+                                                      : ed::kIsTearingDown);
+    }
+    void set_creaking_home(u32 ei, const i32 (&at)[3]) {
+        Cold& c = make_cold(ei);
+        if ((c.state & creaking::kHasHome) && c.home_pos[0] == at[0] && c.home_pos[1] == at[1] && c.home_pos[2] == at[2]) return;
+        c.state |= creaking::kHasHome;
+        for (u32 i = 0; i < 3; ++i) c.home_pos[i] = at[i];
+        dirty[ei] |= 1u << proto::gen::entity_data::creaking::kHomePos;
+    }
     // LivingEntity.getSleepingPos / setSleepingPos / clearSleepingPos: the bed it sleeps in, if it sleeps.
     bool sleeping(u32 ei) const {
         const Cold* c = cold(ei);
@@ -759,12 +815,36 @@ class Store {
         fuse[ei] = static_cast<i32>(id + 1);
         dirty[ei] |= 1u << proto::gen::entity_data::firework_rocket_entity::kAttachedToTarget;
     }
+    // FishingHook's: DATA_HOOKED_ENTITY - the id of whom it is in, and one (0: nobody), in the column a fuse has - and
+    // DATA_BITING.
+    void set_hooked(u32 ei, i32 id_and_one) {
+        if (id_and_one == fuse[ei]) return;
+        fuse[ei] = id_and_one;
+        dirty[ei] |= 1u << proto::gen::entity_data::fishing_hook::kHookedEntity;
+    }
+    bool biting(u32 ei) const { return (shot_flags[ei] & shot::kBiting) != 0; }
+    void set_biting(u32 ei, bool on) {
+        if (on == biting(ei)) return;
+        shot_flags[ei] ^= shot::kBiting;
+        dirty[ei] |= 1u << proto::gen::entity_data::fishing_hook::kBiting;
+    }
     // Arrow.ID_EFFECT_COLOR: the colour of the potion it carries, -1 for none - in the column a fuse has.
     void set_arrow_color(u32 ei, i32 v) {
         if (v != fuse[ei]) {
             fuse[ei] = v;
             dirty[ei] |= 1u << proto::gen::entity_data::arrow::kIdEffectColor;
         }
+    }
+    // ThrownTrident.ID_LOYALTY - how hard it is drawn back to its owner, 0 to 127 - and ID_FOIL, whether it shines: in the column
+    // a fuse has, the second as the bit behind the first.
+    static constexpr i32 kTridentFoil = 0x100;
+    i32 trident_loyalty(u32 ei) const { return fuse[ei] & 0x7F; }
+    bool trident_foil(u32 ei) const { return (fuse[ei] & kTridentFoil) != 0; }
+    void set_trident(u32 ei, i32 loyalty, bool foil) {
+        namespace data = proto::gen::entity_data::thrown_trident;
+        if (loyalty != trident_loyalty(ei)) dirty[ei] |= 1u << data::kIdLoyalty;
+        if (foil != trident_foil(ei)) dirty[ei] |= 1u << data::kIdFoil;
+        fuse[ei] = (loyalty & 0x7F) | (foil ? kTridentFoil : 0);
     }
     // AbstractArrow.PIERCE_LEVEL: how many more it goes through behind the first it hits - in the column a falling block's state
     // has. (A byte: what a tag says of it may be less than nought.)
@@ -797,6 +877,42 @@ class Store {
     // block's start has: what its add_entity carries as `data` is that entity's id while it is there.
     Handle shot_owner(u32 ei) const { return start_pos[ei]; }
     void set_shot_owner(u32 ei, Handle owner) { start_pos[ei] = owner; }
+
+    // ---- what hangs on a block (BlockAttachedEntity, HangingEntity; server/entities/hanging.cpp keeps the rest of it)
+    // HangingEntity.DATA_DIRECTION, a Direction by its number, in the column an arrow's flags have; and the block it is in
+    // (BlockAttachedEntity.pos) as the wire packs one, in the one a falling block's start has. Its add_entity carries both.
+    u32 hung_dir(u32 ei) const { return shot_flags[ei]; }
+    u64 hung_at(u32 ei) const { return start_pos[ei]; }
+    void set_hung(u32 ei, u64 packed, u32 dir) {
+        start_pos[ei] = packed;
+        if (shot_flags[ei] == dir) return;
+        shot_flags[ei] = static_cast<u8>(dir);
+        dirty[ei] |= 1u << proto::gen::entity_data::hanging_entity::kDirection;
+    }
+    // ItemFrame.setItem: always dirty, as an item entity's is (ItemStack has no equals) - but of none where there was none
+    // (ItemStack.EMPTY is one object). And setRotation: 0..7, eighths of a turn, in the column a fuse has.
+    void set_framed(u32 ei, item::ItemStack v) {
+        if (v.empty() && item[ei].empty()) return;
+        item[ei] = std::move(v);
+        dirty[ei] |= 1u << proto::gen::entity_data::item_frame::kItem;
+    }
+    void set_framed_turn(u32 ei, i32 v) {
+        if (v == fuse[ei]) return;
+        fuse[ei] = v;
+        dirty[ei] |= 1u << proto::gen::entity_data::item_frame::kRotation;
+    }
+    // Painting.setVariant: which picture it is (reg::painting_variant), in the same column.
+    void set_painting(u32 ei, u32 variant) {
+        if (static_cast<i32>(variant) == fuse[ei]) return;
+        fuse[ei] = static_cast<i32>(variant);
+        dirty[ei] |= 1u << proto::gen::entity_data::painting::kPaintingVariant;
+    }
+    // Cushion.setColor, in that column too.
+    void set_cushion(u32 ei, u32 color) {
+        if (static_cast<i32>(color) == fuse[ei]) return;
+        fuse[ei] = static_cast<i32>(color);
+        dirty[ei] |= 1u << proto::gen::entity_data::cushion::kColor;
+    }
 
     // ---- an end crystal (server/end/crystals.cpp)
     // EndCrystal.setBeamTarget: the block its beam goes to, as the wire packs one, or none - in the column a falling
@@ -833,8 +949,7 @@ class Store {
     u32* dirty = nullptr;                                // synchronized data to send: bit = accessor id
     u8* shared_flags = nullptr;                          // Entity.DATA_SHARED_FLAGS_ID
     u8* pose = nullptr;                                  // Entity.DATA_POSE
-    u8* living_flags = nullptr;                          // LivingEntity.DATA_LIVING_ENTITY_FLAGS: 1 using an item, 2 with
-                                                         // the off hand (players: nothing else uses one yet)
+    u8* living_flags = nullptr;                          // living_flag::*: LivingEntity.DATA_LIVING_ENTITY_FLAGS
     u8* skin_parts = nullptr;                            // Avatar.DATA_PLAYER_MODE_CUSTOMISATION (players)
     u8* main_hand = nullptr;                             // Avatar.DATA_PLAYER_MAIN_HAND (players)
     item::ItemStack* item = nullptr;                     // ItemEntity.DATA_ITEM (item entities); change the count in place
@@ -842,15 +957,19 @@ class Store {
     i32* fuse = nullptr;                                 // PrimedTnt.DATA_FUSE_ID (primed TNT): 4 bytes a row for one kind,
                                                          // against a lookup per TNT and tick in the tracker's encode pass.
                                                          // Of an experience orb: ExperienceOrb.DATA_VALUE (set_orb_value);
-                                                         // of a cloud its radius (cloud_radius)
+                                                         // of a cloud its radius (cloud_radius); of a trident its loyalty
+                                                         // and whether it shines (set_trident);
+                                                         // of a frame how what it holds is turned, of a painting which it is
     u16* block_state = nullptr;                          // FallingBlockEntity.blockState: what its add_entity carries as `data`
                                                          // Of an arrow: its pierce level (arrow_pierce)
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;
                                                          // 0 is BlockPos.ZERO, its default. Written once, when it is made
                                                          // (what flies: who shot it, written again when that is found; an
-                                                         // end crystal: where its beam goes, whenever it turns)
+                                                         // end crystal: where its beam goes, whenever it turns; what
+                                                         // hangs: the block it is in, set_hung)
     u8* shot_flags = nullptr;                            // shot::k*: an arrow's two flags and whether it is in the ground;
-                                                         // whether a cloud waits (an end crystal: crystal::k*)
+                                                         // whether a cloud waits (an end crystal: crystal::k*; what
+                                                         // hangs: the way it faces, hung_dir)
     Uuid* uuid = nullptr;                                // cold: only read when the entity is shown to someone, or looked
                                                          // for (find); written by create and set_uuid alone
 
@@ -876,7 +995,7 @@ class Store {
     void new_slot();
 
     u32 n_ = 0, players_ = 0, cap_ = 0;
-    u32 seats_;
+    u32 seats_, most_;
     u32 gen_base_;                 // the dimension's bits of every generation, and its first
     std::vector<u32> slot_dense_;  // slot -> dense index, kNone while free
     std::vector<u32> slot_gen_;    // slot -> generation with the dimension's bits, bumped when the slot is freed

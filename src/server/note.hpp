@@ -20,17 +20,19 @@
 //   kMapPart    ...which is this: a MapPart and its bytes (server/items/maps.hpp), for the game that watches.
 //   kMapBanner  a map that is not game `from`'s was used on a banner there (MapItem.useOn): a MapBannerSaid and its name
 //               (server/items/maps.hpp), for the game whose map it is - for every other, while `from` does not know whose.
+//   kHookGone   the fishing hook `hook` is no more (server/entities/fishing.cpp). To the game that has it: its player, who is
+//               elsewhere, has drawn it in from there. To the game that has its player `who`: it went by itself.
 #include "base/types.hpp"
 
 namespace server {
 
 struct Note {
-    enum Kind : u8 { kPull, kOwnerDied, kMapWatch, kMapPart, kMapBanner };
+    enum Kind : u8 { kPull, kOwnerDied, kMapWatch, kMapPart, kMapBanner, kHookGone };
     enum To : u8 { kEveryOther = 0xFF, kWhoHas = 0xFE };  // ...or a dimension's index
     u8 kind = 0;
     u8 from = 0;  // the dimension that wrote it
     u8 to = kEveryOther;
-    u8 hops = 0;  // kPull: how often a game handed it back (a player that is nowhere is not asked for for ever)
+    u8 hops = 0;  // kPull, kHookGone: how often a game handed it back (a player that is nowhere is not asked for for ever)
     u32 map = 0;
     u64 who_hi = 0, who_lo = 0;
     // kPull: where the pearl was as its last tick began, in dimension `home`; whether an endermite is left where
@@ -41,6 +43,7 @@ struct Note {
     u8 mite = 0, cooldown = 0;
     u8 whole = 0;  // kMapWatch
     u8 pad[4] = {};
+    u64 hook = 0;  // kHookGone: an entity::Handle, which names the dimension it is one of
 };
 
 }  // namespace server

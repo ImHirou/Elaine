@@ -30,6 +30,8 @@
 // moving, a shulker box with its lid up - are asked of the dimension (Dimension::moving_shape), box by box.
 #pragma once
 
+#include <limits>
+
 #include <span>
 #include <vector>
 
@@ -125,6 +127,9 @@ struct Who {
     // an entity, whose `bottom` then is its y whatever it is to snow.
     bool somebody = false;
     bool sneaks = false;  // isDescending(): it goes down through what it could stand on, of either
+    // ...and lava, which is nothing to anybody but a strider: a source of it with no lava over it is half a block to one whose
+    // feet are above that (LiquidBlock.getCollisionShape; LivingEntity.canStandOnFluid, getLiquidCollisionShape).
+    bool lava = false;
 };
 
 // `near`, in the three queries below: what the caller knows the sections around the box to hold
@@ -150,6 +155,13 @@ bool no_collision(const Dimension& w, const Aabb& box, u32 near = kAskSections, 
 // nowhere?
 bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, Who who = {});
 
+// BlockState.getCollisionShape(level, pos) of the block that stands there, to nobody in particular, as VoxelShape.min and max of
+// Axis.Y have it: from the block's own floor. Of nothing: infinity and minus infinity (VoxelShape.isEmpty). A cold path's.
+struct Reach {
+    double low = std::numeric_limits<double>::infinity(), high = -std::numeric_limits<double>::infinity();
+};
+Reach collision_reach(const Dimension& w, i32 x, i32 y, i32 z);
+
 // CollisionGetter.getBlockCollisions(entity, box), each shape as its boxes (VoxelShape.toAabbs, but a box for every
 // full cell: unmerged - for who takes their union, which is the same). Appended to `out`. A cold path's: where a
 // free place is looked for (CollisionGetter.findFreePosition).
@@ -161,13 +173,18 @@ void block_collision_boxes(const Dimension& w, const Aabb& box, std::vector<Aabb
 bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, double z, i32 out[3], u32 near = kAskSections,
                       Who who = {});
 
+// "Shapes.joinIsNotEmpty(state.getCollisionShape(level, pos).move(pos), Shapes.create(box), BooleanOp.AND)": does the collision
+// shape that the block at (x, y, z) has for nobody in particular - and that block's alone - reach into `box`? What a boat asks
+// of each block about it (phys::boat_ground_friction).
+bool block_meets(const Dimension& w, BlockState s, i32 x, i32 y, i32 z, const Aabb& box);
+
 // BlockGetter.clip(new ClipContext(from, to, Block.OUTLINE, fluid, nobody in particular)): what a
 // look from `from` to `to` is stopped by - the outline of a block, or a fluid of the kind that
 // is asked for, whichever is nearer (the block, of two as near). Where vanilla's answer hangs on
 // the past - the shape of a fluid state is the one it was first asked for with,
 // FlowingFluid.getShape - the fluid is as high as it stands in that cell.
 enum class ClipFluid : u8 { kNone, kSourceOnly, kAny, kWater };  // ClipContext.Fluid
-enum class ClipBlock : u8 { kOutline, kCollider };               // ClipContext.Block: the shape a block has for the look
+enum class ClipBlock : u8 { kOutline, kCollider, kVisual };      // ClipContext.Block: the shape a block has for the look
 struct ClipHit {
     bool hit = false;     // HitResult.Type.BLOCK, not MISS
     bool inside = false;  // the look began in the shape

@@ -8,7 +8,9 @@ nothing else: the jar's table, compiled by `gen_mining.LootCompiler` (a conditio
 for stops the generator - give it a row and a case in `server/items/loot.cpp`, written from its class, with a table of the jar
 that uses it in `tests/unit/loot_test.cpp`, its draws written down). The tables of entities are run by the same evaluator and compiled by
 the same compiler (`entity_table`): what one asks about who died and who killed it is a field of `loot::Who`, filled in
-`Game::drop_death_loot` - and what nothing here keeps of a mob is as the mob is made, said in the generator. **The tables of
+`Game::drop_death_loot` - and what nothing here keeps of a mob is as the mob is made, said in the generator. **What is fished**
+(`kFishing`, one of `gen_mining.MOB_TABLES`) is the one table whose entries have a quality: what one weighs is asked with
+`Context::luck`, and what weighs nothing is not among those that are drawn (`expand`, in `server/items/loot.cpp`). **The tables of
 containers** (every table of the type `chest`: `chest_tables`, `loot::fill`) are the same rows, and `fill` is `LootTable.fill` whole - the
 table's stacks, the empty slots shuffled, stacks parted while there is room, all shuffled, each into a slot - by a source that is the
 caller's (of a seed: `LegacyRandom`). A function there shapes a whole stack (`Drop::shaped`: enchantments, wear, a name, a stew's
@@ -17,7 +19,10 @@ own order: `flatten_ordered`) - never a list in code. They are held to the jar b
 hundred and fifty seeds each, slot for slot as text (`WorldgenLoot.java`; `WORLDGEN_GOLDEN=loot mcgen.py worldgen golden --emit` is four
 seconds, and `WORLDGEN_TEXTS` / `LOOT_TEXTS` name a directory each side writes its stacks to) - a new function or condition is right when
 that test says so, not before. Two enchantments on one stack are in vanilla in the order of a map by identity: compare such stacks as
-sets, here they are by id. In the game a container is filled in one place - `Game::unpack_loot`, before whatever looks into it or spills
+sets, here they are by id. **What a mob is dressed from** (every table of the type `equipment`: `equipment_tables`) is compiled beside
+them and is no container's: `loot::named_table` finds either by its name, and `Game::roll_table` runs what something names by itself - a
+vault's reward, a trial spawner's, a mob's armour - by the sequence, the level's source or a seed (`LootDraws`), with an ORIGIN or without
+one. Their tests are `Trials.WhatItsMobsWear`, by draws written down. In the game a container is filled in one place - `Game::unpack_loot`, before whatever looks into it or spills
 it - and what it names until then is two entries of the tag it keeps (`LootTable`, `LootTableSeed`), never a field that a save could
 forget; what reads a container's slots and is new (a hopper, a comparator) calls it first, as vanilla's `getItem` does. Held to a vanilla
 server by `tools/vanilla/compare.py loot_probe` (half a minute: every table by a seed in a chest a bot opens, a double chest, a barrel, a

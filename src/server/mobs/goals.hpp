@@ -104,7 +104,7 @@ u32 Game::nearest_where(const MobTick& t, Of&& of, const world::Aabb& area, cons
     const auto look = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
         if (row == kNone) return;
-        if (!of(ents_.type[row]) || !world::intersects(area, box_of(row))) return;
+        if (!of(ents_.type[row]) || !world::intersects(area, box_of(row)) || !in_search(row, area)) return;
         if (!selector(row) || !can_target(t, row, how)) return;
         const double dx = ents_.x[row] - x, dy = ents_.y[row] - y, dz = ents_.z[row] - z;
         const double d = dx * dx + dy * dy + dz * dz;
@@ -227,6 +227,29 @@ struct MoveToBlockState {
 };
 struct HorseOwn {        // AbstractHorse
     i32 eating_counter;  // eatingCounter: the ticks it has grazed for (that it does is shown: Cold::horse)
+    i32 stand_counter;   // standCounter: the ticks it stays on its hind legs for
+    i32 mouth_counter;   // mouthCounter: the ticks its mouth has been open for
+    i32 gallop_sounds;   // gallopSoundCounter: the steps it has taken with somebody on it
+    float stand_anim;    // standAnim, and what it was a tick ago (standAnimO): how far up it is, which its rider's seat goes by
+    float stand_anim_o;
+    Uuid owner;  // owner: who tamed it
+    bool has_owner;
+};
+struct SkeletonHorseOwn {  // SkeletonHorse
+    i32 trap_time;         // trapTime: the ticks it has waited for somebody
+    bool trap;             // isTrap: its SkeletonTrapGoal is there (Mind::absent)
+};
+struct LlamaOwn {      // Llama
+    u64 caravan_head;  // caravanHead, caravanTail: the llama it walks behind, and the one behind it - handles; 0: none
+    u64 caravan_tail;
+    bool did_spit;  // didSpit
+};
+struct TraderLlamaOwn {  // TraderLlama
+    i32 despawn_delay;   // despawnDelay
+};
+struct CreakingOwn {   // Creaking
+    i32 invulnerable;  // invulnerabilityAnimationRemainingTicks: the ticks in which no more blows are felt
+    i32 stuck;         // playerStuckCounter
 };
 struct HoglinOwn {          // Hoglin
     i32 time_in_overworld;  // timeInOverworld: the ticks of its mind it has been converting for; over 300 it is a zoglin
@@ -236,17 +259,31 @@ struct OwnState {
     mobs::ClassMask cls;  // gen::mobs::kClass*
     u16 size;
 };
-inline constexpr OwnState kOwnStates[] = {
-    {mobs::kClassAgeableMob, sizeof(AgeableOwn)},  {mobs::kClassAnimal, sizeof(AnimalOwn)},
-    {mobs::kClassChicken, sizeof(ChickenOwn)},     {mobs::kClassZombie, sizeof(ConversionOwn)},
-    {mobs::kClassCreeper, sizeof(CreeperOwn)},     {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)},
-    {mobs::kClassSkeleton, sizeof(ConversionOwn)}, {mobs::kClassArmadillo, sizeof(ArmadilloOwn)},
-    {mobs::kClassEnderman, sizeof(EndermanOwn)},   {mobs::kClassEndermite, sizeof(EndermiteOwn)},
-    {mobs::kClassShulker, sizeof(ShulkerOwn)},     {mobs::kClassSilverfish, sizeof(SilverfishOwn)},
-    {mobs::kClassBlaze, sizeof(BlazeOwn)},         {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)},
-    {mobs::kClassPolarBear, sizeof(PolarBearOwn)}, {mobs::kClassIronGolem, sizeof(IronGolemOwn)},
-    {mobs::kClassRaider, sizeof(RaiderOwn)},       {mobs::kClassVindicator, sizeof(VindicatorOwn)},
-    {mobs::kClassAbstractHorse, sizeof(HorseOwn)}, {mobs::kClassHoglin, sizeof(HoglinOwn)}};
+inline constexpr OwnState kOwnStates[] = {{mobs::kClassAgeableMob, sizeof(AgeableOwn)},
+                                          {mobs::kClassAnimal, sizeof(AnimalOwn)},
+                                          {mobs::kClassChicken, sizeof(ChickenOwn)},
+                                          {mobs::kClassZombie, sizeof(ConversionOwn)},
+                                          {mobs::kClassCreeper, sizeof(CreeperOwn)},
+                                          {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)},
+                                          {mobs::kClassSkeleton, sizeof(ConversionOwn)},
+                                          {mobs::kClassArmadillo, sizeof(ArmadilloOwn)},
+                                          {mobs::kClassEnderman, sizeof(EndermanOwn)},
+                                          {mobs::kClassEndermite, sizeof(EndermiteOwn)},
+                                          {mobs::kClassShulker, sizeof(ShulkerOwn)},
+                                          {mobs::kClassSilverfish, sizeof(SilverfishOwn)},
+                                          {mobs::kClassBlaze, sizeof(BlazeOwn)},
+                                          {mobs::kClassZombifiedPiglin, sizeof(ZombifiedPiglinOwn)},
+                                          {mobs::kClassPolarBear, sizeof(PolarBearOwn)},
+                                          {mobs::kClassIronGolem, sizeof(IronGolemOwn)},
+                                          {mobs::kClassRaider, sizeof(RaiderOwn)},
+                                          {mobs::kClassVindicator, sizeof(VindicatorOwn)},
+                                          {mobs::kClassAbstractHorse, sizeof(HorseOwn)},
+                                          {mobs::kClassHoglin, sizeof(HoglinOwn)},
+                                          {mobs::kClassCreaking, sizeof(CreakingOwn)},
+                                          // (server/mobs/mob_horse.cpp, mob_llama.cpp)
+                                          {mobs::kClassSkeletonHorse, sizeof(SkeletonHorseOwn)},
+                                          {mobs::kClassLlama, sizeof(LlamaOwn)},
+                                          {mobs::kClassTraderLlama, sizeof(TraderLlamaOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs/mobs.cpp).
 constexpr u32 own_offset(mobs::ClassMask classes, mobs::ClassMask cls = 0) {
@@ -268,6 +305,13 @@ ALWAYS_INLINE const T& own(const ai::Mind& mind, mobs::ClassMask cls) {
 // Whether a mind is one of a type that has this class in its chain.
 ALWAYS_INLINE bool is_a(const ai::Mind& mind, mobs::ClassMask cls) {
     return (mobs::kMobs[mobs::kMobOf[mind.type]].classes & cls) != 0;
+}
+
+// Animal.isFood: the item is of its class's tag (gen::mobs::Mob::food).
+constexpr bool is_food(const mobs::Mob& mob, u32 item) {
+    for (u32 i = 0; i < mob.food_count; ++i)
+        if (mobs::kItems[mob.food + i] == item) return true;
+    return false;
 }
 
 // Whether an entity type is in one of the tables' short lists (gen::mobs::kRaiders, kIllagers).
@@ -300,6 +344,8 @@ struct BlockGoal {
     i32 range = 0;          // searchRange: a block less than that to each side
     i32 level_start = 0;    // verticalSearchStart (verticalSearchRange is the row's: GoalRow::n)
     double accepted = 1.0;  // acceptedDistance
+    i32 recalculate = 40;   // shouldRecalculatePath: every so many ticks on its way it asks for its way anew
+    bool itself = false;    // getMoveToTarget: the block, and not the cell above it
 };
 
 // The goals, by family (a friend of the game: what a goal reads is the game's).
@@ -472,9 +518,29 @@ struct Goals {
     // ---- mob_vindicator.cpp: a vindicator's own, of one that is called Johnny
     static bool johnny_can_use(T& t, const Row& row, void* state);
     static void johnny_start(T& t, const Row& row, void* state);
+    // ---- mob_horse.cpp: what is a horse (its MountPanicGoal is a PanicGoal: goals_idle.cpp, and Game::panicking counts it)
+    static bool run_crazy_can_use(T& t, const Row& row, void* state);
+    static bool run_crazy_can_continue(T& t, const Row& row, void* state);
+    static void run_crazy_start(T& t, const Row& row, void* state);
+    static void run_crazy_tick(T& t, const Row& row, void* state);
+    static bool random_stand_can_use(T& t, const Row& row, void* state);
+    static bool random_stand_can_continue(T& t, const Row& row, void* state);
+    static void random_stand_start(T& t, const Row& row, void* state);
+    static const u16 kRunCrazyState, kRandomStandState;
+    static bool skeleton_trap_can_use(T& t, const Row& row, void* state);
+    static void skeleton_trap_tick(T& t, const Row& row, void* state);
+    // ---- mob_llama.cpp: a llama's (its goal of a wolf is a NearestAttackableTargetGoal: goals_target.cpp, which asks the kind)
+    static bool llama_hurt_by_can_continue(T& t, const Row& row, void* state);
+    static bool caravan_is_led(Game& g, u32 row, i32 counter);
+    static bool caravan_can_use(T& t, const Row& row, void* state);
+    static bool caravan_can_continue(T& t, const Row& row, void* state);
+    static void caravan_stop(T& t, const Row& row, void* state);
+    static void caravan_tick(T& t, const Row& row, void* state);
+    static const u16 kCaravanState;
     // ---- goals_blocks.cpp: MoveToBlockGoal, whose classes' functions end in these - and the zombies' own of it
     static i32 next_start_tick(T& t);
     static bool find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);
+    static bool move_to_block_can_use(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);
     static bool move_to_block_can_continue(T& t, const MoveToBlockState& s, const BlockGoal& goal);
     static void move_to_block_start(T& t, double speed, MoveToBlockState& s);
     static void move_to_block_tick(T& t, double speed, MoveToBlockState& s, const BlockGoal& goal);
@@ -486,6 +552,12 @@ struct Goals {
     static void trample_stop(T& t, const Row& row, void* state);
     static void trample_tick(T& t, const Row& row, void* state);
     static const u16 kTrampleState;
+    // ...and a strider's, which wants to stand in lava
+    static bool under_the_open(T& t, proto::BlockPos pos);
+    static bool to_lava_can_use(T& t, const Row& row, void* state);
+    static bool to_lava_can_continue(T& t, const Row& row, void* state);
+    static void to_lava_start(T& t, const Row& row, void* state);
+    static void to_lava_tick(T& t, const Row& row, void* state);
 };
 
 }  // namespace server

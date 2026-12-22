@@ -5,8 +5,7 @@
 //
 // From the 26.3 jar, each function names the method it follows:
 //   SculkCatalystBlock.tick, SculkCatalystBlockEntity (serverTick, loadAdditional, saveAdditional) and its
-//   CatalystListener (handleGameEvent, bloom); GameEventDispatcher.post and
-//   EuclideanGameEventListenerRegistry.getPostableListenerPosition (which catalyst hears a death first)
+//   CatalystListener (handleGameEvent, bloom) - which catalyst hears a death first is server/game_events.cpp's
 //   SculkSpreader (createLevelSpreader, addCursors, updateCursors) and its ChargeCursor (update, mergeWith,
 //   getValidMovementPos, isMovementUnobstructed, its CODEC)
 //   SculkBehaviour and its DEFAULT; SculkBlock (attemptUseCharge, canPlaceGrowth, getDecayPenalty,
@@ -21,10 +20,7 @@
 // them (server/save/persist.cpp, record kCatalyst), and `/data get` shows them as vanilla saves them.
 //
 // What is NOT here:
-//   * what grows on sculk does nothing: a sensor and a shrieker are of classes that are not ported
-//     (vibrations, the warden). They are set as generation sets them, with a block entity that is kept as no tag;
-//   * an armor stand that breaks: vanilla has it die, and a catalyst bloom for it (with nothing to spread);
-//   * the advancement of a kill beside a catalyst, and every game event but a death.
+//   * the advancement of a kill beside a catalyst.
 #include <algorithm>
 #include <cmath>
 
@@ -48,7 +44,6 @@ namespace {
 
 constexpr u32 kLevelEventSculkCharge = 3006;  // LevelEvent.PARTICLES_SCULK_CHARGE: how much of it, and on which faces
 constexpr i32 kMaxCharge = 1000;              // SculkSpreader.MAX_CHARGE
-constexpr i32 kListenerRadius = 8;            // CatalystListener.getListenerRadius
 constexpr i32 kPulseTicks = 8;                // CatalystListener.PULSE_TICKS
 
 // MultifaceBlock (the vein's): down, east, north, south, up, waterlogged, west - a face that is there is `true`.
@@ -219,10 +214,6 @@ struct Game::Sculk {
             const BlockState growth = static_cast<BlockState>(shrieker ? (wet ? gen::sculk::kShriekerWet : gen::sculk::kShrieker)
                                                                        : (wet ? gen::sculk::kSensorWet : gen::sculk::kSensor));
             g.set_block(above, growth);
-            // (Its class is not ported: it has the block entity generation gives it, one that is kept as no tag.)
-            if (at(above) == growth && !g.world_.block_entity(above.x, above.y, above.z))
-                g.world_.add_block_entity(above.x, above.y, above.z, world::block_info_of(growth).block_entity,
-                                          g.keep_opaque({}));
             g.play_sound(world::block_info_of(growth).place_sound, cb::Sound::kSourceBlocks, p.x + 0.5, p.y + 0.5, p.z + 0.5,
                          1.0f, 1.0f);
         }
@@ -412,37 +403,27 @@ i32 Game::death_experience(u32 row) {
     return players_[row].spectator() ? 0 : xp_death_reward(players_[row].xp.level);
 }
 
-// LivingEntity.die -> gameEvent(ENTITY_DIE), as far as a catalyst hears it. Of the catalysts within eight
-// blocks (block to block) the nearest to where it died (GameEventDispatcher: BY_DISTANCE) handles it:
-// CatalystListener.handleGameEvent - what the dead would have left of experience becomes charges half a block
-// over where it lay, it leaves none, and the catalyst blooms. True: one did, and the dead leaves no orbs.
-bool Game::catalyst_hears_death(u32 row) {
-    if (LIKELY(catalysts_.empty())) return false;
-    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-    const BlockPos died{floor_int(x), floor_int(y), floor_int(z)};
-    u32 nearest = kNone;
-    double nearest_sqr = 0;
-    for (const u32 id : catalysts_) {
-        const Gadget& c = gadgets_[id];
-        const i64 dx = c.x - died.x, dy = c.y - died.y, dz = c.z - died.z;
-        if (dx * dx + dy * dy + dz * dz > kListenerRadius * kListenerRadius) continue;
-        const double cx = c.x + 0.5 - x, cy = c.y + 0.5 - y, cz = c.z + 0.5 - z;
-        const double sqr = cx * cx + cy * cy + cz * cz;
-        if (nearest == kNone || sqr < nearest_sqr) nearest = id, nearest_sqr = sqr;
-    }
-    if (nearest == kNone) return false;
+// CatalystListener.handleGameEvent, of ENTITY_DIE (Game::post_game_event: within eight blocks, block to block, and the nearest
+// first): what the dead would have left of experience becomes charges half a block over where it lay, it leaves none - so the
+// next that hears of it does nothing (wasExperienceConsumed) - and the catalyst blooms. `row`: who died - or, of an armor stand
+// that somebody broke, that one, as vanilla has it (ArmorStand.kill: "gameEvent(ENTITY_DIE, attributedTo != null ? attributedTo
+// : this)"): what it would have left, and will leave none of.
+void Game::catalyst_hears_death(u32 gadget, u32 row, double x, double y, double z) {
+    if (row == kNone || !living(row)) return;
+    bool& taken = vitals_of(row).experience_taken;
+    if (taken) return;
     const i32 experience = death_experience(row);
     if (should_drop_experience(row) && experience > 0)
-        add_sculk_cursors(nearest, {floor_int(x), floor_int(y + 0.5), floor_int(z)}, experience);
+        add_sculk_cursors(gadget, {floor_int(x), floor_int(y + 0.5), floor_int(z)}, experience);
+    taken = true;  // skipDropExperience
     // bloom: lit for eight ticks, a pair of souls over it, and heard.
-    const BlockPos pos{gadgets_[nearest].x, gadgets_[nearest].y, gadgets_[nearest].z};
+    const BlockPos pos{gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z};
     const BlockState lit = static_cast<BlockState>(props::sculk_catalyst::kFirst);
     set_block(pos, lit);
     schedule_tick(pos, lit, kPulseTicks);
     send_particles(gen::particle::kSculkSoul, pos.x + 0.5, pos.y + 1.15, pos.z + 0.5, 2, 0.2, 0.0, 0.2, 0.0);
     play_sound(gen::sound::kBlockSculkCatalystBloom, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 2.0f,
                0.6f + random_float() * 0.4f);
-    return true;
 }
 
 // SculkSpreader.addCursors: a thousand to a cursor, thirty-two cursors to a catalyst - what is more is lost.
@@ -494,10 +475,7 @@ void Game::tick_catalysts() {
 // The catalyst is gone - broken, or out of the world with its chunk: nobody hears for it, and what spread
 // from it ends (the entry is taken out by the next tick_catalysts).
 void Game::catalyst_freed(u32 gadget) {
-    if (const auto it = std::find(catalysts_.begin(), catalysts_.end(), gadget); it != catalysts_.end()) {
-        *it = catalysts_.back();
-        catalysts_.pop_back();
-    }
+    listeners_.remove(Listeners::kCatalysts, gadget, gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z);
     if (const i32 entry = gadgets_[gadget].value; entry > 0 && static_cast<usize>(entry) <= spreads_.size()) {
         spreads_[static_cast<u32>(entry) - 1].gadget = kNone;
         spreads_[static_cast<u32>(entry) - 1].cursors.clear();

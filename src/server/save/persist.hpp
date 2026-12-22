@@ -37,8 +37,10 @@ inline constexpr u8 kSignWaxed = 1, kSignAllowsOp = 2;  // a sign's flags
 // behind every record: what a tag once said of the entity (its name, its pose...), empty for most;
 // version 4, behind that of the kind kOther - which is what can be alive - its attributes
 // (entity::Attributes::save), empty for what has none; version 5 knows one kind more (an experience orb);
-// version 6 another (what flies: an arrow, what is thrown); version 7 has an item's health in a short, as a tag may say one.
-inline constexpr u8 kEntitiesVersion = 7;
+// version 6 another (what flies: an arrow, what is thrown); version 7 has an item's health in a short, as a tag may say one;
+// version 8 has behind every record who rides that one, and who rides those - and is of a server where boats and carts move: one
+// kept before that has the flag of no gravity only because nothing did move it.
+inline constexpr u8 kEntitiesVersion = 8;
 enum : u8 { kItem = 1, kTnt = 2, kOther = 3, kFalling = 4, kOrb = 5, kShot = 6 };
 inline constexpr u8 kOnGround = 1, kNoGravity = 2;
 inline constexpr u8 kDropItem = 1, kCancelDrop = 2;  // a falling block's flags

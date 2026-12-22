@@ -6,6 +6,7 @@
 
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "base/types.hpp"
 #include "item/stack.hpp"
@@ -26,6 +27,7 @@ struct Who {
     u8 frog_variant = 0;  // 0 temperate, 1 warm, 2 cold
     u8 variant = 0;       // its own variant: a chicken's (its registry's id), a mooshroom's (red 0, brown 1)
     const item::ItemStack* mainhand = nullptr;  // what it holds: asked for its enchantments
+    i8 open_water = -1;  // a FishingHook's isOpenWaterFishing, as 0 or 1 (FishingHookPredicate); less: it is none
 };
 
 // LootContext, of what the tables read: for a block LootContextParams.BLOCK_STATE, TOOL, whether
@@ -52,6 +54,9 @@ struct Context {
     // ExplorationMapFunction, past its "is there an ORIGIN": the stack as a map to what
     // gen::loot::kMaps[map] says - or as it was, where there is no such place.
     item::ItemStack (*make_map)(void* user, u32 map, const item::ItemStack& stack) = nullptr;
+    // LootContext.getLuck: how lucky whoever fishes is (LootParams.withLuck) - what an entry with a quality weighs goes by it.
+    // Nobody else has any: no table but the one of what is fished asks for it.
+    float luck = 0.0f;
 };
 
 // What a table made: so many of an item - not yet split into stacks, and nothing where the count
@@ -100,6 +105,12 @@ bool makes_maps(u32 index);                    // one of its functions makes a m
 void fill(const Context& ctx, u32 table, item::ItemStack* slots, u32 n);
 // ...and such a table as what table_loot takes (LootTable.getRandomItems: what a brush brings out of a block).
 u32 chest_table_row(u32 index);
+// A table that something names by itself - one of a container's, or one a mob is dressed from ("minecraft:equipment/...":
+// EquipmentTable) - as what table_loot takes; 0: the jar has none by that name that is read here.
+u32 named_table(std::string_view name);
+std::string_view equipment_table_name(u32 index);  // ...the ones that dress a mob, from 0: "" past the last
+// LootTable.getRandomItems of such a table: its stacks in their order, none larger than its item stacks (createStackSplitter).
+void table_stacks(const Context& ctx, u32 table, std::vector<item::ItemStack>& out);
 
 // ---- choosing enchantments (EnchantmentHelper): a table's function, an enchanting table
 // EnchantmentInstance: an enchantment and its level.

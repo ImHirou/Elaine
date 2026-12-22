@@ -41,8 +41,8 @@ ENGINE = {
     "getPrimaryStepSoundBlockPos": "8cf91690d1b8", "playCombinationStepSounds": "b471d41bd562", "playMuffledStepSound": "f0e5f0d3869b",
 }
 
-# ---- Entity.getMovementEmission: ALL, but for these. EVENTS: game events, and never a sound (Endermite and Silverfish
-# have a playStepSound that nothing ever calls).
+# ---- Entity.getMovementEmission: ALL, but for these. EVENTS: game events (Row::told), and never a sound (Endermite and
+# Silverfish have a playStepSound that nothing ever calls).
 EMISSION = {
     "Bat": "EVENTS", "Breeze": "EVENTS", "Endermite": "EVENTS", "Guardian": "EVENTS", "Silverfish": "EVENTS", "Squid": "EVENTS",
     "Shulker": "NONE",
@@ -53,7 +53,7 @@ EMISSION = {
 PLAYER = {"getMovementEmission": "56f0e6bda8b0", "playStepSound": "8f602ea2bc1e"}
 PLAYERS = {"Player"}
 # ...and of what does not live, whose row says so of each of them: left out, by name. NONE is not heard in vanilla either;
-# EVENTS is a game event and no sound (and neither a boat nor a minecart is moved here).
+# EVENTS is a game event and no sound.
 LIFELESS = {
     "AbstractArrow": "NONE", "EndCrystal": "NONE", "ExperienceOrb": "NONE", "FallingBlockEntity": "NONE", "FishingHook": "NONE",
     "ItemEntity": "NONE", "PrimedTnt": "NONE",
@@ -120,9 +120,12 @@ SWIM_BY_HAND = {"SkeletonHorse": "7399cb3d18a0"}
 # ---- playSwimSound(volume): as loud as it is given (one at the most), but for these: (times this, this at the most, digest)
 SWIM_VOLUME = {"Turtle": (1.5, None, "5bef3d417a6b"), "SkeletonHorse": (25.0, 0.1, "222922cff976")}
 
-# ---- isFlapping, onFlap: a game event that nobody hears - but for a parrot's (entity.parrot.fly), which is not moved here,
-# and a dragon's, which a client makes for itself.
+# ---- isFlapping, onFlap: a game event (phys::fly has a chicken's) - and a parrot's is heard (entity.parrot.fly), which is not
+# moved here, and a dragon's, which a client makes for itself. (What else flaps - an allay, a bat, a bee, a phantom, a vex: a
+# game event by the count of its ticks - has no mind that lifts it here.)
 FLAPS = {"Chicken": "bfa38b211296", "Parrot": "06e2bb37fff4", "EnderDragon": "ef78772fccad"}
+# ---- checkFallDamage: Entity's tells of who came down (HIT_GROUND), but these classes' is empty (Row::lands is false).
+NEVER_LAND = {"Allay", "Bat", "Bee", "Ghast", "HappyGhast", "Parrot", "Phantom"}
 
 
 def _bodies(version: str, cls: str) -> dict[str, list[str]]:
@@ -203,6 +206,15 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
              "this.move(MoverType.SELF," in pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [fq]), None, fields=False)}
     if moves - set(LIFELESS) != LIFELESS_HEARD:
         problems.append(f"{sorted(moves - set(LIFELESS))} do not live, move themselves and say nothing of being heard: gen_steps.LIFELESS_HEARD")
+    empty = set()
+    with zipfile.ZipFile(jar_for(version, client=False)) as z:
+        for fq in (n[:-6].replace("/", ".") for n in sorted(z.namelist())
+                   if n.startswith("net/minecraft/world/entity/") and n.endswith(".class") and b"checkFallDamage" in z.read(n)):
+            if "  protected void checkFallDamage(double, boolean, BlockState, BlockPos);" in \
+                    pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [fq]), None, fields=False).splitlines():
+                empty.add(fq.rsplit(".", 1)[1])
+    if empty != NEVER_LAND:
+        problems.append(f"{sorted(empty)} have an empty checkFallDamage, entered are {sorted(NEVER_LAND)}")
     if problems:
         die("gen_steps: what is heard of an entity that moves is not what was read (mcgen.py pseudo; then its tables):\n       " +
             "\n       ".join(problems))
@@ -283,9 +295,10 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
     rows = []
     for t in sorted(game["entities"]["types"], key=lambda t: t["id"]):
         chain, name = t["class"], t["name"].split(":", 1)[1]
-        by = {"heard": False, "how": "kBlock", "when": "kAlways", "set": False, "next": 0.0, "sound": 0, "other": 0, "volume": 0.0,
+        by = {"heard": False, "told": False, "lands": nearest(chain, NEVER_LAND) is None, "how": "kBlock", "when": "kAlways", "set": False, "next": 0.0, "sound": 0, "other": 0, "volume": 0.0,
               "swim": sound("GENERIC_SWIM"), "swim_young": 0, "scale": 1.0, "most": 2.0}
         heard = ("LivingEntity" in chain and nearest(chain, EMISSION) is None) or chain[0] in LIFELESS_HEARD
+        by["told"] = heard or "EVENTS" in (EMISSION.get(nearest(chain, EMISSION)), LIFELESS.get(nearest(chain, LIFELESS)))
         if heard:
             by["heard"] = True
             if c := nearest(chain, NEXT_STEP):
@@ -361,6 +374,8 @@ struct Row {
     unsigned short swim_young; // ...of a young one, 0: the same
     unsigned char how, when;
     bool heard;                // getMovementEmission().emitsSounds()
+    bool told;                 // ...emitsEvents(): its steps and strokes are game events
+    bool lands;                // checkFallDamage is Entity's: that it came down is one
     bool set;                  // the sound is of its sound set, where it has one of its own (Game::sound_set)
 };
 inline constexpr Row kRows[entity_type::kCount] = {
@@ -368,7 +383,7 @@ inline constexpr Row kRows[entity_type::kCount] = {
     for by, name in rows:
         o.append(f"    {{{cfloat32(by['next'])}, {cfloat32(by['volume'])}, {cfloat32(by['scale'])}, {cfloat32(by['most'])}, {by['sound']}, "
                  f"{by['other']}, {by['swim']}, {by['swim_young']}, {by['how']}, {by['when']}, {'true' if by['heard'] else 'false'}, "
-                 f"{'true' if by['set'] else 'false'}}},  // {name}\n")
+                 f"{'true' if by['told'] else 'false'}, {'true' if by['lands'] else 'false'}, {'true' if by['set'] else 'false'}}},  // {name}\n")
     o.append("};\n\n"
              "// #camel_sand_step_sound_blocks, by block id\n"
              f"inline constexpr unsigned short kCamelSand{tag('camel_sand_step_sound_blocks')}\n"

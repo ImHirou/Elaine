@@ -46,11 +46,20 @@ struct Walker {
     bool shallow = false;  // prefersShallowSwimming: water ten blocks and more below the sea's level costs one more
     bool frog = false;     // Frog.FrogNodeEvaluator: a cell over a lily pad or a big dripleaf is open
     i32 sea_level = 0;     // Level.getSeaLevel(), of what is `shallow`
+    // ---- of a creaking that is bound to a heart (Creaking.HomeNodeEvaluator): the heart's block, and how far from it the mob
+    // is ("homePos.distSqr(context.mobPosition())") - a cell further than thirty-two blocks from the one, and no nearer than the
+    // mob itself is, is BLOCKED
+    bool bound = false;
+    i32 home[3] = {0, 0, 0};
+    double home_sqr = 0;
 };
 // AmphibiousNodeEvaluator.prepare: what a path type costs such a mob for the length of a search - water nothing, a
 // place to walk six, one beside water four - and else what it costs it anyway. (done() gives back the last two:
 // water costs it nothing from its first search on - Nav::water_free.)
 void swimming_malus(const float* own, float out[path::kTypeCount]);
+// Creaking.HomeNodeEvaluator: from now on `who` is bound to the heart at `home`. (Its place is set already: how far it is itself
+// is part of the rule.)
+void bind_to_home(Walker& who, const i32 home[3]);
 
 // What PathFinder.findPath is asked, and what its PathFinder was made with.
 struct PathAsk {

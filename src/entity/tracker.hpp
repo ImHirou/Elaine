@@ -90,6 +90,8 @@ class Tracker {
     // is not loaded yet is not one of those (PlayerChunkSender.isPending): set_pending_chunks and set_cameras are
     // to be as of now.
     void appear(u32 player, base::ByteBuf* const* outs);
+    // A player's client took an entity away that it sees, and was wrong to: it is shown it anew.
+    void show_again(u32 player, u32 e, base::ByteBuf& out);
 
     // An entity that is created moving, right after spawn(): the ServerEntity constructor takes
     // its velocity as the one viewers know - it is in the add_entity they get.
@@ -169,6 +171,8 @@ class Tracker {
     // What is owed of an entity, to as many of those it is owed to as `most` bytes last for (Purses::settle).
     i64 tell_owed(Purses::Debt& d, i64 most, base::ByteBuf* const* outs);
 
+    // Who was shown a frame that holds something since this was cleared last, and which: by their slots (Game::tend_framed).
+    std::vector<std::pair<u32, u32>>& frames_shown() { return frames_shown_; }
     bool sees(u32 player, u32 ei) const { return (row(player)[ei >> 6] >> (ei & 63)) & 1; }
     u32 viewers(u32 ei) const { return sent_[ei].viewers; }
     const Stats& stats() const { return stats_; }
@@ -284,7 +288,8 @@ class Tracker {
     Grid grid_;                  // the entities that are not players, by where they are
     std::vector<double> view2_;  // per player: (view distance in blocks)^2
     std::vector<i32> view_;      // per player: view distance in blocks
-    std::vector<u64> seen_;      // [player_cap_][words_]
+    std::vector<std::pair<u32, u32>> frames_shown_;
+    std::vector<u64> seen_;  // [player_cap_][words_]
 
     std::vector<i32> riders_;  // scratch: the ids of one set_passengers
     base::ByteBuf data_;       // scratch: the entries of one set_entity_data

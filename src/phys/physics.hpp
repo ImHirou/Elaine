@@ -38,13 +38,13 @@
 //
 // What is NOT here:
 //   * what a mob wants: the input a tick moves it by is handed in (Steer - src/ai and the game write it);
-//     swimming; what stands on a fluid (the strider is not moved at all);
+//     swimming;
 //   * health: what a tick did to something that has it - it came down from a height, its head is
 //     in a wall, its eyes are under water, it stands on what burns or in what pricks, it is below
 //     the world - is said (Body::hurts, Body::landed), and no more: its keeper takes it from there;
 //   * the sounds of movement: that a step or a stroke in water is due, and on what block, is said here
-//     (Body::heard), and its keeper plays it (Game::play_step). The vibrations of the same are not told to
-//     anybody, nor are the honey block's slide sound and particles;
+//     (Body::heard), and its keeper plays it (Game::play_step); so are the game events of a move (Body::happened,
+//     Body::step_from), which its keeper posts. The honey block's slide - its sound, its particles - is not said;
 //   * who is a wall itself (Entity.canBeCollidedWith: a shulker, a boat): the game says where one is (World::walls_in);
 //   * the world border, pistons, climbing a ladder or a vine, of a mob (LivingEntity.onClimbable by the block it is in: a
 //     player's is here, and a spider's own, by what it ran into);
@@ -52,6 +52,9 @@
 //     handed. Types that move in a way of their own (gen_physics.OWN_MOVEMENT: what flies, swims,
 //     climbs or flops) are not moved.
 #pragma once
+
+#include <array>
+#include <limits>
 
 #include "world/collide.hpp"
 
@@ -81,6 +84,12 @@ struct Kind {
     bool wall_climber = false;
     // A Shulker: it has no velocity at all ("getDeltaMovement() { return Vec3.ZERO; }"), and is where it is put.
     bool never_moves = false;
+    // A Strider: lava is a floor to it (LivingEntity.canStandOnFluid: world::Who::lava), it goes on it as on the ground, and in
+    // it no fall counts (Strider.checkFallDamage).
+    bool lava_walker = false;
+    // (The game's to set.) It carries somebody, and is of #can_float_while_ridden - a horse, a camel: a fluid that is deep enough
+    // bears it (LivingEntity.floatInLiquidWhileRidden).
+    bool floats_ridden = false;
     // ---- what its attributes say, as getAttributeValue answers (AttributeValues): a living
     // entity's own. What is not alive has none, and is moved as by these - which are the values
     // that change nothing.
@@ -114,13 +123,26 @@ struct Kind {
     bool snow_walker = false;    // #powder_snow_walkable_mobs: it walks on it (and so does what wears leather boots: Body)
     // ---- what a column of bubbles does to it (Entity.onAboveBubbleColumn / onInsideBubbleColumn)
     u8 bubbles = 0;  // kBubbles*
+    // ---- what is ridden and does not live
+    float air_drag = 0.98f;  // Entity.getAirDrag(): what a bounce loses of it (restituteMovementAfterCollisions)
+    bool boat = false;       // AbstractBoat.checkFallDamage: how it falls, and that it lands on nothing (phys::boat_fall)
     // ---- what is heard of it as it moves (gen::steps::kRows has them by type)
-    bool steps = false;        // Entity.getMovementEmission().emitsSounds(): else nothing below is counted (nor of who sneaks)
+    bool steps = false;        // Entity.getMovementEmission().emitsAnything(): else nothing below is counted (nor of who sneaks)
+    bool flaps = false;        // Chicken.isFlapping, onFlap: in the air it is told of by the way it flies
+    bool lands = true;         // Entity.checkFallDamage: else its class's is empty (a bat, a ghast), and no ground is told of it
     float step_length = 0.0f;  // Entity.nextStep: moveDist and this - and 0 is Entity's own, the next whole number
+    // ---- of an AbstractHurtingProjectile: what the air, and what water, leaves it of its velocity a tick (getInertia,
+    // getLiquidInertia)
+    float inertia = 0.95f, liquid_inertia = 0.8f;
+    // How far under where it is its box begins (AbstractWindCharge.makeBoundingBox): of all else, there.
+    double box_down = 0.0;
 };
+// AbstractWindCharge.makeBoundingBox: "position.y - 0.15000000596046448" ((double) 0.15f)
+inline constexpr double kWindChargeDown = 0.15000000596046448;
 // Kind::bubbles. Entity's own: thrown up or pulled under, as fast as 1.8 and 0.9 where air is above the column
-// and 0.7 and 0.3 inside it. Projectile's: the same push with no end to it. An arrow in the ground: none.
-inline constexpr u8 kBubblesEntity = 0, kBubblesShot = 1, kBubblesNone = 2;
+// and 0.7 and 0.3 inside it. Projectile's: the same push with no end to it. An arrow in the ground: none. A boat's: inside it as
+// Entity's, and over it nothing but that it is there (AbstractBoat.onAboveBubbleColumn: Body::over_bubbles).
+inline constexpr u8 kBubblesEntity = 0, kBubblesShot = 1, kBubblesNone = 2, kBubblesBoat = 3;
 inline constexpr Kind kItem{0.25f, 0.25f, 0.0f, 0.04, 0.999999f, false};  // EntityTypes.ITEM, ItemEntity
 inline constexpr Kind kTnt{0.98f, 0.98f, 0.0f, 0.04, 0.500001f, false};   // EntityTypes.TNT, PrimedTnt
 inline constexpr Kind kFallingBlock = [] {                                // EntityTypes.FALLING_BLOCK, FallingBlockEntity
@@ -141,11 +163,17 @@ inline constexpr Kind kCrystal{2.0f, 2.0f, 0.0f, 0.0, 0.500001f, false};
 inline constexpr Kind kBoat = [] {
     Kind k{1.375f, 0.5625f, 0.0f, 0.04, 0.500001f, false};
     k.eye_height = 0.5625f;
+    k.eyes = true;      // (canAddPassenger: nobody gets in while they are under water)
+    k.air_drag = 1.0f;  // AbstractBoat.getAirDrag
+    k.bubbles = kBubblesBoat;
+    k.boat = true;
+    k.steps = true;  // AbstractBoat.getMovementEmission: EVENTS - told of, and never heard (gen::steps::kRows)
     return k;
 }();
 inline constexpr Kind kMinecart = [] {
     Kind k{0.98f, 0.7f, 0.0f, 0.04, 0.500001f, false};
     k.eye_height = 0.595f;
+    k.air_drag = 0.95f;  // AbstractMinecart.getAirDrag
     return k;
 }();
 // What flies. EntityTypes.SNOWBALL, EGG (ThrowableProjectile: gravity 0.03) -
@@ -183,9 +211,24 @@ inline constexpr Kind kRocket = [] {
     k.steps = true;
     return k;
 }();
+// ...FISHING_BOBBER (FishingHook.getDefaultGravity: "0.029999999329447746", a float's 0.03): it moves as other entities do,
+// and nothing is heard of it (getMovementEmission: NONE) -
+inline constexpr Kind kHook = [] {
+    Kind k{0.25f, 0.25f, 0.0f, 0.029999999329447746, 0.500001f, false};
+    k.bubbles = kBubblesShot;
+    return k;
+}();
 inline constexpr Kind kDragonFireball = [] {  // DRAGON_FIREBALL: the same, a block wide
     Kind k = kHurting;
     k.width = k.height = 1.0f;
+    return k;
+}();
+// ...WIND_CHARGE, BREEZE_WIND_CHARGE (AbstractWindCharge: a small fireball's size, about its middle and not over its feet, and
+// as fast in the end as in the beginning: its getInertia is 1, and its getLiquidInertia that).
+inline constexpr Kind kWindCharge = [] {
+    Kind k = kHurting;
+    k.inertia = k.liquid_inertia = 1.0f;
+    k.box_down = kWindChargeDown;
     return k;
 }();
 // ...ARROW, SPECTRAL_ARROW (AbstractArrow: gravity 0.05) - and one that is in the ground, which no current
@@ -212,6 +255,7 @@ inline constexpr Kind kCloud = [] {
     k.pushed_by_fluid = false;
     return k;
 }();
+inline constexpr Kind kItemSpawner{0.25f, 0.25f, 0.0f, 0.0, 0.500001f, false};  // ...and OMINOUS_ITEM_SPAWNER
 constexpr Kind living_kind(float width, float height, float step_height, double gravity) {
     return {width, height, step_height, gravity, 0.500001f, true};
 }
@@ -257,6 +301,11 @@ struct Motion {
 inline constexpr u8 kSplashedBefore = 1, kSplashedAfter = 2;  // Body::splashed
 inline constexpr u8 kHeardStep = 1, kHeardSwim = 2;           // Body::heard
 inline constexpr u8 kHeardWade = 3;                           // ...and a player's step in water, which is a stroke as well
+inline constexpr u8 kHeardNothing = 4;                        // ...and a step that is told of (Body::step_from) and not heard
+// Body::happened: what a move did that is a game event, for its keeper to post (Game::tell_move) and take.
+inline constexpr u8 kHitGround = 1;  // GameEvent.HIT_GROUND: it had fallen, and came down (on fell_on)
+inline constexpr u8 kBounced = 2;    // GameEvent.BOUNCE
+inline constexpr u8 kFlapped = 4;    // GameEvent.FLAP
 // Body::hurts: what a tick found that hurts something alive, each once a tick.
 inline constexpr u8 kHurtInWall = 1;      // Entity.isInWall: its eyes are inside a block that suffocates
 inline constexpr u8 kHurtBelowWorld = 2;  // Entity.checkBelowWorld: more than 64 blocks under the lowest
@@ -283,7 +332,8 @@ struct Body {
     bool on_ground_no_blocks = false;
     bool on_ground = false;  // Entity.onGround()
     bool horizontal_collision = false, vertical_collision = false, vertical_collision_below = false;
-    bool no_physics = false;  // Entity.noPhysics: an item inside a block, an armor stand without gravity, a spectator
+    bool no_physics = false;  // Entity.noPhysics: an item inside a block, an armor stand without gravity, a spectator, a trident
+                              // on its way back
     bool no_gravity = false;  // Entity.isNoGravity()
     // What its effects say of how it moves, as they are when this tick moves it (a living entity's;
     // set by whoever keeps the effects: entity::moving_after_tick). Levitation as its level - the
@@ -303,6 +353,7 @@ struct Body {
     // Entity.applyMovementEmissionAndPlaySound: a step was due as it moved (Entity.walkingStepSound, on step_on) or a
     // stroke in water (waterSwimSound, as loud as swim_volume) - set here; whoever makes the sound takes it.
     u8 heard = 0;
+    u8 happened = 0;  // k*: a game event each, set here; whoever posts them takes it
     float splash_volume = 0;
     double water_height = 0;  // getFluidHeight(FluidTags.WATER): how far over its feet water stands
     double lava_height = 0;   // ...and lava. isInLava() is "not its first tick, and this is not nothing"
@@ -334,6 +385,12 @@ struct Body {
     bool was_in_powder_snow = false;  // Entity.wasInPowderSnow: as the tick before left it
     bool leather_boots =
         false;  // set by its keeper: it wears leather boots, and walks on powder snow (canEntityWalkOnPowderSnow)
+    // How many cactuses it was in (kHurtCactus): what has no cooldown is hurt by each (a boat).
+    u8 cacti = 0;
+    // AbstractBoat.isAboveBubbleColumn, and bubbleColumnDirectionIsDown: 1 it is over a column that rises, 2 one that pulls
+    // down - by the last cell of one it met (set here; its keeper takes it: Kind::bubbles, of a boat).
+    u8 over_bubbles = 0;
+    u8 bubble_cells = 0;  // ...and how many cells of one it met (each may splash: taken likewise)
     // What powder snow and what lights a fire said of its frost, for its keeper to take (set here):
     u8 freezes = 0;        // InsideBlockEffectType.FREEZE, so many times this tick: a tick of frost each, if it can freeze
     bool ignited = false;  // Entity.igniteForTicks ran, or it was in a cauldron of lava: clearFreeze()
@@ -347,8 +404,15 @@ struct Body {
     world::BlockState step_on = 0;
     i32 step_at[3] = {0, 0, 0};
     float swim_volume = 0;
+    // ...and what GameEvent.STEP names with it: the state of Entity.getOnPos, a hair below its feet - of a carpet, the carpet;
+    // kNoStep where the step is not told of.
+    static constexpr world::BlockState kNoStep = 0xFFFF;
+    world::BlockState step_from = kNoStep;
+    world::BlockState fell_on = 0;  // kHitGround: the state of its mainSupportingBlockPos, or of the block under it
+    float fly_dist = 0, next_flap = 1, flap_speed = 0;  // Entity.flyDist, Chicken.nextFlap and flapSpeed (of a chicken alone)
     // BlockBehaviour.entityInside of a block that is told (a pressure plate, a tripwire): it was in the blocks at
-    // told_at this tick - the first four of them - which its keeper tells (and takes: told is 0 again).
+    // told_at this tick - the first four of them: Scratch::told_past has the rest - which its keeper tells (and takes: told is 0
+    // again).
     static constexpr u32 kMaxTold = 4;
     u8 told = 0;
     i32 told_at[kMaxTold][3] = {};
@@ -372,6 +436,9 @@ struct Scratch {  // reused between calls: no allocation once it has grown
     world::CollideScratch collide;
     std::vector<world::Aabb> walls;  // what World::walls_in found
     std::vector<u64> along, told;    // block positions: seen on one leg of a movement, told this tick that an entity is in them
+    // Of the last body the blocks did something to, those it has to tell its keeper of beyond the four Body::told_at has room
+    // for: a boat may be in nine lily pads. (Read at once: the next body's are written over them.)
+    std::vector<std::array<i32, 3>> told_past;
 };
 struct World {
     const world::Dimension& blocks;
@@ -390,6 +457,10 @@ struct World {
     // Entity.updateFluidInteraction: how hard a current of lava pulls - the dimension's
     // (EnvironmentAttributes.FAST_LAVA: 0.007 there).
     double lava_flow_scale = 0.0023333333333333335;
+    // Entity.getFluidInteractionBox, of who sits in a boat that is not under water: it is in a fluid only as far as it is above
+    // this, the boat's top (AbstractBoat.modifyPassengerFluidInteractionBox), and in none if all of it is lower. No number of a
+    // height at all, for everybody else.
+    double fluid_from = -std::numeric_limits<double>::infinity();
     // What the level says, where a tick asks it (`level`: whose answers these are). Level.isRainingAt -
     // null while no rain falls anywhere: what burns under an open sky in the rain goes out
     // (Entity.isInRain). And the level's RandomSource.nextInt(bound), which a fire draws from for a
@@ -409,6 +480,9 @@ struct World {
 
 // Entity.move(MoverType.SELF, delta).
 void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, double dz);
+// Strider.floatStrider, behind the rest of its tick: in lava it stands on what is a floor to it - or, too deep in it, slows down
+// and rises. True: it rises, and is not at rest.
+bool float_on_lava(World& w, const Kind& k, Motion& m, Body& b);
 // ...and of what a client steers (Kind::steered), behind that: it is where the client says, `went` from where it was, and stands
 // there or does not (setOnGroundWithMovement, doCheckFallDamage of ServerGamePacketListenerImpl.handleMoveVehicle).
 void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double went[3], bool on_ground);
@@ -416,6 +490,8 @@ void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double wen
 // isEntityCollidingWithAnythingNew(level, vehicle, oldAABB, targetX, targetY, targetZ))" - true: it is put back where it `was`.
 // `wrong`: the server's own move of it, that way, ended somewhere else.
 bool steered_astray(World& w, const Kind& k, const Motion& was, const Body& b, const double to[3], bool wrong);
+// CollisionContext.of(entity), of a body that asks for itself what it would be in somewhere (DismountHelper.canDismountTo).
+world::Who who_is(const Kind& k, const Motion& m, const Body& b);
 // Entity.applyEffectsFromBlocks(): what the blocks it passed through this tick, and the one it
 // stands on, do to it. `old_pos`: Entity.oldPosition(), where it was when the tick began.
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);
@@ -458,6 +534,7 @@ struct OwnWay {
     // What its last travel ended at, gliding, hurts by (LivingEntity.handleFallFlyingCollisions: "(float) ((moveHorLength -
     // newMoveHorLength) * 10.0 - 3.0)", where something was in its way): nought or less for nothing. The game's to do.
     float wall = 0.0f;
+    bool beside = false;  // Entity.horizontalCollision, of its last travel: something stood in its way (what ends a spin)
 };
 
 // #can_glide_through: a vine, which can be climbed and which who glides does not hold on to (LivingEntity.onClimbable).
@@ -528,6 +605,10 @@ void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, con
 Fate item_tick(World& w, Motion& m, Body& b, u32 tick_count, i32 id, float (*random_float)(void*), void* rng);
 // PrimedTnt.tick: gravity, the move, drag, the hop off the ground, the fluids around it. Not the fuse.
 void tnt_tick(World& w, Motion& m, Body& b);
+// World::near, open and wet for a tick that is put together outside physics.cpp (a boat's, a cart's): what the sections hold
+// where the entity is and where its velocity can take it - and `beyond` blocks further every way, where its tick may give it
+// another one.
+void look_about(World& w, const Kind& k, const Motion& m, double beyond);
 // FallingBlockEntity.tick, the part before it looks where it is: gravity, the move, and what the
 // blocks it passed do to it. What follows - landing, or the drag of the air - is the caller's
 // (server/blocks/falling.cpp): it depends on the block the entity is.
@@ -605,6 +686,9 @@ void shoot(Motion& m, float rot[2], double x, double y, double z, float power, f
 // not stand).
 void shoot_from_rotation(Motion& m, float rot[2], float x_rot, float y_rot, float y_offset, float power, float uncertainty,
                          const double drawn[6], const double known[3], bool source_on_ground);
+// TridentItem.releaseUsing, of riptide: what it throws whoever holds it by - the way that one looks (`x_rot`, `y_rot`), as hard
+// as `strength` says -, in float as it is there.
+void riptide(float x_rot, float y_rot, float strength, double push[3]);
 // The way a crossbow shoots (CrossbowItem.shootProjectile), for `shoot`: the way who holds it looks (`x_rot`, `y_rot`: its
 // getViewVector, which of what lives goes by its head), turned by `angle` degrees about what is up to it - in float, as JOML
 // has it.
@@ -615,6 +699,8 @@ void crossbow_way_to(const double to[3], float x_rot, float y_rot, float angle, 
 // ProjectileDeflection.REVERSE: back the way it came at half of `power` its speed, turned about by 170 to 190
 // degrees. `drawn`: RandomSource.nextFloat().
 float deflect_reverse(Motion& m, float rot[2], double power, float drawn);  // the turn: 170 degrees, and up to 20 more
+// ...with a power of its own along each axis (a trident's: it drops where it hit).
+float deflect_reverse(Motion& m, float rot[2], const double power[3], float drawn);
 
 // The way a projectile is about to go: from where it is to where its velocity takes it, or to where a block
 // stops it (BlockGetter.clip: ClipContext.Block.COLLIDER, Fluid.NONE).
@@ -632,14 +718,14 @@ struct Flight {
 void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f);
 void throwable_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]);
 Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b);
-// Entity.baseTick of what does nothing else that is physics' (kCloud): the fluids it is in, its fire, and whether it is under the
-// world.
+// Entity.baseTick of what does nothing else that is physics' (kCloud, an eye of ender): the fluids it is in, its fire, and
+// whether it is under the world.
 Fate still_tick(World& w, const Kind& k, Motion& m, Body& b);
 // ...of one with nobody about: where a block is in the way, it ends there (Flight::block, for whoever asks).
 Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], Flight& f);
-// AbstractHurtingProjectile.tick, of a small fireball:
+// AbstractHurtingProjectile.tick, of a small fireball, the dragon's, a wind charge:
 //   hurting_begin     applyInertia - "movement.add(movement.normalize().scale(accelerationPower)).scale(inertia)",
-//                     0.95, in water 0.8 (getInertia, getLiquidInertia) - and the look along its way
+//                     0.95, in water 0.8, a wind charge's 1 (Kind::inertia, liquid_inertia) - and the look along its way
 //   hurting_move      ProjectileUtil.rotateTowardsMovement(0.2f), setPos(`at`), applyEffectsFromBlocks
 //   shot_base_tick    Projectile.tick -> Entity.baseTick
 // Between begin and move the game asks whether it is gone (no chunk where it is) and who is in its way; between
@@ -659,6 +745,22 @@ void rocket_move(World& w, Motion& m, Body& b, const double old_pos[3]);
 void turn_along(const double vel[3], float rot[2]);
 // ...and all of it, of a rocket with nobody about: what it hits is in `f`.
 Fate rocket_tick(World& w, Motion& m, Body& b, bool straight, float rot[2], Flight& f);
+// FishingHook, in the parts the game puts its own between (Game::tick_fishing_hook):
+//   hook_cast         its constructor: from where who casts it stands (`from`: that place, at the height of its eyes) and the way
+//                     that one looks, off by what is drawn (`drawn`: six of RandomSource.nextDouble(), a triangle an axis)
+//   hook_look         one that flies looks along its way (checkCollision: getHitResultOnMoveVector)
+//   hook_stops_short  onHitBlock: it goes as far as the block that stops it at `at` is away - by the square of that, which is
+//                     what HitResult.distanceTo gives
+//   hook_bobs         one that floats: `over` is how far above the water it would come, `drawn` a RandomSource.nextFloat()
+//   hook_move         the rest of its tick: pulled down (`falls`: out of water, in nobody), the move, the blocks it goes
+//                     through, its turn; one that `flies` lies still where it came down or against a wall; 0.92 of its speed.
+//                     `old_pos`: where it was as the tick began
+// shot_base_tick comes before all of them.
+void hook_cast(Motion& m, float rot[2], const double from[3], float x_rot, float y_rot, const double drawn[6]);
+void hook_look(World& w, const Motion& m, Flight& f);
+void hook_stops_short(Motion& m, const double at[3]);
+void hook_bobs(Motion& m, double over, float drawn);
+void hook_move(World& w, Motion& m, Body& b, bool falls, bool flies, const double old_pos[3], float rot[2]);
 
 // What AbstractArrow keeps that its tick reads and writes.
 struct Arrow {
@@ -668,6 +770,9 @@ struct Arrow {
     u8 shake = 0;                    // shakeTime: seven ticks after it hit, in which nobody picks it up
     i32 life = 0;                    // ticks in the ground: at 1200 it is gone (tickDespawn)
     i32 in_ground_time = 0;          // inGroundTime
+    // What a trident has of its own (ThrownTrident):
+    float water_inertia = 0.6f;  // getWaterInertia: 0.99, of one
+    bool stays = false;          // tickDespawn: one that comes back, to somebody who may have it, lies there for good
 };
 enum class ArrowTick : u8 { kFlies, kInGround, kGone };
 // AbstractArrow.tick, of an arrow:
@@ -683,13 +788,23 @@ enum class ArrowTick : u8 { kFlies, kInGround, kGone };
 //                 Projectile.tick -> Entity.baseTick
 // Between begin and move, Projectile.checkLeftOwner and who is in the way - the game's; between move and
 // end, what it hit is told: a block (arrow_stick), an entity.
+// One without physics (Body::no_physics: a trident on its way back) goes through all that: no block holds it, though it was
+// in the ground a moment ago - and goes on saying so (IN_GROUND) -, nothing is in its way (Flight::block: none), no block does
+// anything to it, nothing pulls it down; and it is turned the way it came from.
 ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flight& f, float (*random_float)(void*), void* rng);
 void arrow_move(World& w, Motion& m, Body& b, const double from[3], const double at[3]);
+// AbstractArrow.move, behind Entity's, of one that something else moves (a piston, a lid: "moverType != MoverType.SELF"): does it
+// come loose - "if (shouldFall()) startFalling()"?
+bool arrow_pushed(World& w, Motion& m, Arrow& a, float (*random_float)(void*), void* rng);
 void arrow_stick(Motion& m, Arrow& a, world::BlockState hit);
 Fate arrow_end(World& w, Motion& m, Body& b, const Arrow& a);
 // ...of one with nobody about, whatever it hits (Projectile.hitTargetOrDeflectSelf: a block that is air by
 // now is no hit).
 Fate arrow_tick(World& w, Motion& m, Body& b, Arrow& a, float rot[2], float (*random_float)(void*), void* rng);
+// ThrownTrident.tick, of one that is drawn back to its owner, whose eyes are at `eye`: raised towards them at once
+// (setPosRaw: a sixty-seventh of the way for each of `loyalty`), and a twentieth of a block a tick faster that way for each -
+// before the tick that takes it along (arrow_begin).
+void trident_drawn(Motion& m, const double eye[3], i32 loyalty);
 
 // ---- at rest
 //
@@ -730,6 +845,9 @@ bool same_state(const Motion& a, const Body& x, const Motion& b, const Body& y);
 // Never false when it does: every block a tick at rest reads is within this reach, and so are
 // the neighbours of those, whose shapes may change with a block set beside them.
 bool block_in_reach(const Motion& m, float width, float height, i32 x, i32 y, i32 z);
+
+// The block at Entity.getBlockPosBelowThatAffectsMyMovement ("getOnPos(0.500001f)"), of what lives.
+world::BlockState block_that_affects(const World& w, const Motion& m, const Body& b);
 
 // Entity.setOnGround(onGround): the flag, and the block it then stands on (a teleport does this).
 void set_on_ground(World& w, float width, float height, const Motion& m, Body& b, bool on_ground);

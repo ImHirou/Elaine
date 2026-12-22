@@ -32,8 +32,7 @@
 //   * the reinforcements a zombie calls when it is hurt (server/mobs/reinforcements.cpp), and the doors it breaks
 //     (server/mobs/goals_doors.cpp);
 //   * what a mob picks up (server/mobs/pickup.cpp; what it is made holding and wearing is server/mobs/equipment.cpp);
-//   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
-//     the decay of what its blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule
+//   * the decay of what a creeper's blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule
 //     mob_explosion_drop_decay lets one in `radius` of a block's drops be);
 //   * the game rules mob_griefing and universal_anger: as they are made.
 #include <algorithm>
@@ -220,7 +219,9 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
 // (Sniffer.tick - no monster's - has its own there too: mob_sniffer.cpp.)
 bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
     if (is_a(m, mobs::kClassSniffer)) return sniffer_before(slot, row);
+    if (is_a(m, mobs::kClassStrider)) return strider_before(slot, row, m), true;  // (an Animal: nothing of a Monster's)
     if (is_a(m, mobs::kClassCreeper) && !creeper_tick(slot, row, m)) return false;
+    if (UNLIKELY(is_a(m, mobs::kClassCreaking))) creaking_before(row);  // Creaking.tick: whether its heart stands
     // Skeleton.tick: "freezingTracker.tick(); super.tick()" - in powder snow, as its last tick left it.
     if (is_a(m, mobs::kClassSkeleton) && !conversion_tick(slot, row, m, kSkeletonFreezes, movers_[slot].body.in_powder_snow))
         return false;
@@ -269,8 +270,11 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
     // IronGolem.aiStep, behind Mob's: "updatePersistentAnger(level, true)" (its two counters are nobody's here).
     if (UNLIKELY(type.classes & mobs::kClassIronGolem) && (row = ents_.by_slot(slot)) != kNone)
         update_persistent_anger(row, m, true);
-    // AbstractHorse.aiStep, behind Animal's: it mends, and it grazes (mob_camel.cpp).
+    // AbstractHorse.aiStep, behind Animal's: it mends, it grazes, it comes down again (mob_horse.cpp).
     if (UNLIKELY(type.classes & mobs::kClassAbstractHorse) && (row = ents_.by_slot(slot)) != kNone) horse_step(row, m);
+    // Strider.tick, behind all of super's: lava bears it (mob_strider.cpp).
+    if (UNLIKELY(type.classes & mobs::kClassStrider) && (row = ents_.by_slot(slot)) != kNone)
+        return strider_after(slot, row) || took;
     return took;
 }
 
@@ -521,6 +525,7 @@ bool Game::creeper_tick(u32 slot, u32 row, ai::Mind& m) {
         if (!(cold_now && (cold_now->bits & cold::kSilent)))
             play_sound(gen::sound::kEntityCreeperPrimed, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
                        ents_.z[row], 1.0f, 0.5f);
+        game_event_of(events::kPrimeFuse, row);
     }
     c.swell = std::max(java_add(c.swell, dir), 0);
     if (c.swell < c.max_swell) return true;
@@ -599,9 +604,9 @@ bool Game::spider_climbs(u32 row, bool climbing) {
 // Bogged.shear: "level.playSound(null, this, SoundEvents.BOGGED_SHEAR, soundSource, 1.0f, 1.0f)", what the table of
 // a shorn bogged gives - two mushrooms - each where the top of it is ("spawnAtLocation(level, drop, getBbHeight())":
 // a stack as it comes, a tick's hop, ten ticks before it may be picked up), and it is shorn - shown.
-void Game::shear_bogged(u32 row, const ItemStack& tool) {
+void Game::shear_bogged(u32 row, const ItemStack& tool, u32 source) {
     const u32 slot = ents_.slot[row];
-    entity_sound(slot, gen::sound::kEntityBoggedShear, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    entity_sound(slot, gen::sound::kEntityBoggedShear, source, 1.0f, 1.0f);
     loot::Drop drops[loot::kMaxDrops];
     const u32 n = mob_loot(row, gen::loot::kShearBogged, &tool, drops);
     if ((row = ents_.by_slot(slot)) == kNone) return;
@@ -662,10 +667,17 @@ void Game::mob_start_using(u32 row, ai::Mind& m, u32 hand) {
     o.using_hand = static_cast<u8>(hand);
     o.use_since = tick_count(row);
     ents_.set_living_flags(row, static_cast<u8>(1 | (hand == 1 ? 2 : 0)));
+    use_vibration(row, equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), events::kItemInteractStart);
 }
 
 // LivingEntity.stopUsingItem
-void Game::mob_stop_using(u32 row, ai::Mind&) { ents_.set_living_flags(row, static_cast<u8>(ents_.living_flags[row] & ~1)); }
+void Game::mob_stop_using(u32 row, ai::Mind& m) {
+    const bool was = ents_.living_flags[row] & 1;
+    ents_.set_living_flags(row, static_cast<u8>(ents_.living_flags[row] & ~1));
+    if (!was) return;
+    const u32 hand = own<SkeletonOwn>(m, mobs::kClassAbstractSkeleton).using_hand;
+    use_vibration(row, equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), events::kItemInteractFinish);
+}
 
 // AbstractSkeleton.performRangedAttack(target, power): an arrow - Monster.getProjectile: the arrows it holds in
 // its other hand, else a plain one - made at its eyes as ProjectileUtil.getMobArrow makes it (as hard as the

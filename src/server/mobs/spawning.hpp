@@ -12,8 +12,9 @@ namespace proto::gen::spawning {
 struct List;
 }
 namespace world {
+class Dimension;
 struct StructureBox;
-}
+}  // namespace world
 
 namespace server {
 
@@ -26,10 +27,16 @@ enum class SpawnReason : u8 {
     kOther,            // a command, an egg, a block that makes one
     kReinforcement,    // a zombie that another called when it was hurt (REINFORCEMENT: Zombie.hurtServer)
     kStructure,  // one a nether portal lets out (STRUCTURE; a structure's own are finalized as it is placed: worldgen/mobs.hpp)
+    kTrialSpawner,  // a trial spawner (TRIAL_SPAWNER): a spawner, and of the light nothing is asked (ignoresLightRequirements)
+    kBucket,        // who comes out of a bucket (BUCKET: MobBucketItem.spawn), of which an axolotl's class asks
 };
 
 // BlockState.isValidSpawn(level, pos, type): the predicate its block was given (server/mobs/spawn_rules.cpp).
 bool valid_spawn(u16 state, u32 type);
+
+// NaturalSpawner.getTopNonCollidingPos, of a dimension with a ceiling: from `y`, the top of the column, down through whatever is
+// no air - the roof -, and through the air under it to the first block that is none, or to the bottom of the world: that block.
+i32 under_the_roof(const world::Dimension& blocks, i32 x, i32 y, i32 z);
 
 // NaturalSpawner.mobsAt, as far as it asks the structures: of the boxes a chunk has of them, the list that one has for the
 // category instead of the biome's, at a block of the chunk (x and z within it) - an empty one, and nothing spawns there. Null:
@@ -49,6 +56,7 @@ struct SpawnGroup {
     // (mob_strider.cpp)
     bool can_spawn_jockey = true;
     i16 effect = -1;  // SpiderEffectsGroupData.effect: a mob effect's id, or none
+    i16 coat = -1;    // HorseGroupData.variant, LlamaGroupData.variant: every one of a herd has the first one's
 };
 
 // DistanceManager.naturalSpawnChunkCounter: the chunks within eight of the chunk a player is in, each with how

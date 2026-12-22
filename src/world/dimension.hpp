@@ -161,7 +161,8 @@ class Dimension {
     std::vector<Chunk*>& ready() { return ready_; }
     std::vector<Chunk*>& stopped() { return stopped_; }
     // Chunks that have begun to run their ticks with something of their generation still to do
-    // (Chunk::post_process): the game does it and says so. A chunk that leaves is taken off the list.
+    // (Chunk::post_process), and whose neighbours take what flows into them (finish_if_ready): the game does it and says so. A
+    // chunk that leaves is taken off the list.
     std::vector<Chunk*>& to_post_process() { return post_process_; }
     void post_processed(Chunk& c) {
         std::free(c.post_process.bytes);
@@ -197,6 +198,8 @@ class Dimension {
     usize loading_count() const { return map_.loading_count(); }
 
     // ---- chunks: at once, on this thread
+    // (For one that is not here it stands still until a worker has read or made it - which on a machine that is busy with
+    // other things as well takes the longer, for the workers give way to those: base/workers.hpp.)
     Chunk& load(i32 cx, i32 cz);
     Chunk& lit(i32 cx, i32 cz);
     Chunk& ticking(i32 cx, i32 cz);
@@ -278,9 +281,10 @@ class Dimension {
     // narrower than the simulation distance ends the second before the first, a chunk further than entities tick - where the
     // scheduled ticks end, too: `further`, for as long as the server runs (Game::simulated_radius).
     void random_ticks_go_further(bool further) { random_further_ = further; }
-    bool ticks_at_random(const Chunk& c) const { return c.ticking && (random_further_ ? c.block_refs : c.sim_refs) != 0; }
-    // A player's simulation distance came to cover the chunk, or ceased to (see Chunk::sim_refs).
-    void simulate(Chunk& c, i32 sim_delta, i32 block_delta);
+    bool ticks_at_random(const Chunk& c) const { return c.ticking && c.random_refs != 0; }
+    // A player's simulation distance came to cover the chunk, or ceased to (see Chunk::sim_refs) - or a ticket's (`ticket`),
+    // whose random ticks go as far as its entities tick, whatever the views are.
+    void simulate(Chunk& c, i32 sim_delta, i32 block_delta, bool ticket = false);
 
     // ---- block entities (LevelChunk.blockEntities). The dimension keeps where they are and of
     // which type - what a chunk packet says; `data` belongs to the caller.
@@ -332,6 +336,7 @@ class Dimension {
     u32 active_mask(const Chunk& c) const;
     void refresh_active(Chunk& c);
     void status_changed(Chunk& c);
+    void finish_if_ready(Chunk& c);
     void start_ticking(Chunk& c);
     void stop_ticking(Chunk& c);
     Chunk& adopt(LoadedChunk& lc);

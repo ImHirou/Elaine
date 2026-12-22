@@ -8,16 +8,13 @@
 // What a block does when a fluid is put into it or taken out of it is server/blocks/fluids.cpp
 // (place_liquid, pickup_block: LiquidBlockContainer, BucketPickup).
 //
-// Everyone is creative here, so a bucket stays what it is: emptied it is still full, and one
+// Of a creative player a bucket stays what it is: emptied it is still full, and one
 // that is filled puts a full one beside it - if the inventory has none yet.
 //
 // What is NOT here:
-//   * the bucket of a mob (MobBucketItem), of milk: other classes. (The one of powder snow is a
-//     block's item - SolidBucketItem: server/blocks/block_actions.cpp - and an empty bucket takes the snow up here.)
-//     For whoever ports the mob's: MobBucketItem.spawn makes it as an egg does (EntityType.create with
-//     createDefaultStackConfig: the stack's components, then its entity tag - take_stack_components, load_over),
-//     loads its BUCKET_ENTITY_DATA over that, adds it, and plays "mob.playAmbientSound()" itself - not through
-//     EntityType.spawn (play_ambient_sound).
+//   * the bucket of a mob (MobBucketItem: server/items/mob_buckets.cpp, which pours out its water here), of milk: other
+//     classes. (The one of powder snow is a block's item - SolidBucketItem: server/blocks/block_actions.cpp - but in a
+//     dispenser, and an empty bucket takes the snow up here.)
 //   * a block of an imported world that holds water and is of a class that is not ported: it
 //     takes none and gives none (server/blocks/fluids.cpp), though a bucket emptied at it sounds;
 //   * particles: the smoke where water is poured out and cannot be (the nether has no water).
@@ -110,6 +107,7 @@ Game::Used Game::use_bucket(u32 pi, const ItemStack& held, u32 hand) {
                : taken == gen::item::kPowderSnowBucket ? gen::sound::kItemBucketFillPowderSnow
                                                        : gen::sound::kItemBucketFill,
                cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
+    game_event(events::kFluidPickup, pos, pi);
     filled_result(pi, hand, ItemStack(taken, 1));
     return Used::kSuccess;
 }
@@ -118,7 +116,9 @@ Game::Used Game::use_bucket(u32 pi, const ItemStack& held, u32 hand) {
 // it, or takes it (and its holder is not sneaking at it: then, as when it takes none, the
 // fluid goes against the side that was clicked instead, `hit` saying which; the second try has
 // no `hit`). True if it went anywhere - or would have, the place being a source already.
-bool Game::empty_bucket(u32 pi, u32 content, BlockPos pos, const world::ClipHit* hit) {
+// `pi` kNone: nobody's - a dispenser's, which has no `hit` either. `fish_sound`: that of MobBucketItem.playEmptySound, in the
+// place of BucketItem's, and no game event with it.
+bool Game::empty_bucket(u32 pi, u32 content, BlockPos pos, const world::ClipHit* hit, u32 fish_sound) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     const u32 facts = st::kFluidFacts[state];
     const bool may_replace = world::fluid_replaces(state);
@@ -126,19 +126,25 @@ bool Game::empty_bucket(u32 pi, u32 content, BlockPos pos, const world::ClipHit*
     // LiquidBlockContainer.canPlaceLiquid: a block that holds water takes a source of it (a
     // barrier from a player in creative mode: everyone here) - of the classes that are ported.
     const bool takes = container && content == fluid::kWater &&
-                       (facts & (st::kTakesWater | (players_[pi].instabuild() ? st::kCreativeOnly : 0)));
+                       (facts & (st::kTakesWater | (pi != kNone && players_[pi].instabuild() ? st::kCreativeOnly : 0)));
     const bool place = may_replace || takes;
-    const bool sneaking = players_[pi].shift;  // Entity.isShiftKeyDown
+    const bool sneaking = pi != kNone && players_[pi].shift;  // Entity.isShiftKeyDown
     if (!(world::is_air(state) || (place && (!sneaking || hit == nullptr)))) {
         if (!hit) return false;
         return empty_bucket(
             pi, content,
-            {hit->x + world::kStepX[hit->face], hit->y + world::kStepY[hit->face], hit->z + world::kStepZ[hit->face]}, nullptr);
+            {hit->x + world::kStepX[hit->face], hit->y + world::kStepY[hit->face], hit->z + world::kStepZ[hit->face]}, nullptr,
+            fish_sound);
     }
     const double x = pos.x + 0.5, y = pos.y + 0.5, z = pos.z + 0.5;
     const auto emptied = [&]() {  // playEmptySound: at the block, to everyone but who did it
+        if (fish_sound) {
+            play_sound(fish_sound, cb::Sound::kSourceNeutral, x, y, z, 1.0f, 1.0f, pi);
+            return true;
+        }
         play_sound(content == fluid::kLava ? gen::sound::kItemBucketEmptyLava : gen::sound::kItemBucketEmpty,
                    cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f, pi);
+        game_event(events::kFluidPlace, pos, pi);
         return true;
     };
     if (world_.water_evaporates() && content == fluid::kWater) {
@@ -158,6 +164,17 @@ bool Game::empty_bucket(u32 pi, u32 content, BlockPos pos, const world::ClipHit*
     const BlockState source = world::fluid_block(fluid_rules(world::fluid::kFamily[content]).source(false));
     if (set_block(pos, source) || world::fluid_source(world::fluid_of(state))) return emptied();
     return false;
+}
+
+// SolidBucketItem.emptyContents, of powder snow and by nobody (a dispenser's; a hand's is placed as a block is): into air, and
+// nothing else.
+bool Game::empty_snow_bucket(BlockPos pos) {
+    if (pos.y < world_.min_y() || pos.y > world_.max_y() || !world::is_air(state_for_client(pos))) return false;
+    set_block(pos, static_cast<BlockState>(gen::block::kPowderSnow));
+    game_event(events::kFluidPlace, pos);
+    play_sound(gen::sound::kItemBucketEmptyPowderSnow, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
+               1.0f);
+    return true;
 }
 
 }  // namespace server

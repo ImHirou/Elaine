@@ -9,29 +9,7 @@
 // the same blocks at the same coordinates and compared bit for bit - nothing is "near enough".
 // (One bit is not in the recording: the sign of a zero. NBT has a single zero.)
 //
-// The file (little-endian; see `emit` in the probe):
-//   "PHYSVEC1"
-//   i32 chunk x, z of the bot, i32 the server's simulation distance,
-//   u32 n, n x (i32 chunk x0, z0, x1, z1)                    chunks that were force-loaded
-//   u32 scenarios, then per scenario
-//     str name, u8 kind (item, tnt, armor_stand, pig, falling_block), u8 summoned on the ground, f64 step height (-1: the type's)
-//     u32 n, n x (i32 x, y, z, str block)                    the blocks, "minecraft:oak_stairs[facing=east]"
-//     u32 n, n x (u32 tick, i32 x, y, z, str block)          blocks set after that tick was recorded
-//     u32 n, n x (i32 entity id, u32 states, states x (u8 flags: 1 on the ground, 2 gone; i32 fuse; f64 x 7))
-//   str: u8 length, bytes.
-// physics_falling.bin is a second recording in the same form: falling blocks (FallingBlockEntity),
-// made when they were ported, beside the first instead of into it. physics_fluids.bin is a third:
-// what is in water and lava - and on fire - in the second form of the file, "PHYSVEC2":
-//     ... f64 step height, str entity type ("minecraft:giant"), u8 an item's stack does not burn
-//     ... states x (u8 flags; i32 fuse; f64 x 7; i16 Fire; i16 an item's Health)
-// physics_attributes.bin is in the third ("PHYSVEC3": the attributes a scenario's entities were
-// summoned with), and physics_hurt.bin - what a tick takes of something that has health - in the
-// fourth, "PHYSVEC4": behind every state
-//     ... f32 Health, i16 Air, i16 HurtTime, i16 DeathTime
-// of what lives. There an entity is "gone" from the tick it dies in: no selector finds the dying.
-// physics_orbs.bin - experience orbs - is in the sixth, "PHYSVEC6": behind the force-loaded chunks
-//     ... f64 x, y, z                                         where the bot stood
-// for an orb within eight blocks of a player is drawn to it (and one the bot would take ends before that).
+// The files' layout: recording.hpp.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -56,12 +34,14 @@
 #include "world/collide.hpp"
 #include "world/dimension.hpp"
 
+#include "recording.hpp"
 #include "states.hpp"
 
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 
 using namespace world;
+using namespace recording;
 namespace blk = proto::gen::block;
 namespace gp = proto::gen::physics;
 namespace entity_type = proto::gen::entity_type;
@@ -108,204 +88,6 @@ constexpr unsigned char kShotVectors[] = {
 constexpr unsigned char kRocketVectors[] = {
 #embed "data/physics_rockets.bin"
 };
-
-struct State {
-    double pos[3], vel[3], fall;
-    bool on_ground, gone;
-    i32 fuse;
-    i16 fire = 0, health = 0;  // (the second form: Fire, and an item's Health)
-    float life = 0;            // (the fourth: what lives has of health, of air, and how long it flinches and dies)
-    i16 air = 0, hurt_time = 0, death_time = 0;
-    float rot[2] = {0, 0};  // (the seventh: how it is turned - yRot, xRot - and what an arrow keeps)
-    bool in_ground = false;
-    u8 shake = 0;
-    i16 arrow_life = 0;
-};
-struct Entity {
-    i32 id;
-    std::vector<State> states;
-};
-struct BlockAtPos {
-    i32 x, y, z;
-    std::string block;
-};
-struct Event {
-    u32 tick;
-    BlockAtPos block;
-};
-enum class Kind : u8 { kItem, kTnt, kArmorStand, kPig, kFallingBlock, kLiving, kOrb, kShot };
-struct Scenario {
-    std::string name;
-    Kind kind;
-    bool on_ground;
-    double step_height;
-    u32 type = 0;                                            // entity_type
-    bool fireproof = false;                                  // an item's stack does not burn
-    bool burns = false;                                      // the recording has Fire and Health: they are compared
-    bool lives = false;                                      // ...and what a living entity has of health and air
-    std::vector<std::pair<std::string, double>> attributes;  // (the third form) what it was summoned with: name, base
-    std::vector<entity::Active> effects;                     // (the fifth) ...and its effects, as LivingEntity loads them
-    std::vector<BlockAtPos> blocks;
-    std::vector<Event> events;
-    std::vector<Entity> entities;
-};
-
-class VectorReader {
-  public:
-    VectorReader(const unsigned char* p, usize n) : p_(p), end_(p + n) {}
-    template <class T>
-    T get() {
-        T v;
-        if (p_ + sizeof(T) > end_) std::abort();
-        std::memcpy(&v, p_, sizeof(T));
-        p_ += sizeof(T);
-        return v;
-    }
-    std::string str() {
-        const u8 n = get<u8>();
-        std::string s(reinterpret_cast<const char*>(p_), n);
-        p_ += n;
-        return s;
-    }
-    bool done() const { return p_ == end_; }
-
-  private:
-    const unsigned char* p_;
-    const unsigned char* end_;
-};
-
-// Where the recorded server ticked entities (ServerLevel.tick: inEntityTickingRange): in the
-// chunks within its simulation distance of the one player, and in force-loaded chunks.
-struct Ticking {
-    i32 cx, cz, distance;
-    struct Rect {
-        i32 x0, z0, x1, z1;
-    };
-    std::vector<Rect> forced;
-    // (The sixth form.) Where the one player stood - on its feet, its eyes 1.62 up: what an orb follows.
-    bool has_bot = false;
-    double bot[3] = {0, 0, 0};
-    bool at(double x, double z) const {
-        const i32 x_chunk = static_cast<i32>(std::floor(x)) >> 4, z_chunk = static_cast<i32>(std::floor(z)) >> 4;
-        if (std::max(std::abs(x_chunk - cx), std::abs(z_chunk - cz)) <= distance) return true;
-        for (const Rect& r : forced)
-            if (x_chunk >= r.x0 && x_chunk <= r.x1 && z_chunk >= r.z0 && z_chunk <= r.z1) return true;
-        return false;
-    }
-};
-
-std::vector<Scenario> load_vectors(Ticking& ticking, std::span<const unsigned char> vectors = kVectors) {
-    VectorReader r(vectors.data(), vectors.size());
-    std::vector<Scenario> out;
-    const bool seventh = std::memcmp(vectors.data(), "PHYSVEC7", 8) == 0;
-    const bool sixth = seventh || std::memcmp(vectors.data(), "PHYSVEC6", 8) == 0;
-    const bool fifth = sixth || std::memcmp(vectors.data(), "PHYSVEC5", 8) == 0;
-    const bool fourth = fifth || std::memcmp(vectors.data(), "PHYSVEC4", 8) == 0;
-    const bool third = fourth || std::memcmp(vectors.data(), "PHYSVEC3", 8) == 0;
-    const bool second = third || std::memcmp(vectors.data(), "PHYSVEC2", 8) == 0;
-    if (!second && std::memcmp(vectors.data(), "PHYSVEC1", 8) != 0) std::abort();
-    for (int i = 0; i < 8; ++i) r.get<u8>();
-    ticking.cx = r.get<i32>(), ticking.cz = r.get<i32>(), ticking.distance = r.get<i32>();
-    for (u32 n = r.get<u32>(); n > 0; --n) {
-        Ticking::Rect rect;
-        rect.x0 = r.get<i32>(), rect.z0 = r.get<i32>(), rect.x1 = r.get<i32>(), rect.z1 = r.get<i32>();
-        ticking.forced.push_back(rect);
-    }
-    if (sixth) {
-        ticking.has_bot = true;
-        for (double& v : ticking.bot) v = r.get<double>();
-    }
-    const u32 count = r.get<u32>();
-    for (u32 i = 0; i < count; ++i) {
-        Scenario s;
-        s.name = r.str();
-        s.kind = static_cast<Kind>(r.get<u8>());
-        s.on_ground = r.get<u8>() != 0;
-        s.step_height = r.get<double>();
-        static constexpr u32 kTypes[] = {entity_type::kItem, entity_type::kTnt, entity_type::kArmorStand, entity_type::kPig,
-                                         entity_type::kFallingBlock};
-        if (second) {
-            const std::string type = r.str();
-            s.type = entity_type::kCount;
-            for (u32 t = 0; t < entity_type::kCount; ++t)
-                if (type == entity_type::kNames[t]) s.type = t;
-            if (s.type == entity_type::kCount) std::abort();
-            s.fireproof = r.get<u8>() != 0;
-            s.burns = true;
-            // (An armor stand lives, and is hurt its own way - ArmorStand.hurtServer, which is the game's.)
-            s.lives = fourth && entity_type::kInfo[s.type].living && s.type != entity_type::kArmorStand;
-            for (u32 n = third ? r.get<u8>() : 0; n > 0; --n) {
-                std::string name = r.str();
-                s.attributes.emplace_back(std::move(name), r.get<double>());
-            }
-            for (u32 n = fifth ? r.get<u8>() : 0; n > 0; --n) {
-                // One of an effect it has already lies under the one before it (hidden_effect).
-                const std::string name = r.str();
-                entity::Effect e;
-                e.effect = entity::fx::kCount;
-                for (u32 id = 0; id < entity::fx::kCount; ++id)
-                    if (entity::fx::kInfo[id].name == name) e.effect = static_cast<u8>(id);
-                if (e.effect == entity::fx::kCount) std::abort();
-                e.amplifier = r.get<u8>();
-                e.duration = r.get<i32>();
-                const auto have = std::find_if(s.effects.begin(), s.effects.end(),
-                                               [&](const entity::Active& a) { return a.now.effect == e.effect; });
-                if (have == s.effects.end())
-                    s.effects.push_back({e, {}});
-                else
-                    have->hidden.push_back(e);
-            }
-        } else {
-            s.type = kTypes[static_cast<u32>(s.kind)];
-        }
-        for (u32 n = r.get<u32>(); n > 0; --n) {
-            BlockAtPos b;
-            b.x = r.get<i32>(), b.y = r.get<i32>(), b.z = r.get<i32>();
-            b.block = r.str();
-            s.blocks.push_back(std::move(b));
-        }
-        for (u32 n = r.get<u32>(); n > 0; --n) {
-            Event e;
-            e.tick = r.get<u32>();
-            e.block.x = r.get<i32>(), e.block.y = r.get<i32>(), e.block.z = r.get<i32>();
-            e.block.block = r.str();
-            s.events.push_back(std::move(e));
-        }
-        for (u32 n = r.get<u32>(); n > 0; --n) {
-            Entity e;
-            e.id = r.get<i32>();
-            for (u32 k = r.get<u32>(); k > 0; --k) {
-                State st;
-                const u8 flags = r.get<u8>();
-                st.on_ground = flags & 1, st.gone = flags & 2;
-                st.fuse = r.get<i32>();
-                for (double& v : st.pos) v = r.get<double>();
-                for (double& v : st.vel) v = r.get<double>();
-                st.fall = r.get<double>();
-                if (second) st.fire = r.get<i16>(), st.health = r.get<i16>();
-                if (fourth)
-                    st.life = r.get<float>(), st.air = r.get<i16>(), st.hurt_time = r.get<i16>(), st.death_time = r.get<i16>();
-                if (seventh) {
-                    st.rot[0] = r.get<float>(), st.rot[1] = r.get<float>();
-                    st.in_ground = r.get<u8>() != 0, st.shake = r.get<u8>(), st.arrow_life = r.get<i16>();
-                }
-                e.states.push_back(st);
-            }
-            s.entities.push_back(std::move(e));
-        }
-        out.push_back(std::move(s));
-    }
-    if (!r.done()) std::abort();
-    return out;
-}
-
-void put(Dimension& dim, const BlockAtPos& b) {
-    dim.ticking(b.x >> 4, b.z >> 4);
-    const BlockState s = state_of(b.block);
-    if (dim.block(b.x, b.y, b.z) != s) {
-        ASSERT_TRUE(dim.set_block(b.x, b.y, b.z, s)) << b.block;
-    }
-}
 
 phys::Kind kind_of(const Scenario& s) {
     switch (s.kind) {
@@ -357,11 +139,6 @@ float no_random(void*) {
 
 // What an orb may draw: only in the tick it ends in (lava throws it about, and takes the last of it).
 float any_random(void*) { return 0.5f; }
-
-u64 bits(double v) { return std::bit_cast<u64>(v); }
-// The same double - but for the sign of a zero, which the recording does not have: what
-// /data get prints went through DoubleTag.valueOf, and that hands out one zero for both.
-bool same_double(double here, double recorded) { return bits(here) == bits(recorded) || (here == 0.0 && recorded == 0.0); }
 
 // The whole recording, tick by tick, as the vanilla server ran it: every scenario's blocks in
 // one world (what leaves its own platform lands on a neighbour's), every entity ticked in the
@@ -745,7 +522,7 @@ TEST(Physics, TheSineOfAnyNumber) {
 
 TEST(Physics, WhatLiesStillIsNotTickedAndComesOutTheSame) {
     Ticking ticking;
-    const std::vector<Scenario> scenarios = load_vectors(ticking);
+    const std::vector<Scenario> scenarios = load_vectors(ticking, kVectors);
     std::vector<std::string> diffs;
     u64 rested = 0;
     replay(scenarios, ticking, diffs, true, &rested);
@@ -762,7 +539,7 @@ TEST(Physics, WhatLiesStillIsNotTickedAndComesOutTheSame) {
 
 TEST(Physics, ReplaysWhatAVanillaServerRecorded) {
     Ticking ticking;
-    const std::vector<Scenario> scenarios = load_vectors(ticking);
+    const std::vector<Scenario> scenarios = load_vectors(ticking, kVectors);
     ASSERT_GT(scenarios.size(), 300u);
     std::vector<std::string> diffs;
     replay(scenarios, ticking, diffs);
@@ -1132,6 +909,152 @@ TEST(Physics, AShotGoesTheWayItIsThrown) {
     EXPECT_EQ(phys::clamp_pitch(100.0f), 90.0f);
     EXPECT_EQ(phys::clamp_pitch(-450.0f), -90.0f);
     EXPECT_EQ(phys::clamp_pitch(370.0f), 10.0f);
+}
+
+// A trident's way back (ThrownTrident.tick, of one with loyalty): raised at once by a sixty-seventh of the way for each level,
+// faster towards its owner's eyes by a twentieth of a block a tick for each - and one that is without physics goes through the
+// block it was stuck in, is not pulled down, and is turned the way it came from. In water it loses a hundredth of its speed a
+// tick, where an arrow loses two fifths.
+TEST(Physics, ATridentComesBackThroughEverything) {
+    phys::Motion m{{0, 60, 0}, {0, 0, 0}};
+    const double eye[3] = {3.0, 64.0, 0.0};  // five blocks off: the way there is (0.6, 0.8, 0)
+    phys::trident_drawn(m, eye, 3);
+    EXPECT_EQ(m.pos[1], 60.0 + 4.0 * 0.015 * 3.0);
+    EXPECT_EQ(m.pos[0], 0.0);
+    EXPECT_NEAR(m.vel[0], 0.15 * 0.6, 1e-15);
+    EXPECT_NEAR(m.vel[1], 0.15 * 0.8, 1e-15);
+    phys::trident_drawn(m, eye, 3);
+    EXPECT_GT(m.vel[0], 0.15 * 0.6 * 1.9);  // (nineteen twentieths of what it had, and as much again)
+    // Where its owner's eyes are it goes nowhere: Vec3.normalize of nothing is nothing.
+    phys::Motion there{{3.0, 64.0, 0.0}, {0.2, 0, 0}};
+    phys::trident_drawn(there, eye, 1);
+    EXPECT_EQ(there.vel[0], 0.2 * 0.95);
+    EXPECT_EQ(there.pos[1], 64.0);
+
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    dim.set_block(0, -59, 0, state_of("minecraft:stone"));
+    float (*const quarter)(void*) = [](void*) { return 0.25f; };
+    phys::Scratch scratch;
+    // In the stone, still: an arrow is in the ground there, and one without physics is not held.
+    for (const bool physics : {true, false}) {
+        phys::World w{dim, scratch};
+        phys::Motion at{{0.5, -58.5, 0.5}, {0.3, 0.1, 0.0}};
+        phys::Body body;
+        body.no_physics = !physics;
+        phys::Arrow arrow;
+        arrow.in_ground = arrow.has_last_state = true, arrow.last_state = state_of("minecraft:stone");
+        arrow.in_ground_time = 7;
+        float rot[2] = {-90.0f, 0.0f};  // (where one flies that goes west)
+        phys::Flight f;
+        const phys::ArrowTick tick = phys::arrow_begin(w, at, body, arrow, rot, f, quarter, nullptr);
+        EXPECT_EQ(tick, physics ? phys::ArrowTick::kInGround : phys::ArrowTick::kFlies);
+        EXPECT_TRUE(arrow.in_ground);  // (IN_GROUND stays as it is)
+        if (physics) continue;
+        EXPECT_EQ(arrow.in_ground_time, 0);
+        EXPECT_FALSE(f.block.hit);
+        EXPECT_NEAR(rot[0], -90.0f, 1e-3f);  // "Mth.atan2(-movement.x, -movement.z)": it flies east, and is turned west
+        phys::arrow_move(w, at, body, f.from, f.to);
+        phys::arrow_end(w, at, body, arrow);
+        EXPECT_EQ(at.pos[0], 0.5 + 0.3);
+        EXPECT_EQ(at.pos[1], -58.5 + 0.1);
+        EXPECT_EQ(at.vel[1], 0.1 * static_cast<double>(0.99f));  // (nothing pulls it down)
+    }
+    // tickDespawn: one that lies there for good does not count its ticks.
+    for (const bool stays : {true, false}) {
+        phys::World w{dim, scratch};
+        phys::Motion at{{0.5, -58.5, 0.5}, {0, 0, 0}};
+        phys::Body body;
+        phys::Arrow arrow;
+        arrow.in_ground = arrow.has_last_state = true, arrow.last_state = state_of("minecraft:stone");
+        arrow.life = 1199, arrow.stays = stays;
+        float rot[2] = {0, 0};
+        phys::Flight f;
+        EXPECT_EQ(phys::arrow_begin(w, at, body, arrow, rot, f, quarter, nullptr),
+                  stays ? phys::ArrowTick::kInGround : phys::ArrowTick::kGone);
+    }
+    // getWaterInertia.
+    for (const float inertia : {0.6f, 0.99f}) {
+        phys::World w{dim, scratch};
+        phys::Motion at{{8.5, -50.0, 8.5}, {1.0, 0, 0}};
+        phys::Body body;
+        body.in_water = true;
+        phys::Arrow arrow;
+        arrow.water_inertia = inertia;
+        float rot[2] = {90.0f, 0};
+        phys::Flight f;
+        phys::arrow_begin(w, at, body, arrow, rot, f, quarter, nullptr);
+        EXPECT_EQ(at.vel[0], static_cast<double>(inertia));
+        EXPECT_EQ(f.to[0], 9.5);  // (this tick's way is the one it had)
+    }
+    // "if (isInWaterOrRain()) clearFire()", at the head of the tick: the rain puts out one that burns, in the ground and in the
+    // air, and nothing is heard of it - what the end of its way asks (applyEffectsFromBlocks, which hisses) finds no fire.
+    for (const bool lies : {true, false}) {
+        for (const bool rains : {true, false}) {
+            phys::World w{dim, scratch};
+            if (rains) w.rains_at = [](void*, i32, i32, i32) { return true; };
+            phys::Motion at{{0.5, lies ? -58.5 : -50.0, 0.5}, {0, 0, 0}};
+            phys::Body body;
+            body.fire_ticks = 100;
+            phys::Arrow arrow;
+            arrow.in_ground = arrow.has_last_state = lies, arrow.last_state = state_of("minecraft:stone");
+            float rot[2] = {0, 0};
+            phys::arrow_tick(w, at, body, arrow, rot, quarter, nullptr);
+            EXPECT_EQ(body.fire_ticks > 0, !rains) << lies;
+            EXPECT_FALSE(body.extinguished) << lies << rains;
+        }
+    }
+}
+
+// OwnWay::at, of who has no physics (a spectator): its way by itself ends where it is - what is asked of all between the two (a
+// spin, a push) is asked there, and not from there to the middle of the world -, by its tick as by a packet that moves it.
+TEST(Physics, WhoWatchesGoesNowhereByItself) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    phys::Scratch scratch;
+    phys::World w{dim, scratch};
+    const phys::Kind player = phys::living_kind(entity_type::kPlayer);
+    phys::Body body;
+    body.no_physics = true;
+    phys::OwnWay own;
+    own.beside = true;
+    phys::Motion m{{8.5, -50.0, 9.5}, {3.0, 0, 0}};
+    const double known[3] = {0, 0, 0};
+    phys::player_tick(w, player, m, body, own, nullptr, 0, known, 0.0f, 0.0f);
+    for (u32 a = 0; a < 3; ++a) EXPECT_EQ(own.at[a], m.pos[a]) << a;
+    EXPECT_EQ(m.pos[0], 8.5);
+    EXPECT_FALSE(own.beside);
+    const double from[3] = {8.5, -50.0, 9.5};
+    m.pos[0] = 11.5;
+    phys::Movement leg;
+    phys::player_moved(w, player, m, body, own, from, false, 0.0f, leg);
+    for (u32 a = 0; a < 3; ++a) EXPECT_EQ(own.at[a], m.pos[a]) << a;
+}
+
+// TridentItem.releaseUsing, of riptide: the way who holds it looks, as far as its strength says, in float - straight up as well.
+TEST(Physics, RiptideThrowsTheWayItsHolderLooks) {
+    double v[3];
+    phys::riptide(0.0f, -90.0f, 3.0f, v);  // level, east
+    EXPECT_NEAR(v[0], 3.0, 1e-5);
+    EXPECT_NEAR(v[1], 0.0, 1e-5);
+    EXPECT_NEAR(v[2], 0.0, 1e-3);
+    phys::riptide(-90.0f, 0.0f, 1.5f, v);
+    EXPECT_NEAR(v[1], 1.5, 1e-5);
+    EXPECT_NEAR(std::hypot(v[0], v[2]), 0.0, 1e-3);
+    phys::riptide(-30.0f, 0.0f, 2.25f, v);  // south, thirty degrees up
+    EXPECT_NEAR(v[1], 2.25 * 0.5, 1e-3);
+    EXPECT_NEAR(v[2], 2.25 * 0.8660254, 1e-3);
+    // ThrownTrident.onHitEntity: "deflect(REVERSE, entity, owner, false, new Vec3(0.02, 0.2, 0.02))" - it drops.
+    phys::Motion back{{0, 0, 0}, {2.0, -1.0, 0.5}};
+    float turned[2] = {0.0f, 0.0f};
+    const double power[3] = {0.02, 0.2, 0.02};
+    phys::deflect_reverse(back, turned, power, 0.0f);
+    EXPECT_EQ(back.vel[0], 2.0 * (-0.02 * 0.5));
+    EXPECT_EQ(back.vel[1], -1.0 * (-0.2 * 0.5));
+    EXPECT_EQ(back.vel[2], 0.5 * (-0.02 * 0.5));
+    EXPECT_EQ(turned[0], 170.0f);
 }
 
 // CrossbowItem.shootProjectile: the way its holder looks, turned about what is up to it - to the left first, by a positive
@@ -1728,6 +1651,47 @@ TEST(Collide, BambooStandsWhereItsPlacePutsIt) {
     EXPECT_TRUE(no_collision(dim, entity_box(x + 0.5, -59.5, 8.5 + off[2], 0.0625f, 0.25f)));
 }
 
+// ...and is met there by a look at what stops a body, by one that asks what is in the way of seeing, and by what flies: a
+// dripstone was nothing to an arrow once.
+TEST(Collide, ALookMeetsADripstoneWhereItsPlacePutsIt) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    // A tip that stands: six sixteenths wide, eleven high - and here a twelfth of a block east and an eighth north of the middle.
+    const world::BlockState tip = state_of("minecraft:pointed_dripstone[vertical_direction=up]");
+    double off[3];
+    ASSERT_TRUE(outline_offset(tip, 5, 11, off));
+    ASSERT_TRUE(dim.set_block(5, -60, 11, tip));
+    const double west = 5.0 + (0.3125 + off[0]);
+    for (const world::ClipBlock kind : {world::ClipBlock::kCollider, world::ClipBlock::kVisual}) {
+        const double from[3] = {3.5, -59.7, 11.375}, to[3] = {7.5, -59.7, 11.375};
+        const ClipHit h = world::clip(dim, from, to, kind, ClipFluid::kNone);
+        ASSERT_TRUE(h.hit);
+        EXPECT_EQ(std::tie(h.x, h.y, h.z, h.face), std::tuple(5, -60, 11, static_cast<u8>(kWest)));
+        EXPECT_NEAR(h.at[0], west, 1e-12);
+        EXPECT_TRUE(world::clip_hits(dim, from, to));
+        // Beside it, where it would be in the middle of its cell; and over it.
+        const double beside[3] = {3.5, -59.7, 11.625}, past[3] = {7.5, -59.7, 11.625};
+        EXPECT_FALSE(world::clip(dim, beside, past, kind, ClipFluid::kNone).hit);
+        EXPECT_FALSE(world::clip_hits(dim, beside, past));
+        const double over[3] = {3.5, -59.3, 11.375}, there[3] = {7.5, -59.3, 11.375};
+        EXPECT_FALSE(world::clip(dim, over, there, kind, ClipFluid::kNone).hit);
+    }
+    // An arrow stays in it, and stays there.
+    phys::Scratch scratch;
+    phys::Motion m{{3.5, -59.7, 11.375}, {1.0, 0, 0}};
+    phys::Body body;
+    body.no_gravity = true;
+    phys::Arrow arrow;
+    float rot[2] = {90.0f, 0.0f};
+    for (u32 i = 0; i < 10; ++i) {
+        phys::World w{dim, scratch};
+        phys::arrow_tick(w, m, body, arrow, rot, [](void*) { return 0.25f; }, nullptr);
+    }
+    EXPECT_TRUE(arrow.in_ground);
+    EXPECT_NEAR(m.pos[0], west - 0.05, 1e-6);
+}
+
 TEST(Collide, AShapeThatIsItsBlockEntitysIsAskedFor) {
     // A shulker box and what a piston is moving: the shape is their block entity's (Dimension::moving_shape).
     // With nobody to answer - or the answer "the table's" - a shulker box is a whole block and a block on its
@@ -1981,6 +1945,55 @@ TEST(Physics, WhatIsNowhereIsInNoFluid) {
         EXPECT_FALSE(wet_at(8.5, -60.0, none)) << none;
     }
     EXPECT_FALSE(wet_at(8.5, nan, 8.5));
+}
+
+TEST(Physics, NothingSlowsAWindCharge) {
+    // AbstractWindCharge: getInertia 1, getLiquidInertia that, accelerationPower 0 of one that was thrown - and 0.1 of one that
+    // was hit back (AbstractHurtingProjectile.onDeflection). A small fireball in the same water has 0.8 of its speed left a tick.
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    for (i32 x = 5; x < 12; ++x)  // (as deep all about: no current)
+        for (i32 z = 5; z < 12; ++z) dim.set_block(x, -60, z, state_of("minecraft:water"));
+    dim.update_light();
+    dim.end_tick();
+    phys::Scratch scratch;
+    phys::World world{dim, scratch};
+    const auto tick = [&](const phys::Kind& kind, phys::Motion& m, phys::Body& b, double power) {
+        float rot[2] = {0, 0};
+        phys::Flight f;
+        phys::hurting_begin(world, kind, m, b, power, f);
+        EXPECT_FALSE(f.block.hit);
+        const double from[3] = {f.from[0], f.from[1], f.from[2]};
+        phys::hurting_move(world, kind, m, b, from, f.to, rot);
+        EXPECT_EQ(phys::shot_base_tick(world, kind, m, b), phys::Fate::kStays);
+    };
+    phys::Motion m{{8.5, 0.0, 8.5}, {0.3, 0.2, 0.5}};
+    phys::Body b;
+    double z = 8.5;
+    for (u32 i = 0; i < 10; ++i) tick(phys::kWindCharge, m, b, 0.0), z += 0.5;
+    EXPECT_EQ(m.vel[0], 0.3);
+    EXPECT_EQ(m.vel[1], 0.2);
+    EXPECT_EQ(m.vel[2], 0.5);
+    EXPECT_EQ(m.pos[2], z);
+    m = {{8.5, 0.0, 8.5}, {0.0, 0.0, 1.0}};
+    tick(phys::kWindCharge, m, b, 0.1);
+    EXPECT_EQ(m.vel[2], 1.1);
+    phys::Motion charge{{8.5, -59.6, 8.2}, {0.0, 0.0, 0.05}}, ball = charge;
+    phys::Body its, other;
+    for (u32 i = 0; i < 2; ++i) tick(phys::kWindCharge, charge, its, 0.0), tick(phys::kHurting, ball, other, 0.0);
+    EXPECT_TRUE(its.in_water);
+    EXPECT_TRUE(other.in_water);
+    EXPECT_EQ(charge.vel[2], 0.05);
+    EXPECT_LT(ball.vel[2], 0.04);
+    // AbstractWindCharge.makeBoundingBox: from 0.15 under where it is. Over water that stands eight ninths high it is in it where
+    // a fireball, whose box begins where that is, is not.
+    charge = ball = {{8.5, -59.05, 8.5}, {0.0, 0.0, 0.0}};
+    its = other = {};
+    tick(phys::kWindCharge, charge, its, 0.0);
+    tick(phys::kHurting, ball, other, 0.0);
+    EXPECT_TRUE(its.in_water);
+    EXPECT_FALSE(other.in_water);
 }
 
 TEST(Physics, AChickIsLiftedByWaterItsMotherStandsIn) {

@@ -3,8 +3,10 @@
 
 #include "nbt/nbt.hpp"
 #include "world/gen_chunk.hpp"
+#include "world/light_alone.hpp"
 #include "world/ticks.hpp"
 
+#include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_SPAWNING_HPP
 
 namespace world {
@@ -15,6 +17,8 @@ constexpr u8 kVersion = 5, kVersionWithoutMadeEntities = 4, kVersionWithoutPostP
              kVersionWithoutTicks = 1;
 constexpr u8 kLit = 1, kModified = 2, kTerrain = 4, kSpawn = 8, kBoxes = 16;
 enum : u8 { kAbsent = 0, kUniform = 1, kFolded = 2, kArray = 3 };
+// The first byte of Chunk::keep: as an import wrote it, and as part_kept_entities left it.
+constexpr u8 kKeptAsImported = 1, kKeptAndParted = 2;
 
 void put_layer(base::ByteBuf& out, const LightLayer& l) {
     u8* p = out.reserve(2 + LightLayer::kBytes);
@@ -117,6 +121,23 @@ void put_record(base::ByteBuf& out, std::span<const u8> bytes) {
     out.commit(p + 4 + bytes.size());
 }
 
+// The entities an import brought that are made here - but these, which stay kept as they are, with all they say:
+//  * one that somebody rides. The rider is in its tag, and moves, or has no class here: the stand would be made without it, and
+//    the tag with both of them would be gone.
+//  * a frame that holds a map. An import brings no maps, and the number of this one means nothing here: it is, or will be, that
+//    of a map somebody made in this world, which the frame would show, and leave its mark on.
+bool made_of_import(nbt::Tag entity) {
+    namespace t = proto::gen::entity_type;
+    const nbt::Tag id = entity.get("id");
+    if (id.type != nbt::kString || entity.get("Passengers")) return false;
+    const u32 type = find_entity_type(id.str());
+    if (type == t::kItemFrame || type == t::kGlowItemFrame) {
+        const nbt::Tag components = entity.get("Item").get("components");
+        return !components.get("minecraft:map_id") && !components.get("map_id");  // (an Identifier: either is the same)
+    }
+    return type == t::kPainting || type == t::kArmorStand || type == t::kCushion;
+}
+
 // A chunk of a version before 5 kept the entities its structures came with among an import's, in Chunk::keep (u8 1,
 // u32 n + the import's other entries, u32 count, count x (u32 n + tag)), and nobody made them. They are told apart by
 // their UUID: an entity that was ever saved has one (Entity.saveWithoutId), and the tag of one that is still to be made
@@ -154,6 +175,48 @@ void part_made_entities(Chunk& c, ChunkArena& arena, ChunkGenerator& gen) {
     if (imported.len) kept.append(imported.data, imported.len);
     const std::span<const u8> left = copy_into(arena, {kept.data, kept.len});
     c.keep = {static_cast<u32>(left.size()), const_cast<u8*>(left.data())};
+}
+
+// What an import kept of a chunk's entities was kept as tags, and nobody made them. Those that are made here by now and go
+// nowhere - what hangs on a wall, an armor stand - go to where they are made from (Chunk::made_entities), once: what is kept is
+// then of version 2, and is not looked through again. (A build that makes more of them - who is ridden, the maps - looks through
+// those of version 2 once more, and leaves a 3.) Whoever moves, or has a mind, stays kept: a world that comes here is not to fill
+// with animals that its owner has not seen for years. (Its file is not written for this: it is once somebody is made. And a chunk
+// whose blocks are still to be made keeps all it has until it is read with them.)
+void part_kept_entities(Chunk& c, ChunkArena& arena) {
+    In in{c.keep.bytes, c.keep.bytes + c.keep.len};
+    if (in.num<u8>() != kKeptAsImported) return;
+    const std::span<const u8> other = in.bytes();
+    const u32 count = in.num<u32>();
+    base::ByteBuf made, kept;
+    u32 stay = 0;
+    nbt::Doc doc;
+    for (u32 i = 0; i < count && in.ok; ++i) {
+        const std::span<const u8> tag = in.bytes();
+        if (!in.ok) return;
+        const bool makes = doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && made_of_import(doc.root());
+        put_record(makes ? made : kept, tag);
+        stay += !makes;
+    }
+    if (!in.ok || in.p != in.end) return;
+    c.keep.bytes[0] = kKeptAndParted;
+    if (made.len == 0) return;
+    base::ByteBuf all;
+    if (c.made_entities.len) all.append(c.made_entities.bytes, c.made_entities.len);
+    all.append(made.data, made.len);
+    const std::span<const u8> records = copy_into(arena, {all.data, all.len});
+    c.made_entities = {static_cast<u32>(records.size()), const_cast<u8*>(records.data())};
+    c.keep = {};
+    if (other.empty() && stay == 0) return;
+    base::ByteBuf left;
+    left.append(&kKeptAndParted, 1);
+    put_record(left, other);
+    u8* p = left.reserve(4);
+    store_le<u32>(p, stay);
+    left.commit(p + 4);
+    if (kept.len) left.append(kept.data, kept.len);
+    const std::span<const u8> bytes = copy_into(arena, {left.data, left.len});
+    c.keep = {static_cast<u32>(bytes.size()), const_cast<u8*>(bytes.data())};
 }
 
 }  // namespace
@@ -201,8 +264,11 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
         out.commit(p);
     }
     for (u32 li = 0; li < c.light_count; ++li) {
-        put_layer(out, c.sky_layer(li));
-        put_layer(out, c.block_layer(li));
+        // (Light that was made for a chunk by itself and has not met the light around it yet is no light to keep: it is made
+        // again with the chunk.)
+        const bool alone = c.lit_alone != 0 && c.status != ChunkStatus::Lit;
+        put_layer(out, alone ? LightLayer{} : c.sky_layer(li));
+        put_layer(out, alone ? LightLayer{} : c.block_layer(li));
     }
     const std::span<const u8> tail[8] = {parts.block_entities,
                                          parts.entities,
@@ -355,8 +421,16 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         }
         // (Behind that: what a cat is that lives in a hut goes by where the hut is.)
         if (version <= kVersionWithoutMadeEntities && terrain && c.keep.len) part_made_entities(c, out.arena, gen);
+        if (terrain && c.keep.len) part_kept_entities(c, out.arena);
     }
-    if (!out.unmade) out.traits = derive(c, l);
+    if (!out.unmade) {
+        out.traits = derive(c, l);
+        if (!c.loaded_lit) {
+            // (What an unlit chunk was saved with had come to it from the chunks around, and comes again.)
+            for (u32 li = 0; li < kMaxLightSections; ++li) c.sky[li] = c.block[li] = {};
+            light_alone(c, l, out.arena);
+        }
+    }
     return true;
 }
 
@@ -365,6 +439,7 @@ void made_chunk(GenChunk& made, const Layout& l, LoadedChunk& out) {
     finish_chunk(made, out);
     out.unmade = false;
     out.traits = derive(out.chunk, l);
+    light_alone(out.chunk, l, out.arena);
 }
 
 }  // namespace world

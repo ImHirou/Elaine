@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Writes docs/blocks-roadmap.md: every block of the game, by the class that gives it its
 behaviour, as a checklist of what the server simulates and what is still to be ported. And
-site/data.js: the same blocks, vanilla's commands with which of them the server has, and every item
-that is not a block with how far it is done, for the website's Blocks, Commands and Items pages; and
+site/data.js: vanilla's commands with which of them the server has, and every item
+that is not a block with how far it is done, for the website's Commands and Items pages; and
 site/areas.js, the website's pages of the areas in progress and of the mobs (tools/mcgen/site_areas.py). And the roadmap: README.md's table and the
 lists of site/roadmap.html, each between two markers in a file otherwise written by hand, from the
 lists of site_areas.py, with how far each area in progress is counted off the pages above.
@@ -60,8 +60,7 @@ MILESTONES = [
     ("Shapes: a state from how the block is placed and what stands beside it",
      "BlockPlaceContext - the clicked face and where on it, the player's look, a block replaced by more of itself - and "
      "`updateShape` for every neighbour change are there (`server/blocks/block_shapes.cpp`: slabs, stairs, fences, panes, walls, "
-     "lanterns, chains). What is left has a rule of its own: a path that turns to dirt, a pumpkin that makes a golem, "
-     "what grows on the faces of other blocks.",
+     "lanterns, chains).",
      r"^(SnowyBlock|SlabBlock|StairBlock|WallBlock|FenceBlock|IronBarsBlock|StainedGlassPaneBlock|GlazedTerracottaBlock|ChainBlock|"
      r"LanternBlock|EndRodBlock|HugeMushroomBlock|CarvedPumpkinBlock|EquipableCarvedPumpkinBlock|BarrierBlock|LightBlock|PathBlock|"
      r"MangroveRootsBlock|WaterloggedTransparentBlock|HeavyCoreBlock|PointedDripstoneBlock|RodBlock|DirectionalBlock|"
@@ -75,7 +74,7 @@ MILESTONES = [
      r"AmethystClusterBlock|SnowLayerBlock|LilyPadBlock|SporeBlossomBlock|HangingRootsBlock|PinkPetalsBlock|CactusFlowerBlock|"
      r"SmallDripleafBlock|BigDripleafBlock|BigDripleafStemBlock|FrogspawnBlock|DecoratedPotBlock)$"),
     ("Scheduled ticks and falling blocks", "The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: sand, gravel, "
-     "concrete powder. What is left hurts what it lands on (anvils: damage), teleports (the dragon egg) or has a block entity.",
+     "concrete powder; anvils hurt what they land on, the dragon egg teleports.",
      r"^(SandBlock|ColoredFallingBlock|ConcretePowderBlock|AnvilBlock|DragonEggBlock|ScaffoldingBlock|FallingBlock|"
      r"BrushableBlock)$"),
     ("Fluids", "Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidState`, `SimpleWaterloggedBlock`), buckets.",
@@ -83,7 +82,7 @@ MILESTONES = [
      r"BubbleColumnBlock|FrostedIceBlock|ConduitBlock|.*CauldronBlock|PowderSnowBlock|MangrovePropaguleBlock)$"),
     ("Random ticks: growth, spread and decay", "Random block ticks are there, and sections whose ticks could do nothing are passed by: "
      "a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "
-     "\"Block updates\"). Still needed: bone meal, tree and mushroom features for what grows into a structure, fire's spread.",
+     "\"Block updates\"); with bone meal, the tree and mushroom features for what grows into a structure, and fire's spread.",
      r"^(GrassBlock|MyceliumBlock|NyliumBlock|BuddingAmethystBlock|CropBlock|CarrotBlock|PotatoBlock|BeetrootBlock|TorchflowerCropBlock|PitcherCropBlock|StemBlock|AttachedStemBlock|"
      r"PumpkinBlock|FarmlandBlock|SaplingBlock|.*LeavesBlock|VineBlock|CactusBlock|SugarCaneBlock|BambooSaplingBlock|"
      r"BambooStalkBlock|CocoaBlock|NetherWartBlock|SweetBerryBushBlock|.*VinesBlock|.*VinesPlantBlock|CaveVines.*|"
@@ -109,8 +108,8 @@ MILESTONES = [
      r"CreakingHeartBlock|SculkSensorBlock|CalibratedSculkSensorBlock|SculkShriekerBlock|VaultBlock|TrialSpawnerBlock|SpawnerBlock|"
      r"PotentSulfurBlock)$"),
     ("Redstone", "Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are "
-     "not there: what rides (a detector rail feels nothing), lightning on a rod, and what a dispenser does with an item besides "
-     "shooting an arrow, a snowball or an egg, putting on what is worn, and dropping the rest.",
+     "not there: what rides (a detector rail feels nothing), and the items a dispenser has a use for and does "
+     "not use yet (docs/status.md, \"Redstone\").",
      r"^(RedstoneWireBlock|RedstoneTorchBlock|RedstoneWallTorchBlock|RepeaterBlock|ComparatorBlock|LeverBlock|ButtonBlock|"
      r"PressurePlateBlock|WeightedPressurePlateBlock|ObserverBlock|PistonBaseBlock|PistonHeadBlock|MovingPistonBlock|NoteBlock|"
      r"TargetBlock|RedstoneLampBlock|TripWireHookBlock|TripWireBlock|DaylightDetectorBlock|RailBlock|PoweredRailBlock|"
@@ -128,7 +127,7 @@ SYSTEMS = [
     ("x", "Explosions: rays, exposure, block drops, chain reactions"),
     ("x", "Mining: a block broken over time, the tool's speed and wear, block drops through loot tables with a tool and "
           "enchantments"),
-    (" ", "Survival: health, damage, hunger, experience"),
+    ("x", "Survival: health, damage, hunger, experience"),
     ("x", "Neighbour updates: `neighborChanged` and `updateShape` in vanilla's order (`CollectingNeighborUpdater`), blocks that "
           "break when what holds them goes"),
     ("x", "Scheduled block ticks (`LevelTicks`), saved with their chunk"),
@@ -136,18 +135,22 @@ SYSTEMS = [
     ("x", "Falling blocks (`FallingBlockEntity`)"),
     ("x", "The particles and the sound of a block breaking, for the others (level event 2001)"),
     ("x", "The sound of a block being placed, for the others (`sound`)"),
-    (" ", "Fluids: water and lava that flow, fluid ticks, waterlogged blocks that ask for them"),
+    ("x", "Fluids: water and lava that flow, fluid ticks, waterlogged blocks that ask for them"),
     ("x", "Redstone signals (`SignalGetter`), dust in vanilla's order, block events, pistons"),
-    (" ", "The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`)"),
-    (" ", "Experience orbs: a furnace's stored experience, ores blown up by a player's TNT"),
+    ("x", "The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`), lightning"),
+    (" ", "Ice that melts beside a light, farmland that rain wets"),
+    ("x", "Experience orbs: ores that are mined, a furnace's stored experience"),
+    (" ", "The experience of ores blown up by a player's TNT (who lit it is not kept)"),
     ("x", "Item physics: dropped and spilled items fall and are pushed by explosions"),
-    (" ", "What blocks do to entities inside them (`entityInside`): cobweb, honey, bubble columns, portals, pressure plates"),
+    ("x", "What blocks do to entities inside them (`entityInside`): cobweb, honey, bubble columns, portals, pressure plates"),
     (" ", "The recipe book (`recipe_book_add`, `place_recipe`) and recipe unlocking"),
     ("x", "Special crafting recipes: dyed armour, banner and book copies, fireworks, map extending, repairing, shield "
           "decoration, tipped arrows, decorated pots"),
-    (" ", "Block entity names and locks (a chest named on an anvil), saved block entity data on placed items (ctrl + pick block)"),
-    (" ", "Comparator output of containers (`getAnalogOutputSignal`)"),
+    ("x", "Block entity names and locks (a chest named on an anvil), saved block entity data on placed items (ctrl + pick block)"),
+    ("x", "Comparator output of containers (`getAnalogOutputSignal`)"),
     ("x", "Persistence of block entities with their chunk"),
+    ("x", "Game events and what listens to them (`GameEvent`, vibrations)"),
+    (" ", "What a dispenser does with every item that has a use of its own"),
 ]
 
 
@@ -174,11 +177,10 @@ def our_commands() -> dict[str, list[str]]:
     return names
 
 
-def site_data(v: dict, d: Path, classes: dict[str, list], claimed: dict[str, int], jar, game: dict,
-              placeable: dict[str, bool]) -> dict:
-    """site/data.js. Blocks: [name, done, milestone, class]; commands: [name, done, level, other names];
-    items: [name, state (0 not yet, 1 in part, 2 done), group, note, English name]. Recipes is done and has no list:
-    a recipe of the jar that the server does not make stops the script."""
+def site_data(v: dict, d: Path, jar, game: dict, placeable: dict[str, bool]) -> dict:
+    """site/data.js. Commands: [name, done, level, other names]; items: [name, state (0 not yet, 1 in part, 2 done),
+    group, note, English name]. Blocks and Recipes are done and have no list: a block of the jar that cannot be placed,
+    or a recipe that the server does not make, stops the script."""
     report = d / "reports" / "commands.json"
     if not report.exists():
         die("reports/commands.json is missing - run: mcgen.py reports")
@@ -198,16 +200,15 @@ def site_data(v: dict, d: Path, classes: dict[str, list], claimed: dict[str, int
             continue
         level = vanilla[name].get("permissions", {}).get("permission", {}).get("level", "all")
         commands.append([name, int(name in ours), level, sorted(other.get(name, []))])
-    names = sorted(classes)
-    blocks = sorted([name, int(done), claimed[cls], names.index(cls)]
-                    for cls, members in classes.items() for name, done, _ in members)
+    lacking = sorted(name for name, done in placeable.items() if not done)
+    if lacking:
+        die(f"blocks of the jar that cannot be placed (Blocks is done in site_areas.DONE_AREAS): {lacking}")
     unmade = site_areas.unmade_recipes(jar)
     if unmade:
         die("recipes of the jar whose kind the server does not make (Recipes is done in site_areas.DONE_AREAS): "
             + ", ".join(f"{kind} ({n})" for kind, n in sorted(unmade.items())))
     item_groups, item_notes, items = site_areas.items(v["id"], jar, game, placeable, d / "reports" / "item_components")
-    return {"version": v["id"], "milestones": [title for title, _, _ in MILESTONES], "classes": names,
-            "blocks": blocks, "commands": commands, "item_groups": item_groups, "item_notes": item_notes, "items": items}
+    return {"version": v["id"], "commands": commands, "item_groups": item_groups, "item_notes": item_notes, "items": items}
 
 
 def script(name: str, data: dict, source: str) -> str:
@@ -220,7 +221,7 @@ def counts(site: dict, areas: dict) -> dict[str, tuple[int, int, int]]:
     """(done, in part, of) of every list of the site and of every area page: what the roadmap says of each."""
     def tally(states: list[int]) -> tuple[int, int, int]:
         return states.count(2), states.count(1), len(states)
-    out = {"blocks": tally([2 * r[1] for r in site["blocks"]]), "items": tally([r[1] for r in site["items"]]),
+    out = {"items": tally([r[1] for r in site["items"]]),
            "commands": tally([2 * r[1] for r in site["commands"]])}
     if set(out) != set(site_areas.LISTS):
         die(f"site_areas.LISTS is not the lists roadmap.py counts: {sorted(out)}")
@@ -345,12 +346,12 @@ def build() -> dict[Path, str]:
 
     total = sum(len(v) for v in classes.values())
     done_total = sum(1 for v in classes.values() for _, done, _ in v if done)
-    out = [f"""# Blocks: what is simulated, and what is next
+    out = [f"""# Blocks: what is simulated, and what is left around them
 
 Minecraft {v['id']} has {total} blocks in {len(classes)} block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
 of what is **done**: {done_total} blocks today. This file is that list, block class by block class,
-in the order the missing systems are meant to be built.
+in the order of the systems the classes lean on.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
 generator's own rule for "placeable" (`tools/mcgen/gen.py`: `placement_kind`). Do not tick boxes
@@ -364,10 +365,9 @@ prove irrelevant. A class marked *block entity* also needs its `BlockEntity` cla
 A box is ticked when every block of the class can be placed; `(n of m)` says how far it is.
 
 Some blocks that are ticked still do less than in vanilla, because a system around them is
-missing; those gaps are listed under "Systems" below and in docs/architecture.md, never
-silently: ice does not melt (it would leave water), concrete powder meets no water that
-flows, the water in a waterlogged slab or fence stays where it is, a fence takes no lead, ores
-give no experience, an amethyst block does not chime.
+missing; those gaps are listed under "Systems" below, in docs/status.md and in docs/architecture.md,
+never silently: ice does not melt beside a light, rain does not wet farmland, a fence takes no lead, a
+rail carries no minecart.
 
 ## Systems
 
@@ -401,7 +401,7 @@ What the block classes lean on. A milestone below is workable once the systems i
                        f"{' - ' + ', '.join(f'`{h}`' for h in hooks) if hooks else ''}  \n"
                        f"  {', '.join(name for name, _, _ in blocks)}\n")
     vanilla = gen.VanillaData(version)
-    site = site_data(v, d, classes, claimed, vanilla, game, placeable)
+    site = site_data(v, d, vanilla, game, placeable)
     areas = site_areas.areas(v["id"], vanilla, game, data["blocks"], placeable)
     road = site_areas.roadmap(counts(site, areas))
     for title, _, done, part, of in road["progress"]:

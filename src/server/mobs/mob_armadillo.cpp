@@ -11,7 +11,6 @@
 //
 // What is NOT here:
 //   * leashes, and anything that rides: canStayRolledUp asks of neither;
-//   * the game events of rolling and of a scute (nothing listens);
 //   * Armadillo.shouldHideInShell: a client's (its model's).
 #include <cmath>
 
@@ -73,6 +72,7 @@ void Game::armadillo_roll_up(u32 row) {
     }
     ents_.vx[row] = 0.0, ents_.vy[row] = 0.0, ents_.vz[row] = 0.0;
     reset_love(row);
+    game_event_of(events::kEntityAction, row);
     make_sound(row, gen::sound::kEntityArmadilloRoll);
     set_armadillo_state(row, kRolling);
 }
@@ -80,6 +80,7 @@ void Game::armadillo_roll_up(u32 row) {
 // Armadillo.rollOut
 void Game::armadillo_roll_out(u32 row) {
     if (ents_.state(row) == kIdle) return;
+    game_event_of(events::kEntityAction, row);
     make_sound(row, gen::sound::kEntityArmadilloUnrollFinish);
     set_armadillo_state(row, kIdle);
 }
@@ -218,6 +219,7 @@ void Game::armadillo_step(MobTick& t) {
     if (any) {
         const float pitch = (random_float() - random_float()) * 0.2f + 1.0f;
         mob_play_sound(t.row, gen::sound::kEntityArmadilloScuteDrop, 1.0f, pitch);
+        game_event_of(events::kEntityPlace, t.row);
     }
     a.scute_time = static_cast<i32>(random_int(6000)) + 6000;
 }
@@ -254,21 +256,37 @@ void Game::armadillo_hurt(u32 row, const DamageSource& source) {
     }
 }
 
-// Armadillo.mobInteract, before Animal's: a brush takes a scute off a grown one (brushOffScute: what the table of
-// it gives lies where it stands, and it is heard) and wears by sixteen; one that hides takes nothing from a hand.
-// kPass: Animal's is asked.
+// Armadillo.brushOffScute, of a grown one: what the table of it gives lies where it stands, and it is heard. False: a young one.
+bool Game::brush_off_scute(u32 row, const ItemStack& tool) {
+    if (Behaviors::is_baby(*this, row)) return false;
+    const u32 slot = ents_.slot[row];
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    loot::Drop drops[loot::kMaxDrops];
+    const u32 n = mob_loot(row, gen::loot::kArmadilloBrush, &tool, drops);
+    for (u32 i = 0; i < n; ++i) {
+        if (drops[i].count <= 0) continue;
+        const ItemStack stack = loot::stack_of(drops[i]);
+        spawn_item(stack.with_count(static_cast<u32>(drops[i].count)), x, y, z, 10);
+    }
+    if ((row = ents_.by_slot(slot)) != kNone) mob_play_sound(row, gen::sound::kEntityArmadilloBrush, 1.0f, 1.0f);
+    if (row != kNone) game_event_of(events::kEntityInteract, row);
+    return true;
+}
+
+// DispenseItemBehavior.bootStrap's of a brush: the first grown one of those that stand in the block loses a scute. False: none.
+bool Game::brush_armadillo(BlockPos at, const ItemStack& tool) {
+    std::vector<u32> there;
+    living_in_block(at, there);
+    for (const u32 slot : there)
+        if (const u32 row = ents_.by_slot(slot); row != kNone && ents_.type[row] == proto::gen::entity_type::kArmadillo)
+            if (brush_off_scute(row, tool)) return true;
+    return false;
+}
+
+// Armadillo.mobInteract, before Animal's: a brush takes a scute off a grown one and wears by sixteen; one that hides takes
+// nothing from a hand. kPass: Animal's is asked.
 Game::Used Game::armadillo_interact(u32 pi, u32 row, u32 hand, const ItemStack& held) {
-    if (!held.empty() && held.item() == it::kBrush && !Behaviors::is_baby(*this, row)) {
-        const u32 slot = ents_.slot[row];
-        const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-        loot::Drop drops[loot::kMaxDrops];
-        const u32 n = mob_loot(row, gen::loot::kArmadilloBrush, &held, drops);
-        for (u32 i = 0; i < n; ++i) {
-            if (drops[i].count <= 0) continue;
-            const ItemStack stack = loot::stack_of(drops[i]);
-            spawn_item(stack.with_count(static_cast<u32>(drops[i].count)), x, y, z, 10);
-        }
-        if ((row = ents_.by_slot(slot)) != kNone) mob_play_sound(row, gen::sound::kEntityArmadilloBrush, 1.0f, 1.0f);
+    if (!held.empty() && held.item() == it::kBrush && brush_off_scute(row, held)) {
         hurt_and_break(pi, hand, 16);
         return Used::kSuccess;
     }

@@ -23,7 +23,6 @@
 // What is NOT here:
 //   * the game rule spread_vines: vines spread;
 //   * a chorus flower that an arrow breaks (onProjectileHit), and the plant a feature makes (generatePlant);
-//   * game events.
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 
@@ -334,8 +333,10 @@ void Game::tick_grower(BlockState state, BlockPos pos) {
             break;
         }
         case block_kind::kBerryBush:  // SweetBerryBushBlock.randomTick
-            if (state - info.first_state < 3 && random_int(5) == 0 && raw_brightness(above, 0) >= 9)
+            if (state - info.first_state < 3 && random_int(5) == 0 && raw_brightness(above, 0) >= 9) {
                 set_block(pos, static_cast<BlockState>(state + 1), kUpdateClients);
+                game_event(events::kBlockChange, pos, kNone, static_cast<BlockState>(state + 1));
+            }
             break;
         case block_kind::kCocoa:  // CocoaBlock.randomTick
             if (random_int(5) == 0 && (state - info.first_state) / props::cocoa::kAgeStride < 2)
@@ -368,6 +369,24 @@ BlockState Game::growing_for_placement(const BlockInfo& block, BlockPos at) {
     if (g.kelp && !(st::kHolds[state_for_client(at)] & st::kFullWater)) return world::Section::kNoState;
     if (g.part(state_for_client(step(at, g.dir)))) return g.body_state(false);
     return g.head_state(random_int(kHeadAge), false);
+}
+
+// ShearsItem.useOn, of a head ("block instanceof GrowingPlantHeadBlock") that may still grow ("!isMaxAge(state)"): it is as old
+// as one gets (getMaxAgeState), and grows no more. Of anything else, Item's: nothing.
+Game::Used Game::use_shears(u32 pi, const sb::UseItemOn& u) {
+    const BlockState state = world_.block(u.pos.x, u.pos.y, u.pos.z);
+    const BlockInfo& info = world::block_info_of(state);
+    if (info.kind != block_kind::kGrowHead) return Used::kPass;
+    const Growing g(info);
+    if (g.age(state) == kHeadAge) return Used::kPass;
+    // "level.playSound(player, pos, SoundEvents.GROWING_PLANT_CROP, SoundSource.BLOCKS, 1.0f, 1.0f)": to the others
+    play_sound(gen::sound::kBlockGrowingPlantCrop, cb::Sound::kSourceBlocks, u.pos.x + 0.5, u.pos.y + 0.5, u.pos.z + 0.5, 1.0f,
+               1.0f, pi);
+    const BlockState now = g.head_state(kHeadAge, g.has_berries(state));
+    set_block(u.pos, now);
+    game_event(events::kBlockChange, u.pos, pi, now);
+    hurt_and_break(pi, u.hand, 1);
+    return Used::kSuccess;
 }
 
 // The three of BonemealableBlock for a head and for a body - which hands it on to its head
@@ -696,7 +715,7 @@ void Game::tick_chorus_flower(BlockState state, BlockPos pos) {
 
 // useItemOn / useWithoutItem of a berry bush and of cave vines: a hand picks the berries (the block's interact
 // loot table, popped out of it), which is heard; the bush is at its second stage again, the vine bare.
-Game::Used Game::use_grower(u32, BlockPos pos, BlockState state, const ItemStack& held, u32 hand) {
+Game::Used Game::use_grower(u32 pi, BlockPos pos, BlockState state, const ItemStack& held, u32 hand) {
     const BlockInfo& info = world::block_info_of(state);
     u32 table = 0, sound = 0;
     BlockState picked = state;
@@ -721,6 +740,7 @@ Game::Used Game::use_grower(u32, BlockPos pos, BlockState state, const ItemStack
     // "0.8F + random.nextFloat() * 0.4F", and of the vines Mth.randomBetween(random, 0.8F, 1.2F): the same float.
     play_sound(sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, low + random_float() * span);
     set_block(pos, picked, kUpdateClients);
+    game_event(events::kBlockChange, pos, pi, picked);
     return Used::kSuccess;
 }
 

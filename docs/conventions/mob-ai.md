@@ -76,7 +76,8 @@ the class's aiStep            its own - Game::own_step, for the ticks a class co
                                 of whoever may pick something up: Mob.aiStep's burnUndead (#burn_in_daylight: a draw
                                 a tick in the light) and what lies by it (pick_up_loot), then what its class does
                                 behind its tick (Spider: is it at a wall; a husk's drowningTracker - it may be
-                                another now, and gone; a horse mends and grazes)
+                                another now, and gone; a horse mends, grazes,
+                                comes down from its hind legs)
 every 5th tick: control flags Mob.tick: updateControlFlags (Game::update_control_flags: of who carries or is carried)
 ```
 
@@ -298,9 +299,11 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   the row's (`speed`, `n`). Its state begins with a `MoveToBlockState`, its `can_use` is made of `next_start_tick` and
   `find_nearest_block`, its others end in `move_to_block_can_continue`, `_start` and `_tick`. The search is vanilla's
   box, ring by ring - after the palettes of the sections it reaches into were asked whether they name such a block; a
-  chunk that is not loaded is asked nothing. One is built, a zombie's on a turtle's eggs (`RemoveBlockGoal`, whose
-  `canUse` is its own). What another class overrides besides becomes a field of `BlockGoal` with it: `nextStartTick` (a
-  cat's), `shouldRecalculatePath` (a fox's, a turtle's, a strider's), `getMoveToTarget` (a strider's).
+  chunk that is not loaded is asked nothing. Two are built: a zombie's on a turtle's eggs (`RemoveBlockGoal`, whose
+  `canUse` is its own) and a strider's to lava, which has `MoveToBlockGoal`'s (`move_to_block_can_use`), asks for its way every
+  twenty ticks (`recalculate`: `shouldRecalculatePath`, a fox's and a turtle's too) and goes into the block and not on it
+  (`itself`: `getMoveToTarget`). What another class overrides besides becomes a field of `BlockGoal` with it: `nextStartTick` (a
+  cat's).
 - **A goal left out** is entered as left out, with why (`"left_out": "no mob uses a spear yet"`): its row is there and
   never runs, the type is "in part" on the site (`site_areas.MOBS_DONE` is for those with none left out), and nothing is
   silently missing.
@@ -333,7 +336,8 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   (`type_counts_`, kept as an entity enters and leaves a grid) it is one test: a zombie looks for a golem, a villager
   and a turtle every ten ticks, and nearly never is there one. A class that is most of what there is (`Mob.class`,
   `LivingEntity.class`) is no list of types but an option of the row (`kOptMobs`, `kOptLiving`), looked for by
-  `Game::nearest_where`, which `nearest_of` calls; so is a class whose hits a `HurtByTargetGoal` lets be
+  `Game::nearest_where`, which `nearest_of` calls (a `LookAtPlayerGoal` of neither a player nor of those has `types` too: a strider's
+  of its own kind); so is a class whose hits a `HurtByTargetGoal` lets be
   (`Raider.class`: `kOptIgnoreRaiders`).
 - **Whether it sees its target** is asked once a tick of each target (`Game::sees`: `Sensing.hasLineOfSight` - the
   one last asked about is kept for the tick, in the `MobTick`).
@@ -410,8 +414,8 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   one young (Piglin's) is entered there, and nothing of `finalizeSpawn` is run for it. What the egg's components give
   it (`applyComponentsFromItemStack`) comes after: a class ported later whose `applyImplicitComponent` takes one (a
   wolf's variant) is a case of `Game::take_stack_components` (a villager's and a zombie villager's `villager/variant`
-  is one, without a mind), which an egg on the ground asks too - and so, when they are ported, a mob's bucket
-  (`MobBucketItem.spawn`). That function gives the stack's name and custom data as well, and knows nothing of the
+  is one, without a mind), which an egg on the ground asks too - and so does a mob's bucket
+  (`MobBucketItem.spawn`: `server/items/mob_buckets.cpp`). That function gives the stack's name and custom data as well, and knows nothing of the
   egg's own tag, which is loaded over it (below).
 - **What a class counts over minutes is a tick, not a count**: `inLove`, an age above nought, `eggTime` are kept as the
   pass over the entities in which they are over (`Game::next_pass()`), and asked for as the difference - an animal that
@@ -517,20 +521,34 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   sun) is `Game::mob_before` and `mob_after`, under one test of the type's classes - and of a mob at rest too.
   What a class counts tick by tick there (a creeper's `swell`) is behind its mind (`CreeperOwn`).
 - **What is a class's and what is its body's.** What a mob does for being a horse is entered as `AbstractHorse` and
-  asked by its class bit (`horse_step`, `horse_immobile`, `can_parent`: `mob_camel.cpp`). What is of a camel's body -
-  the size of its pose, that it holds still, its fall, its tag - is asked by type (`entity::is_camel`), because a camel
-  husk has it and no mind. Whoever enters the next horse reads the places that ask `is_camel`: `Cold::horse` is told and
-  saved for those two alone.
+  asked by its class bit (`horse_step`, `horse_immobile`, `can_parent`: `mob_horse.cpp`); what is of its body and its tag by
+  its type (`entity::is_horse`). What is of a camel's body - the size of its pose, that it holds still, its tag - is asked by
+  type too (`entity::is_camel`), because a camel husk has it and no mind.
+- **A horse and its kin** (`mob_horse.cpp`): one file for the classes below `AbstractHorse`, whose methods ask the type where a
+  class says otherwise (`voice_of`, `meal_of`, `rears`, `randomize_horse`). What its class counts is `HorseOwn`, and is counted
+  of one that rests too (`mob_after`): how long it grazes, stands on its hind legs, has its mouth open - and how far up it is
+  (`stand_anim`), which nobody is told and its rider's seat goes by. What it is born with is pure (`mobs/horses.hpp`). Two
+  animals of other types may be a pair (`Game::may_mate`: a horse and a donkey) and what comes of them is a third's
+  (`horse_offspring_type`): the goals of breeding and of following ask `may_mate` and `same_class`, not the type.
+  Whatever has one rear asks `stand_if_possible`, which does nothing while a player steers it: it is no "effective AI" here then.
+  What one carries is its `Hold` (`renew_hold`: another one whenever its chest comes or goes), what a llama does beside that is
+  `mob_llama.cpp`: it spits once at who hit it (`LlamaOwn::did_spit` ends the goal that is after them), and walks behind the one before
+  it where the first is led - `Game::led`, `Game::anybody_led` are where a leash is asked for, and say no until there are any.
+- **A trap** (`SkeletonTrapGoal`) is a row that comes and goes (`late`, as a zombie's door): `Game::set_trap` is `SkeletonHorse.setTrap`,
+  and the row takes itself away in the middle of its own tick. A storm asks `skeleton_trap_at(pos, on_rod)`: the draw, and the horse.
+- **A `registerGoals` that branches** (`AbstractHorse`'s, by `canPerformRearing`) is read whole where its class is entered with
+  `branches`: the line, the method it asks, what that has to answer - and every ported class below it is held to that answer.
 - **A class that moves in a way of its own** is ported with its mind: a spider is out of `gen_physics.OWN_MOVEMENT`
   (`WALL_CLIMBERS`), `phys::Body::climbs` is its `onClimbable` - the game sets it behind every tick from what the tick
   ran into (`spider_climbs`) - and what `LivingEntity.travel` does of it is `src/phys`'s.
-- **A method that is ported in part** is entered `left out: <what is missing>`: a zombie's drowning, lightning,
+- **A method that is ported in part** is entered `left out: <what is missing>`: a zombie's drowning,
   leashes - each in its entry, and the type is "in part".
 - **What a mob takes of what lies by it** (`Mob.aiStep`, of one that `CanPickUpLoot`) is `Game::pick_up_loot` ->
   `equip_if_possible`, and what a dispenser puts on whom `Game::dispense_equipment`: both ask `can_use_slot` who can
   wear what where, and `equip_in_world` puts it on. A class with a word of its own on a saddle (a pig's, and by
   `AbstractHorse` a camel's: worn by one that lives and is grown, taken from a dispenser by one that picks nothing up)
-  is entered in `wears_saddle` and in `equip_sound`; a horse, once it thinks, needs its `isTamed` there. Which of two
+  is entered in `wears_saddle` and in `equip_sound`; a horse's and its kin's go by whether it is tame (`can_use_slot`,
+  `dispense_equipment`). Which of two
   stacks it would rather have is pure (`mobs/pickup.hpp`), and what a class says of it a table:
   `kSkeletonPreferredWeapons`, `kSpears` (what a skeleton leaves), `kWitherSkeletonDislikedWeapons`, `kWearers`. What it
   takes it drops whole when it dies, and it stays (`keep_equipped`). It makes and removes entities: a row is read again
@@ -608,6 +626,7 @@ test of one has to know are `mob-brains.md`.
 | `placing` | who is in whose way: a stone that B puts where each kind of body is, slabs, a door, a bed, sand, a dispenser's shulker box, a spawner's cow and its shulker; what B is told past the top and the bottom of the world; an eye that goes in under somebody; a shulker and a boat as walls: a pig on a lid that opens, a stick, a cow thrown at one, sand, a shulker box under one, how a player holds itself under one; an armor stand without gravity on a lid, before an arm, in a fire, thrown |
 | `jockeys` | a mob on a mob: how the one steers the other tick by tick, what the other does of its own, how far a rider reaches, whom water puts off; who comes on whom, a chicken that somebody came on, a villager that is bitten on a pig; what a click puts on a mob and shears take off |
 | `villager` | a villager that a zombie, a husk, a player kills, by the difficulty: what gets up; a golden apple on one that is weak and on one that is not, and the end of its cure |
+| `lightning` | a bolt on one of each class that has an answer of its own to it, and on some that have none: who is there after its first two ticks, and how whole |
 | `ticks` | a hit before a mob's first tick, 100 and 101 ticks ago; a mob turned to a place, turned by angles, sent somewhere as it runs; an open shulker sent elsewhere; whom peace takes |
 | `brain`, `camel`, `sniffer`, `goat`, `frog` | `mob-brains.md` |
 
@@ -670,7 +689,8 @@ test of one has to know are `mob-brains.md`.
 Each step ends compared with vanilla and through `tools/check.py full`.
 
 1. **Eyes** (what an operator is told, and a probe that records it), 2. **the pathfinder**, 3. **steering**, 4. **the
-   mind in the game**, 5. **the farm animals**: done. What the five lack are leashes (every mob's), lightning, a brown mooshroom's flower, a stack made of a mob (`get` of its components: no
+   mind in the game**, 5. **the farm animals**: done. What the five lack are leashes (every mob's), a brown mooshroom's
+   flower, a stack made of a mob (`get` of its components: no
    path asks) - `gen_mobs.PORTED_MOBS` has every method of a class that thinks with its word.
 6. **Goals, by family.** What has been new in kind so far is done, below; the rest is each a class entered, a row or two
    and what its class overrides, the drowned first, and every navigation and control with its first mob. In nobody yet:
@@ -693,6 +713,8 @@ What the next mob does has often been done by one of those that are in:
 | has a pose that holds it, or makes it another size | a camel, a sniffer, a goat: "Mind and body" |
 | sets, breaks or carries blocks | a silverfish, an enderman, a zombie at a door and on a turtle's eggs |
 | is elsewhere at once, or ends itself | an enderman, a shulker; an endermite whose life is over, a silverfish in a stone |
+| is ridden (what of it is a mind's: who is steered strolls nowhere, nobody looks at who sits on it) | a pig, a camel, a strider: `riding.md`, "What a mount of your own needs" |
+| walks on lava, lives in the nether and is an Animal | a strider: `mob_strider.cpp`, `gen_physics.LAVA_WALKERS`, the navigation `strider` |
 | is after whatever is an `Enemy`, or whatever lives | a snow golem and an iron golem (a row's `of`, and its `not`: no creeper), a vindicator (`kOptLiving`) |
 | does something behind `Mob.aiStep` and is no monster | a snow golem, an iron golem, a camel: `mob_after` is run of them too |
 | asks a village | an iron golem, whose goals draw as vanilla's do and are answered in one place that there is none (`sections_to_village`, goals_idle.cpp) - but for what a villager about it thinks of a player, which is asked of what that one keeps (`Game::villager_reputation`) |
@@ -730,7 +752,8 @@ so; `gen_mobs.py` stops at whatever is missing):
    zombie villager or a drowned a mind takes it out of `entity::is_zombie_body`, and `finalize_zombie_body` goes with the last of
    them: `finalize_monster` does the same of one that thinks. `Game::watch_room`, which puts a body without a mind beside the block
    that smothers it and is not vanilla's (`spawning.md`, "A new chunk"), asks `mind_of` itself: nothing to do there; it goes
-   when nobody is left without a mind.
+   when nobody is left without a mind. Whoever gives the warden one: `Game::summon_warden` makes it, once `Game::kWardenThinks` says so (`game-events.md`), and it is
+   a listener that moves.
 6. **The scenarios that used it as something that stands**: a type that begins to think strolls, panics, floats
    and is heard (`grep "summon <type>" tests/integration/run.py`: give them `NO_SPEED`, or another type).
 7. **Compared**: steps in the probe part of its family, or in a part of its own (a monster's: with what "...of a fight"
