@@ -225,7 +225,7 @@ struct Chunk {
     // What came with an imported chunk and nobody here reads - the rest of its NBT, its entities - kept
     // so that nothing of a world is lost on the way in (server/save/import.hpp).
     KeptData keep;
-    // What generation left to be done when the chunk first ticks (ProtoChunk.postProcessing): the
+    // What generation left to be done when the chunk and those beside it first tick (ProtoChunk.postProcessing): the
     // blocks whose fluid is to be let flow, 4 bytes each - section << 12 | x | y << 4 | z << 8,
     // little-endian, in the order they were marked within a section, sections from the bottom.
     // Gone once it is done (Dimension::post_processed); kept with the chunk until then.

@@ -12591,7 +12591,8 @@ def the_weather_turns(srv: Server):
     RAIN, THUNDER, START, STOP = mc.RAIN_LEVEL_CHANGE, mc.THUNDER_LEVEL_CHANGE, mc.START_RAINING, mc.STOP_RAINING
     a = wet_start(srv)
     b = srv.client()
-    a.ignore = b.ignore = {"player_info_update"}    # (who comes and goes)
+    # (Who comes and goes; and a bolt of the thunderstorm may light a fire.)
+    a.ignore = b.ignore = {"player_info_update", "block_update", "section_blocks_update", "light_update"}
     join(b, "Bob")
     b.send("player_loaded")
     settle(a, b)

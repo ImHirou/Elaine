@@ -4139,7 +4139,10 @@ first becomes one that runs its ticks (`ChunkMap.prepareTickingChunk`,
 `LevelChunk.postProcessGeneration`) - not when it is made: a chunk in view and beyond the
 simulation distance stands as generated. Here the marks go with the chunk (four bytes a block;
 on disk a part of the chunk, since version 4 of its bytes), the dimension lists a chunk that has
-marks when it begins to run its ticks, and the game does it (`Game::post_process_chunks`): the
+marks when it runs its ticks and the four beside it take a block (`Dimension::finish_if_ready`:
+vanilla's chunks take one from the moment they are full, ours when they tick, and what flowed
+towards one that did not would be lost, for this is done once - a new world's borders stood still
+where the farther chunk came a loop later), and the game does it (`Game::post_process_chunks`): the
 fluid's own tick, at once, whether or not the game is frozen. Most marks find nothing to do -
 water against the wall of another aquifer - and where one does, what it starts is ordinary
 flowing water from then on.
