@@ -183,8 +183,7 @@ MOBS_PART = {
             "small slimes and magma cubes with its tongue - a magma cube leaves a froglight of the frog's colour -, and two "
             "that are fed lay frogspawn on the water. No tadpole grows into one yet, and it cannot be leashed.",
     "creaking": "Comes for whoever looked at it from near, and stands still while anybody looks. One that a creaking heart made is "
-                "hurt by nobody - its heart grows resin for the blow -, stays near it and falls to pieces with it. Sculk does not "
-                "hear it yet.",
+                "hurt by nobody - its heart grows resin for the blow -, stays near it and falls to pieces with it.",
     "ender_dragon": "Circles the island, spits fireballs, lands to breathe and roar, charges, throws you with its wings; healed by "
                     "its crystals; its head takes a hit whole, the rest of it a quarter. Ten seconds of dying, and 12000 experience "
                     "the first time. A spectator cannot look through one of its parts.",
