@@ -3,7 +3,7 @@
 """What does a dragon of the end do? Record it, on vanilla and on ours, and diff.
 
     tools/vanilla/compare.py dragon_probe                  # both servers, both recordings, the diff
-    tools/vanilla/compare.py dragon_probe -k flight        # only that part: flight, about, strike, hit, shot, blast, wall, sit, death, tag
+    tools/vanilla/compare.py dragon_probe -k flight        # only that part: flight, about, strike, hit, shot, blast, wall, sit, mend, breath, death, tag
     dragon_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
     dragon_probe.py diff <vanilla.json> <ours.json>
     dragon_probe.py emit <vanilla.json> [dragon_flights.bin]   # the recorded flights, for tests/unit/dragon_test.cpp
@@ -24,6 +24,8 @@ and the middle it lands on, and dies at, is the grass at (0, 0) - so the whole r
   wall      what it flies through, and what of that is left.
   sit       it lands beside B: what it is about, tick by tick, how it turns to B, and that it takes off once it has lost a
             quarter of its health.
+  mend      a crystal within its reach, and out of it: how fast it is mended. (No fight here: nothing comes of that crystal's end.)
+  breath    the cloud before it as it breathes, where it lies and what it is; and who stands in it.
   death     one that is killed as it flies, one as it sits, one by /kill: how long it takes, where it goes, the orbs - when, how
             much in all -, what is heard.
   tag       what a dragon saves, and what a tag says of its phase that is none.
@@ -268,6 +270,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.sync()
         tag, _ = dragon(36.0, 80.0, 8.0, 0)        # (its nodes are no lower than 73, whatever the ground)
         was, since, tick, turns, lasted = 0, 0, 0, {}, {}
+        begun = {bot: len(bot.log) for bot in (a, b)}
         far = high = 0.0
         low = 1000.0
         while tick < 45000:
@@ -291,6 +294,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         say("forty-five thousand ticks of one that is let be, somebody near the middle", *(f"from {x} to {y}" for x, y in sorted(turns)),
             f"~ no further from the middle than {far:.0f}, no higher than {high + 100:.0f}", f"no lower than the ground: {low > FLOOR - 4}",
             *(f"~ {phase} lasts {sum(t) / len(t):.0f}" for phase, t in sorted(lasted.items()) if phase in (5, 7)))
+        # (LevelEvent.SOUND_DRAGON_FIREBALL, by whom it is near enough to be heard; its splash.)
+        said = {row.split()[2] for bot, mark in begun.items() for row in heard(bot, mark, "level_event")}
+        say("...what is heard of it", f"it spits: {'1017' in said}", f"and that lands: {'2006' in said}")
         print("  ", turns, {k: round(sum(v) / len(v)) for k, v in lasted.items()}, tick)
         clear()
         cmd(f"attribute {name_b} minecraft:knockback_resistance base reset", f"effect clear {name_b}", f"gamemode creative {name_b}")
@@ -592,6 +598,67 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             struck(f"the head of one that has lost {sat} as it sat", "head", b.attack, phase=6, more=f"sitting_damage_received:{sat}f", after=0)
         hold(None)
 
+    # ------------------------------------------------------------------ mend
+    if wanted("mend"):
+        put(b, 24.5, FLOOR, 8.5)
+        # (It looks for the nearest one tick in ten, and is mended with every tenth of its ticks: after sixty it has found it.)
+        for name, dx, dy, dz in (("a crystal twenty blocks off", 20.0, 4.0, 0.0), ("one thirty-nine to its side: its box is as wide as that", 0.0, 0.0, 39.0),
+                                 ("one fifty blocks off", 0.0, 50.0, 0.0)):
+            crystal, _ = summon("end_crystal", HX + dx, HY + dy, HZ + dz)
+            tag, _ = dragon(HX, HY, HZ, 10, "Health:100f")
+            lock.run(64)
+            rows, was = [], state(tag)["health"]
+            for tick in (74, 84, 94):
+                lock.run(10)
+                now = state(tag)["health"]
+                rows.append(f"tick {tick}: {now - was:+g}")
+                was = now
+            cmd(f"kill {uuids[crystal][1]}")
+            lock.sync()
+            lock.run(20)
+            say(name, *rows, f"without it: {state(tag)['health'] - was:+g}")
+            clear()
+        tag, _ = dragon(HX, HY, HZ, 10)
+        crystal, _ = summon("end_crystal", HX, HY + 6, HZ + 12)
+        lock.run(80)
+        say("one that is whole", f"health {state(tag)['health']:g}")
+        cmd(f"kill {uuids[crystal][1]}")
+        clear()
+
+    # ------------------------------------------------------------------ breath
+    if wanted("breath"):
+        put(a, 24.5, FLOOR, 24.5)
+        put(b, 24.5, FLOOR, 8.5)
+        for name, y, yaw in (("on the ground", float(FLOOR), 20.0), ("from twenty blocks up", FLOOR + 20.0, -130.0)):
+            tag, _ = dragon(0.5, y, 0.5, 5, yaw=yaw)
+            rows = []
+            for tick in (9, 10, 11, 60, 199, 200, 201):
+                lock.run(tick - (int(rows[-1].split(":")[0][5:]) if rows else 0))
+                cloud = ask("@e[type=area_effect_cloud,limit=1]")
+                if cloud:
+                    cloud = re.sub(r"(UUID|Owner): \[I;[^\]]*\],? ?", "", cloud)
+                    cloud = ", ".join(sorted(re.findall(r"\w+: (?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}|\[[^\]]*\]|[^,{}\[\]]+)", cloud[1:-1])))
+                now = state(tag)
+                rows.append(f"tick {tick}: phase {now['phase']:g}, " + (cloud or "no cloud"))
+            say(f"its breath {name}", *rows)
+            clear()
+            cmd("kill @e[type=area_effect_cloud]")
+        # Who stands in it.
+        cmd(f"gamemode survival {name_b}")
+        tag, _ = dragon(0.5, float(FLOOR), 0.5, 5, yaw=20.0)
+        lock.run(9)
+        put(b, 3.5, FLOOR, -8.0)
+        mark = len(b.log)
+        lock.run(60)
+        lock.sync()
+        say("B in its breath", *(f"health {struct.unpack('>f', bytes.fromhex(raw)[:4])[0]:g}" for n, raw in b.log[mark:] if n == "set_health"),
+            *heard(b, mark, "damage_event"))
+        clear()
+        cmd("kill @e[type=area_effect_cloud]", f"gamemode creative {name_b}", f"effect give {name_b} minecraft:instant_health 1 10")
+        lock.sync()
+        lock.run(2)
+        put(a, 8.5, FLOOR, 24.5)
+
     # ------------------------------------------------------------------ death
     if wanted("death"):
         hold("kDiamondSword")
@@ -661,7 +728,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         cmd(f"kill @e[tag={tag}]")
         lock.sync()
         lock.run(3)
-        say("/kill", "gone" if state(tag) is None else "there", f"orbs {len(ids(seen, ORB))}", *heard(b, mark, "level_event", "entity_event"))
+        say("/kill", "gone" if state(tag) is None else "there", f"orbs {len(ids(seen, ORB))}", *heard(b, mark, *ALL))
         hold(None)
         clear()
 
