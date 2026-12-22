@@ -17,7 +17,8 @@ rails and hoppers block_probe.py's (`-k carts`).
   put        B puts one of each kind on a rail and on a slope, clicks the ground with one, names one; the middle click.
   activated  each kind on an activator rail with a signal, and without.
   pushed     one that runs into another, into a pig (it gets in), into a golem and a player's bot; a full one takes in nobody.
-  rides      B gets in, A does not, B is taken along by a push, gets off; an activator rail shakes B out.
+  rides      B gets in, A does not, B is taken along by a push, gets off; an activator rail shakes B out; a longer way, for what
+             the client of whoever sits in one is told of it and of themself.
   chests     the screen of one with a chest and one with a hopper; a loot table; what lies there when one is broken.
   furnace    coal, and what is no coal; how far it goes; when it goes out.
   tnt        lit by a rail and by fire; three blocks down; a burning arrow.
@@ -31,6 +32,7 @@ each cart is shown with, what has gone - and the answers to the questions. Readi
   * Use names vanilla has not seen.
   * UUIDs are cut, and the time in front of what a command block was told.
   * A cart with a player in it ticks once a loop of the server in a game that stands, too: where it is then is said of neither.
+  * Which way a mob out of a spawner looks is a draw, and is not compared.
   * What falls out of a chest and what a blast throws is thrown by a draw: an item is its stack, of a blast it is nothing.
 """
 from __future__ import annotations
@@ -38,6 +40,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -55,13 +58,19 @@ CARTS = {"kMinecart": "cart", "kChestMinecart": "chest cart", "kHopperMinecart":
          "kTntMinecart": "tnt cart", "kCommandBlockMinecart": "command cart", "kSpawnerMinecart": "spawner cart"}
 KINDS = {mc.ENTITY_TYPE[k]: label for k, label in (*CARTS.items(), ("kPig", "pig"), ("kIronGolem", "golem"), ("kItem", "item"),
                                                    ("kPlayer", "player"))}
-LOGGED = MOVES | {"add_entity", "remove_entities", "set_entity_data", "entity_event", "sound", "set_passengers", "open_screen",
+LOGGED = MOVES | {"add_entity", "remove_entities", "player_position", "move_vehicle", "set_camera", "set_entity_data", "entity_event", "sound", "set_passengers", "open_screen",
                   "container_set_content", "container_close", "explode", "system_chat", "disconnect", "set_player_inventory",
                   "container_set_slot"}
 HEARD = ("entity.tnt", "entity.minecart", "entity.generic.burn", "entity.generic.explode", "block.dispenser")
 STILL = 'NoAI:1b,Silent:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'
 SNEAKS = 0x20       # ServerboundPlayerInputPacket: Input.FLAG_SHIFT
 TIME = re.compile(r"\[\d\d:\d\d:\d\d\]")     # (BaseCommandBlock.CommandSource.sendSystemMessage puts it before what it is told)
+WHOSE = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?<='uuid': )\([^)]*\)|(?<='uuid', )\[[^\]]*\]")    # (a UUID, both ways)
+
+
+def _bare(text: str) -> str:
+    """...without what is each server's own: the hour, and who somebody is."""
+    return WHOSE.sub("[uuid]", TIME.sub("[time]", text))
 
 
 class Carter(Hands):
@@ -84,6 +93,9 @@ class Carter(Hands):
     def close(self) -> None:
         last = next(h for name, h in reversed(self.log) if name == "open_screen")
         self.c.send("container_close", varint(mc.Reader(bytes.fromhex(last)).varint()))
+
+    def look(self, yaw: float, pitch: float) -> None:
+        self.c.send("move_player_rot", struct.pack(">ffB", yaw, pitch, 0))
 
     def keys(self, flags: int) -> None:
         self.c.send("player_input", bytes([flags]))
@@ -182,7 +194,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("each on a rail", {2 * i: (lambda i=i: (b.select(i), b.use_on(block(*spots[i])))) for i in range(6)}, ticks=14, asks=kinds)
     step("...after a tick", run=1, asks=kinds)
     step("the first on the ground: nothing", lambda: (b.select(0), b.use_on(block(0, -1, 2))))
-    step("a slope", lambda: (clear(), put((1, 0, 3), "stone"), put((0, 0, 3), "rail[shape=ascending_east]")), run=2)
+    step("a slope", lambda: (clear(), put((1, 0, 3), "stone"), put((1, 1, 3), "rail[shape=east_west]"),
+                             put((0, 0, 3), "rail[shape=ascending_east]")), run=2)
     step("...one on it", lambda: b.use_on(block(0, 0, 3)), asks=("minecart",))
     step("...rolls", run=5, asks=("minecart",))
     over(lambda: [b.give(36 + i, None) for i in range(6)])
@@ -226,12 +239,25 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B gets in", {0: lambda: b.keys(0), 2: lambda: b.interact(b.shown("kMinecart"))}, ticks=10)
     step("A clicks it: there is no room", lambda: a.interact(a.shown("kMinecart")), ticks=10)
     step("a push: B goes along", lambda: cart("minecart", -2, nbt="Motion:[0.35d,0d,0d]"), run=12)
+    for _ in range(3):
+        step("...on", run=6)
     step("B gets off", lambda: b.keys(SNEAKS), ticks=10, run=2)
     step("B goes back; an activator rail with a signal under a cart", lambda: (
         b.keys(0), clear(), lock.console(f"tp {name_b} {at(0, 0, 0)}"), put((0, -1, 3), "redstone_block"),
         put((0, 0, 3), "activator_rail[shape=east_west]"), cart("minecart", 0)), ticks=10)
     step("B gets in, and is shaken out", lambda: b.interact(b.shown("kMinecart")), ticks=10, run=2)
     step("B goes back", lambda: lock.console(f"tp {name_b} {at(0, 0, 0)}"), ticks=10)
+    # How a client that sits in one is told of its way: along powered rails, round a bend, and into a wall.
+    step("powered rails, a bend, and a cart", lambda: (
+        clear(), put((0, -1, 3), "grass_block"), rails(-6, 6), rails(-8, 0, what="powered_rail"), put((7, 0, 3), "rail[shape=south_west]"),
+        [put((7, 0, z), "rail[shape=north_south]") for z in range(4, 9)], put((7, 0, 9), "stone"), put((-9, 0, 3), "stone"),
+        cart("minecart", -8), lock.console(f"tp {name_b} {at(-7, 0, 1)}")), ticks=10, run=2)
+    step("B gets in", lambda: b.interact(b.shown("kMinecart")), ticks=10)
+    step("a signal under the rails: B is taken all the way, and looks about", {
+        0: lambda: lock.console(f"fill {cell(-8, -1, 3)} {cell(-1, -1, 3)} minecraft:redstone_block"),
+        **{n: (lambda n=n: b.look(20.0 * n, 5.0)) for n in range(1, 30)}}, ticks=30, run=200)
+    step("B gets off", lambda: b.keys(SNEAKS), ticks=10, run=2, asks=("minecart",))
+    step("B goes back", lambda: (b.keys(0), lock.console(f"tp {name_b} {at(0, 0, 0)}")), ticks=10)
     over()
 
     # ---- behind a screen
@@ -403,16 +429,20 @@ def _snbt(text: str) -> object:
     return value()
 
 
-def _tag_rows(text: str) -> list:
+def _tag_rows(text: str, first: list) -> list:
     """The answer to `data get entity`, a row a key."""
     head, _, body = text.partition("{")
     if not body or "commands.data.entity.query" not in head:
-        return [TIME.sub("[time]", text)]
+        return [_bare(text)]
     tag = _snbt("{" + body[:body.rindex("}") + 1])
     for riders in tag.get("Passengers", []):
         riders.pop("UUID", None)
     tag.pop("UUID", None)
-    return [f"{k}: {TIME.sub('[time]', str(_ordered(v)))}"
+    if "LastExecution" in tag:      # (the world's age: from the first there was)
+        at = int(tag["LastExecution"].rstrip("L"))
+        first.append(at)
+        tag["LastExecution"] = f"{at - first[0]} on"
+    return [f"{k}: {_bare(str(_ordered(v)))}"
             for k, v in sorted(tag.items())]
 
 
@@ -420,7 +450,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
     own = rec["ids"][who]
     names = {rec["ids"]["A"]: "A", rec["ids"]["B"]: "B"}
     hx, hy, hz = rec["home"]
-    sounds, seen, riders, counts, out = _sound_names(), Seen(own), {}, {}, {}
+    sounds, seen, riders, counts, said_last, executed, cart_told, out = _sound_names(), Seen(own), {}, {}, {}, [], set(), {}
 
     def rel(pos) -> str:
         """As near as a move says it: in 4096ths of a block (VecDeltaCodec)."""
@@ -430,9 +460,13 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
         return abs(x - hx) <= 48 and abs(z - hz) <= 48
 
     for n, st in enumerate(rec["steps"]):
-        appeared, happened, touched, gone, answers = [], [], set(), [], []
+        appeared, happened, touched, gone, answers, own_told, way = [], [], set(), [], [], [], []
         for name, h in st.get(who, []):
             r = mc.Reader(bytes.fromhex(h))
+            # What whoever sits in one is told of themself...
+            if st["part"] == "rides" and (name in ("player_position", "move_vehicle", "set_camera") or
+                                          name in MOVES and mc.Reader(bytes.fromhex(h)).varint() == own):
+                own_told.append(name)
             if name == "add_entity":
                 eid = r.varint()
                 r.take(16)
@@ -445,6 +479,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     names[eid] = f"{KINDS[kind]} {counts[kind]}"
                 seen.apply(name, mc.Reader(bytes.fromhex(h)))
                 e = seen.entities[eid]
+                if st["part"] == "spawner" and "cart" not in names[eid]:
+                    e.yaw = 0.0
                 if KINDS[kind] not in ("player", "item"):
                     appeared.append(("add_entity", f"{names[eid]} at {rel(e.pos)} moving {e.velocity!r} turned {e.yaw:g} {e.pitch:g}"))
                 touched.add(eid)
@@ -460,14 +496,23 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name == "set_passengers":
                 eid, on = r.varint(), [r.varint() for _ in range(r.varint())]
                 if eid in names:
+                    if own in riders.get(eid, []) and own not in on and st["part"] == "rides":
+                        way.append(("of what they sat in", " ".join(sorted(cart_told))))
+                        cart_told.clear()
                     riders[eid] = on
+                    touched.add(eid)
                     happened.append((name, f"{names[eid]}: {[names.get(i, '?') for i in on]}"))
             elif name in mc.ENTITY_PACKETS:
                 eid = r.i32() if name == "entity_event" else r.varint()
                 if eid not in seen.entities or names[eid].startswith("player"):
                     continue
+                was = seen.entities[eid].pos
                 seen.apply(name, mc.Reader(bytes.fromhex(h)))
                 touched.add(eid)
+                # ...and of what they sit in, till they get off. (How often goes by each server's own count of loops; every sixty
+                # updates a place is said again, moved or not.)
+                if own in riders.get(eid, []) and name in MOVES and (name != "move_entity_pos" or seen.entities[eid].pos != was):
+                    cart_told.add(name)
                 if name == "entity_event":
                     happened.append((name, f"{names[eid]} {seen.entity_log[-1][2]}"))
             elif name == "sound":
@@ -482,7 +527,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name == "system_chat" and st["part"] != "setup":
                 said = _text(r.nbt())
                 if "commands.data" in said or "advMode" in said:
-                    answers += [("answer", row) for row in _tag_rows(said)]
+                    answers += [("answer", row) for row in _tag_rows(said, executed)]
             elif name == "open_screen":
                 r.varint()      # (its number: each server's own count)
                 happened.append((name, f"type {r.varint()} {h[-80:]}"))
@@ -497,7 +542,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
         last, lie = [], {}
         for eid in sorted(touched, key=lambda i: names[i]):
             e = seen.entities[eid]
-            if names[eid].startswith("player"):
+            if names[eid].startswith("player") or names[eid] in ("A", "B"):
                 continue
             if names[eid].startswith("item"):
                 if st["part"] != "tnt":
@@ -507,10 +552,20 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             aboard = any(eid in on for on in riders.values())
             players = any(names.get(i, "") in ("A", "B") for i in riders.get(eid, []))
             where = "aboard" if aboard else "carries a player" if players else f"at {rel(e.pos)} turned {e.yaw % 360:g}"
-            data = {k: v for k, v in e.data.items() if "cart" in names[eid] and k >= mc.CART_DATA["kIdHurt"] and v[1] and not players}
-            last.append(("told", f"{names[eid]} {where} data {TIME.sub('[time]', _data(data))}"))
+            data = {k: v for k, v in e.data.items() if "cart" in names[eid] and k >= mc.CART_DATA["kIdHurt"] and v[1]}
+            if st["part"] == "tnt":     # (how hard one is hit by the blast of another is a draw)
+                data.pop(mc.CART_DATA["kIdDamage"], None)
+            if players and not data:
+                continue
+            row = ("told", f"{names[eid]} {where} data {_bare(_data(data))}")
+            if said_last.get(names[eid]) != row:    # (as above: a place that is said again is no news)
+                said_last[names[eid]] = row
+                last.append(row)
         items = [("told", f"items {i} x {c}") for i, c in sorted(lie.items())]
-        out[f"{n}. {st['step']}"] = appeared + happened + last + items + sorted(gone) + answers
+        if st["part"] == "spawner":     # (what is made is told of behind its coming: here at the end of the tick, there at once)
+            happened.sort()
+        rider = [("of themself", " ".join(own_told))] if own_told else []
+        out[f"{n}. {st['step']}"] = appeared + happened + rider + way + last + items + sorted(gone) + answers
     return out
 
 
