@@ -293,16 +293,6 @@ bool create_dispenser(Placing& p, i32 x, i32 y, i32 z, u16 state, std::string_vi
 // RandomizableContainerBlockEntity.setLootTable, of a chest that stands: what it saves from then on.
 void set_chest_loot(Region& region, Region::Pos at, std::string_view loot, i64 seed);
 
-// What a note of a piece is kept under (world::GenNote): the start, and which of its pieces.
-inline world::GenNote note_key(const Start& start, u32 piece) {
-    world::GenNote key{};
-    key.start_x = start.cx;
-    key.start_z = start.cz;
-    key.structure = start.structure;
-    key.piece = static_cast<u16>(piece);
-    return key;
-}
-
 // ---------------------------------------------------------------------------- stronghold.cpp
 
 // StrongholdStructure.findGenerationPoint, and the start it comes to.

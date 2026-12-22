@@ -6,6 +6,7 @@
 // the code under test.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
 #include <filesystem>
 #include <map>
@@ -18,6 +19,7 @@
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
 #include "server/save/import.hpp"
+#include "server/save/import_structures.hpp"
 #include "server/save/persist.hpp"
 #include "temp_dir.hpp"
 #include "world/chunk_codec.hpp"
@@ -25,6 +27,7 @@
 #include "world/dimension.hpp"
 #include "world/gen_pipeline.hpp"
 #include "world/region.hpp"
+#include "worldgen/structure.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -903,6 +906,84 @@ TEST(ChunkBytes, AnOldChunksEntitiesAreTheGeneratorsToFinalize) {
     EXPECT_EQ(made_of(again.chunk), gen.dressed);
 }
 
+// The boxes of the structures that say themselves what spawns in them are the chunk's for good: they are in its bytes, with a
+// flag that says they are known - which a chunk that has none may be as well. One whose bytes do not say so is its generator's
+// to answer for, once: what that finds is written. And bytes that are no boxes make no chunk.
+TEST(ChunkBytes, StructuresBoxesAreKeptAndAskedForOnce) {
+    struct Remembers final : ChunkGenerator {
+        void generate(Chunk& c, SectionAllocator& a) override { hills.generate(c, a); }
+        bool find_structure_boxes(const Chunk& c, std::vector<StructureBox>& out) override {
+            ++asked;
+            EXPECT_NE(c.sections[0].get(0, 0, 0), kAir);  // (its blocks are there)
+            out = found;
+            return knows;
+        }
+        i32 sea_level() const override { return 0; }
+        i32 spawn_height() const override { return 0; }
+        bool is_flat() const override { return false; }
+        Hills hills;
+        bool knows = false;
+        u32 asked = 0;
+        std::vector<StructureBox> found;
+    } gen;
+    std::string err;
+    LoadedChunk made, unknown, answered, kept;
+    ASSERT_TRUE(load_chunk({}, 4, 4, kOverworld, gen, made, err)) << err;
+    EXPECT_EQ(gen.asked, 0u);  // (a chunk that is made now is made with them, or by who has none)
+    EXPECT_FALSE(made.chunk.boxes_known);
+    const auto bytes_of_chunk = [](const Chunk& c) {
+        base::ByteBuf out;
+        encode_chunk(c, {}, out);
+        return std::vector<u8>(out.data, out.data + out.len);
+    };
+    const auto held = [](const Chunk& c) {
+        const std::span<const StructureBox> b = boxes_of(c);
+        return std::vector<StructureBox>(b.begin(), b.end());
+    };
+    // Nobody knows: nobody is told so, and the chunk is as it was saved.
+    const std::vector<u8> plain = bytes_of_chunk(made.chunk);
+    ASSERT_TRUE(load_chunk(plain, 4, 4, kOverworld, gen, unknown, err)) << err;
+    EXPECT_EQ(gen.asked, 1u);
+    EXPECT_FALSE(unknown.chunk.boxes_known);
+    EXPECT_FALSE(unknown.chunk.dirty);
+    // The generator knows: the chunk has them, and is to be written.
+    gen.knows = true;
+    gen.found = {{18, 1, 0 | 15 << 4, 3 | 9 << 4, -64, -13}, {46, 0, 2 | 2 << 4, 0 | 15 << 4, -40, -31}};
+    ASSERT_TRUE(load_chunk(plain, 4, 4, kOverworld, gen, answered, err)) << err;
+    EXPECT_EQ(gen.asked, 2u);
+    EXPECT_TRUE(answered.chunk.boxes_known);
+    EXPECT_TRUE(answered.chunk.dirty);
+    EXPECT_EQ(held(answered.chunk), gen.found);
+    // ...with them. It is not asked again.
+    const std::vector<u8> with = bytes_of_chunk(answered.chunk);
+    EXPECT_EQ(with.size(), plain.size() + 4 + 2 * 8);
+    ASSERT_TRUE(load_chunk(with, 4, 4, kOverworld, gen, kept, err)) << err;
+    EXPECT_EQ(gen.asked, 2u);
+    EXPECT_FALSE(kept.chunk.dirty);
+    EXPECT_EQ(held(kept.chunk), gen.found);
+    // That there are none is known too.
+    LoadedChunk none, none_kept;
+    gen.found = {};
+    ASSERT_TRUE(load_chunk(plain, 4, 4, kOverworld, gen, none, err)) << err;
+    EXPECT_TRUE(none.chunk.boxes_known && none.chunk.dirty && none.chunk.structure_boxes.len == 0);
+    ASSERT_TRUE(load_chunk(bytes_of_chunk(none.chunk), 4, 4, kOverworld, gen, none_kept, err)) << err;
+    EXPECT_EQ(gen.asked, 3u);
+    EXPECT_TRUE(none_kept.chunk.boxes_known);
+    // Half a box, a structure there is not, a box that ends before it begins, a kind that is none.
+    const auto refused = [&](usize from_the_end, u8 value) {
+        std::vector<u8> bad = with;
+        bad[bad.size() - from_the_end] = value;
+        LoadedChunk lc;
+        return !load_chunk(bad, 4, 4, kOverworld, gen, lc, err);
+    };
+    EXPECT_TRUE(refused(20, 15));   // the part's length: 15 of 16 bytes
+    EXPECT_TRUE(refused(8, 52));    // structure
+    EXPECT_TRUE(refused(7, 2));     // whole
+    EXPECT_TRUE(refused(6, 0x23));  // x: 3 to 2
+    EXPECT_TRUE(refused(1, 0x80));  // y1, its high byte
+    EXPECT_FALSE(refused(8, 51));
+}
+
 // The game is told of a chunk with somebody to be made as the chunk begins to tick (Dimension::to_spawn), and says of whom it
 // could make nothing (spawned): they stay in the chunk, on disk too, and it is told of them again when the chunk next begins to
 // tick - not whenever somebody comes by.
@@ -1270,6 +1351,81 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
     nbt::Doc cow;
     ASSERT_EQ(cow.parse({at + 8, load_le<u32>(at + 4)}), nbt::Error::kNone);
     EXPECT_EQ(cow.root().get("id").str(), "minecraft:cow");
+}
+
+// `structures` of a chunk (SerializableChunkData.packStructureData): which starts reach into it - each to be looked up in the
+// chunk it is in, once - and where the pieces of those are. Kept are the boxes of the structures that say themselves what
+// spawns in them, and of no other; the box around all the pieces of an ancient city twelve blocks wider each way.
+TEST(Import, AStructuresBoxesAreReadWhereItStarts) {
+    const auto at = [](i32 x, i32 z) {
+        return static_cast<u64>(static_cast<u32>(x)) | static_cast<u64>(static_cast<u32>(z)) << 32;
+    };
+    const auto piece = [](std::array<i32, 6> box, u32 numbers = 6) {
+        Bytes ints = be32(numbers);
+        for (u32 k = 0; k < numbers; ++k) ints = ints + be32(static_cast<u32>(box[k % 6]));
+        return compound({s("id", "minecraft:jigsaw"), entry(11, "BB", ints), i("O", 0xFFFFFFFF)});
+    };
+    const auto start = [](std::string_view id, std::initializer_list<Bytes> pieces) {
+        return c(id, {s("id", id), i("ChunkX", 3), i("ChunkZ", 5), i("references", 0), l("Children", 10, pieces)});
+    };
+    // The chunk (3, 5), where three structures start; the chunk (4, 5) beside it, which they reach into - blocks 64 .. 79, 80 ..
+    // 95 -, and which refers to a start that is not there, to one that is too far off, and to a structure there is not.
+    const Bytes starting = named_root(compound(
+        {c("structures",
+           {c("References", {}),
+            c("starts", {start("minecraft:trial_chambers", {piece({60, -30, 80, 70, -20, 90}), piece({71, -20, 95, 90, -30, 85}),
+                                                            piece({0, 0, 0, 0, 0, 0}, 5)}),
+                         start("minecraft:ancient_city", {piece({50, -51, 60, 55, -40, 70}), piece({40, -50, 60, 60, -30, 75})}),
+                         start("minecraft:village_plains", {piece({60, 60, 80, 70, 70, 90})}),
+                         c("minecraft:monument", {s("id", "INVALID")})})})}));
+    const Bytes beside = named_root(compound({c(
+        "structures", {c("starts", {}),
+                       c("References", {long_array("minecraft:trial_chambers", {at(3, 5)}),
+                                        long_array("minecraft:ancient_city", {at(3, 5), at(13, 5), at(4, 4)}),
+                                        long_array("minecraft:village_plains", {at(3, 5)}),
+                                        long_array("minecraft:monument", {at(3, 5)}), long_array("test:tower", {at(3, 5)})})})}));
+    nbt::Doc starting_doc, beside_doc;
+    ASSERT_EQ(starting_doc.parse(starting, nbt::Form::kNamed, nbt::kTrusted), nbt::Error::kNone);
+    ASSERT_EQ(beside_doc.parse(beside, nbt::Form::kNamed, nbt::kTrusted), nbt::Error::kNone);
+    std::vector<std::pair<i32, i32>> read;
+    const auto chunk = [&](i32 x, i32 z) {
+        read.push_back({x, z});
+        return x == 3 && z == 5 ? starting_doc.root() : nbt::Tag{};
+    };
+    const u8 city = static_cast<u8>(worldgen::find_structure("ancient_city")),
+             chamber = static_cast<u8>(worldgen::find_structure("trial_chambers"));
+    // (Around the city: 40 .. 60, -51 .. -30, 60 .. 75, and twelve more each way.)
+    const std::vector<StructureBox> want{{city, 1, 0 | 8 << 4, 0 | 7 << 4, -63, -18},
+                                         {chamber, 0, 0 | 6 << 4, 0 | 10 << 4, -30, -20},
+                                         {chamber, 0, 7 | 15 << 4, 5 | 15 << 4, -30, -20}};
+    server::ImportedStarts starts;
+    std::vector<StructureBox> boxes;
+    starts.boxes(beside_doc.root().get("structures"), 4, 5, chunk, boxes);
+    EXPECT_EQ(boxes, want);
+    EXPECT_EQ(read, (std::vector<std::pair<i32, i32>>{{3, 5}, {4, 4}}));
+    starts.boxes(beside_doc.root().get("structures"), 4, 5, chunk, boxes);
+    EXPECT_EQ(boxes, want);
+    EXPECT_EQ(read.size(), 2u);
+    starts.boxes({}, 4, 5, chunk, boxes);
+    EXPECT_TRUE(boxes.empty());
+
+    // A chunk that is imported with them has them, and one of which nobody looked does not know.
+    const Bytes terrain = named_root(compound({i("DataVersion", static_cast<u32>(proto::gen::kWorldVersion)),
+                                               s("Status", "minecraft:full"), i("xPos", 4), i("zPos", 5)}));
+    nbt::Doc doc, none;
+    ASSERT_EQ(doc.parse(terrain, nbt::Form::kNamed, nbt::kTrusted), nbt::Error::kNone);
+    server::ImportStats stats;
+    std::string err;
+    Hills gen;
+    for (const bool looked : {true, false}) {
+        base::ByteBuf out;
+        ASSERT_TRUE(server::import_chunk(doc, none, 4, 5, kOverworld, out, stats, err, looked ? &want : nullptr)) << err;
+        LoadedChunk lc;
+        ASSERT_TRUE(load_chunk({out.data, out.len}, 4, 5, kOverworld, gen, lc, err)) << err;
+        EXPECT_EQ(lc.chunk.boxes_known, looked);
+        const std::span<const StructureBox> held = boxes_of(lc.chunk);
+        EXPECT_EQ(std::vector<StructureBox>(held.begin(), held.end()), looked ? want : std::vector<StructureBox>{});
+    }
 }
 
 TEST(Import, WhatIsNotAChunkOfThisVersionIsRefusedOrLeftToTheGenerator) {

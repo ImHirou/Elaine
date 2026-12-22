@@ -1095,6 +1095,19 @@ def rewrite_chunk(world: str, cx: int, cz: int, change, dimension: str = "overwo
         f.write(file)
 
 
+def with_structure_boxes(*boxes: tuple):
+    """...and the same with boxes of structures that say themselves what spawns in them, of which nothing was known: a flag (16)
+    and a part behind the last (u32 length + 8 bytes a box). A box: its structure, whether it is the one around all the
+    structure's pieces, and its corners, (x0, y0, z0) and (x1, y1, z1), of which x and z are the chunk's own."""
+    part = b"".join(struct.pack("<4B2h", mc.load_structures()[name], whole, x0 | x1 << 4, z0 | z1 << 4, y0, y1)
+                    for name, whole, (x0, y0, z0), (x1, y1, z1) in boxes)
+
+    def change(raw: bytes) -> bytes:
+        assert raw[0] == 5 and not raw[1] & 16, (raw[0], raw[1])
+        return raw[:1] + bytes([raw[1] | 16]) + raw[2:] + struct.pack("<I", len(part)) + part
+    return change
+
+
 def with_made_entities(*tags: dict):
     """What `rewrite_chunk` makes of a chunk nobody was generated in: the same, with these to be made as it first ticks, which is
     the last part of its bytes (world/chunk_io.hpp: u32 length + records, each a u32 length and a nameless compound)."""
@@ -15997,7 +16010,7 @@ def pass_ticks(clients: tuple, done, ticks: int = 400) -> list:
     """Let server ticks pass for all of these until done(got) says so. What one game says reaches
     the players of another through the hub - a loop or two later, not in the tick that said it - so
     what crosses is waited for, never counted. `got`, which is returned: what came that the client's
-    model does not take - (client, name, reader)."""
+    model does not take - (client, name, reader). A keep-alive is answered: a long wait outlasts one."""
     got = []
     for i in range(ticks):
         for c in clients:
@@ -16008,6 +16021,9 @@ def pass_ticks(clients: tuple, done, ticks: int = 400) -> list:
                 if name == "pong_response":
                     assert r.i64() == 0xD1A0 + i
                     break
+                if name == "keep_alive":
+                    c.send("keep_alive", r.take(8))
+                    continue
                 got.append((c, name, r))
         if done(got):
             return got
@@ -23551,6 +23567,122 @@ def the_end_is_as_bright_at_any_hour(srv: Server):
         hour(ticks)
         changed = collect(a, ticks=60)
         assert not any(at in changed for at in watched), (ticks, changed)
+
+
+@test()
+def nothing_spawns_in_a_trial_chamber():
+    """Where a structure says itself what spawns in it, its list holds and not the biome's (ChunkGenerator.getMobsAt,
+    Structure.spawnOverrides): in the rooms of a trial chamber there is nothing on it. A vanilla world is imported, a flat desert
+    by night, whose north-western quarter about its spawn is one room of a chamber that starts in the region beside: of the seventy
+    monsters that come up about Alice none does there, and in every other quarter some do - in the south-west too, whose
+    chunks refer to the same start, and which its room does not reach."""
+    world = tempfile.mkdtemp(prefix="world-chamber-")
+    srv = None
+    try:
+        # Alice stands at a corner of the room, in the middle of the seventeen chunks a side that mobs spawn in: 0 .. 271.
+        anvil_world(world, spawn=("minecraft:overworld", (136, -60, 136)))
+        region = os.path.join(world, "dimensions", "minecraft", "overworld", "region")
+        start, chunks = (-1, 8), {}
+        for x in range(8):
+            for z in range(17):
+                chunks[(x, z)] = anvil_chunk(x, z)
+                chunks[(x, z)]["structures"]["References"] = {
+                    "minecraft:trial_chambers": mc.LongArray([start[1] << 32 | start[0] & 0xFFFFFFFF])}
+        anvil_region(os.path.join(region, "r.0.0.mca"), chunks)
+        far = anvil_chunk(*start)
+        far["structures"]["starts"] = {"minecraft:trial_chambers": {
+            "id": "minecraft:trial_chambers", "ChunkX": start[0], "ChunkZ": start[1], "references": 0,
+            "Children": [{"id": "minecraft:jigsaw", "BB": mc.IntArray([-16, -64, 0, 127, -40, 135])}]}}
+        anvil_region(os.path.join(region, "r.-1.0.mca"), {(31, 8): far})
+        srv = Server(EXE, world=world, start_timeout=30, spawn_mobs="true", difficulty="normal")
+        assert "imported 138 chunks" in srv.read_log(), srv.read_log()      # (and the one of r.-1.-1)
+        a = srv.client()
+        ja = join(a, "Alice", view=10)
+        assert ja["spawn"][1] == (136, -60, 136), ja["spawn"]
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        run_command(a, "kill @e[type=!player]")     # (an animal of the noon it was)
+        run_command(a, "time set 18000")
+        step_game(a, 140)
+        came = [e.spawned[0] for e in a.entities.values() if e.type != mc.ENTITY_TYPE["kItem"]]
+        quarters = {(west, north): [p for p in came if (p[0] < 128) == west and (p[2] < 136) == north]
+                    for west in (True, False) for north in (True, False)}
+        assert not quarters.pop((True, True)), came
+        assert all(quarters.values()) and len(came) > 40, {where: len(those) for where, those in quarters.items()}
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_fortress_has_its_own_monsters():
+    """In the pieces of a fortress, and on nether bricks anywhere in the box around them all (NaturalSpawner.mobsAt,
+    isInNetherFortressBounds), blazes, wither skeletons, skeletons and zombified piglins come by themselves, and nobody of the
+    wastes about it but these last; on netherrack in that box, and on bricks beside it, it is the wastes' own - no other. Four
+    floors in a nether of nothing, whose chunks were told of the boxes while the server was away: they are in a chunk's file."""
+    FORTRESS, WASTES = {"kBlaze", "kWitherSkeleton", "kSkeleton", "kZombifiedPiglin"}, {"kPiglin", "kEnderman", "kZombifiedPiglin"}
+    # Each fourteen blocks a side, two chunks from the next, and thirty-two and more from Alice (24 is too near).
+    floors = {(-4, 0): ("nether_bricks", FORTRESS), (-2, 0): ("netherrack", FORTRESS), (0, 0): ("netherrack", WASTES),
+              (2, 0): ("nether_bricks", WASTES)}
+    around = ("fortress", True, (0, 0, 0), (15, 80, 15))
+    boxes = {(-4, 0): (around,), (-2, 0): (("fortress", False, (0, 2, 0), (15, 9, 15)), around), (0, 0): (around,)}
+    world = tempfile.mkdtemp(prefix="world-fortress-")
+    srv = None
+    try:
+        def opened(**settings) -> Client:
+            nonlocal srv
+            srv = Server(EXE, world=world, difficulty="normal", **settings)
+            c = srv.client()
+            join(c, "Alice", view=6)
+            c.send("player_loaded")
+            settle(c)
+            return c
+
+        def closed() -> None:
+            nonlocal srv
+            assert srv.stop() == 0, srv.read_log()
+            os.unlink(srv.log.name)
+            srv = None
+
+        a = opened()
+        make_op(srv, a, "Alice")
+        cross_over(a, "execute in minecraft:the_nether run tp @s -8 2 56", view=6)
+        for (cx, cz), (ground, _) in floors.items():
+            run_command(a, f"fill {cx * 16 + 1} 1 {cz * 16 + 1} {cx * 16 + 14} 1 {cz * 16 + 14} {ground}")
+        closed()
+        for (cx, cz), its in boxes.items():
+            rewrite_chunk(world, cx, cz, with_structure_boxes(*its), dimension="the_nether")
+
+        a = opened(spawn_mobs="true")
+        names = {v: k for k, v in mc.ENTITY_TYPE.items()}
+
+        def came() -> dict:
+            """By floor, who came up on it: a mob by where it was first seen. (A piglin's child may come on a chicken.)"""
+            out = {at: set() for at in floors}
+            for e in a.entities.values():
+                if names[e.type] not in ("kItem", "kChicken"):
+                    out[(math.floor(e.spawned[0][0]) >> 4, math.floor(e.spawned[0][2]) >> 4)].add(names[e.type])
+            return out
+
+        def enough() -> bool:
+            here = came()
+            return all(here.values()) and all(here[at] - WASTES for at, (_, own) in floors.items() if own is FORTRESS)
+
+        # (Seventy at a time: should they all be the wrong ones, some go again after thirty seconds of the game.)
+        pass_ticks((a,), lambda _: enough(), ticks=3000)
+        here = came()
+        assert enough() and all(here[at] <= own for at, (_, own) in floors.items()), here
+        closed()
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()

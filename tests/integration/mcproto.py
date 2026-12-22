@@ -67,6 +67,12 @@ def load_registry(ns: str) -> list[str]:
     return re.findall(r'^\s+"([^"]+)",$', body, re.M)
 
 
+def load_structures() -> dict[str, int]:
+    """{'fortress': 23, ...}: the structures, each by its place in the registry (which no client is told)."""
+    text = (_gen_dir() / "worldgen_structures.hpp").read_text()
+    return {name: i for i, name in enumerate(re.findall(r'^    \{"(\w+)", Type::', text, re.M))}
+
+
 IDS = load_ids()
 META = load_meta()
 BLOCK = _constants("blocks.hpp", "proto::gen::block")   # default block state id per block: BLOCK["kStone"]

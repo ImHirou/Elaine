@@ -528,6 +528,20 @@ class StructureTables:
                 preferred, first, len(listed))
 
 
+def spawn_overrides(vanilla, names: list[str]) -> list[dict[str, tuple[str, list]]]:
+    """Structure.spawnOverrides of these structures, one after the other: {category: ("piece" or "full", what spawns there as
+    the file has it)} - what comes by itself in the pieces of a start, or in the box around them all, instead of the biome's
+    mobs of that category. (`vanilla`: gen.VanillaData.)"""
+    out = []
+    for name in names:
+        overrides = json.loads(vanilla.zip.read(f"data/minecraft/worldgen/structure/{name}.json"))["spawn_overrides"]
+        for category, override in overrides.items():
+            if set(override) != {"bounding_box", "spawns"} or override["bounding_box"] not in ("piece", "full"):
+                die(f"gen_structures: {name}: what spawns there of {category} is not what StructureSpawnOverride was: {override}")
+        out.append({category: (override["bounding_box"], override["spawns"]) for category, override in overrides.items()})
+    return out
+
+
 def piece_state(blocks, text: str) -> int:
     """`block[property=value,...]`: the state of that block with those properties, the rest as its default has them."""
     name, _, rest = text.partition("[")
@@ -720,7 +734,16 @@ inline constexpr Structure kStructures[kStructureCount] = {{
     out.append("};\n\nnamespace id {\n")
     for i, (name, *_) in enumerate(t.structures):
         out.append(f"inline constexpr u32 k{''.join(part.capitalize() for part in name.split('_'))} = {i};\n")
+    # (NaturalSpawner.isInNetherFortressBounds: on a fortress's bricks the box around all of it is asked too.)
+    boxes = [sum({1 if box == "piece" else 2 for box, _ in overrides.values()}) | (2 if name == "fortress" else 0)
+             for name, overrides in zip((s[0] for s in t.structures), spawn_overrides(vanilla, [s[0] for s in t.structures]))]
     out.append(f"""}}  // namespace id
+
+// Which boxes of a start whoever spawns mobs asks about (Structure.spawnOverrides, NaturalSpawner.isInNetherFortressBounds;
+// proto::gen::spawning::kOverrides says what spawns there): its pieces', and the one around them all. A chunk keeps these
+// (worldgen/spawn_boxes.hpp), and of a structure with none of them nothing.
+inline constexpr u8 kSpawnPieces = 1, kSpawnWhole = 2;
+inline constexpr u8 kSpawnBoxes[kStructureCount] = {{{", ".join(map(str, boxes))}}};
 
 // The structures of each decoration step, in the order a decoration places them.
 inline constexpr u8 kStepFirst[{len(STEPS) + 1}] = {{""")

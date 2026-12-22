@@ -1503,6 +1503,7 @@ class Game {
     void make_generated_entities(const world::Chunk& c, base::ByteBuf& left);
     bool make_generated_entity(nbt::Tag tag);
     void spawn_category_at(u32 category, world::Chunk& chunk, proto::BlockPos start);
+    const proto::gen::spawning::List* spawns_at(const world::Chunk& c, u32 category, proto::BlockPos pos, u32 biome) const;
     void build_spawn_grid();
     u32 spawn_grid_head(i32 gx, i32 gz) const;
     void spawn_near(SpawnArea::Cell& cell);

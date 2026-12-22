@@ -363,6 +363,7 @@ add_library(core STATIC
   src/worldgen/beard.cpp
   src/worldgen/pieces.cpp
   src/worldgen/mobs.cpp
+  src/worldgen/spawn_boxes.cpp
   src/worldgen/mineshaft.cpp
   src/worldgen/stronghold.cpp
   src/worldgen/fortress.cpp
@@ -403,6 +404,7 @@ add_library(core STATIC
   src/server/login/prelogin.cpp
   src/server/blocks/block_entity.cpp
   src/server/save/import.cpp
+  src/server/save/import_structures.cpp
   src/server/save/files.cpp
   src/server/save/player_data.cpp
   src/server/save/world_setup.cpp
@@ -534,6 +536,7 @@ if(MC_TESTS)
       tests/unit/feature_test.cpp
       tests/unit/structure_test.cpp
       tests/unit/structure_mobs_test.cpp
+      tests/unit/spawn_boxes_test.cpp
       tests/unit/thread_patches.cpp
     )
     target_link_libraries(unit_tests PRIVATE core GTest::gtest_main OpenSSL::Crypto)

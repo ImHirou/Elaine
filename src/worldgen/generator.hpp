@@ -32,6 +32,9 @@ class NoiseGenerator final : public world::ChunkGenerator {
     void decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass, const world::GenAround& around) override;
     // (Drawn from the source a chunk's decoration has, begun anew: the same whenever the chunk is read.)
     void finalize_entities(i32 cx, i32 cz, std::span<const u8> records, base::ByteBuf& out) override;
+    // (Of the starts about it, which are a function of the seed - only those of the structures that have boxes to keep are
+    // looked for -, and a hut's by where its floor is.)
+    bool find_structure_boxes(const world::Chunk& c, std::vector<world::StructureBox>& out) override;
     // ChunkGenerator.findNearestMapStructure, a step of it (worldgen/locate.hpp): until `search.done`.
     // A function of the seed and the search, like everything here: any worker may take any step.
     void locate(Search& search);

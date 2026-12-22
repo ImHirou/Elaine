@@ -5,13 +5,15 @@
 #include "world/gen_chunk.hpp"
 #include "world/ticks.hpp"
 
+#include PROTO_GEN_SPAWNING_HPP
+
 namespace world {
 
 namespace {
 
 constexpr u8 kVersion = 5, kVersionWithoutMadeEntities = 4, kVersionWithoutPostProcess = 3, kVersionWithoutFluidTicks = 2,
              kVersionWithoutTicks = 1;
-constexpr u8 kLit = 1, kModified = 2, kTerrain = 4, kSpawn = 8;
+constexpr u8 kLit = 1, kModified = 2, kTerrain = 4, kSpawn = 8, kBoxes = 16;
 enum : u8 { kAbsent = 0, kUniform = 1, kFolded = 2, kArray = 3 };
 
 void put_layer(base::ByteBuf& out, const LightLayer& l) {
@@ -95,6 +97,19 @@ bool made_entities_valid(std::span<const u8> records) {
     return in.ok;
 }
 
+// Chunk::structure_boxes: whole boxes, each of a structure there is, with its first block before its last.
+bool structure_boxes_valid(std::span<const u8> bytes) {
+    if (bytes.size() % sizeof(StructureBox)) return false;
+    for (usize i = 0; i < bytes.size(); i += sizeof(StructureBox)) {
+        StructureBox b;
+        std::memcpy(&b, bytes.data() + i, sizeof b);
+        if (b.structure >= proto::gen::spawning::kStructures || b.whole > 1 || (b.x & 15) > b.x >> 4 || (b.z & 15) > b.z >> 4 ||
+            b.y0 > b.y1)
+            return false;
+    }
+    return true;
+}
+
 void put_record(base::ByteBuf& out, std::span<const u8> bytes) {
     u8* p = out.reserve(4 + bytes.size());
     store_le<u32>(p, static_cast<u32>(bytes.size()));
@@ -147,7 +162,7 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
     u8* p = out.reserve(16);
     *p++ = kVersion;
     *p++ = static_cast<u8>((c.status == ChunkStatus::Lit ? kLit : 0) | (c.modified ? kModified : 0) | kTerrain |
-                           (c.spawn_pending ? kSpawn : 0));
+                           (c.spawn_pending ? kSpawn : 0) | (c.boxes_known ? kBoxes : 0));
     store_le<i32>(p, c.x);
     store_le<i32>(p + 4, c.z);
     p[8] = c.sections_count;
@@ -189,14 +204,15 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
         put_layer(out, c.sky_layer(li));
         put_layer(out, c.block_layer(li));
     }
-    const std::span<const u8> tail[7] = {parts.block_entities,
+    const std::span<const u8> tail[8] = {parts.block_entities,
                                          parts.entities,
                                          {c.keep.bytes, c.keep.len},
                                          parts.ticks,
                                          parts.fluid_ticks,
                                          {c.post_process.bytes, c.post_process.len},
-                                         {c.made_entities.bytes, c.made_entities.len}};
-    for (const std::span<const u8> part : tail) {
+                                         {c.made_entities.bytes, c.made_entities.len},
+                                         {c.structure_boxes.bytes, c.structure_boxes.len}};
+    for (const std::span<const u8> part : std::span(tail).first(c.boxes_known ? 8 : 7)) {
         p = out.reserve(4 + part.size());
         store_le<u32>(p, static_cast<u32>(part.size()));
         if (!part.empty()) std::memcpy(p + 4, part.data(), part.size());
@@ -234,7 +250,7 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         err = what;
         return false;
     };
-    bool terrain = false;
+    bool terrain = false, boxes = false;
     u8 version = kVersion;
     In in{blob.data(), blob.data() + blob.size()};
     if (!blob.empty()) {
@@ -250,6 +266,7 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         c.modified = (flags & kModified) != 0;
         c.loaded_lit = terrain && (flags & kLit) != 0;
         c.spawn_pending = terrain && (flags & kSpawn) != 0;
+        boxes = version > kVersionWithoutMadeEntities && (flags & kBoxes) != 0;
     }
     if (!terrain) {
         if (gen.staged())
@@ -320,12 +337,24 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         } else if (terrain && in.ok && c.keep.len) {
             part_made_entities(c, out.arena, gen);
         }
+        if (boxes) {  // (...and the boxes)
+            const std::span<const u8> held = copy_into(out.arena, in.bytes());
+            if (!structure_boxes_valid(held)) return fail("boxes of structures that are none");
+            if (terrain) c.structure_boxes = {static_cast<u32>(held.size()), const_cast<u8*>(held.data())}, c.boxes_known = true;
+        }
         if (!in.ok) return fail("a chunk that ends too early");
         if (!post_process_valid({c.post_process.bytes, c.post_process.len}, l.sections))
             return fail("marks of blocks that are none");
         if (!ticks_valid(out.parts.ticks, state::kBlockCount, l.sections * 16) ||
             !ticks_valid(out.parts.fluid_ticks, kFluidTickTypes, l.sections * 16))
             return fail("scheduled ticks that are none");
+        // A chunk made before there were boxes: its generator works them out, once - from here on they are in its file.
+        if (std::vector<StructureBox> found; terrain && !c.boxes_known && gen.find_structure_boxes(c, found)) {
+            const std::span<const u8> held =
+                copy_into(out.arena, {reinterpret_cast<const u8*>(found.data()), found.size() * sizeof(StructureBox)});
+            c.structure_boxes = {static_cast<u32>(held.size()), const_cast<u8*>(held.data())};
+            c.boxes_known = c.dirty = true;
+        }
     }
     if (!out.unmade) out.traits = derive(c, l);
     return true;

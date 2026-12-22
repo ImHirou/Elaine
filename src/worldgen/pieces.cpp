@@ -214,9 +214,14 @@ void place_buried_treasure(Placing& p) {
 }
 
 // SwampHutPiece.postProcess
-void place_swamp_hut(Placing& p, const Piece& piece) {
+void place_swamp_hut(Placing& p, const Piece& piece, const world::GenNote& key) {
     i32 height_position = piece.own[kHeightPosition];
     if (!p.update_average_ground_height(height_position, 0)) return;
+    // (Its box is there from now on, and whoever spawns mobs goes by it: worldgen/spawn_boxes.cpp. It stands in one chunk.)
+    world::GenNote note = key;
+    note.seq = 1;
+    note.words[0] = p.box.y0;
+    p.region.put_note(note, p.region.center_x(), p.region.center_z(), p.region.center_x(), p.region.center_z());
     p.generate_box(1, 1, 1, 5, 1, 7, ps::kSprucePlanks);
     p.generate_box(1, 4, 2, 5, 4, 7, ps::kSprucePlanks);
     p.generate_box(2, 1, 0, 4, 1, 0, ps::kSprucePlanks);
@@ -740,7 +745,7 @@ void place_start(Region& region, FeatureWork& work, FeatureRandom& random, const
         if (!piece.box.intersects(p.chunk)) continue;
         switch (static_cast<PieceType>(piece.type)) {
             case PieceType::kBuriedTreasurePiece: place_buried_treasure(p); break;
-            case PieceType::kSwamplandHut: place_swamp_hut(p, piece); break;
+            case PieceType::kSwamplandHut: place_swamp_hut(p, piece, note_key(*of.start, i)); break;
             case PieceType::kJunglePyramidPiece: place_jungle_temple(p, piece); break;
             case PieceType::kDesertPyramidPiece: place_desert_pyramid(p, piece, note_key(*of.start, i)); break;
             case PieceType::kMineShaftRoom:
