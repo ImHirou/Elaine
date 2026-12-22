@@ -24416,18 +24416,20 @@ def a_frog_croaks_on_land_and_leaves_the_water(srv: Server):
     wet = _frog(a, "wet", 16.5, -61, 4.5)
     step_game(a, 1)
     assert _memories(a, wet)["walk_target"] == "BlockPos{x=10, y=-60, z=4}", _memories(a, wet)
-    # (It is not there yet when its sensor has its turn: four blocks, at a fifth of one a tick at the most and from
-    # nothing - some twenty-eight ticks.)
+    # (Its sensor has its first turn in one of its first twenty ticks, and it is still in the water then: it rises by a
+    # twentieth of a block a tick at the most, from nothing, and there is most of a block of water over it.)
     assert _until(a, lambda: _memories(a, wet)["is_in_water"] == "INSTANCE", 20) is not None, (wet.pos, _brain(a, wet))
     assert _brain(a, wet)["activities"] != ["core", "idle"] and "swim" in _brain(a, wet)["activities"], _brain(a, wet)
 
-    # On the slab, or where that ends (as near as a block is near enough: "new WalkTarget(..., 1)") its sensor finds it.
-    for _ in range(40):
-        step_game(a, 5)
-        if _memories(a, wet)["is_in_water"] == "-":
-            break
+    # It climbs out there, as straight as it went, by the fortieth tick or so: out over the slab, and up on the grass
+    # behind it. (What it knows of it is asked behind its sensor's next turn, and not before: on its way it comes clear of
+    # the water for some ticks, which that sensor may have seen. And the pool is filled in, for it strolls off at once and
+    # might be in it again by then.)
+    assert _until(a, lambda: wet.pos[0] < 11.5, 80) is not None, (wet.pos, _brain(a, wet))
+    assert 10.5 < wet.pos[0] and -60.6 < wet.pos[1] and 3.5 < wet.pos[2] < 5.5, wet.pos
+    run_command(a, "fill 12 -61 0 20 -61 8 grass_block")
+    step_game(a, 21)
     assert _memories(a, wet)["is_in_water"] == "-" and _brain(a, wet)["activities"] == ["core", "idle"], (wet.pos, _brain(a, wet))
-    assert 10 < wet.pos[0] < 12.3 and 3.5 < wet.pos[2] < 5.5, wet.pos
 
 
 @test()
