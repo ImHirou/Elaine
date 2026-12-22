@@ -56,6 +56,12 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   flushed, which else keeps a chunk's bytes for five seconds. So after a crash the end is as the file says; what is left is a few
   loops, in which a worker writes the one and then the other. New things the fight does to the end call it too. What counts up is written with the world's other files: of a spike that was being
   made the stage begins again, and makes it once more.
+  **What goes on is written every five seconds** (`keep_fight`): the chunk the dragon is in, and those of the crystals that are gone. A
+  chunk's own turn comes every few minutes, and by then a dragon has left the one and long since come into the other: a crash left it
+  on disk nowhere, or as it was made. Whatever else has it in its bytes (`dragon_kept`) is not written by the clock
+  (`keeps_dragon`) but once the new bytes have it in them - it flies on between the asking and the writing - and are in their file
+  (`ChunkStore::written`, `forget_old_dragons`): the middle of the end is
+  where four region files meet, and which of two is written first nobody says. While a fight goes on it is on disk once, or twice.
   **A world without the file is one of before this**, and so is a new one: `needs_scan`, and the end itself is asked (`scan_for_dragon`).
 - **Nothing of the fight reads a chunk by asking for it.** Vanilla loads what it asks for on the spot; here the arena is asked for when
   somebody comes within 192 blocks (`hold_arena`: `TicketType.DRAGON` - ten chunks about the middle, those within eight of which run

@@ -472,7 +472,7 @@ void Game::tend_chunks() {
             leaving_.push_back(&c);
             return;
         }
-        if (tick_ - c.saved_tick >= save_every) saving_.push_back(&c);
+        if (tick_ - c.saved_tick >= save_every && !(UNLIKELY(fight_ != nullptr) && keeps_dragon(c))) saving_.push_back(&c);
     });
     // What goes to disk beside a file that says it is there (Game::save_with_fight): in this loop, wherever the walk is - and it
     // does not wait for others of its region either (ChunkStore keeps bytes for five seconds, to write many at once).

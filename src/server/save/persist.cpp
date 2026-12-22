@@ -863,6 +863,9 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         // as when a server ended between the writing of the one it left and of the one it went to.
         if (UNLIKELY(ents_.find(uuid) != kNone)) {
             LOG_WARN("an entity of type %u is here already (%s): passed over", type, text::uuid_string(uuid).c_str());
+            // (The fight's dragon as it was a while before it was written last: when it is dead these bytes are to go, too.)
+            if (UNLIKELY(fight_ != nullptr) && fight_->has_dragon && fight_->dragon == uuid)
+                dragon_kept(chunk_key(floor_int(x) >> 4, floor_int(z) >> 4), true);
             return true;
         }
         if (record == kItem) {
