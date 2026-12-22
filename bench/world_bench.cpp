@@ -205,7 +205,7 @@ void chunk_map_benchmarks(std::mt19937& rng) {
         for (i32 z = 0; z < kSide; ++z) {
             Chunk* fake = reinterpret_cast<Chunk*>(
                 static_cast<uintptr_t>(0x1000 + (static_cast<u32>(x) * kSide + static_cast<u32>(z)) * 64));
-            map.slot(x - kSide / 2, z - kSide / 2) = fake;
+            map.put(x - kSide / 2, z - kSide / 2, fake);
             flat.insert(x - kSide / 2, z - kSide / 2, fake);
             stl[FlatChunkHash::key(x - kSide / 2, z - kSide / 2)] = fake;
         }

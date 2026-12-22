@@ -515,9 +515,12 @@ Game::Near Game::players_near(i32 cx, i32 cz) {
         cell.within8 = false;
         const u32 np = static_cast<u32>(players_.size());
         for (u32 pi = 0; pi < np; ++pi) {
-            // (The chunk its view is around is the one it stands in: whatever moves a player says so - apply_view.)
-            DCHECK(pcx_[pi] == chunk_of(ents_.x[pi]) && pcz_[pi] == chunk_of(ents_.z[pi]));
-            const i32 dx = std::abs(pcx_[pi] - cx), dz = std::abs(pcz_[pi] - cz);
+            // The chunk its view is around is the one it stands in: whatever moves a player says so (apply_view) - but for the
+            // steps its client has sent in this loop, which the view follows when all of them have been read (update_views).
+            i32 px = pcx_[pi], pz = pcz_[pi];
+            DCHECK(views_behind_ || (px == chunk_of(ents_.x[pi]) && pz == chunk_of(ents_.z[pi])));
+            if (UNLIKELY(views_behind_)) px = chunk_of(ents_.x[pi]), pz = chunk_of(ents_.z[pi]);
+            const i32 dx = std::abs(px - cx), dz = std::abs(pz - cz);
             const i32 far = std::max(dx, dz);
             if (far <= 8) cell.within8 = true;
             if (far <= 2) near_players_.push_back(pi);

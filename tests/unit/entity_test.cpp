@@ -2042,3 +2042,52 @@ TEST(Grid, ABoxAcrossTheWorldIsNoSearch) {
     EXPECT_TRUE(found(kEdge, kEdge, -kEdge, -kEdge).empty());
     EXPECT_TRUE(found(kEdge, 0, -kEdge, 0).empty());
 }
+
+// A region that nothing stands in any more is given back, a few places of the table looked at whenever one is made:
+// wherever entities have been, the grid holds little more than what they stand in now.
+TEST(Grid, RegionsThatHoldNothingAreGivenBack) {
+    entity::BasicGrid<2> grid;
+    struct One {
+        i32 cx = 0, cz = 0;
+        u32 pos = 0;
+    };
+    std::vector<One> all(40);
+    std::mt19937 random(7);
+    std::set<std::pair<i32, i32>> been;
+    const auto enter = [&](u32 e) {
+        all[e].pos = grid.add(all[e].cx, all[e].cz, e);
+        been.insert({all[e].cx >> 3, all[e].cz >> 3});
+    };
+    for (u32 e = 0; e < all.size(); ++e) {
+        all[e].cx = static_cast<i32>(e % 8), all[e].cz = static_cast<i32>(e / 8);
+        enter(e);
+    }
+    usize most = 0;
+    for (u32 step = 0; step < 40'000; ++step) {
+        // They go their ways, each its own.
+        const u32 e = random() % static_cast<u32>(all.size());
+        const u32 moved = grid.remove(all[e].cx, all[e].cz, all[e].pos);
+        if (moved != ~0u) all[moved].pos = all[e].pos;
+        all[e].cx += static_cast<i32>(random() % 6) - static_cast<i32>(e % 6);
+        all[e].cz += static_cast<i32>(random() % 6) - static_cast<i32>(e / 7);
+        enter(e);
+        most = std::max(most, grid.regions());
+        if (step % 211 != 0) continue;
+        for (u32 at = 0; at < all.size(); ++at) {
+            u32 times = 0;
+            grid.for_each(all[at].cx, all[at].cz, all[at].cx, all[at].cz, [&](u32 found) { times += found == at; });
+            ASSERT_EQ(times, 1u) << "step " << step << ", entity " << at;
+        }
+    }
+    EXPECT_EQ(grid.size(), all.size());
+    EXPECT_GT(been.size(), 5000u);
+    // Forty at most that they are in, and an eighth of the table that nobody has looked at since they left: of 128 places.
+    EXPECT_LT(most, 64u);
+    // Nobody left: what remains goes as new ones are made.
+    for (u32 e = 0; e < all.size(); ++e) {
+        const u32 moved = grid.remove(all[e].cx, all[e].cz, all[e].pos);
+        if (moved != ~0u) all[moved].pos = all[e].pos;
+    }
+    for (i32 k = 0; k < 64; ++k) grid.remove(k * 8, 0, grid.add(k * 8, 0, 0));
+    EXPECT_LE(grid.regions(), 17u);
+}

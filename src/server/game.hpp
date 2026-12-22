@@ -177,6 +177,8 @@ class Game {
     static constexpr u8 kAttrDirty = 4;   // ServerPlayer.updatePlayerAttributes has something to look at
     static constexpr u8 kAttrFresh = 8;   // its first tick of its own is still to come (LivingEntity.aiStep)
     static constexpr u8 kLeaving = 16;    // it is marked to go to another dimension when this loop ends (departures_)
+    // Its view is not where it is, or not as wide as its client asks for (update_views).
+    static constexpr u8 kViewBehind = 32;
 
     // How a block is set: the flags of Level.setBlock that mean something here (Block.UPDATE_*).
     static constexpr u32 kUpdateNeighbors = 1;  // the six neighbours hear neighborChanged
@@ -213,6 +215,8 @@ class Game {
         i32 threshold = proto::kNoCompression;
         u32 teleport_id = 0;
         bool awaiting_teleport = false;
+        // The view distance its client has asked for since its view was last looked at (kViewBehind); 0: none.
+        u8 view_asked = 0;
         bool keepalive_pending = false;
         u64 keepalive_id = 0;
         u64 keepalive_sent_ns = 0;
@@ -646,6 +650,10 @@ class Game {
 
     // ---- chunks: who sees which, what is loaded, what is saved (server/chunks.cpp)
     void apply_view(u32 pi, i32 cx, i32 cz, i32 distance);
+    // What a packet does to a view is left to the end of the loop's packets, and done once.
+    void view_behind(u32 pi) { dirty_[pi] |= kViewBehind, views_behind_ = true; }
+    void update_views();
+    bool views_behind_ = false;  // somebody's is (kViewBehind)
     void forget_view(i32 cx, i32 cz, i32 distance);
     void chunk_ready(world::Chunk& c);
     void send_chunks();

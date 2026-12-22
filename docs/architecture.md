@@ -3279,6 +3279,14 @@ for as long as it runs. Loads are handed on in the order they were asked for, wh
 finished first: what the world makes of two neighbours depends on which came first (below), and
 this way it is the same on every run.
 
+A thousand loads are begun at a time (`ChunkStore::kLoadsAtOnce`), the others wait in the store for
+their turn. A load that nobody wants any more - its player has gone on, `Dimension::forget` - is
+struck out while it waits, thrown away when it comes back if a worker is reading it, and let in
+only if its blocks are made already. And what is kept for a place goes when the place holds nothing:
+the store knows of a region only if it has a file, and the regions of `ChunkMap` and of the
+entities' grids are given back a few at a time, as new ones are made. What stays in memory of a
+player's way across the world is a few words for each file it left.
+
 A chunk that is saved is first only bytes held by the store. Its region is written when the first
 of them has waited five seconds, or 256 have gathered, or the server stops. A chunk that is asked
 for while its bytes wait, or are being written, is decoded from those bytes: they are newer than
@@ -3325,7 +3333,10 @@ What a client is sent, and when, is vanilla's:
   `max(0, |dx| - 2)^2 + max(0, |dz| - 2)^2 < distance^2` - a square one chunk wider than the
   view distance, with its corners cut. When the player crosses into another chunk the client is
   told the new centre, then what left the view (`forget_level_chunk`, in the order
-  `ChunkTrackingView.difference` walks: x, then z); what entered it is marked to be sent.
+  `ChunkTrackingView.difference` walks: x, then z); what entered it is marked to be sent. A packet
+  only says that a view is behind (`Game::view_behind`: a step into another chunk, another view
+  distance); it is brought up to date once, when the loop's packets have been read
+  (`Game::update_views`, for `ChunkMap.tick`), however many of them there were.
 - **Sending** is `PlayerChunkSender`, the last thing in a tick: the nearest of what is marked, as
   many as the client's pace allows - nine a tick until its first `chunk_batch_received`, then
   what it asks for, at most ten batches unanswered. A chunk whose frame a worker has not made
@@ -4168,7 +4179,8 @@ is made again if it is ever needed - the same to the bit, which a build with DCH
 whenever it makes something a second time while the first is still there. A request can be taken
 back (`Dimension::forget`, when a view has moved on and nobody else is near): what is wanted is
 then worked out anew from the requests that are left, and what was wanted for that chunk alone
-is not made ahead of what the player needs where it is now.
+is not made ahead of what the player needs where it is now. That goes through everything there is,
+so it is done once for all the views of a loop (`GenPipeline::hold` around them).
 
 **Into the world.** The store asks the pipeline where it used to call the generator: a chunk
 with nothing on disk - or one of which an import kept only entities - waits with whatever was

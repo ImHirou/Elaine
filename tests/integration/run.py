@@ -1004,6 +1004,54 @@ def movement_streams_chunks(srv: Server):
     assert c.expect("pong_response").i64() == 42
 
 
+@test(view_distance=3)
+def a_view_follows_once_a_loop(srv: Server):
+    """ChunkMap.tick: the view goes to where its player is when a loop's packets have been read, not with each of
+    them. A client that steps to and fro over the border of a chunk four hundred times in one write, or cannot make up
+    its mind how far it wants to see, is told of its view a few times and not four hundred - and ends up with the view
+    it should have."""
+    c = srv.client()
+    j = join(c, "Dancer", view=3)
+    cx, cz = j["center"]
+    _, y, z = j["teleport"]["pos"]
+    here, there = (("move_player_pos", struct.pack(">dddB", (cx + 1) * 16 + d, y, z, 1)) for d in (-0.5, 0.5))
+
+    def since(mark: int, what: str) -> list:
+        return [e[1:] for e in c.chunk_log[mark:] if e[0] == what]
+    # (One write is one loop's to read, or two's, if the second begins in the middle of it. A busy machine may make a
+    # few more of it: eight are allowed.)
+    c.send(*here)
+    settle(c)
+    mark = len(c.chunk_log)
+    c.send_together(*[there, here] * 200, there)
+    settle(c)
+    assert c.chunk_center == (cx + 1, cz), c.chunk_center
+    assert 1 <= len(since(mark, "center")) <= 8, len(since(mark, "center"))
+    c.sync_chunks(3, (cx + 1, cz))
+    # A step over the border on its own is answered as soon as ever: the new centre goes out with the loop that read
+    # it, so it is there before the answer to whatever is asked next.
+    c.send_together(here, ("ping_request", struct.pack(">q", 1)))
+    c.send("ping_request", struct.pack(">q", 2))
+    assert [c.expect("pong_response").i64() for _ in range(2)] == [1, 2]
+    c.send("ping_request", struct.pack(">q", 3))
+    assert c.expect("pong_response").i64() == 3 and c.chunk_center == (cx, cz), c.chunk_center
+    c.sync_chunks(3, (cx, cz))
+
+    # How far it wants to see is a number that is kept (ServerPlayer.updateOptions): what it said last counts.
+    def sees(distance: int) -> tuple:
+        return ("client_information", mc.mc_str("en_us") + struct.pack(">b", distance) + varint(0) + b"\x01" + b"\x7f" +
+                varint(1) + b"\x00\x01" + varint(0))
+    ring = mc.view_chunks(cx, cz, 3) - mc.view_chunks(cx, cz, 2)
+    mark = len(c.chunk_log)
+    c.send_together(*[sees(2), sees(3)] * 100, sees(2))
+    settle(c)
+    c.sync_chunks(2, (cx, cz))
+    gone = since(mark, "forget")
+    assert set(gone) == ring and len(gone) <= 8 * len(ring), (len(gone), len(ring))
+    c.send(*sees(3))
+    c.sync_chunks(3, (cx, cz))
+
+
 @test()
 def tab_list_and_duplicate_login(srv: Server):
     a = srv.client()

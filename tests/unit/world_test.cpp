@@ -357,6 +357,55 @@ TEST(ChunkMap, FindsWhatWasInsertedAcrossRegionBorders) {
     EXPECT_EQ(map.find(1, 0), ref.at({1, 0}));
 }
 
+// A region that holds no chunk and waits for none is given back, a few places of the table looked at whenever one is
+// made: whoever goes across the world leaves no trail of them. (Kept, there would be 752 at the end of this way.)
+TEST(ChunkMap, RegionsThatHoldNothingAreGivenBack) {
+    constexpr i32 kView = 3, kFar = 6000;
+    ChunkMap map;
+    std::map<std::pair<i32, i32>, std::unique_ptr<Chunk>> here;
+    usize most = 0;
+    const auto look = [&](i32 at) {
+        for (i32 x = at - 40; x <= at + 40; ++x)
+            for (i32 z = -kView - 1; z <= kView + 1; ++z) {
+                const auto it = here.find({x, z});
+                ASSERT_EQ(map.find(x, z), it == here.end() ? nullptr : it->second.get()) << x << ", " << z;
+                EXPECT_EQ(map.loading(x, z), x == at + kView + 1 && std::abs(z) <= kView) << x << ", " << z;
+            }
+    };
+    for (i32 at = -kFar; at <= kFar; ++at) {
+        // One step east: what was asked for ahead has come, the next column is asked for, the last one behind leaves.
+        for (i32 z = -kView; z <= kView; ++z) {
+            if (map.loading(at + kView, z)) {
+                map.set_loading(at + kView, z, false);
+                auto c = std::make_unique<Chunk>();
+                c->x = at + kView, c->z = z;
+                map.insert(c.get());
+                here[{at + kView, z}] = std::move(c);
+            }
+            map.set_loading(at + kView + 1, z, true);
+            const auto behind = here.find({at - kView - 1, z});
+            if (behind == here.end()) continue;
+            EXPECT_EQ(map.remove(at - kView - 1, z), behind->second.get());
+            here.erase(behind);
+        }
+        most = std::max(most, map.regions());
+        if (at % 23 == 0) look(at);
+    }
+    look(kFar);
+    EXPECT_EQ(map.size(), here.size());
+    EXPECT_EQ(map.loading_count(), usize{2 * kView + 1});
+    // What it is in, and what was left since the table was last gone round: an eighth of its 64 places.
+    EXPECT_LE(most, 16u);
+    // Going back over the way finds none of them, and asking whether a chunk is on its way makes none.
+    const usize regions = map.regions();
+    for (i32 x = -kFar; x < kFar - 100; ++x) {
+        ASSERT_EQ(map.find(x, 0), nullptr);
+        ASSERT_FALSE(map.loading(x, 0));
+        map.set_loading(x, 0, false);
+    }
+    EXPECT_EQ(map.regions(), regions);
+}
+
 // ---------------------------------------------------------------------------- wire
 
 TEST(ChunkWire, SectionOfEveryWidthDecodesToTheSameBlocks) {

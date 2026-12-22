@@ -160,9 +160,10 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         ents_.y[pi] = std::clamp(m.y, -kMaxVertical, kMaxVertical);
         ents_.z[pi] = z;
         move_in_push_grid(ents_.slot[pi], x, z);
-        // ChunkMap.move: the view follows the chunk the player is in.
+        // ChunkMap.move: the view follows the chunk the player is in - when this loop's packets have been read (update_views).
         const i32 cx = chunk_of(x), cz = chunk_of(z);
-        if (UNLIKELY(cx != pcx_[pi] || cz != pcz_[pi])) apply_view(pi, cx, cz, pview_[pi]);
+        if (UNLIKELY(cx != pcx_[pi] || cz != pcz_[pi])) view_behind(pi);
+        if (UNLIKELY(cx != chunk_of(from[0]) || cz != chunk_of(from[2]))) forget_near();  // (players_near)
     }
     if (!body) return;
 
@@ -244,13 +245,15 @@ void Game::on_player_command(u32 pi, const sb::PlayerCommand& c) {
 }
 
 // handleClientInformation -> ServerPlayer.updateOptions: the part other players can see, and the
-// view distance - the view grows or shrinks with it (ChunkMap.getPlayerViewDistance: what the
-// client asks for, within 2 and the server's own; vanilla applies it at the next ChunkMap.tick).
+// view distance - a number that is kept (ChunkMap.getPlayerViewDistance: what the client asks for,
+// within 2 and the server's own), and the view grows or shrinks with it at the next ChunkMap.tick:
+// of a client that says ten things in a loop, to the last of them (update_views).
 void Game::on_client_information(u32 pi, const sb::ClientInformation& info) {
     ents_.set_skin_parts(pi, info.skin_parts);
     ents_.set_main_hand(pi, info.main_hand == entity::kMainHandRight ? entity::kMainHandRight : entity::kMainHandLeft);
     chat_visibility_[pi] = sb::ClientInformation::visibility(info.chat_visibility);
-    apply_view(pi, pcx_[pi], pcz_[pi], std::clamp<i32>(info.view_distance, 2, static_cast<i32>(s_.view_distance)));
+    players_[pi].view_asked = static_cast<u8>(std::clamp<i32>(info.view_distance, 2, static_cast<i32>(s_.view_distance)));
+    view_behind(pi);
 }
 
 // What a player's body is to the blocks: as wide and high as its pose, with its eyes where the

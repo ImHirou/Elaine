@@ -270,6 +270,7 @@ void Game::run() {
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
         for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
+        if (UNLIKELY(views_behind_)) update_views();  // ...and the views follow whom they took into another chunk
         // Who the hub handed over become players where those whose files had come did: behind this
         // loop's packets. Then whoever the hub wants out goes (a second login of one that is here).
         if (UNLIKELY(!arrivals_.empty())) admit_arrivals();
@@ -281,6 +282,7 @@ void Game::run() {
         // packets, before the level ticks (PlayerList.respawn: what the tracker then says of the new player comes
         // before what its own tick does).
         if (UNLIKELY(respawn_waits_)) run_waiting_respawns();
+        if (UNLIKELY(views_behind_)) update_views();  // (what somebody who arrived just now had sent ahead moved it on)
         if (UNLIKELY(!suggestion_requests_.empty())) answer_suggestions();
         if (UNLIKELY(!world_.to_spawn().empty())) spawn_pending_chunks();  // (ChunkStatus.SPAWN, of a chunk that is lit)
         if (UNLIKELY(!world_.to_post_process().empty())) post_process_chunks();

@@ -22,14 +22,19 @@ u16 local_of(i32 cx, i32 cz) { return static_cast<u16>((static_cast<u32>(cz) & 3
 
 struct ChunkStore::LoadJob {
     ChunkStore* store;
-    Region* region;  // whose file is read, null when none is
     i32 cx, cz;
-    base::File fd;
-    RegionEntry entry;
-    Blob* blob;
     u64 seq;
+    // It waits for its turn (queue_), or for the table of its region (Region::waiting); a worker has it;
+    // or, with everything but its blocks in `out`, it waits for those (kUnmade), and a worker has it once
+    // more to put them in (kMade). What a worker has, nobody else looks into.
+    enum At : u8 { kQueued, kTable, kOut, kUnmade, kMade } at = kQueued;
+    bool dropped = false;      // nobody wants it any more: the queue, or the region, throws it away when it comes to it
+    Region* region = nullptr;  // whose file is read, null when none is
+    base::File fd = base::kNoFile;
+    RegionEntry entry = {};
+    Blob* blob = nullptr;
     LoadedChunk* out = nullptr;
-    std::string error;
+    std::string error = {};
     GenChunk* made = nullptr;  // the second time round: the blocks `out` was waiting for
 };
 struct ChunkStore::OpenJob {
@@ -72,8 +77,9 @@ ChunkStore::ChunkStore(base::Workers& workers, const Layout& layout, ChunkGenera
 }
 
 void ChunkStore::finish() {
-    // (Waiting for the workers is not waiting for every chunk that is asked for to be made: what
-    // is out comes back, and nothing new is begun meanwhile.)
+    // (Waiting for the workers is not waiting for every chunk that is asked for to be read or made:
+    // what is out comes back, and nothing new is begun meanwhile.)
+    held_ = true;
     if (pipeline_) pipeline_->hold(true);
     if (!persistent()) {
         workers_.drain();
@@ -96,7 +102,9 @@ void ChunkStore::finish() {
         }
         flush_ = false;
     }
+    held_ = false;
     if (pipeline_) pipeline_->hold(false);
+    begin_loads();
 }
 
 ChunkStore::~ChunkStore() {
@@ -105,7 +113,9 @@ ChunkStore::~ChunkStore() {
     workers_.drain();
     for (LoadedChunk* lc : loaded_) delete lc;
     for (const Arrival& a : ring_) delete a.chunk;
-    for (auto& [key, job] : unmade_) {
+    for (LoadJob* job : queue_)
+        if (job->dropped) delete job;  // (the others are among those that are coming)
+    for (auto& [key, job] : coming_) {
         delete job->out;
         delete job;
     }
@@ -125,6 +135,11 @@ ChunkStore::Region& ChunkStore::region(i32 rx, i32 rz) {
         r->rz = rz;
     }
     return *r;
+}
+
+ChunkStore::Region* ChunkStore::find_region(i32 rx, i32 rz) {
+    const auto it = regions_.find(key_of(rx, rz));
+    return it == regions_.end() ? nullptr : it->second;
 }
 
 std::string ChunkStore::path_of(const Region& r) const {
@@ -163,71 +178,150 @@ void ChunkStore::load(i32 cx, i32 cz) {
         for (u64 at = handed_; at + 1 < asked_; ++at) wider[at & (wider.size() - 1)] = ring_[at & (ring_.size() - 1)];
         ring_.swap(wider);
     }
-    if (!persistent()) return start_load(nullptr, cx, cz, {}, nullptr, seq);
-    Region& r = region(cx >> 5, cz >> 5);
-    r.last_used = now_;
-    const u16 index = local_of(cx, cz);
-    // The newest bytes first: what waits to be written, then what is being written.
-    Blob* blob = find(r.pending, index);
-    if (!blob) blob = find(r.in_flight, index);
-    if (blob) return start_load(nullptr, cx, cz, {}, blob, seq);
-    switch (r.state) {
-        case Region::kNone:
-        case Region::kFailed: return start_load(nullptr, cx, cz, {}, nullptr, seq);
-        case Region::kClosed: r.waiting.push_back({index, seq}); return start_open(r, false);
-        case Region::kOpening: r.waiting.push_back({index, seq}); return;
-        case Region::kOpen: return load_known(r, index, seq);
+    auto* job = new LoadJob{this, cx, cz, seq};
+    DCHECK(!coming_.contains(key_of(cx, cz)));
+    coming_[key_of(cx, cz)] = job;
+    // A chunk that the generator makes in stages and nothing is kept of is no work for a worker yet:
+    // whose turn it is, is the pipeline's to say.
+    if (pipeline_ && nothing_kept(cx, cz)) return await_made(job);
+    queue_.push_back(job);
+    begin_loads();
+}
+
+// Its turn never comes. (The queue is gone through when it holds more of these than of what is wanted: it is
+// never longer than twice that, and each of them costs a look or two.)
+void ChunkStore::drop_queued(LoadJob* job) {
+    job->dropped = true;
+    if (++dropped_ < 64 || dropped_ * 2 <= queue_.size()) return;
+    std::erase_if(queue_, [](LoadJob* j) {
+        if (!j->dropped) return false;
+        delete j;
+        return true;
+    });
+    dropped_ = 0;
+}
+
+void ChunkStore::begin_loads() {
+    while (!queue_.empty()) {
+        LoadJob* job = queue_.front();
+        if (!job->dropped && (held_ || stopped_ || begun_ + loaded_.size() >= kLoadsAtOnce)) return;
+        queue_.pop_front();
+        if (UNLIKELY(job->dropped)) {
+            --dropped_;
+            delete job;
+        } else {
+            begin(job);
+        }
     }
 }
 
-void ChunkStore::load_known(Region& r, u16 index, u64 seq) {
-    const i32 cx = r.rx * 32 + (index & 31), cz = r.rz * 32 + (index >> 5);
-    const RegionEntry& e = r.index[index];
-    start_load(e.sector ? &r : nullptr, cx, cz, e, nullptr, seq);
+// Is it known that there are no bytes of the chunk? (Of a region that has no file nothing is known, and
+// nothing is kept here for having been asked: a client may ask its way across the world.)
+bool ChunkStore::nothing_kept(i32 cx, i32 cz) {
+    Region* r = persistent() ? find_region(cx >> 5, cz >> 5) : nullptr;
+    if (!r) return true;
+    const u16 index = local_of(cx, cz);
+    if (find(r->pending, index) || find(r->in_flight, index)) return false;
+    if (r->state == Region::kOpen) {
+        r->last_used = now_;
+        return r->index[index].sector == 0;
+    }
+    return r->state == Region::kNone || r->state == Region::kFailed;
 }
 
-void ChunkStore::start_load(Region* r, i32 cx, i32 cz, const RegionEntry& entry, Blob* blob, u64 seq) {
-    if (r) ++r->readers;
-    if (blob) ++blob->refs;
-    auto* job = new LoadJob{this, r, cx, cz, r ? r->file->fd : base::kNoFile, entry, blob, seq, nullptr, {}, nullptr};
-    if (pipeline_ && !r && !blob) {
-        // Nothing to read, and the generator's chunk comes in stages: there is no work for a
-        // worker yet (load_chunk of nothing only says what the chunk is to be).
-        job->out = new LoadedChunk();
-        load_chunk({}, cx, cz, layout_, gen_, *job->out, job->error);
+// A load's turn has come: a worker is handed the newest bytes there are of the chunk - what waits to be
+// written, then what is being written, then what is in the file.
+void ChunkStore::begin(LoadJob* job) {
+    ++begun_;
+    Region* r = persistent() ? find_region(job->cx >> 5, job->cz >> 5) : nullptr;
+    if (!r) return hand_out(job);
+    r->last_used = now_;
+    const u16 index = local_of(job->cx, job->cz);
+    Blob* blob = find(r->pending, index);
+    if (!blob) blob = find(r->in_flight, index);
+    if (blob) {
+        ++blob->refs;
+        job->blob = blob;
+        return hand_out(job);
+    }
+    switch (r->state) {
+        case Region::kNone:
+        case Region::kFailed: return hand_out(job);
+        case Region::kOpen: return read_known(*r, job);
+        case Region::kClosed:
+        case Region::kOpening:
+            job->at = LoadJob::kTable;
+            r->waiting.push_back(job);
+            if (r->state == Region::kClosed) start_open(*r, false);
+            return;
+    }
+}
+
+// The table of its region is here, and says where in the file the chunk is, or that it is not there.
+void ChunkStore::read_known(Region& r, LoadJob* job) {
+    if (const RegionEntry& e = r.index[local_of(job->cx, job->cz)]; e.sector) {
+        ++r.readers;
+        job->region = &r;
+        job->fd = r.file->fd;
+        job->entry = e;
+    }
+    hand_out(job);
+}
+
+void ChunkStore::hand_out(LoadJob* job) {
+    if (pipeline_ && !job->region && !job->blob) {  // nothing to read after all
+        --begun_;
         return await_made(job);
     }
+    job->at = LoadJob::kOut;
     ++jobs_;
     workers_.submit({&load_work, &load_done, this, job, 0, 0, 0, 0}, 2);
 }
 
-// The chunk has everything but its blocks: the pipeline is asked for them, and made() goes on.
+// The chunk has everything but its blocks - all that was read of it, or, of one of which nothing is
+// kept, nothing: load_chunk then only says what the chunk is to be. The pipeline is asked for them, and
+// made() goes on.
 void ChunkStore::await_made(LoadJob* job) {
-    DCHECK(job->out && job->out->unmade);
-    unmade_[key_of(job->cx, job->cz)] = job;
+    if (!job->out) {
+        job->out = new LoadedChunk();
+        load_chunk({}, job->cx, job->cz, layout_, gen_, *job->out, job->error);
+    }
+    DCHECK(job->out->unmade);
+    job->at = LoadJob::kUnmade;
     pipeline_->request(job->cx, job->cz, job->seq);
 }
 
 void ChunkStore::made(void* ctx, i32 cx, i32 cz, GenChunk* chunk) {
     ChunkStore& s = *static_cast<ChunkStore*>(ctx);
-    const auto it = s.unmade_.find(key_of(cx, cz));
-    DCHECK(it != s.unmade_.end());
+    const auto it = s.coming_.find(key_of(cx, cz));
+    DCHECK(it != s.coming_.end() && it->second->at == LoadJob::kUnmade);
     LoadJob* job = it->second;
-    s.unmade_.erase(it);
     job->made = chunk;
+    job->at = LoadJob::kMade;
+    ++s.begun_;
     ++s.jobs_;
     s.workers_.submit({&load_work, &load_done, &s, job, 0, 0, 0, 0}, 2);
 }
 
-bool ChunkStore::forget(i32 cx, i32 cz) {
-    const auto it = unmade_.find(key_of(cx, cz));
-    if (it == unmade_.end()) return false;
+bool ChunkStore::forget(i32 cx, i32 cz, bool unmade_only) {
+    const auto it = coming_.find(key_of(cx, cz));
+    if (it == coming_.end()) return false;
     LoadJob* job = it->second;
-    unmade_.erase(it);
-    pipeline_->forget(cx, cz);
+    // (One that is made is worth more than the step that is left of it: it comes.)
+    if (job->at == LoadJob::kMade || (unmade_only && job->at != LoadJob::kUnmade)) return false;
+    coming_.erase(it);
     arrive(job->seq, nullptr);
-    delete job->out;
-    delete job;
+    switch (job->at) {
+        case LoadJob::kQueued: drop_queued(job); break;
+        case LoadJob::kTable: job->dropped = true; break;
+        case LoadJob::kOut: break;  // (the worker's until it is back: load_done finds that nobody waits for it)
+        case LoadJob::kUnmade:
+            pipeline_->forget(cx, cz);
+            delete job->out;
+            delete job;
+            break;
+        case LoadJob::kMade: break;
+    }
     return true;
 }
 
@@ -267,16 +361,29 @@ void ChunkStore::load_done(base::Task& t) {
     auto* job = static_cast<LoadJob*>(t.data);
     ChunkStore& s = *job->store;
     --s.jobs_;
+    --s.begun_;
     if (job->region) --job->region->readers;
     if (job->blob) s.release(job->blob);
     job->region = nullptr;
     job->blob = nullptr;
+    const auto it = s.coming_.find(key_of(job->cx, job->cz));
+    if (UNLIKELY(it == s.coming_.end() || it->second != job)) {
+        // Forgotten while the worker had it - and asked for again since, it may be: then another is on its way.
+        delete job->out;
+        delete job;
+        return s.begin_loads();
+    }
     if (!job->error.empty()) LOG_ERROR("chunk %d, %d cannot be read (%s): generated anew", job->cx, job->cz, job->error.c_str());
     job->error.clear();
-    // What was read of it has no blocks, and the generator makes its chunks in stages: it waits for them.
-    if (job->out->unmade) return s.await_made(job);
-    s.arrive(job->seq, job->out);
-    delete job;
+    if (job->out->unmade) {
+        // What was read of it has no blocks, and the generator makes its chunks in stages: it waits for them.
+        s.await_made(job);
+    } else {
+        s.coming_.erase(it);
+        s.arrive(job->seq, job->out);
+        delete job;
+    }
+    s.begin_loads();
 }
 
 // ---------------------------------------------------------------------------- regions
@@ -303,7 +410,8 @@ void ChunkStore::open_done(base::Task& t) {
     if (job->ok) {
         r.state = Region::kOpen;
         r.file = job->file;
-        std::memcpy(r.index, r.file->table, sizeof r.index);
+        r.index = std::make_unique_for_overwrite<RegionEntry[]>(kRegionChunks);
+        std::memcpy(r.index.get(), r.file->table, sizeof r.file->table);
         r.last_used = s.now_;
     } else {
         delete job->file;
@@ -316,15 +424,20 @@ void ChunkStore::open_done(base::Task& t) {
             LOG_ERROR("%s - its chunks are generated anew and will not be saved", job->error.c_str());
         }
     }
-    std::vector<Region::Waiting> waiting;
+    std::vector<LoadJob*> waiting;
     waiting.swap(r.waiting);
-    for (const Region::Waiting& w : waiting) {
-        if (r.state == Region::kOpen)
-            s.load_known(r, w.index, w.seq);
-        else
-            s.start_load(nullptr, r.rx * 32 + (w.index & 31), r.rz * 32 + (w.index >> 5), {}, nullptr, w.seq);
+    for (LoadJob* load : waiting) {
+        if (UNLIKELY(load->dropped)) {
+            --s.begun_;
+            delete load;
+        } else if (r.state == Region::kOpen) {
+            s.read_known(r, load);
+        } else {
+            s.hand_out(load);
+        }
     }
     delete job;
+    s.begin_loads();
 }
 
 // ---------------------------------------------------------------------------- saving
@@ -388,7 +501,7 @@ void ChunkStore::write_done(base::Task& t) {
     r.writing = false;
     r.last_used = s.now_;
     if (job->ok) {
-        std::memcpy(r.index, r.file->table, sizeof r.index);
+        std::memcpy(r.index.get(), r.file->table, sizeof r.file->table);
         s.written_ += job->items.size();
         for (const Item& it : job->items) {
             // Out of in_flight - unless a later write of the same chunk has taken its place there.
@@ -460,9 +573,11 @@ void ChunkStore::tick(u64 now) {
             if (now - r->last_used < kCloseAfter) continue;
             delete r->file;
             r->file = nullptr;
+            r->index.reset();
             r->state = Region::kClosed;
         }
     }
+    begin_loads();  // (what had arrived may have been taken since)
 }
 
 }  // namespace world

@@ -25,6 +25,7 @@
 //   * A frame is deflated by a worker (world::Dimension::frame_if_ready), so a chunk goes out a
 //     tick or two after it is due. The order and the pacing are PlayerChunkSender's.
 #include <algorithm>
+#include <utility>
 
 #include "base/clock.hpp"
 #include "base/log.hpp"
@@ -134,7 +135,7 @@ void Game::apply_view(u32 pi, i32 cx, i32 cz, i32 distance) {
     if (had && world_.store().generation() && world_.loading_count() != 0) {
         for (i32 z = cz - reach; z <= cz + reach; ++z)
             for (i32 x = cx - reach; x <= cx + reach; ++x)
-                if (world_.loading(x, z) && in_view(cx, cz, distance, x, z, kLoadMargin)) world_.forget(x, z);
+                if (world_.loading(x, z) && in_view(cx, cz, distance, x, z, kLoadMargin)) world_.give_up_turn(x, z);
     }
     world_.request(cx, cz);
     for (i32 ring = 1; ring <= reach; ++ring) {
@@ -144,6 +145,34 @@ void Game::apply_view(u32 pi, i32 cx, i32 cz, i32 distance) {
                 if (in_view(cx, cz, distance, x, z, kLoadMargin)) world_.request(x, z);
         }
     }
+}
+
+// ChunkMap.updateChunkTracking, as ChunkMap.tick calls it of every player: the view of whoever is in another chunk
+// than it was, or whose client asks for another view distance, is brought to where the player is now. Once a loop, when
+// its packets have been read - and before the level ticks, so that nothing of the tick meets a view that is behind,
+// and the chunks are asked for in the loop that read the packet.
+//
+// Vanilla does the first of the two in ChunkMap.move as well, with the very packet that crosses into another chunk. A
+// client that steps to and fro over a border, or brings a second of packets in one loop, is spared what it would be
+// told between the first step and the last; what it holds in the end is the same. And what a view gives up and asks
+// for is worked out once for all of them, not with every packet: the generator goes through all it has to do when a
+// chunk is wanted no more (world::GenPipeline).
+void Game::update_views() {
+    views_behind_ = false;
+    world::GenPipeline* const generation = world_.store().generation();
+    if (generation) generation->hold(true);
+    const u32 n = static_cast<u32>(players_.size());
+    for (u32 pi = 0; pi < n; ++pi) {
+        if (LIKELY(!(dirty_[pi] & kViewBehind))) continue;
+        dirty_[pi] &= static_cast<u8>(~kViewBehind);
+        const i32 asked = std::exchange(players_[pi].view_asked, u8{0});
+        const i32 distance = asked != 0 ? asked : pview_[pi];
+        if (LIKELY(senders_[pi].has_view))
+            apply_view(pi, chunk_of(ents_.x[pi]), chunk_of(ents_.z[pi]), distance);
+        else
+            pview_[pi] = distance;  // (in no level yet: its view begins as wide as this)
+    }
+    if (generation) generation->hold(false);
 }
 
 // A player's client has made its level anew (`respawn`): it holds no chunk any more, whatever it
@@ -162,16 +191,18 @@ void Game::restart_view(u32 pi, i32 cx, i32 cz) {
 }
 
 // A view around (cx, cz) is no more. The chunks it asked for that have not come and that nobody's
-// view holds now are not waited for: one that is still to be made (world::GenPipeline) is not
-// made for the sake of a player who has gone on, ahead of what the player needs where it is now.
+// view holds now are not waited for: one that is still to be made (world::GenPipeline) or read is not
+// for the sake of a player who has gone on, ahead of what the player needs where it is now. (Who else
+// waits for a chunk asks for it in every loop - but for a portal's ticket, which asks once.)
 void Game::forget_view(i32 cx, i32 cz, i32 distance) {
-    if (!world_.store().generation() || world_.loading_count() == 0) return;
+    if (world_.loading_count() == 0) return;
     const u32 n = static_cast<u32>(players_.size());
     const i32 reach = distance + 1 + (kLoadMargin - kViewMargin);
     for (i32 z = cz - reach; z <= cz + reach; ++z)
         for (i32 x = cx - reach; x <= cx + reach; ++x)
             if (world_.loading(x, z) && in_view(cx, cz, distance, x, z, kLoadMargin) &&
-                !any_in_view(pcx_.data(), pcz_.data(), pview_.data(), n, x, z, kLoadMargin))
+                !any_in_view(pcx_.data(), pcz_.data(), pview_.data(), n, x, z, kLoadMargin) &&
+                !(UNLIKELY(!tickets_.empty()) && ticketed(x, z)))
                 world_.forget(x, z);
 }
 

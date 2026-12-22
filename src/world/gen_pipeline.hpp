@@ -75,7 +75,8 @@ class GenPipeline {
     void tick(u64 now);
 
     // No task is started while it is held (the caller is waiting for the workers to come back
-    // with something else); what is out comes back as ever.
+    // with something else, or has many chunks to forget and to ask for: what is wanted is then
+    // worked out once, when it is let go); what is out comes back as ever.
     void hold(bool on);
     // For good: the server stops.
     void stop() { stopped_ = true; }
@@ -92,6 +93,7 @@ class GenPipeline {
     u64 areas_made() const { return areas_; }           // ...and areas decorated...
     u64 squares_made() const { return squares_made_; }  // ...and squares of starts
     usize kept_squares() const { return kept_squares_; }
+    u64 rebuilt() const { return rebuilt_; }  // how often what is wanted was worked out anew, from every request there was
 
     // The geometry (tests, and whoever wants to know what a request costs). A pass is 1 .. 4; an
     // area of it is named by (a, b) and holds the chunks x0 .. x0 + 3, z0 .. z0 + 3.
@@ -200,7 +202,7 @@ class GenPipeline {
     u64 keep_ = 12000;                 // ten minutes of ticks
     usize budget_ = usize{256} << 20;  // (chosen without a measurement)
     usize kept_bytes_ = 0, kept_chunks_ = 0, kept_squares_ = 0;
-    u64 terrains_ = 0, areas_ = 0, squares_made_ = 0;
+    u64 terrains_ = 0, areas_ = 0, squares_made_ = 0, rebuilt_ = 0;
 };
 
 }  // namespace world

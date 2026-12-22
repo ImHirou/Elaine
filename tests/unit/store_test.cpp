@@ -841,6 +841,104 @@ TEST(Persistence, ChunksMadeInStagesComeAsTheyWereAskedFor) {
     }
 }
 
+// So many loads are begun at a time, and one that nobody wants any more when its turn comes is not begun at all. One
+// that a worker has by then is made and thrown away; asked for again, it comes once, in the turn it has now.
+TEST(Persistence, WhatNobodyWantsAnyMoreIsNotMade) {
+    struct Counted final : ChunkGenerator {
+        void generate(Chunk& c, SectionAllocator&) override {
+            for (u32 si = 0; si < c.sections_count; ++si) c.biome[si] = 0;
+            made.fetch_add(1);
+        }
+        i32 sea_level() const override { return 0; }
+        i32 spawn_height() const override { return 0; }
+        bool is_flat() const override { return false; }
+        std::atomic<u32> made{0};
+    };
+    constexpr u32 kAtOnce = static_cast<u32>(ChunkStore::kLoadsAtOnce);
+    constexpr i32 kSide = 40;  // chunks a side: 1600 of them, none beside another (which would be lit)
+    static_assert(kSide * kSide > ChunkStore::kLoadsAtOnce + 3);
+    const auto each = [](auto&& f) {
+        for (i32 x = 0; x < kSide; ++x)
+            for (i32 z = 0; z < kSide; ++z) f(2 * x, 2 * z);
+    };
+    for (const u32 threads : {0u, 2u}) {
+        Counted gen;
+        base::Workers workers(threads);
+        Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256, &workers);
+        dim.keep_adopted(true);
+        std::vector<Place> came;
+        const auto pump_out = [&] {
+            for (u64 tick = 0; dim.loading_count() != 0 && tick < 10'000'000; ++tick) {
+                dim.pump(tick);
+                for (const Dimension::Adopted& a : dim.adopted()) came.push_back({a.chunk->x, a.chunk->z});
+                dim.release_adopted();
+                dim.ready().clear();
+                if (threads) std::this_thread::yield();
+            }
+            ASSERT_EQ(dim.loading_count(), 0u);
+        };
+        each([&](i32 x, i32 z) { dim.request(x, z); });
+        // Nothing has been polled, so what was begun is what may be begun at once: 25 rows and 24 chunks of the next.
+        // All but three of those that wait are given up, and all that a worker has.
+        const std::vector<Place> kept{{76, 14}, {78, 0}, {78, 78}};
+        each([&](i32 x, i32 z) {
+            if (std::find(kept.begin(), kept.end(), Place{x, z}) == kept.end()) dim.forget(x, z);
+        });
+        EXPECT_EQ(dim.loading_count(), kept.size());
+        dim.request(0, 0);  // ...and one of these is wanted after all
+        pump_out();
+        EXPECT_EQ(came, (std::vector<Place>{{76, 14}, {78, 0}, {78, 78}, {0, 0}})) << threads << " threads";
+        EXPECT_EQ(dim.chunk_count(), 4u);
+        EXPECT_EQ(gen.made.load(), kAtOnce + 4) << threads << " threads";
+        // And all of them come, however many are asked for at once.
+        came.clear();
+        each([&](i32 x, i32 z) { dim.request(x, z); });
+        pump_out();
+        EXPECT_EQ(came.size(), usize{kSide * kSide - 4});
+        EXPECT_TRUE(std::is_sorted(came.begin(), came.end()));
+        EXPECT_EQ(dim.chunk_count(), usize{kSide * kSide});
+    }
+}
+
+// The same of chunks that wait for the table of their region to be read. And of a region that has no file nothing is
+// kept for having been asked for a chunk of it, however many are asked for across the world.
+TEST(Persistence, WhatWaitsForItsRegionCanBeGivenUp) {
+    TempDir dir;
+    Hills gen;
+    {
+        Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256, nullptr, dir.path);
+        for (i32 x = 0; x < 4; ++x) dim.load(x, 0);
+        save_and_unload_all(dim);
+    }
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256, nullptr, dir.path);
+    EXPECT_EQ(dim.store().regions(), 1u);
+    dim.keep_adopted(true);
+    std::vector<Place> came;
+    const auto pump_out = [&] {
+        for (u64 tick = 0; dim.loading_count() != 0 && tick < 10'000; ++tick) {
+            dim.pump(tick);
+            for (const Dimension::Adopted& a : dim.adopted()) {
+                came.push_back({a.chunk->x, a.chunk->z});
+                EXPECT_EQ(a.chunk->dirty, a.chunk->x > 3);  // (what was read is what the file holds)
+            }
+            dim.release_adopted();
+            dim.ready().clear();
+        }
+        ASSERT_EQ(dim.loading_count(), 0u);
+    };
+    for (i32 x = 0; x < 4; ++x) dim.request(x, 0);
+    dim.forget(1, 0);
+    dim.forget(2, 0);
+    dim.request(1, 0);
+    pump_out();
+    EXPECT_EQ(came, (std::vector<Place>{{0, 0}, {3, 0}, {1, 0}}));
+    came.clear();
+    for (i32 i = 1; i <= 100; ++i) dim.request(i * 32, -i * 32);
+    pump_out();
+    EXPECT_EQ(came.size(), 100u);
+    EXPECT_EQ(dim.store().regions(), 1u);
+}
+
 TEST(Persistence, WithoutADirectoryNothingIsKept) {
     Hills gen;
     Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
