@@ -6267,6 +6267,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             floor[0] = (x0, z0), (x1, z1)
             lock.console(f"fill {x0} {FLOOR - 1} {z0} {x1} {FLOOR - 1} {z1} minecraft:stone")
             lock.console(f"fill {at((-1, 0, top - 1))} {at((across, 1, top + down))} minecraft:stone")
+            a_stands(ox + 0.5, float(FLOOR), oz + 0.5)     # (its own place: Lockstep.place)
             stand = {}
             for i, kind in enumerate(kinds):
                 px, pz = i % 3 * (PEN + 1), top + i // 3 * (PEN + 1)
@@ -6313,12 +6314,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 run(stride)
             raise SystemExit(f"none of {len(herd)} sniffers dug in {lived[0]} ticks")
 
-        def alone(tag: str) -> None:
-            """The others are put away: what lies about from here on is this one's."""
-            for other in [other for other in herd if other != tag]:
-                gone(other)
+        def a_stands(x: float, y: float, z: float) -> None:
+            lock.console(f"tp {name_a} {x!r} {y!r} {z!r}")
             lock.sync()
             take()
+
+        def alone(tag: str) -> None:
+            """The others are put away: what lies about from here on is this one's. And A, who hears for sixteen blocks and whose place
+            is further than that from some of the pens, hangs twelve over it: a sniffer looks for whom to look at within six."""
+            for other in [other for other in herd if other != tag]:
+                gone(other)
+            x, y, z = asked(tag)["pos"]
+            a_stands(x, y + 12.0, z)
 
         def place(tag: str) -> tuple:
             """The block it stands in, and the one its nose is over (Sniffer.getHeadBlock: two blocks and a quarter the way it is turned,
@@ -6519,6 +6526,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         begin()
         lock.console("time set 1000")
         lock.console("difficulty peaceful")
+        a_stands(ox + 0.5, float(FLOOR), oz + 0.5)
         return out
 
     def goat_part() -> list:
