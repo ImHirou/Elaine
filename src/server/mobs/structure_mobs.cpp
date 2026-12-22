@@ -11,15 +11,20 @@
 // (entity::Cold::unread). A game rule does not ask about any of them: spawn_mobs is about those who come by themselves.
 // One thing here is not vanilla's: such a body that a block smothers is put beside it (watch_room, make_room).
 //
-// Not here yet: what does not live and has nothing here to answer for it - a minecart with a chest, an item frame, an end
-// crystal, a cushion. Made as a thing that only stands there it would lose what it is for: its loot, its elytra, its
-// colour. It stays in the chunk as its tag, which is looked at again when the chunk next begins to tick. And nothing rides:
-// a drowned that comes on a zombie nautilus stands beside it.
+// ...and what hangs on a wall or lies as a cushion does, which is what brings an elytra into the world: the frame in the ship of
+// an end city, a tag until there were frames here and made of it as its chunk next begins to tick (server/entities/hanging.cpp).
+//
+// ...and a mineshaft's cart with its chest, whose loot is rolled when somebody first looks (server/entities/minecarts.cpp).
+// Whatever is not made here stays in the chunk as its tag, which is looked at again when the chunk next begins to tick: so the
+// cart of a chunk from before there were carts is made too.
+//
+// Not here yet: nothing rides - a drowned that comes on a zombie nautilus stands beside it.
 #include <string>
 
 #include "base/log.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
+#include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 
@@ -67,10 +72,11 @@ bool Game::make_generated_entity(nbt::Tag tag) {
     const u32 type = id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
     double at[3] = {};
     // (A player is made of no tag, whatever a file says: EntityTypes.PLAYER is "Builder.createNothing(MobCategory.MISC)".)
-    // (Of what does not live, the crystal of a spike of the end is made, and a mineshaft's cart with its chest: what else there
-    // is has no class here.)
+    // (Of what does not live, the crystal of a spike of the end is made, a mineshaft's cart with its chest, and what hangs: the
+    // elytra's frame in the ship of an end city, an import's. What else there is has no class here.)
     if (type == world::kNoId ||
-        !(entity_type::kInfo[type].living || type == entity_type::kEndCrystal || type == entity_type::kChestMinecart) ||
+        !(entity_type::kInfo[type].living || type == entity_type::kEndCrystal || type == entity_type::kChestMinecart ||
+          entity::is_attached(type)) ||
         !world::summonable(type) || !place_in_tag(tag, at))
         return false;
     // "EntityType.create(input, level, reason)" gives nobody in peace of a type that is not allowed in it, nor who rides it
@@ -85,13 +91,21 @@ bool Game::make_generated_entity(nbt::Tag tag) {
                     return true;
     if (ents_.full()) return false;
     std::string why;
-    const u32 slot = summon(type, at[0], at[1], at[2], tag, why, 0.0f);
+    // (By the UUID it has, if it was ever saved: an import's.)
+    const u32 slot = summon(type, at[0], at[1], at[2], tag, why, 0.0f, true);
+    if (slot == kNone && why.empty()) return true;  // "UUID of added entity already exists": passed over
     if (slot == kNone) {
         LOG_DEBUG("a %s that a structure came with is not made: %s", std::string(world::entity_type_name(type)).c_str(),
                   why.c_str());
         return false;
     }
     watch_room(slot);
+    // What hangs is in the block its tag says, beside which it may stand: a painting two blocks wide does.
+    if (i32 pos[3]; entity::hangs(type) && three_ints(tag.get("block_pos"), pos) &&
+                    hung_near(pos, {floor_int(at[0]), floor_int(at[1]), floor_int(at[2])})) {
+        set_hung_pos(slot, {pos[0], pos[1], pos[2]});
+        tracker_.created_as_it_is(ents_.by_slot(slot));
+    }
     // (Whom there is no room for any more, or whose tag this server cannot make, is lost with its mount's tag.)
     if (riders.type == nbt::kList)
         for (const nbt::Tag rider : riders.elements()) make_generated_entity(rider);

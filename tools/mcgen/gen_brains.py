@@ -316,14 +316,20 @@ BEHAVIORS = {
                                  "requires": [("look_target", R), ("long_jump_cooldown_ticks", A), ("long_jump_mid_jump", A)],
                                  "digest": {"LongJumpToPreferredBlock": "afb1d2f1c6dc", "LongJumpToRandomPos": "2cfcf3108aaf",
                                             "LongJumpUtil": "c3e3a2eedaf4"}},
+    # ---- a creaking's (mob_creaking.cpp): a Swim that jumps only while it may move
+    "CreakingAi$1": {"id": "CreakingSwim", "shape": "behavior", "requires": [], "duration": (60, 60),
+                     "digest": {ENTITY + "monster.creaking.CreakingAi$1": "e83063d92d9d", "Swim": "4ede7e56cb1a"}},
 }
 
 # What BehaviorBuilder.triggerIf asks before a one-shot: a word of the port for the method it names.
 PREDICATES = {"": "kPreNone", "isAdult": "kPreAdult", "isBaby": "kPreBaby", "not refuseToMove": "kPreMayMove",
-              "onGround": "kPreOnGround", "isInWater": "kPreInWater"}
+              "onGround": "kPreOnGround", "isInWater": "kPreInWater", "canMove": "kPreCanMove"}
 # Whom a StartAttacking takes (its TargetFinder): a word of the port for the method it names.
 FINDERS = {"Zoglin.findNearestValidAttackTarget": "kFinderZoglin", "HoglinAi.findNearestValidAttackTarget": "kFinderHoglin",
-           "FrogAi.NEAREST_ATTACKABLE": "kFinderFrog"}
+           "FrogAi.NEAREST_ATTACKABLE": "kFinderFrog", "CreakingAi.NEAREST_VISIBLE_ATTACKABLE_PLAYER": "kFinderCreaking"}
+# When a StopAttackingIfTargetInvalid lets one be that it may attack all the same (its StopAttackCondition): a word of the
+# port for the method it names. (The first: "return false".)
+STOPS = {"": "kStopNever", "not CreakingAi.isAttackTargetStillReachable": "kStopCreaking"}
 # What an EraseMemoryIf asks of its mob before it forgets (its Predicate): a word of the port for the method it names.
 FORGETS = {"HoglinAi.isBreeding": "kForgetHoglinBreeding", "HoglinAi.wantsToStopFleeing": "kForgetHoglinStopsFleeing"}
 
@@ -384,7 +390,10 @@ def gate(children: list, requires: tuple | list) -> dict:
 #               each has its priority. `requires`: what the activity asks of the memories to be the active one,
 #               `erases`: the memory types forgotten when another takes its place ("create(.., list, MEMORY)" is both:
 #               `memory`). `set`: the class whose of(...) the bytecode makes them a set with (java.util.Set, if it says none).
-#   update      updateActivity's "setActiveActivityToFirstValid(ImmutableList.of(...))"
+#   update      updateActivity's "setActiveActivityToFirstValid(ImmutableList.of(...))"; `update_first`: what it does before,
+#               where that is more than a line (its class's own code has it)
+#   provider    what its provider names for the activities, where that is no lambda of its class; `handed_on`: what
+#               getActivities hands a method that makes one of them
 BRAINS = {
     "Armadillo": {
         "class": ENTITY + "animal.armadillo.Armadillo",
@@ -704,6 +713,40 @@ BRAINS = {
         "update": ["tongue", "lay_spawn", "long_jump", "swim", "idle"],
         "constants": {"TIME_BETWEEN_LONG_JUMPS": "UniformInt.of(100, 140)"},
     },
+    "Creaking": {
+        "class": ENTITY + "monster.creaking.Creaking",
+        "sensors": ["NEAREST_LIVING_ENTITIES", "NEAREST_PLAYERS"],
+        "ai": ENTITY + "monster.creaking.CreakingAi", "ai_digest": "24275b25b7a1",
+        # (Its provider names getActivities itself, which hands the creaking on to the one activity that asks it.)
+        "provider": "&CreakingAi.getActivities", "handed_on": {"initFightActivity": "creaking"},
+        "activities": [
+            {"method": "initCoreActivity", "activity": "core", "first": 0, "rows": [
+                b("new CreakingAi$1(0.8f)", "CreakingAi$1", f=[0.8]),
+                b("new LookAtTargetSink(45, 90)", "LookAtTargetSink", duration=(45, 90)),
+                b("new MoveToTargetSink()", "MoveToTargetSink"),
+            ]},
+            {"method": "initIdleActivity", "activity": "idle", "first": 10, "rows": [
+                # (Its two lambdas: "return mob.isActive();" and its NEAREST_VISIBLE_ATTACKABLE_PLAYER.)
+                b("StartAttacking.create(&CreakingAi.lambda$initIdleActivity$0, &CreakingAi.lambda$initIdleActivity$1)",
+                  "StartAttacking", finder="CreakingAi.NEAREST_VISIBLE_ATTACKABLE_PLAYER"),
+                b("SetEntityLookTargetSometimes.create(8.0f, UniformInt.of(30, 60))", "SetEntityLookTargetSometimes", f=[8.0], n=[30, 60]),
+                run_one([(b("RandomStroll.stroll(0.3f)", "RandomStroll", f=[0.3]), 2),
+                         (b("SetWalkTargetFromLookTarget.create(0.3f, 3)", "SetWalkTargetFromLookTarget", f=[0.3], n=[3]), 2),
+                         (b("new DoNothing(30, 60)", "DoNothing", duration=(30, 60)), 1)]),
+            ]},
+            # (What it asks for is a set, and no memory is forgotten when another takes its place.)
+            {"method": "initFightActivity", "activity": "fight", "first": 10, "set": "ImmutableSet",
+             "requires": [("attack_target", P)], "rows": [
+                b("SetWalkTargetFromAttackTargetIfTargetOutOfReach.create(1)", "SetWalkTargetFromAttackTargetIfTargetOutOfReach", f=[1.0]),
+                b("MeleeAttack.create(&Creaking.canMove, 40)", "MeleeAttack", pre="canMove", n=[40]),
+                b("StopAttackingIfTargetInvalid.create(&CreakingAi.lambda$initFightActivity$0[body])", "StopAttackingIfTargetInvalid",
+                  stops="not CreakingAi.isAttackTargetStillReachable"),
+            ]},
+        ],
+        # (While it may not move it is idle, whatever it remembers: Game::creaking_step.)
+        "update": ["fight", "idle"],
+        "update_first": ["if (creaking.canMove()) goto L17;", "creaking.getBrain().useDefaultActivity();", "goto L33;"],
+    },
 }
 
 
@@ -732,14 +775,15 @@ def _needs(row: dict) -> list:
 def _activity_line(act: dict) -> str:
     """What the method that makes an activity returns, as `pseudo` prints it, of the rows entered here."""
     name = act["activity"].upper()
+    tail = ""
+    if act.get("requires"):
+        tail = f", {act.get('set', 'Set')}.of(" + ", ".join(f"Pair.of(MemoryModuleType.{m.upper()}, MemoryStatus.{STATUS[s]})" for m, s in act["requires"]) + ")"
     if act.get("pairs"):
         rows = ", ".join(f"Pair.of(Integer.valueOf({prio}), {row['text']})" for prio, row in act["rows"])
-        tail = ""
-        if act.get("requires"):
-            tail = f", {act.get('set', 'Set')}.of(" + ", ".join(f"Pair.of(MemoryModuleType.{m.upper()}, MemoryStatus.{STATUS[s]})" for m, s in act["requires"]) + ")"
         return f"return ActivityData.create(Activity.{name}, ImmutableList.of({rows}){tail});"
     rows = ", ".join(row["text"] for row in act["rows"])
-    tail = f", MemoryModuleType.{act['memory'].upper()}" if act.get("memory") else ""
+    if act.get("memory"):
+        tail = f", MemoryModuleType.{act['memory'].upper()}"
     return f"return ActivityData.create(Activity.{name}, {act['first']}, ImmutableList.of({rows}){tail});"
 
 
@@ -797,12 +841,13 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
         short = brain["class"].rsplit(".", 1)[1]
         named = f"List.of({', '.join('MemoryModuleType.' + m.upper() for m in brain['memories'])}), " if "memories" in brain else ""
         provider = (f"BRAIN_PROVIDER = Brain.provider({named}List.of({', '.join('SensorType.' + s for s in brain['sensors'])}), "
-                    f"&{short}.lambda$static$0);")
+                    f"{brain.get('provider', f'&{short}.lambda$static$0')});")
         found = re.search(r"^    (BRAIN_PROVIDER = .*)$", text, re.M)
         if not found or found.group(1) != provider:
             die(f"{where}.sensors: {brain['class']} reads {found.group(1) if found else None!r}, the entry makes {provider!r}")
         methods = methods_of(version, brain["ai"])
-        listed = f"return List.of({', '.join(act['method'] + '()' for act in brain['activities'])});"
+        handed_on = brain.get("handed_on", {})
+        listed = f"return List.of({', '.join(act['method'] + '(' + handed_on.get(act['method'], '') + ')' for act in brain['activities'])});"
         if methods.get("getActivities") != [listed]:
             die(f"{where}.activities: {brain['ai']}.getActivities reads {methods.get('getActivities')}, the entry makes {listed!r}")
         for act in brain["activities"]:
@@ -815,9 +860,13 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
                     die(f"{where}: {brain['ai']}.{row['made_by']} reads\n         {methods.get(row['made_by'])}\n       the entry makes\n"
                         f"         {[f'return {row["made"]};']}")
         update = f"setActiveActivityToFirstValid(ImmutableList.of({', '.join('Activity.' + a.upper() for a in brain['update'])}));"
-        if not any(line.endswith(update) for line in methods.get("updateActivity", [])):
-            die(f"{where}.update: {brain['ai']}.updateActivity reads {methods.get('updateActivity')}")
         ai_text = fields_of(version, brain["ai"])
+        if "update_first" in brain:     # (methods_of has a body down to its first label: the rest is looked for in the class)
+            updates = methods.get("updateActivity") == brain["update_first"] and ai_text.count(f".{update}\n") == 1
+        else:
+            updates = any(line.endswith(update) for line in methods.get("updateActivity", []))
+        if not updates:
+            die(f"{where}.update: {brain['ai']}.updateActivity reads {methods.get('updateActivity')}")
         for const, value in brain.get("constants", {}).items():
             if f"    {const} = {value};" not in ai_text:
                 die(f"{where}.constants: {brain['ai']} does not make its {const} as '{value}'")
@@ -947,6 +996,8 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
                 n[0] = FINDERS[row["finder"]]
             if "forgets" in row:
                 n[0] = FORGETS[row["forgets"]]
+            if "stops" in row:
+                n[0] = STOPS[row["stops"]]
             etype = "kAnyType"
             if "type" in row:
                 if row["type"] not in entity_ids:
@@ -1032,11 +1083,13 @@ inline constexpr unsigned char kRowChild = 16;      // a gate's child: Brain.tic
 inline constexpr unsigned char kPreNone = 0, kPreAdult = 1, kPreBaby = 2;
 inline constexpr unsigned char kPreMayMove = 3;  // "Predicate.not(Camel::refuseToMove)"
 inline constexpr unsigned char kPreOnGround = 4, kPreInWater = 5;  // Entity.onGround, Entity.isInWater
+inline constexpr unsigned char kPreCanMove = 6;                    // Creaking.canMove: MeleeAttack's own canAttackPredicate
 // Whom a StartAttacking takes (BehaviorRow::n[0]): its TargetFinder.
 """ + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FINDERS.values())) + """// What an EraseMemoryIf asks before it forgets (BehaviorRow::n[0]): its Predicate.
-""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FORGETS.values())) + """inline constexpr unsigned short kAnyType = 0xFFFF;
+""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FORGETS.values())) + """// When a StopAttackingIfTargetInvalid lets one be that it may attack (BehaviorRow::n[0]): its StopAttackCondition.
+""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(STOPS.values())) + """inline constexpr unsigned short kAnyType = 0xFFFF;
 // A behaviour of a brain, with what it was made with, by kind:
-//   f   Swim: the chance of a jump a tick. AnimalPanic, RandomStroll, SetWalkTargetFromLookTarget, BabyFollowAdult,
+//   f   Swim, CreakingSwim: the chance of a jump a tick. AnimalPanic, RandomStroll, SetWalkTargetFromLookTarget, BabyFollowAdult,
 //       AnimalMakeLove, SetWalkTargetFromAttackTargetIfTargetOutOfReach, SetWalkTargetAwayFrom, RandomSwim, TryFindLand,
 //       TryFindLandNearLiquid: the speed modifier. FollowTemptation: the speed modifier, and how near is near enough to a
 //       young one and to a grown one. SetEntityLookTargetSometimes: how far it looks. RandomLookAround: maxYaw, minPitch,
@@ -1050,7 +1103,7 @@ inline constexpr unsigned char kPreOnGround = 4, kPreInWater = 5;  // Entity.onG
 //       at the least. BecomePassiveIfMemoryPresent: the ticks it is passive for. SetWalkTargetAwayFrom: desiredDistance,
 //       and interruptCurrentWalk. EraseMemoryIf: kForget*. LongJumpMidJump, LongJumpToRandomPos, LongJumpToPreferredBlock:
 //       the two bounds of timeBetweenLongJumps. PrepareRamNearestTarget: minRamDistance, maxRamDistance, ramPrepareTime.
-//       TryFindLand, TryFindLandNearLiquid: how far.
+//       TryFindLand, TryFindLandNearLiquid: how far. StopAttackingIfTargetInvalid: kStop*.
 //   type    SetEntityLookTargetSometimes, SetEntityLookTarget: the entity type it looks at (kAnyType: anybody).
 //           AnimalMakeLove: the partner's.
 //   memory  CountDownCooldownTicks: which it counts down. BecomePassiveIfMemoryPresent: which makes it so.

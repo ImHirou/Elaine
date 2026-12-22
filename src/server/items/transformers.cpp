@@ -51,13 +51,16 @@ Game::Used Game::use_honeycomb(u32 pi, const sb::UseItemOn& u) {
     const world::BlockInfo& was = world::block_info_of(old);
     const u32 into = world::waxed_block(world::block_of(old));
     if (!into) return Used::kPass;
-    set_block(pos, static_cast<BlockState>(into + (old - was.first_state)));
+    const BlockState waxed = static_cast<BlockState>(into + (old - was.first_state));
+    set_block(pos, waxed);
+    game_event(events::kBlockChange, pos, pi, waxed);
     // (Its holder's client did both by itself.)
     level_event(kLevelEventWaxOn, pos, 0, pi);
     play_sound(gen::sound::kItemHoneycombWaxOn, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
     // The other half of a double chest shows it too - and the sound is played again, where it was.
     BlockPos other;
     if (was.kind == block_kind::kChest && chest_other_half(old, pos, other)) {
+        game_event(events::kBlockChange, other, pi, world_.block(other.x, other.y, other.z));
         level_event(kLevelEventWaxOn, other, 0, pi);
         play_sound(gen::sound::kItemHoneycombWaxOn, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f,
                    pi);
@@ -98,10 +101,13 @@ Game::Used Game::transform_block(u32 pi, const sb::UseItemOn& u, const ItemStack
     set_block(pos, now);
     play_sound(transform.sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
     if (transform.level_event) level_event(transform.level_event, pos, 0, pi);
+    game_event(events::kBlockChange, pos, pi, now);
     BlockPos other;
     if (transform.copper_chest && transform.level_event && was.kind == block_kind::kChest && copper_chest(was) &&
-        chest_other_half(old, pos, other))
+        chest_other_half(old, pos, other)) {
+        game_event(events::kBlockChange, other, pi, world_.block(other.x, other.y, other.z));
         level_event(transform.level_event, other, 0, pi);
+    }
     // ...and the tool is the worse for it (itemDamagePerUse).
     if (transform.item_damage) hurt_and_break(pi, u.hand, static_cast<i32>(transform.item_damage));
     return Used::kSuccess;

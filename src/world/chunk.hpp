@@ -199,6 +199,9 @@ struct Chunk {
     // It was lit when it was saved: its light came with it, and lighting it is not to be done again
     // (ChunkStatusTasks.isLighted).
     bool loaded_lit = false;
+    // Its light sections - a bit each - whose light a worker has made, as if there was nothing around the chunk
+    // (world/light_alone.hpp): all those that hold light for the sake of its own blocks. 0: none, all of it is to be made.
+    u32 lit_alone = 0;
     bool unloading = false;       // picked to leave the world in this pass (Dimension::unload)
     bool saved_entities = false;  // its copy on disk holds entities of the game's: one without them has to replace it
     // The herds a chunk is generated with are still to be made (ChunkStatus.SPAWN): they are put where the
@@ -222,7 +225,7 @@ struct Chunk {
     // What came with an imported chunk and nobody here reads - the rest of its NBT, its entities - kept
     // so that nothing of a world is lost on the way in (server/save/import.hpp).
     KeptData keep;
-    // What generation left to be done when the chunk first ticks (ProtoChunk.postProcessing): the
+    // What generation left to be done when the chunk and those beside it first tick (ProtoChunk.postProcessing): the
     // blocks whose fluid is to be let flow, 4 bytes each - section << 12 | x | y << 4 | z << 8,
     // little-endian, in the order they were marked within a section, sections from the bottom.
     // Gone once it is done (Dimension::post_processed); kept with the chunk until then.
@@ -232,8 +235,8 @@ struct Chunk {
     // hut's witch, a village's people -: their tags, one after the other, each u32 length and then one
     // nameless NBT compound (GenChunk::entities). The game makes them when the chunk first ticks
     // (Dimension::to_spawn, server/mobs/structure_mobs.cpp), and then they are entities like any other; what it
-    // has no entity for yet - an item frame - stays, and is asked about again when the chunk next
-    // begins to tick. (An import's are in `keep`, and are not made.)
+    // has no entity for stays, and is asked about again when the chunk next
+    // begins to tick. (An import's are in `keep`; those of them that are made come here as the chunk is read: chunk_io.cpp.)
     KeptData made_entities;
     // The boxes of the structures that say themselves what spawns in them (boxes_of): the chunk's for good, as a structure's
     // place is - whatever became of its blocks. Most chunks have none. `boxes_known` false: whether it has any, nobody knows -

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <thread>
 
 #include "base/clock.hpp"
 #include "base/platform.hpp"
@@ -158,6 +159,13 @@ bool file_missing() { return t_error == ERROR_FILE_NOT_FOUND || t_error == ERROR
 
 // (winpthreads': SetThreadDescription where the system has it.)
 void set_thread_name(const char* name) { pthread_setname_np(pthread_self(), name); }
+
+// (A priority is an order here, where a niceness on Linux is a share: with no processor left over these threads do not run less,
+// they wait. What a busy machine makes of that is not verified.)
+void set_thread_background() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
+
+// (A job object may hold a process to less, as a container's does: that is not looked at.)
+u32 usable_processors() { return std::max(std::thread::hardware_concurrency(), 1u); }
 
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns) {
     static_assert(sizeof(std::atomic<u32>) == sizeof(u32));

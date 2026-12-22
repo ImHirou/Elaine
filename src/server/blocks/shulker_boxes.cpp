@@ -19,7 +19,7 @@
 // It opens only where the half block before its lid is free.
 //
 // What is NOT here:
-//   * piglins that are angered by who opens one, the statistic, game events;
+//   * piglins that are angered by who opens one, the statistic;
 //   * a dispenser places it into what `is_replaceable` alone (a single layer of snow stays);
 //   * the lid's state is not kept with the chunk - vanilla's is not either: a box is shut when it is read.
 #include <algorithm>
@@ -127,20 +127,22 @@ bool Game::shulker_can_open(BlockState state, BlockPos pos, const Chest& box) co
 
 // ShulkerBoxBlockEntity.startOpen: one more has it open - said by a block event, which is what moves the lid -
 // and the first is heard.
-void Game::shulker_opened(u32 chest) {
+void Game::shulker_opened(u32 chest, u32 by) {
     Chest& box = chests_[chest];
     ++box.open;  // ("if (openCount < 0) openCount = 0": it is never below)
     block_event(box.x, box.y, box.z, kEventOpenCount, static_cast<u8>(box.open));
+    if (box.open == 1) game_event(events::kContainerOpen, {box.x, box.y, box.z}, by);
     if (box.open == 1)
         play_sound(gen::sound::kBlockShulkerBoxOpen, cb::Sound::kSourceBlocks, box.x + 0.5, box.y + 0.5, box.z + 0.5, 0.5f,
                    random_float() * 0.1f + 0.9f);
 }
 
 // ShulkerBoxBlockEntity.stopOpen
-void Game::shulker_closed(u32 chest) {
+void Game::shulker_closed(u32 chest, u32 by) {
     Chest& box = chests_[chest];
     if (box.open > 0) --box.open;
     block_event(box.x, box.y, box.z, kEventOpenCount, static_cast<u8>(box.open));
+    if (box.open == 0) game_event(events::kContainerClose, {box.x, box.y, box.z}, by);
     if (box.open == 0)
         play_sound(gen::sound::kBlockShulkerBoxClose, cb::Sound::kSourceBlocks, box.x + 0.5, box.y + 0.5, box.z + 0.5, 0.5f,
                    random_float() * 0.1f + 0.9f);
@@ -314,6 +316,7 @@ bool Game::dispense_shulker_box(BlockPos pos, u32 facing, ItemStack& stack) {
         apply_item_to_block(at, stack, kNone);
     play_sound(block.place_sound, cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5,
                (block.sound_volume + 1.0f) / 2.0f, block.sound_pitch * 0.8f);
+    game_event(events::kBlockPlace, at, kNone, world_.block(at.x, at.y, at.z));  // (BlockItem.place, by nobody)
     stack.shrink(1);
     if (stack.empty()) stack = {};
     return true;

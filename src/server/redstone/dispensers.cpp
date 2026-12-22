@@ -13,13 +13,14 @@
 // over it - sets them off four ticks later (a scheduled tick), and they stay `triggered` until it leaves.
 //
 //   and ProjectileDispenseBehavior, of what flies here: an arrow of any kind, a snowball, an egg of any colour, a potion that is
-//   thrown, a bottle o' enchanting, a firework rocket (gen::dispenser::kShots: the item, and its DispenseConfig)
-//   ...and of a glass bottle, which it fills, and a bottle of water, which makes mud (server/items/bottles.cpp)
+//   thrown, a bottle o' enchanting, a firework rocket, a wind charge (gen::dispenser::kShots: the item, and its DispenseConfig)
+//   ...and of a glass bottle, which it fills, and a bottle of water, which makes mud (server/items/bottles.cpp),
+//   and of an armor stand, which it puts up before it (server/entities/armor_stands.cpp)
 //
 // What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
-//   * what else flies (fire charges, wind charges): there are no such entities. (A pearl is no ProjectileItem: it is
-//     dropped, as in vanilla.)
-//   * a full bucket, bone meal, a spawn egg, an armor stand, shears, glowstone, a brush, honeycomb: each is a behaviour of
+//   * what else flies (fire charges): there is no such entity. (A pearl is no ProjectileItem: it is dropped, as in
+//     vanilla.)
+//   * a full bucket, bone meal, a spawn egg, shears, glowstone, a brush, honeycomb: each is a behaviour of
 //     its own that is not ported yet. (A shulker box is: ShulkerBoxDispenseBehavior, below - dispense_shulker_box.) Which
 //     items have one is the jar's (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial).
 //     What is worn has none of its own but for that pumpkin and that skull: it is put on who stands before it, or
@@ -51,7 +52,8 @@ namespace {
 constexpr i32 kTriggerDuration = 4;  // DispenserBlock.TRIGGER_DURATION
 // LevelEvent.SOUND_DISPENSER_DISPENSE, _FAIL, SOUND_DISPENSER_PROJECTILE_LAUNCH, PARTICLES_SHOOT_SMOKE
 constexpr u32 kEventDispense = 1000, kEventFail = 1001, kEventLaunch = 1002, kEventSmoke = 2000;
-constexpr u32 kEventRocket = 1004;  // SOUND_FIREWORK_SHOOT
+constexpr u32 kEventRocket = 1004;      // SOUND_FIREWORK_SHOOT
+constexpr u32 kEventWindCharge = 1051;  // SOUND_WIND_CHARGE_SHOOT
 constexpr u32 kSlots = 9;
 
 u32 dispenser_facing(BlockState s, const BlockInfo& info) { return kFacingOfSix[(s - info.first_state) / disp::kFacingStride]; }
@@ -103,6 +105,28 @@ void Game::dispenser_spawn_item(BlockPos pos, u32 facing, ItemStack stack) {
     spawn_item(std::move(stack), x, y, z, vx, vy, vz, 0, 0);
 }
 
+// "Projectile.spawnProjectileUsingShoot(projectileItem.asProjectile(level, position, stack, direction), level, stack, ...)":
+// what `stack` - one of them - is in flight, made at `at` and shot along `towards` as hard and as wide as its DispenseConfig
+// has it. For a dispenser, and for what hangs over a trial spawner's players. `pickup`: who may take an arrow (kPickup*). Its
+// slot; kNone: it is nothing that flies here.
+u32 Game::shoot_stack(const double at[3], const double towards[3], ItemStack stack, u8 pickup) {
+    const gen::dispenser::Shot* const shot = dispenser_shot(stack.item());
+    if (!shot) return kNone;
+    // FireworkRocketItem.asProjectile: shot at an angle.
+    if (shot->what == gen::dispenser::kShootRocket)
+        return make_rocket(at, std::move(stack), kNone, true, towards, shot->power, shot->uncertainty);
+    if (shot->what == gen::dispenser::kShootWindCharge)  // (server/entities/wind_charges.cpp)
+        return shoot_wind_charge(at, towards, stack, shot->power, shot->uncertainty);
+    const u32 type = shot_type(shot->what, stack.item());
+    const ItemStack one = stack;
+    const u32 made = shoot_towards(type, at, towards, std::move(stack), shot->power, shot->uncertainty);
+    if (shot->what == gen::dispenser::kShootArrow)
+        make_arrow(type, made, {}, pickup, false);
+    else
+        spawned_of(made, one);  // applyOnProjectileSpawned(level, stack)
+    return made;
+}
+
 // DispenserBlock / DropperBlock.dispenseFrom
 void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
@@ -114,7 +138,10 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
     u32 odds = 1;
     for (u32 i = 0; i < kSlots; ++i)
         if (!chests_[id].items[i].empty() && random_int(odds++) == 0) slot = static_cast<i32>(i);
-    if (slot < 0) return level_event(kEventFail, pos, 0);
+    if (slot < 0) {
+        if (info.kind != block_kind::kDropper) game_event(events::kBlockActivate, pos, kNone, state);  // (not DropperBlock's)
+        return level_event(kEventFail, pos, 0);
+    }
     const u32 facing = dispenser_facing(state, info);
     const BlockPos front = step(pos, facing);
     const auto dispensed = [&](bool ok) {  // playSound, playAnimation
@@ -146,43 +173,31 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
     }
     const u32 item = chests_[id].items[slot].item();
     namespace it = gen::item;
-    if (item == it::kTnt) {          // a primed TNT at the foot of the block before it
-        prime_tnt(front, 80, true);  // "new PrimedTnt(level, x + 0.5, y, z + 0.5, null)", heard
+    if (item == it::kTnt) {  // a primed TNT at the foot of the block before it
+        // "new PrimedTnt(level, x + 0.5, y, z + 0.5, null)", heard
+        prime_tnt(front, 80, true, kNone, events::kEntityPlace);
         take_one();
         dispensed(true);
-    } else if (const gen::dispenser::Shot* shot = dispenser_shot(item)) {
+    } else if (const gen::dispenser::Shot* const shot = dispenser_shot(item)) {
         // ProjectileDispenseBehavior.execute: ProjectileItem.asProjectile - an arrow that anybody may pick up, a
         // snowball, an egg, a bottle; nobody's - made seven tenths of a block from the middle along the face and a tenth up
         // (DispenseConfig.DEFAULT's positionFunction), and shot that way (Projectile.spawnProjectileUsingShoot).
-        // Heard as a launch (playSound: level event 1002).
+        // Heard as a launch (playSound: level event 1002). A rocket has a place of its own, just outside the face
+        // (FireworkRocketItem.createDispenseConfig, getEntityJustOutsideOfBlockPos), and is heard as itself.
         if (ents_.full()) return level_event(kEventFail, pos, 0);
         const double at[3] = {(pos.x + 0.5) + (0.7 * world::kStepX[facing] + 0.0),
                               (pos.y + 0.5) + (0.7 * world::kStepY[facing] + 0.1),
                               (pos.z + 0.5) + (0.7 * world::kStepZ[facing] + 0.0)};
         const double towards[3] = {static_cast<double>(world::kStepX[facing]), static_cast<double>(world::kStepY[facing]),
                                    static_cast<double>(world::kStepZ[facing])};
-        ItemStack one = chests_[id].items[slot].with_count(1);
-        if (shot->what == gen::dispenser::kShootRocket) {
-            // FireworkRocketItem.createDispenseConfig: just outside its face (getEntityJustOutsideOfBlockPos: "source.center()
-            // .add(direction.getStepX() * 0.5000099999997474, ...)"), shot at an angle, and heard as itself.
-            const double outside[3] = {(pos.x + 0.5) + world::kStepX[facing] * 0.5000099999997474,
-                                       (pos.y + 0.5) + world::kStepY[facing] * 0.5000099999997474,
-                                       (pos.z + 0.5) + world::kStepZ[facing] * 0.5000099999997474};
-            make_rocket(outside, std::move(one), kNone, true, towards, shot->power, shot->uncertainty);
-            take_one();
-            level_event(kEventRocket, pos, 0);
-            level_event(kEventSmoke, pos, static_cast<i32>(facing));
-            return changed();
-        }
-        const bool arrow = shot->what == gen::dispenser::kShootArrow;
-        const u32 type = shot_type(shot->what, item);
-        const u32 made = shoot_towards(type, at, towards, std::move(one), shot->power, shot->uncertainty);
-        if (arrow)
-            make_arrow(type, made, {}, kPickupAllowed, false);
-        else
-            spawned_of(made, chests_[id].items[slot]);  // applyOnProjectileSpawned(level, stack)
+        // (...and a wind charge a whole block out: "getDispensePosition(source, 1.0, Vec3.ZERO)".)
+        const bool rocket = shot->what == gen::dispenser::kShootRocket, wind = shot->what == gen::dispenser::kShootWindCharge;
+        const double off = wind ? 1.0 : 0.5000099999997474;
+        const double outside[3] = {(pos.x + 0.5) + world::kStepX[facing] * off, (pos.y + 0.5) + world::kStepY[facing] * off,
+                                   (pos.z + 0.5) + world::kStepZ[facing] * off};
+        shoot_stack(rocket || wind ? outside : at, towards, chests_[id].items[slot].with_count(1), kPickupAllowed);
         take_one();
-        level_event(kEventLaunch, pos, 0);
+        level_event(rocket ? kEventRocket : wind ? kEventWindCharge : kEventLaunch, pos, 0);
         level_event(kEventSmoke, pos, static_cast<i32>(facing));
     } else if (item::is_shulker_box(item)) {
         // ShulkerBoxDispenseBehavior, an OptionalDispenseItemBehavior: the box is placed before it, or it clicks.
@@ -198,6 +213,7 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
             dispenser_spawn_item(pos, facing, chests_[id].items[slot].with_count(1));
             take_one();
         } else {
+            game_event(events::kFluidPickup, front);
             dispenser_remainder(id, static_cast<u32>(slot), pos, facing, ItemStack(filled, 1));
         }
         dispensed(true);
@@ -205,6 +221,7 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         ItemStack filled;
         const bool fills = dispense_bottle(front, filled);
         if (fills) {
+            game_event(events::kFluidPickup, pos);  // (takeLiquid: at the dispenser, not at what it takes)
             dispenser_remainder(id, static_cast<u32>(slot), pos, facing, std::move(filled));
         } else {  // "return super.execute(source, dispensed)", with its success as it was set: false
             dispenser_spawn_item(pos, facing, chests_[id].items[slot].with_count(1));
@@ -229,16 +246,22 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         const BlockState target = state_for_client(front);
         if (fire_can_be_placed_at(front, facing)) {  // ("canBePlacedAt(level, targetPos, facing)": up and down too)
             set_block(front, fire_state(front));
+            game_event(events::kBlockPlace, front);
         } else if (const u32 kind = world::block_info_of(target).kind;
                    kind == block_kind::kCandle || kind == block_kind::kCandleCake) {
-            light_candle(target, front);          // (CandleBlock.canLight is its own to ask)
+            if (light_candle(target, front)) game_event(events::kBlockChange, front);  // (CandleBlock.canLight is its own to ask)
         } else if (campfire_can_light(target)) {  // CampfireBlock.canLight: "setBlockAndUpdate(.., LIT, true)"
             set_block(front, static_cast<BlockState>(target - props::campfire::kLitStride));
+            game_event(events::kBlockChange, front);
         } else if (kind == block_kind::kTnt) {
             prime_tnt(front, 80, true);
             remove_block(front);
         }
         wear_stack(chests_[id].items[slot], 1);
+        dispensed(true);
+    } else if (item == it::kArmorStand) {
+        const ItemStack held = chests_[id].items[slot];
+        if (dispense_armor_stand(front, facing, held)) take_one();
         dispensed(true);
     } else if (item == it::kCarvedPumpkin || item == it::kWitherSkeletonSkull) {
         // Two OptionalDispenseItemBehaviors: the head of a golem or of a wither that lacks nothing else

@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/types.hpp"
 #include "nbt/nbt.hpp"
@@ -117,5 +118,9 @@ void put_block_state(nbt::Writer& w, std::string_view name, world::BlockState st
 void put_uuid(nbt::Writer& w, std::string_view name, Uuid id);
 bool block_state_of(nbt::Tag state, world::BlockState& out);  // false: no block of that name
 bool uuid_of(nbt::Tag tag, Uuid& out);                        // false: no four ints
+// UUIDUtil.CODEC_SET and CODEC_LINKED_SET where a field is lenientOptionalFieldOf: a list of UUIDs, each kept once. False - and
+// none - as soon as the codec complains: of one that is not four ints exactly, of what is no list.
+bool read_uuids(nbt::Tag t, std::vector<Uuid>& out);
+void put_uuids(nbt::Writer& w, std::string_view name, const std::vector<Uuid>& uuids);
 
 }  // namespace server

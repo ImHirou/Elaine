@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/carver.hpp"
 
+#include <immintrin.h>
+
+#include <algorithm>
 #include <bit>
 #include <cstring>
+#include <limits>
 
 #include "phys/mth.hpp"
 #include "world/block.hpp"
@@ -53,211 +57,341 @@ float turn(Random& r) {
     return (a - b) * c;
 }
 
-// The chunk that is being carved.
-struct Target {
-    i32 chunk_x, chunk_z;
-    CarvingMask& mask;
+}  // namespace
+
+// Follows what begins in a chunk, and writes down where it digs.
+class CarverArea::Recorder {
+  public:
+    Recorder(CarverArea& area) : a_(area) {}
+
+    // WorldCarver.canReach, of the chunk of the square that is the nearest: whether a tunnel with so many steps left can still
+    // come to any. (The nearest along x, and the nearest along z: what vanilla computes of a chunk grows with either.)
+    bool reaches_any(double x, double z, i32 step, i32 total, float thickness) const {
+        double least_x = std::numeric_limits<double>::infinity(), least_z = least_x;
+        for (i32 i = 0; i < a_.chunks_; ++i) {
+            const double xd = x - static_cast<double>((a_.chunk_x_ + i) * 16 + 8),
+                         zd = z - static_cast<double>((a_.chunk_z_ + i) * 16 + 8);
+            least_x = std::min(least_x, xd * xd);
+            least_z = std::min(least_z, zd * zd);
+        }
+        return reaches(least_x, least_z, step, total, thickness);
+    }
+
+    // A tunnel, from here on: what it digs, then those that go on from where it splits.
+    u32 begin(const Shape& shape, i32 total, float thickness) {
+        const u32 tunnel = static_cast<u32>(a_.tunnels_.size());
+        const u32 first = static_cast<u32>(a_.digs_.size());
+        a_.tunnels_.push_back({first, 0, 0, total, thickness, shape, kNowhere});
+        return tunnel;
+    }
+    void dig(u32 tunnel, double x, double y, double z, double horizontal_radius, double vertical_radius, i32 step) {
+        a_.digs_.push_back({x, y, z, horizontal_radius, vertical_radius, step});
+        Tunnel& t = a_.tunnels_[tunnel];
+        ++t.count;
+        // (As carveEllipsoid has it: the columns it goes through.)
+        t.reach.min_x = std::min(t.reach.min_x, floor_int(x - horizontal_radius) - 1);
+        t.reach.max_x = std::max(t.reach.max_x, floor_int(x + horizontal_radius));
+        t.reach.min_z = std::min(t.reach.min_z, floor_int(z - horizontal_radius) - 1);
+        t.reach.max_z = std::max(t.reach.max_z, floor_int(z + horizontal_radius));
+    }
+    // ...till here. What comes nowhere near the square is forgotten.
+    void end(u32 tunnel) {
+        for (u32 i = tunnel + 1; i < a_.tunnels_.size(); i = a_.tunnels_[i].next)
+            a_.tunnels_[tunnel].reach.take_in(a_.tunnels_[i].reach);
+        const i32 x0 = a_.chunk_x_ * 16, z0 = a_.chunk_z_ * 16, size = a_.chunks_ * 16;
+        if (a_.tunnels_[tunnel].reach.meets(x0, z0, size)) {
+            a_.tunnels_[tunnel].next = static_cast<u32>(a_.tunnels_.size());
+        } else {
+            a_.digs_.resize(a_.tunnels_[tunnel].first);
+            a_.tunnels_.resize(tunnel);
+        }
+    }
+
+    // CaveWorldCarver.createTunnel
+    void cave_tunnel(i64 seed, double x, double y, double z, double horizontal_multiplier, double vertical_multiplier,
+                     float thickness, float horizontal_rotation, float vertical_rotation, i32 step, i32 dist, double y_scale,
+                     const Shape& shape) {
+        const u32 tunnel = begin(shape, dist, thickness);
+        LegacyRandom r(seed);  // (RandomSource.createThreadLocalInstance: the same numbers)
+        const i32 split = r.next_int(dist / 2) + dist / 4;
+        const bool steep = r.next_int(6) == 0;
+        float y_rota = 0.0f, x_rota = 0.0f;
+        for (i32 current = step; current < dist; ++current) {
+            const double horizontal_radius =
+                1.5 + static_cast<double>(
+                          mth_sin(static_cast<double>(3.1415927f * static_cast<float>(current) / static_cast<float>(dist))) *
+                          thickness);
+            const double vertical_radius = horizontal_radius * y_scale;
+            const float cos_x = mth_cos(static_cast<double>(vertical_rotation));
+            x += static_cast<double>(mth_cos(static_cast<double>(horizontal_rotation)) * cos_x);
+            y += static_cast<double>(mth_sin(static_cast<double>(vertical_rotation)));
+            z += static_cast<double>(mth_sin(static_cast<double>(horizontal_rotation)) * cos_x);
+            vertical_rotation *= steep ? 0.92f : 0.7f;
+            vertical_rotation += x_rota * 0.1f;
+            horizontal_rotation += y_rota * 0.1f;
+            x_rota *= 0.9f;
+            y_rota *= 0.75f;
+            x_rota += turn(r) * 2.0f;
+            y_rota += turn(r) * 4.0f;
+            if (current == split && thickness > 1.0f) {
+                // Two tunnels go on from here, to the left and to the right.
+                const i64 left = r.next_long();
+                const float left_thickness = r.next_float() * 0.5f + 0.5f;
+                cave_tunnel(left, x, y, z, horizontal_multiplier, vertical_multiplier, left_thickness,
+                            horizontal_rotation - 1.5707964f, vertical_rotation / 3.0f, current, dist, 1.0, shape);
+                const i64 right = r.next_long();
+                const float right_thickness = r.next_float() * 0.5f + 0.5f;
+                cave_tunnel(right, x, y, z, horizontal_multiplier, vertical_multiplier, right_thickness,
+                            horizontal_rotation + 1.5707964f, vertical_rotation / 3.0f, current, dist, 1.0, shape);
+                break;
+            }
+            if (r.next_int(4) == 0) continue;
+            if (!reaches_any(x, z, current, dist, thickness)) break;
+            dig(tunnel, x, y, z, horizontal_radius * horizontal_multiplier, vertical_radius * vertical_multiplier, current);
+        }
+        end(tunnel);
+    }
+
+    // CaveWorldCarver.carve
+    template <class Random>
+    void carve_cave(const wg::Carver& c, Random& r, i32 source_x, i32 source_z) {
+        constexpr i32 kMaxDistance = (4 * 2 - 1) << 4;  // (getRange() * 2 - 1 chunks)
+        const i32 count =
+            c.count_min + r.next_int(r.next_int(r.next_int(c.count_max - c.count_min + 1) + 1) + 1);  // VeryBiasedToBottomInt
+        for (i32 cave = 0; cave < count; ++cave) {
+            const double x = static_cast<double>(source_x * 16 + r.next_int(16));
+            const double y = static_cast<double>(sample_y(c, r));
+            const double z = static_cast<double>(source_z * 16 + r.next_int(16));
+            const double horizontal_multiplier = static_cast<double>(sample(c.horizontal_radius_multiplier, r));
+            const double vertical_multiplier = static_cast<double>(sample(c.vertical_radius_multiplier, r));
+            const double start_vertical_multiplier = static_cast<double>(sample(c.start_vertical_radius_multiplier, r));
+            const Shape shape{static_cast<double>(sample(c.floor_level, r)), kNoWidths};
+            i32 tunnels = 1;
+            if (r.next_int(4) == 0) {
+                // createRoom
+                const double y_scale = static_cast<double>(sample(c.room_vertical_radius_multiplier, r));
+                const float thickness = 1.0f + r.next_float() * 6.0f;
+                const double horizontal_radius = 1.5 + static_cast<double>(mth_sin(1.5707963705062866) * thickness);
+                // (Dug wherever it is: a tunnel of one step, with as many to go as reach anything.)
+                const u32 room = begin(shape, 1 << 24, thickness);
+                dig(room, x + 1.0, y, z, horizontal_radius, horizontal_radius * y_scale, 0);
+                end(room);
+                tunnels += r.next_int(4);
+            }
+            for (i32 i = 0; i < tunnels; ++i) {
+                const float horizontal_rotation = r.next_float() * 6.2831855f;
+                const float vertical_rotation = (r.next_float() - 0.5f) / 4.0f;
+                float thickness = sample(c.thickness, r);
+                if (c.weird_thickness_bias && r.next_int(10) == 0) {
+                    const float a = r.next_float();
+                    const float b = r.next_float();
+                    thickness *= a * b * 3.0f + 1.0f;
+                }
+                const i32 distance = kMaxDistance - r.next_int(kMaxDistance / 4);
+                const i64 seed = r.next_long();
+                cave_tunnel(seed, x, y, z, horizontal_multiplier, vertical_multiplier, thickness, horizontal_rotation,
+                            vertical_rotation, 0, distance, start_vertical_multiplier, shape);
+            }
+        }
+    }
+
+    // CanyonWorldCarver.doCarve
+    void canyon(const wg::Carver& c, i64 seed, double x, double y, double z, float thickness, float horizontal_rotation,
+                float vertical_rotation, i32 step, i32 distance, double y_scale) {
+        LegacyRandom r(seed);
+        // initWidthFactors: how wide the canyon is at each height - the same for a few blocks, then another.
+        // (One a block of the world's noise: "new float[context.getGenDepth()]". The mask begins a block above its bottom.)
+        const i32 depth = a_.max_y_ + 7 - a_.min_y_ + 2;
+        const u32 widths = static_cast<u32>(a_.widths_.size());
+        float factor = 1.0f;
+        for (i32 i = 0; i < depth; ++i) {
+            if (i == 0 || r.next_int(c.width_smoothness) == 0) {
+                const float a = r.next_float();
+                const float b = r.next_float();
+                factor = 1.0f + a * b;
+            }
+            a_.widths_.push_back(static_cast<double>(factor * factor));
+        }
+        const u32 tunnel = begin({0.0, widths}, distance, thickness);
+        float y_rota = 0.0f, x_rota = 0.0f;
+        for (i32 current = step; current < distance; ++current) {
+            double horizontal_radius =
+                1.5 + static_cast<double>(
+                          mth_sin(static_cast<double>(static_cast<float>(current) * 3.1415927f / static_cast<float>(distance))) *
+                          thickness);
+            double vertical_radius = horizontal_radius * y_scale;
+            horizontal_radius = horizontal_radius * static_cast<double>(sample(c.horizontal_radius_factor, r));
+            {
+                // updateVerticalRadius
+                const float multiplier =
+                    1.0f - std::fabs(0.5f - static_cast<float>(current) / static_cast<float>(distance)) * 2.0f;
+                const float by = c.vertical_radius_default_factor + c.vertical_radius_center_factor * multiplier;
+                const float chance = r.next_float() * (1.0f - 0.75f) + 0.75f;  // Mth.randomBetween(random, 0.75f, 1.0f)
+                vertical_radius = static_cast<double>(by) * vertical_radius * static_cast<double>(chance);
+            }
+            const float xc = mth_cos(static_cast<double>(vertical_rotation));
+            const float xs = mth_sin(static_cast<double>(vertical_rotation));
+            x += static_cast<double>(mth_cos(static_cast<double>(horizontal_rotation)) * xc);
+            y += static_cast<double>(xs);
+            z += static_cast<double>(mth_sin(static_cast<double>(horizontal_rotation)) * xc);
+            vertical_rotation *= 0.7f;
+            vertical_rotation += x_rota * 0.05f;
+            horizontal_rotation += y_rota * 0.05f;
+            x_rota *= 0.8f;
+            y_rota *= 0.5f;
+            x_rota += turn(r) * 2.0f;
+            y_rota += turn(r) * 4.0f;
+            if (r.next_int(4) == 0) continue;
+            if (!reaches_any(x, z, current, distance, thickness)) break;
+            dig(tunnel, x, y, z, horizontal_radius, vertical_radius, current);
+        }
+        end(tunnel);
+        if (a_.tunnels_.size() == tunnel) a_.widths_.resize(widths);
+    }
+
+    // CanyonWorldCarver.carve
+    template <class Random>
+    void carve_canyon(const wg::Carver& c, Random& r, i32 source_x, i32 source_z) {
+        constexpr i32 kMaxDistance = (4 * 2 - 1) * 16;
+        const double x = static_cast<double>(source_x * 16 + r.next_int(16));
+        const i32 y = sample_y(c, r);
+        const double z = static_cast<double>(source_z * 16 + r.next_int(16));
+        const float horizontal_rotation = r.next_float() * 6.2831855f;
+        const float vertical_rotation = sample(c.vertical_rotation, r);
+        const double y_scale = static_cast<double>(sample(c.y_scale, r));
+        const float thickness = sample(c.thickness, r);
+        const i32 distance = static_cast<i32>(static_cast<float>(kMaxDistance) * sample(c.distance_factor, r));
+        const i64 seed = r.next_long();
+        canyon(c, seed, x, static_cast<double>(y), z, thickness, horizontal_rotation, vertical_rotation, 0, distance, y_scale);
+    }
+
+  private:
+    CarverArea& a_;
 };
 
-// WorldCarver.canReach: whether a tunnel with so many steps left can still come to the chunk.
-bool can_reach(const Target& t, double x, double z, i32 step, i32 total, float thickness) {
-    const double xd = x - static_cast<double>(t.chunk_x * 16 + 8), zd = z - static_cast<double>(t.chunk_z * 16 + 8);
-    const double remaining = static_cast<double>(total - step);
-    const double rr = static_cast<double>(thickness + 2.0f + 16.0f);
-    return xd * xd + zd * zd - remaining * remaining <= rr * rr;
+void CarverArea::begin(const NoiseWorld& world, i32 chunk_x, i32 chunk_z, i32 chunks) {
+    chunk_x_ = chunk_x;
+    chunk_z_ = chunk_z;
+    chunks_ = chunks;
+    // (As CarvingMask::begin has them.)
+    min_y_ = world.min_y() + 1;
+    max_y_ = world.min_y() + world.height() - 1 - 7;
+    digs_.clear();
+    tunnels_.clear();
+    widths_.clear();
+    Recorder record(*this);
+    const wg::Preset& preset = world.preset();
+    const i64 seed = world.seed();
+    WorldgenRandom<LegacyRandom> random{LegacyRandom(0)};
+    for (i32 source_x = chunk_x - kReach; source_x < chunk_x + chunks + kReach; ++source_x)
+        for (i32 source_z = chunk_z - kReach; source_z < chunk_z + chunks + kReach; ++source_z) {
+            const u32 from = static_cast<u32>(tunnels_.size());
+            // (The carvers of the biome at the source chunk: every biome of a preset has the same.)
+            for (u32 index = 0; index < preset.carvers; ++index) {
+                const wg::Carver& c = wg::kCarvers[preset.first_carver + index];
+                random.set_large_feature_seed(static_cast<i64>(static_cast<u64>(seed) + index), source_x, source_z);
+                if (!(random.next_float() <= c.probability)) continue;  // isStartChunk
+                if (c.canyon)
+                    record.carve_canyon(c, random, source_x, source_z);
+                else
+                    record.carve_cave(c, random, source_x, source_z);
+            }
+            // A chunk asks the chunks within eight of it: not all of the square's ask this one.
+            for (u32 i = from; i < tunnels_.size(); ++i) tunnels_[i].source_x = source_x, tunnels_[i].source_z = source_z;
+        }
 }
 
-// WorldCarver.carveEllipsoid: the blocks of the chunk inside an ellipsoid, but for those `skip`
-// says no to (the floor of a cave, the walls of a canyon).
-template <class Skip>
-void carve_ellipsoid(const Target& t, double x, double y, double z, double horizontal_radius, double vertical_radius,
-                     Skip&& skip) {
-    const double center_x = static_cast<double>(t.chunk_x * 16 + 8), center_z = static_cast<double>(t.chunk_z * 16 + 8);
-    const double max_delta = 16.0 + horizontal_radius * 2.0;
-    if (std::fabs(x - center_x) > max_delta) return;
-    if (!(std::fabs(z - center_z) <= max_delta)) return;
-    const i32 chunk_min_x = t.chunk_x * 16, chunk_min_z = t.chunk_z * 16;
+namespace {
+
+// WorldCarver.carveEllipsoid: the blocks of the chunk inside an ellipsoid, but for those `skip` says no to - the floor of a
+// cave, the walls of a canyon. A column of them at a time: `inside(xd * xd, zd * zd, at)` is asked about four heights at once.
+template <class Inside>
+ALWAYS_INLINE void carve_columns(CarvingMask& mask, i32 chunk_min_x, i32 chunk_min_z, double x, double z,
+                                 double horizontal_radius, i32 min_y, i32 max_y, Inside&& inside) {
     const i32 min_x = std::max(floor_int(x - horizontal_radius) - chunk_min_x - 1, 0);
     const i32 max_x = std::min(floor_int(x + horizontal_radius) - chunk_min_x, 15);
-    const i32 min_y = std::max(floor_int(y - vertical_radius) - 1, t.mask.min_y);
-    const i32 max_y = std::min(floor_int(y + vertical_radius) + 1, t.mask.max_y);
     const i32 min_z = std::max(floor_int(z - horizontal_radius) - chunk_min_z - 1, 0);
     const i32 max_z = std::min(floor_int(z + horizontal_radius) - chunk_min_z, 15);
+    const i32 count = max_y - min_y;  // the heights min_y + 1 .. max_y
+    if (count <= 0) return;
     for (i32 xi = min_x; xi <= max_x; ++xi) {
         const double xd = (static_cast<double>(chunk_min_x + xi) + 0.5 - x) / horizontal_radius;
         for (i32 zi = min_z; zi <= max_z; ++zi) {
             const double zd = (static_cast<double>(chunk_min_z + zi) + 0.5 - z) / horizontal_radius;
             if (xd * xd + zd * zd >= 1.0) continue;
-            for (i32 world_y = max_y; world_y > min_y; --world_y) {
-                const double yd = (static_cast<double>(world_y) - 0.5 - y) / vertical_radius;
-                if (!skip(xd, yd, zd, world_y)) t.mask.carve(xi, world_y, zi);
+            for (i32 begin = 0; begin < count; begin += 64) {
+                const i32 end = std::min(begin + 64, count);
+                u64 bits = 0;
+                for (i32 i = begin; i < end; i += 4) bits |= static_cast<u64>(inside(xd * xd, zd * zd, i)) << (i - begin);
+                if (end - begin < 64) bits &= (u64{1} << (end - begin)) - 1;
+                if (bits) mask.carve_run(xi, min_y + 1 + begin, zi, bits);
             }
         }
     }
 }
 
-// CaveWorldCarver.shouldSkip: under the cave's floor, or outside the ellipsoid.
-struct CaveSkip {
-    double floor_level;
-    bool operator()(double xd, double yd, double zd, i32) const {
-        if (yd <= floor_level) return true;
-        return xd * xd + yd * yd + zd * zd >= 1.0;
-    }
-};
+}  // namespace
 
-// CaveWorldCarver.createTunnel
-void cave_tunnel(const Target& t, i64 seed, double x, double y, double z, double horizontal_multiplier,
-                 double vertical_multiplier, float thickness, float horizontal_rotation, float vertical_rotation, i32 step,
-                 i32 dist, double y_scale, const CaveSkip& skip) {
-    LegacyRandom r(seed);  // (RandomSource.createThreadLocalInstance: the same numbers)
-    const i32 split = r.next_int(dist / 2) + dist / 4;
-    const bool steep = r.next_int(6) == 0;
-    float y_rota = 0.0f, x_rota = 0.0f;
-    for (i32 current = step; current < dist; ++current) {
-        const double horizontal_radius =
-            1.5 +
-            static_cast<double>(
-                mth_sin(static_cast<double>(3.1415927f * static_cast<float>(current) / static_cast<float>(dist))) * thickness);
-        const double vertical_radius = horizontal_radius * y_scale;
-        const float cos_x = mth_cos(static_cast<double>(vertical_rotation));
-        x += static_cast<double>(mth_cos(static_cast<double>(horizontal_rotation)) * cos_x);
-        y += static_cast<double>(mth_sin(static_cast<double>(vertical_rotation)));
-        z += static_cast<double>(mth_sin(static_cast<double>(horizontal_rotation)) * cos_x);
-        vertical_rotation *= steep ? 0.92f : 0.7f;
-        vertical_rotation += x_rota * 0.1f;
-        horizontal_rotation += y_rota * 0.1f;
-        x_rota *= 0.9f;
-        y_rota *= 0.75f;
-        x_rota += turn(r) * 2.0f;
-        y_rota += turn(r) * 4.0f;
-        if (current == split && thickness > 1.0f) {
-            // Two tunnels go on from here, to the left and to the right.
-            const i64 left = r.next_long();
-            const float left_thickness = r.next_float() * 0.5f + 0.5f;
-            cave_tunnel(t, left, x, y, z, horizontal_multiplier, vertical_multiplier, left_thickness,
-                        horizontal_rotation - 1.5707964f, vertical_rotation / 3.0f, current, dist, 1.0, skip);
-            const i64 right = r.next_long();
-            const float right_thickness = r.next_float() * 0.5f + 0.5f;
-            cave_tunnel(t, right, x, y, z, horizontal_multiplier, vertical_multiplier, right_thickness,
-                        horizontal_rotation + 1.5707964f, vertical_rotation / 3.0f, current, dist, 1.0, skip);
-            return;
+void CarverArea::mark(i32 chunk_x, i32 chunk_z, CarvingMask& mask) const {
+    const i32 min_x = chunk_x * 16, min_z = chunk_z * 16;
+    const double center_x = static_cast<double>(min_x + 8), center_z = static_cast<double>(min_z + 8);
+    constexpr i32 kMost = (settings::kMaxLevelHeight + 3) & ~3;
+    alignas(32) double squares[kMost], floors[kMost];
+    for (u32 i = 0; i < tunnels_.size();) {
+        const Tunnel& t = tunnels_[i];
+        if (!t.reach.meets(min_x, min_z, 16) || std::abs(t.source_x - chunk_x) > kReach ||
+            std::abs(t.source_z - chunk_z) > kReach) {
+            i = t.next;
+            continue;
         }
-        if (r.next_int(4) == 0) continue;
-        if (!can_reach(t, x, z, current, dist, thickness)) return;
-        carve_ellipsoid(t, x, y, z, horizontal_radius * horizontal_multiplier, vertical_radius * vertical_multiplier, skip);
-    }
-}
-
-// CaveWorldCarver.carve
-template <class Random>
-void carve_cave(const wg::Carver& c, Random& r, const Target& t, i32 source_x, i32 source_z) {
-    constexpr i32 kMaxDistance = (4 * 2 - 1) << 4;  // (getRange() * 2 - 1 chunks)
-    const i32 count =
-        c.count_min + r.next_int(r.next_int(r.next_int(c.count_max - c.count_min + 1) + 1) + 1);  // VeryBiasedToBottomInt
-    for (i32 cave = 0; cave < count; ++cave) {
-        const double x = static_cast<double>(source_x * 16 + r.next_int(16));
-        const double y = static_cast<double>(sample_y(c, r));
-        const double z = static_cast<double>(source_z * 16 + r.next_int(16));
-        const double horizontal_multiplier = static_cast<double>(sample(c.horizontal_radius_multiplier, r));
-        const double vertical_multiplier = static_cast<double>(sample(c.vertical_radius_multiplier, r));
-        const double start_vertical_multiplier = static_cast<double>(sample(c.start_vertical_radius_multiplier, r));
-        const CaveSkip skip{static_cast<double>(sample(c.floor_level, r))};
-        i32 tunnels = 1;
-        if (r.next_int(4) == 0) {
-            // createRoom
-            const double y_scale = static_cast<double>(sample(c.room_vertical_radius_multiplier, r));
-            const float thickness = 1.0f + r.next_float() * 6.0f;
-            const double horizontal_radius = 1.5 + static_cast<double>(mth_sin(1.5707963705062866) * thickness);
-            carve_ellipsoid(t, x + 1.0, y, z, horizontal_radius, horizontal_radius * y_scale, skip);
-            tunnels += r.next_int(4);
-        }
-        for (i32 i = 0; i < tunnels; ++i) {
-            const float horizontal_rotation = r.next_float() * 6.2831855f;
-            const float vertical_rotation = (r.next_float() - 0.5f) / 4.0f;
-            float thickness = sample(c.thickness, r);
-            if (c.weird_thickness_bias && r.next_int(10) == 0) {
-                const float a = r.next_float();
-                const float b = r.next_float();
-                thickness *= a * b * 3.0f + 1.0f;
+        bool reaches_it = true;
+        for (u32 d = t.first; d < t.first + t.count; ++d) {
+            const Dig& g = digs_[d];
+            const double xd = g.x - center_x, zd = g.z - center_z;
+            if (!reaches(xd * xd, zd * zd, g.step, t.total, t.thickness)) {
+                reaches_it = false;
+                break;
             }
-            const i32 distance = kMaxDistance - r.next_int(kMaxDistance / 4);
-            const i64 seed = r.next_long();
-            cave_tunnel(t, seed, x, y, z, horizontal_multiplier, vertical_multiplier, thickness, horizontal_rotation,
-                        vertical_rotation, 0, distance, start_vertical_multiplier, skip);
+            const double max_delta = 16.0 + g.horizontal_radius * 2.0;
+            if (std::fabs(xd) > max_delta || !(std::fabs(zd) <= max_delta)) continue;
+            if (floor_int(g.x + g.horizontal_radius) < min_x || floor_int(g.x - g.horizontal_radius) - 1 > min_x + 15 ||
+                floor_int(g.z + g.horizontal_radius) < min_z || floor_int(g.z - g.horizontal_radius) - 1 > min_z + 15)
+                continue;
+            const i32 min_y = std::max(floor_int(g.y - g.vertical_radius) - 1, mask.min_y);
+            const i32 max_y = std::min(floor_int(g.y + g.vertical_radius) + 1, mask.max_y);
+            const __m256d one = _mm256_set1_pd(1.0);
+            if (t.shape.widths == kNoWidths) {
+                // CaveWorldCarver.shouldSkip: under the cave's floor, or outside the ellipsoid.
+                for (i32 k = 0; k < max_y - min_y; ++k) {
+                    const double yd = (static_cast<double>(min_y + 1 + k) - 0.5 - g.y) / g.vertical_radius;
+                    // (Under the floor: as far outside as can be.)
+                    squares[k] = yd <= t.shape.floor_level ? 4.0 : yd * yd;
+                }
+                carve_columns(mask, min_x, min_z, g.x, g.z, g.horizontal_radius, min_y, max_y, [&](double xx, double zz, i32 at) {
+                    const __m256d sum =
+                        _mm256_add_pd(_mm256_add_pd(_mm256_set1_pd(xx), _mm256_load_pd(squares + at)), _mm256_set1_pd(zz));
+                    return static_cast<u32>(_mm256_movemask_pd(_mm256_cmp_pd(sum, one, _CMP_NGE_UQ)));
+                });
+            } else {
+                // CanyonWorldCarver.shouldSkip
+                const double* const widths = &widths_[t.shape.widths] + (min_y + 1 - (mask.min_y - 1) - 1);
+                for (i32 k = 0; k < max_y - min_y; ++k) {
+                    const double yd = (static_cast<double>(min_y + 1 + k) - 0.5 - g.y) / g.vertical_radius;
+                    squares[k] = yd * yd / 6.0;
+                    floors[k] = widths[k];
+                }
+                carve_columns(mask, min_x, min_z, g.x, g.z, g.horizontal_radius, min_y, max_y, [&](double xx, double zz, i32 at) {
+                    const __m256d sum = _mm256_add_pd(_mm256_mul_pd(_mm256_set1_pd(xx + zz), _mm256_load_pd(floors + at)),
+                                                      _mm256_load_pd(squares + at));
+                    return static_cast<u32>(_mm256_movemask_pd(_mm256_cmp_pd(sum, one, _CMP_NGE_UQ)));
+                });
+            }
         }
+        i = reaches_it ? i + 1 : t.next;
     }
 }
 
-// CanyonWorldCarver.doCarve
-void canyon(const wg::Carver& c, const Target& t, i64 seed, double x, double y, double z, float thickness,
-            float horizontal_rotation, float vertical_rotation, i32 step, i32 distance, double y_scale) {
-    LegacyRandom r(seed);
-    // initWidthFactors: how wide the canyon is at each height - the same for a few blocks, then another.
-    // (One a block of the world's noise: "new float[context.getGenDepth()]". The mask begins a block above its bottom.)
-    const i32 depth = t.mask.max_y + 7 - t.mask.min_y + 2;
-    float width[settings::kMaxLevelHeight];
-    float factor = 1.0f;
-    for (i32 i = 0; i < depth; ++i) {
-        if (i == 0 || r.next_int(c.width_smoothness) == 0) {
-            const float a = r.next_float();
-            const float b = r.next_float();
-            factor = 1.0f + a * b;
-        }
-        width[i] = factor * factor;
-    }
-    // CanyonWorldCarver.shouldSkip
-    const i32 min_gen_y = t.mask.min_y - 1;
-    const auto skip = [&width, min_gen_y](double xd, double yd, double zd, i32 world_y) {
-        return (xd * xd + zd * zd) * static_cast<double>(width[world_y - min_gen_y - 1]) + yd * yd / 6.0 >= 1.0;
-    };
-    float y_rota = 0.0f, x_rota = 0.0f;
-    for (i32 current = step; current < distance; ++current) {
-        double horizontal_radius =
-            1.5 + static_cast<double>(
-                      mth_sin(static_cast<double>(static_cast<float>(current) * 3.1415927f / static_cast<float>(distance))) *
-                      thickness);
-        double vertical_radius = horizontal_radius * y_scale;
-        horizontal_radius = horizontal_radius * static_cast<double>(sample(c.horizontal_radius_factor, r));
-        {
-            // updateVerticalRadius
-            const float multiplier = 1.0f - std::fabs(0.5f - static_cast<float>(current) / static_cast<float>(distance)) * 2.0f;
-            const float by = c.vertical_radius_default_factor + c.vertical_radius_center_factor * multiplier;
-            const float chance = r.next_float() * (1.0f - 0.75f) + 0.75f;  // Mth.randomBetween(random, 0.75f, 1.0f)
-            vertical_radius = static_cast<double>(by) * vertical_radius * static_cast<double>(chance);
-        }
-        const float xc = mth_cos(static_cast<double>(vertical_rotation));
-        const float xs = mth_sin(static_cast<double>(vertical_rotation));
-        x += static_cast<double>(mth_cos(static_cast<double>(horizontal_rotation)) * xc);
-        y += static_cast<double>(xs);
-        z += static_cast<double>(mth_sin(static_cast<double>(horizontal_rotation)) * xc);
-        vertical_rotation *= 0.7f;
-        vertical_rotation += x_rota * 0.05f;
-        horizontal_rotation += y_rota * 0.05f;
-        x_rota *= 0.8f;
-        y_rota *= 0.5f;
-        x_rota += turn(r) * 2.0f;
-        y_rota += turn(r) * 4.0f;
-        if (r.next_int(4) == 0) continue;
-        if (!can_reach(t, x, z, current, distance, thickness)) return;
-        carve_ellipsoid(t, x, y, z, horizontal_radius, vertical_radius, skip);
-    }
-}
-
-// CanyonWorldCarver.carve
-template <class Random>
-void carve_canyon(const wg::Carver& c, Random& r, const Target& t, i32 source_x, i32 source_z) {
-    constexpr i32 kMaxDistance = (4 * 2 - 1) * 16;
-    const double x = static_cast<double>(source_x * 16 + r.next_int(16));
-    const i32 y = sample_y(c, r);
-    const double z = static_cast<double>(source_z * 16 + r.next_int(16));
-    const float horizontal_rotation = r.next_float() * 6.2831855f;
-    const float vertical_rotation = sample(c.vertical_rotation, r);
-    const double y_scale = static_cast<double>(sample(c.y_scale, r));
-    const float thickness = sample(c.thickness, r);
-    const i32 distance = static_cast<i32>(static_cast<float>(kMaxDistance) * sample(c.distance_factor, r));
-    const i64 seed = r.next_long();
-    canyon(c, t, seed, x, static_cast<double>(y), z, thickness, horizontal_rotation, vertical_rotation, 0, distance, y_scale);
-}
+namespace {
 
 // The first bit at or after `from` that is set (or clear); `bits` when there is none.
 i32 next_bit(const CarvingMask& m, i32 from, bool set) {
@@ -289,26 +423,10 @@ bool CarvingMask::empty() const {
 }
 
 void mark_carved(const NoiseWorld& world, i32 chunk_x, i32 chunk_z, CarvingMask& mask) {
+    thread_local CarverArea area;
+    area.begin(world, chunk_x, chunk_z, 1);
     mask.begin(world);
-    const Target t{chunk_x, chunk_z, mask};
-    const wg::Preset& preset = world.preset();
-    const i64 seed = world.seed();
-    WorldgenRandom<LegacyRandom> random{LegacyRandom(0)};
-    for (i32 dx = -8; dx <= 8; ++dx) {
-        for (i32 dz = -8; dz <= 8; ++dz) {
-            const i32 source_x = chunk_x + dx, source_z = chunk_z + dz;
-            // (The carvers of the biome at the source chunk: every biome of a preset has the same.)
-            for (u32 index = 0; index < preset.carvers; ++index) {
-                const wg::Carver& c = wg::kCarvers[preset.first_carver + index];
-                random.set_large_feature_seed(static_cast<i64>(static_cast<u64>(seed) + index), source_x, source_z);
-                if (!(random.next_float() <= c.probability)) continue;  // isStartChunk
-                if (c.canyon)
-                    carve_canyon(c, random, t, source_x, source_z);
-                else
-                    carve_cave(c, random, t, source_x, source_z);
-            }
-        }
-    }
+    area.mark(chunk_x, chunk_z, mask);
 }
 
 void apply_carving_mask(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, const CarvingMask& mask,
@@ -324,16 +442,25 @@ void apply_carving_mask(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes
             const i32 bottom = std::max(start - base, 0) + mask.min_y;
             const i32 top = std::min(end - base, mask.column - 1) + mask.min_y;
             bool has_grass = false;
+            i32 air_from = 0, cell_floor = INT32_MAX;
             for (i32 y = top; y >= bottom; --y) {
+                if (y < cell_floor) {
+                    air_from = aquifer.air_from(min_x + x, y, min_z + z);
+                    cell_floor = Aquifer::cell_floor(y);
+                }
                 const u16 old = terrain.block(x, y, z);
                 if (wg::kHeightmaps[old] & wg::kUncarvable) continue;
                 const u32 block = world::block_of(old);
                 if (block == world::block_of(sf::kGrassBlock) || block == world::block_of(sf::kMycelium)) has_grass = true;
-                const u32 substance = aquifer.compute_substance(min_x + x, y, min_z + z, 0.0);
-                if (substance == Aquifer::kSolid) continue;
-                const u16 state = static_cast<u16>(substance);
+                u16 state = world::kAir;
+                if (y < air_from) {
+                    const u32 substance = aquifer.compute_substance(min_x + x, y, min_z + z, 0.0);
+                    if (substance == Aquifer::kSolid) continue;
+                    state = static_cast<u16>(substance);
+                }
                 terrain.set_block(x, y, z, state);
-                if (aquifer.should_schedule_fluid_update() && has_fluid(state)) terrain.mark_post_process(x, y, z);
+                if (state != world::kAir && aquifer.should_schedule_fluid_update() && has_fluid(state))
+                    terrain.mark_post_process(x, y, z);
                 if (!has_grass) continue;
                 // The dirt that was under the grass is the top of its column now.
                 if (world::block_of(terrain.block_or_air(x, y - 1, z)) != world::block_of(sf::kDirt)) continue;

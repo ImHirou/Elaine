@@ -12,8 +12,7 @@
 // drawing what it makes the next time. The draws are the game's random's, in vanilla's order (docs/conventions/
 // spawning.md: the same draws, not the same numbers).
 //
-// Not here: what a spawned mob wears (SpawnData.equipment is kept and written, not put on: an EquipmentTable is a
-// loot table's); what rides it (loadEntityRecursive's Passengers); the game event ENTITY_PLACE (nothing listens); the
+// Not here: what rides what it makes (loadEntityRecursive's Passengers); the
 // delay a client that comes later is shown, which is the one of the spawner's last update (vanilla writes the chunk's
 // packet as it is sent).
 #include <algorithm>
@@ -35,7 +34,6 @@ namespace server {
 using namespace proto;
 namespace sp = proto::gen::spawning;
 namespace entity_type = proto::gen::entity_type;
-using Data = SpawnerState::Data;
 
 namespace {
 
@@ -43,127 +41,6 @@ namespace {
 constexpr u32 kSpawnerSpawns = 2004;
 // Mob.spawnAnim: "level().broadcastEntityEvent(this, EntityEvent.POOF)" - the poof its clients show.
 constexpr u8 kPoof = 20;
-
-// InclusiveRange.INT (ExtraCodecs.intervalCodec): a number, a list of two, or {min_inclusive, max_inclusive} - and
-// then the least may be no more than the most. False: none of these.
-bool read_range(nbt::Tag t, i32& lo, i32& hi) {
-    if (t.numeric()) {
-        lo = hi = t.as_int();
-        return true;
-    }
-    if (t.collection()) {
-        if (t.size() != 2) return false;
-        i32 v[2];
-        u32 n = 0;
-        for (const nbt::Tag e : t.elements()) {
-            if (!e.numeric()) return false;
-            v[n++] = e.as_int();
-        }
-        lo = v[0], hi = v[1];
-    } else if (t.type == nbt::kCompound) {
-        const nbt::Tag a = t.get("min_inclusive"), b = t.get("max_inclusive");
-        if (!a.numeric() || !b.numeric()) return false;
-        lo = a.as_int(), hi = b.as_int();
-    } else {
-        return false;
-    }
-    return lo <= hi;
-}
-
-// ...and written: one number where both ends are the same, else the two as a list (NbtOps makes an int array of it).
-void write_range(nbt::Writer& w, std::string_view name, i32 lo, i32 hi) {
-    if (lo == hi) {
-        w.put_int(name, lo);
-    } else {
-        const i32 both[2] = {lo, hi};
-        w.put_int_array(name, both);
-    }
-}
-
-// SpawnData's constructor: the entity's "id" read as an identifier and put back as one - or taken out, where it
-// is no identifier - and EntityType.by: the type it names.
-void set_entity(Data& d, nbt::Tag entity) {
-    d.entity.clear();
-    d.type = ~0u;
-    std::string id;
-    bool has_id = false;
-    if (const nbt::Tag t = entity.get("id"); t.type == nbt::kString) {
-        Identifier parsed;
-        const std::string text = nbt::to_utf8(t.str());  // (what `parsed` looks into)
-        if (parse_identifier(text, parsed)) {
-            id.assign(parsed.ns);
-            id += ':';
-            id += parsed.path;
-            has_id = true;
-        }
-    }
-    base::ByteBuf out;
-    nbt::Writer w(out);
-    bool put = false;
-    for (const nbt::Tag e : entity.entries()) {
-        if (e.name() == "id") {
-            if (has_id && !put) w.put_string("id", id), put = true;  // (where it was: CompoundTag keeps its place)
-            continue;
-        }
-        w.put_raw(e.name(), e.type, e.bytes());
-    }
-    w.end_compound();
-    d.entity.assign(out.data, out.data + out.len);
-    if (has_id) {
-        const u32 type = world::find_entity_type(id);
-        if (type != world::kNoId) d.type = type;
-    }
-}
-
-// SpawnData.CODEC: "entity" (a compound, which it must have), "custom_spawn_rules" and "equipment" if they are
-// there. False: it does not read - a rule's light outside nought to fifteen does not.
-bool read_data(nbt::Tag t, Data& out) {
-    if (t.type != nbt::kCompound) return false;
-    const nbt::Tag entity = t.get("entity");
-    if (entity.type != nbt::kCompound) return false;
-    Data d;
-    if (const nbt::Tag rules = t.get("custom_spawn_rules")) {
-        if (rules.type != nbt::kCompound) return false;
-        d.custom = true;
-        // lightLimit: lenientOptionalFieldOf (what does not read is nought to fifteen), validated against 0..15
-        const auto limit = [&](std::string_view name, i32& lo, i32& hi) {
-            i32 a = 0, b = 15;
-            if (const nbt::Tag v = rules.get(name); v && read_range(v, a, b)) lo = a, hi = b;
-            return lo >= 0 && hi <= 15;
-        };
-        if (!limit("block_light_limit", d.block_min, d.block_max) || !limit("sky_light_limit", d.sky_min, d.sky_max))
-            return false;
-    }
-    if (const nbt::Tag equipment = t.get("equipment")) {
-        d.equipment.push_back(static_cast<u8>(equipment.type));
-        const std::span<const u8> b = equipment.bytes();
-        d.equipment.insert(d.equipment.end(), b.begin(), b.end());
-    }
-    set_entity(d, entity);
-    out = std::move(d);
-    return true;
-}
-
-void write_data(const Data& d, nbt::Writer& w) {
-    w.put_raw("entity", nbt::kCompound, d.entity);
-    if (d.custom) {
-        w.begin_compound("custom_spawn_rules");
-        if (d.block_min != 0 || d.block_max != 15) write_range(w, "block_light_limit", d.block_min, d.block_max);
-        if (d.sky_min != 0 || d.sky_max != 15) write_range(w, "sky_light_limit", d.sky_min, d.sky_max);
-        w.end_compound();
-    }
-    if (!d.equipment.empty())
-        w.put_raw("equipment", static_cast<nbt::Type>(d.equipment[0]), std::span<const u8>(d.equipment).subspan(1));
-}
-
-// The entity a spawn data makes, as a document over `bytes` (which it reads in place: kept as long as it is).
-bool parse_entity(const Data& d, base::ByteBuf& bytes, nbt::Doc& doc) {
-    bytes.clear();
-    *bytes.reserve(1) = nbt::kCompound;  // (the type, then the payload: a nameless tag)
-    ++bytes.len;
-    bytes.append(d.entity.data(), d.entity.size());
-    return doc.parse({bytes.data, bytes.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;
-}
 
 }  // namespace
 
@@ -214,23 +91,13 @@ void Game::read_spawner_tag(nbt::Tag tag, SpawnerState& s, BlockPos pos, bool in
 // BaseSpawner.load.
 void Game::load_spawner(nbt::Tag tag, SpawnerState& s) {
     s.delay = short_or(tag, "Delay", 20);
-    if (Data d; read_data(tag.get("SpawnData"), d)) {
+    if (SpawnData d; read_spawn_data(tag.get("SpawnData"), d)) {
         s.next = SpawnerState::kOwn;
         s.own = std::move(d);
     }
     // "SpawnPotentials", or else what it makes next - or nothing - as the one it may make (one object with it)
-    std::vector<SpawnerState::Potential> potentials;
-    bool listed = false;
-    if (const nbt::Tag list = tag.get("SpawnPotentials"); list.collection()) {
-        listed = true;
-        for (const nbt::Tag e : list.elements()) {  // (an entry that does not read is left out: a partial result)
-            SpawnerState::Potential p;
-            const nbt::Tag weight = e.type == nbt::kCompound ? e.get("weight") : nbt::Tag{};
-            if (!weight.numeric() || weight.as_int() < 0 || !read_data(e.get("data"), p.data)) continue;
-            p.weight = weight.as_int();
-            potentials.push_back(std::move(p));
-        }
-    }
+    std::vector<WeightedSpawn> potentials;
+    const bool listed = read_spawns(tag.get("SpawnPotentials"), potentials);
     if (listed) {
         if (s.next >= 0) {  // (what it makes next was one with an entry of the potentials that are replaced: its own now)
             s.own = s.potentials[static_cast<u32>(s.next)].data;
@@ -238,8 +105,8 @@ void Game::load_spawner(nbt::Tag tag, SpawnerState& s) {
         }
         s.potentials = std::move(potentials);
     } else {
-        SpawnerState::Potential p;
-        if (const Data* next = s.next_data()) p.data = *next;
+        WeightedSpawn p;
+        if (const SpawnData* next = s.next_data()) p.data = *next;
         s.potentials.clear();
         s.potentials.push_back(std::move(p));
         if (s.next != SpawnerState::kNoNext) s.next = 0;
@@ -261,21 +128,13 @@ void Game::write_spawner(const SpawnerState& s, nbt::Writer& w, bool update) con
     w.put_short("MaxNearbyEntities", static_cast<i16>(s.max_nearby));
     w.put_short("RequiredPlayerRange", static_cast<i16>(s.player_range));
     w.put_short("SpawnRange", static_cast<i16>(s.range));
-    if (const Data* next = s.next_data()) {
+    if (const SpawnData* next = s.next_data()) {
         w.begin_compound("SpawnData");
-        write_data(*next, w);
+        write_spawn_data(*next, w);
         w.end_compound();
     }
     if (update) return;
-    w.begin_list("SpawnPotentials", nbt::kCompound, static_cast<u32>(s.potentials.size()));
-    for (const SpawnerState::Potential& p : s.potentials) {
-        w.begin_compound();
-        w.begin_compound("data");
-        write_data(p.data, w);
-        w.end_compound();
-        w.put_int("weight", p.weight);
-        w.end_compound();
-    }
+    write_spawns(w, "SpawnPotentials", s.potentials);
 }
 
 // The tag of its record in a chunk's file: what it is now, and its components.
@@ -308,7 +167,7 @@ void Game::show_spawner(BlockPos pos) {
 
 // SpawnerBlockEntity's setNextSpawnData: `next` (an entry of the potentials, or kOwn: `own`) - and its clients see it. (A cart's
 // is BaseSpawner's own: nobody is told.)
-void Game::spawner_set_next(SpawnerState& s, BlockPos pos, i32 next, Data&& own) {
+void Game::spawner_set_next(SpawnerState& s, BlockPos pos, i32 next, SpawnData&& own) {
     s.next = next;
     if (next == SpawnerState::kOwn) s.own = std::move(own);
     if (s.cart != kNone) return;
@@ -316,27 +175,12 @@ void Game::spawner_set_next(SpawnerState& s, BlockPos pos, i32 next, Data&& own)
     world_.block_changed(pos.x, pos.y, pos.z);  // ("level.sendBlockUpdated(pos, state, state, 260)")
 }
 
-// WeightedList.getRandom: a draw of the whole weight, and the entry it lands in - none (and no draw) where there is
-// no weight.
-static i32 draw_potential(const SpawnerState& s, u32 drawn) {
-    for (u32 i = 0; i < s.potentials.size(); ++i) {
-        if (drawn < static_cast<u32>(s.potentials[i].weight)) return static_cast<i32>(i);
-        drawn -= static_cast<u32>(s.potentials[i].weight);
-    }
-    return SpawnerState::kNoNext;
-}
-static u32 total_weight(const SpawnerState& s) {
-    u32 total = 0;
-    for (const SpawnerState::Potential& p : s.potentials) total += static_cast<u32>(p.weight);
-    return total;
-}
-
 // BaseSpawner.getOrCreateNextSpawnData: what it makes next - drawn from what it may make, or nothing, the first time.
-Data& Game::spawner_next(SpawnerState& s, BlockPos pos) {
-    if (Data* next = s.next_data()) return *next;
-    const u32 total = total_weight(s);
-    const i32 drawn = total ? draw_potential(s, random_int(total)) : SpawnerState::kNoNext;
-    spawner_set_next(s, pos, drawn == SpawnerState::kNoNext ? SpawnerState::kOwn : drawn, Data{});
+SpawnData& Game::spawner_next(SpawnerState& s, BlockPos pos) {
+    if (SpawnData* next = s.next_data()) return *next;
+    const u32 total = total_weight(s.potentials);
+    const i32 drawn = total ? static_cast<i32>(at_weight(s.potentials, random_int(total))) : SpawnerState::kOwn;
+    spawner_set_next(s, pos, drawn, SpawnData{});
     return *s.next_data();
 }
 
@@ -347,10 +191,8 @@ void Game::spawner_delay(SpawnerState& s, BlockPos pos) {
     // the difference is none above nought stop a vanilla server - nextInt throws -: here it is the least.)
     const i32 span = s.max_delay <= s.min_delay ? 0 : java_sub(s.max_delay, s.min_delay);
     s.delay = span > 0 ? s.min_delay + static_cast<i32>(random_int(static_cast<u32>(span))) : s.min_delay;
-    if (const u32 total = total_weight(s)) {
-        const i32 drawn = draw_potential(s, random_int(total));
-        if (drawn != SpawnerState::kNoNext) spawner_set_next(s, pos, drawn);
-    }
+    if (const u32 total = total_weight(s.potentials))
+        spawner_set_next(s, pos, static_cast<i32>(at_weight(s.potentials, random_int(total))));
     // broadcastEvent: "level.blockEvent(pos, Blocks.SPAWNER, id, 0)" - and MinecartSpawner's, "level.broadcastEntityEvent(this$0,
     // (byte) id)".
     if (s.cart == kNone)
@@ -374,6 +216,53 @@ u32 Game::spawner_nearby(u32 type, BlockPos pos, i32 range) const {
     return n;
 }
 
+// CustomSpawnRules.isValidPosition
+bool Game::light_allows(const SpawnData& d, BlockPos at) const {
+    const i32 block = static_cast<i32>(world_.light().light(world::LightEngine::kBlock, at.x, at.y, at.z));
+    const i32 sky =
+        world_.has_skylight() ? static_cast<i32>(world_.light().light(world::LightEngine::kSky, at.x, at.y, at.z)) : 0;
+    const i32 effective = std::max(sky - sky_darken_, 0);  // LevelReader.getEffectiveSkyBrightness
+    return block >= d.block_min && block <= d.block_max && effective >= d.sky_min && effective <= d.sky_max;
+}
+
+// The end of a spawner's try, of either kind (BaseSpawner.serverTick, TrialSpawner.spawnMob): what `d` says - whose entity's tag
+// is `tag` - made at `at`, in the world by then, turned some way, finished as a new one where its tag is its id and nothing
+// more, and dressed. `rules`: Mob.checkSpawnRules is asked too. kCannot: there is no such entity here, or one with its UUID is
+// there already; kBlocked: the place will not have it.
+Game::Spawned Game::make_spawned(const SpawnData& d, nbt::Tag tag, const double at[3], SpawnReason why, bool rules, u32& slot) {
+    const u32 type = d.type;
+    // EntityType.loadEntityRecursive: what cannot be made of the tag is no entity. (Its EntityType.create would make none of a
+    // monster in peace, but none comes here: the rules of the place refused it - a spawner's own "!isFriendly() && difficulty ==
+    // PEACEFUL", SpawnPlacements.checkSpawnRules' - and a trial spawner does nothing in peace.)
+    EntityTag read;
+    std::string error;
+    if (!world::summonable(type) || !read_entity_tag(type, tag, read, error) || ents_.full()) {
+        LOG_DEBUG("a spawner near %.0f %.0f %.0f makes what this server cannot: %s", at[0], at[1], at[2], error.c_str());
+        return Spawned::kCannot;
+    }
+    const float yaw = random_float() * 360.0f;
+    const bool mob = sp::kTypes[type].flags & sp::kMob;
+    // Mob.checkSpawnObstruction asks getBoundingBox of the mob its tag has been read into: as large as that says, and where it
+    // was put, which of a shulker is the middle of the block (loadEntityRecursive: "e.snapTo(spawnPos.x, spawnPos.y, spawnPos.z,
+    // ...)").
+    const PoseSize size = size_to_be(type, read.cold);
+    double x = at[0], y = at[1], z = at[2];
+    if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
+    if (mob && !mob_may_spawn(type, why, x, y, z, rules, &size)) return Spawned::kBlocked;
+    // "hasNoConfiguration"
+    const bool bare = tag.size() == 1 && tag.get("id").type == nbt::kString;
+    // (What its tag gives a UUID it makes once, and not again while that one is here.)
+    slot = summon(type, at[0], at[1], at[2], tag, error, 0.0f, true);
+    if (slot == kNone) return Spawned::kCannot;
+    // "entity.snapTo(entity.getX(), entity.getY(), entity.getZ(), random.nextFloat() * 360.0f, 0)", of what was loaded: over its
+    // tag's Rotation - of which its head and its body stay turned.
+    ents_.yaw[ents_.by_slot(slot)] = yaw, ents_.pitch[ents_.by_slot(slot)] = 0.0f;
+    tracker_.created_turned(ents_.by_slot(slot));
+    if (mob && bare) finalize_spawn(slot, nullptr, why);
+    if (mob && d.dressed) equip_from_table(slot, d.equipment);  // "nextSpawnData.getEquipment().ifPresent(mob::equip)"
+    return Spawned::kMade;
+}
+
 // BaseSpawner.serverTick.
 void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
     // isNearPlayer: EntityGetter.hasNearbyAlivePlayer - one that is no spectator and alive, nearer than the range
@@ -394,11 +283,11 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
     }
     bool made = false;
     // (What it makes next is the same object through all its tries: nothing in them changes it.)
-    const Data* next = &spawner_next(s, pos);
+    const SpawnData* next = &spawner_next(s, pos);
     // ...so its tag is read once for them all, into what is kept between ticks (spawner_bytes_).
     base::ByteBuf& bytes = spawner_bytes_;
     nbt::Doc& doc = spawner_doc_;
-    const bool parsed = next->type != ~0u && parse_entity(*next, bytes, doc);
+    const bool parsed = next->type != ~0u && parse_spawned_entity(*next, bytes, doc);
     // (SpawnCount is any int a tag says, and vanilla tries as often in one tick; a save keeps a short of it, and no more
     // tries than that are made here.)
     const i32 tries = std::min(s.count, 32767);
@@ -431,54 +320,29 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
         if (next->custom) {
             // CustomSpawnRules.isValidPosition - and nothing unfriendly in peace
             if (!sp::kCategory[sp::kTypes[type].category].friendly && difficulty_ == Difficulty::kPeaceful) continue;
-            const i32 block = static_cast<i32>(world_.light().light(world::LightEngine::kBlock, at.x, at.y, at.z));
-            const i32 sky =
-                world_.has_skylight() ? static_cast<i32>(world_.light().light(world::LightEngine::kSky, at.x, at.y, at.z)) : 0;
-            const i32 effective = std::max(sky - sky_darken_, 0);  // LevelReader.getEffectiveSkyBrightness
-            if (block < next->block_min || block > next->block_max || effective < next->sky_min || effective > next->sky_max)
-                continue;
+            if (!light_allows(*next, at)) continue;
         } else if (!check_spawn_rules(type, SpawnReason::kSpawner, at)) {
             continue;
         }
-        // EntityType.loadEntityRecursive: what cannot be made of the tag is no entity - and it waits again. (Its
-        // EntityType.create would make none of a monster in peace, but none comes here: the rules above refused it -
-        // the custom ones' "!isFriendly() && difficulty == PEACEFUL", SpawnPlacements.checkSpawnRules' own.)
-        EntityTag read;
-        std::string why;
-        if (!parsed || !world::summonable(type) || !read_entity_tag(type, doc.root(), read, why) || ents_.full()) {
-            LOG_DEBUG("a spawner at %d %d %d makes what this server cannot: %s", pos.x, pos.y, pos.z, why.c_str());
+        // (Vanilla loads what it makes first and counts then; whichever of the two is why there is none, it waits again.)
+        if (!parsed || spawner_nearby(type, pos, s.range) >= static_cast<u32>(std::max(s.max_nearby, 0))) {
             spawner_delay(s, pos);
             return;
         }
-        if (spawner_nearby(type, pos, s.range) >= static_cast<u32>(std::max(s.max_nearby, 0))) {
+        // Mob.checkSpawnRules is asked where the spawner has no rules of its own. "if (entity == null)" and "if
+        // (!level.tryAddFreshEntityWithPassengers(entity)) { delay(level, pos); return; }".
+        const double to[3] = {x, y, z};
+        u32 slot = kNone;
+        const Spawned done = make_spawned(*next, doc.root(), to, SpawnReason::kSpawner, !next->custom, slot);
+        if (done == Spawned::kBlocked) continue;
+        if (done == Spawned::kCannot) {
             spawner_delay(s, pos);
             return;
         }
-        const float yaw = random_float() * 360.0f;
-        const bool mob = sp::kTypes[type].flags & sp::kMob;
-        // Mob.checkSpawnRules (not where the spawner has rules of its own) and Mob.checkSpawnObstruction - which asks
-        // getBoundingBox of the mob its tag has been read into: as large as that says, and where it was put, which of a
-        // shulker is the middle of the block (loadEntityRecursive: "e.snapTo(spawnPos.x, spawnPos.y, spawnPos.z, ...)").
-        const PoseSize size = size_to_be(type, read.cold);
-        double at_x = x, at_y = y, at_z = z;
-        if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(at_x, at_y, at_z);
-        if (mob && !mob_may_spawn(type, SpawnReason::kSpawner, at_x, at_y, at_z, !next->custom, &size)) continue;
-        // "hasNoConfiguration": a tag that is its id and nothing more - such a mob is finished as a new one
-        const bool bare = doc.root().size() == 1 && doc.root().get("id").type == nbt::kString;
-        // "if (!level.tryAddFreshEntityWithPassengers(entity)) { delay(level, pos); return; }": what its tag gives a UUID it
-        // makes once, and not again while that one is here.
-        const u32 slot = summon(type, x, y, z, doc.root(), why, 0.0f, true);
-        if (slot == kNone) {
-            spawner_delay(s, pos);
-            return;
-        }
-        // "entity.snapTo(entity.getX(), entity.getY(), entity.getZ(), random.nextFloat() * 360.0f, 0)", of what was loaded: over
-        // its tag's Rotation - of which its head and its body stay turned.
-        ents_.yaw[ents_.by_slot(slot)] = yaw, ents_.pitch[ents_.by_slot(slot)] = 0.0f;
-        tracker_.created_turned(ents_.by_slot(slot));
-        if (mob && bare) finalize_spawn(slot, nullptr, SpawnReason::kSpawner);
         level_event(kSpawnerSpawns, pos, 0);
-        if (mob) entity_event_of_new(ents_.by_slot(slot), kPoof);  // "mob.spawnAnim()": of one nobody is shown yet
+        game_event(events::kEntityPlace, at, ents_.by_slot(slot));
+        if (sp::kTypes[type].flags & sp::kMob)
+            entity_event_of_new(ents_.by_slot(slot), kPoof);  // "mob.spawnAnim()": of one nobody is shown yet
         made = true;
     }
     if (made) spawner_delay(s, pos);
@@ -507,10 +371,10 @@ Game::Used Game::use_egg_on_spawner(u32 pi, BlockPos pos, const EggType& egg) {
         system_message(pi, text::Text::translatable("advMode.notEnabled.spawner"));
         return Used::kPass;  // (FAIL)
     }
-    Data& next = spawner_next(*s, pos);  // getOrCreateNextSpawnData (a draw where it has none yet)
+    SpawnData& next = spawner_next(*s, pos);  // getOrCreateNextSpawnData (a draw where it has none yet)
     base::ByteBuf bytes;
     nbt::Doc doc;
-    if (!parse_entity(next, bytes, doc)) return Used::kPass;
+    if (!parse_spawned_entity(next, bytes, doc)) return Used::kPass;
     const std::string id(entity_type::kNames[egg.type]);
     base::ByteBuf with_id;
     {
@@ -538,10 +402,11 @@ Game::Used Game::use_egg_on_spawner(u32 pi, BlockPos pos, const EggType& egg) {
     }
     nbt::Doc result;
     if (result.parse({last->data, last->len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return Used::kPass;
-    set_entity(next, result.root());
+    set_spawned_entity(next, result.root());
     world_.mark_dirty(pos.x, pos.z);  // setChanged
     show_spawner(pos);
     world_.block_changed(pos.x, pos.y, pos.z);  // "level.sendBlockUpdated(pos, blockState, blockState, 3)"
+    game_event(events::kBlockChange, pos, pi);
     return Used::kSuccess;
 }
 

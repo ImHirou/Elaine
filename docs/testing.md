@@ -90,6 +90,8 @@ The whole of them; AGENTS.md has the gate.
   what it found and goes on, and what it said of a scenario that passes goes with that server's log.
   That gate is Linux's: on Windows there are no sanitizers, a server is stopped by `stop` on its console (and must
   exit with 0 then), and `MC_WINDOWS_WAYS=1` runs the scenarios that way on Linux (`docs/conventions/platforms.md`).
-  (The dev build leaves the sanitizers off seven files: the terrain's arithmetic - noise, density, biomes, aquifers,
-  the surface, the carvers. A chunk with its features needs the terrain of 96, and instrumented it took the scenarios
-  of such worlds a minute each; CMakeLists.txt has the numbers. Everything that places a feature keeps them.)
+  (The dev build leaves the sanitizers off the terrain's arithmetic - noise, density, cells, biomes, aquifers, the
+  surface, the carvers. A chunk with its features needs the terrain of 96, and instrumented it took the scenarios
+  of such worlds a minute each; CMakeLists.txt has the list and the numbers. Everything that places a feature keeps them.
+  So the gate says nothing of those files: who changes one builds once with them in - `cmake --preset dev
+  -DMC_SANITIZE_WORLDGEN=ON`, `--target unit_tests` - and runs `WorldgenWays.*:Worldgen.*:Light.*`; then `=OFF` again.)

@@ -256,6 +256,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         fall_on(pi, on, {b.landed_at[0], b.landed_at[1], b.landed_at[2]}, b.landed_distance, p.shift);
         movers_[slot].body.fall_distance = 0;  // (a death drops things: the Movers may have moved)
     }
+    if (UNLIKELY(movers_[slot].body.happened)) tell_move(pi, movers_[slot].body);
     if (on_ground) players_[pi].climbed = 0;  // LivingEntity.checkFallDamage: lastClimbablePos is no more
     moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting);
 }
@@ -704,11 +705,14 @@ world::Aabb Game::touch_area(u32 pi) const {
 void Game::update_pose(u32 pi) {
     if (UNLIKELY(sleeping(pi))) return;  // getDesiredPose: SLEEPING before anything, and a fifth of a block fits in a bed
     // getDesiredPose: one that swims (Player.isSwimming: the flag, which nobody has who flies) lies in the water, and one that
-    // glides in the air. Either is as low as the other: where the one fits that is asked first, so does the one that is wanted.
+    // glides in the air, one whom a trident takes along spins ("isAutoSpinAttack() ? Pose.SPIN_ATTACK"). Any is as low as the
+    // others: where the one fits that is asked first, so does the one that is wanted.
     if (const u32 flags = ents_.shared_flags[pi];
-        UNLIKELY(flags & ((1u << shared_flag::kSwimming) | (1u << shared_flag::kFallFlying)))) {
+        UNLIKELY((flags & ((1u << shared_flag::kSwimming) | (1u << shared_flag::kFallFlying))) || spinning(pi))) {
         if (fits(pi, kSwimmingHeight))
-            ents_.set_pose(pi, (flags >> shared_flag::kSwimming) & 1 ? pose::kSwimming : pose::kFallFlying);
+            ents_.set_pose(pi, (flags >> shared_flag::kSwimming) & 1     ? pose::kSwimming
+                               : (flags >> shared_flag::kFallFlying) & 1 ? pose::kFallFlying
+                                                                         : pose::kSpinAttack);
         return;
     }
     const u8 desired = static_cast<u8>(crouching(players_[pi]) ? pose::kCrouching : pose::kStanding);

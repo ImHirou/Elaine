@@ -23,6 +23,7 @@ namespace block_kind = proto::gen::block_kind;
 // IceBlock.melt: water where it was - which hears of it at once, as of a neighbour's change ("level.
 // neighborChanged(pos, water, null)") - or nothing, where water does not stay.
 void Game::melt_ice(BlockPos pos) {
+    const BlockState ice = world_.block(pos.x, pos.y, pos.z);
     if (world_.water_evaporates()) {
         remove_block(pos);
         return;
@@ -30,6 +31,7 @@ void Game::melt_ice(BlockPos pos) {
     const BlockState water = static_cast<BlockState>(blk::kWater);
     set_block(pos, water);
     add_update({NeighborUpdate::kSimple, kNoSide, 0, false, 0, static_cast<u16>(world::block_of(water)), pos, {}, 0, 0});
+    game_event(events::kBlockDestroy, pos, kNone, ice);
 }
 
 // FrostedIceBlock.slightlyMelt: an age older (a change no neighbour is told of: flags 2) - or, at the last,

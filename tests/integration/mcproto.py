@@ -88,6 +88,9 @@ DATA = {**_constants("entities.hpp", "entity"), **_constants("entities.hpp", "li
 ITEM_DATA = _constants("entities.hpp", "item_entity")   # ...and of an item entity: ITEM_DATA["kItem"]
 CART_DATA = {**_constants("entities.hpp", "vehicle_entity"), **_constants("entities.hpp", "abstract_minecart"),    # ...of a cart: its hits, the
              **_constants("entities.hpp", "minecart_furnace"), **_constants("entities.hpp", "minecart_command_block")}  # block it shows, its fire, its command
+HANGING_DATA = _constants("entities.hpp", "hanging_entity")  # ...of what hangs on a block: kDirection
+FRAME_DATA, PAINTING_DATA = _constants("entities.hpp", "item_frame"), _constants("entities.hpp", "painting")
+CUSHION_DATA = _constants("entities.hpp", "cushion")
 CRYSTAL_DATA = _constants("entities.hpp", "end_crystal")   # ...of an end crystal: CRYSTAL_DATA["kBeamTarget"]
 COMPONENT = _constants("items.hpp", "proto::gen::component")  # data component type ids: COMPONENT["kDamage"]
 EQUIPMENT_SLOT = _constants("entities.hpp", "proto::gen::equipment_slot")
@@ -112,8 +115,11 @@ SNIFFER_DATA = _constants("entities.hpp", "sniffer")      # ...of a sniffer: SNI
 ENDERMAN_DATA = _constants("entities.hpp", "enderman")    # ...of an enderman: the block it carries, whether it is creepy, stared at
 SHULKER_DATA = _constants("entities.hpp", "shulker")      # ...of a shulker: the face it sits on, how far it is open, its colour
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]
+EYE_DATA = _constants("entities.hpp", "eye_of_ender")     # ...of an eye that was thrown: EYE_DATA["kItemStack"]
 ARROW_DATA = {**_constants("entities.hpp", "abstract_arrow"), **_constants("entities.hpp", "arrow")}   # ...of an arrow: ARROW_DATA["kInGround"]
+TRIDENT_DATA = _constants("entities.hpp", "thrown_trident")   # ...of a trident, beside an arrow's own: TRIDENT_DATA["kIdLoyalty"], ["kIdFoil"]
 CLOUD_DATA = _constants("entities.hpp", "area_effect_cloud")  # ...of a cloud: its radius, whether it waits, its particle
+ITEM_SPAWNER_DATA = _constants("entities.hpp", "ominous_item_spawner")  # ...of what hangs over a trial spawner's players: its stack
 BLAZE_DATA = _constants("entities.hpp", "blaze")          # ...of a blaze: BLAZE_DATA["kFlags"] (1 charged)
 FIREBALL_DATA = _constants("entities.hpp", "fireball")    # ...of a fireball: FIREBALL_DATA["kItemStack"]
 ROCKET_DATA = _constants("entities.hpp", "firework_rocket_entity")    # ...of a firework rocket: its stack, whom it is attached to, whether it was shot at an angle
@@ -129,6 +135,7 @@ ZOMBIE_NAUTILUS_DATA = _constants("entities.hpp", "zombie_nautilus")    # ...of 
 CAMEL_DATA = _constants("entities.hpp", "camel")          # ...of a camel: CAMEL_DATA["kLastPoseChangeTick"] (less than nothing: it lies since)
 GOAT_DATA = _constants("entities.hpp", "goat")            # ...of a goat: whether it screams (GOAT_DATA["kIsScreamingGoat"]), which horns it has
 DRAGON_DATA = _constants("entities.hpp", "ender_dragon")  # ...of a dragon: DRAGON_DATA["kPhase"], what it is about
+CREAKING_DATA = _constants("entities.hpp", "creaking")    # ...of a creaking: whether it may move, is after somebody, falls to pieces, its heart
 FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
@@ -144,6 +151,7 @@ ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:
 DAMAGE_TYPE = {name: i for i, name in enumerate(load_registry("damage_type"))}   # DAMAGE_TYPE["minecraft:fall"]: its id on the wire
 STEP = _constants("steps.hpp", "sound")                 # what a step or a stroke in water sounds like: STEP["kEntityCowStep"], STEP["kBlockGrassStep"]
 STEP_SOUNDS = set(STEP.values())
+GAME_EVENT = _constants("static_ids.hpp", "game_event")   # minecraft:game_event ids: GAME_EVENT["kBlockPlace"]
 DEBUG_SUBSCRIPTION = _constants("static_ids.hpp", "debug_subscription")   # minecraft:debug_subscription ids: ["kEntityPaths"]
 PATH_TYPE = _constants("mobs.hpp", "proto::gen::path")    # PathType ids: PATH_TYPE["kWalkable"] (kTypeCount is among them)
 
@@ -574,6 +582,10 @@ class Client:
         self.particles: list[tuple] = []
         self.particle_items: list[tuple] = []  # of each ITEM particle among them: (item id, count, patch)
         self.particle_blocks: list[int] = []   # of each BLOCK particle among them: the state
+        self.particle_trails: list[tuple] = []   # of each TRAIL: (from, to, its colour, the ticks it takes, overrideLimiter, alwaysShow)
+        self.particle_crumbs: list[int] = []   # of each BLOCK_CRUMBLE: the state
+        self.vibrations: list[tuple] = []      # of each VIBRATION particle: (from where, the block it goes to, in how many ticks)
+        self.game_events: list[tuple] = []     # (event id, place) of each debug/event of game_events (read_debug_event)
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
         # very slots 9..44 of self.slots, as in the client, where both menus show one Inventory.
@@ -775,7 +787,7 @@ class Client:
         low, sections = (0, 16) if self.dimension in ("minecraft:the_nether", "minecraft:the_end") else (-64, 24)
         if not 0 <= y - low < sections * 16:
             return BLOCK["kVoidAir"]
-        held = self.chunks[chunk] if sections == 24 else parse_chunk(Reader(self.chunks.raw(chunk)), sections)
+        held = self.chunks.of(chunk, sections)
         return chunk_block(held, x & 15, y, z & 15, low)
 
     def rides(self) -> int | None:
@@ -1437,14 +1449,25 @@ class ChunkCache(dict):
     def __init__(self):
         super().__init__()
         self._parsed = {}
+        self._lower = {}       # ...and of(): the chunks of a dimension that is less high
 
     def put(self, pos: tuple, packet: bytes) -> None:
         super().__setitem__(pos, packet)
         self._parsed.pop(pos, None)
+        self._lower.pop(pos, None)
 
     def drop(self, pos: tuple) -> None:
         super().pop(pos, None)
         self._parsed.pop(pos, None)
+        self._lower.pop(pos, None)
+
+    def of(self, pos: tuple, sections: int) -> dict:
+        """The chunk, of a dimension that is so many sections high."""
+        if sections == 24:
+            return self[pos]
+        if pos not in self._lower:
+            self._lower[pos] = parse_chunk(Reader(self.raw(pos)), sections)
+        return self._lower[pos]
 
     def raw(self, pos: tuple) -> bytes:
         return super().__getitem__(pos)
@@ -1466,7 +1489,7 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
-                "block_destruction", "test_instance_block_status"}
+                "block_destruction", "test_instance_block_status", "debug/event"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
 # ItemCombinerMenu.
@@ -1779,6 +1802,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         e["block_particles"] = [(r.varint(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
         e["play_sound"] = r.bool()
         self.explosions.append(e)
+    elif name == "debug/event":
+        self.game_events.append(read_debug_event(r))
     elif name == "animate":   # ClientboundAnimatePacket: writeVarInt(id), writeByte(action)
         self.animations.append((r.varint(), r.u8()))
         r.done()
@@ -1787,15 +1812,25 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         # options), overrideLimiter, alwaysShow, the place as doubles, the spread and the three
         # speeds as floats, the count as a VarInt, the RandomizationType's id.
         # (An ITEM's option: an ItemStackTemplate, behind its id - listed beside the particles, by itself; a BLOCK's: the id
-        # of the state.)
+        # of the state; a BLOCK_CRUMBLE's: likewise; a TRAIL's: where it flies to, its colour, in how many ticks.)
         particle = r.varint()
+        trail = None
         if particle == PARTICLE["kItem"]:
             self.particle_items.append(_template(r))
         if particle == PARTICLE["kBlock"]:
             self.particle_blocks.append(r.varint())
-        r.bool(), r.bool()
+        if particle == PARTICLE["kBlockCrumble"]:
+            self.particle_crumbs.append(r.varint())
+        if particle == PARTICLE["kTrail"]:
+            trail = ((r.f64(), r.f64(), r.f64()), r.i32(), r.varint())
+        way = read_vibration(r) if particle == PARTICLE["kVibration"] else None
+        shown = (r.bool(), r.bool())
         self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
                                (r.f32(), r.f32(), r.f32()), r.varint()))
+        if trail:
+            self.particle_trails.append((self.particles[-1][1], *trail, *shown))
+        if way:
+            self.vibrations.append((self.particles[-1][1], *way))
         assert r.varint() < 3, "a RandomizationType there is none of"
         r.done()
     elif name == "sound":
@@ -1873,6 +1908,19 @@ def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
     return (unpack(buffer >> 3) * scale, unpack(buffer >> 18) * scale, unpack(buffer >> 33) * scale)
 
 
+def lp_vec3(v: tuple) -> bytes:
+    """LpVec3.write: a vector by its longest side - which is told in whole numbers - and a thirty-two thousandth of it."""
+    longest = max(abs(c) for c in v)
+    if longest < 3.051944088384301e-5:
+        return b"\x00"
+    scale = math.ceil(longest)
+    partial = scale & 3 != scale
+    buffer = scale & 3 | (4 if partial else 0)
+    for shift, c in zip((3, 18, 33), v):
+        buffer |= java_round((c / scale * 0.5 + 0.5) * 32766.0) << shift
+    return bytes([buffer & 0xFF, buffer >> 8 & 0xFF]) + struct.pack(">I", buffer >> 16) + (varint(scale >> 2) if partial else b"")
+
+
 VARIANT_SERIALIZERS = {SERIALIZER[k] for k in ("kCowVariant", "kCowSoundVariant", "kPigVariant", "kPigSoundVariant", "kChickenVariant",
                                                "kChickenSoundVariant", "kFrogVariant", "kCatVariant", "kCatSoundVariant",
                                                "kZombieNautilusVariant")}
@@ -1897,10 +1945,13 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser == SERIALIZER["kLong"]:                # (EntityDataSerializers.LONG: ByteBufCodecs.VAR_LONG)
             value = r.varlong()
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
-                     SERIALIZER["kSnifferState"]):
+                     SERIALIZER["kSnifferState"], SERIALIZER["kDyeColor"]):
             value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
         elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's, a cat's: a registry id (holderRegistry)
             value = r.varint()
+        elif ser == SERIALIZER["kPaintingVariant"]:     # PaintingVariant.STREAM_CODEC (holder): one more than a registry id, 0 for one told in full
+            value = r.varint() - 1
+            assert value >= 0, "a painting's variant told in full: not modelled"
         elif ser == SERIALIZER["kVillagerData"]:        # VillagerData.STREAM_CODEC: the kind and the trade, registry ids, then the level
             value = (r.varint(), r.varint(), r.varint())
         elif ser == SERIALIZER["kItemStack"]:
@@ -2361,10 +2412,10 @@ def hashed_stack(stack) -> bytes:
     return out + varint(len(removed)) + b"".join(varint(COMPONENT[name]) for name in removed)
 
 
-def interact(entity_id: int, hand: int = 0, secondary: bool = False) -> bytes:
+def interact(entity_id: int, hand: int = 0, secondary: bool = False, at: tuple = (0.0, 0.0, 0.0)) -> bytes:
     """ServerboundInteractPacket: the right button on an entity - its id, the hand (InteractionHand), where on the
-    entity (Vec3.LP_STREAM_CODEC: one zero byte for no offset from it), and whether the player crouches."""
-    return varint(entity_id) + varint(hand) + b"\x00" + (b"\x01" if secondary else b"\x00")
+    entity (Vec3.LP_STREAM_CODEC: as an offset from it), and whether the player crouches."""
+    return varint(entity_id) + varint(hand) + lp_vec3(at) + (b"\x01" if secondary else b"\x00")
 
 
 def move_vehicle(x: float, y: float, z: float, yaw: float = 0.0, pitch: float = 0.0, on_ground: bool = True) -> bytes:
@@ -2383,6 +2434,22 @@ def debug_subscription_request(*names: str) -> bytes:
     from now on - a count (at most 32) and their registry ids. A server tells them to an operator only
     (ServerDebugSubscribers.hasRequiredPermissions), asked again with every use."""
     return varint(len(names)) + b"".join(varint(DEBUG_SUBSCRIPTION[n]) for n in names)
+
+
+def read_debug_event(r: Reader) -> tuple:
+    """ClientboundDebugEventPacket: a DebugSubscription.Event - the subscription's id, then its value; of `game_events` alone
+    here, a DebugGameEventInfo: the event's id in minecraft:game_event, and where it was as three doubles."""
+    assert r.varint() == DEBUG_SUBSCRIPTION["kGameEvents"], "a debug event of another subscription"
+    said = (r.varint(), (r.f64(), r.f64(), r.f64()))
+    r.done()
+    return said
+
+
+def read_vibration(r: Reader) -> tuple:
+    """VibrationParticleOption.STREAM_CODEC, behind a particle's id: a PositionSource - its type in
+    minecraft:position_source_type, 0 for `block`, and that block - and in how many ticks it is there."""
+    assert r.varint() == 0, "a vibration on its way to no block"
+    return unpack_block_pos(r.u64()), r.varint()
 
 
 def _debug_node(r: Reader) -> dict:
