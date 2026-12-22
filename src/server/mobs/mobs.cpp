@@ -520,8 +520,10 @@ Game::Near Game::players_near(i32 cx, i32 cz) {
         for (u32 pi = 0; pi < np; ++pi) {
             // The chunk its view is around is the one it stands in: whatever moves a player says so (apply_view) - but for the
             // steps its client has sent in this loop, which the view follows when all of them have been read (update_views).
+            // (Of one that has yet to answer a teleport it is the one it was put in, whatever its place is until then.)
             i32 px = pcx_[pi], pz = pcz_[pi];
-            DCHECK(views_behind_ || (px == chunk_of(ents_.x[pi]) && pz == chunk_of(ents_.z[pi])));
+            DCHECK(views_behind_ || players_[pi].awaiting_teleport ||
+                   (px == chunk_of(ents_.x[pi]) && pz == chunk_of(ents_.z[pi])));
             if (UNLIKELY(views_behind_)) px = chunk_of(ents_.x[pi]), pz = chunk_of(ents_.z[pi]);
             const i32 dx = std::abs(px - cx), dz = std::abs(pz - cz);
             const i32 far = std::max(dx, dz);
