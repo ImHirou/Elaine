@@ -513,9 +513,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("...and the rod put away: it is gone", lambda: b.select(4), run=1, drawn=True)
     step("another", {0: lambda: b.select(0), 4: b.use}, ticks=8, drawn=True)
     step("...and B only watches: gone", lambda: lock.console(f"gamemode spectator {name_b}"), run=1, drawn=True)
-    step("B is a survivor at a pond, with the other rod", lambda: (
-        lock.console(f"gamemode survival {name_b}"), lock.console(f"fill {block(1, -4, -4)} {block(9, -1, 4)} minecraft:water"),
-        b.select(1), b.look(EAST, 40.0)), ticks=10, run=5)
+    # (It looks when it is a survivor for certain: who sees it is asked with its movement packet - ChunkMap.move -, and a spectator's
+    # takes it from A until it moves again.)
+    step("B is a survivor at a pond, with the other rod", {
+        0: lambda: (lock.console(f"gamemode survival {name_b}"),
+                    lock.console(f"fill {block(1, -4, -4)} {block(9, -1, 4)} minecraft:water"), b.select(1)),
+        5: lambda: b.look(EAST, 40.0)}, ticks=10, run=5)
     step("a hook is cast into it", b.use, run=10, drawn=True)
     step("...until something bites", until_it_bites, drawn=True)
     step("...drawn in: one of the rod", b.use, drawn=True)
@@ -1188,6 +1191,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if st["part"] == "trident" and event == "block.grass.step":
                     continue
                 volume, pitch = r.f32(), r.f32()
+                # (A hook goes into the water as fast as it was cast, and that is drawn: near enough one volume. Then it bobs, and is
+                # out of the water for a tick and in it again now and then: how often, and how loud that is, is drawn as well.)
+                if st["part"] == "hook" and event == "entity.generic.splash":
+                    if any(row[0] == "add_entity" and row[1].startswith("hook") for row in appeared) and volume > 0.02:
+                        happened.append((name, f"{event} source {source} volume {volume:.2f}"))
+                    continue
                 fixed = event in ("entity.player.teleport",) or (
                     event.startswith(("block.", "entity.item.pickup", "entity.tnt", "item.crossbow.loading_start",
                                       "item.crossbow.loading_middle", "item.crossbow.quick")) and not event.startswith("block.amethyst")
