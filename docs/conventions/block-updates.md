@@ -37,3 +37,10 @@ A change vanilla keeps from its clients (a `setBlock` without `UPDATE_CLIENTS`: 
 `tools/vanilla/block_probe.py` and is compared with the vanilla server before it is called done - tick by tick in a game
 without random ticks (`gamerule minecraft:random_tick_speed 0`, which both servers have), and by what comes of it
 (`about`) where it is chance (`chance=True`: what drops is drawn).
+
+**Who is in the way.** A hand and a dispenser place a block only where nobody who blocks building is in its collision shape
+(`Game::obstructed`), and a mob is made only where nobody is in its box (`Game::spawn_unobstructed`): one rule,
+`EntityGetter.isUnobstructed`, in one place (`Game::occupied`). Who blocks building is a flag of the entity's type
+(`BLOCKS_BUILDING` in gen.py, held to the classes that name `Entity.blocksBuilding`) - and a falling block's own. Whoever keeps
+entities of such a type in a place of their own, a grid or a list, has it asked there. A command, a bucket, a piston and a
+block that lands ask nobody; an enderman, that the block is empty of everything. The probe's part is `mob_probe.py -k placing`.

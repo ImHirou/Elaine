@@ -1443,7 +1443,7 @@ class Game {
     bool mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules = true,
                        const PoseSize* size = nullptr);
     float spawn_walk_value(u32 type, proto::BlockPos at) const;
-    bool spawn_unobstructed(const world::Aabb& box);
+    bool spawn_unobstructed(const world::Aabb& box) const;
     bool sees_sky_from_below_water(proto::BlockPos pos) const;
     bool survival_player_within(double x, double y, double z, double range) const;
     float slime_surface_chance() const;
@@ -3173,6 +3173,7 @@ class Game {
                                           proto::BlockPos at, bool replacing_clicked) const;
     void nearest_looking_directions(u32 pi, u32 out[6]) const;
     void placement_directions(u32 pi, u32 face, bool replacing_clicked, u32 out[6]) const;
+    bool occupied(std::span<const world::Box> boxes, const double origin[3]) const;
     bool obstructed(world::BlockState s, proto::BlockPos pos) const;
     world::BlockState state_for_client(proto::BlockPos pos) const;
     void ack(u32 pi, i32 sequence) { ack_[pi] = std::max(ack_[pi], sequence); }

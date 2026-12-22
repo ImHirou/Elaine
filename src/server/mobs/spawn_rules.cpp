@@ -292,24 +292,11 @@ float Game::spawn_walk_value(u32 type, BlockPos at) const {
     }
 }
 
-// EntityGetter.isUnobstructed(mob): nobody in its box that blocksBuilding - a player that is no spectator,
-// whatever lives. (A boat, a minecart: there are none. Primed TNT and a block that falls are not asked.)
-bool Game::spawn_unobstructed(const world::Aabb& box) {
-    for (u32 pi = 0; pi < players_.size(); ++pi) {
-        if (players_[pi].spectator() || (ents_.flags[pi] & entity::flag::kGone)) continue;
-        if (world::intersects(box, box_of(pi))) return false;
-    }
-    bool free = true;
-    const auto look = [&](u32 slot) {
-        const u32 row = ents_.by_slot(slot);
-        if (row != kNone && free && living(row) && world::intersects(box, box_of(row))) free = false;
-    };
-    const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
-    const i32 x0 = push_cell_of(box.min[0] - reach), z0 = push_cell_of(box.min[2] - reach);
-    const i32 x1 = push_cell_of(box.max[0] + reach), z1 = push_cell_of(box.max[2] + reach);
-    push_grid_.for_each(x0, z0, x1, z1, look);
-    still_grid_.for_each(x0, z0, x1, z1, look);
-    return free;
+// EntityGetter.isUnobstructed(mob): nobody in its box whom no block could be placed into (Game::occupied).
+bool Game::spawn_unobstructed(const world::Aabb& box) const {
+    const world::Box whole{{box.min[0], box.min[1], box.min[2]}, {box.max[0], box.max[1], box.max[2]}};
+    constexpr double kWhereItIs[3] = {0.0, 0.0, 0.0};
+    return !occupied({&whole, 1}, kWhereItIs);
 }
 
 // What the mob itself says of the place it was put, before it is finished and added - asked of its type, and

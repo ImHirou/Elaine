@@ -495,11 +495,18 @@ void Goals::leave_block_tick(T& t, const Row&, void*) {
     // AABB.unitCubeFromLowerCorner(Vec3.atLowerCornerOf(pos))).isEmpty()"
     if (!world::is_air(there) || world::is_air(below) || world::block_of(below) == world::block_of(gen::block::kBedrock)) return;
     if ((gp::kState[below] & gp::kShapeMask) != gp::kShapeCube || world::is_air(carried) || !g.can_survive(carried, pos)) return;
-    g.entities_touching({{static_cast<double>(xt), static_cast<double>(yt), static_cast<double>(zt)},
-                         {static_cast<double>(xt) + 1.0, static_cast<double>(yt) + 1.0, static_cast<double>(zt) + 1.0}},
-                        false);
-    for (const u32 other : g.geyser_rows_)
-        if (other != t.row) return;
+    // (Whatever is there but who watches: what lies or flies in it, and then what stands, hangs or is dying.)
+    const world::Aabb cube{{static_cast<double>(xt), static_cast<double>(yt), static_cast<double>(zt)},
+                           {static_cast<double>(xt) + 1.0, static_cast<double>(yt) + 1.0, static_cast<double>(zt) + 1.0}};
+    const auto taken = [&] {
+        for (const u32 other : g.geyser_rows_)
+            if (other != t.row && (other >= g.players_.size() || !g.players_[other].spectator())) return true;
+        return false;
+    };
+    g.entities_touching(cube, false);
+    if (taken()) return;
+    g.pickable_in(cube, g.geyser_rows_);
+    if (taken()) return;
     g.set_block(pos, carried);  // setBlockAndUpdate
     if ((t.row = g.ents_.by_slot(slot)) == kNone) return;
     g.ents_.set_carried(t.row, 0);
