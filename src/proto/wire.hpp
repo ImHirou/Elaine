@@ -94,6 +94,11 @@ ALWAYS_INLINE u64 pack_section_pos(i32 x, i32 y, i32 z) {
 
 // ---------------------------------------------------------------- reader
 
+// String.length() of the String these bytes of UTF-8 are - UTF-16 units, a code point beyond the BMP is two - or -1
+// where they are not well-formed: a byte out of place or missing, a character in more bytes than it takes, half of a
+// surrogate pair, a code point there is not.
+i32 utf16_units(std::string_view s);
+
 struct Reader {
     const u8* p;
     const u8* end;
@@ -162,6 +167,7 @@ struct Reader {
         p += n;
         return s;
     }
+    // A string of our own records (mail, files). One of a client's packet is read by utf().
     ALWAYS_INLINE std::string_view str(u32 max_bytes) {
         const u32 n = varint();
         if (UNLIKELY(n > max_bytes)) {
@@ -171,6 +177,20 @@ struct Reader {
         }
         auto s = bytes(n);
         return {reinterpret_cast<const char*>(s.data()), s.size()};
+    }
+    // Utf8String.read(input, maxLength), by which every string of every packet is read (FriendlyByteBuf.readUtf,
+    // ByteBufCodecs.stringUtf8): three bytes at the most for each character there may be, and then no more characters
+    // than that, as Java counts them. By the bytes alone a line of ASCII could be three times as long as it may.
+    // What is not UTF-8 vanilla takes, with a U+FFFD for every fault. Here the packet is malformed: no client writes such
+    // bytes (ByteBufUtil.writeUtf8 puts a '?' for half of a pair), and put as they came into a tag - the name an anvil
+    // gives - they would close the connection of everyone who is shown it (DataInput.readUTF throws).
+    std::string_view utf(u32 max_chars) {
+        const std::string_view s = str(max_chars * 3);
+        const i32 units = utf16_units(s);
+        if (LIKELY(units >= 0 && static_cast<u32>(units) <= max_chars)) return s;
+        ok = false;
+        p = end;
+        return {};
     }
     ALWAYS_INLINE std::span<const u8> byte_array(u32 max_bytes) {
         const u32 n = varint();

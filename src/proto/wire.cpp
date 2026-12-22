@@ -5,6 +5,34 @@
 
 namespace proto {
 
+i32 utf16_units(std::string_view s) {
+    const u8* const p = reinterpret_cast<const u8*>(s.data());
+    const usize n = s.size();
+    usize i = 0;
+    while (i + 8 <= n && !(load_le<u64>(p + i) & 0x8080808080808080ull)) i += 8;  // most are ASCII from end to end
+    u32 units = static_cast<u32>(i);
+    while (i < n) {
+        const u8 c = p[i];
+        if (c < 0x80) {
+            ++i;
+            ++units;
+            continue;
+        }
+        const u32 more = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 0;
+        if (more == 0 || n - i <= more) return -1;
+        u32 cp = c & (0x3Fu >> more);
+        for (u32 k = 1; k <= more; ++k) {
+            if ((p[i + k] & 0xC0) != 0x80) return -1;
+            cp = cp << 6 | (p[i + k] & 0x3Fu);
+        }
+        constexpr u32 kSmallest[4] = {0, 0x80, 0x800, 0x10000};
+        if (cp < kSmallest[more] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return -1;
+        units += cp >= 0x10000 ? 2 : 1;
+        i += more + 1;
+    }
+    return static_cast<i32>(units);
+}
+
 u8* put_mutf8(u8* p, std::string_view s) {
     const u8* in = reinterpret_cast<const u8*>(s.data());
     const u8* end = in + s.size();

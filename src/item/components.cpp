@@ -152,29 +152,7 @@ Verdict t_holder_reference(Reader& in, Out& out, u32 size) {
 // How long a Java String these bytes make, in UTF-16 units - or -1 if they are not well-formed
 // UTF-8. Vanilla decodes such bytes all the same, a U+FFFD for every fault, and so writes
 // back other bytes than it read: not what this server keeps.
-i32 utf16_length(std::span<const u8> s) {
-    u32 units = 0;
-    for (usize i = 0; i < s.size();) {
-        const u8 c = s[i];
-        if (c < 0x80) {
-            ++i;
-            ++units;
-            continue;
-        }
-        const u32 more = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 0;
-        if (more == 0 || s.size() - i <= more) return -1;
-        u32 cp = c & (0x3F >> more);
-        for (u32 k = 1; k <= more; ++k) {
-            if ((s[i + k] & 0xC0) != 0x80) return -1;
-            cp = cp << 6 | (s[i + k] & 0x3F);
-        }
-        constexpr u32 kSmallest[4] = {0, 0x80, 0x800, 0x10000};
-        if (cp < kSmallest[more] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return -1;
-        units += cp >= 0x10000 ? 2 : 1;
-        i += more + 1;
-    }
-    return static_cast<i32>(units);
-}
+i32 utf16_length(std::span<const u8> s) { return proto::utf16_units({reinterpret_cast<const char*>(s.data()), s.size()}); }
 
 // ByteBufCodecs.stringUtf8(max) (Utf8String.read): at most 3 * max bytes that decode to at most
 // `max` UTF-16 units. STRING_UTF8 is max = 32767; nothing that long fits a patch anyway.
