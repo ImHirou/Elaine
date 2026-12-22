@@ -86,6 +86,7 @@ bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
     d.who = ents_.handle(pi);
     d.to = owner_of(dimension);
     d.arrival = arrival;
+    leave_bars(pi);
     dirty_[pi] |= kLeaving;
     take_out(pi, d);
     // ServerPlayer.teleport ends with "this.teleportSpectators(transition, oldLevel)" - not PlayerList.respawn.

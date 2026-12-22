@@ -1460,6 +1460,7 @@ void Game::drop_player_row(u32 pi) {
     const i32 view_x = pcx_[pi], view_z = pcz_[pi], view = pview_[pi];
     if (had_view) move_simulation(true, pcx_[pi], pcz_[pi], false, 0, 0);  // DistanceManager.removePlayer
 
+    if (UNLIKELY(!shown_bars_.empty())) drop_from_bars(pi);
     const u32 last = static_cast<u32>(players_.size()) - 1;
     leave_push_grid(ents_.slot[pi]);
     entity::Store::Moves moved;

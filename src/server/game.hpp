@@ -1692,6 +1692,13 @@ class Game {
     void bar_style(BossBar& bar, u8 color, u8 overlay);
     void bar_properties(BossBar& bar, bool darkens_screen, bool plays_music, bool makes_fog);
     void bar_visible(BossBar& bar, bool visible);
+    void bar_send(const BossBar& bar, u32 pi, u8 operation);  // (proto::cb::BossEvent::Operation)
+    void bar_tell(const BossBar& bar, u8 operation);
+    bool bar_joins(BossBar& bar, u32 pi);
+    bool bar_parts(BossBar& bar, u32 pi);
+    void leave_bars(u32 pi);
+    void drop_from_bars(u32 pi);
+    std::vector<BossBar*> shown_bars_;  // those that somebody sees: who goes is taken off each
 
     // ---- where a mob may spawn (server/mobs/spawn_rules.cpp; docs/conventions/spawning.md): SpawnPlacements and what
     // a mob's classes say of a place, by the tables of its type.

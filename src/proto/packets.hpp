@@ -1507,6 +1507,31 @@ struct OpenScreen {
     usize bound() const { return 5 + 5 + title.size(); }
     u8* encode(u8* p) const { return put_bytes(put_varint(put_varint(p, container_id), type), title.data(), title.size()); }
 };
+// boss_event (ClientboundBossEventPacket): the bar's UUID, which of the six operations (OperationType's ordinal, a VarInt), and
+// what that one says - AddOperation all of a bar: the name, the progress, the colour, the overlay, the properties. The name is
+// a component's tag (ComponentSerialization.TRUSTED_STREAM_CODEC), the colour and the overlay are their enums' ordinals
+// (BossEvent.BossBarColor, BossBarOverlay). A client that is told to change a bar it does not have throws
+// (BossHealthOverlay: "events.get(id).setProgress(progress)"); one that is told to remove such a bar does nothing.
+struct BossEvent {
+    static constexpr u32 kId = ids::play::cb::kBossEvent;
+    enum Operation : u8 { kAdd, kRemove, kProgress, kName, kStyle, kProperties };
+    static constexpr u8 kDarken = 1, kMusic = 2, kFog = 4;  // encodeProperties: FLAG_DARKEN, FLAG_MUSIC, FLAG_FOG
+    Uuid id;
+    Operation operation;
+    std::span<const u8> name;
+    float progress = 0.0f;
+    u8 color = 0, overlay = 0;
+    u8 properties = 0;
+    usize bound() const { return 16 + 5 + name.size() + 4 + 5 + 5 + 1; }
+    u8* encode(u8* p) const {
+        p = put_varint(put_uuid(p, id), operation);
+        if (operation == kAdd || operation == kName) p = put_bytes(p, name.data(), name.size());
+        if (operation == kAdd || operation == kProgress) p = put_f32(p, progress);
+        if (operation == kAdd || operation == kStyle) p = put_varint(put_varint(p, color), overlay);
+        if (operation == kAdd || operation == kProperties) p = put_u8(p, properties);
+        return p;
+    }
+};
 // One of a menu's numbers (ContainerData): for a furnace, how long the fire still burns and how
 // far the cooking is. Both the index and the value are shorts.
 struct ContainerSetData {
