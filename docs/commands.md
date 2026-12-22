@@ -27,6 +27,8 @@ build/release/bench [filter]                               # micro-benchmarks (r
                                                            # `bench physics` = an entity's tick, by what it is doing (ns per entity),
                                                            # `bench command` = reading a command line, encoding its answer,
                                                            # `bench attributes` = asking, changing and telling an attribute
+                                                           # `bench steps` = 500 players who walk within hearing of one another:
+                                                           # the tracker alone, with their bodies, with their steps told (ms, KiB)
                                                            # `bench 'ai: paths'` = a mob's path search, by length and by ground (us a search)
 build/release/elaine --online-mode=false --server-port=25565   # run; any server.properties key works as --key=value
                                                            # (`level-seed`, `level-type` - minecraft:normal, the default as in
