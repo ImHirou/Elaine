@@ -78,8 +78,8 @@ def build(preset: str, targets: list[str]) -> None:
 
 
 def unit(preset: str, pattern: str | None) -> list[Job]:
-    """The unit tests in shards (gtest's own: test i runs in shard i mod n), one a core: the longest
-    test takes 2.4 s of the 7.3 all of them take in one process."""
+    """The unit tests in shards (gtest's own: test i runs in shard i mod n), one a core, eight at the most: the
+    longest of them, the overworld's structures, is cut into eight slices for that - eight tests in a row, one a shard."""
     shards = max(1, min(8, os.cpu_count() or 1))
     tests = os.path.join("build", preset, "unit_tests")
     if plat.WINDOWS:  # (a program by a relative path is looked for from this process's directory there, not the child's)

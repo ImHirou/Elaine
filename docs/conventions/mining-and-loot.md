@@ -39,6 +39,8 @@ each asked of `Game::block_entity_component`, which is where a block entity that
 block entity nobody reads stays in `UNREAD_COPIES`. A class with a hook that a player's breaking runs (`attack`, `playerWillDestroy`, `playerDestroy`,
 `spawnAfterBreak`) is entered in `MINING_HOOKS` with what the server does for it. Whatever wears a stack goes through
 `Game::hurt_and_break`; whatever changes what an entity holds or wears goes past `Game::equipment_changed` (it is where
-the enchantments' modifiers come and go). New behaviour gets its steps in the section `mine` of
+the enchantments' modifiers come and go). The cracks of a block are told by `Game::destroy_block_progress(row, ..)`, whoever
+breaks it - a player, a zombie at a door: to who is within 32 blocks, and not to who breaks it. What does not lie there when
+who wore it dies (a curse of vanishing) is `loot::never_drops`. New behaviour gets its steps in the section `mine` of
 `tools/vanilla/swing_probe.py` - the bot counts the server's ticks of mining and ends every case in the middle of a
 stage of the cracks - and is compared with the vanilla server (`compare.py swing_probe -k mine`) before it is called done.
