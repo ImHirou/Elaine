@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/light.hpp"
 
+#include <immintrin.h>
+
 #include <algorithm>
+#include <bit>
 
 namespace world {
 
@@ -269,6 +272,9 @@ void LightEngine::process_removals(Kind) {
 void LightEngine::init_chunk(Chunk& c) {
     DCHECK(c.status == ChunkStatus::Generated);
     c.status = ChunkStatus::LightReady;
+    // A chunk that came with its own light has it on from the start: what is changed in it from now on is changed in the
+    // light it has, and a section that is made for the sake of blocks beside it - over its own, all of them - is open sky.
+    if (c.lit_alone) c.sky_on = c.block_on = true;
     // Vanilla keeps section states in one map for the whole level, so a section of a chunk that
     // does not exist yet can already be "next to blocks". Here states live in chunks: collect what
     // the neighbours registered before this chunk came into being.
@@ -292,6 +298,11 @@ void LightEngine::init_chunk(Chunk& c) {
     // ...and after the update: setLightEnabled(pos, lighted). A chunk that was saved lit has its
     // light on from here; what is created in its column later starts as it does in a lit one.
     if (c.loaded_lit) c.sky_on = c.block_on = true;
+    if (c.lit_alone && c.queued) {  // all of it was for the sections its own blocks have made
+        for (u32 li = 0; li < light_sections_; ++li) DCHECK(!c.queued->sky[li].present() && !c.queued->block[li].present());
+        delete c.queued;
+        c.queued = nullptr;
+    }
 }
 
 void LightEngine::light_chunk(Chunk& c) {
@@ -299,12 +310,113 @@ void LightEngine::light_chunk(Chunk& c) {
     // "if (!lighted) propagateLightSources": a chunk that came lit from disk keeps the light it came with.
     if (!c.loaded_lit) {
         // LevelLightEngine.propagateLightSources: block engine first, then sky
-        block_propagate_sources(c);
-        if (has_sky_) sky_propagate_sources(c);
+        if (c.lit_alone) {
+            c.dirty = true;
+        } else {
+            block_propagate_sources(c);
+            if (has_sky_) sky_propagate_sources(c);
+        }
+        for (u32 d = kNorth; d <= kEast; ++d)
+            if (Chunk* n = chunk_at(c.x + kStepX[d], c.z + kStepZ[d]); n && n->status >= ChunkStatus::LightReady) meet(c, *n, d);
     }
     c.status = ChunkStatus::Lit;
     inconsistent_ = true;
     run_updates();
+}
+
+namespace {
+
+// Sixteen blocks of a layer of light in a row, a level a byte: along x from the block `at` on, or along z.
+__m128i levels_of(const LightLayer& layer, u32 at, bool along_x) {
+    if (!layer.has_array()) return _mm_set1_epi8(static_cast<char>(layer.uniform_value()));
+    const u8* const bytes = layer.array() + (at >> 1);
+    if (along_x) {
+        const __m128i pairs = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(bytes)), low = _mm_set1_epi8(15);
+        return _mm_unpacklo_epi8(_mm_and_si128(pairs, low), _mm_and_si128(_mm_srli_epi16(pairs, 4), low));
+    }
+    alignas(16) u8 levels[16];
+    for (u32 z = 0; z < 16; ++z) levels[z] = bytes[z * 8] >> ((at & 1) * 4) & 15;
+    return _mm_load_si128(reinterpret_cast<const __m128i*>(levels));
+}
+
+}  // namespace
+
+// A chunk that has its light, or has just been told where it comes from, and one beside it - on its side `d` - that may have
+// light of its own already: where one is brighter than the other by more than the one level a step costs, it shines into it.
+// (Whatever it finds there: `run` looks.)
+void LightEngine::meet(Chunk& a, Chunk& b, u32 d) {
+    const bool along_x = d == kNorth || d == kSouth;
+    // The first block of a row of the face, in each of them.
+    const u32 at = d == kSouth ? 15 << 4 : d == kEast ? 15 : 0, beside = d == kNorth ? 15 << 4 : d == kWest ? 15 : 0;
+    const __m128i one = _mm_set1_epi8(1);
+    const auto shine = [&](Kind k, const Chunk& from, u32 first, const Chunk& to, u32 first_to, i32 y, __m128i levels, u32 which,
+                           u32 dir) {
+        if (!which) return;
+        alignas(16) u8 level[16];
+        _mm_store_si128(reinterpret_cast<__m128i*>(level), levels);
+        for (; which; which &= which - 1) {
+            const u32 i = static_cast<u32>(std::countr_zero(which)), step = along_x ? i : i << 4;
+            // (What is open sky there and still dark is lit as such, with its chunk.)
+            if (k == kSky && y >= lowest_source_y(to, (first_to + step) & 15, (first_to + step) >> 4)) continue;
+            inc_[k].push(from.x * 16 + static_cast<i32>((first + step) & 15), y,
+                         from.z * 16 + static_cast<i32>((first + step) >> 4), increase_only_one(level[i], false, dir));
+        }
+    };
+    for (const Kind k : {kBlock, kSky}) {
+        if (k == kSky && !has_sky_) continue;
+        for (u32 li = 0; li < light_sections_; ++li) {
+            const LightLayer &here = layers(&a, k)[li], &there = layers(&b, k)[li];
+            if (!here.present() || !there.present()) continue;
+            if (!here.has_array() && !there.has_array()) {
+                const u32 x = here.uniform_value(), y = there.uniform_value();
+                if (x <= y + 1 && y <= x + 1) continue;
+            }
+            for (u32 row = 0; row < 16; ++row) {
+                const __m128i p = levels_of(here, row << 8 | at, along_x), q = levels_of(there, row << 8 | beside, along_x);
+                const i32 y = (static_cast<i32>(li) + min_light_section_) * 16 + static_cast<i32>(row);
+                shine(k, a, at, b, beside, y, p, static_cast<u32>(_mm_movemask_epi8(_mm_cmpgt_epi8(p, _mm_add_epi8(q, one)))), d);
+                shine(k, b, beside, a, at, y, q, static_cast<u32>(_mm_movemask_epi8(_mm_cmpgt_epi8(q, _mm_add_epi8(p, one)))),
+                      opposite(d));
+            }
+        }
+    }
+    if (has_sky_ && a.lit_alone && b.status == ChunkStatus::Lit) sky_meet_empty_sections(a, b, d);
+}
+
+// Where `b` has no sections under one of its own - it floats -, those are as bright as the bottom of that one, and shine into
+// whatever `a` has beside them. Vanilla has that happen as the light of `b` first crosses into `a`, which is dark
+// then (sky_propagate_from_empty_sections); here `a` had its own by that time, and nothing may have crossed.
+void LightEngine::sky_meet_empty_sections(Chunk& a, const Chunk& b, u32 d) {
+    const bool along_x = d == kNorth || d == kSouth;
+    const u32 at = d == kSouth ? 15 << 4 : d == kEast ? 15 : 0, beside = d == kNorth ? 15 << 4 : d == kWest ? 15 : 0;
+    u32 above = light_sections_;  // the section of `b` that the empty ones are as bright as
+    for (u32 li = light_sections_; li-- > 0;) {
+        if (b.sky[li].present()) {
+            above = li;
+            continue;
+        }
+        if (above == light_sections_ || !a.sky[li].present() || !a.sky[above].present()) continue;
+        alignas(16) u8 level[16];
+        _mm_store_si128(reinterpret_cast<__m128i*>(level), levels_of(b.sky[above], beside, along_x));
+        const i32 bottom = (static_cast<i32>(above) + min_light_section_) * 16;
+        for (u32 i = 0; i < 16; ++i) {
+            const u32 to = at + (along_x ? i : i << 4), from = beside + (along_x ? i : i << 4);
+            const i32 x = a.x * 16 + static_cast<i32>(to & 15), z = a.z * 16 + static_cast<i32>(to >> 4);
+            const BlockState into = state_in(&a, x, bottom, z);
+            const i32 crossed = static_cast<i32>(level[i]) - static_cast<i32>(opacity(into));
+            if (crossed <= 0) continue;
+            const BlockState out =
+                state_in(&b, b.x * 16 + static_cast<i32>(from & 15), bottom, b.z * 16 + static_cast<i32>(from >> 4));
+            if (shape_occludes(out, into, opposite(d))) continue;
+            const u32 now = static_cast<u32>(crossed);
+            for (i32 y = 15; y >= 0; --y) {
+                const i32 by = (static_cast<i32>(li) + min_light_section_) * 16 + y;
+                if (a.sky[li].get(static_cast<u32>(y) << 8 | to) >= now) continue;
+                set_level(kSky, &a, li, x, by, z, now);
+                if (now > 1) inc_[kSky].push(x, by, z, increase_skip_one(now, true, d));
+            }
+        }
+    }
 }
 
 void LightEngine::release_chunk(Chunk& c) {
@@ -658,12 +770,15 @@ void LightEngine::sky_propagate_from_empty_sections(i32 x, i32 y, i32 z, u32 dir
     if (!crossed) return;
     Chunk* c = chunk_at(x >> 4, z >> 4);
     if (!c) return;
+    const bool ahead = c->lit_alone && c->status != ChunkStatus::Lit;
     const i32 first = (y >> 4) - 1;
     for (i32 sy = first; sy > first - static_cast<i32>(empty_below); --sy) {
         const u32 li = static_cast<u32>(sy - min_light_section_);
         if (li >= light_sections_ || !c->sky[li].present()) continue;
         for (i32 ly = 15; ly >= 0; --ly) {
             const i32 by = sy * 16 + ly;
+            // (Light a worker made for the chunk, which for vanilla would not be there yet: it is not put out.)
+            if (increase && ahead && c->sky[li].get(nibble(x, by, z)) >= level) continue;
             if (increase) {
                 set_level(kSky, c, li, x, by, z, level);
                 if (level > 1) inc_[kSky].push(x, by, z, increase_skip_one(level, true, opposite(dir)));

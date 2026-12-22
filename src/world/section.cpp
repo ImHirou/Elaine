@@ -222,13 +222,15 @@ void Section::assign(SectionAllocator& a, const BlockState* states) {
     std::fill_n(pal, 256, kNoState);
     std::memset(cnt, 0, sizeof cnt);
     u32 n = 0;
-    // Generators and loaders hand over long runs of one state: remember the last lookup.
-    u32 last = kNoState, last_slot = 0;
+    // Generators and loaders hand over long runs of one state: a row of sixteen at a time, and of a row each state once - in
+    // the order they first come in, which is the palette's.
     bool direct = false;
-    for (u32 i = 0; i < kVolume; ++i) {
-        const u32 s = states[i];
-        DCHECK(s < state::kCount);
-        if (s != last) {
+    for (u32 row = 0; row < kVolume && !direct; row += 16) {
+        const __m256i here = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(states + row));
+        __m128i slots = _mm_setzero_si128();
+        for (u32 left = 0xFFFF; left;) {
+            const u32 s = states[row + static_cast<u32>(std::countr_zero(left))];
+            DCHECK(s < state::kCount);
             u32 slot = find_in(pal, n, s);
             if (slot == kNoSlot) {
                 if (n == 256) {
@@ -238,11 +240,14 @@ void Section::assign(SectionAllocator& a, const BlockState* states) {
                 pal[n] = static_cast<u16>(s);
                 slot = n++;
             }
-            last = s;
-            last_slot = slot;
+            const __m256i same = _mm256_cmpeq_epi16(here, _mm256_set1_epi16(static_cast<short>(s)));
+            const __m128i mine = _mm_packs_epi16(_mm256_castsi256_si128(same), _mm256_extracti128_si256(same, 1));
+            const u32 lanes = static_cast<u32>(_mm_movemask_epi8(mine));
+            slots = _mm_or_si128(slots, _mm_and_si128(mine, _mm_set1_epi8(static_cast<char>(slot))));
+            cnt[slot] = static_cast<u16>(cnt[slot] + std::popcount(lanes));
+            left &= ~lanes;
         }
-        idx[i] = static_cast<u8>(last_slot);
-        ++cnt[last_slot];
+        _mm_store_si128(reinterpret_cast<__m128i*>(idx + row), slots);
     }
     detach(a);
     if (direct) {
@@ -329,7 +334,26 @@ void Section::unpack(BlockState* RESTRICT out) const {
         alignas(64) u8 idx[kVolume];
         unpack_indices(data, bits, idx);
         const u16* pal = palette;
-        for (u32 i = 0; i < kVolume; ++i) out[i] = pal[idx[i]];
+        if (palette_len > 32) {
+            for (u32 i = 0; i < kVolume; ++i) out[i] = pal[idx[i]];
+            return;
+        }
+        // Few states, as nearly every section has: their two bytes looked up by themselves, 32 blocks at a time.
+        alignas(32) u8 low[32] = {}, high[32] = {};
+        for (u32 i = 0; i < palette_len; ++i) low[i] = static_cast<u8>(pal[i]), high[i] = static_cast<u8>(pal[i] >> 8);
+        const auto table = [](const u8* half) {
+            return _mm256_broadcastsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(half)));
+        };
+        const __m256i low0 = table(low), low1 = table(low + 16), high0 = table(high), high1 = table(high + 16);
+        for (u32 i = 0; i < kVolume; i += 32) {
+            const __m256i at = _mm256_load_si256(reinterpret_cast<const __m256i*>(idx + i));
+            const __m256i second = _mm256_slli_epi16(at, 3);  // (a slot from 16 on: the topmost bit of its byte)
+            const __m256i l = _mm256_blendv_epi8(_mm256_shuffle_epi8(low0, at), _mm256_shuffle_epi8(low1, at), second);
+            const __m256i h = _mm256_blendv_epi8(_mm256_shuffle_epi8(high0, at), _mm256_shuffle_epi8(high1, at), second);
+            const __m256i a = _mm256_unpacklo_epi8(l, h), b = _mm256_unpackhi_epi8(l, h);
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(out + i), _mm256_permute2x128_si256(a, b, 0x20));
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(out + i + 16), _mm256_permute2x128_si256(a, b, 0x31));
+        }
     }
 }
 

@@ -345,6 +345,7 @@ add_library(core STATIC
   src/world/block.cpp
   src/world/section.cpp
   src/world/light.cpp
+  src/world/light_alone.cpp
   src/world/chunk.cpp
   src/world/chunk_codec.cpp
   src/world/chunk_io.cpp
@@ -360,6 +361,7 @@ add_library(core STATIC
   src/worldgen/random.cpp
   src/worldgen/noise.cpp
   src/worldgen/density.cpp
+  src/worldgen/cells.cpp
   src/worldgen/climate.cpp
   src/worldgen/aquifer.cpp
   src/worldgen/terrain.cpp
@@ -461,7 +463,8 @@ if(MC_SANITIZE)
   # which run on this build too, held the cores for a minute each. These files read no input but the
   # seed and index nothing by it; they ran under both sanitizers until trees and caves were here.
   set_source_files_properties(
-    src/worldgen/noise.cpp src/worldgen/density.cpp src/worldgen/climate.cpp src/worldgen/aquifer.cpp src/worldgen/terrain.cpp
+    src/worldgen/noise.cpp src/worldgen/density.cpp src/worldgen/cells.cpp src/worldgen/climate.cpp src/worldgen/aquifer.cpp
+    src/worldgen/terrain.cpp
     src/worldgen/material.cpp src/worldgen/carver.cpp
     PROPERTIES COMPILE_OPTIONS "-O2;-fno-sanitize=all")
 endif()
@@ -557,6 +560,7 @@ if(MC_TESTS)
       tests/unit/time_test.cpp
       tests/unit/weather_test.cpp
       tests/unit/worldgen_test.cpp
+      tests/unit/worldgen_ways_test.cpp
       tests/unit/region_test.cpp
       tests/unit/gen_pipeline_test.cpp
       tests/unit/feature_test.cpp
@@ -608,7 +612,8 @@ mc_lto_cache(structure_dump)
 
 if(MC_BENCH)
   add_executable(bench bench/bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
-    bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp)
+    bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp
+    bench/gen_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
   mc_executable(bench)
   mc_needs_generated(bench)

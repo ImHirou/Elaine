@@ -25,6 +25,8 @@ namespace worldgen {
 
 // MaterialSystem.buildSurface
 void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& biomes, Terrain& terrain);
+// The same as vanilla does it, every block of every column asked the rule whole: what the other is held to (WorldgenWays).
+void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& biomes, Terrain& terrain);
 
 // MaterialSystem.topMaterial: what the rule makes of one block as the top of its column - the
 // grass a carver puts back on the dirt it lays bare. False: nothing.

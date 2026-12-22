@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/climate.hpp"
 
+#include <immintrin.h>
+
+#include <algorithm>
 #include <limits>
+#include <memory>
+#include <vector>
 
 #include "worldgen/jmath.hpp"
 
@@ -65,8 +70,11 @@ ALWAYS_INLINE double fiddle(u64 rval) {
     return (uniform - 0.5) * 0.9;
 }
 
-// BiomeManager.getFiddledDistance
-ALWAYS_INLINE double fiddled_distance(i64 seed, i32 x, i32 y, i32 z, double dx, double dy, double dz) {
+// ...and those of a cell's corner, each way.
+struct Fiddles {
+    double x, y, z;
+};
+ALWAYS_INLINE Fiddles fiddles(i64 seed, i32 x, i32 y, i32 z) {
     const u64 s = static_cast<u64>(seed), ux = static_cast<u64>(static_cast<i64>(x)), uy = static_cast<u64>(static_cast<i64>(y));
     const u64 uz = static_cast<u64>(static_cast<i64>(z));
     u64 rval = s;
@@ -80,14 +88,245 @@ ALWAYS_INLINE double fiddled_distance(i64 seed, i32 x, i32 y, i32 z, double dx, 
     rval = lcg_next(rval, s);
     const double fy = fiddle(rval);
     rval = lcg_next(rval, s);
-    const double fz = fiddle(rval);
-    const double a = dz + fz, b = dy + fy, c = dx + fx;
+    return {fx, fy, fiddle(rval)};
+}
+
+// BiomeManager.getFiddledDistance
+ALWAYS_INLINE double fiddled_distance(i64 seed, i32 x, i32 y, i32 z, double dx, double dy, double dz) {
+    const Fiddles f = fiddles(seed, x, y, z);
+    const double a = dz + f.z, b = dy + f.y, c = dx + f.x;
     return a * a + b * b + c * c;
 }
 
 }  // namespace
 
-i32 climate_search(const ClimateTarget& target, i32 last, u32 root) { return search(static_cast<i32>(root), target, last); }
+i32 climate_search_tree(const ClimateTarget& target, i32 last, u32 root) { return search(static_cast<i32>(root), target, last); }
+
+namespace {
+
+// How far a parameter lies outside of what a box spans of it (Climate.Parameter.distance), squared.
+ALWAYS_INLINE i64 square_beyond(i64 value, i64 min, i64 max) {
+    const i64 above = value - max, below = min - value;
+    const i64 d = above > 0 ? above : std::max<i64>(below, 0);
+    return d * d;
+}
+
+// The nearest boxes without the tree. A search through it costs some three hundred looks at a box (six thousand cycles: a
+// chunk's cells were a quarter of its terrain), and of all that one thing changes from a cell to the one above it: the depth.
+//
+// So a climate is taken without its depth first. Of the boxes that span one range of depths, which is the nearest then
+// does not depend on the depth, and there are few such ranges: of the overworld's 7594 boxes 3795 are at depth 0, the same
+// ones once more at depth 1, and four are something else. And those 3795 fill the space of the other five parameters without a
+// gap or an overlap (looked at when the index is made): between the faces that any of them has along each parameter, a
+// climate lies in one cell of a grid, and in the one box the cell is part of - or, where it lies beyond the outermost faces,
+// nearest to the box that has the cell at the edge. On a face it is in the boxes on both sides.
+//
+// What is left is a handful of boxes for a whole column of cells (Near), each so far away without the depth, and for a cell
+// the least of their sums.
+class ClimateIndex {
+  public:
+    struct Near {
+        static constexpr u32 kMost = 80;  // (32 boxes that meet in a corner, at two depths, and the few of other depths)
+        u32 count = 0;
+        i32 leaf[kMost];
+        i64 distance[kMost];              // of all but the depth
+        i32 shallow[kMost], deep[kMost];  // the depths the box spans
+    };
+
+    explicit ClimateIndex(i32 root) {
+        rank_.resize(std::size(wg::kClimate));
+        std::vector<i32> leaves;
+        collect(root, leaves);
+        struct Depths {
+            i32 min, max;
+            std::vector<i32> leaves;
+        };
+        std::vector<Depths> by_depth;
+        for (const i32 leaf : leaves) {
+            const wg::ClimateNode& n = wg::kClimate[leaf];
+            auto it = by_depth.begin();
+            while (it != by_depth.end() && (it->min != n.min[kDepth] || it->max != n.max[kDepth])) ++it;
+            if (it == by_depth.end()) it = by_depth.insert(it, {n.min[kDepth], n.max[kDepth], {}});
+            it->leaves.push_back(leaf);
+        }
+        for (const Depths& d : by_depth)
+            for (const i32 leaf : d.leaves) {
+                if (d.leaves.size() <= kFew) {
+                    others_.push_back(leaf);
+                    continue;
+                }
+                for (u32 p = 0; p < kPlace; ++p)
+                    for (const i32 face : {wg::kClimate[leaf].min[kOf[p]], wg::kClimate[leaf].max[kOf[p]]})
+                        if (std::find(faces_[p].begin(), faces_[p].end(), face) == faces_[p].end()) faces_[p].push_back(face);
+            }
+        usize cells = 1;
+        for (std::vector<i32>& faces : faces_) {
+            std::sort(faces.begin(), faces.end());
+            cells *= faces.empty() ? 0 : faces.size() - 1;
+        }
+        for (const Depths& d : by_depth) {
+            if (d.leaves.size() <= kFew) continue;
+            if (grids_ == std::size(cell_)) return;
+            std::vector<u16>& grid = cell_[grids_++];
+            grid.assign(cells, kNone);
+            for (const i32 leaf : d.leaves)
+                if (!enter(grid, leaf)) return;
+            if (std::find(grid.begin(), grid.end(), kNone) != grid.end()) return;
+        }
+        whole_ = others_.size() + 32 * grids_ <= Near::kMost;
+    }
+
+    // Whether the boxes are of the kind the index is made for; else there is only the tree.
+    bool whole() const { return whole_; }
+
+    // The boxes that can be the nearest to a climate, whatever its depth is.
+    void near(const ClimateTarget& t, Near& out) const {
+        u32 count = 0;
+        const auto add = [&](i32 leaf, i64 distance) {
+            const wg::ClimateNode& n = wg::kClimate[leaf];
+            out.leaf[count] = leaf;
+            out.distance[count] = distance;
+            out.shallow[count] = n.min[kDepth];
+            out.deep[count] = n.max[kDepth];
+            ++count;
+        };
+        if (grids_ != 0) {
+            u32 at[32] = {0}, ways = 1;  // the cells it lies in: two along every parameter in which it is on a face
+            i64 beyond = 0;
+            for (u32 p = 0; p < kPlace; ++p) {
+                const std::vector<i32>& faces = faces_[p];
+                const i64 v = t.v[kOf[p]];
+                const u32 last = static_cast<u32>(faces.size()) - 2;  // the last of the ranges between two faces
+                u32 range = 0;
+                bool face = false;
+                if (v <= faces.front()) {
+                    beyond += (faces.front() - v) * (faces.front() - v);
+                } else if (v >= faces.back()) {
+                    range = last;
+                    beyond += (v - faces.back()) * (v - faces.back());
+                } else {
+                    while (faces[range + 1] <= v) ++range;
+                    face = faces[range] == v;
+                }
+                for (u32 i = 0; i < ways; ++i) at[i] = at[i] * (last + 1) + range;
+                if (UNLIKELY(face)) {
+                    for (u32 i = 0; i < ways; ++i) at[ways + i] = at[i] - 1;
+                    ways *= 2;
+                }
+            }
+            for (u32 g = 0; g < grids_; ++g) {
+                const u32 first = count;
+                for (u32 i = 0; i < ways; ++i) {
+                    const i32 leaf = cell_[g][at[i]];
+                    if (std::find(out.leaf + first, out.leaf + count, leaf) == out.leaf + count) add(leaf, beyond);
+                }
+            }
+        }
+        for (const i32 leaf : others_) {
+            const wg::ClimateNode& n = wg::kClimate[leaf];
+            i64 distance = 0;
+            for (u32 p = 0; p < 7; ++p)
+                if (p != kDepth) distance += square_beyond(t.v[p], n.min[p], n.max[p]);
+            add(leaf, distance);
+        }
+        out.count = count;
+    }
+
+    // The leaf a search from `last` ends at. Of several that are equally near that is `last`, if it is one of them, or the
+    // first the tree comes by. `tied`: whether one of them is of another biome.
+    i32 pick(const Near& near, i64 depth, i32 last, bool* tied = nullptr) const {
+        i64 least = std::numeric_limits<i64>::max();
+        u32 best = 0, ties = 0;
+        for (u32 i = 0; i < near.count; ++i) {
+            const i64 d = near.distance[i] + square_beyond(depth, near.shallow[i], near.deep[i]);
+            if (d < least) {
+                least = d;
+                best = i;
+                ties = 0;
+            } else if (d == least) {
+                ++ties;
+            }
+        }
+        if (LIKELY(ties == 0)) return near.leaf[best];
+        i32 found = near.leaf[best];
+        for (u32 i = 0; i < near.count; ++i) {
+            if (near.distance[i] + square_beyond(depth, near.shallow[i], near.deep[i]) != least) continue;
+            const i32 leaf = near.leaf[i];
+            if (tied && wg::kClimate[leaf].first != wg::kClimate[near.leaf[best]].first) *tied = true;
+            if (found != last && (leaf == last || rank_[static_cast<usize>(leaf)] < rank_[static_cast<usize>(found)]))
+                found = leaf;
+        }
+        return found;
+    }
+
+  private:
+    static constexpr u32 kPlace = 5, kDepth = 4;
+    static constexpr u32 kOf[kPlace] = {0, 1, 2, 3, 5};  // temperature, humidity, continentalness, erosion, weirdness
+    static constexpr usize kFew = 8;                     // boxes of one range of depths that are looked at one by one
+    static constexpr u16 kNone = 0xFFFF;
+
+    void collect(i32 at, std::vector<i32>& leaves) {
+        const wg::ClimateNode& n = wg::kClimate[at];
+        if (n.children == 0) {
+            rank_[static_cast<usize>(at)] = static_cast<u16>(leaves.size());
+            leaves.push_back(at);
+        }
+        for (u32 i = 0; i < n.children; ++i) collect(static_cast<i32>(n.first + i), leaves);
+    }
+    // A box takes the cells it is made of. False: one is another's already, or the box has no inside.
+    bool enter(std::vector<u16>& grid, i32 leaf) const {
+        const wg::ClimateNode& n = wg::kClimate[leaf];
+        if (n.min[6] != 0 || n.max[6] != 0) return false;
+        u32 from[kPlace], to[kPlace], at[kPlace];
+        for (u32 p = 0; p < kPlace; ++p) {
+            const std::vector<i32>& faces = faces_[p];
+            from[p] = static_cast<u32>(std::find(faces.begin(), faces.end(), n.min[kOf[p]]) - faces.begin());
+            to[p] = static_cast<u32>(std::find(faces.begin(), faces.end(), n.max[kOf[p]]) - faces.begin());
+            if (from[p] >= to[p]) return false;
+            at[p] = from[p];
+        }
+        for (;;) {
+            usize index = 0;
+            for (u32 p = 0; p < kPlace; ++p) index = index * (faces_[p].size() - 1) + at[p];
+            if (grid[index] != kNone) return false;
+            grid[index] = static_cast<u16>(leaf);
+            u32 p = kPlace;
+            while (p != 0 && ++at[p - 1] == to[p - 1]) --p, at[p] = from[p];
+            if (p == 0) return true;
+        }
+    }
+
+    bool whole_ = false;
+    std::vector<i32> faces_[kPlace];
+    std::vector<u16> cell_[2];  // the leaf of every cell, for each range of depths that has a grid of its own
+    u32 grids_ = 0;
+    std::vector<i32> others_;
+    std::vector<u16> rank_;  // of a leaf, how many the tree comes by before it
+};
+
+const ClimateIndex& index_of(u32 root) {
+    static const std::vector<std::pair<u32, std::unique_ptr<const ClimateIndex>>> made = [] {
+        std::vector<std::pair<u32, std::unique_ptr<const ClimateIndex>>> all;
+        for (const wg::Preset& p : wg::kPresets)
+            if (p.biome_source == wg::BiomeSource::kMultiNoise)
+                all.emplace_back(p.climate_root, std::make_unique<const ClimateIndex>(static_cast<i32>(p.climate_root)));
+        return all;
+    }();
+    for (const auto& [of, index] : made)
+        if (of == root) return *index;
+    DCHECK(false);
+    return *made.front().second;
+}
+
+}  // namespace
+
+i32 climate_search(const ClimateTarget& target, i32 last, u32 root) {
+    const ClimateIndex& index = index_of(root);
+    if (UNLIKELY(!index.whole())) return climate_search_tree(target, last, root);
+    ClimateIndex::Near near;
+    index.near(target, near);
+    return index.pick(near, target.v[4], last);
+}
 
 namespace {
 
@@ -106,29 +345,31 @@ u16 end_biome(Sampler& sampler, const wg::Preset& preset, i32 qx, i32 qy, i32 qz
     return static_cast<u16>(height < -0.21875 ? biome::kSmallEndIslands : biome::kEndBarrens);
 }
 
-// The six functions of a multi-noise preset's climate over a volume of cells, one volume each, in
-// vanilla's order (MultiNoiseBiomeSource.createResolverForChunk).
-struct ClimateVolumes {
-    float *temperature, *vegetation, *continents, *erosion, *depth, *ridges;
+// The climate of columns of cells, a column by itself: the six functions of a multi-noise preset
+// (MultiNoiseBiomeSource.createResolverForChunk). Five of them do not depend on the height - which is what the compiled function
+// says, by being one layer for every y - and are asked for once a column.
+struct ColumnsClimate {
+    i32 height;
+    float* place[5];  // by column: temperature, vegetation, continents, erosion, ridges
+    float* depth;     // by cell: column * height + y
+    bool flat = true;
 
-    ClimateVolumes(Sampler& sampler, const wg::Preset& preset, const Volume& v) {
+    // `v`: cells four blocks apart; column x + z * v.size_x.
+    ColumnsClimate(Sampler& sampler, const wg::Preset& preset, const Volume& v) : height(v.size_y) {
+        const u16 functions[5] = {preset.temperature, preset.vegetation, preset.continents, preset.erosion, preset.ridges};
+        for (const u16 node : functions) flat = flat && uniform_in_y(node);
         Scratch& scratch = sampler.scratch();
-        const u32 size = v.size();
-        temperature = scratch.take(size);
-        vegetation = scratch.take(size);
-        continents = scratch.take(size);
-        erosion = scratch.take(size);
-        depth = scratch.take(size);
-        ridges = scratch.take(size);
-        sampler.volume(preset.temperature, temperature, v);
-        sampler.volume(preset.vegetation, vegetation, v);
-        sampler.volume(preset.continents, continents, v);
-        sampler.volume(preset.erosion, erosion, v);
+        const Volume layer{v.size_x, 1, v.size_z, v.min_x, 0, v.min_z, v.step_x, v.step_y, v.step_z};
+        for (u32 i = 0; i < 5; ++i) {
+            place[i] = scratch.take(flat ? layer.size() : v.size());
+            sampler.volume(functions[i], place[i], flat ? layer : v);
+        }
+        depth = scratch.take(v.size());
         sampler.volume(preset.depth, depth, v);
-        sampler.volume(preset.ridges, ridges, v);
     }
-    ClimateTarget target(u32 i) const {
-        return climate_target(temperature[i], vegetation[i], continents[i], erosion[i], depth[i], ridges[i]);
+    ClimateTarget target(u32 column, i32 y) const {
+        const u32 cell = column * static_cast<u32>(height) + static_cast<u32>(y), at = flat ? column : cell;
+        return climate_target(place[0][at], place[1][at], place[2][at], place[3][at], depth[cell], place[4][at]);
     }
 };
 
@@ -167,91 +408,170 @@ QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z) {
     return {(nearest & 4) == 0 ? px : px + 1, (nearest & 2) == 0 ? py : py + 1, (nearest & 1) == 0 ? pz : pz + 1};
 }
 
-u16 CarverBiomes::at(const QuartCell& cell) { return biome_by_value(climate, preset, cell.x, cell.y, cell.z, last); }
+ZoomedBiomes::ZoomedBiomes(const BiomeGrid& grid, i64 zoom_seed) : grid_(grid), seed_(zoom_seed) {
+    static_assert(kHeights > wg::kMaxLevelHeight / 4);
+    const i32 height = grid.height;
+    for (i32 x = 0; x < kAcross; ++x)
+        for (i32 z = 0; z < kAcross; ++z) {
+            const u16* const a = &grid.cells[(x * BiomeGrid::kWidth + z) * height];
+            const u16 *const b = a + height, *const c = a + BiomeGrid::kWidth * height, *const d = c + height;
+            u16* const out = &one_[(x * kAcross + z) * kHeights];
+            // (Under the lowest cell and over the highest one there is that cell again.)
+            const auto one = [&](i32 low, i32 high) {
+                const i32 differ = (b[low] ^ a[low]) | (c[low] ^ a[low]) | (d[low] ^ a[low]) | (a[high] ^ a[low]) |
+                                   (b[high] ^ a[low]) | (c[high] ^ a[low]) | (d[high] ^ a[low]);
+                return differ ? kSeveral : a[low];
+            };
+            out[0] = one(0, 0);
+            for (i32 y = 1; y < height; ++y) out[y] = one(y - 1, y);
+            out[height] = one(height - 1, height - 1);
+        }
+    for (Corners& c : near_) c.known = false;
+}
 
-void fill_biome_grid(Sampler& sampler, const wg::Preset& preset, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections,
-                     BiomeGrid& grid, u16* own) {
-    constexpr i32 kW = BiomeGrid::kWidth;
-    grid.qx0 = chunk_x * 4 - 1;
-    grid.qy0 = min_y >> 2;
-    grid.qz0 = chunk_z * 4 - 1;
-    grid.height = static_cast<i32>(sections) * 4;
-    grid.present[0] = grid.present[1] = 0;
-    if (preset.biome_source == wg::BiomeSource::kTheEnd) {
-        // A cell's biome is a function of the cell alone here (no search remembers the one before): the
-        // chunk's own cells and its neighbours' are asked the same way.
-        for (i32 x = 0; x < kW; ++x)
-            for (i32 z = 0; z < kW; ++z)
-                for (i32 y = 0; y < grid.height; ++y) {
-                    const u16 biome = end_biome(sampler, preset, grid.qx0 + x, grid.qy0 + y, grid.qz0 + z);
-                    grid.cells[(x * kW + z) * grid.height + y] = biome;
-                    grid.present[biome >> 6] |= 1ull << (biome & 63);
-                    if (x >= 1 && x <= 4 && z >= 1 && z <= 4)
-                        own[static_cast<u32>(y >> 2) * 64 + static_cast<u32>((y & 3) << 4 | (z - 1) << 2 | (x - 1))] = biome;
-                }
-        return;
-    }
-    // The six functions over the cells of the grid. (For the chunk's own cells these are the
-    // values of fill_biomes' smaller volume: the functions of the climate come out the same
-    // whichever volume they are sampled over.)
-    const Volume v{kW, grid.height, kW, grid.qx0 * 4, min_y, grid.qz0 * 4, 4, 4, 4};
-    Scratch& scratch = sampler.scratch();
-    const Scratch::Mark mark = scratch.mark();
-    const ClimateVolumes climate(sampler, preset, v);
-    const u32 root = preset.climate_root;
-    const auto target = [&](u32 i) { return climate.target(i); };
-    const auto cell = [&](i32 x, i32 y, i32 z) -> u16& { return grid.cells[(x * kW + z) * grid.height + y]; };
-
-    // The chunk's own cells, in the order vanilla fills them.
-    i32 last = kNoLeaf;
-    for (u32 s = 0; s < sections; ++s) {
-        for (i32 x = 0; x < 4; ++x) {
-            for (i32 y = 0; y < 4; ++y) {
-                for (i32 z = 0; z < 4; ++z) {
-                    const i32 gy = static_cast<i32>(s) * 4 + y;
-                    last = climate_search(target(v.index(x + 1, gy, z + 1)), last, root);
-                    const u16 biome = climate_biome(last);
-                    own[s * 64 + static_cast<u32>(y << 4 | z << 2 | x)] = biome;
-                    cell(x + 1, gy, z + 1) = biome;
-                }
-            }
+u16 ZoomedBiomes::nearest(i32 x, i32 y, i32 z) const {
+    const i32 ax = x - 2, ay = y - 2, az = z - 2;
+    const i32 px = ax >> 2, py = ay >> 2, pz = az >> 2;
+    Corners& c = near_[(py & 3) | (pz & 3) << 2 | (px & 1) << 4];
+    if (!c.known || c.px != px || c.py != py || c.pz != pz) {
+        c.known = true;
+        c.px = px, c.py = py, c.pz = pz;
+        for (u32 i = 0; i < 8; ++i) {
+            const Fiddles f =
+                fiddles(seed_, px + static_cast<i32>(i >> 2), py + static_cast<i32>(i >> 1 & 1), pz + static_cast<i32>(i & 1));
+            c.x[i] = f.x, c.y[i] = f.y, c.z[i] = f.z;
         }
     }
-    // The ring: each neighbour's cells by themselves. A cell where no other biome is as near is
-    // that biome whatever was asked before it; a neighbour with a cell that is not is filled whole.
-    bool ambiguous[3][3] = {};
-    for (i32 x = 0; x < kW; ++x) {
-        for (i32 z = 0; z < kW; ++z) {
-            if (x >= 1 && x <= 4 && z >= 1 && z <= 4) continue;
-            bool& unsure = ambiguous[x == 0 ? 0 : x == 5 ? 2 : 1][z == 0 ? 0 : z == 5 ? 2 : 1];
-            for (i32 y = 0; y < grid.height; ++y) {
-                const ClimateTarget t = target(v.index(x, y, z));
-                last = climate_search(t, last, root);
-                cell(x, y, z) = climate_biome(last);
-                if (!unsure && tied(static_cast<i32>(root), t, last, distance(wg::kClimate[last], t))) unsure = true;
+    // zoom_cell, four corners at a time.
+    const double fx = static_cast<double>(ax & 3) / 4.0, fy = static_cast<double>(ay & 3) / 4.0,
+                 fz = static_cast<double>(az & 3) / 4.0;
+    const auto distances = [&](u32 from) {
+        const __m256d dz = _mm256_add_pd(_mm256_setr_pd(fz, fz - 1.0, fz, fz - 1.0), _mm256_load_pd(c.z + from));
+        const __m256d dy = _mm256_add_pd(_mm256_setr_pd(fy, fy, fy - 1.0, fy - 1.0), _mm256_load_pd(c.y + from));
+        const __m256d dx = _mm256_add_pd(_mm256_set1_pd(from ? fx - 1.0 : fx), _mm256_load_pd(c.x + from));
+        return _mm256_add_pd(_mm256_add_pd(_mm256_mul_pd(dz, dz), _mm256_mul_pd(dy, dy)), _mm256_mul_pd(dx, dx));
+    };
+    alignas(32) double d[8];
+    _mm256_store_pd(d, distances(0));
+    _mm256_store_pd(d + 4, distances(4));
+    u32 nearest = 0;
+    for (u32 i = 1; i < 8; ++i)
+        if (d[nearest] > d[i]) nearest = i;
+    return grid_.at(px + static_cast<i32>(nearest >> 2), py + static_cast<i32>(nearest >> 1 & 1),
+                    pz + static_cast<i32>(nearest & 1));
+}
+
+u16 CarverBiomes::at(const QuartCell& cell) {
+    if (grid && cell.y >= grid->qy0 && cell.y < grid->qy0 + grid->height &&
+        LIKELY(grid->sure[(cell.x - grid->qx0) * BiomeGrid::kWidth + cell.z - grid->qz0])) {
+        left_out.push_back(cell);
+        return grid->at(cell.x, cell.y, cell.z);
+    }
+    for (const QuartCell& c : left_out) biome_by_value(climate, preset, c.x, c.y, c.z, last);
+    left_out.clear();
+    return biome_by_value(climate, preset, cell.x, cell.y, cell.z, last);
+}
+
+void BiomeColumns::begin(Sampler& sampler, const wg::Preset& preset, i32 chunk_x, i32 chunk_z, i32 chunks, i32 min_y,
+                         u32 sections) {
+    DCHECK(chunks >= 1 && chunks <= kMostChunks);
+    preset_ = &preset;
+    qx0_ = chunk_x * 4 - 1;
+    qz0_ = chunk_z * 4 - 1;
+    width_ = chunks * 4 + 2;
+    min_y_ = min_y;
+    height_ = static_cast<i32>(sections) * 4;
+    std::fill_n(unsure_, width_ * width_, false);
+    if (preset.biome_source == wg::BiomeSource::kTheEnd) {
+        // A cell's biome is a function of the cell alone here (no search remembers the one before).
+        for (i32 x = 0; x < width_; ++x)
+            for (i32 z = 0; z < width_; ++z)
+                for (i32 y = 0; y < height_; ++y)
+                    cells_[(x * width_ + z) * height_ + y] = end_biome(sampler, preset, qx0_ + x, (min_y >> 2) + y, qz0_ + z);
+        return;
+    }
+    // The functions of the climate come out the same whichever volume they are sampled over, so these are the climates every
+    // chunk would find by itself. A cell where no other biome is as near is that biome whatever was asked before it.
+    const Volume v{width_, height_, width_, qx0_ * 4, min_y, qz0_ * 4, 4, 4, 4};
+    Scratch& scratch = sampler.scratch();
+    const Scratch::Mark mark = scratch.mark();
+    const ColumnsClimate climate(sampler, preset, v);
+    const ClimateIndex& index = index_of(preset.climate_root);
+    const bool by_column = climate.flat && index.whole();
+    ClimateIndex::Near near;
+    i32 last = kNoLeaf;
+    for (i32 z = 0; z < width_; ++z) {
+        for (i32 x = 0; x < width_; ++x) {
+            const u32 column = static_cast<u32>(x + z * width_);
+            u16* const out = &cells_[(x * width_ + z) * height_];
+            bool& unsure = unsure_[x * width_ + z];
+            if (by_column) index.near(climate.target(column, 0), near);
+            for (i32 y = 0; y < height_; ++y) {
+                if (by_column) {
+                    last =
+                        index.pick(near, quantize_coord(climate.depth[column * static_cast<u32>(height_) + static_cast<u32>(y)]),
+                                   last, &unsure);
+                } else {
+                    const ClimateTarget t = climate.target(column, y);
+                    last = climate_search(t, last, preset.climate_root);
+                    unsure = unsure || tied(preset.climate_root, t, last, distance(wg::kClimate[last], t));
+                }
+                out[y] = climate_biome(last);
             }
         }
     }
     scratch.release(mark);
-    for (i32 nx = 0; nx < 3; ++nx) {
-        for (i32 nz = 0; nz < 3; ++nz) {
-            if (!ambiguous[nx][nz]) continue;
-            u16 theirs[96 * 16];
-            DCHECK(sections * 64 <= std::size(theirs));
-            sampler.reset();
-            fill_biomes(sampler, preset, chunk_x + nx - 1, chunk_z + nz - 1, min_y, sections, theirs);
-            for (i32 x = 0; x < kW; ++x) {
-                for (i32 z = 0; z < kW; ++z) {
-                    if ((x == 0 ? 0 : x == 5 ? 2 : 1) != nx || (z == 0 ? 0 : z == 5 ? 2 : 1) != nz) continue;
-                    // The cell of the neighbour this column of the grid is: quart -1 is its 3, quart 4 its 0.
-                    const u32 lx = static_cast<u32>(x - 1) & 3, lz = static_cast<u32>(z - 1) & 3;
-                    for (i32 y = 0; y < grid.height; ++y)
-                        cell(x, y, z) = theirs[static_cast<u32>(y >> 2) * 64 + (static_cast<u32>(y & 3) << 4 | lz << 2 | lx)];
-                }
-            }
+}
+
+void BiomeColumns::grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, BiomeGrid& grid, u16* own) const {
+    constexpr i32 kW = BiomeGrid::kWidth;
+    grid.qx0 = chunk_x * 4 - 1;
+    grid.qy0 = min_y_ >> 2;
+    grid.qz0 = chunk_z * 4 - 1;
+    grid.height = height_;
+    const i32 dx = grid.qx0 - qx0_, dz = grid.qz0 - qz0_;
+    DCHECK(dx >= 0 && dz >= 0 && dx + kW <= width_ && dz + kW <= width_);
+    const auto column = [&](i32 x, i32 z) { return &grid.cells[(x * kW + z) * height_]; };
+    // Which of the nine chunks a column of the grid is a cell of; and there, quart -1 is its 3, quart 4 its 0.
+    const auto side = [](i32 q) { return q == 0 ? 0 : q == kW - 1 ? 2 : 1; };
+    bool unsure[3][3] = {};
+    for (i32 x = 0; x < kW; ++x)
+        for (i32 z = 0; z < kW; ++z) {
+            const i32 from = (dx + x) * width_ + dz + z;
+            std::copy_n(&cells_[from * height_], height_, column(x, z));
+            grid.sure[x * kW + z] = !unsure_[from];
+            unsure[side(x)][side(z)] |= unsure_[from];
         }
-    }
-    for (i32 i = 0; i < kW * kW * grid.height; ++i) grid.present[grid.cells[i] >> 6] |= 1ull << (grid.cells[i] & 63);
+    // A chunk with a cell in which it mattered is filled whole, the way vanilla does.
+    for (i32 nx = 0; nx < 3; ++nx)
+        for (i32 nz = 0; nz < 3; ++nz) {
+            if (LIKELY(!unsure[nx][nz])) continue;
+            u16 theirs[96 * 16];
+            DCHECK(static_cast<usize>(height_) * 16 <= std::size(theirs));
+            sampler.reset();
+            fill_biomes(sampler, *preset_, chunk_x + nx - 1, chunk_z + nz - 1, min_y_, static_cast<u32>(height_) / 4, theirs);
+            for (i32 x = 0; x < kW; ++x)
+                for (i32 z = 0; z < kW; ++z) {
+                    if (side(x) != nx || side(z) != nz) continue;
+                    const u32 lx = static_cast<u32>(x - 1) & 3, lz = static_cast<u32>(z - 1) & 3;
+                    for (i32 y = 0; y < height_; ++y)
+                        column(x, z)[y] = theirs[static_cast<u32>(y >> 2) * 64 + (static_cast<u32>(y & 3) << 4 | lz << 2 | lx)];
+                }
+        }
+    grid.present[0] = grid.present[1] = 0;
+    for (i32 i = 0; i < kW * kW * height_; ++i) grid.present[grid.cells[i] >> 6] |= 1ull << (grid.cells[i] & 63);
+    for (i32 x = 0; x < 4; ++x)
+        for (i32 z = 0; z < 4; ++z)
+            for (i32 y = 0; y < height_; ++y)
+                own[static_cast<u32>(y >> 2) * 64 + static_cast<u32>((y & 3) << 4 | z << 2 | x)] = column(x + 1, z + 1)[y];
+}
+
+void fill_biome_grid(Sampler& sampler, const wg::Preset& preset, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections,
+                     BiomeGrid& grid, u16* own) {
+    thread_local std::unique_ptr<BiomeColumns> columns;
+    if (!columns) columns = std::make_unique<BiomeColumns>();
+    columns->begin(sampler, preset, chunk_x, chunk_z, 1, min_y, sections);
+    columns->grid(sampler, chunk_x, chunk_z, grid, own);
 }
 
 u16 climate_biome(i32 leaf) { return wg::kClimate[leaf].first; }
@@ -322,13 +642,15 @@ void fill_biomes(Sampler& sampler, const wg::Preset& preset, i32 chunk_x, i32 ch
                     }
         return;
     }
-    // MultiNoiseBiomeSource.createResolverForChunk: the six functions over the chunk's cells, one
-    // volume each, in this order.
     const Volume v{4, static_cast<i32>(sections) * 4, 4, chunk_x * 16, min_y, chunk_z * 16, 4, 4, 4};
     Scratch& scratch = sampler.scratch();
     const Scratch::Mark mark = scratch.mark();
-    const ClimateVolumes climate(sampler, preset, v);
-    const u32 root = preset.climate_root;
+    const ColumnsClimate climate(sampler, preset, v);
+    const ClimateIndex& index = index_of(preset.climate_root);
+    const bool by_column = climate.flat && index.whole();
+    ClimateIndex::Near near[16];
+    if (by_column)
+        for (u32 column = 0; column < 16; ++column) index.near(climate.target(column, 0), near[column]);
     // ChunkAccess.fillBiomesFromNoise, LevelChunkSection.fillBiomesFromNoise: every cell asks the
     // tree, beginning where the cell before it ended.
     i32 last = kNoLeaf;
@@ -336,12 +658,17 @@ void fill_biomes(Sampler& sampler, const wg::Preset& preset, i32 chunk_x, i32 ch
         for (i32 x = 0; x < 4; ++x) {
             for (i32 y = 0; y < 4; ++y) {
                 for (i32 z = 0; z < 4; ++z) {
-                    const u32 i = v.index(x, static_cast<i32>(s) * 4 + y, z);
-                    const ClimateTarget t = climate.target(i);
-                    last = climate_search(t, last, root);
-                    const u32 cell = s * 64 + static_cast<u32>(y << 4 | z << 2 | x);
+                    const u32 column = static_cast<u32>(x + z * 4), cell = s * 64 + static_cast<u32>(y << 4 | z << 2 | x);
+                    const ClimateTarget t = climate.target(column, static_cast<i32>(s) * 4 + y);
+                    bool is_tied = false;
+                    if (by_column) {
+                        last = index.pick(near[column], t.v[4], last, &is_tied);
+                    } else {
+                        last = climate_search(t, last, preset.climate_root);
+                        is_tied = tied(preset.climate_root, t, last, distance(wg::kClimate[last], t));
+                    }
                     out[cell] = climate_biome(last);
-                    if (tied_cells) tied_cells[cell] = tied(static_cast<i32>(root), t, last, distance(wg::kClimate[last], t));
+                    if (tied_cells) tied_cells[cell] = is_tied;
                 }
             }
         }

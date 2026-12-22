@@ -22,6 +22,7 @@ WorkerPool::WorkerPool(u32 threads, u32 owners, const char* name) : owners_(owne
         Worker* w = workers_.back().get();
         w->index = i;
         w->name = name;
+        w->background = threads > 1 && i < long_threads_of(threads);
         for (u32 owner = 0; owner < owners; ++owner) w->lanes.push_back(std::make_unique<Lane>(kRing));
     }
     // Started when every one of them is whole: nothing a thread reads is written after it runs
@@ -32,6 +33,7 @@ WorkerPool::WorkerPool(u32 threads, u32 owners, const char* name) : owners_(owne
             char name[16];
             std::snprintf(name, sizeof name, "%s-%u", me.name, me.index);
             set_thread_name(name);
+            if (me.background) set_thread_background();
             run(me);
             return nullptr;
         };
@@ -97,7 +99,7 @@ Workers::Workers(WorkerPool& pool, u32 owner, Bell* bell) : owner_(owner), bell_
 // A pool of its own runs what is queued, then joins - while the bell its workers ring is still there.
 Workers::~Workers() { own_pool_.reset(); }
 
-void Workers::submit(Task t, u32 weight) {
+void Workers::submit_to(Task& t, u32 weight, u32 workers) {
     t.weight = weight;
     ++in_flight_;
     if (!pool_) {
@@ -109,7 +111,7 @@ void Workers::submit(Task t, u32 weight) {
     // they have (a moment old, which is as good as a guess needs to be).
     const u32 owners = pool_->owners();
     u32 best = 0, least = ~0u;
-    for (u32 i = 0; i < load_.size(); ++i) {
+    for (u32 i = workers; i-- > 0;) {  // (of two that are as busy the later: the one that is kept for what is short)
         u32 in_hand = load_[i];
         if (owners > 1) {
             const auto& lanes = pool_->workers_[i]->lanes;

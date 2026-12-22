@@ -111,12 +111,12 @@ TEST(Workers, AnOwnersQueueDoesNotHoldUpAnother) {
 }
 
 // An owner picks the worker with the least in hand, counting what the other owner has out: its
-// task is done while the first worker stands in the other's.
+// task is done while the one worker stands in the other's.
 TEST(Workers, PicksByWhatTheOthersHaveOut) {
     base::WorkerPool pool(2, 2);
     base::Workers a(pool, 0), b(pool, 1);
     Gate gate;
-    a.submit({&held, nullptr, &gate}, 100);  // (to the first worker: both have nothing)
+    a.submit({&held, nullptr, &gate}, 100);
     a.kick();
     Count c;
     b.submit({&work, &done, &c}, 1);
@@ -126,6 +126,29 @@ TEST(Workers, PicksByWhatTheOthersHaveOut) {
     a.drain();
     b.drain();
     EXPECT_EQ(c.done, 1u);
+}
+
+// What is long goes to every worker but the last: what is short is done while they all stand in it.
+TEST(Workers, TheLastWorkerIsKeptForWhatIsShort) {
+    base::WorkerPool pool(3, 1);
+    base::Workers w(pool, 0);
+    ASSERT_EQ(w.long_threads(), 2u);
+    Gate gate;
+    for (u32 i = 0; i < 6; ++i) w.submit_long({&held, nullptr, &gate}, 1);
+    w.kick();
+    Count c;
+    // (By their weights these go to the first two as well, but for what they have in hand.)
+    for (u32 i = 0; i < 3; ++i) w.submit({&work, &done, &c}, 1);
+    w.kick();
+    const u64 until = base::now_ns() + 5 * base::kNsPerSec;
+    while (c.done < 3 && w.wait(until)) w.poll();
+    EXPECT_EQ(c.done, 3u);
+    EXPECT_EQ(gate.ran.load(), 0u);
+    gate.open.store(true, std::memory_order_release);
+    w.drain();
+    EXPECT_EQ(gate.ran.load(), 6u);
+    // (One worker by itself does everything.)
+    EXPECT_EQ(base::WorkerPool::long_threads_of(1), 1u);
 }
 
 // A bell that is the owner's is rung for every task that is finished: wait() comes back.

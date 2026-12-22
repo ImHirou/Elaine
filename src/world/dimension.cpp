@@ -127,7 +127,7 @@ KeptData kept_copy(const KeptData& from) {
 
 // A chunk a worker made becomes a chunk of the world: its sections and light layers are copied out
 // of the worker's arena into the pools here, and the light engine is told of it - with the layers
-// it was saved with queued, to be taken up section by section (LightEngine::init_chunk).
+// it was saved with, or that a worker made for it, queued, to be taken up section by section (LightEngine::init_chunk).
 Chunk& Dimension::adopt(LoadedChunk& lc) {
     const Chunk& from = lc.chunk;
     Chunk* c = new (chunk_pool_.alloc()) Chunk(from);

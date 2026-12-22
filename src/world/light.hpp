@@ -13,6 +13,10 @@
 // What differs is where the data lives: vanilla keys everything by packed longs in hash maps; here
 // a section's light is two tagged pointers inside its Chunk, reached through the ChunkMap.
 //
+// The first lighting of a chunk is another matter: there are no steps of it to be seen, only what it comes to, which is
+// the fixed point. What of that is the chunk's own a worker has made with its blocks (world/light_alone.hpp); here it is
+// taken up, and flows into the chunks around and theirs into it.
+//
 // Tick thread only. Order of use for a new chunk: fill_sky_sources -> init_chunk -> (all eight
 // neighbours initialised too) -> light_chunk. For a block change: update_section_status (if the
 // section's emptiness flipped), update_sky_sources, check_block, then run_updates once per tick.
@@ -116,6 +120,10 @@ class LightEngine {
         return top == sky_lowest_ || sy >= top;
     }
     bool sky_data_at_or_below(i32 sy) const { return sy >= sky_lowest_; }
+
+    // Two chunks side by side whose light was made before they met (Chunk::lit_alone).
+    void meet(Chunk& a, Chunk& b, u32 d);
+    void sky_meet_empty_sections(Chunk& a, const Chunk& b, u32 d);
 
     // LightEngine
     u32 run(Kind k);
