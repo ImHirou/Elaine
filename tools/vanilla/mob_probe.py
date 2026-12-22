@@ -271,7 +271,8 @@ class Watcher(Actor):
             elif name == "take_item_entity":
                 eid, collector, count = r.varint(), r.varint(), r.varint()
                 stack = self.data.get(eid, {}).get(mc.ITEM_DATA["kItem"])
-                self.takes.append((stack[0] if stack else None, collector, count))
+                # (an orb of experience is taken too, and has a number there)
+                self.takes.append((stack[0] if isinstance(stack, (tuple, list)) else None, collector, count))
             elif name == "set_health":
                 self.health = r.f32()
             elif name == "entity_event":
@@ -2949,10 +2950,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 a.absorb()
                 if tick == 6:
                     facts["goes for them"] = GOAL in running(eid)
+                    if not facts["goes for them"]:      # (it strolls when a draw says so: where to is nobody's)
+                        break
                     path = a.values.get((eid, PATHS))
                     facts["to"] = tuple(v - o for v, o in zip(path["target"], w((0, 0, 0)))) if path else None
-                    if not facts["goes for them"]:
-                        break
                 st = asked(tag)
                 states.append(st and (tuple(st["pos"]), tuple(st["vel"]), st["ground"]))
                 gone = [place for place, block in build if block == eggs and a.block(*w(place)) == 0]
@@ -4395,8 +4396,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             return [(priority, name) for priority, _, name in a.values.get((eid, GOALS)) or []]
 
         def goes_for(eid: int) -> tuple | None:
-            """The block it is on its way to, of the plot."""
-            path = a.values.get((eid, PATHS))
+            """The block its attack is on its way to, of the plot. (One that attacks nobody strolls when a draw says so.)"""
+            path = a.values.get((eid, PATHS)) if "MeleeAttackGoal" in running(eid) else None
             return path and tuple(v - o for v, o in zip(path["target"], w((0, 0, 0))))
 
         KEYS = ("CanJoinRaid", "Patrolling", "Wave", "Johnny", "patrol_target")
