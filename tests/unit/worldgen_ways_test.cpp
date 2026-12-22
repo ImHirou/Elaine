@@ -586,6 +586,40 @@ TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
     }
 }
 
+// A preset whose functions there are no cells for is made as vanilla makes it. There is none; a version may bring one.
+TEST(WorldgenWays, WithoutCellsAChunkIsMadeBlockByBlock) {
+    NoiseWorld world(kSeed);
+    ASSERT_TRUE(world.cells().whole && world.cells().veins);
+    const_cast<CellPlans&>(world.cells()).whole = false;
+    std::mt19937 random(15);
+    const auto fallen_back = std::make_unique<Terrain>(), plain = std::make_unique<Terrain>();
+    Sampler climate(world.noises()), sampler(world.noises());
+    std::vector<u16> own(world.level_sections() * 64);
+    BiomeGrid grid;
+    u32 of_veins = 0;
+    for (u32 round = 0; round < 6; ++round) {
+        const i32 cx = between(random, -4000, 4000), cz = between(random, -4000, 4000);
+        climate.reset();
+        fill_biome_grid(climate, world.preset(), cx, cz, world.level_min_y(), world.level_sections(), grid, own.data());
+        {
+            fallen_back->begin(world, cx, cz);
+            NoiseChunk chunk(world, sampler, cx, cz);
+            fill_from_noise(chunk, *fallen_back);
+            build_surface(world, chunk, grid, *fallen_back);
+        }
+        {
+            plain->begin(world, cx, cz);
+            NoiseChunk chunk(world, sampler, cx, cz);
+            fill_from_every_density(chunk, *plain);
+            build_surface_by_blocks(world, chunk, grid, *plain);
+        }
+        ASSERT_NO_FATAL_FAILURE(expect_same(*fallen_back, *plain)) << "chunk " << cx << ", " << cz;
+        for (u32 i = 0; i < plain->sections * 4096; ++i)
+            for (const wg::OreVein& vein : wg::kOreVeins) of_veins += plain->blocks[i] == vein.filler;
+    }
+    EXPECT_GT(of_veins, 0u);
+}
+
 TEST(WorldgenWays, WhatIsCarvedOfAChunkIsTheSameInAnySquare) {
     const NoiseWorld world(kSeed);
     const auto alone = std::make_unique<CarvingMask>(), beside = std::make_unique<CarvingMask>();

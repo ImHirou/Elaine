@@ -557,7 +557,7 @@ struct Context {
             if (!(d > 0.0f)) return kNothing;
             return ore_vein(world, sampler, wg::kOreVeins[which], x, y, z, d, [&] { return sampled->richness[which][at]; });
         }
-        // MaterialRuleContext.getDensitiesInChunk of a context that is asked about one block: a volume of it.
+        // MaterialRuleContext.getDensitiesInChunk of a context that is asked about one block (top_material): a volume of it.
         const wg::OreVein& v = wg::kOreVeins[which];
         const Volume here{1, 1, 1, x, y, z};
         float density;
@@ -855,6 +855,9 @@ class Depths {
 }  // namespace
 
 void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& grid, Terrain& terrain) {
+    // (Veins go by cells. Of a preset whose functions there are no cells for they are sampled as vanilla does it, over the
+    // whole chunk - which is not what a block sampled by itself has: a step up its column is added again for every block.)
+    if (UNLIKELY(!world.cells().whole)) return build_surface_by_blocks(world, chunk, grid, terrain);
     const Rules& rules = Rules::of(world);
     const i32 min_y = terrain.min_y, min_x = terrain.chunk_x * 16, min_z = terrain.chunk_z * 16;
     const bool pillars = grid.has(sf::kErodedBadlands), icebergs = grid.has(sf::kFrozenOcean) || grid.has(sf::kDeepFrozenOcean);
@@ -866,9 +869,9 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
     const ZoomedBiomes biomes(grid, world.zoom_seed());
     // Of the rules of the depths - those of the biomes that are around - the one that is nothing out of the ordinary, and
     // whether there are others. (A preset has veins or a level the surface is built down to: the overworld, which has both.)
-    const bool by_cells = world.cells().whole && world.cells().veins;
+    const bool has_veins = world.cells().veins;
     i32 plain = -1;
-    bool others = false, in_bulk = rules.levelled && by_cells;
+    bool others = false, in_bulk = rules.levelled && has_veins;
     if (in_bulk) {
         const auto each = [&](auto&& f) {
             for (u32 w = 0; w < std::size(grid.present); ++w)
@@ -924,7 +927,7 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
         }
 
     std::optional<ChunkVeins> veins;
-    if (by_cells) veins.emplace(chunk);
+    if (has_veins) veins.emplace(chunk);
     ColumnNoises columns(world.noises(), min_x, min_z);
     Context context(world, sampler, veins ? &*veins : nullptr, &columns);
     for (i32 x = 0; x < 16; ++x) {
