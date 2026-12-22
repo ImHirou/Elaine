@@ -891,7 +891,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 ents_.set_fuse(row, static_cast<i16>(fuse));
                 tnt_.push_back(slot);
                 start_ticking(slot, gp::kMoverTnt);
-            } else if (mover == gp::kMoverLiving || mover == gp::kMoverArmorStand) {
+            } else if (mover == gp::kMoverLiving || mover == gp::kMoverArmorStand || mover == gp::kMoverDragon) {
                 start_ticking(slot, mover);
                 enter_push_grid(slot, x, z, entity_type::kInfo[type].width);
             } else if (entity_type::kInfo[type].living) {

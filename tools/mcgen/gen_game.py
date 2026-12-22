@@ -1365,6 +1365,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.spider.ambient", "entity.bogged.shear",
           # (an enderman - server/mobs/mob_enderman.cpp)
           "entity.enderman.teleport", "entity.enderman.scream", "entity.enderman.ambient",
+          "entity.ender_dragon.ambient", "entity.ender_dragon.hurt",  # (server/end/dragon.cpp, and what the tests hear of it)
           "entity.shulker.ambient", "entity.shulker.open", "entity.shulker.close", "entity.shulker.shoot", "entity.shulker.teleport",
           "entity.shulker.hurt", "entity.shulker.hurt_closed", "entity.shulker_bullet.hit", "entity.shulker_bullet.hurt",
           # (the mobs that think with a Brain - server/mobs/mob_armadillo.cpp, server/mobs/mob_hoglins.cpp)
@@ -1414,7 +1415,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.player.splash", "entity.player.splash.high_speed"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
-             "item", "block"]
+             "item", "block",
+             "dragon_breath"]
 
 
 def load_gamedata(d) -> dict:

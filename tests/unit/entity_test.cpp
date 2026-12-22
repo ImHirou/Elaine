@@ -594,6 +594,67 @@ TEST(EntityStore, SoManyRestAndNoMore) {
     EXPECT_EQ(s.slot_count(), Store::kMostResting + 1);
 }
 
+// A client numbers a dragon's parts itself, the dragon's id and one to eight: they are nobody else's, ever, and name the dragon.
+TEST(EntityStore, ADragonTakesNineSlotsInARow) {
+    Store s{3};
+    Store::Moves mv;
+    const auto make = [&](u32 type) { return s.net_id(s.create(type, false, Uuid{5, 1}, 0, 0, 0, 0, 0, mv)); };
+    const auto gone = [&](i32 id) { s.destroy(s.by_net_id(id), mv); };
+    const auto part_of = [&](i32 id) -> std::pair<i32, u32> {
+        u32 part = 99;
+        const u32 row = s.dragon_of_part(id, part);
+        return {row == entity::kNone ? 0 : s.net_id(row), part};
+    };
+    const u32 whole = s.room();
+    ASSERT_EQ(make(et::kPig), 4);
+    const i32 dragon = make(et::kEnderDragon);
+    ASSERT_EQ(dragon, 5);
+    ASSERT_EQ(make(et::kCow), 14);
+    EXPECT_EQ(s.room(), whole - 11);
+    EXPECT_EQ(s.slot_count(), 14u);  // (the seats among them)
+    const entity::Handle h = s.handle(s.by_net_id(dragon));
+    for (u32 k = 0; k < entity::kDragonParts; ++k) {
+        const i32 id = dragon + 1 + static_cast<i32>(k);
+        EXPECT_EQ(s.by_net_id(id), entity::kNone);
+        EXPECT_EQ(part_of(id), (std::pair<i32, u32>{dragon, k}));
+    }
+    // Nobody else's number is a part: not the dragon's own, nor its neighbours', nor what no client was told.
+    for (const i32 id : {dragon, dragon - 1, dragon + 9, dragon + 10, 0, 1, -1, INT32_MIN, INT32_MAX})
+        EXPECT_EQ(part_of(id).first, 0) << id;
+
+    // Gone, the nine rest together: what is made meanwhile, or when they have rested, is given none of them.
+    gone(dragon);
+    EXPECT_EQ(s.resolve(h), entity::kNone);
+    EXPECT_EQ(part_of(dragon + 3).first, 0);
+    EXPECT_EQ(s.room(), whole - 11);  // (eleven that no pig may have)
+    EXPECT_EQ(make(et::kEnderDragon), 15);
+    s.clock_ms += Store::kRestMs;
+    EXPECT_EQ(make(et::kPig), 24);
+    // ...and the next dragon has them again, under a new generation.
+    EXPECT_EQ(make(et::kEnderDragon), dragon);
+    EXPECT_NE(s.handle(s.by_net_id(dragon)), h);
+    EXPECT_EQ(part_of(dragon + 8), (std::pair<i32, u32>{dragon, 7}));
+    // A player takes the first row behind the players: whose it was is moved, and is a dragon with its parts as before.
+    s.create(et::kPlayer, true, Uuid{5, 2}, 0, 0, 0, 0, 0, mv, 1);
+    EXPECT_EQ(part_of(dragon + 1), (std::pair<i32, u32>{dragon, 0}));
+    EXPECT_EQ(part_of(3).first, 0);  // (its seat, and the pig's number below)
+}
+
+// A dragon a tick, made and gone: the table grows by those that rest, and no further.
+TEST(EntityStore, SoManyDragonsRestAndNoMore) {
+    Store s;
+    Store::Moves mv;
+    const auto made_and_gone = [&] {
+        const u32 row = s.create(et::kEnderDragon, false, Uuid{5, 3}, 0, 0, 0, 0, 0, mv), slot = s.slot[row];
+        s.destroy(row, mv);
+        return slot;
+    };
+    const u32 most = Store::kMostResting / entity::kDragonSlots + 1;
+    for (u32 i = 0; i < most; ++i) ASSERT_EQ(made_and_gone(), i * entity::kDragonSlots);
+    for (u32 i = 0; i < 20; ++i) ASSERT_EQ(made_and_gone(), i * entity::kDragonSlots);
+    EXPECT_EQ(s.slot_count(), most * entity::kDragonSlots);
+}
+
 TEST(EntityStore, AHandleNamesItsDimension) {
     Store overworld{2, 0}, nether{2, 1}, end{2, 2};
     Store::Moves mv;

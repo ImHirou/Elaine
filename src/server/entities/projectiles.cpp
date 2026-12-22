@@ -394,30 +394,29 @@ bool Game::shot_outside_owner(u32, u32 row, u32 owner, const double velocity[3])
 // (stepMoveAndHit's of an arrow that does not pierce comes to the same but for what it calls "first": see there.)
 u32 Game::shot_meets(u32 slot, u32 row, const double from[3], const double to[3], const double velocity[3], u32 owner,
                      double at[3]) {
-    const Shot& s = shots_[slot];
-    pickable_in(reach_of(box_of(row), velocity), shot_scratch_);
-    if (LIKELY(shot_scratch_.empty())) return kNone;
+    Shot& s = shots_[slot];
+    const world::Aabb area = reach_of(box_of(row), velocity);
+    s.met_part = kNone;
+    pickable_in(area, shot_scratch_);
+    if (LIKELY(shot_scratch_.empty() && dragons_.empty())) return kNone;
     // "Math.max(0.0f, Math.min(0.3f, (float) (tickCount - 2) / 20.0f))"
     const float margin = std::max(0.0f, std::min(0.3f, static_cast<float>(static_cast<i32>(s.ticks) - 2) / 20.0f));
     const bool arrow = arrow_kind(s.kind);
     u32 found = kNone;
     double nearest = 1.7976931348623157e308;
-    for (const u32 target : shot_scratch_) {
-        if (UNLIKELY(target == row)) continue;  // (Level.getEntities(shot, ...): all but itself - a bullet is in that list)
-        if (!shot_can_hit(slot, target, owner)) continue;
-        const world::Aabb box = box_of(target);
+    const auto look = [&](u32 target, const world::Aabb& box, const double (&feet)[3], u32 part) {
         const world::Aabb wide =
             world::inflated(box, static_cast<double>(margin), static_cast<double>(margin), static_cast<double>(margin));
         double where[3], order;
         if (!arrow) {
             // "bb = entity.getBoundingBox().inflate(margin); location = bb.clip(from, to)" - the nearest, by where.
-            if (!world::clip_box(wide, from, to, where)) continue;
+            if (!world::clip_box(wide, from, to, where)) return;
             order = distance2(from, where);
         } else {
             // ProjectileUtil.getManyEntityHitResult: the box itself; else, within the margin of it, where
             // nothing stands between there and its middle - then the hit is where the margin was entered.
             if (!world::clip_box(box, from, to, where)) {
-                if (!(margin > 0.0f) || !world::clip_box(wide, from, to, where)) continue;
+                if (!(margin > 0.0f) || !world::clip_box(wide, from, to, where)) return;
                 double towards[3] = {(box.min[0] + box.max[0]) / 2.0, (box.min[1] + box.max[1]) / 2.0,
                                      (box.min[2] + box.max[2]) / 2.0};
                 if (const world::ClipHit block =
@@ -425,19 +424,27 @@ u32 Game::shot_meets(u32 slot, u32 row, const double from[3], const double to[3]
                     block.hit)
                     towards[0] = block.at[0], towards[1] = block.at[1], towards[2] = block.at[2];
                 double surface[3];
-                if (!world::clip_box(box, where, towards, surface)) continue;
+                if (!world::clip_box(box, where, towards, surface)) return;
             }
             // stepMoveAndHit: "entitiesHit.sort(comparingDouble(hit ->
             // initialPosition.distanceToSqr(hit.getEntity().position())))"
             // - the first is the one that stands nearest, wherever it was hit.
-            const double feet[3] = {ents_.x[target], ents_.y[target], ents_.z[target]};
             order = distance2(from, feet);
         }
-        if (!(order < nearest)) continue;
+        if (!(order < nearest)) return;
         nearest = order;
-        found = target;
+        found = target, s.met_part = part;
         at[0] = where[0], at[1] = where[1], at[2] = where[2];
+    };
+    for (const u32 target : shot_scratch_) {
+        if (UNLIKELY(target == row)) continue;  // (Level.getEntities(shot, ...): all but itself - a bullet is in that list)
+        if (!shot_can_hit(slot, target, owner)) continue;
+        look(target, box_of(target), {ents_.x[target], ents_.y[target], ents_.z[target]}, kNone);
     }
+    // A dragon is hit where its parts are (EnderDragon.isPickable: no; EnderDragonPart's: yes) - by what it shot itself, too,
+    // from the first tick on: a part is nobody's vehicle (Projectile.canHitEntity). And a part lives as long as it is there.
+    parts_in(area,
+             [&](u32 dragon, u32 part) { look(dragon, dragon_part_box(dragon, part), dragon_of(dragon).body.part[part], part); });
     return found;
 }
 
@@ -696,7 +703,7 @@ void Game::shot_hit_entity(u32 slot, entity::Handle target, const double[3]) {
     source.type = dmg::kThrown;
     source.direct = slot;
     source.cause = owner == kNone ? entity::kNoEntity : ents_.slot[owner];
-    hurt(row, source, kind == kShotSnowball && ents_.type[row] == entity_type::kBlaze ? 3.0f : 0.0f);
+    hurt_part(row, shots_[slot].met_part, source, kind == kShotSnowball && ents_.type[row] == entity_type::kBlaze ? 3.0f : 0.0f);
     if (is_shot(slot)) thrown_hit(slot);
 }
 
@@ -943,8 +950,10 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
         damage =
             static_cast<i32>(std::min<i64>(static_cast<i64>(random_int(static_cast<u32>(damage / 2 + 2))) + damage, 2147483647));
     // What burns sets what it hits alight for five seconds - which is taken back if the hit does nothing.
+    const u32 part = s.met_part;  // (what it does to a part of a dragon but hurt it, nobody sees: that is set alight)
     const i32 fire_before = fire_of(victim);
-    const bool burning = !movers_[slot].body.fire_immune && movers_[slot].body.fire_ticks > 0;  // Entity.isOnFire
+    const bool burning =
+        !movers_[slot].body.fire_immune && movers_[slot].body.fire_ticks > 0 && LIKELY(part == kNone);  // Entity.isOnFire
     if (burning) ignite(victim, 5.0f);
     const bool silent = [&] {
         const entity::Cold* cold = ents_.cold(row);
@@ -952,9 +961,10 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
     }();
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const u32 sound_source = gp::kEntity[ents_.type[row]].sound_source;
-    if (hurt(victim, source, static_cast<float>(damage))) {
-        // (The hit may have made entities: rows are asked for again.)
-        arrow_hurt(slot, target);
+    if (hurt_part(victim, part, source, static_cast<float>(damage))) {
+        // (The hit may have made entities: rows are asked for again. And "entity instanceof LivingEntity": a part is none, no
+        // arrow sticks in it, and it takes no potion.)
+        if (LIKELY(part == kNone)) arrow_hurt(slot, target);
         if (!silent) play_sound(gen::sound::kEntityArrowHit, sound_source, x, y, z, 1.0f, 1.2f / (random_float() * 0.2f + 0.9f));
         if (is_shot(slot)) remove_shot(slot);
         return;

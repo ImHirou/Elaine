@@ -32744,6 +32744,460 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     assert not lost, lost
 
 
+DRAGON_PARTS = ("head", "neck", "body", "tail", "tail", "tail", "wing", "wing")
+D_HOLDING, D_LANDING, D_TAKEOFF, D_FLAMING, D_SCANNING, D_DYING, D_HOVERING = 0, 3, 4, 5, 6, 9, 10      # EnderDragonPhase
+
+
+def _dragon(a: Client, x: float, y: float, z: float, more: str = ""):
+    """A dragon, and what an operator is told of it: `asked("Health")` - by its UUID, for no selector finds what is dying."""
+    e = _mob(a, "kEnderDragon", f'summon ender_dragon {x} {y} {z} {{Tags:["d"],UUID:[I;0,13,0,13]{"," + more if more else ""}}}')
+    return e, lambda path: float(_entity_tag(a, "00000000-0000-000d-0000-00000000000d", path).rstrip("dfb"))
+
+
+def _hears(c: Client, ticks: int = 4) -> None:
+    """Some ticks, and what they brought, whatever it was: blocks that a dragon took away among it."""
+    left = iter(range(ticks))
+    pass_ticks((c,), lambda got: next(left) == ticks - 1)
+
+
+def _dragon_phase(e) -> int:
+    return e.data.get(mc.DRAGON_DATA["kPhase"], (0, D_HOVERING))[1]
+
+
+@test()
+def a_dragon_is_hit_where_its_parts_are(srv: Server):
+    """A dragon's parts have the eight numbers behind its own, which nothing else is given (EnderDragon.recreateFromPacket). A
+    hit on its head or its neck is what it is, one on any other part, or on the dragon by its own number, a quarter of it and one
+    more (EnderDragon.hurt) - if that part is within reach, wherever its middle is. What is hit is heard, and no stars nor
+    hearts fly off it; a number behind the last is nobody's."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    give(a, 36, I["kDiamondSword"])
+    # Its head is six and a half blocks north of it and a block lower; it hovers, and nothing it does hurts who has everything.
+    dragon, asked = _dragon(a, x, y + 4, z + 3)
+    cow = _mob(a, "kCow", f"summon cow {x + 30} {y} {z} {{{NO_SPEED}}}")
+    assert cow.id == dragon.id + 9, (dragon.id, cow.id)
+    assert asked("Health") == 200
+    # Until its first tick its parts are where every entity is made: at (0, 0, 0), sixty blocks up from here.
+    a.send("attack", varint(dragon.id + 1))
+    settle(a)
+    assert asked("Health") == 200
+    step_game(a, 2)
+    # The last of its tail is seven and a half blocks south of it: too far; and a number behind it is none of its parts'.
+    for other in (dragon.id + 6, dragon.id + 9 + 500):
+        settle(a, ticks=30)
+        a.send("attack", varint(other))
+        settle(a)
+        assert asked("Health") == 200, other
+    was = 200.0
+    # (A blow with a rested arm is seven; and a quarter of it and one is two and three quarters.)
+    for part, takes in ((0, 7), (1, 7), (2, 2.75), (6, 2.75), (7, 2.75)):
+        settle(a, ticks=30)     # the arm rests (a player's ticks go on)
+        a.sounds.clear(), a.animations.clear()
+        a.send("attack", varint(dragon.id + 1 + part))
+        settle(a)
+        assert asked("Health") == was - takes, (DRAGON_PARTS[part], was, asked("Health"))
+        was -= takes
+        heard = [name for name, *_ in a.sounds]
+        assert mc.SOUND["kEntityEnderDragonHurt"] in heard, heard
+        step_game(a, 21)        # its cooldown is over
+    settle(a, ticks=30)
+    a.send("attack", varint(dragon.id))      # (by its own number: its body - its box is sixteen blocks wide)
+    settle(a)
+    assert asked("Health") == was - 2.75
+    step_game(a, 21)
+    was -= 2.75
+    # A middle click on a part is one on the dragon: its egg.
+    a.send("pick_item_from_entity", varint(dragon.id + 1) + b"\x00")
+    settle(a)
+    assert a.slots[36 + a.held_slot] == plain("kEnderDragonSpawnEgg"), a.slots[36:45]
+
+
+@test()
+def a_dragon_that_sits_minds_no_arrow_and_not_much_more(srv: Server):
+    """One that sits takes nothing of an arrow, which is set alight and comes back (AbstractDragonSittingPhase.onHurt); of one
+    that hovers a player's arrow takes what it takes, and nobody's nothing. And once it has lost over a quarter of its health as
+    it sat, it is off (sitting_damage_received)."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    ours = "Owner:[I;%d,%d,%d,%d],LeftOwner:1b" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    flies = "NoGravity:1b,Motion:[-1.5d,0.0d,0.0d]"
+
+    def shot_at_head(phase: int, more: str) -> tuple:
+        """What its health is behind an arrow into its head, and whether the arrow is there yet, and burns."""
+        _, asked = _dragon(a, x - 10, y + 5, z + 8, f"DragonPhase:{phase}")
+        step_game(a, 2)
+        assert run_command(a, f'summon arrow {x - 6} {y + 4.5} {z + 1.5} {{Tags:["s"],{flies},{more}}}')["said"]
+        step_game(a, 4)
+        left = asked("Health")
+        there = run_command(a, "data get entity @e[tag=s,limit=1] Fire")["said"][0]
+        there = int(shown(there["with"][-1]).rstrip("s")) > 0 if there.get("translate") == "commands.data.entity.query" else None
+        run_command(a, "kill @e[type=!player]")
+        settle(a)
+        return left, there
+
+    left, there = shot_at_head(D_HOVERING, ours)
+    assert left == 200 - 3 and there is None, (left, there)
+    left, there = shot_at_head(D_HOVERING, "life:0s")
+    assert left == 200 and there is None, (left, there)       # (it says that it was hurt, and is not)
+    left, there = shot_at_head(D_SCANNING, ours)
+    assert left == 200 and there is True, (left, there)
+
+    # Nearly a quarter gone as it sat: a blow with a sword - seven, to its head - takes it over that.
+    give(a, 36, I["kDiamondSword"])
+    for taken, phase in ((42.5, D_SCANNING), (43.5, D_TAKEOFF)):
+        dragon, asked = _dragon(a, x, y + 4, z + 3, f"DragonPhase:{D_SCANNING},sitting_damage_received:{taken}f")
+        step_game(a, 1)
+        settle(a, ticks=30)
+        a.send("attack", varint(dragon.id + 1))
+        settle(a)
+        assert asked("Health") == 193 and asked("DragonPhase") == phase, (taken, asked("DragonPhase"))
+        assert asked("sitting_damage_received") == (taken + 7 if phase == D_SCANNING else 0)
+        assert _dragon_phase(dragon) == phase, dragon.data
+        run_command(a, "kill @e[tag=d]")
+        settle(a)
+
+
+@test()
+def a_dragon_strikes_who_is_under_its_wings(srv: Server):
+    """Whoever lives and is under a wing is thrown away from its middle, and hurt by five where it does not sit; whoever is
+    at its head or its neck is hurt by ten (EnderDragon.knockBack, hurt) - but who may do as they like."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    run_command(a, "difficulty normal")
+    x, y, z = SPAWN
+    run_command(a, "tp Alice ~ ~ ~20")
+    run_command(a, f"setblock {math.floor(x)} {math.floor(y) + 17} {math.floor(z)} barrier")
+    # Its head at Bob, who stands on a block in the air. (It hovers, and so sits: its wings hurt nobody.)
+    srv.console(f"tp Bob {x} {y + 18} {z}")
+    srv.wait_log("Teleported Bob")
+    settle(a)
+    _hears(b)
+    husk = lambda tag, dx, dz: run_command(a, f'summon husk {x + dx} {y + 19} {z + 6.5 + dz} {{Tags:["{tag}"],NoGravity:1b,Silent:1b,'
+                                               f'attributes:[{NO_SPEED_ATTRIBUTE},{{id:"minecraft:armor",base:0d}}]}}')
+    health = lambda tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f"))
+    # (Its head and its neck are where they are from its first tick on, its wings strike in it: who is at its neck comes after it.)
+    husk("wing", 6.0, 1.0)
+    husk("away", 0.0, 14.0)
+    step_game(a, 3)
+    _dragon(a, x, y + 19, z + 6.5)
+    step_game(a, 1)
+    # Four blocks a tick at a block's distance, less the further it is: (x / d) * 4 - which a tick of the air has slowed since.
+    husk("neck", 1.0, -5.0)
+    step_game(a, 1)
+    _hears(b)
+    assert (health("wing"), health("neck"), health("away")) == (20, 10, 20), (health("wing"), health("neck"), health("away"))
+    vx = float(_entity_tag(a, "@e[tag=wing,limit=1]", "Motion[0]").rstrip("d"))
+    assert 0.3 < vx < 1.5, vx
+    assert b.health in (None, 20.0), b.health           # (creative)
+    run_command(a, "kill @e[type=!player]")
+    # One that flies - it is dying, and goes to the middle -: five of who is under its wing, and has been there for three ticks
+    # (knockBack: "getLastHurtByMobTimestamp() >= tickCount - 2" is so of whoever is new).
+    husk("wing", 6.0, 1.0)
+    step_game(a, 3)
+    _dragon(a, x, y + 19, z + 6.5, f"DragonPhase:{D_DYING}")
+    step_game(a, 1)
+    assert health("wing") == 15, health("wing")
+    run_command(a, "kill @e[type=!player]")
+    # ...and Bob, a survivor now, at its head: ten.
+    run_command(a, "gamemode survival Bob")
+    _dragon(a, x, y + 19, z + 6.5)
+    step_game(a, 2)
+    _hears(b)
+    assert b.health == 10.0, b.health
+
+
+@test()
+def a_dragon_goes_through_what_is_in_its_way(srv: Server):
+    """The blocks its head, its neck and its body are in are gone, without a drop - a level event says so to who is near -, but
+    for those nothing takes away: #dragon_immune, which slow it (EnderDragon.checkWalls)."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    fx, fy, fz = math.floor(x), math.floor(y) + 6, math.floor(z)
+    for dx, block in ((-1, "stone"), (0, "obsidian"), (1, "oak_planks")):
+        run_command(a, f"setblock {fx + dx} {fy} {fz} {block}")
+    run_command(a, f'setblock {fx} {fy + 1} {fz} chest{{Items:[{{Slot:0b,id:"minecraft:stick",count:3}}]}}')
+    a.level_events.clear()
+    _dragon(a, x, fy, z + 0.5)
+    blocks = step_game(a, 1)
+    gone = {pos for pos, state in blocks.items() if state == 0}
+    assert gone == {(fx - 1, fy, fz), (fx + 1, fy, fz), (fx, fy + 1, fz)}, blocks
+    assert [kind for kind, *_ in a.level_events] == [2008], a.level_events
+    # (What was in the chest lies there: a container spills whoever takes it away. The stone and the planks leave nothing.)
+    settle(a)
+    assert len(of_type(a, "kItem")) == 1, of_type(a, "kItem")
+    assert (fx, fy, fz) not in blocks, blocks       # (the obsidian: nobody was told anything of it)
+
+
+@test()
+def a_dragon_flies_to_the_middle_to_die(srv: Server):
+    """One that is killed as it flies has a point of health left and is dying (handleKillingBlow): it takes no more, flies to
+    the middle of its world, and there it is dead: ten seconds in which it rises a tenth of a block a tick, seen and heard by
+    everybody (level event 1028), and leaves five hundred points of experience - ten lots of a twelfth and a half in the last
+    fifty ticks, and a fifth as it goes (tickDeath). Then it is gone."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    run_command(a, "tick rate 1000")        # (a loop a millisecond: what is waited for is ticks)
+    dragon, asked = _dragon(a, 36.0, y + 20, 20.0, f"DragonPhase:{D_HOLDING},Health:1f")
+    # (Before its first tick, by its own number: its box is sixteen blocks wide, and Alice goes there.)
+    run_command(a, "setblock 36 -42 20 barrier")
+    run_command(a, "tp @s 36.5 -41 20.5")
+    settle(a, ticks=30)
+    a.send("attack", varint(dragon.id))
+    settle(a)
+    assert asked("Health") == 1 and asked("DragonPhase") == D_DYING, (asked("Health"), asked("DragonPhase"))
+    a.send("attack", varint(dragon.id))
+    settle(a)
+    assert asked("Health") == 1
+    run_command(a, f"tp @s 20.5 {y} 20.5")          # (no orb comes to her from there)
+    a.level_events.clear()
+    for _ in range(20):
+        step_game(a, 10)
+        if dying := int(asked("DragonDeathTime")):
+            break
+    assert 1 <= dying <= 10, dying
+    at = [asked(f"Pos[{i}]") for i in range(3)]
+    assert math.hypot(at[0] - 0.5, at[2] - 0.5) < 11, at
+    assert [(kind, everywhere) for kind, _, _, everywhere in a.level_events if kind == 1028] == [(1028, True)], a.level_events
+    step_game(a, 149 - dying)
+    assert asked("DragonDeathTime") == 149 and not of_type(a, "kExperienceOrb")
+    assert abs(asked("Pos[1]") - (at[1] + (149 - dying) / 10)) < 1e-6, (at, asked("Pos[1]"))
+    step_game(a, 6)
+    assert of_type(a, "kExperienceOrb") and dragon.id in a.entities
+    step_game(a, 45)
+    assert dragon.id not in a.entities, "it is gone with its two hundredth tick"
+    # (One after another: an orb joins another of its worth, and how many it is by then is its tag's to say.)
+    worth, one = 0, "@e[type=experience_orb,limit=1,sort=nearest]"
+    while (got := run_command(a, f"data get entity {one}")["said"][0]).get("translate") == "commands.data.entity.query":
+        orb = shown(got["with"][-1])
+        value, count = (int(re.search(key + r": (\d+)", orb).group(1)) for key in ("Value", "Count"))
+        worth += value * count
+        run_command(a, f"kill {one}")
+    assert worth == 500, worth
+    assert "argument.entity.notfound.entity" in str(run_command(a, "data get entity @e[tag=d,limit=1] Health")["said"])
+
+
+@test()
+def a_dragon_that_sits_dies_where_it_is(srv: Server):
+    """One that is killed as it sits is dead there and then; and `/kill` takes one away at once, with no death at all."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    run_command(a, "tick rate 1000")        # (a loop a millisecond: what is waited for is ticks)
+    give(a, 36, I["kDiamondSword"])
+    dragon, asked = _dragon(a, x, y + 4, z + 3, "Health:3f")
+    step_game(a, 1)
+    settle(a, ticks=30)
+    a.send("attack", varint(dragon.id + 1))
+    settle(a)
+    assert asked("Health") == 0 and asked("DragonPhase") == D_HOVERING, (asked("Health"), asked("DragonPhase"))
+    step_game(a, 5)
+    assert asked("DragonDeathTime") == 5 and abs(asked("Pos[1]") - (y + 4.5)) < 1e-6, (asked("DragonDeathTime"), asked("Pos[1]"))
+    step_game(a, 195)
+    assert dragon.id not in a.entities
+    run_command(a, "kill @e[type=!player]")
+    dragon, _ = _dragon(a, x, y + 4, z + 3)
+    step_game(a, 1)
+    assert dragon.id in a.entities
+    run_command(a, "kill @e[tag=d]")
+    settle(a)
+    assert dragon.id not in a.entities and not of_type(a, "kExperienceOrb")
+
+
+@test()
+def a_dragon_lands_and_looks_about(srv: Server):
+    """It comes down on the middle of its world and sits (DragonLandingPhase), turns to who is near - and roars after a second
+    and a quarter of that, then breathes (DragonSittingScanningPhase, DragonSittingAttackingPhase). With nobody there it looks about
+    for five seconds and is off. Its phase is shown."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    run_command(a, "difficulty normal")
+    run_command(a, "effect give Bob resistance infinite 4 true")
+    run_command(a, "tick rate 1000")        # (a loop a millisecond: what is waited for is ticks)
+    dragon, asked = _dragon(a, 3.0, -56.0, -6.0, f"DragonPhase:{D_LANDING}")
+    for _ in range(300):
+        step_game(a, 1)
+        if _dragon_phase(dragon) != D_LANDING:
+            break
+    assert _dragon_phase(dragon) == D_SCANNING, dragon.data
+    assert math.dist([asked(f"Pos[{i}]") for i in range(3)], (0.5, -60.0, 0.5)) < 1.5
+    # Nobody it may attack is there: it is off with the hundredth tick of looking.
+    step_game(a, 98)
+    assert _dragon_phase(dragon) == D_SCANNING
+    step_game(a, 2)
+    assert _dragon_phase(dragon) == D_TAKEOFF, dragon.data
+    run_command(a, "kill @e[tag=d]")
+    _hears(b)
+    # Bob is a survivor, beside it.
+    run_command(a, "gamemode survival Bob")
+    dragon, asked = _dragon(a, 0.5, -60.0, 0.5, f"DragonPhase:{D_SCANNING},Rotation:[90f,0f]")
+    step_game(a, 1)
+    turned = asked("Rotation[0]")
+    step_game(a, 24)
+    # (Bob is south-east of it, and its nose is where its yaw says its tail is: it turns towards 135.)
+    assert _dragon_phase(dragon) == D_SCANNING and abs((asked("Rotation[0]") - 135 + 180) % 360 - 180) < abs(
+        (turned - 135 + 180) % 360 - 180), (turned, asked("Rotation[0]"))
+    step_game(a, 1)
+    assert _dragon_phase(dragon) == 7, dragon.data
+    step_game(a, 41)
+    assert _dragon_phase(dragon) == D_FLAMING, dragon.data
+
+
+@test()
+def a_dragon_goes_on_after_who_has_left(srv: Server):
+    """One that circles goes, sooner or later, for whoever is nearest to the middle (DragonHoldingPatternPhase.strafePlayer) - and is
+    after them though they leave: it flies to where they were, spits or does not, and circles again, or comes in to land."""
+    a = srv.client()
+    join(a, "Alice", view=6)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, "tick freeze")
+    run_command(a, "difficulty normal")
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    run_command(a, "gamemode survival Bob")
+    run_command(a, "effect give Bob resistance infinite 4 true")
+    run_command(a, "tick rate 1000")        # (a loop a millisecond: what is waited for is ticks)
+    dragon, asked = _dragon(a, 36.0, 80.0, 8.0, f"DragonPhase:{D_HOLDING}")
+    # (Its nodes are no lower than 73, whatever the ground: it begins among them.)
+    seen = {D_HOLDING}
+    for _ in range(1500):
+        step_game(a, 10)
+        _hears(b, 1)
+        seen.add(phase := int(asked("DragonPhase")))
+        if phase == 1:
+            break
+        if phase != D_HOLDING:      # (one time in three it comes in to land first: another)
+            run_command(a, "kill @e[tag=d]")
+            dragon, asked = _dragon(a, 36.0, 80.0, 8.0, f"DragonPhase:{D_HOLDING}")
+    assert phase == 1, seen
+    b.close()
+    a.expect("player_info_remove")
+    for _ in range(20):
+        step_game(a, 10)
+        if (phase := int(asked("DragonPhase"))) != 1:
+            break
+    assert phase in (D_HOLDING, 1, 2), phase
+    assert asked("Health") == 200 and asked("Pos[1]") > -61
+
+
+@test()
+def a_blast_hurts_a_dragon_by_its_hardest_hit_part(srv: Server):
+    """A blast is one to the dragon and to each of its parts (Level.getEntities): the hardest of them is what it takes, and that
+    is what reaches its head, which takes it whole."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    lost = {}
+    for where, dz in (("head", -8.5), ("tail", 9.5)):
+        _, asked = _dragon(a, x, y + 10, z + 3)
+        step_game(a, 2)
+        run_command(a, f"summon tnt {x} {y + 9.5} {z + 3 + dz} {{fuse:1s,NoGravity:1b}}")
+        step_game(a, 1)
+        lost[where] = 200 - asked("Health")
+        run_command(a, "kill @e[type=!player]")
+        settle(a)
+    assert lost["head"] > 3 * lost["tail"] > 0 and lost["head"] > 30, lost
+
+
+@test()
+def a_dragon_comes_from_its_egg_and_is_sent_elsewhere(srv: Server):
+    """Its egg makes one that hovers, and is heard (Mob.playAmbientSound). One that a command sends to the nether is there what it
+    was - its phase, its health -, takes nine numbers there too, and goes on from there; here nobody has its parts any more."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    give(a, 36, I["kEnderDragonSpawnEgg"])
+    a.send(*clicking((8, -61, 12), 1, 1))
+    _hears(a)
+    (dragon,) = of_type(a, "kEnderDragon").values()
+    assert dragon.pos == (8.5, -60.0, 12.5) and _dragon_phase(dragon) == D_HOVERING, (dragon.pos, dragon.data)
+    assert mc.SOUND["kEntityEnderDragonAmbient"] in [name for name, *_ in a.sounds + a.ambient_sounds], (a.sounds, a.ambient_sounds)
+    run_command(a, "kill @e[type=ender_dragon]")
+    _hears(b)
+
+    run_command(a, "tp Bob 8.5 -60 6.5")
+    _hears(b)
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 100 8.5"))
+    crossed(b, said=False)
+    _hears(a)
+    dragon, asked = _dragon(a, 8.5, -50.0, 8.5, f"DragonPhase:{D_SCANNING},Health:120.5f,sitting_damage_received:7.5f")
+    step_game(a, 3)
+    said = reaches(a, "execute in minecraft:the_nether run tp @e[tag=d] 8.5 120 8.5", (b,))
+    assert said[0]["translate"] == "commands.teleport.success.location.single", said
+    pass_ticks((a, b), lambda _: of_type(b, "kEnderDragon") and not of_type(a, "kEnderDragon"))
+    (there,) = of_type(b, "kEnderDragon").values()
+    assert there.pos == (8.5, 120.0, 8.5) and _dragon_phase(there) == D_SCANNING, (there.pos, there.data)
+    a.send("attack", varint(dragon.id + 1))     # (what was its head)
+    settle(a)
+    got = reaches(a, "execute in minecraft:the_nether run data get entity 00000000-0000-000d-0000-00000000000d Health", (b,))
+    assert shown(got[0]["with"][-1]) == "120.5f", got
+    zombie = _mob(a, "kZombie", f"summon zombie 14.5 -60 8.5 {{{NO_SPEED}}}")
+    assert zombie.id not in range(dragon.id, dragon.id + 9), "the numbers of a dragon that is gone are another dragon's alone"
+    other, _ = _dragon(a, 8.5, -40.0, 8.5)
+    assert other.id == dragon.id or abs(other.id - dragon.id) >= 9, (other.id, dragon.id)
+
+
+@test()
+def a_dragon_is_kept():
+    """What a dragon is about is there when the server starts again - its phase, what it has lost as it sat, how long it has
+    been dying, its health - and it has nine numbers there, too. No effect takes, and it is there in peace."""
+    world = tempfile.mkdtemp(prefix="world-dragon-")
+    srv = None
+    x, y, z = SPAWN[0], SPAWN[1] + 12, SPAWN[2]
+    begin = lambda: (lambda a: (join(a, "Alice", view=3), a.send("player_loaded"), settle(a), make_op(srv, a, "Alice"),
+                                run_command(a, "tick freeze"), a)[-1])(srv.client())
+    try:
+        srv = Server(EXE, world=world)
+        a = begin()
+        run_command(a, "difficulty peaceful")
+        dragon, asked = _dragon(a, x, y, z, f"DragonPhase:{D_FLAMING},Health:77.5f,sitting_damage_received:12.25f")
+        assert "commands.effect.give.failed" in str(run_command(a, "effect give @e[tag=d] levitation 10")["said"])
+        step_game(a, 5)
+        assert dragon.id in a.entities and asked("Health") == 77.5
+        run_command(a, f'summon ender_dragon {x + 20} {y} {z} {{Tags:["dies"],UUID:[I;0,13,0,14],Health:0f,DragonDeathTime:42}}')
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        a = begin()
+        both = of_type(a, "kEnderDragon")
+        assert len(both) == 2 and abs(sorted(both)[1] - sorted(both)[0]) >= 9, sorted(both)
+        value = lambda tag, key: _entity_tag(a, "00000000-0000-000d-0000-0000000000" + {"d": "0d", "dies": "0e"}[tag], key)
+        assert [value("d", key) for key in ("DragonPhase", "Health", "sitting_damage_received", "DragonDeathTime")] == [
+            "5", "77.5f", "12.25f", "0"]
+        assert D_FLAMING in [_dragon_phase(e) for e in both.values()]
+        dying = int(value("dies", "DragonDeathTime"))      # (some ticks passed before the game was told to stand still)
+        assert 42 <= dying < 120 and value("dies", "Health") == "0.0f", dying
+        step_game(a, 3)
+        assert int(value("dies", "DragonDeathTime")) == dying + 3
+        # Somebody goes far away and comes back: its chunk was saved, and it with it.
+        run_command(a, "tp @s 2000 -60 2000")
+        a.sync_chunks(3, (125, 125))
+        run_command(a, f"tp @s {SPAWN[0]} {SPAWN[1]} {SPAWN[2]}")
+        a.sync_chunks(3, (0, 0))
+        settle(a)
+        assert value("d", "DragonPhase") == "5" and value("d", "Health") == "77.5f"
+    finally:
+        if srv is not None:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test()
 def a_shulker_and_its_bullet_are_kept():
     """A shulker's face, how far it is open and its colour are there when the server starts again (AttachFace, Peek,

@@ -929,7 +929,7 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         ents_.fuse[row] = 80;  // PrimedTnt.DEFAULT_FUSE_TIME: the value clients assume
         tnt_.push_back(slot);
         start_ticking(slot, gp::kMoverTnt);
-    } else if (mover == gp::kMoverLiving || mover == gp::kMoverArmorStand) {
+    } else if (mover == gp::kMoverLiving || mover == gp::kMoverArmorStand || mover == gp::kMoverDragon) {
         start_ticking(slot, mover);
         enter_push_grid(slot, x, z, entity_type::kInfo[type].width);
         wake_touching(world::entity_box(x, y, z, entity_type::kInfo[type].width, entity_type::kInfo[type].height), slot);

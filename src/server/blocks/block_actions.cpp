@@ -92,7 +92,8 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
     const auto add = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
         if (row < np && players_[row].spectator()) return;
-        if (!out_of_search(ents_.y[row], box.max[1]) && world::intersects(box_of(row), box)) rows.push_back(row);
+        if (!out_of_search(ents_.y[row], box.max[1]) && world::intersects(box_of(row), box) && !out_of_sections(row, box))
+            rows.push_back(row);
     };
     const auto of_pushed = [&](const PushGrid& grid, float half_width) {
         const double reach = static_cast<double>(half_width);
@@ -119,18 +120,19 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
 bool Game::anybody_in(std::span<const world::Box> boxes, const double origin[3]) const {
     if (boxes.empty()) return false;
     // "getEntities(source, shape.bounds())": the cells to look in.
-    double lo[2], hi[2], top = boxes[0].max[1];
+    double lo[2], hi[2], top = boxes[0].max[1], bottom = boxes[0].min[1];
     for (u32 i = 0; i < 2; ++i) {
         const u32 a = i * 2;  // x, z
         lo[i] = boxes[0].min[a], hi[i] = boxes[0].max[a];
         for (const world::Box& b : boxes) lo[i] = std::min(lo[i], b.min[a]), hi[i] = std::max(hi[i], b.max[a]);
         lo[i] += origin[a], hi[i] += origin[a];
     }
-    for (const world::Box& b : boxes) top = std::max(top, b.max[1]);
-    top += origin[1];
+    for (const world::Box& b : boxes) top = std::max(top, b.max[1]), bottom = std::min(bottom, b.min[1]);
+    top += origin[1], bottom += origin[1];
+    const world::Aabb searched{{lo[0], bottom, lo[1]}, {hi[0], top, hi[1]}};
     // "Shapes.joinIsNotEmpty(shape, Shapes.create(entity.getBoundingBox()), BooleanOp.AND)"
     const auto in_the_way = [&](u32 row) {
-        if (out_of_search(ents_.y[row], top)) return false;
+        if (out_of_search(ents_.y[row], top) || out_of_sections(row, searched)) return false;
         const world::Aabb box = box_of(row);
         for (const world::Box& b : boxes) {
             bool overlap = true;
@@ -899,8 +901,9 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
 // operator would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar:
 // not here.)
 void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
-    const u32 row = named_by(pi, pk.id);  // Level.getEntityOrPart: an ender dragon has no parts here
-    if (row == kNone) return;
+    // Level.getEntityOrPart. (EnderDragonPart.getPickResult: "parentMob.getPickResult()".)
+    u32 part = kNone, row = named_by(pi, pk.id);
+    if (row == kNone && (row = part_named_by(pi, pk.id, part)) == kNone) return;
     const u32 type = ents_.type[row];
     const u32 item = entity_type::kInfo[type].mob       ? world::spawn_egg_of(type)
                      : type == entity_type::kArmorStand ? gen::item::kArmorStand
@@ -909,13 +912,12 @@ void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
     // Player.isWithinEntityInteractionRange(entity, 3.0): from the eyes to its box, within the
     // entity interaction range (3, and 2 more in creative: ServerPlayer's
     // CREATIVE_ENTITY_INTERACTION_RANGE_MODIFIER) and 3 more.
-    if (!within_entity_reach(pi, row, 3.0)) return;
+    if (!within_entity_reach(pi, part == kNone ? box_of(row) : dragon_part_box(row, part), 3.0)) return;
     pick_item(pi, ItemStack(item, 1));
 }
 
 // Player.isWithinEntityInteractionRange(entity, buffer): from the eyes to the entity's box.
-bool Game::within_entity_reach(u32 pi, u32 row, double buffer) const {
-    const world::Aabb box = box_of(row);
+bool Game::within_entity_reach(u32 pi, const world::Aabb& box, double buffer) const {
     const double eye[3] = {ents_.x[pi], eye_y(pi), ents_.z[pi]};
     double d2 = 0;
     for (u32 a = 0; a < 3; ++a) {

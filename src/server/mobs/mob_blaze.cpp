@@ -265,6 +265,12 @@ void Game::fireball_hit_entity(u32 slot, u32 victim) {
     source.type = owner == kNone ? dmg::kUnattributedFireball : dmg::kFireball;
     source.direct = slot;
     source.cause = owner == kNone ? slot : ents_.slot[owner];
+    const u32 part = shots_[slot].met_part;  // (a dragon's: no fire hurts it, and what is done to it but that, nobody sees)
+    if (UNLIKELY(part != kNone)) {
+        hurt_part(victim, part, source, 5.0f);
+        if (is_shot(slot)) remove_shot(slot);
+        return;
+    }
     const i32 fire_before = fire_of(victim);
     ignite(victim, 5.0f);
     if (hurt(victim, source, 5.0f)) {

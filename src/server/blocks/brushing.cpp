@@ -222,7 +222,16 @@ bool Game::brush_hit(u32 pi, world::ClipHit& hit) {
                             from[2] >= box.min[2] && from[2] < box.max[2];
         if (inside || world::clip_box(box, from, to, at)) return false;
     }
-    return hit.hit;
+    // ...and a dragon where a part of it is.
+    bool part = false;
+    parts_in(area, [&](u32 row, u32 which) {
+        const world::Aabb box = dragon_part_box(row, which);
+        double at[3];
+        const bool inside = from[0] >= box.min[0] && from[0] < box.max[0] && from[1] >= box.min[1] && from[1] < box.max[1] &&
+                            from[2] >= box.min[2] && from[2] < box.max[2];
+        part |= inside || world::clip_box(box, from, to, at);
+    });
+    return hit.hit && !part;
 }
 
 // BrushItem.useOn: held to the block its holder looks at - "player.startUsingItem(hand)" - and CONSUME whatever

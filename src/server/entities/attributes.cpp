@@ -103,7 +103,8 @@ void Game::attribute_changed(u32 row, u32 a) {
     // (FOLLOW_RANGE and TEMPT_RANGE: Mob.onAttributeUpdated - what its navigation may look at: mind_attributes.)
     if (!physics && a != attr::kMaxHealth && a != attr::kMaxAbsorption && a != attr::kFollowRange && a != attr::kTemptRange)
         return;
-    if (slot < movers_.size() && (movers_[slot].kind == gp::kMoverLiving || movers_[slot].kind == gp::kMoverArmorStand)) {
+    if (slot < movers_.size() && (movers_[slot].kind == gp::kMoverLiving || movers_[slot].kind == gp::kMoverArmorStand ||
+                                  movers_[slot].kind == gp::kMoverDragon)) {
         Mover& mv = movers_[slot];
         if (physics)
             mv.own_physics = !(physics_values(slot) == phys::default_attributes(ents_.type[row]));

@@ -659,7 +659,10 @@ void Game::tick_bullet(u32 slot, u32 row) {
             const u32 by = shot_owner(slot);
             const u32 giver = by == kNone ? slot : ents_.slot[by];                  // "MoreObjects.firstNonNull(owner, this)"
             source.cause = by == kNone || !living(by) ? entity::kNoEntity : giver;  // ("owner instanceof LivingEntity")
-            if (hurt(hit, source, 4.0f)) {
+            const u32 part = shots_[slot].met_part;
+            if (UNLIKELY(part != kNone)) {  // (a dragon's: "target instanceof LivingEntity" - it does not float)
+                hurt_part(hit, part, source, 4.0f);
+            } else if (hurt(hit, source, 4.0f)) {
                 post_attack_effects(victim, source, nullptr);
                 if (const u32 now = ents_.resolve(victim); now != kNone && living(now))
                     add_effect(now, {200, static_cast<u8>(gen::effect::kLevitation), 0}, giver);

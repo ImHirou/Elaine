@@ -38,6 +38,7 @@
 #include "server/commands/command.hpp"
 #include "server/commands/errand.hpp"
 #include "server/console.hpp"
+#include "server/end/dragon.hpp"
 #include "server/end/end.hpp"
 #include "server/entities/experience.hpp"
 #include "server/everyone.hpp"
@@ -133,6 +134,14 @@ inline i32 chunk_of(double v) { return proto::floor_int(v) >> 4; }
 // its top is in ("posToSectionCoord(bb.maxY + 0.0)"), and is kept in the one its feet are in. So who reaches down out of its
 // own section - a shulker alone, which opens downwards from a ceiling - is not there for whoever is wholly under the border.
 inline bool out_of_search(double feet, double top) { return chunk_of(feet) > chunk_of(top); }
+// ...the whole of that rule (EntitySectionStorage.forEachAccessibleNonEmptySection): who stands at (x, y, z) is found by a search
+// of `area` only from a section within two blocks of it to the sides, and four below. To nobody who is no wider than that is
+// it another answer than whether the boxes touch - but a dragon is, and is not always found where its box is.
+inline bool out_of_sections(double x, double y, double z, const world::Aabb& area) {
+    return chunk_of(x) < chunk_of(area.min[0] - 2.0) || chunk_of(x) > chunk_of(area.max[0] + 2.0) ||
+           chunk_of(y) < chunk_of(area.min[1] - 4.0) || chunk_of(y) > chunk_of(area.max[1]) ||
+           chunk_of(z) < chunk_of(area.min[2] - 2.0) || chunk_of(z) > chunk_of(area.max[2] + 2.0);
+}
 
 // What a feature of world generation is placed with in the live world (server/blocks/trees.cpp).
 struct LiveFeatures;
@@ -860,7 +869,8 @@ class Game {
     bool set_game_mode(u32 pi, GameType mode);
     void set_camera(u32 pi, u32 row, bool move = true);
     void tick_camera(u32 pi);
-    bool within_entity_reach(u32 pi, u32 row, double buffer) const;
+    bool within_entity_reach(u32 pi, const world::Aabb& box, double buffer) const;
+    bool within_entity_reach(u32 pi, u32 row, double buffer) const { return within_entity_reach(pi, box_of(row), buffer); }
     void on_spectator_action(u32 pi, const proto::sb::SpectatorAction& a);
     void on_teleport_to_entity(u32 pi, Uuid uuid);
     void jump_to_entity(u32 pi, Uuid uuid);
@@ -965,6 +975,7 @@ class Game {
         u32 index = 0;                    // its place in shot_slots_
         Uuid owner_uuid{};                // Projectile.owner (EntityReference: found again by this when it comes back)
         entity::Handle deflected_by = 0;  // lastDeflectedBy
+        u32 met_part = kNone;             // whom shot_meets found last: which of a dragon's parts that is, if it is one
         phys::Arrow arrow;                // AbstractArrow: in the ground, shaking, for how long
         double base_damage = 2.0;         // AbstractArrow.baseDamage (ARROW_BASE_DAMAGE)
         i32 glow = kSpectralDuration;     // SpectralArrow.duration: for how many ticks what it hurt glows
@@ -1663,6 +1674,56 @@ class Game {
     bool hurt_dragon(u32 row, u32 part, const entity::DamageSource& source, float damage);
     // EnderDragon.onCrystalDestroyed: `crystal`, which was at `at` and is gone, may have been the one that mended it.
     void dragon_lost_crystal(u32 row, entity::Handle crystal, proto::BlockPos at, const entity::DamageSource& source);
+    // Level.getEntityOrPart, of a number that a client names and that nobody here has (named_by): the dragon it is a part of, and
+    // which part. kNone: nobody's.
+    u32 part_named_by(u32 pi, i32 id, u32& part) const {
+        return UNLIKELY(players_[pi].changing_dimension) ? kNone : ents_.dragon_of_part(id, part);
+    }
+    // Entity.hurtServer, of an entity - or of a part of a dragon (EnderDragonPart.hurtServer), where `part` is one.
+    bool hurt_part(u32 row, u32 part, const entity::DamageSource& source, float damage);
+    world::Aabb dragon_part_box(u32 row, u32 part) const;
+    // Level.getEntities(except, area), of the parts that any dragon has there: `f(row, part)`. (Of the dragon that asks: none.)
+    template <class F>
+    void parts_in(const world::Aabb& area, F&& f) const {
+        for (const std::unique_ptr<Dragon>& d : dragons_)
+            for (u32 part = 0; part < dragon_part::kCount; ++part)
+                if (world::intersects(area, phys::dragon_part_box(d->body, part))) f(ents_.by_slot(d->slot), part);
+    }
+    // ...what is its own.
+    friend struct DragonPhases;
+    Dragon& dragon_of(u32 row) const { return *dragons_[static_cast<u32>(ents_.fuse[row])]; }  // (of a row that is a dragon)
+    void dragon_made(u32 slot);
+    void dragon_gone(u32 slot);
+    void tick_dragon(u32 slot, u32 row);
+    bool dragon_ai(u32 slot, u32 row, Dragon& d);
+    void dragon_mends(u32 row, Dragon& d);
+    void dragon_strikes(entity::Handle self, const world::Aabb& area, bool wings);
+    bool dragon_breaks(const world::Aabb& box);
+    void dragon_dying(u32 row);
+    bool dragon_tick_death(u32& row);
+    void kill_dragon(u32 row);
+    i32 dragon_crystals(u32 row) const;
+    bool dragon_has_line_of_sight(u32 row, const double (&to)[3]) const;
+    struct DragonTag {  // what EnderDragon saves of itself
+        bool has_phase = false;
+        i32 phase = 0, death_time = 0;
+        float sitting_damage = 0;
+    };
+    void dragon_loaded(u32 row, const DragonTag& tag);
+    void write_dragon_tag(u32 row, nbt::Writer& w) const;
+    std::vector<std::unique_ptr<Dragon>> dragons_;  // where one is among them: its row's `fuse`
+    std::vector<u32> dragon_scratch_;
+    std::vector<entity::Handle> dragon_struck_;
+    // Whether a search of `area` misses it though their boxes touch: a dragon's, which is that wide (server/game.hpp:
+    // out_of_sections).
+    bool out_of_sections(u32 row, const world::Aabb& area) const {
+        return UNLIKELY(ents_.type[row] == proto::gen::entity_type::kEnderDragon) &&
+               server::out_of_sections(ents_.x[row], ents_.y[row], ents_.z[row], area);
+    }
+    bool silent(u32 row) const {  // Entity.isSilent
+        const entity::Cold* c = ents_.cold(row);
+        return c && (c->bits & entity::cold::kSilent);
+    }
     // The crystals (server/end/crystals.cpp: EndCrystal). `beam`: DATA_BEAM_TARGET, null: none.
     u32 spawn_crystal(double x, double y, double z, float yaw, bool show_bottom, const proto::BlockPos* beam, bool invulnerable);
     void set_beam_target(u32 row, const proto::BlockPos* beam);
@@ -1899,7 +1960,7 @@ class Game {
     bool within_attack_range(u32 pi, const ItemStack& weapon, const world::Aabb& box, double buffer) const;
     DamageSource attack_source(u32 pi, const ItemStack& weapon) const;
     bool can_crit(u32 pi, u32 row) const;
-    void attack(u32 pi, u32 row);
+    void attack(u32 pi, u32 row, u32 part = kNone);
     void extra_knockback(u32 pi, u32 row, float amount, const double old[3]);
     void gather_near(const world::Aabb& area);
     void living_in(const world::Aabb& box, std::vector<entity::Handle>& found);
@@ -1907,7 +1968,7 @@ class Game {
                       float scale);
     void attack_effects(u32 pi, i32 target_id, bool crit, bool sweep, bool full, bool stab, float magic);
     void item_attack_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, bool apply,
-                                 u32 slot = item::equip::kMainhand);
+                                 u32 slot = item::equip::kMainhand, u32 part = kNone);
     void post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon);
     // (`item`: what an ITEM particle is a crumb of - ItemParticleOption. `block`: the state a BLOCK particle is a chip of -
     // BlockParticleOption.)
@@ -1915,8 +1976,12 @@ class Game {
                         u32 item = 0, u32 block = proto::cb::LevelParticles::kNoBlock);
     void animate(u32 pi, i32 target_id, u8 action);
     void look_of(u32 pi, float yaw, double view[3]) const;
-    void entities_along(u32 pi, const ItemStack& weapon, std::vector<entity::Handle>& hit);
-    bool stab_attack(u32 pi, u32 slot, entity::Handle target, float base, bool deals_damage, bool deals_knockback);
+    struct Touched {  // an entity, or the part of a dragon that `part` says
+        entity::Handle who;
+        u32 part = kNone;
+    };
+    void entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>& hit);
+    bool stab_attack(u32 pi, u32 slot, Touched target, float base, bool deals_damage, bool deals_knockback);
     void piercing_attack(u32 pi);
     void kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining);
     void post_piercing_attack(u32 pi);
@@ -2202,6 +2267,7 @@ class Game {
         bool has_anger_end = false, has_anger_time = false, has_angry_at = false;
         i32 lifetime = 0;  // Endermite's `Lifetime` (readAdditionalSaveData: "getIntOr("Lifetime", 0)")
         RaiderTag raider;  // a vindicator's
+        DragonTag dragon;  // a dragon's: DragonPhase, DragonDeathTime, sitting_damage_received
         // Hoglin's `TimeInOverworld` and `CannotBeHunted` (its IsImmuneToZombification is a bit of Cold::monster).
         i32 time_in_overworld = 0;
         bool cannot_be_hunted = false;
@@ -3607,7 +3673,8 @@ class Game {
     sleep::Status sleep_;
     std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
-    std::vector<entity::Handle> stab_hits_, stab_near_;
+    std::vector<Touched> stab_hits_;
+    std::vector<entity::Handle> stab_near_;
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
     base::Workers& workers_;
     const WorldInfo& info_;  // what the server was started with: nothing of it changes
@@ -3967,6 +4034,7 @@ class Game {
     std::vector<u32> cram_scratch_;                               // ...kept over a hit, which may ask who is about
     std::vector<world::BlockAt> blown_;                           // explode(): the blocks one explosion reaches
     std::vector<std::pair<entity::Handle, float>> blast_struck_;  // ...and whom it hurts, by how much
+    std::vector<u8> blast_parts_;                                 // ...and of those at its end, which part of a dragon each is
     world::BlastScratch blast_scratch_;
     struct Collected {  // ServerExplosion.StackCollector
         proto::BlockPos pos;

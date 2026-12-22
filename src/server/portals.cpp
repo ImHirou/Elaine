@@ -555,10 +555,11 @@ void Game::set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos) {
 }
 
 // Entity.canUsePortal(false): "(ignorePassenger || !isPassenger()) && isAlive()" - nothing rides here - and
-// LivingEntity's: "super.canUsePortal(ignorePassenger) && !isSleeping()". (Who else answers for itself: gen.CAN_USE_PORTAL. A
-// player that is out of the level - dead, or on its way to another dimension - is in no block.)
+// LivingEntity's: "super.canUsePortal(ignorePassenger) && !isSleeping()". An EnderDragon's is "return false". (Who else answers
+// for itself: gen.CAN_USE_PORTAL. A player that is out of the level - dead, or on its way to another dimension - is in no block.)
 bool Game::can_use_portal(u32 row) const {
     if (row < players_.size() && ((ents_.flags[row] & entity::flag::kGone) || players_[row].dead)) return false;
+    if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) return false;
     return alive(row) && !sleeping(row);
 }
 

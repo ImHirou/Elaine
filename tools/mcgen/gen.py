@@ -3340,6 +3340,8 @@ ENTITY_DATA_CLASSES = [
     ("hoglin", "net.minecraft.world.entity.monster.hoglin.Hoglin", "ageable_mob"),
     ("sniffer", "net.minecraft.world.entity.animal.sniffer.Sniffer", "ageable_mob"),
     ("goat", "net.minecraft.world.entity.animal.goat.Goat", "ageable_mob"),
+    # The dragon of the end: which phase it is in (its client plays the phases' sounds and breath by it).
+    ("ender_dragon", "net.minecraft.world.entity.boss.enderdragon.EnderDragon", "mob"),
     ("frog", "net.minecraft.world.entity.animal.frog.Frog", "ageable_mob"),
     # What stands in a structure and has no mind yet, for what it looks like: a villager's kind and trade, the coat of a
     # cat and a horse, the variant of a zombie nautilus. (Monster, between Mob and Zombie, defines nothing: ENTITY_DATA_NONE.)
@@ -3390,9 +3392,10 @@ PORTAL_DELAY = {"Entity": 300, "Player": 10, "Projectile": 2, "VehicleEntity": 1
 NO_PORTAL = {"Marker", "Interaction", "Display", "BlockAttachedEntity"}
 # Entity.canUsePortal, which a portal asks of whoever is in it before anything else: the classes that say. LivingEntity's asks
 # whether it sleeps besides, a ThrowableProjectile's nothing at all: Game::can_use_portal, which is all that anything here needs.
-# FOR WHOEVER PORTS THEM - none of the others has a tick here yet, so nobody asks: an EnderDragon, a WitherBoss and a
-# FishingHook no portal ever takes ("return false"), and a Creaking none while it is heart-bound ("!isHeartBound() &&
-# super.canUsePortal(ignorePassenger)"). can_use_portal has to say so before one of them moves.
+# An EnderDragon no portal ever takes ("return false").
+# FOR WHOEVER PORTS THEM - none of the others has a tick here yet, so nobody asks: a WitherBoss and a FishingHook no portal
+# takes either, and a Creaking none while it is heart-bound ("!isHeartBound() && super.canUsePortal(ignorePassenger)").
+# can_use_portal has to say so before one of them moves.
 CAN_USE_PORTAL = {"Entity", "LivingEntity", "ThrowableProjectile", "EnderDragon", "WitherBoss", "FishingHook", "Creaking"}
 LIVING = "net.minecraft.world.entity.LivingEntity"
 

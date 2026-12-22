@@ -304,7 +304,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         gather_near(area);
         for (const u32 slot : push_scratch_) {
             const u32 row = ents_.by_slot(slot);
-            if (row < np || !living(row)) continue;
+            if (row < np || !living(row) || out_of_sections(row, area)) continue;
             // ArmorStand.ignoreExplosion: "explosion.shouldAffectBlocklikeEntities() ? isInvisible() : true"
             if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&
                 (!blocklike || ((ents_.shared_flags[row] >> entity::shared_flag::kInvisible) & 1)))
@@ -318,8 +318,21 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);
         }
     }
+    // ...and a dragon once more for each of its parts that are there (Level.getEntities: they are entities too): of all these
+    // hits its cooldown leaves the hardest. (What a part is thrown by moves nobody.)
+    const usize whole = struck.size();
+    if (UNLIKELY(!dragons_.empty()) && kind.damages) {
+        parts_in(area, [&](u32 row, u32 part) {
+            const double (&at)[3] = dragon_of(row).body.part[part];
+            const double eyes = static_cast<double>(phys::kDragonPart[part].height * 0.85f);  // EntityDimensions.scalable
+            const Hit h = hit(dragon_part_box(row, part), at[0], at[1], at[2], at[1] + eyes);
+            if (h.in_reach) struck.emplace_back(ents_.handle(row), h.damage), blast_parts_.push_back(static_cast<u8>(part));
+        });
+    }
+    const std::vector<u8> parts = std::exchange(blast_parts_, {});
     for (usize i = 0; i < struck.size(); ++i)  // (by index: an explosion a hit sets off would use the list)
-        if (const u32 row = ents_.resolve(struck[i].first); row != kNone) hurt(row, blast, struck[i].second);
+        if (const u32 row = ents_.resolve(struck[i].first); row != kNone)
+            hurt_part(row, i < whole ? kNone : parts[i - whole], blast, struck[i].second);
     // A player is pushed behind its hit, as everything is there (Entity.pushFromExplosion): who slept rises by the hit, which
     // leaves it no velocity. It is in its velocity as well as in the packet below - or what it is told next, for it was hurt,
     // would take the packet's push off it again.
