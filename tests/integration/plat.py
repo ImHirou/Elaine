@@ -68,6 +68,14 @@ def process_cpu_seconds(pid: int) -> float:
     return (times[2] + times[3]) / 1e7 if times else 0.0
 
 
+def process_peak_memory(pid: int) -> int | None:
+    """The most memory a process has had at a time so far, in bytes. None: nobody asks there (Windows)."""
+    if WINDOWS:
+        return None
+    with open(f"/proc/{pid}/status") as f:
+        return next(int(line.split()[1]) << 10 for line in f if line.startswith("VmHWM:"))
+
+
 def born(pid: int) -> int | None:
     """When a process was started, as the system counts it - with the pid, a name that is not given
     twice (Windows hands a pid out again within seconds). None: there is no such process, or - on

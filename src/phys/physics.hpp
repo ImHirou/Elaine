@@ -100,10 +100,11 @@ struct Kind {
     // (Player.getFireImmuneTicks), and adds to one that burns already (BaseFireBlock.fireIgnite).
     bool player = false;
     // ...and how that player goes: what is heard of it, and what its own travel (OwnWay) does. (Game::player_kind)
-    bool sprints = false;   // Entity.isSprinting()
-    bool crouches = false;  // Entity.isCrouching(): its pose, which follows the key by a tick
-    bool swims = false;     // Player.isSwimming(): it has strokes, and no steps
-    bool flies = false;     // Abilities.flying
+    bool sprints = false;    // Entity.isSprinting()
+    bool crouches = false;   // Entity.isCrouching(): its pose, which follows the key by a tick
+    bool swims = false;      // Player.isSwimming(): it has strokes, and no steps
+    bool flies = false;      // Abilities.flying
+    bool backs_off = false;  // ...and in that travel, while it sneaks: over no edge (Player.maybeBackOffFromEdge)
     // ---- who it is to powder snow (PowderSnowBlock.getCollisionShape)
     bool eyes = false;           // its tick asks whether its eyes are in water without its being alive (an orb's)
     bool falling_block = false;  // a FallingBlockEntity: the snow is a block to it
@@ -385,8 +386,6 @@ enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the
 struct OwnWay {
     bool on_ground = false;  // Entity.onGround(), as its last travel, or its client's word since, left it
     bool stands = false;     // there is a block right under its feet where its client last put it: its travel ends on that
-    bool said = false;       // it was its client that said it is on the ground there, and not a teleport that put it on it
-    bool held = false;       // no block is there, and its client stands there all the same: on what has no collision here
     // Where its last travel ended, before it was put back: there it pushes what it touches (LivingEntity.pushEntities).
     double at[3] = {0, 0, 0};
     // Where it was as it took the step that is Body::heard: in the middle of its packet's move, or at the end of its
@@ -396,7 +395,11 @@ struct OwnWay {
     // (The game's to set.) LivingEntity.isFallFlying, by its client's word: what a glider takes for flying into a wall
     // (handleFallFlyingCollisions) and what wears of its wings are not here.
     bool glides = false;
+    bool wings = true;  // (the game's, of who glides) it still wears what it glides with (LivingEntity.canGlideUsing)
 };
+
+// #can_glide_through: a vine, which can be climbed and which who glides does not hold on to (LivingEntity.onClimbable).
+bool glides_through(world::BlockState state);
 
 // As far as a packet takes a player on a vanilla server, squared: "moved too quickly" is a hundred, and three hundred of who
 // glides (too_quick). A game rule may say that nobody is asked; a way that is longer than this counts towards no step then,

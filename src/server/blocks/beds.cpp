@@ -242,8 +242,7 @@ bool Game::start_sleeping(u32 pi, BlockPos head) {
 void Game::resend_position(u32 pi) {
     put_down(pi);
     Player& p = players_[pi];
-    if (++p.teleport_id == 0x7FFFFFFF) p.teleport_id = 0;
-    p.awaiting_teleport = true;
+    await_answer(pi);
     ents_.flags[pi] |= entity::flag::kMoved;
     ents_.head_yaw[pi] = ents_.yaw[pi];
     send(pi,

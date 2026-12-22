@@ -925,7 +925,6 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
     dirty_.push_back(kAttrDirty | kAttrFresh);
     out_.push_back(pool_.get(kOutInitial));
     slot_to_player_[p.reactor][p.slot] = pi;
-    reset_position(pi);
     return pi;
 }
 
@@ -1093,8 +1092,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // one of the players it speaks to.
     broadcast_system(Text::translatable("multiplayer.player.joined").arg(display_name(pi)).color(text::Color::kYellow), pi);
 
-    p.teleport_id = 1;
-    p.awaiting_teleport = true;
+    await_answer(pi);  // (the first: 1)
+    reset_position(pi);
     send(pi, cb::PlayerPosition{p.teleport_id, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0, 0, 0, yaw, pitch, 0});
 
     // Tab list, as vanilla does it: one packet with everyone already here for the newcomer, then
@@ -1256,6 +1255,7 @@ void Game::respawn(u32 pi) {
     p.take_xp_delay = 0;
     p.sent_food = -1;  // lastSentFood
     p.sent_saturation_zero = true;
+    p.support_sent -= p.ticks;  // (the connection's, which goes on counting)
     p.ticks = 0;
     p.sleep_counter = 0;
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
@@ -1285,7 +1285,6 @@ void Game::respawn(u32 pi) {
     ents_.x[pi] = x, ents_.y[pi] = y, ents_.z[pi] = z;
     p.own = {};
     put_down(pi);
-    reset_position(pi);
     ents_.yaw[pi] = ents_.head_yaw[pi] = place_yaw;
     ents_.pitch[pi] = place_pitch;
     tracker_.created_with_velocity(pi);  // (a new ServerEntity: no velocity anybody was told, and it is in the air)
@@ -1295,8 +1294,8 @@ void Game::respawn(u32 pi) {
     cb::Respawn packet{};
     fill_respawn(packet, p, whole ? 1 : 0);  // "keepAllPlayerData ? KEEP_ATTRIBUTE_MODIFIERS : 0"
     send(pi, packet);
-    ++p.teleport_id;  // connection.teleport
-    p.awaiting_teleport = true;
+    await_answer(pi);  // connection.teleport
+    reset_position(pi);
     send(pi, cb::PlayerPosition{p.teleport_id, x, y, z, 0, 0, 0, place_yaw, place_pitch, 0});
     send(pi, spawn_position());
     send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});

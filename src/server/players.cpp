@@ -113,6 +113,15 @@ void Game::on_accept_teleport(u32 pi, const sb::AcceptTeleportation& a) {
     }
     p.awaiting_teleport = false;
     p.changing_dimension = false;  // "if (player.isChangingDimension()) player.hasChangedDimension()"
+    // "player.absSnapTo(awaitingPositionFromClient.x, ...)": from now on it is where it was put - which it was not yet, if that
+    // was in the middle of its own tick (Game::go_back). The ground there is for its next travel to find.
+    if (LIKELY(!(ents_.flags[pi] & flag::kGone))) {
+        ents_.x[pi] = p.awaited[0], ents_.y[pi] = p.awaited[1], ents_.z[pi] = p.awaited[2];
+        ents_.flags[pi] |= flag::kMoved;
+        move_in_push_grid(ents_.slot[pi], p.awaited[0], p.awaited[2]);
+    }
+    p.own.stands = false;
+    movers_[ents_.slot[pi]].body.has_support = false;
     // Vanilla takes the player off the ground here (isOnGround is false) and its own simulation
     // of the player has it land again in the tick. So does its body's own travel here; to the rest of
     // the game the ground a teleport put it on stays under it.
@@ -201,6 +210,8 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     const bool sprinting = (ents_.shared_flags[pi] >> shared_flag::kSprinting) & 1;
     phys::Body& b = movers_[slot].body;
     b.no_physics = p.spectator();
+    // "if (isOnGround && !playerStandsOnSomething) forceSendPlayerSupportBlocks()", by the last move its body made here
+    if (UNLIKELY(on_ground && !b.vertical_collision_below)) send_support_blocks(pi, from);
     phys::Movement leg;
     {
         phys::World w = phys_world();
@@ -278,6 +289,31 @@ bool Game::moved_too_quickly(u32 pi, const double to[3]) {
     return true;
 }
 
+// ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks: its client says that it stands, and the last move of its body here
+// ended on nothing (Entity.verticalCollisionBelow: its own travel's, or a packet's before this one in the same tick). So what
+// is under the four corners of where it was is told it once more, with what the block entities there show - and a block that
+// is its client's alone is gone. Every two hundred ticks at most: who lands comes down here in another tick often enough.
+void Game::send_support_blocks(u32 pi, const double from[3]) {
+    Player& p = players_[pi];
+    if (p.ticks - p.support_sent < 200) return;
+    p.support_sent = p.ticks;
+    LOG_DEBUG("Player %s standing on air - force-sending blocks below", p.name.c_str());
+    const PoseSize size = pose_size(ents_.pose[pi]);
+    const world::Aabb box = world::entity_box(from[0], from[1], from[2], size.width, size.height);
+    const i32 y = floor_int(box.min[1] - 9.999999747378752E-6);
+    BlockPos sent[4];
+    u32 n = 0;
+    for (const double z : {box.min[2], box.max[2]}) {
+        for (const double x : {box.min[0], box.max[0]}) {
+            const BlockPos pos{floor_int(x), y, floor_int(z)};
+            if (std::find(sent, sent + n, pos) != sent + n) continue;  // distinct()
+            sent[n++] = pos;
+            send(pi, cb::BlockUpdate{pos.x, pos.y, pos.z, state_for_client(pos)});
+            if (cb::BlockEntityData shows; block_entity_shows(pos, shows)) send(pi, shows);
+        }
+    }
+}
+
 // ServerPlayer.checkMovementStatistics, of which there is what a way costs: swimming and wading
 // a hundredth of a point a block, sprinting on the ground a tenth - by the centimetre, rounded.
 void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting) {
@@ -296,13 +332,13 @@ void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground,
         const i32 distance = cm(dx * dx + dz * dz);
         if (distance <= 0) return;
         // "else if (onClimbable())" comes before the ground: the block its feet are in.
-        if (UNLIKELY(climbable({floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])}))) return;
+        if (UNLIKELY(on_climbable(pi))) return;
         cause_exhaustion(pi, food::kExhaustionSprint * static_cast<float>(distance) * 0.01f);
     }
 }
 
-// handlePlayerCommand. Everything but sprinting and leaving a bed acts on things that do not
-// exist yet (mounts, elytra) - but that whoever glides does not fall is something its own travel has to know.
+// handlePlayerCommand. What acts on a mount is not here: nothing is ridden. Of a glide there is what the server goes by -
+// its own travel, what a fall is worth - and not what the others see of it.
 void Game::on_player_command(u32 pi, const sb::PlayerCommand& c) {
     if (!client_loaded(players_[pi])) return;
     acted(pi);
@@ -314,12 +350,12 @@ void Game::on_player_command(u32 pi, const sb::PlayerCommand& c) {
         stop_sleep_in_bed(pi, false, true);  // (and "awaitingPositionFromClient = position()": the teleport it ends with)
     else if (c.action == sb::PlayerCommand::kStartFallFlying) {
         // "if (!player.tryToStartFallFlying()) player.stopFallFlying()": not on the ground, in water or lava, flying, or
-        // levitating (canGlide) - and what it glides with is taken from its client, which has looked.
+        // levitating, nor without wings (canGlide) - or whoever says that it glides would never fall far.
         phys::OwnWay& own = players_[pi].own;
         const u32 slot = ents_.slot[pi];
         const phys::Body& body = movers_[slot].body;
         own.glides = !own.glides && !own.on_ground && !players_[pi].flying && !body.in_water && !(body.lava_height > 0) &&
-                     !ents_.effects.has(slot, gen::effect::kLevitation);
+                     !ents_.effects.has(slot, gen::effect::kLevitation) && has_wings(pi);
     }
 }
 
@@ -382,7 +418,7 @@ void Game::put_down(u32 pi, double vx, double vy, double vz) {
     const bool goes = vx * vx + vy * vy + vz * vz <= phys::kFarthestSquared;
     ents_.vx[pi] = goes ? vx : 0.0, ents_.vy[pi] = goes ? vy : 0.0, ents_.vz[pi] = goes ? vz : 0.0;
     phys::OwnWay& own = players_[pi].own;
-    own.stands = own.said = own.held = false;
+    own.stands = false;
     players_[pi].leg_count = 0;  // Entity.teleportSetPosition: clearMovementThisTick() - it touches nothing on the way there
     own.at[0] = ents_.x[pi], own.at[1] = ents_.y[pi], own.at[2] = ents_.z[pi];
     movers_[ents_.slot[pi]].body.has_support = false;
@@ -427,6 +463,9 @@ void Game::tick_players() {
         if (UNLIKELY(dirty_[pi] & kSwingOwed)) show_owed_swing(pi);
         // Inventory.tick, of what ticks there: a map (and nothing, in a world that has none).
         if (UNLIKELY(!maps_.empty() || maps_elsewhere_)) tick_maps(pi);
+        // (Asked here, for what this tick did with it: who is hit out of its bed by another's stays where that put it.)
+        const std::array<double, 3>& began = players_[pi].first_good;
+        players_[pi].goes_back = ents_.x[pi] != began[0] || ents_.y[pi] != began[1] || ents_.z[pi] != began[2];
     }
     std::copy_n(ents_.yaw, n, ents_.head_yaw);  // Player.aiStep: yHeadRot = getYRot()
     // ...then it touches what is around it (items), and Player.tick ends with the pose. (One that is out of the
@@ -464,12 +503,36 @@ void Game::tick_players() {
         update_pose(pi);
         // ServerPlayer.updatePlayerAttributes asks whether it crouches: with its next tick.
         if (UNLIKELY((pose_before == pose::kCrouching) != (ents_.pose[pi] == pose::kCrouching))) dirty_[pi] |= kAttrDirty;
+        if (UNLIKELY(players_[pi].goes_back)) go_back(pi);
     }
+}
+
+// ServerGamePacketListenerImpl.teleport, of what the connection keeps: the number its client is to answer with
+// (awaitingTeleport), and where it was put (awaitingPositionFromClient) - called where it is there already.
+void Game::await_answer(u32 pi) {
+    Player& p = players_[pi];
+    if (++p.teleport_id == 0x7FFFFFFF) p.teleport_id = 0;
+    p.awaiting_teleport = true;
+    p.awaited = {ents_.x[pi], ents_.y[pi], ents_.z[pi]};
 }
 
 // ServerGamePacketListenerImpl.resetPosition: where it is now is where it is - as its tick begins, and where a teleport that
 // says so has put it.
 void Game::reset_position(u32 pi) { players_[pi].first_good = {ents_.x[pi], ents_.y[pi], ents_.z[pi]}; }
+
+// ...and tickPlayer ends with "player.absSnapTo(firstGoodX, firstGoodY, firstGoodZ, ...)". So who was taken elsewhere in its
+// own tick without the above - by a chorus fruit, or as it rose from its bed - is told where it is to be, and is, to the
+// server and to whoever sees it, where its tick began until its client has answered (on_accept_teleport).
+void Game::go_back(u32 pi) {
+    Player& p = players_[pi];
+    p.goes_back = false;
+    if (UNLIKELY(ents_.flags[pi] & flag::kGone)) return;  // (it is on its way into another dimension)
+    ents_.x[pi] = p.first_good[0], ents_.y[pi] = p.first_good[1], ents_.z[pi] = p.first_good[2];
+    move_in_push_grid(ents_.slot[pi], ents_.x[pi], ents_.z[pi]);
+    p.own.stands = false;  // (how fast it goes, and whether it is on the ground, is as the other place left it)
+    std::copy_n(p.first_good.data(), 3, p.own.at);
+    movers_[ents_.slot[pi]].body.has_support = false;
+}
 
 // ServerPlayer.setCamera: the entity `pi` looks through from now on - `row`; itself, if that is
 // its own. Where that is another than before, it is taken there and its client told.

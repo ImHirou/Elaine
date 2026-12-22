@@ -133,14 +133,16 @@ There is one, the entity table's (`Entity.deltaMovement`), and what changes it d
   command - as it was given. A test of a throw says which of the two it is, and works its numbers out: the friction of the
   block x 0.91 along the ground, (y - 0.08) x 0.98 up, and then the push of whatever the thrower touched it with;
 - whether it stands is two flags. `flag::kOnGround` is its client's word, and what the game asks; `phys::OwnWay::on_ground` is
-  the server's own body's, which a knockback, a jump, the start of a glide and `Block.stepOn` ask;
+  the server's own body's, which a knockback, a jump, the start of a glide and `Block.stepOn` ask; what that came down on last
+  (`Body::vertical_collision_below`) is what the next packet that says "on the ground" is held against;
 - whatever but its client puts a player somewhere calls `Game::put_down` behind it: that gives it its velocity there (none, as a
-  rule), and leaves the ground for its next travel to find;
-- its client may say that it is so far from where its tick on the server began (`Player::first_good`) and no further: ten blocks,
-  seventeen of who glides, beyond what that velocity takes it - `phys::too_quick`, vanilla's "moved too quickly!" with its
-  numbers. What is further is not taken, and its client is put back (`Game::moved_too_quickly`). So a teleport that vanilla
-  ends with `resetPosition` ends with `Game::reset_position` here, or the client's answer to it is taken for such a way; a
-  scenario goes far by `Client.go`, which takes it ten blocks a tick, or by `/tp`; and the game rule `player_movement_check`
-  lets anybody say anything: what looks along a player's way needs an end of its own all the same;
+  rule), and leaves the ground for its next travel to find. And `Game::reset_position`, where vanilla resets what the connection
+  holds for the player's place (`Player::first_good`) - or a tick of the player's own takes it back to where that began
+  (`Game::go_back`), and its client's answer is held against where it stood before;
+- its client may say that it is so far from where its tick on the server began and no further: ten blocks, seventeen of who
+  glides, beyond what that velocity takes it - `phys::too_quick`, vanilla's "moved too quickly!" with its numbers. What is
+  further is not taken, and its client is put back (`Game::moved_too_quickly`). A scenario goes far by `Client.go`, which takes
+  it ten blocks a tick, or by `/tp`; and the game rule `player_movement_check` lets anybody say anything: what looks along a
+  player's way needs an end of its own all the same;
 - its velocity is bounded where it is used (`phys::kFastest`), because a travel reads every block of the box it goes through; and
   what its client adds to it by itself, jump by jump, has an end in each tick of the server's (`phys::kJumpPushes`).

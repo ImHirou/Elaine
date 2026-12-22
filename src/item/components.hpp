@@ -108,6 +108,14 @@ class Patches {
         e.hashed = true;
     }
 
+    // True the first time a patch is asked about, false from then on, for as long as it lives. What there is to read of a
+    // patch once is read once: it never changes, and its number may be another's when it is gone. (There is one who asks:
+    // Game::bring_marks, for the marks a stack brings to the map it names.)
+    bool first_look(PatchId id) {
+        if (slots_[id]->looked_at) return false;
+        return slots_[id]->looked_at = true;
+    }
+
     u32 live() const { return live_; }  // distinct patches held by at least one stack
 
     // The results of the recipes that carry components (item/recipes.cpp), interned in this store
@@ -130,6 +138,7 @@ class Patches {
         u32 hash;
         u32 wire_len;
         u32 entries;
+        bool looked_at = false;  // first_look
         const Entry* index() const { return reinterpret_cast<const Entry*>(this + 1); }
         Entry* index() { return reinterpret_cast<Entry*>(this + 1); }
         const u8* wire() const { return reinterpret_cast<const u8*>(index() + entries); }

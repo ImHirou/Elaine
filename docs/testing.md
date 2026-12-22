@@ -16,6 +16,9 @@ The whole of them; AGENTS.md has the gate.
   A packet takes a player ten blocks from where the server's tick began, and one that names a place further off is put back:
   `Client.go()` goes there in as many ticks as it takes, `sent_to_chunk()` in run.py has the console send it, and a place further
   off is a mistake that the client itself reports - unless the scenario means it (`Client.leaps`), or the game stands still.
+  And one that says it stands where the server's body of it came down on nothing - nearly any that is put down by a packet - is
+  told the blocks under it once more, two hundred ticks since the last time: a client has those already, so they are kept in
+  `Client.told_again` and handed to no scenario; an update of them that says something new is, as ever (`Client.block_at`: what it has).
 - Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
   when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
   a flat one, with a nether and an end of nothing (`Server` says `level-type=minecraft:flat` and `generate-nether-and-end=false`; the server's own defaults are terrain, in all three) unless the scenario

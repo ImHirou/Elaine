@@ -462,9 +462,12 @@ def offline_uuid(name: str) -> str:
 # What says where a player is: a server cuts off whoever does it twice in one tick of its own
 # (ServerGamePacketListenerImpl.handleMovePlayer, receivedPositionThisTick).
 PLACES = {"move_player_pos", "move_player_pos_rot"}
-# ...and as far as one packet takes a player that nothing has thrown, from where the server's tick began that reads it
+# ...and what says whether it stands: the last byte of each of these, bit 0 (ServerboundMovePlayerPacket.packFlags).
+MOVES = PLACES | {"move_player_rot", "move_player_status_only"}
+# As far as one packet takes a player that nothing has thrown, from where the server's tick began that reads it
 # (handlePlayerPositionChange, "moved too quickly!": a hundred, squared). Who says that it is further off is put back.
 FARTHEST = 10.0
+BLOCK_PACKETS = {"block_update", "section_blocks_update"}
 
 
 class Client:
@@ -489,6 +492,16 @@ class Client:
         # scenario means it when it has this one say a place that is further off than a server believes.
         self.feet = None
         self.leaps = False
+        # Whoever says that it is on the ground, where the server's player came down on nothing, is told once more what
+        # is under the four corners of its box (ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks, every two
+        # hundred ticks at most) - which is nearly anybody whom a scenario puts down somewhere, and nothing the scenario
+        # is about: such an update of a block that this client has already is kept here, ((x, y, z), state) in the order
+        # it came, and handed to nobody. (Nor is this so of a probe's client.)
+        self.told_again: list[tuple] = []
+        self._under: dict[tuple, int] = {}     # the blocks under that, as it said that it stands -> the pings sent by then
+        self._pings = self._pongs = 0
+        self._blocks: dict[tuple, dict] = {}   # block_at(): chunk -> {(x, y, z): state}, as it was told since it has it
+        self._block_news: list[tuple] = []     # ...and what of that nobody has asked for yet: (packet, its bytes)
         self.stored = self.deflated = 0  # frame statistics, for assertions about compression
         # What a client knows about the entities around it, kept up to date by recv(): tests that
         # are not about entities never see an entity packet, tests that are look here.
@@ -629,28 +642,76 @@ class Client:
                 body = b"\x00" + body
         return varint(len(body)) + body
 
-    def _note_place(self, name: str, payload: bytes) -> None:
-        """Keeps where it says that it is. A step that no server takes is a mistake in the scenario: said here, and not a page
-        later by whatever comes of a player that was put back. (A game that stands still asks nobody.)"""
-        r = Reader(payload)
-        if name == "accept_teleportation":
-            r.varint()
-        to = (r.f64(), r.f64(), r.f64())
-        if name in PLACES and self.feet and self.ends_ticks and not self.leaps and not self.tick_frozen:
-            far = math.dist(self.feet, to)
-            assert not far > FARTHEST, \
-                f"{far:.1f} blocks in one packet, from {self.feet} to {to}: a server takes that back - Client.go(), or a /tp"
-        self.feet = to
-
     def _said(self, name: str, payload: bytes = b"") -> bytes:
         """A packet as it goes out - and behind a place the end of the tick it was said in."""
-        if name in PLACES or name == "accept_teleportation":
-            self._note_place(name, payload)
+        self._note_feet(name, payload)
         data = self.frame(name, payload)
         return data + self.frame("client_tick_end") if self.ends_ticks and name in PLACES else data
 
     def send(self, name: str, payload: bytes = b"") -> None:
         self.send_raw(self._said(name, payload))
+
+    def _note_feet(self, name: str, payload: bytes) -> None:
+        """What this client says of where it is, for _told_again() - and whether a server will believe it. A step that none
+        takes is a mistake in the scenario: said here, and not a page later by whatever comes of a player that was put back."""
+        if name == "ping_request":
+            self._pings += 1
+        elif name in MOVES:
+            if payload[-1] & 1 and self.feet:
+                x, y, z = self.feet            # (as wide as it stands: 0.6f)
+                for px in (x - 0.30000001192092896, x + 0.30000001192092896):
+                    for pz in (z - 0.30000001192092896, z + 0.30000001192092896):
+                        self._under[(int(px // 1), int((y - 9.999999747378752e-06) // 1), int(pz // 1))] = self._pings
+            if name in PLACES:
+                to = struct.unpack(">ddd", payload[:24])
+                if self.feet and self.ends_ticks and not self.leaps and not self.tick_frozen:   # (which asks nobody)
+                    far = math.dist(self.feet, to)
+                    assert not far > FARTHEST, \
+                        f"{far:.1f} blocks in one packet, from {self.feet} to {to}: a server takes that back - Client.go(), or a /tp"
+                self._stands_at(to)
+        elif name == "accept_teleportation":   # its number, the place, two angles
+            self._stands_at(struct.unpack(">ddd", payload[-32:-8]))
+
+    def _stands_at(self, place: tuple) -> None:
+        self.feet = place if all(abs(v) < 3.2e7 for v in place) else None      # (what is no number is no place)
+
+    def _told_again(self, name: str, r: Reader) -> bool:
+        """What a block update says is noted (block_at). True: of a block under the feet of who has just said that it stands
+        - before the answer to a ping it sent behind that - it says what the client has there already."""
+        if not self.ends_ticks:
+            return False
+        news = bytes(r.d[r.i:])
+        if name == "block_update" and self._under:
+            pos, state = parse_block_update(Reader(news))
+            if pos in self._under and state == self.block_at(pos):
+                del self._under[pos]
+                self.told_again.append((pos, state))
+                return True
+        self._block_news.append((name, news))
+        return False
+
+    def block_at(self, pos: tuple) -> int | None:
+        """The state of the block this client has at (x, y, z): its chunk's, or what it was told of since. None: it holds no
+        such chunk."""
+        for name, what in self._block_news:
+            if name == "chunk":
+                self._blocks.pop(what, None)
+                continue
+            told = dict([parse_block_update(Reader(what))]) if name == "block_update" else parse_section_blocks_update(Reader(what))
+            for at, state in told.items():
+                self._blocks.setdefault((at[0] >> 4, at[2] >> 4), {})[at] = state
+        self._block_news.clear()
+        x, y, z = pos
+        chunk = (x >> 4, z >> 4)
+        if chunk not in self.chunks:
+            return None
+        if pos in self._blocks.get(chunk, {}):
+            return self._blocks[chunk][pos]
+        low, sections = (0, 16) if self.dimension in ("minecraft:the_nether", "minecraft:the_end") else (-64, 24)
+        if not 0 <= y - low < sections * 16:
+            return BLOCK["kVoidAir"]
+        held = self.chunks[chunk] if sections == 24 else parse_chunk(Reader(self.chunks.raw(chunk)), sections)
+        return chunk_block(held, x & 15, y, z & 15, low)
 
     def send_together(self, *packets: tuple) -> None:
         """Several packets, (name, payload) or (name,), in one write: a server reads them in one
@@ -697,7 +758,12 @@ class Client:
                 r.done()
                 self.debug_values[(eid, sub)] = value
                 self.debug_log.append((eid, sub, value))
+            elif name in BLOCK_PACKETS and self._told_again(name, r):
+                pass
             elif name not in self.ignore:
+                if name == "pong_response":
+                    self._pongs += 1
+                    self._under = {pos: pings for pos, pings in self._under.items() if pings >= self._pongs}
                 return name, r
 
     def apply_map_packet(self, r: Reader) -> None:
@@ -783,6 +849,10 @@ class Client:
             self.left_behind = set(self.entities)
             self.entities.clear()
             self.chunks = ChunkCache()
+            self._blocks.clear()
+            self._block_news.clear()
+            self._under.clear()
+            self.feet = None
             self.chunk_center = None
             self._batch = None
             self.chunk_log.append(("respawn",))
@@ -882,6 +952,7 @@ class Client:
             pos = struct.unpack(">ii", r.d[r.i:r.i + 8])
             assert pos not in self.chunks, f"chunk {pos} sent twice"
             self.chunks.put(pos, bytes(r.d[r.i:]))
+            self._block_news.append(("chunk", pos))
             self._batch.append(pos)
         elif name == "chunk_batch_finished":
             assert self._batch is not None and r.varint() == len(self._batch), "chunk_batch_finished does not count its batch"

@@ -350,7 +350,8 @@ void Game::crafter_dispense(BlockState state, const BlockInfo& info, BlockPos po
     set_block(pos, static_cast<BlockState>(info.first_state + (state - info.first_state) % crafter::kCraftingStride),
               kUpdateClients);
     const u32 front = crafter_front(state, info);
-    map_crafted(result);  // "results.onCraftedBySystem(level)": a map that was made larger becomes that map
+    // "results.onCraftedBySystem(level)": a map that was made larger becomes that map
+    map_crafted(result, crafter_maps_, MapThrottle::kWorld);
     crafter_dispense_item(id, pos, front, std::move(result));
     // pickedRecipe.getRemainingItems(craftInput): what the ingredients leave, before any of them is used up (a banner
     // copied, a book copied, a bucket), out after the result
