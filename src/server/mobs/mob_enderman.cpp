@@ -650,7 +650,8 @@ void Game::enderman_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
 
 // NeutralMob.readPersistentAngerSaveData - "anger_end_time", else the old "AngerTime" from now, else -1; whom it is
 // angry at, and "setTarget(EntityReference.getLivingEntity(getPersistentAngerTarget(), level))": that one, if it is
-// here - a player first. (Its class's setTarget is asked: a zombified piglin's draws.)
+// here by now - which nobody is that comes out of its own chunk with it, before or behind it (read_from_): it stays angry at
+// that one, and is after nobody. (Its class's setTarget is asked: a zombified piglin's draws.)
 void Game::anger_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
     NeutralOwn& n = *neutral_of(m);
     n.anger_end = tag.has_anger_end    ? tag.anger_end
@@ -658,7 +659,7 @@ void Game::anger_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
                                        : -1;
     n.has_angry_at = tag.has_angry_at, n.angry_at = tag.angry_at, n.angry_row = 0;
     u32 whom = tag.has_angry_at ? entity_with(tag.angry_at) : kNone;
-    if (whom == row || (whom != kNone && !living(whom))) whom = kNone;
+    if (whom == row || whom >= read_from_ || !living(whom)) whom = kNone;  // (kNone is no less than any)
     if (whom != kNone) n.angry_row = ents_.handle(whom);
     set_target(row, m, whom);
 }

@@ -1603,7 +1603,7 @@ struct Game::Commands {
                 ItemStack stack = prototype.with_count(static_cast<u32>(size));
                 // What went in whole is shown flying into the player (into a creative player
                 // everything goes: what does not fit is gone). The rest lies at its feet, to be
-                // picked up at once (setNoPickUpDelay; setTarget - only by it - is not here).
+                // picked up at once, and by nobody else (drop_at_feet).
                 if (!p.menu.inv.add(-1, stack, p.instabuild()) || !stack.empty()) {
                     g.dirty_[pi] |= kMenuDirty | kEquipDirty;
                     g.drop_at_feet(pi, std::move(stack));

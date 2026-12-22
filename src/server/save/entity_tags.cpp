@@ -433,7 +433,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             }
         }
     } else if (type == entity_type::kItem) {
-        c.has_taker = uuid_of(tag.get("Owner"), c.taker);  // (`Thrower` is asked by advancements alone: not kept)
+        // (`Thrower` is not kept: who picks it up asks for it for an advancement, a sculk shrieker for whom to warn, and
+        // `/execute on origin` - none of which is here.)
+        c.has_taker = uuid_of(tag.get("Owner"), c.taker);
         if (const nbt::Tag stack = tag.get("Item")) {
             const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
             if (r == item::Verdict::kUnsupported) {
@@ -764,10 +766,11 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
 }
 
 // LivingEntity.addAdditionalSaveData: "last_hurt_by_player" and how long it is that player's, "last_hurt_by_mob" and how
-// long ago that was, each where it has one - of the second while it counts (Game::last_hurt_by_mob).
+// long ago that was, each where it has one - of the second while it counts: whoever writes asks Game::last_hurt_by_mob
+// first, which forgets one that has died.
 void Game::write_hurt_by(u32 row, nbt::Writer& w) const {
     const u32 slot = ents_.slot[row];
-    if (slot >= movers_.size()) return;
+    if (!living(row) || slot >= movers_.size()) return;
     const entity::Vitals& v = movers_[slot].vitals;
     if (v.by_player.some) {
         put_uuid(w, "last_hurt_by_player", v.by_player.id);

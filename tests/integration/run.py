@@ -8017,6 +8017,23 @@ def afloat(srv: Server):
     step_game(a, 40)
     assert (data("@e[type=item,limit=1]", "Fire"), data("@e[type=item,limit=1]", "Health")) == ([0], [5])
     assert -46.0 <= data("@e[type=item,limit=1]", "Pos")[1] < -44.1
+    # ...nor what is invulnerable, whatever it is of (Entity.isInvulnerableToBase): lava lights it, and takes nothing off it.
+    run_command(a, "kill @e[type=item]")
+    run_command(a, 'summon item -992.5 -43.5 1016.5 {Item:{id:"minecraft:stone",count:1},PickupDelay:32767s,Invulnerable:1b}')
+    step_game(a, 40)
+    assert data("@e[type=item,limit=1]", "Fire")[0] > 200 and data("@e[type=item,limit=1]", "Health") == [5]
+    # ...nor does a fire that it lies in, and in which another is gone within ten ticks: a point whenever it moves - one tick
+    # in four, of what lies on the ground - and one with the tick behind that, for it burns (Entity.baseTick).
+    run_command(a, "kill @e[type=item]")
+    run_command(a, "setblock -995 -45 1014 netherrack")
+    run_command(a, "setblock -995 -44 1014 fire")
+    run_command(a, 'summon item -994.5 -44.0 1014.5 {Item:{id:"minecraft:stone",count:1},PickupDelay:32767s,Invulnerable:1b}')
+    run_command(a, 'summon item -994.5 -44.0 1014.5 {Item:{id:"minecraft:dirt",count:1},PickupDelay:32767s}')
+    step_game(a, 10)
+    assert len(items_of(a, "kStone")) == 1 and not items_of(a, "kDirt"), [e.data for e in of_type(a, "kItem").values()]
+    assert data("@e[type=item,limit=1]", "Health") == [5]
+    run_command(a, "setblock -995 -44 1014 air")
+    run_command(a, "kill @e[type=item]")
 
     # A pig in the lava: it burns - the flag everyone is shown - and goes on burning; in the water it is put out.
     # (One that nothing hurts: what the lava takes of a pig is the_world_hurts' to tell.)
@@ -9005,7 +9022,8 @@ def command_teleport_give_summon(srv: Server):
 def a_uuid_is_in_a_level_once(srv: Server):
     """An entity that a tag gives a UUID has that one (Entity.load: "input.read("UUID", UUIDUtil.CODEC)"), and is not added
     where somebody in the level has it already (PersistentEntitySectionManager.addEntityUuid) - a mob or a player -, which
-    /summon says. A command finds an entity by it. When that one is gone the UUID is anybody's again."""
+    /summon says. A command finds an entity by it. When that one is gone the UUID is anybody's again. A player who comes is
+    let in whoever has its UUID: that one is put out (ServerLevel.addPlayer)."""
     a = wet_start(srv)
     x, y, z = SPAWN
     ONE = "00000001-0000-0002-0000-000300000004"
@@ -9013,8 +9031,10 @@ def a_uuid_is_in_a_level_once(srv: Server):
     pig = f"summon pig {x + 3} {y} {z + 3} {{{NO_SPEED},UUID:%s}}"
     cow = _mob(a, "kCow", f"summon cow {x + 3} {y} {z} {{{NO_SPEED},UUID:[I;1,2,3,4]}}")
     assert cow.uuid == ONE.replace("-", "") and _entity_tag(a, ONE, "Health") == "10.0f"
-    for whose in ((1, 2, 3, 4), struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))):
-        assert run_command(a, pig % ("[I;%d,%d,%d,%d]" % whose))["said"] == taken and not of_type(a, "kPig"), whose
+    # (UUIDUtil.CODEC: ints, in an array or a list; of more than four the first.)
+    uuid_ints = lambda name: "[I;%d,%d,%d,%d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name)))
+    for whose in ("[I;1,2,3,4]", "[1,2,3,4]", "[I;1,2,3,4,5]", uuid_ints("Alice")):
+        assert run_command(a, pig % whose)["said"] == taken and not of_type(a, "kPig"), whose
     # What is no UUID gives none: it has one of its own.
     other = _mob(a, "kPig", pig % "[I;1,2,3]")
     assert other.uuid != cow.uuid and int(other.uuid[12], 16) == 4, other.uuid      # (one that is drawn: version 4)
@@ -9026,6 +9046,21 @@ def a_uuid_is_in_a_level_once(srv: Server):
     assert not of_type(a, "kCow")
     assert run_command(a, f"data get entity {ONE}")["said"] == [failure(tr("argument.entity.notfound.entity"))]
     assert _mob(a, "kPig", pig % "[I;1,2,3,4]").uuid == cow.uuid
+
+    # ---- Bob is not here, and a pig has his UUID. He comes: Alice is shown him - to a client two of one UUID are one, and
+    # the pig is there first - and he is who a command finds.
+    raw = mc.offline_uuid("Bob")
+    BOB = "-".join((raw[:8], raw[8:12], raw[12:16], raw[16:20], raw[20:]))
+    his = _mob(a, "kPig", pig % uuid_ints("Bob"))
+    assert _entity_tag(a, BOB, "Health") == "10.0f"
+    b = srv.client()
+    seat = join(b, "Bob")["login"]["entity_id"]
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    assert his.id not in a.entities, "the pig is there still"
+    assert a.entities[seat].type == mc.ENTITY_TYPE["kPlayer"] and a.entities[seat].uuid == his.uuid, a.entities[seat].uuid
+    assert _entity_tag(a, BOB, "Health") == "20.0f" and "Bob has the UUID of an entity" in srv.read_log()
 
 
 @test()
@@ -11908,8 +11943,8 @@ def whose_a_shot_is(srv: Server):
 @test(chunk_unload_seconds=1)
 def a_shot_comes_back_with_its_chunk(srv: Server):
     """A skeleton shoots, and before its arrow has gone a step nobody is near: both leave the world with their chunk. When
-    that is back the arrow flies on, and its hit is the skeleton's - found by the UUID in the arrow's record, whoever of the
-    two was read first (EntityReference). A zombie that the skeleton had hurt goes for it as it comes back
+    that is back the arrow flies on, and its hit is the skeleton's - found by the UUID in the arrow's record (EntityReference;
+    the skeleton is read first here, and in the next scenario the arrow). A zombie that the skeleton had hurt goes for it as it comes back
     (`last_hurt_by_mob`). And of a UUID there is one in the level: a pig that another one is by then - where Bob is, far
     away - does not come back with the chunk ("UUID of added entity already exists")."""
     a, b = monster_start(srv), srv.client()
@@ -11965,6 +12000,129 @@ def a_shot_comes_back_with_its_chunk(srv: Server):
         a.damage_events[hits:], skeleton.id, arrow.id)
     path = a.debug_values.get((zombie.id, mc.DEBUG_SUBSCRIPTION["kEntityPaths"]))
     assert path and path["target"] == (math.floor(x + 2.5), -60, math.floor(z)), path
+
+
+@test(chunk_unload_seconds=1)
+def whom_a_chunk_names_is_somebody_when_all_of_it_is_there(srv: Server):
+    """A chunk's entities are made one after another - by their slots, here - and are in the level when all are made
+    (EntityStorage.loadEntities, PersistentEntitySectionManager.processPendingLoads). An arrow that is read before the
+    skeleton that shot it hits for the skeleton, and one that lies in the ground and asks nobody any more is shown as the
+    skeleton's (Projectile.getAddEntityPacket). A piglin that is angry at a pig of its own chunk is angry at it still, and
+    after nobody: whom it goes for is asked as it is made (NeutralMob.readPersistentAngerSaveData). And a pig that Bob has
+    hit, who has died since and come back, does not say that he hurt it last - LivingEntity.baseTick drops an attacker that
+    it finds dead -, while the hit is a player's for as long as it ever was."""
+    a, b = monster_start(srv), srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    x, y, z = SPAWN
+    far = 1000.5
+    HIT, ARCHER = "00000009-0000-0009-0000-000900000009", "00000001-0000-0002-0000-000300000004"
+
+    # ---- a pig that Bob hits; he dies and comes back. (Nobody asks the pig about him until it has been away.)
+    _mob(a, "kPig", f"summon pig {x - 3} {y} {z + 3} {{UUID:[I;9,9,9,9],NoAI:1b}}")
+    step_game(a, 1)
+    hit = run_command(a, f"damage {HIT} 1 minecraft:player_attack by Bob")["said"]
+    assert hit[0]["translate"] == "commands.damage.success", hit
+    run_command(a, "kill Bob")
+    step_game(a, 2)
+    settle(b)
+    come_back(b)
+    b.send("player_loaded")
+    settle(b)
+    run_command(a, f"tp Bob {far} {y} {z + 4}")
+    run_command(b, "list")                      # (his client takes the teleport)
+    b.sync_chunks(2, (62, 0))
+
+    # ---- an arrow of a skeleton that is not here yet, in the ground, and a ball that keeps a place for another arrow: their
+    # slots are lower than the skeleton's, so their records are the first.
+    owned = "Owner:[I;1,2,3,4],LeftOwner:1b"
+    lies = _mob(a, "kArrow", f"summon arrow {x + 1} {y + 0.05} {z + 5} {{inGround:1b,{owned}}}")
+    keeps = _mob(a, "kSnowball", f"summon snowball {x + 4} {y + 3} {z - 4} {{NoGravity:1b}}")
+    archer = _mob(a, "kSkeleton", f"summon skeleton {x + 5} {y} {z + 5} {{UUID:[I;1,2,3,4],NoAI:1b}}")
+    assert lies.object_data == 0 and lies.id < archer.id
+
+    # ---- a piglin that is angry at the pig: a command's tag finds it, and the piglin is after it (it cannot go).
+    piglin = _mob(a, "kZombifiedPiglin", f"summon zombified_piglin {x - 6} {y} {z + 6} {{OnGround:1b,angry_at:[I;9,9,9,9],"
+                                         f"anger_end_time:1000000L,{NO_SPEED}}}")
+    attacks = lambda e: [name for name in _running(a, e) if "Attack" in name]
+    step_game(a, 2)
+    assert attacks(piglin), a.debug_values.get((piglin.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]))
+
+    # ---- the other arrow, two blocks from a cow: no tick passes until it has been away.
+    _mob(a, "kCow", f"summon cow {x + 6} {y} {z - 4} {{NoAI:1b}}")
+    run_command(a, "kill @e[type=snowball]")
+    flies = _mob(a, "kSpectralArrow", f"summon spectral_arrow {x + 4} {y + 0.5} {z - 4} {{NoGravity:1b,Motion:[1.5d,0.0d,0.0d],{owned}}}")
+    assert flies.id == keeps.id < archer.id, (flies.id, keeps.id, archer.id)
+
+    # Away until the chunk has left, and back.
+    run_command(a, f"tp @s {far} {y} {z}")
+    a.sync_chunks(2, (62, 0))
+    gone = [failure(tr("argument.entity.notfound.entity"))]
+    assert any(run_command(a, f"data get entity {ARCHER} Health")["said"] == gone for _ in range(1000)), "the chunk never left"
+    a.debug_values.clear()                      # (what is told from here on is of who comes back)
+    run_command(a, f"tp @s {x} {y} {z}")
+    a.sync_chunks(2, (0, 0))
+    kinds = ("kSkeleton", "kArrow", "kSpectralArrow", "kCow", "kZombifiedPiglin", "kPig")
+    until(a, lambda _: all(of_type(a, kind) for kind in kinds), ticks=1000)
+    (archer,), (lies,), (flies,), (cow,), (piglin,), (_,) = (of_type(a, kind).values() for kind in kinds)
+    assert lies.object_data == flies.object_data == archer.id, (lies.object_data, flies.object_data, archer.id)
+    hits = len(a.damage_events)
+    step_game(a, 2)
+    assert a.damage_events[hits:] == [(cow.id, mc.DAMAGE_TYPE["minecraft:arrow"], archer.id, flies.id, None)], (
+        a.damage_events[hits:], cow.id, archer.id, flies.id)
+    assert a.debug_values.get((piglin.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])) and not attacks(piglin), _running(a, piglin)
+    assert _entity_tag(a, "@e[type=zombified_piglin,limit=1]", "angry_at") == "[I; 9, 9, 9, 9]"
+    his = "[I; %d, %d, %d, %d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Bob")))
+    assert _entity_tag(a, HIT, "last_hurt_by_player") == his
+    assert run_command(a, f"data get entity {HIT} last_hurt_by_mob")["said"] == [
+        failure(tr("arguments.nbtpath.nothing_found", "last_hurt_by_mob"))]
+
+
+@test(gamemode="survival")
+def whose_kill_it_was(srv: Server):
+    """LivingEntity.getKillCredit: what one dies of is put down to the player whose hit it remembers yet - though the one that
+    was hit has left and come back meanwhile, whose file says who hurt it (addAdditionalSaveData: `last_hurt_by_player`,
+    `last_hurt_by_mob` and how long ago), and wherever who hit it is by now (Level.getPlayerInAnyDimension)."""
+    a, b, _, _ = hurt_start(srv)
+    run_command(a, "difficulty normal")
+    run_command(a, "tick rate 20")              # (a hit is remembered for a hundred of one's ticks: there is time for the way)
+    x, y, z = SPAWN
+    escaped = tr("death.attack.lava.player", player_name("Bob"), player_name("Alice"))
+    _mob(a, "kCow", f"summon cow {x + 4} {y} {z + 4} {{NoAI:1b,UUID:[I;1,2,3,4]}}")
+
+    def hits(line: str) -> None:                # (what the victim dies of is said to all before the command's own word)
+        got = run_command(a, line)["said"]
+        assert any(isinstance(said, dict) and said.get("translate") == "commands.damage.success" for said in got), got
+
+    # ---- she hits him, and the cow does, harder. He leaves, and comes back.
+    hits("damage Bob 1 minecraft:player_attack by Alice")
+    hits("damage Bob 2 minecraft:mob_attack by @e[type=cow,limit=1]")
+    b.close()
+    a.expect("player_info_remove")
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    hers = "[I; %d, %d, %d, %d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    assert _entity_tag(a, "Bob", "last_hurt_by_player") == hers and _entity_tag(a, "Bob", "last_hurt_by_mob") == "[I; 1, 2, 3, 4]"
+    assert 0 < int(_entity_tag(a, "Bob", "last_hurt_by_player_memory_time")) < 100
+    assert 0 < int(_entity_tag(a, "Bob", "ticks_since_last_hurt_by_mob")) <= 100
+    hits("damage Bob 100 minecraft:lava")
+    settle(a, b)
+    assert b.death_message == escaped, b.death_message
+    come_back(b)
+    b.send("player_loaded")
+    settle(a, b)
+
+    # ---- she hits him, and goes to the nether.
+    hits("damage Bob 1 minecraft:player_attack by Alice")
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    srv.console("damage Bob 100 minecraft:lava")
+    pass_ticks((a, b), lambda got: b.death_message is not None)
+    assert b.death_message == escaped, b.death_message
 
 
 @test()
@@ -16527,7 +16685,7 @@ def the_nether_and_the_end_of_a_vanilla_world_are_imported():
         path = os.path.join(world, "playerstate", player_file("Alice"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[:2] == bytes([13, 1]), kept[:2]
+        assert kept[:2] == bytes([14, 1]), kept[:2]
         kept[1] = 2
         with open(path, "wb") as f:
             f.write(kept)
@@ -18682,7 +18840,7 @@ def three_dimensions():
         path = os.path.join(world, "playerstate", player_file("Bob"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[0] == 13 and kept[1] == 0, kept[:2]
+        assert kept[0] == 14 and kept[1] == 0, kept[:2]
         kept[1] = 1
         with open(path, "wb") as f:
             f.write(kept)
@@ -18818,7 +18976,7 @@ def three_dimensions():
 
         # ---- what is kept: Bob is of the nether still; each dimension's count of ticks; the clock as it was set.
         with open(path, "rb") as f:
-            assert f.read(2) == bytes([13, 1])
+            assert f.read(2) == bytes([14, 1])
         with open(os.path.join(world, "world.json")) as f:
             kept = json.load(f)
         # ("game" is the overworld's, as it was when there was one game; "games" the others'. They began together.)
@@ -20132,10 +20290,16 @@ def campfire(srv: Server):
     lost = {name: 10.0 - float(_entity_tag(a, f"@e[name={name},limit=1]", "Health").rstrip("f")) for name in ("Warm", "Hot")}
     assert lost["Warm"] in (2.0, 3.0) and lost["Hot"] == 2 * lost["Warm"], lost
     # What burns as it flies lights one that is out; water puts one out for good.
+    # (An adventurer's too: CampfireBlock.onProjectileHit asks who may interact, not who may break.)
     out = (14, -60, 11)
-    put(out, "campfire[lit=false]")
-    run_command(a, "summon arrow 14.5 -57 11.5 {Fire:300s}")
-    assert step_game(a, 30).get(out) == lit
+    hers = "Owner:[I;%d,%d,%d,%d],LeftOwner:1b" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    change_mode(a, "gamemode adventure")
+    for extra in ("", "," + hers):
+        run_command(a, "kill @e[type=arrow]")
+        put(out, "campfire[lit=false]")
+        run_command(a, f"summon arrow 14.5 -57 11.5 {{Fire:300s{extra}}}")
+        assert step_game(a, 30).get(out) == lit, extra
+    change_mode(a, "gamemode creative")
     # It spills what lay on it: four stacks of one. (They become fewer as they lie together: not in a game that stands.)
     run_command(a, "kill @e[type=item]")
     put(fire, "air destroy")
@@ -21300,7 +21464,8 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     """ProjectileDispenseBehavior: a dispenser shoots the arrows, snowballs and eggs it holds - out of its face, a
     block and a tenth a tick, nobody's, heard as a launch - and drops a pearl. BlockState.onProjectileHit: a target
     gives a signal by how near its middle it is hit, what burns sets off TNT and lights a candle, what breaks blocks
-    breaks a chorus flower, amethyst chimes; an arrow holds a wooden button in, and a wooden plate down."""
+    breaks a chorus flower and a decorated pot - but no mob's does, and nobody's where the default mode is adventure -,
+    amethyst chimes; an arrow holds a wooden button in, and a wooden plate down."""
     a = wet_start(srv)
     y = -60
 
@@ -21391,14 +21556,28 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     assert shows(step_game(a, 1), {candle: dark - 2})        # `lit`, true before false, two states each
     clear()
 
-    # ---- a chorus flower: a pearl breaks nothing, a snowball breaks it.
-    flower = (12, y + 1, 22)
+    # ---- a chorus flower and a decorated pot: a pearl breaks nothing (no #impact_projectiles), nor does what a mob shot
+    # (Projectile.canBreakBlockInAdventureMode: "owner instanceof Player", or nobody at all) - and what nobody shot does, but
+    # for where a player that is new would be an adventurer (MinecraftServer.getDefaultGameType).
+    flower, pot = (12, y + 1, 22), (12, y, 24)
     setblock(a, (12, y, 22), "end_stone")
     setblock(a, flower, "chorus_flower")
-    shot("ender_pearl", flower)
-    assert flower not in step_game(a, 2)
-    shot("snowball", flower)
-    assert shows(step_game(a, 1), {flower: 0})
+    setblock(a, pot, "decorated_pot")
+    said_one(a, f"summon cow 4 {y} 30 {{NoAI:1b,UUID:[I;7,7,7,7]}}")
+    for what, extra in (("ender_pearl", ""), ("arrow", ",Owner:[I;7,7,7,7],LeftOwner:1b")):
+        for at in (flower, pot):
+            shot(what, at, extra)
+        got = step_game(a, 2)
+        assert flower not in got and pot not in got, (what, got)
+    said_one(a, "defaultgamemode adventure")
+    for at in (flower, pot):
+        shot("snowball", at)
+    got = step_game(a, 2)
+    assert flower not in got and pot not in got, got
+    said_one(a, "defaultgamemode creative")
+    for at in (flower, pot):
+        shot("snowball", at)
+    assert shows(step_game(a, 1), {flower: 0, pot: 0})
     clear()
 
     # ---- amethyst chimes.

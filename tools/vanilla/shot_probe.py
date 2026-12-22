@@ -15,7 +15,8 @@ on ours, and diff.
             takes ticks: an arrow falls and stays in the ground, one flies and is critical, one burns, one hits
             a pig; a snowball breaks; a pearl nobody threw is gone.
   whose     arrows with an `Owner`: of nobody who is here, of a pig that comes when its arrow is in the air, of
-            one that is there, of B; one that bounces; and a pearl of the pig's, which takes the pig along.
+            one that is there, of B; one that bounces; whose break a pot and a flower and light a campfire; and a
+            pearl of the pig's, which takes the pig along.
   throw     B throws: a snowball, a pearl - which takes it along, for five points, and is not thrown again for
             a second - eggs; as a creative player, a survivor, an adventurer, a spectator.
   bow       B shoots: a bow drawn for so many ticks, with and without arrows, with enchantments; the arrow
@@ -218,6 +219,26 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("one of a pig's bounces off another that nothing hurts", lambda: (
         lock.console("kill @e[type=arrow]"), summon("pig", -3, 0, 5, f"{still},Invulnerable:1b"),
         summon("arrow", -3, 0.5, 3, f"Motion:[0.0d,0.0d,1.5d],Owner:{SOW},LeftOwner:1b")), run=30, drawn=True)
+    # (Projectile.mayBreak and mayInteract: a mob's shot breaks nothing, nobody's does, and an adventurer's lights a campfire
+    # and breaks nothing. From a quarter of a block nearer than a whole one: "blocks", below.)
+    POT, STALK, FLOWER, FIRE, level = (-5, 0, 6), (-7, 0, 6), (-7, 1, 6), (-9, 0, 6), "Motion:[0.0d,0.0d,1.0d]"
+
+    def at_both(more: str = "") -> None:
+        lock.console("kill @e[type=arrow]")
+        summon("arrow", POT[0], 0.5, 4.75, level + more)
+        summon("arrow", FLOWER[0], 1.5, 4.75, level + more)
+
+    step("a pot and a chorus flower: arrows of the pig's break neither", lambda: (
+        lock.console(f"setblock {block(*POT)} minecraft:decorated_pot"), lock.console(f"setblock {block(*STALK)} minecraft:end_stone"),
+        lock.console(f"setblock {block(*FLOWER)} minecraft:chorus_flower"), at_both(f",Owner:{SOW},LeftOwner:1b")), run=3)
+    step("...nor do B's, who is an adventurer; one of B's that burns lights a campfire", lambda: (
+        lock.console(f"gamemode adventure {name_b}"), lock.console(f"setblock {block(*FIRE)} minecraft:campfire[lit=false]"),
+        at_both(f",Owner:{HIS},LeftOwner:1b"),
+        summon("arrow", FIRE[0], 0.2, 4.75, f"{level},Fire:200s,Owner:{HIS},LeftOwner:1b")), run=3)
+    step("...nobody's break both", lambda: at_both(), run=3)
+    step("...and all of that is taken away", lambda: (
+        lock.console("kill @e[type=arrow]"), lock.console("kill @e[type=item]"), lock.console(f"gamemode creative {name_b}"),
+        [lock.console(f"setblock {block(*where)} minecraft:air") for where in (POT, FLOWER, STALK, FIRE)]), run=4)
     step("a pearl of the pig's lands: the pig is there, and none the worse", lambda: (
         lock.console("kill @e[type=arrow]"), summon("ender_pearl", 3, 1, 6, f"Motion:[0.0d,-0.5d,0.0d],Owner:{SOW},LeftOwner:1b")), run=6)
     step("nothing is left of it", clear, run=24)

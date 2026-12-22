@@ -656,9 +656,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("data get entity @e[tag=probe,limit=1] last_hurt_by_player")
     run("data get entity @e[tag=probe,limit=1] last_hurt_by_mob")
     run("kill @e[tag=probe]")
-    run('summon item ~ ~ ~3 {Tags:["probe"],Item:{id:"stone",count:1},PickupDelay:32767,Owner:[I;1,2,3,4]}')
-    run("data get entity @e[tag=probe,limit=1] Owner")
-    run("kill @e[tag=probe]")
+    for owner in ("[I;1,2,3,4]", "[1,2,3,4,5]", "[I;1,2,3]"):       # (a list is as good, and of more than four the first)
+        run('summon item ~ ~ ~3 {Tags:["probe"],Item:{id:"stone",count:1},PickupDelay:32767,Owner:%s}' % owner)
+        run("data get entity @e[tag=probe,limit=1] Owner")
+        run("kill @e[tag=probe]")
     run('summon armor_stand ~ ~ ~3 {Tags:["probe"],ShowArms:1b,NoBasePlate:1b,Invisible:1b,Pose:{Head:[10f,20f,30f],Body:[0f,0f,0f]},'
         'equipment:{head:{id:"diamond_helmet",components:{damage:5}},mainhand:{id:"stone",count:3}}}')
     run("data get entity @e[tag=probe,limit=1] Pose")

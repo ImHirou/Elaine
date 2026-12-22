@@ -977,18 +977,28 @@ void Game::hurt_by_mob(u32 row, const DamageSource& source) {
 // LivingEntity.getLastHurtByMob: who hurt it last, for a hundred of its ticks and for as long as that lives
 // (baseTick: "if (!hurtByMob.isAlive() || tickCount - lastHurtByMobTimestamp > 100) setLastHurtByMob(null)"). One that is
 // not here is nobody until it is: vanilla keeps the reference of such a one past the hundred ticks, and drops it with the
-// tick that finds it - so nobody after them is looked for. (One that is found dead is dropped here, where vanilla's next
-// tick would: a player that comes back from it is not who did it any more.)
+// tick that finds it - so nobody after them is looked for. Nothing counts here, and whoever has its answer asks no more
+// (HurtByTargetGoal): so one that is dead is dropped as it is found so, and a player that has come back from it since the
+// hit is one that a tick of this entity found dead. (Whoever died and is gone is nobody by itself.)
 u32 Game::last_hurt_by_mob(u32 row) {
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size()) return kNone;
     entity::Vitals& v = movers_[slot].vitals;
-    if (LIKELY(!v.by_mob.some) || java_sub(tick_count(row), v.by_mob_tick) > 100) return kNone;
-    const u32 by = referred(v.by_mob);
+    const i32 ago = java_sub(tick_count(row), v.by_mob_tick);
+    if (LIKELY(!v.by_mob.some) || ago > 100) return kNone;
+    const u32 by = referred(v.by_mob, true);
     if (by == kNone || !living(by)) return kNone;  // (getLivingEntity: what a tag named and does not live is nobody)
-    if (health(by) > 0.0f) return by;
-    v.by_mob = {};
-    return kNone;
+    bool died = !(health(by) > 0.0f);
+    if (by < players_.size() && players_[by].back_pass != kNever) {
+        // (By the clock its ticks are counted by: a player ticks in a game that stands still, too.)
+        const Player& p = players_[by];
+        died |= static_cast<i64>(row < players_.size() ? tick_ - p.back_tick : entity_tick_ - p.back_pass) < ago;
+    }
+    if (UNLIKELY(died)) {
+        v.by_mob = {};
+        return kNone;
+    }
+    return in_level(by);
 }
 
 // Sensing.hasLineOfSight(target): asked once a tick of each it is asked of - of the one last asked about, here.
