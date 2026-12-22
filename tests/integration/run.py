@@ -23517,20 +23517,28 @@ def the_dragon_of_the_end_is_fought(srv: Server):
             break
     was = asked("Health")
     assert 100 < was < 190 and abs(progress() - was / 200) < 0.001, (was, progress())
-    for _ in range(600):
+    # (Until it is mended by it as it circles, and is near enough to be so yet when the arrow is there: it looks anew one tick in ten,
+    # thirty-two blocks about its box. It may come down and take off again before that.)
+    for _ in range(3000):
         step_game(a, 10)
         now = asked("Health")
+        assert now in (was, was + 1), (was, now)
         if now > was:
-            break
+            assert abs(progress() - now / 200) < 0.001, (now, progress())
+            if asked("DragonPhase") == D_HOLDING and all(abs(asked(f"Pos[{i}]") - last[i]) < 25 for i in range(3)):
+                break
+        if now > 192:
+            shoots(20)
+            step_game(a, 11)
+            now = asked("Health")
         was = now
-    assert now == was + 1 and abs(progress() - now / 200) < 0.001, (was, now, progress())
-    # ---- the crystal is shot as it mends
-    phase = asked("DragonPhase")
+    else:
+        raise AssertionError((now, asked("DragonPhase")))
+    # ---- the crystal is shot as it mends: ten points, and it is after her
     run_command(a, f"summon arrow {last[0]} {last[1] + 3} {last[2]} {{NoGravity:1b,Motion:[0.0d,-2.0d,0.0d],{hers}}}")
     step_game(a, 2)
-    assert not crystals(a) and now - 13 <= asked("Health") <= now - 9, (now, asked("Health"))
-    if phase == D_HOLDING:
-        assert asked("DragonPhase") == 1, asked("DragonPhase")
+    assert not crystals(a) and asked("Health") in (now - 10, now - 9), (now, asked("Health"))
+    assert asked("DragonPhase") == 1, asked("DragonPhase")
     # ---- it spits at her, and its breath stays where that lands
     for _ in range(1500):
         step_game(a, 10)
@@ -23538,11 +23546,12 @@ def the_dragon_of_the_end_is_fought(srv: Server):
             break
     assert of_type(a, "kDragonFireball"), asked("DragonPhase")
     assert 1017 in [kind for kind, *_ in a.level_events]
-    for _ in range(60):
+    for _ in range(100):
         step_game(a, 5)
         if of_type(a, "kAreaEffectCloud"):
             break
-    assert of_type(a, "kAreaEffectCloud") or not of_type(a, "kDragonFireball")
+    ((_, breath),) = list(of_type(a, "kAreaEffectCloud").items())[:1]
+    assert breath.data[mc.CLOUD_DATA["kParticle"]][1] == [(mc.PARTICLE["kDragonBreath"], 1.0)], breath.data
 
     # ---- arrows while it flies, a sword to its head at the end and while it sits
     for _ in range(300):
