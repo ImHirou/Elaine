@@ -167,9 +167,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 holder = r.varint()
                 sound = SOUNDS[holder - 1] if holder else r.str()
                 source = r.varint()
-                x, y, z = r.i32() / 8, r.i32() / 8, r.i32() / 8
-                out.append(f"sound {sound} source {source} volume {r.f32():.2f}")
-                del x, y, z
+                r.take(12)
+                if "ender_dragon.ambient" not in sound:     # (when it is heard by itself is drawn, every tick: Mob.baseTick)
+                    out.append(f"sound {sound} source {source} volume {r.f32():.2f}")
             elif name == "level_event":
                 event = r.i32()
                 r.take(8)
