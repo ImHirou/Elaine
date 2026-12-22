@@ -77,6 +77,9 @@ u32 Game::spawn_dragon(double x, double y, double z, float yaw, u8 phase) {
     if (ents_.full()) return kNone;
     const u32 slot = summon(entity_type::kEnderDragon, x, y, z, yaw);
     const u32 row = ents_.by_slot(slot);
+    // snapTo turns its body. Its head is as LivingEntity's constructor left it - "setYRot(random.nextFloat() * 6.2831855f);
+    // yHeadRot = getYRot()", which are degrees all the same -, until its body turns it (tick_dragon).
+    ents_.head_yaw[row] = random_float() * 6.2831855f;
     DragonPhases::set(*this, dragon_of(row), phase);
     return row;
 }
