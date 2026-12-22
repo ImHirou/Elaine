@@ -42729,8 +42729,9 @@ def a_chicken_that_is_ridden_is_no_hen(srv: Server):
 
     run_command(a, f'summon chicken {x + 6} {y} {z} {{{NO_SPEED},IsChickenJockey:1b,Tags:["mount"]}}')
     run_command(a, f"damage {MOUNT} 100 minecraft:player_attack by @s")
+    assert orbs_worth(a) == 10      # (they come with the blow - LivingEntity.die -, and a tick of the game later fly to Alice)
+    run_command(a, "kill @e[type=!player]")
     step_game(a, 24)
-    assert orbs_worth(a) == 10
     run_command(a, "kill @e[type=!player]")
     step_game(a, 2)
 
