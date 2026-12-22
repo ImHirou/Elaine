@@ -26099,6 +26099,7 @@ def a_gateway_of_the_end_finds_its_exit(srv: Server):
     assert back == "[I; 96, 75, 0]", back
     assert "ExactTeleport" not in block_data_in(srv, "minecraft:the_end", there), there
     # Its frame, and what is under it: ten blocks over the highest ground about.
+    until(a, lambda _: a.block_at(there) is not None, ticks=400)    # (its chunk comes when a worker is done with it)
     assert a.block_at((there[0], there[1] + 2, there[2])) == a.block_at((there[0], there[1] - 2, there[2])) == mc.BLOCK["kBedrock"]
     assert a.block_at((there[0], there[1] - 10, there[2])) == mc.BLOCK["kEndStone"], there
     # Back through it, beside the first; and out again, by an exit that is known by now.
