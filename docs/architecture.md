@@ -3463,8 +3463,9 @@ free for the first kind whenever it comes. And the workers that take long ones g
 (`base::set_thread_background`, a niceness of five): on a machine of four threads three of them make the world
 while a tick runs on the fourth, and when more is asked of the machine than it has processors, it is they who
 wait. (It was one worker there, half of the threads less one: with it the server used eight tenths of one of the four
-while a player waited for the view. A niceness of ten did more harm than good: beside a compiler or
-the game itself a world came half as fast by it, and a tick was no quicker.)
+while a player waited for the view. How far they give way is a trade: on a laptop whose eight threads were wanted by
+thirty, a view of ten in a new world was there in 3 s when they did not, in 4 with a niceness of five and in 5 to 8 with
+ten, and a tick took 13.5 ms meanwhile, 7.6 and 5.6.)
 
 A worker is handed a whole thing - bytes, a file descriptor and an offset, a generator to run -
 and hands a whole thing back. It never sees the world, the pools the world's sections and light

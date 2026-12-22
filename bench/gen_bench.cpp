@@ -22,7 +22,6 @@
 #include <thread>
 #include <vector>
 
-#include <sys/resource.h>
 #include <time.h>
 #if defined(__linux__)
 #include <linux/perf_event.h>

@@ -81,9 +81,9 @@ bool file_missing() { return errno == ENOENT; }
 void set_thread_name(const char* name) { pthread_setname_np(pthread_self(), name); }
 
 void set_thread_background() {
-    // (A thread has a niceness of its own on Linux: 0 is whoever calls. Five is a third of what the others weigh. Ten, a tenth,
-    // was tried: beside other busy programs - a compiler, the game itself - a view of a new world took 7 s where it takes 3.6
-    // with five, and the ticks meanwhile were no quicker for it.)
+    // (A thread has a niceness of its own on Linux: 0 is whoever calls. Five is a third of what the others weigh. It is a trade:
+    // on a laptop whose eight threads were wanted by thirty, a view of ten in a new world was there in 3 s with none, in 4 with
+    // five and in 5 to 8 with ten, and a tick took 13.5 ms meanwhile, 7.6 and 5.6.)
     setpriority(PRIO_PROCESS, 0, std::min(getpriority(PRIO_PROCESS, 0) + 5, 19));
 }
 
