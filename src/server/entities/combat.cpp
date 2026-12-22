@@ -87,12 +87,12 @@ double Game::eye_y(u32 pi) const { return ents_.y[pi] + static_cast<double>(pose
 // ServerLevel.sendParticles(particle, x, y, z, count, xDist, yDist, zDist, speed): to every player
 // whose block is within 32 blocks of the place (BlockPos.closerToCenterThan). One serialization.
 void Game::send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
-                          u32 item) {
+                          u32 item, u32 block) {
     scratch_.clear();
     const float s = static_cast<float>(speed);
     write_packet(scratch_, s_.compression_threshold,
                  cb::LevelParticles{particle, false, false, x, y, z, static_cast<float>(dx), static_cast<float>(dy),
-                                    static_cast<float>(dz), s, s, s, count, 0, item});
+                                    static_cast<float>(dz), s, s, s, count, 0, item, block});
     for (u32 pi = 0, n = static_cast<u32>(players_.size()); pi < n; ++pi) {
         const double cx = static_cast<double>(floor_int(ents_.x[pi])) + 0.5 - x;
         const double cy = static_cast<double>(floor_int(ents_.y[pi])) + 0.5 - y;

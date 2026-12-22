@@ -46,7 +46,9 @@ nine and its shut slots. One container seen from outside is a `ContainerView` (`
 Block entities tick by kind, each kind in the order its entries were made - not in one list as vanilla's do.
 A dispenser puts what is worn and has no behaviour of its own (`gen::dispenser::kSpecial`:
 `DispenserBlock.DISPENSER_REGISTRY`) on whoever stands before it and can wear it (`Game::dispense_equipment`,
-`server/mobs/pickup.cpp`), drops anything else that has none, primes TNT and fills an empty bucket; the other behaviours
+`server/mobs/pickup.cpp`), drops anything else that has none, primes TNT and fills an empty bucket. A carved pumpkin and a wither
+skeleton's skull become the head of a golem and of a wither that lack nothing else (`Game::dispense_head`, `server/blocks/golems.cpp`)
+or are put on somebody as well, and stay in it, with a click, where there is neither; the other behaviours
 fail with the click of an empty dispenser until they are ported - never a drop where vanilla would use the item. What is
 thrown out has no pickup delay.
 

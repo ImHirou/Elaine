@@ -1624,9 +1624,10 @@ class Game {
     void item_attack_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, bool apply,
                                  u32 slot = item::equip::kMainhand);
     void post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon);
-    // (`item`: what an ITEM particle is a crumb of - ItemParticleOption.)
+    // (`item`: what an ITEM particle is a crumb of - ItemParticleOption. `block`: the state a BLOCK particle is a chip of -
+    // BlockParticleOption.)
     void send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
-                        u32 item = 0);
+                        u32 item = 0, u32 block = proto::cb::LevelParticles::kNoBlock);
     void animate(u32 pi, i32 target_id, u8 action);
     void look_of(u32 pi, float yaw, double view[3]) const;
     void entities_along(u32 pi, const ItemStack& weapon, std::vector<entity::Handle>& hit);
@@ -2887,6 +2888,7 @@ class Game {
     // ---- golems out of blocks (server/blocks/golems.cpp)
     void try_spawn_golem(proto::BlockPos pos);
     void try_spawn_wither(proto::BlockPos pos);
+    bool dispense_head(proto::BlockPos at, u32 item, u32 facing);
     void recheck_chest(proto::BlockPos pos);
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;

@@ -107,7 +107,8 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             nothing of one that may not, of what is too far or too fresh, a better and a worse weapon, two that are
             worth the same (enchanted, worn, named), helmets, a stack; what a class leaves lying (a glow ink sac, a spear, a
             wither skeleton's bow), a skeleton's goals with the bow it takes; a saddle on a pig. And what a dispenser
-            puts on who stands before it, and what a blast leaves of an armor stand and of what it wears. What a mob had
+            puts on who stands before it, what a blast leaves of an armor stand and of what it wears, and what comes of a
+            player's blows at one: when it breaks, the chips that fly, what it is called as an item. What a mob had
             falls for certain or not at all (drop_chances): nothing is drawn.
 
   steps     what is heard of a mob as it goes, tick by tick - which sound, where, at which volume and pitch: every kind
@@ -298,6 +299,7 @@ class Watcher(Actor):
         self.events: list = []      # (entity id, event): entity_event
         self.data: dict = {}        # entity id -> {accessor: value}: set_entity_data
         self.particles: list = []   # the ids of the particles shown
+        self.chips: list = []       # of each BLOCK particle among them: (state, (x, y, z), its spread and its speeds, how many)
         self.slots: dict = {}       # slot of the inventory menu -> (item id, count) or None, as last told
         self.added: list = []       # every entity that was shown, in order: its id (an id may come again, on a server that reuses them)
         self.kinds: list = []       # ...and its type
@@ -353,15 +355,15 @@ class Watcher(Actor):
                 holder = r.varint()
                 if name == "sound" and holder:
                     self.heard.append((holder - 1, r.varint(), (r.i32() / 8, r.i32() / 8, r.i32() / 8), r.f32(), r.f32()))
+                if name == "sound_entity" and holder:
+                    r.varint()          # (its SoundSource)
+                    self.voices.append((holder - 1, r.varint(), r.f32(), r.f32()))
                 self.sounds.append(holder - 1 if holder else r.str())
             elif name == "take_item_entity":
                 eid, collector, count = r.varint(), r.varint(), r.varint()
                 stack = self.data.get(eid, {}).get(mc.ITEM_DATA["kItem"])
                 # (an orb of experience is taken too, and has a number there)
                 self.takes.append((stack[0] if isinstance(stack, (tuple, list)) else None, collector, count))
-                if name == "sound_entity" and holder:
-                    r.varint()          # (its SoundSource)
-                    self.voices.append((holder - 1, r.varint(), r.f32(), r.f32()))
             elif name == "set_health":
                 self.health = r.f32()
             elif name == "entity_event":
@@ -373,6 +375,9 @@ class Watcher(Actor):
                 self.data.setdefault(eid, {}).update({k: v[1] for k, v in mc.read_entity_data(r).items()})
             elif name == "level_particles":     # (the particle's id first; none of those an animal shows has options)
                 self.particles.append(r.varint())
+                if self.particles[-1] == mc.PARTICLE["kBlock"]:     # (...but a BLOCK's, the state it is a chip of)
+                    state, _, _ = r.varint(), r.bool(), r.bool()
+                    self.chips.append((state, (r.f64(), r.f64(), r.f64()), [r.f32() for _ in range(6)], r.varint()))
             elif name == "update_mob_effect":   # entity, effect, amplifier, duration, flags
                 self.effects.append((r.varint(), r.varint(), r.varint(), r.svarint()))
             elif name == "level_event":         # int type, BlockPos, int data, boolean globalEvent
@@ -6047,6 +6052,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         dispenses("a zombie with a helmet on", "leather_helmet", "zombie", MAY + ',equipment:{mainhand:{id:"minecraft:stick"},'
                                                                                'head:{id:"minecraft:iron_helmet"}}' + CERTAIN)
         dispenses("three heads and a zombie", ("zombie_head", 3, ""), "zombie", MAY)
+        # (The two with a behaviour of their own: a golem's head, or a wither's - block_probe, golems -, else somebody's.)
+        for head in ("carved_pumpkin", "wither_skeleton_skull"):
+            dispenses(f"a {head}, nobody", head, None)
+            dispenses(f"a {head} and a zombie", head, "zombie", MAY)
+            dispenses(f"a {head} and a zombie that may not", head, "zombie")
+            dispenses(f"a {head} and a zombie with a helmet on", head, "zombie", MAY + ',equipment:{head:{id:"minecraft:iron_helmet"}}' + CERTAIN)
         dispenses("a helmet with all it carries on a zombie", ("iron_helmet", 1, ',components:{"minecraft:damage":7,'
                   '"minecraft:enchantments":{"minecraft:protection":2}}'), "zombie", MAY)
         dispenses("armour of a horse on a zombie", "iron_horse_armor", "zombie", MAY)
@@ -6087,6 +6098,47 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         blast("in armour, a piece of it cursed", dressed)
         blast("not seen", dressed + ",Invisible:1b")
         blast("that nothing hurts", dressed + ",Invulnerable:1b")
+
+        # ---- a stand that B strikes, so many ticks after the last time: what is heard, what flies, what is left of it
+        def struck(name: str, mode: str, more: str, *pauses: int) -> None:
+            begin()
+            b.give(36, None)            # (a bare hand)
+            b.select(0)
+            lock.console(f"gamemode {mode} {name_b}")
+            x, y, z = w(GOAL)
+            known = len(a.added)
+            lock.console(f'summon minecraft:armor_stand {x + 0.5!r} {float(y)!r} {z + 2.5!r} {{Tags:["mp"]{more}}}')
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            (eid,) = new_of("kArmorStand", known)
+            facts = {}
+            for i, pause in enumerate(pauses, 1):
+                if pause:
+                    lock.run(pause)
+                events, sounds, chips = len(a.events), len(a.sounds), len(a.chips)
+                b.c.send("attack", mc.varint(eid))
+                b.c.send("punch", b"")
+                lock.sync()
+                lock.sync()
+                a.absorb()
+                facts[f"blow {i}, {pause} ticks on"] = {
+                    "wobbles": a.events[events:].count((eid, 32)), "breaks": a.sounds[sounds:].count(mc.SOUND["kEntityArmorStandBreak"]),
+                    "chips": [(state, [v - o for v, o in zip(at_, (x, y, z))], by, count) for state, at_, by, count in a.chips[chips:]],
+                    "is there": eid in a.mobs}
+            lock.run(1)
+            a.absorb()
+            facts["lies there"] = items_of(known)
+            facts["is called"] = [stack[2] for stack in (a.data.get(item, {}).get(mc.ITEM_DATA["kItem"]) for item in new_of("kItem", known))
+                                  if stack and ITEM_NAME.get(stack[0]) == "kArmorStand"]
+            out.append((f"an armor stand that is struck: {name}", facts))
+
+        named = ',CustomName:"Stan"'
+        struck("twice at once", "survival", named, 0, 0)
+        struck("twice, five ticks apart", "survival", "", 0, 5)
+        struck("twice, six ticks apart, and once more", "survival", named, 0, 6, 0)
+        struck("in armour, a piece of it cursed", "survival", dressed, 0, 0)
+        struck("by a creative player", "creative", named + dressed, 0)
         begin()
         lock.console("time set 1000")
         lock.console("difficulty peaceful")

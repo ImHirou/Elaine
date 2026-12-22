@@ -1416,7 +1416,7 @@ differs:
 - ores blown up by a player's TNT give no experience (who lit a TNT is not kept: see below).
   What a furnace has cooked it pays ("Experience");
 - an explosion hurts what lives ("Health and damage") as nothing's: who lit a TNT is not kept, so
-  it is never a `player_explosion`; an armor stand breaks with its sound but without its particles.
+  it is never a `player_explosion`.
 
 ## Block updates (src/server/blocks/block_updates.cpp, block_shapes.cpp, falling.cpp, src/world/ticks.*, dimension.*)
 

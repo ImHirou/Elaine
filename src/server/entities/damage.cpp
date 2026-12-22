@@ -31,8 +31,7 @@
 //
 // What is NOT here, each left out where vanilla has it:
 //   * game rules - the damage a player takes of each kind, keepInventory, showDeathMessages: as
-//     they are in a new vanilla world - teams, statistics, advancements, vibrations;
-//   * of an armor stand's breaking its particles.
+//     they are in a new vanilla world - teams, statistics, advancements, vibrations.
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -243,6 +242,14 @@ bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
             if (!loot::never_drops(stack)) pop_resource(above, std::move(stack));
         }
     };
+    // showBreakingParticles, of what a player broke: ten chips of oak planks, two thirds of the way up
+    // ("getY(0.6666666666666666)").
+    const auto show_breaking = [&] {
+        const PoseSize size = size_of(row);
+        const double wide = static_cast<double>(size.width / 4.0f), high = static_cast<double>(size.height / 4.0f);
+        send_particles(gen::particle::kBlock, ents_.x[row], ents_.y[row] + static_cast<double>(size.height) * 0.6666666666666666,
+                       ents_.z[row], 10, wide, high, wide, 0.05, 0, gen::block::kOakPlanks);
+    };
     if (source.is(dmg::kTagBypassesInvulnerability)) {
         remove_entity(slot);  // kill
         return false;
@@ -282,14 +289,21 @@ bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
     if (by_creative) {
         play_sound(gen::sound::kEntityArmorStandBreak, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
                    1.0f);
+        show_breaking();
         remove_entity(slot);
         return true;
     }
     // A second hit within five ticks breaks it, and it lies there as an item; a first one shakes it.
     if (static_cast<i64>(time_) - mv.vitals.last_hit <= 5 || kills) {
-        ItemStack stand(gen::item::kArmorStand, 1);  // brokenByPlayer (its name is not kept on it yet)
-        pop_resource({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}, std::move(stand));
+        // brokenByPlayer: "result.set(DataComponents.CUSTOM_NAME, getCustomName())" - named as it was, if it was.
+        item::PatchBuilder named;
+        if (cold && !cold->name.empty()) named.set(item::component::kCustomName, cold->name);
+        item::PatchId patch = 0;
+        if (named.build(patch) != item::Verdict::kOk) patch = 0;
+        const BlockPos at{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
+        pop_resource(at, ItemStack(gen::item::kArmorStand, 1, patch));
         broken_by_anything();
+        show_breaking();
         remove_entity(slot);
     } else {
         entity_event(row, kEventArmorStandHit);

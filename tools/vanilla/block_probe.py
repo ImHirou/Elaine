@@ -1009,6 +1009,25 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (b.select(6), b.use(at(1, 0, 1)), b.select(1), b.use(at(1, 1, 1))), about=[at(1, 2, 1)])
         step("the console takes it away", ticks=4, loose=True,
              action=lambda: (console("tp @e[type=minecraft:copper_golem] ~ -200 ~"), setblock(at(1, 1, 1), "minecraft:air")))
+        # (A dispenser's: DispenseItemBehavior.bootStrap. That it puts them on somebody else is mob_probe's, part pickup.)
+        gun = lambda pos, item: setblock(pos, f'minecraft:dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1}}]}}')
+        step("a dispenser with a carved pumpkin before air, and a signal: a click", ticks=6,
+             action=lambda: (gun(at(-3, 3, 2), "carved_pumpkin"), lock.sync(), setblock(at(-3, 3, 1), "minecraft:redstone_block")))
+        step("...over two blocks of snow: a snow golem", ticks=5, about=[at(-2, 3, 2), at(-2, 2, 2)],
+             action=lambda: (setblock(at(-3, 3, 1), "minecraft:air"), setblock(at(-2, 0, 2), "minecraft:stone"),
+                             setblock(at(-2, 1, 2), "minecraft:snow_block"), setblock(at(-2, 2, 2), "minecraft:snow_block"), lock.sync(),
+                             setblock(at(-3, 3, 1), "minecraft:redstone_block")))
+        step("the console takes it away", lambda: console("tp @e[type=minecraft:snow_golem] ~ -200 ~"), ticks=4, loose=True)
+        step("one with a wither skeleton's skull before a T of soul sand, in a peaceful world: a click", ticks=6,
+             action=lambda: (gun(at(-3, 3, 5), "wither_skeleton_skull"), setblock(at(-2, 1, 5), "minecraft:soul_sand"),
+                             fill(at(-2, 2, 4), at(-2, 2, 6), "minecraft:soul_sand"), lock.sync(),
+                             setblock(at(-3, 3, 4), "minecraft:redstone_block")))
+        step("...and in another: the skull is on it, and looks away from the dispenser", ticks=6,
+             action=lambda: (console("difficulty easy"), setblock(at(-3, 3, 4), "minecraft:air"), lock.sync(),
+                             setblock(at(-3, 3, 4), "minecraft:redstone_block")))
+        step("the console clears that away", ticks=4, loose=True,
+             action=lambda: (console("difficulty peaceful"), fill(at(-3, 1, 1), at(-2, 3, 6), "minecraft:air"),
+                             setblock(at(-2, 0, 2), "minecraft:grass_block")))
         console("kill @e[type=minecraft:item]")
         idle(2)
 

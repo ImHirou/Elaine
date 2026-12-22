@@ -12532,7 +12532,8 @@ def a_blast_throws_a_player_in_peace_and_does_not_hurt_it(srv: Server):
 @test(gamemode="survival")
 def a_player_dies_and_comes_back(srv: Server):
     """A player dies (ServerPlayer.die): its client is shown the death screen with what it died
-    of, everybody reads that, what it carried lies where it fell, it is seen to fall over and -
+    of, everybody reads that, what it carried lies where it fell - but for what has the curse of
+    vanishing, which is gone (destroyVanishingCursedItems) -, it is seen to fall over and -
     twenty ticks on - is out of the level, seeing nobody. It comes back when its client asks
     (PlayerList.respawn): a new level for the client, all its health, empty hands, where a
     newcomer stands. The packets a vanilla server sends, in their order, are compared by
@@ -12541,8 +12542,10 @@ def a_player_dies_and_comes_back(srv: Server):
     bob = player_name("Bob")
     FLOAT = mc.SERIALIZER["kFloat"]
     srv.console("give Bob stone 3")
+    srv.console('give Bob iron_pickaxe[enchantments={"minecraft:vanishing_curse":1}]')
+    srv.console('give Bob iron_pickaxe[enchantments={"minecraft:binding_curse":1}]')
     settle(a, b)
-    assert b.slots[36] == plain("kStone", 3)
+    assert b.slots[36] == plain("kStone", 3) and [b.slots[slot][0] for slot in (37, 38)] == [I["kIronPickaxe"]] * 2, b.slots
     where = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
 
     died = tr("death.attack.genericKill", bob)
@@ -12556,6 +12559,10 @@ def a_player_dies_and_comes_back(srv: Server):
     assert a.sounds[-1][0] == mc.SOUND["kEntityPlayerDeath"]
     stones = [e for e in of_type(a, "kItem").values() if e.data[D_ITEM] == (STACK, plain("kStone", 3))]
     assert len(stones) == 1, "what it carried lies there"
+    (pickaxe,) = items_of(a, "kIronPickaxe")
+    assert pickaxe.data[D_ITEM][1][2] == {"kEnchantments": {ENCHANTMENT["minecraft:binding_curse"]: 1}}, pickaxe.data[D_ITEM]
+    assert len(of_type(a, "kItem")) == 2, "what vanishes lies there"
+    run_command(a, "kill @e[type=item]")        # (thrown any way: it might lie where he comes back)
     # Dead: nothing it sends moves it, nothing hurts it, and it is killed no more - though the command says so.
     b.send("move_player_pos", struct.pack(">dddB", where[0] + 1, where[1], where[2], 1))
     settle(a, b, ticks=24)
@@ -24901,6 +24908,72 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
 
 
 @test()
+def a_dispenser_gives_a_golem_and_a_wither_their_heads(srv: Server):
+    """The two heads a dispenser has a use of its own for (DispenseItemBehavior.bootStrap). Before the body of a golem a carved
+    pumpkin is put where its head belongs, and there is the golem; a wither skeleton's skull before the body of a wither - in no
+    peaceful world -, and if the two others are there, there is the wither. Else they are put on whoever stands there and may wear
+    them; and where there is nobody, the dispenser clicks and keeps them."""
+    a = monster_start(srv)
+    y, B = -60, mc.BLOCK
+    gun, trigger, front = (12, y + 2, 12), (12, y + 2, 13), (13, y + 2, 12)
+
+    def fire(item: str) -> dict | None:
+        """A dispenser that looks east with one of it, set off: the blocks that changed - or None, if it clicked and kept it."""
+        setblock(a, trigger, "air")
+        setblock(a, gun, "air")
+        run_command(a, "kill @e[type=item]")        # (what the last one kept fell out of it)
+        setblock(a, gun, f'dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1}}]}}')
+        events = len(a.level_events)
+        setblock(a, trigger, "redstone_block")
+        changes = step_game(a, 4)
+        settle(a)
+        told = [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun]
+        kept = "minecraft:" + item in tag_of(a, gun, "Items")
+        # SOUND_DISPENSER_FAIL or _DISPENSE, and the smoke to the east whatever came of it (OptionalDispenseItemBehavior)
+        assert told == [(1001 if kept else 1000, 0), (2000, 5)] and not of_type(a, "kItem"), (told, kept)
+        return None if kept else changes
+
+    # ---- nobody and nothing there; a zombie that may put it on; one that has a head on already
+    assert fire("carved_pumpkin") is None and fire("wither_skeleton_skull") is None
+    for item, worn in (("carved_pumpkin", "kCarvedPumpkin"), ("wither_skeleton_skull", "kWitherSkeletonSkull")):
+        zombie = _mob(a, "kZombie", f"summon zombie {front[0] + 0.5} {front[1]} {front[2] + 0.5} {{NoAI:1b,CanPickUpLoot:1b}}")
+        assert fire(item) is not None and zombie.equipment == {HEAD: plain(worn)}, zombie.equipment
+        assert fire(item) is None and zombie.equipment == {HEAD: plain(worn)}, zombie.equipment
+        run_command(a, "kill @e[type=zombie]")
+        step_game(a, 22)
+
+    # ---- on two blocks of snow
+    snow = [(13, y, 12), (13, y + 1, 12)]
+    for at in snow:
+        setblock(a, at, "snow_block")
+    changes = fire("carved_pumpkin")
+    (golem,) = of_type(a, "kSnowGolem").values()
+    assert golem.spawned[0] == (13.5, y + 0.05, 12.5) and changes and changes.get(snow[1]) == AIR, (golem.spawned, changes)
+    run_command(a, "kill @e[type=snow_golem]")
+    step_game(a, 22)
+
+    # ---- on a T of soul sand: in peace nothing; the skull alone, which looks the dispenser's way (twelve sixteenths from the
+    # south); and between two others
+    body = [(13, y, 12), (13, y + 1, 11), (13, y + 1, 12), (13, y + 1, 13)]
+    for z in (11, 12, 13):          # (the golem left a layer of snow where it stood; beside the foot there is to be nothing)
+        setblock(a, (13, y, z), "air")
+    for at in body:
+        setblock(a, at, "soul_sand")
+    run_command(a, "difficulty peaceful")
+    assert fire("wither_skeleton_skull") is None
+    run_command(a, "difficulty normal")
+    changes = fire("wither_skeleton_skull")
+    assert changes is not None and changes.get(front) == B["kWitherSkeletonSkull"] + 12 and not of_type(a, "kWither"), changes
+    setblock(a, front, "air")
+    for z in (11, 13):
+        setblock(a, (13, y + 2, z), "wither_skeleton_skull")
+    changes = fire("wither_skeleton_skull")
+    (wither,) = of_type(a, "kWither").values()
+    assert wither.spawned[0] == (13.5, y + 0.55, 12.5), wither.spawned
+    assert changes and all(changes.get(at) == AIR for at in body + [(13, y + 2, 11), (13, y + 2, 13)]), changes
+
+
+@test()
 def a_blast_undresses_an_armor_stand(srv: Server):
     """An explosion breaks an armour stand in its reach - heard, and no stand is left of it -, and what it wore, whoever had
     put it on, falls above where it stood (ArmorStand.hurtServer: brokenByAnything), but for a piece with the curse of
@@ -24938,6 +25011,54 @@ def a_blast_undresses_an_armor_stand(srv: Server):
     assert all(abs(at - middle) <= 0.25 for at, middle in zip(piece.spawned[0], (x, y + 1.375, z - 7))), piece.spawned
     assert not items_of(a, "kIronHelmet"), "a piece with the curse of vanishing was left"
     assert unseen.pos == where and unseen.equipment == {HEAD: plain("kGoldenHelmet")}, (unseen.pos, unseen.equipment)
+
+
+@test()
+def a_player_breaks_an_armor_stand(srv: Server):
+    """A blow makes an armour stand wobble; a second within five ticks breaks it (ArmorStand.hurtServer): it lies there as an item,
+    called what it was called (brokenByPlayer: CUSTOM_NAME), what it wore with it, and chips of oak planks fly
+    (showBreakingParticles). Who is creative breaks it at once, and nothing is left but the chips."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    BREAK, WOBBLE = mc.SOUND["kEntityArmorStandBreak"], 32
+    # Ten of them, two thirds of its height up, each as far off as a quarter of its size - 0.5 by 1.975 - and by 0.05 a tick.
+    height = f32(1.975)
+    CHIPS = (mc.PARTICLE["kBlock"], (x, y + height * 0.6666666666666666, z + 2), (0.125, f32(height / 4.0), 0.125), (f32(0.05),) * 3, 10)
+
+    def put_up(more: str = ""):
+        return _mob(a, "kArmorStand", f"summon armor_stand {x} {y} {z + 2} {{{more}}}")
+
+    def strike(stand) -> tuple:
+        """Alice's left button on it: does it wobble, is it heard to break, which particles are shown, is it gone?"""
+        marks = len(a.entity_log), len(a.sounds), len(a.particles)
+        a.send_together(("attack", varint(stand.id)), ("punch",))
+        settle(a)
+        return (("entity_event", stand.id, WOBBLE) in a.entity_log[marks[0]:], BREAK in [s[0] for s in a.sounds[marks[1]:]],
+                a.particles[marks[2]:], not of_type(a, "kArmorStand"))
+
+    change_mode(a, "gamemode survival")
+    stand = put_up('CustomName:"Stan",equipment:{head:{id:"minecraft:iron_helmet",count:1}}')
+    assert strike(stand) == (True, False, [], False)
+    step_game(a, 6)
+    assert strike(stand) == (True, False, [], False), "six ticks later a blow is the first again"
+    assert strike(stand) == (False, True, [CHIPS], True)
+    assert a.particle_blocks == [mc.BLOCK["kOakPlanks"]], a.particle_blocks
+    (item,), (helmet,) = items_of(a, "kArmorStand"), items_of(a, "kIronHelmet")
+    kind, count, components = item.data[D_ITEM][1]
+    assert (kind, count, list(components)) == (I["kArmorStand"], 1, ["kCustomName"]), item.data[D_ITEM]
+    assert plain_text(components["kCustomName"]) == "Stan" and helmet.data[D_ITEM][1] == plain("kIronHelmet"), components
+    # One that nobody named leaves an item like any other.
+    run_command(a, "kill @e[type=item]")
+    stand = put_up()
+    strike(stand)
+    assert strike(stand) == (False, True, [CHIPS], True)
+    (item,) = items_of(a, "kArmorStand")
+    assert item.data[D_ITEM][1] == plain("kArmorStand"), item.data[D_ITEM]
+    # A creative player's
+    run_command(a, "kill @e[type=item]")
+    change_mode(a, "gamemode creative")
+    assert strike(put_up('equipment:{head:{id:"minecraft:iron_helmet",count:1}}')) == (False, True, [CHIPS], True)
+    assert not of_type(a, "kItem"), "a creative player is left something"
 
 
 @test()
