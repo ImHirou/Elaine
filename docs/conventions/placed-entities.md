@@ -39,5 +39,9 @@ entity table that nothing moves and a `Hung` by its slot (`Game::hung_`, `server
   chunk next begins to tick. An import's frames, paintings and armor stands are moved from what the chunk keeps to what is to be made
   as the chunk is read, once (`world/chunk_io.cpp`, `part_kept_entities`; the first byte of `Chunk::keep` says that it was). What an import
   brings that moves or thinks stays a tag: enter a type in `made_of_import` only if it stands where it was put.
-- **Compared by** `tools/vanilla/compare.py entity_probe -k frames`, `-k maps` and `-k paintings` (the script: `tools/vanilla/placed_steps.py`). What a
+- **An armor stand** (`server/entities/armor_stands.cpp`) lives and falls, so it is none of these: what is its own there is its item, a hand
+  on it (`Game::use_armor_stand`: which slot is by how high it was clicked, `sb::Interact::y`) and a dispenser. What it wears is its Cold's and
+  goes on by `Game::equip_in_world`, as a mob's; what hurts and breaks it is `Game::hurt_armor_stand`. It is made by `Game::hatch_egg`, the one way
+  a stack makes an entity that stands: its name, its data, its `entity_data`. A small one and a marker are not made (their boxes are others).
+- **Compared by** `tools/vanilla/compare.py entity_probe -k frames`, `-k maps`, `-k paintings` and `-k stands` (the script: `tools/vanilla/placed_steps.py`). What a
   step records is what is there at its end, not the packets: an item that drops is compared by where, not how fast.

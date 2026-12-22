@@ -95,8 +95,12 @@ Game::Used Game::use_spawn_egg(u32 pi, const ItemStack& held) {
 }
 
 // SpawnEggItem.spawnMob -> EntityType.spawn / create.
-Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, BlockPos at, bool try_move_down, bool moved_up) {
-    if (!may_use(pi, held)) return Used::kPass;  // (a name, its data, what its tag says: all of it becomes the mob's)
+// (An armor stand's item makes one the same way: server/entities/armor_stands.cpp. `pi`: kNone where nobody uses it, a dispenser
+// does. `out`: the slot of what was made.)
+Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, BlockPos at, bool try_move_down, bool moved_up,
+                           u32* out) {
+    if (pi != kNone && !may_use(pi, held))
+        return Used::kPass;  // (a name, its data, what its tag says: all of it becomes the mob's)
     const u32 type = egg.type;
     const std::span<const u8> rest = egg.rest;
     // EntityType.create: set at the block's middle, one block up, it comes down on what that
@@ -123,13 +127,14 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
     // (EntityType.onlyOpCanSetNbt).
     nbt::Doc egg_doc;
     nbt::Tag over;
-    if (!rest.empty() && (!info.op_only_data || players_[pi].level > 0) &&
+    if (!rest.empty() && (!info.op_only_data || (pi != kNone && players_[pi].level > 0)) &&
         egg_doc.parse(rest, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && egg_doc.root().type == nbt::kCompound)
         over = egg_doc.root();
     // Entity.load takes Pos from it too: the egg's tag may put what it makes elsewhere.
     double to[3] = {x, y, z};
     if (!place_in_tag(over, to)) {
-        LOG_DEBUG("%s: a spawn egg whose tag puts what it makes nowhere", players_[pi].name.c_str());
+        LOG_DEBUG("%s: a spawn egg whose tag puts what it makes nowhere",
+                  pi != kNone ? players_[pi].name.c_str() : "a dispenser");
         return Used::kPass;
     }
     if (ents_.full()) return Used::kPass;
@@ -175,9 +180,11 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
         made = summon(type, to[0], to[1], to[2], tag, why, yaw);
     }
     if (made == kNone) {
-        LOG_DEBUG("%s: a spawn egg of what this server cannot make: %s", players_[pi].name.c_str(), why.c_str());
+        LOG_DEBUG("%s: a spawn egg of what this server cannot make: %s", pi != kNone ? players_[pi].name.c_str() : "a dispenser",
+                  why.c_str());
         return Used::kPass;
     }
+    if (out) *out = made;
     // EntityType.spawn: "level.addFreshEntityWithPassengers(entity); if (entity instanceof Mob mob)
     // mob.playAmbientSound()" - what its class says, of a type that thinks here (of one that does not,
     // nothing is known of its sound: it is silent). A sound at a place, which a client hears whether or

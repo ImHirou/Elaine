@@ -13,12 +13,12 @@
 // over it - sets them off four ticks later (a scheduled tick), and they stay `triggered` until it leaves.
 //
 //   and ProjectileDispenseBehavior, of what flies here: an arrow of any kind, a snowball, an egg of any colour
-//   (gen::dispenser::kShots: the item, and its DispenseConfig)
+//   (gen::dispenser::kShots: the item, and its DispenseConfig), and an armor stand, which it puts up before it
 //
 // What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
 //   * what else flies (potions, fire charges, wind charges, fireworks, bottles o' enchanting), boats and
 //     minecarts: there are no such entities. (A pearl is no ProjectileItem: it is dropped, as in vanilla.)
-//   * a full bucket, bone meal, a spawn egg, an armor stand, shears, glowstone, a glass bottle, a brush, honeycomb, a
+//   * a full bucket, bone meal, a spawn egg, shears, glowstone, a glass bottle, a brush, honeycomb, a
 //     potion of water: each is a behaviour of its own that is not ported yet. (A shulker box is:
 //     ShulkerBoxDispenseBehavior, below - dispense_shulker_box.) Which
 //     items have one is the jar's (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial).
@@ -201,6 +201,10 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
             remove_block(front);
         }
         wear_stack(chests_[id].items[slot], 1);
+        dispensed(true);
+    } else if (item == it::kArmorStand) {
+        const ItemStack held = chests_[id].items[slot];
+        if (dispense_armor_stand(front, facing, held)) take_one();
         dispensed(true);
     } else if (item == it::kCarvedPumpkin || item == it::kWitherSkeletonSkull) {
         // Two OptionalDispenseItemBehaviors: the head of a golem or of a wither that lacks nothing else

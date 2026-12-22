@@ -1385,7 +1385,7 @@ class Game {
     };
     std::vector<Due> laying_;  // the chickens that count towards an egg: a heap, the soonest first
     // ---- a hand on an entity (server/mobs/interact.cpp)
-    Used interact_on(u32 pi, u32 row, u32 hand);
+    Used interact_on(u32 pi, u32 row, u32 hand, double y);
     Used name_with_tag(u32 pi, u32 row, u32 hand);
     Used egg_on_mob(u32 pi, u32 row, u32 hand);
     Used dye_sheep(u32 pi, u32 row, u32 hand);
@@ -3397,7 +3397,12 @@ class Game {
     static EggType egg_type(const ItemStack& held);
     bool can_spawn(u32 type) const;
     void take_stack_components(u32 row, const ItemStack& stack);
-    Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up);
+    Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up,
+                   u32* out = nullptr);
+    // Armor stands (server/entities/armor_stands.cpp)
+    Used place_armor_stand(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    bool dispense_armor_stand(proto::BlockPos at, u32 facing, const ItemStack& stack);
+    Used use_armor_stand(u32 pi, u32 row, u32 hand, double y);
     Used use_egg_on_spawner(u32 pi, proto::BlockPos pos, const EggType& egg);  // server/blocks/spawners.cpp
     // ---- signs (server/blocks/signs.cpp)
     static bool sign_kind(u32 kind);

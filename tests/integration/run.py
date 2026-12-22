@@ -24400,6 +24400,103 @@ def what_hangs_is_kept_and_an_import_s_is_made():
         shutil.rmtree(world, ignore_errors=True)
 
 
+def worn_by(e) -> dict:
+    """What an entity is shown to hold and wear, by slot (0 the hand, 1 the other, 2..5 feet to head), by name."""
+    names = {v: k for k, v in I.items()}
+    return {slot: (names[stack[0]], stack[1]) for slot, stack in e.equipment.items()}
+
+
+@test()
+def an_armor_stand_is_put_up_dressed_and_undressed(srv: Server):
+    """ArmorStandItem.useOn and ArmorStand.interact, of a survivor: it stands on the block that was clicked, turned to who put
+    it up by eighths of a turn, and nowhere that anything is. What the hand holds goes where it is worn, one of it; an empty
+    hand takes off what it is on, by how high it clicks; a stack takes the place of nothing; a hand holds something only of one
+    that shows its arms; and what its tag shuts stays as it is. A dispenser puts one up before it."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    beat(a, b)
+    y = -60
+    for slot, item, count in ((36, "kArmorStand", 3), (37, "kIronHelmet", 1), (38, "kIronBoots", 1), (39, "kCarvedPumpkin", 5),
+                              (40, "kDiamondSword", 1), (41, "kDiamondHelmet", 1)):
+        stock(a, slot, item, count)
+    beat(a)
+    change_mode(a, "gamemode survival")
+    beat(a, b)
+    heard(b)
+    hands = lambda slot: a.slots[36 + slot] and (a.slots[36 + slot][0], a.slots[36 + slot][1])      # noqa: E731
+    hold = lambda slot: a.send("set_carried_item", struct.pack(">h", slot))                         # noqa: E731
+    touch = lambda up, hand=0: a.send("interact", mc.interact(hung(a, "kArmorStand").id, hand, at=(0.0, up, 0.0)))   # noqa: E731
+
+    look(a, 100.0, 0.0)                 # (to the west and a little more: it looks back, by eighths)
+    click(a, (12, y - 1, 12), 1, seq=1)
+    beat(a, b)
+    e = hung(b, "kArmorStand")
+    assert e.pos == (12.5, y, 12.5) and (e.yaw % 360, e.pitch) == (270.0, 0.0), (e.pos, e.yaw)
+    assert hands(0) == (I["kArmorStand"], 2) and heard(b) == ["kEntityArmorStandPlace"]
+    # Where it stands there is no room for another, nor under a ceiling of one block, nor from below.
+    click(a, (12, y - 1, 12), 1, seq=2)
+    setblock(a, (14, y + 1, 12), "stone")
+    click(a, (14, y - 1, 12), 1, seq=3)
+    click(a, (14, y + 1, 12), 0, seq=4)
+    beat(a, b)
+    assert len(of_type(b, "kArmorStand")) == 1 and hands(0) == (I["kArmorStand"], 2)
+
+    hold(1), touch(0.2)
+    beat(a, b)
+    assert worn_by(hung(b, "kArmorStand")) == {5: ("kIronHelmet", 1)} and hands(1) is None, worn_by(hung(b, "kArmorStand"))
+    hold(2), touch(1.8)
+    beat(a, b)
+    assert worn_by(hung(b, "kArmorStand")) == {5: ("kIronHelmet", 1), 2: ("kIronBoots", 1)} and hands(2) is None
+    hold(3), touch(1.8)                 # five pumpkins, over a helmet: neither goes
+    beat(a, b)
+    assert worn_by(hung(b, "kArmorStand"))[5] == ("kIronHelmet", 1) and hands(3) == (I["kCarvedPumpkin"], 5)
+    hold(5), touch(0.2)                 # ...one helmet for another
+    beat(a, b)
+    assert worn_by(hung(b, "kArmorStand"))[5] == ("kDiamondHelmet", 1) and hands(5) == (I["kIronHelmet"], 1)
+    hold(4), touch(1.0)                 # it has no arms
+    beat(a, b)
+    assert 0 not in worn_by(hung(b, "kArmorStand")) and hands(4) == (I["kDiamondSword"], 1)
+    hold(8), touch(1.0)                 # nothing is where the empty hand is
+    beat(a, b)
+    assert len(worn_by(hung(b, "kArmorStand"))) == 2 and hands(8) is None
+    touch(0.3)
+    beat(a, b)
+    assert worn_by(hung(b, "kArmorStand")) == {5: ("kDiamondHelmet", 1)} and hands(8) == (I["kIronBoots"], 1)
+    hold(7), touch(1.7)
+    beat(a, b)
+    assert worn_by(hung(b, "kArmorStand")) == {} and hands(7) == (I["kDiamondHelmet"], 1)
+    hold(3), touch(1.0)                 # of a stack one, on a head that has nothing
+    beat(a, b)
+    assert worn_by(hung(b, "kArmorStand")) == {5: ("kCarvedPumpkin", 1)} and hands(3) == (I["kCarvedPumpkin"], 4)
+    run_command(a, "kill @e[type=armor_stand]")
+
+    # One with arms, whose feet nothing is taken off (1 << 1 + 8), and on whose head nothing is put (1 << 4 + 16).
+    run_command(a, f"summon armor_stand 12.5 {y} 12.5 {{ShowArms:1b,DisabledSlots:{1 << 9 | 1 << 20},"
+                   'equipment:{feet:{id:"minecraft:iron_boots",count:1}}}')
+    hold(4), touch(1.0)
+    beat(a, b)
+    assert worn_by(hung(b, "kArmorStand")) == {0: ("kDiamondSword", 1), 2: ("kIronBoots", 1)} and hands(4) is None
+    hold(3), touch(1.7)
+    hold(6), touch(0.3)
+    beat(a, b)
+    assert worn_by(hung(b, "kArmorStand")) == {0: ("kDiamondSword", 1), 2: ("kIronBoots", 1)} and hands(6) is None
+    touch(1.0)
+    beat(a, b)
+    assert worn_by(hung(b, "kArmorStand")) == {2: ("kIronBoots", 1)} and hands(6) == (I["kDiamondSword"], 1)
+    run_command(a, "kill @e[type=armor_stand]")
+
+    setblock(a, (12, y, 12), 'dispenser[facing=west]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:2}]}')
+    setblock(a, (12, y + 1, 12), "redstone_block")
+    step_game(a, 5)
+    beat(b)
+    e = hung(b, "kArmorStand")
+    assert e.pos == (11.5, y, 12.5) and e.yaw % 360 == 90.0, (e.pos, e.yaw)
+    got = run_command(a, f"data get block 12 {y} 12 Items[0].count")["said"]
+    assert "1" in str(got), got
+
+
 @test()
 def pressure_plates_feel_what_is_on_them(srv: Server):
     """A wooden plate is pressed by anything - an item - a stone one by what lives alone; a weighted one

@@ -263,6 +263,7 @@ set(MC_GAME_SOURCES
   src/server/entities/physics.cpp
   src/server/entities/steps.cpp
   src/server/entities/hanging.cpp
+  src/server/entities/armor_stands.cpp
   src/server/mobs/mobs.cpp
   src/server/mobs/equipment.cpp
   src/server/mobs/pickup.cpp
