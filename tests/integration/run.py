@@ -24168,6 +24168,57 @@ def what_comes_after_the_dragon(srv: Server):
     types(a, "tp @s {} 90 {}".format(gateways[1][0] * 0.8, gateways[1][2] * 0.8), b, ticks=30)
     assert a.block_at(gateways[1]) == mc.BLOCK["kEndGateway"]
 
+@test(heavy=True)
+def a_crash_in_the_fight_costs_five_seconds_of_it():
+    """The dragon flies from chunk to chunk, and a chunk is written when its own turn comes, every few minutes: a server that is killed
+    in the middle of the fight had it on disk where it was made, or nowhere - a minute of an empty sky, and another dragon. What
+    comes back is the one that was there, by its UUID, as hurt as it was, and the crystals that were gone are gone (Game::keep_fight)."""
+    world = tempfile.mkdtemp(prefix="world-crash-fight-")
+    srv = None
+    options = dict(FINALE, tick_rate=200, world=world)
+    owner = "Owner:[I;%d,%d,%d,%d],LeftOwner:1b" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    try:
+        srv = Server(EXE, **options)
+        a = survivor(srv, "Alice")
+        into_the_end(a, "12.5 80 12.5")
+        hears_until(lambda: a.bars and the_dragon(a) and len(crystals(a)) == SPIKES, a, ticks=4000, what="the fight")
+        it = _dashed(the_dragon(a))
+        types(a, "kill @e[type=end_crystal]")
+        types(a, "tick freeze")
+        for _ in range(40):
+            x, y, z = (float(v.rstrip("d")) for v in reads(a, it, "Pos").strip("[]").split(", "))
+            types(a, f"summon arrow {x} {y + 4.5} {z} {{NoGravity:1b,Motion:[0.0d,-3.0d,0.0d],damage:30d,{owner}}}")
+            types(a, "tick step 11", ticks=14)
+            if (health := float(reads(a, it, "Health").rstrip("f"))) < 150:
+                break
+        assert 50 < health < 150, health
+        types(a, "tick unfreeze")
+        hears(260, a)                                       # (twice it is written: a worker is given the time of the second)
+        assert its_health(the_dragon(a)) == health
+        srv.proc.kill()
+        srv.proc.wait()
+        srv.stop()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, **options)
+        a = survivor(srv, "Alice")
+        if a.dimension != "minecraft:the_end":              # (her own file is of when she came: it is no part of this)
+            into_the_end(a, "12.5 80 12.5")
+        hears_until(lambda: the_dragon(a), a, ticks=1000, what="the dragon, and at once")
+        assert (_dashed(the_dragon(a)), reads(a, it, "Health")) == (it, f"{health}f"), (it, health, reads(a, it, "Health"))
+        the_way_home(a)
+        hears_until(lambda: "end crystals still alive" in srv.read_log(), a, ticks=400, what="a count of the crystals")
+        assert "Found 0 end crystals still alive" in srv.read_log() and not crystals(a), crystals(a)
+        (bar,) = a.bars.values()
+        assert abs(bar["progress"] - health / 200) < 1e-6, bar
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test(heavy=True, chunk_unload_seconds=1, **FINALE)
 def two_fight_the_dragon_and_a_third_comes_late(srv: Server):
     """The dragon and its bar are one for all who are there. Bob falls into the void: the bar is off his screen and stays on Alice's, and is

@@ -76,6 +76,10 @@ struct DragonFight : KeptFight {
     bool asked = false;        // tryRespawn waits for the chunks it reads: a crystal was put down while they were not there
     bool no_dragon = false;    // the last that was to be made was not (no room for one): tried again a minute on, not every tick
     std::vector<u64> kept_in;  // the chunks whose bytes on disk have the fight's dragon in them (chunk_key)
+    i32 since_kept = 0;        // ticks since the fight was written as it stands (Game::keep_fight)...
+    std::vector<proto::BlockPos> crystals_gone;  // ...and the crystals that were destroyed since
+    u64 kept_at = 0;                             // the chunk the dragon was written in last...
+    bool keeps_old = false;                      // ...and others of kept_in may be written without it, once that is on disk
 };
 
 }  // namespace server

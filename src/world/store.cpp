@@ -467,6 +467,12 @@ void ChunkStore::save(i32 cx, i32 cz, std::span<const u8> bytes) {
     }
 }
 
+bool ChunkStore::written(i32 cx, i32 cz) {
+    Region* r = find_region(cx >> 5, cz >> 5);
+    const u16 index = local_of(cx, cz);
+    return !r || (!find(r->pending, index) && !find(r->in_flight, index));
+}
+
 void ChunkStore::start_write(Region& r) {
     r.writing = true;
     auto* job = new WriteJob{this, &r, r.file, {}, sync_, false, {}};
