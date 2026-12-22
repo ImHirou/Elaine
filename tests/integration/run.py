@@ -36380,6 +36380,19 @@ def a_dragon_strikes_who_is_under_its_wings(srv: Server):
     step_game(a, 1)
     assert health("wing") == 15, health("wing")
     run_command(a, "kill @e[type=!player]")
+    # ("lastHurtByMobTimestamp" is when somebody who lives hurt it, and is set once more as that is forgotten, a hundred ticks on -
+    # LivingEntity.baseTick -: three ticks more in which the wings let it be. Not of who hurt it and is nowhere.)
+    run_command(a, f'summon husk {x} {y} {z - 12} {{NoAI:1b,Silent:1b,UUID:[I;1,2,3,4]}}')
+    for since, by, left in ((94, 4, 15), (98, 4, 20), (99, 4, 20), (100, 4, 15), (98, 5, 15)):
+        run_command(a, f'summon husk {x + 6} {y + 19} {z + 7.5} {{Tags:["wing"],NoGravity:1b,Silent:1b,NoAI:1b,'
+                       f'last_hurt_by_mob:[I;1,2,3,{by}],ticks_since_last_hurt_by_mob:{since},attributes:[{{id:"minecraft:armor",base:0d}}]}}')
+        step_game(a, 3)
+        _dragon(a, x, y + 19, z + 6.5, f"DragonPhase:{D_DYING}")
+        step_game(a, 1)
+        assert health("wing") == left, (since, by, health("wing"))
+        run_command(a, "kill @e[tag=wing]")
+        run_command(a, "kill @e[tag=d]")
+    run_command(a, "kill @e[type=!player]")
     # ...and Bob, a survivor now, at its head: ten.
     run_command(a, "gamemode survival Bob")
     _dragon(a, x, y + 19, z + 6.5)

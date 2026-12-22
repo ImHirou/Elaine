@@ -337,6 +337,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 rows.append(f"tick 15: health {number(data(tag) or 'Health: 0', 'Health')}")
                 say(f"a husk {name}{' that does not think' if how else ''}", *rows)
                 clear()
+        # Somebody who lives hurt it so long ago (LivingEntity.baseTick forgets who, after a hundred ticks, and knows the time anew: its wings
+        # let it be for three ticks more), or somebody who is not there.
+        for since in (94, 98, 100, 101):
+            for whom in ("one that lives", "one that is not there"):
+                by, _ = summon("husk", HX, FLOOR, 24.5, "NoAI:1b,Silent:1b")
+                other = uuids[by][0] if whom == "one that lives" else "[I;1,2,3,4]"
+                tag = husk(5.0, 0.0, 1.0, f"NoAI:1b,last_hurt_by_mob:{other},ticks_since_last_hurt_by_mob:{since}")
+                lock.run(3)
+                dragon(HX, HY, HZ, 9)
+                rows = []
+                for tick in (1, 2, 3, 4):
+                    lock.run(1)
+                    rows.append(f"tick {tick}: health {number(data(tag) or 'Health: 0', 'Health')}")
+                say(f"a husk under a wing, hurt {since} ticks before it was made by {whom}", *rows)
+                clear()
         # A player: what it takes, and that one who is given everything is let be.
         for mode in ("survival", "creative"):
             put(b, HX, HY - 1.0, HZ - 6.5)
