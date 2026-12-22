@@ -252,10 +252,13 @@ class Reactor {
     bool promote_to_play(Conn& c, std::span<const u8> blob);
 
   private:
+    friend struct InboundBench;  // (bench/bench.cpp: a packet's way from a receive buffer to its game, without a socket)
+
     // ---- the backend's (with listen(), run() and wake()) ------------------------------------
     void io_open();                 // in the constructor: what it needs before listen()
     void io_close();                // in the destructor, after the connections' sockets
     void arm_recv(Conn& c);         // one receive in flight: sets c.recv_armed
+    void stop_recv(Conn& c);        // c.paused is set: the receive in flight ends, and none is armed until it is not
     void start_send(Conn& c);       // send what is at c.send_head: sets c.send_busy
     void shut(Conn& c, bool both);  // our FIN (and, with `both`, whatever makes the operations in flight complete)
     static void close_socket(base::Socket fd);

@@ -12,11 +12,59 @@
 #include "base/buf.hpp"
 #include "crypto/cfb8.hpp"
 #include "item/components.hpp"
+#include "net/reactor.hpp"
+#include "proto/body_limits.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
 #include "proto/varint.hpp"
 
 using namespace benchmark;
+
+namespace net {
+
+// A reactor whose connections are in play and have no socket: what its backend does with what it has received, and what the
+// game does that owns them - everything of a packet's way but the system's part, the cipher and the handler.
+struct InboundBench {
+    struct Nobody final : PreSink {
+        void on_open(Reactor&, Conn&) override {}
+        void on_frame(Reactor&, Conn&, std::span<const u8>) override {}
+        void on_close(Reactor&, Conn&) override {}
+    } nobody;
+    Reactor r;
+
+    static ReactorConfig config(u32 conns) {
+        ReactorConfig rc;
+        rc.max_conns = conns;
+        rc.play_limits = proto::kPlayBodyLimits;
+        return rc;
+    }
+    InboundBench(u32 conns, i32 threshold) : r(config(conns), nobody, 0) {
+        for (Conn& c : r.conns_) {
+            c.open = true;
+            c.owner = 1;
+            c.threshold = threshold;
+            r.set_phase(c, Phase::Play);
+        }
+    }
+    // A pass of the loop in which every connection has sent `sent`, and the drain behind it. Returns the bytes that came.
+    u64 pass(std::vector<u8>& sent) {
+        r.begin_pass();
+        for (Conn& c : r.conns_) r.process(c, sent.data(), static_cast<u32>(sent.size()));
+        r.publish_ports();
+        base::SpscBytes& in = r.inbound(1);
+        const u8* rec;
+        u32 n;
+        u64 came = 0;
+        while (in.front(rec, n)) {
+            came += n + rec[0];
+            in.pop(n);
+        }
+        in.release();
+        return came;
+    }
+};
+
+}  // namespace net
 
 int main(int argc, char** argv) {
     if (argc > 1) g_filter = argv[1];
@@ -107,6 +155,42 @@ int main(int argc, char** argv) {
         if (selected("frame 24 KiB body, deflate"))
             std::printf("%-44s %12.1f %%\n", "  (compressed size of that body)",
                         100.0 * out.len / static_cast<double>(chunk.size()));
+
+        // ...and back, as what a client sends is inflated: that body, and the most a kilobyte or two can hold.
+        const auto inflate = [&](const char* name, usize size) {
+            std::span<const u8> frame, body;
+            u32 used = 0;
+            if (proto::frame_split(out.data, out.data + out.len, proto::kMaxFrame, frame, used) != proto::FrameStatus::Ok) return;
+            bench(name, static_cast<double>(size), "MB/s", [&] {
+                proto::frame_inflate(frame, 256, body);
+                g_sink = body.size() + body[body.size() - 1];
+            });
+        };
+        inflate("inflate 24 KiB body", chunk.size());
+        const std::vector<u8> noughts(proto::kMaxInflated - 8);
+        out.clear();
+        proto::frame_raw(out, 256, noughts);
+        inflate("inflate 2 MiB of noughts", noughts.size());
+    }
+
+    // ---------------------------------------------------------------- a packet from its socket to its game
+    {
+        namespace id = proto::ids::play::sb;
+        // What a client sends in a tick in which it runs: where it is and how it is turned, and that the tick has ended.
+        std::vector<u8> tick;
+        const auto packet = [&](u32 which, usize payload) {
+            tick.insert(tick.end(), {static_cast<u8>(payload + 2), 0, static_cast<u8>(which)});  // (stored, not deflated)
+            tick.insert(tick.end(), payload, 1);
+        };
+        static_assert(id::kMovePlayerPosRot < 128 && id::kClientTickEnd < 128);
+        packet(id::kMovePlayerPosRot, 33);
+        packet(id::kClientTickEnd, 0);
+        for (const u32 clients : {1u, 500u}) {
+            net::InboundBench inbound(clients, 256);
+            const std::string name =
+                "inbound: split, admit, copy, drain, " + std::to_string(clients) + (clients == 1 ? " client" : " clients");
+            bench(name.c_str(), 2.0 * clients, "M packets/s", [&] { g_sink = inbound.pass(tick); });
+        }
     }
     world_benchmarks();
     entity_benchmarks();
