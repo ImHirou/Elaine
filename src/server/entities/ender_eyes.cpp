@@ -47,8 +47,10 @@ constexpr u32 kHeldUp = 1;                        // (start_using's ticks, which
 
 // ---------------------------------------------------------------------------- where the strongholds are
 
-// A worker is asked for them, of a world that has any. (Of the nether and the end the set has no biome, a flat world and one
-// without structures start none: "if (!generateStructures) return null", and no placement of the tag's.)
+// A worker is asked for them, of a world that has any. (Of the nether and the end the set has no biome, and a world without
+// structures starts none: "if (!generateStructures) return null". A flat world is where this differs from vanilla: its default
+// has villages and strongholds - FlatLevelGeneratorSettings.getDefault: STRONGHOLDS and VILLAGES among the overrides -, and an
+// eye flies there; ours starts no structure in one (world/generator.hpp), so there is nothing to fly to.)
 void Game::find_strongholds() {
     if (!noise_generator_ || noise_generator_->placements().ring_count() == 0) return;
     if (!worldgen::structure_tag("eye_of_ender_located", strongholds_.rings.wanted)) return;
@@ -103,10 +105,15 @@ Game::Used Game::throw_ender_eye(u32 pi, const ItemStack& held, u32 hand) {
     if (!strongholds_.sought) return Used::kConsume;
     if (UNLIKELY(!strongholds_known())) {
         const entity::Handle who = ents_.handle(pi);
-        // (One eye of each: a client whose hand is up does not click again.)
+        // Every click is an eye, as in vanilla, where each has waited and is thrown: who lets go and clicks again throws two.
+        // (But a client that sends nothing else is not owed more than a stack of them.)
         std::vector<Strongholds::Waits>& waiting = strongholds_.waiting;
-        if (std::none_of(waiting.begin(), waiting.end(), [&](const Strongholds::Waits& w) { return w.who == who; }))
-            waiting.push_back({who, static_cast<u8>(hand)});
+        const auto mine = std::find_if(waiting.begin(), waiting.end(),
+                                       [&](const Strongholds::Waits& w) { return w.who == who && w.hand == hand; });
+        if (mine == waiting.end())
+            waiting.push_back({who, static_cast<u8>(hand), 1});
+        else if (mine->times < Strongholds::kMostWaiting)
+            ++mine->times;
         return Used::kConsume;
     }
     return launch_ender_eye(pi, held, hand);
@@ -114,16 +121,18 @@ Game::Used Game::throw_ender_eye(u32 pi, const ItemStack& held, u32 hand) {
 
 // ...and those who clicked before the strongholds were known: thrown as if they had clicked now.
 void Game::throw_waiting_eyes() {
-    for (const Strongholds::Waits& w : std::exchange(strongholds_.waiting, {})) {
-        const u32 pi = ents_.resolve(w.who);
-        if (pi == kNone || pi >= players_.size() || dead_or_dying(pi) || players_[pi].spectator()) continue;
-        const Inventory& inv = players_[pi].menu.inv;
-        const ItemStack held = w.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
-        if (held.info().kind != gen::item_kind::kEnderEye) continue;
-        if (launch_ender_eye(pi, held, w.hand) != Used::kSuccessServer) continue;
-        swing(pi, w.hand, {}, true);
-        dirty_[pi] |= kEquipDirty;
-    }
+    for (Strongholds::Waits& w : std::exchange(strongholds_.waiting, {}))
+        for (; w.times != 0; --w.times) throw_waiting_eye(w.who, w.hand);
+}
+
+void Game::throw_waiting_eye(entity::Handle who, u32 hand) {
+    const u32 pi = ents_.resolve(who);
+    if (pi == kNone || pi >= players_.size() || dead_or_dying(pi) || players_[pi].spectator()) return;
+    const Inventory& inv = players_[pi].menu.inv;
+    const ItemStack held = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+    if (held.info().kind != gen::item_kind::kEnderEye || launch_ender_eye(pi, held, hand) != Used::kSuccessServer) return;
+    swing(pi, hand, {}, true);
+    dirty_[pi] |= kEquipDirty;
 }
 
 // The rest of `use`: "new EyeOfEnder(level, player.getX(), player.getY(0.5), player.getZ())", of one of the stack (setItem), on

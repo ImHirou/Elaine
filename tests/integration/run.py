@@ -14597,7 +14597,7 @@ def an_eye_of_ender_shows_the_way(srv: Server):
     a.sounds.clear()
     mark = len(a.entity_log)
     click_up()
-    until(a, lambda _: of_type(a, "kEyeOfEnder"), ticks=6000)       # (a server that began a moment ago is still finding them)
+    until(a, lambda _: of_type(a, "kEyeOfEnder"), ticks=6000)
     collect(a, ticks=3)
     (eye,) = of_type(a, "kEyeOfEnder").values()
     assert near(eye.spawned[0], middle) and eye.spawned[1] == (0.0, 0.0, 0.0) and eye.object_data == 0, (eye.spawned, middle)
@@ -14652,6 +14652,72 @@ def an_eye_of_ender_shows_the_way(srv: Server):
     broken, whole = [e for e in a.level_events if e[0] == 2003], items_of(a, "kEnderEye")
     assert not of_type(a, "kEyeOfEnder") and len(broken) + len(whole) == 60 and 0 < len(broken) < len(whole), (len(broken), len(whole))
     assert all(e.data[D_ITEM][1] == plain("kEnderEye") for e in whole)
+
+
+@test(heavy=True)
+def an_eye_of_ender_waits_for_the_strongholds():
+    """A click that comes before the server knows where the strongholds are (Game::find_strongholds, a worker's from the first loop
+    on) puts the hand up, and the eye flies as soon as they are known: one for every click. Not of who has put it away by then,
+    nor of who is dead. The world is one that is there already, so the server listens before its games begin and who logs in at
+    once is in their first loops; and its one worker has the chunks of three views to make beside. That the places were not known
+    when they clicked is what the server's log says: it has no word of them until all of that is seen."""
+    world = tempfile.mkdtemp(prefix="world-eyes-")
+    FOUND = "places of the strongholds took"
+    USING, UP = mc.DATA["kLivingEntityFlags"], (mc.SERIALIZER["kByte"], 1)
+    srv = None
+
+    def click_up(seq: int) -> tuple:
+        return "use_item", varint(0) + varint(seq) + struct.pack(">ff", 0.0, -90.0)
+
+    def early(name: str, *then: tuple) -> Client:
+        """Logs in, and clicks with an eye in the same write as it says that it is loaded."""
+        c = srv.client()
+        c.login(name, False)
+        c.configure(view_distance=8)
+        c.send_together(("player_loaded",), ("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kEnderEye"], 5)),
+                        click_up(1), *then)
+        login = mc.parse_login(c.expect("login"))
+        c.entity_id, c.dimension = login["entity_id"], login["dimension"]
+        return c
+
+    try:
+        srv = Server(EXE, world=world, level_type="minecraft:normal", level_seed=20261123)
+        assert srv.stop() == 0, srv.read_log()
+        srv = Server(EXE, world=world, level_type="minecraft:normal", level_seed=20261123, worker_threads=1)
+        srv.console("tick freeze")          # (so that an eye that was thrown is there to be counted)
+        let_go = ("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # RELEASE_USE_ITEM
+        carol = early("Carol")
+        bob = early("Bob", ("set_carried_item", struct.pack(">h", 1)))
+        alice = early("Alice", let_go, click_up(2))
+        everyone = (carol, bob, alice)
+        let(carol, lambda: carol.own_data.get(USING) == UP)
+        srv.console("kill Carol")
+        let(carol, lambda: carol.health == 0)
+        let(alice, lambda: alice.own_data.get(USING) == UP)
+        let(bob, lambda: True, ticks=1)
+        assert not [e for c in everyone for e in of_type(c, "kEyeOfEnder")]
+        assert FOUND not in srv.read_log(), "the strongholds were known before the clicks: nothing has waited"
+        for i in range(6000):
+            if i % 20 == 0:                 # (who says where it is is shown what stands in the chunks that have come: join)
+                alice.send("move_player_status_only", b"\x00")
+            for c in everyone:
+                let(c, lambda: True, ticks=1)
+            if len(of_type(alice, "kEyeOfEnder")) >= 2:
+                break
+        assert FOUND in srv.read_log()
+        for _ in range(10):
+            for c in everyone:
+                let(c, lambda: True, ticks=1)
+        eyes = of_type(alice, "kEyeOfEnder")
+        assert len(eyes) == 2, ("two of Alice's, and nobody else's", eyes)
+        assert ("swing_animation", alice.entity_id, (0, 1, 6)) in alice.entity_log
+        for c in (carol, bob):
+            assert not [e for e in c.entity_log if e[0] == "swing_animation" and e[1] == c.entity_id], c.entity_log
+        assert srv.stop() == 0, srv.read_log()
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test(gamemode="survival")

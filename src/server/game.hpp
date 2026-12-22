@@ -1140,7 +1140,9 @@ class Game {
         struct Waits {
             entity::Handle who;
             u8 hand;
+            u8 times;  // how often it was clicked (kMostWaiting: no more than that is counted)
         };
+        static constexpr u8 kMostWaiting = 64;
         std::vector<Waits> waiting;  // who has thrown one before they were known
     } strongholds_;
     bool strongholds_known() const { return !strongholds_.out && strongholds_.rings.done; }
@@ -1151,6 +1153,7 @@ class Game {
     void stop_strongholds();
     Used throw_ender_eye(u32 pi, const ItemStack& held, u32 hand);
     void throw_waiting_eyes();
+    void throw_waiting_eye(entity::Handle who, u32 hand);
     Used launch_ender_eye(u32 pi, const ItemStack& held, u32 hand);
     void tick_ender_eye(u32 slot, u32 row);
     // ---- fishing (server/entities/fishing.cpp): the rod, and the hook on its line.

@@ -497,6 +497,8 @@ void Game::run() {
     while (!players_.empty()) kick(static_cast<u32>(players_.size()) - 1, kServerStops);
     for (auto& r : reactors_) r->wake();
     world_.store().stop_generation();  // what is not made yet is not waited for
+    // (Both are told before either is waited for: a wait is for whatever is out, and what comes back must send nothing more.)
+    locating_.stopped = strongholds_.stopped = true;
     stop_locating();
     stop_strongholds();
     save_world();
