@@ -2924,6 +2924,13 @@ def _sound_names() -> dict[int, str]:
     return _SOUNDS
 
 
+# How high a jump goes a tick, from its first (LivingEntity.jumpFromGround, travelInAir: gravity, and a fiftieth less), as long as
+# one lasts from thirty blocks up.
+A_JUMP = [0.41999998688697815]
+while len(A_JUMP) < 60:
+    A_JUMP.append((A_JUMP[-1] - 0.08) * 0.9800000190734863)
+
+
 def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
     r = mc.Reader(bytes.fromhex(hexdata))
     rel = lambda pos, digits=3: tuple(round(v - o, digits) for v, o in zip(pos, origin))  # noqa: E731
@@ -2987,7 +2994,12 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
         eid = r.varint()
         if whose(eid) == "another's":
             return [], []
-        return [(name, f"{whose(eid)}: {tuple(round(v, 4) for v in mc.read_lp_vec3(r))}")], []
+        speed = mc.read_lp_vec3(r)
+        # (Who left the ground with its last packet but one has jumped, as far as a server knows, and its body has travelled on in
+        # every loop since: how many those were between two packets is not a probe's to say.)
+        if speed[0] == speed[2] == 0 and any(abs(speed[1] - v) < 2e-4 for v in A_JUMP):
+            return [(name, f"{whose(eid)}: up or down, as a jump goes")], []
+        return [(name, f"{whose(eid)}: {tuple(round(v, 4) for v in speed)}")], []
     if name == "entity_event":
         eid, event = r.i32(), r.u8()
         return None if 24 <= event <= 28 else ([(name, f"{whose(eid)}: {event}")], [])
