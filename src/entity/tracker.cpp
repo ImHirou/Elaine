@@ -319,6 +319,13 @@ void Tracker::appear(u32 player, base::ByteBuf* const* outs) {
     s_.flags[player] &= static_cast<u16>(~flag::kMoved);
 }
 
+void Tracker::show_now(u32 player, u32 e, base::ByteBuf& out) {
+    find_hiding();
+    if (sees(player, e) || !in_range(player, e)) return;
+    pair(player, e, out);
+    drop_bundles();  // (as behind appear)
+}
+
 void Tracker::show_again(u32 player, u32 e, base::ByteBuf& out) {
     if (!sees(player, e)) return;
     unpair(player, e, out);
@@ -992,10 +999,12 @@ void Tracker::write_attributes(u32 e, u64 attributes, base::ByteBuf& to) {
     write_packet(to, threshold_, cb::UpdateAttributes{s_.net_id(e), count, {entries, static_cast<usize>(p - entries)}});
 }
 
+// Is anybody beside itself told of `e` what its own client is (set_cameras)? Of those who see it: "sendToTrackingPlayersAndSelf"
+// - one that is not shown it yet, for its chunk is still to come, is told all of it with its bundle.
 bool Tracker::watched(u32 e) const {
-    if (LIKELY(!cameras_)) return false;
+    if (LIKELY(!cameras_) || !(looks_ || s_.mounted(e))) return false;
     for (u32 w = 0, np = s_.players(); w < np; ++w)
-        if (cameras_[w] == e) return true;
+        if (cameras_[w] == e && sees(w, e)) return true;
     return false;
 }
 
@@ -1701,9 +1710,9 @@ void Tracker::tick(base::ByteBuf* const* outs) {
     for (const Self& self : self_) {
         const u8* bytes = (self.own ? own_ : arena_).data + self.off;
         if (self.entity < np) outs[self.entity]->append(bytes, self.len);
-        // Who looks through it, or rides it: what its own client is told - once it is shown it at all (one that comes back on
-        // what it rides has no chunk of it yet: it is told all of it then).
-        if (UNLIKELY(self.own && cameras_))
+        // Who looks through it, or rides it, is told what its own client is - once it is shown it at all: one that comes back on
+        // what it rides has no chunk of it yet, and is told all of it then (watched).
+        if (UNLIKELY(self.own && cameras_) && (looks_ || s_.mounted(self.entity)))
             for (u32 w = 0; w < np; ++w)
                 if (cameras_[w] == self.entity && w != self.entity && sees(w, self.entity)) outs[w]->append(bytes, self.len);
     }

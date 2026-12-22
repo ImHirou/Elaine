@@ -117,6 +117,14 @@ void Game::tick_minecart(u32 slot, u32 row) {
     phys::Motion m = motion_of(row);
     phys::World w = phys_world(slot);
     if (UNLIKELY(phys::cart_begin(w, m) == phys::Fate::kGone)) return remove_entity(slot);  // Entity.onBelowWorld
+    {
+        Cart& cart = *carts_.find(slot);  // "computeSpeed()"
+        for (u32 a = 0; a < 3; ++a) {
+            cart.went[a] = LIKELY(cart.was_somewhere) ? m.pos[a] - cart.was_at[a] : 0.0;
+            cart.was_at[a] = m.pos[a];
+        }
+        cart.was_somewhere = true;
+    }
 
     // Does it stand, or as good as? Then what it was is kept, to see whether this tick changes any of it. (On a plain rail
     // nothing ever stops a cart: it has 0.96 of its speed left a tick, for as long as a double can say so - long after that is

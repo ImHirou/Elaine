@@ -17,6 +17,12 @@ namespace server {
 struct Cart {
     bool on_rails = false;  // onRails
     bool flipped = false;   // flipped: it goes the other way than it looks
+    // Entity.lastKnownPosition - unless it is null: not `was_somewhere` - and lastKnownSpeed: where it was as its last tick
+    // began, and how far it had come since the one before (computeSpeed). A rail takes a cart no further in a tick than it lets
+    // it, however much velocity it has.
+    bool was_somewhere = false;
+    double was_at[3] = {0, 0, 0};
+    double went[3] = {0, 0, 0};
     // MinecartHopper.enabled: an activator rail with a signal shuts it.
     bool enabled = true;
     // MinecartTNT: it is on its way out (Game::explode_cart), and nothing it does itself hurts it.

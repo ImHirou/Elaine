@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "base/log.hpp"
+#include "entity/bucketed.hpp"
 #include "server/game.hpp"
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/pickup.hpp"
@@ -82,6 +83,11 @@ bool Game::start_riding(u32 row, u32 vehicle, bool force, bool event) {
         const entity::Handle self = ents_.handle(row), on = ents_.handle(vehicle);
         stop_riding(row);
         if ((row = ents_.resolve(self)) == kNone || (vehicle = ents_.resolve(on)) == kNone) return false;
+    }
+    if (row < players_.size() &&
+        UNLIKELY(!tracker_.sees(row, vehicle))) {  // (made in this very tick, or in a chunk still to come)
+        prepare_tracker();
+        tracker_.show_now(row, vehicle, out(row));
     }
     ents_.set_pose(row, gen::pose::kStanding);
     // addPassenger: "if (passenger instanceof Player && !(getFirstPassenger() instanceof Player)) list.add(0, passenger)"
@@ -255,7 +261,7 @@ u32 Game::controlled_vehicle(u32 row) const {
 // ---------------------------------------------------------------------------- where it sits
 
 // Entity.getPassengerRidingPosition(passenger): the vehicle's place and the point of its class (getPassengerAttachmentPoint).
-// (Nothing here is scaled: LivingEntity.getScale is one, and the size of a young one is in its points.)
+// (LivingEntity.getScale is one here, and the size of a young one is in its points.)
 void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
     const u32 type = ents_.type[vehicle];
     const gr::Row& v = rides_as(type);
@@ -307,7 +313,18 @@ void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
         case gr::kSeatCart:
             if (r.flags & gr::kLowInCarts) break;  // LOWERED_PASSENGER_ATTACHMENT: its floor
             [[fallthrough]];
-        default: phys::passenger_point(young ? v.young : v.grown, place, 1.0f, yaw, seat);
+        default: {
+            // Its points go with its size (EntityDimensions.scale: "attachments.scale(...)"): a salmon's and a pufferfish's, a
+            // goat's that jumps far. What a lid lifts sits on that, and a sniffer that digs has a box of its own
+            // (DIGGING_DIMENSIONS), which says of no point: its top.
+            const float scale = UNLIKELY(sized_by_figure(type))  ? entity::body_scale(type, figure(vehicle))
+                                : UNLIKELY(jumps_small(vehicle)) ? 0.7f
+                                                                 : 1.0f;
+            phys::passenger_point(young ? v.young : v.grown, place, scale, yaw, seat);
+            const entity::Cold* c = type == entity_type::kSniffer ? ents_.cold(vehicle) : nullptr;
+            if (UNLIKELY(type == entity_type::kShulker || (c && c->state == entity::sniffer::kDigging)))
+                seat[1] = static_cast<double>(size_of(vehicle).height);
+        }
     }
     at[0] = ents_.x[vehicle] + seat[0], at[1] = ents_.y[vehicle] + seat[1], at[2] = ents_.z[vehicle] + seat[2];
 }
@@ -679,6 +696,13 @@ void Game::tick_still_mounts() {
 
 // "!runsNormally() && !(entity instanceof Player) && entity.countPlayerPassengers() <= 0": in a game that stands, what a player
 // sits on ticks - and with it whoever else sits there, whom nobody asks.
+bool Game::ticks_frozen(u32 row) {
+    if (LIKELY(!ents_.mounted(row))) return false;
+    aboard_.clear();
+    ents_.riding.indirect(ents_.riding.root(ents_.slot[row]), aboard_);
+    return std::any_of(aboard_.begin(), aboard_.end(), [&](u32 who) { return ents_.by_slot(who) < players_.size(); });
+}
+
 void Game::tick_steered_frozen() {
     if (LIKELY(ents_.riding.none())) return;
     ride_roots_.clear();
@@ -924,12 +948,18 @@ std::array<double, 3> Game::known_movement(u32 row) const {
 }
 
 // KineticWeapon.getMotion, before its "scale(20.0)": Entity.getKnownSpeed - of what is no player and rides, that of what is under
-// them all. What no player moves has its velocity here, which on the ground is not falling (vanilla has where it was a tick ago:
-// Entity.computeSpeed).
+// them all. What no player moves has its velocity here, which on the ground is not falling (vanilla has how far it came in its
+// last tick: Entity.computeSpeed) - but a cart, whose velocity may be many times what its rail lets it go.
 std::array<double, 3> Game::known_speed(u32 row) const {
     if (row >= players_.size() && is_passenger(row)) row = ents_.by_slot(ents_.riding.root(ents_.slot[row]));
     const u32 by = moves_as(row);
     if (by < players_.size()) return {players_[by].known[0], players_[by].known[1], players_[by].known[2]};
+    if (UNLIKELY(entity::is_cart(ents_.type[by]))) {
+        const u32 slot = ents_.slot[by];
+        if (movers_[slot].asleep) return {};  // (nothing has moved it since, and no tick has said so)
+        const Cart& cart = *carts_.find(slot);
+        return {cart.went[0], cart.went[1], cart.went[2]};
+    }
     return {ents_.vx[by], (ents_.flags[by] & flag::kOnGround) ? 0.0 : ents_.vy[by], ents_.vz[by]};
 }
 

@@ -90,6 +90,10 @@ class Tracker {
     // is not loaded yet is not one of those (PlayerChunkSender.isPending): set_pending_chunks and set_cameras are
     // to be as of now.
     void appear(u32 player, base::ByteBuf* const* outs);
+    // ChunkMap.addEntity again, of any other: whoever is to see it is shown it as it is made, where here the level's next tick
+    // does that. Who gets on it before then is to know what that is: what it is told of it alone - its effects - would be of
+    // nobody.
+    void show_now(u32 player, u32 e, base::ByteBuf& out);
     // A player's client took an entity away that it sees, and was wrong to: it is shown it anew.
     void show_again(u32 player, u32 e, base::ByteBuf& out);
 
@@ -125,8 +129,9 @@ class Tracker {
     // attributes what the entity's own client would be - a camera reads the speed and the
     // camera distance of what it is in - where a viewer is told what a client reads of
     // something it merely sees (entity::kShown). And so is who sits on one, whose row stands here
-    // then: its client moves that, as fast and as high as that can.
-    void set_cameras(const u32* per_player) { cameras_ = per_player; }
+    // then: its client moves that, as fast and as high as that can. `looks`: somebody looks through another - else nobody has to
+    // be asked about what carries nobody (watched).
+    void set_cameras(const u32* per_player, bool looks) { cameras_ = per_player, looks_ = looks; }
     // One update_attributes about entity `e`, of these attributes (bit = id), into `to`.
     void write_attributes(u32 e, u64 attributes, base::ByteBuf& to);
 
@@ -243,6 +248,7 @@ class Tracker {
     Store& s_;
     const PendingChunks* pending_ = nullptr;
     const u32* cameras_ = nullptr;
+    bool looks_ = false;
     i32 threshold_;
     u32 range_percent_;
 

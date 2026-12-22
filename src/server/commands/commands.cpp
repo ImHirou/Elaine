@@ -264,6 +264,12 @@ Text Game::display_name(u32 row) const {
     std::string key;
     if (ents_.type[row] == entity_type::kItem) {
         key = world::item_text_key(ents_.item[row].item());
+    } else if (ents_.type[row] == entity_type::kVillager) {
+        // Villager.getTypeName: its trade's ("entity.minecraft.villager.none", of one that has none).
+        const entity::Cold* const c = ents_.cold(row);
+        const std::string_view trade = gen::villager_profession::kNames[c ? c->villager_profession : 0];
+        key = "entity.minecraft.villager.";
+        key += trade.substr(trade.find(':') + 1);
     } else {
         key = "entity.";
         key += type;
@@ -889,6 +895,12 @@ void Game::move_by(u32 row, const Transition& t, bool lands) {
     }
     // BlockAttachedEntity.setPos: what hangs is in the block it is sent to, wherever in it that is.
     if (UNLIKELY(row >= players_.size() && hangs(row))) hung_goes(ents_.slot[row], ents_.x[row], ents_.y[row], ents_.z[row]);
+    if (UNLIKELY(row >= players_.size() && ents_.type[row] == entity_type::kLeashKnot)) {  // (...and a knot in the middle of it)
+        double at[3];
+        leash::knot_place({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}, at);
+        ents_.x[row] = at[0], ents_.y[row] = at[1], ents_.z[row] = at[2];
+    }
+    if (UNLIKELY(entity::is_cart(ents_.type[row]))) carts_.find(ents_.slot[row])->was_somewhere = false;  // reapplyPosition
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + t.yaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + t.pitch, -90.0f, 90.0f);
     // (teleportSetPosition: "setYHeadRot(absoluteDestination.yRot())". Whom a block pushes up is put there by snapTo, which
@@ -1067,6 +1079,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
     }
     if (UNLIKELY(entity::is_horse(type))) horse_made(slot);               // server/mobs/mob_horse.cpp
     if (UNLIKELY(type == entity_type::kZombieVillager)) draw_trade(row);  // (ZombieVillager.defineSynchedData)
+    if (UNLIKELY(type == entity_type::kPufferfish))
+        ents_.make_cold(row);  // (as it is made it is half its type's size: has_own_size)
     return slot;
 }
 
@@ -1672,6 +1686,16 @@ struct Game::Commands {
         look[0] = at.x, look[1] = eyes ? at.y + static_cast<double>(at.eyes) : at.y, look[2] = at.z;
         return true;
     }
+    // Each of them into another dimension, `go(row)`. What sat on one that went before it went with that and is gone from here
+    // when its turn comes: nothing is done to it, and it is counted all the same (Entity.teleport: null of one that is removed).
+    // A player is somebody still, wherever it is, and gets off what it came on to be where it is sent itself - so whichever of
+    // the two is sent first, it stands there on its own feet when both have been: here it goes first.
+    template <class Go>
+    static void each_across(Game& g, const std::vector<u32>& slots, Go&& go) {
+        for (const bool player : {true, false})
+            for (const u32 slot : slots)
+                if (const u32 row = g.ents_.by_slot(slot); row != kNone && (row < g.players_.size()) == player) go(row);
+    }
     static i32 teleport_to_pos(Invocation& in, const std::vector<u32>& slots) {
         Game& g = in.game;
         const cmd::Coordinates& location = in.value("location")->coords;
@@ -1702,7 +1726,7 @@ struct Game::Commands {
             pitch = static_cast<float>(x.relative ? x.value + static_cast<double>(in.source.pitch) : x.value);
             relatives |= (y.relative ? kRelYRot : 0u) | (x.relative ? kRelXRot : 0u);
         }
-        Text first;
+        const Text first = g.display_name(g.ents_.by_slot(slots[0]));
         // "teleportToPos(source, targets, source.getLevel(), ...)": the level is the source's - which under
         // `execute in` is another dimension. The targets are there a loop later
         // (docs/conventions/dimensions.md), and nobody is sent into a dimension that does not tick - said in
@@ -1716,29 +1740,34 @@ struct Game::Commands {
             // an offset; what was written with "~" still keeps the entity's speed along it.
             relatives &= ~(kRelX | kRelY | kRelZ);
         }
-        for (const u32 slot : slots) {
-            const u32 row = g.ents_.by_slot(slot);
-            if (slot == slots[0]) first = g.display_name(row);
-            if (across && row >= g.players_.size()) {
+        const auto turned = [&](u32 row) {
+            if (facing_entity || facing_location) g.look_at(row, look[0], look[1], look[2], facing, anchor && anchor->flag);
+        };
+        if (across)
+            each_across(g, slots, [&](u32 row) {
+                const float turn = rotation ? yaw : g.ents_.yaw[row], tilt = rotation ? pitch : g.ents_.pitch[row];
                 // (What is no player is another entity where it arrives, and the one that was here is gone:
                 // nothing more is done to it - Game::teleport_entity_across.)
-                g.teleport_entity_across(row, to, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
-                                         rotation ? pitch : g.ents_.pitch[row]);
-                continue;
+                if (row >= g.players_.size()) {
+                    g.teleport_entity_across(row, to, at[0], at[1], at[2], relatives, turn, tilt);
+                } else {
+                    g.teleport_across(row, to, at[0], at[1], at[2], relatives, turn, tilt);
+                    turned(row);
+                }
+            });
+        else
+            for (const u32 slot : slots) {
+                const u32 row = g.ents_.by_slot(slot);
+                if (row == kNone) continue;
+                if (!g.perform_teleport(row, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
+                                        rotation ? pitch : g.ents_.pitch[row]))
+                    return in.fail(tr("commands.teleport.invalidPosition"));
+                turned(row);
             }
-            if (across) {
-                g.teleport_across(row, to, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
-                                  rotation ? pitch : g.ents_.pitch[row]);
-            } else if (!g.perform_teleport(row, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
-                                           rotation ? pitch : g.ents_.pitch[row])) {
-                return in.fail(tr("commands.teleport.invalidPosition"));
-            }
-            if (facing_entity || facing_location) g.look_at(row, look[0], look[1], look[2], facing, anchor && anchor->flag);
-        }
         const std::string x = text::java_format_double(at[0]), y = text::java_format_double(at[1]),
                           z = text::java_format_double(at[2]);
         const u32 n = static_cast<u32>(slots.size());
-        return feedback(in, n, tr("commands.teleport.success.location.single").arg(std::move(first)).arg(x).arg(y).arg(z),
+        return feedback(in, n, tr("commands.teleport.success.location.single").arg(first).arg(x).arg(y).arg(z),
                         [&](u32 all) { return tr("commands.teleport.success.location.multiple").arg(all).arg(x).arg(y).arg(z); });
     }
     // "teleportToEntity": to where the destination stands, turned as it is - in the level it is in
@@ -1749,21 +1778,22 @@ struct Game::Commands {
         if (!entity_read(in, "destination", to)) return 0;
         const bool across = to.game != g.dimension_;
         if (across && g.game_stands(to.game)) return in.fail(Text::literal("That dimension does not tick: nobody is sent there"));
-        Text first;
-        for (const u32 slot : slots) {
-            const u32 row = g.ents_.by_slot(slot);
-            if (slot == slots[0]) first = g.display_name(row);
-            if (across && row >= g.players_.size()) {
-                g.teleport_entity_across(row, to.game, to.x, to.y, to.z, 0, to.yaw, to.pitch);
-            } else if (across) {
-                g.teleport_across(row, to.game, to.x, to.y, to.z, 0, to.yaw, to.pitch);
-            } else if (!g.perform_teleport(row, to.x, to.y, to.z, 0, to.yaw, to.pitch)) {
-                return in.fail(tr("commands.teleport.invalidPosition"));
-            }
-        }
+        const Text first = g.display_name(g.ents_.by_slot(slots[0]));
+        if (across)
+            each_across(g, slots, [&](u32 row) {
+                if (row >= g.players_.size())
+                    g.teleport_entity_across(row, to.game, to.x, to.y, to.z, 0, to.yaw, to.pitch);
+                else
+                    g.teleport_across(row, to.game, to.x, to.y, to.z, 0, to.yaw, to.pitch);
+            });
+        else
+            for (const u32 slot : slots)
+                if (const u32 row = g.ents_.by_slot(slot);
+                    row != kNone && !g.perform_teleport(row, to.x, to.y, to.z, 0, to.yaw, to.pitch))
+                    return in.fail(tr("commands.teleport.invalidPosition"));
         const Text where = Text::encoded(to.shown);
         const u32 n = static_cast<u32>(slots.size());
-        return feedback(in, n, tr("commands.teleport.success.entity.single").arg(std::move(first)).arg(where),
+        return feedback(in, n, tr("commands.teleport.success.entity.single").arg(first).arg(where),
                         [&](u32 all) { return tr("commands.teleport.success.entity.multiple").arg(all).arg(where); });
     }
     static i32 teleport_cmd(Invocation& in) {

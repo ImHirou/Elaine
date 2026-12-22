@@ -176,6 +176,9 @@ struct Arrival {
     // that was and where it goes; the player is `seat` behind it, sits on `mount` again - which is `root`, or sits on it - and
     // waits until that is there. One of those who ride it has it with it (`carries`): in its file (PlayerData::vehicle).
     bool rides = false, carries = false;
+    // ...and one that looked through somebody who rode there, a mob or a player: it goes where that one does, `seat` behind what
+    // all of this is said of, and sits on nothing (Entity.teleportSpectators, of the passenger's own transition).
+    bool beside = false;
     Uuid root{}, mount{};
     Seat seat;
     u8 clock = 0;   // the dimension by whose clock the game times in that record are,

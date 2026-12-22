@@ -378,7 +378,7 @@ struct Field {
         bool any = false;
         for (u32 p = 0; p < s.players(); ++p)
             if (const u32 on = s.riding.vehicle(s.slot[p]); on != Riding::kNobody) cameras[p] = s.by_slot(on), any = true;
-        t.set_cameras(any ? cameras.data() : nullptr);
+        t.set_cameras(any ? cameras.data() : nullptr, false);
         t.tick(outs.data());
         t.purses().settle([&](entity::Purses::Debt& d, i64 most) { return t.tell_owed(d, most, outs.data()); });
         t.purses().next_tick();
@@ -534,6 +534,53 @@ TEST(RidingTold, ItsMountsSpeedIsToldToWhoRidesIt) {
     }
     faster(0.2);
     EXPECT_EQ(count(f.tick(b), cbid::kUpdateAttributes), 0u);
+}
+
+// Who joins on what it sat on is on it before the chunk that is in has been sent - and nobody is told anything of an entity it
+// has not been shown (ChunkMap.TrackedEntity: "sendToTrackingPlayersAndSelf"): what changed in between comes with it.
+TEST(RidingTold, NothingIsSaidOfAMountWhoseChunkIsStillToCome) {
+    Field f;
+    constexpr u32 kSide = 11;
+    u64 bits[(kSide * kSide + 63) / 64];
+    std::fill(std::begin(bits), std::end(bits), ~0ull);
+    const entity::PendingChunks pending[1] = {{bits, -5, -5, kSide, kSide * kSide}};
+    f.t.set_pending_chunks(pending);
+    const u32 a = f.player(0.5);
+    const entity::Handle horse = f.add(et::kHorse, 2.5);
+    f.s.board(a, f.row(horse), true);
+    f.t.passengers_changed(f.row(horse));
+    const u32 row = f.row(horse);
+    f.s.attrs.touch(f.s.slot[row], attr::kMovementSpeed);
+    f.s.attrs.set_base(f.s.slot[row], attr::kMovementSpeed, 0.3375);
+    f.s.flags[row] |= entity::flag::kAttrSync;
+    std::vector<Packet> got = f.tick(a);
+    EXPECT_EQ(count(got, cbid::kAddEntity), 0u);
+    EXPECT_EQ(count(got, cbid::kUpdateAttributes), 0u);
+
+    f.t.set_pending_chunks(nullptr);
+    f.s.flags[a] |= entity::flag::kMoved;  // (Game::send_chunks: its view is looked at anew: Tracker::appear)
+    got = f.tick(a);
+    const auto first = [&](u32 id) {
+        return std::find_if(got.begin(), got.end(), [&](const Packet& p) { return p.id == id; }) - got.begin();
+    };
+    EXPECT_EQ(count(got, cbid::kAddEntity), 1u);
+    EXPECT_EQ(count(got, cbid::kUpdateAttributes), 1u);
+    EXPECT_LT(first(cbid::kAddEntity), first(cbid::kUpdateAttributes));
+}
+
+// ChunkMap.addEntity shows somebody new to whoever is to see it there and then. Here the level's next tick does - but to who gets
+// on it before that, whose client is told of it what nobody else's is.
+TEST(RidingTold, WhoGetsOnWhatIsNewIsShownItFirst) {
+    Field f;
+    const u32 a = f.player(0.5), b = f.player(1.5);
+    f.tick(a);
+    const entity::Handle pig = f.add(et::kPig, 2.5);
+    f.t.show_now(a, f.row(pig), *f.outs[a]);
+    f.t.show_now(a, f.row(pig), *f.outs[a]);
+    EXPECT_TRUE(f.t.sees(a, f.row(pig)));
+    EXPECT_FALSE(f.t.sees(b, f.row(pig)));
+    EXPECT_EQ(count(f.tick(a), cbid::kAddEntity), 1u) << "once, and not again with the tick";
+    EXPECT_TRUE(f.t.sees(b, f.row(pig)));
 }
 
 // ---------------------------------------------------------------------------- the packets

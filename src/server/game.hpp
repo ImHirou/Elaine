@@ -838,6 +838,8 @@ class Game {
     // What rides nothing, with everybody who sits on it and on those: kept, sent and taken out of the world as one.
     void group_of(u32 slot, std::vector<u32>& out) const;  // ...it, then they, each behind what it sits on; no players
     void write_group(u32 slot, base::ByteBuf& out);
+    std::vector<u32> seats_in(const std::vector<u32>& all) const;  // ...of each, whom of them it sits on: by its place among them
+    void write_group(const std::vector<u32>& all, const std::vector<u32>& on, base::ByteBuf& out);
     bool read_group(proto::Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead = 0);
     void take_group(u32 slot);
     u32 only_player_on(u32 slot);
@@ -1875,7 +1877,6 @@ class Game {
     // And its push and move, of what would send it anywhere: it is down.
     bool attached(u32 row) const { return hangs(row) || ents_.type[row] == proto::gen::entity_type::kLeashKnot; }
     void knock_off(u32 row) { return hangs(row) ? push_hung(row) : take_knot(row, true, kNone); }
-    void known_movement(u32 row, const double own[3], double out[3]) const;  // Entity.getKnownMovement
     void holders_of(u32 slot, std::vector<entity::Handle>& out);
     void write_leash_tag(u32 row, nbt::Writer& w) const;
     void holder_leaves(u32 pi, bool lives);
@@ -2236,6 +2237,7 @@ class Game {
     void ride_tick(u32 vehicle, u32 row);
     void tick_still_mounts();    // ...of who carries somebody and has no tick here (kMoverNone): behind the pass
     void tick_steered_frozen();  // ...of what carries a player, in a game that stands (TickRateManager.isEntityFrozen)
+    bool ticks_frozen(u32 row);  // ...is this one of those
     void tick_by_kind(u32 slot, u32 row, u8 kind);      // Entity.tick, by whose tick moves it
     void tick_out_of_turn(u32 slot, u32 row, u8 kind);  // ...of one that has it apart from its place in the pass
     u32 in_turn_ = kNone;                               // ...by slot, for as long as that takes (tick_count)
@@ -3853,7 +3855,7 @@ class Game {
     void drop_portal(u32 i);
     i32 portal_transition_time(u32 row, PortalKind kind) const;
     bool handle_portal(u32 i);
-    void handle_portals(bool players);
+    void handle_portals(bool players, bool stands = false);
     bool by_portal(u32 slot, bool inside);
     void go_through_portal(u32 row, const InPortal& st);
     void go_through_gateway(u32 row, const InPortal& st);
@@ -3897,7 +3899,7 @@ class Game {
     proto::BlockPos tallest_block(proto::BlockPos around, i32 dist, bool allow_bedrock) const;
     // What is no player crosses to another dimension (server/portals.cpp).
     bool cross_entity(u32 row, u32 dimension, const Arrival& arrival);
-    bool cross_with_players(u32 row, u32 dimension, const Arrival& arrival);
+    u32 riders_cross(u32 slot, u32 dimension, const Arrival& arrival);
     void arrive_mounted();
     bool mount_is_coming(const Traveller& t);
     void sit_again(u32 pi, const Departure& d);

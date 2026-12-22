@@ -38,7 +38,12 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
 - A player that gets on is put in front, unless a player sits there already. The first passenger steers.
 - `Entity.boardingCooldown` is a short list (`boarding_`), not a field of everybody.
 - **Out of a tag** (`Passengers`: `/summon`, a spawner) everybody is made by `summon_with_riders`, all of them or none; a list and not a
-  call in a call, a thousand at the most. A spawn egg's tag and a hive's bee say nothing of riders in vanilla either.
+  call in a call, a thousand at the most. But not whoever is named for what carries nobody (`kCarriesNobody`: a marker, a bolt, a lead's
+  knot), nor the second with one UUID: vanilla adds them to no level. A spawn egg's tag and a hive's bee say nothing of riders in vanilla either.
+- Who gets on a horse of any kind is turned as its head was when its last tick began (`horse_boarded`): not at all, on one that has had none -
+  it was made just now, or came out of its chunk with its rider.
+- **A loop over several** that takes one of them away - to another dimension, out of the world - may have taken who sat on it as well: it
+  asks for each by its slot as its turn comes, and passes over who is gone (`/tp`: `each_across`; vanilla counts them all the same).
 
 ## The tick
 
@@ -53,7 +58,8 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
    `tick_out_of_turn` puts it on. A rider whose tick does not come (its chunk or its vehicle's does not tick) waits in all it counts
    (`rider_waits`). Whatever ticks an entity from anywhere but the pass goes through `tick_out_of_turn`.
 6. What nothing moves here (`kMoverNone`) has no place in the pass: who sits on it is ticked behind all the others (`still_mounts_`).
-7. In a game that stands (`/tick freeze`) what a player sits on ticks all the same, with everybody on it (`tick_steered_frozen`).
+7. In a game that stands (`/tick freeze`) what a player sits on ticks all the same, with everybody on it (`tick_steered_frozen`) - and a
+   portal that it is in counts and takes it (`handle_portals`, which asks `ticks_frozen`).
 
 Not as vanilla has it: who gets off because it is under water does so behind its tick, not in the middle of it (`leave_underwater`).
 
@@ -133,7 +139,9 @@ what it sits on. A passenger has no movement of its own: it is told how it is tu
 is `entity_position_sync`. A vehicle is shown as far as the farthest of all who sit on it (`Tracker::passengers_changed`). The rider's own
 client is sent `set_passengers` by `start_riding` and `stop_riding`, and is told of its mount what a mount's own client would be: its
 effects (`tell_effects`, `effect_to_riders`) and all of its attributes, of which whoever merely sees it is told few (`Tracker::set_cameras`,
-`tell_own_attributes`; vanilla tells everybody).
+`tell_own_attributes`; vanilla tells everybody). Like anybody it is told nothing of what it is not shown yet: who joins on a horse, or comes
+from another dimension on it, sits there before the chunk under it has been sent, and has all of that with the horse itself. And what is
+made and ridden in one tick is shown to who gets on it there and then (`Tracker::show_now`), as vanilla shows it to everybody.
 
 ## Whom it touches
 
@@ -147,14 +155,16 @@ An armor stand pushes a cart, once a tick, from the cart's side (`stands_push`):
 
 **How somebody moves** - what a shot is given of who shoots it, how hard a spear comes on, what a berry bush and a relative `/tp` ask - is
 `known_movement(row)` and `known_speed(row)`, never `Player::known` or a row's velocity by itself: a player that does not steer moves as
-what it sits on does, and what a player steers as that player's client says. A held spear that comes on fast enough gets whoever it
+what it sits on does, and what a player steers as that player's client says. How fast a cart goes is how far it came in its last tick
+(`Cart::went`: `computeSpeed`), for its rail may leave it five times that as velocity; anybody else's is the velocity here
+(`architecture.md`, "What differs"). A held spear that comes on fast enough gets whoever it
 touches off (`stab_attack`'s `dismounts`), and touches nobody who sits with its holder. Who rides lands no critical hit and does not lunge.
 
 ## What a vehicle has to answer
 
 | Question | A table | A hook |
 |---|---|---|
-| Where who sits on it sits | `seat`, the points | `horse_stand_anim`; `boat_turns_rider` behind it |
+| Where who sits on it sits | `seat`, the points - which go with its size, where a pose or a state gives it another one (`Game::seat_of`: a pufferfish, a lid) | `horse_stand_anim`; `boat_turns_rider` behind it |
 | How many, and when none | `room`, `eyes` | `boat_eyes_in_water`, `mount_eyes_in_lava` |
 | Who steers | `driver` | - |
 | Where one gets off | `exit` | `cart_direction` |
@@ -190,8 +200,10 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
 - **What is moved at once** (`Game::teleport`: `/tp`, a gateway, a pearl) gets off what it sits on, and takes with it who sits on it,
   each as far from it as it was (`teleport_riders`); whoever steers it is told where to as its own client would be (`tell_riders`). A
   place that is no `TeleportTransition` - where one sits, where one gets off, what a block that grew pushes up - passes `rides_on`.
-- To another dimension a vehicle and its riders go together, and arrive together, a loop later (`dimensions.md`, "What crosses").
-  Who rides uses no portal: the vehicle does.
+- To another dimension a vehicle and its riders go together, and arrive together, a loop later (`dimensions.md`, "What crosses"):
+  `cross_entity` notes who sits on whom (`seats_in`), `riders_cross` has everybody get off, as vanilla does, and only then is the record
+  written: each goes from where it was put, as far from where the vehicle goes as that is from the vehicle, and is made there (`read_group`
+  with a place), to sit on it with its next tick - and so goes whoever looks through it (`Arrival::beside`). Who rides uses no portal: the vehicle does.
 - Who lies down to sleep, becomes a spectator, eats a chorus fruit, or is a shulker that goes elsewhere gets off first.
 
 ## Tests and probes
@@ -200,7 +212,9 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
   the tracker tells, the packets. `tests/unit/wire_test.cpp` has the widest of each.
 - `tests/integration/run.py`, "who sits on whom": what holds of any mount, with pigs, sheep and hens. A mob with `NoAI` has no weight, hangs
   where it is put, and is as good a mount as any; in a game that stands (`wet_start`) only what a player sits on ticks. `_gets_off` is the
-  sneak key and the place that puts one at; `crossed(..., rides=True)` takes the place it gets off to in the level that is left.
+  sneak key and the place that puts one at; `crossed(..., rides=True)` takes the place it gets off to in the level that is left; `_sees` is
+  `settle` for who looks on. Who crosses by a portal is on its way until the other side is made: `who_has_the_mount_with_them_leaves_on_the_way`
+  has players leave in between.
 - `tools/vanilla/ride_probe.py`: a hen on every kind that stays, every kind on a pig, to the bit; where one gets off, some 140 times; stacks, a
   player, falls, the nether, `move_vehicle`. `command_probe.py -k ride`: what `/ride` answers. A vehicle's own ways are in a probe of its own.
 

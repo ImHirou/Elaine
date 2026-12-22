@@ -4,8 +4,8 @@
 //
 //   Entity.teleportCrossDimension                              ->  cross_entity(), mail_crossers() where it leaves;
 //                                                                  take_crossers(), place_crossers() where it arrives;
-//                                                                  with a player on it: cross_with_players(), and it goes
-//                                                                  as that player does (server/travel.cpp)
+//                                                                  who sits on it: riders_cross(), and with a player there
+//                                                                  it goes as that player does (server/travel.cpp)
 //   TeleportCommand.performTeleport, of what is no player      ->  teleport_entity_across()
 //   what a TeleportTransition needs of the level it leads to   ->  find_place()
 //   Entity.setAsInsidePortal, handlePortal, PortalProcessor    ->  set_inside_portal(), ...
@@ -75,78 +75,81 @@ static_assert(rebased(INT64_MAX, 1, 0) == INT64_MAX && rebased(INT64_MIN, -1, 1)
 // no such game, or that game does not tick ("A game does not send a traveller to a game that stands").
 bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     if (row < players_.size() || dimension == dimension_ || dimension >= kDimensionCount || game_stands(dimension)) return false;
+    const u32 slot = ents_.slot[row];
     if (UNLIKELY(ents_.mounted(row))) {
-        const u32 slot = ents_.slot[row];
         stop_riding(row);  // "if (!transition.asPassenger()) stopRiding()"
         if ((row = ents_.by_slot(slot)) == kNone) return false;
-        if (cross_with_players(row, dimension, arrival)) return true;
     }
-    const u32 to = owner_of(dimension), slot = ents_.slot[row];
-    if (!crossing_[to]) {
-        crossing_[to] = std::make_unique<Crossers>();
-        crossing_[to]->version = record::kEntitiesVersion;
-        crossing_[to]->to = to;
-    }
-    Crossers::One& one = crossing_[to]->list.emplace_back();
-    one.arrival = arrival;
-    one.arrival.from = static_cast<u8>(dimension_);
-    if (arrival.kind != Arrival::kExact) describe_arrival(row, one.arrival);
-    take_spectators(ents_.handle(row), dimension, one.arrival);  // Entity.teleportSpectators
+    Arrival a = arrival;
+    a.from = static_cast<u8>(dimension_);
+    if (a.kind != Arrival::kExact) describe_arrival(row, a);
+    // What goes is it, and whoever sits on it and is no player: one record of them all, of who sits on whom now, and of each as
+    // it is when everybody has got off ("newEntity.restoreFrom(this)" stands behind ejectPassengers).
+    std::vector<u32> all;
+    group_of(slot, all);
+    const std::vector<u32> on = seats_in(all);
+    std::vector<entity::Handle> holders;
+    if (UNLIKELY(!ents_.leads.none())) holders_of(slot, holders);
+    const u32 player = UNLIKELY(is_vehicle(row)) ? riders_cross(slot, dimension, a) : kNone;
     cross_scratch_.clear();
-    write_group(slot, cross_scratch_);
-    one.record.assign(cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
-    one.time = time_;
+    write_group(all, on, cross_scratch_);
+    take_spectators(ents_.handle(ents_.by_slot(slot)), dimension, a);  // Entity.teleportSpectators
+    if (UNLIKELY(player != kNone)) {
+        Departure& d = *departure_of(ents_.by_slot(player));
+        d.vehicle.resize(17);
+        put_uuid(put_u8(d.vehicle.data(), record::kEntitiesVersion), d.arrival.mount);
+        d.vehicle.insert(d.vehicle.end(), cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
+    } else {
+        const u32 to = owner_of(dimension);
+        if (!crossing_[to]) {
+            crossing_[to] = std::make_unique<Crossers>();
+            crossing_[to]->version = record::kEntitiesVersion;
+            crossing_[to]->to = to;
+        }
+        Crossers::One& one = crossing_[to]->list.emplace_back();
+        one.arrival = a;
+        one.record.assign(cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
+        one.time = time_;
+    }
     // removeAfterChangingDimensions: "setRemoved(...); leashable.removeLeash()" - nobody sees it any more who could be told, no
     // lead is left behind, and what it was tied to hears of it. (The one that arrives has the lead in its tag, and looks there
     // for who holds it.)
-    std::vector<entity::Handle> holders;
-    if (UNLIKELY(!ents_.leads.none())) holders_of(slot, holders);
-    take_group(slot);
+    for (usize i = all.size(); i-- > 0;) remove_entity(all[i], true);
     for (const entity::Handle holder : holders) led_no_more(holder);
     return true;
 }
 
-// ...of one that a player rides, or several: a player goes as a player does, by its connection's own way, and what it rides is
-// not to be there without it, nor lost on the way. So the first of them has that with it, with everybody else who rides it and is
-// no player - as its file has what it rides (PlayerData::vehicle): whatever becomes of the one becomes of the other -, and each
-// of them is sent to where that goes (Arrival::rides). False: nobody who rides it is a player.
-bool Game::cross_with_players(u32 row, u32 dimension, const Arrival& arrival) {
-    const u32 slot = ents_.slot[row];
-    std::vector<u32> all;
-    ents_.riding.indirect(slot, all);
-    std::erase_if(all, [&](u32 who) { return ents_.by_slot(who) >= players_.size(); });
-    if (LIKELY(all.empty())) return false;
-    Arrival a = arrival;
-    if (a.kind != Arrival::kExact) describe_arrival(row, a);
-    a.from = a.clock = static_cast<u8>(dimension_), a.wrote = time_;
-    a.rides = true, a.root = ents_.uuid[row];
-    cross_scratch_.clear();
-    write_group(slot, cross_scratch_);  // (as they sit)
+// ...and whoever sits on it, before that: "ejectPassengers()", then "passenger.teleport(calculatePassengerTransition(transition,
+// passenger))" of each, who has got off by then: it goes as far from where its vehicle does as it was put from that - and so do,
+// before it, those who sit on it. Of a mob, which is in its vehicle's record, all that is left to do is to take along who looks
+// through it. A player goes as a player does, by its connection's own way, and what it rides is not to be there without it, nor
+// lost on the way. So the first of them has that with it, with everybody else who rides it and is no player - as its file has
+// what it rides (PlayerData::vehicle): whatever becomes of the one becomes of the other -, and each of them is sent to where
+// that goes (Arrival::rides). Who has it, by its slot; kNone: no player goes with it.
+u32 Game::riders_cross(u32 slot, u32 dimension, const Arrival& arrival) {
+    std::vector<u32> riders;
+    ents_.riding.indirect(slot, riders);  // (each of them before those on it)
     std::vector<Uuid> mounts;
-    for (const u32 who : all) mounts.push_back(ents_.uuid[vehicle_of(ents_.by_slot(who))]);
-    // "ejectPassengers()": they get off, and are told so in the level they leave.
-    for (usize i = all.size(); i-- > 0;) stop_riding(ents_.by_slot(all[i]));
-    row = ents_.by_slot(slot);
-    a.carries = true;
-    for (usize i = 0; i < all.size(); ++i) {
-        const u32 pi = ents_.by_slot(all[i]);
+    for (const u32 who : riders) mounts.push_back(ents_.uuid[vehicle_of(ents_.by_slot(who))]);
+    Arrival a = arrival;
+    a.clock = static_cast<u8>(dimension_), a.wrote = time_;
+    a.root = ents_.uuid[ents_.by_slot(slot)];
+    u32 player = kNone;
+    eject_passengers(ents_.by_slot(slot));
+    for (usize i = 0; i < riders.size(); ++i) {
+        eject_passengers(ents_.by_slot(riders[i]));
+        const u32 row = ents_.by_slot(riders[i]);
+        a.seat = carried(row, ents_.by_slot(slot));
+        if (row >= players_.size()) {
+            a.rides = a.carries = false, a.beside = true;
+            take_spectators(ents_.handle(row), dimension, a);
+            continue;
+        }
+        a.rides = true, a.carries = player == kNone, a.beside = false;
         a.mount = mounts[i];
-        a.seat = carried(pi, row);
-        if (!mark_leaving(pi, dimension, a) || !a.carries) continue;
-        a.carries = false;
-        std::vector<u8>& has = departure_of(pi)->vehicle;
-        has.resize(17);
-        put_uuid(put_u8(has.data(), record::kEntitiesVersion), a.mount);
-        has.insert(has.end(), cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
+        if (mark_leaving(row, dimension, a) && player == kNone) player = riders[i];
     }
-    if (a.carries) return false;  // (none of them goes)
-    a.rides = false;
-    take_spectators(ents_.handle(row), dimension, a);
-    std::vector<entity::Handle> holders;  // (as cross_entity has it: whoever leads one of them leads nobody any more)
-    if (UNLIKELY(!ents_.leads.none())) holders_of(slot, holders);
-    take_group(slot);
-    for (const entity::Handle holder : holders) led_no_more(holder);
-    return true;
+    return player;
 }
 
 // Entity.calculatePassengerTransition, and what PositionMoveRotation.calculateAbsolute makes of that: where somebody will be who
@@ -662,7 +665,7 @@ bool Game::handle_portal(u32 i) {
 // ...of everything that has a cooldown or a process: a player's with its own tick (`players`), the others' with the
 // entities', at the head of the pass (Entity.baseTick begins with it) - but for what flies and what falls, which have it in
 // the middle of their tick (by_portal), and an end crystal, which has it behind what the blocks do to it.
-void Game::handle_portals(bool players) {
+void Game::handle_portals(bool players, bool stands) {
     for (u32 i = 0; i < in_portal_.size();) {
         const entity::Handle who = in_portal_[i].who;
         const u32 slot = static_cast<u32>(who) & entity::kMaxEntities;
@@ -679,10 +682,11 @@ void Game::handle_portals(bool players) {
         // portal moves within this one is there already, in vanilla: nothing of this counts until it is here too.)
         // Nor does anything of what is no player count where its chunk does not tick: it has no tick there (passed_by).
         const u8 kind = slot < movers_.size() ? movers_[slot].kind : u8{gen::physics::kMoverNone};
-        const bool waits =
-            in_portal_[i].waits || (players ? (dirty_[row] & kLeaving) != 0
-                                            : kind == gen::physics::kMoverShot || kind == gen::physics::kMoverFallingBlock ||
-                                                  kind == kMoverCrystal || !ticks_where_it_is(row));
+        // (`stands`: the game does, and only what a player sits on ticks: ticks_frozen.)
+        const bool waits = in_portal_[i].waits ||
+                           (players ? (dirty_[row] & kLeaving) != 0
+                                    : kind == gen::physics::kMoverShot || kind == gen::physics::kMoverFallingBlock ||
+                                          kind == kMoverCrystal || (stands && !ticks_frozen(row)) || !ticks_where_it_is(row));
         if (!waits) handle_portal(i);
         // (Wherever it is now - here, on its way, or in the list no more - that is walked on by who it holds.)
         if (i < in_portal_.size() && in_portal_[i].who == who) ++i;
@@ -705,10 +709,11 @@ bool Game::by_portal(u32 slot, bool inside) {
     return row == kNone || waits_for_exit(row);
 }
 
-// Entity.canTeleport: out of the end and into the overworld nothing goes that a player sits on who has not seen the credits: that
-// player gets off, and goes through alone. And ThrownEnderpearl's: a pearl goes there only if the player who threw it has seen
-// the credits ("this.getOwner() instanceof ServerPlayer player": "super.canTeleport(from, to) && player.seenCredits") - it
-// would fetch them home without. One that may not stays, and lands on this side: in the portal, and there they are shown.
+// Entity.canTeleport: out of the end and into the overworld nothing goes that a player sits on who has not seen the credits: it
+// stays where it is with whoever is on it, until that player gets off and goes through alone. And ThrownEnderpearl's: a pearl
+// goes there only if the player who threw it has seen the credits ("this.getOwner() instanceof ServerPlayer player":
+// "super.canTeleport(from, to) && player.seenCredits") - it would fetch them home without. One that may not stays, and lands on
+// this side: in the portal, and there they are shown.
 // ("getOwner()" finds a player in whichever dimension it is; one that is in no level - its death is over, or it reads the
 // credits - is nobody, and then nobody is asked.)
 bool Game::can_teleport(u32 row, u32 to) {
