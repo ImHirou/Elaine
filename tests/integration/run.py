@@ -42279,6 +42279,11 @@ def a_creaking_feels_no_blow_while_its_heart_stands(srv: Server):
     run_command(a, "summon zombie 12.5 -60 8.5 {NoAI:1b}")
     del a.particle_trails[:], a.sounds[:], a.entity_sounds[:]
     step_game(a, 100)       # (she hit it, and is forgotten after a hundred ticks)
+    # But not for fire, whoever deals it: that is nothing to one with a heart (Creaking.fireImmune, which is asked first).
+    assert run_command(a, "damage @e[tag=c,limit=1] 5 minecraft:in_fire by @e[type=zombie,limit=1]")["said"] == \
+        [failure(tr("commands.damage.invulnerable"))]
+    settle(a)
+    assert ("entity_event", e.id, 66) not in a.entity_log[mark:] and not hurt_sound(), a.entity_log[mark:]
     assert run_command(a, "damage @e[tag=c,limit=1] 5 minecraft:mob_attack by @e[type=zombie,limit=1]")["said"][0]["translate"] == \
         "commands.damage.success"
     settle(a)
@@ -42286,6 +42291,113 @@ def a_creaking_feels_no_blow_while_its_heart_stands(srv: Server):
     run_command(a, "damage @e[tag=c,limit=1] 5 minecraft:out_of_world")
     assert e.data[D_HEALTH][1] == 0.0, e.data
     assert _until(a, lambda: e.id not in a.entities, 21) is not None
+
+
+@test()
+def a_creaking_that_is_looked_at_is_not_thrown(srv: Server):
+    """Creaking.push and Creaking.knockback: "if (canMove())". An explosion five blocks off and a zombie's hit take health of one that is
+    looked at, and leave it where it is; as she looks away the same two throw it. (It has no heart - with one a hit is no hit -,
+    but two hundred points; and no speed, so that nothing else moves it.)"""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    run_command(a, "fill 17 -61 2 29 -61 14 obsidian")      # (which the explosions leave as it is)
+    e = _mob(a, "kCreaking", f'summon creaking {x + 10} {y} {z} {{OnGround:1b,Tags:["c"],Health:200f,'
+                             f'attributes:[{{id:"minecraft:max_health",base:200d}},{NO_SPEED_ATTRIBUTE}]}}')
+    health = lambda: tag_numbers(_entity_tag(a, "@e[tag=c,limit=1]", "Health"))[0]      # noqa: E731
+
+    def blast() -> None:
+        run_command(a, f"summon tnt {x + 15} {y} {z} {{fuse:1}}")
+        had = health()
+        step_game(a, 5)
+        assert health() < had and not of_type(a, "kTnt"), (health(), had)
+
+    def hit() -> None:
+        line = "damage @e[tag=c,limit=1] 1 minecraft:mob_attack by @e[type=zombie,limit=1]"
+        assert run_command(a, line)["said"][0]["translate"] == "commands.damage.success"
+        step_game(a, 5)
+    change_mode(a, "gamemode survival")
+    look(a, -90.0, 0.0)
+    settle(a)
+    step_game(a, 3)
+    assert _shows(e) == (False, True, False), e.data
+    stood = e.pos
+    blast()
+    assert e.pos == stood and _shows(e)[0] is False, (e.pos, stood)
+    run_command(a, f"summon zombie {x + 13} {y} {z} {{NoAI:1b}}")
+    step_game(a, 20)        # (what hurt it last is over)
+    hit()
+    assert e.pos == stood and _shows(e)[0] is False, (e.pos, stood)
+    # She looks away: it may move, and does not by itself.
+    look(a, 90.0, 0.0)
+    settle(a)
+    step_game(a, 20)
+    assert e.pos == stood and _shows(e) == (True, True, False), (e.pos, stood, e.data)
+    hit()
+    assert e.pos[0] < stood[0] - 0.1, (e.pos, stood)
+    run_command(a, "kill @e[type=zombie]")
+    step_game(a, 20)
+    there = e.pos
+    blast()
+    assert e.pos[0] < there[0] - 0.1, (e.pos, there)
+
+
+@test()
+def a_creaking_with_a_heart_goes_through_no_portal(srv: Server):
+    """Creaking.canUsePortal: "!isHeartBound() && super.canUsePortal(...)". Of two that stand in a portal to the end, the one without a
+    heart is gone from here, and the one a heart holds stays."""
+    a = brain_start(srv)
+    for z in (5, 10):
+        setblock(a, (14, -60, z), "end_portal")
+    e = bound_creaking(a, 14.5, 10.5, more=NO_SPEED)
+    free = _mob(a, "kCreaking", f"summon creaking 14.5 -60 5.5 {{OnGround:1b,{NO_SPEED}}}")
+    mark = len(a.entity_log)
+    run_command(a, "tick unfreeze")
+    pass_ticks((a,), lambda _: free.id not in a.entities)       # (the end is made meanwhile: it is waited for)
+    assert ("entity_event", free.id, 3) not in a.entity_log[mark:], "it went, and did not die"
+    settle(a, ticks=40)
+    assert e.id in a.entities and heart_tag(a) == A_BODY, a.entities
+
+
+@test()
+def a_creaking_that_somebody_stands_in_falls_to_pieces(srv: Server):
+    """Creaking.playerIsStuckInYou: its heart, which looks every 22 to 26 ticks, finds the eyes of a player inside of it for the fifth
+    time running, and lets it go. (A shaft one block wide holds the two together.)"""
+    a = brain_start(srv)
+    e = bound_creaking(a, 10.5, 8.5, more=NO_SPEED)
+    for x, z in ((9, 8), (11, 8), (10, 7), (10, 9)):
+        run_command(a, f"fill {x} -60 {z} {x} -58 {z} stone")
+    step_game(a, 30)
+    assert e.id in a.entities and heart_tag(a) == A_BODY, a.entities
+    run_command(a, "tp @s 10.5 -60 8.5 0 0")
+    settle(a)
+    step_game(a, 80)        # (four times, at the most)
+    assert e.id in a.entities and heart_tag(a) == A_BODY, a.entities
+    assert _until(a, lambda: e.id not in a.entities, 60) is not None
+
+
+@test()
+def a_block_keeps_what_its_stack_has(srv: Server):
+    """BlockEntity.applyComponents: what a stack has that its block entity takes nothing of for itself is kept there as it is
+    ("components = newPatch.split().added()") - here a name, of the kinds that take nothing at all. The rest of what each saves is
+    what it is of one that a command puts there."""
+    a = wet_start(srv)
+    at = (10, -60, 8)
+
+    def tag() -> str:
+        return shown(run_command(a, "data get block %d %d %d" % at)["said"][0]["with"][-1])
+    for seq, what in enumerate(("creaking_heart", "comparator", "daylight_detector", "conduit", "vault", "spawner", "sculk_catalyst",
+                                "potent_sulfur", "jigsaw", "bell", "suspicious_sand"), 1):
+        setblock(a, at, what)
+        plain = tag()
+        assert plain.count("components: {}") == 1, (what, plain)
+        setblock(a, at, "air")
+        run_command(a, "clear @s")
+        run_command(a, f'give @s {what}[custom_name="Bob"]')
+        hold(a, 0)
+        click(a, (at[0], at[1] - 1, at[2]), 1, seq=seq)
+        assert at in collect(a), what
+        assert tag() == plain.replace("components: {}", 'components: {"minecraft:custom_name": "Bob"}'), (what, tag(), plain)
+        setblock(a, at, "air")
 
 
 @test()

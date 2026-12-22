@@ -15,9 +15,7 @@
 // Whether it may move, is after somebody, falls to pieces and has a home are four bits of Cold::state (entity::creaking).
 //
 // What is NOT here:
-//   * attackAnimationRemainingTicks, its eyes that glow and flicker, its animations: a client's, which is told by the entity
-//   events 4
-//     and 66;
+//   * attackAnimationRemainingTicks, its eyes that glow and flicker, its animations: a client's (entity events 4 and 66);
 //   * isAlliedTo: nobody is of a team;
 //   * the game events (ENTITY_ACTION as it stops, goes on, is hit): nothing listens.
 #include <algorithm>
@@ -102,16 +100,16 @@ bool Game::creaking_can_move(MobTick& t) {
             if (const ItemStack& head = equipment(pi, item::equip::kHead);
                 UNLIKELY(!head.empty()) && one_of(mobs::kGazeDisguise, head.item()))
                 continue;
-        // "{getEyeY(), getY() + 0.5 * getScale(), (getEyeY() + getY()) / 2.0}" (its scale is 1: nothing changes it)
+        // One that is after nobody is held by nobody further off, look as they may: how far is asked first here, for a look is
+        // three heights and a line of sight to each.
         const double y = t.self.y, eyes = t.self.eye_y();
+        const double dx = ents_.x[pi] - t.self.x, dy = ents_.y[pi] - y, dz = ents_.z[pi] - t.self.z;
+        if (!active && dx * dx + dy * dy + dz * dz >= kActivationRangeSqr) continue;
+        // "{getEyeY(), getY() + 0.5 * getScale(), (getEyeY() + getY()) / 2.0}" (its scale is 1: nothing changes it)
         const double heights[] = {eyes, y + 0.5, (eyes + y) / 2.0};
         if (!looking_at(t.row, pi, 0.5, false, world::ClipBlock::kVisual, heights)) continue;
-        if (active) return false;
-        const double dx = ents_.x[pi] - t.self.x, dy = ents_.y[pi] - y, dz = ents_.z[pi] - t.self.z;
-        if (dx * dx + dy * dy + dz * dz < kActivationRangeSqr) {
-            creaking_activates(t, pi);
-            return false;
-        }
+        if (!active) creaking_activates(t, pi);
+        return false;
     }
     if (active && !potential) creaking_deactivates(t);
     return true;

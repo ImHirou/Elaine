@@ -743,7 +743,7 @@ BRAINS = {
                   stops="not CreakingAi.isAttackTargetStillReachable"),
             ]},
         ],
-        # (While it may not move it is idle, whatever it remembers: Game::creaking_activity.)
+        # (While it may not move it is idle, whatever it remembers: Game::creaking_step.)
         "update": ["fight", "idle"],
         "update_first": ["if (creaking.canMove()) goto L17;", "creaking.getBrain().useDefaultActivity();", "goto L33;"],
     },
