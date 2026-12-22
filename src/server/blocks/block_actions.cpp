@@ -397,7 +397,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         if (p.spectator() || on_cooldown(p, held)) return;
         const u32 before = held.count();
         const u32 item_before = held.item();
-        use_empty_map(pi, u.hand);
+        if (use_empty_map(pi, u.hand) == Used::kFail) return;
         // ServerPlayerGameMode.useItem: another stack in the hand, or one less of it - the whole menu is told anew.
         const ItemStack& now = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
         if (now.count() != before || now.item() != item_before)

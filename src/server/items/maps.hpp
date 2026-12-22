@@ -13,32 +13,97 @@
 // the packets are the game's (server/items/maps.cpp).
 #pragma once
 
+#include <algorithm>
+#include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "base/types.hpp"
-#include "item/components.hpp"
 #include "world/dimension.hpp"
 
 namespace server {
 
+// The 128 x 128 colours of a map (MapItemSavedData.colors). One that nothing was drawn on yet has none, and takes no room
+// for them: it reads as nought everywhere.
+class MapColors {
+  public:
+    static constexpr usize kCount = 128 * 128;
+
+    MapColors() = default;
+    MapColors(const MapColors& o) { *this = o; }
+    MapColors& operator=(const MapColors& o) {
+        if (this == &o) return *this;
+        if (o.none())
+            at_.reset();
+        else
+            std::copy_n(o.at_.get(), kCount, all());
+        return *this;
+    }
+    bool none() const { return !at_; }
+    u8 operator[](usize i) const { return at_ ? at_[i] : u8{0}; }
+    void set(usize i, u8 color) { all()[i] = color; }
+    // All of them, to be written: from here on it has some.
+    u8* all() {
+        if (UNLIKELY(!at_)) at_ = std::make_unique<u8[]>(kCount);
+        return at_.get();
+    }
+    // `n` of them from `first` on.
+    void copy(usize first, usize n, u8* out) const {
+        if (at_)
+            std::copy_n(at_.get() + first, n, out);
+        else
+            std::fill_n(out, n, u8{0});
+    }
+
+  private:
+    std::unique_ptr<u8[]> at_;
+};
+
 struct MapData {
     static constexpr i32 kSide = 128;
+    // So many marks a map takes of the stacks that name it, of all of them together (Decoration::brought). Vanilla has a
+    // limit for what is put on a map by hand (TRACKED_DECORATION_LIMIT, 256: banners and frames, of which there are none
+    // here) and none for a stack's MAP_DECORATIONS, which stay on the map until the server stops and are told to
+    // everybody who carries it: a client that writes its own stacks could bring any number. A treasure map brings one.
+    // The longest command a client can type (32500 characters, into a command block) names 930 - 35 characters is the
+    // shortest a mark can be written - and all of them are shown. This many take as much memory as the map's colours.
+    static constexpr u32 kMostBrought = 1024;
 
-    // MapDecoration, by the name the map keeps it under: a player's, or the stack's own ("+").
-    struct Decoration {
-        std::string key;
-        u8 type;  // map_decoration_type
-        i8 x, y;  // from the middle, in half points
-        i8 rot;   // sixteenths of a turn
-        bool same(const Decoration& o) const { return type == o.type && x == o.x && y == o.y && rot == o.rot; }
+    // MapDecoration, as a client is told of it.
+    struct Mark {
+        static constexpr u8 kNoType = 0xFF;
+        u8 type = kNoType;  // map_decoration_type; kNoType: no mark
+        i8 x = 0, y = 0;    // from the middle, in half points
+        i8 rot = 0;         // sixteenths of a turn, 0..15
+        explicit operator bool() const { return type != kNoType; }
+        bool operator==(const Mark&) const = default;
     };
+    // ...and by the name the map keeps it under, a player's or the stack's own ("+"): of which there is what tells it
+    // from the others (key_of) - no client is told a name, and one out of a stack may be 64 KB long.
+    struct Decoration {
+        u64 key;
+        Mark shown;
+        // What a stack brought under that name; none: it is a player's alone. Another than `shown` while a player of that
+        // name is on the map: the stack's is there again when the player is off it (remove_decoration).
+        Mark brought;
+    };
+    static_assert(sizeof(Decoration) == 16);
+    static u64 key_of(std::string_view name) {
+        u64 h = 0xCBF29CE484222325ull;  // FNV-1a
+        for (const char c : name) h = (h ^ static_cast<u8>(c)) * 0x100000001B3ull;
+        return h;
+    }
     // MapItemSavedData.HoldingPlayer: what one who carries it has still to be told, and where its
     // drawing stands.
     struct Holder {
         Uuid who;
-        std::string name;        // ...by which it is on the map (Player.getPlainTextName)
+        std::string name;  // ...by which it is on the map (Player.getPlainTextName)
+        u64 key = 0;       // key_of(name)
+        // Where its row among the players and its mark were found last: looked at first (Game::row_of, add_decoration).
+        u32 row = 0, mark = 0;
+        u64 ticked = 0;          // the loop it carried the map in last (Game::tick_maps)
         bool dirty_data = true;  // (who begins to carry it is told all of it)
         i32 min_x = 0, min_y = 0, max_x = kSide - 1, max_y = kSide - 1;
         bool dirty_decorations = true;
@@ -61,23 +126,40 @@ struct MapData {
     // drawn"): nobody draws on it here and it is no file of this game's; what it shows is what the game that
     // owns it sends (MapPart) for as long as somebody here carries it. `known`: something came.
     bool foreign = false, known = false;
+    bool listed = false;  // on the list of the maps that somebody carries (Game::carried_maps_)
+    // The last look at everybody who carries it, if it found all of them there (Game::carry_map): in which loop, for a
+    // stack of which item, how many they were. Whoever ticks the map next finds the same - only the one that looked
+    // (`by`), where somebody among them is hidden from maps: that one is on the map in its own tick.
+    struct Look {
+        static constexpr u32 kAnybody = ~0u;
+        u64 tick = ~0ull;
+        u32 item = 0, holders = 0, by = kAnybody;
+    };
+    Look look;
     std::string told;                     // a copy: the names of its holders as the other games were told them last
-    item::PatchId statics = 0;            // the stack's patch whose MAP_DECORATIONS were put on last (0: none yet)
     std::vector<Decoration> decorations;  // a LinkedHashMap: in the order they first came
     std::vector<Holder> carried_by;
-    u8 colors[kSide * kSide] = {};
+    MapColors colors;
 
     Holder* find_holder(const Uuid& who);
     Holder* watcher(u8 game);                   // the Holder that is that game
     bool vouched(std::string_view name) const;  // a holder here, or one of a game that watches, is on the map by it
-    Holder& holder(const Uuid& who);            // getHoldingPlayer: the one there is, or a new one
+    // getHoldingPlayer: the one there is, or a new one, which is on the map by `name`.
+    Holder& holder(const Uuid& who, std::string_view name = {});
     // updateColor / setColor: the point is that colour, and whoever carries the map is to be told.
     bool update_color(i32 x, i32 y, u8 color);
-    bool has(std::string_view key) const;
-    // addDecoration: a mark of that kind for what stands at (x, z) in the world, turned `yrot`
-    // degrees - where the map has room for it, and no mark where it has none.
-    void add_decoration(u32 type, std::string_view key, double x, double z, double yrot);
-    void remove_decoration(std::string_view key);
+    // Where in `decorations` the mark of that key is (`near`: looked at first); their number: nowhere.
+    u32 find_decoration(u64 key, u32 near = 0) const;
+    bool has(u64 key) const { return find_decoration(key) < decorations.size(); }
+    // calculateDecorationLocationAndType: the mark of that kind for what stands at (x, z) in the world, turned `yrot`
+    // degrees; none, where the map has no room for it.
+    Mark place(u32 type, double x, double z, double yrot) const;
+    // addDecoration: that mark under that key, or no mark. `at`: where it was found last, and is now.
+    void add_decoration(u32 type, u64 key, double x, double z, double yrot, u32* at = nullptr);
+    void remove_decoration(u64 key);
+    // tickCarriedBy, of a mark of the stack's: put on where the map has none of that key. True: it is one more that
+    // stacks brought (kMostBrought are taken: Game::bring_marks).
+    bool bring_decoration(u32 type, u64 key, double x, double z, double yrot);
 };
 
 // MapColor.getPackedId: a colour and one of its four shades, as a map holds a point.
@@ -87,16 +169,52 @@ inline constexpr u32 kLow = 0, kNormal = 1, kHigh = 2, kLowest = 3;      // MapC
 constexpr u8 packed(u32 color, u32 brightness) { return static_cast<u8>(color << 2 | (brightness & 3)); }
 }  // namespace map_color
 
+// How fast maps are made: a TickThrottler (net.minecraft.util), such as vanilla has for the stacks a creative player drops
+// out of nothing. It has none for maps, each of which is there for good - a number, a file, 16 KiB once something is drawn
+// on it - and which a client could ask for with every packet. `count` is what was made of late, as of the tick `as_of`: a
+// step for each, one less a tick.
+struct MapThrottle {
+    static constexpr u32 kLimit = 7400;
+    // What one player makes, of empty maps and on tables: 370 at once, and one a second from there on. A client uses an
+    // empty map every fourth tick while the key is held down (Minecraft.rightClickDelay): it would have to be held for a
+    // minute and a half, and make 460, before one is refused.
+    static constexpr u32 kPlayer = 20;
+    // What nobody makes in particular - the crafters of a dimension; the loot tables of its chests: 1850 at once, and five
+    // a second.
+    static constexpr u32 kWorld = 4;
+
+    u32 count = 0;
+    u64 as_of = 0;
+
+    // One more is made in this tick; false: it is not to be.
+    bool take(u64 tick, u32 step) {
+        count -= static_cast<u32>(std::min<u64>(count, tick - as_of));
+        as_of = tick;
+        if (count >= kLimit) return false;
+        count += step;
+        return true;
+    }
+};
+
+// A map's file (<world>/maps/<number>.bin): its version; where its middle is (i32 x 2); its scale; its flags; the
+// dimension it shows, by its index (not in version 1: the overworld) - and its colours, or nothing more, of a map that has
+// none yet (since version 3).
+inline constexpr usize kMapHead = 12, kMapFileSize = kMapHead + MapColors::kCount;
+void write_map(const MapData& map, u32 dimension, std::vector<u8>& out);
+// Whose map it is, by the first kMapHead bytes of its file; kDimensionCount (server/dimensions.hpp): they are no map's.
+u32 map_dimension(std::span<const u8> head);
+bool read_map(std::span<const u8> file, MapData& map);  // false: it is not such a file, whole
+
 // Note::kMapPart begins with this (behind the Note): what a map is, the rectangle of its colours that follows
-// (`width` * `height` bytes; none: 0), and then - `has_marks` - its marks, `marks` of them: a type, x, y, a
-// rotation (a byte each) and the key, ended by a 0.
+// (`width` * `height` bytes; none: 0), and then - `has_marks` - its marks, `marks` of them (MapData::Mark).
 struct MapPart {
     i32 center_x = 0, center_z = 0;
     u8 scale = 0, flags = 0;  // flags: 1 tracking, 2 unlimited, 4 locked
     u8 x = 0, y = 0;
     u16 width = 0, height = 0;
-    u8 has_marks = 0, pad = 0;
-    u16 marks = 0;
+    u8 has_marks = 0;
+    u8 pad[3] = {};
+    u32 marks = 0;
 };
 
 // The id of a map_decoration_type by its name ("minecraft:player"); 0xFF: there is none.
