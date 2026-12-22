@@ -7690,6 +7690,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             eid, tag = summon(mob, more)
             lock.console(f"clear {name_b}")
             lock.console(f"give {name_b} minecraft:{takes}")
+            x, y, z = w(START)
+            lock.console(f"tp {name_b} {x + 2.5!r} {y} {z + 0.5!r}")        # (within reach of it)
             b.select(0)
             lock.sync()
             b.c.send("interact", mc.interact(eid))
@@ -7697,6 +7699,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.run(1)
             facts = {"is there still": of_tag(tag, "Health"), "B has": parts(query(name_b, "Inventory"))}
             lock.console(f"clear {name_b}")
+            lock.console(f"kill @e[type=minecraft:{mob}]")      # (a young cube is taken up by nobody)
             begin()
             x, y, z = START
             lock.console(f"setblock {at((x - 1, y, z))} minecraft:dispenser[facing=east]{{Items:[{{Slot:0b,id:\"minecraft:{mob}_bucket\",count:1,"
@@ -7715,8 +7718,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         bucketed("tropical_fish", ",Variant:918529", KEPT % "" + ',"minecraft:tropical_fish/pattern":"betty","minecraft:tropical_fish/base_color":"red",'
                  '"minecraft:tropical_fish/pattern_color":"white"', "FromBucket", "Variant")
         bucketed("pufferfish", ",PuffState:2", KEPT % "", "FromBucket")
-        bucketed("tadpole", ",Age:1234", KEPT % ",Age:77,AgeLocked:1b", "FromBucket", "Age", "AgeLocked")
-        bucketed("axolotl", ",Variant:4,Age:-600,AgeLocked:1b", KEPT % ",Age:-600,AgeLocked:1b" + ',"minecraft:axolotl_variant":"blue"',
+        # (One that is kept young: any other is older by the ticks that ran - there, and not here, where a tadpole does not grow yet.)
+        bucketed("tadpole", ",Age:1234,AgeLocked:1b", KEPT % ",Age:77,AgeLocked:1b", "FromBucket", "Age", "AgeLocked")
+        bucketed("axolotl", ",Variant:4,Age:-600,AgeLocked:1b", KEPT % ",Age:-600,AgeLocked:1b" + ',"minecraft:axolotl/variant":"blue"',
                  "FromBucket", "Variant", "Age", "AgeLocked")
         bucketed("sulfur_cube", ',Size:0,equipment:{body:{id:"minecraft:stone"}}', KEPT % "" + ',"minecraft:sulfur_cube_content":{id:"minecraft:stone"}',
                  "from_bucket", "equipment", takes="bucket")

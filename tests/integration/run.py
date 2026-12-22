@@ -46039,7 +46039,8 @@ def a_bucket_keeps_what_its_mob_is(srv: Server):
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)
         run_command(a, "clear @s")
-        run_command(a, f"give @s {bucket}")
+        said = run_command(a, f"give @s {bucket}")["said"]
+        assert said[0].get("translate") == "commands.give.success.single", said
         hold(a, 0)
         use(a, 1, -90.0, 60.0)
         step_game(a, 1)
@@ -46048,7 +46049,7 @@ def a_bucket_keeps_what_its_mob_is(srv: Server):
         setblock(a, tuple(math.floor(v) for v in one.spawned[0]), "air")
         return one
 
-    one = let_out("kAxolotl", 'axolotl_bucket[axolotl_variant="blue",bucket_entity_data={Age:-600,AgeLocked:1b},custom_name="Lotl"]')
+    one = let_out("kAxolotl", 'axolotl_bucket[axolotl/variant="blue",bucket_entity_data={Age:-600,AgeLocked:1b},custom_name="Lotl"]')
     assert one.data[AXOLOTL["kVariant"]] == (INT, 4) and one.data[AXOLOTL["kFromBucket"]] == (BOOL, True), one.data
     who = "@e[type=axolotl,limit=1]"
     assert _entity_tag(a, who, "Age") == "-600" and _entity_tag(a, who, "AgeLocked") == "1b" and "Lotl" in _entity_tag(a, who, "CustomName")
@@ -46150,8 +46151,8 @@ def who_goes_into_a_bucket_is_so_large(srv: Server):
                                                ("salmon", 'type:"medium"', 0.75, False), ("salmon", 'type:"small"', 0.75, True),
                                                ("pufferfish", "PuffState:0", 0.75, True), ("pufferfish", "PuffState:2", 0.75, False))):
         run_command(a, f"summon {kind} {x + at} -60 {z + 0.5} {{NoAI:1b,{tag}}}")
-        a.send(*clicking((x + 1, -61, z), 1, n + 1))
-        settle(a)
+        click(a, (x + 1, -61, z), 1, n + 1)
+        collect(a)
         assert a.block_at(beside) == (mc.BLOCK["kStone"] if fits else AIR), (kind, tag, at)
         run_command(a, "kill @e[type=!player]")
         setblock(a, beside, "air")
@@ -46222,7 +46223,7 @@ def who_is_dead_in_a_bucket_does_not_stay(srv: Server):
     step_game(a, 22)
     for data, tags in (('id:"minecraft:cod",Tags:["told"]', '["told"]'), ('id:"minecraft:salmon",Tags:["told"]', "[]")):
         let_out(f"cod_bucket[entity_data={{{data}}}]")
-        got = run_command(a, "data get entity @e[tag=told,limit=1] Tags")["said"][0]["translate"]
+        got = run_command(a, "data get entity @e[tag=told,limit=1] Tags")["said"][0].get("translate")    # (else: nobody is found)
         assert (got == "commands.data.entity.query") == (tags != "[]"), (data, got)
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)
@@ -46284,7 +46285,8 @@ def a_bucket_is_emptied_where_water_does_not_last(srv: Server):
     give(a, 36, I["kCodBucket"])
     hold(a, 0)
     use(a, 1, -90.0, 60.0)
-    settle(a, ticks=5)
+    collect(a)
+    run_command(a, "time query day", ticks=5)       # (it is shown with a tick's update)
     (cod,) = of_type(a, "kCod").values()
     assert tuple(math.floor(v) for v in cod.spawned[0]) == (9, 70, 8) and a.block_at((9, 70, 8)) == AIR, cod.spawned
 
