@@ -1246,7 +1246,7 @@ def join_online_encrypted():
 
 @test()
 def nobody_asks_about_who_has_hung_up():
-    """The session server is asked about two logins at a time, and the others wait. One that has hung up meanwhile is
+    """The session server is asked about four logins at a time, and the others wait. One that has hung up meanwhile is
     nobody's any more: it is not asked about, and whoever logs in after it does not wait for it."""
     mock = MockSessionServer()
     srv = Server(EXE, online_mode="true", session_server=mock.url)
@@ -1259,9 +1259,10 @@ def nobody_asks_about_who_has_hung_up():
             return c
 
         mock.gate.clear()
-        asked = [knock("First"), knock("Second")]
+        first = ["First", "Second", "Third", "Fourth"]
+        asked = [knock(name) for name in first]
         deadline = time.time() + 30
-        while len(mock.requests) < 2:
+        while len(mock.requests) < len(first):
             assert time.time() < deadline, "the session server was not asked"
             time.sleep(0.01)
         for c in [knock(f"Gone{i}") for i in range(3)]:
@@ -1272,7 +1273,7 @@ def nobody_asks_about_who_has_hung_up():
         c.expect("status_response")
         mock.gate.set()
         check_join(join(srv.client(), "Later", online=True), "Later", online=True)
-        assert sorted(q["username"][0] for _, q in mock.requests) == ["First", "Later", "Second"], mock.requests
+        assert sorted(q["username"][0] for _, q in mock.requests) == sorted(first + ["Later"]), mock.requests
         for c in asked:
             c.expect("login_compression")
     finally:
@@ -2406,9 +2407,8 @@ def malformed_item_stacks_disconnect(srv: Server):
         c.send("set_creative_mode_slot", struct.pack(">h", 36) + stack)
         expect_kick(c, why)
         c.close()
-    # A click that names a slot vanilla would index its list with, and one whose stacks are no stacks.
+    # A click whose stacks are no stacks. (One that names a slot there is not is passed over.)
     for i, body in enumerate([
-        varint(0) + varint(1) + struct.pack(">hb", -1, 0) + varint(SWAP) + varint(0) + b"\x00",
         varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(PICKUP) + varint(0) + b"\x01" + varint(I["kCount"]) + varint(1) + varint(0) + varint(0),
         varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(PICKUP) + varint(129),
     ]):
