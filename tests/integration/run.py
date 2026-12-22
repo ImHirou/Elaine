@@ -17767,6 +17767,25 @@ def is_fire(state) -> bool:
 
 
 @test()
+def a_way_across_the_world_is_no_search(srv: Server):
+    """What the blocks do to a player is asked of those along its way since the last tick - sixteen of them at the most
+    (Entity.checkInsideBlocks), however long the way. A client may say that it stands at the other end of the world, and a
+    teleport of somebody who walks is such a way as well. (Every chunk of the square between the two places used to be asked
+    whether it holds a block that does something: with a cobweb anywhere in the world the game stood still for hours.)"""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    make_op(srv, a, "Alice")
+    run_command(a, "setblock 12 -60 8 cobweb")
+    a.send("move_player_pos", struct.pack(">dddB", 2.0e7, 100.0, 2.0e7, 0))
+    settle(a)
+    a.send("move_player_pos", struct.pack(">dddB", 2.0e7, 100.0, -2.0e7, 0))
+    settle(a)
+    pos = _entity_tag(a, "@s", "Pos")
+    assert pos == "[2.0E7d, 100.0d, -2.0E7d]", pos
+
+
+@test()
 def fire_burns_what_burns_and_dies(srv: Server):
     """FireBlock.tick: a fire beside wool burns it away - into more fire, or into nothing - and with nothing left
     to burn every fire that came of it goes out; TNT beside a fire goes off. All of it is chance: the scenario
