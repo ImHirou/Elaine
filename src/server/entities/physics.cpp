@@ -163,7 +163,7 @@ void Game::tick_entities() {
     if (UNLIKELY(!curing_.empty())) tick_curing();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
-    const bool sun = monsters_burn();  // (asked once for all of them that are at rest)
+    const bool sun = monsters_burn();     // (asked once for all of them that are at rest)
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];
         bool thinks = false;

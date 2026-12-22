@@ -319,7 +319,7 @@ struct Body {
 struct Scratch {  // reused between calls: no allocation once it has grown
     world::CollideScratch collide;
     std::vector<world::Aabb> walls;  // what World::walls_in found
-    std::vector<u64> along, told;  // block positions: seen on one leg of a movement, told this tick that an entity is in them
+    std::vector<u64> along, told;    // block positions: seen on one leg of a movement, told this tick that an entity is in them
 };
 struct World {
     const world::Dimension& blocks;

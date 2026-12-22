@@ -38,7 +38,7 @@ i32 Game::dynamic_signal(BlockState s, BlockPos pos, u32 dir, bool direct) const
             if (dir != world::kNorth + static_cast<u32>(s - info.first_state) / 4 % 4 || (s - info.first_state) % 2 != 0)
                 return 0;
             return comparator_output(pos);  // (any int: see signal_of)
-        case block_kind::kChest: {  // TrappedChestBlock: how many have it open, fifteen at most; strongly upwards alone
+        case block_kind::kChest: {          // TrappedChestBlock: how many have it open, fifteen at most; strongly upwards alone
             if (direct && dir != world::kUp) return 0;
             const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
             return ref && !(ref->data & kOpaqueBlockEntity) ? static_cast<i32>(std::min<u32>(chests_[ref->data].open, 15)) : 0;
