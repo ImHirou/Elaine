@@ -14223,6 +14223,13 @@ def numbers_in_a_tag(srv: Server):
     assert (blast["radius"], blast["blocks"], blast["knockback"]) == (-56.0, 0, None), blast
     assert a.health == 20.0 and len(a.damage_events) == hits, (a.health, a.damage_events[hits:])
     assert not of_type(a, "kCreeper")
+    # ...nor by one of no radius, whoever stands at its very middle: a way of nought by a reach of nought is no number to ask by.
+    run_command(a, f"summon creeper {x} {y} {z} {{NoAI:1b,Fuse:0,ExplosionRadius:0}}")
+    booms = len(a.explosions)
+    assert step_game(a, 1) == {}
+    (blast,) = a.explosions[booms:]
+    assert (blast["radius"], blast["blocks"], blast["knockback"]) == (0.0, 0, None), blast
+    assert a.health == 20.0 and len(a.damage_events) == hits, (a.health, a.damage_events[hits:])
 
 
 @test()
