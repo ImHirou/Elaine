@@ -6,7 +6,8 @@ What is in which file. The short map is in AGENTS.md.
 src/base/     types.hpp (u8..u64, LIKELY, DCHECK; Java's sums of ints and longs that wrap: java_add, java_sub, java_mul),
               each_once.hpp (a list read as the LinkedHashSet it stands for), buf.hpp (ByteBuf, BufPool), spsc.hpp (lock-free queues), log, clock,
               platform.hpp (what the operating system is asked for - files, waits, the console's input, the request to
-              stop - with platform_linux.cpp and platform_win.cpp; windows.rc / .manifest: UTF-8 paths), aligned.hpp,
+              stop - with platform_linux.cpp and platform_win.cpp; windows.rc / .manifest: UTF-8 paths), cgroup.hpp (what
+              Linux says of a process's share of the processors, read), aligned.hpp,
               java_number.* (a float as Java prints it),
               workers.* (worker threads: a task out through one SPSC ring, its result back through another; the owner may
               sleep until one is done - WorkerPool is the threads, Workers one owner's port of them: a pair of rings
@@ -37,11 +38,12 @@ src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the
               unbreaking, the attribute modifiers a stack's enchantments give - tables of gen_mining.py),
               combat.* (what a hit asks of the stacks in it: the modifiers an item gives its holder, what it is as a
               weapon, a spear, a shield; what enchantments add to a hit and keep off one - tables of gen_combat.py),
-              ammo.* (what a bow and a crossbow ask of the stacks in them: what a crossbow is loaded with, what is nobody's
-              to pick up, what multishot, piercing and quick charge make of a shot - tables of gen_combat.py)
+              ammo.* (what a bow, a crossbow and a trident ask of the stacks in them: what a crossbow is loaded with, what is nobody's
+              to pick up, what multishot, piercing, quick charge, loyalty and riptide make of a shot - tables of gen_combat.py)
 src/phys/     physics.* (entity physics: Entity.move and the ticks of an item, a primed TNT, an experience orb, a living entity - in the
               air, in water and in lava, and the fire it is on - pure functions over a position, a velocity and a
-              Body; what is at rest), dragon.* (how the dragon of the end flies, and where its parts are), mth.hpp (Mth.sin's table),
+              Body; what is at rest), dragon.* (how the dragon of the end flies, and where its parts are), ender_eye.hpp (how a thrown eye of
+              ender flies), mth.hpp (Mth.sin's table),
               riding.* (where who rides sits, which way who gets off goes)
 src/ai/       what a mob thinks with, pure - blocks in, no game (docs/conventions/pathfinding.md, mob-ai.md, mob-brains.md): path.* (the path
               search: PathFinder, BinaryHeap, Node and Path as vanilla has them - a Walker and what is asked, the scratch of a
@@ -62,13 +64,15 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               noise, stacks of them, every noise of a world made from its seed - sampled as a value and added to a
               volume, which are vanilla's two ways and not the same bits), density.* (the density functions: what each of
               vanilla's compiled samplers does, at a block and over a volume, with the caches of a context - run from
-              the generated program), climate.* (which biome a climate is: vanilla's search tree, and a chunk's biomes asked
-              in vanilla's order - a tie goes to the answer before; the biome of a block, which is a cell's near it), aquifer.* (what fills the hollows of the terrain),
+              the generated program), cells.* (a density over a chunk, worked out only where something hangs on it: at the corners
+              of cells, kept for a square of chunks, and what a cell can come to between them), climate.* (which biome a climate is:
+              vanilla's search tree and the index that stands in for it, the cells of a square of chunks - a tie goes to the answer
+              before; the biome of a block, which is a cell's near it), aquifer.* (what fills the hollows of the terrain),
               material.* (what the terrain's stone becomes: the material rule and its conditions, run from generated
               tables - the surface of each biome, bedrock, deepslate, ore veins, icebergs), carver.* (caves and canyons:
-              what the carvers of the chunks around mark in a chunk, and what becomes of the marks),
-              terrain.* (a chunk's terrain as it is made: what a world has one of, a chunk's context, the steps of
-              vanilla's `terrain` status), region.* (the chunks a decoration works in: vanilla's WorldGenRegion over chunks that
+              where they are dug in a square of chunks, what of it is marked in a chunk, and what becomes of the marks),
+              terrain.* (a chunk's terrain as it is made: what a world has one of, what a square of chunks is made from
+              together, a chunk's context, the steps of vanilla's `terrain` status), region.* (the chunks a decoration works in: vanilla's WorldGenRegion over chunks that
               are being generated - blocks, the six heightmaps, the biome of a block, marks, ticks, block entities),
               feature.* (a chunk's features: applyBiomeDecoration, the placements of a placed feature in FeaturePlacer's
               order, predicates as sets of block states, the features that are ported - run from generated tables),
@@ -82,7 +86,7 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               the next double; a logarithm and a power of our own), survive.hpp (BlockState.canSurvive of what features place: sets of states the jar made, and
               the few rules that ask about more than one block),
               structure.* (where structures start: the structure sets and their placements, the strongholds' rings, what a
-              chunk tries and in which order, the biomes a start asks about), locate.hpp (a search for the nearest start:
+              chunk tries and in which order, the biomes a start asks about), locate.hpp (the strongholds, found once for who asks often; a search for the nearest start:
               the record OverworldGenerator::locate takes a step at a time), starts.* (what starts in a square of chunks, as
               bytes that are made once and read by many; the starts a chunk refers to), spawn_boxes.* (where a structure says
               itself what spawns in it: the boxes a chunk keeps), beard.* (the ground giving way to a
@@ -101,7 +105,7 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               home that the dragon's fight builds), end_spikes.hpp (where the end's ten spikes stand, for both),
               monument.cpp (the ocean monument: its one piece, and the rooms kept behind it), jigsaw.cpp (jigsaw structures: JigsawPlacement - a start
               assembled of the elements of template pools - a piece's element placed, and what the terrain gives way to),
-              generator.* (the world::ChunkGenerator of it: a worker's whole chunk),
+              generator.* (the world::ChunkGenerator of it: the sixteen chunks of an area, and their decoration),
               mth.hpp (Mth's and Java's arithmetic, as written)
 src/entity/   store.* (the entity table: SoA columns, slots, handles), identity.hpp (Ref: whom somebody keeps in mind, vanilla's
               EntityReference; UuidIndex: the way from a UUID to its entity, which is Store::find's), purses.* (who waits when
@@ -120,18 +124,18 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               locate.cpp, bossbar.cpp), save/ (what is kept on disk and how a tag is read: persist.*, files.*, player_data.*,
               world_info.hpp, world_setup.cpp, import.*, import_structures.*, saved_tags.cpp, entity_tags.cpp, tag_values.hpp, particle_tags.*), blocks/ (a block
               class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
-              to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
-              to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
+              to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, map_frames.cpp, framed_line.hpp, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
               bundles.cpp, books.cpp, held_up.cpp, compasses.cpp, debug_stick.cpp,
               transformers.cpp, spawn_eggs.cpp, ranged_weapons.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp, fireworks.cpp,
               tridents.cpp, wind_charges.cpp, ender_eyes.cpp, fishing.*, vehicles.* (what boats and carts share: hit, broken, what one
               holds), boats.*, minecarts.*,
-              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp),
+              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp, item_spawners.cpp,
+              hanging.*, cushions.cpp, armor_stands.cpp),
               end/ (the end's own: end.hpp, dragon.* - the dragon, its parts and its death -, dragon_phases.* - what it is about -, crystals.cpp,
               fight.cpp, gateways.cpp - where a gateway of the end leads that knows no exit; docs/conventions/end.md),
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, equipment.*, pickup.*,
               reinforcements.cpp, interact.cpp, spawning.*, spawn_rules.cpp, structure_mobs.cpp); beside them what a game and the server are made of (game.*, players.cpp, chunks.cpp,
-              chat.cpp, boss_bars.*, custom_bars.*, riding.cpp (on, off, sit, steer: docs/conventions/riding.md), portals.cpp, the clocks and the weather, hub.*, mail.*, travel.*, settings and the small headers).
+              chat.cpp, boss_bars.*, custom_bars.*, riding.cpp (on, off, sit, steer: docs/conventions/riding.md), portals.cpp, game_events.* (what is told to who listens, and who that is) and vibrations.cpp (what a sensor and a shrieker hear, and how it gets to them) - docs/conventions/game-events.md, the clocks and the weather, hub.*, mail.*, travel.*, settings and the small headers).
               A new file goes into the directory of its kind, and into the list of CMakeLists.txt. No directory here is named as
               one of src/ is (items/, not item/): an include in quotes is looked for beside the file first.
               prelogin.* (handshake/status/login/config), session_auth.* (Mojang auth; the request itself: session_http.hpp, session_auth_curl.cpp / _winhttp.cpp), game.* (tick thread),
@@ -140,17 +144,17 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               every block hook, scheduled and random ticks), block_shapes.cpp (the blocks whose state is their shape: slabs, stairs,
               fences, panes, walls - as they are placed and as their neighbours change), openables.cpp (fence gates, trapdoors, doors: placed, clicked, under a signal, in a burst of wind), double_plants.cpp (plants of two blocks, and what a door shares with them: the upper half that follows, the lower half that goes without a drop), crops.cpp (farmland - wet, dry, dirt again, trampled - and the crops on it: how fast they grow, when they go; a stem and its fruit), growers.cpp (what grows by itself: sugar cane, the cactus, kelp and the vines that grow on, the berry bush, cocoa, the vine, bamboo, mushrooms, the chorus - their rules, what a hand picks off them, bone meal), trees.cpp (trees in the live world: saplings and the propagule, leaves and their log, and features of world generation placed where somebody stands - Game::live_begin / live_place / live_end), bone_meal.cpp (bone meal on the blocks whose kind does not say what it does: grass, nylium, moss, the azalea, mushrooms and fungi, and the small ones), pots.cpp (flower pots), water_plants.cpp (of the sea: corals that die out of water, seagrass, sea pickles, bone meal on the ground under water), golems.cpp (a carved pumpkin on snow, iron or copper and a skull on soul sand: the patterns, as BlockPattern finds them, the golem and the wither; and the head a dispenser gives them), beds.cpp (beds: the two halves, lying down and rising, where one stands up, where a player comes back to, the night that is slept through), sleep.hpp (how many must sleep: SleepStatus as pure functions), falling.cpp (falling blocks),
               fluids.cpp (the fluids' ticks, and what a tick of water or lava does: FlowingFluid.tick, spread, spreadTo; lava meeting water; columns of bubbles), ice.cpp (frosted ice), attached.cpp (what lies on a block, hangs from one or clings to one: carpets, the ladder, the lily pad, layers of snow, glow lichen and its kin, hanging moss, the dirt path, scaffolding, the shelf mushroom), heads.cpp (heads and banners: block entities that are what their item was - placed, shown, dropped as it again; a head's signal and its note), decorated_pots.cpp (the decorated pot: its one stack, its sherds, the click that puts an item in, what cracks it and what it drops then), anvil.cpp (the anvil: where it is placed, AnvilMenu's createResult - mending, combining, naming, what it costs - and what taking the result does to the levels and to the anvil), brushing.cpp (suspicious sand and gravel: the stack or the table they hold, the brush that is held to them, the strokes that bring it out), shelves.cpp (shelves: three stacks that are seen, the click that swaps one, the row under a signal that swaps with the hotbar), bookshelves.cpp (the chiseled bookshelf: six books by the sixth of its front that is clicked, the slot a comparator reads), ender_chests.cpp (the ender chest: its opener's own stacks behind a chest's lid), jukeboxes.cpp (the jukebox: its disc, the song that plays and the signal it gives while it does), campfires.cpp (campfires: what cooks on one, what puts it out and lights it, whom it burns; and the tick of what ticks among a Chest's kin), brewing.cpp (the brewing stand: its tick, what a brew makes of its bottles), lecterns.cpp (the lectern: its book, the buttons of its screen, the signal of a page that turns), stations.cpp (the blocks whose menu keeps nothing - stonecutter, loom, grindstone, smithing table, cartography table: the click that opens one, a menu's button, what a result that is taken does to the world), shulker_boxes.cpp (shulker boxes: the lid and its shape, what it pushes, what its faces hold, the item it drops as, the dispenser that places one), eggs.cpp (a turtle's eggs, a sniffer's, frogspawn: how each cracks and what hatches), clicked.cpp (the dragon's egg, the composter, the respawn anchor, redstone ore, the light block), candles.cpp (candles, a candle on a cake, what lights them),
-              statues.cpp (the copper golem's statue - its poses, its name, the golem an axe makes of it - and the dried ghast, which soaks into a small happy ghast; a sound that is an entity's), fire.cpp (fire and soul fire: where one can be and as what, a fire's tick - it ages, burns, spreads, goes out - and what lights one: lava, an explosion), sculk.cpp (the sculk catalyst: which one hears a death, its bloom, and the charges that spread from it as veins and sculk - SculkSpreader for the live world), dripleaf.cpp (the big dripleaf and its stem - what tilts a leaf, what brings it up, bone meal on it and on the small one - and the eyeblossom, which opens at night and takes the ones around it along), speleothems.cpp (the sulfur spike and the pointed dripstone: how thick each block of a column is, what breaks, what falls, what grows, what drips), cauldrons.cpp (what is used on a cauldron, what burns in one, the drop and the rain that fill one), geysers.cpp (potent sulfur: dry, wet, a geyser that sleeps and erupts or one without end - its countdown, what it throws up, the gas it makes sick with), bells.cpp (the bell: how it hangs, what rings it), beacons.cpp (the beacon: its beam, its pyramid, what it gives, its menu and set_beacon), vaults.cpp (the vault: whom it wakes for, its key, the reward it throws out, whom it remembers; its config and data as vanilla's tag), command_blocks.cpp (the command blocks: what runs them, in which order, their chain, what they say - their LastOutput - and their screen's packets), hives.cpp (the bee nest and the beehive: honey, shears and a bottle, the bees in it and how they come out), enchanting.cpp/.hpp (the enchanting table: its menu's offers - pure arithmetic of the item, the seed and the bookshelves, which a unit test holds to vanilla's - its button, its name), game_master.cpp (the jigsaw, the structure block, the test block, the test instance block: their tags, what their screens send, the corners a structure block finds, the signal of a test block),
+              statues.cpp (the copper golem's statue - its poses, its name, the golem an axe makes of it - and the dried ghast, which soaks into a small happy ghast; a sound that is an entity's), fire.cpp (fire and soul fire: where one can be and as what, a fire's tick - it ages, burns, spreads, goes out - and what lights one: lava, an explosion), sculk_sensors.cpp (the sculk sensor and the calibrated one: their phases, their power, the filter at the back, amethyst that rings), sculk_shriekers.cpp (the sculk shrieker: who sets it off, the warnings of a warden, the dark, the one place that makes a warden), sculk.cpp (the sculk catalyst: its bloom, and the charges that spread from it as veins and sculk - SculkSpreader for the live world), dripleaf.cpp (the big dripleaf and its stem - what tilts a leaf, what brings it up, bone meal on it and on the small one - and the eyeblossom, which opens at night and takes the ones around it along), speleothems.cpp (the sulfur spike and the pointed dripstone: how thick each block of a column is, what breaks, what falls, what grows, what drips), cauldrons.cpp (what is used on a cauldron, what burns in one, the drop and the rain that fill one), geysers.cpp (potent sulfur: dry, wet, a geyser that sleeps and erupts or one without end - its countdown, what it throws up, the gas it makes sick with), bells.cpp (the bell: how it hangs, what rings it), beacons.cpp (the beacon: its beam, its pyramid, what it gives, its menu and set_beacon), vaults.cpp (the vault: whom it wakes for, its key, the reward it throws out, whom it remembers; its config and data as vanilla's tag), command_blocks.cpp (the command blocks: what runs them, in which order, their chain, what they say - their LastOutput - and their screen's packets), hives.cpp (the bee nest and the beehive: honey, shears and a bottle, the bees in it and how they come out), enchanting.cpp/.hpp (the enchanting table: its menu's offers - pure arithmetic of the item, the seed and the bookshelves, which a unit test holds to vanilla's - its button, its name), game_master.cpp (the jigsaw, the structure block, the test block, the test instance block: their tags, what their screens send, the corners a structure block finds, the signal of a test block),
               buckets.cpp (a bucket emptied where its holder looks, and filled: BucketItem.use),
               inventory.* (Inventory + Menu: slots and clicks of every menu, no game state), inventory_actions.cpp
               (its packets, drops, equipment), item_entities.cpp (items on the ground), block_entity.* (what a chest,
               a barrel and the three furnaces hold; the furnace's tick), block_entities.cpp (clicking a block, opening
               and closing menus, a chest's lid, copper chests that pair), conduits.cpp (the conduit: its frame, whom it gives power and whom it hunts), signs.cpp (signs: where they stand and hang, who
-              writes on them, what is shown of them), spawning.* and spawn_rules.cpp (natural spawning - docs/conventions/spawning.md: the chunks about the players and the caps, a tick of NaturalSpawner, the animals a chunk is generated with; where a type may spawn - SpawnPlacements and what a mob's classes say of a place - by the tables of gen_spawning.py), structure_mobs.cpp (who lives in the structures of a new chunk: made of the tags generation left, when it first ticks; and one without a mind that a block smothers there is put beside it), spawners.cpp (the spawner: BaseSpawner, its tag, an egg used on it), transformers.cpp (a block made another by the item used on it: wax, the axe), spawn_eggs.cpp (an egg on a block: what it makes, where, with
+              writes on them, what is shown of them), spawning.* and spawn_rules.cpp (natural spawning - docs/conventions/spawning.md: the chunks about the players and the caps, a tick of NaturalSpawner, the animals a chunk is generated with; where a type may spawn - SpawnPlacements and what a mob's classes say of a place - by the tables of gen_spawning.py), structure_mobs.cpp (who lives in the structures of a new chunk: made of the tags generation left, when it first ticks; and one without a mind that a block smothers there is put beside it), spawners.cpp (the spawner: BaseSpawner, its tag, an egg used on it; how either kind of spawner makes a mob), spawn_data.* (SpawnData and EquipmentTable: what a spawner makes, as a tag says it), trial_spawners.cpp (the trial spawner: whom it finds, what it makes, its reward, how it becomes ominous, an egg used on it), trial_config.* (its configs - the jar's and a tag's -, its tag, its times: plain data), creaking_hearts.cpp (the creaking heart: its logs and the hour, the creaking it makes and holds, the resin a blow grows, its end), transformers.cpp (a block made another by the item used on it: wax, the axe), spawn_eggs.cpp (an egg on a block: what it makes, where, with
               what of the stack), explosion.cpp (TNT: the entity's fuse, the explosion), signals.cpp (redstone signals: SignalGetter, and the three blocks that ask the level), wire.cpp (redstone dust: its shape, its power, the order it tells its neighbours in, what is not asked twice), diodes.cpp (the redstone torch, repeater, comparator and observer; what a comparator reads; the hooks of every redstone block begin here), switches.cpp (lever and buttons; placement and clicks of the redstone blocks), detectors.cpp (pressure plates, tripwire, the note block, the copper bulb, the daylight detector, target and rod; who is inside a block), pistons.cpp (pistons: what one moves, the block event, the blocks on their way, what they push and what they are to an entity), hoppers.cpp (containers seen from outside, and the hopper), dispensers.cpp (dropper, dispenser, crafter), rails.cpp (rails: RailState, powered rails), redstone.hpp (how each of them keeps its properties in its state),
               physics.cpp (the entities' own tick in vanilla's order, what is at rest and what wakes it, who pushes whom,
               what a tick said of fire), steps.cpp (what is heard of whoever goes: a mob's step by its type's row, a player's to the others,
-              strokes, splashes, the chime of amethyst, the hiss of a fire put out), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
+              strokes, splashes, the chime of amethyst, the hiss of a fire put out), hanging.* (item frames and paintings: hung by their item, filled, turned, taken down, whether they still hang, their tag; where the box of one is), cushions.cpp (a cushion: where one may lie, what takes it away), armor_stands.cpp (one put up by its item or a dispenser, and what a hand puts on it and takes off - docs/conventions/placed-entities.md), map_frames.cpp (the maps in those frames: who is told what they show, and the frame's mark on the map), framed_line.hpp (whose turn it is to be told a whole one, and how much goes in a loop: pure), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
               who is near, whom it may take, despawning, its ambient sound, what an operator is told of it - and a
               fight: its target, whom it may attack, who hurt it, its reach and its blow, how hard a place is), equipment.*
               (what a mob is made holding and wearing, its enchantments and a Halloween pumpkin; the drop chances of
@@ -182,7 +186,8 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               of a camel husk), mob_sniffer.cpp (Sniffer - its seven states and two sizes, where it can dig, the seed, the
               egg it leaves - and SnifferAi's own behaviours), mob_goat.cpp (Goat - its horns, its voice, what a hand and a
               tag say of it -, the ram: PrepareRamNearestTarget and RamTarget, NearestItemSensor), mob_frog.cpp (Frog: what
-              it is at, its croak, its tongue, whom it could catch, where it leaps), mob_enderman.cpp (Enderman - its stare, its
+              it is at, its croak, its tongue, whom it could catch, where it leaps), mob_creaking.cpp (Creaking: who looks at it
+              and holds it where it is, whom it is after, a blow its heart feels, how it falls to pieces), mob_enderman.cpp (Enderman - its stare, its
               teleports, the block it carries, its four goals - and NeutralMob's anger), mob_mites.cpp (Endermite: its
               body's turn, its life of two minutes; Silverfish: the friends it wakes, the stone it goes into, and
               InfestedBlock's pairs), mob_blaze.cpp (Blaze - the height it keeps, its charge,
@@ -206,6 +211,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               effects.cpp (mob effects, the game's side: given, taken, ticked; their modifiers, who is told, what the data shows;
               what is eaten gives of them, a potion, a totem; what the infested, the weaving and the wind charged leave),
               clouds.cpp (AreaEffectCloud: its tick, its tag, whom it reaches; DragonFireball's hit; the cloud a creeper leaves),
+              item_spawners.cpp (OminousItemSpawner: what hangs over an ominous trial spawner's players, and falls),
               potions.cpp (a bottle that was thrown and breaks: water on fire and on what it hurts, a splash, a lingering one's
               cloud, a bottle o' enchanting's points), bottles.cpp (a glass bottle filled with breath or water, water that makes mud
               of dirt - by hand and by a dispenser), particle_tags.* (a particle with its options, as a tag and as a packet has it),
@@ -222,6 +228,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               what it does to what it hits, block or entity, and through how many it goes; thrown, picked up),
               fireworks.cpp (a firework rocket: set off, up, with whom it pulls along, and off with its stars; what who glides
               pays - its wings' wear, a wall),
+              ender_eyes.cpp (the eye of ender that is thrown: where the strongholds are, its flight, its end),
               fishing.* (a fishing rod and its hook: cast, afloat, in whom it hits, drawn in with what bit; as pure functions what
               bites and when, and what open water is),
               ageable.cpp (an age: a baby's size, the tick it is grown at, one that is fed, one that was bred - and the
@@ -260,7 +267,9 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               chat.cpp (what is said: chat packets in and out, who is shown what), clock.* (world clocks, time
               markers, how dark the sky is: pure functions), time.cpp (the game's clocks: who is told, what is kept;
               the suggestions a client asks for), weather.* (weather.hpp: what is kept of the weather and a tick of its
-              cycle, pure; weather.cpp: who is told, `/weather`'s part, a night that ends the rain), locate.cpp (`/locate structure`: a search handed to a worker in steps,
+              cycle, pure; weather.cpp: who is told, `/weather`'s part, a night that ends the rain), precipitation.* (what falls and what
+              freezes: snow, ice, what is handed to a cauldron, and which chunks are asked), lightning.cpp (where a storm strikes, the bolt,
+              whom and what it changes: rods, copper, fire), locate.cpp (`/locate structure`: a search handed to a worker in steps,
               the answer when it is back - and a map's search, which waits in the same queue), maps.* (a map: what it shows,
               who carries it, what they are told; and the map a loot table makes - the container that waits for the search),
               command.* (the command tree: syntax lines, Brigadier's parse, the `commands` packet), command_args.cpp
@@ -268,7 +277,8 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               what a selector names, the commands themselves), saved_tags.cpp (a block entity and an entity as
               the tag vanilla saves: what `/data get` shows; a block entity out of one), entity_tags.cpp (an entity out
               of a tag), console.* (stdin: lines for the hub), viewers.hpp, settings.*
-src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light.* (light engine),
+src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light.* (light engine), light_alone.* (the light a
+              new chunk has by itself, made by the worker that makes it),
               dimension.* (chunks + light + frame cache + where block entities are; the life of a chunk; which
               sections have random ticks to run), ticks.* (scheduled ticks: LevelTicks, of blocks and of fluids), fluid.* (what a
               fluid asks of the blocks before it moves: FlowingFluid's getNewLiquid, getSpread, canPassThroughWall; which
@@ -286,17 +296,24 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               pool.hpp, bits.hpp
 tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; hub_test.cpp: a reactor and the hub on
               threads, with a socket and games that are the test's own; workers_test.cpp: a pool and its owners'
-              ports; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
-              which block, and the rows; pickup_test.cpp: which of two weapons or helmets a mob would rather have, who can
+              ports; platform_test.cpp: how many processors there are for the server; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
+              which block, and the rows; hanging_test.cpp: where what hangs on a block is, and how large; bars_test.cpp: the bars of /bossbar as data, and that every copy ends the same;
+              bundle_test.cpp: what goes into a bundle and what a click makes of one; clouds_test.cpp: what a cloud, a thrown
+              potion and a dispenser go by; creaking_test.cpp: how far a creaking goes from its heart, what hides it;
+              end_test.cpp: the end's fight as tables and arithmetic; ender_eye_test.cpp: how an eye flies and where to;
+              listeners_test.cpp: who listens, and the rows of the game events; trial_test.cpp: a trial spawner's configs, its
+              tag, how many mobs and when; pickup_test.cpp: which of two weapons or helmets a mob would rather have, who can
               wear what; goat_test.cpp: a long jump - the draw among its candidates, its velocity, the arcs that are clear -
               and a goat as tables; amphibious_test.cpp: what walks and swims, with no game; dragon_test.cpp: the dragon's flights as a vanilla server flew
               them, its parts, its nodes and its ways between them; frog_test.cpp: a frog as tables
               and arithmetic; identity_test.cpp: who has a UUID, as entities come and go; purses_test.cpp: who pays and who waits;
               block_entity_tags.hpp: tags for tests, and a block entity read out of a frame; spawn_boxes_test.cpp: a chunk's boxes
               against the starts themselves, a hut's where it was put; structure_mobs_test.cpp: what finalizeSpawn makes of each mob
-              of a structure, and where a template's stands and looks);  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
-bench/        micro-benchmarks (entity_bench.cpp: a crowd within hearing that walks, stands, jumps or climbs stairs too, `bench steps`);  tools/mcgen/  protocol data pipeline (gen.py: wire and state tables; gen_game.py: recipes,
-              fuel, the ported block classes; gen_mobs.py and gen_brains.py: a mob's goals and its Brain as rows held to the bytecode; gen_riding.py: who can sit on whom, and where - attachments, room, who steers, where one gets off, a row a type, every class of the jar that says anything of it; gen_steps.py: what is heard of an entity as it goes - every class of the jar that has a step, a swim sound, a stride or an emission of its own, as a row a type; gen_spawning.py: what natural spawning reads - the categories, who spawns on a block state, an entity type's rule and what its classes say, a biome's lists - with the digests of what was ported; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_mobs.py: what a mob's pathfinder reads - path types and a block state's, how high a state's collision shape reaches, what a path type costs each entity type - the mob types that think with their goals as rows (PORTED_MOBS, GOALS: each held to its class's bytecode), and the digests of the classes src/ai is a port of; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
+              of a structure, and where a template's stands and looks; worldgen_ways_test.cpp: every quick way of making a chunk
+              against the plain one beside it);  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
+bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ..."` - a chunk stage by stage, a view and a flight by the
+              number of workers, hashes of finished chunks to hold a change to the code before it; entity_bench.cpp: a crowd within hearing that walks, stands, jumps or climbs stairs too, `bench steps`);  tools/mcgen/  protocol data pipeline (gen.py: wire and state tables; gen_game.py: recipes,
+              fuel, the ported block classes; gen_mobs.py and gen_brains.py: a mob's goals and its Brain as rows held to the bytecode; gen_trials.py: the trial spawners' configs, and their classes held to the jar; gen_events.py: the game events, and who of the jar posts one (POSTS); gen_riding.py: who can sit on whom, and where - attachments, room, who steers, where one gets off, a row a type, every class of the jar that says anything of it; gen_steps.py: what is heard of an entity as it goes - every class of the jar that has a step, a swim sound, a stride or an emission of its own, as a row a type; gen_spawning.py: what natural spawning reads - the categories, who spawns on a block state, an entity type's rule and what its classes say, a biome's lists - with the digests of what was ported; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_mobs.py: what a mob's pathfinder reads - path types and a block state's, how high a state's collision shape reaches, what a path type costs each entity type - the mob types that think with their goals as rows (PORTED_MOBS, GOALS: each held to its class's bytecode), and the digests of the classes src/ai is a port of; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
               attribute registry, every entity type's supplier, the modifiers the game's code adds;
               gen_commands.py: names, block properties, en_us; gen_worldgen.py: the overworld generator's tables, from the jar's JSON and
               from what `mcgen.py worldgen` extracted; gen_features.py: the tables of a chunk's features - placed features, features,
@@ -313,9 +330,9 @@ bench/        micro-benchmarks (entity_bench.cpp: a crowd within hearing that wa
               (structure_dump.cpp: what src/worldgen says of structures, asked without a server) - and, as `locate`, asks
               both servers where the nearest of every structure is, and, as `herds`, compares the animals new chunks are made with, as `people`, who lives in the structures of new chunks, and, as `spawns`,
               who comes by itself in a trial chamber and in a fortress; entity_probe.py, which has one bot watch another (part
-              `steps`: what is heard of a player that walks); end_probe.py, which starts both servers in a world of one seed and compares what happens in the
+              `steps`: what is heard of a player that walks; parts `frames` and `paintings`, whose script is placed_steps.py: what hangs on a block); end_probe.py, which starts both servers in a world of one seed and compares what happens in the
               middle of the end - crystals, the fight, the way home, the gateways; refusal_probe.py, which sends one packet that should end a connection
-              from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow and
+              from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow, be taken along by a trident and
               watch a dispenser and the blocks an arrow hits; dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and
               writes their flights as the vectors of tests/unit/dragon_test.cpp; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
@@ -335,8 +352,8 @@ site/         the website, published as it is by .github/workflows/pages.yml: on
               beside it); roadmap.html's lists and README.md's Roadmap table are written by tools/mcgen/roadmap.py from
               the lists of site_areas.py, between two marker lines; faq.html and design.html are written by hand;
               index.html has the numbers tools/vanilla/site_numbers.py took, written in by hand with their date;
-              blocks.html, items.html and commands.html are lists drawn by app.js from data.js, which
-              tools/mcgen/roadmap.py generates (every block, item that is no block and vanilla command, done or not;
+              items.html and commands.html are lists drawn by app.js from data.js, which
+              tools/mcgen/roadmap.py generates (every item that is no block and every vanilla command, done or not;
               the items by site_areas.py) and checks.sh holds to it - an item's icon is fetched by the browser from
               jsDelivr (the npm package minecraft-textures: Mojang's art stays out of the repository); area.html is the
               page of an area in progress or of the mobs (area.html?a=mobs), drawn by area.js from areas.js, which roadmap.py

@@ -5,6 +5,8 @@
 // spread by it), SculkPatchFeature (with SculkSpreader, its cursors and the SculkBehaviour of
 // sculk, of a vein and of everything else) - and MossyCarpetBlock.placeAt, which a carpet of pale
 // moss is placed by. All of the 26.3 jar; a function a class or a method, named after it.
+#include <immintrin.h>
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -784,17 +786,41 @@ bool Decorator::place_geode(const ft::Geode& g, FeatureRandom& random, Pos origi
     };
     std::vector<Pos>& crystals = work.list;
     crystals.clear();
+    // A row of the box along x at a time, four blocks of it at once: how near each is to the points, which for most is not near
+    // enough to be of the geode at all.
+    constexpr i32 kMostAcross = 48;
+    const i32 across = g.max_gen_offset - g.min_gen_offset + 1;
+    DCHECK(across <= kMostAcross);
+    alignas(32) double along_x[kMostAcross], along_y[kMostAcross], along_z[kMostAcross], shells[kMostAcross];
+    alignas(32) float noises[kMostAcross] = {};
+    for (i32 i = 0; i < kMostAcross; ++i) along_x[i] = static_cast<double>(origin.x + g.min_gen_offset + i);
     for (i32 z = origin.z + g.min_gen_offset; z <= origin.z + g.max_gen_offset; ++z)
-        for (i32 y = origin.y + g.min_gen_offset; y <= origin.y + g.max_gen_offset; ++y)
-            for (i32 x = origin.x + g.min_gen_offset; x <= origin.x + g.max_gen_offset; ++x) {
-                const Pos p{x, y, z};
-                const double noise_offset =
-                    static_cast<double>(noise.get(static_cast<double>(x), static_cast<double>(y), static_cast<double>(z))) *
-                    g.noise_multiplier;
-                double shell = 0.0;
-                for (i32 i = 0; i < count; ++i)
-                    shell += 1.0 / std::sqrt(dist_sqr(p, points[i].pos) + static_cast<double>(points[i].offset)) + noise_offset;
+        for (i32 y = origin.y + g.min_gen_offset; y <= origin.y + g.max_gen_offset; ++y) {
+            std::fill_n(along_y, across, static_cast<double>(y));
+            std::fill_n(along_z, across, static_cast<double>(z));
+            noise.get_points(noises, along_x, along_y, along_z, static_cast<u32>(across));
+            for (i32 i = 0; i < across; i += 4) {
+                const __m256d offset =
+                    _mm256_mul_pd(_mm256_cvtps_pd(_mm_load_ps(noises + i)), _mm256_set1_pd(g.noise_multiplier));
+                __m256d shell = _mm256_setzero_pd();
+                for (i32 k = 0; k < count; ++k) {
+                    const __m256d dx =
+                        _mm256_sub_pd(_mm256_load_pd(along_x + i), _mm256_set1_pd(static_cast<double>(points[k].pos.x)));
+                    const __m256d dy = _mm256_set1_pd(static_cast<double>(y) - static_cast<double>(points[k].pos.y));
+                    const __m256d dz = _mm256_set1_pd(static_cast<double>(z) - static_cast<double>(points[k].pos.z));
+                    const __m256d squared =
+                        _mm256_add_pd(_mm256_add_pd(_mm256_mul_pd(dx, dx), _mm256_mul_pd(dy, dy)), _mm256_mul_pd(dz, dz));
+                    const __m256d root =
+                        _mm256_sqrt_pd(_mm256_add_pd(squared, _mm256_set1_pd(static_cast<double>(points[k].offset))));
+                    shell = _mm256_add_pd(shell, _mm256_add_pd(_mm256_div_pd(_mm256_set1_pd(1.0), root), offset));
+                }
+                _mm256_store_pd(shells + i, shell);
+            }
+            for (i32 at = 0; at < across; ++at) {
+                const double shell = shells[at];
                 if (shell < outer_crust) continue;
+                const Pos p{origin.x + g.min_gen_offset + at, y, z};
+                const double noise_offset = static_cast<double>(noises[at]) * g.noise_multiplier;
                 if (shell >= inner_air) {
                     safe_set(p, state_of(ft::kProviders[g.filling], random, p));
                     continue;
@@ -825,6 +851,7 @@ bool Decorator::place_geode(const ft::Geode& g, FeatureRandom& random, Pos origi
                     safe_set(p, state_of(ft::kProviders[g.outer_layer], random, p));
                 }
             }
+        }
     // What grows inside: on the first side of each chosen block that has room.
     constexpr u32 kFacing[6] = {5, 4, 0, 2, 3, 1};  // a direction as BlockStateProperties.FACING counts it
     for (usize i = 0; i < crystals.size(); ++i) {

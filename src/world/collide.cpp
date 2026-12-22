@@ -21,6 +21,18 @@ const double* moved_collision_box(BlockState s) {
     return physics::kMovedBoxes[physics::kMovedBoxOf[at - physics::kMovedStates]];
 }
 
+std::span<const Box> collision_boxes_at(BlockState s, i32 x, i32 z, Box& own) {
+    bool dynamic = false;
+    const std::span<const Box> boxes = collision_boxes(s, dynamic);
+    if (LIKELY(!dynamic)) return boxes;
+    const double* const b = moved_collision_box(s);  // x0 x1 y0 y1 z0 z1
+    if (!b) return {};
+    double off[3];
+    outline_offset(s, x, z, off);
+    own = {{b[0] + off[0], b[2] + off[1], b[4] + off[2]}, {b[1] + off[0], b[3] + off[1], b[5] + off[2]}};
+    return {&own, 1};
+}
+
 namespace {
 
 namespace physics = proto::gen::physics;
@@ -852,10 +864,13 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
         if (LIKELY(s == kAir)) return false;
         ClipHit block, liquid, inner;
         bool dynamic = false;
-        const std::span<const Box> boxes = shape == ClipBlock::kOutline ? outline_boxes(s) : collision_boxes(s, dynamic);
-        // (An outline that vanilla moves by where the block stands - a flower's - is moved. A
-        // collision shape that it moves - bamboo's, a dripstone's - is where it is in the
-        // middle of its cell, as everywhere here.)
+        std::span<const Box> boxes = shape == ClipBlock::kOutline  ? outline_boxes(s)
+                                     : shape == ClipBlock::kVisual ? visual_boxes(s, dynamic)
+                                                                   : collision_boxes(s, dynamic);
+        // (What vanilla moves by where the block stands is moved: an outline, a flower's, and the shape that stops a body -
+        // bamboo's, a dripstone's -, which is what is seen of those, too: BlockBehaviour.getVisualShape.)
+        Box own;
+        if (UNLIKELY(dynamic)) boxes = collision_boxes_at(s, x, z, own);
         double moved[3];
         const bool moves = shape == ClipBlock::kOutline && outline_offset(s, x, z, moved);
         if (clip_shape(boxes, x, y, z, from, to, block, moves ? moved : nullptr) &&
@@ -901,10 +916,8 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
 }
 
 bool clip_hits(const Dimension& w, const double from[3], const double to[3]) {
-    return clip_impl(w, from, to, [](BlockState s, i32, i32, i32) {
-        bool dynamic = false;
-        return collision_boxes(s, dynamic);
-    });
+    Box own;
+    return clip_impl(w, from, to, [&](BlockState s, i32 x, i32, i32 z) { return collision_boxes_at(s, x, z, own); });
 }
 
 bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const double to[3]) {

@@ -283,12 +283,20 @@ void DragonPhases::holding_target(Game& g, Dragon& d) {
     to_next_node(g, d);
 }
 
+// Where whoever it is after is, and how high.
+void DragonPhases::sees_target(const Game& g, Dragon& d, u32 player) {
+    const PoseSize size = g.size_of(player);
+    d.attack_at[0] = g.ents_.x[player], d.attack_at[1] = g.ents_.y[player], d.attack_at[2] = g.ents_.z[player];
+    d.attack_height = size.height, d.attack_eyes = size.eyes;
+}
+
 // strafePlayer: "setPhase(STRAFE_PLAYER); getPhase(STRAFE_PLAYER).setTarget(player)"
 void DragonPhases::strafe(Game& g, Dragon& d, u32 player) {
     set(g, d, kStrafePlayer);
     const double x = g.ents_.x[player], y = g.ents_.y[player], z = g.ents_.z[player];
     d.has_attack_target = true;
     d.attack_target = g.ents_.handle(player);
+    sees_target(g, d, player);  // (who leaves before its next tick is after this where they are now)
     // DragonStrafePlayerPhase.setTarget: by the nodes to the one nearest to that player, and on to who it is.
     const u32 row = row_of(g, d);
     const u32 from = closest_node(g, d), to = closest_node_to(g, d, x, y, z);
@@ -310,12 +318,11 @@ void DragonPhases::crystal_destroyed(Game& g, Dragon& d, u32 player) {
 
 void DragonPhases::strafing(Game& g, Dragon& d) {
     if (!d.has_attack_target) return set(g, d, kHoldingPattern);
-    // (Who has died, or left, is where it was last: vanilla goes by the object.)
-    if (const u32 row = g.ents_.resolve(d.attack_target); row != kNoRow && !(g.ents_.flags[row] & flag::kGone)) {
-        const PoseSize size = g.size_of(row);
-        d.attack_at[0] = g.ents_.x[row], d.attack_at[1] = g.ents_.y[row], d.attack_at[2] = g.ents_.z[row];
-        d.attack_height = size.height, d.attack_eyes = size.eyes;
-    }
+    // Who has died or left the server is where they were last: vanilla goes by the object, which stays as it is. (Whoever goes to
+    // another dimension alive takes it along - ServerPlayer.teleport -, and vanilla's dragon flies after where they are *there*;
+    // here it is as with those who left: docs/conventions/end.md.)
+    if (const u32 row = g.ents_.resolve(d.attack_target); row != kNoRow && !(g.ents_.flags[row] & flag::kGone))
+        sees_target(g, d, row);
     Phase& p = d.now();
     const u32 row = row_of(g, d);
     const double* const at = d.attack_at;

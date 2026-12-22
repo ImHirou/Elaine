@@ -6,6 +6,7 @@
 
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "base/types.hpp"
 #include "item/stack.hpp"
@@ -103,6 +104,12 @@ bool makes_maps(u32 index);                    // one of its functions makes a m
 void fill(const Context& ctx, u32 table, item::ItemStack* slots, u32 n);
 // ...and such a table as what table_loot takes (LootTable.getRandomItems: what a brush brings out of a block).
 u32 chest_table_row(u32 index);
+// A table that something names by itself - one of a container's, or one a mob is dressed from ("minecraft:equipment/...":
+// EquipmentTable) - as what table_loot takes; 0: the jar has none by that name that is read here.
+u32 named_table(std::string_view name);
+std::string_view equipment_table_name(u32 index);  // ...the ones that dress a mob, from 0: "" past the last
+// LootTable.getRandomItems of such a table: its stacks in their order, none larger than its item stacks (createStackSplitter).
+void table_stacks(const Context& ctx, u32 table, std::vector<item::ItemStack>& out);
 
 // ---- choosing enchantments (EnchantmentHelper): a table's function, an enchanting table
 // EnchantmentInstance: an enchantment and its level.

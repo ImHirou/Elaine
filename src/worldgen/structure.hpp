@@ -101,6 +101,7 @@ class StructurePlacements {
     // them. Vanilla finds them all when a world is loaded; here each is found when a chunk within
     // its reach is first asked about (a search is 3249 questions about the climate).
     u32 ring_count() const { return ring_count_; }
+    u32 ring_set() const { return ring_set_; }  // ~0: this world has none (and no places: ring_count() is 0)
     ChunkAt ring(u32 index, RingSearch& search) const;
 
   private:

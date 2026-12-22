@@ -78,8 +78,8 @@ thread: it has no tick, and sleeps until it is rung) owns what a server has one 
 seat, joins, the players' files, `world.json`, `ops.json`, the console, stopping; **workers** (`work-N`: one pool,
 `base::WorkerPool`, with a port for each owner, `base::Workers`) do what would block or hold up a tick - reading and
 writing region files, inflating, deflating, generating. They share nothing mutable but `server::Shared` (rule 1).
-A game never reads another game's memory: what crosses is mail. What is whose, how far it is built (a player
-crosses; no entity, no portal, no command's reach yet), and where it differs from vanilla: `docs/conventions/dimensions.md`.
+A game never reads another game's memory: what crosses is mail. What is whose, how far it is built (players,
+entities and a command's reach cross, by portals too), and where it differs from vanilla: `docs/conventions/dimensions.md`.
 
 1. **Threads exchange data only through SPSC rings** (`base/spsc.hpp`; the hub and a game: `server::Mail`, whole
    things only, as a worker is handed one). No mutex, no atomics-as-locks, no shared containers on any per-packet
@@ -261,8 +261,10 @@ changing that area:
 | `world-generation.md` | `src/worldgen`: density, features, trees, templates, structures, the golden tests |
 | `block-updates.md`, `fluids.md`, `beds-and-sleep.md`, `mining-and-loot.md` | block hooks and their orders, porting a block class, loot tables |
 | `redstone.md` | signals as tables, the update order that is not improved, pistons, hoppers, rails, the probe sections and the benchmark |
+| `game-events.md` | game events and vibrations: how one is posted, who listens, the sensors, the shrieker |
 | `menus.md`, `item-stacks.md`, `nbt.md` | `server::Menu`, stacks and components, tags and SNBT |
 | `what-is-kept-on-disk.md` | chunk and player files, versions, readers that refuse |
 | `platforms.md` | Linux and Windows: the seam (`base/platform.hpp`, the reactor's backends), what Windows lacks, the cross build, the tools' Windows ways |
+| `placed-entities.md` | item frames, paintings, cushions, armor stands, a map in a frame: how each is made and goes |
 | `end.md` | the dragon of the end, the crystals, the fight, clouds and boss bars: who owns what, a dragon's parts and their ids, who finds them by a box |
-| `dimensions.md` | the nether and the end beside the overworld, each ticked by a thread of its own (**steps 1-5 of 9 built: three games, and a player crosses - by `execute in ... run tp` and by coming back from death**): who owns what, the hub, mail, how a player or an entity crosses, a frozen game ticking together, the one list of what differs from vanilla, the order to build it in |
+| `dimensions.md` | the nether and the end beside the overworld, each ticked by a thread of its own (**steps 1-8 of 9 built: players, entities and a command's reach cross, by portals too**): who owns what, the hub, mail, how a player or an entity crosses, a frozen game ticking together, the one list of what differs from vanilla, the order to build it in |

@@ -163,7 +163,7 @@ bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, d
 // the past - the shape of a fluid state is the one it was first asked for with,
 // FlowingFluid.getShape - the fluid is as high as it stands in that cell.
 enum class ClipFluid : u8 { kNone, kSourceOnly, kAny, kWater };  // ClipContext.Fluid
-enum class ClipBlock : u8 { kOutline, kCollider };               // ClipContext.Block: the shape a block has for the look
+enum class ClipBlock : u8 { kOutline, kCollider, kVisual };      // ClipContext.Block: the shape a block has for the look
 struct ClipHit {
     bool hit = false;     // HitResult.Type.BLOCK, not MISS
     bool inside = false;  // the look began in the shape

@@ -25,8 +25,7 @@
 // it is in or what bites, and floats on meanwhile where somebody else is near: here it brings nothing and is gone with its next
 // tick (a game knows nobody else's players).
 //
-// What is NOT here: the statistics (ITEM_USED, FISH_CAUGHT), the criterion fishing_rod_hooked, the game events; a hook at the
-// world border.
+// What is NOT here: the statistics (ITEM_USED, FISH_CAUGHT), the criterion fishing_rod_hooked; a hook at the world border.
 #include "server/entities/fishing.hpp"
 
 #include <cmath>
@@ -137,6 +136,9 @@ Game::Used Game::use_fishing_rod(u32 pi, const ItemStack& held, u32 hand) {
             let_go_of_hook(pi);  // (retrieve: it is too far off, "discard()", 0 - and heard as any other)
         hurt_and_break(pi, hand, wear);
         heard(gen::sound::kEntityFishingBobberRetrieve, 1.0f);
+        // "itemStack.causeUseVibration(player, ITEM_INTERACT_FINISH)" - of a rod that has not broken: what is no stack is
+        // unheard.
+        use_vibration(pi, equipment(pi, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), events::kItemInteractFinish);
         return Used::kSuccess;
     }
     if (UNLIKELY(ents_.full())) return Used::kFail;
@@ -156,6 +158,7 @@ Game::Used Game::use_fishing_rod(u32 pi, const ItemStack& held, u32 hand) {
     h.lure = item::fishing_lure_ticks(held);
     // Projectile.applyOnProjectileSpawned(level, rod): one with flame - by a command - has a hook that burns.
     spawned_of(slot, held);
+    use_vibration(pi, held, events::kItemInteractStart);
     return Used::kSuccess;
 }
 
@@ -222,6 +225,7 @@ void Game::tick_fishing_hook(u32 slot, u32 row) {
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
     float rot[2] = {ents_.yaw[row], ents_.pitch[row]};  // yRotO, xRotO
     const u32 owner = shot_owner(slot);
+    shot_fired(slot);                                                                                       // (Projectile.tick)
     if (Shot& s = shots_[slot]; !s.left_owner) s.left_owner = shot_outside_owner(slot, row, owner, m.vel);  // checkLeftOwner
     if (UNLIKELY(phys::shot_base_tick(w, phys::kHook, m, movers_[slot].body) == phys::Fate::kGone)) return remove_shot(slot);
     if (owner >= players_.size() || stops_fishing(row, owner)) return remove_shot(slot);

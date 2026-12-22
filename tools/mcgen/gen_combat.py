@@ -13,7 +13,7 @@ Emitted file:
 An enchantment's effect is data in vanilla, and any JSON could stand there; the jar's own are a handful of
 shapes, and this reads exactly those. An effect, a requirement or a field that is none of them stops the
 generator: it wants a row here and a case in src/item/combat.cpp or src/server/entities/combat.cpp, written from its class
-(net.minecraft.world.item.enchantment.effects). What needs weather is left out by name (LEFT_OUT).
+(net.minecraft.world.item.enchantment.effects). What is not run is left out by name (LEFT_OUT).
 
 Inputs: reports/item_components (`mcgen.py reports`), the jar's enchantments and its item, entity type and
 damage type tags.
@@ -25,12 +25,11 @@ import json
 from mcgen import die
 from gen_mining import EQUIPMENT_SLOTS, LEVEL_VALUES, OPERATIONS, SLOT_GROUPS, level_value
 
-# POST_ATTACK effects that are not run, each with what it would take.
-LEFT_OUT = {
-    ("minecraft:channeling", "minecraft:all_of"): "lightning in a thunderstorm: weather, and the trident that is thrown",
-}
+# POST_ATTACK effects that are not run, by (enchantment, type of the effect), each with what it would take.
+LEFT_OUT: dict[tuple[str, str], str] = {}
 # What an enchantment does to what a weapon shoots, by the kinds that are read: a bow's (PROJECTILE_SPAWNED, AMMO_USE) and a
-# crossbow's - each an AddValue with no requirement -, and what loads one. Another kind of either stops the generator.
+# crossbow's - each an AddValue with no requirement -, and what loads one; and a trident's, whether it comes back or takes its
+# holder along. Another kind of any of them stops the generator.
 SHOT_ADDS = {
     "minecraft:fishing_time_reduction": "kFishingTimes",    # lure: so many seconds sooner something comes to a rod's hook
     "minecraft:fishing_luck_bonus": "kFishingLuck",         # luck of the sea: so much more luck in what that is
@@ -38,8 +37,10 @@ SHOT_ADDS = {
     "minecraft:projectile_spread": "kShotSpreads",     # ...ten degrees apart
     "minecraft:projectile_piercing": "kShotPierces",   # piercing: so many more are hit behind the first
     "minecraft:crossbow_charge_time": "kChargeTimes",  # quick charge: so many seconds fewer
+    "minecraft:trident_return_acceleration": "kTridentReturns",     # loyalty: how hard it is drawn back
+    "minecraft:trident_spin_attack_strength": "kTridentSpins",      # riptide: how hard its holder is thrown
 }
-SHOT_KINDS = {"minecraft:projectile_spawned", "minecraft:crossbow_charging_sounds", *SHOT_ADDS}
+SHOT_KINDS = {"minecraft:projectile_spawned", "minecraft:crossbow_charging_sounds", "minecraft:trident_sound", *SHOT_ADDS}
 # Item's methods that a hit goes through, and the classes whose own are ported (src/server/entities/combat.cpp).
 ITEM_COMBAT_HOOKS = ("hurtEnemy", "postHurtEnemy", "getAttackDamageBonus", "getItemDamageSource")
 HOOKED_ITEMS = ("MaceItem",)
@@ -50,6 +51,7 @@ NOT_ATTACKABLE = ("ExperienceOrb", "FallingBlockEntity", "ItemEntity", "EyeOfEnd
 KICKS = ("ExperienceOrb", "ItemEntity")
 TARGETS = ["attacker", "damaging_entity", "victim"]             # EnchantmentTarget, by ordinal
 ENTITIES = {"this": "kVictim", "direct_attacker": "kDirect", "attacker": "kAttacker"}   # LootContext.EntityTarget
+THUNDERING = {"type": "minecraft:weather_check", "thundering": True}                    # WeatherCheck, as channeling has it
 NONE = 0xFF
 NO_SOUND = 0xFFFF
 
@@ -260,6 +262,15 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                 bars |= bit
         return needs, bars
 
+    def strike(what: dict, where: str) -> tuple:
+        """SummonEntityEffect of a bolt of lightning, then PlaySoundEffect: (sound, volume, pitch)."""
+        bolt, noise = what["effects"] if what.get("type") == "minecraft:all_of" and len(what["effects"]) == 2 else ({}, {})
+        if set(what) != {"type", "effects"} or bolt != {"type": "minecraft:summon_entity", "entity": "minecraft:lightning_bolt"} or set(
+                noise) != {"type", "pitch", "sound", "volume"} or noise["type"] != "minecraft:play_sound" or not all(
+                isinstance(noise[k], (int, float)) for k in ("pitch", "volume")):
+            die(f"{where}: an effect the table has no columns for: {what}")
+        return sound(noise["sound"], where), float(noise["volume"]), float(noise["pitch"])
+
     def effects_of(name: str) -> dict:
         return json.loads(vanilla.zip.read(f"data/minecraft/enchantment/{name.split(':', 1)[1]}.json"))
 
@@ -267,7 +278,8 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     protection, immunity, ignites, thorns, explodes, lunges, applies = [], [], [], [], [], [], []
     shot_ignites, ammo_uses = [], []
     shot_adds: dict[str, list] = {table_name: [] for table_name in SHOT_ADDS.values()}
-    charge_sounds = []
+    charge_sounds, trident_sounds = [], []
+    strikes, block_strikes = [], []
     effect_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:mob_effect"]["entries"].items()}
     left_out = set()
     for name in enchantments:
@@ -305,7 +317,8 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
             ammo_uses.append((eid, item_ids[item], level_value(what["value"], where), name))
         for kind, table_name in SHOT_ADDS.items():
             where = f"{name}, {kind}"
-            # (crossbow_charge_time is one value effect and no list: Enchantment.modifyUnfilteredValue.)
+            # (crossbow_charge_time and trident_spin_attack_strength are one value effect and no list:
+            # Enchantment.modifyUnfilteredValue.)
             given = effects.get(kind, [])
             for effect in [{"effect": given}] if isinstance(given, dict) else given:
                 fields(effect, {"effect"}, where)
@@ -315,8 +328,11 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
             where = f"{name}, crossbow_charging_sounds"
             fields(by_level, {"start", "mid", "end"}, where)
             charge_sounds.append((eid, i + 1, *(sound(by_level.get(k), where) for k in ("start", "mid", "end")), name))
+        # TRIDENT_SOUND: by level, what is heard as a trident takes its holder along.
+        for i, heard in enumerate(effects.get("minecraft:trident_sound", [])):
+            trident_sounds.append((eid, i + 1, sound(heard, f"{name}, trident_sound"), name))
         for kind in effects:
-            if kind.startswith(("minecraft:projectile_", "minecraft:crossbow_")) and kind not in SHOT_KINDS:
+            if kind.startswith(("minecraft:projectile_", "minecraft:crossbow_", "minecraft:trident_")) and kind not in SHOT_KINDS:
                 die(f"{name}: {kind} - what an enchantment does to what is shot, and the tables have no word for it")
         for effect in effects.get("minecraft:damage_protection", []):
             where = f"{name}, damage_protection"
@@ -327,6 +343,21 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
             if set(effect) != {"effect", "requirements"} or effect["effect"] != {}:
                 die(f"{where}: {effect}")
             immunity.append((eid, *source_tags(effect["requirements"], where), level_value(0.0, where), name))
+        # HIT_BLOCK (EnchantmentHelper.onHitBlock): what lands in a block of some tag, under the open sky in a thunderstorm,
+        # calls a bolt of lightning down there, and is heard - if it is of some type (channeling: a trident).
+        for effect in effects.get("minecraft:hit_block", []):
+            where = f"{name}, hit_block"
+            fields(effect, {"effect", "requirements"}, where)
+            terms = effect.get("requirements", {}).get("terms", [])
+            tag = terms[2].get("predicate", {}).get("block", {}).get("blocks", "") if len(terms) == 3 else ""
+            if effect["requirements"].get("type") != "minecraft:all_of" or len(terms) != 3 or terms[0] != THUNDERING or terms[2] != {
+                    "type": "minecraft:location_check", "predicate": {"block": {"blocks": tag}, "can_see_sky": True}} or (
+                    not tag.startswith("#") or tag[1:] not in block_tags):
+                die(f"{where}: a requirement the table has no columns for: {effect}")
+            who, types_of = who_is(terms[1], where)
+            if who != "kVictim":
+                die(f"{where}: it asks of {who} what the table asks of what hit: {effect}")
+            block_strikes.append((eid, NONE, NONE, types_of, *strike(effect["effect"], where), sorted(block_tags[tag[1:]]), name))
         for effect in effects.get("minecraft:post_attack", []):
             where = f"{name}, post_attack"
             fields(effect, {"effect", "requirements", "enchanted", "affected"}, where)
@@ -368,6 +399,19 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                 thorns.append((eid, *whose, level_value(chance["amount"], where), level_value(hurt["min_damage"], where),
                                level_value(hurt["max_damage"], where), level_value(wear_by["amount"], where),
                                damage_ids[hurt["damage_type"]], name))
+            elif what["type"] == "minecraft:all_of" and [x["type"] for x in what["effects"]] == [
+                    "minecraft:summon_entity", "minecraft:play_sound"]:
+                # A bolt of lightning on whom it hit, and what is heard of it (channeling): under the open sky in a
+                # thunderstorm, by what is of some type - the trident that was thrown.
+                terms = (req or {}).get("terms", [])
+                if (req or {}).get("type") != "minecraft:all_of" or len(terms) != 3 or terms[0] != THUNDERING or terms[1] != {
+                        "type": "minecraft:entity_properties", "entity": "this",
+                        "predicate": {"minecraft:location": {"can_see_sky": True}}}:
+                    die(f"{where}: a requirement the table has no columns for: {effect}")
+                who, types_of = who_is(terms[2], where)
+                if who != "kDirect":
+                    die(f"{where}: it asks of {who} what the table asks of what hit: {effect}")
+                strikes.append((eid, *whose, types_of, *strike(what, where), name))
             elif what["type"] == "minecraft:explode":
                 # ExplodeEffect: a burst of wind where its dealer is, for one that came down on its victim.
                 fields(what, {"type", "block_interaction", "immune_blocks", "knockback_multiplier", "large_particle",
@@ -445,6 +489,8 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
         die(f"gen_combat.LEFT_OUT names what is no effect of the jar: {sorted(set(LEFT_OUT) - left_out)}")
     if len(explodes) > 1:
         die("more than one explode effect: the immune blocks are one set (gen::combat::kBurstImmune)")
+    if len(block_strikes) > 1:
+        die("more than one hit_block effect: the blocks are one set (gen::combat::kStruckBlocks)")
 
     # ---------------------------------------------------------------- the file
     def lv(v: tuple) -> str:
@@ -606,8 +652,10 @@ struct Value {
                                            for eid, item, v, name in ammo_uses]))
     o.append("\n// What an enchantment adds to a weapon that shoots, a level: how many are shot of one (PROJECTILE_COUNT), how many\n"
              "// degrees apart the outermost are from the middle (PROJECTILE_SPREAD), how many more an arrow hits behind the first\n"
-             "// (PROJECTILE_PIERCING), how many seconds a crossbow takes to load (CROSSBOW_CHARGE_TIME). And to a fishing rod: how many\n"
-             "// seconds sooner something is lured (FISHING_TIME_REDUCTION), how much luck it has (FISHING_LUCK_BONUS).\n"
+             "// (PROJECTILE_PIERCING), how many seconds a crossbow takes to load (CROSSBOW_CHARGE_TIME); how hard a trident that\n"
+             "// was thrown is drawn back (TRIDENT_RETURN_ACCELERATION), how hard it takes its holder along\n"
+             "// (TRIDENT_SPIN_ATTACK_STRENGTH). And to a fishing rod: how many seconds sooner something is lured\n"
+             "// (FISHING_TIME_REDUCTION), how much luck it has (FISHING_LUCK_BONUS).\n"
              "struct ShotAdd {\n    unsigned short enchantment;\n    Level value;\n};\n")
     for table_name, rows_ in shot_adds.items():
         o.append(table("ShotAdd", table_name, [f"    {{{eid}, {lv(v)}}},  // {name.split(':', 1)[1]}\n" for eid, v, name in rows_]))
@@ -616,6 +664,10 @@ struct Value {
              "struct ChargeSounds {\n    unsigned short enchantment;\n    unsigned char level;\n    unsigned short start, mid, end;\n};\n")
     o.append(table("ChargeSounds", "kChargeSounds", [f"    {{{eid}, {level}, {snd(a)}, {snd(b)}, {snd(c)}}},  // {name.split(':', 1)[1]}\n"
                                                      for eid, level, a, b, c, name in charge_sounds]))
+    o.append("// TRIDENT_SOUND: what is heard of a trident with that level of it, or a higher one that has no row.\n"
+             "struct TridentSound {\n    unsigned short enchantment;\n    unsigned char level;\n    unsigned short sound;\n};\n")
+    o.append(table("TridentSound", "kTridentSounds", [f"    {{{eid}, {level}, {snd(a)}}},  // {name.split(':', 1)[1]}\n"
+                                                      for eid, level, a, name in trident_sounds]))
     o.append("\n// POST_ATTACK. EnchantmentTarget: whose stack runs the effect (`enchanted`), and whom it is done to (`affected`).\n")
     o.extend(f"inline constexpr unsigned char kTarget{t.title().replace('_', '')} = {i};\n" for i, t in enumerate(TARGETS))
     o.append("// Ignite: set alight for `seconds`, by a hit that is its dealer's own (DamageSource.isDirect).\n"
@@ -650,6 +702,17 @@ struct Value {
     o.append(f"// ExplodeEffect.immuneBlocks, a bit a block: what such a burst does not reach through.\n"
              f"inline constexpr unsigned kBlockWords = {block_words};\n"
              f"inline constexpr unsigned long long kBurstImmune[kBlockWords] = {bits(immune, block_words)};\n")
+    o.append("// SummonEntityEffect of a bolt of lightning, then PlaySoundEffect: in a thunderstorm and under the open sky, by what is\n"
+             "// of a type in kTypeSets[types]. POST_ATTACK: on the affected, by what hit it; HIT_BLOCK (`enchanted`, `affected`:\n"
+             "// nobody): where that landed, in a block of kStruckBlocks.\n"
+             "struct Strike {\n    unsigned short enchantment;\n    unsigned char enchanted, affected, types;\n"
+             "    unsigned short sound;\n    float volume, pitch;\n};\n")
+    for label, rows_ in (("kStrikes", strikes), ("kBlockStrikes", [(*r[:7], r[8]) for r in block_strikes])):
+        o.append(table("Strike", label, [
+            f"    {{{eid}, {a}, {b}, {types_of}, {snd(s)}, {cfloat32(volume)}, {cfloat32(pitch)}}},  // {name.split(':', 1)[1]}\n"
+            for eid, a, b, types_of, s, volume, pitch, name in rows_]))
+    o.append(f"inline constexpr unsigned long long kStruckBlocks[kBlockWords] = "
+             f"{bits(block_strikes[0][7] if block_strikes else [], block_words)};\n")
     o.append("\n// POST_PIERCING_ATTACK: the stack worn by `wear`, its holder tired by `exhaustion` and pushed by `magnitude`\n"
              "// along `direction` as it looks, each axis times `scale` - if it is on its feet, out of the water, and a\n"
              "// player only with `min_food` or what a creative one has.\n"

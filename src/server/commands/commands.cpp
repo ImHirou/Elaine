@@ -796,6 +796,8 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         if (floor_int(ents_.y[row]) != sent_to && tick_count(row) != 0)
             ents_.set_state(row, 0, proto::gen::entity_data::shulker::kPeek);
     }
+    // BlockAttachedEntity.setPos: what hangs is in the block it is sent to, wherever in it that is.
+    if (UNLIKELY(row >= players_.size() && hangs(row))) hung_goes(ents_.slot[row], ents_.x[row], ents_.y[row], ents_.z[row]);
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
     // (teleportSetPosition: "setYHeadRot(absoluteDestination.yRot())". Whom a block pushes up is put there by snapTo, which
@@ -842,6 +844,9 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         move_item_cell(slot, old_x, old_z);  // an item lies in the grid cell of where it is
     } else if (slot < orbs_.size() && orbs_[slot].alive) {
         move_orb_cell(slot, old_x, old_z);  // ...and so does an orb
+    } else if (is_shot(slot)) {
+        move_in_target_grid(slot, ents_.x[row], ents_.z[row]);  // ...and what flies
+        if (UNLIKELY(shot_cells_kept_)) move_in_shot_cells(slot);
     }
     // Where it stands now: the grid of what can be pushed, and - for what moves by itself -
     // TeleportCommand.performTeleport's setOnGround(true), which looks for the block under it.
@@ -926,7 +931,17 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         load_cloud(slot, {});
         return slot;
     }
+    if (type == entity_type::kOminousItemSpawner)
+        return add_item_spawner(uuid, x, y, z, yaw, 0);                               // (of nothing, and gone at once)
+    if (type == entity_type::kLightningBolt) return add_bolt(uuid, x, y, z, yaw, 0);  // server/lightning.cpp
     if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
+    // (Entity.load of a tag without a `Facing`: a frame faces down, a painting south.)
+    if (UNLIKELY(type == entity_type::kCushion)) {
+        const double at[3] = {x, y, z};
+        return make_cushion(at);
+    }
+    if (UNLIKELY(entity::hangs(type)))
+        return make_hung(type, {floor_int(x), floor_int(y), floor_int(z)}, entity::is_frame(type) ? u32{world::kDown} : 3u);
     entity::Store::Moves moved;
     const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, 0, moved);
     const u32 slot = ents_.slot[row];
@@ -965,6 +980,8 @@ void Game::remove_entity(u32 slot) {
     if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot);
     if (is_shot(slot)) return remove_shot(slot);
     if (is_cloud(slot)) return remove_cloud(slot);
+    if (is_item_spawner(slot)) return remove_item_spawner(slot);
+    if (UNLIKELY(!bolts_.empty())) bolt_gone(slot);
     std::erase(tnt_, slot);
     if (slot < falling_.size() && falling_[slot].alive) {
         falling_[slot] = {};
@@ -979,6 +996,7 @@ void Game::remove_entity(u32 slot) {
     stop_ticking(slot);
     leave_push_grid(slot);
     leave_still_grid(slot);
+    unhang(slot);
     entity::Store::Moves moved;
     tracker_.despawn(ents_.by_slot(slot), out_.data(), moved);
 }
@@ -2760,6 +2778,7 @@ struct Game::Commands {
         std::string_view name;
         i32 Game::* field;
         Setting setting;
+        const char* value;  // (its IntegerArgumentType, by the rule's least and most)
     };
     static constexpr BoolRule kBoolRules[] = {
         {"command_blocks_work", &Game::command_blocks_work_, Setting::kCommandBlocksWork},
@@ -2774,9 +2793,14 @@ struct Game::Commands {
         // Is a player put back that says it is further than it can have got (Game::moved_too_quickly)?
         {"player_movement_check", &Game::player_movement_check_, Setting::kPlayerMovementCheck},
         {"elytra_movement_check", &Game::elytra_movement_check_, Setting::kElytraMovementCheck},
+        // Does a sculk shrieker that can summon warn anybody, and bring a warden (SculkShriekerBlockEntity.canRespond)?
+        {"spawn_wardens", &Game::spawn_wardens_, Setting::kSpawnWardens},
     };
     static constexpr IntRule kIntRules[] = {
-        {"max_command_sequence_length", &Game::max_command_sequence_length_, Setting::kMaxCommandSequenceLength}};
+        {"max_command_sequence_length", &Game::max_command_sequence_length_, Setting::kMaxCommandSequenceLength,
+         " [<value:int(0)>]"},
+        // How many layers of snow a snowfall lays (server/precipitation.cpp).
+        {"max_snow_accumulation_height", &Game::max_snow_height_, Setting::kMaxSnowAccumulationHeight, " [<value:int(0,8)>]"}};
     static i32 gamerule_bool(Invocation& in) {
         const BoolRule& rule = *static_cast<const BoolRule*>(in.user);
         bool& field = in.game.*rule.field;
@@ -3107,7 +3131,7 @@ void Game::init_commands() {
     for (const C::BoolRule& rule : C::kBoolRules)
         rule_named(rule.name, " [<value:bool>]", &C::gamerule_bool, const_cast<C::BoolRule*>(&rule));
     for (const C::IntRule& rule : C::kIntRules)
-        rule_named(rule.name, " [<value:int(0)>]", &C::gamerule_int, const_cast<C::IntRule*>(&rule));
+        rule_named(rule.name, rule.value, &C::gamerule_int, const_cast<C::IntRule*>(&rule));
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);

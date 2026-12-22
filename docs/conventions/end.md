@@ -18,11 +18,14 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
 - **A dragon is a row of the entity table and eight network ids behind it.** A client numbers a dragon's parts itself - its id and
   one to eight (`EnderDragon.recreateFromPacket`) -, so a dragon takes nine slots in a row, and the eight behind its own have no row:
   `by_net_id` finds nothing there, and whoever is handed a number by a client asks for a part where it finds no entity
-  (`Level.getEntityOrPart`: an attack, an interaction, a pick). They rest with the dragon's own when it is gone.
+  (`Level.getEntityOrPart`: an attack, a pick - and an interaction, to which a part answers PASS: nothing is asked of it here). They
+  rest with the dragon's own when it is gone.
 - **Who asks for entities by a box, and what it is told of a dragon** goes by which of vanilla's two questions it is.
   `Level.getEntities(except, box, filter)` - what flies looking for what it hits, an explosion, a block that is put down - finds the
   dragon *and* its parts; `getEntitiesOfClass(X.class, box)` finds a part only where a part is an X: for `LivingEntity` it is the
-  dragon alone, by its own box of sixteen by eight. The dragon itself is not pickable; its parts are.
+  dragon alone, by its own box of sixteen by eight. The dragon itself is not pickable; its parts are - so whoever asks for what can
+  be picked, or hit, passes its box by and asks for the parts (`can_be_hit`, `brush_hit`). What was hit is then the part, and is where
+  *that* is (`Shot::met_part`: the cloud of a lingering potion).
 - **A hit on a part** is `hurt_dragon(row, part, source, damage)`, and a hit on the dragon (`hurt`, what sweeps, a cloud) is one on its
   body. Nothing else takes health off a dragon.
 - **A crystal is destroyed one way**, whoever does it: it blows up unless a blast did it, is taken out of the level, and then the fight
@@ -49,10 +52,18 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   refuses): it is this game's alone and has nothing to say to the hub, which `world.json` is. What changes it for good - the dragon is
   dead, a stage begins - is written as it happens (`fight_changed`), **and in the same loop every chunk it speaks of**: whatever the
   fight builds, takes away or kills names its chunks (`save_with_fight`: the way home, a gateway, a spike and its crystal, the egg,
-  the chunks whose bytes on disk have the dragon in them), and `tend_chunks` writes them before the loop is over and has the store
-  flushed, which else keeps a chunk's bytes for five seconds. So after a crash the end is as the file says; what is left is a few
+  the chunks whose bytes on disk have the dragon in them), and `tend_chunks` writes them before the loop is over and has their
+  regions written at once (`ChunkStore::hurry`), which else keep a chunk's bytes for five seconds. So after a crash the end is as the file says; what is left is a few
   loops, in which a worker writes the one and then the other. New things the fight does to the end call it too. What counts up is written with the world's other files: of a spike that was being
   made the stage begins again, and makes it once more.
+  **What goes on is written every five seconds** (`keep_fight`): the chunk the dragon is in, and those of the crystals that are gone. A
+  chunk's own turn comes every few minutes, and by then a dragon has left the one and long since come into the other: a crash left it
+  on disk nowhere, or as it was made.
+  **Of a chunk whose bytes have the dragon there is one rule** (`may_be_written`): it is written without it, and leaves, only when newer
+  bytes have it and are in their file; and there is no third copy while there are two. Whoever writes a chunk or lets one leave asks it
+  (`tend_chunks`: the clock, `save_with_fight`, nobody near), and in every loop, in a game that stands and with nobody in the end as well,
+  `tend_kept_dragon` has the dragon written where it is if such a chunk waits for that. A new way for a chunk to be written asks it too.
+  Who is dead is not read again (`read_entity`): the fight's file may be on disk before the chunk the dragon died in.
   **A world without the file is one of before this**, and so is a new one: `needs_scan`, and the end itself is asked (`scan_for_dragon`).
 - **Nothing of the fight reads a chunk by asking for it.** Vanilla loads what it asks for on the spot; here the arena is asked for when
   somebody comes within 192 blocks (`hold_arena`: `TicketType.DRAGON` - ten chunks about the middle, those within eight of which run
@@ -71,8 +82,7 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   That asks for chunks and goes on with the next loop (`GatewaySearch`, one a gateway), while who goes through waits as for any
   portal of its own dimension (`dimensions.md`, "By a portal"). When nobody waits for it any more it is given up (`place_locals`), and
   begins anew with whoever goes in next. It has nothing to do with a fight: an end of nothing has islands made.
-- **Left out**: `waitForLightBeforeSending`, by which vanilla holds back the chunks about a new way home until their light is known; the
-  game events of a crystal that is put down and of one that `/kill` ends; a calling crystal that has gone to another dimension, which
+- **Left out**: `waitForLightBeforeSending`, by which vanilla holds back the chunks about a new way home until their light is known; a calling crystal that has gone to another dimension, which
   vanilla finds there and counts on (`Level.getEntityInAnyDimension`) - here it is as good as destroyed when it was the last; the
   criterion `summoned_entity`; a fight where the end's generator is not (a void, an imported world).
 - **Compared by** `tools/vanilla/compare.py end_probe -k arrive|crystal|killed|respawn|gateway`: both servers in a world of one seed,
@@ -99,8 +109,9 @@ from one phase to another, for it ends the one and begins the other (`EnderDrago
   hit by its own number, a blast or a sweep, and by no arrow. That is vanilla's.
 - **It is in the push grid** by its own box, sixteen blocks wide - so while a game has a dragon, all that looks for who is about looks
   eight blocks further -, and its parts are in no grid: whoever asks `Level.getEntities` walks the dragons there are (`parts_in`, none
-  or one) and is handed a row and a part. **A new question of that kind asks `parts_in` too.** Vanilla finds a part only in the chunk
-  sections about the box that is asked for, and the dragon by the section its middle is in: `out_of_sections` is that rule.
+  or one) and is handed a row and a part. **A new question of that kind asks `parts_in` too.** Vanilla walks all the parts there are as
+  well, and asks each by its box alone (`Level.getEntities(except, box, filter)`). The dragon itself it finds as it finds everybody, by the
+  section its feet are in, two blocks about the box that is asked for: `in_search` is that rule - of a mob that looks about it as well.
 - **Its health** goes down in `hurt_dragon` alone, and only by a player's hit or a blast (`#always_hurts_ender_dragons`): anything else is
   told that it hurt, and took nothing. A part that is not its head nor its neck takes a quarter, and one more. At nothing it is not
   dead yet if it flies (`dragon_dying`: a point left, and the phase that takes it to the middle), and one that sits is.
@@ -109,8 +120,11 @@ from one phase to another, for it ends the one and begins the other (`EnderDrago
 - **Whom it saw once it sees** (`Dragon::sensed`): nothing clears a dragon's `Sensing` (`Mob.serverAiStep` does, which it never comes to), so
   who stood behind a wall when it first looked is not seen by it until they leave and come back.
 - **Left out**: a spectator that clicks one of its parts does not look through it (`setCamera` takes any entity; here the camera is a
-  row's).
-- Held to vanilla by `tools/vanilla/dragon_probe.py`: a part a subject (`-k flight`, `about`, `strike`, `hit`, `shot`, `blast`, `wall`, `sit`, `mend`, `breath`, `death`,
+  row's). A selector with a box - `distance=..n`, `dx` - names a dragon once: vanilla's (`Level.getEntities(type, box, ...)`) names each of
+  its parts that passes beside it, up to nine targets of the command, and here what a command is about has a row. And a dragon that is
+  after somebody who goes to another dimension alive flies on to where they were, as after one who died or left; vanilla's holds the
+  player, and flies to where they are *there*, by the numbers.
+- Held to vanilla by `tools/vanilla/dragon_probe.py`: a part a subject (`-k flight`, `about`, `strike`, `hit`, `shot`, `potion`, `blast`, `wall`, `sit`, `mend`, `breath`, `death`,
   `tag`). The flights nothing draws - dying, landing, hovering - are compared to the last bit, and are the vectors of
   `tests/unit/dragon_test.cpp` (`dragon_probe.py emit`). Where it goes as it circles is drawn: that is held by the unit tests of its nodes, and by `about`,
   which leaves one to itself for forty-five thousand ticks and compares from what to what it goes (five minutes: only after a change of

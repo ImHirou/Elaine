@@ -198,7 +198,10 @@ void Game::free_block_entity(u32 kind, u32 data) {
         if (kind == block_kind::kBeehive) hive_freed(data);
         if (kind == block_kind::kCommandBlock) command_block_freed(data);
         if (kind == block_kind::kSpawner) spawner_freed(data);
+        if (kind == block_kind::kTrialSpawner) trial_spawner_freed(data);
         if (kind == block_kind::kEndGateway) gateway_freed(data);
+        if (kind == block_kind::kCreakingHeart) heart_freed(data);
+        if (ear_kind(kind)) ear_freed(data, kind);
         if (kind == block_kind::kPotentSulfur)  // (tick_geysers takes the entry out)
             for (u32& entry : geysers_)
                 if (entry == data) entry = kNone;
@@ -276,16 +279,23 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
             kept(gadgets_[be.data].keep);
             write_sculk_cursors(gadgets_[be.data], out);
         } else if (kind == block_kind::kBeehive || kind == block_kind::kCommandBlock || kind == block_kind::kSpawner ||
-                   kind == block_kind::kEndGateway) {
+                   kind == block_kind::kEndGateway || kind == block_kind::kTrialSpawner || kind == block_kind::kCreakingHeart ||
+                   ear_kind(kind)) {
             // (as they are now: a hive's bees count their ticks in it, a command block runs every tick, a spawner waits,
-            // a gateway grows older)
+            // a gateway grows older, a trial goes on, a vibration is on its way)
             out.commit(put_be32(out.reserve(4), 0));
             if (kind == block_kind::kBeehive)
                 hive_record(be.data, record_scratch_);
             else if (kind == block_kind::kSpawner)
                 spawner_record(be.data, record_scratch_);
+            else if (kind == block_kind::kTrialSpawner)
+                trial_spawner_record(be.data, record_scratch_);
             else if (kind == block_kind::kEndGateway)
                 gateway_record(be.data, record_scratch_);
+            else if (kind == block_kind::kCreakingHeart)
+                heart_record(be.data, record_scratch_);
+            else if (ear_kind(kind))
+                ear_record(be.data, kind == block_kind::kSculkShrieker, record_scratch_);
             else
                 command_block_record(be.data, record_scratch_);
             put_counted(out, {record_scratch_.data, record_scratch_.len});
@@ -410,9 +420,21 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                           y >= world_.min_y() && y <= world_.max_y() && type < gen::block_entity_type::kCount;
         if (record == kKept) {
             const std::span<const u8> tag = r.bytes(r.varint());
+            // One that was kept with no tag at all, of a block that is the game's now - a creaking heart a tree was grown with
+            // while nobody here knew what that was: it is made as a new one is (read_made_block_entities).
+            if (r.ok && fits && tag.empty() && gadget_kind(kind)) {
+                world_.add_block_entity(pos.x, pos.y, pos.z, type, new_gadget(pos));
+                if (shown_gadget(kind)) show_decor(pos);
+                c.dirty = true;
+                continue;
+            }
             // What an import could not make ours on a worker (a chest with a name, a stack with
             // components) is made ours here, where the item codecs may be used - if it can be.
-            if (r.ok && fits && !adopt_kept_block_entity(pos, state, type, tag))
+            // (A sculk sensor or a shrieker without a tag is one of before they were this server's, as generation or a
+            // catalyst made it: it hears from now on.)
+            if (r.ok && fits && tag.empty() && ear_kind(kind))
+                world_.add_block_entity(pos.x, pos.y, pos.z, type, new_gadget(pos));
+            else if (r.ok && fits && !adopt_kept_block_entity(pos, state, type, tag))
                 world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
         } else if (record == kChest || record == kMachine || record == kNumbered) {
             Chest chest;
@@ -515,7 +537,8 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             if (!r.ok || !fits || !gadget_kind(kind)) continue;
             const u32 data = new_gadget(pos);
             if (kind == block_kind::kBeehive || kind == block_kind::kCommandBlock || kind == block_kind::kSpawner ||
-                kind == block_kind::kEndGateway) {
+                kind == block_kind::kEndGateway || kind == block_kind::kTrialSpawner || kind == block_kind::kCreakingHeart ||
+                ear_kind(kind)) {
                 // its state into its entry (nothing scheduled: it is no part of the world yet), its components kept
                 nbt::Doc doc;
                 if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) {
@@ -525,8 +548,14 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                         if (read_command_block_tag(doc.root(), *b, why)) b->automatic = bool_or(doc.root(), "auto", false);
                     if (SpawnerState* s = kind == block_kind::kSpawner ? spawner_of(data) : nullptr)
                         read_spawner_tag(doc.root(), *s, pos, false);
+                    if (TrialSpawner* s = kind == block_kind::kTrialSpawner ? trial_spawner_of(data) : nullptr)
+                        read_trial_spawner(doc.root(), *s);
                     if (Gateway* g = kind == block_kind::kEndGateway ? gateway_of(data) : nullptr)
                         read_gateway_tag(doc.root(), *g);
+                    if (CreakingHeart* h = kind == block_kind::kCreakingHeart ? heart_of(data) : nullptr)
+                        read_heart_tag(doc.root(), *h);
+                    if (Ear* ear = ear_kind(kind) ? ear_of(data) : nullptr)
+                        read_ear_tag(doc.root(), kind == block_kind::kSculkShrieker, *ear);
                     if (const nbt::Tag components = doc.root().get("components"); components.type == nbt::kCompound) {
                         base::ByteBuf kept_components;
                         nbt::Writer w(kept_components);
@@ -539,6 +568,8 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                 world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
                 if (kind == block_kind::kSpawner) show_spawner(pos);  // what a client is shown of it, for the chunk's packet
                 if (kind == block_kind::kEndGateway) show_gateway(pos);
+                if (kind == block_kind::kTrialSpawner) show_trial_spawner(pos);
+                if (kind == block_kind::kCreakingHeart) show_heart(pos);
                 continue;
             }
             gadgets_[data].value = value;
@@ -692,8 +723,9 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         base::ByteBuf& told = record_scratch_;
         told.clear();
         const bool living = entity_type::kInfo[type].living;
-        if (living || ents_.cold(row) || is_cloud(slot) || fire_of(row) != 0 || type == entity_type::kEndCrystal ||
-            (shot && shot_tells(slot))) {
+        if (living || ents_.cold(row) || is_cloud(slot) || is_item_spawner(slot) || fire_of(row) != 0 || hangs(row) ||
+            type == entity_type::kEndCrystal || (shot && shot_tells(slot)) ||
+            (is_item && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
             const usize nothing = told.len;
@@ -785,7 +817,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             shot_flags = r.u8v();
             if (shot_flags & kShotOwner) shot_owner = r.uuid();
             if (item::read_untrusted(r, stack) != item::Verdict::kOk) stack = {};
-            if (type == entity_type::kArrow || type == entity_type::kSpectralArrow) {
+            if (arrow_kind(shot_kind(type))) {
                 shot_life = static_cast<i16>(r.be16());
                 shot_shake = r.u8v(), shot_pickup = r.u8v();
                 shot_damage = r.f64();
@@ -835,11 +867,20 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             LOG_DEBUG("an entity of type %u is not made in peace: passed over", type);
             return true;
         }
+        // The dragon of a fight that is over: a server that ended between the writing of the fight's file and of the chunk it
+        // died in - or of an older copy of it - has it here, alive. (Not one that comes from another dimension.)
+        if (UNLIKELY(fight_ != nullptr) && !at && fight_->killed && fight_->has_dragon && fight_->dragon == uuid) {
+            LOG_DEBUG("the dragon of the fight is dead (%s): passed over", text::uuid_string(uuid).c_str());
+            return true;
+        }
         // PersistentEntitySectionManager.addEntity: "if (!addEntityUuid(entity)) return false" - a UUID is in the level once,
         // and the second that comes with it is not added ("UUID of added entity already exists"): one that two chunks kept,
         // as when a server ended between the writing of the one it left and of the one it went to.
         if (UNLIKELY(ents_.find(uuid) != kNone)) {
             LOG_WARN("an entity of type %u is here already (%s): passed over", type, text::uuid_string(uuid).c_str());
+            // (The fight's dragon as it was at another time: these bytes are to go, too.)
+            if (UNLIKELY(fight_ != nullptr) && !at && fight_->has_dragon && fight_->dragon == uuid)
+                dragon_kept(chunk_key(floor_int(x) >> 4, floor_int(z) >> 4), true, false);
             return true;
         }
         if (record == kItem) {
@@ -892,11 +933,14 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 s.steps = bullet_steps;
                 for (u32 a = 0; a < 3; ++a) s.steer[a] = std::isfinite(bullet_steer[a]) ? bullet_steer[a] : 0.0;
             }
-        } else if (type == entity_type::kAreaEffectCloud) {
-            slot = add_cloud(uuid, x, y, z, yaw, pitch);
+        } else if (type == entity_type::kAreaEffectCloud || type == entity_type::kOminousItemSpawner) {
+            slot = type == entity_type::kAreaEffectCloud ? add_cloud(uuid, x, y, z, yaw, pitch)
+                                                         : add_item_spawner(uuid, x, y, z, yaw, pitch);
             const u32 row = ents_.by_slot(slot);
             ents_.vx[row] = vx, ents_.vy[row] = vy, ents_.vz[row] = vz;
             tracker_.created_with_velocity(row);
+        } else if (type == entity_type::kLightningBolt) {
+            slot = add_bolt(uuid, x, y, z, yaw, pitch);  // (one that a command sent here from another dimension: a new one)
         } else {
             entity::Store::Moves moved;
             const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, pitch, moved);
@@ -916,6 +960,11 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 keep_untickable(slot);
                 enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
                 attr_pending_.push_back(ents_.handle(row));  // nothing ticks it: Game::refresh_pending_attributes
+            } else if (entity::is_attached(type)) {
+                // (Entity.load: in the block that holds its place, until its tag says which. Of a record from before anything
+                // hung here, that says nothing: the way such a tag is read.)
+                hang(slot, {floor_int(x), floor_int(y), floor_int(z)},
+                     told.empty() && entity::is_frame(type) ? u32{world::kDown} : 3u);
             } else if (type == entity_type::kEndCrystal) {
                 crystal_made(slot);
             } else if (entity::is_hull(type)) {
@@ -935,10 +984,12 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         }
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
         // its body then falls no more (Entity.getGravity).
-        // (...but what flies and was kept before anything flew, and a cloud: it had the flag only because nothing moved it.
-        // Nor of a crystal of before crystals were anything here - its record says nothing of what it shows.)
-        if ((flags & kNoGravity) && !(record == kOther && (shot_kind(type) != kNoShot || is_cloud(slot))) &&
-            !(type == entity_type::kEndCrystal && told.empty()))
+        // (...but what flies and was kept before anything flew, a cloud, and what hangs over a trial spawner's players: it had
+        // the flag only because nothing moved it. Nor of a crystal, or of what hangs on a block, of before they were anything
+        // here - its record says nothing of what it shows.)
+        if ((flags & kNoGravity) &&
+            !(record == kOther && (shot_kind(type) != kNoShot || is_cloud(slot) || is_item_spawner(slot))) &&
+            !((type == entity_type::kEndCrystal || entity::is_attached(type)) && told.empty()))
             take_gravity(slot);
         if (told.empty()) {
             // A record that says nothing is a tag with no keys - and what that reads as is not always what a new one is: an
@@ -951,12 +1002,15 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             std::string why;
             if (doc.parse(told, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
                 read_entity_tag(type, doc.root(), tag, why)) {
-                tag.item = {};  // (of the tag only what is cold: the rest has its record)
+                if (!entity::is_attached(type)) tag.item = {};  // (of the tag only what is cold: the rest has its record)
                 if (ahead != 0) rebase(tag, ahead);
+                if (at) tag.hung.has_pos = false;  // (one that hangs is where it is put: teleportSetPosition)
                 if (is_shot(slot)) shot_told(slot, tag);
                 CloudTag cloud = std::move(tag.cloud);
+                ItemSpawnerTag item_spawner = std::move(tag.item_spawner);
                 apply_entity_tag(slot, std::move(tag));
                 if (is_cloud(slot)) load_cloud(slot, std::move(cloud));
+                if (is_item_spawner(slot)) load_item_spawner(slot, std::move(item_spawner));
             }
         }
         const u32 row = ents_.by_slot(slot);
