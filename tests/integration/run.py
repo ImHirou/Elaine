@@ -15783,6 +15783,296 @@ def a_map_is_shown_in_another_dimension(srv: Server):
     pass_ticks((a, b), lambda got: a.maps[0]["marks"] == marks)
 
 
+def use_empty_map(c: Client, seq: int, times: int = 1) -> None:
+    """use_item with the main hand, so many of them in one write."""
+    c.send_together(*[("use_item", varint(0) + varint(seq + i) + struct.pack(">ff", 0.0, 0.0)) for i in range(times)])
+
+
+def naming_a_map(slot: int, number: int, marks: dict | None = None) -> tuple:
+    """A creative client puts a filled map of that number - and of those marks (MAP_DECORATIONS) - into a slot."""
+    more = {"kMapDecorations": mc.nbt(marks)} if marks else {}
+    return "set_creative_mode_slot", struct.pack(">h", slot) + mc.item_stack(I["kFilledMap"], 1, {"kMapId": varint(number), **more})
+
+
+def a_mark(x: float, z: float, kind: str = "red_x") -> dict:
+    """MapDecorations.Entry"""
+    return {"type": f"minecraft:{kind}", "x": mc.Double(x), "z": mc.Double(z), "rotation": mc.Float(180.0)}
+
+
+@test()
+def everybody_who_carries_a_map_is_on_it(srv: Server):
+    """MapItemSavedData.tickCarriedBy, of three who carry one map in its dimension: each is told all three, where they
+    stand and where one goes. One that wears what hides it (a carved pumpkin: #map_invisibility_equipment) is on the map
+    for itself and for nobody else, whoever's turn comes before or after; one that has the map no more, and one that has
+    left, is on it for nobody."""
+    a, b, c = srv.client(), srv.client(), srv.client()
+    for cl, name in ((a, "Alice"), (b, "Bob"), (c, "Carol")):
+        join(cl, name)
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    pass_ticks((a, b, c), lambda got: True)
+
+    def stand(cl: Client, x: float, z: float) -> None:
+        cl.send("move_player_pos", struct.pack(">dddB", x, SPAWN[1], z, 1))
+
+    def mark(x: float, z: float) -> tuple:                  # of a map whose middle is (0, 0), a block a point
+        return 0, int(2 * x + 0.5), int(2 * z + 0.5), 0, None
+
+    def told(want: dict, here: tuple = (a, b, c)) -> None:
+        pass_ticks(here, lambda got: all(0 in cl.maps and sorted(cl.maps[0]["marks"] or []) == sorted(marks)
+                                         for cl, marks in want.items()))
+
+    def put(cl: Client, slot: int, stack: bytes) -> None:
+        cl.send("set_creative_mode_slot", struct.pack(">h", slot) + stack)
+
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)
+    pass_ticks((a, b, c), lambda got: 0 in a.maps)
+    stand(b, 12.5, 8.5), stand(c, 8.5, 12.5)
+    for cl, slot in ((a, 38), (b, 36), (c, 36)):            # (Alice has two stacks of it)
+        cl.send(*naming_a_map(slot, 0))
+    alice, bob, carol = mark(8.5, 8.5), mark(12.5, 8.5), mark(8.5, 12.5)
+    told({a: [alice, bob, carol], b: [alice, bob, carol], c: [alice, bob, carol]})
+    stand(b, 14.5, 9.5)
+    bob = mark(14.5, 9.5)
+    told({a: [alice, bob, carol], b: [alice, bob, carol], c: [alice, bob, carol]})
+    put(b, 5, mc.item_stack(I["kCarvedPumpkin"], 1))
+    told({a: [alice, carol], b: [alice, bob, carol], c: [alice, carol]})
+    put(c, 36, varint(0))
+    told({a: [alice], b: [alice, bob]})
+    put(b, 5, varint(0))
+    told({a: [alice, bob], b: [alice, bob]})
+    b.close()
+    told({a: [alice]}, here=(a, c))
+
+
+@test()
+def a_number_nobody_gave_out_names_no_map(srv: Server):
+    """A stack may name a map by any number: a creative client writes its own stacks. One that the server never gave out
+    is no map's (MapItem.getSavedData: there is none of that id): nothing is told of it and nothing is kept for it - and
+    when the number is given out, in whichever dimension, the stack shows that map (tickCarriedBy, in any level)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    give(b, 36, I["kMap"])
+    use_empty_map(b, 1)                                     # the overworld's map 0, beside the empty one that he keeps
+    pass_ticks((a, b), lambda got: 0 in b.maps)
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+
+    # In the nether: the number of that map, the next, one far beyond all there are, one below nought.
+    before = plat.process_peak_memory(srv.proc.pid)
+    far = 1 << 26
+    a.send_together(naming_a_map(36, 0), naming_a_map(37, 1), naming_a_map(38, far), naming_a_map(39, -1))
+    pass_ticks((a, b), lambda got: 0 in a.maps and a.maps[0]["marks"])
+    settle(a, b, ticks=12)
+    assert set(a.maps) == {0} and a.maps[0]["marks"] == [(0, 17, 17, 0, None)], a.maps.keys()       # (Bob's: twice 8.5)
+    # (A place for every number up to that one would be half a gigabyte. The largest there is would say the same - and
+    # where this fails it would be seventeen, of the machine that runs the tests.)
+    if before is not None:
+        grown = plat.process_peak_memory(srv.proc.pid) - before
+        assert grown < 256 << 20, f"{grown >> 20} MiB more for four stacks"
+
+    # Bob makes the next: the stack she has had all along shows it. And the other way about: his, of the nether's.
+    use_empty_map(b, 2)
+    pass_ticks((a, b), lambda got: 1 in b.maps and 1 in a.maps and a.maps[1]["marks"])
+    b.send_together(naming_a_map(40, 2), naming_a_map(41, far))
+    settle(a, b)
+    assert set(b.maps) == {0, 1}, b.maps.keys()
+    give(a, 40, I["kMap"])
+    hold(a, 4)
+    use_empty_map(a, 1)
+    pass_ticks((a, b), lambda got: 2 in a.maps and 2 in b.maps and b.maps[2]["marks"])
+    assert set(a.maps) == set(b.maps) == {0, 1, 2}, (a.maps.keys(), b.maps.keys())
+
+
+@test()
+def a_map_is_shown_after_a_thousand_others():
+    """A game keeps a copy of a map of another dimension for as long as one of its players carries it, and no longer
+    (Game::tend_copies): whoever has had more than a thousand numbers among the stacks there is shown the next map as
+    the first. (The numbers are ones that were given out: the world says so. Their maps are lost, and nothing is told of
+    them.)"""
+    world = tempfile.mkdtemp(prefix="world-maps-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        a.ignore.add("block_changed_ack")
+        give(a, 36, I["kMap"])
+        use_empty_map(a, 1)
+        pass_ticks((a,), lambda got: 0 in a.maps)
+        a.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))         # (kept in no slot: not carried across)
+        settle(a)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        with open(os.path.join(world, "world.json")) as f:
+            meta = json.load(f)
+        assert meta["last_map"] == 0, meta
+        meta["last_map"] = 1200
+        with open(os.path.join(world, "world.json"), "w") as f:
+            json.dump(meta, f)
+
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+        for first in range(1, 1081, 36):                    # every slot of the inventory, thirty times
+            a.send_together(*[naming_a_map(9 + i, first + i) for i in range(36)])
+            settle(a, ticks=1)
+        assert not a.maps, a.maps.keys()
+        a.send(*naming_a_map(9, 0))
+        pass_ticks((a,), lambda got: 0 in a.maps)
+        assert set(a.maps) == {0} and not any(a.maps[0]["colors"]), a.maps.keys()
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_map_shows_the_marks_its_stacks_bring(srv: Server):
+    """MapItemSavedData.tickCarriedBy: the marks of a stack (MAP_DECORATIONS) are put on the map it names - where the map
+    has none of that name - and stay when the stack is gone. All three hundred of one stack are told; a second stack adds
+    its own and moves none; and of stacks that bring thousands a map takes 1024 in all (MapData::kMostBrought), beside
+    which whoever carries it is on it as ever."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    c.ignore.add("block_changed_ack")
+    give(c, 36, I["kMap"])
+    use_empty_map(c, 1)
+    pass_ticks((c,), lambda got: 0 in c.maps and c.maps[0]["marks"])
+    alice = (0, 17, 17, 0, None)                            # at (8.5, 8.5) of a map whose middle is (0, 0): twice that
+    assert c.maps[0]["marks"] == [alice], c.maps[0]["marks"]
+
+    def told(x: int, z: int, kind: int = 26) -> tuple:      # clampMapCoordinate: "(byte)(int)(2 * x + 0.5)"; half a turn
+        return kind, int(2 * x + 0.5), int(2 * z + 0.5), 8, None
+
+    def shows(expected: list) -> None:
+        pass_ticks((c,), lambda got: sorted(c.maps[0]["marks"]) == sorted(expected))
+
+    def at(i: int) -> tuple:
+        return i % 120 - 60, i // 120 * 3 - 60
+
+    c.send(*naming_a_map(37, 0, {f"m{i}": a_mark(*at(i)) for i in range(300)}))
+    expected = [alice] + [told(*at(i)) for i in range(300)]
+    shows(expected)
+    # Another stack of the map, which has a mark of a name that is taken, one that lies beside the map - and one that is
+    # new. (A mansion is the ninth kind there is.)
+    c.send(*naming_a_map(38, 0, {"m0": a_mark(1, 1, "mansion"), "beside": a_mark(64, 0), "new": a_mark(2, 50, "mansion")}))
+    expected.append(told(2, 50, 8))
+    shows(expected)
+    # The first is thrown away: what it brought stays.
+    c.send("set_creative_mode_slot", struct.pack(">h", 37) + varint(0))
+    settle(c, ticks=12)
+    assert sorted(c.maps[0]["marks"]) == sorted(expected), len(c.maps[0]["marks"])
+    # Two stacks of a thousand each, and none of the names is taken.
+    for slot in (39, 40):
+        c.send(*naming_a_map(slot, 0, {f"{slot}.{i}": a_mark(*at(i)) for i in range(1000)}))
+    pass_ticks((c,), lambda got: len(c.maps[0]["marks"]) >= 1025)
+    settle(c, ticks=12)
+    marks = c.maps[0]["marks"]
+    assert len(marks) == 1025 and alice in marks and told(2, 50, 8) in marks, len(marks)
+
+
+@test()
+def a_map_crosses_whatever_its_marks_are_called(srv: Server):
+    """The marks of a map are told to the dimension its holder is in, whatever a stack calls them: twenty names of 60,000
+    characters here, more than the ring from one thread to another holds (1 MiB). And what is said behind them arrives -
+    the chat, both ways - and the server stops when it is asked to (run_one: with 0)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+        cl.ignore.add("block_changed_ack")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    give(a, 36, I["kMap"])
+    use_empty_map(a, 1)
+    pass_ticks((a, b), lambda got: 0 in a.maps)
+    for slot in (38, 39):
+        a.send(*naming_a_map(slot, 0, {f"{slot}.{i}".ljust(60000, "x"): a_mark(slot, i) for i in range(10)}))
+    pass_ticks((a, b), lambda got: len(a.maps[0]["marks"]) == 21)
+    marks = sorted(a.maps[0]["marks"])
+    a.maps.clear()
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    pass_ticks((a, b), lambda got: 0 in a.maps and a.maps[0]["marks"])
+    assert sorted(a.maps[0]["marks"]) == marks, a.maps[0]["marks"]
+    said = len(a.chat), len(b.chat)
+    a.send("chat", chat_body("over there?"))
+    pass_ticks((a, b), lambda got: spoken(b, said[1]) == [by_player("Alice", "over there?")])
+    b.send("chat", chat_body("over here"))
+    pass_ticks((a, b), lambda got: by_player("Bob", "over here") in spoken(a, said[0]))
+
+
+@test()
+def empty_maps_are_used_up_to_a_bound():
+    """EmptyMapItem.use, eight hundred times in one write: 370 maps are made and then one a second (MapThrottle: a client
+    whose key is held down makes five a second, and would hold it for a minute and a half before it is refused one). A
+    map that nothing was drawn on is a file of twelve bytes; the server starts again, and it is there: carried, it is told
+    - where it lies, whoever carries it - and held it is drawn on as any other."""
+    world = tempfile.mkdtemp(prefix="world-empty-maps-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        a.ignore.add("block_changed_ack")
+        give(a, 36, I["kMap"])
+        use_empty_map(a, 1, times=800)
+        settle(a, ticks=8)
+        # The slots that were free have them, in order: what a creative player has no room for is gone (Inventory.add).
+        filled = [s[2]["kMapId"] for s in server_menu(a)[9:45] if s and s[0] == I["kFilledMap"]]
+        assert sorted(filled) == list(range(35)), filled
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        def files() -> dict:
+            return {int(name[:-4]): os.path.getsize(os.path.join(world, "maps", name)) for name in os.listdir(os.path.join(world, "maps"))}
+
+        with open(os.path.join(world, "world.json")) as f:
+            made = json.load(f)["last_map"] + 1
+        assert 370 <= made < 400, made                      # (one more for every twenty loops it took to read them)
+        assert files() == {number: 12 for number in range(made)}, files()
+
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        a.ignore.add("block_changed_ack")
+        pass_ticks((a,), lambda got: len(a.maps) == 35 and all(m["marks"] for m in a.maps.values()))
+        assert all(m["marks"] == [(0, 17, 17, 0, None)] and m["scale"] == 0 and not any(m["colors"]) for m in a.maps.values()), a.maps[0]["marks"]
+        held = server_menu(a)[37][2]["kMapId"]
+        hold(a, 1)
+        pass_ticks((a,), lambda got: any(a.maps[held]["colors"]))
+        assert not any(any(m["colors"]) for number, m in a.maps.items() if number != held)
+        hold(a, 0)
+        use_empty_map(a, 1)                                 # (and one more is made, as ever: the next number)
+        settle(a)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        with open(os.path.join(world, "world.json")) as f:
+            assert json.load(f)["last_map"] == made
+        assert files() == {number: 12 + 128 * 128 if number == held else 12 for number in range(made + 1)}, files()
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test()
 def a_command_answers_once_for_two_dimensions(srv: Server):
     """A command whose targets are in two dimensions is run in each, and whoever typed it is told one sentence: the
