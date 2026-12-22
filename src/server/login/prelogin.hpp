@@ -53,6 +53,7 @@ class Prelogin final : public net::PreSink {
     void finish_login(net::Reactor& r, net::Conn& c);
     void login_kick(net::Reactor& r, net::Conn& c, std::string_view text);
     void config_kick(net::Reactor& r, net::Conn& c, std::string_view text);
+    void refuse(net::Reactor& r, net::Conn& c, std::string_view key, const std::string& with = {});
 
     const Settings& s_;
     const std::atomic<u32>& online_;

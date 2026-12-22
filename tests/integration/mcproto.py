@@ -1033,6 +1033,16 @@ class Client:
                   struct.pack(">H", port) + varint(intent))
         self.state = {1: "status", 2: "login", 3: "login"}[intent]
 
+    def answer_key(self, r: Reader) -> dict:
+        """The server's request for encryption answered: from here on both sides encrypt, and the server goes to ask the
+        session server about the player."""
+        server_id, spki, challenge, should_auth = r.str(), r.byte_array(), r.byte_array(), r.bool()
+        r.done()
+        secret = os.urandom(16)
+        self.send("key", varint(128) + rsa_encrypt_pkcs1(spki, secret) + varint(128) + rsa_encrypt_pkcs1(spki, challenge))
+        self.enc, self.dec = Cfb8(secret, True), Cfb8(secret, False)
+        return {"encrypted": True, "should_authenticate": should_auth, "hash": server_hash(server_id, secret, spki)}
+
     def login(self, name: str, online: bool = False) -> dict:
         """Run login up to and including login_acknowledged. Returns the profile the server sent."""
         self.handshake(2)
@@ -1041,12 +1051,7 @@ class Client:
         info: dict = {"encrypted": False}
         if got == "hello":
             assert online, "server asked for encryption in offline mode"
-            server_id, spki, challenge, should_auth = r.str(), r.byte_array(), r.byte_array(), r.bool()
-            r.done()
-            secret = os.urandom(16)
-            info.update(encrypted=True, should_authenticate=should_auth, hash=server_hash(server_id, secret, spki))
-            self.send("key", varint(128) + rsa_encrypt_pkcs1(spki, secret) + varint(128) + rsa_encrypt_pkcs1(spki, challenge))
-            self.enc, self.dec = Cfb8(secret, True), Cfb8(secret, False)
+            info.update(self.answer_key(r))
             got, r = self.recv()
         if got == "login_compression":
             self.threshold = r.varint()

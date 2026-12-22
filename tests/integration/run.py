@@ -196,10 +196,13 @@ class Server:
 
 
 class MockSessionServer:
-    """Stands in for sessionserver.mojang.com: approves everyone except the user 'Denied'."""
+    """Stands in for sessionserver.mojang.com: approves everyone except the user 'Denied' - while its gate is shut,
+    nobody yet."""
 
     def __init__(self):
         self.requests = []
+        self.gate = threading.Event()
+        self.gate.set()
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -207,6 +210,7 @@ class MockSessionServer:
                 url = urllib.parse.urlparse(self.path)
                 q = urllib.parse.parse_qs(url.query)
                 outer.requests.append((url.path, q))
+                outer.gate.wait(20)
                 name = q.get("username", [""])[0]
                 if name == "Denied":
                     self.send_response(204)
@@ -971,6 +975,44 @@ def join_online_encrypted():
 
 
 @test()
+def nobody_asks_about_who_has_hung_up():
+    """The session server is asked about two logins at a time, and the others wait. One that has hung up meanwhile is
+    nobody's any more: it is not asked about, and whoever logs in after it does not wait for it."""
+    mock = MockSessionServer()
+    srv = Server(EXE, online_mode="true", session_server=mock.url)
+    try:
+        def knock(name: str) -> Client:
+            c = srv.client()
+            c.handshake(2)
+            c.send("hello", mc.mc_str(name) + bytes(16))
+            c.answer_key(c.expect("hello"))
+            return c
+
+        mock.gate.clear()
+        asked = [knock("First"), knock("Second")]
+        deadline = time.time() + 30
+        while len(mock.requests) < 2:
+            assert time.time() < deadline, "the session server was not asked"
+            time.sleep(0.01)
+        for c in [knock(f"Gone{i}") for i in range(3)]:
+            c.close()
+        c = srv.client()       # (answered: the server has read that they are gone)
+        c.handshake(1)
+        c.send("status_request")
+        c.expect("status_response")
+        mock.gate.set()
+        check_join(join(srv.client(), "Later", online=True), "Later", online=True)
+        assert sorted(q["username"][0] for _, q in mock.requests) == ["First", "Later", "Second"], mock.requests
+        for c in asked:
+            c.expect("login_compression")
+    finally:
+        mock.gate.set()
+        code = srv.stop()
+        mock.stop()
+        assert code == 0, f"server exit code {code}\n{srv.read_log()}"
+
+
+@test()
 def movement_streams_chunks(srv: Server):
     c = srv.client()
     j = join(c, "Walker", view=3)
@@ -1185,6 +1227,60 @@ def split_and_coalesced_writes(srv: Server):
     c.state = "status"
     c.expect("status_response")
     assert c.expect("pong_response").i64() == 7
+
+
+@test()
+def a_status_is_asked_for_once(srv: Server):
+    """The first status_request is answered, and a second ends the connection (ServerStatusPacketListenerImpl)."""
+    c = srv.client()
+    c.handshake(1)
+    c.send_together(("status_request",), ("status_request",), ("status_request",))
+    c.expect("status_response")
+    c.expect_closed()
+    assert not c.buf, c.buf
+    c = srv.client()
+    c.handshake(1)
+    c.send("status_request", b"\x00")   # goes on behind its end
+    c.expect_closed()
+    assert not c.buf, c.buf
+
+
+def not_decoded(name: str) -> dict:
+    """What a client is told whose packet does not decode: Connection.exceptionCaught, around the exception of
+    IdDispatchCodec.decode."""
+    return tr("disconnect.genericReason", "Internal Exception: io.netty.handler.codec.DecoderException: "
+              f"Failed to decode packet 'serverbound/minecraft:{name}'")
+
+
+@test()
+def before_play_nothing_is_answered_unasked(srv: Server):
+    """An answer to what the server never asked ends a connection that has not joined yet, and so does a packet that does
+    not decode; what may be said at any time may be."""
+    unexpected = tr("multiplayer.disconnect.unexpected_query_response")
+    cookie = mc.mc_str("minecraft:crumb") + b"\x00"
+    for name, body in (("cookie_response", cookie), ("custom_query_answer", varint(0) + b"\x00")):
+        c = srv.client()
+        c.handshake(2)
+        c.send(name, body)
+        assert json.loads(c.expect("login_disconnect").str()) == unexpected, name
+        c.expect_closed()
+    for name, body, told in (("keep_alive", bytes(8), tr("disconnect.timeout")), ("cookie_response", cookie, unexpected),
+                             ("client_information", mc.mc_str("en_us"), not_decoded("client_information")),
+                             ("accept_code_of_conduct", b"", not_decoded("accept_code_of_conduct"))):
+        c = srv.client()
+        c.login("Hasty")
+        c.send(name, body)
+        for said in ("custom_payload", "update_enabled_features", "select_known_packs"):
+            c.expect(said)
+        assert c.expect("disconnect").nbt() == told, name
+        c.expect_closed()
+    c = srv.client()
+    c.login("Chatty")
+    c.send("pong", bytes(4))
+    c.send("resource_pack", bytes(16) + varint(0))
+    c.send("custom_payload", mc.mc_str("minecraft:register") + bytes(32767))
+    c.configure(view_distance=2)
+    c.expect("login")
 
 
 # ----------------------------------------------------------------------------- blocks

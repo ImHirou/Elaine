@@ -163,6 +163,12 @@ struct ConfigDisconnect {
     usize bound() const { return nbt_text_bound(text); }
     u8* encode(u8* p) const { return put_nbt_text(p, text); }
 };
+struct ConfigDisconnectComponent {
+    static constexpr u32 kId = ids::configuration::cb::kDisconnect;
+    std::span<const u8> component;
+    usize bound() const { return component.size(); }
+    u8* encode(u8* p) const { return put_bytes(p, component.data(), component.size()); }
+};
 struct ConfigKeepAlive {
     static constexpr u32 kId = ids::configuration::cb::kKeepAlive;
     u64 id;
