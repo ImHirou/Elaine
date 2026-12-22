@@ -1457,6 +1457,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         a.absorb()
         out.append(("a spawner's cow where a minecart, a boat, an item is", {
             "made at": [[v - o for v, o in zip(a.mobs[eid][1], (X, Y, Z))] for eid in new_of("kCow", known)]}))
+        # (A shulker is asked about in the middle of its block, not where its tag puts it: the first of these hens stands where its
+        # box would be and in the next block, the second in its block and not there.)
+        begin()
+        SHULKERS = ((4.9, 5.25), (10.9, 10.15))
+        for _, hen in SHULKERS:
+            put("chicken", hen, 0.0, 8.5)
+        known = len(a.added)
+        for x, _ in SHULKERS:
+            lock.console(f"setblock {at((int(x), -1, 4))} minecraft:spawner{{Delay:1s,MinSpawnDelay:400s,MaxSpawnDelay:400s,SpawnCount:1s,"
+                         f'SpawnData:{{entity:{{id:"minecraft:shulker",NoAI:1b,Pos:[{X + x!r}d,{float(Y)!r}d,{Z + 8.5!r}d]}},custom_spawn_rules:{{}}}}}}')
+        lock.sync()
+        lock.run(6)
+        a.absorb()
+        out.append(("a spawner's shulker with a hen beside it, and in its block", {
+            "made at": [[v - o for v, o in zip(a.mobs[eid][1], (X, Y, Z))] for eid in new_of("kShulker", known)]}))
         begin()
         b.give(36, None)
         lock.console("tp %s %r %d %r" % (name_b, *park))

@@ -746,8 +746,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         }
         // Shulker.setPos, which a load goes through too: the middle of a block's floor, wherever its record has it (one
         // that was kept before a shulker had a mind).
-        if (UNLIKELY(type == entity_type::kShulker))
-            x = std::floor(x) + 0.5, y = std::floor(y + 0.5), z = std::floor(z) + 0.5, vx = vy = vz = 0.0;
+        if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z), vx = vy = vz = 0.0;
         const double fall = r.f64();
         ItemStack stack;
         u16 fuse = 0;

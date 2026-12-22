@@ -7516,6 +7516,14 @@ def a_spawner_spawns(srv: Server):
         collect(a, ticks=5)
         (one,) = of_type(a, kind).values()
         assert tuple(one.spawned[0]) == (x, -60.0, z), one.spawned
+    # A shulker is asked about in the middle of the block it will sit in, wherever in that its tag puts it (Shulker.setPos): a hen
+    # in the next block is not in its way, though it would be where the tag says; one in its own block is, though it is not there.
+    for x, hen, beside, made in ((16.9, 17.25, 14, [(16.5, -60.0, 1.5)]), (20.9, 20.15, 18, [])):
+        run_command(a, f"summon chicken {hen} -60 1.5 {{NoAI:1b}}")
+        known = set(of_type(a, "kShulker"))
+        put((beside, -61, 1), tag(f'{{id:"minecraft:shulker",NoAI:1b,Pos:[{x}d,-60.0d,1.5d]}},custom_spawn_rules:{{}}'))
+        collect(a, ticks=5)
+        assert [tuple(e.spawned[0]) for eid, e in of_type(a, "kShulker").items() if eid not in known] == made, (x, of_type(a, "kShulker"))
     # An egg on a spawner: its mob is the egg's.
     put((9, -61, 12), "spawner{RequiredPlayerRange:1s}")
     run_command(a, "gamerule minecraft:spawner_blocks_work false")

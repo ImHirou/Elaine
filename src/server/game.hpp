@@ -1357,6 +1357,7 @@ class Game {
     void set_raw_peek(u32 row, i32 amount);
     bool shulker_can_stay(u32 row, proto::BlockPos target, u32 face) const;
     u32 shulker_surface(u32 row, proto::BlockPos target) const;
+    static void shulker_middle(double& x, double& y, double& z);
     void shulker_set_pos(u32 row, double x, double y, double z);
     bool shulker_teleport(u32 row);
     bool shulker_step(u32 slot, u32 row, ai::Mind& mind);
