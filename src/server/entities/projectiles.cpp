@@ -1054,7 +1054,7 @@ void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     mv.in_still_grid = true;
     const u32 type = ents_.type[ents_.by_slot(slot)];
     count_type(type, 1);
-    still_half_width_ = std::max(still_half_width_, width / 2.0f);
+    still_half_width_ = std::max(still_half_width_, side_of(type, width));
     if (UNLIKELY(entity_type::kInfo[type].solid)) enter_wall_grid(slot), wake_at_wall(ents_.by_slot(slot));  // (a boat)
 }
 

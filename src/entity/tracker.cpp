@@ -31,6 +31,7 @@ constexpr double kMotionTolerance = 1.0E-7;
 // (An armor stand that was posed has the most: three of Entity's, its health, its flags, six rotations of 14 bytes.)
 // (...and the bed of what sleeps: eleven. A camel, whose one LONG takes twelve, has no pose of a stand's.)
 constexpr usize kDataEntriesMax = 17 * cb::kEntityDataEntryMax + 6 * 14 + 11;  // (...and a player's score; a monster's own four)
+constexpr u32 kDefaultFacing = 3;                                              // HangingEntity.DEFAULT_DIRECTION: the south
 constexpr i32 kDefaultFuse = 80;  // PrimedTnt.defineSynchedData: DATA_FUSE_ID starts at DEFAULT_FUSE_TIME
 
 constexpr u32 bit_of(u32 accessor) { return 1u << accessor; }
@@ -196,10 +197,17 @@ u32 Tracker::spawn(u32 type, bool player, Uuid uuid, double x, double y, double 
     return e;
 }
 
+// Painting.trackingPosition: "Vec3.atLowerCornerOf(this.pos)", of the block it is in - and not where it stands, as of all else.
+static void corner_of(u64 packed, double& x, double& y, double& z) {
+    const proto::BlockPos pos = proto::unpack_block_pos(packed);
+    x = pos.x, y = pos.y, z = pos.z;
+}
+
 void Tracker::created_as_it_is(u32 e) {
     Sent& t = sent_[e];
     DCHECK(t.viewers == 0);
     t.bx = s_.x[e], t.by = s_.y[e], t.bz = s_.z[e];
+    if (UNLIKELY(s_.type[e] == entity_type::kPainting)) corner_of(s_.hung_at(e), t.bx, t.by, t.bz);
     created_turned(e);
     created_with_velocity(e);
     created_on_ground(e);
@@ -446,6 +454,14 @@ u32 Tracker::non_default(u32 e) const {
     } else if (s_.type[e] == entity_type::kSmallFireball) {
         // (...and a fireball's is only where a tag set it: one a blaze shot has the stack it was made with.)
         if (s_.shot_flags[e] & shot::kItemSet) mask |= bit_of(ed::fireball::kItemStack);
+    } else if (hangs(s_.type[e])) {
+        if (s_.hung_dir(e) != kDefaultFacing) mask |= bit_of(ed::hanging_entity::kDirection);
+        if (is_frame(s_.type[e])) {
+            if (!s_.item[e].empty()) mask |= bit_of(ed::item_frame::kItem);
+            if (s_.fuse[e] != 0) mask |= bit_of(ed::item_frame::kRotation);
+        } else if (s_.fuse[e] != 0) {  // (defined as VariantUtils.getAny: the registry's first)
+            mask |= bit_of(ed::painting::kPaintingVariant);
+        }
     }
     return mask;
 }
@@ -675,6 +691,20 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
         if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, stack_view());
         return p;
     }
+    if (hangs(s_.type[e])) {
+        if (mask & bit_of(ed::hanging_entity::kDirection))
+            p = cb::put_entity_varint(p, ed::hanging_entity::kDirection, ed::serializer::kDirection, s_.hung_dir(e));
+        if (is_frame(s_.type[e])) {
+            if (mask & bit_of(ed::item_frame::kItem)) p = cb::put_entity_item(p, ed::item_frame::kItem, stack_view());
+            if (mask & bit_of(ed::item_frame::kRotation))
+                p = cb::put_entity_varint(p, ed::item_frame::kRotation, ed::serializer::kInt, static_cast<u32>(s_.fuse[e]));
+        } else if (mask & bit_of(ed::painting::kPaintingVariant)) {
+            // PaintingVariant.STREAM_CODEC, "ByteBufCodecs.holder(PAINTING_VARIANT, DIRECT_STREAM_CODEC)": its number and one
+            p = cb::put_entity_varint(p, ed::painting::kPaintingVariant, ed::serializer::kPaintingVariant,
+                                      static_cast<u32>(s_.fuse[e]) + 1);
+        }
+        return p;
+    }
     if (mask & bit_of(ed::avatar::kPlayerMainHand))
         p = cb::put_entity_varint(p, ed::avatar::kPlayerMainHand, ed::serializer::kHumanoidArm, s_.main_hand[e]);
     if (mask & bit_of(ed::avatar::kPlayerModeCustomisation))
@@ -769,21 +799,25 @@ void Tracker::write_equipment(u32 e, const item::ItemStack* stacks, u32 slots, b
 
 namespace {
 
-// Those that show the stack they are (put_data) - as the same value, whichever they are. (An arrow keeps a stack too, the one it
-// is picked up as: nobody is told of that, and the value of this number is its flags.)
+// Those that show the stack they are (put_data) - as the same value, whichever they are, but for a frame, which has it behind the
+// way it faces. (An arrow keeps a stack too, the one it is picked up as: nobody is told of that, and the value of this number is
+// its flags.)
 constexpr u32 kStackData = bit_of(ed::item_entity::kItem);
 static_assert(ed::item_entity::kItem == ed::throwable_item_projectile::kItemStack &&
               ed::item_entity::kItem == ed::fireball::kItemStack);
-bool shows_stack(u32 type) { return type == entity_type::kItem || is_thrown_item(type) || type == entity_type::kSmallFireball; }
+bool shows_stack(u32 type) {
+    return type == entity_type::kItem || is_thrown_item(type) || type == entity_type::kSmallFireball || is_frame(type);
+}
+constexpr u32 stack_data(u32 type) { return is_frame(type) ? bit_of(ed::item_frame::kItem) : kStackData; }
 
 // The synchronized values among an entity's parts, and the other way round.
-constexpr u32 data_of(u32 parts) {
-    return (parts & Purses::kName ? bit_of(ed::entity::kCustomName) : 0) | (parts & Purses::kStack ? kStackData : 0);
+constexpr u32 data_of(u32 parts, u32 type) {
+    return (parts & Purses::kName ? bit_of(ed::entity::kCustomName) : 0) | (parts & Purses::kStack ? stack_data(type) : 0);
 }
-constexpr u32 kSizedData = data_of(Purses::kName | Purses::kStack);
+constexpr u32 kSizedData = data_of(Purses::kName | Purses::kStack, entity_type::kItem) | stack_data(entity_type::kItemFrame);
 u32 parts_of(u32 data, u32 type) {
     return (data & bit_of(ed::entity::kCustomName) ? Purses::kName : 0) |
-           ((data & kStackData) && shows_stack(type) ? Purses::kStack : 0);
+           ((data & stack_data(type)) && shows_stack(type) ? Purses::kStack : 0);
 }
 
 bool is_heavy(u32 part, u32 bytes) { return bytes > (part == Purses::kName ? Tracker::kHeavyBytes : item::kHeavyPatchBytes); }
@@ -904,7 +938,7 @@ i64 Tracker::tell_owed(Purses::Debt& d, i64 most, base::ByteBuf* const* outs) {
     if (packets.empty()) {
         scratch_.clear();
         if (!(d.part & Purses::kSlots))
-            write_data(e, data_of(d.part), scratch_);
+            write_data(e, data_of(d.part, s_.type[e]), scratch_);
         else if (equip_[e] != kNone)
             write_equipment(e, equipment_[equip_[e]].slot, d.part, scratch_);
         packets = {scratch_.data, scratch_.len};
@@ -1030,10 +1064,17 @@ void Tracker::write_bundle(u32 e, u32 owed) {
         if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone && !(s_.flags[owner] & flag::kGone))
             data = static_cast<u32>(s_.net_id(owner));
     }
+    double at[3] = {t.bx, t.by, t.bz};
+    if (UNLIKELY(hangs(s_.type[e]))) {
+        // ItemFrame, Painting.getAddEntityPacket: "new ClientboundAddEntityPacket(this, getDirection().get3DDataValue(),
+        // getPos())" - the corner of the block it is in, and where it is on that its client works out.
+        corner_of(s_.hung_at(e), at[0], at[1], at[2]);
+        data = s_.hung_dir(e);
+    }
     write_packet(
         bundles_, threshold_,
-        cb::AddEntity{s_.net_id(e), s_.uuid[e], s_.type[e], t.bx, t.by, t.bz, t.mx, t.my, t.mz, t.pitch, t.yaw, t.head, data});
-    if (const u32 mask = non_default(e) & ~data_of(owed & Purses::kName))
+        cb::AddEntity{s_.net_id(e), s_.uuid[e], s_.type[e], at[0], at[1], at[2], t.mx, t.my, t.mz, t.pitch, t.yaw, t.head, data});
+    if (const u32 mask = non_default(e) & ~data_of(owed & Purses::kName, s_.type[e]))
         write_data(e, mask, bundles_, (owed & Purses::kStack) != 0);
     // sendPairingData: "new ClientboundUpdateAttributesPacket(id, getSyncableAttributes())" -
     // every instance that exists and clients are told of; of those, what a viewer is told.
@@ -1133,7 +1174,7 @@ void Tracker::partial_row(u32 w, base::ByteBuf& out) {
 // ServerEntity.sendChanges for one entity, into the arena. Everything it writes goes to all
 // viewers; the ranges recorded in self_ also go to the entity's own client
 // (sendToTrackingPlayersAndSelf). Not ported because nothing can be in those states yet:
-// passengers, minecarts on rails, item frames - and paths of more than one step (what
+// passengers, minecarts on rails, what a map in a frame is told of (ItemFrame) - and paths of more than one step (what
 // a living entity that bounces off a slime block is sent as).
 HOT void Tracker::send_changes(u32 e) {
     Sent& t = sent_[e];
@@ -1160,7 +1201,8 @@ HOT void Tracker::send_changes(u32 e) {
         const u8 yaw = pack_degrees(s_.yaw[e]), pitch = pack_degrees(s_.pitch[e]);
         const bool rotated = yaw != t.yaw || pitch != t.pitch;
         const bool on_ground = (f & flag::kOnGround) != 0;
-        const double x = s_.x[e], y = s_.y[e], z = s_.z[e];
+        double x = s_.x[e], y = s_.y[e], z = s_.z[e];
+        if (UNLIKELY(s_.type[e] == entity_type::kPainting)) corner_of(s_.hung_at(e), x, y, z);
         ++t.teleport_delay;
         // InterpolationTracker.getPositionPath: a living entity reports one step that took the
         // ticks since its last update; before its first update, and for everything else, a point.
@@ -1237,7 +1279,7 @@ HOT void Tracker::send_changes(u32 e) {
             u32 later = 0, owed = 0;
             if (UNLIKELY(dirty & kSizedData)) {
                 if (const u32 parts = parts_of(dirty, s_.type[e])) owed = parts_changed(e, parts);
-                later = data_of(owed & Purses::kName);
+                later = data_of(owed & Purses::kName, s_.type[e]);
             }
             // Its air is its own client's to know, and of whoever looks through it: the one thing
             // a client reads it for is the bubbles over the hotbar of the player it shows (Hud).

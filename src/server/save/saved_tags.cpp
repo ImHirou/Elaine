@@ -1592,6 +1592,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));
         put_block_state(w, "block_state", gen::block::kTnt);
+    } else if (entity::hangs(type)) {  // ---- BlockAttachedEntity, ItemFrame, Painting
+        write_hung_tag(row, w);
     } else if (type == gen::entity_type::kArmorStand) {  // ---- ArmorStand
         w.put_byte("Invisible", (c.bits & cold::kInvisible) != 0);
         w.put_byte("Small", 0);

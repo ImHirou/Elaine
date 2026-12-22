@@ -161,6 +161,7 @@ void Game::tick_entities() {
     tick_untickable_effects();
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
     if (UNLIKELY(!curing_.empty())) tick_curing();
+    if (UNLIKELY(!hung_.empty())) tick_hung();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
     const bool sun = monsters_burn();     // (asked once for all of them that are at rest)
@@ -365,6 +366,10 @@ bool Game::stays_put(u32 row) const {
 
 // Entity.push(x, y, z): an impulse from outside - an explosion, another entity.
 void Game::push(u32 row, double x, double y, double z) {
+    if (UNLIKELY(row >= players_.size() && hangs(row))) {  // BlockAttachedEntity.push: "xa * xa + ya * ya + za * za > 0.0"
+        if (x * x + y * y + z * z > 0.0) push_hung(row);
+        return;
+    }
     if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) || UNLIKELY(stays_put(row))) return;
     // (Shulker.setDeltaMovement: nothing. "needsSync = true" is all that is left of a push.)
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) {
@@ -814,7 +819,11 @@ bool Game::push_entities(u32 row, float width, float height) {
 
 // How far to its side anything of a type may reach from where it is: half its width - and a shulker, open at a wall, a block
 // out of its own (shulker_box).
-float Game::side_of(u32 type, float width) { return UNLIKELY(type == entity_type::kShulker) ? 1.5f : width / 2.0f; }
+// - as a painting may be four blocks wide, and a frame with a map in it is one.
+float Game::side_of(u32 type, float width) {
+    if (UNLIKELY(entity::hangs(type))) return entity::is_frame(type) ? 0.5f : static_cast<float>(gen::painting::kWidest) / 2.0f;
+    return UNLIKELY(type == entity_type::kShulker) ? 1.5f : width / 2.0f;
+}
 
 // One of this type left a grid, whose searches reach as far as the widest in it does (`widest`). If it was the last of a type
 // as wide as any, they reach no further from here on than who is left - else one shulker, or one giant, would have every

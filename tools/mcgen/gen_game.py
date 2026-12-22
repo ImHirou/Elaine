@@ -1412,6 +1412,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.frog.tongue",
           # (a player that goes into water, to the others; its steps and strokes are gen_steps')
           "entity.player.splash", "entity.player.splash.high_speed"]
+SOUNDS += [f"entity.{frame}.{does}" for frame in ("item_frame", "glow_item_frame")
+           for does in ("add_item", "break", "place", "remove_item", "rotate_item")] + ["entity.painting.break", "entity.painting.place"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
              "item", "block"]
@@ -1467,7 +1469,7 @@ def ported_block(game_block: dict):
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
-              "kEmptyMap", "kEnderEye"]
+              "kEmptyMap", "kEnderEye", "kItemFrame", "kPainting"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1532,6 +1534,10 @@ PORTED_ITEMS = {
     "ArrowItem": ("kArrow", set()),
     "SpectralArrowItem": ("kArrow", set()),
     "TippedArrowItem": ("kArrow", {"getDefaultInstance", "getName"}),
+    # useOn: a frame, or a painting, against the face that is clicked (server/entities/hanging.cpp: Game::hang_item).
+    # appendHoverText: the client's tooltip.
+    "ItemFrameItem": ("kItemFrame", {"appendHoverText", "useOn"}),
+    "HangingEntityItem": ("kPainting", {"appendHoverText", "useOn"}),
 }
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The
 # pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (potions, charges, fireworks,

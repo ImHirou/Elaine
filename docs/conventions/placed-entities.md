@@ -1,0 +1,36 @@
+# What is put up and stays: item frames, paintings, cushions, armor stands
+
+What hangs on a block - an item frame, plain or glowing, and a painting (`HangingEntity`, `BlockAttachedEntity`) - is a row of the
+entity table that nothing moves and a `Hung` by its slot (`Game::hung_`, `server/entities/hanging.cpp`). Status and what is left out:
+`docs/status.md`, "Entities".
+
+- **One way in, one way out.** `Game::hang` makes a row one of them - whoever asks: its item (`hang_item`), `/summon`, a chunk that comes
+  back (`persist.cpp`), a tag that generation or an import left (`structure_mobs.cpp`) - and `unhang`, which `remove_entity` calls,
+  ends it. Nothing else writes `hung_`, `hung_of_slot_` or `hung_due_`.
+- **Where it is.** The block it is in is `Hung::pos` (what the tag calls `block_pos`), the way it faces the table's (`Store::hung_dir`). From
+  both, and from what it shows, `Game::rehang` works out its box (`hanging::frame_box`, `painting_box`: pure, `Hanging.*`), and it stands in
+  the middle of that. Its box is asked of `Game::box_of`, never made of its type. `add_entity` does not say where it stands but the
+  corner of its block, and which way it faces for `data`; of a painting that corner is what every later packet counts from too
+  (`Painting.trackingPosition`).
+- **What it shows is in columns that others use for something else**, each with one writer in `entity::Store`: `item` (what a frame holds:
+  `set_framed`), `fuse` (how that is turned, which picture a painting is: `set_framed_turn`, `set_painting`), `start_pos` and `shot_flags`
+  (the block, the direction: `set_hung`). A new use of one of those columns asks `entity::hangs(type)` first. In the game a frame is
+  filled and emptied by `Game::set_framed` alone: the sound, the box (a map's is larger) and the comparators behind it go with it.
+- **It has no tick.** `BlockAttachedEntity.tick` counts to a hundred and looks whether it still hangs; here each is in one of a hundred and one
+  lists by the tick its count is up in (`hung_due_`), and a list is looked through in its own (`tick_hung`). A wall that goes is noticed
+  within a hundred and one ticks, in the same one as in vanilla. A new thing to do every tick would cost every frame in the world: find
+  what sets it off instead.
+- **Whatever hurts it takes it down** (`Game::hurt_hung`), however little: no health, no cooldown. A frame that holds something loses that
+  first, but to a blast. A player's hit is no attack (`skipAttackInteraction`): it comes before the strength, the sweep and the sounds of one
+  (`hung_struck`), and only where it could not - a fixed frame - the attack goes on. Pushed by anything (`Game::push`, a piston) it goes
+  as well: `push_hung`.
+- **It is found by box**, in `still_grid_`, with what else nothing ticks: `pickable_in` (what flies), `entities_in`, a spear, a piston, an
+  explosion. The grid is by the middle of each, and as wide as the widest in it (`Game::side_of`: a painting is four blocks wide).
+- **On disk** it is a row like any other whose tag is always written (`write_entity`: `hangs`), in the keys vanilla has. No version was
+  spent on it: a record from before had an empty tag, and hangs as that reads.
+- **In worlds that are there already.** A frame that generation left as a tag - the elytra's, in the ship of an end city - is made when its
+  chunk next begins to tick. An import's frames, paintings and armor stands are moved from what the chunk keeps to what is to be made
+  as the chunk is read, once (`world/chunk_io.cpp`, `part_kept_entities`; the first byte of `Chunk::keep` says that it was). What an import
+  brings that moves or thinks stays a tag: enter a type in `made_of_import` only if it stands where it was put.
+- **Compared by** `tools/vanilla/compare.py entity_probe -k frames` and `-k paintings` (the script: `tools/vanilla/placed_steps.py`). What a
+  step records is what is there at its end, not the packets: an item that drops is compared by where, not how fast.

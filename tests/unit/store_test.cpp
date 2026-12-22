@@ -921,7 +921,8 @@ TEST(ChunkBytes, EntitiesThatAreToBeMadeAreToldFromAnImports) {
         old[0] = 4;
         ASSERT_TRUE(load_chunk(old, 2, 3, kOverworld, gen, out, err)) << err;
     };
-    const auto kept_is = [](const LoadedChunk& c, std::span<const std::span<const u8>> entities, u8 kept_version = 1) {
+    // (2: looked through for what an import has that is made here, below.)
+    const auto kept_is = [](const LoadedChunk& c, std::span<const std::span<const u8>> entities, u8 kept_version = 2) {
         std::vector<u8> want{kept_version, 2, 0, 0, 0, 10, 0, static_cast<u8>(entities.size()), 0, 0, 0};
         for (const std::span<const u8> e : entities) put_entity(want, e);
         return std::vector<u8>(c.chunk.keep.bytes, c.chunk.keep.bytes + c.chunk.keep.len) == want;
@@ -941,9 +942,71 @@ TEST(ChunkBytes, EntitiesThatAreToBeMadeAreToldFromAnImports) {
     version_4(imports, 1, imported);
     EXPECT_EQ(imported.chunk.made_entities.len, 0u);
     EXPECT_TRUE(kept_is(imported, imports));
-    version_4(all, 2, unknown);
+    version_4(all, 9, unknown);
     EXPECT_EQ(unknown.chunk.made_entities.len, 0u);
-    EXPECT_TRUE(kept_is(unknown, all, 2));
+    EXPECT_TRUE(kept_is(unknown, all, 9));
+}
+
+// Of an import's entities those that stand where they were put and are made here - a frame, a painting, an armor stand - go to
+// where they are made from as the chunk is read, behind who waits there already; once: what is left is marked, and is not
+// looked through again. The chunk's other entries stay whatever becomes of the entities.
+TEST(ChunkBytes, FramesAndArmorStandsOfAnImportAreToBeMade) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    LoadedChunk made;
+    std::string err;
+    ASSERT_TRUE(load_chunk({}, 2, 3, kOverworld, gen, made, err)) << err;
+    const auto named = [](std::string_view id) {  // {id: "..."}
+        std::vector<u8> tag{10, 8, 0, 2, 'i', 'd', 0, static_cast<u8>(id.size())};
+        tag.insert(tag.end(), id.begin(), id.end());
+        tag.push_back(0);
+        return tag;
+    };
+    const std::vector<u8> frame = named("minecraft:item_frame"), cow = named("minecraft:cow"),
+                          stand = named("minecraft:armor_stand"), painting = named("minecraft:painting"),
+                          nobody = named("minecraft:nobody"), witch = named("minecraft:witch");
+    const auto read = [&](std::vector<u8> kept, std::vector<u8> waits, LoadedChunk& out) {
+        made.chunk.keep = {static_cast<u32>(kept.size()), kept.data()};
+        made.chunk.made_entities = {static_cast<u32>(waits.size()), waits.data()};
+        base::ByteBuf bytes;
+        encode_chunk(made.chunk, {}, bytes);
+        made.chunk.keep = made.chunk.made_entities = {};
+        ASSERT_TRUE(load_chunk({bytes.data, bytes.len}, 2, 3, kOverworld, gen, out, err)) << err;
+    };
+    const auto keeps = [](u8 version, std::initializer_list<std::span<const u8>> entities) {
+        std::vector<u8> kept{version, 2, 0, 0, 0, 10, 0, static_cast<u8>(entities.size()), 0, 0, 0};
+        for (const std::span<const u8> e : entities) put_entity(kept, e);
+        return kept;
+    };
+    const auto bytes_of = [](const KeptData& k) { return std::vector<u8>(k.bytes, k.bytes + k.len); };
+    std::vector<u8> waits, all;
+    put_entity(waits, witch);
+    for (const std::vector<u8>* e : {&witch, &frame, &stand, &painting}) put_entity(all, *e);
+
+    LoadedChunk first;
+    read(keeps(1, {frame, cow, stand, nobody, painting}), waits, first);
+    EXPECT_EQ(bytes_of(first.chunk.made_entities), all);
+    EXPECT_EQ(bytes_of(first.chunk.keep), keeps(2, {cow, nobody}));
+    // ...of a chunk that was looked through nothing is taken, whoever is there
+    LoadedChunk again;
+    read(keeps(2, {frame, cow}), waits, again);
+    EXPECT_EQ(bytes_of(again.chunk.made_entities), waits);
+    EXPECT_EQ(bytes_of(again.chunk.keep), keeps(2, {frame, cow}));
+    // ...and where every entity is made the other entries are still kept, and nothing where there are none.
+    LoadedChunk only, bare;
+    read(keeps(1, {frame}), {}, only);
+    EXPECT_EQ(bytes_of(only.chunk.keep), keeps(2, {}));
+    std::vector<u8> alone{1, 0, 0, 0, 0, 1, 0, 0, 0};
+    put_entity(alone, frame);
+    read(alone, {}, bare);
+    EXPECT_EQ(bare.chunk.keep.len, 0u);
+    EXPECT_EQ(bare.chunk.made_entities.len, 4 + frame.size());
+    // What ends too early is left as it is.
+    std::vector<u8> broken = keeps(1, {frame});
+    broken.pop_back();
+    LoadedChunk short_one;
+    read(broken, {}, short_one);
+    EXPECT_EQ(bytes_of(short_one.chunk.keep), broken);
+    EXPECT_EQ(short_one.chunk.made_entities.len, 0u);
 }
 
 // ...and what such an old chunk had them as is what its pieces and templates wrote: the generator, which knows by now what

@@ -262,6 +262,7 @@ set(MC_GAME_SOURCES
   src/server/save/persist.cpp
   src/server/entities/physics.cpp
   src/server/entities/steps.cpp
+  src/server/entities/hanging.cpp
   src/server/mobs/mobs.cpp
   src/server/mobs/equipment.cpp
   src/server/mobs/pickup.cpp
@@ -513,6 +514,7 @@ if(MC_TESTS)
       tests/unit/mind_test.cpp
       tests/unit/brain_test.cpp
       tests/unit/goat_test.cpp
+      tests/unit/hanging_test.cpp
       tests/unit/light_test.cpp
       tests/unit/entity_test.cpp
       tests/unit/purses_test.cpp

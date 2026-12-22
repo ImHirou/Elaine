@@ -3,7 +3,7 @@
 """What does a server tell one player about another? Record it, on vanilla and on ours, and diff.
 
     tools/vanilla/compare.py entity_probe            # both servers, both recordings, the diff
-    tools/vanilla/compare.py entity_probe -k steps   # only that part: "seen" (below), "steps"
+    tools/vanilla/compare.py entity_probe -k steps   # only that part: "seen" (below), "steps", "frames", "paintings"
     entity_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
     entity_probe.py diff <vanilla.json> <ours.json>
 
@@ -16,6 +16,9 @@ That is the part "seen". In the part "steps" B walks before A over one block aft
 a step, wades, swims and is held by a cobweb, and what is recorded is every sound A is sent, move by move - and that B is
 sent none. Nothing of it is left to chance but the pitch of what is drawn (a stroke, a splash, a chime): the two servers
 hear the same in every line, and the diff exits with 1 where they do not.
+
+The parts "frames" and "paintings" - what hangs on a block: put there, handled, taken down - are placed_steps.py's, compared
+as "steps" is.
 
 The reference is the vanilla server, run under the rules in AGENTS.md - compare.py starts it and
 ours, and gives `record` the console of each: the probe keeps both in step by it (pace.py), so a
@@ -177,7 +180,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         b.begin(lock)
         lock.place((b,), spot)
         heard = record_steps(lock, a, b)
+        lock.leave(b)
         b.c.close()
+    if not only or any(word in part for word in only for part in ("frames", "paintings")):
+        from placed_steps import Acting, record_placed  # (which knows this file)
+        watcher, actor = Acting(port, name_a[:-1] + "w"), Acting(port, name_b[:-1] + "v")
+        for bot in (watcher, actor):
+            bot.begin(lock)
+            lock.place((bot,), "placed " + name_a + name_b)
+        heard += record_placed(lock, watcher, actor, only or ("frames", "paintings"))
+        for bot in (watcher, actor):
+            lock.leave(bot)
+            bot.c.close()
     lock.close()
     with open(out_path, "w") as f:
         json.dump({"ids": ids, "steps": steps, "heard": heard}, f, indent=1)

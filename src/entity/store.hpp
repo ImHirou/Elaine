@@ -158,6 +158,15 @@ constexpr bool is_zombie_body(u32 type) {
     return type == proto::gen::entity_type::kZombieVillager || type == proto::gen::entity_type::kDrowned;
 }
 
+// "extends ItemFrame"; "extends HangingEntity", which hangs on a wall and faces away from it (Store::hung_dir); "extends
+// BlockAttachedEntity", which is put to a block (Store::hung_at) and goes nowhere: server/entities/hanging.cpp. (A leash's knot
+// is one too, and is nothing here.)
+constexpr bool is_frame(u32 type) {
+    return type == proto::gen::entity_type::kItemFrame || type == proto::gen::entity_type::kGlowItemFrame;
+}
+constexpr bool hangs(u32 type) { return is_frame(type) || type == proto::gen::entity_type::kPainting; }
+constexpr bool is_attached(u32 type) { return hangs(type); }
+
 // What a tag can say of an entity, and few entities are told (Entity.load and the classes below
 // it): a name, whether it is heard, an armor stand's pose. `bits` are cold::k*.
 namespace cold {
@@ -622,6 +631,36 @@ class Store {
     Handle shot_owner(u32 ei) const { return start_pos[ei]; }
     void set_shot_owner(u32 ei, Handle owner) { start_pos[ei] = owner; }
 
+    // ---- what hangs on a block (BlockAttachedEntity, HangingEntity; server/entities/hanging.cpp keeps the rest of it)
+    // HangingEntity.DATA_DIRECTION, a Direction by its number, in the column an arrow's flags have; and the block it is in
+    // (BlockAttachedEntity.pos) as the wire packs one, in the one a falling block's start has. Its add_entity carries both.
+    u32 hung_dir(u32 ei) const { return shot_flags[ei]; }
+    u64 hung_at(u32 ei) const { return start_pos[ei]; }
+    void set_hung(u32 ei, u64 packed, u32 dir) {
+        start_pos[ei] = packed;
+        if (shot_flags[ei] == dir) return;
+        shot_flags[ei] = static_cast<u8>(dir);
+        dirty[ei] |= 1u << proto::gen::entity_data::hanging_entity::kDirection;
+    }
+    // ItemFrame.setItem: always dirty, as an item entity's is (ItemStack has no equals) - but of none where there was none
+    // (ItemStack.EMPTY is one object). And setRotation: 0..7, eighths of a turn, in the column a fuse has.
+    void set_framed(u32 ei, item::ItemStack v) {
+        if (v.empty() && item[ei].empty()) return;
+        item[ei] = std::move(v);
+        dirty[ei] |= 1u << proto::gen::entity_data::item_frame::kItem;
+    }
+    void set_framed_turn(u32 ei, i32 v) {
+        if (v == fuse[ei]) return;
+        fuse[ei] = v;
+        dirty[ei] |= 1u << proto::gen::entity_data::item_frame::kRotation;
+    }
+    // Painting.setVariant: which picture it is (reg::painting_variant), in the same column.
+    void set_painting(u32 ei, u32 variant) {
+        if (static_cast<i32>(variant) == fuse[ei]) return;
+        fuse[ei] = static_cast<i32>(variant);
+        dirty[ei] |= 1u << proto::gen::entity_data::painting::kPaintingVariant;
+    }
+
     Columns columns() const { return {n_, players_, x, y, z, vx, vy, vz, yaw, pitch, head_yaw, flags, type, slot}; }
 
     // ---- columns, index = dense entity index. Read freely; write positions and rotations
@@ -644,11 +683,14 @@ class Store {
                                                          // where vanilla does, anything else through set_item()
     i32* fuse = nullptr;                                 // PrimedTnt.DATA_FUSE_ID (primed TNT): 4 bytes a row for one kind,
                                                          // against a lookup per TNT and tick in the tracker's encode pass.
-                                                         // Of an experience orb: ExperienceOrb.DATA_VALUE (set_orb_value)
+                                                         // Of an experience orb: ExperienceOrb.DATA_VALUE (set_orb_value);
+                                                         // of a frame how what it holds is turned, of a painting which it is
     u16* block_state = nullptr;                          // FallingBlockEntity.blockState: what its add_entity carries as `data`
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;
                                                          // 0 is BlockPos.ZERO, its default. Written once, when it is made
+                                                         // (of what hangs, the block it is in: set_hung)
     u8* shot_flags = nullptr;                            // shot::k*: an arrow's two flags and whether it is in the ground
+                                                         // (of what hangs, the way it faces: hung_dir)
     Uuid* uuid = nullptr;                                // cold: only read when the entity is shown to someone, or looked
                                                          // for (find); written by create and set_uuid alone
 

@@ -6,7 +6,7 @@
 //
 // What is NOT here:
 //   * Entity.interact: a leash put on, taken off or cut, what shears take of what a mob wears;
-//   * what is no mob - an armor stand's slots, a boat or a minecart to board, a frame's item, a villager's trades;
+//   * what is no mob - an armor stand's slots, a boat or a minecart to board, a villager's trades;
 //   * a spawn egg on a mob whose class is not ported - an AgeableMob's young one is made by getBreedOffspring, a
 //     drowned's, a zombie villager's or a piglin's by EntityType.create and its class's setBaby -, and what else an
 //     item does to something that lives (a saddle, a lead);
@@ -47,6 +47,8 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand) {
     Player& p = players_[pi];
     if (p.spectator()) return Used::kPass;
     const u32 slot = ents_.slot[row];
+    if (UNLIKELY(row >= players_.size() && hangs(row)))  // (server/entities/hanging.cpp; a painting: PASS)
+        return entity::is_frame(ents_.type[row]) ? use_frame(pi, row, hand) : Used::kPass;
     // Mob.interact: "if (!isAlive()) return PASS"; a name tag and a spawn egg come before the mob's own answer.
     if (entity_type::kInfo[ents_.type[row]].mob && row >= players_.size()) {
         if (dead_or_dying(row)) return Used::kPass;

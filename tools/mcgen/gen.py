@@ -13,7 +13,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   dimension_types.hpp height / skylight per dimension type, in network id order
   chat_types.hpp      the translation and its arguments for each chat type, in network id order
   timelines.hpp       world clocks, timelines and their time markers; the overworld's sky light by time
-  entities.hpp        entity type ids + tracking parameters, entity-data serializer / accessor ids, poses
+  entities.hpp        entity type ids + tracking parameters, entity-data serializer / accessor ids, poses, the paintings' sizes
   block_data.hpp      HOT per-state tables (#embed of state_*.bin) + the light occlusion matrix
   state_*.bin         one table per file, indexed by block state id
   block_info.hpp      layout + flag bits of the cold tables
@@ -3130,6 +3130,35 @@ struct Decoration {
     return "".join(out)
 
 
+def emit_paintings(regs: list[tuple[str, list[str]]], vanilla: "VanillaData") -> str:
+    """Every painting variant's size in blocks, and whether one that is hung may come out as it (#placeable): what is
+    appended to entities.hpp."""
+    entries = dict(regs)["painting_variant"]
+    placeable = set(flatten_tags(vanilla.tags("painting_variant"), {n: i for i, n in enumerate(entries)},
+                                 "minecraft:painting_variant")["minecraft:placeable"])
+    out = ["""
+// The pictures (reg::painting_variant), in network id order: PaintingVariant.width and height, in blocks, and whether it is
+// one of those a painting that is hung is drawn from (#placeable). From data/minecraft/painting_variant/*.json.
+namespace proto::gen::painting {
+
+struct Variant {
+    unsigned char width, height;
+    bool placeable;
+};
+
+"""]
+    rows, widest = [], 0
+    for i, name in enumerate(entries):
+        one = json.loads(vanilla.zip.read(f"data/minecraft/painting_variant/{name.split(':', 1)[1]}.json"))
+        if not (1 <= one["width"] <= 16 and 1 <= one["height"] <= 16):
+            die(f"{name}: {one['width']} x {one['height']} blocks - PaintingVariant.DIRECT_CODEC has changed")
+        widest = max(widest, one["width"])
+        rows.append(f"    {{{one['width']}, {one['height']}, {str(i in placeable).lower()}}},  // {name}\n")
+    out.append(f"inline constexpr unsigned kCount = {len(entries)}, kWidest = {widest};\n")
+    out.append("inline constexpr Variant kVariants[kCount] = {\n" + "".join(rows) + "};\n\n}  // namespace proto::gen::painting\n")
+    return "".join(out)
+
+
 def emit_timelines(v: dict, regs: list[tuple[str, list[str]]], vanilla: "VanillaData") -> str:
     """World clocks and the timelines that run on them: what `/time` names, and how dark the
     overworld's sky is at a clock's time (Level.updateSkyBrightness)."""
@@ -3358,13 +3387,20 @@ ENTITY_DATA_CLASSES = [
     ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
     # (AbstractHurtingProjectile, between Projectile and it, defines nothing.)
     ("fireball", "net.minecraft.world.entity.projectile.hurtingprojectile.Fireball", "entity"),
+    # What hangs on a wall: the way it faces, what a frame holds and how that is turned, which picture a painting is. (A cushion
+    # lies: its colour. BlockAttachedEntity, between Entity and them, defines nothing: ENTITY_DATA_NONE.)
+    ("hanging_entity", "net.minecraft.world.entity.decoration.HangingEntity", "entity"),
+    ("item_frame", "net.minecraft.world.entity.decoration.ItemFrame", "hanging_entity"),
+    ("painting", "net.minecraft.world.entity.decoration.painting.Painting", "hanging_entity"),
+    ("cushion", "net.minecraft.world.entity.decoration.Cushion", "entity"),
 ]
 ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
                     "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",
                     "net.minecraft.world.entity.animal.cow.AbstractCow", "net.minecraft.world.entity.monster.Monster",
                     "net.minecraft.world.entity.monster.skeleton.AbstractSkeleton",
                     "net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile",
-                    "net.minecraft.world.entity.animal.golem.AbstractGolem"]
+                    "net.minecraft.world.entity.animal.golem.AbstractGolem",
+                    "net.minecraft.world.entity.decoration.BlockAttachedEntity"]
 # Entity.isPickable - what a look, and what flies, can hit (Entity.canBeHitByProjectile): the classes that say,
 # as of the version the port was written against, and what each says. A class that appears here or goes stops
 # the generator: read it. (An armor stand that is a marker and a player that is a spectator are not: the game
@@ -3743,7 +3779,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     stats = {"registries": len(regs), "entries": sum(len(e) for _, e in regs), "tags": 0, "packets": packets_src}
     static_regs = json.loads(reg_report.read_text())
     entities, stats["entity_types"] = emit_entities(v, version, static_regs, d)
-    save("entities.hpp", entities)
+    save("entities.hpp", entities + emit_paintings(regs, data))
     synced = {p: {e: i for i, e in enumerate(entries)} for p, entries in regs}
     for path in data.tag_dirs():
         key = f"minecraft:{path}"

@@ -19,7 +19,7 @@
 // one that feeds another diode's side before both - that is how a line of repeaters keeps a pulse's
 // length, and it is vanilla's to the letter.
 //
-// What is NOT here: the particles (animateTick), game events; an item frame behind a comparator (there are none).
+// What is NOT here: the particles (animateTick), game events.
 #include "server/game.hpp"
 #include "server/redstone/redstone.hpp"
 
@@ -200,10 +200,12 @@ i32 Game::comparator_input_signal(BlockState state, BlockPos pos) const {
     if (result < 15 && (st::kFlags[there] & st::kRedstoneConductor)) {
         target = step(target, facing);
         there = world_.block(target.x, target.y, target.z);
-        // (...and there Integer.MIN_VALUE is what stands for "nothing to read".)
+        // (...and there Integer.MIN_VALUE is what stands for "nothing to read": the more of what a frame says that hangs there,
+        // on that block, and of what the block that is there does.)
+        i32 read = frame_signal(target, facing);
         if (st::kRedstone[there] & st::kAnalogOutput)
-            if (const i32 read = game.analog_output_signal(there, target, world::opposite(facing)); read != INT32_MIN)
-                result = read;
+            read = std::max(read, game.analog_output_signal(there, target, world::opposite(facing)));
+        if (read != INT32_MIN) result = read;
     }
     return result;
 }

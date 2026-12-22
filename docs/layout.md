@@ -116,7 +116,8 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
               to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp,
               transformers.cpp, spawn_eggs.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp,
-              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp),
+              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp,
+              hanging.*),
               end/ (the end's own: end.hpp, dragon.cpp, crystals.cpp, fight.cpp; docs/conventions/end.md),
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, ageable.cpp, equipment.*, pickup.*,
               reinforcements.cpp, interact.cpp, spawning.*, spawn_rules.cpp, structure_mobs.cpp); beside them what a game and the server are made of (game.*, players.cpp, chunks.cpp,
@@ -139,7 +140,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               what of the stack), explosion.cpp (TNT: the entity's fuse, the explosion), signals.cpp (redstone signals: SignalGetter, and the three blocks that ask the level), wire.cpp (redstone dust: its shape, its power, the order it tells its neighbours in, what is not asked twice), diodes.cpp (the redstone torch, repeater, comparator and observer; what a comparator reads; the hooks of every redstone block begin here), switches.cpp (lever and buttons; placement and clicks of the redstone blocks), detectors.cpp (pressure plates, tripwire, the note block, the copper bulb, the daylight detector, target and rod; who is inside a block), pistons.cpp (pistons: what one moves, the block event, the blocks on their way, what they push and what they are to an entity), hoppers.cpp (containers seen from outside, and the hopper), dispensers.cpp (dropper, dispenser, crafter), rails.cpp (rails: RailState, powered rails), redstone.hpp (how each of them keeps its properties in its state),
               physics.cpp (the entities' own tick in vanilla's order, what is at rest and what wakes it, who pushes whom,
               what a tick said of fire), steps.cpp (what is heard of whoever goes: a mob's step by its type's row, a player's to the others,
-              strokes, splashes, the chime of amethyst, the hiss of a fire put out), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
+              strokes, splashes, the chime of amethyst, the hiss of a fire put out), hanging.* (item frames and paintings: hung by their item, filled, turned, taken down, whether they still hang, their tag; where the box of one is - docs/conventions/placed-entities.md), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
               who is near, whom it may take, despawning, its ambient sound, what an operator is told of it - and a
               fight: its target, whom it may attack, who hurt it, its reach and its blow, how hard a place is), equipment.*
               (what a mob is made holding and wearing, its enchantments and a Halloween pumpkin; the drop chances of
@@ -288,7 +289,7 @@ bench/        micro-benchmarks (entity_bench.cpp: a crowd within hearing that wa
               (structure_dump.cpp: what src/worldgen says of structures, asked without a server) - and, as `locate`, asks
               both servers where the nearest of every structure is, and, as `herds`, compares the animals new chunks are made with, as `people`, who lives in the structures of new chunks, and, as `spawns`,
               who comes by itself in a trial chamber and in a fortress; entity_probe.py, which has one bot watch another (part
-              `steps`: what is heard of a player that walks); refusal_probe.py, which sends one packet that should end a connection
+              `steps`: what is heard of a player that walks; parts `frames` and `paintings`, whose script is placed_steps.py: what hangs on a block); refusal_probe.py, which sends one packet that should end a connection
               from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow and
               watch a dispenser and the blocks an arrow hits; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables

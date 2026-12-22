@@ -796,6 +796,9 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         if (floor_int(ents_.y[row]) != sent_to && tick_count(row) != 0)
             ents_.set_state(row, 0, proto::gen::entity_data::shulker::kPeek);
     }
+    // BlockAttachedEntity.setPos: what hangs is in the block it is sent to, wherever in it that is.
+    if (UNLIKELY(row >= players_.size() && hangs(row)))
+        set_hung_pos(ents_.slot[row], {floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])});
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
     // (teleportSetPosition: "setYHeadRot(absoluteDestination.yRot())". Whom a block pushes up is put there by snapTo, which
@@ -921,6 +924,9 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         return add_shot(type, uuid, x, y, z, still, yaw, 0, default_shot_item(kind), kNone);
     }
     if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
+    // (Entity.load of a tag without a `Facing`: a frame faces down, a painting south.)
+    if (UNLIKELY(entity::hangs(type)))
+        return make_hung(type, {floor_int(x), floor_int(y), floor_int(z)}, entity::is_frame(type) ? u32{world::kDown} : 3u);
     entity::Store::Moves moved;
     const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, 0, moved);
     const u32 slot = ents_.slot[row];
@@ -960,6 +966,7 @@ void Game::remove_entity(u32 slot) {
     stop_ticking(slot);
     leave_push_grid(slot);
     leave_still_grid(slot);
+    unhang(slot);
     entity::Store::Moves moved;
     tracker_.despawn(ents_.by_slot(slot), out_.data(), moved);
 }

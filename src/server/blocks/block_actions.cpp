@@ -308,6 +308,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_ender_eye(pi, u);  // server/blocks/portal_blocks.cpp (the eye it put in is used up)
             } else if (held.info().kind == gen::item_kind::kBrush) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
+            } else if (held.info().kind == gen::item_kind::kItemFrame || held.info().kind == gen::item_kind::kPainting) {
+                used = hang_item(pi, u, held);  // server/entities/hanging.cpp
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);
@@ -894,14 +896,18 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
 
 // handlePickItemFromEntity + Entity.getPickResult: the middle click on an entity. A mob gives its
 // spawn egg (Mob.getPickResult: SpawnEggItem.byId; a mob that has none, nothing), an armor stand
-// its item. The other classes that answer - boats, minecarts, item frames, paintings, an end
-// crystal, a leash knot - are nothing this server simulates, and give nothing. (With ctrl an
+// its item, what hangs its own (Game::picked_hung). The other classes that answer - boats, minecarts, an
+// end crystal, a leash knot - are nothing this server simulates, and give nothing. (With ctrl an
 // operator would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar:
 // not here.)
 void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
     const u32 row = named_by(pi, pk.id);  // Level.getEntityOrPart: an ender dragon has no parts here
     if (row == kNone) return;
     const u32 type = ents_.type[row];
+    if (UNLIKELY(hangs(row))) {
+        if (within_entity_reach(pi, row, 3.0)) pick_item(pi, picked_hung(row));
+        return;
+    }
     const u32 item = entity_type::kInfo[type].mob       ? world::spawn_egg_of(type)
                      : type == entity_type::kArmorStand ? gen::item::kArmorStand
                                                         : 0;

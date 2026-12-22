@@ -40,6 +40,7 @@
 #include "server/console.hpp"
 #include "server/end/end.hpp"
 #include "server/entities/experience.hpp"
+#include "server/entities/hanging.hpp"
 #include "server/everyone.hpp"
 #include "server/items/food.hpp"
 #include "server/items/inventory.hpp"
@@ -1033,6 +1034,38 @@ class Game {
     void enter_still_grid(u32 slot, double x, double z, float width);
     void leave_still_grid(u32 slot);
     void move_in_still_grid(u32 slot, double x, double z);
+
+    // ---- what hangs on a block (server/entities/hanging.cpp): frames and paintings
+    const Hung* hung_of(u32 row) const;  // null: it does not hang
+    bool hangs(u32 row) const { return entity::hangs(ents_.type[row]); }
+    void hang(u32 slot, proto::BlockPos pos, u32 dir);
+    u32 make_hung(u32 type, proto::BlockPos pos, u32 dir);
+    void face(u32 slot, u32 dir);
+    void rehang(u32 slot);
+    void set_hung_pos(u32 slot, proto::BlockPos pos);
+    void unhang(u32 slot);
+    bool hung_alone(u32 type, const world::Aabb& box, u32 dir, u32 but, bool strict) const;
+    bool hung_fits(u32 type, proto::BlockPos pos, u32 dir, const world::Aabb& box, u32 but) const;
+    bool hung_survives(u32 row) const;
+    void tick_hung();
+    void take_down(u32 slot, u32 by);
+    void drop_before(const double at[3], u32 dir, ItemStack stack);
+    void hung_sound(u32 row, u32 sound);
+    void set_framed(u32 row, ItemStack stack);
+    bool hurt_hung(u32 row, const entity::DamageSource& source);
+    bool hung_struck(u32 pi, u32 row);
+    void push_hung(u32 row);
+    Used use_frame(u32 pi, u32 row, u32 hand);
+    ItemStack picked_hung(u32 row) const;
+    i32 frame_signal(proto::BlockPos at, u32 dir) const;
+    u32 draw_painting(proto::BlockPos pos, u32 dir);
+    Used hang_item(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    void write_hung_tag(u32 row, nbt::Writer& w) const;
+    std::vector<Hung> hung_;         // all there are, in no order
+    std::vector<u32> hung_of_slot_;  // by entity slot: its place in hung_, kNone where it does not hang
+    // ...and their slots by the pass over the entities they are looked at in, modulo how many lists there are: each in its
+    // hundred and first tick, and every hundred and first from there on (BlockAttachedEntity.ticksSinceLastCheck).
+    std::array<std::vector<u32>, hanging::kCheckInterval + 1> hung_due_;
 
     // ---- what is not grown up (server/mobs/ageable.cpp): AgeableMob's age, of the kinds that can be a baby here
     static bool can_be_baby(u32 type);
@@ -2172,7 +2205,17 @@ class Game {
     void force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch, bool relative_pitch);
     u32 summon(u32 type, double x, double y, double z, float yaw = 0.0f);
     // ---- an entity out of a tag (server/save/entity_tags.cpp)
+    // What hangs on a block (server/entities/hanging.cpp): what a tag says of it beside a frame's `Item` (EntityTag::item).
+    struct HungTag {
+        i32 pos[3] = {0, 0, 0};  // `block_pos`
+        bool has_pos = false, fixed = false;
+        u8 dir = 3;      // `Facing`, `facing`
+        u8 variant = 0;  // a painting's, and one; 0: the tag has none
+        i32 turn = 0;    // `ItemRotation`
+        float drop_chance = 1.0f;
+    };
     struct EntityTag {
+        HungTag hung;
         entity::Cold cold;
         bool has_cold = false;
         i32 in_love = 0, egg_time = 0;  // Animal's `InLove` and `LoveCause`, Chicken's `EggLayTime`
@@ -2248,6 +2291,9 @@ class Game {
     void apply_entity_tag(u32 slot, EntityTag&& tag);
     void take_gravity(u32 slot);
     void apply_shot_tag(u32 slot, EntityTag& tag);
+    static bool read_hung_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);
+    void apply_hung_tag(u32 slot, EntityTag& tag);
+    static bool hung_near(const i32 stored[3], proto::BlockPos at);
     // `named`: it has the UUID the tag gives it, and is refused, with no `why`, where somebody here has that already.
     u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f, bool named = false);
     static bool place_in_tag(nbt::Tag tag, double at[3]);       // Entity.load's Pos; false: it names no place

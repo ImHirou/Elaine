@@ -1039,7 +1039,7 @@ def a_village_has_its_people():
 def a_ship_of_the_end_and_a_bastion_have_their_keepers():
     """The structures of the other two dimensions come with somebody too, each where the jar's own classes put them
     (structure_test's sites of both). About the ship of this city of the end three shulkers - and the item frame with its
-    elytra, which is no entity here yet, is not shown. In one half of this bastion eight piglins, each with the crossbow or the
+    elytra, at the stern of its hull. In one half of this bastion eight piglins, each with the crossbow or the
     sword its template has it hold. The game is peaceful, and its brutes are not made (EntityType.create:
     isAllowedInPeaceful); they are gone for good: the world comes back in a game that is not, with the same eight piglins, by
     their UUIDs, and no brute. The other half, where nobody had been, has three among ten piglins, each with a golden axe
@@ -1085,7 +1085,8 @@ def a_ship_of_the_end_and_a_bastion_have_their_keepers():
         cross_over(c, "execute in minecraft:the_end run tp Alice %d %d %d" % ship)
         c.send("player_loaded")
         collect(c, ticks=4)
-        assert there(c) == {"kShulker": shulkers}, there(c)
+        assert {kind: places for kind, places in there(c).items() if kind != "kItemFrame"} == {"kShulker": shulkers}, there(c)
+        assert in_frame(hung(c))[0] == plain("kElytra") and hung(c).object_data == faces(hung(c)), hung(c).data
         cross_over(c, "execute in minecraft:the_nether run tp Alice %d %d %d" % half)
         c.send("player_loaded")
         collect(c, ticks=4)
@@ -23941,6 +23942,329 @@ def comparator_reads_what_a_container_holds(srv: Server):
     assert step_game(a, 3) == {}
     click(a, (10, y, 14), 1, seq=1)
     assert shows(collect(a), {(10, y, 14): comparator("west", subtract=True), (11, y, 14): line(0)})
+
+
+# ---- what hangs on a block (server/entities/hanging.cpp)
+
+NORTH_FACE = 2
+FRAME, HANGS = mc.FRAME_DATA, mc.HANGING_DATA
+
+
+def beat(*clients: Client, ticks: int = 4) -> None:
+    """So many ticks pass for everyone, whatever they bring."""
+    for c in clients:
+        collect(c, ticks=ticks)
+
+
+def stock(c: Client, slot: int, item: str, count: int = 1) -> None:
+    """A creative client puts a stack into a slot - and knows that it is there: no server says so."""
+    give(c, slot, I[item], count)
+    c.slots[slot] = plain(item, count)
+
+
+def hung(c: Client, kind: str = "kItemFrame"):
+    """The one of that kind that the client is shown."""
+    (one,) = of_type(c, kind).values()
+    return one
+
+
+def faces(e) -> int:
+    """Which way it is said to face, a Direction by its number: to the south, where nothing is said."""
+    return e.data.get(HANGS["kDirection"], (0, 3))[1]
+
+
+def in_frame(e) -> tuple:
+    """What a frame shows: (its stack, how that is turned)."""
+    return e.data.get(FRAME["kItem"], (0, None))[1], e.data.get(FRAME["kRotation"], (0, 0))[1]
+
+
+def heard(c: Client) -> list:
+    """The sounds the client has heard since it was last asked, by name."""
+    names = {v: k for k, v in mc.SOUND.items()}
+    out = [names[s[0]] for s in c.sounds]
+    c.sounds.clear()
+    return out
+
+
+def lying(c: Client) -> list:
+    """The items that lie about, by name; they are taken away."""
+    names = {v: k for k, v in I.items()}
+    out = sorted(names[e.data[D_ITEM][1][0]] for e in of_type(c, "kItem").values())
+    if out:
+        run_command(c, "kill @e[type=item]")
+        assert not of_type(c, "kItem")
+    return out
+
+
+@test()
+def an_item_frame_is_hung_filled_turned_and_taken_down(srv: Server):
+    """ItemFrame, by hand. It hangs on the face that was clicked, in the block before it (add_entity: that block's corner, and
+    the face's number for data); on nothing that is not solid, and not where another faces the same way. What the hand holds
+    goes into it - one of it -, a hand on it then turns that by an eighth; a survivor's hit takes the thing out, the next the
+    frame down, and both lie there; a creative player's leave nothing. Fixed, it is neither turned nor hurt but by a creative
+    player."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    beat(a, b)
+    y = -60
+    run_command(a, f"fill 6 {y} 12 10 {y + 2} 12 stone")
+    setblock(a, (12, y, 12), "torch")
+    for slot, item, count in ((36, "kItemFrame", 3), (37, "kDiamondSword", 1), (38, "kStone", 5), (39, "kGlowItemFrame", 1)):
+        stock(a, slot, item, count)
+    beat(a)
+    change_mode(a, "gamemode survival")
+    hands = lambda slot: a.slots[36 + slot] and a.slots[36 + slot][1]       # noqa: E731
+    beat(a, b)
+    heard(a), heard(b)
+
+    click(a, (8, y + 1, 12), NORTH_FACE, seq=1)
+    beat(a, b)
+    for c in (a, b):
+        e = hung(c)
+        assert (e.pos, e.object_data, e.yaw, e.pitch) == ((8.0, y + 1.0, 11.0), 2, 180.0 - 360.0, 0.0), (e.pos, e.object_data, e.yaw)
+        assert e.data[HANGS["kDirection"]][1] == 2 and in_frame(e) == (None, 0), e.data
+        assert heard(c) == ["kEntityItemFramePlace"]
+    assert hands(0) == 2, a.slots[36]
+    # Another where one is, one against a torch: neither hangs, and the hand keeps them.
+    click(a, (8, y + 1, 12), NORTH_FACE, seq=2)
+    click(a, (12, y, 12), NORTH_FACE, seq=3)
+    beat(a, b)
+    assert len(of_type(a, "kItemFrame")) == 1 and hands(0) == 2 and heard(a) == []
+    # ...nor does anything go into it out of an empty hand.
+    a.send("set_carried_item", struct.pack(">h", 8))
+    a.send("interact", mc.interact(hung(a).id))
+    beat(a, b)
+    assert in_frame(hung(b)) == (None, 0) and heard(b) == []
+
+    a.send("set_carried_item", struct.pack(">h", 2))
+    a.send("interact", mc.interact(hung(a).id))
+    beat(a, b)
+    assert in_frame(hung(b)) == (plain("kStone"), 0) and hands(2) == 4 and heard(b) == ["kEntityItemFrameAddItem"]
+    for turns in range(1, 9):
+        a.send("interact", mc.interact(hung(a).id))
+        beat(a, b, ticks=2)
+        assert in_frame(hung(b)) == (plain("kStone"), turns % 8) and hands(2) == 4, in_frame(hung(b))
+    assert heard(b) == ["kEntityItemFrameRotateItem"] * 8
+
+    a.send("attack", varint(hung(a).id))
+    beat(a, b)
+    assert in_frame(hung(b)) == (None, 0) and lying(a) == ["kStone"] and heard(b) == ["kEntityItemFrameRemoveItem"]
+    a.send("attack", varint(hung(a).id))
+    beat(a, b)
+    assert not of_type(b, "kItemFrame") and lying(a) == ["kItemFrame"] and heard(b) == ["kEntityItemFrameBreak"]
+
+    # A creative player's: nothing lies there, and the hand has as many.
+    change_mode(a, "gamemode creative")
+    a.send("set_carried_item", struct.pack(">h", 3))
+    click(a, (8, y + 1, 12), NORTH_FACE, seq=4)
+    beat(a, b)
+    a.send("set_carried_item", struct.pack(">h", 1))
+    a.send("interact", mc.interact(hung(a, "kGlowItemFrame").id))
+    beat(a, b)
+    assert in_frame(hung(b, "kGlowItemFrame"))[0] == plain("kDiamondSword") and hands(3) == 1 and hands(1) == 1, (in_frame(hung(b, "kGlowItemFrame")), a.slots[36:40])
+    assert heard(b) == ["kEntityGlowItemFramePlace", "kEntityGlowItemFrameAddItem"]
+    for left in (1, 0):
+        a.send("attack", varint(hung(a, "kGlowItemFrame").id))
+        beat(a, b)
+        assert len(of_type(b, "kGlowItemFrame")) == left and lying(a) == [], left
+
+    # What a tag makes: turned, never dropped, fixed.
+    run_command(a, f"summon item_frame 7 {y + 1} 11 {{Facing:2b,ItemRotation:5b,ItemDropChance:0.0f,Invisible:1b,"
+                   'Item:{id:"minecraft:stone",count:9},Fixed:1b}')
+    beat(b)
+    e = hung(b)
+    assert in_frame(e) == (plain("kStone"), 5) and e.data[0][1] == 0x20, e.data
+    change_mode(a, "gamemode survival")
+    a.send("interact", mc.interact(hung(a).id))
+    a.send("attack", varint(hung(a).id))
+    beat(a, b)
+    assert in_frame(hung(b)) == (plain("kStone"), 5)
+    run_command(a, f"fill 6 {y} 12 10 {y + 2} 12 air")
+    step_game(a, 110)
+    assert in_frame(hung(b)) == (plain("kStone"), 5)
+    change_mode(a, "gamemode creative")
+    a.send("attack", varint(hung(a).id))
+    beat(a, b)
+    assert not of_type(b, "kItemFrame") and lying(a) == []
+
+
+@test()
+def what_hangs_falls_when_its_wall_goes(srv: Server):
+    """BlockAttachedEntity.tick: whether it still hangs is looked at in its hundred and first tick, and every hundred and one
+    from there on. A piston that pushes into it, a blast and an arrow take it down at once; water does not."""
+    a = wet_start(srv)
+    y = -60
+
+    def walled() -> None:
+        run_command(a, f"fill 4 {y} 12 12 {y + 2} 12 obsidian")
+        run_command(a, f"fill 4 {y} 9 12 {y + 2} 11 air")
+        run_command(a, f"summon item_frame 8 {y + 1} 11 {{Facing:2b,Item:{{id:\"minecraft:apple\",count:1}}}}")
+        assert hung(a) and lying(a) == []
+
+    walled()
+    setblock(a, (8, y + 1, 12), "air")
+    step_game(a, 100)
+    assert hung(a)
+    step_game(a, 1)
+    assert not of_type(a, "kItemFrame") and lying(a) == ["kApple", "kItemFrame"]
+    # It is looked at again after as many: a wall that goes a tick after a look is seen to be gone a hundred ticks later.
+    walled()
+    step_game(a, 102)
+    setblock(a, (8, y + 1, 12), "air")
+    step_game(a, 99)
+    assert hung(a)
+    step_game(a, 1)
+    assert lying(a) == ["kApple", "kItemFrame"]
+    walled()
+    setblock(a, (8, y + 1, 11), "water")
+    step_game(a, 102)
+    assert hung(a)
+    run_command(a, "kill @e[type=item_frame]")      # (Entity.kill: it is gone, and nothing is dropped)
+    assert not of_type(a, "kItemFrame") and lying(a) == []
+    walled()
+    setblock(a, (7, y + 1, 11), "piston[facing=east]")
+    setblock(a, (6, y + 1, 11), "redstone_block")
+    step_game(a, 3)
+    assert not of_type(a, "kItemFrame") and lying(a) == ["kApple", "kItemFrame"]
+    walled()
+    run_command(a, f"summon arrow 8.5 {y + 1.5} 9.5 {{Motion:[0.0d,0.0d,1.0d]}}")
+    step_game(a, 3)
+    assert lying(a) == ["kApple"] and in_frame(hung(a))[0] is None          # (a hit takes out what is in it first)
+    run_command(a, "kill @e[type=arrow]")
+    run_command(a, f"summon arrow 8.5 {y + 1.5} 9.5 {{Motion:[0.0d,0.0d,1.0d]}}")
+    step_game(a, 3)
+    assert not of_type(a, "kItemFrame") and lying(a) == ["kItemFrame"]
+    run_command(a, "kill @e[type=arrow]")
+    walled()
+    run_command(a, f"summon tnt 8.5 {y + 1} 10.5 {{fuse:1}}")
+    step_game(a, 1)
+    assert not of_type(a, "kItemFrame")
+
+
+@test()
+def a_comparator_reads_the_frame_on_the_block_behind_it(srv: Server):
+    """ComparatorBlock.getInputSignal: behind a block that conducts it reads the item frame that hangs there and faces as it
+    does: nothing when it is empty, else one more than its thing is turned - and of two of them nothing."""
+    a = wet_start(srv)
+    y = -60
+    setblock(a, (8, y, 12), "stone")
+    setblock(a, (9, y, 12), "comparator[facing=west]")
+    setblock(a, (10, y, 12), "redstone_wire")
+    give(a, 36, I["kItemFrame"], 4)
+    give(a, 37, I["kStone"], 4)
+    step_game(a, 4)
+    click(a, (8, y, 12), 4, seq=1)
+    beat(a)
+    assert hung(a) and step_game(a, 4) == {}
+    a.send("set_carried_item", struct.pack(">h", 1))
+    for power in (1, 2, 3, 4, 5, 6, 7, 8, 1):
+        a.send("interact", mc.interact(hung(a).id))
+        beat(a)
+        got = step_game(a, 4)
+        assert got[(10, y, 12)] == line(power), (power, got)
+    # (Killed by a command it tells no comparator; taken out by a hit it does.)
+    a.send("attack", varint(hung(a).id))
+    beat(a)
+    assert step_game(a, 4)[(10, y, 12)] == line(0)
+
+
+def with_kept_entities(*tags: dict):
+    """What `rewrite_chunk` makes of a chunk that no import brought: the same, with these kept as an import keeps a chunk's
+    entities (server/save/import.hpp: u8 1, u32 n + the other entries, u32 count, count x (u32 n + a nameless compound)) -
+    the third of the parts behind its blocks, of which the two before have nothing."""
+    records = b"".join(struct.pack("<I", len(tag)) + tag for tag in map(mc.nbt, tags))
+    kept = b"\x01" + struct.pack("<I", 0) + struct.pack("<I", len(tags)) + records
+
+    def change(raw: bytes) -> bytes:
+        # (Behind the third: scheduled ticks, those of fluids, marks, who is to be made. Nothing of any, in a chunk nobody touched.)
+        assert raw[0] == 5 and raw[-28:] == bytes(28), (raw[0], raw[-28:])
+        return raw[:-20] + struct.pack("<I", len(kept)) + kept + bytes(16)
+    return change
+
+
+@test()
+def what_hangs_is_kept_and_an_import_s_is_made():
+    """A frame and what it holds, how it is turned, what it drops and that it is fixed; a painting: they are there again when
+    their chunk is, under the UUIDs they had. The frame that generation left in a chunk as a tag before there were frames - the
+    elytra's - is made as the chunk first ticks; and the frames and paintings an import kept are, once, as they were saved: in the
+    block their tag names, beside which a painting may stand. Its cow stays a tag."""
+    world = tempfile.mkdtemp(prefix="world-frames-")
+    srv = None
+    spot = lambda *v: [mc.Double(float(x)) for x in v]                      # noqa: E731
+    ints = lambda *v: mc.IntArray(v)                                        # noqa: E731
+    elytra = {"id": "minecraft:item_frame", "Pos": spot(6.5, -58.5, 5.96875), "block_pos": ints(6, -59, 5), "Facing": mc.Byte(2),
+              "Item": {"id": "minecraft:elytra", "count": 1}, "ItemRotation": mc.Byte(0), "ItemDropChance": mc.Float(1.0),
+              "Invisible": mc.Byte(0), "Fixed": mc.Byte(0)}
+    old = {**elytra, "Pos": spot(10.5, -58.5, 5.96875), "block_pos": ints(10, -59, 5), "UUID": ints(1, 2, 3, 4), "ItemRotation": mc.Byte(3),
+           "Item": {"id": "minecraft:clock", "count": 1}}
+    painting = {"id": "minecraft:painting", "Pos": spot(12.0, -58.0, 5.96875), "block_pos": ints(12, -59, 5), "facing": mc.Byte(2),
+                "variant": "minecraft:wither", "UUID": ints(5, 6, 7, 8)}
+    cow = {"id": "minecraft:cow", "Pos": spot(8.5, -60, 12.5), "UUID": ints(9, 9, 9, 9)}
+
+    def opened() -> Client:
+        nonlocal srv
+        srv = Server(EXE, world=world)
+        srv.console("tick freeze")
+        srv.wait_log("The game is frozen")
+        c = srv.client()
+        join(c, "Alice")
+        c.send("player_loaded")
+        beat(c, ticks=6)
+        make_op(srv, c, "Alice")
+        return c
+
+    def closed() -> None:
+        nonlocal srv
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+
+    try:
+        a = opened()
+        run_command(a, "fill 4 -60 6 13 -57 6 stone")
+        run_command(a, "setblock 20 -60 6 stone")
+        closed()
+        rewrite_chunk(world, 0, 0, with_made_entities(elytra))
+        a = opened()
+        e = hung(a)
+        assert e.pos == (6.0, -59.0, 5.0) and in_frame(e) == (plain("kElytra"), 0), (e.pos, e.data)
+        closed()
+        a = opened()
+        assert hung(a).uuid == e.uuid and in_frame(hung(a)) == (plain("kElytra"), 0)
+        run_command(a, 'summon item_frame 20 -60 5 {Facing:2b,ItemRotation:5b,ItemDropChance:0.5f,Fixed:1b,Invisible:1b,'
+                       'CustomName:"Bob",Item:{id:"minecraft:stone",count:1}}')
+        run_command(a, "summon painting 7 -59 9 {facing:0b,variant:\"minecraft:earth\"}")
+        paths = ("ItemRotation", "ItemDropChance", "Fixed", "Facing", "Invisible", "CustomName", "Pos", "block_pos", "Item", "UUID")
+        first = [_entity_tag(a, "@e[type=item_frame,name=Bob,limit=1]", path) for path in paths]
+        assert first[:5] == ["5b", "0.5f", "1b", "2b", "1b"], first
+        pictured = [_entity_tag(a, "@e[type=painting,limit=1]", path) for path in ("variant", "facing", "Pos", "block_pos", "UUID")]
+        assert pictured[:2] == ['"minecraft:earth"', "0b"], pictured
+        closed()
+        a = opened()
+        assert [_entity_tag(a, "@e[type=item_frame,name=Bob,limit=1]", path) for path in paths] == first
+        assert [_entity_tag(a, "@e[type=painting,limit=1]", path) for path in ("variant", "facing", "Pos", "block_pos", "UUID")] == pictured
+        run_command(a, "kill @e[type=painting]")
+        closed()
+
+        # An import's: of a chunk beside it, that holds nothing else.
+        rewrite_chunk(world, 0, -1, with_kept_entities({**old, "Pos": spot(10.5, -58.5, -10.03125), "block_pos": ints(10, -59, -11)},
+                                                       {**cow, "Pos": spot(8.5, -60, -3.5)},
+                                                       {**painting, "Pos": spot(12.0, -58.0, -10.03125), "block_pos": ints(12, -59, -11)}))
+        for _ in range(2):
+            a = opened()
+            assert not of_type(a, "kCow")
+            e, picture = next(e for e in of_type(a, "kItemFrame").values() if e.pos[2] < 0), hung(a, "kPainting")
+            assert e.pos == (10.0, -59.0, -11.0) and in_frame(e) == (plain("kClock"), 3), (e.pos, e.data)
+            assert e.uuid == "%08x%08x%08x%08x" % (1, 2, 3, 4) and picture.uuid == "%08x%08x%08x%08x" % (5, 6, 7, 8)
+            assert picture.pos == (12.0, -59.0, -11.0), picture.pos
+            assert _entity_tag(a, "@e[type=painting,limit=1]", "Pos") == "[12.0d, -58.0d, -10.03125d]"
+            closed()
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()

@@ -460,6 +460,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.orb_count = count.numeric() && count.as_int() > 0 ? count.as_int() : 1;  // ExtraCodecs.POSITIVE_INT
     } else if (type == entity_type::kTnt) {
         out.fuse = short_or(tag, "fuse", 80);
+    } else if (entity::hangs(type)) {
+        if (!read_hung_tag(type, tag, out, why)) return false;  // server/entities/hanging.cpp
     } else if (type == entity_type::kFallingBlock) {
         if (world::BlockState falling; block_state_of(tag.get("BlockState"), falling)) {
             out.falling = falling;
@@ -580,6 +582,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (t.no_gravity) take_gravity(slot);
     if (t.glowing) ents_.set_shared_flag(row, 6, true);    // Entity.FLAG_GLOWING
     if (t.invisible) ents_.set_shared_flag(row, 5, true);  // FLAG_INVISIBLE
+    if (UNLIKELY(hangs(row))) apply_hung_tag(slot, t);
     if (slot < movers_.size() && movers_[slot].kind != proto::gen::physics::kMoverNone) {
         movers_[slot].body.fall_distance = t.fall_distance;
         movers_[slot].body.fire_ticks = t.cold.fire;  // (from here on the body's: Game::fire_of)
@@ -785,6 +788,9 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
         slot = summon(type, x, y, z, yaw);
         if (type == entity_type::kTnt) ents_.set_fuse(ents_.by_slot(slot), read.fuse);
         if (is_shot(slot)) apply_shot_tag(slot, read);
+        // (SummonCommand.createEntity: "e.snapTo(pos.x, pos.y, pos.z, ...)", behind the load. The tag's `block_pos` says
+        // nothing.)
+        if (UNLIKELY(entity::hangs(type))) read.hung.has_pos = false;
     }
     if (named) ents_.set_uuid(ents_.by_slot(slot), its_own);
     apply_entity_tag(slot, std::move(read));
@@ -859,7 +865,9 @@ bool Game::load_over(u32 slot, nbt::Tag over, std::string& why) {
         return false;
     }
     if (at[0] != ents_.x[row] || at[1] != ents_.y[row] || at[2] != ents_.z[row]) {
-        if (type == entity_type::kShulker)
+        if (entity::hangs(type))
+            set_hung_pos(slot, {floor_int(at[0]), floor_int(at[1]), floor_int(at[2])});
+        else if (type == entity_type::kShulker)
             shulker_set_pos(row, at[0], at[1], at[2]);  // (reapplyPosition: the middle of a block's floor)
         else
             snap_mob(row, at[0], at[1], at[2]);
@@ -893,11 +901,12 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_monster_tag(row, w, false);
     write_zombie_body_tag(row, w, false);
     write_villager_tag(row, w);
+    write_hung_tag(row, w);
     write_hurt_by(row, w);
     if (const u32 slot = ents_.slot[row]; is_shot(slot) && shots_[slot].glow != kSpectralDuration)
         w.put_int("Duration", shots_[slot].glow);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);
-    if (c && (c->bits & cold::kInvisible)) w.put_byte("Invisible", 1);
+    if (c && (c->bits & cold::kInvisible) && !hangs(row)) w.put_byte("Invisible", 1);  // (a frame's: write_hung_tag)
     write_effects_tag(row, w);
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     // Its health - also where nothing ever set it, but it may have more or less than its type:

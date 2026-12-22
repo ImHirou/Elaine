@@ -304,6 +304,18 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         gather_near(area);
         for (const u32 slot : push_scratch_) {
             const u32 row = ents_.by_slot(slot);
+            // What hangs is taken down wherever the blast reaches it: whether or not the centre can see it, and however little
+            // is left of the blast there (BlockAttachedEntity.hurtServer asks no number). Not by one that begins in water, or
+            // that leaves the like of blocks alone (ignoreExplosion).
+            if (UNLIKELY(row >= np && hangs(row))) {
+                if (!blocklike || !kind.damages || (source != kNone && source < movers_.size() && movers_[source].body.in_water))
+                    continue;
+                const float eyes = entity_type::kInfo[ents_.type[row]].eye_height;
+                const Hit h =
+                    hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(eyes));
+                if (h.in_reach) struck.emplace_back(ents_.handle(row), h.damage);
+                continue;
+            }
             if (row < np || !living(row)) continue;
             // ArmorStand.ignoreExplosion: "explosion.shouldAffectBlocklikeEntities() ? isInvisible() : true"
             if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&
