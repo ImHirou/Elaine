@@ -1211,6 +1211,23 @@ TEST(Physics, ATridentComesBackThroughEverything) {
         EXPECT_EQ(at.vel[0], static_cast<double>(inertia));
         EXPECT_EQ(f.to[0], 9.5);  // (this tick's way is the one it had)
     }
+    // "if (isInWaterOrRain()) clearFire()", at the head of the tick: the rain puts out one that burns, in the ground and in the
+    // air, and nothing is heard of it - what the end of its way asks (applyEffectsFromBlocks, which hisses) finds no fire.
+    for (const bool lies : {true, false}) {
+        for (const bool rains : {true, false}) {
+            phys::World w{dim, scratch};
+            if (rains) w.rains_at = [](void*, i32, i32, i32) { return true; };
+            phys::Motion at{{0.5, lies ? -58.5 : -50.0, 0.5}, {0, 0, 0}};
+            phys::Body body;
+            body.fire_ticks = 100;
+            phys::Arrow arrow;
+            arrow.in_ground = arrow.has_last_state = lies, arrow.last_state = state_of("minecraft:stone");
+            float rot[2] = {0, 0};
+            phys::arrow_tick(w, at, body, arrow, rot, quarter, nullptr);
+            EXPECT_EQ(body.fire_ticks > 0, !rains) << lies;
+            EXPECT_FALSE(body.extinguished) << lies << rains;
+        }
+    }
 }
 
 // OwnWay::at, of who has no physics (a spectator): its way by itself ends where it is - what is asked of all between the two (a
