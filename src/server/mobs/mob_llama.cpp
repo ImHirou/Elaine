@@ -240,6 +240,7 @@ void Game::tick_spit(u32 slot, u32 row) {
     if (!s.left_owner) s.left_owner = shot_outside_owner(slot, row, owner, m.vel);  // checkLeftOwner
     if (UNLIKELY(phys::shot_base_tick(w, kSpit, m, movers_[slot].body) == phys::Fate::kGone)) return remove_shot(slot);
     store_motion(row, m, movers_[slot].body);
+    shot_took_fire(slot, m.pos);  // (in water, where it ends, it is heard to splash first)
     const double movement[3] = {m.vel[0], m.vel[1], m.vel[2]};
     // ProjectileUtil.getHitResultOnMoveVector: the way is cut short at a block, and an entity in what is left counts.
     const double from[3] = {m.pos[0], m.pos[1], m.pos[2]};

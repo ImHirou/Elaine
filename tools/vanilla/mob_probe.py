@@ -95,7 +95,8 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             the best temper; how long it stands, has its mouth open, grazes; a blow, a fall; who has a young one of whom, and
             what that is; its screen, what is put into it and what it leaves; what it follows; a skeleton horse that is a
             trap, with nobody near and then with somebody, and one that nobody came to in time; a trader's llama, which goes
-            by itself. (What a llama spits flies in shot_probe.py.)
+            by itself; what the client of who steers one is told of it; three llamas in a row behind B, and with the last of
+            them tied to a fence. (What a llama spits flies in shot_probe.py.)
   end       an enderman: what it is told to be with nobody about; stared at from nine blocks (after B three looks
             later, creepy and faster, standing turned to B, tick by tick), B looking away (it comes, tick by tick, and
             hits), B given everything (at ease, angry at nobody); one that B hurt, and B dead (forgiven); an endermite
@@ -9238,14 +9239,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             return got
 
         def rides(eid: int) -> bool | None:
-            """Whether B sits on it, as it was told itself since it last read (ServerPlayer.startRiding); None: it was told nothing."""
+            """Whether B got on it, as it was told itself since it last read (ServerPlayer.startRiding) - it may have been thrown since: who
+            is sat on ticks with every loop -; None: it was told nothing."""
             now = None
             for name, data in b.log:
                 if name == "set_passengers":
                     r = mc.Reader(bytes.fromhex(data))
                     vehicle, on_it = r.varint(), [r.varint() for _ in range(r.varint())]
                     if vehicle == eid:
-                        now = len(on_it) > 0
+                        now = now or len(on_it) > 0
             return now
 
         def wait(what, ticks: int, by: int = 1) -> int | None:
@@ -9337,21 +9339,25 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                     a.absorb()
                     lock.run(1)     # (what it wears is told with its next tick)
                     a.absorb()
+                    worn = {slot: ITEM_NAME.get(stack[0]) for slot, stack in a.worn.get(eid, {}).items()}
+                    if on_it:       # (what comes of that is loops and draws, and has a step of its own)
+                        heard()
+                        facts[item or "an empty hand"] = (on_it, of_tag(tag, "ChestedHorse"), worn)
+                        continue
                     facts[item or "an empty hand"] = (
                         on_it, flags(eid), sorted(heard()), sorted(what for who, what in a.events if who == eid),
-                        tuple(tags(tag, "ChestedHorse").values()), {slot: ITEM_NAME.get(stack[0]) for slot, stack in a.worn.get(eid, {}).items()})
+                        tuple(tags(tag, "ChestedHorse").values()), worn)
                 out.append((f"a hand and a {kind}: {state}", facts))
         # ---- who sits on a wild one: as bad a temper as can be, and as good a one
         for kind in KIN:
             for name, temper in (("of no temper", -5), ("of the best temper", 100)):
                 begin((START[0] + 2, 0, START[2]))
                 eid, tag = summon_even(kind, sx + 0.5, float(sy), sz + 0.5, STILL + f",OnGround:1b,Temper:{temper}")
+                heard()
                 on_it = click(eid, None)
                 lock.run(2)
                 a.absorb()
-                facts = {"rides": on_it, "runs": "RunAroundLikeCrazyGoal" in running(eid)}
-                heard()
-                a.events.clear()
+                facts = {"rides": on_it, "runs": a.started.get((eid, "RunAroundLikeCrazyGoal"), 0) > 0}
                 if on_it:
                     facts["settled"] = wait(seen(lambda: any(what in (6, 7) for who, what in a.events if who == eid)), 1000, 5) is not None
                 facts.update({"told": sorted(what for who, what in a.events if who == eid), "flags": flags(eid) & ~MOUTH, "heard": sorted(heard()),
@@ -9428,6 +9434,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                                 ("tame, with a chest", ",Tame:1b,ChestedHorse:1b,Strength:3")):
                 begin((START[0] + 2, 0, START[2]))
                 eid, tag = summon_even(kind, sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b" + more)
+                lock.run(1)     # (what is put on one that has had no tick yet nobody hears)
                 b.give(37, "kSaddle")
                 b.give(38, "kIronHorseArmor")
                 b.give(39, "kWhiteCarpet")
@@ -9462,6 +9469,72 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                     facts.update({"shuts": sum(1 for name, _ in b.log if name == "container_close"),
                                   "leaves": [item for item in items_of(known) if item in ("kSaddle", "kIronHorseArmor", "kWhiteCarpet", "kStone", "kChest")]})
                 out.append((f"the screen of a {kind}, {state}", facts))
+        # ---- who steers one: what B's client is told of it on its way. That goes by loops of the server, not by the ticks asked for: what is
+        # compared is what there is of it at all - where it is, which a client passes over that knows better, and what it would take: how
+        # fast it goes (handleSetEntityMotion asks nobody who steers), a place it is put back to, one for B.
+        WHERE = {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head", "teleport_entity"}
+        for kind in KIN:
+            if kind in ("llama", "trader_llama"):
+                continue
+            begin((START[0] + 2, 0, START[2]))
+            eid, tag = summon_even(kind, sx + 0.5, float(sy), sz + 0.5,
+                                   ',OnGround:1b,Tame:1b,equipment:{saddle:{id:"minecraft:saddle",count:1}}')
+            facts = {"rides": click(eid, None)}
+            lock.run(4)
+            a.absorb()
+            heard()
+            b.absorb()
+            told, fast, put = set(), set(), {"move_vehicle": 0, "player_position": 0}
+            b.logged = LOGGED | WHERE | set(put)
+            for dx, dy in ((0.2, 0.0), (0.5, 0.0), (0.8, 0.0), (1.1, 0.42), (1.4, 0.75), (1.7, 1.0), (2.0, 1.17), (2.3, 1.25), (2.6, 1.25), (2.9, 1.17),
+                           (3.2, 1.0), (3.5, 0.75), (3.8, 0.42), (4.1, 0.0), (4.4, 0.0), (4.7, 0.0), (5.0, 0.0), (5.3, 0.0), (5.6, 0.0), (5.6, 0.0)):
+                if dx == 0.8:
+                    b.c.send("player_command", mc.varint(0) + mc.varint(3) + mc.varint(90))      # START_RIDING_JUMP (of whom: nobody asks)
+                b.c.send("move_vehicle", mc.move_vehicle(sx + 0.5 + dx, sy + dy, sz + 0.5, -90.0, 0.0, dy == 0.0))
+                lock.run(1)
+                for name, data in b.log:
+                    if name in put:
+                        put[name] += 1
+                    elif name in WHERE | {"set_entity_motion", "set_entity_data", "entity_event", "set_passengers", "update_attributes"}:
+                        r = mc.Reader(bytes.fromhex(data))
+                        if (r.i32() if name == "entity_event" else r.varint()) != eid:
+                            continue
+                        told.add("where it is" if name in WHERE else name)
+                        if name == "set_entity_motion":
+                            fast.add(mc.read_lp_vec3(r))
+                b.absorb()
+            b.logged = LOGGED
+            a.absorb()
+            facts.update({"told of it": sorted(told), "how fast": sorted(fast), "put": put, "heard": sorted(heard()), "flags": flags(eid),
+                          "at": [round(v, 3) for v in (asked(tag) or {}).get("pos") or ()]})
+            out.append((f"a {kind} that B steers", facts))
+        # ---- a row of llamas behind one that B leads; and the last of them tied to a fence
+        for kind in ("llama", "trader_llama"):
+            if kind not in KIN:
+                continue
+            for name, fence in (("the third nobody's", False), ("the third tied to a fence", True)):
+                begin((START[0], 0, START[2]))
+                fx, fy, fz = w((START[0] + 12, 0, START[2] + 2))
+                if fence:
+                    lock.console(f"setblock {fx} {fy} {fz} minecraft:oak_fence")
+                row = []
+                for i, more in enumerate((",leash:{UUID:%s}" % query(name_b, "UUID"), "", f",leash:[I;{fx},{fy},{fz}]" if fence else "")):
+                    x, y, z = w((START[0] + 3 + 4 * i, 0, START[2]))
+                    row.append(summon_even(kind, x + 0.5, float(y), z + 0.5,
+                                           ',OnGround:1b,attributes:[{id:"minecraft:movement_speed",base:0.2d}]' + more)[1])
+                lock.run(60)
+                stood = (asked(row[2]) or {}).get("pos")
+                for west in (3, 6, 9, 12):
+                    x, y, z = w((START[0] - west, 0, START[2]))
+                    lock.console(f"tp {name_b} {x + 0.5!r} {y} {z + 0.5!r}")
+                    lock.sync()
+                    lock.run(40)
+                lock.run(100)
+                places = [(x + 0.5, float(y), z + 0.5)] + [(asked(tag) or {}).get("pos") or (0.0, 0.0, 0.0) for tag in row]
+                near = lambda one, other: math.dist(one, other) < 4.5       # noqa: E731
+                out.append((f"three of a {kind} in a row, {name}", {
+                    "the first by B": near(places[0], places[1]), "the second by the first": near(places[1], places[2]),
+                    "the third by the second": near(places[2], places[3]), "the third stays": math.dist(stood, places[3]) < 3.0}))
         # ---- what it follows
         for kind, lures in (("horse", ("kGoldenCarrot", "kWheat")), ("donkey", ("kGoldenCarrot",)), ("zombie_horse", ("kRedMushroom", "kGoldenCarrot")),
                             ("skeleton_horse", ("kGoldenCarrot",)), ("llama", ("kHayBlock", "kWheat"))):

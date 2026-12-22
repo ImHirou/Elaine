@@ -530,7 +530,7 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   (`stand_anim`), which nobody is told and its rider's seat goes by. What it is born with is pure (`mobs/horses.hpp`). Two
   animals of other types may be a pair (`Game::may_mate`: a horse and a donkey) and what comes of them is a third's
   (`horse_offspring_type`): the goals of breeding and of following ask `may_mate` and `same_class`, not the type.
-  Whatever has one rear asks `stand_if_possible`, which does nothing while a player steers it: it is no "effective AI" here then.
+  Whatever has one rear asks `stand_if_possible` - ridden or not: a jump and a blow have it rear for everybody who sees it.
   What one carries is its `Hold` (`renew_hold`: another one whenever its chest comes or goes), what a llama does beside that is
   `mob_llama.cpp`: it spits once at who hit it (`LlamaOwn::did_spit` ends the goal that is after them), and walks behind the one before
   it where the first is led (`Game::leashed`; `Goals::caravan_can_use` asks nothing while there is no lead in the game).

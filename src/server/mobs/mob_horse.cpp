@@ -17,8 +17,10 @@
 //   addAdditionalSaveData, readAdditionalSaveData                           its tag
 //
 // A jump of a ridden horse is its rider's client's (executeRidersJump: "isLocalInstanceAuthoritative()"), and so is how fast it
-// goes (getRiddenInput, getRiddenSpeed): what is a server's of a jump is the sound of it. And while a player steers one it is no
-// "effective AI" here (Mob.isEffectiveAi), so that a jump and a blow do not have it rear for those who watch.
+// goes (getRiddenInput, getRiddenSpeed): what is a server's of a jump is the sound of it, and that it rears (handleStartJump) -
+// as one does that is hit, ridden or not: then its rider's client has it stand while it is on the ground (getRiddenInput:
+// "onGround()
+// && playerJumpPendingScale == 0.0f && isStanding() && !allowStandSliding").
 //
 // What is NOT here:
 //   * the zombie that a zombie horse comes with (ZombieHorse.finalizeSpawn: NATURAL): who comes on whom is another's;
@@ -374,10 +376,10 @@ bool Game::horse_immobile(u32 row) const {
     return UNLIKELY(dead_or_dying(row)) && is_vehicle(row) && saddled(row);
 }
 
-// standIfPossible, setStanding: "if (canPerformRearing() && (isEffectiveAi() || level().isClientSide())) setStanding(20)". (Whom
-// a player steers is moved by their client, and is none: Entity.isLocalInstanceAuthoritative.)
+// standIfPossible, setStanding: "if (canPerformRearing() && (isEffectiveAi() || !level().isClientSide())) setStanding(20)" - on a
+// server whoever can does, one that a player steers and one that does not think as well.
 void Game::stand_if_possible(u32 row) {
-    if (!rears(ents_.type[row]) || no_ai(row) || driver_of(row) != kNone) return;
+    if (!rears(ents_.type[row])) return;
     ents_.set_horse_flag(row, entity::horse::kEating, false);
     ents_.set_horse_flag(row, entity::horse::kStanding, true);
     if (HorseOwn* h = own_of(mind_of(ents_.slot[row]))) h->stand_counter = kStandingTicks;

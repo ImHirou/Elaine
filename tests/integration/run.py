@@ -49284,7 +49284,8 @@ def a_horse_takes_to_who_sits_on_it_long_enough(srv: Server):
     assert _entity_tag(a, "@e[tag=one,limit=1]", "Temper") == "0" and _entity_tag(a, "@e[tag=one,limit=1]", "Tame") == "0b"
     run_command(a, "kill @e[tag=one]")
     step_game(a, 80)        # (...and who was thrown gets on nothing for three seconds)
-    give(a, 36, 0, 0)       # (the leather of the first came to her hand)
+    run_command(a, "kill @e[type=item]")
+    give(a, 36, 0, 0)       # (the leather of the first came to her hand, or was about to)
     two = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z} {{OnGround:1b,Temper:100,{NO_SPEED},Tags:["two"]}}')
     mark = len(a.entity_log)
     _sit_on(a, two)
@@ -49321,6 +49322,7 @@ def a_saddle_that_does_not_belong_there_steers_nothing(srv: Server):
         run_command(a, f"kill @e[tag={tag}]")
         collect(a, 3)
         step_game(a, 80)
+        run_command(a, "kill @e[type=item]")
         give(a, 36, 0, 0)
 
     _sit_on(a, wild)
@@ -49357,6 +49359,7 @@ def a_horse_wears_what_its_screen_is_given(srv: Server):
     settle(a)
     assert _look_into(a, wild) is None and _horse_flags(wild) == HORSE_STANDS, (a.window, wild.data)
     tame = _mob(a, "kHorse", f'summon horse {x + 2} {y} {z} {{OnGround:1b,Tame:1b,{NO_SPEED},Tags:["tame"]}}')
+    step_game(a, 1)         # (what is put on one that has had no tick yet nobody hears)
     window = _look_into(a, tame)
     assert window and (window["mount"], window["columns"], len(window["slots"])) == (tame.id, 0, 38), window
     assert window["slots"][29:32] == [plain("kSaddle"), plain("kIronHorseArmor"), plain("kStone", 3)], window["slots"]
@@ -49525,7 +49528,8 @@ def a_ridden_horse_goes_as_its_rider_looks_and_is_heard_to_jump(srv: Server):
     jump(0)
     assert _hears_of(a, "kEntityHorseJump") == [], a.sounds
     jump(90)
-    assert _hears_of(a, "kEntityHorseJump") == [(0.4, 1.0)] and not _horse_flags(one) & HORSE_STANDS, (a.sounds, one.data)
+    # It is heard, and rears for all to see (handleStartJump: standIfPossible, which on a server asks nothing of who steers).
+    assert _hears_of(a, "kEntityHorseJump") == [(0.4, 1.0)] and _horse_flags(one) == HORSE_TAME | HORSE_STANDS, (a.sounds, one.data)
     a.send("move_player_rot", struct.pack(">ffB", 90.0, 40.0, 0))
     step_game(a, 4)
     settle(a, b)
@@ -49542,10 +49546,13 @@ def a_ridden_horse_goes_as_its_rider_looks_and_is_heard_to_jump(srv: Server):
     settle(a, b)
     assert not a.vehicle_moves and a.rides() == one.id, a.vehicle_moves
     # What she is told of it on that way her client passes over, for it is the one that knows (handleMoveEntity, handleEntityPositionSync:
-    # isLocalInstanceAuthoritative) - and nothing of what it would do: a velocity, which it takes whoever steers (handleSetEntityMotion:
-    # it would stand, or fall out of its jump), nor that it rears, which has it stand on the ground (getRiddenInput).
+    # isLocalInstanceAuthoritative), and that it reared - but no velocity, which it takes whoever steers (handleSetEntityMotion: it would
+    # stand, or fall out of its jump).
     told = {name for name, eid, *_ in a.entity_log[mark:] if eid == one.id}
-    assert told and told <= {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head"}, told
+    assert told - {"set_entity_data"} <= {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head"}, told
+    collect(a, 25)
+    said = [(sorted(what), what[mc.HORSE_DATA["kIdFlags"]][1]) for name, eid, what in a.entity_log[mark:] if (name, eid) == ("set_entity_data", one.id)]
+    assert said == [([mc.HORSE_DATA["kIdFlags"]], HORSE_TAME | HORSE_STANDS), ([mc.HORSE_DATA["kIdFlags"]], HORSE_TAME)], said
     assert max(abs(p - q) for p, q in zip(seen.pos, (from_x + 2.2, from_y, from_z))) < 0.001, (seen.pos, one.pos)
     # Up a block in its way it goes in one move (LivingEntity.maxUpStep: a block at the least, with a player on it), and down again.
     bx, by, bz = math.floor(from_x + 3.5), math.floor(from_y), math.floor(from_z)
@@ -49857,6 +49864,7 @@ def what_a_horse_is_given_is_told_of(srv: Server):
     still = f"OnGround:1b,Tame:1b,{NO_SPEED}"
     horse = _mob(a, "kHorse", f"summon horse {x + 2} {y} {z} {{{still},Health:5f}}")
     llama = _mob(a, "kLlama", f"summon llama {x + 2} {y} {z - 3} {{{still},Health:5f}}")
+    step_game(a, 1)         # (what is put on one that has had no tick yet nobody is told of)
     told = events_told(a)
     by = lambda e: tuple(math.floor(v) for v in e.pos)       # noqa: E731
     _use_on(a, horse, I["kWheat"])
