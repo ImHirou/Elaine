@@ -222,6 +222,10 @@ The two are one thing in two files: `server/mobs/mob_creaking.cpp` (what looks a
   somebody in it), at which it is torn down at once.
 - **What sees through what** is `ClipContext.Block.VISUAL` (`world::ClipBlock::kVisual`, the generated `kVisualShapes`):
   not the collision shape an enderman's stare goes by. `Game::looking_at` is `LivingEntity.isLookingAtMe` for both.
+- **In a test**: a heart makes nothing where no monster spawns by itself (`isSpawningMonsters`: the scenarios' servers have
+  `spawn-mobs=false`, the probe turns the rule off - it is on for as long as a heart is to make one); what it makes may stand
+  further off than a client with a view of two chunks is shown, so the heart is asked (`/data get block ... creaking`). One
+  that is looked at is idle, whatever it is after, and may think of a stroll meanwhile: its way behind a look is drawn.
 
 ## In the probe
 
