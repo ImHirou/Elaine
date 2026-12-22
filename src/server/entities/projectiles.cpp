@@ -18,9 +18,9 @@
 // Every one is made by add_shot, whoever asks: a hand, a bow, a dispenser, a command, a chunk that comes back.
 //
 // What is NOT here:
-//   * the other projectiles - a wither's skull, a hook: they stay where they are put (a firework rocket: server/entities/
-//     fireworks.cpp; a trident: tridents.cpp; a wind charge, a ghast's fireball, and how a blow throws them back:
-//     wind_charges.cpp);
+//   * the other projectiles - a wither's skull: they stay where they are put (a firework rocket: server/entities/
+//     fireworks.cpp; a trident: tridents.cpp; a fishing hook: fishing.cpp; a wind charge, a ghast's fireball, and how a blow
+//     throws them back: wind_charges.cpp);
 //   * the world border, vehicles (who rides with whom).
 #include <algorithm>
 #include <cmath>
@@ -128,6 +128,7 @@ const phys::Kind& Game::body_of_shot(u8 kind) {
         case kShotDragonFireball: return phys::kDragonFireball;
         case kShotWindCharge:
         case kShotBreezeWindCharge: return phys::kWindCharge;
+        case kShotHook: return phys::kHook;
         default: return phys::kThrown;
     }
 }
@@ -194,6 +195,7 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
     DCHECK(static_cast<double>(entity_type::kInfo[type].width) <= 2 * kTargetReach);  // (shots_near)
     if (UNLIKELY(shot_cells_kept_)) enter_shot_cells(slot);
     start_ticking(slot, gp::kMoverShot);
+    if (UNLIKELY(kind == kShotHook)) fishing_hook_made(slot, owner);
     return slot;
 }
 
@@ -207,6 +209,7 @@ void Game::remove_shot(u32 slot) {
         if (filler != ~0u) shots_[filler].cell = s.cell;
     }
     if (UNLIKELY(shot_cells_kept_)) leave_shot_cells(slot);
+    if (UNLIKELY(s.kind == kShotHook)) fishing_hook_gone(slot);
     forget_pierced(s);
     shot_slots_[s.index] = shot_slots_.back();
     shots_[shot_slots_.back()].index = s.index;
@@ -436,11 +439,9 @@ bool Game::shot_can_hit(u32 slot, u32 target, u32 owner) const {
     // "piercingIgnoreEntityIds == null || !piercingIgnoreEntityIds.contains(entity.getId())": whom it has gone through.
     if (UNLIKELY(s.pierced_count != 0) && has_pierced(s, ents_.handle(target), kNone)) return false;
     // AbstractHurtingProjectile.canHitEntity: "super.canHitEntity(entity) && !entity.noPhysics" (an armor stand that nothing
-    // holds up. A dragon goes through everything too - but what is asked is a part of it, which does not).
+    // holds up).
     if (UNLIKELY(hurting_kind(s.kind)) && target >= np)
-        if (const u32 its = ents_.slot[target];
-            its < movers_.size() && movers_[its].body.no_physics && movers_[its].kind != gp::kMoverDragon)
-            return false;
+        if (const u32 its = ents_.slot[target]; its < movers_.size() && movers_[its].body.no_physics) return false;
     // AbstractWindCharge's, before it: "if (entity instanceof AbstractWindCharge) return false; if (entity.is(END_CRYSTAL))
     // return false".
     if (UNLIKELY(wind_charge_kind(s.kind)))
@@ -914,6 +915,11 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
     const u8 kind = shots_[slot].kind;
     if (kind == kShotSmallFireball) return fireball_hit_entity(slot, row, at), false;  // (server/mobs/mob_blaze.cpp)
     const EventSource itself = shot_source(slot);
+    if (kind == kShotHook) {  // (server/entities/fishing.cpp)
+        hook_hits_entity(slot, row);
+        shot_landed(slot, itself, at[0], at[1], at[2]);
+        return false;
+    }
     if (UNLIKELY(kind == kShotTrident) || wind_charge_kind(kind)) {  // (a trident is an arrow too)
         bool turned = false;
         if (kind == kShotTrident)
@@ -1070,6 +1076,10 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     }
     if (arrow_kind(kind)) {
         arrow_hit_block(slot, hit, state);
+        return shot_landed_in(slot, {hit.x, hit.y, hit.z});
+    }
+    if (kind == kShotHook) {  // (server/entities/fishing.cpp)
+        hook_hits_block(slot, hit);
         return shot_landed_in(slot, {hit.x, hit.y, hit.z});
     }
     if (kind == kShotLargeFireball) return large_fireball_hit(slot, 0, hit.at, &hit);  // (wind_charges.cpp)
@@ -1355,12 +1365,12 @@ void Game::shot_knocks(u32 slot, u32 victim, u32 owner) {
 
 // ---------------------------------------------------------------------------- what nothing moves
 
-// Where what nothing moves is (still_grid_): a chicken, a bat, a boat - what Game::summon and a chunk that comes
+// Where what nothing moves is (still_grid_): an allay, a bat, a painting - what Game::summon and a chunk that comes
 // back leave standing where they are. Kept so that what flies finds them (pickable_in).
 void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
     Mover& mv = movers_[slot];
-    // (What lives has been given a new one: keep_untickable. A boat has none of what a hit left to who had the slot.)
+    // (What lives has been given a new one: keep_untickable. A painting has none of what a hit left to who had the slot.)
     if (!living(ents_.by_slot(slot)) && mv.kind == gp::kMoverNone) mv = {};  // (a crystal has just been given a new one)
     mv.gx = push_cell_of(x), mv.gz = push_cell_of(z);
     mv.cell = still_grid_.add(mv.gx, mv.gz, slot);
@@ -1368,6 +1378,8 @@ void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     const u32 type = ents_.type[ents_.by_slot(slot)];
     count_type(type, 1);
     still_half_width_ = std::max(still_half_width_, side_of(type, width));
+    if (UNLIKELY(type == entity_type::kPufferfish))
+        ents_.make_cold(ents_.by_slot(slot));  // (what has one is asked for its own size)
     if (UNLIKELY(entity_type::kInfo[type].solid)) enter_wall_grid(slot), wake_at_wall(ents_.by_slot(slot));  // (a boat)
 }
 

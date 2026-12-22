@@ -8,7 +8,9 @@ nothing else: the jar's table, compiled by `gen_mining.LootCompiler` (a conditio
 for stops the generator - give it a row and a case in `server/items/loot.cpp`, written from its class, with a table of the jar
 that uses it in `tests/unit/loot_test.cpp`, its draws written down). The tables of entities are run by the same evaluator and compiled by
 the same compiler (`entity_table`): what one asks about who died and who killed it is a field of `loot::Who`, filled in
-`Game::drop_death_loot` - and what nothing here keeps of a mob is as the mob is made, said in the generator. **The tables of
+`Game::drop_death_loot` - and what nothing here keeps of a mob is as the mob is made, said in the generator. **What is fished**
+(`kFishing`, one of `gen_mining.MOB_TABLES`) is the one table whose entries have a quality: what one weighs is asked with
+`Context::luck`, and what weighs nothing is not among those that are drawn (`expand`, in `server/items/loot.cpp`). **The tables of
 containers** (every table of the type `chest`: `chest_tables`, `loot::fill`) are the same rows, and `fill` is `LootTable.fill` whole - the
 table's stacks, the empty slots shuffled, stacks parted while there is room, all shuffled, each into a slot - by a source that is the
 caller's (of a seed: `LegacyRandom`). A function there shapes a whole stack (`Drop::shaped`: enchantments, wear, a name, a stew's

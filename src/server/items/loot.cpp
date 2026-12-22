@@ -25,7 +25,9 @@
 //   EnchantmentHelper.selectEnchantment / getAvailableEnchantmentResults / filterCompatibleEnchantments,
 //   SetEnchantmentsFunction, SetStewEffectFunction, SetInstrumentFunction, SetNameFunction,
 //   FilteredFunction, DiscardItem, ExplorationMapFunction; LocationCheck of a biome.
-// There is no luck: a pool's bonus rolls and an entry's quality are nought in every table of the jar.
+// What is fished (LootContextParamSets.FISHING) is the one table that asks for luck: its entries have a quality, by which that
+// makes more or less of what each weighs (UniformContainerBase.EntryBase.getWeight), and what weighs nothing is not among those
+// that are drawn (LootPool.addRandomItem). A pool's bonus rolls are nought in every table of the jar.
 // A stack two enchantments are put on holds them in the order of a map by the JVM's identities
 // (ItemEnchantments): which is first is nobody's to say, and here it is the smaller id.
 #include "server/items/loot.hpp"
@@ -293,6 +295,8 @@ struct Run {
                 return next_float() < chance;
             }
             case rows::cond::kDamageTag: return ((ctx.damage_tags >> c.a) & 1) == c.b;
+            // FishingHookPredicate.matches: "inOpenWater.get() == hook.isOpenWaterFishing()" - of what is a hook.
+            case rows::cond::kOpenWater: return ctx.who[c.n] && ctx.who[c.n]->open_water == static_cast<i32>(c.a);
             case rows::cond::kEntityType:
             case rows::cond::kEntityFlag:
             case rows::cond::kEntityNever:
@@ -573,7 +577,7 @@ struct Run {
     struct Valid {
         u16 entry;
         u16 item;  // of a kTagItems entry
-        u8 weight;
+        i32 weight;
     };
     static constexpr u32 kMaxValid = std::max(16u, rows::kMaxPoolEntries);
     void expand(u32 id, Valid* valid, u32& n) {
@@ -587,11 +591,17 @@ struct Run {
             }
             return;
         }
+        // LootPoolEntry.getWeight: "Math.max(Mth.floor((float) weight + (float) quality * luck), 0)" - and of none it is no entry
+        // ("if (weight > 0)").
+        i32 weight = e.weight;
+        if (UNLIKELY(e.quality != 0))
+            weight = floor_int(static_cast<double>(static_cast<float>(e.weight) + static_cast<float>(e.quality) * ctx.luck));
+        if (weight <= 0) return;
         if (e.kind == rows::entry::kTagItems) {
-            for (u32 i = 0; i < e.n && n < kMaxValid; ++i) valid[n++] = {static_cast<u16>(id), rows::kRefs[e.refs + i], e.weight};
+            for (u32 i = 0; i < e.n && n < kMaxValid; ++i) valid[n++] = {static_cast<u16>(id), rows::kRefs[e.refs + i], weight};
             return;
         }
-        if (n < kMaxValid) valid[n++] = {static_cast<u16>(id), 0, e.weight};
+        if (n < kMaxValid) valid[n++] = {static_cast<u16>(id), 0, weight};
     }
     // LootPoolEntry.createItemStack
     void create(const Valid& v) {

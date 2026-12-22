@@ -17,7 +17,7 @@
 // (Snow that falls, and grows, is server/precipitation.cpp's.)
 //
 // What is NOT here:
-//   * a boat on a lily pad (LilyPadBlock.entityInside breaks the pad): there are no boats;
+//   * a boat on a lily pad (LilyPadBlock.entityInside breaks the pad): Game::entity_inside (server/redstone/detectors.cpp);
 //   * the "build limit" message of a row of scaffolding that leaves the world.
 #include "server/game.hpp"
 #include "world/shapes.hpp"

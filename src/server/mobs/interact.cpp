@@ -42,11 +42,14 @@ void Game::on_interact(u32 pi, const sb::Interact& i) {
 }
 
 // Player.interactOn: Entity.interact first - of a mob, Mob.interact - and, where that passes, what the stack in
-// the hand does to something that lives. A spectator does nothing to anything.
+// the hand does to something that lives. A spectator does nothing to anything, but it may look into what holds something.
 // `y`: how far over its feet it was clicked.
 Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
     Player& p = players_[pi];
-    if (p.spectator()) return Used::kPass;
+    if (p.spectator()) {  // "if (entity instanceof MenuProvider menuProvider) openMenu(menuProvider); return PASS": it looks into
+        open_hold(pi, row);  // a boat or a cart that holds something, where nobody else is told of it
+        return Used::kPass;
+    }
     const u32 slot = ents_.slot[row];
     if (entity::is_boat(ents_.type[row])) {
         // AbstractBoat.interact begins with "super.interact(player, hand, location)": it can be put on a lead, once
@@ -70,6 +73,8 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
     };
     // Mob.interact: "if (!isAlive()) return PASS"; a name tag and a spawn egg come before the mob's own answer.
     if (entity_type::kInfo[ents_.type[row]].mob && row >= players_.size()) {
+        // CamelHusk.interact: "setPersistenceRequired()", whatever comes of the hand - and then Mob's.
+        if (UNLIKELY(ents_.type[row] == entity_type::kCamelHusk)) ents_.make_cold(row).bits |= entity::cold::kPersistent;
         if (dead_or_dying(row)) return Used::kPass;
         const ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
         if (!held.empty() && held.item() == gen::item::kNameTag) {
@@ -189,7 +194,8 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own (name_after_stack)
 // and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", MushroomCow
 // "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not), Shulker
-// "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager "villager/variant".
+// "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager "villager/variant",
+// and the seven that go into a bucket theirs.
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {
@@ -234,7 +240,7 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
             ents_.dirty[row] |= 1u << ed::shulker::kColor;
             return;
         }
-        default: return;
+        default: return take_bucketed_components(row, stack);  // (who goes into a bucket: server/items/mob_buckets.cpp)
     }
     if (const i32 v = value(variant, variants); v >= 0) set_variant(row, static_cast<u32>(v));
     if (sound != co::kCount)

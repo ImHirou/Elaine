@@ -220,6 +220,7 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
 // (Sniffer.tick - no monster's - has its own there too: mob_sniffer.cpp.)
 bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
     if (is_a(m, mobs::kClassSniffer)) return sniffer_before(slot, row);
+    if (is_a(m, mobs::kClassStrider)) return strider_before(slot, row, m), true;  // (an Animal: nothing of a Monster's)
     if (is_a(m, mobs::kClassCreeper) && !creeper_tick(slot, row, m)) return false;
     if (UNLIKELY(is_a(m, mobs::kClassCreaking))) creaking_before(row);  // Creaking.tick: whether its heart stands
     // Skeleton.tick: "freezingTracker.tick(); super.tick()" - in powder snow, as its last tick left it.
@@ -272,6 +273,9 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
         update_persistent_anger(row, m, true);
     // AbstractHorse.aiStep, behind Animal's: it mends, and it grazes (mob_camel.cpp).
     if (UNLIKELY(type.classes & mobs::kClassAbstractHorse) && (row = ents_.by_slot(slot)) != kNone) horse_step(row, m);
+    // Strider.tick, behind all of super's: lava bears it (mob_strider.cpp).
+    if (UNLIKELY(type.classes & mobs::kClassStrider) && (row = ents_.by_slot(slot)) != kNone)
+        return strider_after(slot, row) || took;
     return took;
 }
 
@@ -389,7 +393,8 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
         if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kZombie, group.baby = random_float() < 0.05f;
         if (group.kind == SpawnGroup::kZombie && group.baby) {
             set_baby_zombie(row, true);
-            if (!(static_cast<double>(random_float()) < 0.05)) (void)random_float();  // (the jockey that is not made)
+            if (group.can_spawn_jockey && !(static_cast<double>(random_float()) < 0.05))
+                (void)random_float();  // (the jockey that is not made)
         }
         if (random_float() < special * 0.1f) set_can_break_doors(row, true);
         // "if (spawnReason != CONVERSION) { populateDefaultEquipmentSlots(random, difficulty);
@@ -599,9 +604,9 @@ bool Game::spider_climbs(u32 row, bool climbing) {
 // Bogged.shear: "level.playSound(null, this, SoundEvents.BOGGED_SHEAR, soundSource, 1.0f, 1.0f)", what the table of
 // a shorn bogged gives - two mushrooms - each where the top of it is ("spawnAtLocation(level, drop, getBbHeight())":
 // a stack as it comes, a tick's hop, ten ticks before it may be picked up), and it is shorn - shown.
-void Game::shear_bogged(u32 row, const ItemStack& tool) {
+void Game::shear_bogged(u32 row, const ItemStack& tool, u32 source) {
     const u32 slot = ents_.slot[row];
-    entity_sound(slot, gen::sound::kEntityBoggedShear, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    entity_sound(slot, gen::sound::kEntityBoggedShear, source, 1.0f, 1.0f);
     loot::Drop drops[loot::kMaxDrops];
     const u32 n = mob_loot(row, gen::loot::kShearBogged, &tool, drops);
     if ((row = ents_.by_slot(slot)) == kNone) return;

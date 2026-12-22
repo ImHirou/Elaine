@@ -128,6 +128,9 @@ struct Who {
     // an entity, whose `bottom` then is its y whatever it is to snow.
     bool somebody = false;
     bool sneaks = false;  // isDescending(): it goes down through what it could stand on, of either
+    // ...and lava, which is nothing to anybody but a strider: a source of it with no lava over it is half a block to one whose
+    // feet are above that (LiquidBlock.getCollisionShape; LivingEntity.canStandOnFluid, getLiquidCollisionShape).
+    bool lava = false;
     bool operator==(const Who&) const = default;
 };
 
@@ -171,6 +174,11 @@ void block_collision_boxes(const Dimension& w, const Aabb& box, std::vector<Aabb
 // Vec3i.compareTo puts last (y, then z, then x). False if there is none.
 bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, double z, i32 out[3], u32 near = kAskSections,
                       Who who = {});
+
+// "Shapes.joinIsNotEmpty(state.getCollisionShape(level, pos).move(pos), Shapes.create(box), BooleanOp.AND)": does the collision
+// shape that the block at (x, y, z) has for nobody in particular - and that block's alone - reach into `box`? What a boat asks
+// of each block about it (phys::boat_ground_friction).
+bool block_meets(const Dimension& w, BlockState s, i32 x, i32 y, i32 z, const Aabb& box);
 
 // BlockGetter.clip(new ClipContext(from, to, Block.OUTLINE, fluid, nobody in particular)): what a
 // look from `from` to `to` is stopped by - the outline of a block, or a fluid of the kind that

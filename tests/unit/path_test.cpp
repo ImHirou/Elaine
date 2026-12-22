@@ -161,6 +161,7 @@ ai::Walker walker_of(u32 type, const double pos[3], bool on_ground, bool floats,
     w.max_up_step = static_cast<float>(entity::attr::kBase[entity::attr::kSupplierOf[type]][entity::attr::kStepHeight]);
     w.max_fall = max_fall;
     w.malus = proto::gen::mobs::kMalus[proto::gen::mobs::kMalusRow[type]];
+    w.stands_on_lava = w.who.lava = type == entity_type::kStrider;  // (canStandOnFluid)
     w.who.somebody = true;
     w.who.bottom = pos[1];
     return w;

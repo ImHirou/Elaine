@@ -125,7 +125,11 @@ void Game::attributes_loaded(u32 row) {
 
 // LivingEntity.setHealth: "Mth.clamp(health, 0, getMaxHealth())". (What takes health off an
 // entity goes through Game::hurt, which ends here: server/entities/damage.cpp.)
-void Game::set_health(u32 row, float health) { ents_.set_health(row, std::clamp(health, 0.0f, max_health(row))); }
+void Game::set_health(u32 row, float health) {
+    const bool waited = row < players_.size() || !vitals_of(row).at_rest() || dead_or_dying(row);
+    ents_.set_health(row, std::clamp(health, 0.0f, max_health(row)));
+    if (UNLIKELY(!waited && dead_or_dying(row))) count_vitals_apart(row);  // (its death is something to count)
+}
 
 // LivingEntity.refreshDirtyAttributes at the end of an entity's tick, of what onAttributeUpdated
 // does about each attribute that changed: of MAX_HEALTH "if (getHealth() > getMaxHealth()) setHealth(max)".
@@ -164,11 +168,13 @@ void Game::refresh_pending_attributes() {
 // `group`: what the mobs that spawn together share (SpawnGroupData) - null for one that is made alone; `reason`:
 // why it is made (EntitySpawnReason), where a class asks.
 void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
-    const u32 row = ents_.by_slot(slot);
+    u32 row = ents_.by_slot(slot);
     if (row == kNone || !entity_type::kInfo[ents_.type[row]].mob) return;
     // CaveSpider.finalizeSpawn: "return groupData" - nothing of Spider's, nor of Mob's.
     if (const u8 mob = mobs::kMobOf[ents_.type[row]]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassCaveSpider))
         return;
+    // Axolotl.finalizeSpawn: "if (spawnReason == EntitySpawnReason.BUCKET) return groupData".
+    if (UNLIKELY(reason == SpawnReason::kBucket) && ents_.type[row] == entity_type::kAxolotl) return;
     // Shulker.finalizeSpawn: "setYRot(0.0f); yHeadRot = getYRot(); setOldPosAndRot()" - before Mob's.
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) ents_.yaw[row] = 0.0f, ents_.head_yaw[row] = 0.0f;
     if (UNLIKELY(entity::is_camel(ents_.type[row]))) camel_finalized(row);  // Camel.finalizeSpawn (a camel husk's too)
@@ -177,12 +183,15 @@ void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
     // (The finalizeSpawn of its class - a variant, a sheep's colour, the young of a herd - before Mob's.)
     if (UNLIKELY(entity::villager_data_of(ents_.type[row]) != entity::kNoData)) finalize_villager_kind(row);
     finalize_animal(row, *group);
+    if ((row = ents_.by_slot(slot)) == kNone) return;  // (a strider's makes another, and rows move)
+    finalize_bucketed(row, false);                     // (an axolotl's variant, a salmon's size: server/items/mob_buckets.cpp)
     finalize_raider(row);  // (...and Raider's and PatrollingMonster's: whether it leads - server/mobs/mob_vindicator.cpp)
     change_attribute(row, attr::kFollowRange, [](entity::Attributes& at, u32 s) { at.give_spawn_bonus(s); });
     if (random_float() < 0.05f) {  // "setLeftHanded(random.nextFloat() < 0.05f)" - of a new one, which is right-handed
         ents_.make_cold(row).bits |= entity::cold::kLeftHanded;
         ents_.dirty[row] |= 1u << gen::entity_data::mob::kMobFlags;
     }
+    finalize_bucketed(row, true);  // (...and what a tropical fish is, behind Mob's)
     // (...and of a monster's, behind Mob's: a zombie's young and its attributes, a skeleton's bow, a spider's effect.)
     if (const u32 now = ents_.by_slot(slot); now != kNone) finalize_monster(now, *group, reason);
 }

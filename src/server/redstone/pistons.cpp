@@ -831,6 +831,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         dx = left[0], dy = left[1], dz = left[2];
         own.height = static_cast<float>(box.max[1] - m.pos[1]);
     }
+    if (UNLIKELY(mv.kind == gp::kMoverBoat)) boat_moved(row, dy, false);  // (AbstractBoat.checkFallDamage: "lastYd = ...")
     phys::move(w, kind, m, mv.body, dx, dy, dz);
     if (UNLIKELY(arrow)) {  // AbstractArrow.move: out of what it was in it falls - and is pushed on, with the rest of the way
         if (phys::arrow_pushed(w, m, shots_[slot].arrow, &random_float_of, this))
@@ -858,10 +859,11 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
     else if (UNLIKELY(arrow)) {
         sync_arrow_grid(slot);
         if (UNLIKELY(shot_cells_kept_)) move_in_shot_cells(slot);
-    } else if (living) {
+    } else if (living || mv.kind == gp::kMoverBoat || mv.kind == gp::kMoverMinecart) {
         move_in_push_grid(slot, m.pos[0], m.pos[2]);
         // (It came there by other means than its own tick, as by a teleport: who rests there pushes it in the next.)
         wake_touching(box_of(row), slot);
+        if (UNLIKELY(mv.wall != kNone)) wake_at_wall(row);  // (and a boat is a wall to what lies there)
     }
 }
 

@@ -27,8 +27,13 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
   (`RosterWord::kGone`). One that comes back from death or the credits is another: `holder_leaves(pi, false)`.
 - **The tick is at the end of the base tick** (`Entity.baseTick`), between `phys::living_base` and `phys::living_settle`: behind
   gravity's fall count and the water, before what is under 0.003 a tick is dropped, before the mob thinks. `tick_living` does it
-  for whoever has a record, and who has one does not rest. What has no tick of its own here (a bee, a squid, a horse) is seen to by
+  for whoever has a record, and who has one does not rest. What has no tick of its own here (a bee, a squid, a horse) - no mover that is `kMoverLiving` or `kMoverBoat` - is seen to by
   `tick_still_leads`: it is found, let go of and snapped, not pulled.
+- **A boat is led as a mob is** (`tick_boat`, behind its base tick), but makes nothing of its own of it: it does not follow, has no home,
+  and when it is broken its lead lies there at once (`AbstractBoat.remove`: `remove_entity`, but where it only leaves). One that a
+  player rows is turned by a pull and no more: its velocity is nought on the server, and its client knows of no pull. It snaps as any.
+- **A dispenser's shears** cut the leads of the first in the block that has any, of what does not live too (`living_in_block(...,
+  true)`), before they shear anybody (`shear_somebody`); who is taken into a bucket leaves its lead (`take_into_bucket`).
 - **What a class says of itself is a row**, not a test of a type in `leashes.cpp`. `kCanUnlessAngry` and `kCanUnlessMobRides` answer
   yes: a wolf that can be angry, and what rides, come with whoever ports them - `can_be_leashed` is the place.
 - **A home** (`Mob.setHomeTo`) is five blocks about the holder, while there is one. A mind reads it off `ai::Self` (`within_home`,
@@ -57,12 +62,9 @@ and an armadillo, who do some things only when they are on no lead (`leashed`); 
 
 ## What is not there
 
-- **A boat.** `AbstractBoat` is a `Leashable` with four leads: its row is there; `can_be_leashed` refuses what is no `Mob`, its tick
-  does not call `tick_leash`, and its tag's `leash` is not read.
 - **A llama's caravan**, and a wandering trader's llamas, which it leads from the start.
 - **A happy ghast as a holder**: `notifyLeashHolder` has it hold still for a while; its elastic pull too. What it leads is pulled.
-- A bee that is let go of as it goes into its hive; a dispenser's shears (`shear_leads(row, kNone)` of each it finds, ahead of its
-  wool); a mob in a bucket (`let_go(slot, true)`).
+- A bee that is let go of as it goes into its hive.
 
 ## Tests
 

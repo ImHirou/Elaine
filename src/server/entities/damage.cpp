@@ -458,7 +458,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     if (taken.hit == entity::Hit::kNone) return false;
     wake(slot);
     // What nothing ticks has its counters looked at beside the others' ticks from here on.
-    if (!player && was_at_rest && movers_[slot].kind == gp::kMoverNone) vitals_pending_.push_back(ents_.handle(row));
+    if (!player && was_at_rest) count_vitals_apart(row);
     if (UNLIKELY(entity::is_camel(type))) camel_stand_up_instantly(row);  // Camel.actuallyHurt, before LivingEntity's
     actually_hurt(row, source, taken.amount);
     if (UNLIKELY(type == entity_type::kArmadillo)) armadillo_hurt(row, source);  // Armadillo.actuallyHurt, behind it
@@ -1160,6 +1160,11 @@ void Game::tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited) {
 
 // The same for what lives and has no tick here: looked at when the entities tick, for as long
 // as there is something to count.
+// (count_vitals_apart: something of `row` began to count, or it died - and neither was so before: else it is among them.)
+void Game::count_vitals_apart(u32 row) {
+    const u32 slot = ents_.slot[row];
+    if (slot < movers_.size() && movers_[slot].kind == gp::kMoverNone) vitals_pending_.push_back(ents_.handle(row));
+}
 void Game::tick_untickable_vitals() {
     if (LIKELY(vitals_pending_.empty())) return;
     usize kept = 0;
@@ -1367,6 +1372,7 @@ void Game::player_gone(u32 pi) {
         for (const u32 chest : p.open_data)
             if (chest != kNone && chests_[chest].alive) chest_closed(chest, pi);
     }
+    if (chest_open && UNLIKELY(p.open_entity != 0)) hold_closed(p.open_entity, pi);
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
     forget_near();                  // (players_near: it is nobody's nearest player any more)
@@ -1527,7 +1533,7 @@ void Game::tick_player_body(u32 pi) {
     const bool uses = p.use.remaining > 0;
     if (UNLIKELY(uses)) {
         {
-            phys::World w = phys_world();
+            phys::World w = phys_world(slot);  // (its slot: who sits in a boat is in no water that stands lower than that)
             phys::player_base_tick(w, kind, m, movers_[slot].body);
             keep_velocity(pi, m);
         }
@@ -1555,7 +1561,7 @@ void Game::tick_player_body(u32 pi) {
         }
     }
     {
-        phys::World w = phys_world();
+        phys::World w = phys_world(slot);
         phys::Body& body = movers_[slot].body;
         if (LIKELY(!uses))
             phys::player_tick(w, kind, m, body, p.own, p.legs, p.leg_count, p.known, ents_.yaw[pi], ents_.pitch[pi]);

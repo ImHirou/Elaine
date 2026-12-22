@@ -245,7 +245,8 @@ struct Contained {
     std::span<const u8> patch;  // DataComponentPatch.STREAM_CODEC: values without lengths
 };
 // The stacks a `container`, `bundle_contents` or `charged_projectiles` value holds; a
-// container's empty slots are passed over. Of `pot_decorations` the sherds: slot 0 back, 1 left, 2 right, 3 front.
+// container's empty slots are passed over. Of `pot_decorations` the sherds: slot 0 back, 1 left, 2 right, 3 front; of
+// `sulfur_cube_content` the one.
 // (`most`: the first so many of them, and the rest is not read.)
 void contained(u32 type, std::span<const u8> value, std::vector<Contained>& out, u32 most = ~0u);
 // One component of such a patch.

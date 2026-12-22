@@ -44,15 +44,24 @@ bool has_component(const ItemStack& stack, u32 type) {
 
 }  // namespace
 
-// HoneycombItem.useOn: copper takes wax - the waxed block with the properties it had.
+// HoneycombItem.getWaxed, and "setBlockAndUpdate" of what it gives: copper takes wax - the waxed block with the properties it
+// had. False: it is nothing that takes any. (A hand's honeycomb, and a dispenser's.)
+bool Game::wax_block(BlockPos pos, BlockState& waxed) {
+    const BlockState old = world_.block(pos.x, pos.y, pos.z);
+    const u32 into = world::waxed_block(world::block_of(old));
+    if (!into) return false;
+    waxed = static_cast<BlockState>(into + (old - world::block_info_of(old).first_state));
+    set_block(pos, waxed);
+    return true;
+}
+
+// HoneycombItem.useOn.
 Game::Used Game::use_honeycomb(u32 pi, const sb::UseItemOn& u) {
     const BlockPos pos = u.pos;
     const BlockState old = world_.block(pos.x, pos.y, pos.z);
     const world::BlockInfo& was = world::block_info_of(old);
-    const u32 into = world::waxed_block(world::block_of(old));
-    if (!into) return Used::kPass;
-    const BlockState waxed = static_cast<BlockState>(into + (old - was.first_state));
-    set_block(pos, waxed);
+    BlockState waxed;
+    if (!wax_block(pos, waxed)) return Used::kPass;
     game_event(events::kBlockChange, pos, pi, waxed);
     // (Its holder's client did both by itself.)
     level_event(kLevelEventWaxOn, pos, 0, pi);

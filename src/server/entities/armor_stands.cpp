@@ -38,8 +38,9 @@ Game::Used Game::place_armor_stand(u32 pi, const sb::UseItemOn& u, const ItemSta
     const bool told = stand.ok && stand.type == entity_type::kArmorStand && !stand.rest.empty();
     if (!told) stand.rest = {};
     stand.ok = true, stand.type = entity_type::kArmorStand;
-    u32 slot = kNone;
-    if (hatch_egg(pi, held, stand, at, true, true, &slot) != Used::kSuccess) return Used::kFail;
+    if (!may_use(pi, held)) return Used::kFail;  // (what the stack says of it is kept with it)
+    const u32 slot = hatch(pi, held, stand, at, true, true);
+    if (slot == kNone) return Used::kFail;
     const u32 row = ents_.by_slot(slot);
     // "(float)Mth.floor((Mth.wrapDegrees(context.getRotation() - 180.0f) + 22.5f) / 45.0f) * 45.0f"
     const float yaw = std::floor((ai::wrap_degrees(ents_.yaw[pi] - 180.0f) + 22.5f) / 45.0f) * 45.0f;
@@ -64,8 +65,9 @@ bool Game::dispense_armor_stand(BlockPos at, u32 facing, const ItemStack& stack)
     stand.ok = true, stand.type = entity_type::kArmorStand;
     // Direction.toYRot: "(float)((this.data2d & 3) * 90)" - of up and down, which have -1, 270
     const float yaw = facing < world::kNorth ? 270.0f : static_cast<float>(hanging::quarter(facing) * 90);
-    u32 slot = kNone;
-    if (hatch_egg(kNone, stack, stand, at, false, false, &slot, &yaw) != Used::kSuccess) return false;
+    if (!dispenser_may_use(stack)) return false;
+    const u32 slot = hatch(kNone, stack, stand, at, false, false, &yaw);
+    if (slot == kNone) return false;
     if (told) return true;
     const u32 row = ents_.by_slot(slot);
     ents_.head_yaw[row] = random_float() * 6.2831855f;  // (as of one put up by hand, above)

@@ -256,6 +256,7 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.who.snow = mv.body.fall_distance > 2.5                 ? world::Who::kSnowFalling
                  : kind.snow_walker || mv.body.leather_boots ? world::Who::kSnowAbove
                                                              : world::Who::kSnowNone;
+    s.who.lava = kind.lava_walker;
     s.max_head_x = mob.max_head_x, s.max_head_y = mob.max_head_y, s.head_rot_speed = mob.head_rot_speed;
     // Armadillo.getMaxHeadYRot: "isScared() ? 0 : 32"
     if (UNLIKELY(mob.classes & mobs::kClassArmadillo) && ents_.state(row) != 0) s.max_head_y = 0;
@@ -394,7 +395,9 @@ void Game::think(MobTick& t) {
         ;
     else if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
-    else                  // (Frog.FrogLookControl.resetXRotOnTick: "getTongueTarget().isEmpty()")
+    else if (LIKELY(!(t.type.classes & mobs::kClassCamel) || !ents_.mounted(t.row) || controlling_passenger(t.row) == kNone))
+        // (Camel.CamelLookControl.tick: "if (!hasControllingPassenger()) super.tick()": a mob steers it - a player's has no
+        // thought.) (Frog.FrogLookControl.resetXRotOnTick: "getTongueTarget().isEmpty()")
         ai::look_control(m, t.self,
                          UNLIKELY(t.type.classes & mobs::kClassFrog) && ents_.tongue_target(t.row) != 0 &&
                              ents_.by_net_id(ents_.tongue_target(t.row)) != kNone);
@@ -439,14 +442,13 @@ bool Game::think_at_rest(u32 slot) {
         }
     }
     // What a monster's class does before and behind its tick is done of one that stands too: the light it
-    // stands in, a creeper's fuse, the sun (mob_before, mob_after) - and a sniffer's: it digs where it stands.
+    // stands in, a creeper's fuse, the sun (mob_before, mob_after) - a sniffer's: it digs where it stands -, and a strider's.
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes;
-    const bool before = (classes & (mobs::kClassMonster | mobs::kClassSniffer)) != 0;
+    const bool before = (classes & (mobs::kClassMonster | mobs::kClassSniffer | mobs::kClassStrider)) != 0;
     // (a snow golem's: its snow; an iron golem's: its anger; a camel's: a point of health now and then, and the grass; any
-    // mob's that may: what lies by it)
-    const bool after =
-        picks ||
-        (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem | mobs::kClassAbstractHorse)) != 0;
+    // mob's that may: what lies by it; a strider's: lava bears it)
+    const bool after = picks || (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
+                                            mobs::kClassAbstractHorse | mobs::kClassStrider)) != 0;
     u32 at = row;
     if (UNLIKELY(before) && !mob_before(slot, at, m)) return false;
     ambient_sound(at, m);
@@ -508,6 +510,7 @@ void Game::play_ambient_sound(u32 row, const ai::Mind& m) {
         sound = gen::sound::kEntityZombifiedPiglinAngry;
     // PolarBear.getAmbientSound: "isBaby() ? SoundEvents.POLAR_BEAR_AMBIENT_BABY : SoundEvents.POLAR_BEAR_AMBIENT"
     if (UNLIKELY(type.classes & mobs::kClassPolarBear) && age_of(row) < 0) sound = gen::sound::kEntityPolarBearAmbientBaby;
+    if (UNLIKELY(type.classes & mobs::kClassStrider) && strider_quiet(row, m)) return;
     if (sound != mobs::kNoSound) make_sound(row, sound);
 }
 
@@ -694,6 +697,9 @@ float Game::walk_target_value(u32 kind, BlockPos pos) const {
     if (kind == mobs::kWalkValueHoglin)
         return world::block_of(world_.block(pos.x, pos.y - 1, pos.z)) == world::block_of(gen::block::kCrimsonNylium) ? 10.0f
                                                                                                                      : 0.0f;
+    // Strider.getWalkTargetValue: "level.getBlockState(pos).getFluidState().is(FluidTags.LAVA) ? 10.0f : ..." - and else, by
+    // whether it is in lava itself, less than anything (Goals::walk_value) or nought.
+    if (kind == mobs::kWalkValueStrider) return world::holds_lava(world_.block(pos.x, pos.y, pos.z)) ? 10.0f : 0.0f;
     // (MushroomCow.getWalkTargetValue: mycelium, where another animal has grass.)
     const world::BlockState good = kind == mobs::kWalkValueMooshroom ? gen::block::kMycelium : gen::block::kGrassBlock;
     if (world::block_of(world_.block(pos.x, pos.y - 1, pos.z)) == world::block_of(good)) return 10.0f;

@@ -243,6 +243,8 @@ Walker walker_of(const Self& self, const Nav& nav) {
     // "new Frog.FrogNodeEvaluator(true)" (whose malus is a search's own: create_path).
     w.amphibious = amphibious(nav);
     w.shallow = w.frog = nav.kind == mobs::kNavFrog;
+    // WalkNodeEvaluator.getStart asks the mob itself (canStandOnFluid): only a strider says yes, and only it has this navigation.
+    w.stands_on_lava = nav.kind == mobs::kNavStrider;
     if (UNLIKELY(self.has_home) && nav.kind == mobs::kNavCreaking) bind_to_home(w, self.home);  // "new HomeNodeEvaluator(this)"
     return w;
 }
@@ -315,7 +317,7 @@ bool nav_move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, d
     const proto::BlockPos at{floor_i(x), floor_i(y), floor_i(z)};
     // (Of a navigation on the ground alone: the others remember more of what they were asked. And an operator who watches is told
     // of every search.)
-    const bool plain = nav.kind == mobs::kNavGround && !env.capture;
+    const bool plain = (nav.kind == mobs::kNavGround || nav.kind == mobs::kNavStrider) && !env.capture;
     const auto stands = [&] { return nav.path && nav.path->count == 1 && nav.path->next >= 1; };
     const PathAsk ask{max_path_length(nav, self), reach, nav.max_visited, nav.visited_multiplier};
     if (plain && last.changes != 0 && stands() && last.at == at && last.ask == ask && can_update_path(nav, self)) {
@@ -439,6 +441,8 @@ bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos)
 }
 bool nav_stable_destination(const Nav& nav, const world::Dimension& blocks, proto::BlockPos pos) {
     if (UNLIKELY(amphibious(nav))) return !world::is_air(blocks.block(pos.x, pos.y - 1, pos.z));
+    // Strider.StriderPathNavigation: "level.getBlockState(pos).is(Blocks.LAVA) || super.isStableDestination(pos)"
+    if (UNLIKELY(nav.kind == mobs::kNavStrider) && world::holds_lava(blocks.block(pos.x, pos.y, pos.z))) return true;
     return nav_stable_destination(blocks, pos);
 }
 

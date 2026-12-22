@@ -1195,8 +1195,9 @@ void Game::close_menu(u32 pi, bool tell_client) {
     p.menu.close(menu_ctx(pi));
     p.open_data[0] = p.open_data[1] = kNone;
     p.open_ender = false;
-    p.open_entity = 0;
+    const entity::Handle hold = std::exchange(p.open_entity, entity::Handle{0});
     apply_effects(pi);
+    if (UNLIKELY(hold != 0)) hold_closed(hold, pi);
     if (kind == Menu::Kind::kChest && p.open_counted) {  // ChestMenu.removed: container.stopOpen, each half for itself
         for (const u32 c : chests)
             if (c != kNone && chests_[c].alive) chest_closed(c, pi);

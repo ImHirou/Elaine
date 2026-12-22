@@ -6,15 +6,15 @@
 //
 //   lead_to, let_go      Leashable.setLeashedTo; dropLeash and removeLeash. Beside them only a tag that is read
 //                        (save/entity_tags.cpp), a mob that becomes another and one that is gone write Store::leads
-//   tick_leash           Leashable.tickLeash, of who has a lead: from Entity.baseTick, behind all else of it
-//   tick_still_leads     ...of who has one and no tick of its own here (a bee, a squid, a horse): it is not pulled
+//   tick_leash           Leashable.tickLeash, of who has a lead: from Entity.baseTick, behind all else of it (tick_living,
+//   tick_boat) tick_still_leads     ...of who has one and no tick of its own here (a bee, a squid, a horse): it is not pulled
 //   leash_interact       a hand on an entity; knot_interact: on a knot; bind_led: on a fence
 //   shear_leads          Entity.shearOffAllLeashConnections; drop_all_leads: dropAllLeashConnections
 //   make_knot, knot_at, tick_knots, hurt_knot, take_knot    the knot
 //   holder_*             a player who holds leads leaves the level: vanilla's lead has hold of the object
 //
 // What is NOT here:
-//   * a boat on a lead (AbstractBoat is a Leashable: its tick would call tick_leash) and a llama's caravan;
+//   * a llama's caravan;
 //   * HappyGhast.notifyLeashHolder and its onElasticLeashPull: it has no mind here; what four leads hold (a camel, a sniffer: by
 //     one that can hold four) is pulled as it is there;
 //   * mob_griefing, whose rule is as it is made;
@@ -58,13 +58,13 @@ BlockPos block_at(double x, double y, double z) { return {floor_int(x), floor_in
 
 // ---------------------------------------------------------------------------- may it be led?
 
-// Leashable.canBeLeashed, by its class. (A boat could be: not here.)
+// Leashable.canBeLeashed, by its class.
 bool Game::can_be_leashed(u32 row) const {
     if (row < players_.size()) return false;
     const u32 type = ents_.type[row];
     const leashes::Row& r = leashes::kRows[type];
-    if (!(r.flags & leashes::kMob)) return false;
-    const auto mob_sits_on = [&](u32 on) {  // isMobControlled: "getFirstPassenger() instanceof Mob"
+    if (!(r.flags & leashes::kLeashable)) return false;  // (a mob, a boat: a raft and a chest boat too)
+    const auto mob_sits_on = [&](u32 on) {               // isMobControlled: "getFirstPassenger() instanceof Mob"
         const u32 who = ents_.mounted(on) ? first_passenger(on) : kNone;
         return who != kNone && entity_type::kInfo[ents_.type[who]].mob;
     };
@@ -365,7 +365,7 @@ void Game::tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, ph
 void Game::tick_still_leads() {
     still_leads_.clear();
     ents_.leads.each([&](u32 slot, const entity::Lead&) {
-        if (movers_[slot].kind != gp::kMoverLiving) still_leads_.push_back(slot);
+        if (movers_[slot].kind != gp::kMoverLiving && movers_[slot].kind != gp::kMoverBoat) still_leads_.push_back(slot);
     });
     for (const u32 slot : still_leads_) {
         const u32 row = ents_.by_slot(slot);
