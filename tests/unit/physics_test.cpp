@@ -1737,6 +1737,22 @@ TEST(Collide, AShapeThatIsItsBlockEntitysIsAskedFor) {
     collide(dim, entity_box(12.25, -58.25, 8.5, 0.25f, 0.25f), fall, 0.0f, false, out, scratch);
     EXPECT_EQ(out[1], -1.0);  // ...and where it was, nothing
     EXPECT_GT(shapes.asked, 0);
+    // ...and so does a line: onto the lid, whether it is looked at or something flies (an arrow over it would fall through to the
+    // box), stopped at once where it begins under it; and the block on its way stops what flies, and is not looked at.
+    const double over[3] = {8.5, -57.5, 8.5}, under[3] = {8.5, -58.75, 8.5}, ground[3] = {8.5, -61.5, 8.5};
+    for (const ClipBlock how : {ClipBlock::kOutline, ClipBlock::kCollider, ClipBlock::kVisual}) {
+        const ClipHit onto = clip(dim, over, ground, how, ClipFluid::kNone);
+        EXPECT_TRUE(onto.hit && !onto.inside && onto.y == -60);
+        EXPECT_EQ(onto.at[1], -58.5);
+        const ClipHit within = clip(dim, under, ground, how, ClipFluid::kNone);
+        EXPECT_TRUE(within.hit && within.inside);
+        EXPECT_NEAR(within.at[1], -58.75, 0.01);
+        const double west[3] = {11.5, -59.5, 8.5}, east[3] = {12.9, -59.5, 8.5};
+        const ClipHit moved = clip(dim, west, east, how, ClipFluid::kNone);
+        EXPECT_EQ(moved.hit, how != ClipBlock::kOutline);
+        if (moved.hit) EXPECT_EQ(moved.at[0], 12.5);
+    }
+    EXPECT_TRUE(clip_hits(dim, over, under));
     // A query whose range has the block on an edge - one cell north and one cell up of the box - still asks
     // for the moving piston, and for nothing else there.
     shapes.asked = 0;

@@ -30,6 +30,7 @@
 // moving, a shulker box with its lid up - are asked of the dimension (Dimension::moving_shape), box by box.
 #pragma once
 
+#include <array>
 #include <limits>
 
 #include <span>
@@ -187,6 +188,10 @@ bool block_meets(const Dimension& w, BlockState s, i32 x, i32 y, i32 z, const Aa
 // FlowingFluid.getShape - the fluid is as high as it stands in that cell.
 enum class ClipFluid : u8 { kNone, kSourceOnly, kAny, kWater };  // ClipContext.Fluid
 enum class ClipBlock : u8 { kOutline, kCollider, kVisual };      // ClipContext.Block: the shape a block has for the look
+// BlockState.getCollisionShape(level, pos), as boxes in block coordinates: moved by where it stands (collision_boxes_at) - or,
+// of what a piston is moving and a shulker box whose lid is not down, what its block entity says just now, in `own`.
+using NowBoxes = std::array<Box, Dimension::kMovingBoxes>;
+std::span<const Box> collision_boxes_now(const Dimension& w, BlockState s, i32 x, i32 y, i32 z, NowBoxes& own);
 struct ClipHit {
     bool hit = false;     // HitResult.Type.BLOCK, not MISS
     bool inside = false;  // the look began in the shape
