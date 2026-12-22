@@ -4,12 +4,16 @@
 #include <algorithm>
 #include <cmath>
 
+#include "proto/entity_codec.hpp"
+
 namespace entity {
 
+// (The most ticks there are, 2147483647, are 2147483648.0f - and a stack's potion_duration_scale may be any: Mth.floor's cast
+// saturates.)
 Effect Effect::scaled(float scale) const {
     Effect out = *this;
     if (!infinite() && duration != 0)
-        out.duration = std::max(static_cast<i32>(std::floor(static_cast<float>(duration) * scale)), 1);
+        out.duration = std::max(proto::floor_int(static_cast<double>(static_cast<float>(duration) * scale)), 1);
     return out;
 }
 

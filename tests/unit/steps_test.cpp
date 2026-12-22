@@ -294,10 +294,21 @@ struct Goer : Walk {
     };
     std::vector<Heard> heard;
     u32 ticks = 0;
+    std::vector<world::Aabb> walls;  // the boxes of who stands about and is a wall himself (World::walls_in)
 
     Goer() {
         kind.player = kind.steps = true;
         kind.jump_threshold = 0.4;
+    }
+    phys::World around() {
+        phys::World w{dim, scratch};
+        if (walls.empty()) return w;
+        w.level = this;
+        w.walls_in = [](void* of, const world::Aabb& area, u32, std::vector<world::Aabb>& out) {
+            for (const world::Aabb& wall : static_cast<const Goer*>(of)->walls)
+                if (world::intersects(world::inflated(area, 1.0e-7, 1.0e-7, 1.0e-7), wall)) out.push_back(wall);
+        };
+        return w;
     }
     void take(bool by_itself) {
         if (b.heard) heard.push_back({ticks, by_itself, b.heard, b.step_on, own.heard_at[0], own.heard_at[1]});
@@ -315,7 +326,7 @@ struct Goer : Walk {
     }
     void tick() {
         const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
-        phys::World world{dim, scratch};
+        phys::World world = around();
         b.climbs = climbs;
         phys::player_tick(world, kind, m, b, own, &leg, legs, known, yaw, pitch);
         legs = 0;
@@ -918,8 +929,8 @@ TEST(PlayerThrow, SlimeDoesNotHoldWhoIsPushedOffIt) {
 }
 
 // Its client stands where there is no block: on one of its own, and here it falls, faster every tick, as on a vanilla server - or
-// on somebody (a shulker), which no travel sees and the game says: then that holds it here too, so that a blow finds it on the
-// ground, and lifts it. Entity.verticalCollisionBelow, which its connection asks before its next packet, says which.
+// on who is a wall himself (a shulker): on that its travel ends, so that a blow finds it on the ground, and lifts it.
+// Entity.verticalCollisionBelow, which its connection asks before its next packet, says which.
 TEST(PlayerThrow, WhomItsClientStandsOnHoldsIt) {
     Goer w;
     w.put(2.5, -55.0, 5.5);
@@ -931,13 +942,13 @@ TEST(PlayerThrow, WhomItsClientStandsOnHoldsIt) {
         EXPECT_NEAR(w.m.vel[1], falls, 1e-6);
         EXPECT_FALSE(w.own.on_ground || w.b.vertical_collision_below) << falls;
     }
-    w.own.held = true;
+    w.walls.push_back({{2.0, -56.0, 5.0}, {3.0, -55.0, 6.0}});
     for (u32 i = 0; i < 4; ++i) {
         w.tick();
         EXPECT_TRUE(w.own.on_ground && w.b.vertical_collision_below) << i;
         EXPECT_EQ(w.m.vel[1], kFalls) << i;
     }
-    w.own.held = false;
+    w.walls.clear();
     // Where it says it does not, it falls.
     w.go(0, -0.1, 0, 2, false);
     EXPECT_FALSE(w.own.on_ground);
@@ -1083,6 +1094,11 @@ TEST(PlayerThrow, WhoSneaksIsPushedOverNoEdge) {
     EXPECT_NEAR(w.own.at[0], 3.25, 1e-9);
     EXPECT_NEAR(w.own.at[2], 6.25, 1e-9);
     block(3, -58, 5, "minecraft:air");
+    // Who is a wall himself is something to stand on (Level.noCollision asks for both).
+    w.walls.push_back({{3.0, -58.0, 5.0}, {4.0, -57.0, 6.0}});
+    pushed(0.9, 0);
+    EXPECT_NEAR(w.own.at[0], 3.4, 1e-9);
+    w.walls.clear();
     // isAboveGround: in the air too, as long as what it has fallen and what is left to the ground are a step together (0.6).
     for (const double fallen : {0.2, 0.4}) {
         w.put(2.5, -56.7, 5.5);

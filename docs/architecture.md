@@ -1475,7 +1475,7 @@ differs:
 - ores blown up by a player's TNT give no experience (who lit a TNT is not kept: see below).
   What a furnace has cooked it pays ("Experience");
 - an explosion hurts what lives ("Health and damage") as nothing's: who lit a TNT is not kept, so
-  it is never a `player_explosion`; an armor stand breaks with its sound but without its particles.
+  it is never a `player_explosion`.
 
 ## Block updates (src/server/blocks/block_updates.cpp, block_shapes.cpp, falling.cpp, src/world/ticks.*, dimension.*)
 
@@ -2512,11 +2512,12 @@ saying. Vanilla's is everything those entities add to its tick: the entity's own
 is the physics, but also its checks for fluids, fire and portals and, for an item, a look for
 neighbours to merge with - the tracker's `sendChanges`, and the bookkeeping of entity sections.
 And a good part of it, going by where thread dumps found the server (two of four taken during
-the TNT row), is one thing that this server does not do at all yet: every `move` of every
+the TNT row), is one thing: every `move` of every
 entity asks for the entities it could collide with (boats, shulkers), which walks every entity
 of the sections around - 114 of them a section in this layout. Where entities are fewer to
-the block, vanilla is that much faster; here there is nothing to ask until such entities
-exist, and then the ones to ask about are those few, in a grid of their own.
+the block, vanilla is that much faster; here nobody is asked until such entities
+exist, and then the ones to ask about are those few, in a grid of their own
+(`Game::wall_grid_`, docs/conventions/physics.md: "Who is a wall").
 
 Ours is the physics alone. For the whole tick, `tests/integration/run.py -k ten_thousand
 --slow` does on a running server what the probe does on vanilla - the same layout: 150 bots
@@ -2573,7 +2574,7 @@ latter, and one cache miss an item was two thirds of the pass.
 - With several neighbours at once, `pushEntities` adds their pushes in the order of our grid's
   cells, vanilla in the order of its entity sections: the sum may differ in its last bit.
 - A living entity that bounces is sent as one step of its path, not two.
-- Entities that collide with each other (boats, shulkers), the world border, climbing. (What a
+- The world border, climbing. (What a
   piston moves and a shulker box's lid are shapes that are asked for - `Dimension::moving_shape` - and
   what they push is pushed by `Game::move_entity`: "Redstone", docs/conventions/redstone.md.)
   Pointed dripstone, whose shape is offset by where it stands, has none.
@@ -2720,8 +2721,8 @@ the formulas of those. The velocity is the entity table's, as anybody's is, and 
   again is none, and costs nothing;
 - who stands or walks on the flat has a tick of gravity for all its velocity, which ends on the block
   under it: that travel is a handful of compares, and asks nothing of the world. Where its client says
-  it stands and there is no block, it falls - unless a shulker is under its feet: no travel here sees
-  an entity, so the game asks for one (`Game::stands_on_somebody`);
+  it stands and there is no block, it falls - as far as a shulker or a boat, if one is there
+  (`World::walls_in`);
 - who sneaks is thrown over no edge (`Player.maybeBackOffFromEdge`: a part of `phys::move`), and who
   glides goes on through a vine, and no further than a ladder, the ground, or the end of its wings;
 - no axis of it goes faster than 63 blocks a tick, and what is no number is nought

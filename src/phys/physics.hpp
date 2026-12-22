@@ -45,8 +45,9 @@
 //   * the sounds of movement: that a step or a stroke in water is due, and on what block, is said here
 //     (Body::heard), and its keeper plays it (Game::play_step). The vibrations of the same are not told to
 //     anybody, nor are the honey block's slide sound and particles;
-//   * entity colliders (boats, shulkers), the world border, pistons, climbing a ladder or a vine, of a mob
-//     (LivingEntity.onClimbable by the block it is in: a player's is here, and a spider's own, by what it ran into);
+//   * who is a wall itself (Entity.canBeCollidedWith: a shulker, a boat): the game says where one is (World::walls_in);
+//   * the world border, pistons, climbing a ladder or a vine, of a mob (LivingEntity.onClimbable by the block it is in: a
+//     player's is here, and a spider's own, by what it ran into);
 //   * a mind: living_tick() is LivingEntity.travel with no input, living_move() with the input it is
 //     handed. Types that move in a way of their own (gen_physics.OWN_MOVEMENT: what flies, swims,
 //     climbs or flops) are not moved.
@@ -317,6 +318,7 @@ struct Body {
 
 struct Scratch {  // reused between calls: no allocation once it has grown
     world::CollideScratch collide;
+    std::vector<world::Aabb> walls;  // what World::walls_in found
     std::vector<u64> along, told;  // block positions: seen on one leg of a movement, told this tick that an entity is in them
 };
 struct World {
@@ -343,6 +345,14 @@ struct World {
     bool (*rains_at)(void* level, i32 x, i32 y, i32 z) = nullptr;
     u32 (*random_int)(void* level, u32 bound) = nullptr;
     void* level = nullptr;
+    // EntityGetter.getEntityCollisions(who moves, area): the box of everybody who is a wall to it (Entity.canBeCollidedWith: a
+    // shulker that lives, a boat) and in `area`, put behind what `out` holds. Null where there is nobody of the sort in all
+    // the dimension: then a move asks no more than that. `mover` (the game's word for who moves) is no wall to itself.
+    void (*walls_in)(void* level, const world::Aabb& area, u32 mover, std::vector<world::Aabb>& out) = nullptr;
+    u32 mover = ~0u;
+    // ...and whether anything this tick asked found one. What stands on such a wall, or beside it, is not at rest by a tick
+    // that left it as it was: nobody would wake it when the wall goes.
+    bool walled = false;
 };
 
 // Entity.move(MoverType.SELF, delta).
@@ -376,7 +386,6 @@ enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the
 struct OwnWay {
     bool on_ground = false;  // Entity.onGround(), as its last travel, or its client's word since, left it
     bool stands = false;     // there is a block right under its feet where its client last put it: its travel ends on that
-    bool held = false;       // (the game's to set) none is, but somebody to stand on, whom no travel sees (canBeCollidedWith)
     // Where its last travel ended, before it was put back: there it pushes what it touches (LivingEntity.pushEntities).
     double at[3] = {0, 0, 0};
     // Where it was as it took the step that is Body::heard: in the middle of its packet's move, or at the end of its
@@ -594,7 +603,8 @@ struct ItemRest {
 };
 // Is this item at rest? `tick_count`: of the tick it had last. Takes its next four ticks on a
 // copy and compares each with item_rest_tick(): true if they are the same to the bit and leave
-// position and Body as they are - then so are all ticks after them.
+// position and Body as they are - then so are all ticks after them. (Not of one that a wall that lives has to do with:
+// World::walled.)
 bool item_rests(World& w, const Motion& m, const Body& b, u32 tick_count, i32 id, ItemRest& rest);
 // item_tick() for an item at rest, on its velocity alone (nothing else of it changes, and no
 // block is read). `phase`: (tickCount + id) & 3 of this tick. True: Entity.needsSync.
