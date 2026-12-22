@@ -411,6 +411,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     def put(dx: int, dy: int, dz: int, what: str) -> None:
         lock.console(f"setblock {block(dx, dy, dz)} minecraft:{what}")
 
+    # (A pearl of "throw" took it a drawn way along, and how far off a bottle breaks is what is compared here.)
+    step("B stands where it stood", lambda: b.move(dx=home[0] - b.pos[0], dy=home[1] - b.pos[1], dz=home[2] - b.pos[2]))
     step("nothing is about; B is a survivor in a world that hurts", lambda: (
         clear(), lock.console("time set 18000"), lock.console("difficulty normal"),     # (by day a zombie burns, by a draw)
         lock.console("gamerule minecraft:natural_health_regeneration false"), lock.console(f"gamemode survival {name_b}")), ticks=10, run=24)
@@ -748,7 +750,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             where = "" if drawn else f" at {told_at(e.pos)} turned {e.yaw:g} {e.pitch:g} moving {e.velocity!r}"
             if e.power is not None:     # (a fireball's: ClientboundProjectilePowerPacket, bundled with its velocity)
                 where += f" power {e.power!r}"
-            last.append(("told", f"{names[eid]}{where} data {_data(e.data)}"))
+            # (How wide a cloud is by now goes by when the bottle broke that left it, and that is drawn as its flight is.)
+            data = {k: v for k, v in e.data.items() if not (drawn and kind == "cloud" and k == mc.CLOUD_DATA["kRadius"])}
+            last.append(("told", f"{names[eid]}{where} data {_data(data)}"))
         if drawn:
             # Of two things in the air, which lands first is drawn: their entity events in one order.
             events = sorted(row for row in happened if row[0] == "entity_event")
