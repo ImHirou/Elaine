@@ -108,8 +108,7 @@ MILESTONES = [
      r"CreakingHeartBlock|SculkSensorBlock|CalibratedSculkSensorBlock|SculkShriekerBlock|VaultBlock|TrialSpawnerBlock|SpawnerBlock|"
      r"PotentSulfurBlock)$"),
     ("Redstone", "Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are "
-     "not there: what rides (a detector rail feels nothing), and the items a dispenser has a use for and does "
-     "not use yet (docs/status.md, \"Redstone\").",
+     "not there: what rides on rails (a detector rail feels nothing).",
      r"^(RedstoneWireBlock|RedstoneTorchBlock|RedstoneWallTorchBlock|RepeaterBlock|ComparatorBlock|LeverBlock|ButtonBlock|"
      r"PressurePlateBlock|WeightedPressurePlateBlock|ObserverBlock|PistonBaseBlock|PistonHeadBlock|MovingPistonBlock|NoteBlock|"
      r"TargetBlock|RedstoneLampBlock|TripWireHookBlock|TripWireBlock|DaylightDetectorBlock|RailBlock|PoweredRailBlock|"
@@ -137,8 +136,7 @@ SYSTEMS = [
     ("x", "The sound of a block being placed, for the others (`sound`)"),
     ("x", "Fluids: water and lava that flow, fluid ticks, waterlogged blocks that ask for them"),
     ("x", "Redstone signals (`SignalGetter`), dust in vanilla's order, block events, pistons"),
-    ("x", "The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`), lightning"),
-    (" ", "Ice that melts beside a light, farmland that rain wets"),
+    ("x", "The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`), lightning, ice that melts"),
     ("x", "Experience orbs: ores that are mined, a furnace's stored experience"),
     (" ", "The experience of ores blown up by a player's TNT (who lit it is not kept)"),
     ("x", "Item physics: dropped and spilled items fall and are pushed by explosions"),
@@ -150,7 +148,7 @@ SYSTEMS = [
     ("x", "Comparator output of containers (`getAnalogOutputSignal`)"),
     ("x", "Persistence of block entities with their chunk"),
     ("x", "Game events and what listens to them (`GameEvent`, vibrations)"),
-    (" ", "What a dispenser does with every item that has a use of its own"),
+    ("x", "What a dispenser does with every item that has a use of its own (but a minecart)"),
 ]
 
 
@@ -248,7 +246,7 @@ def roadmap_table(road: dict) -> str:
         return f"{done}/{of}" + (f", {part} in part" if part else "")
     cols = [["✅ Done", *road["done"]],
             ["🚧 In progress", *(f"{title} ({far(d, p, n)})" for title, _, d, p, n in road["progress"])],
-            ["🔜 Next", *(title for title, _ in road["next"])],
+            *([["🔜 Next", *(title for title, _ in road["next"])]] if road["next"] else []),
             ["⬜ Later", *(title for title, _ in road["later"])]]
     width = [max(map(len, col)) for col in cols]
     rows = [[col[i] if i < len(col) else "" for col in cols] for i in range(max(map(len, cols)))]
@@ -289,6 +287,8 @@ def roadmap_html(road: dict) -> str:
                                    [(title, "") for title in road["done"]]),
                                   ("c3", "Next", "Decided, and up after what is being done.", road["next"]),
                                   ("c3", "Later", "", road["later"])):
+        if not rows:
+            continue
         put(3, f'<div class="card {cls}">')
         put(4, f"<h3>{head} <small>{len(rows)}</small></h3>")
         if note:
@@ -366,8 +366,8 @@ A box is ticked when every block of the class can be placed; `(n of m)` says how
 
 Some blocks that are ticked still do less than in vanilla, because a system around them is
 missing; those gaps are listed under "Systems" below, in docs/status.md and in docs/architecture.md,
-never silently: ice does not melt beside a light, rain does not wet farmland, a fence takes no lead, a
-rail carries no minecart.
+never silently: a fence takes no lead, a rail carries no minecart, what a player's TNT blows up gives
+no experience.
 
 ## Systems
 
