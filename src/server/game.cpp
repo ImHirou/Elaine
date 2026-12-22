@@ -1363,6 +1363,7 @@ void Game::respawn(u32 pi) {
     forget_exit(pi);
     p.sleep_counter = 0;
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
+    p.spin = {};
     p.cooldowns.clear();
     ents_.set_living_flags(pi, 0);
     ents_.set_air(pi, ents_.max_air(pi));

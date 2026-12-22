@@ -17,10 +17,9 @@
 //
 // (the two have one layout: gen.py holds #speleothems to them). What falls onto a stalagmite's tip is hurt the
 // more for it (PointedDripstoneBlock.fallOn: gen_physics, kFallStalagmite); what a cauldron does with a drop is
-// server/blocks/cauldrons.cpp.
+// server/blocks/cauldrons.cpp. A trident that comes fast breaks one: Game::shot_hits_block (onProjectileHit).
 //
 // What is NOT here:
-//   * a trident that breaks one (onProjectileHit): nothing throws a trident;
 //   * the drops a client sees fall (animateTick: its own).
 #include "server/game.hpp"
 #include "world/fluid.hpp"

@@ -92,4 +92,13 @@ void Game::reset_weather_cycle() {
     weather_.thundering = false;
 }
 
+// Entity.isInWaterOrRain: in water as of its last tick, or in the rain (isInRain) - where its feet are, or the top of its box.
+bool Game::in_water_or_rain(u32 row) const {
+    if (movers_[ents_.slot[row]].body.in_water) return true;
+    if (LIKELY(!raining())) return false;
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    const BlockPos feet{floor_int(x), floor_int(y), floor_int(z)};
+    return raining_at(feet) || raining_at({feet.x, floor_int(y + static_cast<double>(size_of(row).height)), feet.z});
+}
+
 }  // namespace server

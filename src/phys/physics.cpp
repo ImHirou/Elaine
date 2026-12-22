@@ -1444,10 +1444,25 @@ void crossbow_way_to(const double to[3], float x_rot, float y_rot, float angle, 
     rotate_axis(way, angle * 0.017453292f, up);
 }
 
+void riptide(float x_rot, float y_rot, float strength, double push[3]) {
+    float xd = -mth_sin(static_cast<double>(y_rot * 0.017453292f)) * mth_cos(static_cast<double>(x_rot * 0.017453292f));
+    float yd = -mth_sin(static_cast<double>(x_rot * 0.017453292f));
+    float zd = mth_cos(static_cast<double>(y_rot * 0.017453292f)) * mth_cos(static_cast<double>(x_rot * 0.017453292f));
+    const float dist = std::sqrt(xd * xd + yd * yd + zd * zd);  // Mth.sqrt
+    xd = xd * (strength / dist);
+    yd = yd * (strength / dist);
+    zd = zd * (strength / dist);
+    push[0] = static_cast<double>(xd), push[1] = static_cast<double>(yd), push[2] = static_cast<double>(zd);
+}
+
 float deflect_reverse(Motion& m, float rot[2], double power, float drawn) {
+    const double every[3] = {power, power, power};
+    return deflect_reverse(m, rot, every, drawn);
+}
+
+float deflect_reverse(Motion& m, float rot[2], const double power[3], float drawn) {
     const float rotation = 170.0f + drawn * 20.0f;
-    const double scale = -power * 0.5;
-    m.vel[0] = m.vel[0] * scale, m.vel[1] = m.vel[1] * scale, m.vel[2] = m.vel[2] * scale;
+    for (u32 a = 0; a < 3; ++a) m.vel[a] = m.vel[a] * (-power[a] * 0.5);
     if (std::isfinite(rot[0] + rotation)) rot[0] = rot[0] + rotation;
     return rotation;
 }
@@ -1561,13 +1576,16 @@ void hurting_move(World& w, const Kind& k, Motion& m, Body& b, const double from
 }
 
 ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flight& f, float (*random_float)(void*), void* rng) {
-    look_around(w, kArrow, m);
     const double movement[3] = {m.vel[0], m.vel[1], m.vel[2]};
+    const bool physics = LIKELY(!b.no_physics);  // "boolean physicsEnabled = !isNoPhysics()"
+    // (One without looks at no block on its way: its base tick alone reads any, where that ends.)
+    look_around(w, kArrow,
+                physics ? m : Motion{{m.pos[0] + movement[0], m.pos[1] + movement[1], m.pos[2] + movement[2]}, {0, 0, 0}});
     // "if (!blockState.isAir() && physicsEnabled)": inside the collision shape of the block it is in
     // (VoxelShape.toAabbs, each AABB.contains: its lower faces count, its upper do not), it is in the ground.
     const i32 bx = floor_i(m.pos[0]), by = floor_i(m.pos[1]), bz = floor_i(m.pos[2]);
     const BlockState in = block_at(w, {bx, by, bz});
-    if (UNLIKELY(!world::is_air(in))) {
+    if (UNLIKELY(!world::is_air(in)) && physics) {
         bool dynamic = false;
         const double origin[3] = {static_cast<double>(bx), static_cast<double>(by), static_cast<double>(bz)};
         for (const world::Box& box : world::collision_boxes(in, dynamic)) {
@@ -1582,8 +1600,10 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
         }
     }
     if (a.shake > 0) --a.shake;
-    if (b.in_water) b.fire_ticks = std::min(0, b.fire_ticks);  // "if (isInWaterOrRain()) clearFire()"
-    if (a.in_ground) {
+    // "if (isInWaterOrRain()) clearFire()" - of the rain, where the blocks' effects do not say so already (apply_effects).
+    if (b.in_water || (UNLIKELY(!physics) && b.fire_ticks > 0 && w.rains_at != nullptr && in_rain(w, kArrow, m)))
+        b.fire_ticks = std::min(0, b.fire_ticks);
+    if (a.in_ground && physics) {
         ArrowTick tick = ArrowTick::kInGround;
         // "if (lastState != blockState && shouldFall()) startFalling(); else tickDespawn();" - the block it is
         // in against the one it hit, which it stands a twentieth of a block out of: nearly always another.
@@ -1598,7 +1618,7 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
             m.vel[1] = m.vel[1] * static_cast<double>(y * 0.2f);
             m.vel[2] = m.vel[2] * static_cast<double>(z * 0.2f);
             a.life = 0;
-        } else if (++a.life >= 1200) {  // tickDespawn
+        } else if (LIKELY(!a.stays) && ++a.life >= 1200) {  // tickDespawn
             tick = ArrowTick::kGone;
         }
         ++a.in_ground_time;
@@ -1609,12 +1629,19 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
     a.in_ground_time = 0;
     // In water: "applyInertia(getWaterInertia())" - of its velocity; this tick's way is the one it had.
     if (UNLIKELY(b.in_water)) {
-        const double inertia = static_cast<double>(0.6f);
+        const double inertia = static_cast<double>(a.water_inertia);
         m.vel[0] = m.vel[0] * inertia, m.vel[1] = m.vel[1] * inertia, m.vel[2] = m.vel[2] * inertia;
     }
-    // "setXRot(lerpRotation(getXRot(), xRot)); setYRot(lerpRotation(getYRot(), yRot))"
-    const float pitch = lerp_rotation(rot[1], pitch_of(movement)), yaw = lerp_rotation(rot[0], yaw_of(movement));
+    // "setXRot(lerpRotation(getXRot(), xRot)); setYRot(lerpRotation(getYRot(), yRot))" - without physics "Mth.atan2(-movement.x,
+    // -movement.z)"
+    const double came[3] = {-movement[0], movement[1], -movement[2]};
+    const float pitch = lerp_rotation(rot[1], pitch_of(movement)), yaw = lerp_rotation(rot[0], yaw_of(physics ? movement : came));
     set_rot(rot, yaw, pitch);
+    if (UNLIKELY(!physics)) {  // "setPos(originalPosition.add(movement)); applyEffectsFromBlocks()": none, of such a one
+        for (u32 axis = 0; axis < 3; ++axis) f.from[axis] = m.pos[axis], f.to[axis] = m.pos[axis] + movement[axis];
+        f.block = {};
+        return ArrowTick::kFlies;
+    }
     look_along(w, m, movement, f);
     return ArrowTick::kFlies;
 }
@@ -1646,9 +1673,19 @@ Fate arrow_end(World& w, Motion& m, Body& b, const Arrow& a) {
         const double inertia = static_cast<double>(0.99f);
         m.vel[0] = m.vel[0] * inertia, m.vel[1] = m.vel[1] * inertia, m.vel[2] = m.vel[2] * inertia;
     }
-    if (!a.in_ground && !b.no_gravity)  // applyGravity
+    if (!a.in_ground && !b.no_gravity && LIKELY(!b.no_physics))  // applyGravity
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + -kArrow.gravity, m.vel[2] = m.vel[2] + 0.0;
     return base_tick(w, a.in_ground ? kArrowInGround : kArrow, m, b);
+}
+
+void trident_drawn(Motion& m, const double eye[3], i32 loyalty) {
+    const double by = static_cast<double>(loyalty);
+    double way[3];  // "currentOwner.getEyePosition().subtract(position())"
+    for (u32 a = 0; a < 3; ++a) way[a] = eye[a] + -m.pos[a];
+    m.pos[1] = m.pos[1] + way[1] * 0.015 * by;
+    const double accel = 0.05 * by;
+    normalize(way);
+    for (u32 a = 0; a < 3; ++a) m.vel[a] = m.vel[a] * 0.95 + way[a] * accel;
 }
 
 Fate arrow_tick(World& w, Motion& m, Body& b, Arrow& a, float rot[2], float (*random_float)(void*), void* rng) {
@@ -1958,6 +1995,7 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     leg.z_first = std::fabs(d[0]) < std::fabs(d[2]);
     if (b.no_physics) {  // (a spectator: Entity.move sets its position, and no more)
         own = {};
+        for (u32 a = 0; a < 3; ++a) own.at[a] = m.pos[a];  // (it does not travel by itself: its way ends where it is)
         b.vertical_collision_below = false;
         m.vel[0] = m.vel[1] = m.vel[2] = 0;
         return false;
@@ -2050,7 +2088,7 @@ float travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw,
 // velocity, the ground and the way that counts stay as the travel made them.
 void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, float yaw, float pitch) {
     for (u32 a = 0; a < 3; ++a) own.at[a] = m.pos[a];
-    own.wall = 0.0f;
+    own.wall = 0.0f, own.beside = false;
     // "if (is(EntityTypes.PLAYER)) { if (movement.horizontalDistanceSqr() < 9.0E-6) { dx = 0.0; dz = 0.0; } }"
     if (m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2] < 9.0e-6) m.vel[0] = m.vel[2] = 0;
     if (std::fabs(m.vel[1]) < 0.003) m.vel[1] = 0;
@@ -2113,7 +2151,7 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
         if (k.flies) moved.vel[1] = m.vel[1] * 0.6;
     }
     for (u32 a = 0; a < 3; ++a) m.vel[a] = moved.vel[a], b.stuck[a] = t.stuck[a], own.at[a] = moved.pos[a];
-    own.on_ground = t.on_ground;
+    own.on_ground = t.on_ground, own.beside = t.horizontal_collision;
     b.vertical_collision_below = t.vertical_collision_below;
     b.move_dist = t.move_dist, b.next_step = t.next_step;
     // It came down right where it is, of which its client has not said a word yet (it was put there): that block it stands on.
@@ -2181,6 +2219,7 @@ void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, con
         if (UNLIKELY(k.flies)) b.stuck[0] = b.stuck[1] = b.stuck[2] = 0;
     } else {
         own = {};
+        for (u32 a = 0; a < 3; ++a) own.at[a] = m.pos[a];  // (it does not travel by itself: its way ends where it is)
         b.vertical_collision_below = false;
         for (u32 a = 0; a < 3; ++a) m.vel[a] = b.stuck[a] = 0;
     }

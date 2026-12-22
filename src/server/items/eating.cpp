@@ -43,8 +43,7 @@ using namespace proto;
 namespace {
 
 constexpr u8 kEventUseFinished = 9;  // EntityEvent.USE_ITEM_COMPLETE: Player.handleEntityEvent -> completeUsingItem
-// LivingEntity.DATA_LIVING_ENTITY_FLAGS
-constexpr u8 kUsingItem = 1, kOffHand = 2;
+using entity::living_flag::kOffHand, entity::living_flag::kUsingItem;
 
 }  // namespace
 
@@ -105,7 +104,8 @@ void Game::start_using(u32 pi, u32 hand, u32 ticks) {
         write_packet(scratch_, s_.compression_threshold, cb::SetEquipment{ents_.net_id(pi), {&entry, 1}});
         tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());
     }
-    ents_.set_living_flags(pi, static_cast<u8>(kUsingItem | (hand == 0 ? 0 : kOffHand)));
+    // (setLivingEntityFlag(1, true), setLivingEntityFlag(2, hand == OFF_HAND): what else there is of them, a spin, stays.)
+    ents_.set_living_flags(pi, static_cast<u8>((ents_.living_flags[pi] & ~kOffHand) | kUsingItem | (hand == 0 ? 0 : kOffHand)));
     use_vibration(pi, stack, events::kItemInteractStart);
 }
 
@@ -193,8 +193,8 @@ void Game::tick_use(u32 pi) {
                     crossbow_tick(pi, p.use.hand, p.use.remaining);
                     if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) stop_using(pi);
                 } else if (item::blocks_of(stack) || stack.info().kind == gen::item_kind::kBow ||
-                           stack.info().kind == gen::item_kind::kInstrument) {
-                    // What is held up - and a bow that is drawn (BowItem.getUseDuration) - is so for as long as
+                           stack.info().kind == gen::item_kind::kInstrument || stack.info().kind == gen::item_kind::kTrident) {
+                    // What is held up - and a bow that is drawn (BowItem.getUseDuration), a trident - is so for as long as
                     // the button is down (an hour of ticks at most).
                     if (--p.use.remaining == 0) complete_using(pi);
                 } else {

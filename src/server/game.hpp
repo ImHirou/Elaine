@@ -389,6 +389,14 @@ class Game {
             u8 hand = 0;
             i32 remaining = 0;
         } use;
+        // The trident that takes it along (server/entities/tridents.cpp): LivingEntity.autoSpinAttackTicks - how long yet -,
+        // autoSpinAttackDmg - what whoever it touches is hurt by - and autoSpinAttackItemStack, as its place in the inventory.
+        // That it spins at all is its flag (living_flag::kSpinAttack: Game::spinning).
+        struct Spin {
+            i32 ticks = 0;
+            float damage = 0;
+            u8 at = 0;
+        } spin;
         // ItemCooldowns: the items it may not use yet, and for how many more of its own counts of them (a group is its
         // item here). What is left and not a tick to end at: the count comes at the end of the player's tick, so what
         // it finishes within one is counted a first time in the same.
@@ -1019,13 +1027,15 @@ class Game {
         entity::Handle deflected_by = 0;  // lastDeflectedBy
         u32 met_part = kNone;             // whom shot_meets found last: which of a dragon's parts that is, if it is one
         phys::Arrow arrow;                // AbstractArrow: in the ground, shaking, for how long
-        double base_damage = 2.0;         // AbstractArrow.baseDamage (ARROW_BASE_DAMAGE)
-        i32 glow = kSpectralDuration;     // SpectralArrow.duration: for how many ticks what it hurt glows
-        double old_pos[3] = {0, 0, 0};    // Entity.oldPosition: where it was as its tick began (where a pearl takes its owner)
-        ItemStack weapon;                 // AbstractArrow.firedFromWeapon
-        // AbstractArrow.soundEvent: what is heard where it hits (a crossbow's has one of its own, until it is in a block);
-        // kNone: ARROW_HIT. And piercingIgnoreEntityIds, of one that pierces (its level is the entity table's: arrow_pierce):
-        // whom it has gone through - the first of them in pierced_, and how many there are.
+        bool dealt_damage = false;        // ThrownTrident.dealtDamage: it has hit somebody, or lain there, and hits nobody more
+        bool returned = false;          // ...and was heard to set out on its way back (clientSideReturnTridentTickCount: from 0)
+        double base_damage = 2.0;       // AbstractArrow.baseDamage (ARROW_BASE_DAMAGE)
+        i32 glow = kSpectralDuration;   // SpectralArrow.duration: for how many ticks what it hurt glows
+        double old_pos[3] = {0, 0, 0};  // Entity.oldPosition: where it was as its tick began (where a pearl takes its owner)
+        ItemStack weapon;               // AbstractArrow.firedFromWeapon
+        // AbstractArrow.soundEvent: what is heard where it hits (a crossbow's has one of its own, and a trident, until it is in a
+        // block); kNone: ARROW_HIT. And piercingIgnoreEntityIds, of one that pierces (its level is the entity table's:
+        // arrow_pierce): whom it has gone through - the first of them in pierced_, and how many there are.
         u32 sound = kNone;
         u32 pierced = kNone;
         u8 pierced_count = 0;
@@ -1050,7 +1060,9 @@ class Game {
     };
     static u8 shot_kind(u32 type);
     static ItemStack default_shot_item(u8 kind);
-    static bool arrow_kind(u8 kind) { return kind == kShotArrow || kind == kShotSpectral; }
+    static bool arrow_kind(u8 kind) {
+        return kind == kShotArrow || kind == kShotSpectral || kind == kShotTrident;
+    }  // AbstractArrow: what stays where it hits, and is picked up again
     static bool potion_kind(u8 kind) {
         return kind == kShotSplashPotion || kind == kShotLingeringPotion;
     }  // AbstractThrownPotion
@@ -1083,7 +1095,9 @@ class Game {
     bool shot_deflected(u32 slot, u32 target);
     bool shot_may_break(u32 slot);
     void deflect_shot(u32 slot, double power);
-    float deflect_turn_ = 0.0f;  // ...and by how much the last one was turned
+    void deflect_shot(u32 slot, const double (&power)[3]);  // ...an axis its own
+    void shot_knocks(u32 slot, u32 victim, u32 owner);      // AbstractArrow.doKnockback
+    float deflect_turn_ = 0.0f;                             // ...and by how much the last one was turned
     void shot_hit_block(u32 slot, const world::ClipHit& hit);
     bool shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // true: it was deflected
     void shot_fired(u32 slot);
@@ -1134,6 +1148,15 @@ class Game {
     void release_trident(u32 pi, u32 hand, i32 held_for);
     void tick_trident(u32 slot, u32 row);
     bool trident_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // as shot_hit_entity
+    void trident_hit_block(u32 slot, const world::ClipHit& hit);                   // EnchantmentHelper.onHitBlock: channeling
+    void channeling_strikes(const ItemStack& stack, u32 direct, u32 cause, const double at[3], u32 source, bool silent);
+    // ...and whoever one takes along (riptide). weapon_item: LivingEntity.getWeaponItem, of a player.
+    bool spinning(u32 pi) const { return (ents_.living_flags[pi] & entity::living_flag::kSpinAttack) != 0; }
+    void tick_spin(u32 pi);
+    std::vector<u32> spin_rows_;  // (tick_spin's: whom its way touches)
+    const ItemStack& weapon_item(u32 pi) const;
+    const ItemStack& weapon_of(u32 row) const;  // ...of anybody, and of what flies (Entity.getWeaponItem)
+    void wear_weapon_item(u32 pi, i32 amount);
     // ---- wind charges (server/entities/wind_charges.cpp): a player's, a dispenser's, a breeze's.
     Used use_wind_charge(u32 pi, const ItemStack& held, u32 hand);
     void tick_wind_charge(u32 slot, u32 row);
@@ -2304,6 +2327,7 @@ class Game {
     float apply_item_blocking(u32 pi, const DamageSource& source, float damage);
     void hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last);
     float after_armor(u32 row, const DamageSource& source, float damage);
+    float disables_blocking(u32 row) const;
     float after_magic(u32 row, const DamageSource& source, float damage) const;
     void heal(u32 row, float amount);
     void cause_exhaustion(u32 pi, float amount);
@@ -2386,6 +2410,7 @@ class Game {
     void attack_effects(u32 pi, i32 target_id, bool crit, bool sweep, bool full, bool stab, float magic);
     void item_attack_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, bool apply,
                                  u32 slot = item::equip::kMainhand, u32 part = kNone);
+    void spin_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source);
     void post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon);
     // (`item`: what an ITEM particle is a crumb of - ItemParticleOption. `block`: the state a BLOCK particle is a chip of -
     // BlockParticleOption.)
@@ -2523,6 +2548,7 @@ class Game {
     bool raining() const { return is_raining(rain_level_); }                        // Level.isRaining
     bool thundering() const { return is_thundering(rain_level_, thunder_level_); }  // Level.isThundering
     bool raining_at(proto::BlockPos pos) const;                                     // Level.isRainingAt
+    bool in_water_or_rain(u32 row) const;                                           // Entity.isInWaterOrRain
     void find_spawn();
     proto::BlockPos world_begins() const;
     bool room_to_appear(proto::BlockPos at) const;
@@ -2741,8 +2767,9 @@ class Game {
         i32 arrow_shake = 0, arrow_life = 0, arrow_pickup = 0;
         double arrow_damage = 2.0;
         i32 arrow_duration = kSpectralDuration;
-        i8 arrow_pierce = 0;      // `PierceLevel`
-        u32 arrow_sound = kNone;  // `SoundEvent`; kNone: ARROW_HIT
+        i8 arrow_pierce = 0;         // `PierceLevel`
+        u32 arrow_sound = kNone;     // `SoundEvent`; kNone: ARROW_HIT
+        bool trident_dealt = false;  // `DealtDamage`
         // FireworkRocketEntity: Life, LifeTime, ShotAtAngle (its FireworksItem is `item`).
         i32 rocket_life = 0, rocket_lifetime = 0;
         bool rocket_at_angle = false;

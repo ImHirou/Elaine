@@ -112,6 +112,7 @@ SHULKER_DATA = _constants("entities.hpp", "shulker")      # ...of a shulker: the
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]
 EYE_DATA = _constants("entities.hpp", "eye_of_ender")     # ...of an eye that was thrown: EYE_DATA["kItemStack"]
 ARROW_DATA = {**_constants("entities.hpp", "abstract_arrow"), **_constants("entities.hpp", "arrow")}   # ...of an arrow: ARROW_DATA["kInGround"]
+TRIDENT_DATA = _constants("entities.hpp", "thrown_trident")   # ...of a trident, beside an arrow's own: TRIDENT_DATA["kIdLoyalty"], ["kIdFoil"]
 CLOUD_DATA = _constants("entities.hpp", "area_effect_cloud")  # ...of a cloud: its radius, whether it waits, its particle
 ITEM_SPAWNER_DATA = _constants("entities.hpp", "ominous_item_spawner")  # ...of what hangs over a trial spawner's players: its stack
 BLAZE_DATA = _constants("entities.hpp", "blaze")          # ...of a blaze: BLAZE_DATA["kFlags"] (1 charged)

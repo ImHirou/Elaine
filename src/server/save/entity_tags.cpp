@@ -18,6 +18,7 @@
 
 #include "base/each_once.hpp"
 #include "entity/variants.hpp"
+#include "item/ammo.hpp"
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
@@ -41,12 +42,12 @@ namespace cold = entity::cold;
 namespace equip = item::equip;
 
 // BuiltInRegistries.SOUND_EVENT.byNameCodec(): the event of a name - a server's memory of what a crossbow's arrow sounds
-// like, or a command's; ARROW_HIT for a name that is none ("orElse(getDefaultHitGroundSoundEvent())").
-u32 sound_event_id(std::string name) {
+// like, or a command's; `otherwise` for a name that is none ("orElse(getDefaultHitGroundSoundEvent())").
+u32 sound_event_id(std::string name, u32 otherwise) {
     if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
     const auto& names = proto::gen::static_registry::kSoundEventNames;
     const auto it = std::find(std::begin(names), std::end(names), name);
-    return it == std::end(names) ? u32{proto::gen::sound::kEntityArrowHit} : static_cast<u32>(it - std::begin(names));
+    return it == std::end(names) ? otherwise : static_cast<u32>(it - std::begin(names));
 }
 
 // BlockState.CODEC (26.3: "Codec.either(BLOCK.byNameCodec(), FULL_CODEC)"): the block's name alone - its default
@@ -555,13 +556,16 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.rocket_at_angle = flag(tag, "ShotAtAngle");
         }
         if (arrow_kind(kind)) {
-            // AbstractArrow.readAdditionalSaveData. ("getByteOr("PierceLevel", 0)"; "SoundEvent" by its name: ARROW_HIT, where
-            // that is none.)
+            // AbstractArrow.readAdditionalSaveData. ("getByteOr("PierceLevel", 0)"; "SoundEvent" by its name: what an arrow
+            // sounds like, or a trident, where that is none.)
             out.arrow_pierce = static_cast<i8>(byte_or(tag, "PierceLevel", 0));
-            if (const nbt::Tag sound = tag.get("SoundEvent"); sound.type == nbt::kString) {
-                const u32 id = sound_event_id(nbt::to_utf8(sound.str()));
-                if (id != proto::gen::sound::kEntityArrowHit) out.arrow_sound = id;
-            }
+            u32 heard = kind == kShotTrident ? proto::gen::sound::kItemTridentHitGround : proto::gen::sound::kEntityArrowHit;
+            if (const nbt::Tag sound = tag.get("SoundEvent"); sound.type == nbt::kString)
+                heard = sound_event_id(nbt::to_utf8(sound.str()), heard);
+            out.arrow_sound = heard == proto::gen::sound::kEntityArrowHit ? kNone : heard;
+            // ThrownTrident's: "dealtDamage = input.getBooleanOr("DealtDamage", false)" - how hard it is drawn back goes by its
+            // stack ("entityData.set(ID_LOYALTY, getLoyaltyFromItem(getPickupItemStackOrigin()))").
+            if (kind == kShotTrident) out.trident_dealt = flag(tag, "DealtDamage");
             out.arrow_life = static_cast<i16>(number(tag, "life", 0));
             out.arrow_shake = number(tag, "shake", 0) & 255;
             out.arrow_in_ground = flag(tag, "inGround");
@@ -817,6 +821,9 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
     }
     if (!t.item.empty()) ents_.item[row] = std::move(t.item);  // setPickupItemStack: an empty one is the default's
     t.item = {};
+    // (Whether it shines is not read again: ThrownTrident.readAdditionalSaveData leaves ID_FOIL as it is - of one that comes back
+    // with its chunk, or of a command's, not.)
+    if (s.kind == kShotTrident) ents_.set_trident(row, item::trident_loyalty(ents_.item[row]), ents_.trident_foil(row));
     s.weapon = std::move(t.arrow_weapon);
     s.pickup = static_cast<u8>(t.arrow_pickup);
     s.base_damage = t.arrow_damage;
@@ -829,7 +836,8 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
 }
 
 // What of a projectile no record of it has a place for, and a chunk keeps as a tag (write_shot_told): how many an arrow goes
-// through, what is heard where it hits, how long what a spectral one hurt glows; how long a rocket has flown and will.
+// through, what is heard where it hits, how long what a spectral one hurt glows, whether a trident has hit; how long a rocket
+// has flown and will.
 void Game::shot_told(u32 slot, const EntityTag& t) {
     Shot& s = shots_[slot];
     s.glow = t.arrow_duration;
@@ -839,11 +847,12 @@ void Game::shot_told(u32 slot, const EntityTag& t) {
     }
     if (!arrow_kind(s.kind)) return;
     s.sound = t.arrow_sound;
+    s.dealt_damage = t.trident_dealt;
     ents_.set_arrow_pierce(ents_.by_slot(slot), t.arrow_pierce);
 }
 bool Game::shot_tells(u32 slot) const {
     const Shot& s = shots_[slot];
-    return s.glow != kSpectralDuration || s.sound != kNone || s.kind == kShotRocket ||
+    return s.glow != kSpectralDuration || s.sound != kNone || s.kind == kShotRocket || s.kind == kShotTrident ||
            (arrow_kind(s.kind) && ents_.arrow_pierce(ents_.by_slot(slot)) != 0);
 }
 void Game::write_shot_told(u32 slot, nbt::Writer& w) const {
@@ -855,7 +864,12 @@ void Game::write_shot_told(u32 slot, nbt::Writer& w) const {
     }
     if (!arrow_kind(s.kind)) return;
     if (const i32 pierces = ents_.arrow_pierce(ents_.by_slot(slot))) w.put_byte("PierceLevel", static_cast<i8>(pierces));
-    if (s.sound != kNone) w.put_string("SoundEvent", proto::gen::static_registry::kSoundEventNames[s.sound]);
+    // (Of a trident always: it has another sound of its own until it is in a block, and an arrow's from then on.)
+    if (s.sound != kNone || s.kind == kShotTrident)
+        w.put_string(
+            "SoundEvent",
+            proto::gen::static_registry::kSoundEventNames[s.sound == kNone ? u32{proto::gen::sound::kEntityArrowHit} : s.sound]);
+    if (s.dealt_damage) w.put_byte("DealtDamage", 1);
 }
 
 // SummonCommand.createEntity with a tag: the entity `tag` describes, at this place, looking along

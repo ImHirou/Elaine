@@ -776,7 +776,7 @@ PORTED_BLOCKS = {
     # ---- the sulfur spike (server/blocks/speleothems.cpp): SpeleothemBlock - a column that points up from what holds it
     # or down, each block as thick as its place in the column says; one that hangs falls when what holds it
     # goes, and hurts what it lands on; one that hangs under its block of sulfur grows, and grows the one under
-    # it. onProjectileHit: a trident breaks it - nothing here throws one. Its shape is moved by where it stands
+    # it. onProjectileHit: a trident that comes fast breaks it. Its shape is moved by where it stands
     # (gen_physics.MOVED_SHAPE).
     "SulfurSpikeBlock": ("kSpeleothem", "kPlaceRedstone", {
         "canSurvive", "getFluidState", "getMaxHorizontalOffset", "getShape", "isCollisionShapeFullBlock", "isPathfindable",
@@ -1398,6 +1398,10 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime",
           "entity.splash_potion.throw", "entity.lingering_potion.throw", "entity.experience_bottle.throw",
           "item.bottle.fill_dragonbreath",
+          # (a trident - server/entities/tridents.cpp -: what riptide and channeling sound like is their tables', gen_combat; the
+          # tests name these two)
+          "item.trident.throw", "item.trident.hit", "item.trident.hit_ground", "item.trident.return", "item.trident.riptide_3",
+          "item.trident.thunder",
           # (a crossbow - server/items/ranged_weapons.cpp -: what quick charge has in the place of the first is its table's)
           "item.crossbow.loading_start", "item.crossbow.loading_middle", "item.crossbow.loading_end", "item.crossbow.shoot",
           "item.crossbow.hit", "entity.firework_rocket.launch",

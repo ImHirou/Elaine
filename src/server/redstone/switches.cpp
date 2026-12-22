@@ -73,8 +73,7 @@ void Game::button_check_pressed(BlockState state, const BlockInfo& info, BlockPo
         const double at[3] = {static_cast<double>(pos.x), static_cast<double>(pos.y), static_cast<double>(pos.z)};
         for (u32 a = 0; a < 3; ++a) bounds.min[a] += at[a], bounds.max[a] += at[a];
         for (const u32 slot : shot_slots_) {
-            const u8 kind = shots_[slot].kind;
-            if ((kind == kShotArrow || kind == kShotSpectral) && world::intersects(box_of(ents_.by_slot(slot)), bounds)) {
+            if (arrow_kind(shots_[slot].kind) && world::intersects(box_of(ents_.by_slot(slot)), bounds)) {
                 should = true, arrow = ents_.by_slot(slot);
                 break;
             }

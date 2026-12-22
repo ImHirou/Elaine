@@ -298,8 +298,10 @@ void Game::attack(u32 pi, u32 row, u32 part) {
     // cannotAttack: "!entity.isAttackable() || entity.skipAttackInteraction(this)" - the second is
     // spawn protection's (ArmorStand, BlockAttachedEntity), of which there is none.
     if (combat::kAttackable[type] & combat::kNotAttackable) return;
-    float base = static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackDamage));
-    const ItemStack weapon = p.menu.inv.selected_item();  // getWeaponItem
+    // "isAutoSpinAttack() ? autoSpinAttackDmg : (float) getAttributeValue(Attributes.ATTACK_DAMAGE)"
+    const bool spins = UNLIKELY(spinning(pi));
+    float base = spins ? p.spin.damage : static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackDamage));
+    const ItemStack weapon = weapon_item(pi);  // getWeaponItem
     const DamageSource source = attack_source(pi, weapon);
     const float scale = attack_strength(pi, 0.5f);
     const item::Hit who{type, entity_type::kPlayer, entity_type::kPlayer};
@@ -328,7 +330,8 @@ void Game::attack(u32 pi, u32 row, u32 part) {
             // "(double) getSpeed() * 2.5": LivingEntity.speed, which Player.aiStep sets to its movement_speed
             const double most =
                 static_cast<double>(static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kMovementSpeed))) * 2.5;
-            sweep = speed2 < most * most && item::is_sword(weapon);
+            // (isSweepAttack asks what is in the main hand: "getItemInHand(InteractionHand.MAIN_HAND).is(ItemTags.SWORDS)")
+            sweep = speed2 < most * most && item::is_sword(p.menu.inv.selected_item());
         }
         const bool was_living = living(row);
         const float old_health = was_living ? health(row) : 0.0f;
@@ -348,7 +351,10 @@ void Game::attack(u32 pi, u32 row, u32 part) {
             // (The dragon itself is among those about its part - "nearby == entity" is asked of the part.)
             if (sweep) sweep_attack(pi, whole ? target : 0, box, base, source, scale);
             attack_effects(pi, target_id, crit, sweep, full, false, magic);
-            item_attack_interaction(pi, target, was_living, source, true, equip::kMainhand, part);
+            if (LIKELY(!spins))
+                item_attack_interaction(pi, target, was_living, source, true, equip::kMainhand, part);
+            else
+                spin_interaction(pi, part == kNone ? target : 0, was_living, source);
             // damageStatsAndHearts: what it took, as hearts flying off - if it took more than a heart.
             if (const u32 now = ents_.resolve(target); was_living && whole && now != kNone) {
                 const float dealt = old_health - health(now);
@@ -440,14 +446,14 @@ void Game::sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target
         if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
         const double dx = ents_.x[row] - x, dy = ents_.y[row] - y, dz = ents_.z[row] - z;
         if (dx * dx + dy * dy + dz * dz >= 9.0) continue;  // "distanceToSqr(nearby) < 9.0"
-        const ItemStack weapon = players_[pi].menu.inv.selected_item();
+        const ItemStack weapon = weapon_item(pi);
         const item::Hit who{ents_.type[row], entity_type::kPlayer, entity_type::kPlayer};
         const float damage = item::enchanted_damage(weapon, who, sweep_damage) * scale;
         if (!hurt(row, source, damage)) continue;
         if ((row = ents_.resolve(h)) != kNone)
             knockback(row, kDefaultKnockback, static_cast<double>(phys::mth_sin(yaw)), static_cast<double>(-phys::mth_cos(yaw)));
         // EnchantmentHelper.doPostAttackEffects(level, nearby, source): with the attacker's weapon
-        post_attack_effects(h, source, &players_[pi].menu.inv.selected_item());
+        post_attack_effects(h, source, &weapon_item(pi));
     }
     const double dx = static_cast<double>(-phys::mth_sin(yaw)), dz = static_cast<double>(phys::mth_cos(yaw));
     const world::Aabb own = box_of(pi);
@@ -490,6 +496,14 @@ void Game::item_attack_interaction(u32 pi, entity::Handle target, bool target_li
         if (held.info().kind == gen::item_kind::kMace && can_smash(pi)) movers_[ents_.slot[pi]].body.fall_distance = 0;
         if (const item::Weapon w = item::weapon_of(held); w.is) wear(pi, slot, w.wear_per_attack);
     }
+}
+
+// ...and what the trident does that took the player into it (riptide), whichever hand that is in by now: its enchantments'
+// effects, and a use of it. `target`: 0 for a part of a dragon, as above.
+void Game::spin_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source) {
+    post_attack_effects(target, source, &weapon_item(pi));
+    if (!target_lives) return;
+    if (const item::Weapon w = item::weapon_of(weapon_item(pi)); w.is) wear_weapon_item(pi, w.wear_per_attack);
 }
 
 // EnchantmentHelper.doPostAttackEffectsWithItemSource(level, victim, source, weapon): the
@@ -576,6 +590,8 @@ void Game::post_attack_effects(entity::Handle victim, const DamageSource& source
             // "new MobEffectInstance(effect, duration, amplifier)": clamped to what an instance holds.
             add_effect(row, {ticks, static_cast<u8>(given), static_cast<u8>(std::min(amplifier, 255))});
         }
+        // (SummonEntityEffect of lightning, channeling's, asks for a trident that was thrown: Game::trident_hit_entity runs it,
+        // which knows where whom it hit was if that is gone by now.)
         // ExplodeEffect (wind burst): for a dealer that has come down so far and neither flies nor glides
         // (EntityFlagsPredicate.isFlying is both), a burst of wind where the affected stands - it hurts nothing
         // and breaks nothing, and throws what is about, the dealer first of all, by the enchantment's level.
@@ -838,8 +854,8 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining)
 // water and fed (or creative), the stack wears, the holder tires and is thrown the way it looks,
 // along the ground.
 void Game::post_piercing_attack(u32 pi) {
-    if (LIKELY(!players_[pi].menu.inv.selected_item().enchanted())) return;
-    const ItemStack weapon = players_[pi].menu.inv.selected_item();
+    if (LIKELY(!weapon_item(pi).enchanted())) return;
+    const ItemStack weapon = weapon_item(pi);  // "user.getWeaponItem()"
     for (u32 i = 0; i < combat::kLungesCount; ++i) {
         const combat::Lunge& e = combat::kLunges[i];
         if (!item::enchantment_for_slot(e.enchantment, equip::kMainhand)) continue;

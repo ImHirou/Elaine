@@ -2086,6 +2086,32 @@ TEST(Tracker, AnArrowSaysHowManyItGoesThrough) {
     EXPECT_EQ(w.store.arrow_pierce(piercing), -5);
 }
 
+// ThrownTrident.ID_LOYALTY and ID_FOIL: how hard it is drawn back and whether it shines, each told where it is not nought - and
+// no colour, which an arrow has in the same column -; and that it goes through everything by now (FLAG_NOPHYSICS).
+TEST(Tracker, ATridentSaysWhetherItComesBackAndShines) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10);
+    w.ticks(2);
+    const u32 plain = w.add(et::kTrident, 2, 64, 2), loyal = w.add(et::kTrident, 2, 64, 3);
+    w.store.fuse[plain] = w.store.fuse[loyal] = 0;
+    w.store.set_trident(loyal, 127, true);
+    EXPECT_EQ(w.store.trident_loyalty(loyal), 127);
+    EXPECT_TRUE(w.store.trident_foil(loyal));
+    w.tick();
+    namespace trident = ed::thrown_trident;
+    EXPECT_EQ(w.view(a, plain).data.count(trident::kIdLoyalty), 0u);
+    EXPECT_EQ(w.view(a, plain).data.count(trident::kIdFoil), 0u);
+    EXPECT_EQ(w.view(a, loyal).data.at(trident::kIdLoyalty), 127);
+    EXPECT_EQ(w.view(a, loyal).data.at(trident::kIdFoil), 1);
+    // One of the two changes: that one is told.
+    w.store.set_trident(plain, 3, false);
+    w.store.set_arrow_flag(plain, entity::shot::kNoPhysics, true);
+    w.tick();
+    EXPECT_EQ(w.view(a, plain).data.at(trident::kIdLoyalty), 3);
+    EXPECT_EQ(w.view(a, plain).data.count(trident::kIdFoil), 0u);
+    EXPECT_EQ(w.view(a, plain).data.at(ed::abstract_arrow::kIdFlags), entity::shot::kNoPhysics);
+}
+
 // A firework rocket: the stack it is shown as, always (its class's default is another object); whom it is attached to, as the
 // id and one (OPTIONAL_UNSIGNED_INT); whether it was shot at an angle.
 TEST(Tracker, ARocketSaysWhomItPullsAlong) {

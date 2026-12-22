@@ -135,6 +135,11 @@ namespace shared_flag {
 inline constexpr u32 kOnFire = 0, kShiftKeyDown = 1, kSprinting = 3, kSwimming = 4, kInvisible = 5, kGlowing = 6, kFallFlying = 7;
 }  // namespace shared_flag
 
+// Store::living_flags: LivingEntity.DATA_LIVING_ENTITY_FLAGS (LIVING_ENTITY_FLAG_IS_USING, _OFF_HAND, _SPIN_ATTACK).
+namespace living_flag {
+inline constexpr u8 kUsingItem = 1, kOffHand = 2, kSpinAttack = 4;
+}  // namespace living_flag
+
 inline constexpr u8 kMainHandLeft = 0, kMainHandRight = 1;  // HumanoidArm ids; right is Avatar.DEFAULT_MAIN_HAND
 
 // Store::shot_flags, of an arrow: AbstractArrow.FLAG_CRIT and FLAG_NOPHYSICS as ID_FLAGS has them, and IN_GROUND; of a
@@ -695,6 +700,17 @@ class Store {
             dirty[ei] |= 1u << proto::gen::entity_data::arrow::kIdEffectColor;
         }
     }
+    // ThrownTrident.ID_LOYALTY - how hard it is drawn back to its owner, 0 to 127 - and ID_FOIL, whether it shines: in the column
+    // a fuse has, the second as the bit behind the first.
+    static constexpr i32 kTridentFoil = 0x100;
+    i32 trident_loyalty(u32 ei) const { return fuse[ei] & 0x7F; }
+    bool trident_foil(u32 ei) const { return (fuse[ei] & kTridentFoil) != 0; }
+    void set_trident(u32 ei, i32 loyalty, bool foil) {
+        namespace data = proto::gen::entity_data::thrown_trident;
+        if (loyalty != trident_loyalty(ei)) dirty[ei] |= 1u << data::kIdLoyalty;
+        if (foil != trident_foil(ei)) dirty[ei] |= 1u << data::kIdFoil;
+        fuse[ei] = (loyalty & 0x7F) | (foil ? kTridentFoil : 0);
+    }
     // AbstractArrow.PIERCE_LEVEL: how many more it goes through behind the first it hits - in the column a falling block's state
     // has. (A byte: what a tag says of it may be less than nought.)
     i32 arrow_pierce(u32 ei) const { return static_cast<i8>(block_state[ei]); }
@@ -762,8 +778,7 @@ class Store {
     u32* dirty = nullptr;                                // synchronized data to send: bit = accessor id
     u8* shared_flags = nullptr;                          // Entity.DATA_SHARED_FLAGS_ID
     u8* pose = nullptr;                                  // Entity.DATA_POSE
-    u8* living_flags = nullptr;                          // LivingEntity.DATA_LIVING_ENTITY_FLAGS: 1 using an item, 2 with
-                                                         // the off hand (players: nothing else uses one yet)
+    u8* living_flags = nullptr;                          // living_flag::*: LivingEntity.DATA_LIVING_ENTITY_FLAGS
     u8* skin_parts = nullptr;                            // Avatar.DATA_PLAYER_MODE_CUSTOMISATION (players)
     u8* main_hand = nullptr;                             // Avatar.DATA_PLAYER_MAIN_HAND (players)
     item::ItemStack* item = nullptr;                     // ItemEntity.DATA_ITEM (item entities); change the count in place
@@ -771,7 +786,8 @@ class Store {
     i32* fuse = nullptr;                                 // PrimedTnt.DATA_FUSE_ID (primed TNT): 4 bytes a row for one kind,
                                                          // against a lookup per TNT and tick in the tracker's encode pass.
                                                          // Of an experience orb: ExperienceOrb.DATA_VALUE (set_orb_value);
-                                                         // of a cloud its radius (cloud_radius)
+                                                         // of a cloud its radius (cloud_radius); of a trident its loyalty
+                                                         // and whether it shines (set_trident)
     u16* block_state = nullptr;                          // FallingBlockEntity.blockState: what its add_entity carries as `data`
                                                          // Of an arrow: its pierce level (arrow_pierce)
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;

@@ -3415,6 +3415,8 @@ ENTITY_DATA_CLASSES = [
     ("eye_of_ender", "net.minecraft.world.entity.projectile.EyeOfEnder", "entity"),
     ("abstract_arrow", "net.minecraft.world.entity.projectile.arrow.AbstractArrow", "entity"),
     ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
+    # A trident: how hard it is drawn back to whoever threw it, and whether it shines.
+    ("thrown_trident", "net.minecraft.world.entity.projectile.arrow.ThrownTrident", "abstract_arrow"),
     # (AbstractHurtingProjectile, between Projectile and it, defines nothing.)
     ("fireball", "net.minecraft.world.entity.projectile.hurtingprojectile.Fireball", "entity"),
     # A crystal of the end: where its beam goes, and whether it stands on its slab.

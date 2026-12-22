@@ -1669,6 +1669,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             stack("item", ents_.item[row]);
             if (!shot.weapon.empty()) stack("weapon", shot.weapon);
             if (shot.kind == kShotSpectral) w.put_int("Duration", shot.glow);  // SpectralArrow
+            if (shot.kind == kShotTrident) w.put_byte("DealtDamage", shot.dealt_damage);
         }
     } else if (is_cloud(slot)) {  // ---- AreaEffectCloud
         write_cloud_tag(slot, w);
