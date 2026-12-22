@@ -3462,8 +3462,8 @@ kind is handed over as such (`Workers::submit_long`) and goes to every worker bu
 free for the first kind whenever it comes. And the workers that take long ones give way
 (`base::set_thread_background`, a niceness of five): on a machine of four threads three of them make the world
 while a tick runs on the fourth, and when more is asked of the machine than it has processors, it is they who
-wait. (It was one worker there, half of the threads less one: the world was made at a quarter of the speed, to
-protect a tick that needed a fifth of a core. A niceness of ten did more harm than good: beside a compiler or
+wait. (It was one worker there, half of the threads less one: with it the server used eight tenths of one of the four
+while a player waited for the view. A niceness of ten did more harm than good: beside a compiler or
 the game itself a world came half as fast by it, and a tick was no quicker.)
 
 A worker is handed a whole thing - bytes, a file descriptor and an offset, a generator to run -
@@ -3630,7 +3630,8 @@ those whose light went down), and for a block that is placed or broken there is 
 lit for the first time is another matter: nobody sees the steps of it, only what it comes to - every block as
 bright as its neighbours make it, which is one state whatever the order it is reached in. Following it from
 block to block took the tick thread half a millisecond a chunk, six parts in seven of all a new chunk costs a
-tick, and held a dimension at some 240 chunks a second.
+tick - and a tick takes in what has arrived for a fifth of its time and no longer (`kAdoptBudgetNs`): three or four
+hundred chunks a second for all who are in a dimension.
 
 Nearly all of that light never leaves the chunk. What it is lit by its own sky and its own lamps is a function
 of its blocks, so whoever makes the blocks makes that light with them - the worker that finishes a generated
@@ -3857,7 +3858,8 @@ are one task of one worker (`NoiseGenerator::make_bases`): the corners of the ce
 densities and the aquifers around them (`TerrainArea`), the climates of their cells and of the ring
 around (`BiomeColumns`), the tunnels that come through any of them (`CarverArea`). A chunk that is
 made by itself is an area of one, and the same chunk. What a thread works with - contexts, an area,
-the terrain, some six megabytes - is the thread's own and is kept between tasks.
+the terrain, and what it decorates with - is the thread's own and is kept between tasks: some seven
+megabytes a worker (a view of ten in a new world: 113 MiB with one, 161 with eight).
 
 ### Biomes (`climate.*`)
 
@@ -3945,6 +3947,10 @@ surface goes. In most biomes that is the rule of the depths, and those are not a
 cells whose bounds say there may be one, the last step first and each over what the ones after it
 have laid. Two thirds of what lies over the level, and all that lies under it, is made so. (The sulfur
 caves have more to say down there: their blocks are asked, eight at a time for the noise it takes.)
+The nether has no level its surface is built down to, so its rule goes all the way: but between the
+bedrock below and the bedrock above, stone that lies further in than any floor or ceiling of the
+biomes around counts is the netherrack it was, and is passed over a stretch at a time
+(`Rules::still_from`) - half of what the terrain of a chunk of the nether cost was asking about it.
 
 Two biomes add to the terrain itself on the way: the pillars of the eroded badlands and the
 icebergs of the frozen oceans. Whether an iceberg is two blocks lower is the biome's
@@ -4025,9 +4031,10 @@ beside the permutation, so a cell is four loads. Points that lie anywhere go eig
 piece by piece over the box of each: a chunk of a village is in reach of dozens, a block of a few. What
 those cells are is not told by limits.
 
-`fill_from_every_density` is the chunk filled as vanilla fills it. `WorldgenWays` holds one to the
-other - in all three dimensions, with structures and without, in any square and alone - and a preset
-whose final density should be of another make falls back on it (`CellPlans::whole`). A column that a
+`fill_from_every_density` is the chunk filled as vanilla fills it, `build_surface_by_blocks` its
+surface as vanilla builds it. `WorldgenWays` holds the quick ways to these - in all three dimensions,
+with structures and without, in any square and alone, for every biome - and a preset whose final
+density should be of another make falls back on the first (`CellPlans::whole`). A column that a
 structure asks for (`base_height`) goes by the same cells, eight of them from the top down at a time, as
 far as it is looked at.
 
@@ -5536,8 +5543,7 @@ LuaJIT, one state, tick thread only. The intended shape:
 Roughly in dependency order:
 
 1. **World**: chunks are stored, lit, cached as frames, loaded, saved and unloaded (see "The world's
-   life cycle"), and the overworld's terrain is being ported ("World generation"). Next: the rest of
-   it - and with it the first lighting of a chunk on a worker -
+   life cycle"), and generated as vanilla generates them ("World generation"). Next:
    the players of an imported world, the update tags of the block entities that are kept as tags,
    export to Anvil.
 2. **Entities**: the table, the tracker, physics and attributes exist (see "Entities", "Physics"). Next:

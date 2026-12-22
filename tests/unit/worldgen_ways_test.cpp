@@ -307,6 +307,50 @@ TEST(WorldgenWays, TerrainByCellsIsTerrainByBlocks) {
     }
 }
 
+// A chunk for every biome that is come across: the surface is a list a biome, and what is left out of it, each its own.
+TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
+    std::mt19937 random(9);
+    const auto quick = std::make_unique<Terrain>(), plain = std::make_unique<Terrain>();
+    const auto area = std::make_unique<TerrainArea>();
+    std::vector<u16> own(Terrain::kMaxSections * 64);
+    for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
+        const NoiseWorld world(kSeed, preset);
+        Sampler climate(world.noises()), sampler(world.noises());
+        u64 seen[2] = {};
+        u32 tested = 0;
+        for (u32 tried = 0; tried < (preset == settings::preset::kOverworld ? 1500 : 60); ++tried) {
+            const i32 cx = between(random, -4000, 4000), cz = between(random, -4000, 4000);
+            climate.reset();
+            BiomeColumns columns;
+            columns.begin(climate, world.preset(), cx, cz, 1, world.level_min_y(), world.level_sections());
+            BiomeGrid grid;
+            columns.grid(climate, cx, cz, grid, own.data());
+            if (tried >= 6 && !(grid.present[0] & ~seen[0]) && !(grid.present[1] & ~seen[1])) continue;
+            seen[0] |= grid.present[0], seen[1] |= grid.present[1];
+            ++tested;
+            {
+                quick->begin(world, cx, cz);
+                area->begin(world, sampler, cx, cz, 1);
+                NoiseChunk chunk(world, sampler, cx, cz, nullptr, area.get());
+                fill_from_noise(chunk, *quick);
+                build_surface(world, chunk, grid, *quick);
+            }
+            {
+                plain->begin(world, cx, cz);
+                NoiseChunk chunk(world, sampler, cx, cz, nullptr);
+                fill_from_every_density(chunk, *plain);
+                build_surface_by_blocks(world, chunk, grid, *plain);
+            }
+            ASSERT_NO_FATAL_FAILURE(expect_same(*quick, *plain)) << "preset " << preset << ", chunk " << cx << ", " << cz;
+        }
+        const int biomes = std::popcount(seen[0]) + std::popcount(seen[1]);
+        EXPECT_GE(biomes, preset == settings::preset::kOverworld ? 45
+                          : preset == settings::preset::kNether  ? 5
+                                                                 : 4)
+            << tested << " chunks";
+    }
+}
+
 TEST(WorldgenWays, WhatIsCarvedOfAChunkIsTheSameInAnySquare) {
     const NoiseWorld world(kSeed);
     const auto alone = std::make_unique<CarvingMask>(), beside = std::make_unique<CarvingMask>();

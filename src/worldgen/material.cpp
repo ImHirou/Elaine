@@ -132,21 +132,27 @@ struct Rules {
     u16 inner[kBiomes];  // what is left of `over` for a block that lies further into the stone than its floor
     u16 whole;           // with nothing answered: for a block whose biome is not to be asked before the rule comes to it
     bool levelled;       // whether there is an over and an under
+    // Of a preset whose surface goes all the way down (the nether): the heights from one to the other between which a block that
+    // lies further into the stone than its floor and its ceiling count is left as it is. None: from over to.
+    i32 still_from[kBiomes], still_to[kBiomes];
 
-    explicit Rules(u32 root) {
+    explicit Rules(const wg::Preset& preset) {
+        const u32 root = preset.material_root;
         levelled = asks_level(root);
         whole = add(root, -1, Known::kOpen);
         for (u32 b = 0; b < kBiomes; ++b) {
             over[b] = add(root, static_cast<i32>(b), Known::kYes);
             under[b] = levelled ? add(root, static_cast<i32>(b), Known::kNo) : over[b];
-            inner[b] = add(root, static_cast<i32>(b), Known::kYes, true);
+            inner[b] = add(root, static_cast<i32>(b), Known::kYes, kFloors);
+            still_from[b] = 0, still_to[b] = -1;
+            if (!levelled) find_still(preset, b);
         }
     }
     // The rules are the jar's: one of each preset for all the worlds there are.
     static const Rules& of(const NoiseWorld& world) {
         static const std::vector<Rules> all = [] {
             std::vector<Rules> made;
-            for (const wg::Preset& preset : wg::kPresets) made.emplace_back(preset.material_root);
+            for (const wg::Preset& preset : wg::kPresets) made.emplace_back(preset);
             return made;
         }();
         return all[world.preset_id()];
@@ -154,6 +160,8 @@ struct Rules {
 
   private:
     enum class Known : u8 { kNo, kYes, kOpen };
+    // What a block is known to lie further into the stone than: what the conditions of floors count, of ceilings, or of both.
+    enum Inside : u8 { kAnywhere = 0, kFloors = 1, kCeilings = 2 };
 
     static bool asks_level(u32 rule) {
         const wg::MaterialRule& r = wg::kMaterialRules[rule];
@@ -167,16 +175,16 @@ struct Rules {
         }
         return false;
     }
-    static Known known(const wg::MaterialCondition& c, i32 biome, Known above, bool inside) {
+    static Known known(const wg::MaterialCondition& c, i32 biome, Known above, u8 inside) {
         if (c.op == ConditionOp::kAbovePreliminarySurface) return above;
-        if (inside && c.op == ConditionOp::kStoneDepth && !(c.flag & 2)) return Known::kNo;
+        if (c.op == ConditionOp::kStoneDepth && (inside & (c.flag & 2 ? kCeilings : kFloors))) return Known::kNo;
         if (c.op != ConditionOp::kBiome || biome < 0) return Known::kOpen;
         for (i32 i = 0; i < c.i1; ++i)
             if (wg::kConditionBiomes[c.i0 + i] == biome) return Known::kYes;
         return Known::kNo;
     }
     // Appends a rule's steps. False: it always gives a block, and what comes after it is never come to.
-    static bool compile(u32 rule, i32 biome, Known above, bool inside, std::vector<Step>& out) {
+    static bool compile(u32 rule, i32 biome, Known above, u8 inside, std::vector<Step>& out) {
         const wg::MaterialRule& r = wg::kMaterialRules[rule];
         Step s;
         switch (r.op) {
@@ -214,7 +222,34 @@ struct Rules {
         out.push_back(s);
         return r.op == RuleOp::kOreVein;
     }
-    u16 add(u32 root, i32 biome, Known above, bool inside = false) {
+    // What a rule makes of a block at a height when nothing is known of it but that: whether it is sure to stay what it is.
+    static bool stays(const std::vector<Step>& steps, i32 y, u16 stone) {
+        for (const Step* s = steps.data();;) {
+            if (s->op == Step::Op::kEnd) return true;
+            if (s->op != Step::Op::kIf) return s->op == Step::Op::kBlock && s->what == stone;
+            bool holds;
+            if (s->condition == ConditionOp::kVerticalGradient && (y <= s->i0 || y >= s->i1))
+                holds = y <= s->i0;
+            else if (s->condition == ConditionOp::kYAbove && !s->flag && s->i1 == 0)
+                holds = y >= s->i0;
+            else
+                return false;
+            s += holds != s->inverted ? 1 : s->otherwise;
+        }
+    }
+    void find_still(const wg::Preset& preset, u32 biome) {
+        std::vector<Step> steps;
+        if (compile(preset.material_root, static_cast<i32>(biome), Known::kYes, kFloors | kCeilings, steps)) steps.push_back({});
+        // (The longest stretch of such heights.)
+        const i32 end = preset.min_y + preset.height;
+        for (i32 y = preset.min_y, from = y; y < end; ++y) {
+            if (!stays(steps, y, preset.default_block))
+                from = y + 1;
+            else if (y - from > still_to[biome] - still_from[biome])
+                still_from[biome] = from, still_to[biome] = y;
+        }
+    }
+    u16 add(u32 root, i32 biome, Known above, u8 inside = kAnywhere) {
         Rule made;
         if (compile(root, biome, above, inside, made.steps)) made.steps.push_back({});
         for (usize i = 0; i < rules.size(); ++i)
@@ -343,6 +378,12 @@ class ChunkVeins {
     u32 richness_of_ = 0;
 };
 
+// The same as vanilla has them (MaterialRuleContext.getDensitiesInChunk): sampled at every block of the chunk.
+struct SampledVeins {
+    const Volume& volume;
+    std::vector<float> density[std::size(wg::kOreVeins)], richness[std::size(wg::kOreVeins)];
+};
+
 // The noises a chunk's columns are asked for, a number a column: found for eight columns in a row when the first of them asks -
 // the others are of the same biome, as a rule, and ask the same.
 class ColumnNoises {
@@ -389,6 +430,7 @@ struct Context {
     ColumnNoises* columns;
     CarverBiomes* carver_biomes;
     const SurfaceLevels* levels = nullptr;  // of the chunk the block is in, where they are known
+    const SampledVeins* sampled = nullptr;  // (build_surface_by_blocks')
     i32 x = 0, y = 0, z = 0;
     i32 gradient_x = 0, gradient_z = 0, surface_depth = 0;
     i32 water_height = kNoWater, stone_below = 0, stone_above = 0;
@@ -509,6 +551,12 @@ struct Context {
 
     u32 vein(u32 which) {
         if (veins) return veins->at(world, sampler, which, x, y, z);
+        if (sampled) {
+            const usize at = static_cast<usize>(sampled->volume.index_of_block(x, y, z));
+            const float d = sampled->density[which][at];
+            if (!(d > 0.0f)) return kNothing;
+            return ore_vein(world, sampler, wg::kOreVeins[which], x, y, z, d, [&] { return sampled->richness[which][at]; });
+        }
         // MaterialRuleContext.getDensitiesInChunk of a context that is asked about one block: a volume of it.
         const wg::OreVein& v = wg::kOreVeins[which];
         const Volume here{1, 1, 1, x, y, z};
@@ -857,6 +905,24 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
     if (in_bulk) std::memset(left, 0, static_cast<usize>(terrain.sections) * 256 * sizeof(u16));
     const auto of_the_depths = [&](u16 biome) { return in_bulk && rules.inner[biome] == plain && rules.under[biome] == plain; };
 
+    // Further in than any biome around counts: whether all of that is left to them whatever its biome; and of a surface that goes
+    // all the way down, the heights between which it stays what it is.
+    struct {
+        i32 floor = 0, ceiling = 0;
+        bool floor_by_depth = false, ceiling_by_depth = false, of_the_depths = true;
+        i32 still_from = std::numeric_limits<i32>::min(), still_to = std::numeric_limits<i32>::max();
+    } further;
+    for (u32 w = 0; w < std::size(grid.present); ++w)
+        for (u64 more = grid.present[w]; more; more &= more - 1) {
+            const u32 b = w * 64 + static_cast<u32>(std::countr_zero(more));
+            const Rule& rule = rules.rules[rules.over[b]];
+            further.floor = std::max(further.floor, rule.floor), further.ceiling = std::max(further.ceiling, rule.ceiling);
+            further.floor_by_depth |= rule.floor_by_depth, further.ceiling_by_depth |= rule.ceiling_by_depth;
+            further.of_the_depths &= of_the_depths(static_cast<u16>(b));
+            further.still_from = std::max(further.still_from, rules.still_from[b]);
+            further.still_to = std::min(further.still_to, rules.still_to[b]);
+        }
+
     std::optional<ChunkVeins> veins;
     if (by_cells) veins.emplace(chunk);
     ColumnNoises columns(world.noises(), min_x, min_z);
@@ -872,6 +938,14 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
                 eroded_badlands_extension(world, column, block_x, block_z, starting_height);
             const i32 height = terrain.world_surface_wg[c], bottom = in_bulk ? std::max(lowest[c], min_y) : min_y;
             context.update_xz(block_x, block_z, gradient_x(terrain, x, z), gradient_z(terrain, x, z), depths[c]);
+            const i32 depth = std::max(depths[c], 0);
+            const i32 floors = further.floor + (further.floor_by_depth ? depth : 0),
+                      ceilings = further.ceiling + (further.ceiling_by_depth ? depth : 0);
+            const auto leave = [&](i32 y) {
+                left[(y - min_y) * 16 + z] |= static_cast<u16>(1u << x);
+                left_from = std::min(left_from, y);
+                left_to = std::max(left_to, y);
+            };
             // (What lies between `ends` and the block that is looked at is stone from end to end, and under `ends` it is
             // not - if `ended`: a rule says how far down that matters to it.)
             i32 stone_above = 0, water_height = kNoWater, ends = std::numeric_limits<i32>::max();
@@ -888,16 +962,29 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
                     continue;
                 }
                 ++stone_above;
-                const u16 biome = biomes.at(block_x, y, block_z);
-                const Rule& rule = rules.rules[rules.levelled && y < lowest[c] ? rules.under[biome] : rules.over[biome]];
-                if (stone_above > rule.floor + (rule.floor_by_depth ? std::max(depths[c], 0) : 0) && of_the_depths(biome)) {
-                    left[(y - min_y) * 16 + z] |= static_cast<u16>(1u << x);
-                    left_from = std::min(left_from, y);
-                    left_to = std::max(left_to, y);
+                if (stone_above > floors && further.of_the_depths) {
+                    leave(y);
                     continue;
                 }
-                const i32 down = y - rule.ceiling - (rule.ceiling_by_depth ? std::max(depths[c], 0) : 0);
                 if (ends > y) ends = y, ended = false;
+                if (stone_above > floors && y <= further.still_to && y >= further.still_from) {
+                    // Down to where it ends, or a ceiling's conditions begin to count.
+                    for (; !ended; --ends)
+                        if (!is_stone(column.get(ends - 1))) break;
+                    ended = true;
+                    if (const i32 last = std::max(further.still_from, ends + ceilings); y >= last) {
+                        stone_above += y - last;
+                        y = last;
+                        continue;
+                    }
+                }
+                const u16 biome = biomes.at(block_x, y, block_z);
+                const Rule& rule = rules.rules[rules.levelled && y < lowest[c] ? rules.under[biome] : rules.over[biome]];
+                if (stone_above > rule.floor + (rule.floor_by_depth ? depth : 0) && of_the_depths(biome)) {
+                    leave(y);
+                    continue;
+                }
+                const i32 down = y - rule.ceiling - (rule.ceiling_by_depth ? depth : 0);
                 while (!ended && ends > down) {
                     if (is_stone(column.get(ends - 1)))
                         --ends;
@@ -917,22 +1004,87 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
             .build(rules.rules[static_cast<usize>(plain)], others, static_cast<u16>(plain));
 }
 
+namespace {
+
+// MaterialSystem.getSurfaceDepth of one column.
+i32 surface_depth(const NoiseWorld& world, i32 x, i32 z) {
+    const double noise =
+        static_cast<double>(world.noises()[wg::noise::kSurface].get(static_cast<double>(x), 0.0, static_cast<double>(z)));
+    WorldRandom r = world.noises().random().at(x, 0, z);
+    return static_cast<i32>(noise * 2.75 + 3.0 + r.next_double() * 0.25);
+}
+
+}  // namespace
+
+void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& grid, Terrain& terrain) {
+    const Rules& rules = Rules::of(world);
+    const Rule& rule = rules.rules[rules.whole];
+    Sampler& sampler = chunk.sampler();
+    SampledVeins veins{chunk.volume(), {}, {}};
+    for (const Step& s : rule.steps) {
+        if (s.op != Step::Op::kOreVein) continue;
+        veins.density[s.what].resize(veins.volume.size());
+        veins.richness[s.what].resize(veins.volume.size());
+        sampler.volume(wg::kOreVeins[s.what].density, veins.density[s.what].data(), veins.volume);
+        sampler.volume(wg::kOreVeins[s.what].richness, veins.richness[s.what].data(), veins.volume);
+    }
+    SurfaceLevels levels;
+    levels.known = true;
+    Context context(world, sampler, nullptr, nullptr);
+    context.levels = &levels;
+    context.sampled = &veins;
+    const auto biome_at = [&](i32 x, i32 y, i32 z) { return zoomed_biome(grid, world.zoom_seed(), x, y, z); };
+    for (i32 x = 0; x < 16; ++x) {
+        for (i32 z = 0; z < 16; ++z) {
+            const i32 block_x = terrain.chunk_x * 16 + x, block_z = terrain.chunk_z * 16 + z, c = x + z * 16;
+            const Column column{terrain, x, z};
+            const i32 starting_height = terrain.world_surface_wg[c];
+            const u16 surface_biome = biome_at(block_x, starting_height, block_z);
+            const bool icebergs = surface_biome == sf::kFrozenOcean || surface_biome == sf::kDeepFrozenOcean;
+            if (surface_biome == sf::kErodedBadlands) eroded_badlands_extension(world, column, block_x, block_z, starting_height);
+            const i32 height = terrain.world_surface_wg[c];
+            levels.depth[c] = surface_depth(world, block_x, block_z);
+            if (rules.levelled || icebergs) {
+                float level;
+                sampler.volume(world.preset().chunk_surface_level, &level, Volume{1, 1, 1, block_x, 0, block_z});
+                levels.lowest[c] = floor_int(level) + levels.depth[c] - 8;
+            }
+            context.update_xz(block_x, block_z, gradient_x(terrain, x, z), gradient_z(terrain, x, z), levels.depth[c]);
+            i32 stone_above = 0, water_height = kNoWater, ends = std::numeric_limits<i32>::max();
+            for (i32 y = std::min(height, terrain.max_y()); y >= terrain.min_y; --y) {
+                const u16 old = column.get(y);
+                if (is_air(old)) {
+                    stone_above = 0;
+                    water_height = kNoWater;
+                    continue;
+                }
+                if (has_fluid(old)) {
+                    if (water_height == kNoWater) water_height = y + 1;
+                    continue;
+                }
+                // How far down the stone goes from here: to the next block below that is none.
+                if (ends > y)
+                    for (ends = y; is_stone(column.get(ends - 1));) --ends;
+                ++stone_above;
+                context.update_y(stone_above, y - ends + 1, water_height, y, biome_at(block_x, y, block_z));
+                const u32 state = context.apply(rule);
+                if (state != kNothing) column.set(y, static_cast<u16>(state));
+            }
+            if (icebergs)
+                frozen_ocean_extension(world, levels.lowest[c], surface_biome, column, block_x, block_z, starting_height);
+        }
+    }
+}
+
 bool top_material(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, const Terrain& terrain, i32 x, i32 y, i32 z,
                   bool under_fluid, u16& out) {
     const Rules& rules = Rules::of(world);
     Context context(world, chunk.sampler(), nullptr, nullptr, &biomes);
-    context.levels = &chunk.levels();
     // (Of a chunk whose surface was built they are what its columns were found to have.)
-    i32 depth;
-    if (chunk.levels().known) {
-        depth = chunk.levels().depth[(x & 15) + (z & 15) * 16];
-    } else {
-        const double noise =
-            static_cast<double>(world.noises()[wg::noise::kSurface].get(static_cast<double>(x), 0.0, static_cast<double>(z)));
-        WorldRandom r = world.noises().random().at(x, 0, z);
-        depth = static_cast<i32>(noise * 2.75 + 3.0 + r.next_double() * 0.25);
-    }
+    const SurfaceLevels& levels = chunk.levels();
+    const i32 depth = levels.known ? levels.depth[(x & 15) + (z & 15) * 16] : surface_depth(world, x, z);
     context.update_xz(x, z, gradient_x(terrain, x & 15, z & 15), gradient_z(terrain, x & 15, z & 15), depth);
+    context.levels = &levels;
     context.update_y(1, 1, under_fluid ? y + 1 : kNoWater, y, -1);
     const u32 state = context.apply(rules.rules[rules.whole]);
     if (state == kNothing) return false;
