@@ -135,6 +135,12 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             turned by a command, and once more when its body has come after it; fire; wheat, and the way it comes, tick by
             tick. (A tag gives it its waits, so that it begins in the same tick on either server.)
 
+  leash     who is on a lead: a cow with no speed pulled to B from seven places, tick by tick - where it is, how fast, how turned -,
+            one that hangs in the air (how far it fell), one that does not think, a calf, a pig, one behind B on its way, on ice, in
+            water, a camel on the four leads of a happy ghast; one that walks after B; twelve blocks, a little less and a little
+            more; which of fifty kinds a lead holds; a hand with a lead, with nothing, with shears; a fence - two tied, taken back,
+            cut, the knot hit, blown up, and the tick it goes in when its fence is gone -; a tag that names nobody, a place, a place far
+            off; a cow that leads a cow, and dies; a hoglin that becomes a zoglin on its lead.
   villager  a villager that is killed by a zombie, by a husk, by a player: what is there then - on hard a zombie villager, with what
             of the villager, and what is told of it; on normal of some of thirty, on easy of none - and what is heard and seen of it. A
             golden apple in the hand, on a zombie villager that is weak and on one that is not; and the end of its cure: in which
@@ -271,6 +277,7 @@ PARTS |= {"villager"}
 PARTS |= {"placing", "ticks"}
 PARTS |= {"creaking"}
 PARTS |= {"lightning"}
+PARTS |= {"leash"}
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
 # two words, drawn by a generator of its UUID's hash.
 NAMES_FIRST = ["Slim", "Far", "River", "Silly", "Fat", "Thin", "Fish", "Bat", "Dark", "Oak", "Sly", "Bush", "Zen", "Bark", "Cry",
@@ -352,6 +359,7 @@ class Watcher(Actor):
         self.worn: dict = {}        # entity id -> {EquipmentSlot ordinal: (item id, count, components)}: set_equipment
         self.takes: list = []       # (the item's id, the entity that took it, how many): take_item_entity
         self.thrown: list = []      # (entity id, how fast): set_entity_motion
+        self.links: dict = {}       # entity id -> the id of who holds its lead, as last told: set_entity_link
         self.voices: list = []      # (the sound's id, the entity it goes with, how loud, at which pitch): sound_entity
 
     def absorb(self) -> None:
@@ -376,6 +384,7 @@ class Watcher(Actor):
                 self.kinds.append(self.mobs[eid][0])
                 self.data.pop(eid, None)
                 self.worn.pop(eid, None)
+                self.links.pop(eid, None)
             elif name == "remove_entities":
                 for eid in [r.varint() for _ in range(r.varint())]:
                     self.mobs.pop(eid, None)
@@ -406,6 +415,8 @@ class Watcher(Actor):
                 self.health = r.f32()
             elif name == "entity_event":
                 self.events.append((r.i32(), r.u8()))
+            elif name == "set_entity_link":
+                self.links[r.i32()] = r.i32()
             elif name == "animate":
                 self.swings.append((r.varint(), r.u8()))
             elif name == "set_entity_data":
@@ -1246,6 +1257,268 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("in a third of a block of water", {f"{what} is lifted": up for what, up in lifted.items()}))
         begin()
         lock.console("difficulty peaceful")
+        lock.sync()
+        return out
+
+    def leash_part() -> list:
+        """Who is on a lead, step by step: (name, {fact: value}). A cow that is led and has no speed goes nowhere but where the lead
+        takes it; and B holds wheat, so that its TemptGoal runs - which draws nothing - and none of those that do."""
+        out, sequence = [], [0]
+        X, Y, Z = w((0, 0, 0))
+        SLOW = ',OnGround:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        SOUND = {mc.SOUND[k]: k for k in ("kItemLeadTied", "kItemLeadUntied", "kItemLeadBreak", "kItemShearsSnip")}
+
+        def stand(x: float, z: float, y: float = 0.0) -> None:
+            lock.console(f"tp {name_b} {X + x!r} {Y + y!r} {Z + z!r} 0 0")
+            lock.sync()
+
+        def begin() -> None:
+            lock.console("kill @e[type=leash_knot]")
+            away()
+            lock.run(1)     # (whoever was led is off its lead: that is heard now, and not in the step that begins)
+            clear_plot()
+            b.give(36, None)
+            stand(2.5, 8.5)
+
+        def put(mob: str, x: float, y: float, z: float, more: str = ",NoAI:1b") -> tuple:
+            """One that does not think, so that its id may be any, at a place of the world: its id and its tag."""
+            a.absorb()
+            known = len(a.added)
+            summoned[0] += 1
+            tag = f"mw{summoned[0]}"
+            lock.console(f'summon minecraft:{mob} {x!r} {float(y)!r} {z!r} {{Tags:["mp","{tag}"],PersistenceRequired:1b{more}}}')
+            lock.sync()
+            a.absorb()
+            (eid,) = new_of("k" + "".join(part.capitalize() for part in mob.split("_")), known)
+            return eid, tag
+
+        def led(mob: str, x: float, y: float, z: float, more: str = SLOW, hand: str | None = "kWheat") -> tuple:
+            """A mob two blocks from B, put on its lead there and then sent to a place of the plot: its id and its tag."""
+            eid, tag = summon_even(mob, b_at[0] + 2.0, float(Y), b_at[1], more)
+            use_on(eid, "kLead")
+            b.give(36, hand)
+            lock.sync()
+            lock.run(4)     # (tempted: its goals look on every second tick)
+            lock.console(f"tp @e[tag={tag}] {X + x!r} {Y + y!r} {Z + z!r} 90 0")
+            lock.sync()
+            a.absorb()
+            return eid, tag
+
+        def way(tag: str, eid: int, ticks: int, each=lambda tick: None) -> dict:
+            """Where it is, how fast, how turned, how far it fell and who holds it, tick by tick."""
+            facts = {}
+            for tick in range(1, ticks + 1):
+                each(tick)
+                lock.run(1)
+                a.absorb()
+                state = asked(tag) or {}
+                facts[f"tick {tick:2d}"] = [[v - o for v, o in zip(state.get("pos", ()), (X, Y, Z))], state.get("vel"), (state.get("rot") or [None])[0],
+                                            state.get("ground"), state.get("fall"), a.links.get(eid, 0) != 0]
+            return facts
+
+        def heard(mark: int) -> list:
+            a.absorb()
+            return [[SOUND[h[0]], h[1], [v - o for v, o in zip(h[2], (X, Y, Z))], h[3], h[4]] for h in a.heard[mark:] if h[0] in SOUND]
+
+        def click(cell: tuple, item: str | None) -> None:
+            """B's right button on the north side of a block of the plot."""
+            b.give(36, item)
+            b.select(0)
+            lock.sync()
+            sequence[0] += 1
+            b.c.send("use_item_on", mc.varint(0) + mc.pack_block_pos(*w(cell)) + mc.varint(2) + struct.pack(">fff", 0.5, 0.5, 0.0) +
+                     b"\x00\x00" + mc.varint(sequence[0]))
+            lock.sync()
+            a.absorb()
+
+        def knots() -> list:
+            return sorted(e for e, (kind, _) in a.mobs.items() if kind == TYPE["kLeashKnot"])
+
+        lock.console("difficulty easy")
+        lock.console("time set 18000")
+        lock.console(f"gamemode creative {name_b}")
+        b_at = (X + 2.5, Z + 8.5)
+
+        # ---- pulled, bit for bit: how far it is from B, along the plot and across it
+        for x, z in ((7.9, 8.5), (8.6, 8.5), (9.5, 8.5), (10.5, 11.0), (11.0, 5.0), (12.0, 8.5), (12.2, 9.75)):
+            begin()
+            eid, tag = led("cow", x, 0.0, z)
+            out.append((f"a cow at {x}, {z}", way(tag, eid, 16)))
+        # ...one that hangs in the air beside B: how far it has fallen, too
+        for y in (5.0, 9.0):
+            begin()
+            eid, tag = led("cow", 4.5, y, 8.5)
+            out.append((f"a cow {y} up", way(tag, eid, 24)))
+        # ...one that does not think (it stays, and is as fast and as turned as it is pulled), another body, a young one
+        for name, mob, more in (("a cow without a mind", "cow", ",NoAI:1b"), ("a calf", "cow", SLOW + ",Age:-24000"), ("a pig", "pig", SLOW)):
+            begin()
+            eid, tag = led(mob, 10.5, 0.0, 9.75, more, "kCarrot" if mob == "pig" else "kWheat")
+            out.append((f"{name} at 10.5, 9.75", way(tag, eid, 12)))
+        # ...by B on its way: a quarter of a block a tick, which is its client's word
+        begin()
+        eid, tag = led("cow", 7.5, 0.0, 8.5)
+
+        def steps_west(tick: int) -> None:
+            b.c.send("move_player_pos", struct.pack(">dddB", b_at[0] - 0.25 * tick, float(Y), b_at[1], 1))
+            lock.sync()
+        out.append(("a cow behind B, who walks", way(tag, eid, 16, steps_west)))
+        # ...on ice, which has other friction for its turning, and in water
+        for name, floor, up in (("on ice", "ice", ""), ("in water", "stone", "water")):
+            begin()
+            lock.console(f"fill {at((3, -1, 6))} {at((14, -1, 11))} minecraft:{floor}")
+            if up:
+                lock.console(f"fill {at((2, -2, 5))} {at((15, -2, 12))} minecraft:stone")
+                lock.console(f"fill {at((3, -1, 6))} {at((14, -1, 11))} minecraft:{up}")
+            eid, tag = led("cow", 10.5, -1.0 if up else 0.0, 9.75)
+            out.append((f"a cow {name}", way(tag, eid, 12)))
+        # ...and by four leads: a camel under a happy ghast, neither of which thinks
+        begin()
+        lock.console(f'summon minecraft:happy_ghast {X + 11.0!r} {Y + 5.0!r} {Z + 9.5!r} {{Tags:["mp"],NoAI:1b,UUID:[I;7,7,7,7]}}')
+        lock.sync()
+        eid, tag = put("camel", X + 5.0, Y, Z + 8.5, ",NoAI:1b,leash:{UUID:[I;7,7,7,7]}")
+        out.append(("a camel on four leads", way(tag, eid, 10)))
+
+        # ---- one that walks, led by B with wheat in the hand and without
+        begin()
+        eid, tag = led("cow", 7.9, 0.0, 9.5, ",OnGround:1b")
+        out.append(("a cow follows", way(tag, eid, 50)))
+
+        # ---- how far is too far
+        for x in (14.4, 14.6):
+            begin()
+            eid, tag = led("cow", x, 0.0, 8.5)
+            known, mark = len(a.added), len(a.heard)
+            home = of_tag(tag, "home_radius"), of_tag(tag, "home_pos")
+            lock.run(1)
+            facts = {"heard": heard(mark), "held": a.links.get(eid), "home before": home, "home": of_tag(tag, "home_radius"),
+                     "leash": of_tag(tag, "leash") is not None, "lies there": items_of(known)}
+            facts["held"] = facts["held"] != 0
+            out.append((f"a cow {x - 2.5:.1f} off", facts))
+
+        # ---- who may be led, with a lead in the hand
+        may = {}
+        for mob in ("allay", "armadillo", "axolotl", "bat", "bee", "camel", "cat", "chicken", "cod", "cow", "creeper", "dolphin", "donkey",
+                    "enderman", "fox", "frog", "glow_squid", "goat", "happy_ghast", "hoglin", "horse", "iron_golem", "llama", "mooshroom",
+                    "ocelot", "panda", "parrot", "pig", "piglin", "polar_bear", "rabbit", "salmon", "sheep", "shulker", "skeleton_horse",
+                    "slime", "sniffer", "snow_golem", "squid", "strider", "tadpole", "trader_llama", "turtle", "villager",
+                    "wolf", "zoglin", "zombie", "zombie_horse", "zombified_piglin"):
+            begin()
+            eid, _ = put(mob, b_at[0] + 2.0, Y, b_at[1], ",NoAI:1b,Silent:1b")
+            use_on(eid, "kLead")
+            may[mob] = a.links.get(eid, 0) != 0
+        out.append(("who may be led", may))
+
+        # ---- a hand: on, off by who holds it, cut, and what is heard of each
+        begin()
+        eid, tag = put("cow", b_at[0] + 2.0, Y, b_at[1])
+        facts = {}
+        for name, item in (("a lead", "kLead"), ("nothing", None), ("a lead again", "kLead"), ("shears", "kShears"), ("shears again", "kShears")):
+            known, mark = len(a.added), len(a.heard)
+            use_on(eid, item)
+            facts[name] = {"held": a.links.get(eid, 0) != 0, "heard": heard(mark), "lies there": items_of(known), "leash": of_tag(tag, "leash")}
+        out.append(("a cow and a hand", facts))
+
+        # ---- a fence: two of them tied by one click, the knot, both back in the hand, tied again, and the fence gone
+        FENCE = (4, 0, 11)
+        begin()
+        lock.console(f"setblock {at(FENCE)} minecraft:oak_fence")
+        cows = [put("cow", b_at[0] + dx, Y, b_at[1] + 1.0) for dx in (2.0, -1.5)]
+        facts = {}
+
+        def fact(name: str, mark: int, known: int) -> None:
+            knot = knots()
+            facts[name] = {"knots": [[v - o for v, o in zip(a.mobs[k][1], (X, Y, Z))] for k in knot], "data": [a.data.get(k) for k in knot],
+                           "held by": ["the knot" if a.links.get(eid, 0) in knot else "B" if a.links.get(eid, 0) else None for eid, _ in cows],
+                           "leash": [of_tag(tag, "leash") for _, tag in cows], "heard": heard(mark), "lies there": items_of(known)}
+
+        def do(name: str, what) -> None:
+            known, mark = len(a.added), len(a.heard)
+            what()
+            a.absorb()
+            fact(name, mark, known)
+
+        do("a click with nobody led", lambda: click(FENCE, None))
+        for eid, _ in cows:
+            use_on(eid, "kLead")
+        do("a click with an empty hand", lambda: click(FENCE, None))
+        do("the knot", lambda: use_on(knots()[0], None))
+        do("a click with a lead", lambda: click(FENCE, "kLead"))
+        lock.run(1)
+        do("shears on the knot", lambda: use_on(knots()[0], "kShears"))
+        for eid, _ in cows:
+            use_on(eid, "kLead")
+        do("tied again", lambda: click(FENCE, None))
+        lock.console(f"setblock {at(FENCE)} minecraft:air")
+        for tick in range(1, 111):
+            known, mark = len(a.added), len(a.heard)
+            lock.run(1)
+            a.absorb()
+            if not knots():
+                fact(f"its fence gone, tick {tick}", mark, known)
+                break
+        out.append(("a fence", facts))
+        # ...hit, and blown up
+        for name in ("a blow at the knot", "a blast at the knot"):
+            begin()
+            lock.console(f"setblock {at(FENCE)} minecraft:oak_fence")
+            cows = [put("cow", b_at[0] + dx, Y, b_at[1] + 1.0) for dx in (2.0, -1.5)]
+            facts = {}
+            for eid, _ in cows:
+                use_on(eid, "kLead")
+            click(FENCE, None)
+            known, mark = len(a.added), len(a.heard)
+            if "blow" in name:
+                b.c.send("attack", mc.varint(knots()[0]))
+                b.c.send("punch", b"")
+                lock.sync()
+                a.absorb()
+                fact(name, mark, known)
+            else:
+                lock.console(f"summon minecraft:creeper {X + 4.5!r} {Y + 1.6!r} {Z + 11.5!r} "
+                             '{Tags:["mp"],ExplosionRadius:1b,Fuse:1s,ignited:1b}')
+                lock.sync()
+            lock.run(2)
+            a.absorb()
+            fact("two ticks later", mark, known)
+            out.append((name, facts))
+
+        # ---- what a tag says: of nobody there is, for its hundred ticks; of a fence that is none, and one too far off
+        for name, leash, ticks in (("a tag of nobody", "{UUID:[I;1,2,3,4]}", 110), ("a tag of a place", f"[I;{X + 6},{Y},{Z + 8}]", 110),
+                                   ("a tag of a place far off", f"[I;{X + 60},{Y},{Z + 8}]", 3)):
+            begin()
+            known, mark = len(a.added), len(a.heard)
+            eid, tag = put("cow", X + 8.5, Y, Z + 8.5, f",NoAI:1b,leash:{leash},home_radius:5,home_pos:[I;{X + 6},{Y},{Z + 8}]")
+            told = [["made", of_tag(tag, "leash")]]
+            for tick in range(1, ticks + 1):
+                lock.run(1)
+                a.absorb()
+                now = [of_tag(tag, "leash"), len(knots()), a.links.get(eid, 0) != 0, of_tag(tag, "home_radius")]
+                if now != told[-1][1:]:
+                    told.append([tick, *now])
+            out.append((name, {"told": told, "lies there": items_of(known), "heard": heard(mark)}))
+
+        # ---- a cow leads a cow; who leads dies; a hoglin that becomes a zoglin
+        begin()
+        one, two = (put("cow", b_at[0] + dx, Y, b_at[1] + 1.0) for dx in (2.0, -1.5))
+        use_on(one[0], "kLead")
+        known, mark = len(a.added), len(a.heard)
+        b.c.send("interact", mc.interact(two[0], 0, True))
+        lock.sync()
+        a.absorb()
+        facts = {"handed on": a.links.get(one[0]) == two[0], "heard": heard(mark)}
+        lock.console(f"kill @e[tag={two[1]}]")
+        lock.run(1)
+        a.absorb()
+        facts["and it dies"] = [a.links.get(one[0], 0) != 0, "lead" in " ".join(map(str, items_of(known)))]
+        out.append(("a cow leads a cow", facts))
+        begin()
+        eid, _ = led("hoglin", 6.5, 0.0, 8.5, SLOW + ",TimeInOverworld:290")
+        lock.run(20)
+        a.absorb()
+        zoglins = [e for e, (kind, _) in a.mobs.items() if kind == TYPE["kZoglin"]]
+        out.append(("a hoglin on a lead", {"becomes": len(zoglins), "led": [a.links.get(e, 0) != 0 for e in zoglins]}))
+        begin()
+        lock.console("time set 1000")
         lock.sync()
         return out
 
@@ -8577,6 +8850,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         sized = sizes_part()
         for name, facts in sized:
             print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
+    leads = []
+    if not only & PARTS or "leash" in only:
+        leads = leash_part()
+        for name, facts in leads:
+            print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
     placed = []
     if not only & PARTS or "placing" in only:
         placed = placing_part()
@@ -8691,7 +8969,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.console(f"deop {name_a}")
     lock.sync()
     lock.close()
-    json.dump({"sizes": sized, "villager": of_villagers, "lightning": struck_down, "placing": placed, "ticks": ticked,
+    json.dump({"leash": leads, "sizes": sized, "villager": of_villagers, "lightning": struck_down, "placing": placed, "ticks": ticked,
                "plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
                "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs,
                "doors": doors, "vindicator": vindicators, "pickup": picked, "steps": stepped, "camel": camels,
@@ -8733,6 +9011,8 @@ def _normalise(rec: dict) -> dict[str, list]:
         out["villager: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("lightning", []):
         out["lightning: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
+    for name, facts in rec.get("leash", []):
+        out["leash: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("placing", []):
         out["placing: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     for name, facts in rec.get("ticks", []):
