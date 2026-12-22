@@ -320,6 +320,8 @@ const ClimateIndex& index_of(u32 root) {
 
 }  // namespace
 
+bool climate_is_indexed(u32 root) { return index_of(root).whole(); }
+
 i32 climate_search(const ClimateTarget& target, i32 last, u32 root) {
     const ClimateIndex& index = index_of(root);
     if (UNLIKELY(!index.whole())) return climate_search_tree(target, last, root);

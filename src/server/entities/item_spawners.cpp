@@ -7,7 +7,7 @@
 // with when it lets go. It goes nowhere, and has its turn among the entities that tick, as a cloud does
 // (server/entities/clouds.cpp).
 //
-// Not here: a wind charge flies nowhere yet (Game::shoot_stack), and comes down as an item; the particles are its clients'.
+// Not here: the particles, which are its clients'.
 #include <algorithm>
 
 #include "item/codec.hpp"
@@ -30,6 +30,7 @@ constexpr i64 kHeardBefore = 36;                      // TICKS_BEFORE_ABOUT_TO_S
 constexpr u32 kEventSpawnItem = 3021;                 // LevelEvent.PARTICLES_TRIAL_SPAWNER_SPAWN_ITEM
 constexpr u32 kEventFireCharge = 1018;                // LevelEvent.SOUND_BLAZE_FIREBALL (FireChargeItem's overrideDispenseEvent)
 constexpr u32 kEventRocket = 1004;                    // LevelEvent.SOUND_FIREWORK_SHOOT (FireworkRocketItem's)
+constexpr u32 kEventWindCharge = 1051;                // LevelEvent.SOUND_WIND_CHARGE_SHOOT (WindChargeItem's)
 constexpr float kFireChargeUncertainty = 6.6666665f;  // ...and its uncertainty; its power is 1
 
 }  // namespace
@@ -134,7 +135,9 @@ void Game::item_spawner_lets_go(u32 slot, BlockPos at) {
         level_event(kEventFireCharge, at, 0);
         shot = shoot_towards(entity_type::kSmallFireball, from, down, stack, 1.0f, kFireChargeUncertainty);
     } else {
-        if (stack.item() == gen::item::kFireworkRocket) level_event(kEventRocket, at, 0);  // DispenseConfig.overrideDispenseEvent
+        // DispenseConfig.overrideDispenseEvent
+        if (stack.item() == gen::item::kFireworkRocket) level_event(kEventRocket, at, 0);
+        if (stack.item() == gen::item::kWindCharge) level_event(kEventWindCharge, at, 0);
         shot = shoot_stack(from, down, stack, kPickupDisallowed);
     }
     u32 made = shot;

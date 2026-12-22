@@ -619,6 +619,7 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     mv.chimed = c.chimed, mv.chime = c.chime;
     ents_.shared_flags[pi] = c.shared_flags;
     ents_.pose[pi] = c.pose;
+    if (UNLIKELY(p.spin.ticks > 0)) ents_.living_flags[pi] |= entity::living_flag::kSpinAttack;  // (the same trident takes it on)
     ents_.skin_parts[pi] = c.skin_parts;
     ents_.main_hand[pi] = c.main_hand;
     if (p.spectator()) ents_.flags[pi] |= entity::flag::kSpectator;

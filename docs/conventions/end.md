@@ -52,10 +52,18 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   refuses): it is this game's alone and has nothing to say to the hub, which `world.json` is. What changes it for good - the dragon is
   dead, a stage begins - is written as it happens (`fight_changed`), **and in the same loop every chunk it speaks of**: whatever the
   fight builds, takes away or kills names its chunks (`save_with_fight`: the way home, a gateway, a spike and its crystal, the egg,
-  the chunks whose bytes on disk have the dragon in them), and `tend_chunks` writes them before the loop is over and has the store
-  flushed, which else keeps a chunk's bytes for five seconds. So after a crash the end is as the file says; what is left is a few
+  the chunks whose bytes on disk have the dragon in them), and `tend_chunks` writes them before the loop is over and has their
+  regions written at once (`ChunkStore::hurry`), which else keep a chunk's bytes for five seconds. So after a crash the end is as the file says; what is left is a few
   loops, in which a worker writes the one and then the other. New things the fight does to the end call it too. What counts up is written with the world's other files: of a spike that was being
   made the stage begins again, and makes it once more.
+  **What goes on is written every five seconds** (`keep_fight`): the chunk the dragon is in, and those of the crystals that are gone. A
+  chunk's own turn comes every few minutes, and by then a dragon has left the one and long since come into the other: a crash left it
+  on disk nowhere, or as it was made.
+  **Of a chunk whose bytes have the dragon there is one rule** (`may_be_written`): it is written without it, and leaves, only when newer
+  bytes have it and are in their file; and there is no third copy while there are two. Whoever writes a chunk or lets one leave asks it
+  (`tend_chunks`: the clock, `save_with_fight`, nobody near), and in every loop, in a game that stands and with nobody in the end as well,
+  `tend_kept_dragon` has the dragon written where it is if such a chunk waits for that. A new way for a chunk to be written asks it too.
+  Who is dead is not read again (`read_entity`): the fight's file may be on disk before the chunk the dragon died in.
   **A world without the file is one of before this**, and so is a new one: `needs_scan`, and the end itself is asked (`scan_for_dragon`).
 - **Nothing of the fight reads a chunk by asking for it.** Vanilla loads what it asks for on the spot; here the arena is asked for when
   somebody comes within 192 blocks (`hold_arena`: `TicketType.DRAGON` - ten chunks about the middle, those within eight of which run

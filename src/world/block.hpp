@@ -140,6 +140,10 @@ u32 spawn_egg_of(u32 type);  // SpawnEggItem.byId: the egg that makes this entit
 // HoneycombItem.WAXABLES: the first state of the block this one is with wax on - a state keeps its
 // offset (withPropertiesOf). 0: it takes none, or becomes a block the server cannot simulate.
 u32 waxed_block(u32 block);
+// WeatheringCopper.PREVIOUS_BY_BLOCK: the first state of the block this one has weathered from - a state keeps its offset. 0: it
+// is as new, or does not weather. And HoneycombItem.WAX_OFF_BY_BLOCK: is it one with wax on?
+u32 weathered_from(u32 block);
+bool has_wax_on(u32 block);
 // The item's default BLOCK_TRANSFORMER component: what block_transform takes, 0 = it has none.
 u32 transformer_of(u32 item);
 // BlockTransformer.transformBlock, as far as the tables go: the first transform of the transformer
@@ -171,6 +175,8 @@ std::span<const Box> collision_boxes(BlockState s, bool& dynamic);
 // ...and of the ones vanilla moves by where the block stands (bamboo, a speleothem: state::kDynamicCollision with
 // a box of its own): that box, x0 x1 y0 y1 z0 z1, before it is moved (outline_offset). Null for any other state.
 const double* moved_collision_box(BlockState s);
+// ...the same boxes where vanilla has them of such a state that stands at (x, z): `own` is room for the one that is moved.
+std::span<const Box> collision_boxes_at(BlockState s, i32 x, i32 z, Box& own);
 // What a look is stopped by: the state's outline (BlockState.getShape for nobody in particular),
 // and the shape that says which face was clicked where the outline is hollow
 // (getInteractionShape: a cauldron, a hopper; nothing for nearly every state).

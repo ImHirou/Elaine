@@ -250,6 +250,8 @@ void Game::tick_entities() {
             tick_cloud(slot, row);  // server/entities/clouds.cpp
         else if (UNLIKELY(kind == gp::kMoverItemSpawner))
             tick_item_spawner(slot, row);  // server/entities/item_spawners.cpp
+        else if (UNLIKELY(kind == gp::kMoverBolt))
+            tick_lightning(slot, row);  // server/lightning.cpp
         else if (LIKELY(kind != kMoverEmptyItem))
             tick_living(slot, row);
         else
@@ -401,6 +403,8 @@ void Game::push(u32 row, double x, double y, double z) {
         ents_.flags[row] |= flag::kNeedsSync;
         return;
     }
+    // (AbstractWindCharge.push: nothing at all.)
+    if (UNLIKELY(ents_.type[row] == entity_type::kWindCharge || ents_.type[row] == entity_type::kBreezeWindCharge)) return;
     wake(ents_.slot[row]);
     ents_.vx[row] = ents_.vx[row] + x;
     ents_.vy[row] = ents_.vy[row] + y;

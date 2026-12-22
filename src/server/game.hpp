@@ -52,6 +52,7 @@
 #include "server/mail.hpp"
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
+#include "server/precipitation.hpp"
 #include "server/save/files.hpp"
 #include "server/save/particle_tags.hpp"
 #include "server/save/player_data.hpp"
@@ -369,11 +370,12 @@ class Game {
         // ---- its arm (server/entities/combat.cpp). Player.attackStrengthTicker is `ticks - attack_reset`: the
         // tick the arm last began to rest in - a punch, a hit, another item in the hand.
         u32 attack_reset = 0;
-        // LivingEntity.currentImpulseImpactPos (its height) and currentImpulseContextResetGraceTime:
-        // a fall after a mace's blow or a burst of wind hurts only by what lies below where that was.
+        // LivingEntity.currentImpulseImpactPos and currentImpulseContextResetGraceTime: a fall after a mace's blow or
+        // a charge of wind hurts only by what lies below where that was. (Game::begin_impulse; of the place a fall asks
+        // the height alone.)
         bool impulse = false;
         u8 impulse_grace = 0;
-        double impulse_y = 0;
+        double impulse_y = 0, impulse_x = 0, impulse_z = 0;
         // LivingEntity.recentKineticEnemies: what the spear it holds out has touched, and at which
         // tick of the game - not again for the weapon's contact cooldown. Empty but while it charges.
         struct Stabbed {
@@ -388,6 +390,14 @@ class Game {
             u8 hand = 0;
             i32 remaining = 0;
         } use;
+        // The trident that takes it along (server/entities/tridents.cpp): LivingEntity.autoSpinAttackTicks - how long yet -,
+        // autoSpinAttackDmg - what whoever it touches is hurt by - and autoSpinAttackItemStack, as its place in the inventory.
+        // That it spins at all is its flag (living_flag::kSpinAttack: Game::spinning).
+        struct Spin {
+            i32 ticks = 0;
+            float damage = 0;
+            u8 at = 0;
+        } spin;
         // ItemCooldowns: the items it may not use yet, and for how many more of its own counts of them (a group is its
         // item here). What is left and not a tick to end at: the count comes at the end of the player's tick, so what
         // it finishes within one is counted a first time in the same.
@@ -999,8 +1009,9 @@ class Game {
         kShotBreezeWindCharge,  // ...
         kShotEye,               // server/entities/ender_eyes.cpp (an EyeOfEnder is no Projectile: it hits nothing)
         kShotHook,              // server/entities/fishing.cpp
+        kShotLargeFireball,     // a ghast's (server/entities/wind_charges.cpp)
     };
-    static constexpr u32 kShotKinds = kShotHook + 1;
+    static constexpr u32 kShotKinds = kShotLargeFireball + 1;
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
@@ -1018,13 +1029,15 @@ class Game {
         entity::Handle deflected_by = 0;  // lastDeflectedBy
         u32 met_part = kNone;             // whom shot_meets found last: which of a dragon's parts that is, if it is one
         phys::Arrow arrow;                // AbstractArrow: in the ground, shaking, for how long
-        double base_damage = 2.0;         // AbstractArrow.baseDamage (ARROW_BASE_DAMAGE)
-        i32 glow = kSpectralDuration;     // SpectralArrow.duration: for how many ticks what it hurt glows
-        double old_pos[3] = {0, 0, 0};    // Entity.oldPosition: where it was as its tick began (where a pearl takes its owner)
-        ItemStack weapon;                 // AbstractArrow.firedFromWeapon
-        // AbstractArrow.soundEvent: what is heard where it hits (a crossbow's has one of its own, until it is in a block);
-        // kNone: ARROW_HIT. And piercingIgnoreEntityIds, of one that pierces (its level is the entity table's: arrow_pierce):
-        // whom it has gone through - the first of them in pierced_, and how many there are.
+        bool dealt_damage = false;        // ThrownTrident.dealtDamage: it has hit somebody, or lain there, and hits nobody more
+        bool returned = false;          // ...and was heard to set out on its way back (clientSideReturnTridentTickCount: from 0)
+        double base_damage = 2.0;       // AbstractArrow.baseDamage (ARROW_BASE_DAMAGE)
+        i32 glow = kSpectralDuration;   // SpectralArrow.duration: for how many ticks what it hurt glows
+        double old_pos[3] = {0, 0, 0};  // Entity.oldPosition: where it was as its tick began (where a pearl takes its owner)
+        ItemStack weapon;               // AbstractArrow.firedFromWeapon
+        // AbstractArrow.soundEvent: what is heard where it hits (a crossbow's has one of its own, and a trident, until it is in a
+        // block); kNone: ARROW_HIT. And piercingIgnoreEntityIds, of one that pierces (its level is the entity table's:
+        // arrow_pierce): whom it has gone through - the first of them in pierced_, and how many there are.
         u32 sound = kNone;
         u32 pierced = kNone;
         u8 pierced_count = 0;
@@ -1042,26 +1055,38 @@ class Game {
         // EyeOfEnder: whether it was sent anywhere (target != null; where to is `steer`), whether it is an item again when its
         // `life` is over (surviveAfterDeath).
         bool has_target = false, survives = false;
-        // An arrow in the ground is where a player's reach may find it (arrow_grid_): its place in its cell.
+        u8 no_deflect = 5;       // WindCharge.noDeflectTicks: for so many ticks more nothing turns it back (no other shot asks)
+        i8 explosion_power = 1;  // LargeFireball.explosionPower, a byte that a tag may say anything of
+        // An arrow in the ground is where a player's reach may find it (arrow_grid_), and what can itself be hit where what
+        // flies does (target_grid_): its place in its cell.
         bool in_grid = false;
         u32 cell = 0;
         i32 gx = 0, gz = 0;
     };
     static u8 shot_kind(u32 type);
     static ItemStack default_shot_item(u8 kind);
-    static bool arrow_kind(u8 kind) { return kind == kShotArrow || kind == kShotSpectral; }
+    static bool arrow_kind(u8 kind) {
+        return kind == kShotArrow || kind == kShotSpectral || kind == kShotTrident;
+    }  // AbstractArrow: what stays where it hits, and is picked up again
     static bool potion_kind(u8 kind) {
         return kind == kShotSplashPotion || kind == kShotLingeringPotion;
     }  // AbstractThrownPotion
     static bool fireball_kind(u8 kind) {
-        return kind == kShotSmallFireball || kind == kShotDragonFireball;
-    }  // AbstractHurtingProjectile
+        return kind == kShotSmallFireball || kind == kShotDragonFireball || kind == kShotLargeFireball;
+    }
     static bool has_item(u8 kind) {
         return kind != kShotBullet && kind != kShotDragonFireball && !wind_charge_kind(kind) && kind != kShotHook;
     }  // shown, or picked up, as a stack
     static bool wind_charge_kind(u8 kind) {
         return kind == kShotWindCharge || kind == kShotBreezeWindCharge;
     }  // AbstractWindCharge
+    // AbstractHurtingProjectile: what speeds up by a power of its own (Cold::power) and flies by tick_fireball.
+    static bool hurting_kind(u8 kind) { return fireball_kind(kind) || wind_charge_kind(kind); }
+    // #redirectable_projectile: what a blow, and what else flies into it, sends another way (Game::redirect_shot).
+    static bool redirectable_kind(u8 kind) { return wind_charge_kind(kind) || kind == kShotLargeFireball; }
+    // Of what flies, what something else that flies can hit, and a spear (ShulkerBullet.isPickable; Projectile.isPickable:
+    // #redirectable_projectile): it is in target_grid_.
+    static bool target_kind(u8 kind) { return kind == kShotBullet || redirectable_kind(kind); }
     static const phys::Kind& body_of_shot(u8 kind);
     bool is_shot(u32 slot) const { return slot < shots_.size() && shots_[slot].kind != kNoShot; }
     u32 add_shot(u32 type, Uuid uuid, double x, double y, double z, const double velocity[3], float yaw, float pitch,
@@ -1074,6 +1099,17 @@ class Game {
     void shot_took_fire(u32 slot, const double began[3]);
     bool can_be_hit(u32 row) const;
     void pickable_in(const world::Aabb& area, std::vector<u32>& rows);
+    void move_in_target_grid(u32 slot, double x, double z);
+    // What flies, can be hit and touches `area`: `f(row)`.
+    template <class F>
+    void targets_in(const world::Aabb& area, F&& f) const {
+        if (LIKELY(target_grid_.size() == 0)) return;
+        target_grid_.for_each(push_cell_of(area.min[0] - kTargetReach), push_cell_of(area.min[2] - kTargetReach),
+                              push_cell_of(area.max[0] + kTargetReach), push_cell_of(area.max[2] + kTargetReach), [&](u32 slot) {
+                                  const u32 row = ents_.by_slot(slot);
+                                  if (world::intersects(area, box_of(row))) f(row);
+                              });
+    }
     bool shot_can_hit(u32 slot, u32 target, u32 owner) const;
     bool shot_outside_owner(u32 slot, u32 row, u32 owner, const double velocity[3]);
     u32 shot_meets(u32 slot, u32 row, const double from[3], const double to[3], const double velocity[3], u32 owner,
@@ -1082,7 +1118,9 @@ class Game {
     bool shot_deflected(u32 slot, u32 target);
     bool shot_may_break(u32 slot);
     void deflect_shot(u32 slot, double power);
-    float deflect_turn_ = 0.0f;  // ...and by how much the last one was turned
+    void deflect_shot(u32 slot, const double (&power)[3]);  // ...an axis its own
+    void shot_knocks(u32 slot, u32 victim, u32 owner);      // AbstractArrow.doKnockback
+    float deflect_turn_ = 0.0f;                             // ...and by how much the last one was turned
     void shot_hit_block(u32 slot, const world::ClipHit& hit);
     bool shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // true: it was deflected
     void shot_fired(u32 slot);
@@ -1133,10 +1171,29 @@ class Game {
     void release_trident(u32 pi, u32 hand, i32 held_for);
     void tick_trident(u32 slot, u32 row);
     bool trident_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // as shot_hit_entity
+    void trident_hit_block(u32 slot, const world::ClipHit& hit);                   // EnchantmentHelper.onHitBlock: channeling
+    void channeling_strikes(const ItemStack& stack, u32 direct, u32 cause, const double at[3], u32 source, bool silent);
+    // ...and whoever one takes along (riptide). weapon_item: LivingEntity.getWeaponItem, of a player.
+    bool spinning(u32 pi) const { return (ents_.living_flags[pi] & entity::living_flag::kSpinAttack) != 0; }
+    void tick_spin(u32 pi);
+    std::vector<u32> spin_rows_;  // (tick_spin's: whom its way touches)
+    const ItemStack& weapon_item(u32 pi) const;
+    const ItemStack& weapon_of(u32 row) const;  // ...of anybody, and of what flies (Entity.getWeaponItem)
+    void wear_weapon_item(u32 pi, i32 amount);
     // ---- wind charges (server/entities/wind_charges.cpp): a player's, a dispenser's, a breeze's.
     Used use_wind_charge(u32 pi, const ItemStack& held, u32 hand);
     void tick_wind_charge(u32 slot, u32 row);
     void wind_charge_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
+    u32 make_wind_charge(const phys::Motion& m, const float rot[2], const ItemStack& stack, u32 owner);
+    u32 shoot_wind_charge(const double at[3], const double way[3], const ItemStack& stack, float power, float uncertainty);
+    void wind_bursts(u32 slot, double x, double y, double z);
+    // ...and what is thrown back (#redirectable_projectile), by a blow or by what else flies: a ghast's fireball besides, and
+    // what that does where it hits.
+    void large_fireball_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
+    bool redirect_shot(u32 slot, const double* way, const entity::Ref& owner);
+    bool deflect_projectile(u32 pi, u32 row);
+    void shot_redirects(u32 slot, u32 target, const double* momentum = nullptr);
+    void own_shot(u32 slot, const entity::Ref& owner);
     // ---- the eye of ender that is thrown (server/entities/ender_eyes.cpp).
     // Where the strongholds are: a worker finds them as this game begins (`rings` is its while it is `out`), and nothing
     // changes them afterwards.
@@ -1171,10 +1228,46 @@ class Game {
     void fishing_hook_gone(u32 slot);
     // ---- lightning (server/lightning.cpp). strike_lightning: a bolt that comes down there - of whom it is, for what it kills
     // and for channeling (LightningBolt.setCause), kNone: nobody's; `visual`: it hurts and lights nothing (setVisualOnly). Its
-    // row, kNone where there is no room. struck_by_lightning: Entity.thunderHit, by class.
+    // row, kNone where there is no room. struck_by_lightning: Entity.thunderHit, by class - of the entity in `row`, by the bolt
+    // in the slot `bolt`.
     u32 strike_lightning(double x, double y, double z, u32 cause = kNone, bool visual = false);
     void struck_by_lightning(u32 row, u32 bolt);
     void tick_lightning(u32 slot, u32 row);
+    struct Bolt {
+        u32 slot = 0;
+        i32 life = 2;              // LightningBolt.START_LIFE
+        i32 flashes = 0;           // ...how often it is seen again
+        bool visual = false;       // visualOnly
+        entity::Handle cause = 0;  // whose it is; 0: nobody's. (Vanilla asks it for one criterion alone, CHANNELED_LIGHTNING.)
+    };
+    std::vector<Bolt> bolts_;  // (each there for a second or so)
+    // Whom a bolt has changed, and which the last was that did: MushroomCow.lastLightningBoltUUID - kept while there is any bolt,
+    // for a UUID that is gone does not come again.
+    struct Changed {
+        entity::Handle who;
+        Uuid by;
+    };
+    std::vector<Changed> changed_by_bolt_;
+    std::vector<u32> bolt_near_;
+    std::vector<entity::Handle> bolt_hits_;
+    std::vector<entity::Handle> bolt_targets_;  // (lightning_target's)
+    Bolt* bolt_of(u32 slot);
+    u32 add_bolt(Uuid uuid, double x, double y, double z, float yaw, float pitch);
+    void bolt_gone(u32 slot);
+    void bolt_lights(proto::BlockPos pos, u32 more);
+    void bolt_powers_rod(proto::BlockPos pos);
+    void bolt_cleans_copper(proto::BlockPos struck);
+    void bolt_hits(u32 slot, double x, double y, double z);
+    bool changed_before(u32 row, u32 bolt);
+    bool pig_struck(u32 row);
+    bool villager_struck(u32 row);
+    // ...and where it comes from: ServerLevel.tickThunder.
+    void tick_thunder();
+    void thunder_in(i32 cx, i32 cz);
+    proto::BlockPos lightning_target(i32 x, i32 z);
+    bool nearest_rod(proto::BlockPos center, proto::BlockPos& rod);
+    void note_rod(i32 cx, i32 cz);
+    u64 thunder_in_ = 0;  // draws_before_hit: how many chunks are passed by before the next that is struck
     void amethyst_chimes(proto::BlockPos pos);
     void button_check_pressed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- what shoots (server/items/ranged_weapons.cpp): a bow and a crossbow
@@ -1913,7 +2006,12 @@ class Game {
     bool load_fight();
     void fight_changed();
     void save_with_fight(i32 x0, i32 z0, i32 x1, i32 z1);
-    void dragon_kept(u64 chunk, bool there);
+    bool dragon_kept(u64 chunk, bool there, bool newest = true);
+    void keep_fight();
+    void tend_kept_dragon();
+    bool may_be_written(u64 chunk);
+    bool dragon_is_kept();
+    bool chunk_written(u64 chunk);
     void scan_fighters();
     void scan_for_dragon();
     void find_or_create_dragon();
@@ -2264,6 +2362,7 @@ class Game {
     float apply_item_blocking(u32 pi, const DamageSource& source, float damage);
     void hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last);
     float after_armor(u32 row, const DamageSource& source, float damage);
+    float disables_blocking(u32 row) const;
     float after_magic(u32 row, const DamageSource& source, float damage) const;
     void heal(u32 row, float amount);
     void cause_exhaustion(u32 pi, float amount);
@@ -2346,6 +2445,7 @@ class Game {
     void attack_effects(u32 pi, i32 target_id, bool crit, bool sweep, bool full, bool stab, float magic);
     void item_attack_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, bool apply,
                                  u32 slot = item::equip::kMainhand, u32 part = kNone);
+    void spin_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source);
     void post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon);
     // (`item`: what an ITEM particle is a crumb of - ItemParticleOption. `block`: the state a BLOCK particle is a chip of -
     // BlockParticleOption.)
@@ -2369,6 +2469,12 @@ class Game {
     bool can_smash(u32 pi) const;
     float mace_bonus(u32 pi, const ItemStack& weapon, const item::Hit& who) const;
     void mace_hurt_enemy(u32 pi, entity::Handle target);
+    // LivingEntity.setIgnoreFallDamageFromCurrentImpulse(true, position), which is applyPostImpulseGraceTime(40) as well.
+    void begin_impulse(u32 pi, double x, double y, double z) {
+        Player& p = players_[pi];
+        p.impulse = true, p.impulse_x = x, p.impulse_y = y, p.impulse_z = z;
+        p.impulse_grace = std::max<u8>(p.impulse_grace, 40);
+    }
     void reset_impulse(u32 pi) { players_[pi].impulse = false, players_[pi].impulse_grace = 0; }
     void try_reset_impulse(u32 pi) {
         if (players_[pi].impulse_grace == 0) players_[pi].impulse = false;
@@ -2483,6 +2589,7 @@ class Game {
     bool raining() const { return is_raining(rain_level_); }                        // Level.isRaining
     bool thundering() const { return is_thundering(rain_level_, thunder_level_); }  // Level.isThundering
     bool raining_at(proto::BlockPos pos) const;                                     // Level.isRainingAt
+    bool in_water_or_rain(u32 row) const;                                           // Entity.isInWaterOrRain
     void find_spawn();
     proto::BlockPos world_begins() const;
     bool room_to_appear(proto::BlockPos at) const;
@@ -2701,8 +2808,10 @@ class Game {
         i32 arrow_shake = 0, arrow_life = 0, arrow_pickup = 0;
         double arrow_damage = 2.0;
         i32 arrow_duration = kSpectralDuration;
-        i8 arrow_pierce = 0;      // `PierceLevel`
-        u32 arrow_sound = kNone;  // `SoundEvent`; kNone: ARROW_HIT
+        i8 arrow_pierce = 0;         // `PierceLevel`
+        u32 arrow_sound = kNone;     // `SoundEvent`; kNone: ARROW_HIT
+        bool trident_dealt = false;  // `DealtDamage`
+        i8 explosion_power = 1;      // a LargeFireball's: `ExplosionPower`
         // FireworkRocketEntity: Life, LifeTime, ShotAtAngle (its FireworksItem is `item`).
         i32 rocket_life = 0, rocket_lifetime = 0;
         bool rocket_at_angle = false;
@@ -3032,15 +3141,24 @@ class Game {
     void tick_cauldron(world::BlockState state, proto::BlockPos pos);
     bool cauldron_takes_drip(world::BlockState state, u32 dripped) const;
     u32 cauldron_output_signal(world::BlockState state) const;
-    // The chunks that may hold a cauldron: the ones the rain is asked about (tick_precipitation).
+    void handle_precipitation(world::BlockState state, proto::BlockPos pos, bool snow);
+    // ---- what falls and what freezes (server/precipitation.cpp): ServerLevel.tickChunk's "iceandsnow"
     struct ChunkXz {
         i32 x, z;
     };
-    std::vector<ChunkXz> rained_chunks_;
-    void note_cauldron(i32 cx, i32 cz);
-    void find_cauldrons(const world::Chunk& c);
+    SkyChunks sky_chunks_;  // the chunks the sky may do anything to
+    u64 settles_in_ = 0;    // draws_before_hit: how many columns are passed by before the next that is looked at
+    // The chunks that may hold a lightning rod (Game::nearest_rod).
+    std::vector<ChunkXz> rod_chunks_;
+    void look_at_new_chunk(const world::Chunk& c);
     void tick_precipitation();
-    void handle_precipitation(world::BlockState state, proto::BlockPos pos, bool snow);
+    void precipitate(const world::Chunk& c, u32 column, bool rains);
+    // Level.getBlockRandomPos, of a column: x | z << 4.
+    u32 random_column() {
+        random_value_ = random_value_ * 3u + 1013904223u;
+        const u32 v = random_value_ >> 2;
+        return (v & 15) | (v >> 8 & 15) << 4;
+    }
     // ---- speleothems: the sulfur spike and the pointed dripstone (server/blocks/speleothems.cpp)
     bool speleothem_tip(world::BlockState state, proto::BlockPos pos, i32 max, proto::BlockPos& tip) const;
     bool drips_through(proto::BlockPos pos, world::BlockState state) const;
@@ -4186,6 +4304,7 @@ class Game {
         bool from_centre = false;  // its damage comes from the centre (DamageSources.badRespawnPointExplosion(boomPos))
     };
     static Blast tnt_blast();
+    static Blast wind_blast(float knockback, u32 sound);  // a burst of wind (server/entities/wind_charges.cpp)
     void explode(double x, double y, double z, float radius, u32 source = kNone, const Blast* how = nullptr);
     float seen_percent(double cx, double cy, double cz, const world::Aabb& box) const;
 
@@ -4292,6 +4411,8 @@ class Game {
     // The game rule fire_spread_radius_around_player: how near a player must be for a fire to burn on and for
     // lava to light one - -1: everywhere, 0: nowhere (/gamerule).
     i32 fire_spread_radius_ = 128;
+    // The game rule max_snow_accumulation_height: how many layers of snow a snowfall lays, 0: none (/gamerule).
+    i32 max_snow_height_ = 1;
     bool advance_weather_ = true;  // the game rule advance_weather: the setting, /gamerule
     // The game rules of commands and of the blocks that run them or spawn (/gamerule; vanilla's defaults at every start):
     // command_blocks_work, command_block_output, send_command_feedback, log_admin_commands, spawner_blocks_work,
@@ -4310,7 +4431,8 @@ class Game {
     std::vector<u32> crystal_rows_;  // (crystals_in, of a spear, a piston and a lid)
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
     base::Workers& workers_;
-    const WorldInfo& info_;  // what the server was started with: nothing of it changes
+    const WorldInfo& info_;                                       // what the server was started with: nothing of it changes
+    const i64 zoom_seed_ = worldgen::obfuscate_seed(info_.seed);  // BiomeManager.biomeZoomSeed: a SHA-256, made once
     // What the server has one of and this game writes in the tick it needs it: the random sequences,
     // the maps' numbers and where they led (server/shared.hpp: held while it is read or written).
     Shared& shared_;
@@ -4619,9 +4741,6 @@ class Game {
 
     // Primed TNT, by slot: what an explosion looks through for others to push.
     std::vector<u32> tnt_;
-    // The shulkers' bullets there are: of all that flies, what something else that flies can hit (ShulkerBullet.
-    // isPickable) - few, and looked through as the primed TNT is (pickable_in).
-    std::vector<u32> bullets_;
 
     // Everything that ticks, in the order it was created (EntityTickList): entity slots, kNone
     // where one was removed. movers_ is by entity slot.
@@ -4644,6 +4763,14 @@ class Game {
     // items of nothing) - by the same cells: what flies may hit one. Its place is kept where a mover's is (Mover::cell).
     PushGrid still_grid_;
     float still_half_width_ = 0.0f;
+    // ...and what flies and can itself be hit (target_kind), by the same cells: every shot, every arrow and every spear that is
+    // held out asks for it each tick (targets_in), with one test where there is none. By count, not measured: five hundred who
+    // throw wind charges as fast as they may (one in ten ticks) keep some 5 300 of them in the air, for nothing slows one, and
+    // it is 107 ticks to the edge of a view of ten chunks. Through a list of them that was 28 million boxes a tick; a look
+    // along a tick's way is about four cells, in each of which one of them flies where they are spread over what they can
+    // reach: some 21 thousand - and about 2 000 that go from one cell to the next.
+    PushGrid target_grid_;
+    static constexpr double kTargetReach = 0.5;  // half as wide as the widest of them: a ghast's fireball
     // ...and who of either is a wall to whatever moves (gen::entity_type::Info::solid), by the same cells: few, or nobody -
     // and then no move asks.
     PushGrid wall_grid_;

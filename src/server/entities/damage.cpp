@@ -601,9 +601,8 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
         } else if (!(kept_off >= damage)) {
             knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct]);
         }
-        // Player.blockUsingItem: what the attacker's weapon says of blocking (LivingEntity.getSecondsToDisableBlocking:
-        // the WEAPON of the stack it holds).
-        const float seconds = item::weapon_of(equipment(direct, item::equip::kMainhand)).disables_blocking;
+        // Player.blockUsingItem: what the attacker's weapon says of blocking.
+        const float seconds = disables_blocking(direct);
         const float cooldown = seconds * b->disable_cooldown_scale;
         if (seconds > 0.0f && cooldown > 0.0f) {
             const u32 ticks = static_cast<u32>(std::lround(cooldown * 20.0f));
@@ -619,6 +618,22 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
         }
     }
     return kept_off;
+}
+
+// LivingEntity.getSecondsToDisableBlocking: "weapon != null && weaponItem == getActiveItem() ? weapon.disableBlockingForSeconds()
+// : 0.0f" - the WEAPON of what it hits with, if that is what it is using, or, using nothing, what is in its main hand. (So a
+// trident that takes somebody along puts no shield down, whatever that one has in its hand by now.)
+float Game::disables_blocking(u32 row) const {
+    if (row < players_.size()) {
+        const Player& p = players_[row];
+        const u32 held = p.menu.inv.selected, with = UNLIKELY(spinning(row)) ? p.spin.at : held;
+        const u32 active = p.use.remaining > 0 && p.use.hand != 0 ? static_cast<u32>(inv::kOffhand) : held;
+        if (p.spectator() || with != active) return 0.0f;  // (getActiveItem: nothing, of a spectator)
+    } else if (constexpr u8 kOther = entity::living_flag::kUsingItem | entity::living_flag::kOffHand;
+               (ents_.living_flags[row] & kOther) == kOther) {
+        return 0.0f;
+    }
+    return item::weapon_of(weapon_of(row)).disables_blocking;
 }
 
 // EnchantmentHelper.isImmuneToDamage: an enchantment of what it holds or wears, in the slot the
@@ -660,9 +675,11 @@ float Game::after_armor(u32 row, const DamageSource& source, float damage) {
     const float armor = static_cast<float>(floor_int(ents_.attrs.value(slot, attr::kArmor)));  // getArmorValue
     const float toughness = static_cast<float>(ents_.attrs.value(slot, attr::kArmorToughness));
     float fraction = hit::armor_fraction(damage, armor, toughness);
+    // (CombatRules.getDamageAfterAbsorb: "damageSource.getWeaponItem()" - "directEntity != null ? directEntity.getWeaponItem() :
+    // null".)
     if (const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
-        direct != kNone && living(direct)) {
-        const ItemStack& weapon = equipment(direct, item::equip::kMainhand);
+        direct != kNone && !weapon_of(direct).empty()) {
+        const ItemStack& weapon = weapon_of(direct);
         const u32 cause = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
         const item::Hit who{ents_.type[row], cause == kNone ? item::kNoType : ents_.type[cause], ents_.type[direct]};
         fraction = hit::clamp(item::enchanted_armor_effectiveness(weapon, who, fraction), 0.0f, 1.0f);
@@ -1350,16 +1367,21 @@ void Game::tick_player_health(u32 pi) {
     if (UNLIKELY(movers_[ents_.slot[pi]].attr_update)) refresh_attributes(pi);
     // doTick -> LivingEntity.tick: its base tick, and what the blocks do to it. One that is dead and
     // out of the level has its counters alone.
-    if (LIKELY(!(ents_.flags[pi] & flag::kGone)))
+    if (LIKELY(!(ents_.flags[pi] & flag::kGone))) {
         tick_player_body(pi);
-    else if (UNLIKELY(!v.at_rest() || dead_or_dying(pi)))
+        // (aiStep, behind its travel; a hit of it may be its end, and `v` is not good any more)
+        if (UNLIKELY(spinning(pi)) && !(ents_.flags[pi] & flag::kGone)) tick_spin(pi);
+    } else if (UNLIKELY(!v.at_rest() || dead_or_dying(pi))) {
         tick_vitals(pi);
-    // An impulse it is under: over once it stands, swims or climbs (handleMovePlayer:
-    // tryResetCurrentImpulseContext, after what the move's fall did) and the grace of it has run
-    // out (LivingEntity.tick counts that down).
+    }
+    // An impulse it is under: over once it stands, comes down in water or lava ("hasLandedInLiquid"), climbs, glides or spins
+    // (handleMovePlayer: tryResetCurrentImpulseContext, after what the move's fall did), or is held by a block, a cobweb
+    // (Player.makeStuckInBlock), and the grace of it has run out (LivingEntity.tick counts that down).
     if (UNLIKELY(p.impulse || p.impulse_grace)) {
         const phys::Body& body = movers_[ents_.slot[pi]].body;
-        if ((ents_.flags[pi] & flag::kOnGround) || body.in_water || body.lava_height > 0 || p.climbed || p.spectator())
+        const bool landed = (body.in_water || body.lava_height > 0) && ents_.vy[pi] < 9.999999747378752E-6;
+        if ((ents_.flags[pi] & flag::kOnGround) || landed || p.own.glides || body.stuck[0] != 0.0 || p.spectator() ||
+            spinning(pi) || on_climbable(pi))  // (now: Player::climbed is what it climbed last, and stays until it lands)
             try_reset_impulse(pi);
         if (p.impulse_grace > 0) --p.impulse_grace;
     }

@@ -619,7 +619,7 @@ PORTED_BLOCKS = {
         "createBlockStateDefinition", "getAnalogOutputSignal", "hasAnalogOutputSignal", "neighborChanged", "onPlace"}),
     "WeatheringCopperBulbBlock": ("kCopperBulb", "kPlaceDefault", {
         "createBlockStateDefinition", "getAnalogOutputSignal", "hasAnalogOutputSignal", "neighborChanged", "onPlace"} | _WEATHERS),
-    # LightningRodBlock: powered for eight ticks by a bolt that strikes it - and there is no lightning: it stands.
+    # LightningRodBlock: powered for eight ticks by a bolt that strikes it (server/lightning.cpp: onLightningStrike).
     "LightningRodBlock": ("kLightningRod", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "animateTick", "createBlockStateDefinition", "getDirectSignal", "getFluidState", "getShape",
         "getStateForPlacement", "isPathfindable", "isSignalSource", "mirror", "onPlace", "ownSignal", "rotate", "tick",
@@ -776,7 +776,7 @@ PORTED_BLOCKS = {
     # ---- the sulfur spike (server/blocks/speleothems.cpp): SpeleothemBlock - a column that points up from what holds it
     # or down, each block as thick as its place in the column says; one that hangs falls when what holds it
     # goes, and hurts what it lands on; one that hangs under its block of sulfur grows, and grows the one under
-    # it. onProjectileHit: a trident breaks it - nothing here throws one. Its shape is moved by where it stands
+    # it. onProjectileHit: a trident that comes fast breaks it. Its shape is moved by where it stands
     # (gen_physics.MOVED_SHAPE).
     "SulfurSpikeBlock": ("kSpeleothem", "kPlaceRedstone", {
         "canSurvive", "getFluidState", "getMaxHorizontalOffset", "getShape", "isCollisionShapeFullBlock", "isPathfindable",
@@ -1385,7 +1385,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.player.attack.strong", "entity.player.attack.weak", "entity.player.attack.crit",
           "entity.player.attack.knockback", "entity.player.attack.sweep", "entity.player.attack.nodamage",
           "item.mace.smash_air", "item.mace.smash_ground", "item.mace.smash_ground_heavy", "enchant.thorns.hit",
-          "item.armor.equip_iron", "entity.wind_charge.wind_burst", "item.spear.hit", "item.spear.attack", "item.spear.use",
+          "item.armor.equip_iron", "entity.wind_charge.wind_burst", "entity.wind_charge.throw", "item.spear.hit", "item.spear.attack", "item.spear.use",
           "item.spear.lunge_1", "item.shield.block", "item.shield.break",
           # (what opens sounds as its BlockSetType or WoodType says - BlockInfo::alt; the tests name these)
           "block.fence_gate.open", "block.fence_gate.close", "block.wooden_trapdoor.open", "block.wooden_trapdoor.close",
@@ -1398,6 +1398,10 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime",
           "entity.splash_potion.throw", "entity.lingering_potion.throw", "entity.experience_bottle.throw",
           "item.bottle.fill_dragonbreath",
+          # (a trident - server/entities/tridents.cpp -: what riptide and channeling sound like is their tables', gen_combat; the
+          # tests name these two)
+          "item.trident.throw", "item.trident.hit", "item.trident.hit_ground", "item.trident.return", "item.trident.riptide_3",
+          "item.trident.thunder",
           # (a crossbow - server/items/ranged_weapons.cpp -: what quick charge has in the place of the first is its table's)
           "item.crossbow.loading_start", "item.crossbow.loading_middle", "item.crossbow.loading_end", "item.crossbow.shoot",
           "item.crossbow.hit", "entity.firework_rocket.launch",
@@ -1425,7 +1429,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # tests name the first)
           "item.lodestone_compass.lock", "item.spyglass.use", "item.spyglass.stop_using", "item.goat_horn.sound.0",
           # (the farm animals: what a hand does to one - server/mobs/mob_animals.cpp - and what the tests hear of them)
-          "entity.cow.milk", "entity.sheep.shear", "entity.sheep.ambient", "entity.mooshroom.shear", "entity.mooshroom.milk",
+          "entity.cow.milk", "entity.sheep.shear", "entity.sheep.ambient", "entity.mooshroom.shear", "entity.mooshroom.milk", "entity.mooshroom.convert",
           "entity.chicken.egg", "entity.chicken.ambient", "entity.baby_chicken.ambient", "entity.pig.eat",
           "item.golden_dandelion.use", "item.golden_dandelion.unuse",
           # (the monsters - server/mobs/mob_monsters.cpp - and what the tests hear of them)
@@ -1662,14 +1666,15 @@ PORTED_ITEMS = {
 }
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The
-# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (charges) has no
+# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (a fire charge) has no
 # projectile here, and stays in it.
 DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg", "kSplashPotion": "kShootSplashPotion",
                    "kLingeringPotion": "kShootLingeringPotion", "kExperienceBottle": "kShootExperienceBottle",
-                   "kFireworkRocket": "kShootRocket"}
+                   "kFireworkRocket": "kShootRocket", "kWindCharge": "kShootWindCharge"}
 # ...and those whose DispenseConfig says more than how hard and how wide - the event that is heard, and (which the jar's
-# statics do not show: FireworkRocketItem.getEntityJustOutsideOfBlockPos) where it leaves: server/redstone/dispensers.cpp has both.
-DISPENSER_EVENTS = {"kFireworkRocket": 1004}
+# statics do not show: FireworkRocketItem.getEntityJustOutsideOfBlockPos, WindChargeItem.createDispenseConfig) where it leaves:
+# server/redstone/dispensers.cpp has both.
+DISPENSER_EVENTS = {"kFireworkRocket": 1004, "kWindCharge": 1051}
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.

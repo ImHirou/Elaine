@@ -215,6 +215,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
     }
     random_value_ = static_cast<u32>(random());  // Level.randValue: RandomSource.create().nextInt()
+    thunder_in_ = draws_before_hit(random_double(), kStrikesOneIn);
+    settles_in_ = draws_before_hit(random_double(), kSettlesOneIn);
     // Each game counts its own ticks; all begin where the world was saved (a dimension that has
     // none of its own yet: at the overworld's).
     time_ = static_cast<u64>(world.kept.game_time(dimension));
@@ -356,6 +358,7 @@ void Game::run() {
             handling_tick_ = true;
             run_block_ticks();
             run_fluid_ticks();
+            tick_thunder();        // (ServerChunkCache.tickSpawningChunk: lightning, ahead of a chunk's mobs)
             tick_spawning();       // (ServerChunkCache.tickChunks: the chunks that spawn, before the chunks' own ticks)
             tick_precipitation();  // (ServerLevel.tickChunk: "iceandsnow", then the random ticks)
             run_random_ticks();
@@ -458,7 +461,8 @@ void Game::run() {
                 "%s: %.3f ms avg, %.3f ms worst, %.3f ms of it the entity tracker, %.3f ms the entities' own ticks, %.3f ms "
                 "flush, %.3f ms block ticks; "
                 "%.1f KiB/tick sent; %zu players, %u entities (%u at rest), %zu chunks (%zu on their way, %zu to be written, "
-                "%zu with random ticks to run), %llu scheduled ticks, %.1f MiB of world, %.1f MiB of chunks half made",
+                "%zu with random ticks to run), %llu scheduled ticks, %.1f MiB of world, %.1f MiB of chunks half made and %u "
+                "tasks out that make more",
                 dim_.thread, static_cast<double>(busy_ns) / kStatsEvery / 1e6, static_cast<double>(worst_ns) / 1e6,
                 static_cast<double>(track_ns) / kStatsEvery / 1e6, static_cast<double>(move_ns) / kStatsEvery / 1e6,
                 static_cast<double>(flush_ns) / kStatsEvery / 1e6, static_cast<double>(block_ns) / kStatsEvery / 1e6,
@@ -467,7 +471,8 @@ void Game::run() {
                 static_cast<unsigned long long>(world_.block_ticks().count() + world_.fluid_ticks().count()),
                 static_cast<double>(world_.memory_bytes()) / (1024.0 * 1024.0),
                 static_cast<double>(world_.store().generation() ? world_.store().generation()->kept_bytes() : 0) /
-                    (1024.0 * 1024.0));
+                    (1024.0 * 1024.0),
+                world_.store().generation() ? world_.store().generation()->running() : 0u);
             busy_ns = worst_ns = track_ns = move_ns = flush_ns = block_ns = sent_bytes = 0;
         }
 
@@ -1155,7 +1160,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.dimension = dim_.name;
     login.game_mode = static_cast<u8>(p.mode);
     login.previous_game_mode = p.prev_mode;
-    login.hashed_seed = static_cast<u64>(worldgen::obfuscate_seed(info_.seed));  // BiomeManager.obfuscateSeed
+    login.hashed_seed = static_cast<u64>(zoom_seed_);               // BiomeManager.obfuscateSeed
     login.portal_cooldown = static_cast<u32>(portal_cooldown(pi));  // (CommonPlayerSpawnInfo: Entity.getPortalCooldown)
     login.is_flat = info_.flat;  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
     login.sea_level = static_cast<u32>(generator_.sea_level());  // a VarInt; -63 for the flat generator
@@ -1226,7 +1231,7 @@ void Game::fill_respawn(cb::Respawn& packet, const Player& p, u8 data_to_keep) c
     packet.portal_cooldown = static_cast<u32>(portal_cooldown(static_cast<u32>(&p - players_.data())));
     packet.dimension_type = dim_.type;
     packet.dimension = dim_.name;
-    packet.hashed_seed = static_cast<u64>(worldgen::obfuscate_seed(info_.seed));
+    packet.hashed_seed = static_cast<u64>(zoom_seed_);
     packet.game_mode = static_cast<u8>(p.mode);
     packet.previous_game_mode = p.prev_mode;
     packet.is_flat = info_.flat;
@@ -1360,6 +1365,7 @@ void Game::respawn(u32 pi) {
     forget_exit(pi);
     p.sleep_counter = 0;
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
+    p.spin = {};
     p.cooldowns.clear();
     ents_.set_living_flags(pi, 0);
     ents_.set_air(pi, ents_.max_air(pi));
@@ -1845,6 +1851,7 @@ void Game::hear_number(Setting setting, i64 value) {
         case Setting::kPlayerMovementCheck: player_movement_check_ = on; break;
         case Setting::kElytraMovementCheck: elytra_movement_check_ = on; break;
         case Setting::kMaxCommandSequenceLength: max_command_sequence_length_ = static_cast<i32>(value); break;
+        case Setting::kMaxSnowAccumulationHeight: max_snow_height_ = static_cast<i32>(value); break;
         case Setting::kTickRate:  // ServerTickRateManager.setTickRate: everyone is told
             rate_.set_rate(std::bit_cast<float>(static_cast<u32>(value)));
             broadcast(cb::TickingState{rate_.rate, rate_.frozen});

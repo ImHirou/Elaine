@@ -13,11 +13,11 @@
 // over it - sets them off four ticks later (a scheduled tick), and they stay `triggered` until it leaves.
 //
 //   and ProjectileDispenseBehavior, of what flies here: an arrow of any kind, a snowball, an egg of any colour, a potion that is
-//   thrown, a bottle o' enchanting, a firework rocket (gen::dispenser::kShots: the item, and its DispenseConfig)
+//   thrown, a bottle o' enchanting, a firework rocket, a wind charge (gen::dispenser::kShots: the item, and its DispenseConfig)
 //   ...and of a glass bottle, which it fills, and a bottle of water, which makes mud (server/items/bottles.cpp)
 //
 // What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
-//   * what else flies (fire charges, wind charges), boats and minecarts: there are no such entities. (A
+//   * what else flies (fire charges), boats and minecarts: there are no such entities. (A
 //     pearl is no ProjectileItem: it is dropped, as in vanilla.)
 //   * a full bucket, bone meal, a spawn egg, an armor stand, shears, glowstone, a brush, honeycomb: each is a behaviour of
 //     its own that is not ported yet. (A shulker box is: ShulkerBoxDispenseBehavior, below - dispense_shulker_box.) Which
@@ -51,7 +51,8 @@ namespace {
 constexpr i32 kTriggerDuration = 4;  // DispenserBlock.TRIGGER_DURATION
 // LevelEvent.SOUND_DISPENSER_DISPENSE, _FAIL, SOUND_DISPENSER_PROJECTILE_LAUNCH, PARTICLES_SHOOT_SMOKE
 constexpr u32 kEventDispense = 1000, kEventFail = 1001, kEventLaunch = 1002, kEventSmoke = 2000;
-constexpr u32 kEventRocket = 1004;  // SOUND_FIREWORK_SHOOT
+constexpr u32 kEventRocket = 1004;      // SOUND_FIREWORK_SHOOT
+constexpr u32 kEventWindCharge = 1051;  // SOUND_WIND_CHARGE_SHOOT
 constexpr u32 kSlots = 9;
 
 u32 dispenser_facing(BlockState s, const BlockInfo& info) { return kFacingOfSix[(s - info.first_state) / disp::kFacingStride]; }
@@ -113,6 +114,8 @@ u32 Game::shoot_stack(const double at[3], const double towards[3], ItemStack sta
     // FireworkRocketItem.asProjectile: shot at an angle.
     if (shot->what == gen::dispenser::kShootRocket)
         return make_rocket(at, std::move(stack), kNone, true, towards, shot->power, shot->uncertainty);
+    if (shot->what == gen::dispenser::kShootWindCharge)  // (server/entities/wind_charges.cpp)
+        return shoot_wind_charge(at, towards, stack, shot->power, shot->uncertainty);
     const u32 type = shot_type(shot->what, stack.item());
     const ItemStack one = stack;
     const u32 made = shoot_towards(type, at, towards, std::move(stack), shot->power, shot->uncertainty);
@@ -186,13 +189,14 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
                               (pos.z + 0.5) + (0.7 * world::kStepZ[facing] + 0.0)};
         const double towards[3] = {static_cast<double>(world::kStepX[facing]), static_cast<double>(world::kStepY[facing]),
                                    static_cast<double>(world::kStepZ[facing])};
-        const bool rocket = shot->what == gen::dispenser::kShootRocket;
-        const double outside[3] = {(pos.x + 0.5) + world::kStepX[facing] * 0.5000099999997474,
-                                   (pos.y + 0.5) + world::kStepY[facing] * 0.5000099999997474,
-                                   (pos.z + 0.5) + world::kStepZ[facing] * 0.5000099999997474};
-        shoot_stack(rocket ? outside : at, towards, chests_[id].items[slot].with_count(1), kPickupAllowed);
+        // (...and a wind charge a whole block out: "getDispensePosition(source, 1.0, Vec3.ZERO)".)
+        const bool rocket = shot->what == gen::dispenser::kShootRocket, wind = shot->what == gen::dispenser::kShootWindCharge;
+        const double off = wind ? 1.0 : 0.5000099999997474;
+        const double outside[3] = {(pos.x + 0.5) + world::kStepX[facing] * off, (pos.y + 0.5) + world::kStepY[facing] * off,
+                                   (pos.z + 0.5) + world::kStepZ[facing] * off};
+        shoot_stack(rocket || wind ? outside : at, towards, chests_[id].items[slot].with_count(1), kPickupAllowed);
         take_one();
-        level_event(rocket ? kEventRocket : kEventLaunch, pos, 0);
+        level_event(rocket ? kEventRocket : wind ? kEventWindCharge : kEventLaunch, pos, 0);
         level_event(kEventSmoke, pos, static_cast<i32>(facing));
     } else if (item::is_shulker_box(item)) {
         // ShulkerBoxDispenseBehavior, an OptionalDispenseItemBehavior: the box is placed before it, or it clicks.

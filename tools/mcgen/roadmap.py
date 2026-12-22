@@ -108,7 +108,7 @@ MILESTONES = [
      r"CreakingHeartBlock|SculkSensorBlock|CalibratedSculkSensorBlock|SculkShriekerBlock|VaultBlock|TrialSpawnerBlock|SpawnerBlock|"
      r"PotentSulfurBlock)$"),
     ("Redstone", "Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are "
-     "not there: what rides (a detector rail feels nothing), lightning on a rod, and the items a dispenser has a use for and does "
+     "not there: what rides (a detector rail feels nothing), and the items a dispenser has a use for and does "
      "not use yet (docs/status.md, \"Redstone\").",
      r"^(RedstoneWireBlock|RedstoneTorchBlock|RedstoneWallTorchBlock|RepeaterBlock|ComparatorBlock|LeverBlock|ButtonBlock|"
      r"PressurePlateBlock|WeightedPressurePlateBlock|ObserverBlock|PistonBaseBlock|PistonHeadBlock|MovingPistonBlock|NoteBlock|"
@@ -137,8 +137,8 @@ SYSTEMS = [
     ("x", "The sound of a block being placed, for the others (`sound`)"),
     ("x", "Fluids: water and lava that flow, fluid ticks, waterlogged blocks that ask for them"),
     ("x", "Redstone signals (`SignalGetter`), dust in vanilla's order, block events, pistons"),
-    ("x", "The time of day and the weather: light that changes with them, rain on cauldrons and on fire"),
-    (" ", "Snow that settles, water that freezes (`tickPrecipitation`), ice that melts beside a light, farmland that rain wets"),
+    ("x", "The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`), lightning"),
+    (" ", "Ice that melts beside a light, farmland that rain wets"),
     ("x", "Experience orbs: ores that are mined, a furnace's stored experience"),
     (" ", "The experience of ores blown up by a player's TNT (who lit it is not kept)"),
     ("x", "Item physics: dropped and spilled items fall and are pushed by explosions"),
@@ -366,8 +366,8 @@ A box is ticked when every block of the class can be placed; `(n of m)` says how
 
 Some blocks that are ticked still do less than in vanilla, because a system around them is
 missing; those gaps are listed under "Systems" below, in docs/status.md and in docs/architecture.md,
-never silently: ice does not melt beside a light, snow does not settle, a fence takes no lead, a rail
-carries no minecart.
+never silently: ice does not melt beside a light, rain does not wet farmland, a fence takes no lead, a
+rail carries no minecart.
 
 ## Systems
 

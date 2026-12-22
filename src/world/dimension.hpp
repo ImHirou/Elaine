@@ -197,6 +197,8 @@ class Dimension {
     usize loading_count() const { return map_.loading_count(); }
 
     // ---- chunks: at once, on this thread
+    // (For one that is not here it stands still until a worker has read or made it - which on a machine that is busy with
+    // other things as well takes the longer, for the workers give way to those: base/workers.hpp.)
     Chunk& load(i32 cx, i32 cz);
     Chunk& lit(i32 cx, i32 cz);
     Chunk& ticking(i32 cx, i32 cz);

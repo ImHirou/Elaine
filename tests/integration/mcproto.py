@@ -112,6 +112,7 @@ SHULKER_DATA = _constants("entities.hpp", "shulker")      # ...of a shulker: the
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]
 EYE_DATA = _constants("entities.hpp", "eye_of_ender")     # ...of an eye that was thrown: EYE_DATA["kItemStack"]
 ARROW_DATA = {**_constants("entities.hpp", "abstract_arrow"), **_constants("entities.hpp", "arrow")}   # ...of an arrow: ARROW_DATA["kInGround"]
+TRIDENT_DATA = _constants("entities.hpp", "thrown_trident")   # ...of a trident, beside an arrow's own: TRIDENT_DATA["kIdLoyalty"], ["kIdFoil"]
 CLOUD_DATA = _constants("entities.hpp", "area_effect_cloud")  # ...of a cloud: its radius, whether it waits, its particle
 ITEM_SPAWNER_DATA = _constants("entities.hpp", "ominous_item_spawner")  # ...of what hangs over a trial spawner's players: its stack
 BLAZE_DATA = _constants("entities.hpp", "blaze")          # ...of a blaze: BLAZE_DATA["kFlags"] (1 charged)
@@ -779,7 +780,7 @@ class Client:
         low, sections = (0, 16) if self.dimension in ("minecraft:the_nether", "minecraft:the_end") else (-64, 24)
         if not 0 <= y - low < sections * 16:
             return BLOCK["kVoidAir"]
-        held = self.chunks[chunk] if sections == 24 else parse_chunk(Reader(self.chunks.raw(chunk)), sections)
+        held = self.chunks.of(chunk, sections)
         return chunk_block(held, x & 15, y, z & 15, low)
 
     def send_together(self, *packets: tuple) -> None:
@@ -1434,14 +1435,25 @@ class ChunkCache(dict):
     def __init__(self):
         super().__init__()
         self._parsed = {}
+        self._lower = {}       # ...and of(): the chunks of a dimension that is less high
 
     def put(self, pos: tuple, packet: bytes) -> None:
         super().__setitem__(pos, packet)
         self._parsed.pop(pos, None)
+        self._lower.pop(pos, None)
 
     def drop(self, pos: tuple) -> None:
         super().pop(pos, None)
         self._parsed.pop(pos, None)
+        self._lower.pop(pos, None)
+
+    def of(self, pos: tuple, sections: int) -> dict:
+        """The chunk, of a dimension that is so many sections high."""
+        if sections == 24:
+            return self[pos]
+        if pos not in self._lower:
+            self._lower[pos] = parse_chunk(Reader(self.raw(pos)), sections)
+        return self._lower[pos]
 
     def raw(self, pos: tuple) -> bytes:
         return super().__getitem__(pos)

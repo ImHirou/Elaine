@@ -6,7 +6,8 @@ What is in which file. The short map is in AGENTS.md.
 src/base/     types.hpp (u8..u64, LIKELY, DCHECK; Java's sums of ints and longs that wrap: java_add, java_sub, java_mul),
               each_once.hpp (a list read as the LinkedHashSet it stands for), buf.hpp (ByteBuf, BufPool), spsc.hpp (lock-free queues), log, clock,
               platform.hpp (what the operating system is asked for - files, waits, the console's input, the request to
-              stop - with platform_linux.cpp and platform_win.cpp; windows.rc / .manifest: UTF-8 paths), aligned.hpp,
+              stop - with platform_linux.cpp and platform_win.cpp; windows.rc / .manifest: UTF-8 paths), cgroup.hpp (what
+              Linux says of a process's share of the processors, read), aligned.hpp,
               java_number.* (a float as Java prints it),
               workers.* (worker threads: a task out through one SPSC ring, its result back through another; the owner may
               sleep until one is done - WorkerPool is the threads, Workers one owner's port of them: a pair of rings
@@ -37,8 +38,8 @@ src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the
               unbreaking, the attribute modifiers a stack's enchantments give - tables of gen_mining.py),
               combat.* (what a hit asks of the stacks in it: the modifiers an item gives its holder, what it is as a
               weapon, a spear, a shield; what enchantments add to a hit and keep off one - tables of gen_combat.py),
-              ammo.* (what a bow and a crossbow ask of the stacks in them: what a crossbow is loaded with, what is nobody's
-              to pick up, what multishot, piercing and quick charge make of a shot - tables of gen_combat.py)
+              ammo.* (what a bow, a crossbow and a trident ask of the stacks in them: what a crossbow is loaded with, what is nobody's
+              to pick up, what multishot, piercing, quick charge, loyalty and riptide make of a shot - tables of gen_combat.py)
 src/phys/     physics.* (entity physics: Entity.move and the ticks of an item, a primed TNT, an experience orb, a living entity - in the
               air, in water and in lava, and the fire it is on - pure functions over a position, a velocity and a
               Body; what is at rest), dragon.* (how the dragon of the end flies, and where its parts are), ender_eye.hpp (how a thrown eye of
@@ -259,7 +260,9 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               chat.cpp (what is said: chat packets in and out, who is shown what), clock.* (world clocks, time
               markers, how dark the sky is: pure functions), time.cpp (the game's clocks: who is told, what is kept;
               the suggestions a client asks for), weather.* (weather.hpp: what is kept of the weather and a tick of its
-              cycle, pure; weather.cpp: who is told, `/weather`'s part, a night that ends the rain), locate.cpp (`/locate structure`: a search handed to a worker in steps,
+              cycle, pure; weather.cpp: who is told, `/weather`'s part, a night that ends the rain), precipitation.* (what falls and what
+              freezes: snow, ice, what is handed to a cauldron, and which chunks are asked), lightning.cpp (where a storm strikes, the bolt,
+              whom and what it changes: rods, copper, fire), locate.cpp (`/locate structure`: a search handed to a worker in steps,
               the answer when it is back - and a map's search, which waits in the same queue), maps.* (a map: what it shows,
               who carries it, what they are told; and the map a loot table makes - the container that waits for the search),
               command.* (the command tree: syntax lines, Brigadier's parse, the `commands` packet), command_args.cpp
@@ -286,7 +289,7 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               pool.hpp, bits.hpp
 tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; hub_test.cpp: a reactor and the hub on
               threads, with a socket and games that are the test's own; workers_test.cpp: a pool and its owners'
-              ports; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
+              ports; platform_test.cpp: how many processors there are for the server; dimensions_test.cpp: the table, Shared, the roster's copy; steps_test.cpp: when a step is due and on
               which block, and the rows; pickup_test.cpp: which of two weapons or helmets a mob would rather have, who can
               wear what; goat_test.cpp: a long jump - the draw among its candidates, its velocity, the arcs that are clear -
               and a goat as tables; amphibious_test.cpp: what walks and swims, with no game; dragon_test.cpp: the dragon's flights as a vanilla server flew
@@ -317,7 +320,7 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
               who comes by itself in a trial chamber and in a fortress; entity_probe.py, which has one bot watch another (part
               `steps`: what is heard of a player that walks); end_probe.py, which starts both servers in a world of one seed and compares what happens in the
               middle of the end - crystals, the fight, the way home, the gateways; refusal_probe.py, which sends one packet that should end a connection
-              from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow and
+              from each of some fifty and records what the client is told; shot_probe.py, which has a bot throw, shoot a bow, be taken along by a trident and
               watch a dispenser and the blocks an arrow hits; dragon_probe.py, which flies, hits, shoots and kills dragons of the end, and
               writes their flights as the vectors of tests/unit/dragon_test.cpp; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables

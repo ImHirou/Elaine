@@ -2125,7 +2125,7 @@ namespace block_flag {
         event = gen_game.DISPENSER_EVENTS.get(kind)
         if (config != {"uncertainty": config["uncertainty"], "power": config["power"]} | ({"overrideDispenseEvent": event} if event else {}) or
                 behaviour["projectileItem"] != name):
-            die(f"{name}: its DispenseConfig is {config} - server/redstone/dispensers.cpp knows the default's position and event only")
+            die(f"{name}: its DispenseConfig is {config} - server/redstone/dispensers.cpp knows the default's position and event, and those of DISPENSER_EVENTS")
         shots.append((item_ids[name], gen_game.DISPENSER_SHOTS[kind], config["power"], config["uncertainty"], name))
     if {k for _, k, _, _, _ in shots} != set(gen_game.DISPENSER_SHOTS.values()):
         die("gen_game.DISPENSER_SHOTS: a kind of item there is shot by no dispenser")
@@ -2135,7 +2135,7 @@ namespace block_flag {
                 "// ProjectileDispenseBehavior of what flies here: the item, what it is shot as (server/redstone/dispensers.cpp),\n"
                 "// and its DispenseConfig - power and uncertainty; in id order.\n"
                 "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg, kShootSplashPotion, kShootLingeringPotion,\n"
-                "                       kShootExperienceBottle, kShootRocket };\n"
+                "                       kShootExperienceBottle, kShootRocket, kShootWindCharge };\n"
                 "struct Shot {\n    unsigned short item;\n    unsigned char what;\n    float power, uncertainty;\n};\n"
                 f"inline constexpr Shot kShots[{len(shots)}] = {{\n" +
                 "".join(f"    {{{i}, {what}, {cfloat32(power)}, {cfloat32(unc)}}},  // {name.split(':', 1)[1]}\n"
@@ -3415,6 +3415,8 @@ ENTITY_DATA_CLASSES = [
     ("eye_of_ender", "net.minecraft.world.entity.projectile.EyeOfEnder", "entity"),
     ("abstract_arrow", "net.minecraft.world.entity.projectile.arrow.AbstractArrow", "entity"),
     ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
+    # A trident: how hard it is drawn back to whoever threw it, and whether it shines.
+    ("thrown_trident", "net.minecraft.world.entity.projectile.arrow.ThrownTrident", "abstract_arrow"),
     # (AbstractHurtingProjectile, between Projectile and it, defines nothing.)
     ("fireball", "net.minecraft.world.entity.projectile.hurtingprojectile.Fireball", "entity"),
     # A crystal of the end: where its beam goes, and whether it stands on its slab.

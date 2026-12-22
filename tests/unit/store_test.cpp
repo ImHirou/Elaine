@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <random>
 
@@ -1319,6 +1320,48 @@ TEST(Persistence, WhatWaitsForItsRegionCanBeGivenUp) {
     pump_out();
     EXPECT_EQ(came.size(), 100u);
     EXPECT_EQ(dim.store().regions(), 1u);
+}
+
+// ChunkStore::hurry and written: a chunk's bytes wait five seconds for others of their region, unless they are in a hurry - and
+// those of another region are in none for that. What cannot be written at all is waited for by nobody.
+TEST(Persistence, WhatIsInAHurryDoesNotWaitForItsRegion) {
+    TempDir dir;
+    std::ofstream(dir.path + "/r.-1.0.rgn", std::ios::binary) << "this is no region file";
+    Hills gen;
+    base::Workers workers(1);
+    ChunkStore store(workers, kOverworld, gen, dir.path, false);
+    const auto run = [&](u64 from, u64 to) {
+        for (u64 tick = from; tick < to; ++tick) {
+            store.tick(tick);
+            workers.drain();
+        }
+    };
+    const std::vector<u8> bytes(300, 7);
+    EXPECT_TRUE(store.written(3, 5));  // (nothing was saved of it)
+    store.save(3, 5, bytes);
+    store.save(40, 5, bytes);
+    run(1, 20);
+    EXPECT_FALSE(store.written(3, 5));
+    EXPECT_FALSE(store.written(40, 5));
+    store.hurry(3, 5);
+    run(20, 25);  // (its file is made, and then written)
+    EXPECT_TRUE(store.written(3, 5));
+    EXPECT_FALSE(store.written(40, 5));
+    // The hurry is over with that: what is saved there next waits again.
+    store.save(3, 5, bytes);
+    run(25, 30);
+    EXPECT_FALSE(store.written(3, 5));
+    EXPECT_FALSE(store.failed());
+    run(30, 160);
+    EXPECT_TRUE(store.written(3, 5));
+    EXPECT_TRUE(store.written(40, 5));
+    // A region that cannot be opened.
+    store.save(-3, 5, bytes);
+    EXPECT_FALSE(store.written(-3, 5));
+    store.hurry(-3, 5);
+    run(160, 165);
+    EXPECT_TRUE(store.written(-3, 5));
+    EXPECT_TRUE(store.failed());
 }
 
 TEST(Persistence, WithoutADirectoryNothingIsKept) {

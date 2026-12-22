@@ -116,7 +116,14 @@ struct Kind {
     bool flaps = false;        // Chicken.isFlapping, onFlap: in the air it is told of by the way it flies
     bool lands = true;         // Entity.checkFallDamage: else its class's is empty (a bat, a ghast), and no ground is told of it
     float step_length = 0.0f;  // Entity.nextStep: moveDist and this - and 0 is Entity's own, the next whole number
+    // ---- of an AbstractHurtingProjectile: what the air, and what water, leaves it of its velocity a tick (getInertia,
+    // getLiquidInertia)
+    float inertia = 0.95f, liquid_inertia = 0.8f;
+    // How far under where it is its box begins (AbstractWindCharge.makeBoundingBox): of all else, there.
+    double box_down = 0.0;
 };
+// AbstractWindCharge.makeBoundingBox: "position.y - 0.15000000596046448" ((double) 0.15f)
+inline constexpr double kWindChargeDown = 0.15000000596046448;
 // Kind::bubbles. Entity's own: thrown up or pulled under, as fast as 1.8 and 0.9 where air is above the column
 // and 0.7 and 0.3 inside it. Projectile's: the same push with no end to it. An arrow in the ground: none.
 inline constexpr u8 kBubblesEntity = 0, kBubblesShot = 1, kBubblesNone = 2;
@@ -173,6 +180,14 @@ inline constexpr Kind kRocket = [] {
 inline constexpr Kind kDragonFireball = [] {  // DRAGON_FIREBALL: the same, a block wide
     Kind k = kHurting;
     k.width = k.height = 1.0f;
+    return k;
+}();
+// ...WIND_CHARGE, BREEZE_WIND_CHARGE (AbstractWindCharge: a small fireball's size, about its middle and not over its feet, and
+// as fast in the end as in the beginning: its getInertia is 1, and its getLiquidInertia that).
+inline constexpr Kind kWindCharge = [] {
+    Kind k = kHurting;
+    k.inertia = k.liquid_inertia = 1.0f;
+    k.box_down = kWindChargeDown;
     return k;
 }();
 // ...ARROW, SPECTRAL_ARROW (AbstractArrow: gravity 0.05) - and one that is in the ground, which no current
@@ -276,7 +291,8 @@ struct Body {
     bool on_ground_no_blocks = false;
     bool on_ground = false;  // Entity.onGround()
     bool horizontal_collision = false, vertical_collision = false, vertical_collision_below = false;
-    bool no_physics = false;  // Entity.noPhysics: an item inside a block, an armor stand without gravity, a spectator
+    bool no_physics = false;  // Entity.noPhysics: an item inside a block, an armor stand without gravity, a spectator, a trident
+                              // on its way back
     bool no_gravity = false;  // Entity.isNoGravity()
     // What its effects say of how it moves, as they are when this tick moves it (a living entity's;
     // set by whoever keeps the effects: entity::moving_after_tick). Levitation as its level - the
@@ -451,6 +467,7 @@ struct OwnWay {
     // What its last travel ended at, gliding, hurts by (LivingEntity.handleFallFlyingCollisions: "(float) ((moveHorLength -
     // newMoveHorLength) * 10.0 - 3.0)", where something was in its way): nought or less for nothing. The game's to do.
     float wall = 0.0f;
+    bool beside = false;  // Entity.horizontalCollision, of its last travel: something stood in its way (what ends a spin)
 };
 
 // #can_glide_through: a vine, which can be climbed and which who glides does not hold on to (LivingEntity.onClimbable).
@@ -598,6 +615,9 @@ void shoot(Motion& m, float rot[2], double x, double y, double z, float power, f
 // not stand).
 void shoot_from_rotation(Motion& m, float rot[2], float x_rot, float y_rot, float y_offset, float power, float uncertainty,
                          const double drawn[6], const double known[3], bool source_on_ground);
+// TridentItem.releaseUsing, of riptide: what it throws whoever holds it by - the way that one looks (`x_rot`, `y_rot`), as hard
+// as `strength` says -, in float as it is there.
+void riptide(float x_rot, float y_rot, float strength, double push[3]);
 // The way a crossbow shoots (CrossbowItem.shootProjectile), for `shoot`: the way who holds it looks (`x_rot`, `y_rot`: its
 // getViewVector, which of what lives goes by its head), turned by `angle` degrees about what is up to it - in float, as JOML
 // has it.
@@ -608,6 +628,8 @@ void crossbow_way_to(const double to[3], float x_rot, float y_rot, float angle, 
 // ProjectileDeflection.REVERSE: back the way it came at half of `power` its speed, turned about by 170 to 190
 // degrees. `drawn`: RandomSource.nextFloat().
 float deflect_reverse(Motion& m, float rot[2], double power, float drawn);  // the turn: 170 degrees, and up to 20 more
+// ...with a power of its own along each axis (a trident's: it drops where it hit).
+float deflect_reverse(Motion& m, float rot[2], const double power[3], float drawn);
 
 // The way a projectile is about to go: from where it is to where its velocity takes it, or to where a block
 // stops it (BlockGetter.clip: ClipContext.Block.COLLIDER, Fluid.NONE).
@@ -630,9 +652,9 @@ Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b);
 Fate still_tick(World& w, const Kind& k, Motion& m, Body& b);
 // ...of one with nobody about: where a block is in the way, it ends there (Flight::block, for whoever asks).
 Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], Flight& f);
-// AbstractHurtingProjectile.tick, of a small fireball:
+// AbstractHurtingProjectile.tick, of a small fireball, the dragon's, a wind charge:
 //   hurting_begin     applyInertia - "movement.add(movement.normalize().scale(accelerationPower)).scale(inertia)",
-//                     0.95, in water 0.8 (getInertia, getLiquidInertia) - and the look along its way
+//                     0.95, in water 0.8, a wind charge's 1 (Kind::inertia, liquid_inertia) - and the look along its way
 //   hurting_move      ProjectileUtil.rotateTowardsMovement(0.2f), setPos(`at`), applyEffectsFromBlocks
 //   shot_base_tick    Projectile.tick -> Entity.baseTick
 // Between begin and move the game asks whether it is gone (no chunk where it is) and who is in its way; between
@@ -661,6 +683,9 @@ struct Arrow {
     u8 shake = 0;                    // shakeTime: seven ticks after it hit, in which nobody picks it up
     i32 life = 0;                    // ticks in the ground: at 1200 it is gone (tickDespawn)
     i32 in_ground_time = 0;          // inGroundTime
+    // What a trident has of its own (ThrownTrident):
+    float water_inertia = 0.6f;  // getWaterInertia: 0.99, of one
+    bool stays = false;          // tickDespawn: one that comes back, to somebody who may have it, lies there for good
 };
 enum class ArrowTick : u8 { kFlies, kInGround, kGone };
 // AbstractArrow.tick, of an arrow:
@@ -676,6 +701,9 @@ enum class ArrowTick : u8 { kFlies, kInGround, kGone };
 //                 Projectile.tick -> Entity.baseTick
 // Between begin and move, Projectile.checkLeftOwner and who is in the way - the game's; between move and
 // end, what it hit is told: a block (arrow_stick), an entity.
+// One without physics (Body::no_physics: a trident on its way back) goes through all that: no block holds it, though it was
+// in the ground a moment ago - and goes on saying so (IN_GROUND) -, nothing is in its way (Flight::block: none), no block does
+// anything to it, nothing pulls it down; and it is turned the way it came from.
 ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flight& f, float (*random_float)(void*), void* rng);
 void arrow_move(World& w, Motion& m, Body& b, const double from[3], const double at[3]);
 void arrow_stick(Motion& m, Arrow& a, world::BlockState hit);
@@ -683,6 +711,10 @@ Fate arrow_end(World& w, Motion& m, Body& b, const Arrow& a);
 // ...of one with nobody about, whatever it hits (Projectile.hitTargetOrDeflectSelf: a block that is air by
 // now is no hit).
 Fate arrow_tick(World& w, Motion& m, Body& b, Arrow& a, float rot[2], float (*random_float)(void*), void* rng);
+// ThrownTrident.tick, of one that is drawn back to its owner, whose eyes are at `eye`: raised towards them at once
+// (setPosRaw: a sixty-seventh of the way for each of `loyalty`), and a twentieth of a block a tick faster that way for each -
+// before the tick that takes it along (arrow_begin).
+void trident_drawn(Motion& m, const double eye[3], i32 loyalty);
 
 // ---- at rest
 //

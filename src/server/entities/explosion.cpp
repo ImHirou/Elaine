@@ -190,10 +190,13 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     if (kind.cause != kNone && source != kNone) blast.type = gen::damage::kPlayerExplosion, blast.cause = kind.cause;
     if (kind.from_centre) blast.has_position = true, blast.pos[0] = x, blast.pos[1] = y, blast.pos[2] = z;
     // ServerExplosion.shouldAffectBlocklikeEntities, with the game rule mob_griefing as it is made, on: false of a wind
-    // charge that bursts (WIND_CHARGE, BREEZE_WIND_CHARGE: none flies here yet), true of all else - a mace's burst of wind
-    // and a dying mob's too: it is asked of what blew up, and of the BlockInteraction only with the rule off. Where it is
-    // false, armor stands and items are passed by (their ignoreExplosion).
+    // charge that bursts (WIND_CHARGE, BREEZE_WIND_CHARGE), true of all else - a mace's burst of wind and a dying mob's too: it
+    // is asked of what blew up, and of the BlockInteraction only with the rule off. Where it is false, armor stands and items
+    // are passed by (their ignoreExplosion).
     const u32 blew_up = source == kNone ? kNone : ents_.by_slot(source);
+    const entity::Cold* const its = blew_up == kNone ? nullptr : ents_.cold(blew_up);
+    const bool silent = its && (its->bits & entity::cold::kSilent);
+    const bool players_charge = blew_up != kNone && ents_.type[blew_up] == entity_type::kWindCharge;
     const bool blocklike = blew_up == kNone || (ents_.type[blew_up] != entity_type::kBreezeWindCharge &&
                                                 ents_.type[blew_up] != entity_type::kWindCharge);
     // What lives is hurt when everything has been thrown: a hit may drop things, and what an
@@ -233,9 +236,13 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         if (!h.in_reach || players_[pi].spectator() || (ents_.flags[pi] & entity::flag::kGone))
             continue;  // (Level.getEntities: NO_SPECTATORS)
         if (kind.damages) struck.emplace_back(ents_.handle(pi), h.damage);
-        // ServerPlayer.onExplosionHit: "setIgnoreFallDamageFromCurrentImpulse(by a wind charge, position())" -
-        // and nothing here is one: what grace an impulse had is over.
-        players_[pi].impulse_grace = 0;
+        // ServerPlayer.onExplosionHit: "setIgnoreFallDamageFromCurrentImpulse(explosionCausedBy != null &&
+        // explosionCausedBy.is(WIND_CHARGE), position())" - from where a player's or a dispenser's charge throws it, it falls as
+        // from nowhere; of any other blast the grace an impulse had is over.
+        if (players_charge)
+            begin_impulse(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi]);
+        else
+            players_[pi].impulse_grace = 0;
         if (kind.flying_unmoved && players_[pi].flying) h.power = 0.0;
         // "if (!player.isSpectator() && (!player.isCreative() || !player.getAbilities().flying)) hitPlayers.put(player,
         // knockback)"
@@ -260,17 +267,24 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
         ents_.flags[row] |= entity::flag::kSyncVelocity;
     }
-    // What flies: thrown likewise - but an arrow that is in the ground (AbstractArrow.push) - and nothing is
-    // taken of it (Projectile.hurtServer: markHurt, no more).
+    // What flies, but the charge that bursts: thrown likewise - but an arrow that is in the ground (AbstractArrow.push), and a
+    // wind charge (Game::push) - and nothing is taken of it (Projectile.hurtServer: markHurt, no more;
+    // AbstractHurtingProjectile's: not even that). What is thrown back is from now on of who is behind the blast, or nobody's: of
+    // what is in EntityTypeTags.REDIRECTABLE_PROJECTILE and a Projectile, "projectile.setOwner(this.damageSource.getEntity())".
     for (const u32 slot : shot_slots_) {
+        if (UNLIKELY(slot == source)) continue;
         const u32 row = ents_.by_slot(slot);
-        const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
-        const Hit h = hit(entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height), ents_.x[row],
-                          ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height));
+        const Hit h = hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row],
+                          ents_.y[row] + static_cast<double>(entity_type::kInfo[ents_.type[row]].eye_height));
         if (!h.in_reach) continue;
+        const u8 flies = shots_[slot].kind;
         if (!shots_[slot].arrow.in_ground) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
-        if (kind.damages && shots_[slot].kind != kShotEye)  // (EyeOfEnder.hurtServer: "return false", no markHurt)
+        if (kind.damages && !hurting_kind(flies) && flies != kShotEye)  // (EyeOfEnder.hurtServer: "return false", no markHurt)
             ents_.flags[row] |= entity::flag::kSyncVelocity;
+        if (UNLIKELY(redirectable_kind(flies))) {
+            const u32 behind = blast.cause == entity::kNoEntity ? kNone : ents_.by_slot(blast.cause);
+            own_shot(slot, behind == kNone ? entity::Ref{} : refer_to(behind));
+        }
     }
     // Clouds: thrown as anything is, which takes them nowhere (AreaEffectCloud.hurtServer: nothing is taken of one).
     for (const Cloud& c : clouds_) {
@@ -440,7 +454,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     pkt.particle = radius < 2.0f || kind.keeps_blocks ? kind.small_particle : kind.large_particle;
     pkt.sound = kind.sound;
     if (kind.block_particles) pkt.block_particles = kBlockParticles;
-    pkt.play_sound = true;
+    pkt.play_sound = !silent;  // "source == null || !source.isSilent()"
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, pkt);  // the same for everyone it does not push
     for (u32 pi = 0; pi < np; ++pi) {

@@ -1531,7 +1531,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_short("HurtTime", hit.hurt_time);
         w.put_short("DeathTime", hit.death_time);
         w.put_float("AbsorptionAmount", ents_.absorption(row));
-        w.put_int("current_impulse_context_reset_grace_time", 0);
+        w.put_int("current_impulse_context_reset_grace_time", is_player ? players_[row].impulse_grace : 0);
+        if (is_player && players_[row].impulse) {  // Vec3.CODEC
+            w.begin_list("current_explosion_impact_pos", nbt::kDouble, 3);
+            for (const double at : {players_[row].impulse_x, players_[row].impulse_y, players_[row].impulse_z}) w.put_double(at);
+        }
         write_attributes_tag(row, w);  // AttributeMap.pack: the instances that exist by now
         write_effects_tag(row, w);     // "if (!activeEffects.isEmpty())"
         w.put_byte("FallFlying", ((ents_.shared_flags[row] >> entity::shared_flag::kFallFlying) & 1) != 0);
@@ -1644,7 +1648,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             if (shot.left_owner) w.put_byte("LeftOwner", 1);
             w.put_byte("HasBeenShot", shot.has_been_shot);
         }
-        if (fireball_kind(shot.kind)) w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
+        if (hurting_kind(shot.kind)) w.put_double("acceleration_power", fireball_power(row));  // AbstractHurtingProjectile
+        if (shot.kind == kShotLargeFireball) w.put_byte("ExplosionPower", shot.explosion_power);
         if (shot.kind == kShotBullet) {
             write_bullet_tag(slot, w);
         } else if (shot.kind == kShotRocket) {  // FireworkRocketEntity
@@ -1669,6 +1674,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             stack("item", ents_.item[row]);
             if (!shot.weapon.empty()) stack("weapon", shot.weapon);
             if (shot.kind == kShotSpectral) w.put_int("Duration", shot.glow);  // SpectralArrow
+            if (shot.kind == kShotTrident) w.put_byte("DealtDamage", shot.dealt_damage);
         }
     } else if (is_cloud(slot)) {  // ---- AreaEffectCloud
         write_cloud_tag(slot, w);
