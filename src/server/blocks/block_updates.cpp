@@ -109,7 +109,7 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
         UNLIKELY((old_block == portal) != (new_block == portal)))
         portal_block_changed(pos, new_block == portal);
     if (UNLIKELY(now.kind == block_kind::kCauldron && was.kind != block_kind::kCauldron))
-        sky_chunk(pos.x >> 4, pos.z >> 4, kSkyCauldron);
+        sky_chunks_.add(pos.x >> 4, pos.z >> 4, SkyChunks::kCauldron);
     // ...and where the lightning rods are, by chunk (server/lightning.cpp).
     if (UNLIKELY(now.kind == block_kind::kLightningRod && was.kind != block_kind::kLightningRod))
         note_rod(pos.x >> 4, pos.z >> 4);

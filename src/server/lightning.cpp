@@ -25,6 +25,8 @@
 //     (setVisualOnly) - and SkeletonTrapGoal, which is four riders on four horses: nothing rides yet. The draw for it is not
 //     made;
 //   * CopperGolem.thunderHit, behind Entity's: a stage less weathered - none weathers here, and none is shown weathered;
+//   * a boat and a minecart: VehicleEntity.hurtServer has ten times the five points, and one bolt breaks either. Whoever brings
+//     them has it from Game::hurt, which knows no such entity yet and says no;
 //   * Cushion.thunderHit (it breaks, and what falls of it withstands a second of the bolt): there are no cushions;
 //   * the criteria (CHANNELED_LIGHTNING, LIGHTNING_STRIKE), the game event of a strike (LIGHTNING_STRIKE).
 #include <algorithm>
@@ -283,13 +285,26 @@ void Game::struck_by_lightning(u32 row, u32 bolt) {
     }
     // Entity.thunderHit: "setRemainingFireTicks(remainingFireTicks + 1); if (remainingFireTicks == 0) igniteForSeconds(8.0f)" - a
     // tick of fire for whoever has none, for that is nought already; and a player's rest at -20.
-    if (slot < movers_.size() && (movers_[slot].kind != gp::kMoverNone || row < players_.size())) {
+    const bool burns_on = slot < movers_.size() && (movers_[slot].kind != gp::kMoverNone || row < players_.size());
+    // (What has no tick here - a cod, a guardian - has nobody to count its fire down: it is as its tag said again behind the
+    // blow, which is where vanilla's next tick has it. What it dies of finds it alight: a cod is cooked.)
+    const bool alight = !burns_on && living(row);
+    i16 kept_fire = 0;
+    if (alight) {
+        entity::Cold& c = ents_.make_cold(row);
+        kept_fire = c.fire;
+        const i32 now = kept_fire + 1;
+        c.fire = static_cast<i16>(now == 0 ? 160 : std::min<i32>(now, INT16_MAX));
+    }
+    if (burns_on) {
         i32& fire = movers_[slot].body.fire_ticks;
         fire = java_add(fire, 1);
         if (fire == 0) ignite(row, 8.0f);
         wake(slot);
     }
     hurt(row, source, 5.0f);
+    if (alight)
+        if (const u32 now = ents_.resolve(who); now != kNone) ents_.make_cold(now).fire = kept_fire;
     // Creeper.thunderHit, behind that: it is charged, dead or alive.
     if (type == entity_type::kCreeper && (row = ents_.resolve(who)) != kNone)
         ents_.set_monster(row, entity::cold::kPowered, true, ed::creeper::kIsPowered);

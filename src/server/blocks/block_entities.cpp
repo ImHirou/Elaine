@@ -367,9 +367,7 @@ void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemS
 // LevelReader.getBiome(pos): BiomeManager.getBiome - the cell the block is nearest to, by the
 // world's seed as clients know it - of the chunk that cell is in. (A chunk that is not here answers
 // in vanilla by its generator; here the block's own chunk does, with the cell brought into it.)
-u16 Game::biome_at(i32 x, i32 y, i32 z) const {
-    return biome_of_cell(worldgen::zoom_cell(worldgen::obfuscate_seed(info_.seed), x, y, z), x, z);
-}
+u16 Game::biome_at(i32 x, i32 y, i32 z) const { return biome_of_cell(worldgen::zoom_cell(zoom_seed_, x, y, z), x, z); }
 
 // BiomeManager.getNoiseBiomeAtPosition: the cell of four blocks the block is in, as it is - what an
 // environment attribute that is not blended between biomes asks (EnvironmentAttributeSystem).

@@ -51,6 +51,7 @@
 #include "server/mail.hpp"
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
+#include "server/precipitation.hpp"
 #include "server/save/files.hpp"
 #include "server/save/particle_tags.hpp"
 #include "server/save/player_data.hpp"
@@ -2965,20 +2966,10 @@ class Game {
     struct ChunkXz {
         i32 x, z;
     };
-    // The chunks the sky may do anything to - where it is cold somewhere, or a cauldron stands -, and why each is among them.
-    enum SkyWhy : u8 { kSkyCauldron = 1, kSkyCold = 2, kSkyColdItself = 4 };
-    struct SkyChunk {
-        i32 x, z;
-        u8 why;
-    };
-    std::vector<SkyChunk> sky_chunks_;
-    std::unordered_map<u64, u32> sky_at_;  // by chunk: its place in sky_chunks_ (asked as a chunk comes and goes)
-    u32 cold_chunks_ = 0;                  // how many of them are kSkyCold: without one nothing happens under a clear sky
-    u64 settles_in_ = 0;                   // draws_before_hit: how many columns are passed by before the next that is looked at
+    SkyChunks sky_chunks_;  // the chunks the sky may do anything to
+    u64 settles_in_ = 0;    // draws_before_hit: how many columns are passed by before the next that is looked at
     // The chunks that may hold a lightning rod (Game::nearest_rod).
     std::vector<ChunkXz> rod_chunks_;
-    void sky_chunk(i32 cx, i32 cz, u8 why);
-    void sky_chunk_gone(i32 cx, i32 cz);
     void look_at_new_chunk(const world::Chunk& c);
     void tick_precipitation();
     void precipitate(const world::Chunk& c, u32 column, bool rains);
@@ -4089,7 +4080,8 @@ class Game {
     std::vector<u32> crystal_rows_;  // (crystals_in, of a spear, a piston and a lid)
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
     base::Workers& workers_;
-    const WorldInfo& info_;  // what the server was started with: nothing of it changes
+    const WorldInfo& info_;                                       // what the server was started with: nothing of it changes
+    const i64 zoom_seed_ = worldgen::obfuscate_seed(info_.seed);  // BiomeManager.biomeZoomSeed: a SHA-256, made once
     // What the server has one of and this game writes in the tick it needs it: the random sequences,
     // the maps' numbers and where they led (server/shared.hpp: held while it is read or written).
     Shared& shared_;

@@ -34,7 +34,7 @@ for all who ask: a fire's tick (`server/blocks/fire.cpp`), and - through `phys::
 **What falls, and what freezes**, is `server/precipitation.cpp` (`ServerLevel.tickPrecipitation`): water that turns to ice
 in any weather where it is cold, snow that lies and grows to the rule `max_snow_accumulation_height`, and the hand-over
 to a cauldron. Vanilla draws a column in every chunk and nearly always finds nothing to do; here the chunks where
-something can happen are listed (`sky_chunks_`: cold at some height by `worldgen::may_freeze`, beside one that is, or
+something can happen are listed (`SkyChunks`, server/precipitation.hpp: cold at some height by `worldgen::may_freeze`, beside one that is, or
 with a cauldron). **A block that comes to care what falls on it is entered there twice**: where a chunk is looked at as
 it comes (`look_at_new_chunk`) and where the block is set (`Game::set_block`).
 

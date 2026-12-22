@@ -83,8 +83,11 @@ namespace {
 using namespace record;
 
 u64 chunk_key(i32 cx, i32 cz) { return (static_cast<u64>(static_cast<u32>(cx)) << 32) | static_cast<u32>(cz); }
-// EntityType.canSerialize, of the two types whose builder says noSave(): no chunk keeps one.
-bool never_saved(u32 type) { return type == entity_type::kLightningBolt || type == entity_type::kFishingBobber; }
+// "!EntityType.canSerialize()", of the four types whose builder says noSave(): no chunk keeps one.
+bool never_saved(u32 type) {
+    return type == entity_type::kLeashKnot || type == entity_type::kLightningBolt || type == entity_type::kPlayer ||
+           type == entity_type::kFishingBobber;
+}
 
 }  // namespace
 
@@ -822,6 +825,9 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(vx) && std::isfinite(vy) &&
               std::isfinite(vz)))
             return true;
+        // One that no chunk keeps, of a chunk that an older version wrote: a bolt that stood there as anything else that nothing
+        // moved would strike now.
+        if (UNLIKELY(never_saved(type)) && !at) return true;
         // EntityStorage.loadEntities -> EntityType.loadEntitiesRecursive(..., LOAD) -> EntityType.create: in peace no
         // monster ("Skipping Entity with id"). Gone for good: a chunk that had entities is written again when it is
         // saved (save_chunk: saved_entities), without it.

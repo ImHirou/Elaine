@@ -27,38 +27,12 @@ namespace {
 constexpr u32 kSnowMelts = 10;  // Biome.shouldFreeze, shouldSnow: "level.getBrightness(LightLayer.BLOCK, pos) < 10"
 constexpr u32 kMostLayers = 8;  // SnowLayerBlock.MAX_HEIGHT
 
-u64 chunk_key(i32 cx, i32 cz) { return (static_cast<u64>(static_cast<u32>(cx)) << 32) | static_cast<u32>(cz); }
-
 }  // namespace
 
 // ---------------------------------------------------------------------------- which chunks
 
-// The chunk is among those the sky is asked about, for `why` (SkyWhy) beside whatever it is there for.
-void Game::sky_chunk(i32 cx, i32 cz, u8 why) {
-    const auto [at, fresh] = sky_at_.try_emplace(chunk_key(cx, cz), static_cast<u32>(sky_chunks_.size()));
-    if (fresh) sky_chunks_.push_back({cx, cz, 0});
-    SkyChunk& c = sky_chunks_[at->second];
-    cold_chunks_ += (why & ~c.why & kSkyCold) != 0;
-    c.why |= why;
-}
-
-// The chunk leaves the world.
-void Game::sky_chunk_gone(i32 cx, i32 cz) {
-    const auto at = sky_at_.find(chunk_key(cx, cz));
-    if (at == sky_at_.end()) return;
-    const u32 place = at->second;
-    cold_chunks_ -= (sky_chunks_[place].why & kSkyCold) != 0;
-    sky_at_.erase(at);
-    if (place + 1 != sky_chunks_.size()) {
-        sky_chunks_[place] = sky_chunks_.back();
-        sky_at_[chunk_key(sky_chunks_[place].x, sky_chunks_[place].z)] = place;
-    }
-    sky_chunks_.pop_back();
-}
-
 // A chunk that has just entered the world: is it cold anywhere in it, is there a cauldron, a lightning rod? (By the palettes of
-// its sections.) Which biome a block is in is asked of the cells about it, which may be the next chunk's (Game::biome_at): so the
-// chunks around a cold one are listed with it.
+// its sections.)
 void Game::look_at_new_chunk(const world::Chunk& c) {
     bool cold = false, cauldron = false, rod = false;
     for (u32 si = 0; si < c.sections_count; ++si) {
@@ -84,17 +58,7 @@ void Game::look_at_new_chunk(const world::Chunk& c) {
         }
     }
     if (rod) note_rod(c.x, c.z);
-    if (cauldron) sky_chunk(c.x, c.z, kSkyCauldron);
-    if (cold) sky_chunk(c.x, c.z, kSkyCold | kSkyColdItself);
-    for (i32 dz = -1; dz <= 1; ++dz) {
-        for (i32 dx = -1; dx <= 1; ++dx) {
-            if (dx == 0 && dz == 0) continue;
-            if (cold && world_.find(c.x + dx, c.z + dz)) sky_chunk(c.x + dx, c.z + dz, kSkyCold);
-            if (cold || cold_chunks_ == 0) continue;
-            const auto at = sky_at_.find(chunk_key(c.x + dx, c.z + dz));
-            if (at != sky_at_.end() && (sky_chunks_[at->second].why & kSkyColdItself)) sky_chunk(c.x, c.z, kSkyCold);
-        }
-    }
+    sky_chunks_.arrive(c.x, c.z, cold, cauldron, [&](i32 x, i32 z) { return world_.find(x, z) != nullptr; });
 }
 
 // ---------------------------------------------------------------------------- a tick of them
@@ -103,11 +67,12 @@ void Game::look_at_new_chunk(const world::Chunk& c) {
 // == 0) tickPrecipitation(getBlockRandomPos(minX, 0, minZ, 15))".
 void Game::tick_precipitation() {
     const bool rains = raining();
-    if (LIKELY(cold_chunks_ == 0) && LIKELY(!rains || sky_chunks_.empty())) return;
-    const u64 speed = static_cast<u64>(random_tick_speed_), draws = sky_chunks_.size() * speed;
+    const std::vector<SkyChunks::Chunk>& listed = sky_chunks_.list();
+    if (LIKELY(sky_chunks_.cold() == 0) && LIKELY(!rains || listed.empty())) return;
+    const u64 speed = static_cast<u64>(random_tick_speed_), draws = listed.size() * speed;
     for (; settles_in_ < draws; settles_in_ += 1 + draws_before_hit(random_double(), kSettlesOneIn)) {
-        const SkyChunk at = sky_chunks_[settles_in_ / speed];
-        if (!rains && !(at.why & kSkyCold)) continue;
+        const SkyChunks::Chunk at = listed[settles_in_ / speed];
+        if (!rains && !(at.why & SkyChunks::kCold)) continue;
         const world::Chunk* c = world_.find(at.x, at.z);
         if (c && world_.ticks_at_random(*c)) precipitate(*c, random_column(), rains);
     }

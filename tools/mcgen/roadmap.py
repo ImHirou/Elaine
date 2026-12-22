@@ -138,7 +138,7 @@ SYSTEMS = [
     ("x", "The sound of a block being placed, for the others (`sound`)"),
     (" ", "Fluids: water and lava that flow, fluid ticks, waterlogged blocks that ask for them"),
     ("x", "Redstone signals (`SignalGetter`), dust in vanilla's order, block events, pistons"),
-    (" ", "The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`)"),
+    ("x", "The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`)"),
     (" ", "Experience orbs: a furnace's stored experience, ores blown up by a player's TNT"),
     ("x", "Item physics: dropped and spilled items fall and are pushed by explosions"),
     (" ", "What blocks do to entities inside them (`entityInside`): cobweb, honey, bubble columns, portals, pressure plates"),

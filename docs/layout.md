@@ -254,7 +254,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               chat.cpp (what is said: chat packets in and out, who is shown what), clock.* (world clocks, time
               markers, how dark the sky is: pure functions), time.cpp (the game's clocks: who is told, what is kept;
               the suggestions a client asks for), weather.* (weather.hpp: what is kept of the weather and a tick of its
-              cycle, pure; weather.cpp: who is told, `/weather`'s part, a night that ends the rain), precipitation.cpp (what falls and what
+              cycle, pure; weather.cpp: who is told, `/weather`'s part, a night that ends the rain), precipitation.* (what falls and what
               freezes: snow, ice, what is handed to a cauldron, and which chunks are asked), lightning.cpp (where a storm strikes, the bolt,
               whom and what it changes: rods, copper, fire), locate.cpp (`/locate structure`: a search handed to a worker in steps,
               the answer when it is back - and a map's search, which waits in the same queue), maps.* (a map: what it shows,
