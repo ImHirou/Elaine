@@ -457,10 +457,8 @@ void Goals::shulker_attack_tick(T& t, const Row&, void* state) {
     --s.attack_time;
     const u32 target = g.target_of(t.row, t.mind);
     if (target == kNone) return;
-    // "getLookControl().setLookAt(target, 180.0f, 180.0f)": LookControl.getWantedY - its eyes, of what lives.
-    const double eye = target < g.players_.size()
-                           ? g.eye_y(target)
-                           : g.ents_.y[target] + static_cast<double>(entity_type::kInfo[g.ents_.type[target]].eye_height);
+    // "getLookControl().setLookAt(target, 180.0f, 180.0f)": at its own eyes (LookControl.setLookAt: target.getEyeY()).
+    const double eye = g.ents_.y[target] + static_cast<double>(g.size_of(target).eyes);
     ai::set_look_at(t.mind, g.ents_.x[target], eye, g.ents_.z[target], 180.0f, 180.0f);
     const double dx = g.ents_.x[target] - t.self.x, dy = g.ents_.y[target] - t.self.y, dz = g.ents_.z[target] - t.self.z;
     if (dx * dx + dy * dy + dz * dz < 400.0) {

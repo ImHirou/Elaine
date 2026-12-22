@@ -22065,6 +22065,42 @@ def a_vindicator_called_johnny_goes_for_whatever_lives(srv: Server):
 
 
 @test()
+def a_young_ones_eyes_are_its_own(srv: Server):
+    """What looks for a young one's eyes finds them where they are, lower than its kind's (Entity.getEyeY): a vindicator
+    called Johnny lets a calf be that stands behind a wall one block high, and goes for a cow there; and a shulker that
+    sits on a wall, whose head turns by how high the eyes of its target are, turns it as far as a calf's want it - and
+    another way for a cow."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    # From a vindicator's eyes (1.6575) to a calf's (0.69), five blocks on, the line is 0.98 up where the wall begins,
+    # after three and a half, and falls; to a cow's (1.3) it is still 1.33 up where the wall ends, a block further.
+    run_command(a, f"setblock {math.floor(x) + 3} {math.floor(y)} {math.floor(z) + 4} stone")
+    for age, seen in ((-24000, False), (0, True)):
+        run_command(a, f"summon cow {x + 3} {y} {z + 5} {{NoAI:1b,Age:{age}}}")
+        vindicator = _mob(a, "kVindicator", f"summon vindicator {x + 3} {y} {z} {{{NO_SPEED},OnGround:1b,Johnny:1b}}")
+        step_game(a, 24)
+        assert ("MeleeAttackGoal" in _running(a, vindicator)) == seen, (age, _running(a, vindicator))
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+    # On the south side of a block (it sits on the one north of it: 2) a shulker turns its head about the line out of that
+    # face, by atan2(-dx, -dy) (ShulkerLookControl.getYRotD) - from its own eyes, half a block up, to the target's. (Nobody
+    # is within its eight blocks: it looks at a player now and then. And it does not shoot before its twentieth tick.)
+    bx, by, bz = math.floor(x) + 10, math.floor(y) + 3, math.floor(z)
+    run_command(a, f"setblock {bx} {by} {bz - 1} stone")
+    for age, eyes in ((-24000, 0.69), (0, 1.3)):
+        run_command(a, f'summon cow {bx + 3.5} {by} {bz + 0.5} {{NoAI:1b,Age:{age},Tags:["by"]}}')
+        ints = _entity_tag(a, "@e[tag=by,limit=1]", "UUID").replace(" ", "")
+        shulker = _mob(a, "kShulker", f"summon shulker {bx + 0.5} {by} {bz + 0.5} {{AttachFace:2b,last_hurt_by_mob:{ints},"
+                                      "ticks_since_last_hurt_by_mob:1}")
+        step_game(a, 10)
+        assert "ShulkerAttackGoal" in _running(a, shulker), (age, _running(a, shulker))
+        want = packed_degrees(math.degrees(math.atan2(-3.0, -(eyes - 0.5))))        # (-67, and a cow's -75)
+        assert shulker.head == want, (age, shulker.head, want)
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+
+
+@test()
 def a_vindicator_that_leads_wears_the_ominous_banner(srv: Server):
     """Six in a hundred vindicators lead (PatrollingMonster.finalizeSpawn): such a one has the ominous banner on its head
     - a white one with eight patterns, its own name and rarity - by a chance of two to drop it, and drops it whoever

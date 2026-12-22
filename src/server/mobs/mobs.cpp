@@ -542,14 +542,11 @@ double Game::visibility_percent(u32 target, u32 by_type) const {
     return std::clamp(percent, 0.0, 10.0);
 }
 
-// LivingEntity.hasLineOfSight(target): from eye to eye, no block's collision shape in the way, and not
-// further than 128.
+// LivingEntity.hasLineOfSight(target): from eye to eye - each its own (Entity.getEyeY): a young one's are lower than its
+// type's -, no block's collision shape in the way, and not further than 128.
 bool Game::has_line_of_sight(const MobTick& t, u32 target) {
     const double from[3] = {t.self.x, t.self.eye_y(), t.self.z};
-    const double eye = target < players_.size()
-                           ? eye_y(target)
-                           : ents_.y[target] + static_cast<double>(entity_type::kInfo[ents_.type[target]].eye_height);
-    const double to[3] = {ents_.x[target], eye, ents_.z[target]};
+    const double to[3] = {ents_.x[target], ents_.y[target] + static_cast<double>(size_of(target).eyes), ents_.z[target]};
     const double dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
     if (std::sqrt(dx * dx + dy * dy + dz * dz) > 128.0) return false;
     return !world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;

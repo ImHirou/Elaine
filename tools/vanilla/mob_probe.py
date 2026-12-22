@@ -75,7 +75,8 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             normal, and the ticks in which it begins and ends when the game gets harder and easier again; none on a
             door of iron, nor of a zombie that does not break doors.
   vindicator  a vindicator: what one that is summoned without a tag holds and is saved with, its goals; a hit on B, in
-            which tick and by how much; whom it goes for of who hit it, and once it is called Johnny; what an egg makes.
+            which tick and by how much; whom it goes for of who hit it, and once it is called Johnny - and whether
+            it sees a calf and a cow behind a wall one block high; what an egg makes.
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -3616,6 +3617,22 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 lock.console(f"tp @e[tag={tag}] {ox} -300 {oz}")
             facts[f"on face {face}"] = (of_tag(tag, "AttachFace"), head)
         out.append(("where a shulker looks", facts))
+        # ---- ...and at whose eyes: on a wall its head turns by how high they are, a calf's lower than a cow's (one that
+        # hit it; nobody else within its eight blocks, where it looks at a player now and then)
+        facts = {}
+        for name, age in (("a calf", -24000), ("a cow", 0)):
+            begin("creative")
+            lock.console("tp %s %r %d %r" % (name_b, *park))
+            hx, hy, hz = w((10, 3, 6))
+            lock.console(f"setblock {at((10, 3, 5))} minecraft:stone")
+            _, by = summon_even("cow", hx + 3.5, float(hy), hz + 0.5, f",NoAI:1b,Age:{age}")
+            who = [int(v) for v in re.findall(r"-?\d+", (of_tag(by, "UUID") or "").replace("I;", ""))]
+            eid, tag = summon_even("shulker", hx + 0.5, float(hy), hz + 0.5, ",AttachFace:2b,ticks_since_last_hurt_by_mob:1,"
+                                   "last_hurt_by_mob:[I;%d,%d,%d,%d]" % tuple(who))
+            lock.run(10)
+            a.absorb()
+            facts[name] = (of_tag(tag, "AttachFace"), "ShulkerAttackGoal" in running(eid), a.heads.get(eid))
+        out.append(("where a shulker looks at a young one", facts))
         # ---- shut, a blow takes little of it (its shell) and an arrow nothing; under half its health a blow sends
         # it elsewhere, one time in four
         begin("creative")
@@ -4333,6 +4350,16 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             step(24)        # (its attack asks once in twenty ticks whether it has a target)
             facts[f"then called {name}"] = (of_tag(tag, "Johnny"), "MeleeAttackGoal" in running(eid), goes_for(eid))
         out.append(("a vindicator called Johnny", facts))
+        # ---- ...and who stands behind a wall one block high: a calf's eyes are lower than a cow's
+        facts = {}
+        for name, age in (("a calf", -24000), ("a cow", 0)):
+            begin()
+            lock.console(f"setblock {at((9, 0, 12))} minecraft:stone")
+            summon_even("cow", x + 0.5, float(sy), sz + 5.5, f",NoAI:1b,Age:{age}")
+            eid, tag = summon_even("vindicator", x + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b,Johnny:1b")
+            step(24)
+            facts[name] = ("MeleeAttackGoal" in running(eid), goes_for(eid))
+        out.append(("Johnny, and who stands behind a low wall", facts))
         begin()
         lock.console("time set 1000")
         lock.console("difficulty peaceful")
