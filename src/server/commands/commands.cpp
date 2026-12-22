@@ -763,10 +763,14 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
     set_head_yaw(row, ents_.yaw[row]);
-    // The velocity stays along the axes that moved relatively (calculateDelta: the transition's own is zero).
-    ents_.vx[row] = relatives & kRelDeltaX ? ents_.vx[row] + 0.0 : 0.0;
-    ents_.vy[row] = relatives & kRelDeltaY ? ents_.vy[row] + 0.0 : 0.0;
-    ents_.vz[row] = relatives & kRelDeltaZ ? ents_.vz[row] + 0.0 : 0.0;
+    // The velocity stays along the axes that moved relatively (calculateDelta: the transition's own is zero) - which of a
+    // player is what its client's last move was (PositionMoveRotation.of: getKnownMovement).
+    const bool player = row < players_.size();
+    const double had[3] = {player ? players_[row].known[0] : ents_.vx[row], player ? players_[row].known[1] : ents_.vy[row],
+                           player ? players_[row].known[2] : ents_.vz[row]};
+    ents_.vx[row] = relatives & kRelDeltaX ? had[0] + 0.0 : 0.0;
+    ents_.vy[row] = relatives & kRelDeltaY ? had[1] + 0.0 : 0.0;
+    ents_.vz[row] = relatives & kRelDeltaZ ? had[2] + 0.0 : 0.0;
     if (moves) ents_.vx[row] = moves[0], ents_.vy[row] = moves[1], ents_.vz[row] = moves[2];
     // Entity.sendTeleportTransitionToPlayers: whoever sees an entity that clients move by
     // themselves (an item, a primed TNT), or one that is never updated otherwise, is told at
@@ -790,11 +794,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     ents_.flags[row] |= entity::flag::kMoved;
 
     if (row < players_.size()) {  // ServerGamePacketListenerImpl.teleport
-        const double* const known = players_[row].known;
-        if (moves)
-            put_down(row, moves[0], moves[1], moves[2]);
-        else
-            put_down(row, relatives & kRelDeltaX ? known[0] : 0.0, 0.0, relatives & kRelDeltaZ ? known[2] : 0.0);
+        put_down(row, ents_.vx[row], ents_.vy[row], ents_.vz[row]);
         Player& p = players_[row];
         if (++p.teleport_id == 0x7FFFFFFF) p.teleport_id = 0;
         p.awaiting_teleport = true;

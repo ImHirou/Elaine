@@ -513,7 +513,6 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.chat_spam_tick);
     move(p.take_sound_tick);
     move(p.saved_tick);
-    move(p.woke_tick);
     move(p.last_damage_tick);
     move(p.combat_start_tick);
     move(p.combat_end_tick);
@@ -588,7 +587,6 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     // the one that is there is the very one it would put, and puts it anew, and tells of it, where it is not.
     update_player_attributes(pi);
     if (exact) {
-        ents_.vx[pi] = a.vx, ents_.vy[pi] = a.vy, ents_.vz[pi] = a.vz;
         put_down(pi, a.vx, a.vy, a.vz);
         p.own.on_ground = on_ground;
         ents_.head_yaw[pi] = a.yaw;

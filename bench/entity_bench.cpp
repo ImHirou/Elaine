@@ -167,7 +167,6 @@ struct Walkers : Sim {
         phys::Body body;
         phys::OwnWay own;
         phys::Movement leg{};
-        double vel[3] = {0, 0, 0};
         double from[3] = {0, kGround, 0};
     };
     std::vector<Walker> walkers;
@@ -209,9 +208,10 @@ struct Walkers : Sim {
         if (bodies) {
             for (u32 e = 0; e < np; ++e) {
                 Walker& w = walkers[e];
-                phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {w.vel[0], w.vel[1], w.vel[2]}};
+                phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
                 phys::player_moved(world, kind, m, w.body, w.own, w.from, true, store.yaw[e], w.leg);
-                for (u32 a = 0; a < 3; ++a) w.vel[a] = m.vel[a], w.from[a] = m.pos[a];
+                store.vx[e] = m.vel[0], store.vy[e] = m.vel[1], store.vz[e] = m.vel[2];
+                for (u32 a = 0; a < 3; ++a) w.from[a] = m.pos[a];
                 if (w.body.heard) step(e);
             }
         }
@@ -220,10 +220,10 @@ struct Walkers : Sim {
         if (bodies) {
             for (u32 e = 0; e < np; ++e) {
                 Walker& w = walkers[e];
-                phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {w.vel[0], w.vel[1], w.vel[2]}};
+                phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
                 const double known[3] = {w.leg.to[0] - w.leg.from[0], 0.0, w.leg.to[2] - w.leg.from[2]};
-                phys::player_tick(world, kind, m, w.body, w.own, &w.leg, 1, known, 0.0f);
-                for (u32 a = 0; a < 3; ++a) w.vel[a] = m.vel[a];
+                phys::player_tick(world, kind, m, w.body, w.own, &w.leg, 1, known, store.yaw[e], 0.0f);
+                store.vx[e] = m.vel[0], store.vy[e] = m.vel[1], store.vz[e] = m.vel[2];
                 if (w.body.heard) step(e);
             }
         }

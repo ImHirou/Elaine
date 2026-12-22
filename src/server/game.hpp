@@ -355,13 +355,9 @@ class Game {
         u8 leg_count = 0;
         u8 climbed = 0;
         double known[3] = {0, 0, 0};
-        // The server's part in how it goes, beside what its client says. Entity.deltaMovement, which Game::player_motion,
-        // keep_velocity, throw_player and put_down alone know to be here; and what else its own travel goes by.
-        double vel[3] = {0, 0, 0};
+        // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
+        // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
         phys::OwnWay own;
-        // What of the entity table's velocity - for a player, what a hit made of it until its client has been told - is in
-        // `vel` already, or was never a hit's (Game::rest_velocity).
-        double thrown[3] = {0, 0, 0};
         bool moved_this_tick = false;  // receivedMovementThisTick: a packet moved it since its client's last tick ended
         bool taking_damage = false, in_combat = false;
         u64 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;
@@ -369,7 +365,6 @@ class Game {
         // (LivingEntity.SLEEPING_POS_ID); here is Player.sleepCounter: up to a hundred while it sleeps -
         // deep enough then for a night to be skipped - and on to a hundred and ten after it rose by itself.
         u8 sleep_counter = 0;
-        u64 woke_tick = kNever;  // the loop it last rose in: it has had no tick of its own on its feet since
         // ServerPlayer.respawnConfig: where it comes back to - the bed it last lay down in, or
         // where a command said (`forced`: whatever stands there).
         struct Respawn {
@@ -1026,12 +1021,9 @@ class Game {
     void push(u32 row, double x, double y, double z);
     void add_delta_movement(u32 row, double x, double y, double z);
     phys::Motion motion_of(u32 row) const;
-    // A player's velocity on the server (Entity.deltaMovement), by which it lets the body travel (phys::player_tick). It is not
-    // the entity table's, and where it is kept is known to these alone: read, with where the player is; left there by what moved
-    // it - its client's packet, its own travel, a piston -; added to by what threw it; and given by a teleport - none, as a rule.
-    phys::Motion player_motion(u32 pi) const;
+    // What moved a player on the server - its client's packet, its own travel (phys::player_tick), a piston - leaves it a
+    // velocity and no place: that is its client's to say. And what a teleport gives it: none, as a rule.
     void keep_velocity(u32 pi, const phys::Motion& m);
-    void throw_player(u32 pi, double x, double y, double z);
     void put_down(u32 pi, double vx = 0, double vy = 0, double vz = 0);
     void moving_effects(u32 slot, phys::Body& b) const;
     void store_motion(u32 row, const phys::Motion& m, phys::Body& b);
@@ -1594,7 +1586,6 @@ class Game {
     void play_block_fall_sound(u32 row, u32 but);
     void knockback(u32 row, double power, double xd, double zd);
     void mark_hurt(u32 row);
-    void rest_velocity(u32 pi);
     void entity_event(u32 row, u8 event);
     void make_sound(u32 row, u32 sound, float louder = 1.0f, float higher = 1.0f);
     u32 hurt_sound(u32 row, const DamageSource& source, bool death) const;
@@ -3601,8 +3592,9 @@ class Game {
     std::vector<Collected> collected_;
     std::vector<ItemStack> drops_;  // block_drops: what one block gives, until it is popped or collected
     std::vector<ItemStack> mined_;  // ...and what the block a player is breaking gives, from before it goes until after
-    struct Knock {                  // ServerExplosion.hitPlayers: what an explosion gives a player's velocity
-        bool hit = false;
+    struct Knock {            // what an explosion gives a player's velocity:
+        bool pushed = false;  // it was in reach (Entity.pushFromExplosion), and
+        bool told = false;    // its client hears of it in the explosion's own packet (ServerExplosion.hitPlayers)
         double v[3] = {0, 0, 0};
     };
     std::vector<Knock> knock_;

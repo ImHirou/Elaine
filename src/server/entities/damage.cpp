@@ -168,34 +168,20 @@ void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
                player ? row : kNone);
 }
 
-// Entity.markHurt: its velocity goes to whoever sees it, and to itself. A player's is what a
-// vanilla server holds for one that stands: this server moves no player, and one on the ground
-// has a tick of gravity in its velocity there - which a client that is told it takes for its own.
+// Entity.markHurt: its velocity goes to whoever sees it, and to itself, when the tracker next looks - as it is then. A mob
+// has moved by it since, and so has a player, whose body travels by itself here (tick_player_body): what threw it in the
+// tick of the entities is told with one tick of friction and gravity in it. What did so between two ticks - a packet, a
+// command - is told as it was given.
 void Game::mark_hurt(u32 row) {
-    if (row < players_.size()) rest_velocity(row);
     ents_.flags[row] |= flag::kSyncVelocity;
     wake(ents_.slot[row]);
 }
 
-// What LivingEntity.travelInAir leaves a living entity that stands with: "(0 - gravity) * 0.98f"
-// down, every tick anew. (Taken off again when it has been told: tick_player_health.)
-void Game::rest_velocity(u32 pi) {
-    if (ents_.vx[pi] != 0.0 || ents_.vy[pi] != 0.0 || ents_.vz[pi] != 0.0) return;
-    double (&thrown)[3] = players_[pi].thrown;  // (none of what is told is in its own velocity yet - and this is no hit's)
-    thrown[0] = thrown[1] = thrown[2] = 0.0;
-    if (!(ents_.flags[pi] & flag::kOnGround) || players_[pi].flying) return;
-    // (Who sleeps does not travel - LivingEntity.startSleeping left it with no velocity - and who
-    // rose in this tick has not travelled since.)
-    if (sleeping(pi) || players_[pi].woke_tick == tick_) return;
-    thrown[1] = ents_.vy[pi] = (0.0 - ents_.attrs.value(ents_.slot[pi], attr::kGravity)) * static_cast<double>(0.98f);
-}
-
 // LivingEntity.knockback(power, xd, zd): thrown away from (xd, zd), half of what it moved by
-// kept, and up if it stands.
+// kept, and up if it stands - a player by what its own travel, or its client since, last said of the ground.
 void Game::knockback(u32 row, double power, double xd, double zd) {
     power = power * (1.0 - ents_.attrs.value(ents_.slot[row], attr::kKnockbackResistance));
     if (!(power > 0.0)) return;
-    if (row < players_.size()) rest_velocity(row);
     ents_.flags[row] |= flag::kNeedsSync;
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) return;  // (Shulker.setDeltaMovement: nothing)
     while (xd * xd + zd * zd < 9.999999747378752E-6) {               // from nowhere: any way
@@ -205,8 +191,9 @@ void Game::knockback(u32 row, double power, double xd, double zd) {
     const double length = std::sqrt(xd * xd + 0.0 * 0.0 + zd * zd);  // Vec3.normalize().scale(power)
     const double dx = xd / length * power, dz = zd / length * power;
     const double vy = ents_.vy[row];
+    const bool stands = row < players_.size() ? players_[row].own.on_ground : (ents_.flags[row] & flag::kOnGround) != 0;
     ents_.vx[row] = ents_.vx[row] / 2.0 - dx;
-    ents_.vy[row] = (ents_.flags[row] & flag::kOnGround) ? std::min(0.4, vy / 2.0 + power) : vy;
+    ents_.vy[row] = stands ? std::min(0.4, vy / 2.0 + power) : vy;
     ents_.vz[row] = ents_.vz[row] / 2.0 - dz;
     wake(ents_.slot[row]);
 }
@@ -1276,13 +1263,6 @@ void Game::tick_player_health(u32 pi) {
     if (v.cooldown > 0) --v.cooldown;
     // LivingEntity.refreshDirtyAttributes: a health that is more than it may have now is cut to that.
     if (UNLIKELY(movers_[ents_.slot[pi]].attr_update)) refresh_attributes(pi);
-    // What hits have made of the velocity that its client is told, since its last tick, the body travels by here as well:
-    // vanilla has one Entity.deltaMovement for both. And what has been told (the tracker took the flags) is over: it has none.
-    if (UNLIKELY(ents_.vx[pi] != 0.0 || ents_.vy[pi] != 0.0 || ents_.vz[pi] != 0.0)) {
-        throw_player(pi, ents_.vx[pi] - p.thrown[0], ents_.vy[pi] - p.thrown[1], ents_.vz[pi] - p.thrown[2]);
-        if (!(ents_.flags[pi] & (flag::kSyncVelocity | flag::kNeedsSync))) ents_.vx[pi] = ents_.vy[pi] = ents_.vz[pi] = 0.0;
-        p.thrown[0] = ents_.vx[pi], p.thrown[1] = ents_.vy[pi], p.thrown[2] = ents_.vz[pi];
-    }
     // doTick -> LivingEntity.tick: its base tick, and what the blocks do to it. One that is dead and
     // out of the level has its counters alone.
     if (LIKELY(!(ents_.flags[pi] & flag::kGone)))
@@ -1350,9 +1330,9 @@ void Game::tick_food(u32 pi) {
 // around its head, its breath, the counters of its hits - and of aiStep what the blocks it stands
 // on and passed through do to it: magma, a cactus, berries, lava.
 //
-// Vanilla's aiStep also lets the body travel by itself, and puts it back afterwards. So does this server, for what is
-// heard of it (phys::OwnWay, phys::player_tick: a step may fall in it); what else vanilla takes from that travel is
-// done by rule:
+// Vanilla's aiStep also lets the body travel by itself, and puts it back afterwards. So does this server, for the velocity
+// that leaves it - which is what its client is told by when something has hit it - and for what is heard of it
+// (phys::player_tick: a step may fall in it). What else vanilla takes from that travel is done by rule:
 //  - the ground under it is where its client says it is (vanilla asks its own collision as well);
 //  - on something to climb its fall is over (LivingEntity.handleOnClimbable), in the air alone
 //    (travelInAir);
@@ -1382,7 +1362,7 @@ void Game::tick_player_body(u32 pi) {
     const bool spectator = p.spectator();
     body.no_physics = spectator;  // ServerPlayer.tick: "noPhysics = isSpectator()"
     const phys::Kind kind = player_kind(pi);
-    phys::Motion m = player_motion(pi);
+    phys::Motion m = motion_of(pi);
     // What its travel asks of it: its effects, its boots, and whether it holds on to something (LivingEntity.onClimbable,
     // of the block its feet are in - but for who flies or watches).
     moving_effects(slot, body);
@@ -1392,7 +1372,7 @@ void Game::tick_player_body(u32 pi) {
     body.climbs = UNLIKELY(in != world::kAir) && climbable(feet);
     {
         phys::World w = phys_world();
-        phys::player_tick(w, kind, m, body, p.own, p.legs, p.leg_count, p.known, ents_.pitch[pi]);
+        phys::player_tick(w, kind, m, body, p.own, p.legs, p.leg_count, p.known, ents_.yaw[pi], ents_.pitch[pi]);
         keep_velocity(pi, m);
     }
     p.leg_count = 0;

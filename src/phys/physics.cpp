@@ -341,6 +341,12 @@ void restitute(World& w, const Kind& k, Motion& m, Body& b, bool x_hit, bool z_h
             // Mth.lerp(portion, 1, getAirDrag()): 0.98f - a living entity's by its air_drag_modifier
             drag = 1.0 + portion * (static_cast<double>(modified_friction(0.98f, static_cast<float>(k.air_drag_modifier))) - 1.0);
             bounced = true;
+            // What came out of a cobweb and into a ceiling has no velocity to bounce by: that divides by nought, and
+            // Entity.setDeltaMovement takes no vector that is not finite - the old one stays.
+            if (UNLIKELY(!std::isfinite((gravity_back - cur[1]) * drag))) {
+                b.sync_position = true;
+                return;
+            }
         } else {
             gravity_back = 0;
             drag = 1;
@@ -1747,7 +1753,7 @@ Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
 
 // ---------------------------------------------------------------------------- a player's body
 
-void player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], bool on_ground, float yaw,
+bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], bool on_ground, float yaw,
                   Movement& leg) {
     w.near = world::kAskSections, w.open = false, w.wet = true;  // (a packet may take it anywhere)
     const double d[3] = {m.pos[0] - from[0], m.pos[1] - from[1], m.pos[2] - from[2]};
@@ -1757,13 +1763,15 @@ void player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     if (b.no_physics) {  // (a spectator: Entity.move sets its position, and no more)
         own = {};
         m.vel[0] = m.vel[1] = m.vel[2] = 0;
-        return;
+        return false;
     }
     Motion at;  // Entity as it is moved: from where it was, with the velocity the server has of it
     for (u32 a = 0; a < 3; ++a) at.pos[a] = from[a], at.vel[a] = m.vel[a];
     // "if (player.onGround() && !isOnGround && movedUpwards) player.jumpFromGround()", turned as it was before this packet
-    if (UNLIKELY(own.on_ground && !on_ground && d[1] > 0)) {
+    const bool jumped = own.on_ground && !on_ground && d[1] > 0;
+    if (UNLIKELY(jumped)) {
         if (const float power = jump_power(w, k, at, b); power > 1.0e-5f) {
+            b.needs_sync = true;
             at.vel[1] = std::max(static_cast<double>(power), at.vel[1]);
             if (k.sprints) {
                 const double angle = static_cast<double>(yaw * 0.017453292f);
@@ -1800,54 +1808,78 @@ void player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     }
     for (u32 a = 0; a < 3; ++a) at.pos[a] = m.pos[a];  // absSnapTo(target)
     // setOnGroundWithMovement(isOnGround, horizontalCollision, clientDeltaMovement)
-    b.on_ground = own.on_ground = on_ground;
+    b.on_ground = own.on_ground = own.said = on_ground;
     own.stands = check_supporting_block(w, k, at, b, on_ground, d);
+    own.held = false;
     check_fall_damage(w, k, at, b, d[1]);  // doCheckFallDamage
     if (d[1] > 0) b.fall_distance = 0;     // "if (movedUpwards) player.resetFallDistance()"
     for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
+    return jumped;
 }
 
 namespace {
 
+// LivingEntity.travelFallFlying, of one that looks that way: what it falls by takes it ahead, the more so the flatter it lies,
+// and up where it looks up (updateFallFlyingMovement); no ground slows it. (Math.cos is the C library's here: its last bit.)
+void travel_fall_flying(World& w, const Kind& k, Motion& m, Body& b, float yaw, float pitch) {
+    const float lean = pitch * 0.017453292f, turn = -yaw * 0.017453292f;  // getLookAngle: Entity.calculateViewVector
+    const float y_cos = mth_cos(static_cast<double>(turn)), y_sin = mth_sin(static_cast<double>(turn));
+    const float x_cos = mth_cos(static_cast<double>(lean));
+    const double look_x = static_cast<double>(y_sin * x_cos), look_z = static_cast<double>(y_cos * x_cos);
+    const double look = std::sqrt(look_x * look_x + look_z * look_z);          // lookHorLength
+    const double goes = std::sqrt(m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2]);  // moveHorLength
+    const double cos = std::cos(static_cast<double>(lean)), lift = cos * cos;  // liftForce
+    double x = m.vel[0], y = m.vel[1] + effective_gravity(k, b, m.vel[1]) * (-1.0 + lift * 0.75), z = m.vel[2];
+    if (y < 0 && look > 0) {
+        const double convert = y * -0.1 * lift;
+        x = x + look_x * convert / look, y = y + convert, z = z + look_z * convert / look;
+    }
+    if (lean < 0 && look > 0) {
+        const double convert = goes * static_cast<double>(-mth_sin(static_cast<double>(lean))) * 0.04;
+        x = x + -look_x * convert / look, y = y + convert * 3.2, z = z + -look_z * convert / look;
+    }
+    if (look > 0) x = x + (look_x / look * goes - x) * 0.1, z = z + (look_z / look * goes - z) * 0.1;
+    m.vel[0] = x * 0.9900000095367432, m.vel[1] = y * 0.9800000190734863, m.vel[2] = z * 0.9900000095367432;
+    look_around(w, k, m);  // (it may go faster than it came)
+    move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+}
+
 // LivingEntity.aiStep of a ServerPlayer, from the velocity it cuts off down to travel(Vec3.ZERO) - Player.travel - and
 // what ServerGamePacketListenerImpl.tickPlayer leaves of it: the player is put back where its client had it, and the
 // velocity, the ground and the way that counts stay as the travel made them.
-void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double known[3], float pitch) {
-    // updateFallFlying: "if (!canGlide()) setSharedFlag(7, false)"
-    if (UNLIKELY(own.glides) && (own.on_ground || k.flies || b.levitation)) own.glides = false;
+void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, float yaw, float pitch) {
+    for (u32 a = 0; a < 3; ++a) own.at[a] = m.pos[a];
     // "if (is(EntityTypes.PLAYER)) { if (movement.horizontalDistanceSqr() < 9.0E-6) { dx = 0.0; dz = 0.0; } }"
     if (m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2] < 9.0e-6) m.vel[0] = m.vel[2] = 0;
     if (std::fabs(m.vel[1]) < 0.003) m.vel[1] = 0;
     const bool fluid = b.in_water || in_lava(b);
-    const bool held = b.stuck[0] != 0 || b.stuck[1] != 0 || b.stuck[2] != 0;
+    const bool stuck = b.stuck[0] != 0 || b.stuck[1] != 0 || b.stuck[2] != 0;
     // Nearly everybody, nearly always: it stands, or walks on the flat, and all its velocity is a tick of gravity. That ends
     // on the block under it, and the next begins from nought.
-    // (Where its client says it stands and there is no block, for the second tick in a row, it stands on what has no
-    // collision here - a shulker: that holds its body as well, which would fall faster every tick.)
-    if (LIKELY(b.on_ground && m.vel[0] == 0 && m.vel[2] == 0 && m.vel[1] <= 0 && own.stands == (m.vel[1] >= -k.gravity) &&
-               !(fluid | held | b.climbs | b.slow_falling | k.flies | own.glides) && !b.levitation)) {
-        own.on_ground = true;
-        if (UNLIKELY(b.move_dist > b.next_step) && k.steps && !k.carefully) {
-            step_due(w, k, m, b, 0);
-            for (u32 a = 0; a < 3; ++a) own.heard_at[a] = m.pos[a];
+    if (LIKELY(b.on_ground && m.vel[0] == 0 && m.vel[2] == 0 && m.vel[1] <= 0 &&
+               !(fluid | stuck | b.climbs | b.slow_falling | k.flies | own.glides) && !b.levitation)) {
+        // (Where its client says it stands and there is no block, for the second tick in a row, it stands on what has no
+        // collision here - a shulker: that holds its body as well, until its client says otherwise. Where a teleport put it on
+        // no ground it falls, faster every tick, until its client answers.)
+        const bool slowly = m.vel[1] >= -k.gravity;
+        if (LIKELY(own.stands ? slowly : own.said && (own.held || !slowly))) {
+            own.held = !own.stands;
+            own.on_ground = true;
+            if (UNLIKELY(b.move_dist > b.next_step) && k.steps && !k.carefully) {
+                step_due(w, k, m, b, 0);
+                for (u32 a = 0; a < 3; ++a) own.heard_at[a] = m.pos[a];
+            }
+            m.vel[1] = (0.0 - k.gravity) * static_cast<double>(0.98f);
+            return;
         }
-        m.vel[1] = (0.0 - k.gravity) * static_cast<double>(0.98f);
-        return;
     }
-    if (UNLIKELY(own.glides) && !fluid) {
-        // LivingEntity.travelFallFlying is not ported: a glider's velocity is its client's, and it comes to no ground here.
-        own.on_ground = false;
-        const bool goes = known[0] * known[0] + known[1] * known[1] + known[2] * known[2] <= kFarthestSquared;
-        for (u32 a = 0; a < 3; ++a) m.vel[a] = goes ? known[a] : 0.0, b.stuck[a] = 0;
-        return;
+    if (UNLIKELY(own.glides)) {
+        // updateFallFlying: checkFallDistanceAccumulation - who comes down no faster than that has not fallen far - and
+        // "if (!canGlide()) setSharedFlag(7, false)"
+        if (m.vel[1] > -0.5 && b.fall_distance > 1) b.fall_distance = 1;
+        if (own.on_ground || k.flies || b.levitation) own.glides = false;
     }
-    if (UNLIKELY(k.flies)) {
-        // Player.travel: LivingEntity's, "setDeltaMovement(getDeltaMovement().with(Direction.Axis.Y, originalMovementY * 0.6))"
-        // - and no emission (getMovementEmission), so of where it gets to there is nothing to ask.
-        m.vel[0] = m.vel[0] * static_cast<double>(0.91f), m.vel[2] = m.vel[2] * static_cast<double>(0.91f);
-        m.vel[1] = m.vel[1] * 0.6;
-        return;
-    }
+    if (UNLIKELY(k.flies) && m.vel[0] == 0 && m.vel[1] == 0 && m.vel[2] == 0) return;  // (as nearly always: it stays)
     if (UNLIKELY(k.swims)) {
         // "lookAngleY = getLookAngle().y; multiplier = lookAngleY < -0.2 ? 0.085 : 0.06; if (lookAngleY <= 0.0 || jumping ||
         // !level().getFluidState(BlockPos.containing(getX(), getY() + 1.0 - 0.1, getZ())).isEmpty()) ..."
@@ -1860,9 +1892,24 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
     Body t = b;
     t.on_ground = own.on_ground;
     Motion moved = m;
-    look_around(w, k, moved);  // (by the velocity as it is now)
-    travel_alone(w, k, moved, t, nullptr, 0.0f);
-    for (u32 a = 0; a < 3; ++a) m.vel[a] = moved.vel[a], b.stuck[a] = t.stuck[a];
+    if (UNLIKELY(k.flies | own.glides)) {
+        Kind air = k;
+        air.movement_efficiency = 1.0;                       // Player.getBlockSpeedFactor: no block slows who flies or glides
+        if (k.flies) t.in_water = false, t.lava_height = 0;  // isAffectedByFluids: "!abilities.flying"
+        if (own.glides && !fluid && !b.climbs) {
+            travel_fall_flying(w, air, moved, t, yaw, pitch);
+        } else {
+            look_around(w, air, moved);
+            travel_alone(w, air, moved, t, nullptr, 0.0f);
+            if (!fluid) own.glides = false;  // travelFallFlying: "if (onClimbable()) { travelInAir(input); stopFallFlying(); }"
+        }
+        // Player.travel: "setDeltaMovement(getDeltaMovement().with(Direction.Axis.Y, originalMovementY * 0.6))"
+        if (k.flies) moved.vel[1] = m.vel[1] * 0.6;
+    } else {
+        look_around(w, k, moved);  // (by the velocity as it is now)
+        travel_alone(w, k, moved, t, nullptr, 0.0f);
+    }
+    for (u32 a = 0; a < 3; ++a) m.vel[a] = moved.vel[a], b.stuck[a] = t.stuck[a], own.at[a] = moved.pos[a];
     own.on_ground = t.on_ground;
     b.move_dist = t.move_dist, b.next_step = t.next_step;
     // It came down right where it is, of which its client has not said a word yet (it was put there): that block it stands on.
@@ -1880,14 +1927,16 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
 }  // namespace
 
 void player_tick(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const Movement* legs, u32 count, const double known[3],
-                 float pitch) {
+                 float yaw, float pitch) {
+    if (UNLIKELY(!(std::fabs(m.vel[0]) + std::fabs(m.vel[1]) + std::fabs(m.vel[2]) <= kFastest)))
+        for (double& v : m.vel) v = std::isfinite(v) ? std::clamp(v, -kFastest, kFastest) : 0.0;
     look_around(w, k, m);
     b.was_in_powder_snow = b.in_powder_snow;
     base_tick(w, k, m, b);
     if (UNLIKELY(!w.open) && in_wall(w, k, m, b)) b.hurts |= kHurtInWall;
     if (UNLIKELY(b.eyes_in_water)) b.hurts |= kEyesInWater;
     if (!b.no_physics) {
-        travel_by_itself(w, k, m, b, own, known, pitch);
+        travel_by_itself(w, k, m, b, own, yaw, pitch);
         // Entity.applyEffectsFromBlocks: the legs, one more to where it is if the last did not end
         // there (it was taken somewhere), or - none - the place it is in.
         Movement all[kPlayerLegs + 1];
@@ -1906,18 +1955,15 @@ void player_tick(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const
             for (u32 a = 0; a < 3; ++a) f.from[a] = f.to[a] = m.pos[a];
             f.ordered = false;
         }
-        // What the blocks ask of its velocity (honey: does it slide down?) is asked in the air of the one that its
-        // client's last move would have left the server with - what it fell by, a tick of gravity and drag on: that is
-        // its own, to the last bits, wherever nothing threw it that the server knows nothing of. What a block makes of it
-        // (honey, a column of bubbles) is its own from then on.
-        const double kept = m.vel[1];
-        const double asked = b.in_water ? kept : (known[1] - k.gravity) * static_cast<double>(0.98f);
-        m.vel[1] = asked;
         // SweetBerryBushBlock.entityInside asks a player's known movement, not where it was.
         const double was[3] = {m.pos[0] + known[0], m.pos[1] + known[1], m.pos[2] + known[2]};
         const i32 fire_before = b.fire_ticks;
+        // Block.stepOn is for who stands: whom a hit has just taken off the ground does not here, whatever its client, who has
+        // not heard of it, last said - and slime would slow it.
+        const bool said = b.on_ground;
+        b.on_ground = said && own.on_ground;
         apply_effects(w, k, m, b, all, n, was);
-        if (LIKELY(m.vel[1] == asked)) m.vel[1] = kept;
+        b.on_ground = said;
         // "if (!isOnFire() && !wasIgnitedThisTick) setRemainingFireTicks(-getFireImmuneTicks())": a
         // player's are twenty (Player.getFireImmuneTicks) - which a fire it stands in counts up, one a tick.
         // (Here too, for the ticks in which no block is asked anything.)

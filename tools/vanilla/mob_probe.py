@@ -254,6 +254,12 @@ def uuid_draws(uuid: bytes, shift: int = 0):
     return next_int
 
 
+def first_throw(bot, who: int, since: int) -> tuple | None:
+    """How fast a player was first told to go behind the `since` velocities the bot had read, to a thousandth of a block a
+    tick: what threw it, as a tick of its own body's travel on the server has left that (see "a goat rams B")."""
+    return next((tuple(round(v, 3) + 0.0 for v in velocity) for whom, velocity in bot.thrown[since:] if whom == who), None)
+
+
 def debug_name(uuid: bytes) -> str:
     """DebugEntityNameGenerator.getEntityName(uuid): "RandomSource.createThreadLocalInstance(uuid.hashCode() >> 2)",
     then Util.getRandom of each list."""
@@ -1695,11 +1701,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             it mends in its own ticks, of which a game that stands still has as many as it loops. Not how the monster's
             head is tilted either: until its attack has its LOOK flag it
             looks at a player when a draw says so.) `to_the_hit`: no further than the tick B is first hurt in - what
-            walks on into a player is pushed by it, and a player pushes with every loop of a game that stands still:
-            from where the two touch, nothing is the same twice.)"""
+            walks on into a player is pushed by it, from where the player's own body is as it travels, and that goes on with
+            every loop of a game that stands still: from where the two touch, nothing is the same twice.
+            And how B is thrown by the first hit, as B is told - if that came from a block off or more: what has touched B before
+            has pushed it.)"""
             states, health = [], []
             b.absorb()
-            had = b.health
+            had, told = b.health, len(b.thrown)
             for tick in range(1, ticks + 1):
                 lock.run(1)
                 states.append(asked(tag))
@@ -1712,6 +1720,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             facts = {f"tick {i + 1}": st and (tuple(st["pos"]), tuple(st["vel"]), st["rot"][0], st["ground"])
                      for i, st in enumerate(states)}
             facts["B is hit"] = health
+            hit = states[health[0][0] - 1] if health else None
+            if hit:
+                place = [float(v) for v in re.findall(r"-?[0-9.]+(?:E-?[0-9]+)?(?=d)", query(name_b, "Pos") or "")]
+                b.absorb()
+                if len(place) == 3 and max(abs(hit["pos"][i] - place[i]) for i in (0, 2)) >= 1.0:
+                    facts["B is thrown"] = first_throw(b, b.entity_id, told)
             return facts
 
         def flag(eid: int, ids: dict, key: str):
@@ -2075,7 +2089,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 lock.run(1)
                 st = asked(tag)
                 # (Its path until it touches B - its box and B's, 0.7 and 0.3 to a side: from then on B and it push each
-                # other, and a player pushes with every loop of a game that stands still - nothing is the same twice.)
+                # other, and a player's own body travels with every loop of a game that stands still - nothing is the same twice.)
                 if st and touches is None and abs(st["pos"][0] - (gx + 0.5)) < 1.0 and abs(st["pos"][2] - (gz + 0.5)) < 1.0:
                     touches = tick
                 if touches is None:
@@ -2420,7 +2434,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console(f"tp {name_b} {fx + 0.5!r} {fy + 1.5!r} {fz + 0.5!r}")
         lock.sync()
         eid, tag = summon_even("zombie", fx - 0.5, float(fy), fz + 0.5, HURT + STILL)
-        out.append(("a zombie and a player on a fence post", {"B is hit": walked(tag, 90)["B is hit"]}))
+        facts = walked(tag, 90)
+        out.append(("a zombie and a player on a fence post", {key: facts.get(key) for key in ("B is hit", "B is thrown")}))
         # ---- it finds who it sees by itself (one look in five: within a hundred ticks), and nobody behind a wall
         begin("survival")
         eid, tag = summon_even("zombie", sx + 0.5, float(sy), sz + 0.5, STILL)
@@ -2540,17 +2555,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console(f"effect give {name_b} minecraft:resistance 100 3 true")
         eid, tag = summon_even("creeper", sx + 0.5, float(sy), sz + 0.5, HURT)
         facts = walked(tag, 50)
-        gone = None
+        gone, told = None, len(b.thrown)
         for tick in range(51, 160):
             lock.run(1)
             a.absorb()
             if eid not in a.mobs:
                 gone = tick
                 break
-        b.absorb()
         facts["swelled"] = started(eid, "SwellGoal")
         facts["gone after"] = gone
         facts["health"] = query(name_b, "Health")
+        b.absorb()
+        facts["B is thrown"] = first_throw(b, b.entity_id, told)
         out.append(("a creeper that was hurt", facts))
         # ---- B goes away while it swells: its fuse burns back
         begin("survival", at=(4, 0, 8))
@@ -2581,10 +2597,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console(f"effect give {name_b} minecraft:resistance 100 3 true")
         eid, tag = summon_even("creeper", sx + 0.5, float(sy), sz + 0.5, STILL + ",powered:1b,ignited:1b,Fuse:10s")
         a.absorb()
+        b.absorb()
+        told = len(b.thrown)
         facts = {"charged": flag(eid, CREEPER_DATA, "kIsPowered"), "lit": flag(eid, CREEPER_DATA, "kIsIgnited")}
         lock.run(20)
         a.absorb()
         facts.update({"gone": eid not in a.mobs, "health": query(name_b, "Health")})
+        b.absorb()
+        facts["B is thrown"] = first_throw(b, b.entity_id, told)
         out.append(("a charged creeper", facts))
         charged_heads()
         # ---- it keeps away from a cat
@@ -3667,10 +3687,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 
         def walked(tag: str, ticks: int, to_the_hit: bool = False) -> dict:
             """Tick by tick: where it is, how fast, how its body is turned, whether it stands - and the ticks B was
-            told it has less health in, with what the first took (no further than that one, `to_the_hit`)."""
+            told it has less health in, with what the first took (no further than that one, `to_the_hit`), and how that
+            threw B - from a block off or more: what has touched B before has pushed it."""
             states, health = [], []
             b.absorb()
-            had = b.health
+            had, told = b.health, len(b.thrown)
             for tick in range(1, ticks + 1):
                 lock.run(1)
                 states.append(asked(tag))
@@ -3683,6 +3704,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             facts = {f"tick {i + 1}": st and (tuple(st["pos"]), tuple(st["vel"]), tuple(st["rot"]), st["ground"])
                      for i, st in enumerate(states)}
             facts["B is hit"] = health
+            hit = states[health[0][0] - 1] if health else None
+            if hit:
+                place = [float(v) for v in re.findall(r"-?[0-9.]+(?:E-?[0-9]+)?(?=d)", query(name_b, "Pos") or "")]
+                b.absorb()
+                if len(place) == 3 and max(abs(hit["pos"][i] - place[i]) for i in (0, 2)) >= 1.0:
+                    facts["B is thrown"] = first_throw(b, b.entity_id, told)
             return facts
 
         def went(eid: int, tag: str, since: int, start: tuple) -> dict:
@@ -4070,7 +4097,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.sync()
         a.absorb()
         b.absorb()
-        had, known_fx = b.health, len(a.particles)
+        had, known_fx, told = b.health, len(a.particles), len(b.thrown)
         facts = {}
         for tick in range(1, 13):
             lock.run(1)
@@ -4079,6 +4106,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         hit = until(lambda: b.health is not None and had is not None and b.health < had, 120)
         facts["B is hit after"] = hit
         facts["by"] = hit is not None and had - b.health
+        # (Thrown the way the bullet flew; and what lifts it from then on has had its first tick of that.)
+        lock.sync()
+        b.absorb()
+        facts["B is thrown"] = first_throw(b, b.entity_id, told)
         facts["B floats"] = "minecraft:levitation" in (query(name_b, "active_effects") or "")
         facts["and it is gone"] = asked("sb1") is None
         out.append(("a bullet after a player", facts))
@@ -6411,9 +6442,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             st = asked(tag)
             return st and (tuple(st["pos"]), tuple(st["vel"]), st["ground"])
 
-        # A goat touches whom it rams in the tick before it hits them, and a player pushes, and is pushed, with every loop of a
-        # game that stands still: from there on nothing of the two is the same twice, to the bit.
-        # (Nobody asks this now: see "a goat rams B".)
+        # A goat touches whom it rams in the tick before it hits them, and what is left of that push in a player goes with every
+        # loop of a game that stands still: from there on nothing of the two is the same twice, to the bit.
         def b_thrown(bot) -> tuple | None:
             """How fast B goes, as that bot was told the last - to the block, and up to the tenth of one."""
             velocities = [velocity for who, velocity in bot.thrown if who == b.entity_id]
@@ -6485,15 +6515,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                                "activities": d.get("activities"), "keys": [line.partition(": ")[0] for line in d.get("memories", [])],
                                "its head": [event for who, event in a.events if who == eid], "waits": first,
                                "shown": shown(eid), "tag": tags(tag)}))
-        # ---- B, who has not everything: hit, and thrown; behind a shield, thrown half as far and not hit
-        # (How fast B is told to go - b_thrown(b), and b_thrown(a) of what A is told - is left out of these two until it is ported.
-        # A vanilla server lets a player's body travel by itself once a tick, behind the entities and with no input, and keeps the
-        # velocity that is left (ServerGamePacketListenerImpl.tickPlayer): what a mob gave it has been through one tick of friction
-        # and gravity when the next tick's tracker tells it. This server tells it as the goat gave it.)
+        # ---- B, who has not everything: hit, and thrown - as a tick of its own body's travel has left it, by the time it is told
+        # (ServerGamePacketListenerImpl.tickPlayer) -; behind a shield, thrown half as far and not hit
         begin("survival", WHOM)
         whole = b.health
         _, _, facts = rams()
-        out.append(("a goat rams B", {**until_b(facts), "B had": whole, "B has": b.health}))
+        out.append(("a goat rams B", {**until_b(facts), "B had": whole, "B has": b.health, "B is thrown": b_thrown(b), "as A is told": b_thrown(a)}))
 
         def shield_up() -> None:
             b.c.send("use_item", mc.varint(0) + mc.varint(4200) + struct.pack(">ff", -90.0, 0.0))
@@ -6501,7 +6528,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 lock.sync()
         begin("survival", WHOM, "kShield")
         _, _, facts = rams(",IsScreamingGoat:1b", ready=shield_up)
-        out.append(("a goat that screams rams B behind a shield", {**until_b(facts), "B has": b.health}))
+        out.append(("a goat that screams rams B behind a shield",
+                    {**until_b(facts), "B has": b.health, "B is thrown": b_thrown(b), "as A is told": b_thrown(a)}))
         # ---- whatever else lives, and what makes the blow another: its own speed, and its age
         for name, mob, more, effect in (("a cow", "cow", "", None), ("an armor stand", "armor_stand", "", None),
                                         ("a cow, young as it is", "cow", ",Age:-24000", None), ("a cow, quicker by two", "cow", "", "speed"),

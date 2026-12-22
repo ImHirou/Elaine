@@ -644,8 +644,16 @@ void Game::wake_at_players() {
 // Vanilla takes the others in the order its entity sections hand them out; here they come in
 // the order of the grid's cells. With one neighbour that is the same thing; with several the
 // impulses are added up in another order and may differ in their last bit.
+//
+// What a player is pushed by goes to its velocity on the server, which it is told by when it is hit (its client pushes it
+// about by itself). Left out: players that push each other. Vanilla has them do so, every tick, and tells whoever sees them
+// each new velocity: a crowd that stands in itself would cost a look at the grid, a travel and a packet a viewer for every
+// one of it, and each tick.
 bool Game::push_entities(u32 row, float width, float height) {
-    const world::Aabb box = world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], width, height);
+    // (A player from where its own travel has just taken it: it is put back behind this.)
+    double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
+    if (row < players_.size()) std::copy_n(players_[row].own.at, 3, at);
+    const world::Aabb box = world::entity_box(at[0], at[1], at[2], width, height);
     const double reach = static_cast<double>(push_half_width_);
     push_scratch_.clear();
     push_grid_.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
@@ -658,13 +666,14 @@ bool Game::push_entities(u32 row, float width, float height) {
     for (const u32 slot : push_scratch_) {
         const u32 other = ents_.by_slot(slot);
         if (other == row) continue;
+        // LivingEntity.isPushable: "... && !onClimbable()": a spider at a wall, a player on a ladder
+        if (UNLIKELY(movers_[slot].body.climbs)) continue;
         float w, h;
         if (other < np) {
             if (players_[other].spectator()) continue;  // NO_SPECTATORS
             w = player_width(ents_.pose[other]), h = player_height(ents_.pose[other]);
         } else {
             if (movers_[slot].kind != gp::kMoverLiving) continue;  // LivingEntity.isPushable; an armor stand is not
-            if (UNLIKELY(movers_[slot].body.climbs)) continue;     // "... && !onClimbable()": a spider at a wall
             const PoseSize size = size_of(other);                  // (a young one is the box it is now)
             w = size.width, h = size.height;
         }
@@ -691,13 +700,15 @@ bool Game::push_entities(u32 row, float width, float height) {
         // IronGolem.doPush, before Entity's: it may take what it pushes for its target (mob_iron_golem.cpp).
         // (Setting a target makes and removes nothing: the rows stay.)
         if (UNLIKELY(ents_.type[row] == entity_type::kIronGolem)) iron_golem_pushes(row, other);
-        // Entity.push(Entity), as other.push(this) - and Shulker.push(Entity) is nothing: neither is pushed.
+        // Entity.push(Entity), as other.push(this) - and Shulker.push(Entity) is nothing, nor is LivingEntity's of who
+        // sleeps: neither is pushed.
         if (UNLIKELY(ents_.type[other] == entity_type::kShulker)) continue;
-        const double a[3] = {ents_.x[other], ents_.y[other], ents_.z[other]}, b[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
+        if (other < np && (row < np || UNLIKELY(sleeping(other)))) continue;  // (and no player by another: see above)
+        const double from[3] = {ents_.x[other], ents_.y[other], ents_.z[other]};
         double xa, za;
-        if (!phys::push_impulse(a, b, xa, za)) continue;
-        if (other >= np) push(other, -xa, 0.0, -za);  // (a player's velocity is its client's business)
-        if (row >= np && pushable) push(row, xa, 0.0, za);
+        if (!phys::push_impulse(from, at, xa, za)) continue;
+        push(other, -xa, 0.0, -za);
+        if (pushable) push(row, xa, 0.0, za);
         pushed = true;
     }
     return pushed;

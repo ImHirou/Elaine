@@ -15,9 +15,8 @@
 // the same geyser keeps the same rhythm, in vanilla's world as here.
 //
 // What is NOT here: the particles, the plume and the gas a client draws (its own tickers: animateTick,
-// CLIENT_NOXIOUS_GAS_TICKER, CLIENT_GEYSER_PLUME_TICKER - and eruptionTick, which only they read); game events; a
-// player in the column is thrown up by its own client (it simulates itself), and its fall distance is not reset
-// here; the shapes that are a collision context's (scaffolding, powder snow) count as they are to nobody.
+// CLIENT_NOXIOUS_GAS_TICKER, CLIENT_GEYSER_PLUME_TICKER - and eruptionTick, which only they read); game events; the
+// shapes that are a collision context's (scaffolding, powder snow) count as they are to nobody.
 #include "server/game.hpp"
 #include "world/collide.hpp"
 #include "worldgen/random.hpp"
@@ -228,15 +227,15 @@ void Game::geyser_launch(BlockPos pos, BlockPos source) {
     const double slower_than = 0.30000001192092896 + static_cast<double>(water) * 0.1;
     const u32 np = static_cast<u32>(players_.size());
     for (const u32 row : geyser_rows_) {
-        // (A player is thrown by its own client - which simulates it - and Player.canSimulateMovement is the server's
-        // too, but what the server would add to its velocity is seen by nobody: see the top.)
-        if (row < np) continue;
-        if (entity_type::kInfo[ents_.type[row]].geyser_immune) continue;  // (and what rides: nothing rides here)
         const u32 slot = ents_.slot[row];
         // checkFallDistanceAccumulation: what goes no faster down than half a block a tick has fallen a block at most.
         if (slot < movers_.size() && ents_.vy[row] > -0.5 && movers_[slot].body.fall_distance > 1.0)
             movers_[slot].body.fall_distance = 1.0;
-        if (ents_.vy[row] < slower_than) {  // addDeltaMovement(new Vec3(0, 0.2f, 0))
+        // (A player goes up by its own client, which has the same geyser; what is thrown here is its velocity on the server,
+        // which says how far it has fallen and what it is told by when something hits it there.)
+        if (row < np && players_[row].flying) continue;
+        if (entity_type::kInfo[ents_.type[row]].geyser_immune) continue;  // (and what rides: nothing rides here)
+        if (ents_.vy[row] < slower_than) {                                // addDeltaMovement(new Vec3(0, 0.2f, 0))
             wake(slot);
             ents_.vy[row] = ents_.vy[row] + static_cast<double>(0.2f);
         }
