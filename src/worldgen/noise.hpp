@@ -57,11 +57,27 @@ struct Volume {
     bool operator==(const Volume&) const = default;
 };
 
+// Columns of sample points, as a Volume has them, with each a whole number of vectors behind the one before and with
+// what is wanted of each: what noise is added to where not every point needs it.
+struct Columns {
+    static constexpr i32 kHeights = 64;  // a column's points at most: a bit each in `need`
+
+    i32 size_x, size_y, size_z;
+    i32 min_x, min_y, min_z;
+    i32 step_x, step_y, step_z;
+    u32 stride;       // floats from a column to the next: a multiple of eight, `size_y` or more
+    const u64* need;  // by column (x + z * size_x): a bit a height. What is beside a wanted one may be written too
+};
+
 // GradientNoise with PerlinNoise's and SmearedPerlinNoise's sampling.
 struct Perlin {
     double offset_x, offset_y, offset_z;
     double fudge_y_scale;  // SmearedPerlinNoise's; nothing reads it of a plain one
-    u8 perms[256];
+    // The permutation, and its first number once more behind the last: a number and the one after it are one load.
+    u8 perms[257];
+    // Of each number of it and the one after it the low four bits, four each: which gradients the two corners of a cell
+    // have that lie one behind the other along z.
+    u8 corners[256];
 
     // GradientNoise's constructor: three offsets, then the shuffle.
     template <class Random>
@@ -76,13 +92,23 @@ struct Perlin {
             perms[i] = perms[at];
             perms[at] = tmp;
         }
+        pair_up();
+    }
+    // What follows from the 256 numbers of the permutation: for whoever wrote them by itself.
+    void pair_up() {
+        perms[256] = perms[0];
+        for (u32 i = 0; i < 256; ++i) corners[i] = static_cast<u8>((perms[i] & 15) | (perms[i + 1] & 15) << 4);
     }
 
     float get(double x, double y, double z) const;          // PerlinNoise.get
     float get_smeared(double x, double y, double z) const;  // SmearedPerlinNoise.get
+    // PerlinNoise.get of eight points at once, times an amplitude, added to `sums`.
+    void add_points(float* sums, const double* x, const double* y, const double* z, double frequency, float amplitude) const;
     // PerlinNoise.addToVolume, SmearedPerlinNoise.addToVolume
     void add_to_volume(float* buffer, const Volume& v, double xz_scale, double y_scale, float amplitude) const;
     void add_to_volume_smeared(float* buffer, const Volume& v, double xz_scale, double y_scale, float amplitude) const;
+    // ...where not all of it is wanted.
+    void add_to_columns(float* buffer, const Columns& c, double xz_scale, double y_scale, float amplitude, bool smeared) const;
 };
 
 // SimplexNoise, in two dimensions: what a biome's temperature varies by. Its seeds are vanilla's
@@ -121,7 +147,10 @@ struct Noise {
 
     float get(double x, double y, double z) const;
     float get(double x, double z) const;  // Noise.get(x, y): the layer's get(wrap(x), 0, wrap(y))
+    // get(x[i], y[i], z[i]) of `n` points (a noise that is not smeared).
+    void get_points(float* out, const double* x, const double* y, const double* z, u32 n) const;
     void add_to_volume(float* buffer, const Volume& v, double xz_scale, double y_scale, float amplitude) const;
+    void add_to_columns(float* buffer, const Columns& c, double xz_scale, double y_scale, float amplitude) const;
 };
 
 // Every noise of a world - of one of its dimensions, a preset of proto::gen::worldgen::kPresets:
@@ -139,6 +168,10 @@ class Noises {
     const Noise& blended_min_limit() const { return blended_[0]; }
     const Noise& blended_max_limit() const { return blended_[1]; }
     const Noise& blended_main() const { return blended_[2]; }
+    // ...by what a node of the density program names: one of the registry's, or from noise::kCount on those three.
+    const Noise& sampled(u32 id) const {
+        return id < proto::gen::worldgen::noise::kCount ? noises_[id] : blended_[id - proto::gen::worldgen::noise::kCount];
+    }
     // EndIslandFunction's SimplexNoise: seeded in every world, asked in the end's.
     const Simplex& end_islands() const { return end_islands_; }
     // RandomState.random: what the seed of everything else in the world is forked from.
