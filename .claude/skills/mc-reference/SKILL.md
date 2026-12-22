@@ -121,10 +121,11 @@ What was read there for 26.3 (DFU 10.0.21), and then seen to hold on a running v
 captured variables, not in the order of the enclosing method's parameters (`ExtraCodecs.orCompressed` reads as
 if its arguments were swapped). When the order matters, look at the `aload` order in `javap --full`.
 
-`pseudo` also shows `x++` used as a value as an increment followed by a read (`this.nextChatIndex =
-this.nextChatIndex + 1; send(new Packet(this.nextChatIndex, ...))` is `new Packet(this.nextChatIndex++, ...)`
-in the source: the first `player_chat` carries 0, which a recording of the vanilla server showed and the
-pseudo-code did not). Where a counter's first value matters, read the `dup_x1` in `javap --full` - or record it.
+`pseudo` shows `x++` and `++x` used as values as what they are (`if (this.portalTime++ < n)`), and a value that was read
+before a line that writes it as x' behind that line. **It did not until 2026-12-22**: both were an increment followed by a
+read, and what was ported from that text compared the new value where vanilla compares the old one - a tick early (a
+portal, a map's marks, the bees of a hive, the length of a chain of command blocks). A comparison with a counter in code
+older than that is worth a look at the text of today.
 
 ## Other things the jar answers
 

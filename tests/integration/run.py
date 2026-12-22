@@ -4431,7 +4431,7 @@ def torches(srv: Server):
     assert shows(collect(a), {(12, -60, 9): torch})
 
 
-@test()
+@test(tick_rate=40)      # (one block down is seven ticks: whoever looks at it on its way must be there in time, whatever runs beside)
 def sand_falls(srv: Server):
     """Sand, gravel and concrete powder with nothing under them fall: two ticks after the block
     was placed, or lost its ground, it is an entity, and where it lands it is a block again -
@@ -7932,7 +7932,7 @@ def a_command_block_chain_runs(srv: Server):
     "@" - and then the chain command blocks ahead of it, each as it faces; a conditional one only where the block
     behind it succeeded. A comparator reads whether it succeeded; LastOutput is what it was told, behind the time.
     The operators are told what it did while command_block_output holds; a chain is no longer than
-    max_command_sequence_length less one; command_blocks_work stops them all. A repeating one runs every tick while it
+    max_command_sequence_length; command_blocks_work stops them all. A repeating one runs every tick while it
     is automatic (CommandBlock, CommandBlockEntity, BaseCommandBlock)."""
     a, put, hit, hold = block_start(srv)
     bd = lambda pos, path: block_data(srv, pos, path)  # noqa: E731
@@ -7973,11 +7973,13 @@ def a_command_block_chain_runs(srv: Server):
     collect(a, ticks=3)
     assert bd((4, -60, 12), "SuccessCount") == "0" and bd((4, -60, 11), "OutputSignal") == "0"
     run_command(a, "gamerule minecraft:command_blocks_work true")
-    run_command(a, "setblock 7 -60 12 chain_command_block[facing=east]{auto:1b,SuccessCount:5}")
+    put((6, -60, 12), 'chain_command_block[facing=east]{auto:1b,Command:"setblock 6 -58 12 stone"}')
+    put((7, -60, 12), "chain_command_block[facing=east]{auto:1b,SuccessCount:5}")
     run_command(a, "setblock 4 -60 13 air")
     run_command(a, "setblock 4 -60 13 redstone_block", ticks=4)
     collect(a, ticks=3)
-    assert bd((5, -60, 12), "LastOutput") and bd((7, -60, 12), "SuccessCount") == "5", bd((7, -60, 12), "")  # (two: one chain block)
+    assert bd((6, -60, 12), "SuccessCount") == "1", bd((6, -60, 12), "")    # (two of the chain, whatever came of the first...)
+    assert bd((7, -60, 12), "SuccessCount") == "5", bd((7, -60, 12), "")    # (...and not the third)
     # A repeating command block, automatic: it runs every tick, and says so to its LastOutput.
     put((10, -60, 12), 'repeating_command_block{auto:1b,Command:"say tick"}')
     mark = len(a.chat)
@@ -16261,6 +16263,7 @@ def an_entitys_counters_are_any_int(srv: Server):
                                   # (...and of a cursor's numbers one that is out of its range is as none; without a place it is none.)
                                   ((8, y, 14), "sculk_catalyst{cursors:[{charge:5},{pos:[8,-60,20,7],charge:2000,update_delay:9}]}",
                                    "cursors", "[{pos: [I; 8, -60, 20], update_delay: 9}]")):
+        pos = tuple(int(v) for v in pos)
         run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")
         assert block_data(srv, pos, path) == want, (line, block_data(srv, pos))
 
@@ -16272,8 +16275,8 @@ def an_entitys_counters_are_any_int(srv: Server):
                    '{Value:5,Count:2147483647}"}')
     step_game(a, 50)
     run_command(a, "setblock 26 -60 24 air")
-    counts = [int(shown(line["with"][-1])) for line in
-              run_command(a, "execute as @e[type=experience_orb] run data get entity @s Count", ticks=6)["said"]]
+    counts = [int(_entity_tag(a, "-".join((h[:8], h[8:12], h[12:16], h[16:20], h[20:])), "Count"))
+              for h in [orb.uuid for orb in of_type(a, "kExperienceOrb").values()]]
     of_many = {(n * 2147483647 + 2 ** 31) % 2 ** 32 - 2 ** 31 for n in range(2, 52)}      # as ints that wrap: -2, 2147483645, -4...
     merged = [count for count in counts if count != 2147483647]
     assert merged and set(merged) <= of_many and len(counts) <= 41, counts
@@ -19330,10 +19333,14 @@ def an_end_gateway_takes_what_is_in_it_to_its_exit(srv: Server):
     run_command(a, "setblock 20 -60 20 minecraft:end_gateway{Age:300L,exit_portal:[I;30,-50,20],ExactTeleport:1b}")
     run_command(a, "setblock 20 -60 16 minecraft:end_gateway{Age:300L,exit_portal:[I;30,-58,30]}")
     run_command(a, "setblock 33 -56 31 minecraft:stone")
-    run_command(a, 'summon armor_stand 20.5 -60 20.5 {Invulnerable:1b,NoGravity:1b,Rotation:[30f,0f]}')
+    # (An armor stand without gravity has no physics, and no block has anything to do with it: Entity.isAffectedByBlocks.)
+    run_command(a, 'summon armor_stand 20.5 -60 20.5 {Invulnerable:1b,NoGravity:1b}')
     settle(a, ticks=6)
-    (sid,) = of_type(a, "kArmorStand")
-    e = a.entities[sid]
+    (stand,) = of_type(a, "kArmorStand").values()
+    assert stand.pos == (20.5, -60.0, 20.5) and not a.block_events, (stand.pos, a.block_events)
+    run_command(a, 'summon cow 20.5 -60 20.5 {NoAI:1b,Rotation:[30f,0f]}')
+    settle(a, ticks=6)
+    (e,) = of_type(a, "kCow").values()
     assert e.pos == (30.5, -50.0, 20.5) and e.yaw == 30.0, (e.pos, e.yaw)
     # A player: its client is told the place, the rest against what it has.
     events = len(a.block_events)
@@ -20617,7 +20624,8 @@ def twelve_eyes_make_an_end_portal(srv: Server):
     (pig,) = of_type(a, "kPig").values()
     until(a, lambda _: pig.head == -19, ticks=80)
     run_command(a, "tick freeze")
-    assert _entity_tag(a, "@e[type=pig,limit=1]", "Rotation[0]") == "90.0f"
+    # (Of this dimension: Bob's is asked, too, where a selector says no place, and answers a few loops later.)
+    assert _entity_tag(a, "@e[type=pig,distance=..9,limit=1]", "Rotation[0]") == "90.0f"
     mark = len(a.entity_log)
     hit((4, -60, 30))
     collect(a, ticks=6)
@@ -26284,7 +26292,9 @@ def a_web_holds_up_a_lid_and_not_a_piston(srv: Server):
 def a_stand_without_gravity_goes_through_everything(srv: Server):
     """An armor stand whose tag says NoGravity has no physics (ArmorStand.readAdditionalSaveData: "noPhysics = !hasPhysics()"): a
     velocity takes it nowhere, a shulker's lid opens through it, an arm pushes it into the wall behind it, and fire does not
-    light it. Any other falls, is lifted, is stopped by the wall, and burns."""
+    light it. Any other falls, is lifted, is stopped by the wall, and burns - to nothing in six ticks: the fire it stands in sets
+    it alight for a hundred and sixty anew each tick, which is a twentieth on which that hurts, and nothing spares it the next
+    (vanilla's own numbers, asked of its server)."""
     a = monster_start(srv)
     y = -60
     along = lambda tag, axis: float(_entity_tag(a, f"@e[tag={tag},limit=1]", f"Pos[{axis}]").rstrip("d"))     # noqa: E731
@@ -26302,14 +26312,16 @@ def a_stand_without_gravity_goes_through_everything(srv: Server):
                      f'armor_stand 13.5 {y + 3} {z + 2.5} {{{more}Motion:[0.1d,0.0d,0.0d],Tags:["{tag}_thrown"]}}'):
             assert run_command(a, "summon " + line, ticks=1)["said"][0]["translate"] == "commands.summon.success", line
         setblock(a, (3, y, z), "redstone_block")
-    step_game(a, 25)
+    step_game(a, 3)
+    assert _entity_tag(a, "@e[tag=held_fire,limit=1]", "Health") == "11.550001f", "twice four and three times 0.15 less"
+    step_game(a, 22)
     assert abs(along("free_arm", 0) - 6.26) < 1e-3 and abs(along("held_arm", 0) - 5.75) < 1e-3, \
         (along("free_arm", 0), along("held_arm", 0))
     assert along("free_lid", 1) == y + 1 and abs(along("held_lid", 1) - (y + 2)) < 1e-3, (along("free_lid", 1), along("held_lid", 1))
     assert (along("free_thrown", 0), along("free_thrown", 1)) == (13.5, y + 3)
     assert along("held_thrown", 0) > 13.6 and along("held_thrown", 1) == y, along("held_thrown", 0)
-    burns = lambda tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", "Fire").rstrip("s"))     # noqa: E731
-    assert burns("free_fire") <= 0 < burns("held_fire"), (burns("free_fire"), burns("held_fire"))
+    assert _entity_tag(a, "@e[tag=free_fire,limit=1]", "Fire") == "0s" and _entity_tag(a, "@e[tag=free_fire,limit=1]", "Health") == "20.0f"
+    assert run_command(a, "data get entity @e[tag=held_fire,limit=1]")["said"] == [failure(tr("argument.entity.notfound.entity"))]
 
 
 @test()

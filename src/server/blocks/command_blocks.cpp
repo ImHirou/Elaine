@@ -346,11 +346,11 @@ bool Game::command_block_perform(BlockPos pos) {
 }
 
 // CommandBlock.executeChain: the chain command blocks ahead, one after another as each faces, as long as each is one -
-// at most max_command_sequence_length less one of them.
+// at most max_command_sequence_length of them ("while (maxIterations-- > 0)").
 void Game::command_block_chain(BlockPos pos, u32 direction) {
     i32 left = max_command_sequence_length_;
     BlockPos at = pos;
-    while (--left > 0) {
+    while (left-- > 0) {
         at = {at.x + world::kStepX[direction], at.y + world::kStepY[direction], at.z + world::kStepZ[direction]};
         const BlockState state = world_.block(at.x, at.y, at.z);
         if (world::block_of(state) != world::block_of(gen::block::kChainCommandBlock)) break;
@@ -366,7 +366,7 @@ void Game::command_block_chain(BlockPos pos, u32 direction) {
         }
         direction = facing_of(state);
     }
-    if (left <= 0)
+    if (left <= 0)  // (of one that ends where the last that may run stands, too)
         LOG_WARN("Command Block chain tried to execute more than %d steps!", std::max(max_command_sequence_length_, 0));
 }
 
