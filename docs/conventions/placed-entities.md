@@ -64,4 +64,4 @@ entity table that nothing moves and a `Hung` by its slot (`Game::hung_`, `server
   step records is what is there at its end, not the packets: an item that drops is compared by where, not how fast. A step in which nothing is
   to happen says so (`nothing=True`), and one that does not do what it says fails the run: two servers that both do nothing are the same.
   Not compared, by name in the script: that an armor stand has the health its type is made with (nobody is told of it here), the
-  parts of a map's picture for which vanilla loads chunks, and a hand on a cushion, on which vanilla sits down.
+  parts of a map's picture for which vanilla loads chunks, and a hand on a cushion, on which one sits down.
