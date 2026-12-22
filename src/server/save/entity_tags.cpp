@@ -74,6 +74,18 @@ bool uuid_of(nbt::Tag tag, Uuid& out) {
            static_cast<u64>(static_cast<u32>(parts[2])) << 32 | static_cast<u32>(parts[3])};
     return true;
 }
+bool read_uuids(nbt::Tag t, std::vector<Uuid>& out) {
+    out.clear();
+    if (!t) return true;
+    if (!t.collection()) return false;
+    for (const nbt::Tag e : t.elements()) {
+        Uuid u;
+        if (!e.collection() || e.size() != 4 || !uuid_of(e, u)) return out.clear(), false;
+        out.push_back(u);
+    }
+    base::each_once(out, [](const Uuid& a, const Uuid& b) { return a.hi != b.hi ? a.hi < b.hi : a.lo < b.lo; });
+    return true;
+}
 
 namespace {
 
@@ -534,6 +546,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     if (type == entity_type::kAreaEffectCloud && !read_cloud_tag(tag, out.cloud, why))
         return false;  // (server/entities/clouds.cpp)
+    if (type == entity_type::kOminousItemSpawner && !read_item_spawner_tag(tag, out.item_spawner, why))
+        return false;  // (server/entities/item_spawners.cpp)
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
                    c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f || c.power != 0.1 ||
@@ -791,7 +805,9 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
     }
     if (named) ents_.set_uuid(ents_.by_slot(slot), its_own);
     CloudTag cloud = std::move(read.cloud);
+    ItemSpawnerTag item_spawner = std::move(read.item_spawner);
     apply_entity_tag(slot, std::move(read));
+    if (is_item_spawner(slot)) load_item_spawner(slot, std::move(item_spawner));
     if (is_cloud(slot)) load_cloud(slot, std::move(cloud));  // (behind it: what a tag said of an entity is its whole Cold)
     return slot;
 }
@@ -905,6 +921,10 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
         write_cloud_tag(slot, w);
         // (The flag of a record is not believed of a cloud: one that was kept before any had a tick had it because nothing moved
         // it.)
+        if (ents_.flags[row] & entity::flag::kNoGravity) w.put_byte("NoGravity", 1);
+    }
+    if (const u32 slot = ents_.slot[row]; is_item_spawner(slot)) {  // (likewise)
+        write_item_spawner_tag(slot, w);
         if (ents_.flags[row] & entity::flag::kNoGravity) w.put_byte("NoGravity", 1);
     }
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);

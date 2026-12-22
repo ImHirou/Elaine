@@ -130,6 +130,15 @@ std::span<const Box> outline_boxes(BlockState s) {
     return {gen::kOutlineBoxes + gen::kOutlineFirst[id], gen::kOutlineBoxes + gen::kOutlineFirst[id + 1]};
 }
 
+std::span<const Box> visual_boxes(BlockState s, bool& dynamic) {
+    const u32 block = block_of(s);
+    const auto* const at = std::lower_bound(std::begin(gen::kVisualShapes), std::end(gen::kVisualShapes), block,
+                                            [](const gen::VisualShape& v, u32 b) { return v.block < b; });
+    if (at == std::end(gen::kVisualShapes) || at->block != block) return collision_boxes(s, dynamic);
+    dynamic = false;
+    return at->shape == gen::Visual::kNothing ? std::span<const Box>() : outline_boxes(s);
+}
+
 bool outline_offset(BlockState s, i32 x, i32 z, double out[3]) {
     out[0] = out[1] = out[2] = 0.0;
     if (LIKELY(!(state::outline_of(s) & state::kOutlineMoves))) return false;

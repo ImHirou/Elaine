@@ -248,6 +248,7 @@ set(MC_GAME_SOURCES
   src/server/end/dragon.cpp
   src/server/end/fight.cpp
   src/server/entities/clouds.cpp
+  src/server/entities/item_spawners.cpp
   src/server/entities/potions.cpp
   src/server/items/bottles.cpp
   src/server/save/particle_tags.cpp
@@ -306,6 +307,9 @@ set(MC_GAME_SOURCES
   src/server/items/spawn_eggs.cpp
   src/server/mobs/spawn_rules.cpp
   src/server/blocks/spawners.cpp
+  src/server/blocks/spawn_data.cpp
+  src/server/blocks/trial_config.cpp
+  src/server/blocks/trial_spawners.cpp
   src/server/mobs/spawning.cpp
   src/server/mobs/structure_mobs.cpp
   src/server/items/transformers.cpp
@@ -527,6 +531,7 @@ if(MC_TESTS)
       tests/unit/effects_test.cpp
       tests/unit/food_test.cpp
       tests/unit/clouds_test.cpp
+      tests/unit/trial_test.cpp
       tests/unit/experience_test.cpp
       tests/unit/sleep_test.cpp
       tests/unit/spawning_test.cpp

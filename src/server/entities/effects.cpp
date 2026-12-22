@@ -18,9 +18,10 @@
 //     when it is gone for good (weaving, wind charged).
 //
 // An effect that has no consequence on this server is kept, ticked, shown and saved all the same:
-// the omens (no raid, no trial spawner - and no village for a bad omen to become one in), hero of
-// the village, luck (no loot table here has bonus rolls), oozing (a slime has no size here: none
-// is made), and what only a client makes something of (night vision, nausea, darkness).
+// the raid omen (no raid; a bad omen would become one in a village, and becomes a trial omen where a
+// trial spawner sees its holder: server/blocks/trial_spawners.cpp), hero of the village, luck (no loot table here has bonus
+// rolls), oozing (a slime has no size here: none is made), and what only a client makes something of (night vision, nausea,
+// darkness).
 //
 // The order of an entity's effects is the order they came in (entity/effects.hpp says why).
 #include <algorithm>

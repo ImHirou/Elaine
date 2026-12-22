@@ -25,6 +25,8 @@
 
 #include "item/recipes.hpp"
 #include "item/stack.hpp"
+#include "server/blocks/spawn_data.hpp"
+#include "server/blocks/trial_config.hpp"
 #include "world/block.hpp"
 
 namespace server {
@@ -180,29 +182,16 @@ struct Gateway {
 // A spawner (SpawnerBlockEntity and its BaseSpawner), beside its Gadget - whose `value` is its entry of Game::spawners_ and
 // one, and whose kept tag holds its components (server/blocks/spawners.cpp).
 struct SpawnerState {
-    // SpawnData: what is made - an entity's tag (an id kept only if it reads as one), the light it may be made in, and
-    // what it wears (kept as its tag, and not put on: EquipmentTable is a loot table's).
-    struct Data {
-        std::vector<u8> entity = {0};  // a compound's payload: an empty one is its end alone
-        u32 type = ~0u;                // EntityType.by: the type its "id" names; ~0: none, or one there is no such type of
-        bool custom = false;           // custom_spawn_rules
-        i32 block_min = 0, block_max = 15, sky_min = 0, sky_max = 15;
-        std::vector<u8> equipment;  // a tag (its type, then its payload); none: empty
-    };
-    struct Potential {
-        Data data;
-        i32 weight = 1;
-    };
     u32 gadget = ~0u;  // its Gadget; ~0: a free entry
     i32 delay = 20, min_delay = 200, max_delay = 800, count = 4, max_nearby = 6, player_range = 16, range = 4;
-    std::vector<Potential> potentials;  // spawnPotentials, in their order
+    std::vector<WeightedSpawn> potentials;  // spawnPotentials, in their order
     // nextSpawnData - which in vanilla may be one object with an entry of the potentials (the one drawn, or the one
     // a tag without potentials stands for): what is done to one is done to both. kOwn: `own`; kNoNext: none yet.
     static constexpr i32 kOwn = -1, kNoNext = -2;
     i32 next = kNoNext;
-    Data own;
-    Data* next_data() { return next >= 0 ? &potentials[static_cast<u32>(next)].data : next == kOwn ? &own : nullptr; }
-    const Data* next_data() const { return const_cast<SpawnerState*>(this)->next_data(); }
+    SpawnData own;
+    SpawnData* next_data() { return next >= 0 ? &potentials[static_cast<u32>(next)].data : next == kOwn ? &own : nullptr; }
+    const SpawnData* next_data() const { return const_cast<SpawnerState*>(this)->next_data(); }
 };
 
 // SculkSpreader.ChargeCursor: a charge on its way through the sculk around a catalyst.

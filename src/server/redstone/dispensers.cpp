@@ -102,6 +102,19 @@ void Game::dispenser_spawn_item(BlockPos pos, u32 facing, ItemStack stack) {
     spawn_item(std::move(stack), x, y, z, vx, vy, vz, 0, 0);
 }
 
+// "Projectile.spawnProjectileUsingShoot(projectileItem.asProjectile(level, position, stack, direction), level, stack, ...)":
+// what `stack` - one of them - is in flight, made at `at` and shot along `towards` as hard and as wide as its DispenseConfig
+// has it. For a dispenser, and for what hangs over a trial spawner's players. `pickup`: who may take an arrow (kPickup*). Its
+// slot; kNone: it is nothing that flies here.
+u32 Game::shoot_stack(const double at[3], const double towards[3], ItemStack stack, u8 pickup) {
+    const gen::dispenser::Shot* const shot = dispenser_shot(stack.item());
+    if (!shot) return kNone;
+    const u32 type = shot_type(shot->what, stack.item());
+    const u32 made = shoot_towards(type, at, towards, std::move(stack), shot->power, shot->uncertainty);
+    if (shot->what == gen::dispenser::kShootArrow) make_arrow(type, made, {}, pickup, false);
+    return made;
+}
+
 // DispenserBlock / DropperBlock.dispenseFrom
 void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
@@ -149,7 +162,7 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         prime_tnt(front, 80, true);  // "new PrimedTnt(level, x + 0.5, y, z + 0.5, null)", heard
         take_one();
         dispensed(true);
-    } else if (const gen::dispenser::Shot* shot = dispenser_shot(item)) {
+    } else if (dispenser_shot(item)) {
         // ProjectileDispenseBehavior.execute: ProjectileItem.asProjectile - an arrow that anybody may pick up, a
         // snowball, an egg, a bottle; nobody's - made seven tenths of a block from the middle along the face and a tenth up
         // (DispenseConfig.DEFAULT's positionFunction), and shot that way (Projectile.spawnProjectileUsingShoot).
@@ -160,11 +173,7 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
                               (pos.z + 0.5) + (0.7 * world::kStepZ[facing] + 0.0)};
         const double towards[3] = {static_cast<double>(world::kStepX[facing]), static_cast<double>(world::kStepY[facing]),
                                    static_cast<double>(world::kStepZ[facing])};
-        ItemStack one = chests_[id].items[slot].with_count(1);
-        const bool arrow = shot->what == gen::dispenser::kShootArrow;
-        const u32 type = shot_type(shot->what, item);
-        const u32 made = shoot_towards(type, at, towards, std::move(one), shot->power, shot->uncertainty);
-        if (arrow) make_arrow(type, made, {}, kPickupAllowed, false);
+        shoot_stack(at, towards, chests_[id].items[slot].with_count(1), kPickupAllowed);
         take_one();
         level_event(kEventLaunch, pos, 0);
         level_event(kEventSmoke, pos, static_cast<i32>(facing));

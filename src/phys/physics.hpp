@@ -179,6 +179,7 @@ inline constexpr Kind kArrowInGround = [] {
 // A living entity of some size (EntityType) with the default attributes of its type.
 // What has a tick and goes nowhere (AREA_EFFECT_CLOUD: "noPhysics = true", and no move of its own): resize() says how wide it is.
 inline constexpr Kind kCloud{6.0f, 0.5f, 0.0f, 0.0, 0.500001f, false};
+inline constexpr Kind kItemSpawner{0.25f, 0.25f, 0.0f, 0.0, 0.500001f, false};  // ...and OMINOUS_ITEM_SPAWNER
 constexpr Kind living_kind(float width, float height, float step_height, double gravity) {
     return {width, height, step_height, gravity, 0.500001f, true};
 }

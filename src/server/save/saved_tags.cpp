@@ -69,6 +69,13 @@ void put_uuid(nbt::Writer& w, std::string_view name, Uuid id) {
                           static_cast<i32>(id.lo)};
     w.put_int_array(name, parts);
 }
+void put_uuids(nbt::Writer& w, std::string_view name, const std::vector<Uuid>& uuids) {
+    w.begin_list(name, nbt::kIntArray, static_cast<u32>(uuids.size()));
+    for (const Uuid& u : uuids) {
+        w.put_int(4);
+        for (const u64 half : {u.hi, u.lo}) w.put_int(static_cast<i32>(half >> 32)), w.put_int(static_cast<i32>(half));
+    }
+}
 
 namespace {
 
@@ -559,7 +566,8 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
         base::ByteBuf keep;
         return read_enchanting_tag(tag, true, {}, keep, why);
     }
-    if (kind == gen::block_kind::kSpawner) {  // (BaseSpawner.load: what does not read is left as it was)
+    if (kind == gen::block_kind::kSpawner || kind == gen::block_kind::kTrialSpawner) {
+        // (BaseSpawner.load: what does not read is left as it was; TrialSpawner.load: ...is its default)
         base::ByteBuf rest;
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
         return why.empty();
@@ -713,7 +721,8 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         if (changed) world_.mark_dirty(pos.x, pos.z);
         return Loaded::kOk;
     }
-    if (kind == gen::block_kind::kSpawner) {  // SpawnerBlockEntity.loadAdditional (server/blocks/spawners.cpp)
+    if (kind == gen::block_kind::kSpawner || kind == gen::block_kind::kTrialSpawner) {
+        // SpawnerBlockEntity.loadAdditional (server/blocks/spawners.cpp), TrialSpawnerBlockEntity's (trial_config.cpp)
         Gadget& g = gadgets_[ref->data];
         base::ByteBuf rest, before, after;
         if (with_components && !read_components(tag.get("components"), rest)) {
@@ -725,7 +734,13 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
             drop_kept(g.keep);
             if (rest.len) g.keep = keep_tag({rest.data, rest.len});
         }
-        if (SpawnerState* s = spawner_of(ref->data)) read_spawner_tag(tag, *s, pos, true);
+        if (SpawnerState* s = kind == gen::block_kind::kSpawner ? spawner_of(ref->data) : nullptr)
+            read_spawner_tag(tag, *s, pos, true);
+        if (TrialSpawner* s = kind == gen::block_kind::kTrialSpawner ? trial_spawner_of(ref->data) : nullptr) {
+            read_trial_spawner(tag, *s);
+            show_trial_spawner(pos);
+            world_.block_changed(pos.x, pos.y, pos.z);  // "if (this.level != null) this.markUpdated()"
+        }
         save_block_entity(pos.x, pos.y, pos.z, after);
         changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
         if (changed) world_.mark_dirty(pos.x, pos.z);
@@ -988,14 +1003,18 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         world_.mark_dirty(pos.x, pos.z);
         return true;
     }
-    if (info.kind == gen::block_kind::kSpawner) {  // a spawner of a dungeon, of a vanilla world: what it makes, how often
+    if (info.kind == gen::block_kind::kSpawner || info.kind == gen::block_kind::kTrialSpawner) {
+        // a spawner of a dungeon, of a vanilla world: what it makes, how often; one of a trial chamber: its configs
         base::ByteBuf rest;
         if (!read_components(doc.root().get("components"), rest)) return false;
         const u32 data = new_gadget(pos);
-        if (SpawnerState* s = spawner_of(data)) read_spawner_tag(doc.root(), *s, pos, false);
+        if (SpawnerState* s = info.kind == gen::block_kind::kSpawner ? spawner_of(data) : nullptr)
+            read_spawner_tag(doc.root(), *s, pos, false);
+        if (TrialSpawner* s = info.kind == gen::block_kind::kTrialSpawner ? trial_spawner_of(data) : nullptr)
+            read_trial_spawner(doc.root(), *s);
         if (rest.len) gadgets_[data].keep = keep_tag({rest.data, rest.len});
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
-        show_spawner(pos);
+        show_decor(pos);
         world_.mark_dirty(pos.x, pos.z);
         return true;
     }
@@ -1215,6 +1234,8 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
             if (const Hive* h = hive_of(ref->data)) write_hive(*h, w);
         if (kind == gen::block_kind::kSpawner)  // SpawnerBlockEntity.saveAdditional (server/blocks/spawners.cpp)
             if (const SpawnerState* s = spawner_of(ref->data)) write_spawner(*s, w, false);
+        if (kind == gen::block_kind::kTrialSpawner)  // TrialSpawnerBlockEntity.saveAdditional (server/blocks/trial_config.cpp)
+            if (const TrialSpawner* s = trial_spawner_of(ref->data)) write_trial_spawner(*s, w);
         if (kind == gen::block_kind::kEndGateway)  // TheEndGatewayBlockEntity.saveAdditional (server/blocks/portal_blocks.cpp)
             if (const Gateway* gw = gateway_of(ref->data)) write_gateway(*gw, w);
         if (kind == gen::block_kind::kEnchantingTable) {  // EnchantingTableBlockEntity's
@@ -1590,6 +1611,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         }
     } else if (is_cloud(slot)) {  // ---- AreaEffectCloud
         write_cloud_tag(slot, w);
+    } else if (is_item_spawner(slot)) {  // ---- OminousItemSpawner
+        write_item_spawner_tag(slot, w);
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));
         put_block_state(w, "block_state", gen::block::kTnt);

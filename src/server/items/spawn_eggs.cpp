@@ -11,10 +11,10 @@
 //
 // What hatches is heard (EntityType.spawn: "mob.playAmbientSound()") - of a type that has a mind here.
 //
-// Not here: an egg on a trial spawner, whose block entity is the tag it came with; the sound of a mob
+// Not here: the sound of a mob
 // of a type that has no mind (nothing here knows its getAmbientSound); a dispenser's egg. An egg on a
-// spawner is server/blocks/spawners.cpp's, an egg on a mob of its own kind server/mobs/interact.cpp's
-// (SpawnEggItem.spawnOffspringFromSpawnEgg: EntityType.create, so no sound).
+// spawner is server/blocks/spawners.cpp's, on a trial spawner trial_spawners.cpp's, an egg on a mob of its own kind
+// server/mobs/interact.cpp's (SpawnEggItem.spawnOffspringFromSpawnEgg: EntityType.create, so no sound).
 #include <cmath>
 
 #include "base/log.hpp"
@@ -64,10 +64,11 @@ Game::Used Game::use_spawn_egg(u32 pi, const sb::UseItemOn& u, const ItemStack& 
     const BlockPos pos = u.pos;
     const BlockState clicked = world_.block(pos.x, pos.y, pos.z);
     const u32 holds = world::block_info_of(clicked).block_entity;
-    // A spawner takes the egg's type (BaseSpawner.setEntityId: server/blocks/spawners.cpp). A trial spawner's block
-    // entity is the tag it came with, which nothing here reads: nothing happens, rather than a mob beside it.
+    // A spawner takes the egg's type (BaseSpawner.setEntityId: server/blocks/spawners.cpp), and so does a trial spawner
+    // (TrialSpawner.overrideEntityToSpawn: server/blocks/trial_spawners.cpp).
     if (holds == gen::block_entity_type::kMobSpawner) return may_use(pi, held) ? use_egg_on_spawner(pi, pos, egg) : Used::kPass;
-    if (holds == gen::block_entity_type::kTrialSpawner) return Used::kPass;
+    if (holds == gen::block_entity_type::kTrialSpawner)
+        return may_use(pi, held) ? use_egg_on_trial_spawner(pi, pos, egg) : Used::kPass;
 
     // Into the clicked block if nothing in it stops a body (getCollisionShape is empty; a shape
     // that depends on who asks asks nobody here), else against the face that was clicked.

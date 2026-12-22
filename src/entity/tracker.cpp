@@ -453,6 +453,8 @@ u32 Tracker::non_default(u32 e) const {
         if (s_.cloud_radius(e) != Store::kCloudRadius) mask |= bit_of(ed::area_effect_cloud::kRadius);
         if (s_.cloud_waits(e)) mask |= bit_of(ed::area_effect_cloud::kWaiting);
         if (const Cold* c = s_.cold(e); c && !c->particle.empty()) mask |= bit_of(ed::area_effect_cloud::kParticle);
+    } else if (s_.type[e] == entity_type::kOminousItemSpawner) {
+        if (!s_.item[e].empty()) mask |= bit_of(ed::ominous_item_spawner::kItem);
     }
     return mask;
 }
@@ -682,6 +684,11 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
         if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, stack_view());
         return p;
     }
+    if (s_.type[e] == entity_type::kOminousItemSpawner) {
+        if (mask & bit_of(ed::ominous_item_spawner::kItem))
+            p = cb::put_entity_item(p, ed::ominous_item_spawner::kItem, stack_view());
+        return p;
+    }
     if (s_.type[e] == entity_type::kAreaEffectCloud) {
         if (mask & bit_of(ed::area_effect_cloud::kRadius))
             p = cb::put_entity_float(p, ed::area_effect_cloud::kRadius, s_.cloud_radius(e));
@@ -790,8 +797,11 @@ namespace {
 // is picked up as: nobody is told of that, and the value of this number is its flags.)
 constexpr u32 kStackData = bit_of(ed::item_entity::kItem);
 static_assert(ed::item_entity::kItem == ed::throwable_item_projectile::kItemStack &&
-              ed::item_entity::kItem == ed::fireball::kItemStack);
-bool shows_stack(u32 type) { return type == entity_type::kItem || is_thrown_item(type) || type == entity_type::kSmallFireball; }
+              ed::item_entity::kItem == ed::fireball::kItemStack && ed::item_entity::kItem == ed::ominous_item_spawner::kItem);
+bool shows_stack(u32 type) {
+    return type == entity_type::kItem || is_thrown_item(type) || type == entity_type::kSmallFireball ||
+           type == entity_type::kOminousItemSpawner;
+}
 
 // The synchronized values among an entity's parts, and the other way round.
 constexpr u32 data_of(u32 parts) {

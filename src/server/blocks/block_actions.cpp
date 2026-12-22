@@ -111,6 +111,7 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
     for (const std::vector<u32>* slots : {&tnt_, &falling_slots_, &shot_slots_})
         for (const u32 slot : *slots) add(slot);
     for (const Cloud& c : clouds_) add(c.slot);
+    for (const ItemSpawner& s : item_spawners_) add(s.slot);
 }
 
 // EntityGetter.isUnobstructed(source, shape), inverted: is somebody who blocks building (Entity.blocksBuilding) where one

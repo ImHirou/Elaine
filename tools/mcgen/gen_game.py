@@ -875,6 +875,11 @@ PORTED_BLOCKS = {
     # its clients' (triggerEvent: BaseEntityBlock's, to SpawnerBlockEntity); broken, it drops experience
     # (spawnAfterBreak: gen_mining.MINING_HOOKS). getMenuProvider is BaseEntityBlock's (none: it is no menu).
     "SpawnerBlock": ("kSpawner", "kPlaceDefault", {"getMenuProvider", "spawnAfterBreak", "triggerEvent"}),
+    # ---- the trial spawner (server/blocks/trial_spawners.cpp): its block entity finds players who see it, makes mobs by how
+    # many they are until they are beaten, throws out a reward for each and rests - the six states of its block; a player with
+    # a bad omen makes it ominous. What it makes is a TrialSpawnerConfig's (gen_trials.py). getMenuProvider and triggerEvent
+    # are BaseEntityBlock's (it has neither).
+    "TrialSpawnerBlock": ("kTrialSpawner", "kPlaceDefault", {"getMenuProvider", "triggerEvent", "createBlockStateDefinition"}),
     # ---- the portals (server/blocks/portal_blocks.cpp). None has an item (ITEMLESS_PORTED): a fire in a frame of obsidian lights
     # a nether portal (BaseFireBlock.onPlace: PortalShape), twelve eyes in their frames make an end portal
     # (EnderEyeItem.useOn), a command sets any. entityInside of each hands what is in it to Game::set_inside_portal
@@ -989,7 +994,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable", "kChiseledBookshelf",
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
                "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive", "kCommandBlock",
-               "kSpawner", "kNetherPortal", "kEndPortal", "kEndGateway"]
+               "kSpawner", "kNetherPortal", "kEndPortal", "kEndGateway", "kTrialSpawner"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -1120,6 +1125,9 @@ STATE_LAYOUTS = {
     "minecraft:structure_block": [("mode", ["save", "load", "corner", "data"])],
     "minecraft:vault": [("facing", ["north", "south", "west", "east"]), ("ominous", ["true", "false"]),
                         ("vault_state", ["inactive", "active", "unlocking", "ejecting"])],
+    "minecraft:trial_spawner": [("ominous", ["true", "false"]),
+                                ("trial_spawner_state", ["inactive", "waiting_for_players", "active", "waiting_for_reward_ejection",
+                                                         "ejecting_reward", "cooldown"])],
     "minecraft:test_block": [("mode", ["start", "log", "fail", "accept"])],
     "minecraft:jigsaw": [("orientation", ["down_east", "down_north", "down_south", "down_west", "up_east", "up_north", "up_south",
                                           "up_west", "west_up", "east_up", "north_up", "south_up"])],
@@ -1379,6 +1387,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "block.beacon.activate", "block.beacon.ambient", "block.beacon.deactivate", "block.beacon.power_select",
           "block.vault.insert_item", "block.vault.insert_item_fail", "block.vault.reject_rewarded_player",
           "block.vault.open_shutter", "block.vault.close_shutter", "block.vault.eject_item",
+          "block.trial_spawner.open_shutter", "block.trial_spawner.close_shutter", "block.trial_spawner.spawn_item_begin",
+          "block.trial_spawner.about_to_spawn_item",
           # (the enchanting table; the bee nest and the beehive)
           "block.enchantment_table.use", "block.beehive.shear", "block.beehive.exit", "block.beehive.work",
           # (a zombified piglin - server/mobs/mob_zombified_piglin.cpp)

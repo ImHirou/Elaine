@@ -436,7 +436,9 @@ middle click - the same bytes. What differs, and why:
   (`Game::pov_hit`: `getPlayerPOVHitResult`, a source of fluid stopping the look) and makes its mob only
   where that meets a liquid's own block - not a block that holds water - in that block, at its
   bottom (`EntityType.create` without `tryMoveDown`).
-- Not there: an egg on a trial spawner (its block entity is a kept tag: nothing happens); the pick of what this server
+- On a trial spawner it sets both its configs to the egg's mob, and the trial begins anew
+  (`Game::use_egg_on_trial_spawner`: docs/conventions/spawning.md).
+- Not there: the pick of what this server
   does not simulate (boats, minecarts, item frames, paintings, an end crystal, a leash knot) and,
   with ctrl, the profile of a player.
 
@@ -3181,9 +3183,9 @@ it is gone before, and no bottle is left to the dead either way.
 ### What is not there
 
 An effect whose consequence needs what this server has not is kept, ticked, shown, told and
-saved all the same - the precedent is an attribute nothing reads: bad omen, raid omen and trial
-omen (no raid, no trial spawner; a bad omen becomes a raid omen in a village, of which there is
-none - which is all it does on a vanilla server in a world without one), hero of the village, luck
+saved all the same - the precedent is an attribute nothing reads: raid omen (no raid; a bad omen
+becomes one in a village, of which there is
+none - and a trial omen where a trial spawner sees its holder: docs/conventions/spawning.md), hero of the village, luck
 (no loot table here has bonus rolls: the generator stops at one), oozing (two slimes of a size; a
 slime has no size here, so none is made), and night vision, nausea, darkness, which only a client
 makes something of. Splash and lingering potions and tipped arrows want things that fly; the
