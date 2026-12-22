@@ -2115,7 +2115,8 @@ namespace block_flag {
                 ", ".join(map(str, special)) + "};\n"
                 "// ProjectileDispenseBehavior of what flies here: the item, what it is shot as (server/redstone/dispensers.cpp),\n"
                 "// and its DispenseConfig - power and uncertainty; in id order.\n"
-                "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg };\n"
+                "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg, kShootSplashPotion, kShootLingeringPotion,\n"
+                "                       kShootExperienceBottle };\n"
                 "struct Shot {\n    unsigned short item;\n    unsigned char what;\n    float power, uncertainty;\n};\n"
                 f"inline constexpr Shot kShots[{len(shots)}] = {{\n" +
                 "".join(f"    {{{i}, {what}, {cfloat32(power)}, {cfloat32(unc)}}},  // {name.split(':', 1)[1]}\n"
@@ -2867,7 +2868,7 @@ namespace proto::gen {
         it.append(f"\ninline constexpr std::string_view {ident(key)}Names[{len(entries)}] = {{\n")
         it.extend(f'    "{name}",\n' for name in sorted(entries, key=lambda n: entries[n]["protocol_id"]))
         it.append("};\n")
-    for key in ("villager_type", "map_decoration_type", "sound_event"):
+    for key in ("villager_type", "map_decoration_type", "particle_type", "sound_event"):
         entries = static_regs["minecraft:" + key]["entries"]
         if key != "sound_event":
             it.append(f"inline constexpr unsigned {ident(key)}Count = {len(entries)};\n")
@@ -3362,6 +3363,8 @@ ENTITY_DATA_CLASSES = [
     ("fireball", "net.minecraft.world.entity.projectile.hurtingprojectile.Fireball", "entity"),
     # A crystal of the end: where its beam goes, and whether it stands on its slab.
     ("end_crystal", "net.minecraft.world.entity.boss.enderdragon.EndCrystal", "entity"),
+    # A cloud of an effect: how wide it is, whether it waits, the particle it is made of.
+    ("area_effect_cloud", "net.minecraft.world.entity.AreaEffectCloud", "entity"),
 ]
 ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
                     "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",

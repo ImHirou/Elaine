@@ -5,7 +5,7 @@
 //   NeutralMob (isAngry, isAngryAt, updatePersistentAnger, stopBeingAngry, playerDied, add / readPersistentAngerSaveData) -
 //     an interface, so no class of a mob's chain: whoever implements it keeps a NeutralOwn first in its own state;
 //   Enderman (setTarget, isBeingStaredBy, aiStep, customServerAiStep, teleport, teleportTowards,
-//     canRandomlyTeleportTo, repeatedlyTryToTeleport, hurtServer, dropCustomDeathLoot, getAmbientSound,
+//     canRandomlyTeleportTo, repeatedlyTryToTeleport, hurtServer, hurtWithCleanWater, dropCustomDeathLoot, getAmbientSound,
 //     requiresCustomPersistence, add / readAdditionalSaveData);
 //   Enderman.EndermanFreezeWhenLookedAt, EndermanLeaveBlockGoal, EndermanTakeBlockGoal, EndermanLookForPlayerGoal,
 //   ResetUniversalAngerTargetGoal;
@@ -16,7 +16,6 @@
 // (entity::Cold::monster's kCreepy and kStaredAt, Cold::carried).
 //
 // What is NOT here:
-//   * a splash of water (Enderman.hurtWithCleanWater): no potion is thrown yet;
 //   * the game rules mob_griefing, universal_anger and forgive_dead_players: as they are made - on, off, on;
 //   * a world border to hold a teleport within;
 //   * the stare's sound: a client plays it by itself, of the two flags it is told.
@@ -418,10 +417,18 @@ void Game::enderman_step(MobTick& t) {
 bool Game::enderman_hurt(u32 row, const DamageSource& source, float damage) {
     if (invulnerable_to_base(row, source) || immune_to(row, source)) return false;  // isInvulnerableTo
     const u32 slot = ents_.slot[row];
-    // (An AbstractThrownPotion - hurtWithCleanWater - there is none of.)
     if (source.is(dmg::kTagIsProjectile)) {  // "&& !isPassenger()": nothing rides
         enderman_dodge(slot);
         return false;
+    }
+    // A potion that was thrown hurts it if it is water (hurtWithCleanWater: PotionTags.HURTS_WATER_SENSITIVE_ENTITIES), and
+    // either way it is elsewhere.
+    if (source.direct != entity::kNoEntity && is_shot(source.direct) && UNLIKELY(potion_kind(shots_[source.direct].kind))) {
+        const item::PotionFacts potion = item::potion_facts(ents_.item[ents_.by_slot(source.direct)]);
+        const bool hurt =
+            (potion.tags & proto::gen::effect::kPotionHurtsWaterSensitiveEntities) && hurt_living(row, source, damage);
+        if (ents_.by_slot(slot) != kNone) enderman_dodge(slot);
+        return hurt;
     }
     const bool result = hurt_living(row, source, damage);
     // "if (!(source.getEntity() instanceof LivingEntity) && random.nextInt(10) != 0) teleport()"

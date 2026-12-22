@@ -43,6 +43,7 @@
 // Tick thread only.
 #pragma once
 
+#include <bit>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -143,6 +144,8 @@ inline constexpr u8 kCritical = 1, kNoPhysics = 2, kInGround = 4;
 // A small fireball's Fireball.DATA_ITEM_STACK was set (setItem: by a tag it was read from) - and is no longer the
 // default its viewers know; one a blaze shot never was.
 inline constexpr u8 kItemSet = 8;
+// A cloud: AreaEffectCloud.DATA_WAITING.
+inline constexpr u8 kWaiting = 16;
 inline constexpr i32 kNoColor = -1;  // Arrow.NO_EFFECT_COLOR: ID_EFFECT_COLOR of an arrow that carries no potion
 }  // namespace shot
 
@@ -295,6 +298,9 @@ struct Cold {
     bool villager_settled = false;
     i32 villager_level = 0;
     i32 horse_variant = 0;  // Horse.DATA_ID_TYPE_VARIANT: its coat, and its markings << 8
+    // AreaEffectCloud.DATA_PARTICLE as the wire has it - the particle's type, its options (set_cloud_particle); empty: as it is
+    // made.
+    std::vector<u8> particle;
     // What its class saves of it and nothing here reads yet - a villager's trades, what a piglin remembers -: a compound, type
     // and payload, of those entries of the tag it was made of (server/save/entity_tags.cpp: kUnread). Empty: none.
     std::vector<u8> unread;
@@ -649,6 +655,25 @@ class Store {
             dirty[ei] |= 1u << proto::gen::entity_data::arrow::kIdEffectColor;
         }
     }
+    // AreaEffectCloud's: DATA_RADIUS - in the column a fuse has, as the bits of the float -, DATA_WAITING, DATA_PARTICLE
+    // (always dirty: a particle with options has no equals, and one that is set is never the one that was there).
+    static constexpr float kCloudRadius = 3.0f;  // DEFAULT_RADIUS: what a client assumes
+    float cloud_radius(u32 ei) const { return std::bit_cast<float>(fuse[ei]); }
+    void set_cloud_radius(u32 ei, float v) {
+        if (v == cloud_radius(ei)) return;
+        fuse[ei] = std::bit_cast<i32>(v);
+        dirty[ei] |= 1u << proto::gen::entity_data::area_effect_cloud::kRadius;
+    }
+    bool cloud_waits(u32 ei) const { return (shot_flags[ei] & shot::kWaiting) != 0; }
+    void set_cloud_waits(u32 ei, bool on) {
+        if (on == cloud_waits(ei)) return;
+        shot_flags[ei] ^= shot::kWaiting;
+        dirty[ei] |= 1u << proto::gen::entity_data::area_effect_cloud::kWaiting;
+    }
+    void set_cloud_particle(u32 ei, std::vector<u8> wire) {
+        make_cold(ei).particle = std::move(wire);
+        dirty[ei] |= 1u << proto::gen::entity_data::area_effect_cloud::kParticle;
+    }
     // Projectile.owner, as the handle of who it is (0: nobody, or nobody that is here) - in the column a falling
     // block's start has: what its add_entity carries as `data` is that entity's id while it is there.
     Handle shot_owner(u32 ei) const { return start_pos[ei]; }
@@ -697,13 +722,14 @@ class Store {
                                                          // where vanilla does, anything else through set_item()
     i32* fuse = nullptr;                                 // PrimedTnt.DATA_FUSE_ID (primed TNT): 4 bytes a row for one kind,
                                                          // against a lookup per TNT and tick in the tracker's encode pass.
-                                                         // Of an experience orb: ExperienceOrb.DATA_VALUE (set_orb_value)
+                                                         // Of an experience orb: ExperienceOrb.DATA_VALUE (set_orb_value);
+                                                         // of a cloud its radius (cloud_radius)
     u16* block_state = nullptr;                          // FallingBlockEntity.blockState: what its add_entity carries as `data`
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;
                                                          // 0 is BlockPos.ZERO, its default. Written once, when it is made
                                                          // (what flies: who shot it; an end crystal: where its beam goes)
-    u8* shot_flags = nullptr;                            // shot::k*: an arrow's two flags and whether it is in the ground
-                                                         // (an end crystal: crystal::k*)
+    u8* shot_flags = nullptr;                            // shot::k*: an arrow's two flags and whether it is in the ground;
+                                                         // whether a cloud waits (an end crystal: crystal::k*)
     Uuid* uuid = nullptr;                                // cold: only read when the entity is shown to someone, or looked
                                                          // for (find); written by create and set_uuid alone
 

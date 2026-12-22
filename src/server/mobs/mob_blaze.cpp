@@ -212,10 +212,10 @@ double Game::fireball_power(u32 row) const {
 // is no chunk (an owner that is gone is none: EntityReference finds no entity that is removed); the way is cut short
 // at a block, and an entity in what is left of it counts; turned towards its way, put there (hurting_move), then
 // Projectile.tick - is it clear of who shot it, Entity.baseTick -, a second alight ("if (shouldBurn())
-// igniteForSeconds(1)"), and what it hit is told.
+// igniteForSeconds(1)" - DragonFireball.shouldBurn: no), and what it hit is told.
 void Game::tick_fireball(u32 slot, u32 row) {
     Shot& s = shots_[slot];
-    const phys::Kind& kind = phys::kHurting;
+    const phys::Kind& kind = body_of_shot(s.kind);
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     phys::Body& body = movers_[slot].body;
@@ -241,7 +241,7 @@ void Game::tick_fireball(u32 slot, u32 row) {
     ents_.yaw[row] = rot[0], ents_.pitch[row] = rot[1];
     if (UNLIKELY(fate == phys::Fate::kGone)) return remove_shot(slot);  // it fell out of the world
     shot_took_fire(slot, began);
-    ignite(row, 1.0f);
+    if (s.kind == kShotSmallFireball) ignite(row, 1.0f);
     if (UNLIKELY(movers_[slot].body.told)) {
         entities_told(slot);
         if (!is_shot(slot)) return;

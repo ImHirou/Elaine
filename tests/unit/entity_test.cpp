@@ -141,6 +141,10 @@ struct Client {
                 } while (r.ok && (b & 0x80) && shift < 70);
                 EXPECT_EQ(b & 0x80, 0) << "a VarLong of more than ten bytes";
                 into[accessor] = static_cast<double>(static_cast<i64>(v));
+            } else if (ser == ed::serializer::kParticle) {  // ParticleTypes.STREAM_CODEC: its type, and - of those a cloud has
+                                                            // here - four bytes: a colour, a power
+                const double kind = r.varint();
+                into[accessor] = kind * 4294967296.0 + static_cast<double>(r.be32());
             } else if (ser == ed::serializer::kOptionalUnsignedInt)  // "VarInt.write(output, value.orElse(-1) + 1)"; -1: none
                 into[accessor] = ser * 100.0 + r.varint() - 1.0;
             else if (ser == ed::serializer::kDirection ||   // Direction.STREAM_CODEC: its id (kept with its serializer too)
@@ -1163,6 +1167,41 @@ TEST(Tracker, HowFastSomebodyWhoGlidesGoesIsTold) {
     w.store.vx[b] = 0;
     w.ticks(4);
     EXPECT_EQ(take(w.client(a).log), Log{});
+}
+
+TEST(Tracker, ACloudIsToldByWhatDiffersFromANewOne) {
+    // AreaEffectCloud.defineSynchedData: a radius of three, not waiting, a swirl that is white. What differs is told to who
+    // comes, and what changes to who is there: `kRadius` a FLOAT, `kWaiting` a BOOLEAN, `kParticle` a PARTICLE.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    const auto cloud = [&](double x) {
+        const u32 e = w.add(et::kAreaEffectCloud, x, 64, 0.5);
+        w.store.fuse[e] = std::bit_cast<i32>(Store::kCloudRadius);
+        return e;
+    };
+    const u32 plain = cloud(4.5), own = cloud(8.5);
+    w.store.set_cloud_radius(own, 2.5f);
+    w.store.set_cloud_waits(own, true);
+    w.store.set_cloud_particle(own, {28, 0xFF, 0x38, 0x5D, 0xC6});
+    w.tick();
+    namespace aec = ed::area_effect_cloud;
+    constexpr double kSwirl = 28 * 4294967296.0 + 0xFF385DC6u, kBreath = 15 * 4294967296.0 + 0x3F800000u;
+    EXPECT_EQ(w.view(a, plain).data, (std::map<u32, double>{}));
+    EXPECT_EQ(w.view(a, own).data, (std::map<u32, double>{{aec::kRadius, 2.5}, {aec::kWaiting, 1.0}, {aec::kParticle, kSwirl}}));
+    w.ticks(3);
+    take(w.client(a).log);
+    w.tick();
+    EXPECT_TRUE(w.client(a).log.empty());  // nothing changed: nothing is said
+    w.store.set_cloud_radius(own, 2.0f);
+    w.store.set_cloud_waits(own, false);
+    w.store.set_cloud_particle(plain, {15, 0x3F, 0x80, 0, 0});
+    w.tick();
+    EXPECT_EQ(w.view(a, own).data, (std::map<u32, double>{{aec::kRadius, 2.0}, {aec::kWaiting, 0.0}, {aec::kParticle, kSwirl}}));
+    EXPECT_EQ(w.view(a, plain).data, (std::map<u32, double>{{aec::kParticle, kBreath}}));
+    w.store.set_cloud_radius(own, 2.0f);  // the same: not dirty
+    take(w.client(a).log);
+    w.tick();
+    EXPECT_TRUE(w.client(a).log.empty());
 }
 
 TEST(Tracker, WhatWasChangedBeforeAnybodySawItIsAddedAsItIs) {

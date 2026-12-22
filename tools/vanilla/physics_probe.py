@@ -1033,6 +1033,19 @@ def scenarios() -> list[Sc]:
     sh("pearl_fluid_bubbles_up", pearl, (0.5, 5.0, 0.5), blocks=pool(1, 3, up), floor=sand, ticks=160)
     sh("pearl_fluid_bubbles_inside", pearl, (0.4, 1.2, 0.6), blocks=pool(1, 4, up), floor=sand, ticks=120)
     sh("pearl_fluid_bubbles_down", pearl, (0.4, 5.0, 0.6), blocks=pool(1, 3, down), floor=hot, ticks=100)
+    # A potion that is thrown (of nothing: its stack is its class's own) falls faster, and a bottle o' enchanting faster still.
+    splash, lingering, bottle = "splash_potion", "lingering_potion", "experience_bottle"
+    sh("splash_drop", splash, (0.5, 4.0, 0.5), ticks=40)
+    sh("splash_lob", splash, (-2.5, 0.5, 0.3), (0.35, 0.45, 0.1), ticks=60)
+    sh("splash_lob_negative", splash, (2.4, 0.75, 0.6), (-0.31, 0.5, -0.07), ticks=60)
+    sh("splash_dispensed", splash, (-2.5, 1.5, 0.5), (1.375, 0.0, 0.02), blocks=wall_e, ticks=30)
+    sh("splash_fluid_pool", splash, (0.5, 4.0, 0.5), blocks=pool(1, 3), ticks=120)
+    sh("splash_fluid_bubbles_up", splash, (0.5, 5.0, 0.5), blocks=pool(1, 3, up), floor=sand, ticks=160)
+    sh("lingering_lob", lingering, (-2.5, 0.5, 0.3), (0.3, 0.5, 0.12), ticks=60)
+    sh("bottle_drop", bottle, (0.5, 4.0, 0.5), ticks=40)
+    sh("bottle_lob", bottle, (-2.5, 0.5, 0.3), (0.35, 0.6, 0.1), ticks=60)
+    sh("bottle_lob_negative", bottle, (2.4, 0.75, 0.6), (-0.31, 0.55, -0.07), ticks=60)
+    sh("bottle_fluid_pool", bottle, (0.5, 4.0, 0.5), blocks=pool(1, 3), ticks=120)
     return S
 
 
@@ -1260,7 +1273,7 @@ def record(out_path: str, only: str | None) -> None:
         # from here on no block of such a plot may change but by the scenario's own events:
         # the bot is told of every change.
         steady = [sc for sc in scs if sc.name.startswith(("fluid_", "orb_fluid_", "shot_arrow_fluid_", "shot_ball_fluid_",
-                                                          "shot_pearl_fluid_"))]
+                                                          "shot_pearl_fluid_", "shot_splash_fluid_", "shot_bottle_fluid_"))]
 
         def flowed() -> None:
             with bot.lock:
@@ -1421,6 +1434,8 @@ def record(out_path: str, only: str | None) -> None:
     finally:
         try:
             v.cmd("kill @e[tag=phys]")
+            if any(sc.kind == "experience_bottle" for sc in scs):
+                v.cmd("kill @e[type=experience_orb]")
             for sc in scs:
                 ox, oy, oz = sc.origin
                 if oy - 6 >= -64:       # (a plot on the world's own ground has nothing of its own to take down)
@@ -1452,7 +1467,8 @@ def record(out_path: str, only: str | None) -> None:
 # ----------------------------------------------------------------------------- emit
 
 KINDS = ["item", "tnt", "armor_stand", "pig", "falling_block", "living", "experience_orb", "shot"]    # "living": any other type, by its name
-SHOTS = ("arrow", "spectral_arrow", "snowball", "egg", "ender_pearl")                                 # "shot": these, likewise
+SHOTS = ("arrow", "spectral_arrow", "snowball", "egg", "ender_pearl", "splash_potion", "lingering_potion",
+         "experience_bottle")                                                                         # "shot": these, likewise
 
 
 def emit(in_path: str, out_path: str) -> None:

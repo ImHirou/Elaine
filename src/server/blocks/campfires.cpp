@@ -13,7 +13,7 @@
 // Chest::num; what a client is shown is the block entity's update tag (show_items). No hopper reaches them:
 // CampfireBlockEntity is no Container.
 //
-// What is NOT here: statistics, game events; a splash of water (nothing throws a potion).
+// What is NOT here: statistics, game events. (A splash of water puts one out: Game::douse_fire, server/entities/potions.cpp.)
 #include "item/codec.hpp"
 #include "item/food.hpp"
 #include "item/recipes.hpp"

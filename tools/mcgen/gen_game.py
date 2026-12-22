@@ -1343,6 +1343,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (what flies: thrown, shot, where it hits; who a pearl takes with it)
           "entity.arrow.hit", "entity.arrow.shoot", "entity.snowball.throw", "entity.egg.throw", "entity.ender_pearl.throw",
           "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime",
+          "entity.splash_potion.throw", "entity.lingering_potion.throw", "entity.experience_bottle.throw",
+          "item.bottle.fill_dragonbreath",
           # (eggs, and what a shelf mushroom sounds like under what lands on it)
           "entity.turtle.egg_break", "entity.turtle.egg_crack", "entity.turtle.egg_hatch", "block.sniffer_egg.crack",
           "block.sniffer_egg.hatch", "block.frogspawn.hatch", "block.shelf_mushroom.bounce",
@@ -1415,8 +1417,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.player.splash", "entity.player.splash.high_speed"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
-             "item", "block",
-             "dragon_breath"]
+             "item", "block", "splash", "dragon_breath"]
 
 
 def load_gamedata(d) -> dict:
@@ -1469,7 +1470,7 @@ def ported_block(game_block: dict):
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
-              "kEmptyMap", "kEnderEye", "kEndCrystal"]
+              "kEmptyMap", "kEnderEye", "kEndCrystal", "kBottle", "kPotion", "kSplashPotion", "kLingeringPotion", "kExperienceBottle"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1537,11 +1538,25 @@ PORTED_ITEMS = {
     "ArrowItem": ("kArrow", set()),
     "SpectralArrowItem": ("kArrow", set()),
     "TippedArrowItem": ("kArrow", {"getDefaultInstance", "getName"}),
+    # use: the breath of a dragon about, or water from a source its holder looks at, into it (server/items/bottles.cpp:
+    # Game::use_bottle). What it takes out of a cauldron and a hive is the block's.
+    "BottleItem": ("kBottle", {"use"}),
+    # useOn: a bottle of water makes mud of what is in #convertible_to_mud (server/items/bottles.cpp: Game::use_potion_on) -
+    # those that are thrown too: the two classes below are PotionItems. (Drunk it is by its components.) getDefaultInstance
+    # and getName are of the stack as it is shown.
+    "PotionItem": ("kPotion", {"getDefaultInstance", "getName", "useOn"}),
+    # use: thrown twenty degrees over where its holder looks (server/entities/projectiles.cpp: Game::throw_item); what it does where it
+    # breaks is server/entities/potions.cpp's.
+    "SplashPotionItem": ("kSplashPotion", {"getDefaultInstance", "getName", "use", "useOn"}),
+    "LingeringPotionItem": ("kLingeringPotion", {"getDefaultInstance", "getName", "use", "useOn"}),
+    "ExperienceBottleItem": ("kExperienceBottle", {"use"}),
 }
+assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The
-# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (potions, charges, fireworks,
-# bottles) has no projectile here, and stays in it.
-DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg"}
+# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (charges, fireworks) has no
+# projectile here, and stays in it.
+DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg", "kSplashPotion": "kShootSplashPotion",
+                   "kLingeringPotion": "kShootLingeringPotion", "kExperienceBottle": "kShootExperienceBottle"}
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.

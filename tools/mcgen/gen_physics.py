@@ -165,18 +165,22 @@ INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInside
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock", "kMoverOrb",
-          "kMoverShot", "kMoverDragon"]
+          "kMoverShot", "kMoverDragon", "kMoverCloud"]
 # What flies and is moved here (phys::throwable_*, phys::arrow_*): the classes whose types are, and what each
 # class of their chains declares of MOVE_METHODS, as of the version the port was written against - each read in
 # the jar, and ported there. A chain that changes stops the generator. (The other projectiles - a fireball, a
-# trident, a potion - stay where they are put until somebody ports them.)
-#   getDefaultGravity: 0.03 of what is thrown, 0.05 of an arrow     getAirDrag: 0.99 of both
+# trident - stay where they are put until somebody ports them.)
+#   getDefaultGravity: 0.03 of what is thrown, 0.05 of a potion and of an arrow, 0.07 of a bottle o' enchanting
+#   getAirDrag: 0.99 of all of them
 #   AbstractArrow.isPushedByFluid: not while it is in the ground - and then it has no base tick to look at a fluid
 #   AbstractArrow.move, push: one in the ground falls when something else moves it, and is not pushed
-SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball"}
+SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball",
+                "ThrownSplashPotion", "ThrownLingeringPotion", "ThrownExperienceBottle", "DragonFireball"}
 SHOT_DECLARES = {
     "AbstractArrow": {"getAirDrag", "getDefaultGravity", "isPushedByFluid", "move", "push"},
     "ThrowableProjectile": {"getAirDrag", "getDefaultGravity"},
+    "AbstractThrownPotion": {"getDefaultGravity"},
+    "ThrownExperienceBottle": {"getDefaultGravity"},
     # (Its tick is its own - it steers, and falls only when it is after nobody: server/mobs/mob_shulker.cpp.)
     "ShulkerBullet": {"getDefaultGravity", "getSoundSource"},
     # (Its fire goes out unheard - "playEntityOnFireExtinguishedSound() {}" - and its tick is its own: AbstractHurtingProjectile's,
@@ -687,6 +691,8 @@ struct Shape {
             mover = "kMoverFallingBlock"
         elif chain[0] == "ExperienceOrb":
             mover = "kMoverOrb"             # (phys::kOrb, phys::orb_tick)
+        elif chain[0] == "AreaEffectCloud":
+            mover = "kMoverCloud"           # (it stays where it is, and has a tick: server/entities/clouds.cpp)
         elif "LivingEntity" in chain:
             if "ArmorStand" in chain:
                 mover = "kMoverArmorStand"

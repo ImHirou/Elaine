@@ -686,7 +686,7 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         base::ByteBuf& told = record_scratch_;
         told.clear();
         const bool living = entity_type::kInfo[type].living;
-        if (living || ents_.cold(row) || fire_of(row) != 0 || type == entity_type::kEndCrystal ||
+        if (living || ents_.cold(row) || is_cloud(slot) || fire_of(row) != 0 || type == entity_type::kEndCrystal ||
             (shot && shots_[slot].glow != kSpectralDuration)) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
@@ -880,6 +880,11 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 s.steps = bullet_steps;
                 for (u32 a = 0; a < 3; ++a) s.steer[a] = std::isfinite(bullet_steer[a]) ? bullet_steer[a] : 0.0;
             }
+        } else if (type == entity_type::kAreaEffectCloud) {
+            slot = add_cloud(uuid, x, y, z, yaw, pitch);
+            const u32 row = ents_.by_slot(slot);
+            ents_.vx[row] = vx, ents_.vy[row] = vy, ents_.vz[row] = vz;
+            tracker_.created_with_velocity(row);
         } else {
             entity::Store::Moves moved;
             const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, pitch, moved);
@@ -915,15 +920,16 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         }
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
         // its body then falls no more (Entity.getGravity).
-        // (...but what flies and was kept before anything flew: it had the flag only because nothing moved it.
+        // (...but what flies and was kept before anything flew, and a cloud: it had the flag only because nothing moved it.
         // Nor of a crystal of before crystals were anything here - its record says nothing of what it shows.)
-        if ((flags & kNoGravity) && !(record == kOther && shot_kind(type) != kNoShot) &&
+        if ((flags & kNoGravity) && !(record == kOther && (shot_kind(type) != kNoShot || is_cloud(slot))) &&
             !(type == entity_type::kEndCrystal && told.empty()))
             take_gravity(slot);
         if (told.empty()) {
             // A record that says nothing is a tag with no keys - and what that reads as is not always what a new one is: an
             // anger that is over, -1, where one that nothing was loaded into has 0.
             loaded_without_tag(slot);
+            if (is_cloud(slot)) load_cloud(slot, {});
         } else {  // what a tag once said of it: read as a command's tag is
             nbt::Doc doc;
             EntityTag tag;
@@ -933,7 +939,9 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 tag.item = {};  // (of the tag only what is cold: the rest has its record)
                 if (ahead != 0) rebase(tag, ahead);
                 if (is_shot(slot)) shots_[slot].glow = tag.arrow_duration;
+                CloudTag cloud = std::move(tag.cloud);
                 apply_entity_tag(slot, std::move(tag));
+                if (is_cloud(slot)) load_cloud(slot, std::move(cloud));
             }
         }
         const u32 row = ents_.by_slot(slot);

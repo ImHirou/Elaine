@@ -250,6 +250,9 @@ set(MC_GAME_SOURCES
   src/server/end/fight.cpp
   src/server/end/gateways.cpp
   src/server/entities/clouds.cpp
+  src/server/entities/potions.cpp
+  src/server/items/bottles.cpp
+  src/server/save/particle_tags.cpp
   src/server/entities/explosion.cpp
   src/server/items/buckets.cpp
   src/server/blocks/falling.cpp
@@ -528,6 +531,7 @@ if(MC_TESTS)
       tests/unit/mining_test.cpp
       tests/unit/effects_test.cpp
       tests/unit/food_test.cpp
+      tests/unit/clouds_test.cpp
       tests/unit/experience_test.cpp
       tests/unit/sleep_test.cpp
       tests/unit/spawning_test.cpp
