@@ -10,9 +10,9 @@
 // the sound. Its block entity keeps nothing (BellBlockEntity saves nothing of its own) and shows nothing but what it
 // is (the chunk's packet names it, with no tag).
 //
-// What is NOT here: what its tick does on the server - the raiders within 48 blocks that it makes glow, the
-// villagers that hear it (HEARD_BELL_TIME) - for there are no raiders and no villagers yet (its shaking is the
-// client's to show); the statistic of a bell rung; game events.
+// What is NOT here: what its tick does on the server - the raiders within 48 blocks that it makes glow, though one of
+// them thinks by now (a vindicator), and the villagers that hear it (HEARD_BELL_TIME), of whom none does (its shaking is
+// the client's to show); the statistic of a bell rung; game events.
 #include "server/game.hpp"
 #include "server/redstone/redstone.hpp"
 

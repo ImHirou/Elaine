@@ -140,11 +140,13 @@ every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no fl
 - **How large it is now** is asked of `Game::size_of(row)` (width, height, eyes) and `box_of(row)`, of anybody: a
   player's pose, a shulker's lid, a young one, a camel that lies, a sniffer that digs, a goat in the middle of a leap.
   The body the physics moves and the one a path is looked for with is `kind_of(slot, row)` - also where the path is made
-  anew because a block changed (`paths_near`). `kInfo[type]` is the type's, and asked by nobody who means this mob.
-  **One predicate says that a body is another than its type's**, `Game::has_own_size(row, cold)`, and `size_of_ageable`
-  which: a class whose size goes by what it does is entered in those two - and where a thought of its own changes it, in
-  `resizes` of `tick_living`, which reads the size again behind the thought. `is_small` is another question, whether it
-  is a baby: its voice, a brain's `isBaby`. What changes a size in the middle of a thought tells the rest of the thought
+  anew because a block changed (`paths_near`). `kInfo[type]` is the type's, and right in three places: what a summon
+  wakes and what a change of a block may reach, which want an upper bound, and what is asked before there is an entity
+  (`EntityType.getSpawnAABB`). A body that is built for the physics takes its size by `phys::resize`. **One predicate
+  says that a body is another than its type's**, `Game::has_own_size(row, cold)`, and `size_of_ageable` which: a class
+  whose size goes by what it does is entered in those two - and where a thought of its own changes it, in `resizes` of
+  `tick_living`, which reads the size again behind the thought. `is_small` is another question, whether it is a baby:
+  its voice, a brain's `isBaby`. What changes a size in the middle of a thought tells the rest of the thought
   (`Behaviors::set_pose`, `camel_size_changed`, `sniffer_to`), and one that grew is moved to where it fits
   (`Game::grown`: `fudgePositionAfterSizeChange`).
 - **What holds it still** (`Camel.refuseToMove`: one that lies, or is on its way down or up) is
@@ -291,12 +293,12 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   (`nearest_player`) looks at that list, with vanilla's test on what it holds - the nearest by `distanceToSqr`, the
   first of two as near; a longer range, and a mob that may be gone for being far, walk the players. (Counts kept as a
   player's chunk changes - the design's first word - are what comes if the walk shows in a profile.)
-- **The living near** are `push_grid_`'s (and `still_grid_`'s, until every type moves): `getEntitiesOfClass` is a
-  box over it (`push_grid_.for_each` over the cells the box touches, no list made) and a test of the type - its
-  own type where a goal asks for "its class" (`BreedGoal`, `FollowParentGoal`: the classes that are built are a
-  type each), `gen::mobs::Mob::classes` where it asks for a class several types share. Items are `item_grid_`'s.
-  The nearest is the nearest; of two as near, the first the grid gives, where vanilla has the first of its
-  sections - as `pushEntities` differs.
+- **The living near** are `push_grid_`'s (and `still_grid_`'s, until every type moves): `getEntitiesOfClass` is a box
+  over it (`push_grid_.for_each` over the cells the box touches, no list made) and a test of the type - its own type
+  where a goal asks for "its class" (`BreedGoal`, `FollowParentGoal`: the classes that are built are a type each),
+  `gen::mobs::Mob::classes` where it asks for a class several types share. How far beyond its box a search of either
+  grid has to look is `physics.md`'s ("Who touches whom"). Items are `item_grid_`'s. The nearest is the nearest; of two
+  as near, the first the grid gives, where vanilla has the first of its sections - as `pushEntities` differs.
 - **Whether it may be a target** is one function for everybody (`Game::can_target`: `TargetingConditions.test`): the
   range times `getVisibilityPercent` (sneaking, invisible, a head that is worn - a skull to a skeleton, a zombie's head,
   a creeper's) and never under 2, line of sight; of a fight (`Targeting::combat`) also `can_attack`. An armor stand that
@@ -473,14 +475,16 @@ How a class's own code is built (`mob_animals.cpp` is the model):
 - **A goal that removes its own mob** does it behind the tick, not in the goal: the selector goes on with the mob's
   other rows, as vanilla's does with one that is discarded (`SilverfishOwn::merged`, taken in `mob_after`).
 - **A mob that never moves** (a shulker: its `getDeltaMovement` is nought, its `setDeltaMovement`, `push` and `move`
-  nothing) is a fact of the type (`gen_physics.NEVER_MOVES` -> `EntityPhysics::never_moves`, `phys::Kind`): its tick
-  is that of a mob that stays where it is put - no travel, no push, no knockback (`Game::push`, `knockback`) - with
-  its class's own tail behind it (`shulker_step`: can it stay, how far it is open by now), which one at rest has
-  too. Whatever would put it elsewhere goes through its `setPos` (`shulker_set_pos`: the middle of a block - a
-  summon, `/tp`, a piston, a load) or asks it to go (`shulker_teleport`: a lid). Its box is not its type's
-  (`Game::box_of`, `size_of`: by the face it sits on and how far it is open), and its look control is its own
-  (`ai::look_control_on_face`: the head turns about the line out of that face; the frames are JOML's arithmetic in
-  floats, and where it looks from each of the six faces is compared with vanilla).
+  nothing) is a fact of the type (`gen_physics.NEVER_MOVES` -> `EntityPhysics::never_moves`, `phys::Kind`): its tick is
+  that of a mob that stays where it is put - no travel, no push, no knockback (`Game::push`, `knockback`) - with its
+  class's own tail behind it (`shulker_step`: can it stay, how far it is open by now), which one at rest has too.
+  Whatever would put it elsewhere goes through its `setPos` (`shulker_set_pos`: the middle of a block - a summon, `/tp`,
+  a piston, a load) or asks it to go (`shulker_teleport`: a lid). Who walks into its open lid is pushed by its own tick
+  alone (`Shulker.push` is nothing), so whoever touches one at rest wakes it (`push_entities`) - but no other shulker
+  does, or two that touch would never rest. (To a vanilla mob it is a wall besides, `canBeCollidedWith`: nobody is one
+  here yet.) Its box is not its type's (`Game::box_of`, `size_of`: by the face it sits on and how far it is open), and
+  its look control is its own (`ai::look_control_on_face`: the head turns about the line out of that face; the frames
+  are JOML's arithmetic in floats, and where it looks from each of the six faces is compared with vanilla).
 - **What a class does before and behind its tick** (`Creeper.tick`, `Monster.aiStep`, `Spider.tick`, `Mob.aiStep`'s
   sun) is `Game::mob_before` and `mob_after`, under one test of the type's classes - and of a mob at rest too.
   What a class counts tick by tick there (a creeper's `swell`) is behind its mind (`CreeperOwn`).
@@ -556,7 +560,8 @@ test of one has to know are `mob-brains.md`.
 | `breed`, `farm`, `eggs` | love and its young; the farm animals and a hand; what an egg hatches, on the ground and on a mob |
 | `fight` | the monsters with goals: how each is made and its goals, its walk to who hurt it tick by tick, its blow or its arrow, whom it lets be, the sun, what its class does of its own; whom a hurt zombie calls, and a zombie on a turtle's eggs. `-k fight -k piglin`, `polar`, `heads` (what a charged creeper's blast leaves) and `worn` (what a monster is made wearing) are those steps alone |
 | `end`, `golem`, `doors`, `vindicator`, `pickup` | an enderman, a shulker and its bullet; a snow golem and an iron golem; a zombie at a door; a vindicator, and Johnny; what a mob picks up, a dispenser puts on and a blast leaves of an armor stand |
-| `steps` | what is heard of a mob as it goes (`physics.md`): not compared yet |
+| `steps` | what is heard of a mob as it goes (`physics.md`) |
+| `sizes` | what asks how large a mob is now, of a young one, a camel that lies, an open shulker: a blast, a piston, a selector's volume, farmland, a geyser, a spawner, water a chick floats in. Not compared yet |
 | `brain`, `camel`, `sniffer`, `goat`, `frog` | `mob-brains.md` |
 
 - **What a probe must not take for a difference.** This server hands an entity the id of one that is gone, a vanilla

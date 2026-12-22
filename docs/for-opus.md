@@ -77,6 +77,8 @@ Before a value from a tag or a packet is used, decide which of these it is:
   Read what vanilla clamps it to (the packet's codec, the block entity's `load`) and clamp the same; if vanilla
   does not, say in a comment that it does not and bound it anyway where the tick thread would hang.
 - **An index.** Bounded where it is decoded, not where it is used. You do this already; keep doing it.
+- **A copy of what may be nothing.** `memcpy` may be given no null address, whatever the size, and an empty view, vector
+  or buffer has no other: undefined, and the dev build stops on it. `copy_bytes` (`base/types.hpp`) asks first.
 
 Vanilla's own carelessness is not a licence: a server that hangs exactly as vanilla hangs is still a server that
 hangs. Where you leave vanilla to stay alive, write one comment that says so.
@@ -147,7 +149,7 @@ again what the project already had. Before a small helper is written, look for i
 |---|---|
 | `floor_i`, a `(int)Math.floor` | `proto::floor_int` (`src/proto/entity_codec.hpp`), which saturates as Java does |
 | a state stride as a number (`* 6`, `kFacingStride = 6`) | `props::<block>::k<Property>Stride`, from `gen_game.py` - enter the block's layout there if it is missing |
-| `int_or` / `bool_or` / `double_or` over a tag | one set of them, where the first was written (`server/blocks/game_master.cpp`); move it to a header both files include, do not copy it |
+| `int_or` / `bool_or` / `float_or` over a tag | the getters of `server/save/tag_values.hpp`; what vanilla reads with a codec is `nbt::Tag`'s `as_int` and its like, which make another number of a fraction (`docs/conventions/nbt.md`) |
 | `equalsIgnoreCase` | `same_name` in `server/commands/commands.cpp` - move it, do not write a second that folds case another way |
 | a reader's primitive inside a packet's `decode` (`readVarLong`) | on `proto::Reader` in `src/proto/wire.hpp`, beside its writer |
 

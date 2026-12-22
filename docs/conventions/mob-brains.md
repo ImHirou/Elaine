@@ -95,8 +95,9 @@ the warden, which are areas of their own.
 - **What a brain saves** (`Brain.Packed`: the memories that have a codec - `kMemorySaved`) is the `Brain` compound
   of its mob's tag: `write_brain_tag` / `read_brain_tag` / `load_brain`, in the three places a class's own keys
   are written and read. A type without a codec is in no tag, neither written nor read, and is not set by one.
-- **What a brain begins with** (`<Mob>Ai.initMemories`) is `finalizeSpawn`'s: a mob a command makes with a tag has none of
-  it. A frog with no `long_jump_cooling_down` looks for a landing in its second tick.
+- **What a brain begins with** (`<Mob>Ai.initMemories`) is `finalizeSpawn`'s: a mob a command makes with a tag has none
+  of it. A frog with no `long_jump_cooling_down` is asked for a leap in its second tick, does not stand yet, and waits
+  half a wait ("What a step or a scenario has to know").
 
 ## What it sees
 
@@ -186,6 +187,13 @@ told), and a damage source that is no entity's reads `DamageSource` (vanilla pri
 - **No tag brings a mob to where a memory without a codec is what it goes by** - a sniffer that digs. It has to come to
   it by itself: several at once in pens of their own, and the first that does is taken (`_sniffers_in_pens` in run.py,
   `pens` and `digging` in the probe). Nothing of the wait is compared.
+- **What is new stands on nothing until its second tick is over.** It has no velocity in its first, so `Entity.move`
+  finds no ground under it, and in its second - the first in which an activity that was chosen runs, for a brain chooses
+  behind its tick - it does not stand, whatever `OnGround` its tag gave it: a frog that is asked for a leap waits half a
+  wait (`LongJumpToRandomPos.checkExtraStartConditions`), one that is pregnant lays in its third tick at the earliest, a
+  goat finds no way to where it would run from and gives up. Both servers have it so: a step in which neither frog leaps
+  is the same and has compared nothing. Whoever is to leap or to ram is given a wait of a tick or of three
+  (`"minecraft:long_jump_cooling_down":{value:1}`, `ram_cooldown_ticks`) and is asked when that is over.
 - **A frog or a goat that is not to jump** says so in its tag
   (`Brain:{memories:{"minecraft:long_jump_cooling_down":{value:100000}}}`).
 - **A dump names entities**: a step puts the names it knows as who they are to it (`A`, `B`, `the cow` - the name
@@ -196,7 +204,13 @@ told), and a damage source that is no entity's reads `DamageSource` (vanilla pri
 ## In the probe
 
 `mob_probe.py` has `brain` (the armadillo, the zoglin and - `-k brain -k hoglin` alone - the hoglin), `camel`,
-`sniffer`, `goat` and `frog`; its head says what each asks. One step of the hoglin's differs from vanilla: what its blow
-takes of a player. `goat` and `frog` are not compared yet. A camel is led over six of the fixtures of `walk`, on stone -
-on grass it would graze, and stand; `walk_test.cpp` plays `FollowTemptation` and `MoveToTargetSink` for whoever is led
-by a Brain. Those walks are not recorded yet, nor are the seventeen paths of a frog (`pathfinding.md`).
+`sniffer`, `goat` and `frog`; its head says what each asks. What has been compared is the same on both servers but for
+one step of the frog's: of one whose tag says that it is temperate a client is told so, and vanilla tells nothing, for
+that is what a frog is made as. Six of `goat`'s 33 steps were changed after they ran and are not compared yet as they
+are now: a ram at a player, and at one behind a shield (how the player is told to go is left out of both:
+architecture.md, "A player's own velocity"), a log, two ways to where it rams from, and what a tag says of its horns. A
+camel is led over six of the fixtures of `walk`, on stone - on grass it would graze, and stand; `walk_test.cpp` plays
+`FollowTemptation` and `MoveToTargetSink` for whoever is led by a Brain. Of the sixth of them, "a gap of one, a gap of
+two", the way is the same to the bit and where the head is held is not: whether it sees its leader over the wall is
+asked at the turns of a sensor whose first is drawn. Those walks are not recorded yet, nor are the seventeen paths of a
+frog (`pathfinding.md`).
