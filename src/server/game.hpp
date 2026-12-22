@@ -264,6 +264,7 @@ class Game {
         // Bytes of heavy stacks this client sent of late, as of heavy_inflow_tick (admit_heavy).
         u32 heavy_inflow = 0;
         u64 heavy_inflow_tick = 0;
+        MapThrottle maps_made;  // the maps it made of late, of empty ones and on tables
         // ...and commandSpamThrottler: +20 for each command, -1 a tick, up to 20 a second of the threshold.
         u32 command_spam = 0;
         u64 command_spam_tick = 0;
@@ -755,6 +756,7 @@ class Game {
     Containers containers(const Player& p);
     Menu::Ctx menu_ctx(u32 pi) {
         const Player& p = players_[pi];
+        menu_world_.player = pi;
         return {p.instabuild(), effects_,     containers(p),
                 p.xp.level,     &menu_world_, p.menu.kind() == Menu::Kind::kEnchantment ? enchanting_shelves(p.open_pos) : 0u};
     }
@@ -3091,14 +3093,16 @@ class Game {
     Used use_empty_map(u32 pi, u32 hand);
     // What a cartography table's menu asks (MenuWorld): of a map, and to make the map a result was marked to be.
     bool map_facts(const ItemStack& stack, u8& scale, bool& locked) const;
-    void map_crafted(ItemStack& stack);
+    void map_crafted(ItemStack& stack, MapThrottle& by, u32 step);
     static bool menu_map_facts(void* game, const ItemStack& map, u8& scale, bool& locked);
     static void menu_crafted(void* game, ItemStack& stack);
     MenuWorld menu_world_{{this, &Game::menu_map_facts}, &Game::menu_crafted};
     u32 new_map(i32 x, i32 z, u32 scale);
     void load_maps();
     void save_maps();
-    void carry_map(u32 pi, const ItemStack& stack, MapData& map);
+    u32 row_of(MapData::Holder& h) const;
+    void carry_map(u32 pi, const ItemStack& stack, u32 id);
+    void bring_marks(MapData& map, const ItemStack& stack);
     void send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder);
     void tick_maps(u32 pi);
     void leave_maps(u32 pi, bool crossing = false);
@@ -3442,6 +3446,11 @@ class Game {
     };
     std::vector<u32> copies_, watched_;
     std::vector<MapGone> map_gone_;
+    // This game's own maps that have a holder - or had one that is gone: where a player leaves, these are looked
+    // through and not every map there ever was (leave_maps).
+    std::vector<u32> carried_maps_;
+    MapThrottle crafter_maps_, chest_maps_;                      // the maps that crafters made of late, and loot tables
+    std::vector<proto::cb::MapItemData::Decoration> map_marks_;  // send_map: the marks being sent
     bool copies_changed_ = false;
     bool maps_elsewhere_ = false;  // another game has a map: what this game's players carry is looked at
     bool maps_told_ = false;       // ...and the others were told that this one has

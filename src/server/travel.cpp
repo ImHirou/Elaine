@@ -506,6 +506,7 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.swing_tick);
     move(p.drop_spam_tick);
     move(p.heavy_inflow_tick);
+    move(p.maps_made.as_of);
     move(p.command_spam_tick);
     move(p.chat_spam_tick);
     move(p.take_sound_tick);

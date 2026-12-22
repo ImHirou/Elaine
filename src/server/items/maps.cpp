@@ -20,6 +20,8 @@
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "phys/mth.hpp"
+#include "proto/entity_codec.hpp"
+#include "server/dimensions.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 #include "worldgen/random.hpp"
@@ -57,18 +59,18 @@ u32 off_limits_mark() {
     return id;
 }
 
-// MapItemSavedData.clampMapCoordinate
+// MapItemSavedData.clampMapCoordinate (a stack may say that its mark is at NaN: "(byte)(int)", nought)
 i8 clamp_coordinate(float from_center) {
     if (from_center <= -63.0f) return -128;
     if (from_center >= 63.0f) return 127;
-    return static_cast<i8>(static_cast<i32>(static_cast<double>(from_center * 2.0f) + 0.5));
+    return static_cast<i8>(java_int(static_cast<double>(from_center * 2.0f) + 0.5));
 }
 // isInsideMap
 bool inside(float xd, float yd) { return xd >= -63.0f && yd >= -63.0f && xd <= 63.0f && yd <= 63.0f; }
-// calculateRotation, in a world that is not the nether
+// calculateRotation, in a world that is not the nether; and MapDecoration's constructor: "rot = (byte)(rot & 15)"
 i8 rotation(double yrot) {
     const double adjusted = yrot < 0.0 ? yrot - 8.0 : yrot + 8.0;
-    return static_cast<i8>(static_cast<u8>(static_cast<i32>(adjusted * 16.0 / 360.0)));  // "(byte)(int)"
+    return static_cast<i8>(java_int(adjusted * 16.0 / 360.0) & 15);
 }
 
 }  // namespace
@@ -93,17 +95,19 @@ bool MapData::vouched(std::string_view name) const {
     return false;
 }
 
-MapData::Holder& MapData::holder(const Uuid& who) {
+MapData::Holder& MapData::holder(const Uuid& who, std::string_view name) {
     if (Holder* h = find_holder(who)) return *h;
-    carried_by.push_back({});
-    carried_by.back().who = who;
-    return carried_by.back();
+    Holder& h = carried_by.emplace_back();
+    h.who = who;
+    h.name = name;
+    h.key = key_of(name);
+    return h;
 }
 
 bool MapData::update_color(i32 x, i32 y, u8 color) {
-    u8& at = colors[x + y * kSide];
-    if (at == color) return false;
-    at = color;
+    const usize at = static_cast<usize>(x + y * kSide);
+    if (colors[at] == color) return false;
+    colors.set(at, color);
     unsaved = true;
     for (Holder& h : carried_by) {  // setColorsDirty: HoldingPlayer.markColorsDirty
         if (h.dirty_data) {
@@ -117,21 +121,20 @@ bool MapData::update_color(i32 x, i32 y, u8 color) {
     return true;
 }
 
-bool MapData::has(std::string_view key) const {
-    return std::any_of(decorations.begin(), decorations.end(), [&](const Decoration& d) { return d.key == key; });
+u32 MapData::find_decoration(u64 key, u32 near) const {
+    const u32 n = static_cast<u32>(decorations.size());
+    if (near < n && decorations[near].key == key) return near;
+    for (u32 i = 0; i < n; ++i)
+        if (decorations[i].key == key) return i;
+    return n;
 }
 
-void MapData::remove_decoration(std::string_view key) {
-    std::erase_if(decorations, [&](const Decoration& d) { return d.key == key; });
-    for (Holder& h : carried_by) h.dirty_decorations = true;  // setDecorationsDirty, whether there was one or not
-}
-
-void MapData::add_decoration(u32 type, std::string_view key, double x, double z, double yrot) {
+MapData::Mark MapData::place(u32 type, double x, double z, double yrot) const {
     const i32 scaling = 1 << scale;
     const float xd = static_cast<float>(x - static_cast<double>(center_x)) / static_cast<float>(scaling);
     const float yd = static_cast<float>(z - static_cast<double>(center_z)) / static_cast<float>(scaling);
-    // calculateDecorationLocationAndType: a player is on the map, at its edge (near), or - on a map
-    // that tracks without limit - beyond it; anything else is on it, or at its edge on such a map.
+    // A player is on the map, at its edge (near), or - on a map that tracks without limit - beyond it; anything else is on
+    // it, or at its edge on such a map.
     u32 shown = type;
     if (type == player_mark()) {
         if (!inside(xd, yd)) {
@@ -140,21 +143,50 @@ void MapData::add_decoration(u32 type, std::string_view key, double x, double z,
             else if (unlimited)
                 shown = off_limits_mark();
             else
-                return remove_decoration(key);
+                return {};
         }
     } else if (!inside(xd, yd) && !unlimited) {
-        return remove_decoration(key);
+        return {};
     }
-    Decoration made{std::string(key), static_cast<u8>(shown), clamp_coordinate(xd), clamp_coordinate(yd), rotation(yrot)};
-    for (Decoration& d : decorations) {
-        if (d.key != key) continue;
-        if (d.same(made)) return;
-        d = std::move(made);
-        for (Holder& h : carried_by) h.dirty_decorations = true;
+    return {static_cast<u8>(shown), clamp_coordinate(xd), clamp_coordinate(yd), rotation(yrot)};
+}
+
+void MapData::add_decoration(u32 type, u64 key, double x, double z, double yrot, u32* at) {
+    const Mark mark = place(type, x, z, yrot);
+    if (!mark) return remove_decoration(key);
+    const u32 i = find_decoration(key, at ? *at : 0);
+    if (at) *at = i;
+    if (i == decorations.size())
+        decorations.push_back({key, mark, {}});
+    else if (decorations[i].shown == mark)
         return;
+    else
+        decorations[i].shown = mark;
+    for (Holder& h : carried_by) h.dirty_decorations = true;  // setDecorationsDirty
+}
+
+void MapData::remove_decoration(u64 key) {
+    if (const u32 i = find_decoration(key); i < decorations.size()) {
+        const Mark brought = decorations[i].brought;
+        decorations.erase(decorations.begin() + i);
+        // The next who carries the stack that brought a mark of this name finds the map without one and puts it on again
+        // (tickCarriedBy: "if (!this.decorations.containsKey(id))"). A stack is looked at once here: the map remembers.
+        if (brought) decorations.push_back({key, brought, brought});
     }
-    decorations.push_back(std::move(made));
+    for (Holder& h : carried_by) h.dirty_decorations = true;  // setDecorationsDirty, whether there was one or not
+}
+
+bool MapData::bring_decoration(u32 type, u64 key, double x, double z, double yrot) {
+    const Mark mark = place(type, x, z, yrot);
+    if (!mark) return false;
+    if (const u32 i = find_decoration(key); i < decorations.size()) {
+        if (decorations[i].brought) return false;
+        decorations[i].brought = mark;  // (a player of that name is on the map, and stays)
+        return true;
+    }
+    decorations.push_back({key, mark, mark});
     for (Holder& h : carried_by) h.dirty_decorations = true;
+    return true;
 }
 
 void map_preview(const u8* watery, MapData& map) {
@@ -192,7 +224,7 @@ void map_preview(const u8* watery, MapData& map) {
                 color = mc::kBrown;
                 brightness = count > 3 ? mc::kNormal : mc::kLowest;
             }
-            if (color != mc::kNone) map.colors[mx + mz * 128] = mc::packed(color, brightness);  // setColor
+            if (color != mc::kNone) map.colors.set(static_cast<usize>(mx + mz * 128), mc::packed(color, brightness));  // setColor
         }
     }
     map.unsaved = true;
@@ -285,18 +317,54 @@ void map_draw(MapData& map, MapData::Holder& holder, const world::Dimension& wor
     }
 }
 
-// ---------------------------------------------------------------------------- the game's maps
+// ---------------------------------------------------------------------------- its file
 
 namespace {
 
-// A map's file: its version; where its middle is (i32 x 2); its scale; its flags; the dimension it
-// shows, by its index (not in version 1: the overworld); its colours.
-constexpr u8 kMapFileVersion = 2;
-constexpr usize kMapFileSize = 1 + 4 + 4 + 1 + 1 + 1 + MapData::kSide * MapData::kSide;
-constexpr usize kMapFileSizeV1 = kMapFileSize - 1;
+constexpr u8 kMapFileVersion = 3;
 constexpr u8 kMapTracks = 1, kMapUnlimited = 2, kMapLocked = 4;
 
+u8 flags_of(const MapData& map) {
+    return static_cast<u8>((map.tracking ? kMapTracks : 0) | (map.unlimited ? kMapUnlimited : 0) | (map.locked ? kMapLocked : 0));
+}
+void set_flags(MapData& map, u8 flags) {
+    map.tracking = flags & kMapTracks, map.unlimited = flags & kMapUnlimited, map.locked = flags & kMapLocked;
+}
+
 }  // namespace
+
+void write_map(const MapData& map, u32 dimension, std::vector<u8>& out) {
+    out.assign(map.colors.none() ? kMapHead : kMapFileSize, 0);
+    out[0] = kMapFileVersion;
+    put_be32(&out[1], static_cast<u32>(map.center_x));
+    put_be32(&out[5], static_cast<u32>(map.center_z));
+    out[9] = map.scale;
+    out[10] = flags_of(map);
+    out[11] = static_cast<u8>(dimension);
+    if (!map.colors.none()) map.colors.copy(0, MapColors::kCount, &out[kMapHead]);
+}
+
+u32 map_dimension(std::span<const u8> head) {
+    if (head.size() < kMapHead || head[0] == 0 || head[0] > kMapFileVersion || head[9] > 4) return kDimensionCount;
+    return head[0] == 1 ? kOverworldDimension : std::min<u32>(head[11], kDimensionCount);
+}
+
+bool read_map(std::span<const u8> file, MapData& map) {
+    if (map_dimension(file) == kDimensionCount) return false;
+    const std::span<const u8> colors = file.subspan(file[0] == 1 ? kMapHead - 1 : kMapHead);
+    if (colors.size() != MapColors::kCount && !(colors.empty() && file[0] >= 3)) return false;
+    map.center_x = static_cast<i32>(load_be32(&file[1]));
+    map.center_z = static_cast<i32>(load_be32(&file[5]));
+    map.scale = file[9];
+    set_flags(map, file[10]);
+    // (Up to version 2 a map that nothing was drawn on was written with all its colours, too.)
+    if (std::any_of(colors.begin(), colors.end(), [](u8 color) { return color != 0; }))
+        std::copy(colors.begin(), colors.end(), map.colors.all());
+    map.unsaved = false;
+    return true;
+}
+
+// ---------------------------------------------------------------------------- the game's maps
 
 // MapItem.getSavedData(stack, level): the number of the map the stack names (its MAP_ID) - if the
 // world has a map of that number; else -1.
@@ -357,6 +425,10 @@ static ItemStack map_stack(u32 id, item::PatchId base = 0) {
 // else among what the holder carries, else at its feet.
 Game::Used Game::use_empty_map(u32 pi, u32 hand) {
     Player& p = players_[pi];
+    if (!p.maps_made.take(tick_, MapThrottle::kPlayer)) {
+        LOG_DEBUG("%s was making maps too fast, ignoring", p.name.c_str());
+        return Used::kFail;
+    }
     consume(pi, hand);
     entity_sound(ents_.slot[pi], gen::sound::kUiCartographyTableTakeResult, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
     const u32 id = new_map(static_cast<i32>(std::floor(ents_.x[pi])), static_cast<i32>(std::floor(ents_.z[pi])), 0);
@@ -384,8 +456,9 @@ bool Game::map_facts(const ItemStack& stack, u8& scale, bool& locked) const {
 // MapItem.onCraftedPostProcess: a map that a cartography table marked (MAP_POST_PROCESSING) becomes what the
 // mark says, under the next number - lockMap: MapItemSavedData.locked(), the same map with its colours and its
 // marks, which nobody draws on any more; scaleMap: scaled(), a blank map of the square around the old one's
-// middle, a size larger. The mark is taken off whether there was a map to make another of or not.
-void Game::map_crafted(ItemStack& stack) {
+// middle, a size larger. The mark is taken off whether there was a map to make another of or not. `by`: what whoever
+// makes it has made of late - one map more than it may make stays the map it was.
+void Game::map_crafted(ItemStack& stack, MapThrottle& by, u32 step) {
     if (stack.empty() || stack.info().kind != gen::item_kind::kMap || !stack.has_patch()) return;
     const item::Patches::Found mark = item::patches().find(stack.patch(), item::component::kMapPostProcessing);
     if (mark.state != item::Patches::State::kSet) return;
@@ -393,7 +466,7 @@ void Game::map_crafted(ItemStack& stack) {
     get_varint_slow(mark.value.data(), mark.value.data() + mark.value.size(), how);
     const i32 old = map_id_of(stack);
     const u32 count = stack.count();
-    if (old < 0) {
+    if (old < 0 || !by.take(tick_, step)) {
         item::PatchBuilder patch(stack.patch());
         patch.erase(item::component::kMapPostProcessing);
         item::PatchId made = 0;
@@ -413,7 +486,7 @@ void Game::map_crafted(ItemStack& stack) {
         to.center_x = x, to.center_z = z;
         to.locked = true;
         to.decorations = was.decorations;
-        std::copy_n(was.colors, sizeof was.colors, to.colors);
+        to.colors = was.colors;
     } else {  // SCALE: "createFresh(centerX, centerZ, clamp(scale + 1, 0, 4), ...)"
         id = new_map(x, z, std::min<u32>(scale + 1u, 4));
     }
@@ -429,126 +502,154 @@ void Game::map_crafted(ItemStack& stack) {
 bool Game::menu_map_facts(void* game, const ItemStack& map, u8& scale, bool& locked) {
     return static_cast<Game*>(game)->map_facts(map, scale, locked);
 }
-void Game::menu_crafted(void* game, ItemStack& stack) { static_cast<Game*>(game)->map_crafted(stack); }
+void Game::menu_crafted(void* game, ItemStack& stack) {
+    Game& g = *static_cast<Game*>(game);
+    g.map_crafted(stack, g.players_[g.menu_world_.player].maps_made, MapThrottle::kPlayer);
+}
 
-// What the world's directory has of maps (<dir>/maps/<id>.bin: a version, where the map lies and
-// what it is, the dimension it shows, its colours). Read when the server starts; a file that is not
+// What the world's directory has of maps (<dir>/maps/<id>.bin: read_map). Read when the server starts; a file that is not
 // a map's is passed over, and so is a map of another dimension: a map is the game's whose world it
 // shows (docs/conventions/dimensions.md, "Who owns what").
 void Game::load_maps() {
     if (info_.dir.empty()) return;
-    const i32 last_map = Shared::Held(shared_).last_map();
+    const i32 last_map = shared_.last_map();
     std::error_code ec;
     const std::filesystem::path dir = std::filesystem::path(info_.dir) / "maps";
     std::filesystem::create_directories(dir, ec);
+    std::vector<u8> bytes(kMapFileSize + 1);
     for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
         const std::string name = entry.path().filename().string();
         if (!name.ends_with(".bin") || name.size() > 14) continue;
-        u32 id = 0;
+        i64 id = 0;
         bool digits = name.size() > 4;
         for (usize i = 0; i + 4 < name.size(); ++i) {
             digits &= name[i] >= '0' && name[i] <= '9';
-            id = id * 10 + static_cast<u32>(name[i] - '0');
+            id = id * 10 + (name[i] - '0');
         }
-        if (!digits || static_cast<i64>(id) > last_map) continue;  // (a number the world has not given out)
+        if (!digits || id > last_map) continue;  // (a number the world has not given out)
         std::FILE* f = std::fopen(entry.path().string().c_str(), "rb");
         if (!f) continue;
-        std::vector<u8> bytes(kMapFileSize + 1);
-        const usize n = std::fread(bytes.data(), 1, bytes.size(), f);
+        // (Its head says whose it is: the rest of another dimension's map is that one's game's to read.)
+        usize n = std::fread(bytes.data(), 1, kMapHead, f);
+        const u32 whose = map_dimension({bytes.data(), n});
+        if (whose == dimension_) n += std::fread(bytes.data() + n, 1, bytes.size() - n, f);
         std::fclose(f);
-        const bool first = n == kMapFileSizeV1 && bytes[0] == 1;
-        if (!(first || (n == kMapFileSize && bytes[0] == kMapFileVersion && bytes[11] < kDimensionCount)) || bytes[9] > 4) {
-            // (Three games read the directory: the overworld's says so, once.)
-            if (dimension_ == kOverworldDimension)
-                LOG_WARN("%s is not a map this server wrote: it is left alone", entry.path().string().c_str());
-            continue;
-        }
-        if ((first ? kOverworldDimension : bytes[11]) != dimension_) {
+        if (whose != dimension_ && whose != kDimensionCount) {
             maps_elsewhere_ = true;  // (its players may carry one: tick_maps)
             continue;
         }
+        auto map = std::make_unique<MapData>();
+        if (!read_map({bytes.data(), n}, *map)) {
+            // (Three games read the directory: of a file that is nobody's the overworld's says so, once.)
+            if (whose == dimension_ || dimension_ == kOverworldDimension)
+                LOG_WARN("%s is not a map this server wrote: it is left alone", entry.path().string().c_str());
+            continue;
+        }
         maps_told_ = true;
-        if (maps_.size() <= id) maps_.resize(id + 1);
-        maps_[id] = std::make_unique<MapData>();
-        MapData& map = *maps_[id];
-        map.center_x = static_cast<i32>(load_be32(&bytes[1]));
-        map.center_z = static_cast<i32>(load_be32(&bytes[5]));
-        map.scale = bytes[9];
-        map.tracking = bytes[10] & kMapTracks, map.unlimited = bytes[10] & kMapUnlimited, map.locked = bytes[10] & kMapLocked;
-        std::copy_n(&bytes[first ? 11 : 12], sizeof map.colors, map.colors);
-        map.unsaved = false;
+        const usize at = static_cast<usize>(id);
+        if (maps_.size() <= at) maps_.resize(at + 1);
+        maps_[at] = std::move(map);
     }
 }
 
 // The maps that changed since they were written, to their files (through a worker: server/save/files.hpp).
 void Game::save_maps() {
     if (info_.dir.empty()) return;
+    std::vector<u8> bytes;
     for (u32 id = 0; id < maps_.size(); ++id) {
         MapData* map = maps_[id].get();
         if (!map || !map->unsaved || map->foreign) continue;
-        std::vector<u8> bytes(kMapFileSize);
-        bytes[0] = kMapFileVersion;
-        put_be32(&bytes[1], static_cast<u32>(map->center_x));
-        put_be32(&bytes[5], static_cast<u32>(map->center_z));
-        bytes[9] = map->scale;
-        bytes[10] = static_cast<u8>((map->tracking ? kMapTracks : 0) | (map->unlimited ? kMapUnlimited : 0) |
-                                    (map->locked ? kMapLocked : 0));
-        bytes[11] = static_cast<u8>(dimension_);
-        std::copy_n(map->colors, sizeof map->colors, &bytes[12]);
+        write_map(*map, dimension_, bytes);
         files_.write(info_.dir + "/maps/" + std::to_string(id) + ".bin", bytes);
         map->unsaved = false;
     }
 }
 
-// MapItemSavedData.tickCarriedBy, of a map `pi` has among its stacks: who carries it is on it.
-void Game::carry_map(u32 pi, const ItemStack& stack, MapData& map) {
-    const Player& ticking = players_[pi];
-    map.holder(ticking.uuid).name = ticking.name;
+// The row of a player that holds a map; kNone: it is not here any more.
+u32 Game::row_of(MapData::Holder& h) const {
+    if (LIKELY(h.row < players_.size() && players_[h.row].uuid == h.who)) return h.row;
+    for (u32 i = 0; i < players_.size(); ++i)
+        if (players_[i].uuid == h.who) return h.row = i;
+    return kNone;
+}
+
+// MapItemSavedData.tickCarriedBy, of map `id`, which `pi` has among its stacks: who carries it is on it.
+void Game::carry_map(u32 pi, const ItemStack& stack, u32 id) {
+    MapData& map = *maps_[id];
+    MapData::Holder& own = map.holder(players_[pi].uuid, players_[pi].name);
+    own.ticked = tick_;
+    if (UNLIKELY(!map.listed)) {
+        map.listed = true;
+        carried_maps_.push_back(id);
+    }
+    // "if (otherPlayer.level().dimension() == this.dimension && this.trackingPosition)"
+    const auto put_on = [&](MapData::Holder& h, u32 row) {
+        if (map.tracking)
+            map.add_decoration(player_mark(), h.key, ents_.x[row], ents_.z[row], static_cast<double>(ents_.yaw[row]), &h.mark);
+    };
+    // Vanilla looks at everybody who carries the map for every stack of it that ticks: a map that all of a server carries
+    // is as many looks as there are players, squared, in every tick. What one look found the next finds, in the same loop:
+    // only the player whose turn it is has done anything since. (One that dies in its turn is missed a tick later.)
+    const MapData::Look& last = map.look;
+    if (last.tick == tick_ && last.item == stack.item() && last.holders == map.carried_by.size() &&
+        (last.by == MapData::Look::kAnybody || last.by == pi)) {
+        put_on(own, pi);
+        return bring_marks(map, stack);
+    }
     // "mapMatcher": a stack of this item with this map's number
-    const i32 number = map_id_of(stack);
     const auto carries = [&](const Player& p) {
         for (const ItemStack& s : p.menu.inv.items)
-            if (s.item() == stack.item() && map_id_of(s) == number) return true;
+            if (s.item() == stack.item() && map_number_of(s) == static_cast<i32>(id)) return true;
         return false;
     };
-    const auto index_of = [&](const Uuid& who) {
-        for (u32 i = 0; i < players_.size(); ++i)
-            if (players_[i].uuid == who) return i;
-        return kNone;
-    };
+    bool all_there = true, hidden = false;
     for (usize i = 0; i < map.carried_by.size(); ++i) {
-        if (map.carried_by[i].game != MapData::Holder::kPlayer) continue;  // (a game that watches: map_watched)
-        const Uuid who = map.carried_by[i].who;
-        const u32 other = who == ticking.uuid ? pi : index_of(who);
+        MapData::Holder& h = map.carried_by[i];
+        if (h.game != MapData::Holder::kPlayer) continue;  // (a game that watches: map_watched)
+        const u64 key = h.key;
+        const u32 other = row_of(h);
         if (other == kNone || !carries(players_[other])) {
             // (the list is one shorter and the count goes on: who stood behind is looked at next time, as in vanilla)
-            const std::string name = map.carried_by[i].name;
             map.carried_by.erase(map.carried_by.begin() + static_cast<std::ptrdiff_t>(i));
-            map.remove_decoration(name);
-            if (map.foreign) copies_changed_ = true;
-        } else if (map.tracking && !map.foreign) {  // "otherPlayer.level().dimension() == this.dimension"
-            map.add_decoration(player_mark(), players_[other].name, ents_.x[other], ents_.z[other],
-                               static_cast<double>(ents_.yaw[other]));
+            map.remove_decoration(key);
+            all_there = false;
+        } else {
+            put_on(h, other);
         }
         // hasMapInvisibilityItemEquipped: somebody else who wears what hides one from maps is not on it
-        if (other != kNone && other != pi && hides_from_maps(other)) map.remove_decoration(players_[other].name);
+        if (other != kNone && hides_from_maps(other)) {
+            hidden = true;
+            if (other != pi) map.remove_decoration(key);
+        }
     }
-    // ...and what the stack brought along: its MAP_DECORATIONS that the map does not have yet
-    if (stack.patch() == map.statics) return;
-    map.statics = stack.patch();
-    const item::Patches::Found statics = item::effective(stack, item::component::kMapDecorations);
+    map.look = {};
+    if (all_there)
+        map.look = {tick_, stack.item(), static_cast<u32>(map.carried_by.size()), hidden ? pi : MapData::Look::kAnybody};
+    bring_marks(map, stack);
+}
+
+// ...and what the stack brought along: its MAP_DECORATIONS that the map does not have yet. Vanilla asks with every tick
+// whether the map has them all; but a patch names one map and never changes, and what it brought stays there
+// (MapData::remove_decoration): it is read once.
+void Game::bring_marks(MapData& map, const ItemStack& stack) {
+    if (LIKELY(!item::patches().first_look(stack.patch()))) return;
+    const item::Patches::Found marks = item::effective(stack, item::component::kMapDecorations);
     nbt::Doc doc;
-    if (statics.state != item::Patches::State::kSet ||
-        doc.parse(statics.value, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kCompound)
+    if (marks.state != item::Patches::State::kSet ||
+        doc.parse(marks.value, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kCompound)
         return;
+    u32 brought = 0, looked_at = 0;
+    for (const MapData::Decoration& d : map.decorations) brought += static_cast<bool>(d.brought);
     for (const nbt::Tag entry : doc.root().entries()) {
-        const std::string key = nbt::to_utf8(entry.name());
-        if (map.has(key) || entry.type != nbt::kCompound) continue;
+        // (No more of one stack are looked at than a map takes of all: some may be of no kind there is, or off the map.)
+        if (brought == MapData::kMostBrought || looked_at++ == MapData::kMostBrought) break;
+        if (entry.type != nbt::kCompound) continue;
         const nbt::Tag type = entry.get("type"), x = entry.get("x"), z = entry.get("z"), rot = entry.get("rotation");
-        const u32 id = type.type == nbt::kString ? map_decoration_type(nbt::to_utf8(type.str())) : 0xFFu;
+        const u32 id = type.type == nbt::kString ? map_decoration_type(type.str()) : 0xFFu;
         if (id == 0xFFu) continue;
-        map.add_decoration(id, key, x.numeric() ? x.as_double() : 0.0, z.numeric() ? z.as_double() : 0.0,
-                           rot.numeric() ? static_cast<double>(static_cast<float>(rot.as_double())) : 0.0);
+        brought += map.bring_decoration(id, MapData::key_of(entry.name()), x.numeric() ? x.as_double() : 0.0,
+                                        z.numeric() ? z.as_double() : 0.0,
+                                        rot.numeric() ? static_cast<double>(static_cast<float>(rot.as_double())) : 0.0);
     }
 }
 
@@ -561,20 +662,20 @@ void Game::send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder) {
         holder.dirty_data = false;
         const i32 width = holder.max_x + 1 - holder.min_x, height = holder.max_y + 1 - holder.min_y;
         for (i32 y = 0; y < height; ++y)
-            std::copy_n(&map.colors[holder.min_x + (holder.min_y + y) * MapData::kSide], width, &patch[y * width]);
+            map.colors.copy(static_cast<usize>(holder.min_x + (holder.min_y + y) * MapData::kSide), static_cast<usize>(width),
+                            &patch[y * width]);
         // (a byte each: all of the map is a width and a height of 128)
         packet.width = static_cast<u8>(width), packet.height = static_cast<u8>(height);
         packet.start_x = static_cast<u8>(holder.min_x), packet.start_y = static_cast<u8>(holder.min_y);
         packet.colors = {patch, static_cast<usize>(width * height)};
     }
-    cb::MapItemData::Decoration marks[256];
     if (holder.dirty_decorations && ++holder.tick % 5 == 0) {
         holder.dirty_decorations = false;
-        u32 n = 0;
+        map_marks_.clear();  // (all of them: whoever carries it, and what stacks brought - at most kMostBrought)
         for (const MapData::Decoration& d : map.decorations)
-            if (n < std::size(marks)) marks[n++] = {d.type, d.x, d.y, d.rot};
+            map_marks_.push_back({d.shown.type, d.shown.x, d.shown.y, d.shown.rot});
         packet.has_decorations = true;
-        packet.decorations = {marks, n};
+        packet.decorations = map_marks_;
     }
     if (packet.has_decorations || packet.width != 0) send(pi, packet);
 }
@@ -596,7 +697,7 @@ void Game::tick_maps(u32 pi) {
         }
         any = true;
         MapData& map = *maps_[static_cast<u32>(id)];
-        carry_map(pi, stack, map);
+        carry_map(pi, stack, static_cast<u32>(id));
         if (!map.locked && (i == inv.selected || i == inv::kOffhand))
             map_draw(map, map.holder(p.uuid), world_, ents_.x[pi], ents_.z[pi]);
     }
@@ -622,65 +723,75 @@ void Game::tick_maps(u32 pi) {
 // for when it is the first. False: the stack names no map.
 bool Game::carry_copy(u32 pi, const ItemStack& stack) {
     const i32 number = map_number_of(stack);
-    if (number < 0) return false;
+    // (A stack may name any number - a creative client writes its own. One the server never gave out is no map's, and
+    // `maps_` has no place for it.)
+    if (number < 0 || number > shared_.last_map()) return false;
     const u32 id = static_cast<u32>(number);
     if (id >= maps_.size() || !maps_[id]) {
-        // (A stack may name any number - a creative client writes its own: no more copies than this are kept.)
-        constexpr u32 kMostCopies = 1024;
-        if (copies_.size() >= kMostCopies) return false;
         if (maps_.size() <= id) maps_.resize(id + 1);
         maps_[id] = std::make_unique<MapData>();
         maps_[id]->foreign = true;
         copies_.push_back(id);
     }
     MapData& map = *maps_[id];
-    if (!map.find_holder(players_[pi].uuid)) {
-        map.holder(players_[pi].uuid).name = players_[pi].name;
+    MapData::Holder* h = map.find_holder(players_[pi].uuid);
+    if (!h) {
+        h = &map.holder(players_[pi].uuid, players_[pi].name);
         copies_changed_ = true;
     }
+    h->ticked = tick_;
     return true;
 }
 
 // tickCarriedBy's look at everybody who holds the map - "if (otherPlayer.isRemoved() || !otherPlayer.getInventory()
 // .contains(mapMatcher))": that one holds it no more, and its mark is gone - for a map that players of several
 // dimensions carry: any of them ticks it in vanilla, whichever level it is in, so each game looks at its own
-// holders in every tick in which another game has some (tend_watched) or the map is a copy (tend_copies).
+// holders in every tick in which another game has some (tend_watched) or the map is a copy (tend_copies). Who carries it
+// has ticked it in this loop, which was before this (tick_players).
 bool Game::drop_stale_holders(u32 id) {
     MapData& map = *maps_[id];
     bool any = false;
     for (usize i = map.carried_by.size(); i-- > 0;) {
-        if (map.carried_by[i].game != MapData::Holder::kPlayer) continue;
-        const Uuid who = map.carried_by[i].who;
-        bool carries = false;
-        for (u32 q = 0; q < players_.size() && !carries; ++q) {
-            if (!(players_[q].uuid == who)) continue;
-            for (const ItemStack& s : players_[q].menu.inv.items) carries |= map_number_of(s) == static_cast<i32>(id);
-        }
-        if (carries) continue;
-        const std::string name = map.carried_by[i].name;
+        if (map.carried_by[i].game != MapData::Holder::kPlayer || map.carried_by[i].ticked == tick_) continue;
+        const std::string name = std::move(map.carried_by[i].name);
         map.carried_by.erase(map.carried_by.begin() + static_cast<std::ptrdiff_t>(i));
-        if (!map.foreign && !map.vouched(name)) map.remove_decoration(name);
+        if (!map.foreign && !map.vouched(name)) map.remove_decoration(MapData::key_of(name));
         any = true;
     }
     return any;
 }
 
-// Who carries the copies, told to the other games where that changed.
+// Who carries the copies, told to the other games where that changed. A copy that nobody carries any more is let go of:
+// there are as many as this game's players have different maps of other dimensions among their stacks.
 void Game::tend_copies() {
-    for (const u32 id : copies_) copies_changed_ |= drop_stale_holders(id);
+    // (A game that stood for long was not told who carries its maps - Hub::pass_on: where nothing has come of one, the
+    // others are asked again every hundredth tick.)
+    const bool again = tick_ % 100 == 0;
+    for (const u32 id : copies_) {
+        copies_changed_ |= drop_stale_holders(id);
+        copies_changed_ |= again && !maps_[id]->known;
+    }
     if (!copies_changed_) return;
     copies_changed_ = false;
+    usize kept = 0;
     for (const u32 id : copies_) {
         MapData& map = *maps_[id];
         std::string names;
         for (const MapData::Holder& h : map.carried_by) names.append(h.name).push_back('\0');
-        if (names == map.told) continue;
-        map.told = names;
-        Note note;
-        note.kind = Note::kMapWatch;
-        note.map = id;
-        send_note(note, {reinterpret_cast<const u8*>(names.data()), names.size()});
+        if (names != map.told || (again && !map.known)) {
+            map.told = names;
+            Note note;
+            note.kind = Note::kMapWatch;
+            note.map = id;
+            note.whole = !map.known;
+            send_note(note, {reinterpret_cast<const u8*>(names.data()), names.size()});
+        }
+        if (names.empty())
+            maps_[id].reset();
+        else
+            copies_[kept++] = id;
     }
+    copies_.resize(kept);
 }
 
 // Another game says who of its players carries a map (Note::kMapWatch). One of this game's: that game is a
@@ -709,11 +820,14 @@ void Game::map_watched(const Note& note, std::span<const u8> tail) {
             h->who = Uuid{~0ull, note.from};
             h->game = note.from;
             if (std::find(watched_.begin(), watched_.end(), note.map) == watched_.end()) watched_.push_back(note.map);
+        } else if (note.whole) {  // (what that game was told before was for a copy it has let go of)
+            h->dirty_data = h->dirty_decorations = true;
+            h->min_x = h->min_y = 0, h->max_x = h->max_y = MapData::kSide - 1;
         }
         h->away = names;
     }
     for (const std::string& name : before)
-        if (!map.vouched(name)) map.remove_decoration(name);
+        if (!map.vouched(name)) map.remove_decoration(MapData::key_of(name));
     // (Who went from here to there carrying it is vouched for by that game now.)
     std::erase_if(map_gone_, [&](const MapGone& g) { return g.map == note.map && map.vouched(g.name); });
 }
@@ -728,36 +842,37 @@ void Game::tend_watched() {
         const MapGone gone = std::move(map_gone_[i]);
         map_gone_.erase(map_gone_.begin() + static_cast<std::ptrdiff_t>(i));
         if (gone.map < maps_.size() && maps_[gone.map] && !maps_[gone.map]->vouched(gone.name))
-            maps_[gone.map]->remove_decoration(gone.name);
+            maps_[gone.map]->remove_decoration(MapData::key_of(gone.name));
     }
     for (const u32 id : watched_) {
         drop_stale_holders(id);
         MapData& map = *maps_[id];
         for (MapData::Holder& h : map.carried_by) {
             if (h.game == MapData::Holder::kPlayer || !(h.dirty_data || h.dirty_decorations)) continue;
+            if (UNLIKELY(game_stands(h.game))) continue;  // (it is told in one piece when it ticks again)
             MapPart part;
             part.center_x = map.center_x, part.center_z = map.center_z;
             part.scale = map.scale;
-            part.flags = static_cast<u8>((map.tracking ? kMapTracks : 0) | (map.unlimited ? kMapUnlimited : 0) |
-                                         (map.locked ? kMapLocked : 0));
+            part.flags = flags_of(map);
             std::vector<u8> tail(sizeof part);
             if (h.dirty_data) {
                 h.dirty_data = false;
                 part.x = static_cast<u8>(h.min_x), part.y = static_cast<u8>(h.min_y);
                 part.width = static_cast<u16>(h.max_x + 1 - h.min_x), part.height = static_cast<u16>(h.max_y + 1 - h.min_y);
-                for (i32 y = 0; y < part.height; ++y) {
-                    const u8* row = &map.colors[h.min_x + (h.min_y + y) * MapData::kSide];
-                    tail.insert(tail.end(), row, row + part.width);
-                }
+                tail.resize(sizeof part + static_cast<usize>(part.width) * part.height);
+                for (i32 y = 0; y < part.height; ++y)
+                    map.colors.copy(static_cast<usize>(h.min_x + (h.min_y + y) * MapData::kSide), part.width,
+                                    &tail[sizeof part + static_cast<usize>(y) * part.width]);
             }
             if (h.dirty_decorations) {
                 h.dirty_decorations = false;
                 part.has_marks = 1;
-                part.marks = static_cast<u16>(map.decorations.size());
+                part.marks = static_cast<u32>(map.decorations.size());
+                usize at = tail.size();
+                tail.resize(at + map.decorations.size() * sizeof(MapData::Mark));
                 for (const MapData::Decoration& d : map.decorations) {
-                    tail.insert(tail.end(), {d.type, static_cast<u8>(d.x), static_cast<u8>(d.y), static_cast<u8>(d.rot)});
-                    tail.insert(tail.end(), d.key.begin(), d.key.end());
-                    tail.push_back(0);
+                    std::memcpy(&tail[at], &d.shown, sizeof d.shown);
+                    at += sizeof d.shown;
                 }
             }
             std::memcpy(tail.data(), &part, sizeof part);
@@ -782,24 +897,21 @@ void Game::map_part(const Note& note, std::span<const u8> tail) {
     if (part.x + part.width > MapData::kSide || part.y + part.height > MapData::kSide ||
         tail.size() - at < static_cast<usize>(part.width) * part.height)
         return;
+    // (A piece, for the copy that was here before this one: it was let go of, and somebody carries the map again. What
+    // this one was asked for with begins with all of it, and is on its way.)
+    if (!map.known && (part.width != MapData::kSide || part.height != MapData::kSide)) return;
     map.center_x = part.center_x, map.center_z = part.center_z;
     map.scale = part.scale;
-    map.tracking = part.flags & kMapTracks, map.unlimited = part.flags & kMapUnlimited, map.locked = part.flags & kMapLocked;
+    set_flags(map, part.flags);
     map.known = true;
     for (i32 y = 0; y < part.height; ++y)
         for (i32 x = 0; x < part.width; ++x) map.update_color(part.x + x, part.y + y, tail[at++]);
     if (!part.has_marks) return;
     map.decorations.clear();
-    for (u32 i = 0; i < part.marks && tail.size() - at >= 5; ++i) {
-        MapData::Decoration d;
-        d.type = tail[at], d.x = static_cast<i8>(tail[at + 1]), d.y = static_cast<i8>(tail[at + 2]),
-        d.rot = static_cast<i8>(tail[at + 3]);
-        at += 4;
-        const usize end =
-            static_cast<usize>(std::find(tail.begin() + static_cast<std::ptrdiff_t>(at), tail.end(), u8{0}) - tail.begin());
-        d.key.assign(reinterpret_cast<const char*>(tail.data()) + at, end - at);
-        at = std::min(end + 1, tail.size());
-        map.decorations.push_back(std::move(d));
+    for (u32 i = 0; i < part.marks && tail.size() - at >= sizeof(MapData::Mark); ++i) {
+        MapData::Decoration& d = map.decorations.emplace_back(MapData::Decoration{i, {}, {}});  // (nobody asks a copy by a key)
+        std::memcpy(&d.shown, &tail[at], sizeof d.shown);
+        at += sizeof d.shown;
     }
     for (MapData::Holder& h : map.carried_by) h.dirty_decorations = true;
 }
@@ -940,7 +1052,8 @@ void Game::map_located(MapWork& work, worldgen::Search& search) {
 // MapItemSavedData.addTargetDecoration - the stack names its map and carries the mark of the place.
 ItemStack Game::loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& work) {
     const MapWork::Answer& found = work.answers[answer];
-    if (!found.found) return stack;  // "if (nearestMapStructure == null) return itemStack"
+    // "if (nearestMapStructure == null) return itemStack" - and so where more maps were made of late than chests hold.
+    if (!found.found || !chest_maps_.take(tick_, MapThrottle::kWorld)) return stack;
     const gen::loot::Map& map = gen::loot::kMaps[row];
     const u32 id = new_map(found.at[0], found.at[2], map.zoom);
     if (found.watery.size() == MapData::kSide * MapData::kSide) map_preview(found.watery.data(), *maps_[id]);
@@ -977,17 +1090,24 @@ ItemStack Game::loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& w
 // given for that word to come.
 void Game::leave_maps(u32 pi, bool crossing) {
     const Uuid who = players_[pi].uuid;
-    for (u32 id = 0; id < maps_.size(); ++id) {
-        MapData* map = maps_[id].get();
-        if (!map || !map->find_holder(who)) continue;
-        std::erase_if(map->carried_by, [&](const MapData::Holder& h) { return h.who == who; });
-        if (map->foreign) {
-            copies_changed_ = true;
-        } else if (crossing) {
-            map_gone_.push_back({id, players_[pi].name, tick_ + 100});
-        } else if (!map->vouched(players_[pi].name)) {
-            map->remove_decoration(players_[pi].name);
+    const std::string& name = players_[pi].name;
+    const auto let_go = [&](MapData& map) {
+        return std::erase_if(map.carried_by, [&](const MapData::Holder& h) { return h.who == who; }) != 0;
+    };
+    for (const u32 id : copies_) copies_changed_ |= let_go(*maps_[id]);
+    for (usize i = carried_maps_.size(); i-- > 0;) {
+        const u32 id = carried_maps_[i];
+        MapData& map = *maps_[id];
+        if (let_go(map)) {
+            if (crossing)
+                map_gone_.push_back({id, name, tick_ + 100});
+            else if (!map.vouched(name))
+                map.remove_decoration(MapData::key_of(name));
         }
+        if (!map.carried_by.empty()) continue;
+        map.listed = false;
+        carried_maps_[i] = carried_maps_.back();
+        carried_maps_.pop_back();
     }
 }
 
