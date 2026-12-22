@@ -25166,6 +25166,144 @@ def monsters_are_kept():
         shutil.rmtree(world, ignore_errors=True)
 
 
+def _entries(text: str) -> dict:
+    """The entries of a compound as `/data get` shows it: each key, and its value as it stands there."""
+    assert text[0] == "{" and text[-1] == "}", text
+    out, depth, quote, at, key = {}, 0, None, 1, None
+    i = 1
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif ch in "{[":
+            depth += 1
+        elif ch in "}]" and depth:
+            depth -= 1
+        elif ch == ":" and depth == 0 and key is None:
+            key, at = text[at:i].strip(), i + 1
+        elif ch in ",}" and depth == 0:
+            if key is not None:
+                out[key] = text[at:i].strip()
+            key, at = None, i + 1
+        i += 1
+    return out
+
+
+def _ask_all(c: Client, lines: list) -> list:
+    """What is said to each of these commands, one answer each: typed all at once, and answered in their order."""
+    for line in lines[:-1]:
+        c.send("chat_command", mc.mc_str(line))
+    said = reaches(c, lines[-1], answers=len(lines))
+    assert len(said) == len(lines), (len(said), said)
+    return said
+
+
+# What the classes of the mobs that think keep of their own (addAdditionalSaveData of each class in gen_mobs.PORTED_MOBS), on
+# a type of theirs: a key, and a value - said as a tag says it and as `/data get` shows it - that is neither what one is
+# made with nor what a tag without the key reads as. (Those that have no mind yet are asked when they have one.)
+ANGER = {"anger_end_time": "90000L", "angry_at": "[I; 1, 2, 3, 4]"}
+OWN_KEYS = {
+    # AgeableMob's and Animal's, on a cow; then Cow's, Pig's, Chicken's, MushroomCow's, Sheep's
+    "cow": {"Age": "-9000", "ForcedAge": "300", "AgeLocked": "1b", "InLove": "500", "LoveCause": "[I; 5, 6, 7, 8]",
+            "variant": '"minecraft:warm"', "sound_variant": '"minecraft:moody"'},
+    "pig": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:big"'},
+    "chicken": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:picky"', "EggLayTime": "7000"},
+    "mooshroom": {"Type": '"brown"'},
+    "sheep": {"Color": "11b", "Sheared": "1b"},
+    "armadillo": {"state": '"scared"', "scute_time": "5000"},
+    "camel": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L",
+              "Brain": '{memories: {"minecraft:gaze_cooldown_ticks": {value: 33}}}'},
+    "hoglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "CannotBeHunted": "1b"},
+    "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
+    "frog": {"variant": '"minecraft:cold"'},
+    "polar_bear": ANGER,
+    "iron_golem": {"PlayerCreated": "1b", **ANGER},
+    "snow_golem": {"Pumpkin": "0b"},
+    "shulker": {"AttachFace": "2b", "Peek": "30b", "Color": "5b"},
+    "enderman": {"carriedBlockState": '"minecraft:stone"', **ANGER},
+    "endermite": {"Lifetime": "100"},
+    "creeper": {"powered": "1b", "Fuse": "44s", "ExplosionRadius": "5b", "ignited": "1b"},
+    "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b"},
+    "husk": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
+    "zombified_piglin": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000", **ANGER},
+    "zoglin": {"IsBaby": "1b"},
+    "skeleton": {"StrayConversionTime": "6000"},
+    "bogged": {"sheared": "1b"},
+    # PatrollingMonster's, Raider's, Vindicator's
+    "vindicator": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
+                   "Johnny": "1b"},
+}
+# ...and what is shown of them that no tag changes here: a chicken's jockey there is none of, a camel is always tame, a
+# zombie's own tracker counts nothing, and how long one has been under water, or in powder snow, is -1 of one that is not.
+SAME_WHATEVER = {"IsChickenJockey", "Tame", "InWaterTime", "FreezingTime", "DrownedConversionTime"}
+
+
+@test(chunk_unload_seconds=1)
+def what_is_a_mobs_own_is_kept(srv: Server):
+    """What a mob's class keeps of its own comes back with its chunk, each key by itself: of every type that thinks, one of
+    which a tag said that one thing and nothing else - so that nothing else has it saved -, away and back, is what it was,
+    every entry of what `/data get` shows; and so is one that nothing was said of, which has nothing to be kept for (an
+    anger that is over, -1, is over still). A type that shows a key of its own that is not listed here fails."""
+    a = srv.client()
+    ja = join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    # (Nothing ticks from here on: what is read before is what is written, and what is made of it what is read after.)
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    kinds = [re.sub(r"(?<=[a-z])(?=[A-Z])", "_", name[1:]).lower() for name in mc.MINDS]
+    made = [(kind, None, None) for kind in kinds]
+    made += [(kind, key, value) for kind in kinds for key, value in OWN_KEYS.get(kind, {}).items()]
+    # In the chunk beside Alice's, a place each: which is which is told by where it is.
+    places = [(16.5 + i % 16, SPAWN[1], 0.5 + i // 16) for i in range(len(made))]
+    said = _ask_all(a, [f"summon {kind} {x} {y} {z}" + (f" {{{key}:{value}}}" if key else "")
+                        for (kind, key, value), (x, y, z) in zip(made, places)])
+    assert all(m["translate"] == "commands.summon.success" for m in said), said
+    settle(a)
+    at = {e.pos: "-".join((e.uuid[:8], e.uuid[8:12], e.uuid[12:16], e.uuid[16:20], e.uuid[20:])) for e in a.entities.values()}
+    ids = [at[place] for place in places]
+
+    def tags() -> list:
+        """What an operator is told of each: its entries - without its attributes, which have bytes of their own."""
+        said = _ask_all(a, [f"data get entity {uuid}" for uuid in ids])
+        assert all(m.get("translate") == "commands.data.entity.query" for m in said), said
+        told = [_entries(shown(m["with"][-1])) for m in said]
+        for entries in told:
+            del entries["attributes"]
+        return told
+
+    before = tags()
+    for (kind, key, value), entries in zip(made, before):
+        assert key is None or entries[key] == value, (kind, key, entries)
+    # Every key a new one shows beyond what any mob has - a blaze's class keeps nothing - is one of those above.
+    any_mob = set(before[kinds.index("blaze")]) | {"equipment", "drop_chances", "active_effects", "Age", "ForcedAge", "AgeLocked", "InLove"}
+    for kind, entries in zip(kinds, before):
+        more = set(entries) - any_mob - SAME_WHATEVER - set(OWN_KEYS.get(kind, {}))
+        assert not more, f"{kind} keeps {more}: say so in OWN_KEYS"
+
+    # Away, until their chunk has left the world - nobody is found any more - and back.
+    walk_to_chunk(a, ja, 16 * 40 + 8.5, 8.5, 2)
+    nobody = [failure(tr("argument.entity.notfound.entity"))]
+    for _ in range(1000):
+        if reaches(a, "data get entity @e[type=!player,limit=1] UUID") == nobody:
+            break
+    else:
+        raise AssertionError("their chunk is there still")
+    walk_to_chunk(a, ja, 8.5, 8.5, 2)
+    pass_ticks((a,), lambda _: len(a.entities) >= len(ids))
+    lost = {}
+    for (kind, key, _), was, now in zip(made, before, tags()):
+        differs = {k: (was.get(k), now.get(k)) for k in was.keys() | now.keys() if was.get(k) != now.get(k)}
+        if differs:
+            lost[f"{kind} {key}"] = differs
+    assert not lost, lost
+
+
 @test()
 def a_shulker_and_its_bullet_are_kept():
     """A shulker's face, how far it is open and its colour are there when the server starts again (AttachFace, Peek,

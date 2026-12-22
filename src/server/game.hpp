@@ -1122,7 +1122,6 @@ class Game {
     void shear_sheep(u32 row, const ItemStack& tool);
     void shear_mooshroom(u32 row, const ItemStack& tool);
     Used mob_interact(u32 pi, u32 row, u32 hand);
-    bool has_own_tag(u32 row) const;
     void set_egg_time(u32 row, i32 ticks);
     i32 egg_time(u32 row) const;
     void age_changed(u32 row, bool was_baby);
@@ -2679,7 +2678,8 @@ class Game {
     // The bees of a hive a player broke, between its removal and its playerDestroy (Game::destroy_block).
     std::vector<Hive::Bee> hive_leaving_;
     Hive hive_scratch_;
-    mutable base::ByteBuf record_scratch_;  // the tag of a block entity's record, as a chunk is written (hive_record)
+    // The tag of a block entity's record or of an entity's, as a chunk is written (hive_record, write_entity).
+    mutable base::ByteBuf record_scratch_;
     // ---- the portals as blocks (server/blocks/portal_blocks.cpp): what a nether portal is in its frame (PortalShape), the end
     // portal an eye makes, the end gateway's block entity. What crosses through one is server/portals.cpp's.
     bool in_portal_dimension() const;                       // BaseFireBlock.inPortalDimension

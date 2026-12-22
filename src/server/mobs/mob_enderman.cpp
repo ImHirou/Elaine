@@ -672,7 +672,8 @@ void Game::anger_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
 // was loaded into - a natural spawn, a birth -, and what an egg's mob keeps (TypedEntityData.loadInto saves the fresh
 // entity, "anger_end_time" 0 with it, and loads that back: neutral_egg_tag). One that /summon makes with no tag was
 // loaded from one all the same (SummonCommand.createEntity: loadEntityRecursive of {id}), and a tag without the key
-// reads as -1 (readPersistentAngerSaveData): this. A type that is no neutral one is not changed.
+// reads as -1 (readPersistentAngerSaveData): this - and so is one whose chunk had nothing to say of it (read_entity). A type
+// that is no neutral one is not changed.
 void Game::loaded_without_tag(u32 slot) {
     const u32 row = ents_.by_slot(slot);
     ai::Mind* m = mind_of(slot);

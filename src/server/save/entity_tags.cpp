@@ -652,17 +652,12 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
 void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (const i32 fire = fire_of(row)) w.put_short("Fire", static_cast<i16>(fire));
     const entity::Cold* c = ents_.cold(row);
-    // What its classes keep behind its mind (Animal: "InLove", "LoveCause"; Chicken: "EggLayTime").
-    if (const i32 love = love_time(row); love > 0) {
-        w.put_int("InLove", love);
-        if (Uuid cause; love_cause(row, cause)) {
-            const i32 parts[4] = {
-                static_cast<i32>(static_cast<u32>(cause.hi >> 32)), static_cast<i32>(static_cast<u32>(cause.hi)),
-                static_cast<i32>(static_cast<u32>(cause.lo >> 32)), static_cast<i32>(static_cast<u32>(cause.lo))};
-            w.put_int_array("LoveCause", parts);
-        }
-    }
-    if (has_own_tag(row) && ents_.type[row] == entity_type::kChicken) w.put_int("EggLayTime", egg_time(row));
+    // What its classes keep behind its mind (Animal: "InLove", and "LoveCause" - of a love that is over, too; Chicken:
+    // "EggLayTime", which one that is read without it draws).
+    if (const i32 love = love_time(row); love > 0) w.put_int("InLove", love);
+    if (Uuid cause; love_cause(row, cause)) put_uuid(w, "LoveCause", cause);
+    if (const ai::Mind* m = mind_of(ents_.slot[row]); m && (mobs::kMobs[mobs::kMobOf[m->type]].classes & mobs::kClassChicken))
+        w.put_int("EggLayTime", egg_time(row));
     write_armadillo_tag(row, w, false);
     write_shulker_tag(row, w, false);
     write_snow_golem_tag(row, w, false);

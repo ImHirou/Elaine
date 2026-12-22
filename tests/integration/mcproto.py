@@ -123,6 +123,16 @@ DEBUG_SUBSCRIPTION = _constants("static_ids.hpp", "debug_subscription")   # mine
 PATH_TYPE = _constants("mobs.hpp", "proto::gen::path")    # PathType ids: PATH_TYPE["kWalkable"] (kTypeCount is among them)
 
 
+def _minds() -> list[str]:
+    """The entity types that have a mind (gen::mobs::kMobOf: 255 is one that has none), as ENTITY_TYPE names them."""
+    body = re.search(r"kMobOf\[[^\]]*\] = \{([^}]*)\}", (_gen_dir() / "mobs.hpp").read_text()).group(1)
+    rows = [int(v) for v in body.split(",") if v.strip()]
+    return [name for name, at in ENTITY_TYPE.items() if at < len(rows) and rows[at] != 255]
+
+
+MINDS = _minds()                                          # ["kArmadillo", "kBlaze", ...]
+
+
 def load_item_table() -> dict[str, dict]:
     """{'diamond_helmet': {'max_stack': 1, 'equip_sound': 68, 'equip_slot': 5, ...}} from the generated kItems table."""
     text = (_gen_dir() / "block_tables.hpp").read_text()

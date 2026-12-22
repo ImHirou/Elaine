@@ -682,15 +682,22 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         } else if (type == entity_type::kTnt) {
             out.commit(put_be16(out.reserve(2), static_cast<u16>(ents_.fuse[row])));
         }
-        // What a tag said of it, as a tag (write_cold_tag): VarInt n + n bytes, n = 0 for nothing.
-        base::ByteBuf told;
+        // What a tag said of it, as a tag (write_cold_tag): VarInt n + n bytes, n = 0 for nothing. Whoever lives is asked
+        // for all of it, and has nothing to say when nothing was written: what a class keeps behind its mind is known to
+        // its own writer, and to no list here that a new one could be left out of. (Of the rest only what is cold and what
+        // burns: an item, an orb and an arrow have their records.)
+        base::ByteBuf& told = record_scratch_;
+        told.clear();
         const bool living = entity_type::kInfo[type].living;
-        if (ents_.cold(row) || ents_.effects.any(slot) || fire_of(row) != 0 || (living && max_health(row) != type_health(type)) ||
-            has_own_tag(row)) {
+        if (living || ents_.cold(row) || fire_of(row) != 0) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
+            const usize nothing = told.len;
             write_cold_tag(row, w);
-            w.end_compound();
+            if (told.len != nothing)
+                w.end_compound();
+            else
+                told.clear();
         }
         put_counted(out, {told.data, told.len});
         // Its attributes, of a record that can be of something alive: VarInt n + n bytes, n = 0
@@ -896,7 +903,11 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             ents_.set_no_gravity(ents_.by_slot(slot), true);
             if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) movers_[slot].body.no_gravity = true;
         }
-        if (!told.empty()) {  // what a tag once said of it: read as a command's tag is
+        if (told.empty()) {
+            // A record that says nothing is a tag with no keys - and what that reads as is not always what a new one is: an
+            // anger that is over, -1, where one that nothing was loaded into has 0.
+            loaded_without_tag(slot);
+        } else {  // what a tag once said of it: read as a command's tag is
             nbt::Doc doc;
             EntityTag tag;
             std::string why;

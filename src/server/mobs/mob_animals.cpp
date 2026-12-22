@@ -766,27 +766,4 @@ void Game::animal_hurt(u32 row) {
     if (ai::Mind* m = mind_of(ents_.slot[row]); m && (m->bits & ai::kInLove)) reset_love(row);
 }
 
-// What of an entity is behind its mind and is saved with it (write_cold_tag: InLove, EggLayTime) - is there any?
-bool Game::has_own_tag(u32 row) const {
-    if (entity::is_camel(ents_.type[row])) return true;  // ("Tame": write_camel_tag)
-    const ai::Mind* m = mind_of(ents_.slot[row]);
-    if (m && is_a(*m, mobs::kClassCreeper)) {  // (Fuse, ExplosionRadius: write_monster_tag)
-        const CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
-        return c.max_swell != 30 || c.radius != 3;
-    }
-    if (const NeutralOwn* n = m ? neutral_of(*m) : nullptr; n && (n->anger_end != -1 || n->has_angry_at))
-        return true;  // (anger_end_time, angry_at: write_anger_tag)
-    if (m && is_a(*m, mobs::kClassEndermite) && own<EndermiteOwn>(*m, mobs::kClassEndermite).life != 0) return true;  // Lifetime
-    if (m && is_a(*m, mobs::kClassHoglin)) {  // (TimeInOverworld, CannotBeHunted: write_hoglin_tag)
-        const HoglinOwn& h = own<HoglinOwn>(*m, mobs::kClassHoglin);
-        if (h.time_in_overworld != 0 || h.cannot_be_hunted) return true;
-    }
-    // (A husk's tracker - InWaterTime, DrownedConversionTime -, a zombified piglin's and a skeleton's are always
-    // written: write_monster_tag.) (...and an armadillo's scute_time; and what a brain keeps of its memories.)
-    return m && ((m->bits & ai::kInLove) ||
-                 is_a(*m, mobs::kClassChicken | mobs::kClassHusk | mobs::kClassZombifiedPiglin | mobs::kClassSkeleton |
-                              mobs::kClassArmadillo) ||
-                 has_brain_tag(row));
-}
-
 }  // namespace server
