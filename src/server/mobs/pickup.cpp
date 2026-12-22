@@ -329,11 +329,11 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
     };
     // "entities.getFirst()": of several, vanilla's is the first that came into its section, sixteen blocks a side - made
     // there, loaded there or walked in - and of two sections the one with the lower x, then z. Here it is the one that has
-    // been in the world longest (Mover::order: the order they tick in), and a player, who has none, comes behind them all.
+    // been in the world longest (Mover::order: the order they tick in), and a player, who comes and goes, is behind them all.
     // So what is still different: one that walked in after a younger one was there already, a player who was there first,
     // and two that stand on the two sides of a section's border.
     const auto before = [&](u32 a, u32 b) {
-        const auto order = [&](u32 slot) { return slot < movers_.size() ? movers_[slot].order : kNone; };
+        const auto order = [&](u32 slot) { return slot >= ents_.seats() && slot < movers_.size() ? movers_[slot].order : kNone; };
         return order(a) != order(b) ? order(a) < order(b) : a < b;
     };
     u32 found = kNone;  // by its slot

@@ -502,7 +502,7 @@ void Game::finish_departures() {
 
 // Every count of ticks the Player holds, moved from the counts of the game it left to this game's: what
 // it means is how long ago, or how long yet. (What is counted in the player's own ticks - its arm, its
-// cooldowns, its mining - is the player's, and stays.) kNever stays never; "it has loaded" stays so.
+// cooldowns, its mining, its fight - is the player's, and stays.) kNever stays never; "it has loaded" stays so.
 void Game::rebase(Player& p, const Crossing& c) const {
     const auto move = [&](u64& at) {
         if (at != kNever) at = at - c.tick + tick_;
@@ -515,9 +515,6 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.chat_spam_tick);
     move(p.take_sound_tick);
     move(p.saved_tick);
-    move(p.last_damage_tick);
-    move(p.combat_start_tick);
-    move(p.combat_end_tick);
     for (Player::Stabbed& s : p.stabbed) s.at = s.at - c.time + time_;
 }
 

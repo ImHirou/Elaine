@@ -218,12 +218,18 @@ void Game::tick_entities() {
     ticked_ = kNone;  // (all of them have had it, whatever their places are from here on)
     // Pack the list when a quarter of it is holes: the order stays.
     if (UNLIKELY(tick_holes_ > 64 && tick_holes_ * 4 > tick_order_.size())) {
+        // (The players' places are between the entries: each stays behind those it was behind.)
+        std::vector<u32> seats(ents_.slot, ents_.slot + players_.size());
+        std::sort(seats.begin(), seats.end(), [&](u32 a, u32 b) { return movers_[a].order > movers_[b].order; });
         u32 kept = 0;
-        for (const u32 entry : tick_order_) {
+        for (u32 i = 0; i < tick_order_.size(); ++i) {
+            for (; !seats.empty() && movers_[seats.back()].order <= i; seats.pop_back()) movers_[seats.back()].order = kept;
+            const u32 entry = tick_order_[i];
             if (entry == kNone) continue;
             movers_[entry & kSlotMask].order = kept;
             tick_order_[kept++] = entry;
         }
+        for (const u32 seat : seats) movers_[seat].order = kept;
         tick_order_.resize(kept);
         tick_holes_ = 0;
     }

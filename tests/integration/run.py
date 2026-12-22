@@ -12802,6 +12802,129 @@ def a_player_dies_and_comes_back(srv: Server):
     assert b.health == 20.0
 
 
+@test(gamemode="survival")
+def who_comes_back_counts_from_nought(srv: Server):
+    """PlayerList.respawn makes a new ServerPlayer, whose ticks are counted anew (tickCount) - and with them what is counted
+    by them, whatever restoreFrom hands on: a spectator keeps its levels, and its next fifth one is heard once the new
+    life has had a hundred ticks (lastLevelUpTime), not a hundred after the last that was heard in the old one; and an arm
+    that swung in the old one has not rested when it is back (attackStrengthTicker): a hit is a fifth of a whole one."""
+    a, b, ida, idb = hurt_start(srv)
+    LEVEL_UP = mc.SOUND["kEntityPlayerLevelup"]
+
+    def heard() -> int:
+        return sum(1 for x in a.sounds if x[0] == LEVEL_UP)
+
+    def mode(which: str) -> None:
+        run_command(a, f"gamemode {which} Bob")
+        b.ignore = {"player_abilities", "game_event", "player_info_update"}
+        settle(b)
+        b.ignore = set()
+
+    def dies_and_is_back() -> None:
+        run_command(a, "kill Bob")
+        settle(a, b, ticks=24)
+        come_back(b)
+        b.send("player_loaded")
+        settle(a, b)
+
+    # ---- levels. (A loop a millisecond: what is waited for here is ticks, and a round trip is one or more. The first of the
+    # two lives is the longer one at its level, so that what was heard in it would silence the second.)
+    run_command(a, "tick rate 1000")
+    settle(a, b, ticks=180)
+    run_command(a, "xp add Bob 5 levels")
+    assert heard() == 1
+    mode("spectator")
+    dies_and_is_back()
+    assert b.xp[2] == 5, "a spectator keeps its levels"
+    settle(a, b, ticks=100)
+    run_command(a, "xp add Bob 5 levels")
+    assert b.xp[2] == 10 and heard() == 2
+
+    # ---- the arm, one that takes twenty thousand ticks to rest (getCurrentItemAttackStrengthDelay: 20 / 0.001): so soon
+    # after it is back a fist's one point is 0.2 + 0.8 * the square of next to nothing (baseDamageScaleFactor).
+    run_command(a, f"tick rate {TICK_RATE}")
+    mode("survival")
+    run_command(a, "attribute Bob minecraft:attack_speed base set 0.001")
+    run_command(a, "summon pig 8.5 -60 10.5 {NoAI:1b}")
+    b.send("punch")
+    dies_and_is_back()
+    (pig,) = of_type(b, "kPig")
+    b.send("attack", varint(pig))
+    settle(a, b)
+    health = float(said_one(a, "data get entity @e[type=pig,limit=1] Health")["with"][-1]["extra"][0]["text"])
+    assert 9.75 < health < 9.81, health
+
+
+@test(gamemode="survival")
+def a_fight_is_over_with_a_twentieth_tick(srv: Server):
+    """CombatTracker.recheckStatus: a fight is over when nothing has hurt its player for three hundred of its ticks - as it is
+    looked at, which is in every twentieth (LivingEntity.tick: "if (tickCount % 20 == 0)"). Asserted: how many ticks lie between
+    player_combat_enter and _end, that the packet says as many (getCombatDuration), and which they are: an effect that lasts
+    for ever goes by the same count, and regeneration heals with every fiftieth - so from a heal to the end it is tens."""
+    a, b, ida, idb = hurt_start(srv)
+    b.ignore = {"block_changed_ack", "block_update", "light_update"}
+    run_command(a, "attribute Bob minecraft:max_health base set 1000")      # (so that there is always something to heal)
+    run_command(a, "effect give Bob regeneration infinite")
+    told_every_tick(a, b, (12, -60, 8))
+    run_command(a, "tick rate 1000")        # (a loop a millisecond: what is waited for is ticks)
+    b.order = []
+    settle(b, ticks=60)                     # (a heal before it, whenever the last was)
+    run_command(a, "damage Bob 1 minecraft:player_attack by @s")
+    for _ in range(340):                    # (a round trip is a tick or more)
+        if b.fights:
+            break
+        settle(b, ticks=1)
+    order, b.order = b.order, None
+    begun, ended = order.index("player_combat_enter"), order.index("player_combat_end")
+    fight = ticks_in(order[begun:ended])
+    assert 300 < fight <= 320 and b.fights == [fight], (fight, b.fights)
+    healed = max(i for i, name in enumerate(order[:ended]) if name == "set_health")
+    assert ticks_in(order[healed:ended]) % 10 == 0, ticks_in(order[healed:ended])
+
+
+@test(gamemode="survival")
+def a_player_is_a_tick_older_to_who_came_after_it(srv: Server):
+    """A player's ticks are counted at its turn among the level's entities (ServerLevel.tick: Entity.commonTick), though the
+    rest of its tick comes behind all of theirs (ServerPlayer.doTick). So a mob that came into the level after it, and hits
+    it, finds that tick counted already, and one that was there before it does not: LivingEntity.setLastHurtByMob keeps the
+    one number or the other. Its tag says both how many of its ticks that is ago (ticks_since_last_hurt_by_mob) and how
+    long it reels yet (HurtTime: ten, and one less with the rest of the very tick of the hit): nine together, or ten."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    for line in ("tick freeze", "gamemode creative", "difficulty normal", "time set 18000"):
+        a.ignore = {"player_abilities", "game_event", "player_info_update"}
+        run_command(a, line)
+    # (Its blow takes next to nothing, so that Bob stands many.)
+    zombie = 'summon zombie 14.5 -60 8.5 {attributes:[{id:"minecraft:attack_damage",base:0.01d}]}'
+    run_command(a, zombie)
+    join(b, "Bob")
+    b.send("player_loaded")
+    settle(a, b)
+
+    def both() -> int:
+        """What the two come to together after a hit of the zombie's."""
+        for _ in range(20):
+            hits = len(b.damage_events)
+            for _ in range(1000):
+                if len(b.damage_events) > hits:
+                    break
+                settle(b, a, ticks=1)
+            tag = shown(said_one(a, "data get entity Bob", ticks=1)["with"][-1])
+            reels = int(re.search(r"\bHurtTime: (\d+)s", tag).group(1))
+            if reels > 0:       # (asked too late, it says nothing: the next hit)
+                return reels + int(re.search(r"\bticks_since_last_hurt_by_mob: (\d+)", tag).group(1))
+        raise AssertionError("twenty hits, and none was asked about in time")
+
+    run_command(a, "tick unfreeze")
+    assert both() == 10
+    run_command(a, "kill @e[type=zombie]")
+    run_command(a, zombie)
+    assert both() == 9
+
+
 @test()
 def a_mob_dies(srv: Server):
     """What lives and is no player dies as LivingEntity.die has it: seen to fall over (entity
@@ -13412,6 +13535,66 @@ def a_player_eats(srv: Server):
     until(lambda: finished() == 5, ticks=60)
     settle(a, b)
     assert server_menu(b)[HOTBAR] == plain("kApple", 2)
+
+
+def told_every_tick(op: Client, c: Client, pos: tuple) -> None:
+    """Has `c` look into a furnace at `pos`, which burns for twenty thousand ticks yet: it is told how long with every tick of
+    its own (ServerPlayer.tick: broadcastChanges, ahead of all else of the tick) - so a `container_set_data` in what came
+    to it (Client.order) is a tick. `op`: an operator, who sets it there."""
+    run_command(op, "setblock {} {} {} furnace{{lit_time_remaining:20000s,lit_total_time:20000s}}".format(*pos))
+    collect(c)
+    click(c, pos, 2, seq=1)
+    collect(c)
+    assert c.window and c.window["type"] == "kFurnace" and 0 < c.window["data"][0] < 20000, c.window
+
+
+def ticks_in(order: list) -> int:
+    """The ticks among packets that came to who is told_every_tick."""
+    return order.count("container_set_data")
+
+
+@test()
+def a_cooldown_is_over_to_the_tick(srv: Server):
+    """ItemCooldowns.tick stands at the end of Player.tick, behind what the tick did (LivingEntity.tick: updatingUsingItem).
+    So of a cooldown of twenty ticks that a packet began - read between two ticks: an ender pearl that was thrown - the
+    twentieth tick after it is the last, and of one that began within a tick - a chorus fruit, eaten in the thirty-second
+    it is held to the mouth - the nineteenth after that one, which was its first. Asserted, of each: `cooldown` comes twice,
+    with its twenty ticks and with none, and how many ticks lie between."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    # She stands in a hole in a block of stone. The fruit tries places eight blocks from her at the most, and each down to the
+    # first ground below it: all of them are in the stone but for the hole, and so she stays at the furnace. (Eight blocks,
+    # half a body and a body's height more: from 21.2 to 37.8, and up to -41.2.)
+    run_command(a, "fill 20 -60 -1 38 -41 17 stone")
+    run_command(a, "fill 29 -51 8 29 -48 8 air")
+    run_command(a, "tp @s 29.5 -51 8.5", ticks=6)
+    give(a, 36, I["kChorusFruit"], 2)
+    give(a, 37, I["kEnderPearl"], 2)
+    told_every_tick(a, a, (29, -51, 9))
+    # (Where the pearl puts her, and one of the fruit's tries might, is in the hole as well: not what is asked here.)
+    a.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "player_position"}
+
+    def ticks_between(slot: int, group: str, seq: int) -> int:
+        """Uses what lies in the hotbar there: the ticks between the cooldown that begins of it and the end of that."""
+        a.send("set_carried_item", struct.pack(">h", slot))
+        settle(a)
+        mark = len(a.cooldowns)
+        a.order = []
+        use(a, seq, 0.0, 90.0)
+        for _ in range(32 + 20 + 8):        # (a round trip is a tick or more: time enough, however long one takes)
+            if len(a.cooldowns) == mark + 2:
+                break
+            settle(a, ticks=1)
+        order, a.order = a.order, None
+        assert a.cooldowns[mark:] == [(group, 20), (group, 0)], a.cooldowns[mark:]
+        begun, ended = (i for i, name in enumerate(order) if name == "cooldown")
+        return ticks_in(order[begun:ended])
+
+    assert ticks_between(1, "minecraft:ender_pearl", 2) == 20
+    assert ticks_between(0, "minecraft:chorus_fruit", 3) == 19
 
 
 @test(gamemode="survival")

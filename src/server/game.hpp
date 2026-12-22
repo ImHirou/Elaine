@@ -329,10 +329,12 @@ class Game {
             u8 hand = 0;
             i32 remaining = 0;
         } use;
-        // ItemCooldowns: the items it may not use until its tick `end` (a group is its item here).
+        // ItemCooldowns: the items it may not use yet, and for how many more of its own counts of them (a group is its
+        // item here). What is left and not a tick to end at: the count comes at the end of the player's tick, so what
+        // it finishes within one is counted a first time in the same.
         struct Cooldown {
             u16 item;
-            u32 end;
+            u32 left;
         };
         std::vector<Cooldown> cooldowns;
         // It died: its client shows the death screen, and nothing it sends acts until it asks to
@@ -362,7 +364,7 @@ class Game {
         bool moved_this_tick = false;   // receivedMovementThisTick: a packet moved it since its client's last tick ended
         bool placed_this_tick = false;  // receivedPositionThisTick: ...and one named a place, which a tick does once
         bool taking_damage = false, in_combat = false;
-        u64 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;
+        i32 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;  // ...in its own ticks (tick_count)
         // ---- sleep (server/blocks/beds.cpp). Whether it sleeps and where is the entity table's
         // (LivingEntity.SLEEPING_POS_ID); here is Player.sleepCounter: up to a hundred while it sleeps -
         // deep enough then for a night to be skipped - and on to a hundred and ten after it rose by itself.
@@ -948,7 +950,7 @@ class Game {
     // An entity's place among those that tick, and what Entity keeps about how it moves
     // (phys::Body). By entity slot; players have one too, for the grid of what can be pushed.
     struct Mover {
-        u32 order = kNone;  // its place in tick_order_
+        u32 order = kNone;  // its place in tick_order_ - a player's, who is not in it: how many were as it came (tick_count)
         u8 kind = 0;        // gen::physics::kMover*: whose tick moves it, 0 = nobody's
         bool in_grid = false;
         bool in_still_grid = false;  // ...of what nothing moves: in still_grid_ instead

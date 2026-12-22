@@ -2925,8 +2925,8 @@ are read (`/data get`), and every `set_health` is compared with its saturation. 
 
 `swing_probe.py`, section `eat`: an apple by a creative player, what a full survivor may and may
 not eat, a stew, honey, milk, every way a use ends, the off hand, an adventurer, a cake, chorus
-fruit with its teleport and cooldown - and what gives effects (below). No step differs but one that
-is told there. (Vanilla swings the arm twice for a slice
+fruit with its teleport, its cooldown and the tick in which that is over - and what gives effects
+(below). No step differs but one that is told there. (Vanilla swings the arm twice for a slice
 of cake - the same branch stands twice in `handleUseItemOn` - which the diff counts as once.)
 
 ## Mob effects (src/entity/effects.*, src/server/entities/effects.cpp, tools/mcgen/gen_effects.py)

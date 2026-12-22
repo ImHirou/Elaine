@@ -81,12 +81,16 @@ bool Game::can_be_affected(u32 row, u32 effect) const { return living(row) && !(
 
 // Entity.tickCount: how many ticks it has had. Entity.commonTick counts one as the first thing of it, behind checkDespawn
 // and the question whether its chunk ticks: so it is nought until its first tick begins, and has that tick in it from then
-// on - and whoever asks between two of its ticks, or in a pass that has not come to it, is told the last one's number. (A
-// player's is counted where it ticks, in a game that stands too: Player::ticks. What nothing moves here has no place among
-// those that tick: its turn is as a pass begins - tick_untickable_vitals, tick_untickable_effects.)
+// on - and whoever asks between two of its ticks, or in a pass that has not come to it, is told the last one's number. (What
+// nothing moves here has no place among those that tick: its turn is as a pass begins - tick_untickable_vitals,
+// tick_untickable_effects.)
+// A player's is Player::ticks, which goes up as its own tick begins, in a game that stands too - behind the pass, where
+// vanilla has the rest of its tick (doTick) as well. But there it is counted in the pass, at its turn among the others: so
+// a mob that came into the level after the player finds it a tick older already, one that was there before does not.
 i32 Game::tick_count(u32 row) const {
-    if (row < players_.size()) return static_cast<i32>(players_[row].ticks);
     const u32 slot = ents_.slot[row];
+    if (row < players_.size())
+        return static_cast<i32>(players_[row].ticks + (entities_ticked_ && movers_[slot].order < ticked_ ? 1u : 0u));
     if (slot >= movers_.size()) return 0;
     if (entities_ticked_ && (movers_[slot].order == kNone || movers_[slot].order < ticked_))
         return static_cast<i32>(tick_count_in_turn(slot));

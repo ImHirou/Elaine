@@ -91,7 +91,8 @@ every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no fl
   tick in it from there on (`Entity.commonTick` counts before anything of the tick), and between two ticks, or in a pass
   that has not come to it yet, the number of the last. So a mob that is hurt before its first tick is hurt at nought - to
   `HurtByTargetGoal`, whose own `timestamp` begins at nought too, by nobody: it lets that be, as in vanilla. (In its own
-  turn: `tick_count_in_turn`, a subtraction from `Mover::born`, the pass its first tick is in.)
+  turn: `tick_count_in_turn`, a subtraction from `Mover::born`, the pass its first tick is in.) A player has a turn in the
+  pass as well, where it came into the level (`Mover::order`): a mob that came after it finds it a tick older.
 - **Where a chunk does not tick nothing of a mob counts** (`Entity.commonTick` is behind `inEntityTickingRange`):
   `Game::passed_by` has every stamp of it go along with the pass that goes by - `Mover::born`, so whatever goes by
   `tickCount` (a bow that is drawn, who hurt it last, the seed a sniffer digs for, an effect that lasts for ever); an age,

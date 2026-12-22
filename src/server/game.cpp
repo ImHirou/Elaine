@@ -904,6 +904,7 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
         ents_.flags[pi] |= entity::flag::kGone;  // out of the level: shown to nobody, and nothing to it
     }
     movers_[seat].born = entity_tick_;
+    movers_[seat].order = static_cast<u32>(tick_order_.size());  // (entityTickList.add: behind whoever is in the level)
     pcx_.push_back(chunk_of(x));
     pcz_.push_back(chunk_of(z));
     forget_near();  // (players_near's lists are of the rows there were)
@@ -1230,6 +1231,7 @@ void Game::respawn(u32 pi) {
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
     mv.chimed = 0, mv.chime = 0;
     mv.born = entity_tick_;
+    mv.order = static_cast<u32>(tick_order_.size());  // (a new entity's, behind all there are)
     mv.attr_update = 0;
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
@@ -1251,6 +1253,17 @@ void Game::respawn(u32 pi) {
     p.sent_food = -1;  // lastSentFood
     p.sent_saturation_zero = true;
     p.ticks = 0;
+    // What counts by those begins again with them, whatever it keeps of the old one: its arm has not rested
+    // (attackStrengthTicker) and does not swing (swingState), nobody has heard it level up (lastLevelUpTime: no part of
+    // the experience restoreFrom hands on), and no blow carries it (currentImpulseImpactPos and its time of grace).
+    p.attack_reset = 0;
+    p.swing_tick = kNever;
+    p.xp.last_level_up = 0;
+    reset_impulse(pi);
+    // Nor do the portals let it be (portalCooldown), and it is in none (portalProcess, which restoreFrom hands on to one
+    // that comes back whole).
+    ents_.make_cold(pi).portal_cooldown = 0;
+    if (InPortal* st = in_portal(pi); st && !whole) st->process = false;
     p.sleep_counter = 0;
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
     p.cooldowns.clear();
