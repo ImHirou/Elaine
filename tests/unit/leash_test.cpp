@@ -5,12 +5,16 @@
 // `leash`.
 #include <gtest/gtest.h>
 
+#include <random>
+
+#include "ai/navigation.hpp"
 #include "ai/random_pos.hpp"
 #include "entity/leads.hpp"
 #include "entity/store.hpp"
 #include "phys/leash.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
+#include "states.hpp"
 #include "world/dimension.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -234,6 +238,138 @@ TEST(Leash, AStrollStaysAboutTheHome) {
         EXPECT_EQ(out[0], -5.5);
         EXPECT_EQ(out[2], 6.5);
     }
+}
+
+// The way home of who has one and is outside it is walked, at the speed its class says (Blaze.registerGoals: "new
+// MoveTowardsRestrictionGoal(this, 1)").
+TEST(Leash, ABlazeWalksHome) {
+    namespace mobs = proto::gen::mobs;
+    const mobs::Mob& blaze = mobs::kMobs[mobs::kMobOf[entity_type::kBlaze]];
+    u32 found = 0;
+    for (u32 i = blaze.goals; i < blaze.goals + blaze.goal_count; ++i) {
+        if (mobs::kRows[i].kind != mobs::kGoalMoveTowardsRestriction) continue;
+        ++found;
+        EXPECT_EQ(mobs::kRows[i].speed, 1.0);
+        EXPECT_EQ(mobs::kRows[i].bits & mobs::kRowLeftOut, 0) << "its row runs";
+    }
+    EXPECT_EQ(found, 1u);
+}
+
+// A mob on a lead looks for its way in every tick, and a search that would find what the last one found is not made
+// (ai::nav_move_to_again). Two of one mob, in a pen with its holder outside it: one makes every search, and is what vanilla has;
+// whatever changes about them - a block of the pen, one far off, the place they are in, where they are to go, how far they may
+// fall -, the other's navigation is the same, field for field, after every tick.
+TEST(Leash, AWayIsLookedForOnceAndTheSame) {
+    world::FlatGenerator gen(-64, 24, world::FlatGenerator::default_layers(), 39);
+    world::Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 cx = -3; cx <= 3; ++cx)
+        for (i32 cz = -3; cz <= 3; ++cz) dim.ticking(cx, cz);
+    constexpr i32 kY = -60, kLow = 10, kHigh = 20;  // (over the edge of a chunk, on either axis)
+    const world::BlockState stone = state_of("minecraft:stone");
+    const auto wall = [&](i32 x, i32 z, world::BlockState s) { dim.set_block(x, kY, z, s), dim.set_block(x, kY + 1, z, s); };
+    for (i32 i = kLow; i <= kHigh; ++i) wall(i, kLow, stone), wall(i, kHigh, stone), wall(kLow, i, stone), wall(kHigh, i, stone);
+    dim.update_light();
+    dim.end_tick();
+
+    struct One {
+        ai::Mind mind;
+        ai::PathScratch scratch;
+        ai::PathPool pool;
+    } plain, wise;
+    ai::NavAsked asked{};
+    for (One* o : {&plain, &wise}) ai::nav_init(o->mind.nav, 16.0);
+    ai::Self self{};
+    self.width = 0.9f, self.height = 1.4f, self.max_up_step = 0.6f, self.follow_range = 16.0f;
+    self.on_ground = true, self.max_fall = 3;
+    self.malus = proto::gen::mobs::kMalus[proto::gen::mobs::kMalusRow[entity_type::kCow]];
+    self.who.somebody = true;
+    self.x = 15.5, self.y = kY, self.z = 15.5;
+    self.who.bottom = self.y;
+    double to[3] = {24.5, kY, 15.5};
+    std::mt19937 rng{26};
+    const auto below = [&](u32 n) { return static_cast<i32>(rng() % n); };
+    u32 searched = 0, spared = 0, missed = 0;
+    for (i64 tick = 1; tick <= 20000; ++tick) {
+        switch (below(64)) {
+            case 0:
+            case 1: {  // a block in the pen or of its wall
+                const i32 x = kLow + below(kHigh - kLow + 1), z = kLow + below(kHigh - kLow + 1);
+                if (x != static_cast<i32>(self.x) || z != static_cast<i32>(self.z)) wall(x, z, below(3) ? world::kAir : stone);
+                break;
+            }
+            case 2: dim.set_block(-40, kY, -40, below(2) ? stone : world::kAir); break;  // one that no search comes near
+            case 3: {                                                                    // it is somewhere else
+                const i32 x = kLow + 1 + below(kHigh - kLow - 1), z = kLow + 1 + below(kHigh - kLow - 1);
+                if (world::is_air(dim.block(x, kY, z))) self.x = x + 0.5, self.z = z + 0.5;
+                break;
+            }
+            case 4: to[0] = 6.5 + below(20), to[2] = 6.5 + below(20); break;
+            case 5: self.max_fall = 3 + below(2); break;
+            case 6: self.on_ground = !self.on_ground; break;
+            case 7: self.x = self.x + 0.0625 * (below(3) - 1); break;
+            case 8:  // the wall whole again
+                for (i32 i = kLow; i <= kHigh; ++i)
+                    wall(i, kLow, stone), wall(i, kHigh, stone), wall(kLow, i, stone), wall(kHigh, i, stone);
+                break;
+            default: self.on_ground = true; break;
+        }
+        ai::NavEnv a{dim, plain.scratch, plain.pool, tick}, b{dim, wise.scratch, wise.pool, tick};
+        const bool could = self.on_ground;
+        const bool went = ai::nav_move_to(plain.mind, self, a, to[0], to[1], to[2], 1, 1.0);
+        wise.scratch.nodes.clear();
+        ASSERT_EQ(ai::nav_move_to_again(asked, wise.mind, self, b, to[0], to[1], to[2], 1, 1.0), went) << tick;
+        if (could && !went) (wise.scratch.nodes.empty() ? spared : searched) += 1;
+        if (went && wise.scratch.nodes.empty()) ++missed;  // (the way it is on: nobody searches)
+        for (int again = 0; again < 2; ++again) {
+            const ai::Nav &p = plain.mind.nav, &w = wise.mind.nav;
+            ASSERT_EQ(p.path == nullptr, w.path == nullptr) << tick;
+            if (p.path) {
+                ASSERT_TRUE(p.path->same_as(w.path)) << tick;
+                ASSERT_EQ(p.path->next, w.path->next) << tick;
+            }
+            ASSERT_EQ(p.has_target, w.has_target) << tick;
+            ASSERT_EQ(p.target, w.target) << tick;
+            ASSERT_EQ(p.reach, w.reach) << tick;
+            ASSERT_EQ(p.stuck, w.stuck) << tick;
+            ASSERT_EQ(p.timeout_timer, w.timeout_timer) << tick;
+            ASSERT_EQ(p.timeout_limit, w.timeout_limit) << tick;
+            for (u32 i = 0; i < 3; ++i) ASSERT_EQ(p.timeout_node[i], w.timeout_node[i]) << tick;
+            ASSERT_EQ(p.last_stuck_check, w.last_stuck_check) << tick;
+            ASSERT_EQ(p.speed_modifier, w.speed_modifier) << tick;
+            if (again == 0) ai::nav_tick(plain.mind, self, a), ai::nav_tick(wise.mind, self, b);
+        }
+        // It walks: at the end of its way it is there, once in a while.
+        if (const ai::Path* p = plain.mind.nav.path; p && !p->done() && below(4) == 0) {
+            const ai::PathNode& n = p->nodes()[p->count - 1];
+            self.x = n.x + 0.5, self.z = n.z + 0.5;
+        }
+        if (tick % 16 == 0) dim.update_light(), dim.end_tick();
+    }
+    EXPECT_GT(searched, 1000u);
+    EXPECT_GT(spared, 2000u);
+    EXPECT_GT(missed, 0u);
+
+    // A block whose shape is its block entity's, and moves without a change of the block: nothing is remembered of what was asked
+    // beside one.
+    for (i32 i = kLow; i <= kHigh; ++i) wall(i, kLow, stone), wall(i, kHigh, stone), wall(kLow, i, stone), wall(kHigh, i, stone);
+    for (i32 x = kLow + 1; x < kHigh; ++x)
+        for (i32 z = kLow + 1; z < kHigh; ++z) wall(x, z, world::kAir);
+    self.x = 15.5, self.z = 15.5, self.on_ground = true, to[0] = 24.5, to[2] = 15.5;
+    const auto settles = [&] {
+        for (i64 tick = 1; tick <= 200; ++tick) {
+            ai::NavEnv b{dim, wise.scratch, wise.pool, 20000 + tick};
+            ai::nav_move_to_again(asked, wise.mind, self, b, to[0], to[1], to[2], 1, 1.0);
+            if (const ai::Path* p = wise.mind.nav.path; p && !p->done())
+                self.x = p->nodes()[p->count - 1].x + 0.5, self.z = p->nodes()[p->count - 1].z + 0.5;
+            ai::nav_tick(wise.mind, self, b);
+        }
+    };
+    settles();
+    EXPECT_NE(asked.changes, 0u);
+    for (i32 z = kLow + 1; z < kHigh; ++z) dim.set_block(kHigh - 2, kY, z, state_of("minecraft:shulker_box"));
+    settles();
+    EXPECT_EQ(asked.changes, 0u);
+    for (One* o : {&plain, &wise}) ai::nav_stop(o->mind.nav, o->pool);
 }
 
 // What the store keeps of a lead is gone with who was on it, and the slot's next owner has none.

@@ -162,6 +162,7 @@ bool Game::let_go(u32 slot, bool item) {
     if (!lead || !lead->held()) return false;
     const entity::Handle holder = lead->at == entity::Lead::kHeld ? lead->holder : 0;
     ents_.leads.drop(slot);
+    led_asked_.drop(slot);
     ents_.homes.drop(slot);  // Mob.onLeashRemoved: clearHome
     u32 row = ents_.by_slot(slot);
     // spawnAtLocation(level, Items.LEAD)
@@ -313,7 +314,8 @@ void Game::tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, ph
             double to[3];
             phys::close_range(m.pos, end.at, to);
             MobTick t = tick_of(slot, row, *mind, kind);
-            ai::nav_move_to(*mind, t.self, t.env, to[0], to[1], to[2], 1, type.follow);
+            // (In every tick, and a search each time in vanilla: the ones that would find what the last one found are not made.)
+            ai::nav_move_to_again(led_asked_.make(slot), *mind, t.self, t.env, to[0], to[1], to[2], 1, type.follow);
         }
         lead.angular_momentum = momentum * static_cast<double>(phys::angular_friction(w, m, b));
     }
@@ -333,7 +335,13 @@ void Game::tick_still_leads() {
     });
     for (const u32 slot : still_leads_) {
         const u32 row = ents_.by_slot(slot);
-        if (row == kNone || !ticks_where_it_is(row)) continue;
+        if (row == kNone) continue;
+        if (UNLIKELY(!ticks_where_it_is(row))) {
+            // Its ticks do not count on there (passed_by), nor those a holder is looked for in. (Who has effects as well has been
+            // passed by already: tick_untickable_effects.)
+            if (movers_[slot].kind == gp::kMoverNone && !movers_[slot].effects_queued) ++movers_[slot].born;
+            continue;
+        }
         const u32 holder = lead_holder(slot);
         if (holder == kNone) continue;
         const u32 now = ents_.by_slot(slot);

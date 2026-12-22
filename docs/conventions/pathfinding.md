@@ -172,6 +172,12 @@ that cannot move a step gets the node it stands in.
   off it ended (`distToTarget`), and how far along its mob is (`nextNodeIndex`). It lives in `PathPool` (by size:
   no allocation a search) and belongs to one navigation or one goal at a time; whoever drops it gives it back
   (`PathPool::drop`). `Path::same_as` is `Path.sameAs`.
+- **Who asks for a way in every tick asks by `nav_move_to_again`** (`Leashable.closeRangeLeashBehaviour`: a mob on a lead):
+  `nav_move_to(x, y, z)` to the bit, but that a search which would find what the last one found is not made - the same
+  walker (`Walker`, `PathAsk`: compared whole), the same block, and no chunk about what it looked at changed since
+  (`Chunk::frame_version` against `Dimension::changes()`; none is remembered where a shape was a block entity's). A field
+  that a search comes to depend on goes into `Walker` or `PathAsk`, or this one no longer sees it change. Held to the plain one by
+  `Leash.AWayIsLookedForOnceAndTheSame`; its cost: `bench 'ai: led'`.
 - **Which path a mob keeps is vanilla's rule and is seen**: `nav_create_path` hands back the path it has while that
   is not done and leads to the target asked for; `nav_move_to(path)` keeps the old one - and how far along it is -
   when the new one has the same nodes (`Path.sameAs`), and gives the new one back. A port that always takes the

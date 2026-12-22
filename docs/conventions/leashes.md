@@ -23,7 +23,7 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
   the next tick of who is on it - also where a knot's chunk was unloaded and is back: vanilla has hold of the object, and that
   was removed. A UUID is looked for only where a tag has said it (`Lead::kSaid`), for a hundred ticks.
 - **A player who holds leads and goes to another dimension is the same player** (`Lead::kAway`): nothing happens to whom it leads
-  until it is back, dies there (`Note::kOwnerDied`), sees the credits (`Note::kSeesCredits`) or leaves the server
+  until it is back, dies there (`Note::kOwnerDied`), watches there (`RosterWord::kMode`), sees the credits (`Note::kSeesCredits`) or leaves the server
   (`RosterWord::kGone`). One that comes back from death or the credits is another: `holder_leaves(pi, false)`.
 - **The tick is at the end of the base tick** (`Entity.baseTick`), between `phys::living_base` and `phys::living_settle`: behind
   gravity's fall count and the water, before what is under 0.003 a tick is dropped, before the mob thinks. `tick_living` does it
@@ -34,6 +34,8 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
 - **A home** (`Mob.setHomeTo`) is five blocks about the holder, while there is one. A mind reads it off `ai::Self` (`within_home`,
   `restricted`): `random_pos`, a melee attack that goes on, a target, a block to go to, a blaze's way back. A new goal that asks
   `isWithinHome` or `hasHome` in the jar asks these. It is saved, and outlives a lead that nobody came for: vanilla's.
+- **Who is led looks for its way in every tick** (`closeRangeLeashBehaviour`: `ai::nav_move_to_again`, `pathfinding.md`) - and in
+  a pen, with its holder outside, looks at all it can reach: what would find the same again is not looked for.
 - **A lead that snaps stops the goals that move** (`Mind::disabled`, `Mob.leashTooFarBehaviour`) until the mob's next fifth tick
   (`updateControlFlags`), or until it is led again.
 - **`Entity.interact` comes before the mob's own answer** (`interact_on` -> `leash_interact`), and posts its own events: an answer of

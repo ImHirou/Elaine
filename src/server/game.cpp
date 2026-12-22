@@ -1717,7 +1717,11 @@ void Game::hear_roster(std::span<const u8> record) {
             broadcast(cb::PlayerInfoRemove{row->uuid});
             holder_is_lost(row->uuid);  // (whom it led here is let go of: server/entities/leashes.cpp)
             break;
-        case RosterWord::kMode: broadcast(cb::PlayerInfoGameMode{row->uuid, row->mode}); break;
+        case RosterWord::kMode:
+            broadcast(cb::PlayerInfoGameMode{row->uuid, row->mode});
+            // (Entity.canInteractWithLevel, which a lead asks of who holds it wherever that is: who watches holds none.)
+            if (static_cast<GameType>(row->mode) == GameType::kSpectator) holder_is_lost(row->uuid);
+            break;
         default: break;  // (a latency: tell_latencies)
     }
 }

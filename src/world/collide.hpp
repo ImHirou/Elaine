@@ -39,6 +39,7 @@ namespace world {
 
 struct Aabb {
     double min[3], max[3];
+    bool operator==(const Aabb&) const = default;
 };
 
 // EntityDimensions.makeBoundingBox: the box of something `width` wide and `height` tall at (x, y, z).
@@ -125,6 +126,7 @@ struct Who {
     // an entity, whose `bottom` then is its y whatever it is to snow.
     bool somebody = false;
     bool sneaks = false;  // isDescending(): it goes down through what it could stand on, of either
+    bool operator==(const Who&) const = default;
 };
 
 // `near`, in the three queries below: what the caller knows the sections around the box to hold

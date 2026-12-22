@@ -1012,7 +1012,7 @@ PORTED_MOBS = {
         "ambient": "entity.blaze.ambient", "water_sensitive": True,
         "goals": [
             ("goal", 4, "Blaze$BlazeAttackGoal", "", {}),
-            ("goal", 5, "MoveTowardsRestrictionGoal", "1", {}),
+            ("goal", 5, "MoveTowardsRestrictionGoal", "1", {"speed": 1.0}),
             ("goal", 7, "WaterAvoidingRandomStrollGoal", "1, 0", {"speed": 1.0, "probability": 0.0}),
             ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
             ("goal", 8, "RandomLookAroundGoal", "", {}),
@@ -2179,7 +2179,7 @@ inline constexpr unsigned char kFloor[] = {
         targets = "target.NearestAttackableTargetGoal" in kind.get("digest", {})
         if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "RandomStrollGoal", "BreedGoal", "FollowParentGoal",
                    "FleeSunGoal", "RangedBowAttackGoal", "RangedAttackGoal", "MoveTowardsTargetGoal", "MoveBackToVillageGoal",
-                   "GolemRandomStrollInVillageGoal") or melee:
+                   "GolemRandomStrollInVillageGoal", "MoveTowardsRestrictionGoal") or melee:
             speed = params["speed"]
         if cls == "MoveTowardsTargetGoal":
             f[0] = params["within"]     # MoveTowardsTargetGoal(mob, speedModifier, within)

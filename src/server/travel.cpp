@@ -299,7 +299,8 @@ void Game::leave(u32 pi, Departure& d) {
     LOG_DEBUG("%s goes from %.*s to %.*s", players_[pi].name.c_str(), static_cast<int>(dim_.name.size()), dim_.name.data(),
               static_cast<int>(kDimensions[to_dimension].name.size()), kDimensions[to_dimension].name.data());
     // (Whom it leads here waits for it - but one that died, or saw the credits, does not come back: server/entities/leashes.cpp.)
-    holder_leaves(pi, !players_[pi].dead && !players_[pi].respawn_whole);
+    // (...nor does who watches: it held none a moment ago, and whom it led has only not had its tick since.)
+    holder_leaves(pi, !players_[pi].dead && !players_[pi].respawn_whole && !players_[pi].spectator());
     std::unique_ptr<Traveller> t = pack_traveller(pi, d);
     Player& p = players_[pi];
 

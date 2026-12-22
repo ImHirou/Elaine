@@ -101,8 +101,14 @@ class Dimension {
     static constexpr u32 kMovingBoxes = 24;
     static constexpr i32 kTableShape = -1;
     using MovingShape = i32 (*)(const void* user, i32 x, i32 y, i32 z, BlockState s, double out[][6]);  // x0 y0 z0 x1 y1 z1
+    // What an answer that was worked out from blocks is remembered by (ai::nav_move_to_again): a count that every change of a
+    // chunk moves on, and that the chunk then has (Chunk::frame_version: not above what it was, and none of it has changed) -
+    // and how often a shape was asked for that changes without one.
+    u64 changes() const { return versions_; }
+    u64 shapes_asked() const { return shapes_asked_; }
     void set_moving_shapes(MovingShape fn, const void* user) { moving_shape_ = fn, moving_user_ = user; }
     i32 moving_shape(i32 x, i32 y, i32 z, BlockState s, double out[][6]) const {
+        ++shapes_asked_;
         return moving_shape_ ? moving_shape_(moving_user_, x, y, z, s, out) : kTableShape;
     }
     // The same, asked of the sections that the cells [x0, x1] x [y0, y1] x [z0, z1] lie in: do
@@ -354,6 +360,7 @@ class Dimension {
     Layout layout_;
     bool large_shapes_ = false, entity_blocks_ = false;
     MovingShape moving_shape_ = nullptr;
+    mutable u64 shapes_asked_ = 0;
     const void* moving_user_ = nullptr;
     bool keep_adopted_ = false;
 

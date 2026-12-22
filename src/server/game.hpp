@@ -1718,6 +1718,9 @@ class Game {
     void holder_is_lost(const Uuid& who);
     std::deque<KnotCheck> knots_;   // by when each looks for its fence, the soonest first
     std::vector<u32> still_leads_;  // (tick_still_leads)
+    // ...and what each of them was last looking for a way to. (Of one that is gone it stays until its slot leads another: what is
+    // remembered is a search, whosever it was.)
+    entity::BySlot<ai::NavAsked> led_asked_;
     // ---- a hand on an entity (server/mobs/interact.cpp)
     Used interact_on(u32 pi, u32 row, u32 hand);
     Used name_with_tag(u32 pi, u32 row, u32 hand);
