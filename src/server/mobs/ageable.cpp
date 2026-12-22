@@ -55,9 +55,22 @@ PoseSize Game::size_of(u32 row) const {
     return {info.width, info.height, info.eye_height};
 }
 
+// Entity.getDimensions(Pose.LONG_JUMPING): Goat.getDefaultDimensions has its own - a young one's too - "scale(0.7f)" in
+// that pose; to anything else that jumps far (a frog) it is a pose like any other.
+PoseSize Game::long_jump_size(u32 row) const {
+    if (ents_.type[row] != entity_type::kGoat) return size_of(row);
+    const PoseSize its = size_by_age(row);
+    return {its.width * 0.7f, its.height * 0.7f, its.eyes * 0.7f};
+}
+
 // Entity.getDimensions of what can be a baby: the size it is now.
 PoseSize Game::size_of_ageable(u32 row) const {
     if (UNLIKELY(entity::is_camel(ents_.type[row]))) return camel_size(row);  // (its pose's too: server/mobs/mob_camel.cpp)
+    return jumps_small(row) ? long_jump_size(row) : size_by_age(row);
+}
+
+// ...as large as it is for its age, whatever its pose - and, of a sniffer, for what it is at.
+PoseSize Game::size_by_age(u32 row) const {
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     const entity::Cold* c = ents_.cold(row);
     // Sniffer.DIGGING_DIMENSIONS: "scalable(SNIFFER.getWidth(), SNIFFER.getHeight() - 0.4f).withEyeHeight(0.81f)" - and
@@ -93,16 +106,19 @@ i32 Game::age_of(u32 row) const {
 }
 
 // AgeableMob.setAge: its age, and whether it is a baby - which whoever sees it is told (DATA_BABY_ID). One below
-// nought that nothing holds back counts up a tick a pass, from its next one on; one above nought counts down.
+// nought that nothing holds back counts up a tick a pass, from its next one on (aiStep: "if (canAgeUp())" - of one that
+// can be a baby: a frog's stays what it is); one above nought counts down.
 // One that is a baby no more is as large as its kind is, where that fits (Entity.refreshDimensions).
-void Game::set_age(u32 row, i32 age) {
+// `loaded`: by a tag, before it had its first tick ("if (... !firstTick ...) fudgePositionAfterSizeChange(oldDim)") - one that
+// was made a baby, and whose spawn egg says that it is grown, stands where it was made.
+void Game::set_age(u32 row, i32 age, bool loaded) {
     const PoseSize before = size_of_ageable(row);
     entity::Cold& c = ents_.make_cold(row);
     const bool was = c.age < 0;
     c.age = age;
     c.grows_at = entity::kNotGrowing;
     const u64 first = next_pass();
-    if (age < 0 && !(c.bits & entity::cold::kAgeLocked)) {
+    if (age < 0 && !(c.bits & entity::cold::kAgeLocked) && can_be_baby(ents_.type[row])) {
         c.grows_at = first + static_cast<u64>(-static_cast<i64>(age)) - 1;
         growing_.push_back({c.grows_at, ents_.handle(row)});
         std::push_heap(growing_.begin(), growing_.end(), [](const GrowingUp& a, const GrowingUp& b) { return a.at > b.at; });
@@ -111,7 +127,7 @@ void Game::set_age(u32 row, i32 age) {
     }
     if (was == (age < 0)) return;
     ents_.dirty[row] |= 1u << ed::ageable_mob::kBaby;
-    if (was) grown(row, before);
+    if (was && !loaded) grown(row, before);
     wake(ents_.slot[row]);
     age_changed(row, was);
 }
@@ -140,7 +156,8 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
     const i32 delta = age - old;
     set_age(row, age);
     if (forced) {
-        ents_.make_cold(row).forced_age += delta;
+        entity::Cold& c = ents_.make_cold(row);
+        c.forced_age = java_add(c.forced_age, delta);
         if (ai::Mind* m = mind_of(ents_.slot[row]); m && is_a(*m, mobs::kClassAgeableMob)) {
             AgeableOwn& a = own<AgeableOwn>(*m, mobs::kClassAgeableMob);
             if (a.forced_age_timer == 0) a.forced_age_timer = 40;

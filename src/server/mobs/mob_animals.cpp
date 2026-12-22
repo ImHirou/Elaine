@@ -13,6 +13,7 @@
 //   AbstractCow.mobInteract (milk), Cow and Pig (getBreedOffspring, finalizeSpawn, getSoundSet),
 //   MushroomCow (mobInteract, shear, getOffspringVariant), VariantUtils.selectVariantToSpawn,
 //   LivingEntity.dropFromShearingLootTable / dropFromGiftLootTable
+// (Frog.finalizeSpawn, spawnChildFromBreeding and playEatingSound are here too, each where the others' is.)
 //
 // What an animal keeps of its own - Animal.inLove, Chicken.eggTime - is behind its mind (goals.hpp: AnimalOwn,
 // ChickenOwn), and a count that goes down a tick at a time is kept as the pass over the entities in which it
@@ -94,13 +95,16 @@ void Game::set_wool(u32 row, u8 wool) {
 }
 
 // What a table asks of an entity that only the entity knows (LootContext's THIS_ENTITY: a sheep's colour and
-// whether it is shorn, a chicken's variant, a mooshroom's).
+// whether it is shorn, a chicken's variant, a mooshroom's; its ATTACKING_ENTITY: a frog's).
 void Game::loot_who(u32 row, loot::Who& who) const {
     const entity::Cold* c = ents_.cold(row);
     who.sheep_color = c ? c->wool & kWoolColor : 0;
     who.sheared = c && (c->wool & kWoolSheared);
     const entity::Variants v = entity::variants_of(ents_.type[row]);
     who.variant = v.data == entity::kNoData ? 0 : c && c->variant ? static_cast<u8>(c->variant - 1) : v.standard;
+    // (Of a frog a table asks by another count than its registry's ids: loot::Who.)
+    if (UNLIKELY(ents_.type[row] == entity_type::kFrog))
+        who.frog_variant = who.variant == reg::frog_variant::kWarm ? 1 : who.variant == reg::frog_variant::kCold ? 2 : 0;
 }
 
 // AbstractCow.getSoundSet, Pig's, Chicken's: the sounds of the sound variant it has - of a young one where
@@ -139,7 +143,7 @@ u8 Game::random_sheep_color(u32 climate) {
 // The finalizeSpawn of a farm animal's class, before Mob's: a sheep's colour by the biome it stands in; a
 // cow's, a pig's, a chicken's variant by it (VariantUtils.selectVariantToSpawn: of the variants whose
 // conditions hold, those of the highest priority - which is one, drawn all the same) and a sound variant
-// drawn from all there are. (What a tag said of it stays: a spawn egg's tag is on the entity already.)
+// drawn from all there are.
 void Game::finalize_animal(u32 row, SpawnGroup& group) {
     const mobs::Mob* mob = mob_of(ents_.type[row]);
     if (!mob || !(mob->classes & mobs::kClassAnimal)) return;
@@ -148,23 +152,22 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     // Hoglin.finalizeSpawn, before AgeableMob's: "if (level.getRandom().nextFloat() < 0.2f) setBaby(true)"
     // (PROBABILITY_OF_SPAWNING_AS_BABY).
     if ((mob->classes & mobs::kClassHoglin) && random_float() < 0.2f) set_age(row, baby_start_age(ents_.type[row]));
-    const entity::Cold* c = ents_.cold(row);
-    if (mob->classes & mobs::kClassSheep) {
-        // (Drawn over what a tag left white, shorn or not: a tag's own white an egg puts back - take_stack_components.)
-        const u8 color = random_sheep_color(climate);
-        if (!c || !(c->wool & 15)) set_wool(row, static_cast<u8>((c ? c->wool & 16 : 0) | color));
-    }
-    if (mob->variants != mobs::kVariantsNone) {
+    if (mob->classes & mobs::kClassSheep) set_wool(row, random_sheep_color(climate));  // (one just made: it has its wool)
+    if (mob->classes & mobs::kClassFrog) {  // Frog's: of biomes of its own - and what its brain begins with (initMemories)
+        random_int(1);                      // (as below)
+        set_variant(row, biome < std::size(mobs::kFrogVariantOf) ? mobs::kFrogVariantOf[biome] : reg::frog_variant::kTemperate);
+        frog_memories(row);  // (server/mobs/mob_frog.cpp)
+    } else if (mob->variants != mobs::kVariantsNone) {
         random_int(1);  // Util.getRandomSafe(selected, random)
-        if (!c || !c->variant) set_variant(row, mobs::kVariantOf[climate]);
-        const u32 sound = random_int(mob->sound_count);  // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
-        c = ents_.cold(row);
-        if (!c || !c->sound) set_sound_variant(row, sound);
+        set_variant(row, mobs::kVariantOf[climate]);
+        set_sound_variant(row, random_int(mob->sound_count));  // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
     }
+    if (mob->classes & mobs::kClassGoat) finalize_goat(row);  // (server/mobs/mob_goat.cpp)
     // AgeableMob.finalizeSpawn, behind its class's: of the animals that spawn together (AgeableMobGroupData),
     // each one after the first is a young one on a draw in twenty - of polar bears, every one after the first:
     // PolarBear.finalizeSpawn, "if (groupData == null) groupData = new AgeableMobGroupData(1.0f)" (the draw is made
-    // all the same: "random.nextFloat() <= babySpawnChance").
+    // all the same: "random.nextFloat() <= babySpawnChance"). Of a frog, which is never young, too: "setAge(getBabyStartAge())"
+    // asks nobody whether it can be - it is as large as any, and is not to be bred until it is loaded again (set_age).
     if (group.kind == SpawnGroup::kNone) {
         group.kind = SpawnGroup::kAgeable;
         if (mob->classes & mobs::kClassPolarBear) group.baby_chance = 1.0f;
@@ -266,6 +269,8 @@ Game::Offspring Game::offspring_of(u32 row, u32 partner) {
         const u8 a = mine ? mine->wool & kWoolColor : 0, b = theirs ? theirs->wool & kWoolColor : 0;
         const u8 mixed = mobs::kDyeMix[a][b];
         young.wool = mixed != mobs::kNoMix ? mixed : random_int(2) != 0 ? a : b;
+    } else if (mob.classes & mobs::kClassGoat) {
+        goat_offspring(row, partner, young);
     }
     return young;
 }
@@ -275,29 +280,33 @@ Game::Offspring Game::offspring_of(u32 row, u32 partner) {
 u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring young) {
     const u32 slot = summon(type, x, y, z, 0.0f);
     const u32 baby = ents_.by_slot(slot);
-    if (young.variant || young.wool) {
+    if (young.variant || young.wool || young.state) {
         entity::Cold& c = ents_.make_cold(baby);
-        c.variant = young.variant, c.wool = young.wool;
+        c.variant = young.variant, c.wool = young.wool, c.state = young.state;
     }
     // Hoglin.getBreedOffspring: "if (offspring != null) offspring.setPersistenceRequired()"
     if (type == entity_type::kHoglin) ents_.make_cold(baby).bits |= entity::cold::kPersistent;
+    if (young.ram > 0) goat_cooldowns(baby, young.long_jump, young.ram);
     set_age(baby, baby_start_age(type));
     return slot;
 }
 
 // Animal.spawnChildFromBreeding(level, partner): the young one its class makes of the two (getBreedOffspring) -
 // a baby where its parent stands - and finalizeSpawnChildFromBreeding: the two are not to be bred again for
-// five minutes, their love is over, hearts, and between one and seven points of experience.
+// five minutes, their love is over, hearts, and between one and seven points of experience. Of two frogs that is all
+// there is (Frog.spawnChildFromBreeding: "finalizeSpawnChildFromBreeding(level, partner, null)"): the one whose turn it is
+// is pregnant now, and lays its spawn where it comes to water (behaviors_water.cpp).
 void Game::breed(MobTick& t, u32 partner) {
     const mobs::Mob& mob = t.type;
     // "offspring == null": of none, or of one that may not be in peace (getBreedOffspring: EntityType.create's
     // canSpawn) - and then nothing of finalizeSpawnChildFromBreeding either. (Sniffer.spawnChildFromBreeding asks for
-    // none: what it leaves is an egg - mob_sniffer.cpp.)
-    const bool lays = (mob.classes & mobs::kClassSniffer) != 0;
-    if ((!lays && (mob.offspring == mobs::kNoOffspring || !can_spawn(mob.offspring))) || ents_.room() < 2) return;
+    // none: what it leaves is an egg - mob_sniffer.cpp. Nor does Frog's: one of the two is pregnant.)
+    const bool lays = (mob.classes & mobs::kClassSniffer) != 0, frog = (mob.classes & mobs::kClassFrog) != 0;
+    if (!lays && !frog && (mob.offspring == mobs::kNoOffspring || !can_spawn(mob.offspring))) return;
+    if (!frog && ents_.room() < 2) return;
     const u32 partner_slot = ents_.slot[partner];
     const double x = t.self.x, y = t.self.y, z = t.self.z;
-    const Offspring young = offspring_of(t.row, partner);
+    const Offspring young = frog ? Offspring{} : offspring_of(t.row, partner);
     // finalizeSpawnChildFromBreeding. (Of the six thousand ticks, this tick's is counted for whichever of the two has
     // its aiStep still before it in this pass: the one whose goal this is, and the other if it ticks behind it.)
     set_age(t.row, kParentAge);
@@ -310,9 +319,11 @@ void Game::breed(MobTick& t, u32 partner) {
     spawn_orb(x, y, z, static_cast<i32>(random_int(7)) + 1);
     if (lays)
         sniffer_lays(t.row);
-    else
+    else if (!frog)
         spawn_offspring(mob.offspring, x, y, z, young);
     t.row = ents_.by_slot(t.slot);
+    if (frog)
+        ai::set_unit(*t.brain, *t.def, mobs::kMemoryIsPregnant);  // "setMemory(MemoryModuleType.IS_PREGNANT, Unit.INSTANCE)"
     wake(partner_slot);
 }
 
@@ -333,6 +344,7 @@ void Game::mob_made(ai::Mind& m) {
     if (is_a(m, mobs::kClassArmadillo)) return armadillo_made(m);  // (server/mobs/mob_armadillo.cpp)
     if (is_a(m, mobs::kClassCamel)) return camel_made(m);          // (server/mobs/mob_camel.cpp)
     if (is_a(m, mobs::kClassSniffer)) return sniffer_made(m);      // (server/mobs/mob_sniffer.cpp)
+    if (is_a(m, mobs::kClassGoat)) return goat_made(m);            // (server/mobs/mob_goat.cpp)
     if (!is_a(m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(m, mobs::kClassChicken);
     c.egg_at = kNever;
@@ -358,16 +370,18 @@ i32 Game::egg_time(u32 row) const {
     const ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassChicken)) return 0;
     const ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
-    if (c.egg_at == kNever) return c.egg_time;
+    // (What a tag says that is less than one is as due, with its next tick, and until then as it was said.)
+    if (c.egg_at == kNever || c.egg_time <= 0) return c.egg_time;
     const u64 next = next_pass();
     return c.egg_at >= next ? static_cast<i32>(std::min<u64>(c.egg_at + 1 - next, 0x7FFFFFFF)) : 0;
 }
 
 // AgeableMob.setAge across nought (ageBoundaryReached and what else follows from it): a chicken that is grown
-// counts towards its egg from here, one that is young again does not.
+// counts towards its egg from here, one that is young again does not; a goat hits as hard as its age has it.
 void Game::age_changed(u32 row, bool was_baby) {
     if (ents_.type[row] == entity_type::kHoglin) return hoglin_age_changed(row, !was_baby);  // (server/mobs/mob_hoglins.cpp)
     ai::Mind* m = mind_of(ents_.slot[row]);
+    if (m && is_a(*m, mobs::kClassGoat)) return goat_aged(row, !was_baby);
     if (!m || !is_a(*m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
     if (was_baby) {
@@ -556,7 +570,8 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         // (...and of a young hoglin, which is one by its age: a zoglin that is a baby for good.)
         if (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZoglin) && baby) set_baby_zoglin(made, true);
     }
-    remove_entity(old_slot);  // "if (params.type().shouldDiscardAfterConversion()) discard()"
+    tracker_.created_as_it_is(ents_.by_slot(slot));  // "serverLevel.addFreshEntity(newMob)", behind all of that
+    remove_entity(old_slot);                         // "if (params.type().shouldDiscardAfterConversion()) discard()"
     return slot;
 }
 
@@ -573,10 +588,10 @@ bool is_food(const mobs::Mob& mob, u32 item) {
 
 }  // namespace
 
-// AgeableMob.canAgeUp: "isBaby() && !isAgeLocked()"
+// AgeableMob.canAgeUp: "isBaby() && !isAgeLocked()" - and isBaby: "canBeABaby() && getAge() < 0"
 bool Game::can_age_up(u32 row) const {
     const entity::Cold* c = ents_.cold(row);
-    return c && c->age < 0 && !(c->bits & entity::cold::kAgeLocked);
+    return c && c->age < 0 && !(c->bits & entity::cold::kAgeLocked) && can_be_baby(ents_.type[row]);
 }
 
 // Sheep.shear: it is heard, what the table of a shorn sheep gives - one to three of its wool - lies about it,
@@ -637,7 +652,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     const u32 item = held.empty() ? 0 : held.item();
     const u32 slot = ents_.slot[row];
     const i32 age = age_of(row);
-    const bool baby = age < 0;
+    const bool baby = age < 0 && can_be_baby(ents_.type[row]);  // (isBaby: a frog is none at any age)
 
     // ---- Creeper.mobInteract: what lights one (#creeper_igniters) lights its fuse for good - heard by the others,
     // and worn by it, or used up.
@@ -708,14 +723,34 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     if (mob.classes & mobs::kClassCamel)
         if (const Used used = camel_interact(pi, row, hand, !held.empty() && is_food(mob, item)); used != Used::kPass)
             return used;
+    // ---- Goat.mobInteract: the same, heard as its own voice has it (getMilkingSound)
+    const bool goat = (mob.classes & mobs::kClassGoat) != 0;
+    if (goat && item == it::kBucket && !baby) {
+        play_sound(screams(row) ? gen::sound::kEntityGoatScreamingMilk : gen::sound::kEntityGoatMilk, cb::Sound::kSourcePlayers,
+                   ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
+        filled_result(pi, hand, ItemStack(it::kMilkBucket, 1));
+        return Used::kSuccess;
+    }
     // ---- Armadillo.mobInteract: a brush; and one that hides takes nothing from a hand (server/mobs/mob_armadillo.cpp)
     const bool armadillo = (mob.classes & mobs::kClassArmadillo) != 0;
     if (armadillo)
         if (const Used used = armadillo_interact(pi, row, hand, held); used != Used::kPass) return used;
-    // (playEatingSound: its sound variant's - an armadillo's is its class's, and so is a sniffer's.)
+    // (playEatingSound: its sound variant's - an armadillo's, a sniffer's and a goat's are their classes'; a frog's goes with
+    // it, twice as far. A goat's is heard once more - Goat.mobInteract, behind Animal's: "if
+    // (interactionResult.consumesAction() && isFood(heldItem)) playEatingSound()" - unless what it ate was the last of the
+    // stack, which is no food any more.)
     const auto eats = [&](u32 who) {
         if (mob.classes & mobs::kClassSniffer) return sniffer_eats(who);
         if (armadillo) return make_sound(who, gen::sound::kEntityArmadilloEat);
+        if (goat) {
+            goat_eats(who);
+            const ItemStack& left = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+            if (!left.empty() && is_food(mob, left.item())) goat_eats(who);
+            return;
+        }
+        if (mob.classes &
+            mobs::kClassFrog)  // "level().playSound(null, this, SoundEvents.FROG_EAT, SoundSource.NEUTRAL, 2.0f, 1.0f)"
+            return entity_sound(ents_.slot[who], gen::sound::kEntityFrogEat, cb::Sound::kSourceNeutral, 2.0f, 1.0f);
         if (const mobs::SoundSet* set = sound_set(who); set && set->eat != mobs::kNoSound) make_sound(who, set->eat);
     };
     // ---- Animal.mobInteract: its food - a grown one falls in love, a young one grows by a tenth of what it lacks
@@ -770,29 +805,6 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
 // Animal.actuallyHurt: "resetLove()" - what is hurt is in love no more.
 void Game::animal_hurt(u32 row) {
     if (ai::Mind* m = mind_of(ents_.slot[row]); m && (m->bits & ai::kInLove)) reset_love(row);
-}
-
-// What of an entity is behind its mind and is saved with it (write_cold_tag: InLove, EggLayTime) - is there any?
-bool Game::has_own_tag(u32 row) const {
-    if (entity::is_camel(ents_.type[row])) return true;  // ("Tame": write_camel_tag)
-    const ai::Mind* m = mind_of(ents_.slot[row]);
-    if (m && is_a(*m, mobs::kClassCreeper)) {  // (Fuse, ExplosionRadius: write_monster_tag)
-        const CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
-        return c.max_swell != 30 || c.radius != 3;
-    }
-    if (const NeutralOwn* n = m ? neutral_of(*m) : nullptr; n && (n->anger_end != -1 || n->has_angry_at))
-        return true;  // (anger_end_time, angry_at: write_anger_tag)
-    if (m && is_a(*m, mobs::kClassEndermite) && own<EndermiteOwn>(*m, mobs::kClassEndermite).life != 0) return true;  // Lifetime
-    if (m && is_a(*m, mobs::kClassHoglin)) {  // (TimeInOverworld, CannotBeHunted: write_hoglin_tag)
-        const HoglinOwn& h = own<HoglinOwn>(*m, mobs::kClassHoglin);
-        if (h.time_in_overworld != 0 || h.cannot_be_hunted) return true;
-    }
-    // (A husk's tracker - InWaterTime, DrownedConversionTime -, a zombified piglin's and a skeleton's are always
-    // written: write_monster_tag.) (...and an armadillo's scute_time; and what a brain keeps of its memories.)
-    return m && ((m->bits & ai::kInLove) ||
-                 is_a(*m, mobs::kClassChicken | mobs::kClassHusk | mobs::kClassZombifiedPiglin | mobs::kClassSkeleton |
-                              mobs::kClassArmadillo) ||
-                 has_brain_tag(row));
 }
 
 }  // namespace server

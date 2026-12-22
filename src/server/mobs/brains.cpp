@@ -12,16 +12,18 @@
 // The behaviours are server/mobs/behaviors_*.cpp, and a mob class's own - with its updateActivity - its mob's file.
 //
 // What is NOT here:
-//   * a memory of what is no entity, place, list of places or number (a single GlobalPos, a set of block positions, a
-//     UUID): the brains that are built keep none;
+//   * a memory of what is no entity, place, list of places or number (a single GlobalPos, a set of block positions): the
+//     brains that are built keep none (a List of UUIDs is kept as the entities they are of: ai::HandleList);
 //   * a description of a DamageSource nothing alive is behind: vanilla's is Object.toString - an address.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <string>
 
 #include "server/mobs/behaviors.hpp"
 
+#include "base/java_number.hpp"
 #include "nbt/nbt.hpp"
 #include "server/save/tag_values.hpp"
 #include "worldgen/random.hpp"
@@ -96,6 +98,11 @@ struct BrainHost {
     bool pre(u32 r) {
         if (gone()) return false;
         if (row(r).pre == mobs::kPreMayMove) return !Behaviors::refuses_to_move(t);  // "Predicate.not(Camel::refuseToMove)"
+        switch (row(r).pre) {
+            case mobs::kPreOnGround: return t.self.on_ground;
+            case mobs::kPreInWater: return t.self.in_water;
+            default: break;
+        }
         const bool baby = Behaviors::is_baby(t.g, t.row);
         return row(r).pre == mobs::kPreBaby ? baby : !baby;
     }
@@ -170,6 +177,10 @@ void Game::brain_tick(MobTick& t) {
         hoglin_step(t);
     else if (t.type.classes & mobs::kClassSniffer)
         sniffer_step(t);
+    else if (t.type.classes & mobs::kClassGoat)
+        goat_step(t);
+    else if (t.type.classes & mobs::kClassFrog)
+        frog_step(t);
 }
 
 // Mob.getTargetFromBrain: "getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null)" - a handle, 0 for none.
@@ -187,7 +198,8 @@ bool Game::brain_panicking(const ai::Mind& mind) const {
 
 // getAmbientSound, of the classes that say by their brain: a zoglin that is after somebody is angry; an armadillo
 // that hides is not heard; a hoglin's is that of what it is at (HoglinAi.getSoundForCurrentActivity); a sniffer that digs or
-// searches is not heard either ("Set.of(State.DIGGING, State.SEARCHING).contains(getState()) ? null : SNIFFER_IDLE").
+// searches is not heard either ("Set.of(State.DIGGING, State.SEARCHING).contains(getState()) ? null : SNIFFER_IDLE"); and a
+// goat that screams, which it does or does not from birth.
 u32 Game::brain_ambient_sound(u32 row, const ai::Mind& mind, u32 sound) const {
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[mind.type]].classes;
     if (classes & mobs::kClassZoglin) return brain_target(mind) != 0 ? u32{gen::sound::kEntityZoglinAngry} : sound;
@@ -197,6 +209,7 @@ u32 Game::brain_ambient_sound(u32 row, const ai::Mind& mind, u32 sound) const {
         const u8 state = ents_.state(row);
         return state == entity::sniffer::kDigging || state == entity::sniffer::kSearching ? u32{mobs::kNoSound} : sound;
     }
+    if (classes & mobs::kClassGoat) return screams(row) ? u32{gen::sound::kEntityGoatScreamingAmbient} : sound;
     return sound;
 }
 
@@ -345,6 +358,10 @@ void Behaviors::sense(T& t, u32 kind) {
         case mobs::kSensorNearestAdult: return sense_adult(t);
         case mobs::kSensorArmadilloScareDetected: return sense_armadillo_scare(t);
         case mobs::kSensorHoglinSpecificSensor: return sense_hoglins(t);
+        case mobs::kSensorNearestItems: return sense_items(t);  // (mob_goat.cpp)
+        case mobs::kSensorFrogAttackables: return sense_frog_attackables(t);
+        case mobs::kSensorFrogTemptations: return sense_tempting(t);  // (#frog_food: what its Animal says is its food)
+        case mobs::kSensorIsInWater: return sense_in_water(t);
         default: return;
     }
 }
@@ -516,9 +533,7 @@ constexpr std::string_view kNamesSecond[] = {"Fox",   "Tail",  "Jaw",  "Whisper"
 static_assert(std::size(kNamesFirst) == 33 && std::size(kNamesSecond) == 30);
 
 std::string generated_name(Uuid id) {
-    const u64 hilo = id.hi ^ id.lo;  // UUID.hashCode
-    const i32 hash = static_cast<i32>(static_cast<u32>(hilo >> 32) ^ static_cast<u32>(hilo));
-    worldgen::LegacyRandom random(static_cast<i64>(hash >> 2));
+    worldgen::LegacyRandom random(static_cast<i64>(java_hash(id) >> 2));
     std::string name{kNamesFirst[static_cast<u32>(random.next_int(33))]};  // Util.getRandom(names, random)
     name += kNamesSecond[static_cast<u32>(random.next_int(30))];
     return name;
@@ -603,11 +618,24 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
                             ", z=" + std::to_string(m->v.pos.z) + "}";
                     break;
                 case mobs::kValueUnit: line += "INSTANCE"; break;  // (Unit is an enum: its toString)
-                case mobs::kValuePlaces: {  // each GlobalPos by its block
+                case mobs::kValuePlaces: {                         // each GlobalPos by its block
                     line += "[";
                     for (u32 i = 0; i < m->v.places.count; ++i) {
                         if (i) line += ", ";
                         line += short_of_block(m->v.places.items[i].pos);
+                    }
+                    line += "]";
+                    break;
+                }
+                case mobs::kValuePlace:  // Vec3.toString
+                    line += "(" + base::java_double(m->v.place[0]) + ", " + base::java_double(m->v.place[1]) + ", " +
+                            base::java_double(m->v.place[2]) + ")";
+                    break;
+                case mobs::kValueUuids: {  // (a UUID: the name of the entity it is of, "-" of one that is gone)
+                    line += "[";
+                    for (u32 i = 0; i < m->v.handles.count; ++i) {
+                        if (i) line += ", ";
+                        line += short_of_entity(m->v.handles.items[i]);
                     }
                     line += "]";
                     break;
@@ -636,6 +664,17 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
 
 // ---------------------------------------------------------------------------- what is kept of it
 
+namespace {
+
+// The longest key a memory has in a tag, "minecraft:" with it.
+consteval usize longest_memory_key() {
+    usize most = 0;
+    for (const char* name : mobs::kMemoryNames) most = std::max(most, std::string_view{name}.size());
+    return std::string_view{"minecraft:"}.size() + most;
+}
+
+}  // namespace
+
 // Brain.pack, as LivingEntity.addAdditionalSaveData stores it ("Brain": Brain.Packed.CODEC): of the memory
 // types that have a codec (MemoryModuleType.canSerialize) the ones with a value - "minecraft:<key>": {value,
 // and of one that runs out, ttl}. (A HashMap's order: here by id.)
@@ -650,9 +689,9 @@ void Game::write_brain_tag(u32 row, nbt::Writer& w) const {
             if (!(mobs::kMemorySaved >> memory & 1)) continue;
             const ai::Memory* m = ai::memory_of(*b, d, memory);
             if (!m) continue;
-            std::string key{"minecraft:"};
-            key += mobs::kMemoryNames[memory];
-            w.begin_compound(key);
+            char key[longest_memory_key() + 1];  // (on the stack: every mob of a chunk that is written is asked for these)
+            const int size = std::snprintf(key, sizeof key, "minecraft:%s", mobs::kMemoryNames[memory]);
+            w.begin_compound({key, static_cast<usize>(size)});
             switch (mobs::kMemoryValue[memory]) {
                 case mobs::kValueFlag: w.put_byte("value", m->v.flag ? 1 : 0); break;
                 case mobs::kValueNumber: w.put_int("value", m->v.number); break;
@@ -720,7 +759,7 @@ bool Game::read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out) {
         const nbt::Tag ttl = kept.type == nbt::kCompound ? kept.get("ttl") : nbt::Tag{};
         SavedMemory saved{static_cast<u8>(memory), 0, ttl.numeric() ? ttl.as_long() : ai::kNeverExpires, {}};
         switch (mobs::kMemoryValue[memory]) {
-            case mobs::kValueUnit:
+            case mobs::kValueUnit:  // (any map is one: MapCodec.unitCodec)
                 if (value.type != nbt::kCompound) continue;
                 break;
             case mobs::kValuePlaces:
@@ -730,6 +769,14 @@ bool Game::read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out) {
                     if (saved.places.size() == ai::kPlacesMost) break;
                     if (ai::Place place; place_of(e, place)) saved.places.push_back(place);
                 }
+                break;
+            case mobs::kValueFlag:  // Codec.BOOL
+                if (!value.numeric()) continue;
+                saved.value = value.as_bool();
+                break;
+            case mobs::kValueNumber:  // Codec.INT
+                if (!value.numeric()) continue;
+                saved.value = value.as_int();
                 break;
             default:
                 if (!value.numeric()) continue;

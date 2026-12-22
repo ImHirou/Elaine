@@ -231,6 +231,9 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
                 whole = whole && std::abs(pearl.pos[a]) <= (a == 1 ? kMaxVertical : kMaxHorizontal) &&
                         std::abs(pearl.velocity[a]) <= 10.0;
             if (!whole) return false;
+            // Entity.load: "setRot(getYRot(), getXRot())" - what whole turns leave. (Not of the player, which PrepareSpawnTask
+            // turns as its file has it: "player.snapTo(spawnPosition, spawnAngle.x, spawnAngle.y)".)
+            pearl.yaw = std::fmod(pearl.yaw, 360.0f);
             if (v == item::Verdict::kOk && !pearl.item.empty())
                 out.pearls.push_back(std::move(pearl));  // (one that is nothing: left out)
         }

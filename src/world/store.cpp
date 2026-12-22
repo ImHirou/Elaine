@@ -337,7 +337,7 @@ void ChunkStore::save(i32 cx, i32 cz, std::span<const u8> bytes) {
     if (UNLIKELY(!blob)) std::abort();
     blob->refs = 1;
     blob->len = static_cast<u32>(bytes.size());
-    std::memcpy(blob->data(), bytes.data(), bytes.size());
+    copy_bytes(blob->data(), bytes.data(), bytes.size());
     const u16 index = local_of(cx, cz);
     for (Item& it : r.pending) {
         if (it.index != index) continue;

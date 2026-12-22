@@ -19,8 +19,6 @@
 
 #include "server/game.hpp"
 
-#include PROTO_GEN_PHYSICS_HPP
-
 namespace server {
 
 using namespace proto;
@@ -291,7 +289,7 @@ phys::Kind Game::player_kind(u32 pi) const {
     const PoseSize size = pose_size(ents_.pose[pi]);
     const u32 slot = ents_.slot[pi];
     phys::Kind k = phys::living_kind(size.width, size.height, 0.6f, ents_.attrs.value(slot, attr::kGravity));
-    k.eye_height = size.eyes;
+    phys::resize(k, size.width, size.height, size.eyes);
     k.carefully = p.shift;  // Entity.isSteppingCarefully: isShiftKeyDown
     k.player = true;
     k.burning_time = ents_.attrs.value(slot, attr::kBurningTime);
@@ -303,7 +301,6 @@ phys::Kind Game::player_kind(u32 pi) const {
     k.swims = ((flags >> shared_flag::kSwimming) & 1) && !p.flying && !p.spectator();  // Player.isSwimming
     k.crouches = ents_.pose[pi] == pose::kCrouching;
     k.water_slow_down = k.sprints ? 0.9f : 0.8f;  // travelInWater: "isSprinting() ? 0.9f : getWaterSlowDown()"
-    k.jump_threshold = gen::physics::kEntity[entity_type::kPlayer].jump_threshold;
     // What else its travel asks of its attributes is what a Kind has by itself, until one of them is a player's own.
     static constexpr u64 kTravels = (1ull << attr::kStepHeight) | (1ull << attr::kFrictionModifier) |
                                     (1ull << attr::kAirDragModifier) | (1ull << attr::kBounciness) |

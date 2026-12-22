@@ -96,19 +96,17 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
 }
 
 // PositionMoveRotation.of(entity) and Entity.getDimensions(getPose()), for the game it arrives in: how it is turned
-// and moves ("entity.getKnownMovement()": a player's is what its client last said), and how large it is (a
-// player's pose says; what is smaller than its type - a baby - is taken for grown: the place has room to spare).
+// and moves ("entity.getKnownMovement()": a player's is what its client last said), and how large it is as it goes.
 void Game::describe_arrival(u32 row, Arrival& a) const {
     a.yaw = ents_.yaw[row], a.pitch = ents_.pitch[row];
     if (row < players_.size()) {
         const Player& p = players_[row];
         a.vx = p.known[0], a.vy = p.known[1], a.vz = p.known[2];
-        const PoseSize size = pose_size(ents_.pose[row]);
-        a.width = size.width, a.height = size.height;
     } else {
         a.vx = ents_.vx[row], a.vy = ents_.vy[row], a.vz = ents_.vz[row];
-        a.width = entity_type::kInfo[ents_.type[row]].width, a.height = entity_type::kInfo[ents_.type[row]].height;
     }
+    const PoseSize size = size_of(row);
+    a.width = size.width, a.height = size.height;
 }
 
 // Entity.teleportTo(level, x, y, z, relatives, yRot, xRot) as TeleportCommand.performTeleport calls it, of

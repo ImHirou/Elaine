@@ -14,6 +14,10 @@
 
 #include "server/mobs/goals.hpp"
 
+namespace ai {
+class JumpCandidates;  // ai/long_jump.hpp
+}
+
 namespace server {
 
 struct BehaviorOps {
@@ -54,6 +58,40 @@ struct MakeLoveState {  // AnimalMakeLove
 struct BallUpState {         // ArmadilloAi.ArmadilloBallUp
     i32 next_peek;           // nextPeekTimer
     bool danger_was_around;  // dangerWasAround
+};
+struct LongJumpState {  // LongJumpToRandomPos (a class of it begins with these: LongJumpToPreferredBlock)
+    double from[3];     // initialPosition
+    double jump[3];     // chosenJump, if has_jump
+    i64 prepare_start;  // prepareJumpStart: the game time it chose in
+    i32 tries;          // findJumpTries
+    bool has_jump;
+    bool more;  // jumpCandidates has some left (they are looked through in the tick it starts in: behaviors_jump.hpp)
+};
+struct RamState {         // RamTarget
+    double direction[2];  // ramDirection: its x and its z (it has no y)
+};
+struct PrepareRamState {   // PrepareRamNearestTarget
+    u64 target;            // ramCandidate, if has_candidate: its target...
+    i64 reached_at;        // reachedRamPositionTimestamp, if has_reached: the game time it stood in its place in
+    proto::BlockPos from;  // ...its startPosition...
+    proto::BlockPos at;    // ...and its targetPosition: the block the target was in when it was chosen
+    bool has_candidate, has_reached;
+};
+struct FindLandState {  // TryFindLand, TryFindLandNearLiquid
+    i64 next_ok;        // nextOkStartTime
+};
+struct CroakState {  // Croak
+    i32 ticks;       // croakCounter
+};
+struct ShootTongueState {                           // ShootTongue
+    enum Step : u8 { kMove, kCatch, kEat, kDone };  // ShootTongue.State
+    i32 eat_timer;                                  // eatAnimationTimer
+    i32 path_counter;                               // calculatePathCounter
+    u8 step;                                        // state (read of one that runs only: start sets it)
+};
+struct PreferredJumpState {  // LongJumpToPreferredBlock
+    LongJumpState jump;      // (its super's, first: Behaviors::long_jump_* are given this state)
+    bool wants;              // currentlyWantingPreferredOnes
 };
 
 // The behaviours and the sensors, by family (a friend of the game: what they read is the game's).
@@ -190,6 +228,58 @@ struct Behaviors {
     static void sniffing_start(T& t, const Row& row, void* state);
     static bool sniffing_can_still_use(T& t, const Row& row, void* state);
     static void sniffing_stop(T& t, const Row& row, void* state);
+    // ---- behaviors_jump.cpp: a jump of several blocks (and what a class of it shares: behaviors_jump.hpp)
+    static void set_pose(T& t, u8 pose);
+    static bool mid_jump_can_still_use(T& t, const Row& row, void* state);
+    static void mid_jump_start(T& t, const Row& row, void* state);
+    static void mid_jump_stop(T& t, const Row& row, void* state);
+    static bool long_jump_can_start(T& t, const Row& row, void* state);
+    static void long_jump_start(T& t, const Row& row, void* state);
+    static bool long_jump_can_still_use(T& t, const Row& row, void* state);
+    static void long_jump_tick(T& t, const Row& row, void* state);
+    static bool long_jump_take_off(T& t, LongJumpState& s);
+    static bool long_jump_lands(T& t, proto::BlockPos pos);
+    static bool long_jump_vector(T& t, const Row& row, proto::BlockPos pos, double out[3]);
+    template <class Next, class Lands>
+    static void long_jump_pick(T& t, const Row& row, LongJumpState& s, ai::JumpCandidates& left, Next&& next, Lands&& lands);
+    // ---- mob_goat.cpp: RamTarget and PrepareRamNearestTarget, and the sensor only a goat has so far
+    static void sense_items(T& t);
+    static bool ram_would_hit(T& t, u32 target);
+    static void ram_finish(T& t);
+    static void ram_hit(T& t, const Row& row, const RamState& s, u32 target);
+    static bool ram_at_horn_breaker(const T& t);
+    static bool ram_can_still_use(T& t, const Row& row, void* state);
+    static void ram_start(T& t, const Row& row, void* state);
+    static void ram_tick(T& t, const Row& row, void* state);
+    static bool ram_start_position(T& t, const Row& row, proto::BlockPos target, proto::BlockPos& out);
+    static void ram_choose(T& t, const Row& row, PrepareRamState& s, u32 target);
+    static void prepare_ram_start(T& t, const Row& row, void* state);
+    static bool prepare_ram_can_still_use(T& t, const Row& row, void* state);
+    static void prepare_ram_tick(T& t, const Row& row, void* state);
+    static void prepare_ram_stop(T& t, const Row& row, void* state);
+    // ---- behaviors_water.cpp: what lives where land meets water
+    static bool trigger_if(T& t, const Row& row, void* state);
+    static bool random_swim_trigger(T& t, const Row& row, void* state);
+    static bool find_land_trigger(T& t, const Row& row, void* state);
+    static bool find_land_near_liquid_trigger(T& t, const Row& row, void* state);
+    static bool lay_spawn_trigger(T& t, const Row& row, void* state);
+    static void sense_in_water(T& t);
+    // ---- mob_frog.cpp: a frog's own
+    static void sense_frog_attackables(T& t);
+    static bool croak_can_start(T& t, const Row& row, void* state);
+    static void croak_start(T& t, const Row& row, void* state);
+    static bool croak_can_still_use(T& t, const Row& row, void* state);
+    static void croak_tick(T& t, const Row& row, void* state);
+    static void croak_stop(T& t, const Row& row, void* state);
+    static bool tongue_can_start(T& t, const Row& row, void* state);
+    static void tongue_start(T& t, const Row& row, void* state);
+    static bool tongue_can_still_use(T& t, const Row& row, void* state);
+    static void tongue_eat(T& t, u32 target);
+    static void tongue_tick(T& t, const Row& row, void* state);
+    static void tongue_stop(T& t, const Row& row, void* state);
+    static void preferred_jump_start(T& t, const Row& row, void* state);
+    static void preferred_jump_tick(T& t, const Row& row, void* state);
+    static bool frog_lands(T& t, proto::BlockPos pos);
 };
 
 // NearestVisibleLivingEntities.findClosest(filter): the nearest of them the filter takes and that is seen. kNone: none.

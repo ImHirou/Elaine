@@ -824,8 +824,12 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
             }
         }
         const double half = static_cast<double>(k.width / 2.0f), height = static_cast<double>(k.height);
-        found = w.blocks.holds(floor_i(lo[0] - half) - 1, floor_i(lo[1]) - 2, floor_i(lo[2] - half) - 1,
-                               floor_i(hi[0] + half) + 1, floor_i(hi[1] + height) + 1, floor_i(hi[2] + half) + 1);
+        // (Unless it came from far away - a teleport's way counts, and a client may say that it stands at the other end of the
+        // world: what lies between is then not asked, chunk by chunk of a square; the legs below stop after sixteen blocks.)
+        found = ~0u;
+        if (LIKELY(hi[0] - lo[0] < 64.0 && hi[2] - lo[2] < 64.0))
+            found = w.blocks.holds(floor_i(lo[0] - half) - 1, floor_i(lo[1]) - 2, floor_i(lo[2] - half) - 1,
+                                   floor_i(hi[0] + half) + 1, floor_i(hi[1] + height) + 1, floor_i(hi[2] + half) + 1);
         if (!(found & (world::Dimension::kEntityBlocks | world::Dimension::kFluids))) return;
     }
     const bool was_on_fire = !b.fire_immune && b.fire_ticks > 0;  // Entity.isOnFire
@@ -1656,6 +1660,12 @@ void travel_alone(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, f
         y += (0.05 * static_cast<double>(b.levitation) - m.vel[1]) * 0.2;
     else
         y -= effective_gravity(k, b, m.vel[1]);
+    // "if (shouldDiscardFriction()) setDeltaMovement(movement.x, movementY, movement.z)": nothing slows it, on the ground
+    // neither (what is in the middle of a long jump).
+    if (UNLIKELY(b.discard_friction)) {
+        m.vel[1] = y;
+        return;
+    }
     const float drag_modifier = static_cast<float>(k.air_drag_modifier);
     const float air_drag = modified_friction(0.91f, drag_modifier);
     const float friction = block_friction * air_drag;

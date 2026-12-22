@@ -78,14 +78,17 @@ def build(preset: str, targets: list[str]) -> None:
 
 
 def unit(preset: str, pattern: str | None) -> list[Job]:
-    """The unit tests in shards (gtest's own: test i runs in shard i mod n), one a core: the longest
-    test takes 2.4 s of the 7.3 all of them take in one process."""
+    """The unit tests in shards (gtest's own: test i runs in shard i mod n), one a core, eight at the most: the
+    longest of them, the overworld's structures, is cut into eight slices for that - eight tests in a row, one a shard."""
     shards = max(1, min(8, os.cpu_count() or 1))
     tests = os.path.join("build", preset, "unit_tests")
     if plat.WINDOWS:  # (a program by a relative path is looked for from this process's directory there, not the child's)
         tests = plat.exe(os.path.join(ROOT, tests))
     cmd = [tests, "--gtest_brief=1"] + ([f"--gtest_filter={pattern}"] if pattern else [])
-    return [Job(cmd, dict(os.environ, GTEST_TOTAL_SHARDS=str(shards), GTEST_SHARD_INDEX=str(i))) for i in range(shards)]
+    # (UBSAN_OPTIONS: of a build with sanitizers, that undefined behaviour is a failure and not a line; the scenarios have it
+    # from tests/integration/run.py.)
+    env = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", **os.environ, "GTEST_TOTAL_SHARDS": str(shards)}
+    return [Job(cmd, {**env, "GTEST_SHARD_INDEX": str(i)}) for i in range(shards)]
 
 
 def unit_report(pattern: str | None, jobs: list[Job]) -> bool:

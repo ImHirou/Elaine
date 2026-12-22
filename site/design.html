@@ -46,11 +46,18 @@
             </div>
             <div class="link"><span>SPSC rings</span></div>
             <div class="card c3">
-                <h3>Tick thread</h3>
-                <p>Owns all game state. Twenty times a second it reads the rings, runs the world in vanilla's order and
-                    writes one buffer per player.</p>
+                <h3>A tick thread per dimension</h3>
+                <p>The overworld, the nether and the end tick side by side. Each thread owns all the state of its
+                    dimension: twenty times a second it reads the rings, runs its world in vanilla's order and writes one
+                    buffer per player.</p>
             </div>
-            <div class="link down"><span>SPSC rings</span></div>
+            <div class="link"><span>mail</span></div>
+            <div class="card c3">
+                <h3>hub</h3>
+                <p>Keeps what a server has one of: who is online, the players' files, the settings, the console. It has no
+                    tick: it sleeps until there is mail for it.</p>
+            </div>
+            <div class="link"><span>SPSC rings</span></div>
             <div class="card c1">
                 <h3>work-1 … work-N</h3>
                 <p>Do what would hold up a tick: reading and writing region files, compressing, generating. Each is
@@ -67,12 +74,13 @@
                     <li><b>Send</b> each buffer to its reactor: one send per player per tick.</li>
                 </ol>
             </div>
+            <div class="link down joins"><span>who joins</span></div>
         </div>
         <h2>The rules</h2>
         <div class="grid">
             <div class="card c1">
-                <h3>Three kinds of threads</h3>
-                <p>Reactor threads own the sockets, one io_uring each. One tick thread owns all game state. Workers read files, compress and generate. They share nothing mutable.</p>
+                <h3>Every thread owns its own</h3>
+                <p>Reactors own the sockets, a tick thread its dimension, the hub what there is one of; workers read files, compress and generate. Who changes dimension is sent on whole, from one tick thread to the other. None reads another's memory.</p>
             </div>
             <div class="card c2">
                 <h3>No locks</h3>

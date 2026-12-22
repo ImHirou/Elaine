@@ -179,6 +179,11 @@ inline constexpr u8 kTame = 2, kBred = 8, kEating = 16, kStanding = 32, kOpenMou
 constexpr bool is_camel(u32 type) {
     return type == proto::gen::entity_type::kCamel || type == proto::gen::entity_type::kCamelHusk;
 }
+// Cold::state of a goat, whose class shows three values of a bit each: DATA_IS_SCREAMING_GOAT, and DATA_HAS_LEFT_HORN
+// and DATA_HAS_RIGHT_HORN - of its horns the ones it has lost, for it is made with both.
+namespace goat {
+inline constexpr u8 kScreaming = 1, kNoLeftHorn = 2, kNoRightHorn = 4;
+}  // namespace goat
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
 inline constexpr i32 kFullAir = INT32_MIN;
 inline constexpr u64 kNotGrowing = ~0ull;            // Cold::grows_at of what does not age
@@ -215,7 +220,7 @@ struct Cold {
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
     // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100;
-    // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state)
+    // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state); a goat's: goat::kScreaming ...
     u8 state = 0;
     // A shulker's: Shulker.DATA_ATTACH_FACE_ID, a Direction (down, as it is made) - and its colour is `variant`,
     // a DyeColor and one (DATA_COLOR_ID; 0: none, which the wire has as 16).
@@ -224,6 +229,11 @@ struct Cold {
     i32 temper = 0;          // AbstractHorse.temper: kept, and read by nothing of a camel's
     i64 last_pose_tick = 0;  // Camel.LAST_POSE_CHANGE_TICK: when it stood up, or - below nought - lay down (set_last_pose_tick)
     u32 carried = 0;         // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
+    // Animal.inLove of a camel husk, which has no mind to keep it behind and is fed by nobody: the pass over the entities in
+    // which what a tag said of it is over.
+    u64 love_until = 0;
+    // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
+    i32 tongue_target = 0;
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     i32 drop_seed_at = 0;    // Sniffer.DATA_DROP_SEED_AT_TICK: the tick of its own its digging gives a seed at (0: as it is made)
@@ -364,10 +374,11 @@ class Store {
     }
     // Entity.getMaxAirSupply / getAirSupply / setAirSupply (DATA_AIR_SUPPLY_ID: told to the
     // entity's own client and nobody else - the tracker says why).
-    i32 max_air(u32 ei) const {
-        const u32 most = proto::gen::damage::kEntity[type[ei]].max_air;
+    static i32 max_air_of(u32 kind) {
+        const u32 most = proto::gen::damage::kEntity[kind].max_air;
         return most ? static_cast<i32>(most) : 300;  // (what does not live: Entity's)
     }
+    i32 max_air(u32 ei) const { return max_air_of(type[ei]); }
     i32 air(u32 ei) const {
         const Cold* c = cold(ei);
         return c && c->air != kFullAir ? c->air : max_air(ei);
@@ -488,6 +499,17 @@ class Store {
         if (carried(ei) == carried_state) return;
         make_cold(ei).carried = carried_state;
         dirty[ei] |= 1u << proto::gen::entity_data::enderman::kCarryState;
+    }
+    // What a frog's tongue is out for (Frog.getTongueTarget / setTongueTarget / eraseTongueTarget): a network id, 0 for
+    // nothing.
+    i32 tongue_target(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c ? c->tongue_target : 0;
+    }
+    void set_tongue_target(u32 ei, i32 id) {
+        if (tongue_target(ei) == id) return;
+        make_cold(ei).tongue_target = id;
+        dirty[ei] |= 1u << proto::gen::entity_data::frog::kTongueTarget;
     }
     // LivingEntity.getSleepingPos / setSleepingPos / clearSleepingPos: the bed it sleeps in, if it sleeps.
     bool sleeping(u32 ei) const {

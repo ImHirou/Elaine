@@ -31,6 +31,7 @@
 #include "nbt/nbt.hpp"
 #include "server/commands/command.hpp"
 #include "server/game.hpp"
+#include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -106,10 +107,6 @@ bool lit_campfire(BlockState s) {
 nbt::Tag bee_tag(const Hive::Bee& bee, nbt::Doc& doc) {
     if (doc.parse(bee.tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return {};
     return doc.root();
-}
-i32 tag_int(nbt::Tag t, std::string_view key, i32 or_else) {
-    const nbt::Tag v = t.get(key);
-    return v.numeric() ? v.as_int() : or_else;
 }
 
 // Bees.STREAM_CODEC, read: the occupants of a BEES value.
@@ -290,9 +287,9 @@ bool Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, Bee
     const nbt::Tag tag = bee_tag(bee, doc);
     if (tag.type != nbt::kCompound || !inhabits(bee.type)) return false;
     const bool is_bee = bee.type == entity_type::kBee;
-    const bool locked = tag.get("AgeLocked").numeric() && tag.get("AgeLocked").as_int() != 0;
-    i32 age = tag_int(tag, "Age", 0);
-    const i32 love = tag_int(tag, "InLove", 0);
+    const bool locked = bool_or(tag, "AgeLocked", false);
+    i32 age = int_or(tag, "Age", 0);
+    const i32 love = int_or(tag, "InLove", 0);
     // (Java's ints wrap, and a tag may hold any: wrapping().)
     if (is_bee && !locked)
         age = age < 0 ? std::min(0, wrapping(age, bee.ticks)) : age > 0 ? std::max(0, wrapping(age, -i64{bee.ticks})) : 0;
@@ -411,7 +408,7 @@ void Game::tick_hives() {
             if (bee.ticks > bee.least && comes_back(bee.type)) {
                 nbt::Doc doc;
                 const nbt::Tag tag = bee_tag(bee, doc);
-                const bool nectar = tag.get("HasNectar").numeric() && tag.get("HasNectar").as_int() != 0;
+                const bool nectar = bool_or(tag, "HasNectar", false);
                 const Hive::Bee leaving = bee;
                 const BlockState state = world_.block(pos.x, pos.y, pos.z);
                 if (release_bee(pos, state, leaving, nectar ? BeeRelease::kHoneyDelivered : BeeRelease::kBeeReleased,

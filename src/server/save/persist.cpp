@@ -35,8 +35,8 @@
 //   entities         u8 version (6; 5 has no kind 6, 4 no kind 5, 3 no attributes, 2 no tag behind a record either,
 //                      1 no kind 4), then until the end
 //                      u8 kind, VarInt entity type, uuid, 3 doubles position, 3 doubles velocity,
-//                      float yaw, pitch, head yaw, u8 flags (1 on the ground, 2 no gravity),
-//                      double fall distance
+//                      float yaw, pitch, head yaw (passed over: vanilla keeps none), u8 flags (1 on the ground,
+//                      2 no gravity), double fall distance
 //                      kind 1 item:    a stack, u16 age, u16 pickup delay (32767: never), i8 health
 //                      kind 2 tnt:     i16 fuse
 //                      kind 3 other:   nothing more
@@ -682,15 +682,22 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         } else if (type == entity_type::kTnt) {
             out.commit(put_be16(out.reserve(2), static_cast<u16>(ents_.fuse[row])));
         }
-        // What a tag said of it, as a tag (write_cold_tag): VarInt n + n bytes, n = 0 for nothing.
-        base::ByteBuf told;
+        // What a tag said of it, as a tag (write_cold_tag): VarInt n + n bytes, n = 0 for nothing. Whoever lives is asked
+        // for all of it, and has nothing to say when nothing was written: what a class keeps behind its mind is known to
+        // its own writer, and to no list here that a new one could be left out of. (Of the rest only what is cold and what
+        // burns: an item, an orb and an arrow have their records.)
+        base::ByteBuf& told = record_scratch_;
+        told.clear();
         const bool living = entity_type::kInfo[type].living;
-        if (ents_.cold(row) || ents_.effects.any(slot) || fire_of(row) != 0 || (living && max_health(row) != type_health(type)) ||
-            has_own_tag(row)) {
+        if (living || ents_.cold(row) || fire_of(row) != 0) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
+            const usize nothing = told.len;
             write_cold_tag(row, w);
-            w.end_compound();
+            if (told.len != nothing)
+                w.end_compound();
+            else
+                told.clear();
         }
         put_counted(out, {told.data, told.len});
         // Its attributes, of a record that can be of something alive: VarInt n + n bytes, n = 0
@@ -728,11 +735,16 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         const u32 type = r.varint();
         const Uuid uuid = r.uuid();
         double x = r.f64(), y = r.f64(), z = r.f64(), vx = r.f64(), vy = r.f64(), vz = r.f64();
-        float yaw = r.f32(), pitch = r.f32(), head = r.f32();
+        // Entity.load (apply_entity_tag, "Rotation"): its yaw is what whole turns leave of the one it was kept with - its head
+        // and its body are turned by all of that, below -, and an angle that is no number turns it nowhere.
+        float yaw = r.f32(), pitch = r.f32();
+        const float kept_yaw = std::isfinite(yaw) ? yaw : 0.0f;
+        yaw = std::fmod(kept_yaw, 360.0f), pitch = std::isfinite(pitch) ? phys::clamp_pitch(pitch) : 0.0f;
+        r.f32();  // (which way its head was turned: nothing asks, below)
         u8 flags = r.u8v();
         if (at) {
             x = at->x, y = at->y, z = at->z, vx = at->vx, vy = at->vy, vz = at->vz;
-            yaw = head = at->yaw, pitch = at->pitch;  // (teleportSetPosition: "setYHeadRot(yRot)")
+            yaw = at->yaw, pitch = at->pitch;
             if (!at->keep_ground) flags = static_cast<u8>((flags & ~kOnGround) | (at->on_ground ? kOnGround : 0));
         }
         // Shulker.setPos, which a load goes through too: the middle of a block's floor, wherever its record has it (one
@@ -862,7 +874,6 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, pitch, moved);
             slot = ents_.slot[row];
             ents_.vx[row] = vx, ents_.vy[row] = vy, ents_.vz[row] = vz;
-            ents_.head_yaw[row] = head;
             tracker_.created_with_velocity(row);
             const u8 mover = gp::kEntity[type].mover;
             if (record == kTnt && type == entity_type::kTnt) {
@@ -896,7 +907,11 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             ents_.set_no_gravity(ents_.by_slot(slot), true);
             if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) movers_[slot].body.no_gravity = true;
         }
-        if (!told.empty()) {  // what a tag once said of it: read as a command's tag is
+        if (told.empty()) {
+            // A record that says nothing is a tag with no keys - and what that reads as is not always what a new one is: an
+            // anger that is over, -1, where one that nothing was loaded into has 0.
+            loaded_without_tag(slot);
+        } else {  // what a tag once said of it: read as a command's tag is
             nbt::Doc doc;
             EntityTag tag;
             std::string why;
@@ -908,7 +923,17 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             }
         }
         const u32 row = ents_.by_slot(slot);
+        // Entity.load: "setYHeadRot(getYRot()); setYBodyRot(getYRot())" - of one whose body is at nought until then, so that a
+        // goat's head goes only so far from there. And of one from another dimension, which is loaded as it was before it is put
+        // where it goes: "setYRot(...); setYHeadRot(...)" (teleportSetPosition) - its body stays as it was turned.
+        ai::Mind* const mind = mind_of(slot);
+        if (mind) mind->body_yaw = 0.0f;
+        set_head_yaw(row, kept_yaw);
+        if (mind) mind->body_yaw = kept_yaw;
+        if (at) set_head_yaw(row, yaw);
+        tracker_.created_turned(row);
         if (flags & kOnGround) ents_.flags[row] |= entity::flag::kOnGround;
+        tracker_.created_on_ground(row);
         if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
             movers_[slot].body.fall_distance = fall;
             movers_[slot].body.on_ground = (flags & kOnGround) != 0;

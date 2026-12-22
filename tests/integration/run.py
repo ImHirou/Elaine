@@ -113,9 +113,12 @@ class Server:
         # chunks, with all that grows in them, which takes a build with sanitizers many seconds. That
         # is waited for by the line that says so, not by every scenario's first wait.
         begins = opts.get("level-type") == "minecraft:normal" and not os.path.exists(os.path.join(self.world, "world.json"))
+        # What a build with sanitizers does at undefined behaviour is say so and go on, unless it is told otherwise: a scenario
+        # would pass, and what was said would go with its log. (It means nothing to a build without them.)
+        env = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", **os.environ}
         # stdin is the server's console: a pipe, so that a test can type on it.
         self.proc = subprocess.Popen([exe] + [f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
-                                     stdin=subprocess.PIPE)
+                                     stdin=subprocess.PIPE, env=env)
         deadline = time.time() + (max(start_timeout, 15) if plat.WINDOWS else start_timeout)
         while True:
             if self.proc.poll() is not None:
@@ -3765,7 +3768,12 @@ def crops_grow_on_farmland(srv: Server):
     seen = put((7, -60, 6), "oak_fence_gate")
     seen.update(collect(a, ticks=10))
     assert seen.get((7, -61, 6), farmland + 7) == farmland + 7, seen
-    # A cow that comes down on farmland from three blocks up tramples it (a fall of 1.5 and more always does).
+    # A cow that comes down on farmland from three blocks up tramples it (a fall of 1.5 and more always does) - and a calf does
+    # not: it is too small (FarmlandBlock.fallOn: "getBbWidth() * getBbWidth() * getBbHeight() > 0.512f" - 0.14, a cow's 1.13).
+    becomes((7, -61, 4), farmland + 7, put((7, -61, 4), "farmland"))
+    seen = run_command(a, "summon cow 7.5 -57 4.5 {Age:-24000," + NO_SPEED + "}", ticks=24)["blocks"]
+    (calf,) = of_type(a, "kCow").values()
+    assert abs(calf.pos[1] - -60.0625) < 1e-3 and seen.get((7, -61, 4), farmland + 7) == farmland + 7, (calf.pos, seen)
     becomes((6, -61, 4), farmland + 7, put((6, -61, 4), "farmland"))
     becomes((6, -61, 4), soil, run_command(a, "summon cow 6.5 -57 4.5 {" + NO_SPEED + "}")["blocks"])
 
@@ -5786,6 +5794,20 @@ def attributes_come_with_a_tag(srv: Server):
     assert health('attributes:[{id:"minecraft:max_health",base:4d}],Health:9f') == "4.0f"
     assert health('attributes:[{id:"minecraft:max_health",base:-60d}],Health:9f') == "1.0f"      # no attribute is less than its least
 
+    # The hits it has in store: as many as the tag says, though the most is none (internalSetAbsorptionAmount) - whatever other
+    # attribute changes (onAttributeUpdated asks which it was), until a blow is taken off them (setAbsorptionAmount: held to
+    # the most). Where the most itself changes they are cut to it.
+    for tag in ("kept", "cut"):
+        summon(f'{{Tags:["{tag}"],NoAI:1b,AbsorptionAmount:8f}}', f"{8.5 if tag == 'kept' else 12.5} -60 12.5")
+    said("attribute @e[tag=kept,limit=1] minecraft:max_health base set 20")
+    said("attribute @e[tag=cut,limit=1] minecraft:max_absorption base set 3")
+    step_game(a, 2)
+    store = lambda tag: data(f"@e[tag={tag},limit=1]", "AbsorptionAmount")      # noqa: E731
+    assert (store("kept"), store("cut")) == ("8.0f", "3.0f"), (store("kept"), store("cut"))
+    said("damage @e[tag=kept,limit=1] 1")
+    assert (store("kept"), data("@e[tag=kept,limit=1]", "Health")) == ("0.0f", "10.0f"), store("kept")
+    run_command(a, "kill @e[type=pig]")
+
     # An entity of another size is not moved as one here: refused, as a baby is. A size of one is none.
     for scale in ('[{id:"minecraft:scale",base:2d}]', '[{id:"minecraft:scale",base:0.5d}]',
                   '[{id:"minecraft:scale",base:1d,modifiers:[{id:"probe:big",amount:1d,operation:"add_value"}]}]'):
@@ -6007,6 +6029,30 @@ def effects_are_given_and_taken(srv: Server):
     assert said("effect give @e[type=pig] instant_damage").get("translate") == "commands.effect.give.success.single"
     settle(a, b, ticks=10)
     assert a.entities[pig].data[D_HEALTH][1] == 4.0, a.entities[pig].data
+
+
+@test()
+def what_nothing_moves_has_its_effects_a_tick_at_a_time(srv: Server):
+    """LivingEntity.tickEffects, of a bat, which nothing here moves: of three effects - one of its tag's, two of a command's -
+    each has lost ten ticks when ten have gone by, and so has one that is given it when it has none any more."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    THREE = ("speed", "jump_boost", "slow_falling")
+    run_command(a, f'summon bat {x + 3} {y} {z} {{Tags:["bat"],active_effects:[{{id:"minecraft:{THREE[0]}",duration:400}}]}}')
+    for effect in THREE[1:]:
+        assert said_one(a, f"effect give @e[tag=bat] {effect} 20")["translate"] == "commands.effect.give.success.single"
+
+    def left(*effects: str) -> list:
+        return [_entity_tag(a, "@e[tag=bat,limit=1]", f'active_effects[{{id:"minecraft:{effect}"}}].duration') for effect in effects]
+
+    assert left(*THREE) == ["400"] * 3, left(*THREE)
+    step_game(a, 10)
+    assert left(*THREE) == ["390"] * 3, left(*THREE)
+    # (Taken off and given another before the next tick: it is waited for already.)
+    run_command(a, "effect clear @e[tag=bat]")
+    run_command(a, "effect give @e[tag=bat] speed 20")
+    step_game(a, 10)
+    assert left("speed") == ["390"], left("speed")
 
 
 @test()
@@ -6706,6 +6752,15 @@ def potent_sulfur_geyser():
         run_command(a, "setblock 16 -60 16 magma_block")
         run_command(a, "setblock 16 -59 16 air")
         run_command(a, "setblock 16 -59 16 potent_sulfur[potent_sulfur_state=dormant]{countdown:7}")
+        # The gas is in the block of air over the water: who is as high as that breathes it, if there is water a block under its eyes
+        # (PotentSulfurBlockEntity: getEntitiesOfClass, canBeReachedByNoxiousGas(getEyePosition)). A cow that stands in the
+        # water does and a calf does not - its back is at 0.7, its eyes at 0.69 -, and a calf three quarters of a block higher
+        # does, where a cow's eyes would be a block over that air.
+        low, cow, high = (_mob(a, "kCow", f"summon cow 16.5 {at} 16.5 {{NoAI:1b,Age:{age}}}")
+                          for at, age in ((-58, -24000), (-58, 0), (-57.25, -24000)))
+        step_game(a, 10)
+        breathes = [mc.DATA["kEffectParticles"] in e.data for e in (low, cow, high)]
+        assert breathes == [False, True, True], (low.data, cow.data, high.data)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         srv = Server(EXE, world=world)
@@ -7148,13 +7203,25 @@ def a_spawner_spawns(srv: Server):
     collect(a, ticks=4)
     assert len(of_type(a, "kZombie")) == 1
     assert 390 <= int(block_data(srv, (10, -61, 17), "Delay")[:-1]) <= 400
-    # A pig on grass; and one on stone, which makes none.
-    put((12, -61, 12), tag('{id:"minecraft:pig",Pos:[13.5d,-60.0d,12.5d]}'))
+    # A pig on grass; and one on stone, which makes none. (It looks a way that is drawn, and level, over its tag's Rotation -
+    # "snapTo(getX(), getY(), getZ(), random.nextFloat() * 360.0f, 0)" -, but for its head, which the tag turned.)
+    put((12, -61, 12), tag('{id:"minecraft:pig",Pos:[13.5d,-60.0d,12.5d],Rotation:[90f,45f]}'))
     put((13, -61, 9), "stone")
     put((12, -61, 9), tag('{id:"minecraft:pig",Pos:[13.5d,-60.0d,9.5d]}'))
     collect(a, ticks=5)
     pigs = of_type(a, "kPig")
     assert [tuple(p.spawned[0]) for p in pigs.values()] == [(13.5, -60.0, 12.5)], [p.spawned for p in pigs.values()]
+    assert [p.faced[1:] for p in pigs.values()] == [(0, 64)], [p.faced for p in pigs.values()]
+    # A calf comes where a hen hangs a block over the grass, and a cow does not: the hen is in the cow's way alone
+    # (Mob.checkSpawnObstruction, once the tag is read: isUnobstructed by its getBoundingBox - 1.4 and 0.7 high).
+    run_command(a, "summon chicken 16.5 -59 9.5 {NoAI:1b}")
+    put((15, -61, 6), tag('{id:"minecraft:cow",Pos:[16.5d,-60.0d,9.5d]}'))
+    collect(a, ticks=6)
+    assert not of_type(a, "kCow") and block_data(srv, (15, -61, 6), "Delay") == "0s"
+    put((17, -61, 6), tag('{id:"minecraft:cow",Age:-24000,Pos:[16.5d,-60.0d,9.5d]}'))
+    collect(a, ticks=5)
+    (calf,) = of_type(a, "kCow").values()
+    assert tuple(calf.spawned[0]) == (16.5, -60.0, 9.5), calf.spawned
     # An egg on a spawner: its mob is the egg's.
     put((9, -61, 12), "spawner{RequiredPlayerRange:1s}")
     run_command(a, "gamerule minecraft:spawner_blocks_work false")
@@ -12298,6 +12365,132 @@ def a_hit_hurts(srv: Server):
 
 
 @test(gamemode="survival")
+def a_hit_on_a_player_is_what_the_difficulty_makes_of_it(srv: Server):
+    """Player.hurtServer, of a hit that scales with the difficulty (DamageSource.scalesWithDifficulty: an explosion's
+    always, any other's when what lives and is no player is behind it - the cause, not what hit): on easy half of it
+    and one more, never more than it was; on hard half as much again; in a peaceful world no hit at all - whoever
+    dealt it is told so, and nobody sees or hears of one, nothing is thrown, it costs no hunger, and the next counts in
+    full. The difficulty comes first: armor and the ten ticks after a hit go by what it made of it. What a player, a
+    stack or nobody is behind is the same on every difficulty, and so is all that a pig takes. (A vanilla server's
+    answers are compared by tools/vanilla/command_probe.py, section damage.)"""
+    a, b, ida, idb = hurt_start(srv)
+    x, y, z = SPAWN
+    T = mc.DAMAGE_TYPE
+    refused = failure(tr("commands.damage.invulnerable"))
+    did = lambda amount: tr("commands.damage.success", amount, player_name("Bob"))
+    pig = _mob(a, "kPig", f'summon pig {x} {y} {z + 6} {{{NO_SPEED},Tags:["pig"]}}')
+    run_command(a, f'summon armor_stand {x} {y} {z + 8} {{Tags:["stand"]}}')
+    run_command(a, f'summon item {x} {y} {z - 6} {{Tags:["stack"],PickupDelay:32767,Item:{{id:"minecraft:stone",count:1}}}}')
+    PIG, STAND, STACK = (f"@e[tag={tag},limit=1]" for tag in ("pig", "stand", "stack"))
+    BLAST = f"minecraft:explosion at {x} {y} {z + 3}"
+
+    def whole() -> None:
+        """Bob has all his health - and the ten ticks after a hit in which the next takes only what it is harder by have
+        gone by: with those of `takes` there are fourteen between two hits, at the least."""
+        run_command(a, "effect give Bob minecraft:instant_health 1 20 true")
+        settle(a, b, ticks=6)
+        assert b.health == 20.0, b.health
+
+    def takes(hit: str) -> float:
+        """What `/damage Bob <hit>` takes of a whole Bob."""
+        whole()
+        answer = said_one(a, f"damage Bob {hit}")
+        assert answer.get("translate") == "commands.damage.success", (hit, answer)
+        settle(a, b)
+        return 20.0 - b.health
+
+    # ---- six points on each: "6 / 2 + 1", six, "6 * 3 / 2" - and one, of which half and one more would be more than it is
+    for difficulty, six, one in (("easy", 4.0, 1.0), ("normal", 6.0, 1.0), ("hard", 9.0, 1.5)):
+        assert said_one(a, f"difficulty {difficulty}") == tr("commands.difficulty.success", tr(f"options.difficulty.{difficulty}"))
+        took = [takes(hit) for hit in (f"6 minecraft:mob_attack by {PIG}", f"1 minecraft:mob_attack by {PIG}", f"6 {BLAST}",
+                                       "6 minecraft:mob_attack by Alice", "6 minecraft:fall")]
+        assert took == [six, one, six, 6.0, 6.0], (difficulty, took)
+    # ---- (on hard) who is behind it decides, not what hit: a stack that a pig is behind, a pig that Alice is behind. An
+    # armor stand lives (it is a LivingEntity), a stack does not; and a blast's scales whoever set it off.
+    took = [takes(f"6 {hit}") for hit in (f"minecraft:arrow by {STACK} from {PIG}", f"minecraft:arrow by {PIG} from Alice",
+                                          f"minecraft:mob_attack by {STAND}", f"minecraft:mob_attack by {STACK}",
+                                          "minecraft:player_explosion by Alice")]
+    assert took == [9.0, 6.0, 9.0, 6.0, 9.0], took
+    # ...and a pig takes what the hit is: six of its ten
+    assert said_one(a, f"damage {PIG} 6 minecraft:mob_attack by {STAND}").get("translate") == "commands.damage.success"
+    settle(a, b)
+    assert pig.data[D_HEALTH][1] == 4.0, pig.data
+    # ---- before armor: eight points of it keep (8 - 9 / 2) / 25 of nine off (CombatRules.getDamageAfterAbsorb), and 7.74
+    # come through. (Of six it would let 4.8 through, and half as much again as that is 7.2.)
+    run_command(a, "attribute Bob minecraft:armor base set 8")
+    took = takes(f"6 minecraft:mob_attack by {PIG}")
+    assert abs(took - 7.74) < 1e-4, took
+    run_command(a, "attribute Bob minecraft:armor base set 0")
+    # ---- before the ticks after a hit: within them eight points are nothing beside those nine, and ten are one more
+    whole()
+    a.send_together(*(("chat_command", mc.mc_str(f"damage Bob {hit}"))
+                      for hit in (f"6 minecraft:mob_attack by {PIG}", "8 minecraft:fall", "10 minecraft:fall")))
+    settle(a, b)
+    assert a.said(len(a.chat) - 3) == [did(6.0), refused, did(10.0)], a.chat[-3:]
+    a.mark_chat_read()
+    assert b.health == 10.0, b.health
+
+    # ---- a peaceful world: whoever deals it hears that it hurt nobody, and that is all there is of it
+    assert said_one(a, "difficulty peaceful") == tr("commands.difficulty.success", tr("options.difficulty.peaceful"))
+    whole()
+    tired = lambda: said_one(a, "data get entity Bob foodExhaustionLevel")["with"][1]["extra"][0]["text"]
+    before, seen, own, heard = tired(), len(a.damage_events), len(b.damage_events), len(a.sounds)
+    b.hurt_from = b.own_velocity = None
+    for hit in (f"minecraft:mob_attack by {PIG}", BLAST, "minecraft:player_explosion by Alice"):
+        assert said_one(a, f"damage Bob 6 {hit}") == refused, hit
+    settle(a, b)
+    assert b.health == 20.0 and tired() == before, (b.health, before)
+    assert not a.damage_events[seen:] and not b.damage_events[own:], (a.damage_events[seen:], b.damage_events[own:])
+    assert b.hurt_from is None and b.own_velocity is None, (b.hurt_from, b.own_velocity)
+    assert mc.SOUND["kEntityPlayerHurt"] not in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
+    # ...so that what a player does in the same tick is a hit in full, with all that comes of one
+    a.send_together(*(("chat_command", mc.mc_str(f"damage Bob 6 minecraft:mob_attack by {by}")) for by in (PIG, "Alice")))
+    settle(a, b)
+    assert a.said(len(a.chat) - 2) == [refused, did(6.0)], a.chat[-2:]
+    a.mark_chat_read()
+    assert b.health == 14.0 and b.damage_events[own:] == [(idb, T["minecraft:mob_attack"], ida, ida, None)], b.damage_events[own:]
+    assert b.hurt_from is not None and b.own_velocity is not None and tired() != before
+    # ...and a pig is hurt in peace as anywhere
+    assert said_one(a, f"damage {PIG} 1 minecraft:mob_attack by {STAND}").get("translate") == "commands.damage.success"
+    settle(a, b)
+    assert pig.data[D_HEALTH][1] == 3.0, pig.data
+
+
+@test(gamemode="survival")
+def a_blast_throws_a_player_in_peace_and_does_not_hurt_it(srv: Server):
+    """A TNT near a player on each difficulty (ServerExplosion.hurtEntities): what it takes of the player's health is what
+    the difficulty makes of it - in a peaceful world nothing, and no hit is told, seen or heard. The push its client
+    is told with the blast is the same on all four: it is worked out beside the hit, and asks nobody whether that hurt."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_update", "section_blocks_update", "light_update"}
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    run_command(a, "fill 0 -61 0 26 -61 17 obsidian")       # (a floor no blast breaks: each finds the place as it was)
+    # A blast of power four takes (p * p + p) / 2 * 7 * 8 + 1 of whoever it sees all of, with p = 1 - d / 8 of the d
+    # blocks from its middle to the feet (ExplosionDamageCalculator.getEntityDamageAmount). Six blocks along the floor,
+    # and up a sixteenth of a TNT's height, that is 9.748.
+    p = 1.0 - math.hypot(6.0, f32(0.98) * 0.0625) / 8.0
+    full = f32((p * p + p) / 2.0 * 7.0 * 8.0 + 1.0)
+    pushes = []
+    for by_id, difficulty, takes in ((2, "normal", full), (1, "easy", f32(full / 2.0 + 1.0)), (3, "hard", f32(full * 3.0) / 2.0),
+                                     (0, "peaceful", 0.0)):
+        run_command(a, f"difficulty {difficulty}")
+        run_command(a, "effect give Bob minecraft:instant_health 1 20 true")
+        settle(a, b, ticks=6)       # (...and the ten ticks after the last hit are over)
+        assert b.health == 20.0 and b.difficulty[0] == by_id, (b.health, b.difficulty)
+        blasts, hits, heard = len(b.explosions), len(b.damage_events), len(a.sounds)
+        b.own_velocity = None
+        run_command(a, f"summon tnt {bx + 6} {by} {bz} {{fuse:1}}")
+        settle(a, b)
+        (blast,) = b.explosions[blasts:]
+        pushes.append(blast["knockback"])
+        assert abs(20.0 - b.health - takes) < 1e-4, (difficulty, 20.0 - b.health, takes)
+        told = ([e[1] for e in b.damage_events[hits:]], b.own_velocity is not None,
+                mc.SOUND["kEntityPlayerHurt"] in [s[0] for s in a.sounds[heard:]])
+        assert told == (([mc.DAMAGE_TYPE["minecraft:explosion"]], True, True) if takes else ([], False, False)), (difficulty, told)
+    assert pushes[0] and pushes[0][0] < -0.2 and pushes == [pushes[0]] * 4, pushes
+
+
+@test(gamemode="survival")
 def a_player_dies_and_comes_back(srv: Server):
     """A player dies (ServerPlayer.die): its client is shown the death screen with what it died
     of, everybody reads that, what it carried lies where it fell, it is seen to fall over and -
@@ -12793,9 +12986,9 @@ def effects_of_the_dead_and_the_hurt(srv: Server):
     make_op(srv, a, "Alice")
     COBWEB = mc.BLOCK["kCobweb"]
 
-    def dies(effect: str, at: str) -> dict:
+    def dies(effect: str, at: str, more: str = "") -> dict:
         """A pig with that effect, killed: what its death brought, once it is over."""
-        assert said_one(a, f'summon pig {at} {{NoAI:1b,Tags:["doomed"]}}').get("translate") == "commands.summon.success"
+        assert said_one(a, f'summon pig {at} {{NoAI:1b,Tags:["doomed"]{more}}}').get("translate") == "commands.summon.success"
         assert said_one(a, f"effect give @e[tag=doomed] minecraft:{effect} 60").get("translate") == "commands.effect.give.success.single"
         mark = len(a.level_events), len(a.explosions)
         got = run_command(a, "kill @e[tag=doomed]", ticks=30)
@@ -12818,6 +13011,9 @@ def effects_of_the_dead_and_the_hurt(srv: Server):
     middle = -60.0 + struct.unpack(">f", struct.pack(">f", 0.45))[0]      # "(double) (mob.getBbHeight() / 2.0f)"
     assert burst["center"] == (13.5, middle, 9.5) and burst["block_particles"] == [], burst
     assert not left["blocks"]
+    # ...and a piglet's is half as high as it is: 0.45.
+    (burst,) = dies("wind_charged", "13.5 -60 9.5", ",Age:-24000")["explosions"]
+    assert burst["center"] == (13.5, -60.0 + f32(0.45) / 2, 9.5), burst
     # Oozing: nothing comes of it.
     left = dies("oozing", "9.5 -60 13.5")
     settle(a, ticks=4)
@@ -14043,6 +14239,69 @@ def entity_tags():
 
 
 @test()
+def numbers_in_a_tag(srv: Server):
+    """What a number in a tag is read as, where it is of another kind, or larger, than its field. A getter takes it from the tag
+    (NumericTag: a fraction is Mth.floor's, a short and a byte are the low bits of that, and a boolean is a byte that is not
+    nought); a codec from java.lang.Number (toward zero), and its boolean is any number but nought (NbtOps.getBooleanValue).
+    (Compared with a vanilla server by tools/vanilla/command_probe.py, section entities.)"""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+
+    def told(tag: str, *paths: str) -> list:
+        return [_entity_tag(a, f"@e[tag={tag},limit=1]", path) for path in paths]
+
+    # ---- getBooleanOr: of -0.5 the byte is that of -1, of a half that of 0 - and that of 256 is 0 as well; that of the least int, too.
+    HORNS = ("HasLeftHorn", "HasRightHorn", "IsScreamingGoat")
+    for tag, given, want in (("half", ("-0.5d", "0.5d", "256"), ["1b", "0b", "0b"]),
+                             ("far", ("-1e300d", "1e300d", "4294967297L"), ["0b", "1b", "1b"])):
+        run_command(a, "summon goat %r %r %r {NoAI:1b,Tags:[%s],%s}" % (
+            x + 4, y, z, tag, ",".join(f"{key}:{value}" for key, value in zip(HORNS, given))))
+        assert told(tag, *HORNS) == want, (tag, told(tag, *HORNS))
+    # ---- getIntOr, getLongOr go down; getShortOr takes the low sixteen bits.
+    run_command(a, f"summon cow {x + 4} {y} {z + 3} {{NoAI:1b,Tags:[cow],ForcedAge:-2.5d,AgeLocked:-0.5f}}")
+    assert told("cow", "ForcedAge", "AgeLocked") == ["-3", "1b"], told("cow", "ForcedAge", "AgeLocked")
+    run_command(a, f"summon tnt {x + 4} {y} {z + 6} {{Tags:[tnt],fuse:40000}}")
+    assert told("tnt", "fuse") == ["-25536s"], told("tnt", "fuse")
+    # ---- codecs: a colour by the byte of its number (Codec.BYTE); a boolean of 256 and of a half is true, an int of -2.9 is -2.
+    run_command(a, f"summon sheep {x - 4} {y} {z} {{NoAI:1b,Tags:[sheep],Color:257}}")
+    assert told("sheep", "Color") == ["1b"], told("sheep", "Color")
+    run_command(a, f"summon pig {x - 4} {y} {z + 3} {{NoAI:1b,Tags:[pig],active_effects:[{{id:speed,duration:-1,ambient:256}}]}}")
+    assert told("pig", "active_effects[0].ambient") == ["1b"], told("pig", "active_effects")
+    run_command(a, f'summon armadillo {x - 4} {y} {z + 6} {{NoAI:1b,Tags:[dillo],Brain:{{memories:{{'
+                   '"minecraft:danger_detected_recently":{value:0.5d},"minecraft:gaze_cooldown_ticks":{value:-2.9d}}}}')
+    kept = [f'Brain.memories."minecraft:{key}".value' for key in ("danger_detected_recently", "gaze_cooldown_ticks")]
+    assert told("dillo", *kept) == ["1b", "-2"], told("dillo", *kept)
+    # ---- a block's own tag, by the same getters.
+    for given, want in (("-0.5d", "1b"), ("256", "0b")):
+        run_command(a, f"setblock 8 -60 14 oak_sign{{is_waxed:{given}}}")
+        said = run_command(a, "data get block 8 -60 14 is_waxed")["said"]
+        assert shown(said[0]["with"][-1]) == want, (given, said)
+        run_command(a, "setblock 8 -60 14 air")
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # ---- A creeper's fuse is a short and its radius a byte (getByteOr): of 40000 and 200 that is -25536 and -56. Its fuse has
+    # burnt down before it is lit, so it goes off in its first tick - and no ray of a blast that is smaller than nought sets out,
+    # nor is anybody near it hurt ("if (this.radius < 1.0E-5f) return").
+    change_mode(a, "gamemode survival")
+    run_command(a, f"summon creeper {x + 1} {y} {z} {{NoAI:1b,Tags:[boom],Fuse:40000,ExplosionRadius:200}}")
+    assert told("boom", "Fuse", "ExplosionRadius") == ["-25536s", "-56b"], told("boom", "Fuse", "ExplosionRadius")
+    booms, hits = len(a.explosions), len(a.damage_events)
+    assert step_game(a, 1) == {}
+    (blast,) = a.explosions[booms:]
+    assert (blast["radius"], blast["blocks"], blast["knockback"]) == (-56.0, 0, None), blast
+    assert a.health == 20.0 and len(a.damage_events) == hits, (a.health, a.damage_events[hits:])
+    assert not of_type(a, "kCreeper")
+    # ...nor by one of no radius, whoever stands at its very middle: a way of nought by a reach of nought is no number to ask by.
+    run_command(a, f"summon creeper {x} {y} {z} {{NoAI:1b,Fuse:0,ExplosionRadius:0}}")
+    booms = len(a.explosions)
+    assert step_game(a, 1) == {}
+    (blast,) = a.explosions[booms:]
+    assert (blast["radius"], blast["blocks"], blast["knockback"]) == (0.0, 0, None), blast
+    assert a.health == 20.0 and len(a.damage_events) == hits, (a.health, a.damage_events[hits:])
+
+
+@test()
 def spawn_eggs(srv: Server):
     """A spawn egg on a block makes what its entity_data names, where vanilla puts it: on top of the
     block that was clicked, beside it, into a plant - coming down on a slab, on a fence - looking a
@@ -14152,21 +14411,26 @@ def spawn_eggs(srv: Server):
         'data:{b:2}}]')
     pig = one(use(a, (8, -61, 11), 1))
     assert pig.yaw == 90.0 and pig.head == 64, (pig.yaw, pig.head)
-    assert pig.data[NAME] == (OPTIONAL_TEXT, "Bob") and pig.data[MOB["kMobFlags"]] == (BYTE, 1), pig.data   # NoAI
+    # (NoAI, and of one in twenty its left hand.)
+    assert pig.data[NAME] == (OPTIONAL_TEXT, "Bob") and pig.data[MOB["kMobFlags"]] in ((BYTE, 1), (BYTE, 3)), pig.data
     assert data("@e[type=pig,limit=1]", "data") == "{a: 1, b: 2}"
     run_command(a, "kill @e[type=pig]")
     # ...where it puts it: Pos.
     egg('pig_spawn_egg[entity_data={id:"minecraft:pig",Pos:[12.5d,-60d,6.5d]}]')
     assert one(use(a, (8, -61, 11), 1)).spawned[0] == (12.5, -60.0, 6.5)
     run_command(a, "kill @e[type=pig]")
+    # ...of which the first three numbers count, and fewer are none ("read("Pos", Vec3.CODEC).orElse(Vec3.ZERO)": what a codec
+    # got of a list it complains of is taken).
+    for told, where in (('["x",12.5d,-60d,6.5d,1d]', (12.5, -60.0, 6.5)), ("[1d,2d]", (0.0, 0.0, 0.0))):
+        egg(f'pig_spawn_egg[entity_data={{id:"minecraft:pig",Pos:{told}}}]')
+        assert one(use(a, (8, -61, 11), 1)).spawned[0] == where, told
+        run_command(a, "kill @e[type=pig]")
     # ...another type.
     egg('pig_spawn_egg[entity_data={id:"minecraft:cow"}]')
     assert one(use(a, (8, -61, 11), 1)).type == mc.ENTITY_TYPE["kCow"]
     run_command(a, "kill @e[type=cow]")
-    # ...none at all, a baby of a kind whose young there are none of (another body to the physics), no place:
-    # nothing, and no swing.
-    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:horse",Age:-100}]',
-                 'pig_spawn_egg[entity_data={id:"minecraft:pig",Pos:[1d,2d]}]'):
+    # ...none at all, a baby of a kind whose young there are none of (another body to the physics): nothing, and no swing.
+    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:horse",Age:-100}]'):
         egg(line)
         mark = len(b.entity_log)
         assert use(a, (8, -61, 11), 1) == {}, line
@@ -15630,6 +15894,11 @@ def a_command_answers_once_for_two_dimensions(srv: Server):
     assert said == [tr("commands.rotate.success", alice)], said
     looks = [(r.varint(), (r.f64(), r.f64(), r.f64()), r.bool()) for c, name, r in got if c is a and name == "player_look_at"]
     assert len(looks) == 1 and looks[0][1][0] == 8.5 and abs(looks[0][1][1] - 71.62) < 1e-4 and not looks[0][2], looks
+    # ...a calf's as low as they are (0.69).
+    reaches(a, 'execute in minecraft:the_nether run summon cow 8.5 70 11.5 {NoAI:1b,Age:-24000,Tags:["calf"]}', (b,))
+    said, got = reaching(a, "rotate Alice facing entity @e[tag=calf,limit=1] eyes", (b,))
+    looks = [(r.varint(), (r.f64(), r.f64(), r.f64()), r.bool()) for c, name, r in got if c is a and name == "player_look_at"]
+    assert len(looks) == 1 and looks[0][1][2] == 11.5 and abs(looks[0][1][1] - 70.69) < 1e-4, looks
 
     # ---- what cannot be done across yet, refused before anything is done.
     for line in ("damage Alice 1 generic by Bob", "damage Bob 1 generic by Alice"):
@@ -16356,7 +16625,8 @@ def what_is_no_player_crosses():
     keeps of it - a new entity there, made of the old one's saved tag: its UUID, what an item is of,
     what a tag had said of it - and is gone where it was. `execute in ... run tp` sends it; who saw
     it is told that it is gone, who is there sees it appear, a loop or two later. And one that is
-    sent where nobody is waits for its chunk, is that chunk's, and is kept with it."""
+    sent where nobody is waits for its chunk, is that chunk's, and is kept with it. A goat's head comes only as far round as
+    a goat turns it, from the way it was turned where it left."""
     world = tempfile.mkdtemp(prefix="world-cross-")
     srv = None
     try:
@@ -16407,6 +16677,13 @@ def what_is_no_player_crosses():
         e = a.entities[sid]
         assert e.uuid == h and e.spawned[0] == (8.5, -60.0, 12.5) and e.yaw == 90.0, (e.spawned, e.yaw)
         assert not of_type(b, "kArmorStand") and len(of_type(b, "kItem")) == 1
+        # A goat that looked west is made there as it was, and then turned to the east (teleportSetPosition: "setYHeadRot(yRot)"):
+        # its body stays, and its head goes fifteen degrees from that (Goat.setYHeadRot) - to where Bob is shown it.
+        run_command(a, "summon goat 10.5 -60 12.5 {NoAI:1b,Rotation:[90f,0f]}")
+        reaches(a, "execute in minecraft:the_nether run tp @e[type=goat] 42.5 90 38.5 -90 0", (b,))
+        pass_ticks((a, b), lambda _: of_type(b, "kGoat"))
+        (goat,) = of_type(b, "kGoat").values()
+        assert goat.faced == (packed_degrees(-90.0), 0, packed_degrees(75.0)), goat.faced
 
         # Sent where nobody is, into a chunk that is not in the world: it waits for the chunk, and is kept with it.
         run_command(a, f"execute in minecraft:the_end run tp {stand} 1000.5 70 1000.5")
@@ -16576,6 +16853,13 @@ def a_nether_portal_leads_to_the_nether_and_back():
         a.send("player_loaded")
         settle(a, b, ticks=4)
         run_command(a, "tp 44.5 -60 44.5")
+        # ---- a calf 0.3 from the side of the one portal comes out 0.3 from the other's: half its width is 0.225. (Half a cow is
+        # 0.45: a cow, or what is taken for one, stands at least as far from the side - Entity.getRelativePortalPosition,
+        # NetherPortalBlock.createDimensionTransition: "getDimensions(getPose())".)
+        run_command(a, "summon cow 41.3 -60 40.5 {Age:-24000," + NO_SPEED + "}")
+        pass_ticks((a, b), lambda _: of_type(b, "kCow"))
+        (calf,) = of_type(b, "kCow").values()
+        assert abs(calf.spawned[0][0] - 4.3) < 1e-6 and calf.spawned[0][1:] == (70.0, 5.5), calf.spawned
 
         # ---- where the portals are is kept beside the chunks.
         for cl in (a, b):
@@ -17524,6 +17808,25 @@ def fire_is_lit_and_put_out(srv: Server):
 
 def is_fire(state) -> bool:
     return state is not None and mc.BLOCK["kFire"] - 31 <= state <= mc.BLOCK["kFire"] + 480      # its 512 states
+
+
+@test()
+def a_way_across_the_world_is_no_search(srv: Server):
+    """What the blocks do to a player is asked of those along its way since the last tick - sixteen of them at the most
+    (Entity.checkInsideBlocks), however long the way. A client may say that it stands at the other end of the world, and a
+    teleport of somebody who walks is such a way as well. (Every chunk of the square between the two places used to be asked
+    whether it holds a block that does something: with a cobweb anywhere in the world the game stood still for hours.)"""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    make_op(srv, a, "Alice")
+    run_command(a, "setblock 12 -60 8 cobweb")
+    a.send("move_player_pos", struct.pack(">dddB", 2.0e7, 100.0, 2.0e7, 0))
+    settle(a)
+    a.send("move_player_pos", struct.pack(">dddB", 2.0e7, 100.0, -2.0e7, 0))
+    settle(a)
+    pos = _entity_tag(a, "@s", "Pos")
+    assert pos == "[2.0E7d, 100.0d, -2.0E7d]", pos
 
 
 @test()
@@ -22201,6 +22504,67 @@ def a_cow_is_milked(srv: Server):
 
 
 @test()
+def a_mob_comes_back_looking_ahead():
+    """Which way a head was turned nothing keeps (Entity.load: "setYHeadRot(getYRot())"): a cow that looked at who held wheat
+    looks the way it is turned when the server starts again, and a goat's head is as far round as a goat turns it from
+    nought (Goat.setYHeadRot), which its body is at until then. So they are shown to whoever sees them first. Of a pig that
+    was turned about twice and a little more the whole turns are gone ("setRot(getYRot(), getXRot())")."""
+    world = tempfile.mkdtemp(prefix="world-heads-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        x, y, z = SPAWN
+        give(a, 36, I["kWheat"])
+        hold(a, 0)
+        # The cow is near enough to stand (TemptGoal: two blocks and a half), and looks at her: 109 degrees round.
+        cow = _mob(a, "kCow", f"summon cow {x + 2} {y} {z + 0.7} {{{NO_SPEED},OnGround:1b,Rotation:[0f,0f]}}")
+        goat = _mob(a, "kGoat", f'summon goat {x - 4} {y} {z} {{NoAI:1b,OnGround:1b,Tags:["goat"]}}')
+        # The goat's head goes fifteen degrees from its body, which comes after it within twenty ticks (BodyRotationControl) -
+        # and then fifteen more.
+        run_command(a, "rotate @e[tag=goat,limit=1] 90 0")
+        step_game(a, 24)
+        run_command(a, "rotate @e[tag=goat,limit=1] 90 0")
+        _mob(a, "kPig", f'summon pig {x - 4} {y} {z + 4} {{NoAI:1b,OnGround:1b}}')
+        run_command(a, "rotate @e[type=pig,limit=1] 725 0")
+        assert _entity_tag(a, "@e[type=pig,limit=1]", "Rotation") == "[725.0f, 0.0f]"
+        settle(a)
+        looks = packed_degrees(math.degrees(math.atan2(-0.7, -2.0)) - 90.0)
+        assert (cow.yaw, cow.head) == (0.0, looks) and (goat.yaw, goat.head) == (90.0, packed_degrees(30.0)), \
+            (cow.yaw, cow.head, looks, goat.yaw, goat.head)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        srv.console("tick freeze")      # (before anybody comes: a cow that has its turn may look about)
+        srv.wait_log("The game is frozen")
+        c = srv.client()
+        join(c, "Carol")
+        c.send("player_loaded")
+        pass_ticks((c,), lambda _: of_type(c, "kCow") and of_type(c, "kGoat"))
+        settle(c)
+        (cow,), (goat,) = of_type(c, "kCow").values(), of_type(c, "kGoat").values()
+        assert (cow.faced[0], cow.faced[2]) == (0, 0) and cow.head == 0, (cow.faced, cow.head)
+        assert (goat.faced[0], goat.faced[2]) == (packed_degrees(90.0), packed_degrees(15.0)), goat.faced
+        assert goat.head == packed_degrees(15.0), goat.head
+        (pig,) = of_type(c, "kPig").values()
+        assert pig.faced == (packed_degrees(5.0), 0, packed_degrees(5.0)), pig.faced
+        make_op(srv, c, "Carol")
+        assert _entity_tag(c, "@e[type=pig,limit=1]", "Rotation") == "[5.0f, 0.0f]"
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
 def animals_are_kept():
     """What an animal is beside its goals is there when the server starts again: a sheep's colour and that it is
     shorn, a cow's variant and the sound it has, the love it is in and whose hand it was, a calf that is kept
@@ -22780,7 +23144,10 @@ def a_vindicator_called_johnny_goes_for_whatever_lives(srv: Server):
     # ---- of an egg: its name, and what its own tag says over what is drawn.
     for seq, (line, called, joins) in enumerate((
             ("", False, "1b"), ('[custom_name="Johnny"]', True, "1b"),
-            ('[entity_data={id:"minecraft:vindicator",CanJoinRaid:0b,Johnny:1b}]', True, "0b"))):
+            ('[entity_data={id:"minecraft:vindicator",CanJoinRaid:0b,Johnny:1b}]', True, "0b"),
+            # (...the tag has the last word on who is Johnny; and one that a tag names so is none, as above.)
+            ('[custom_name="Johnny",entity_data={id:"minecraft:vindicator",Johnny:0b}]', False, "1b"),
+            ('[entity_data={id:"minecraft:vindicator",CustomName:"Johnny"}]', False, "1b"))):
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)
         run_command(a, "clear @s")
@@ -22825,6 +23192,236 @@ def a_young_ones_eyes_are_its_own(srv: Server):
         assert shulker.head == want, (age, shulker.head, want)
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)
+
+
+@test()
+def a_blast_finds_what_there_is_of_a_mob(srv: Server):
+    """An explosion throws a mob the way its eyes are now and hurts it by how much of it - as large as it is now - it sees
+    (ServerExplosion.hurtEntities: getEyePosition; getSeenPercent: getBoundingBox): a calf goes less high than a cow as far
+    off, and a slab that a cow's back stands over hides a calf whole."""
+    a = monster_start(srv)
+    y, z = -60, SPAWN[2]
+    hardy = f'attributes:[{NO_SPEED_ATTRIBUTE},{{id:"minecraft:max_health",base:100d}}],Health:100f,OnGround:1b'
+
+    def blast(name: str, x: float, calf_at: float, cow_at: float) -> list:
+        """A TNT at `x` that goes off in its first tick: how it throws a calf and a cow, and what each loses of a hundred points."""
+        mobs = [(tag, _mob(a, "kCow", f'summon cow {at} {y} {z} {{{hardy},Age:{age},Tags:["{tag}"]}}'))
+                for tag, at, age in ((name + "_calf", calf_at, -24000), (name + "_cow", cow_at, 0))]
+        step_game(a, 3)
+        mark = len(a.entity_log)
+        run_command(a, f"summon tnt {x} {y} {z} {{fuse:1s}}")
+        step_game(a, 1)
+        return [(thrown(a, mob.id, mark), 100.0 - float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f")))
+                for tag, mob in mobs]
+
+    near = lambda got, want: all(abs(g - w) < 1e-3 for g, w in zip(got, want))      # noqa: E731
+    # The centre is a sixteenth of the TNT's 0.98 up. Three blocks from it, with nothing between, all of either is seen: each
+    # is thrown by 1 - sqrt(3 ** 2 + 0.06125 ** 2) / 8 = 0.6249 along the line to its eyes, 0.69 or 1.3 up, on top of the
+    # -0.0784 it stands with, and loses (0.6249 ** 2 + 0.6249) / 2 * 7 * 8 + 1. (How far off it is, is asked of its feet.)
+    (calf, calf_lost), (cow, cow_lost) = blast("open", 24.0, 21.0, 27.0)
+    assert near(calf, (-0.6116, 0.0498, 0.0)) and near(cow, (0.5776, 0.1601, 0.0)), (calf, cow)
+    assert abs(calf_lost - 29.4326) < 1e-3 and calf_lost == cow_lost, (calf_lost, cow_lost)
+    # Behind a slab whose edge, 0.43875 over the centre, is two blocks from it: some four blocks off, what is seen is higher than
+    # 0.87 to 1.01. That is no point of a calf's (three rows, at 0, 0.29 and 0.58 of its 0.7), and of a cow's four rows (at 0, 0.37,
+    # 0.74 and 1.11 of its 1.4) the highest: a quarter, of which it loses ((0.49994 / 4) ** 2 + 0.49994 / 4) / 2 * 7 * 8 + 1. The
+    # calf loses the 1, and is not thrown.
+    for cell in (-11, -6):
+        setblock(a, (cell, y, math.floor(z)), "smooth_stone_slab")
+    (calf, calf_lost), (cow, cow_lost) = blast("slab", -8.0, -12.0, -4.0)
+    assert near(calf, (0.0, -0.0784, 0.0)) and calf_lost == 1.0, (calf, calf_lost)
+    assert cow[0] > 0.1 and abs(cow_lost - 4.93699) < 1e-3, (cow, cow_lost)
+
+
+@test()
+def a_piston_pushes_what_there_is_of_a_mob(srv: Server):
+    """What a piston pushes goes as far as it - as large as it is now - fits (Entity.move, collide: getBoundingBox): a calf, and a
+    camel that lies, go on under a ceiling a block over the floor, at whose edge a cow and a camel that stands are stopped; and
+    a shulker on a wall goes on past a stone that stands beside its lid if it is shut, and stays if it is open. And an arm a
+    block over the floor pushes a cow and not a calf (PistonMovingBlockEntity.moveCollidedEntities)."""
+    a = monster_start(srv)
+    x, y, now = 10, -60, _game_time(a)
+
+    def pushed(z: int, up: int, mob: str, at: float, more: str = "", ticks: int = 2) -> float:
+        """How far from the piston's back a mob that stood `at` from it is when the arm is out, two blocks from its back."""
+        setblock(a, (x, y + up, z), "piston[facing=east]")
+        assert run_command(a, f'summon {mob} {x + at} {y} {z + 0.5} {{{NO_SPEED},OnGround:1b,Tags:["m{z}"]{more}}}')["said"][0][
+            "translate"] == "commands.summon.success"
+        step_game(a, ticks)
+        setblock(a, (x - 1, y + up, z), "redstone_block")
+        step_game(a, 4)
+        return float(_entity_tag(a, f"@e[tag=m{z},limit=1]", "Pos[0]").rstrip("d")) - x
+
+    # Under the ceiling, which begins where the arm will end: a hundredth ahead of the arm and half a calf's 0.45 on - and a
+    # cow, whose side is 0.05 from the ceiling's, goes that far and no further. Of a camel's 1.7 the half is 0.85: its ceiling
+    # begins a block further on, a quarter of a block from its side. (One that stands has stood since this moment, and holds
+    # still for fifty-two ticks: Camel.refuseToMove.)
+    for z, begins in ((4, 2), (7, 2), (16, 3), (20, 3)):
+        run_command(a, f"fill {x + begins} {y + 1} {z} {x + 5} {y + 1} {z} stone")
+    calf, cow = pushed(4, 0, "cow", 1.5, ",Age:-24000"), pushed(7, 0, "cow", 1.5)
+    assert abs(calf - 2.235) < 1e-3 and abs(cow - 1.55) < 1e-3, (calf, cow)
+    low, high = (pushed(z, 0, "camel", 1.9, f",LastPoseTick:{pose}L") for z, pose in ((16, -now), (20, now)))
+    assert abs(low - 2.86) < 1e-3 and abs(high - 2.15) < 1e-3, (low, high)
+    # A shulker on the south side of a stone, which open is a block longer to the south, and a stone beside that block: shut it is
+    # pushed half a block on and is in the middle of the next (Shulker.setPos), open it is stopped where it is.
+    for z in (25, 30):
+        setblock(a, (x + 1, y, z - 1), "stone")
+        setblock(a, (x + 2, y, z + 1), "stone")
+    shut, opened = (pushed(z, 0, "shulker", 1.5, f",NoAI:1b,AttachFace:2b,Peek:{peek}b", ticks=22) for z, peek in ((25, 0), (30, 100)))
+    assert (shut, opened) == (2.5, 1.5), (shut, opened)
+    # The arm over the floor, a hundredth ahead of which is the side of what it reaches (half a cow is 0.45). This alone was right
+    # before the rest was: whom an arm reaches has always been asked of the box of the moment.
+    calf, cow = pushed(10, 1, "cow", 1.5, ",Age:-24000"), pushed(13, 1, "cow", 1.5)
+    assert calf == 1.5 and abs(cow - 2.46) < 1e-3, (calf, cow)
+
+
+@test()
+def a_command_finds_what_there_is_of_a_mob(srv: Server):
+    """The volume of a selector holds whose box reaches into it (EntitySelector.getPredicate: getBoundingBox), and the eyes a
+    command turns somebody to are where they are now (EntityAnchorArgument.Anchor: getEyeHeight): of a young one, of a camel
+    that lies, of a shulker as far as it is open, of a player in its pose."""
+    a = monster_start(srv)
+    x, y, z = SPAWN[0] + 6, SPAWN[1], SPAWN[2]
+    lies = f",LastPoseTick:{-_game_time(a)}L"
+
+    def measure(what: str, who: str, at: tuple, width: float, height: float, eyes: float) -> None:
+        # (A volume of nought by nought by nought is a block's: EntitySelectorParser.createAabb adds one to its far side. One that
+        # begins a hundredth inside the box has it, a hundredth outside not.)
+        for axis, far in ((0, width / 2), (1, height)):
+            for off, found in ((-0.01, True), (0.01, False)):
+                corner = [v + (far + off if i == axis else 0.0) for i, v in enumerate(at)]
+                volume = "x={:.4f},y={:.4f},z={:.4f},dx=0,dy=0,dz=0".format(*corner)
+                (said,) = run_command(a, f"data get entity @e[{who},{volume},limit=1] Air")["said"]
+                assert (said.get("translate") == "commands.data.entity.query") == found, (what, axis, far + off, said)
+        (look,) = run_command(a, f"tp @s ~ ~ ~ facing entity @e[{who},limit=1] eyes")["looks"]
+        assert look["to"] == 1 and (look["pos"][0], look["pos"][2]) == (at[0], at[2]), (what, look)
+        assert abs(look["pos"][1] - (at[1] + eyes)) < 1e-6, (what, look, at[1] + eyes)
+
+    # (None of them thinks: nor falls, nor goes. The numbers are their classes' BABY_DIMENSIONS and Camel's ADULT_SITTING_- and
+    # BABY_SITTING_DIMENSIONS; a shulker on a floor is as much higher as it is open, its eyes with it.)
+    for what, mob, more, width, height, eyes in (
+            ("a cow", "cow", "", 0.9, 1.4, 1.3), ("a calf", "cow", ",Age:-24000", 0.45, 0.7, 0.69),
+            ("a chick", "chicken", ",Age:-24000", 0.3, 0.4, 0.28125), ("a young zombie", "zombie", ",IsBaby:1b", 0.49, 0.98, 0.775),
+            ("a camel", "camel", "", 1.7, 2.375, 2.275), ("a camel that lies", "camel", lies, 1.7, 0.945, 0.845),
+            ("a young camel that lies", "camel", lies + ",Age:-24000", 0.95, 0.425, 0.41),
+            ("a shut shulker", "shulker", "", 1.0, 1.0, 0.5), ("an open shulker", "shulker", ",Peek:100b", 1.0, 2.0, 1.0)):
+        assert run_command(a, f'summon {mob} {x} {y} {z} {{NoAI:1b,Tags:["t"]{more}}}')["said"][0]["translate"] == \
+            "commands.summon.success", what
+        if mob == "shulker":
+            step_game(a, 22)        # (it opens by a twentieth a tick)
+        measure(what, "tag=t", (x, y, z), width, height, eyes)
+        run_command(a, "kill @e[tag=t]")        # (what is dying is no longer found)
+    # Alice, on her feet and sneaking (Avatar.POSES).
+    measure("a player", "type=player", SPAWN, 0.6, 1.8, 1.62)
+    a.send("player_input", bytes([INPUT_SHIFT]))
+    settle(a)
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kCrouching"]), a.own_data
+    measure("a player that sneaks", "type=player", SPAWN, 0.6, 1.5, 1.27)
+
+
+@test()
+def a_chick_floats_where_a_hen_stands(srv: Server):
+    """No water is shallow to what has its eyes under 0.4 (Entity.getFluidJumpThreshold): in a third of a block of it a chick
+    floats (FloatGoal, LivingEntity.jumpInLiquid), and a hen stands on the ground."""
+    a = wet_start(srv)
+    y = -60
+    # A channel a block wide, with a source at one end: at the other, five blocks on, three eighths of the water are left -
+    # 3 / 9 of a block (FlowingFluid.getOwnHeight).
+    for z in (4, 12):
+        run_command(a, f"fill 10 {y} {z - 1} 17 {y + 1} {z + 1} stone")
+        run_command(a, f"fill 11 {y} {z} 16 {y + 1} {z} air")
+        setblock(a, (11, y, z), "water")
+    blocks = step_game(a, 40)
+    assert [blocks.get((16, y, z)) for z in (4, 12)] == [mc.BLOCK["kWater"] + 5] * 2, blocks
+    chick, hen = (_mob(a, "kChicken", f"summon chicken 16.5 {y} {z + 0.5} {{{NO_SPEED},Age:{age}}}")
+                  for z, age in ((4, -24000), (12, 0)))
+    mark = len(a.entity_log)
+    step_game(a, 40)
+    heights = lambda bird: [what[1][1] for name, what in log_of(a, bird.id, mark)       # noqa: E731
+                            if name in ("move_entity_pos", "move_entity_pos_rot", "entity_position_sync")]
+    # It is lifted by 0.04 in four ticks of five for as long as it is in the water at all, which leaves it four fifths of its
+    # speed and takes 0.005: to the top of it, a third of a block up, within a dozen ticks. (Told every third tick. Of 200,000
+    # played by these numbers none was told to be less than 0.34 up in forty.)
+    assert heights(chick) and max(heights(chick)) > y + 0.25, heights(chick)
+    assert set(heights(hen)) <= {float(y)} and hen.pos[1] == y, heights(hen)
+
+
+@test()
+def a_shulker_pushes_from_as_far_as_it_is_open(srv: Server):
+    """A shulker that sits on a wall is, open, two blocks long (Shulker.makeBoundingBox), and pushes what is in that out of it
+    (LivingEntity.pushEntities: getBoundingBox) - what was put there and what walked in by itself, though it was at rest; what
+    is as far from one that is shut is let be. And when the shulkers are gone those that are left are found as they were."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    # The first two are for what is put before them, the others beside the line two cows will walk.
+    for at, beside, peek in ((20, 11, 100), (25, 11, 0), (12, 7, 100), (4, 7, 0)):
+        setblock(a, (at, -60, beside - 1), "stone")
+        run_command(a, f"summon shulker {at + 0.5} {y} {beside + 0.5} {{NoAI:1b,AttachFace:2b,Peek:{peek}b}}")
+    step_game(a, 30)        # (one is open after twenty, and at rest since)
+    # It sits at 11 and is open to 13; the pig's side is at 12.75. (That is in the next four blocks, by which mobs are looked for.)
+    for at in (20, 25):
+        run_command(a, f'summon pig {at + 0.5} {y} 13.2 {{{NO_SPEED},OnGround:1b,Tags:["p{at}"]}}')
+    step_game(a, 15)
+    pushed, left = (float(_entity_tag(a, f"@e[tag=p{at},limit=1]", "Pos[2]").rstrip("d")) for at in (20, 25))
+    # By 0.05 a tick, of which the ground leaves 0.546 for the next, until its side is out: with half its 0.9, at 13.45 - and no
+    # further than what the last push, of at most 0.11 a tick by then, still slides (0.11 / (1 - 0.546)) behind that.
+    assert 13.45 <= pushed < 13.45 + 0.25 and left == 13.2, (pushed, left)
+
+    # Two cows come to Alice's wheat along z = 8.5 (a_cow_comes_to_wheat), one through the lid of the open one, which ends at 9, the
+    # other past the shut one, which ends at 8: a cow's side is at 8.05. (Vanilla's cow does not get in: a shulker is a wall to
+    # whoever moves, Shulker.canBeCollidedWith, and here nobody is one yet.) It is pushed south by 0.05 a tick for as long as it is
+    # in it, a dozen ticks and more at 0.14 a tick, while it walks on: by these numbers three quarters of a block off its line.
+    by_open, by_shut = (_mob(a, "kCow", f"summon cow {at} {y} {z}") for at in (x + 7, x - 7))
+    give(a, 36, I["kWheat"])
+    hold(a, 0)
+    settle(a)
+    mark = len(a.entity_log)
+    step_game(a, 60)
+    off = lambda cow: max(abs(what[1][2] - z) for name, what in log_of(a, cow.id, mark)     # noqa: E731
+                          if name in ("move_entity_pos", "move_entity_pos_rot", "entity_position_sync"))
+    assert by_open.pos[0] < 12.0 and by_shut.pos[0] > 5.0, (by_open.pos, by_shut.pos)       # (they came by)
+    assert off(by_open) > 0.3 and off(by_shut) < 0.05, (off(by_open), off(by_shut))
+
+    # A cow at rest, whose middle is in one four blocks and whose side in the next, and then no shulker any more: a hen that is put
+    # at that side is pushed off it (it was at 12.56, and is out of the cow at 12.62).
+    run_command(a, f"summon cow 11.97 {y} 20.5 {{NoAI:1b}}")
+    step_game(a, 3)
+    run_command(a, "kill @e[type=shulker]")
+    step_game(a, 22)
+    run_command(a, f'summon chicken 12.56 {y} 20.5 {{{NO_SPEED},OnGround:1b,Tags:["hen"]}}')
+    step_game(a, 6)
+    assert float(_entity_tag(a, "@e[tag=hen,limit=1]", "Pos[0]").rstrip("d")) >= 12.6, _entity_tag(a, "@e[tag=hen,limit=1]", "Pos")
+
+
+@test()
+def who_lies_reaches_and_builds_from_there(srv: Server):
+    """How far a player reaches is asked from its eyes (Player.isWithinBlockInteractionRange: getEyePosition), and it cannot build
+    where its box is (EntityGetter.isUnobstructed: getBoundingBox) - both its pose's, whatever keys it holds: one that lies in a
+    tunnel a block high has its eyes 0.4 up, not 1.62, and is 0.6 high, not 1.8."""
+    a, put, hit, hold = block_start(srv)
+    y, stone = -60, mc.BLOCK["kStone"]
+    far = (8, y + 7, 8)
+    put(far, "stone")
+    # On the line between two blocks, a stone set over the one: there is no room to stand or to crouch, and Alice lies down.
+    assert len(run_command(a, f"tp @s 9.0 {y} 8.5")["teleports"]) == 1
+    put((8, y + 1, 8), "stone")
+    settle(a)
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kSwimming"]), a.own_data
+    # A block seven up is 6.6 from the eyes of one that lies, and 5.38 of one that stands: a creative player breaks what is within
+    # five and one more.
+    hit.seq += 1
+    dig(a, far, hit.seq)
+    assert collect(a).get(far, stone) == stone
+    # Over the back of one that lies there is room for a block, and where it lies there is none.
+    hold(0, "kStone")
+    assert hit((8, y + 1, 8), 5, cursor=(1.0, 0.5, 0.5)).get((9, y + 1, 8)) == stone
+    assert hit((9, y - 1, 8)).get((9, y, 8), AIR) == AIR
+    for cell in (8, 9):
+        put((cell, y + 1, 8), "air")
+    settle(a)
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]), a.own_data
+    hit.seq += 1
+    dig(a, far, hit.seq)
+    assert collect(a).get(far) == AIR
 
 
 @test()
@@ -23085,6 +23682,7 @@ def what_hatches_takes_the_eggs_components(srv: Server):
     assert hatched('sheep_spawn_egg[sheep/color="red"]', "sheep", "Color") == ("14b",)
     assert hatched('mooshroom_spawn_egg[mooshroom/variant="brown"]', "mooshroom", "Type") == ('"brown"',)
     assert hatched('shulker_spawn_egg[shulker/color="lime"]', "shulker", "Color") == ("5b",)
+    assert hatched('frog_spawn_egg[frog/variant="cold"]', "frog", "variant") == ('"minecraft:cold"',)
     assert hatched('zombie_spawn_egg[custom_data={a:1b}]', "zombie", "data") == ("{a: 1b}",)
     # A component and the egg's tag of the same: the tag's ("Color" as Sheep reads it) - and a shorn sheep's colour,
     # of a tag that says none, is finalizeSpawn's draw: not always white (one time in five in a temperate biome).
@@ -23123,6 +23721,310 @@ def what_hatches_takes_the_eggs_components(srv: Server):
     a.send("interact", mc.interact(zombie.id))
     settle(a)
     assert _entity_tag(a, "@e[type=zombie,nbt={IsBaby:1b},limit=1]", "data") == "{b: 2b}"
+
+
+def _dashed(e) -> str:
+    """An entity's UUID as a command is told it."""
+    return "-".join((e.uuid[:8], e.uuid[8:12], e.uuid[12:16], e.uuid[16:20], e.uuid[20:]))
+
+
+def _moves_told(c: Client, e) -> set:
+    """The kinds of packets that told `c` where an entity is, since it was shown it. (An id is another's once its own is gone.)"""
+    told = [name for name, _ in log_of(c, e.id)]
+    since = len(told) - told[::-1].index("add_entity")
+    return set(told[since:]) & {"move_entity_pos", "move_entity_pos_rot", "entity_position_sync"}
+
+
+def _attribute(a: Client, made: list, what: str) -> list:
+    """What /attribute tells of `what` ("movement_speed get") of each of these."""
+    return [float(said["with"][-1]) for said in _ask_all(a, [f"attribute {_dashed(e)} minecraft:{what}" for e in made])]
+
+
+def _brood(a: Client, kind: str, tag: str, n: int, seq: int, wide: int = 4, deep: int = 5) -> list:
+    """Alice's egg of `kind`, with `tag` in its entity_data, used `n` times on the grass beside her, on so many blocks -
+    whatever else was there is gone -: what she was shown of it, `n` of them."""
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    run_command(a, "clear @s")
+    run_command(a, f'give @s {kind}_spawn_egg[entity_data={{id:"minecraft:{kind}"{tag}}}]')
+    hold(a, 0)
+    x, y, z = SPAWN
+    for i in range(n):
+        click(a, (math.floor(x) + 2 + i % wide, math.floor(y) - 1, math.floor(z) - 2 + i // wide % deep), 1, seq=seq + i)
+    collect(a)
+    made = list(of_type(a, "k" + "".join(p.capitalize() for p in kind.split("_"))).values())
+    assert len(made) == n, (kind, tag, len(made))
+    return made
+
+
+def _many(a: Client, kind: str, tag: str) -> int:
+    """How many of `kind` are saved with what `tag` says: as many as a /swing finds."""
+    said = said_one(a, f"swing @e[type={kind},nbt={tag}]")
+    if said == failure(tr("argument.entity.notfound.entity")):
+        return 0
+    assert said["translate"].startswith("commands.swing.success."), said
+    return said["with"][0] if said["translate"].endswith(".multiple") else 1
+
+
+# What of a mob is drawn as it is made, by the constructor of its class or its finalizeSpawn - on normal, in a new world, where the
+# special multiplier is nought -: keys of its tag, and names of its attributes, whose base it is.
+DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_variant", "EggLayTime"}, "sheep": {"Color"},
+         "armadillo": {"scute_time"}, "goat": {"IsScreamingGoat", "HasLeftHorn", "HasRightHorn", "Brain"}, "frog": {"Brain"},
+         "hoglin": {"Age"}, "zoglin": {"IsBaby"}, "zombie": {"IsBaby", "spawn_reinforcements"}, "husk": {"IsBaby", "spawn_reinforcements"},
+         "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"}}
+# ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
+# that leads a banner that is sure to fall.
+DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
+                 "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}}
+
+
+def _as_made(kind: str, entries: dict) -> dict:
+    """What `/data get` shows of a mob - of its attributes the base of each -, to be compared with what it shows of another of its
+    type: of what is a mob's own, or is drawn, that it is there; and nothing of what only some of them have."""
+    drawn = {"UUID", "Pos", "Rotation", "Motion", "LeftHanded"} | DRAWN.get(kind, set())
+    told = {key: value for key, value in entries.items() if key != "attributes"}
+    told.update({of["id"].strip('"').removeprefix("minecraft:"): of["base"] for of in map(_entries, _parts(entries["attributes"]))})
+    return {key: "drawn" if key in drawn else value for key, value in told.items() if key not in DRAWN_OF_SOME.get(kind, set())}
+
+
+@test()
+def every_spawn_egg_makes_its_mob(srv: Server):
+    """Each spawn egg there is, used on the grass, makes one mob of its type - one that does not think, too -, and it is what
+    /summon makes of that type without a tag: every entry that `/data get` shows of the one it shows of the other, with the same
+    value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
+    loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) One value is another, as in
+    vanilla: when an anger ends that never was - 0, and -1 where /summon has loaded a tag that says nothing of it."""
+    a = monster_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    eggs = [name for name in I if name.endswith("SpawnEgg")]
+    assert len(eggs) > 80, len(eggs)
+    for i, egg in enumerate(eggs):
+        give(a, 36, I[egg])
+        hold(a, 0)
+        click(a, (x + 2 + i % 4, y - 1, z - 2 + i // 4 % 5), 1, seq=12000 + i)
+    collect(a)
+    hatched = {egg: list(of_type(a, egg[:-len("SpawnEgg")]).values()) for egg in eggs}
+    assert {len(made) for made in hatched.values()} == {1}, {egg: len(made) for egg, made in hatched.items() if len(made) != 1}
+
+    kinds = [re.sub(r"(?<=[a-z])(?=[A-Z])", "_", egg[1:-len("SpawnEgg")]).lower() for egg in eggs]
+    known = set(a.entities)
+    said = _ask_all(a, [f"summon {kind} {x + 2.5 + i % 4} {y} {z + 4.5 + i // 4 % 5}" for i, kind in enumerate(kinds)])
+    assert all(m["translate"] == "commands.summon.success" for m in said), said
+    settle(a)
+    summoned = {e.type: e for eid, e in a.entities.items() if eid not in known}
+    said = _ask_all(a, [f"data get entity {_dashed(e)}" for (one,) in hatched.values() for e in (one, summoned[one.type])])
+    told = [_entries(shown(m["with"][-1])) for m in said]
+    if datetime.date.today().strftime("%m-%d") == "10-31":      # (SpecialDates.isHalloween: a pumpkin on one head in four)
+        told = [{key: value for key, value in tag.items() if key not in ("equipment", "drop_chances")} for tag in told]
+    lost = {}
+    for kind, egg, command in zip(kinds, told[::2], told[1::2]):
+        one, other = _as_made(kind, egg), _as_made(kind, command)
+        if "anger_end_time" in one:
+            assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == ("0L", "-1L"), (kind, egg, command)
+        differs = {key: (one.get(key), other.get(key)) for key in one.keys() | other.keys() if one.get(key) != other.get(key)}
+        if differs:
+            lost[kind] = differs
+    assert not lost, lost
+
+
+@test()
+def what_an_egg_says_of_its_mob_goes_over_what_was_drawn(srv: Server):
+    """EntityType.create finishes a mob (Mob.finalizeSpawn) and loads the egg's tag over what that saves
+    (TypedEntityData.loadInto), so the tag has the last word on every key it names. On hard in an old world: of the zombies
+    whose egg says no to it none picks up loot, breaks doors, is young or uses its left hand - of those whose egg says nothing
+    half pick up loot, and of a hundred and eighty of any kind some are left-handed, and shown so -, and those whose egg says yes
+    are fast babies, all of them; no spider has an effect that its egg's list has not; no hoglin is young, and none hits as a
+    young one does, but those whose egg says that they are; no vindicator leads; every goat has both horns and waits as long as
+    its egg says, and so does a frog, which is of its egg's kind."""
+    a = monster_start(srv)
+    run_command(a, "difficulty hard")
+    run_command(a, "time set 1554000")      # (the special multiplier is 0.875 there)
+
+    speeds = lambda made: {round(v, 3) for v in _attribute(a, made, "movement_speed get")}       # noqa: E731
+    young = lambda made: sum(e.data.get(mc.ZOMBIE_DATA["kBaby"], (0, False))[1] for e in made)       # noqa: E731
+    left = lambda made: sum(e.data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] >> 1 & 1 for e in made)       # noqa: E731
+    # "random.nextFloat() < 0.55f * difficultyModifier": 0.48 of them. (None, or all, of sixty: never.)
+    made = _brood(a, "zombie", "", 60, 10000)
+    assert 0 < _many(a, "zombie", "{CanPickUpLoot:1b}") < 60
+    left_handed = [_many(a, "zombie", "{LeftHanded:1b}")]
+    assert left_handed[0] == left(made), (left_handed, left(made))
+    # (...0.0875 of them break doors, and 0.04 lead, who do so too; 0.05 are young, and 0.05 left-handed.)
+    EACH = ("CanPickUpLoot", "CanBreakDoors", "IsBaby", "LeftHanded")
+    made = _brood(a, "zombie", "".join(f",{key}:0b" for key in EACH), 60, 10100)
+    assert [_many(a, "zombie", f"{{{key}:1b}}") for key in EACH] == [0, 0, 0, 0]
+    assert (young(made), left(made), speeds(made)) == (0, 0, {0.23}), (young(made), left(made), speeds(made))
+    made = _brood(a, "zombie", "".join(f",{key}:1b" for key in EACH), 10, 10200)
+    assert [_many(a, "zombie", f"{{{key}:1b}}") for key in EACH] == [10, 10, 10, 10]
+    assert (young(made), left(made), speeds(made)) == (10, 10, {0.345}), (young(made), left(made), speeds(made))
+    # A spider draws an effect one time in eleven: "activeEffects.clear()", and what the list has. (None of sixty: 0.004.)
+    _brood(a, "spider", ",active_effects:[]", 60, 10300)
+    assert _many(a, "spider", "{active_effects:[{}]}") == 0
+    left_handed.append(_many(a, "spider", "{LeftHanded:1b}"))
+    # A hoglin is young one time in five: "setAge" of the tag's nought crosses it, so it hits as a grown one does - and stands
+    # where it was made, though a stone beside it leaves one that has grown no room (refreshDimensions: "!this.firstTick").
+    of_young = '{attributes:[{id:"minecraft:attack_damage",base:0.5d}]}'
+    x, y, z = (math.floor(v) for v in SPAWN)
+    setblock(a, (x + 3, y, z - 2), "stone")
+    made = _brood(a, "hoglin", ",Age:0", 40, 10400, 1, 1)
+    assert (_many(a, "hoglin", "{Age:0}"), _many(a, "hoglin", of_young)) == (40, 0)
+    assert {e.spawned[0] for e in made} == {(x + 2.5, float(y), z - 1.5)}, {e.spawned[0] for e in made}
+    setblock(a, (x + 3, y, z - 2), "air")
+    _brood(a, "hoglin", ",Age:-100", 10, 10500)
+    assert (_many(a, "hoglin", "{Age:-100}"), _many(a, "hoglin", of_young)) == (10, 10)
+    # A vindicator leads six times in a hundred. (None of sixty: one time in forty.)
+    _brood(a, "vindicator", ",PatrolLeader:0b", 60, 10600)
+    assert _many(a, "vindicator", "{PatrolLeader:1b}") == 0
+    left_handed.append(_many(a, "vindicator", "{LeftHanded:1b}"))
+    _brood(a, "vindicator", ",PatrolLeader:1b", 5, 10700)
+    assert _many(a, "vindicator", "{PatrolLeader:1b}") == 5
+    # (Nine of a hundred and eighty by the odds; none, or more than thirty: one time in ten thousand, and never.)
+    assert 0 < sum(left_handed) <= 30, left_handed
+    # A goat has lost a horn one time in ten, and waits 600 to 6000 ticks to ram (GoatAi.initMemories). (None of sixty that has
+    # lost one: 0.002.) A frog is of the biome's kind, temperate, and leaps after 100 to 140.
+    ram = 'Brain:{memories:{"minecraft:ram_cooldown_ticks":{value:4321}}}'
+    made = _brood(a, "goat", ",HasLeftHorn:1b,HasRightHorn:1b," + ram, 60, 10800)
+    assert [_many(a, "goat", tag) for tag in ("{HasLeftHorn:1b,HasRightHorn:1b}", "{" + ram + "}")] == [60, 60]
+    horns = [e.data.get(mc.GOAT_DATA[key], (0, True))[1] for e in made for key in ("kHasLeftHorn", "kHasRightHorn")]
+    assert all(horns), horns
+    leap = 'Brain:{memories:{"minecraft:long_jump_cooling_down":{value:5000}}}'
+    made = _brood(a, "frog", ',variant:"minecraft:cold",' + leap, 5, 10900)
+    assert _many(a, "frog", '{variant:"minecraft:cold",' + leap + "}") == 5
+    assert {e.data[mc.FROG_DATA["kVariant"]] for e in made} == {(mc.SERIALIZER["kFrogVariant"], 0)}, [e.data for e in made]
+
+
+@test()
+def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
+    """TypedEntityData.loadInto loads into the entity that finalizeSpawn finished, and what no key of the egg's tag says of it
+    stays: the attributes that were drawn, where the tag names others - one it names has its base and its modifier, put over
+    those of the same id -, the health it was made with, though the most is twice that now, and its UUID, whatever the tag
+    says that is. A camel lies whose tag says so, and stands of an egg that says nothing; a skeleton whose tag gives it a
+    sword goes for its enemies with that. It is turned as its tag says, whole turns taken off, and no way that is no number;
+    it is held to the world's edge where the tag puts it beyond. A tag that puts it nowhere, or asks for a young horse, makes
+    nothing: nobody is shown anything, nor hears it, and no arm swings. One that is on the ground is told of as one that is."""
+    a, b = monster_start(srv), srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    collect(a)
+    collect(b)
+    run_command(a, "difficulty hard")
+    run_command(a, "time set 1554000")
+    x, y, z = SPAWN
+    # Zombie.handleAttributes: a base for the reinforcements ("nextDouble() * 0.1"), a bonus on the knockback resistance
+    # ("nextDouble() * 0.05"), a longer sight ("nextDouble() * 1.5 * special", where that is more than one).
+    made = _brood(a, "zombie", ',attributes:[{id:"minecraft:spawn_reinforcements",base:0.5d},{id:"minecraft:follow_range",base:20d,'
+                  'modifiers:[{id:"minecraft:zombie_random_spawn_bonus",amount:0.5d,operation:"add_multiplied_total"}]}]', 20, 11000)
+    assert set(_attribute(a, made, "spawn_reinforcements base get")) == {0.5}
+    assert set(_attribute(a, made, "follow_range base get")) == {20.0}
+    assert set(_attribute(a, made, "follow_range modifier value get minecraft:zombie_random_spawn_bonus")) == {0.5}
+    drawn = _attribute(a, made, "knockback_resistance get")
+    assert all(0 < v < 0.0501 for v in drawn) and len(set(drawn)) > 10, drawn
+    # "setHealth(input.getFloatOr("Health", getMaxHealth()))": what it saved. (/summon's tag has no Health: all of the most.)
+    twice = 'attributes:[{id:"minecraft:max_health",base:20d}]'
+    _brood(a, "cow", "," + twice, 1, 11100)
+    assert _entity_tag(a, "@e[type=cow,limit=1]", "Health") == "10.0f"
+    run_command(a, "kill @e[type=cow]")
+    step_game(a, 22)
+    _mob(a, "kCow", f"summon cow {x + 3} {y} {z} {{{twice}}}")
+    assert _entity_tag(a, "@e[type=cow,limit=1]", "Health") == "20.0f"
+    (pig,) = _brood(a, "pig", ',UUID:[I;1,2,3,4],Tags:["it"]', 1, 11110)
+    assert _entity_tag(a, "@e[tag=it,limit=1]", "UUID") != "[I; 1, 2, 3, 4]" and pig.uuid != "00000001000000020000000300000004"
+    # A camel: one that has lain down since a tick before the world's first, and one that stands.
+    (camel,) = _brood(a, "camel", ",LastPoseTick:-50L", 1, 11120)
+    assert _posed(camel) == (mc.POSE["kSitting"], -50), camel.data
+    (camel,) = _brood(a, "camel", "", 1, 11130)
+    assert _posed(camel)[0] == mc.POSE["kStanding"] and _posed(camel)[1] >= 0, camel.data
+    # AbstractSkeleton.readAdditionalSaveData: "reassessWeaponGoal()". (Each is made with a bow, and the goal for it; its melee
+    # goal is an anonymous class's, told by no name.)
+    for tag, goal in (("", "RangedBowAttackGoal"), (',equipment:{mainhand:{id:"minecraft:iron_sword"}}', "")):
+        (skeleton,) = _brood(a, "skeleton", tag, 1, 11140)
+        step_game(a, 3)
+        told = [name for priority, name in _goals_told(a, skeleton) if priority == 4]
+        assert told == [goal], (tag, _goals_told(a, skeleton))
+    # "setRot(getYRot(), getXRot())": what whole turns leave of the one, and the other held to a quarter - of a tag of /summon's
+    # as of an egg's. The first update of what stands on the ground (ServerEntity: "wasOnGround = entity.onGround()") says that
+    # it has not moved, and syncs nothing.
+    turned = "NoAI:1b,OnGround:1b,Rotation:[725f,100f]"
+    made = _brood(a, "pig", "," + turned, 1, 11150) + [_mob(a, "kPig", f"summon pig {x + 5} {y} {z} {{{turned}}}")]
+    assert [_entity_tag(a, _dashed(pig), "Rotation") for pig in made] == ["[5.0f, 90.0f]"] * 2
+    assert [pig.faced for pig in made] == [(packed_degrees(5.0), packed_degrees(90.0), packed_degrees(5.0))] * 2, [pig.faced for pig in made]
+    step_game(a, 3)
+    assert [_moves_told(a, pig) for pig in made] == [{"move_entity_pos"}] * 2, [_moves_told(a, pig) for pig in made]
+
+    # ---- what no command can write - numbers that are none, and none that is too large -, as a creative client sends it.
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    def hatch(kind: str, tag: dict, seq: int) -> tuple:
+        """An egg of a pig that says it is one of `kind`: what Bob was shown, whether he saw an arm swing, what was heard."""
+        a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(
+            I["kPigSpawnEgg"], 1, {"kEntityData": varint(mc.ENTITY_TYPE[kind]) + mc.nbt(tag)}))
+        hold(a, 0)
+        settle(a, b)
+        mark, before, known = len(b.entity_log), len(a.heard), set(b.entities)
+        click(a, (math.floor(x) + 2, math.floor(y) - 1, math.floor(z)), 1, seq=seq)
+        collect(a)
+        settle(b)
+        return ([e for eid, e in b.entities.items() if eid not in known],
+                any(n == "swing_animation" for n, _, _ in b.entity_log[mark:]), len(a.heard) - before)
+
+    # Nothing: it is nowhere ("Entity has invalid position"), or young as none of its kind is here.
+    NONE, FAR = float("nan"), float("inf")
+    at = lambda *pos: {"Pos": [mc.Double(v) for v in pos]}       # noqa: E731
+    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE)), ("kHorse", {"Age": -100}))):
+        assert hatch(kind, tag, 11200 + i) == ([], False, 0), (kind, tag)
+    # Beyond the world's edge it is at it ("Mth.clamp(pos.y, -2.0E7, 2.0E7)"). (Beside the world nobody would be shown it.)
+    (far,), swung, heard = hatch("kPig", at(x, FAR, z), 11210)
+    assert (far.spawned[0], swung, heard) == ((x, 2.0e7, z), True, 0), (far.spawned, swung, heard)      # (heard by nobody, up there)
+    # "setYRot": "if (!Float.isFinite(yRot)) { ..; return; }", and setXRot so of its own: a way that is no number, or too large to
+    # be one, leaves it turned as it was drawn - each of ten another way (all of ten the same: never) - and takes the other.
+    for i, none in enumerate((NONE, FAR)):
+        turned = [hatch("kPig", {"Rotation": [mc.Float(none), mc.Float(30.0)]}, 11220 + 20 * i + n)[0][0].faced for n in range(10)]
+        assert len({yaw for yaw, _, _ in turned}) > 1 and {pitch for _, pitch, _ in turned} == {packed_degrees(30.0)}, turned
+        assert all(head == yaw for yaw, _, head in turned), turned
+    (pig,), swung, heard = hatch("kPig", {"Rotation": [mc.Float(90.0), mc.Float(NONE)]}, 11260)
+    assert (pig.faced, swung, heard) == ((64, 0, 64), True, 1), (pig.faced, swung, heard)
+
+
+@test()
+def what_counts_from_a_tag_goes_round_as_javas_ints_do(srv: Server):
+    """A tag says any int, and what counts on from it goes past the last of them to the first: how long ago a mob was hurt, when
+    an armadillo sheds its scute, how long a husk has been under water and how soon it is a zombie, the breath a pig has left,
+    what a calf was made older by, how long a block has been falling, how long an effect lasts that another hides. A fuse is
+    read as a short, and what is left of the least int then is none: it goes off. (On a build with sanitizers a sum that goes
+    over the end stops the server.)"""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    LEAST, MOST = -2**31, 2**31 - 1
+    alice = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))))
+    px, pz = math.floor(x) - 7, math.floor(z) - 7
+    run_command(a, f"fill {px} -63 {pz} {px + 2} -61 {pz + 2} water")        # (three deep: their eyes are under it)
+    calf = _mob(a, "kCow", f'summon cow {x + 3} {y} {z - 3} {{Tags:["calf"],NoAI:1b,Age:-6000,ForcedAge:{MOST}}}')
+    for line in (f'zombie {x + 3} {y} {z} {{Tags:["hurt"],NoAI:1b,last_hurt_by_mob:[I;{alice}],ticks_since_last_hurt_by_mob:{LEAST}}}',
+                 f'armadillo {x + 3} {y} {z + 3} {{Tags:["sheds"],{NO_SPEED},scute_time:{LEAST}}}',
+                 f'husk {px + 0.5} -63 {pz + 1.5} {{Tags:["drowns"],{NO_SPEED},InWaterTime:{MOST}}}',
+                 f'husk {px + 1.5} -63 {pz + 1.5} {{Tags:["turns"],{NO_SPEED},DrownedConversionTime:{LEAST}}}',
+                 f'pig {px + 2.5} -63 {pz + 1.5} {{Tags:["breathes"],NoAI:1b,Air:{LEAST}}}',
+                 f'falling_block {x + 6} {y + 40} {z} {{Tags:["falls"],BlockState:"minecraft:stone",Time:{MOST}}}',
+                 f"tnt {x + 6} {y + 70} {z} {{fuse:{LEAST}}}",
+                 f'pig {x + 6} {y} {z + 3} {{Tags:["fast"],NoAI:1b,active_effects:[{{id:"minecraft:speed",amplifier:1b,duration:200,'
+                 f'hidden_effect:{{duration:{LEAST}}}}}]}}'):
+        assert said_one(a, "summon " + line)["translate"] == "commands.summon.success", line
+
+    def tag(which: str, path: str) -> str:
+        return _entity_tag(a, f"@e[tag={which},limit=1]", path)
+
+    assert tag("hurt", "ticks_since_last_hurt_by_mob") == str(LEAST)
+    # Wheat: a tenth of what it lacks, thirty seconds, is six hundred ticks ("forcedAge += delta").
+    _use_on(a, calf, I["kWheat"])
+    assert (tag("calf", "Age"), tag("calf", "ForcedAge")) == ("-5400", str(LEAST + 599)), (tag("calf", "Age"), tag("calf", "ForcedAge"))
+    step_game(a, 3)
+    assert tag("hurt", "ticks_since_last_hurt_by_mob") == str(LEAST + 3)
+    assert tag("sheds", "scute_time") == str(MOST - 2) and not of_type(a, "kItem"), tag("sheds", "scute_time")
+    assert LEAST <= int(tag("drowns", "InWaterTime")) <= LEAST + 2 and tag("drowns", "DrownedConversionTime") == "-1", tag("drowns", "InWaterTime")
+    assert MOST - 2 <= int(tag("turns", "DrownedConversionTime")) <= MOST, tag("turns", "DrownedConversionTime")
+    assert len(of_type(a, "kHusk")) == 2 and tag("breathes", "Health") == "10.0f", (of_type(a, "kHusk"), tag("breathes", "Health"))
+    assert tag("falls", "Time") == str(LEAST + 2) and not of_type(a, "kTnt"), (tag("falls", "Time"), of_type(a, "kTnt"))
+    assert tag("fast", "active_effects[0].hidden_effect.duration") == str(MOST - 2), tag("fast", "active_effects")
 
 
 @test()
@@ -23995,6 +24897,53 @@ def a_shulker_sits_and_shoots(srv: Server):
 
 
 @test()
+def a_piston_moves_a_shulker_on(srv: Server):
+    """A piston that comes out into the block a shulker is in, or pushes a stone there, moves the shulker on by a block, on
+    the face it sat on (PistonMovingBlockEntity.moveCollidedEntities; Shulker.setPos: the middle of a block): a block of its
+    own that a piston is moving is not in its way (Shulker.isPositionBlocked). Any other is: with a stone in its block it is
+    elsewhere, seen and heard to go."""
+    a = monster_start(srv)
+    MOVED, WENT = 2016, mc.SOUND["kEntityShulkerTeleport"]
+    x, y, z = 12, -51, 8
+    # Floors two blocks apart, all about: of the seventeen heights a shulker may draw (eight up and down) it can sit at eleven, and
+    # of the five tries of a tick one finds a place in 994 ticks of a thousand. (One that thinks its block is filled is gone.)
+    for floor in range(y - 7, y + 9, 3):
+        run_command(a, f"fill {x - 9} {floor} {z - 9} {x + 9} {floor} {z + 12} stone")
+    # One is moved by the piston's head, the other by a stone.
+    pushed = {tag: _mob(a, "kShulker", f'summon shulker {x + 0.5} {y} {lane + 0.5} {{Tags:["{tag}"]}}')
+              for tag, lane in (("head", z), ("stone", z + 3))}
+    run_command(a, f"setblock {x - 1} {y} {z} piston[facing=east]")
+    run_command(a, f"setblock {x - 1} {y} {z + 3} stone")
+    run_command(a, f"setblock {x - 2} {y} {z + 3} piston[facing=east]")
+
+    def places() -> list:
+        return [tuple(float(v[:-1]) for v in _entity_tag(a, f"@e[tag={tag},limit=1]", "Pos")[1:-1].split(", ")) for tag in pushed]
+    step_game(a, 3)
+    assert places() == [(x + 0.5, y, z + 0.5), (x + 0.5, y, z + 3.5)], places()
+    events, heard = len(a.level_events), len(a.sounds)
+    run_command(a, f"setblock {x - 2} {y} {z} redstone_block")
+    run_command(a, f"setblock {x - 3} {y} {z + 3} redstone_block")
+    # (The block event moves the blocks, the shulkers have their tick with those in their places, and then they are pushed.)
+    step_game(a, 1)
+    assert places() == [(x + 1.5, y, z + 0.5), (x + 1.5, y, z + 3.5)], places()
+    step_game(a, 5)
+    settle(a)
+    assert places() == [(x + 1.5, y, z + 0.5), (x + 1.5, y, z + 3.5)], places()
+    assert [e.pos for e in pushed.values()] == places(), [e.pos for e in pushed.values()]
+    assert [_entity_tag(a, f"@e[tag={tag},limit=1]", "AttachFace") for tag in pushed] == ["0b", "0b"]
+    assert not [e for e in a.level_events[events:] if e[0] == MOVED] and WENT not in [s[0] for s in a.sounds[heard:]], a.level_events[events:]
+    # A stone in its block.
+    run_command(a, f"setblock {x + 1} {y} {z} stone")
+    for _ in range(10):
+        step_game(a, 1)
+        if any(e[0] == MOVED for e in a.level_events[events:]):
+            break
+    trails = [e[1] for e in a.level_events[events:] if e[0] == MOVED]
+    assert trails == [(x + 1, y, z)] and [s[0] for s in a.sounds[heard:]].count(WENT) == 1, trails
+    assert places()[0] != (x + 1.5, y, z + 0.5) and places()[1] == (x + 1.5, y, z + 3.5), places()
+
+
+@test()
 def a_creeper_goes_off(srv: Server):
     """A creeper goes to its target, stands within three blocks of it and swells (SwellGoal) - heard, and shown - for
     thirty ticks, and is gone in a blast that breaks the ground and hurts who stands there; its fuse burns back when
@@ -24154,13 +25103,15 @@ def a_spider_goes_up_a_wall(srv: Server):
 @test()
 def a_cave_spider_poisons(srv: Server):
     """A cave spider is a spider (its goals, its wall) whose bite poisons, by the world's difficulty: seven seconds on
-    normal, fifteen on hard, none on easy (CaveSpider.doHurtTarget). Made with nothing said it is made as nothing at all
-    (CaveSpider.finalizeSpawn: "return groupData") - a spider has the bonus of its sight, a cave spider not."""
+    normal, fifteen on hard, none on easy (CaveSpider.doHurtTarget). The bite itself takes its two points on normal,
+    three on hard and two on easy (Player.hurtServer: half of it and one more). Made with nothing said it is made as
+    nothing at all (CaveSpider.finalizeSpawn: "return groupData") - a spider has the bonus of its sight, a cave spider
+    not."""
     a = monster_start(srv)
     x, y, z = SPAWN
     poisoned = lambda: [e[3:5] for e in a.effect_log if e[0] == "update" and e[1] == a.entity_id and e[2] == mc.EFFECT["kPoison"]]
     change_mode(a, "gamemode survival")
-    for difficulty, ticks in (("normal", 140), ("hard", 300), ("easy", None)):
+    for difficulty, takes, ticks in (("normal", 2.0, 140), ("hard", 3.0, 300), ("easy", 2.0, None)):
         run_command(a, f"difficulty {difficulty}")
         run_command(a, "effect clear @s")
         run_command(a, "effect give @s instant_health 1 20 true")     # (whole again)
@@ -24173,7 +25124,7 @@ def a_cave_spider_poisons(srv: Server):
             if a.health < had:
                 break
         # (The first bite's: another a second later makes the poison as long again.)
-        assert a.health < had and poisoned()[:1] == ([(0, ticks)] if ticks else []), (difficulty, a.health, a.effect_log)
+        assert had - a.health == takes and poisoned()[:1] == ([(0, ticks)] if ticks else []), (difficulty, a.health, a.effect_log)
         run_command(a, "kill @e[type=cave_spider]")
         step_game(a, 22)
     change_mode(a, "gamemode creative")
@@ -24544,8 +25495,8 @@ def a_helmet_that_wears_stops_no_bow(srv: Server):
 def a_dispenser_puts_on_what_is_worn(srv: Server):
     """EquipmentDispenseItemBehavior: a dispenser puts what is worn - one of a stack, with all it carries - on whoever
     stands before it with that slot empty: a player, an armour stand whose slot is not shut, a mob that may pick things up
-    (Mob.canDispenserEquipIntoSlot), which is then kept and leaves it for certain, a saddle on any grown pig - heard, and
-    drops it where nobody can wear it."""
+    (Mob.canDispenserEquipIntoSlot), which is then kept and leaves it for certain, a saddle on any grown pig and camel -
+    heard, and drops it where nobody can wear it."""
     a = monster_start(srv)
     y = -60
     gun, trigger, front = (12, y, 12), (12, y, 13), (13.5, float(y), 12.5)
@@ -24620,6 +25571,17 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
     assert heard(mc.SOUND["kEntityPigSaddle"], 6), a.sounds                      # (neutral: an animal's)
     pig = stand("kPig", "pig", "NoAI:1b,Age:-24000")
     assert fire("saddle") == 1 and pig.equipment == {}
+    # ...so does a camel (AbstractHorse.canDispenserEquipIntoSlot: "isTamed()", which each is), and a camel husk, each heard by
+    # a sound of its own (getSaddleSound) - and a young one does not, nor is a grown one given a helmet.
+    for kind, name, sound in (("kCamel", "camel", "kEntityCamelSaddle"), ("kCamelHusk", "camel_husk", "kEntityCamelHuskSaddle")):
+        camel = stand(kind, name, "NoAI:1b")
+        assert fire("saddle") == 0 and camel.equipment == {mc.EQUIPMENT_SLOT["kSaddle"]: plain("kSaddle")}, (name, camel.equipment)
+        assert heard(mc.SOUND[sound], 6), (name, a.sounds)
+        assert (tag("drop_chances.saddle"), tag("PersistenceRequired")) == ("2.0f", "1b"), name
+    camel = stand("kCamel", "camel", "NoAI:1b,Age:-24000")
+    assert fire("saddle") == 1 and camel.equipment == {}
+    camel = stand("kCamel", "camel", "NoAI:1b")
+    assert fire("iron_helmet") == 1 and camel.equipment == {}
     # ---- an armour stand, and one whose chest is shut (DisabledSlots: a bit a slot, the chest's the fourth)
     armor_stand = stand("kArmorStand", "armor_stand", "DisabledSlots:0")
     assert fire("iron_chestplate") == 0 and armor_stand.equipment == {CHEST: plain("kIronChestplate")}, armor_stand.equipment
@@ -25106,8 +26068,10 @@ def an_enderman_in_the_end_knows_no_day(srv: Server):
     make_op(srv, b, "Bob")
     run_command(b, "fill 4 119 4 12 119 12 stone")
     run_command(b, f'summon enderman 10.5 120 10.5 {{{NO_SPEED},Tags:["e"]}}', ticks=8)
-    run_command(a, f'summon enderman {SPAWN[0] + 3} {SPAWN[1]} {SPAWN[2]} {{{NO_SPEED},Tags:["o"]}}')
+    # (It is kept: a monster that has gone further than 32 blocks from everybody is let go after six hundred ticks, by a draw.)
+    run_command(a, f'summon enderman {SPAWN[0] + 3} {SPAWN[1]} {SPAWN[2]} {{{NO_SPEED},PersistenceRequired:1b,Tags:["o"]}}')
     run_command(a, "tick freeze")
+
     def at(c: Client, tag: str) -> str:
         # (What one operator does the other is told of: the answer is the one that is a query's.)
         said = [m for m in run_command(c, f"data get entity @e[tag={tag},limit=1] Pos", ticks=8)["said"]
@@ -25397,6 +26361,8 @@ def monsters_are_made_dressed(srv: Server):
     assert 8 <= len(dressed) <= 60, len(dressed)
     assert all(_worn_from_the_head(e) for e in zombies), [e.equipment for e in zombies if not _worn_from_the_head(e)]
     assert any(len(_armour_of(e)) == 4 for e in dressed) and any(len(_armour_of(e)) < 4 for e in dressed) or len(dressed) < 12
+    # (Mob.finalizeSpawn: "setLeftHanded(random.nextFloat() < 0.05f)" - twelve of 240, by a deviation of 3.4.)
+    assert 0 < sum(e.data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] >> 1 & 1 for e in zombies) <= 40
     weapons = [e.equipment[0][0] for e in zombies if 0 in e.equipment]
     assert weapons and len(weapons) <= 30 and set(weapons) <= {I["kIronSword"], I["kIronSpear"], I["kIronShovel"]}, weapons
     assert any(stack[2].get("kEnchantments") for e in dressed for slot, stack in e.equipment.items() if slot != 0)
@@ -25610,6 +26576,149 @@ def monsters_are_kept():
         if srv is not None:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
+
+
+def _parts(text: str) -> list:
+    """What stands within the brackets of a compound or a list as `/data get` shows it, taken apart at its own commas."""
+    out, depth, quote, at, i = [], 0, None, 1, 1
+    while i < len(text) - 1:
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif ch in "{[":
+            depth += 1
+        elif ch in "}]":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            out.append(text[at:i].strip())
+            at = i + 1
+        i += 1
+    return out + ([text[at:-1].strip()] if text[at:-1].strip() else [])
+
+
+def _entries(text: str) -> dict:
+    """The entries of a compound as `/data get` shows it: each key, and its value as it stands there."""
+    assert text[0] == "{" and text[-1] == "}", text
+    pairs = (re.match(r'("(?:[^"\\]|\\.)*"|[^":]+):\s*(.*)', part, re.S) for part in _parts(text))
+    return {pair.group(1): pair.group(2) for pair in pairs}
+
+
+def _ask_all(c: Client, lines: list) -> list:
+    """What is said to each of these commands, one answer each: typed all at once, and answered in their order."""
+    for line in lines[:-1]:
+        c.send("chat_command", mc.mc_str(line))
+    said = reaches(c, lines[-1], answers=len(lines))
+    assert len(said) == len(lines), (len(said), said)
+    return said
+
+
+# What the classes of the mobs that think keep of their own (addAdditionalSaveData of each class in gen_mobs.PORTED_MOBS), on
+# a type of theirs: a key, and a value - said as a tag says it and as `/data get` shows it - that is neither what one is
+# made with nor what a tag without the key reads as. (Those that have no mind yet are asked when they have one.)
+ANGER = {"anger_end_time": "90000L", "angry_at": "[I; 1, 2, 3, 4]"}
+OWN_KEYS = {
+    # AgeableMob's and Animal's, on a cow; then Cow's, Pig's, Chicken's, MushroomCow's, Sheep's
+    "cow": {"Age": "-9000", "ForcedAge": "300", "AgeLocked": "1b", "InLove": "500", "LoveCause": "[I; 5, 6, 7, 8]",
+            "variant": '"minecraft:warm"', "sound_variant": '"minecraft:moody"'},
+    "pig": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:big"'},
+    "chicken": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:picky"', "EggLayTime": "7000"},
+    "mooshroom": {"Type": '"brown"'},
+    "sheep": {"Color": "11b", "Sheared": "1b"},
+    "armadillo": {"state": '"scared"', "scute_time": "5000"},
+    "camel": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L",
+              "Brain": '{memories: {"minecraft:gaze_cooldown_ticks": {value: 33}}}'},
+    "camel_husk": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L", "InLove": "500"},     # (it has no mind)
+    "hoglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "CannotBeHunted": "1b"},
+    "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
+    "frog": {"variant": '"minecraft:cold"'},
+    "polar_bear": ANGER,
+    "iron_golem": {"PlayerCreated": "1b", **ANGER},
+    "snow_golem": {"Pumpkin": "0b"},
+    "shulker": {"AttachFace": "2b", "Peek": "30b", "Color": "5b"},
+    "enderman": {"carriedBlockState": '"minecraft:stone"', **ANGER},
+    "endermite": {"Lifetime": "100"},
+    "creeper": {"powered": "1b", "Fuse": "44s", "ExplosionRadius": "5b", "ignited": "1b"},
+    "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b"},
+    "husk": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
+    "zombified_piglin": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000", **ANGER},
+    "zoglin": {"IsBaby": "1b"},
+    "skeleton": {"StrayConversionTime": "6000"},
+    "bogged": {"sheared": "1b"},
+    # PatrollingMonster's, Raider's, Vindicator's
+    "vindicator": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
+                   "Johnny": "1b"},
+}
+# ...and what is shown of them that no tag changes here: a chicken's jockey there is none of, a camel is always tame, a
+# zombie's own tracker counts nothing, and how long one has been under water, or in powder snow, is -1 of one that is not.
+SAME_WHATEVER = {"IsChickenJockey", "Tame", "InWaterTime", "FreezingTime", "DrownedConversionTime"}
+
+
+@test(chunk_unload_seconds=1)
+def what_is_a_mobs_own_is_kept(srv: Server):
+    """What a mob's class keeps of its own comes back with its chunk, each key by itself: of every type that thinks, one of
+    which a tag said that one thing and nothing else - so that nothing else has it saved -, away and back, is what it was,
+    every entry of what `/data get` shows; and so is one that nothing was said of, which has nothing to be kept for (an
+    anger that is over, -1, is over still). A type that shows a key of its own that is not listed here fails."""
+    a = srv.client()
+    ja = join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    # (Nothing ticks from here on: what is read before is what is written, and what is made of it what is read after.)
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    kinds = [re.sub(r"(?<=[a-z])(?=[A-Z])", "_", name[1:]).lower() for name in mc.MINDS] + ["camel_husk"]
+    made = [(kind, None, None) for kind in kinds]
+    made += [(kind, key, value) for kind in kinds for key, value in OWN_KEYS.get(kind, {}).items()]
+    # (An egg that was due when nobody looked is due still, and as late as it was said to be.)
+    made += [("chicken", "EggLayTime", "0"), ("chicken", "EggLayTime", "-7")]
+    # In the chunk beside Alice's, a place each: which is which is told by where it is.
+    places = [(16.5 + i % 16, SPAWN[1], 0.5 + i // 16) for i in range(len(made))]
+    said = _ask_all(a, [f"summon {kind} {x} {y} {z}" + (f" {{{key}:{value}}}" if key else "")
+                        for (kind, key, value), (x, y, z) in zip(made, places)])
+    assert all(m["translate"] == "commands.summon.success" for m in said), said
+    settle(a)
+    at = {e.pos: _dashed(e) for e in a.entities.values()}
+    ids = [at[place] for place in places]
+
+    def tags() -> list:
+        """What an operator is told of each: its entries - without its attributes, which have bytes of their own."""
+        said = _ask_all(a, [f"data get entity {uuid}" for uuid in ids])
+        assert all(m.get("translate") == "commands.data.entity.query" for m in said), said
+        told = [_entries(shown(m["with"][-1])) for m in said]
+        for entries in told:
+            del entries["attributes"]
+        return told
+
+    before = tags()
+    for (kind, key, value), entries in zip(made, before):
+        assert key is None or entries[key] == value, (kind, key, entries)
+    # Every key a new one shows beyond what any mob has - a blaze's class keeps nothing - is one of those above.
+    any_mob = set(before[kinds.index("blaze")]) | {"equipment", "drop_chances", "active_effects", "Age", "ForcedAge", "AgeLocked", "InLove"}
+    for kind, entries in zip(kinds, before):
+        more = set(entries) - any_mob - SAME_WHATEVER - set(OWN_KEYS.get(kind, {}))
+        assert not more, f"{kind} keeps {more}: say so in OWN_KEYS"
+
+    # Away, until their chunk has left the world - nobody is found any more - and back.
+    walk_to_chunk(a, ja, 16 * 40 + 8.5, 8.5, 2)
+    nobody = [failure(tr("argument.entity.notfound.entity"))]
+    for _ in range(1000):
+        if reaches(a, "data get entity @e[type=!player,limit=1] UUID") == nobody:
+            break
+    else:
+        raise AssertionError("their chunk is there still")
+    walk_to_chunk(a, ja, 8.5, 8.5, 2)
+    pass_ticks((a,), lambda _: len(a.entities) >= len(ids))
+    lost = {}
+    for (kind, key, value), was, now in zip(made, before, tags()):
+        differs = {k: (was.get(k), now.get(k)) for k in was.keys() | now.keys() if was.get(k) != now.get(k)}
+        if differs:
+            lost[f"{kind} {key}:{value}"] = differs
+    assert not lost, lost
 
 
 @test()
@@ -26647,12 +27756,438 @@ def a_hoglin_stays_one_in_the_nether(srv: Server):
     assert len(said) == 1 and shown(said[0]["with"][-1]) == "0", said
 
 
+def _goats_values(goat) -> dict:
+    """What its class shows of a goat, as far as it was told: {accessor: value} (each a boolean)."""
+    BOOL = mc.SERIALIZER["kBoolean"]
+    assert all(kind == BOOL for at, (kind, _) in goat.data.items() if at in mc.GOAT_DATA.values()), goat.data
+    return {at: value for at, (_, value) in goat.data.items() if at in mc.GOAT_DATA.values()}
+
+
+def _ramming(a: Client, goats: dict, told=None) -> dict:
+    """These goats, {a tag of its own: the goat}, each summoned without a speed (NO_SPEED) in the block it will start
+    from, until every one has rammed. What came of it: {tag: {"at": its RAM_TARGET, as it is told, "run": the ticks
+    from the one that is told in to the one its head comes up again in, "heads": its entity events until then - 58,
+    the head goes down, and 59, it comes up (Goat.handleEntityEvent)}}.
+
+    Without a speed, because a Brain begins with its IDLE activity whatever it holds, and in that first tick two goats
+    in three would be off for a stroll (RunOne: RandomStroll 2, SetWalkTargetFromLookTarget 2 - which wants something
+    to look at -, DoNothing 1). Each is turned to the west and given the speed of its kind, behind `told(tag)`, when it
+    is told where it goes: that is a tick before its RamTarget starts and two before its first step."""
+    out = {tag: {"at": None, "run": 0, "heads": []} for tag in goats}
+    mark = len(a.entity_log)
+    for _ in range(60):     # (nineteen until its sensor looks, twenty with its head down, twelve of a run)
+        step_game(a, 1)
+        events, mark = a.entity_log[mark:], len(a.entity_log)
+        for tag, goat in goats.items():
+            ram = out[tag]
+            if 59 in ram["heads"]:
+                continue
+            ram["heads"] += [what for name, eid, what in events if name == "entity_event" and eid == goat.id]
+            if ram["at"] is not None:
+                ram["run"] += 1
+                continue
+            at = _memories(a, goat)["ram_target"]
+            if at != "-":
+                ram["at"] = at
+                if told:
+                    told(tag)
+                run_command(a, f"rotate @e[tag={tag},limit=1] 90 0")
+                run_command(a, f"attribute @e[tag={tag},limit=1] minecraft:movement_speed base reset")
+        if all(59 in ram["heads"] for ram in out.values()):
+            return out
+    raise AssertionError((out, [_brain(a, goat) for goat in goats.values()]))
+
+
+@test()
+def a_goat_rams(srv: Server):
+    """A goat thinks with a Brain (GoatAi). Whoever it sees that may be attacked and is no goat it rams
+    (PrepareRamNearestTarget, RamTarget): it goes to where it can run at them from, seven blocks off, its head goes
+    down (the entity event 58, every tick of twenty) and it is heard; it runs, and what it runs into takes its two
+    points - a hit nobody is blamed for: mob_attack_no_aggro - and is thrown the way it ran; its head comes up (59) and
+    it waits (RAM_COOLDOWN_TICKS). An armor stand is only thrown. A shield keeps the hit off and halves the throw. With
+    nobody to ram - who has everything, another goat, an armor stand nobody sees - its head never goes down, and it
+    waits for the least time there is between two rams. One that screams has another voice, and waits less."""
+    a = brain_start(srv)
+    a.send("move_player_status_only", b"\x01")     # (Alice stands on the ground, and says so: a throw lifts who does)
+    x, y, z = SPAWN
+    S = mc.SOUND
+    NEUTRAL = 6
+    alice = a.entity_id
+
+    # ---- Nobody to ram.
+    run_command(a, f"summon goat {x + 3} {y} {z + 3} {{NoAI:1b,OnGround:1b}}")
+    run_command(a, f"summon armor_stand {x + 5} {y} {z - 3} {{Invisible:1b}}")
+    calm = _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z} {{{NO_SPEED},OnGround:1b}}')
+    loud = _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z + 2} {{{NO_SPEED},OnGround:1b,IsScreamingGoat:1b}}')
+    mark, waits = len(a.entity_log), {}
+    for _ in range(22):     # (its sensors look for the first time in one of its first nineteen ticks)
+        step_game(a, 1)
+        for goat in (calm, loud):
+            if goat.id not in waits and _memories(a, goat)["ram_cooldown_ticks"] != "-":
+                waits[goat.id] = _memories(a, goat)["ram_cooldown_ticks"]
+    # TIME_BETWEEN_RAMS and TIME_BETWEEN_RAMS_SCREAMER, the least of each: UniformInt.of(600, 6000), of(100, 300)
+    assert waits == {calm.id: "600", loud.id: "100"}, waits
+    for goat in (calm, loud):
+        heads = [what for name, eid, what in a.entity_log[mark:] if name == "entity_event" and eid == goat.id]
+        assert heads == [59], heads
+        assert _memories(a, goat)["ram_target"] == "-", _memories(a, goat)
+    assert _goats_values(calm) == {} and _goats_values(loud) == {mc.GOAT_DATA["kIsScreamingGoat"]: True}, (calm.data, loud.data)
+    # Every memory its Brain was made with.
+    assert [line.partition(": ")[0] for line in _brain(a, calm)["memories"]] == [
+        "breed_target", "cant_reach_walk_target_since", "hurt_by", "hurt_by_entity", "is_panicking", "long_jump_cooling_down",
+        "long_jump_mid_jump", "look_target", "mobs", "nearest_players", "nearest_visible_adult", "nearest_visible_player",
+        "nearest_visible_targetable_player", "nearest_visible_targetable_players", "nearest_visible_wanted_item", "path",
+        "ram_cooldown_ticks", "ram_target", "temptation_cooldown_ticks", "tempting_player", "visible_mobs", "walk_target"]
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    SOON = _cooldowns(3, 6000)
+    # ---- A survivor, and in another place an armor stand. Each goat stands seven blocks east of the block of whom it
+    # rams, which is as far as it goes for a run (RAM_MAX_DISTANCE) and the nearest to it of the four such places.
+    change_mode(a, "gamemode survival")
+    stand = _mob(a, "kArmorStand", f"summon armor_stand {x} {y} {z + 14}")
+    # (They wait for three ticks yet: a goat that looks for whom to ram in its second - its sensor's first turn is drawn - finds
+    # no way to where it stands, for it stands on nothing before that one is over, and gives up.)
+    goats = {"at_her": _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z} {{{NO_SPEED},OnGround:1b,{SOON},Tags:["at_her"]}}'),
+             "at_it": _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z + 14} {{{NO_SPEED},OnGround:1b,{SOON},Tags:["at_it"]}}')}
+    del a.entity_sounds[:]
+    hits, told = len(a.damage_events), []
+    rams = _ramming(a, goats, told=lambda tag: told.append(set(_brain(a, goats[tag])["activities"])))
+    assert told == [{"core", "ram"}] * 2, told
+    for tag, goat in goats.items():
+        ram = rams[tag]
+        # To the far edge of their block (getEdgeOfBlock) - in the middle of it from north to south.
+        assert ram["at"] == ("(8.0, -60.0, 8.5)" if tag == "at_her" else "(8.0, -60.0, 22.5)"), ram
+        assert ram["heads"] == [58] * 21 + [59], ram        # (the tick it stood there in, and RAM_PREPARE_TIME: twenty)
+        # Three times its speed of 0.2: a step is what is left of the last one on grass, 0.6 x 0.91 of it, and 0.36.
+        # So nine steps are 6.187 blocks, and at x = 9.113 it touches both - a player at 8.5 is hit from 9.25 on, half
+        # of 0.9 and 0.6, a stand from 9.2 on - which it does not after eight (5.398). The first is two ticks after it
+        # is told where to, and it looks for whom it hits before it steps.
+        assert ram["run"] == 11, ram
+        heard = [s[0:2] + s[3:] for s in a.entity_sounds if s[2] == goat.id]
+        assert [s[0] for s in heard] == [S["kEntityGoatPrepareRam"], S["kEntityGoatRamImpact"]], heard
+        assert heard[0][1:3] == (NEUTRAL, 1.0) and 0.8 <= heard[0][3] <= 1.2, heard     # (getVoicePitch: (draw - draw) x 0.2 + 1)
+        assert heard[1][1:] == (NEUTRAL, 1.0, 1.0), heard
+        # (TIME_BETWEEN_RAMS, and the ticks since: of the two, one may have begun up to eighteen after the other.)
+        assert _memories(a, goat)["ram_target"] == "-" and 600 - 18 <= int(_memories(a, goat)["ram_cooldown_ticks"]) <= 6000
+    assert a.health == 18.0, a.health
+    assert a.damage_events[hits:] == [(alice, mc.DAMAGE_TYPE["minecraft:mob_attack_no_aggro"], goats["at_her"].id, goats["at_her"].id, None)]
+    # Thrown away from where it started: along (15 - 8.0, 8 - 8.5), its block's corner from where it ran to. The hit's own
+    # knock, 0.4 the way it touched her, is halved by the second one, which is 0.6 x 1.65 x 2.5 = 2.475 (its speed,
+    # RAM_SPEED_FORCE_FACTOR, ADULT_RAM_KNOCKBACK_FORCE); both throw who stands up, 0.4 at the most.
+    way = math.hypot(7.0, 0.5)
+    thrown = (-0.2 - 2.475 * 7.0 / way, 0.4, 2.475 * 0.5 / way)
+    assert all(abs(v - w) < 0.02 for v, w in zip(a.own_velocity, thrown)), (a.own_velocity, thrown)
+    step_game(a, 2)
+    assert stand.id in a.entities and stand.pos[0] < x - 2.4, stand.pos       # (as hard as she was: 2.469 blocks in its first tick)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # ---- A shield, held up to it as soon as its head is down: nothing is hurt, and she is thrown half as far - which is
+    # told to whoever sees her, and not to her (it is no hit: Entity.needsSync, and not hurtMarked).
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    b.send("move_player_pos", struct.pack(">dddB", x, y, z + 5, 1))
+    settle(a, b)
+    run_command(a, "give @s shield")
+    hold(a, 0)
+    settle(a)
+    loud = _mob(a, "kGoat", f'summon goat {x + 6.8} {y} {z} {{{NO_SPEED},OnGround:1b,IsScreamingGoat:1b,{SOON},Tags:["loud"]}}')
+
+    def shield_up(_: str) -> None:
+        use(a, 1, -90.0, 0.0)       # (to the east)
+        collect(a, ticks=8)         # (BlocksAttacks.blockDelaySeconds: five ticks)
+    del a.entity_sounds[:], a.sounds[:]
+    mark, hits, had = len(a.entity_log), len(a.damage_events), a.health
+    ram = _ramming(a, {"loud": loud}, told=shield_up)["loud"]
+    settle(a, b)
+    assert ram == {"at": "(8.0, -60.0, 8.5)", "run": 11, "heads": [58] * 21 + [59]}, ram
+    assert (a.health, len(a.damage_events)) == (had, hits), (a.health, a.damage_events[hits:])
+    assert S["kItemShieldBlock"] in [s[0] for s in a.sounds], a.sounds
+    assert [s[0] for s in a.entity_sounds if s[2] == loud.id] == \
+        [S["kEntityGoatScreamingPrepareRam"], S["kEntityGoatScreamingRamImpact"]], a.entity_sounds
+    assert not [e for e in a.entity_log[mark:] if e[:2] == ("set_entity_motion", alice)], a.own_velocity
+    thrown = (-1.2375 * 7.0 / way, 0.4, 1.2375 * 0.5 / way)
+    seen = b.entities[alice].velocity
+    assert all(abs(v - w) < 0.02 for v, w in zip(seen, thrown)), (seen, thrown)
+    assert 100 <= int(_memories(a, loud)["ram_cooldown_ticks"]) <= 300, _memories(a, loud)
+
+
+@test()
+def a_goat_breaks_a_horn_off(srv: Server):
+    """A goat that runs into something hard with nobody before it (BlockTags.SNAPS_GOAT_HORN: a log here) breaks one of
+    its horns off (RamTarget, Goat.dropHorn): the impact is heard, and the horn; it has one less, which whoever sees it
+    is told; and a goat horn lies there, an instrument by the goat's UUID and its voice (createHorn). One with a horn
+    loses that one; one with none, and a young one, loses nothing."""
+    a = brain_start(srv)
+    y = SPAWN[1]
+    S, D = mc.SOUND, mc.GOAT_DATA
+    INSTRUMENTS = mc.load_registry("instrument")        # (names, in the order of their ids)
+    LEFT, RIGHT = D["kHasLeftHorn"], D["kHasRightHorn"]
+    # (None further from her than fourteen blocks across: she hears sixteen off.)
+    lanes = {"grown": (-5.5, ""), "bare": (3.5, "HasLeftHorn:0b,HasRightHorn:0b,"), "young": (13.5, "Age:-24000,"),
+             "loud": (22.5, "IsScreamingGoat:1b,HasLeftHorn:0b,")}
+    # Each in a lane of its own: a wall of logs, somebody to run at in front of it - who is gone as soon as it runs -, and the
+    # goat seven blocks east of that block. (Of the four baits a goat sees the one in its lane is the nearest.)
+    goats = {}
+    for tag, (z, _) in lanes.items():
+        run_command(a, f"fill 5 {y:.0f} {math.floor(z) - 1} 5 {y + 1:.0f} {math.floor(z) + 1} oak_log")
+        run_command(a, f'summon armor_stand 6.5 {y} {z} {{Tags:["{tag}_bait"]}}')
+    for tag, (z, more) in lanes.items():
+        goats[tag] = _mob(a, "kGoat", f'summon goat 13.7 {y} {z} {{{NO_SPEED},{more}OnGround:1b,{_cooldowns(3, 6000)},Tags:["{tag}"]}}')
+    assert {tag: _goats_values(goat) for tag, goat in goats.items()} == {
+        "grown": {}, "bare": {LEFT: False, RIGHT: False}, "young": {}, "loud": {D["kIsScreamingGoat"]: True, LEFT: False}}
+    del a.entity_sounds[:]
+    rams = _ramming(a, goats, told=lambda tag: run_command(a, f"kill @e[tag={tag}_bait]"))
+    for tag, goat in goats.items():
+        # Ten steps are 6.979 blocks (a_goat_rams), and at x = 6.72 the block a step's way on is the log's, which it is not
+        # after nine (7.51). (Its body, 0.45 to a side, would be stopped by the logs at 6.45: it still moves.)
+        assert rams[tag] == {"at": f"(6.0, -60.0, {lanes[tag][0]})", "run": 12, "heads": [58] * 21 + [59]}, (tag, rams[tag])
+        heard = [s[0] for s in a.entity_sounds if s[2] == goat.id]
+        voice = "kEntityGoatScreaming" if tag == "loud" else "kEntityGoat"
+        assert heard == [S[voice + "PrepareRam"], S[voice + "RamImpact"]] + [S["kEntityGoatHornBreak"]] * (tag in ("grown", "loud")), (tag, heard)
+        (pitch,) = [s[4] for s in a.entity_sounds if s[2] == goat.id and s[0] == S[voice + "PrepareRam"]]
+        higher = 0.5 if tag == "young" else 0.0        # (getVoicePitch, of one that is a baby)
+        assert 0.8 + higher <= pitch <= 1.2 + higher, (tag, pitch)
+
+    # What is told of them, and what their tags say.
+    now = {tag: _goats_values(goat) for tag, goat in goats.items()}
+    assert now["grown"] in ({LEFT: False}, {RIGHT: False}), now
+    assert now["bare"] == {LEFT: False, RIGHT: False} and now["young"] == {}, now
+    assert now["loud"] == {D["kIsScreamingGoat"]: True, LEFT: False, RIGHT: False}, now
+    for tag in goats:
+        tags = tuple(_entity_tag(a, f"@e[tag={tag},limit=1]", key) for key in ("IsScreamingGoat", "HasLeftHorn", "HasRightHorn"))
+        assert tags == ("1b" if tag == "loud" else "0b", "1b" if now[tag].get(LEFT, True) else "0b", "1b" if now[tag].get(RIGHT, True) else "0b"), (tag, tags)
+
+    def horn_of(goat, names: tuple) -> dict:
+        """UUID.hashCode; RandomSource.createThreadLocalInstance of it - java.util.Random's numbers - and the first
+        nextInt(4) of that, into the instruments of its voice in the order their tag has them."""
+        words = [int(goat.uuid[i:i + 8], 16) for i in range(0, 32, 8)]
+        code = words[0] ^ words[1] ^ words[2] ^ words[3]
+        code -= (code & 0x80000000) << 1
+        seed = (((code ^ 0x5DEECE66D) & (1 << 48) - 1) * 0x5DEECE66D + 0xB) & (1 << 48) - 1
+        name = names[4 * (seed >> 17) >> 31]        # (a goat horn's own is ponder: a stack of that one says nothing)
+        return {} if name == "ponder" else {"kInstrument": INSTRUMENTS.index(f"minecraft:{name}_goat_horn")}
+    horns = {tag: [e.data[mc.ITEM_DATA["kItem"]][1] for e in of_type(a, "kItem").values() if abs(e.pos[2] - z) < 4.5]
+             for tag, (z, _) in lanes.items()}      # (it flies off at a fifth of a block a tick at the most, for a second or less)
+    assert horns == {"grown": [(I["kGoatHorn"], 1, horn_of(goats["grown"], ("ponder", "sing", "seek", "feel")))],
+                     "bare": [], "young": [],
+                     "loud": [(I["kGoatHorn"], 1, horn_of(goats["loud"], ("admire", "call", "yearn", "dream")))]}, horns
+
+
+def _cooldowns(ram: int, jump: int | None = None) -> str:
+    """The tag of a goat's Brain that has so many ticks to go to its next ram (RAM_COOLDOWN_TICKS) and to its next jump
+    (LONG_JUMP_COOLDOWN_TICKS): with both it does what every animal does, with the first alone it looks for a jump."""
+    memories = {"ram_cooldown_ticks": ram} if jump is None else {"ram_cooldown_ticks": ram, "long_jump_cooling_down": jump}
+    return "Brain:{memories:{" + ",".join(f'"minecraft:{name}":{{value:{ticks}}}' for name, ticks in memories.items()) + "}}"
+
+
+@test()
+def a_goat_jumps_far(srv: Server):
+    """Where it could land and has no way to walk to, a goat jumps (LongJumpToRandomPos). From a pillar four blocks high,
+    which is more than it climbs down, it looks at a block of the ground about it for two seconds and is off, heard;
+    in the air it is in a pose of its own and nothing slows it but its weight (LongJumpMidJump); it comes down there,
+    is heard again, and waits for half a minute at the least. Off honey it does not jump, and on level ground, all of
+    which it could walk to, it has nowhere to: it stays where it is and is asked again in half that time. What a goat
+    falls hurts it by ten points less (calculateFallDamage)."""
+    a = brain_start(srv)
+    S = mc.SOUND
+    NEUTRAL = 6
+    POSE = mc.DATA["kPose"]
+    # Glass for two blocks about the pillar: a goat lands on nothing one can see through (isSolidRender). (Nearer than that
+    # it might come down on the pillar's own edge.)
+    run_command(a, "fill 14 -61 14 18 -61 18 glass")
+    run_command(a, "fill 16 -60 16 16 -57 16 stone")
+    up = _mob(a, "kGoat", f'summon goat 16.5 -56.0 16.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["up"]}}')
+    run_command(a, "fill 16 -60 0 16 -58 0 stone")
+    run_command(a, "setblock 16 -57 0 honey_block")
+    stuck = _mob(a, "kGoat", f'summon goat 16.5 -56.0625 0.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["stuck"]}}')
+    # Falls of thirteen blocks and a half and of twenty and a half: ten points and seventeen, behind the three that cost
+    # nobody anything (SAFE_FALL_DISTANCE) - and ten less.
+    run_command(a, f'summon goat 0.5 -46.5 -7.5 {{{NO_SPEED},{_cooldowns(6000, 1200)},Tags:["low"]}}')
+    run_command(a, f'summon goat 6.5 -39.5 -7.5 {{{NO_SPEED},{_cooldowns(6000, 1200)},Tags:["high"]}}')
+    step_game(a, 1)
+
+    def middle(block: str) -> tuple:
+        """The middle of the floor of a block, as a memory tells of one."""
+        bx, by, bz = (int(v) for v in re.fullmatch(r"BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}", block).groups())
+        return bx + 0.5, float(by), bz + 0.5
+    # Two goats in three want to stroll first (_ramming). These find no way down, and give it up in their third tick.
+    began, looks_at, waits = None, None, None
+    for tick in range(10):
+        step_game(a, 1)
+        if began is None and _does(a, up, "LongJumpToRandomPos"):
+            began, looks_at = tick, _memories(a, up)["look_target"]
+        assert not _does(a, stuck, "LongJumpToRandomPos"), _brain(a, stuck)
+        if waits is None and (left := _memories(a, stuck)["long_jump_cooling_down"]) != "-":
+            waits = int(left)
+    assert began is not None, _brain(a, up)
+    assert "long_jump" in _brain(a, up)["activities"] and _memories(a, up)["long_jump_mid_jump"] == "-", _brain(a, up)
+    # Refused: half of what TIME_BETWEEN_LONG_JUMPS, 600 to 1200, gives it, less the tick it was drawn in.
+    assert waits is not None and 299 <= waits <= 599, (waits, _brain(a, stuck))
+
+    # Off, PREPARE_JUMP_DURATION, forty ticks, after it chose.
+    del a.entity_sounds[:]
+    assert up.pos == (16.5, -56.0, 16.5), up.pos
+    assert _until(a, lambda: _memories(a, up)["long_jump_mid_jump"] == "true", 45) == began + 40 - 9, _brain(a, up)
+    assert (S["kEntityGoatLongJump"], NEUTRAL, up.id, 1.0, 1.0) in a.entity_sounds, a.entity_sounds
+    assert up.data.get(POSE, (0, 0))[1] == mc.POSE["kStanding"], up.data
+
+    def motion() -> list:
+        return [float(v) for v in re.findall(r"(-?[0-9.E-]+)d", _entity_tag(a, "@e[tag=up,limit=1]", "Motion"))]
+    flight = [motion()]
+    while _memories(a, up)["long_jump_mid_jump"] == "true":
+        # (It is in the air for sixteen to thirty-two ticks: every block from three to five away to a side, four down, by each
+        # of the four angles - 65, 70, 75 and 80 degrees - at nineteen twentieths of the velocity that is worked out.)
+        assert len(flight) <= 33, (flight, up.pos)
+        step_game(a, 1)
+        flight.append(motion())
+        if len(flight) == 2:
+            assert up.data[POSE] == (mc.SERIALIZER["kPose"], mc.POSE["kLongJumping"]), up.data
+    # The last but one is the tick it came down in, the last the one it thought about it in. (What is less than 0.003 to a
+    # side is nothing, LivingEntity.aiStep: so near is as it was. What others lose in the air - nine hundredths of the
+    # first two in a tick, two of the third - is more than that.)
+    air = flight[:-2]
+    assert len(air) >= 15 and all(len(m) == 3 for m in flight), flight
+    assert all(abs(m[0] - air[0][0]) < 0.0031 and abs(m[2] - air[0][2]) < 0.0031 for m in air), air
+    assert all(abs(m[1] - 0.08 - n[1]) < 0.0031 for m, n in zip(air, air[1:])), air
+    assert up.data[POSE] == (mc.SERIALIZER["kPose"], mc.POSE["kStanding"]), up.data
+    assert (S["kEntityGoatStep"], NEUTRAL, up.id, 2.0, 1.0) in a.entity_sounds, a.entity_sounds
+    assert 600 <= int(_memories(a, up)["long_jump_cooling_down"]) <= 1200, _memories(a, up)
+    # (By the same blocks and angles it comes down 0.82 short of the middle of the block at the most, and slides on a little.)
+    wx, wy, wz = middle(looks_at)
+    assert max(abs(wx - 16.5), abs(wz - 16.5)) >= 3, looks_at
+    assert up.pos[1] == wy == -60.0 and up.on_ground and _flat_distance(up, wx, wz) < 0.9, (up.pos, looks_at)
+    # From twelve blocks up at the most: it is nothing to it. Nor is the lower of the falls.
+    assert [_entity_tag(a, f"@e[tag={tag},limit=1]", "Health") for tag in ("up", "low", "high")] == ["10.0f", "10.0f", "3.0f"]
+    assert stuck.pos == (16.5, -56.0625, 0.5), stuck.pos
+
+    # ---- Level ground: a floor of five blocks by five in the air, too high over the grass to jump there. Two goats in three want
+    # to stroll first, and one that is where it was off to wants to again in that very tick: up here one stroll in
+    # twenty-seven finds a place (LandRandomPos: ten tries, at one of fifteen heights), and none off the floor. While it wants
+    # to be elsewhere it looks for no jump: it is put there.
+    run_command(a, "fill -10 -45 14 -6 -45 18 stone")
+    level = _mob(a, "kGoat", f'summon goat -7.5 -44.0 16.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["level"]}}')
+    stands, waits = level.pos, None
+    for _ in range(40):
+        step_game(a, 1)
+        memories = _memories(a, level)
+        if memories["long_jump_cooling_down"] != "-":
+            waits = int(memories["long_jump_cooling_down"])
+            break
+        if memories["walk_target"] != "-":
+            stands = middle(memories["walk_target"])
+            run_command(a, "tp @e[tag=level,limit=1] %s %s %s" % stands)
+    # (Drawn behind the search, which was in the tick before.)
+    assert waits is not None and 300 <= waits <= 600, (waits, _brain(a, level))
+    assert level.pos == stands, (level.pos, stands)
+    assert {s[2] for s in a.entity_sounds if s[0] == S["kEntityGoatLongJump"]} == {up.id}, a.entity_sounds
+
+
+@test()
+def a_hand_and_a_goat(srv: Server):
+    """A bucket on a grown goat is a bucket of milk (Goat.mobInteract), which the others hear in its voice; on a young one
+    it is nothing. Wheat is eaten, and that is heard twice - as every animal's, and once more as a goat's -, but once
+    when it was the last in the hand. Two that scream and are fed have a young one that screams (getBreedOffspring),
+    with both horns, its first jump and its first ram as far off as any goat's (GoatAi.initMemories) and half the
+    strength of a grown one, which one has that grows up (ageBoundaryReached). One that is summoned as it is has those
+    two waits as well, and a grown one's strength (finalizeSpawn). A command turns its head no further from its body than
+    fifteen degrees (Goat.setYHeadRot)."""
+    a = brain_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    x, y, z = SPAWN[0] + 3, SPAWN[1], SPAWN[2]
+    S = mc.SOUND
+    NEUTRAL = 6
+    still = f"{NO_SPEED},OnGround:1b,{_cooldowns(6000, 1200)}"
+    one = _mob(a, "kGoat", f'summon goat {x} {y} {z} {{{still},Rotation:[0f,0f],Tags:["one"]}}')
+    loud = _mob(a, "kGoat", f'summon goat {x} {y} {z + 3} {{{still},IsScreamingGoat:1b,Tags:["loud"]}}')
+    mate = _mob(a, "kGoat", f'summon goat {x + 2} {y} {z + 3} {{{still},IsScreamingGoat:1b,Tags:["mate"]}}')
+    young = _mob(a, "kGoat", f'summon goat {x} {y} {z - 3} {{{still},Age:-2,Tags:["young"]}}')
+    strength = 'attributes[{id:"minecraft:attack_damage"}].base'
+    assert _entity_tag(a, "@e[tag=young,limit=1]", strength) == "1.0d"
+
+    # Its body looks south, as it was summoned: its head follows a sixth of the way.
+    run_command(a, "rotate @e[tag=one,limit=1] 90 0")
+    settle(a)
+    assert (round(one.yaw * 256 / 360), one.head) == (packed_degrees(90.0), packed_degrees(15.0)), (one.yaw, one.head)
+
+    # ---- milk
+    change_mode(a, "gamemode survival")
+    b.expect("player_info_update")
+    run_command(a, "give @s bucket 3")
+    hold(a, 0)
+    settle(a, b)
+    for goat, sound in ((one, "kEntityGoatMilk"), (loud, "kEntityGoatScreamingMilk")):
+        mark = len(b.sounds)
+        _use_on(a, goat, None)
+        settle(a, b)
+        assert [s[0] for s in b.sounds[mark:]] == [S[sound]], b.sounds[mark:]
+    mark = len(b.sounds)
+    _use_on(a, young, None)
+    settle(a, b)
+    menu = server_menu(a)
+    assert menu[36] == (I["kBucket"], 1, {}) and menu.count((I["kMilkBucket"], 1, {})) == 2 and len(b.sounds) == mark, menu
+
+    # ---- wheat: the last of it, and of a hand that has everything
+    run_command(a, "clear @s")
+    run_command(a, "give @s wheat")
+    del a.entity_sounds[:]
+    _use_on(a, one, None)
+    assert [s[:3] for s in a.entity_sounds] == [(S["kEntityGoatEat"], NEUTRAL, one.id)], a.entity_sounds
+    assert server_menu(a)[36] is None, server_menu(a)[36]
+    run_command(a, "kill @e[tag=one]")       # (it is in love, and nobody's partner)
+    change_mode(a, "gamemode creative")
+    b.expect("player_info_update")
+    del a.entity_sounds[:]
+    mark = len(a.entity_log)
+    _use_on(a, loud, I["kWheat"])
+    _use_on(a, mate, None)
+    give(a, 36, 0)
+    settle(a)
+    eats = S["kEntityGoatScreamingEat"]
+    assert [s[:4] for s in a.entity_sounds] == [(eats, NEUTRAL, loud.id, 1.0)] * 2 + [(eats, NEUTRAL, mate.id, 1.0)] * 2, a.entity_sounds
+    assert all(0.8 <= s[4] <= 1.2 for s in a.entity_sounds), a.entity_sounds
+    assert [eid for name, eid, what in a.entity_log[mark:] if name == "entity_event" and what == 18] == [loud.id, mate.id]
+
+    # ---- one that is made by itself: its waits, a tick on (TIME_BETWEEN_RAMS, TIME_BETWEEN_LONG_JUMPS); and its strength, which
+    # is there because it was asked for as it was made. (It is given no speed: it would stroll among the others.)
+    fresh = _mob(a, "kGoat", f"summon goat {x} {y} {z - 6}")
+    named = "-".join((fresh.uuid[:8], fresh.uuid[8:12], fresh.uuid[12:16], fresh.uuid[16:20], fresh.uuid[20:]))
+    assert _entity_tag(a, named, strength) == "2.0d"
+    run_command(a, f"attribute {named} minecraft:movement_speed base set 0")
+    step_game(a, 1)
+    memory = _memories(a, fresh)
+    assert 600 - 1 <= int(memory["ram_cooldown_ticks"]) < 6000 and 600 - 1 <= int(memory["long_jump_cooling_down"]) < 1200, memory
+
+    # ---- a young one, of two that stand side by side: AnimalMakeLove starts when their sensors have seen the other - in one of
+    # their first twenty ticks - and takes sixty ticks, and up to forty-nine more.
+    step_game(a, 55)
+    assert set(of_type(a, "kGoat")) == {loud.id, mate.id, young.id, fresh.id}, of_type(a, "kGoat").keys()
+    assert _until(a, lambda: len(of_type(a, "kGoat")) == 5, 80) is not None, _brain(a, loud)
+    (kid,) = [e for e in of_type(a, "kGoat").values() if e.id not in (loud.id, mate.id, young.id, fresh.id)]
+    assert kid.data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), kid.data
+    assert _goats_values(kid) == {mc.GOAT_DATA["kIsScreamingGoat"]: True}, kid.data
+    step_game(a, 1)
+    memory = _memories(a, kid)      # (drawn in the tick it was born in, and one or two ticks counted down since)
+    assert 600 - 2 <= int(memory["ram_cooldown_ticks"]) < 6000 and 600 - 2 <= int(memory["long_jump_cooling_down"]) < 1200, memory
+    named = "-".join((kid.uuid[:8], kid.uuid[8:12], kid.uuid[12:16], kid.uuid[16:20], kid.uuid[20:]))
+    assert _entity_tag(a, named, strength) == "1.0d" and _entity_tag(a, "@e[tag=young,limit=1]", strength) == "2.0d"
+
+
 @test()
 def brains_are_kept():
     """What a mob with a Brain is, and what its Brain remembers, is there when the server starts again: an armadillo
     rolled up beside what scares it - its state, the danger it remembers and for how long, the ticks to its next
     scute -, a zoglin that is a baby, a camel that lies - since when, and what it is as a horse -, a hoglin and how long it
-    has been outside the nether, the blocks a sniffer digs in no more and the time it does not sniff for."""
+    has been outside the nether, the blocks a sniffer digs in no more and the time it does not sniff for; a goat that screams
+    and has one horn left, and how long it waits to ram and to jump; a frog of its kind that is pregnant, and how long it
+    does not leap."""
     world = tempfile.mkdtemp(prefix="world-brains-")
     srv = None
     try:
@@ -26668,6 +28203,8 @@ def brains_are_kept():
         x, y, z = SPAWN[0] + 4, SPAWN[1], SPAWN[2]
         shy = _mob(a, "kArmadillo", f'summon armadillo {x} {y} {z} {{{NO_SPEED},OnGround:1b,scute_time:5000,Tags:["shy"]}}')
         run_command(a, f'summon zombie {x + 3} {y} {z} {{NoAI:1b,PersistenceRequired:1b}}')
+        run_command(a, f'summon frog {x} {y} {z - 12} {{{NO_SPEED},OnGround:1b,variant:"minecraft:warm",Tags:["frog"],Brain:{{memories:'
+                       '{"minecraft:is_pregnant":{value:{}},"minecraft:long_jump_cooling_down":{value:5000}}}}')
         run_command(a, f'summon zoglin {x} {y} {z + 20} {{NoAI:1b,IsBaby:1b,PersistenceRequired:1b,Tags:["baby"]}}')
         # (On a stone: on grass it might be grazing by the time it is looked at.)
         run_command(a, f"setblock {math.floor(x)} {math.floor(y) - 1} {math.floor(z) + 10} stone")
@@ -26685,6 +28222,7 @@ def brains_are_kept():
         run_command(a, f'summon sniffer {x} {y} {z - 20} {{NoAI:1b,Tags:["dug"],Brain:{{memories:{{'
                        '"minecraft:sniff_cooldown":{value:{},ttl:8000L},'
                        '"minecraft:sniffer_explored_positions":{value:[' + ",".join(places) + ']}}}}')
+        run_command(a, f'summon goat {x} {y} {z - 12} {{NoAI:1b,IsScreamingGoat:1b,HasLeftHorn:0b,{_cooldowns(4321, 987)},Tags:["goat"]}}')
         assert _until(a, lambda: _armadillo_state(shy) == 2, 60) is not None, shy.data
         assert _entity_tag(a, "@e[tag=shy,limit=1]", "state") == '"scared"'
         assert srv.stop() == 0, srv.read_log()
@@ -26711,6 +28249,11 @@ def brains_are_kept():
         assert re.search(r'"minecraft:sniff_cooldown": \{(?=[^}]*\{\})(?=.*ttl: 8000L)', kept), kept
         assert re.findall(r"\[I; (-?\d+), -61, 0\]", kept) == [str(i) for i in range(21)], kept
         assert kept.count("minecraft:the_nether") == 1 and kept.count("minecraft:overworld") == 20 and "nowhere" not in kept, kept
+        (frog,) = of_type(c, "kFrog").values()
+        assert frog.data[mc.FROG_DATA["kVariant"]] == (mc.SERIALIZER["kFrogVariant"], 2), frog.data
+        kept = _entity_tag(c, "@e[tag=frog,limit=1]", "Brain")
+        left = re.search(r'long_jump_cooling_down"?: \{value: (\d+)\}', kept)
+        assert "minecraft:is_pregnant" in kept and left and 4500 < int(left.group(1)) < 5000, kept
         (baby,) = of_type(c, "kZoglin").values()
         assert baby.data[mc.ZOGLIN_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), baby.data
         assert _entity_tag(c, "@e[tag=baby,limit=1]", "IsBaby") == "1b"
@@ -26721,6 +28264,11 @@ def brains_are_kept():
         assert -1000000 < count < -900000, count
         (safe,) = [e for e in of_type(c, "kHoglin").values() if mc.HOGLIN_DATA["kImmuneToZombification"] in e.data]
         assert safe.data[mc.HOGLIN_DATA["kImmuneToZombification"]] == (mc.SERIALIZER["kBoolean"], True), safe.data
+        (goat,) = of_type(c, "kGoat").values()
+        assert _goats_values(goat) == {mc.GOAT_DATA["kIsScreamingGoat"]: True, mc.GOAT_DATA["kHasLeftHorn"]: False}, goat.data
+        assert [_entity_tag(c, "@e[tag=goat,limit=1]", key) for key in ("IsScreamingGoat", "HasLeftHorn", "HasRightHorn")] == ["1b", "0b", "1b"]
+        for memory, ticks in (("ram_cooldown_ticks", 4321), ("long_jump_cooling_down", 987)):     # (NoAI: nothing counts them down)
+            assert _entity_tag(c, "@e[tag=goat,limit=1]", f'Brain.memories."minecraft:{memory}".value') == str(ticks), memory
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
     finally:
@@ -27069,6 +28617,326 @@ def two_sniffers_leave_an_egg(srv: Server):
     (born,) = [e for i, e in of_type(a, "kSniffer").items() if i not in (one.id, two.id)]
     assert born.data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), born.data
     assert int(_entity_tag(a, "@e[type=sniffer,tag=!one,tag=!two,limit=1]", "Age")) == -48000
+
+
+def _frog(a: Client, tag: str, x: float, y: float, z: float, more: str = "", remembers: str = ""):
+    """A frog of a command remembers no leap (FrogAi.initMemories is its finalizeSpawn's, which one with a tag does
+    without), and leaps as soon as it may: this one leapt just now, and does not again for as long as a scenario lasts."""
+    brain = '{memories:{"minecraft:long_jump_cooling_down":{value:100000}' + remembers + "}}"
+    return _mob(a, "kFrog", f'summon frog {x} {y} {z} {{OnGround:1b,Tags:["{tag}"],Brain:{brain}{more}}}')
+
+
+PREGNANT = ',"minecraft:is_pregnant":{value:{}}'
+
+
+def _pose(e) -> int:
+    return e.data.get(mc.DATA["kPose"], (0, mc.POSE["kStanding"]))[1]
+
+
+def _tongue_target(e) -> int | None:
+    return e.data.get(mc.FROG_DATA["kTongueTarget"], (0, None))[1]
+
+
+@test()
+def a_frog_catches_a_slime(srv: Server):
+    """A frog is after the smallest slimes and magma cubes (FrogAttackablesSensor: the nearest it sees, less than ten
+    blocks away). It goes to one, shoots its tongue out from 1.75 blocks (ShootTongue; its client is told whom it is out
+    for), draws it in, and in the seventh tick from there eats it: it is gone at once, and a slime ball lies there - of
+    a magma cube a froglight of the frog's kind. One it finds no way to it lets be for a hundred ticks. A slime further
+    off and a cow it sees, and does not mind."""
+    a = brain_start(srv)
+    S, POSE, SER = mc.SOUND, mc.POSE, mc.SERIALIZER
+    lying = lambda item: sum(e.data[mc.ITEM_DATA["kItem"]][1][0] == I[item] for e in of_type(a, "kItem").values())
+    # Nine blocks above the ground, where there is next to nowhere to stroll to (LandRandomPos: seven blocks up or down):
+    # three blocks by thirteen, and the frog at one end.
+    run_command(a, "fill 10 -52 8 22 -52 10 stone")
+    frog = _frog(a, "one", 10.5, -51, 9.5, ',variant:"minecraft:warm"')
+    step_game(a, 1)
+    told = _brain(a, frog)
+    assert told["activities"] == ["core", "idle"] and (told["health"], told["max_health"]) == (10.0, 10.0), told
+    assert [line.partition(": ")[0] for line in told["memories"]] == [
+        "attack_target", "breed_target", "cant_reach_walk_target_since", "hurt_by", "hurt_by_entity", "is_in_water", "is_panicking",
+        "is_pregnant", "long_jump_cooling_down", "long_jump_mid_jump", "look_target", "mobs", "nearest_attackable", "path",
+        "temptation_cooldown_ticks", "tempting_player", "unreachable_tongue_targets", "visible_mobs", "walk_target"], told["memories"]
+    assert a.debug_values.get((frog.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])) == [], "a frog has no goals"
+    assert frog.data[mc.FROG_DATA["kVariant"]] == (SER["kFrogVariant"], 2) and _tongue_target(frog) is None, frog.data
+
+    slime = _mob(a, "kSlime", 'summon slime 16.5 -51 9.5 {CustomName:"Blob"}')
+    del a.entity_sounds[:]
+    # The two sensors it takes look every twenty ticks each; and what it is at it finishes: a croak, of sixty, or a walk,
+    # of 250 at the most (MoveToTargetSink).
+    assert _until(a, lambda: _tongue_target(frog) == slime.id, 360) is not None, _brain(a, frog)
+    assert frog.data[mc.FROG_DATA["kTongueTarget"]][0] == SER["kOptionalUnsignedInt"], frog.data
+    assert "tongue" in _brain(a, frog)["activities"] and _does(a, frog, "ShootTongue"), _brain(a, frog)
+    memory = _memories(a, frog)
+    assert (memory["attack_target"], memory["nearest_attackable"], memory["look_target"]) == ("Blob", "Blob", "Blob"), memory
+    # It goes there - six blocks less 1.75, and a client is told where it is every third tick - and is heard.
+    assert _until(a, lambda: _pose(frog) == POSE["kUsingTongue"], 200) is not None, (frog.pos, _brain(a, frog))
+    assert frog.pos[0] > 14.0, frog.pos
+    assert a.entity_sounds == [(S["kEntityFrogTongue"], 6, frog.id, 2.0, 1.0)], a.entity_sounds     # (NEUTRAL)
+    mark = len(a.entity_log)
+    # "eatAnimationTimer++ >= 6", asked first in the tick after - and it does not lie there dying for twenty ticks.
+    assert _until(a, lambda: slime.id not in a.entities, 20) == 7
+    assert a.entity_sounds[1:] == [(S["kEntityFrogEat"], 6, frog.id, 2.0, 1.0)], a.entity_sounds
+    assert not any(name == "entity_event" and eid == slime.id and what == 60 for name, eid, what in a.entity_log[mark:])
+    assert _until(a, lambda: _pose(frog) == POSE["kStanding"], 5) == 1 and _tongue_target(frog) is None, frog.data
+    assert _brain(a, frog)["activities"] == ["core", "idle"] and _memories(a, frog)["attack_target"] == "-", _brain(a, frog)
+    (ball,) = of_type(a, "kItem").values()
+    assert ball.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kSlimeBall"], 1), ball.data
+    assert not of_type(a, "kExperienceOrb")
+
+    # A magma cube: a froglight, and a warm frog's is the pearlescent one.
+    _mob(a, "kMagmaCube", "summon magma_cube 17.5 -51 9.5")
+    for _ in range(50):
+        step_game(a, 10)
+        if not of_type(a, "kMagmaCube"):
+            break
+    step_game(a, 1)
+    assert (lying("kPearlescentFroglight"), lying("kSlimeBall"), lying("kMagmaCream")) == (1, 1, 0), of_type(a, "kItem")
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # On a pillar of its own: a slime on another, eleven blocks away, and a cow on a third. It sees them both.
+    run_command(a, "fill 10 -52 8 22 -52 10 air")
+    for at in (10, 12, 19, 21):
+        run_command(a, f"setblock {at} -52 9 stone")
+    still = _frog(a, "still", 10.5, -51, 9.5, "," + NO_SPEED)
+    far = _mob(a, "kSlime", 'summon slime 21.5 -51 9.5 {CustomName:"Far",Tags:["far"]}')
+    _mob(a, "kCow", 'summon cow 12.5 -51 9.5 {NoAI:1b,CustomName:"Daisy"}')
+    step_game(a, 45)
+    memory = _memories(a, still)
+    assert "Far" in memory["visible_mobs"] and "Daisy" in memory["visible_mobs"], memory
+    assert (memory["nearest_attackable"], memory["attack_target"]) == ("-", "-"), memory
+    # Nine blocks away: it is after it, finds no way there ("canPathfindToTarget") and remembers that it did not.
+    run_command(a, "tp @e[tag=far,limit=1] 19.5 -51 9.5")
+    assert _until(a, lambda: _memories(a, still)["unreachable_tongue_targets"] == "[Far] (ttl)", 60) is not None, _memories(a, still)
+    # Its sensor's next turn, and there is nobody to be after ...
+    step_game(a, 21)
+    memory = _memories(a, still)
+    assert (memory["nearest_attackable"], memory["attack_target"], memory["unreachable_tongue_targets"]) == ("-", "-", "[Far] (ttl)"), memory
+    assert _brain(a, still)["activities"] == ["core", "idle"] and _tongue_target(still) is None, _brain(a, still)
+    # ... until the hundred ticks are over (and the sensor has had another).
+    step_game(a, 80)
+    assert _until(a, lambda: _memories(a, still)["attack_target"] == "Far", 60) is not None, _memories(a, still)
+    assert far.id in a.entities
+
+
+@test()
+def a_frog_croaks_on_land_and_leaves_the_water(srv: Server):
+    """On land a frog croaks now and then, for sixty ticks, in a pose of its own (Croak). In water it knows that it is
+    (IsInWaterSensor), swims (Activity.SWIM), and makes for the nearest place to stand (TryFindLand); there it climbs
+    out, and is in water no more."""
+    a = brain_start(srv)
+    POSE = mc.POSE
+    # On a block in the air: nothing to stroll to. It has four things to do, and tries them by a draw every tick.
+    run_command(a, "setblock 14 -50 20 stone")
+    frog = _frog(a, "croaks", 14.5, -49, 20.5)
+    assert _until(a, lambda: _pose(frog) == POSE["kCroaking"], 60) is not None, _brain(a, frog)
+    assert _does(a, frog, "RunOne: [Croak]"), _brain(a, frog)
+    assert _until(a, lambda: _pose(frog) == POSE["kStanding"], 70) == 60
+
+    # In the middle of a pool of nine by nine with a ring of slabs about it - a shore: over a wall as high as a block it
+    # gets by its impetus or not. In its first tick it looks for land: six blocks away on every side and one up (a slab's
+    # face holds nothing up) - and of those as near the one of the lowest x is the first.
+    run_command(a, "fill 11 -61 -1 21 -61 9 smooth_stone_slab")
+    run_command(a, "fill 12 -61 0 20 -61 8 water")
+    wet = _frog(a, "wet", 16.5, -61, 4.5)
+    step_game(a, 1)
+    assert _memories(a, wet)["walk_target"] == "BlockPos{x=10, y=-60, z=4}", _memories(a, wet)
+    # (Its sensor has its first turn in one of its first twenty ticks, and it is still in the water then: it rises by a
+    # twentieth of a block a tick at the most, from nothing, and there is most of a block of water over it.)
+    assert _until(a, lambda: _memories(a, wet)["is_in_water"] == "INSTANCE", 20) is not None, (wet.pos, _brain(a, wet))
+    assert _brain(a, wet)["activities"] != ["core", "idle"] and "swim" in _brain(a, wet)["activities"], _brain(a, wet)
+
+    # It climbs out there, as straight as it went, by the fortieth tick or so: out over the slab, and up on the grass
+    # behind it. (What it knows of it is asked behind its sensor's next turn, and not before: on its way it comes clear of
+    # the water for some ticks, which that sensor may have seen. And the pool is filled in, for it strolls off at once and
+    # might be in it again by then.)
+    assert _until(a, lambda: wet.pos[0] < 11.5, 80) is not None, (wet.pos, _brain(a, wet))
+    assert 10.5 < wet.pos[0] and -60.6 < wet.pos[1] and 3.5 < wet.pos[2] < 5.5, wet.pos
+    run_command(a, "fill 12 -61 0 20 -61 8 grass_block")
+    step_game(a, 21)
+    assert _memories(a, wet)["is_in_water"] == "-" and _brain(a, wet)["activities"] == ["core", "idle"], (wet.pos, _brain(a, wet))
+
+
+@test()
+def a_frog_lays_its_spawn_on_water(srv: Server):
+    """What is pregnant lays its spawn where it stands beside water (TryLaySpawnOnFluidNearLand): on the first of the
+    blocks north, east, south and west of the one it stands on that is a source with nothing but air above it. Where there
+    is none within eight blocks it stays pregnant. Two frogs that are fed fall in love like any animals, and have no young
+    one: one of them is pregnant then (Frog.spawnChildFromBreeding), and goes to the edge of the water
+    (TryFindLandNearLiquid)."""
+    a = brain_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    # An island in a pond, and a lily pad north of it.
+    run_command(a, "fill 15 -61 7 17 -61 9 water")
+    run_command(a, "setblock 16 -61 8 stone")
+    run_command(a, "setblock 16 -60 7 lily_pad")
+    mother = _frog(a, "island", 16.5, -60, 8.5, remembers=PREGNANT)
+    dry = _frog(a, "dry", 16.5, -60, 26.5, remembers=PREGNANT)
+    # Its first tick it idles, as every brain begins; in its second it is about it, but stands on nothing yet: what is new
+    # has no velocity in its first tick, and touches the ground with its second (Entity.move). In its third it lays.
+    assert B["kFrogspawn"] not in step_game(a, 1).values()
+    assert "lay_spawn" in _brain(a, mother)["activities"] and _memories(a, mother)["is_pregnant"] == "INSTANCE", _brain(a, mother)
+    del a.entity_sounds[:]
+    assert B["kFrogspawn"] not in step_game(a, 1).values()
+    assert step_game(a, 1).get((17, -60, 8)) == B["kFrogspawn"]
+    assert a.entity_sounds == [(S["kEntityFrogLaySpawn"], 4, mother.id, 1.0, 1.0)], a.entity_sounds     # (BLOCKS)
+    assert _memories(a, mother)["is_pregnant"] == "-" and _brain(a, mother)["activities"] == ["core", "idle"], _brain(a, mother)
+    assert B["kFrogspawn"] not in step_game(a, 60).values()
+    assert _memories(a, dry)["is_pregnant"] == "INSTANCE" and "lay_spawn" in _brain(a, dry)["activities"], _brain(a, dry)
+    assert "minecraft:is_pregnant" in _entity_tag(a, "@e[tag=dry,limit=1]", "Brain")
+    run_command(a, "kill @e[type=frog]")
+    step_game(a, 22)
+
+    one, two = _frog(a, "one", 12.5, -60, 7.5), _frog(a, "two", 12.5, -60, 9.5)
+    del a.entity_sounds[:]
+    mark = len(a.entity_log)
+    _use_on(a, one, I["kSlimeBall"])
+    _use_on(a, two, I["kSlimeBall"])
+    give(a, 36, 0)
+    settle(a)
+    assert sorted(eid for name, eid, what in a.entity_log[mark:] if name == "entity_event" and what == 18) == sorted([one.id, two.id])
+    assert a.entity_sounds == [(S["kEntityFrogEat"], 6, e.id, 2.0, 1.0) for e in (one, two)], a.entity_sounds
+    # They see each other within twenty ticks, and are together for 60 to 109 (AnimalMakeLove).
+    assert _until(a, lambda: bool(of_type(a, "kExperienceOrb")), 140) is not None, (_brain(a, one), _brain(a, two))
+    assert len(of_type(a, "kFrog")) == 2
+    (mother,) = [e for e in (one, two) if _memories(a, e)["is_pregnant"] != "-"]
+    assert "lay_spawn" in _brain(a, mother)["activities"], _brain(a, mother)
+    # She sets out for the edge of the water when she has not been asked to for forty ticks - and she is asked in every one in
+    # which she is on her way nowhere, so that takes a stroll as long (TryFindLandNearLiquid); and she lays if she comes there
+    # with her feet on the ground. (So it is drawn how often she tries, and walls keep her where the pond is near.)
+    for wall in ("10 -60 2 22 -58 2", "10 -60 14 22 -58 14", "10 -60 3 10 -58 13", "22 -60 3 22 -58 13"):
+        run_command(a, f"fill {wall} glass")
+    laid: list = []
+    for _ in range(250):
+        laid = [pos for pos, state in step_game(a, 20).items() if state == B["kFrogspawn"]]
+        if laid:
+            break
+    # On the pond, from whichever side it came: over water with air above it - not the stone, the lily pad or the first one's spawn.
+    free = {(x, -60, z) for x in range(15, 18) for z in range(7, 10)} - {(16, -60, 8), (16, -60, 7), (17, -60, 8)}
+    assert len(laid) == 1 and laid[0] in free, (laid, mother.pos, _brain(a, mother))
+    assert _memories(a, mother)["is_pregnant"] == "-", _memories(a, mother)
+    # Neither is fed into love again for five minutes; and of no frog an age is kept, which it has all the same.
+    _use_on(a, one, I["kSlimeBall"])
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "InLove") == "0"
+    assert run_command(a, "data get entity @e[tag=one,limit=1] Age")["said"] == [failure(tr("arguments.nbtpath.nothing_found", "Age"))]
+
+
+@test()
+def a_frog_is_never_young_and_falls_lightly(srv: Server):
+    """A frog's egg used on a frog makes nothing, and is not used up: it is an animal that is never young
+    (Frog.canBeABaby). On the grass it makes one, of the biome's kind, that leaps no sooner than five to seven seconds
+    from there (FrogAi.initMemories). A fall takes five points less of a frog than of others (calculateFallDamage). It
+    comes to who holds a slime ball."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    one = _frog(a, "one", x + 3, y, z, "," + NO_SPEED)
+    run_command(a, "give @s frog_spawn_egg 2")
+    hold(a, 0)
+    a.send("interact", mc.interact(one.id))
+    settle(a)
+    assert set(of_type(a, "kFrog")) == {one.id} and server_menu(a)[36] == (I["kFrogSpawnEgg"], 2, {}), server_menu(a)[36]
+    click(a, (math.floor(x), math.floor(y) - 1, math.floor(z) + 3), 1, seq=1)
+    collect(a)
+    assert len(of_type(a, "kFrog")) == 2 and server_menu(a)[36] == (I["kFrogSpawnEgg"], 1, {}), server_menu(a)[36]
+    hatched = "@e[type=frog,tag=!one,limit=1]"
+    assert _entity_tag(a, hatched, "variant") == '"minecraft:temperate"'        # (the plains')
+    cooldown = re.search(r'long_jump_cooling_down"?: \{value: (\d+)\}', _entity_tag(a, hatched, "Brain"))
+    assert cooldown and 100 <= int(cooldown.group(1)) <= 140, _entity_tag(a, hatched, "Brain")
+    change_mode(a, "gamemode creative")
+    run_command(a, "clear @s")
+    run_command(a, "kill @e[type=frog]")
+    step_game(a, 22)
+
+    # Twelve blocks: nine points of a pig's ten, and four of a frog's. Eight blocks: five less five.
+    _frog(a, "high", x + 4, y + 12, z + 2, "," + NO_SPEED)
+    _frog(a, "low", x + 4, y + 8, z - 2, "," + NO_SPEED)
+    run_command(a, f'summon pig {x + 4} {y + 12} {z + 6} {{{NO_SPEED},Tags:["pig"]}}')
+    step_game(a, 30)
+    assert [_entity_tag(a, f"@e[tag={tag},limit=1]", "Health") for tag in ("high", "low", "pig")] == ["6.0f", "10.0f", "1.0f"]
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # A slime ball in a hand: its sensor sees that within twenty ticks, and it comes (FollowTemptation, to 2.5 blocks).
+    tempted = _frog(a, "tempted", x + 6, y, z)
+    give(a, 36, I["kSlimeBall"])
+    hold(a, 0)
+    settle(a)
+    assert _until(a, lambda: _does(a, tempted, "FollowTemptation"), 21) is not None, _brain(a, tempted)
+    assert _memories(a, tempted)["tempting_player"] == "Alice", _memories(a, tempted)
+    step_game(a, 300)
+    assert _flat_distance(tempted, x, z) < 3.5, tempted.pos
+
+
+@test()
+def a_frog_leaps_onto_a_lily_pad(srv: Server):
+    """A frog that remembers no leap looks for a place within four blocks where it could land and that it cannot walk to
+    (LongJumpToPreferredBlock): a lily pad, a trapdoor, whatever bears it. It looks there for two seconds and is off, in a
+    pose of its own, and nothing slows it on the way (LongJumpMidJump). Having come down it does not leap for five to seven
+    seconds. Where it can walk to all there is it waits for half of that and looks again; and one that leapt lately stays."""
+    a = brain_start(srv)
+    S, POSE = mc.SOUND, mc.POSE
+
+    # Nine blocks above the ground: a block to stand on, and four blocks east of it, level with that, what there is to land on -
+    # over water that glass holds, which nothing that jumps far lands on (isSolidRender). And a glass roof three blocks over
+    # its feet: of the four angles it may leap at, in an order that is drawn, 65 degrees alone passes under that (unit test
+    # Frog.LeapsUnderARoofAtOneAngleAlone).
+    # (All of it within a player's hearing, who is at 8.5, -60, 8.5: a sound as loud as 1.0 is heard for sixteen blocks.)
+    for z, landing in ((9, "lily_pad"), (17, "lily_pad"), (1, "oak_trapdoor")):
+        for build in (f"setblock 10 -52 {z} stone", f"fill 13 -54 {z - 1} 15 -53 {z + 1} glass", f"setblock 14 -53 {z} water",
+                      f"setblock 14 -52 {z} {landing}", f"fill 9 -48 {z - 1} 15 -48 {z + 1} glass"):
+            run_command(a, build)
+    SOON = 'Brain:{memories:{"minecraft:long_jump_cooling_down":{value:1}}}'
+    leaps, other, walks = (_mob(a, "kFrog", f'summon frog {at} {{OnGround:1b,Tags:["{tag}"],{NO_SPEED},{SOON}}}')
+                           for tag, at in (("leaps", "10.5 -51 9.5"), ("other", "10.5 -51 1.5"), ("walks", "24.5 -60 17.5")))
+    rested = _frog(a, "rested", 10.5, -51, 17.5, "," + NO_SPEED)
+    heard = lambda e: [sound for sound in a.entity_sounds if sound[2] == e.id]
+    place = lambda tag: [float(v[:-1]) for v in _entity_tag(a, f"@e[tag={tag},limit=1]", "Pos")[1:-1].split(", ")]
+
+    # In its first tick it idles, as every brain begins; in its second its wait is over; in its third it has found where to.
+    # (One that waits for nothing is asked in its second, when it stands on nothing yet - what is new touches the ground
+    # with that one -, and is not asked again for half a wait.)
+    step_game(a, 3)
+    assert "long_jump" in _brain(a, leaps)["activities"] and _does(a, leaps, "LongJumpToPreferredBlock"), _brain(a, leaps)
+    assert _memories(a, leaps)["look_target"] == "BlockPos{x=14, y=-51, z=9}", _memories(a, leaps)
+    # On the grass it has looked, too, and there was nowhere it could not have walked to: it waits, half of 100 to 140 ticks.
+    step_game(a, 1)
+    memory = _memories(a, walks)
+    assert 50 <= int(memory["long_jump_cooling_down"]) <= 70 and _brain(a, walks)["activities"] == ["core", "idle"], memory
+    # "if (timestamp - prepareJumpStart < 40L) return": it is off forty ticks after the one it chose in.
+    assert not heard(leaps)
+    assert _until(a, lambda: bool(heard(leaps)), 60) == 39, _brain(a, leaps)
+    assert heard(leaps) == [(S["kEntityFrogLongJump"], 6, leaps.id, 1.0, 1.0)], a.entity_sounds      # (NEUTRAL)
+    assert _memories(a, leaps)["long_jump_mid_jump"] == "true", _memories(a, leaps)
+    assert _until(a, lambda: _pose(leaps) == POSE["kLongJumping"], 2) == 1, _brain(a, leaps)
+    # It left the ground at 0.538792 a tick, and falls by 0.08 a tick faster each tick: after n of them it is n * 0.538792 -
+    # 0.04 * n * (n - 1) up. The pad's top is 0.90625 lower than where it stood: the sixteenth takes it there (the first is
+    # that of the tick it was off in), and in the tick behind that one it is heard - sixteen after it was off, less the one
+    # above. It has come 16 * 0.251243 blocks by then, and goes on with a tenth of that speed.
+    assert _until(a, lambda: len(heard(leaps)) > 1, 40) == 15, (place("leaps"), _brain(a, leaps))
+    assert heard(leaps)[1:] == [(S["kEntityFrogStep"], 6, leaps.id, 2.0, 1.0)] and _pose(leaps) == POSE["kStanding"], heard(leaps)
+    memory = _memories(a, leaps)
+    assert memory["long_jump_mid_jump"] == "-" and 100 <= int(memory["long_jump_cooling_down"]) <= 140, memory
+    x, y, z = place("leaps")
+    assert abs(x - (10.5 + 16.1 * 0.251243)) < 0.001 and (y, z) == (-52 + 1.5 / 16, 9.5), (x, y, z)
+    assert _entity_tag(a, "@e[tag=leaps,limit=1]", "Health") == "10.0f"
+
+    # On a trapdoor, too. (Every other time it wants what it prefers first: and where there is none of that, the first block
+    # that was drawn is all it tries, and it looks again after 50 to 70 ticks. It has not found it in twenty goes but once in a
+    # million times.)
+    for _ in range(150):
+        if len(heard(other)) > 1:
+            break
+        step_game(a, 10)
+    assert heard(other) == [(S["kEntityFrogLongJump"], 6, other.id, 1.0, 1.0), (S["kEntityFrogStep"], 6, other.id, 2.0, 1.0)], (
+        heard(other), _brain(a, other))
+    x, y, z = place("other")
+    assert 14.5 < x < 14.6 and (y, z) == (-52 + 3 / 16, 1.5), (x, y, z)
+    # ... and neither of those two has stirred.
+    assert not heard(rested) and place("rested") == [10.5, -51.0, 17.5], (heard(rested), place("rested"))
+    assert not heard(walks) and place("walks") == [24.5, -60.0, 17.5], (heard(walks), place("walks"))
 
 
 @test(alone=True, slow=True)

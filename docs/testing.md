@@ -25,7 +25,14 @@ The whole of them; AGENTS.md has the gate.
   A mob that thinks does what it likes: one that a scenario only wants to stand there - to be hit, thrown, burnt,
   dropped on something - is summoned with no speed (`NO_SPEED` in run.py: it turns and looks about, and goes
   nowhere), not with `NoAI`, which keeps a mob from being moved at all (it neither falls nor is thrown, as on a
-  vanilla server); it still keeps itself up in water (a `FloatGoal`: put a lid on the water of what is to drown).
+  vanilla server); it still keeps itself up in water (a `FloatGoal`: put a lid on the water of what is to drown). One that
+  must keep its speed is put back to its place every tick. What a mob with a Brain makes of who stands by it is asked once
+  all its sensors have looked (`SETTLED` ticks: `docs/conventions/mob-brains.md`, which has the rest of what such a scenario
+  has to know). And whoever has just been summoned stands on nothing until its second tick is over, whatever `OnGround` its
+  tag says (`Entity.move` finds the ground by the way down, and what is new has no velocity in its first tick): what a mob
+  does of itself only where it stands - a leap, a ram, a laying - is asked for from its third tick on.
+  The id of an entity that is gone is given to the next that is made: who has turned into another, or has died, is told
+  by its type beside its id.
   What a mob says by itself now and then (`Mob.playAmbientSound`: a draw a tick) is not among a client's `sounds`
   but in its `ambient_sounds`: a scenario that lists the sounds it expects is not asked to expect those. Nor is what is
   heard of it as it goes: steps and strokes in water are in `step_sounds`. (`heard` has all three lists as one, in the
@@ -39,6 +46,11 @@ The whole of them; AGENTS.md has the gate.
   A world that comes back is compared as frames: the chunks one client was sent before, another after, byte
   for byte (`frames()`). A vanilla world for the import is written out by hand (`anvil_world()` in run.py, from
   the jar's layouts), as NBT is.
+- The unit tests run in shards, eight at the most, each a process of its own (`tools/check.py`; gtest gives test i to shard
+  i mod n): none leans on the one before it, and one that would take longer than a shard's share of the rest is cut into
+  slices by a parameter, eight tests in a row, so that every shard gets one - the overworld's structures are
+  `Structure/PortedStructures.AreVanillas/0` to `/7`. A test that puts an entity into the table keeps its handle, never its
+  row: a player takes the first row behind the players, and who had it is moved.
 - NBT in tests is written out by hand, never by the code under test: `tests/unit/nbt_bytes.hpp` (C++) builds
   tags from the layouts in the jar, `mc.nbt()` / `Reader.nbt()` in mcproto.py are the test client's own
   reader and writer (`mc.snbt()` prints a value; a dict keeps the wire's entry order, so `mc.nbt(read) ==
@@ -59,6 +71,9 @@ The whole of them; AGENTS.md has the gate.
   default, 2): chunks are sent at the pace of ticks, and a scenario that is about the view asks for one.
 - Before calling work done: `ctest --preset release` passes **and** the integration suite is clean under
   the `dev` preset (ASan/UBSan/LSan) - `tools/check.py full` runs both. The server must exit with code 0 on SIGTERM.
+  Undefined behaviour is a failure there: run.py starts the server, and `tools/check.py` the unit tests, with
+  `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` where nothing else is set. Without that a build with sanitizers says
+  what it found and goes on, and what it said of a scenario that passes goes with that server's log.
   That gate is Linux's: on Windows there are no sanitizers, a server is stopped by `stop` on its console (and must
   exit with 0 then), and `MC_WINDOWS_WAYS=1` runs the scenarios that way on Linux (`docs/conventions/platforms.md`).
   (The dev build leaves the sanitizers off seven files: the terrain's arithmetic - noise, density, biomes, aquifers,

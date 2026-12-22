@@ -43,9 +43,11 @@ around a push and nowhere else. A move from outside an entity's tick sets no syn
 nine and its shut slots. One container seen from outside is a `ContainerView` (`Game::container_at`:
 `HopperBlockEntity.getContainerAt` for blocks) and the one way in is `add_item_to_container` (`HopperBlockEntity.addItem`).
 Block entities tick by kind, each kind in the order its entries were made - not in one list as vanilla's do.
-A dispenser drops what has no behaviour of its own (`gen::dispenser::kSpecial`: `DispenserBlock.DISPENSER_REGISTRY`),
-primes TNT and fills an empty bucket; the other behaviours fail with the click of an empty dispenser until they are
-ported - never a drop where vanilla would use the item.
+A dispenser puts what is worn and has no behaviour of its own (`gen::dispenser::kSpecial`:
+`DispenserBlock.DISPENSER_REGISTRY`) on whoever stands before it and can wear it (`Game::dispense_equipment`,
+`server/mobs/pickup.cpp`), drops anything else that has none, primes TNT and fills an empty bucket; the other behaviours
+fail with the click of an empty dispenser until they are ported - never a drop where vanilla would use the item. What is
+thrown out has no pickup delay.
 
 **Tests and probes.** Scenarios freeze the game and count ticks (`step_game`, `after`; run.py "redstone"). New
 behaviour gets its steps in the section of `tools/vanilla/block_probe.py` it belongs to - `wire`, `diodes`,

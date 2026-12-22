@@ -4,10 +4,11 @@
 26.3 is ported - the search, the type of a cell, the walking evaluator - and of
 `net.minecraft.world.entity.ai.navigation` `PathNavigation`, `GroundPathNavigation` and a spider's
 `WallClimberNavigation`; each is held to a vanilla server by recordings (the paths it found, the walks its cows
-took) and by the probe's `fight` part. The other kinds of navigation and their evaluators are not built: each
-comes with its first mob. A part that is built keeps its paragraph as its rule;
-what building it shows to be otherwise is changed here in the same commit. Who asks for a path, and what moves a
-mob along one, is `docs/conventions/mob-ai.md`.
+took) and by the probe's `fight` part. What walks and swims (2026-12-22: `AmphibiousNodeEvaluator`,
+`AmphibiousPathNavigation`, a frog's classes of both) is held by a frog's paths, seventeen of the recorded ones. The
+other kinds of navigation and their evaluators are not built: each comes with its first mob. A part that is built
+keeps its paragraph as its rule; what building it shows to be otherwise is changed here in the same commit. Who asks
+for a path, and what moves a mob along one, is `docs/conventions/mob-ai.md`.
 
 **A path is vanilla's, node for node.** Which way a zombie takes round a fence is seen, and farms are built on it.
 `ai::find_path` gives the nodes `PathFinder.findPath` gives for the same blocks, the same mob and the same targets -
@@ -59,9 +60,9 @@ clock - so it runs in a unit test, as `src/phys` does.
 |---|---|
 | `path.hpp`, `path.cpp` | `Walker`, `PathAsk`, `Node`, the heap and the tables of a search (`PathScratch`), `Path` and where paths are kept (`PathPool`), `PathDebug`, `find_path` |
 | `path_type.hpp`, `path_type.cpp` | `PathType`; the type of a cell (`cell_type`, `slow::cell_type`), the blocks a search reads (`Cells`) |
-| `walk_nodes.cpp` | `WalkNodeEvaluator`: the start, the neighbours, steps up and falls, the type of a mob's box at a cell. `AmphibiousNodeEvaluator` will be this one with a flag (it extends it) |
+| `walk_nodes.cpp` | `WalkNodeEvaluator`: the start, the neighbours, steps up and falls, the type of a mob's box at a cell. `AmphibiousNodeEvaluator` is this one with a flag (`Walker::amphibious`: it extends it), and a frog's class of it two lines more |
 | `swim_nodes.cpp`, `fly_nodes.cpp` | not there: `SwimNodeEvaluator`, `FlyNodeEvaluator` - with the first mob that needs one |
-| `navigation.hpp`, `navigation.cpp` | `PathNavigation`, `GroundPathNavigation` and `WallClimberNavigation` over `ai::Nav` (a mind's: `mind.hpp`): asking for a path, taking one, following it, giving it up |
+| `navigation.hpp`, `navigation.cpp` | `PathNavigation`, `GroundPathNavigation`, `WallClimberNavigation` and `AmphibiousPathNavigation` (a frog's too) over `ai::Nav` (a mind's: `mind.hpp`): asking for a path, taking one, following it, giving it up |
 
 The tables are `tools/mcgen/gen_mobs.py`'s (`mobs.hpp`): `path::kState` (`state_path.bin`), `path::kFloor`
 (`state_floor.bin`), `PathType`'s constants and maluses, and `mobs::kMalus` - what a path type costs each entity type.
@@ -70,6 +71,30 @@ src/ai is a port of (`PathFinder`, `BinaryHeap`, `Node`, `Target`, `Path`, `Node
 `PathfindingContext`; `PathNavigation`, `GroundPathNavigation`, `WallClimberNavigation` and the four controls), and a class that reads
 otherwise stops `generate` with the word to read it again. `path::kWalk` (`state_walk.bin`) is what following a
 path asks of a state: is its block a door, a fence, a cauldron.
+
+## What walks and swims
+
+`AmphibiousNodeEvaluator` (a drowned's, an axolotl's, a turtle's, a frog's) is `WalkNodeEvaluator` with these
+differences, each of which is a test of `Walker::amphibious` in `walk_nodes.cpp`:
+
+- **What a type costs, for the length of a search**: `WATER` nothing, `WALKABLE` six, `WATER_BORDER` four
+  (`prepare`), whatever the mob's own malus is (`ai::swimming_malus`, a copy of its row made for the search).
+  `done` gives back the last two **and not the first**: from its first search on water costs such a mob nothing
+  outside a search too (`Nav::water_free`, asked by `random_pos.cpp`'s `has_malus`) - a frog, which is made with a
+  malus of four, draws no place in water to swim to before it has once looked for a way.
+- **The start** in water is the cell of the box's lower north-west corner, half a block over its feet; out of water
+  it is the walker's.
+- **A cell of `WATER` is taken as it is** (`findAcceptedNode`), as a walkable one is - no looking for the ground
+  below - and its floor is its middle. A block of water is `WATER` whatever is under it, but `WATER_BORDER` where the
+  state of one of the six blocks beside it is `BLOCKED`.
+- **Two neighbours more**, behind the eight: the cell right over and the cell right below, both looked at before
+  either is taken (a node may be written over by the second), each only where it is `WATER` - never a `WATER_BORDER`:
+  something at the bottom rises through the cell over it, but does not go down into the last cell over a floor.
+- **`prefersShallowSwimming`** (`Walker::shallow`): a neighbour that is `WATER` more than ten blocks below the level of
+  the sea costs one more - one more with every node it is a neighbour of: the malus of a node grows.
+- **A frog's class of it** (`Walker::frog`): what lies over a block of `#frog_prefer_jump_to` (a lily pad, a big
+  dripleaf) is `OPEN` - so a way down from there ends on the pad, which is a `TRAPDOOR` and no way to a frog - and it
+  begins at its feet, not half a block over them.
 
 ## A search is a pure function
 
@@ -88,7 +113,8 @@ that cannot move a step gets the node it stands in.
   attribute), `getMaxFallDistance()` (its health, its target and the difficulty are in that number - asked again after the
   target goals of a tick, `Game::max_fall_of`, so a target taken in that tick is in the paths its goals ask for), its malus for
   each path type (a row of `gen::mobs::kMalus` - what its classes' constructors set - or the mind's own, once a
-  goal has changed one), `canFloat` / `canOpenDoors` / `canPassDoors` / `canWalkOverFences`, `canStandOnFluid`
+  goal has changed one, or what this search alone goes by: `Self::search_malus`, `Mob.onPathfindingStart`), `canFloat` /
+  `canOpenDoors` (a zombie that breaks doors: `Nav::can_open_doors`) / `canPassDoors` / `canWalkOverFences`, `canStandOnFluid`
   (a strider's, of lava), and who it is to a shape that asks (`world::Who`).
 - **The blocks are the world as it is** when the search is asked for. A chunk that is not loaded is air to it, and
   so is what lies above and below the world (`PathNavigationRegion`: `EmptyLevelChunk`). No entity is in a path's
@@ -148,7 +174,9 @@ that cannot move a step gets the node it stands in.
 - **Which path a mob keeps is vanilla's rule and is seen**: `nav_create_path` hands back the path it has while that
   is not done and leads to the target asked for; `nav_move_to(path)` keeps the old one - and how far along it is -
   when the new one has the same nodes (`Path.sameAs`), and gives the new one back. A port that always takes the
-  new path starts every mob over at each recalculation.
+  new path starts every mob over at each recalculation. "Leads to" is `targetPos`, and that is the place the last path was
+  found to, whether anybody took it: a goat that is off for a stroll and tries where it could ram from
+  (`PrepareRamNearestTarget`) is handed its stroll when it is then sent there, and takes that to its end first.
 - **A path a goal keeps from its `canUse` to its `start`** (`MeleeAttackGoal.path`, `AvoidEntityGoal.path`) may be
   the navigation's own - `createPath` hands back the one it has - and between the two the selector stops the
   goals this one takes a flag from, which stop the navigation. In vanilla the object outlives that; here
@@ -168,9 +196,16 @@ that cannot move a step gets the node it stands in.
 kind, a kind is a byte:
 
 - **Kinds**: ground (`GroundPathNavigation`, nearly every mob), wall climber (spiders), water bound (fish, dolphin,
-  guardian), amphibious (drowned, axolotl, turtle, frog), flying (parrot, bee, allay, the wither). Ground and the
-  wall climber are built (`Nav::kind`, from the type's `createNavigation`: `gen_mobs` `nav`); each other with the
-  first mob that has it.
+  guardian), amphibious (drowned, axolotl, turtle, frog), flying (parrot, bee, allay, the wither). Ground, the
+  wall climber and the amphibious one are built (`Nav::kind`, from the type's `createNavigation`: `gen_mobs` `nav`);
+  each other with the first mob that has it.
+- **The amphibious one** (`ai::amphibious(nav)`) is `PathNavigation`'s own, not the ground's: it can always ask
+  (`canUpdatePath`), of the very block it is given - no surface is looked for, no chunk asked about -, measures from
+  the middle of the mob (`getTempMobPos`), hands the move control the node's own height (`getGroundY`), and calls a
+  place stable that has anything but air below it. In a liquid it goes for the next node but one as soon as it is
+  within two blocks of the next and a line to that is clear (`canMoveDirectly`): it does not touch every node, it
+  passes one a tick. A frog's (`kNavFrog`) cuts no corner at a `WATER_BORDER`. What moves a mob along it in water is a
+  move control of its own, `SmoothSwimmingMoveControl` (`ai::smooth_swim_control`, by `gen::mobs::Mob::smooth`).
 - **The wall climber** is the ground's and three lines: every `createPath` remembers where it was asked to
   (`pathToPosition`: `Nav::path_to` - whatever becomes of the search); and with no path left its `tick` is only
   this - the move control is handed that place (the block's corner, as vanilla's is) until the mob is within its
@@ -178,7 +213,7 @@ kind, a kind is a byte:
   wall walks on into it, and the physics takes it up (`phys::Body::climbs`). That tick counts nothing: a
   navigation with no path has no stuck check and no delayed recomputation. (Its `moveTo(entity, speed)`, which
   goes for an entity it has no path to, is not ported: no goal of a spider asks it.) A class with a navigation of its own (the bee's, the warden's,
-  the strider's, the frog's, the turtle's, the creaking's) overrides a method or two: an option of its kind, entered
+  the strider's, the turtle's, the creaking's) overrides a method or two: an option of its kind, entered
   in `gen_mobs.NAVIGATIONS` - a navigation class nobody entered stops the generator.
 - **`tick`** in vanilla's order: the delayed recomputation, `followThePath` when `canUpdatePath` (on the ground, in
   a liquid, riding), else the step past a node it is falling by; then the wanted position goes to the move control:
@@ -226,7 +261,7 @@ that is over is told as no value.
   `compare.py mob_probe -k paths --keep <dir>`, then `mob_probe.py emit <dir>/mob_probe.vanilla.json`, writes
   fixtures and paths to `tests/unit/data/paths.bin`; `Path.FindsWhatAVanillaServerFound` builds the same blocks at
   the same coordinates and compares the nodes and the open set in order - every float by its bits - and the closed
-  set as a set (it is a `HashSet`'s order there). 69 scenarios, all the same. What the probe says of a mob by hand,
+  set as a set (it is a `HashSet`'s order there). 86 scenarios, all the same. What the probe says of a mob by hand,
   until its goals are generated rows (`mob-ai.md`, step 4): what it follows, and that a `FloatGoal` made it float.
 - **Mobs** of every box that changes the search: a chicken (under half a block wide, and water costs it nothing),
   a cow and a pig (one cell; a pig one cell tall), a horse (two cells wide, a step of one), an iron golem (two
@@ -239,11 +274,16 @@ that is over is told as no value.
   that begins in water, at the bottom of it, and with its middle over an edge; a follow range of 24, whose search
   is stopped at the 384 nodes it may look at. `-k <word>` records the scenarios whose names hold the word.
 - **Compared live** by `compare.py mob_probe -k paths` on both servers, the same script: the same for every mob
-  that thinks here (a cow, a pig: 51 scenarios), and no path for the others until they do (a chicken, a horse,
-  an iron golem).
-- **Following one** is held by the walks (`mob-ai.md`, "Tests and probes"): `tests/unit/walk_test.cpp` replays 22
-  of them - a slab, a block to jump, stairs, a drop, a fence, ice, soul sand, honey, slime, corners to cut, a
-  maze - and `compare.py mob_probe -k walk` walks them on both servers.
+  that thinks here, and no path for one that does not (the six scenarios of a horse).
+- **A frog's paths** (`-k paths -k 'a frog'`; `frog` alone is the part about what one does) are asked for by its
+  Brain: B's slimeball leads it once its sensor has seen it, up to twenty ticks in, and a frog that set off for
+  somewhere else before is played again. (It leapt just now, says its tag: it would be about a leap, and led by
+  nobody.) It drifts meanwhile, so where
+  it was as the tick began is what is recorded (`asked`), not where it was summoned. A flat world's sea is at -63: no
+  cell of it is deep, and the cost of the deep is held by `tests/unit/amphibious_test.cpp` alone.
+- **Following one** is held by the walks (`mob-ai.md`, "Tests and probes"): `tests/unit/walk_test.cpp` replays
+  them - a slab, a block to jump, stairs, a drop, a fence, ice, soul sand, honey, slime, corners to cut, a maze -
+  and `compare.py mob_probe -k walk` walks them on both servers.
 - **Speed**: `bench 'ai: paths'` - 256 searches of a cow over a flat world, by length and by ground. On a laptop
   that was busy (2026-12-13, i5-9300H; read ten per cent either way): 4 us for six blocks in the open, 9 for
   fourteen; fourteen blocks through clutter 70 us (178 nodes), among ponds 140 (223 nodes: every cell beside

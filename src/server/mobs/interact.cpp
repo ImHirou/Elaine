@@ -15,7 +15,6 @@
 
 #include "entity/variants.hpp"
 #include "item/codec.hpp"
-#include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -99,8 +98,8 @@ Game::Used Game::name_with_tag(u32 pi, u32 row, u32 hand) {
 // ("type.create(level, EntitySpawnReason.SPAWN_ITEM_USE)": no finalizeSpawn, so nothing of a zombie's is drawn) -
 // and then "offspring.setBaby(true); if (!offspring.isBaby()) return Optional.empty()": of the ported classes only
 // Zombie's (and so its subclasses') and Zoglin's setBaby make one young, Mob's own does nothing, and of a creeper,
-// a skeleton, a golem nothing is made. (Piglin's would too: not ported.) PASS where nothing was made, and the mob
-// is asked; SUCCESS_SERVER where something was.
+// a skeleton, a golem nothing is made - nor of a frog, which is an AgeableMob that is never young (canBeABaby).
+// (Piglin's would too: not ported.) PASS where nothing was made, and the mob is asked; SUCCESS_SERVER where something was.
 Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     Player& p = players_[pi];
     const ItemStack held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
@@ -112,11 +111,12 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     const mobs::Mob& mob = mobs::kMobs[mi];
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const bool ageable = (mob.classes & mobs::kClassAgeableMob) != 0;
-    if (ageable ? mob.offspring == mobs::kNoOffspring : !(mob.classes & (mobs::kClassZombie | mobs::kClassZoglin)))
+    if (ageable ? mob.offspring == mobs::kNoOffspring || !can_be_baby(mob.offspring)
+                : !(mob.classes & (mobs::kClassZombie | mobs::kClassZoglin)))
         return Used::kPass;
     // Both end in EntityType.create: "if (!request.ignoreChecks() && !canSpawn(level)) return null" - in peace, no
     // monster - before anything is drawn. (The getBreedOffspring of Cow, Sheep, Chicken, Pig, MushroomCow, Armadillo,
-    // Camel, Hoglin and Sniffer: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
+    // Camel, Hoglin, Sniffer, Goat and Frog: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
     if (!can_spawn(ageable ? mob.offspring : type) || ents_.full()) return Used::kPass;
     u32 slot;
     if (ageable) {
@@ -129,19 +129,8 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
         else
             set_baby_zoglin(baby, true);
     }
-    // applyComponentsFromItemStack: what its class takes of the stack (over what getBreedOffspring drew), then
-    // Entity's - the name and the custom data. No tag of the egg's is loaded here.
-    take_stack_components(ents_.by_slot(slot), held, {});
-    const item::Patches::Found name = item::effective(held, item::component::kCustomName);
-    if (name.state == item::Patches::State::kSet && !name.value.empty()) {
-        const u32 baby = ents_.by_slot(slot);
-        ents_.make_cold(baby).name.assign(name.value.begin(), name.value.end());
-        ents_.dirty[baby] |= 1u << ed::entity::kCustomName;
-    }
-    // "this.customData = value" (CustomData: a compound, kept as its type and payload; none where it is empty).
-    const item::Patches::Found data = item::effective(held, item::component::kCustomData);
-    if (data.state == item::Patches::State::kSet && data.value.size() > 2 && data.value[0] == nbt::kCompound)
-        ents_.make_cold(ents_.by_slot(slot)).data.assign(data.value.begin(), data.value.end());
+    // applyComponentsFromItemStack, over what getBreedOffspring drew. No tag of the egg's is loaded here.
+    take_stack_components(ents_.by_slot(slot), held);
     consume(pi, hand);  // "spawnEggStack.consume(1, player)": a creative player keeps it
     // Mob.checkAndHandleImportantInteractions: "offspring.ifPresent(o -> onOffspringSpawnedFromEgg(player, o))" - of a
     // zombie (Zombie's: "offspring.setCanPickUpLoot(random.nextFloat() < 0.55f * difficultyModifier)", the parent's
@@ -156,18 +145,12 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     return Used::kSuccessServer;
 }
 
-// <Class>.applyImplicitComponents, of the ported classes that have one (Entity's - the name, the custom data - is the
-// caller's): Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", MushroomCow
-// "mooshroom/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not), Shulker "shulker/color"
-// ("setVariant(Optional.of(color))"). `over`: the egg's own tag, which EntityType's stack config loads after the
-// components (updateCustomEntityTag behind appendComponentsConfig), merged over what the mob saves - so what its
-// reader makes of a key the egg's tag has wins: Cow's, Pig's, Chicken's "variant" and "sound_variant" where they name
-// an entry of the registry ("ifPresent": one that is not leaves the component's); MushroomCow's "Type" whatever it
-// says ("orElse(Variant.DEFAULT)": red); Sheep's "Color" whatever it holds (dye_or: white where it is no colour);
-// Shulker's "Color" (getByteOr, read_entity_tag's). The sheep's colour is put on here, the tag's included:
-// finalize_spawn, which vanilla runs before the tag, runs after it here and draws over a white one - it cannot tell
-// a tag's white from none.
-void Game::take_stack_components(u32 row, const ItemStack& stack, nbt::Tag over) {
+// Entity.applyComponentsFromItemStack(stack), of a mob an egg makes: over what finalizeSpawn, or its parent, gave it, and
+// under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own - "setCustomName(value)",
+// "this.customData = value" - and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and
+// "<kind>/sound_variant", MushroomCow "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays
+// shorn or not), Shulker "shulker/color" ("setVariant(Optional.of(color))").
+void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {
         const item::Patches::Found f = item::effective(stack, component);
@@ -176,7 +159,15 @@ void Game::take_stack_components(u32 row, const ItemStack& stack, nbt::Tag over)
         const u32 v = r.varint();  // (the id of a registry's entry, or of an enum's constant: held to `bound` when decoded)
         return r.ok && v < bound ? static_cast<i32>(v) : -1;
     };
-    const entity::Cold* c = ents_.cold(row);
+    const item::Patches::Found name = item::effective(stack, co::kCustomName), data = item::effective(stack, co::kCustomData);
+    if (name.state == item::Patches::State::kSet && !name.value.empty()) {
+        ents_.make_cold(row).name.assign(name.value.begin(), name.value.end());
+        ents_.dirty[row] |= 1u << ed::entity::kCustomName;
+        mob_named(row);  // (its class's setCustomName: a vindicator's)
+    }
+    // (CustomData: a compound, kept as its type and payload; none where it is empty.)
+    if (data.state == item::Patches::State::kSet && data.value.size() > 2 && data.value[0] == nbt::kCompound)
+        ents_.make_cold(row).data.assign(data.value.begin(), data.value.end());
     u32 variant = co::kCount, sound = co::kCount, variants = 0, sounds = 0;
     switch (ents_.type[row]) {
         case entity_type::kCow:
@@ -192,28 +183,25 @@ void Game::take_stack_components(u32 row, const ItemStack& stack, nbt::Tag over)
             variants = reg::chicken_variant::kCount, sounds = reg::chicken_sound_variant::kCount;
             break;
         case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
+        case entity_type::kFrog: variant = co::kFrogVariant, variants = reg::frog_variant::kCount; break;
         case entity_type::kSheep: {
-            i32 colour = value(co::kSheepColor, 16);
-            if (over.get("Color")) colour = dye_or(over, "Color", 0);  // "input.read(...).orElse(DEFAULT_COLOR)"
-            if (colour >= 0) set_wool(row, static_cast<u8>(((c ? c->wool : 0) & 16) | colour));
+            const entity::Cold* c = ents_.cold(row);
+            if (const i32 colour = value(co::kSheepColor, 16); colour >= 0)
+                set_wool(row, static_cast<u8>(((c ? c->wool : 0) & 16) | colour));
             return;
         }
         case entity_type::kShulker: {
             const i32 colour = value(co::kShulkerColor, 16);
-            if (colour < 0 || over.get("Color")) return;
+            if (colour < 0) return;
             ents_.make_cold(row).variant = static_cast<u8>(colour + 1);
             ents_.dirty[row] |= 1u << ed::shulker::kColor;
             return;
         }
         default: return;
     }
-    const entity::Variants vs = entity::variants_of(ents_.type[row]);
-    const bool told = ents_.type[row] == entity_type::kMooshroom ? static_cast<bool>(over.get("Type"))
-                                                                 : named_entry(over, "variant", vs.names, true) != 0;
-    if (const i32 v = value(variant, variants); v >= 0 && !told) set_variant(row, static_cast<u32>(v));
+    if (const i32 v = value(variant, variants); v >= 0) set_variant(row, static_cast<u32>(v));
     if (sound != co::kCount)
-        if (const i32 v = value(sound, sounds); v >= 0 && !named_entry(over, "sound_variant", vs.sound_names, true))
-            set_sound_variant(row, static_cast<u32>(v));
+        if (const i32 v = value(sound, sounds); v >= 0) set_sound_variant(row, static_cast<u32>(v));
 }
 
 // DyeItem.interactLivingEntity: a sheep that has its wool takes the colour of the dye - one dye less - and it is

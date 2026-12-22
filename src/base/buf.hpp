@@ -44,7 +44,7 @@ struct ByteBuf {
     }
     ALWAYS_INLINE void append(const void* src, usize n) {
         u8* p = reserve(n);
-        std::memcpy(p, src, n);
+        copy_bytes(p, src, n);
         len += static_cast<u32>(n);
     }
     ALWAYS_INLINE void clear() { len = rd = 0; }

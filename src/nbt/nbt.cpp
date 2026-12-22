@@ -2,6 +2,7 @@
 #include "nbt/nbt.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 #include "proto/wire.hpp"
@@ -254,6 +255,13 @@ double Tag::as_double() const {
     }
 }
 
+// (A long is rounded once, not by way of a double.)
+float Tag::as_float() const { return type == kLong ? static_cast<float>(as_long()) : static_cast<float>(as_double()); }
+
+i64 Tag::long_value() const { return type == kDouble ? java_long(std::floor(as_double())) : as_long(); }
+
+i32 Tag::int_value() const { return type == kFloat || type == kDouble ? java_int(std::floor(as_double())) : as_int(); }
+
 Tag Tag::get(std::string_view key) const {
     if (type != kCompound) return {};
     Tag found;
@@ -362,7 +370,7 @@ void Writer::put_string_raw(std::string_view mutf8) {
     DCHECK(mutf8.size() <= kMaxStringBytes);
     u8* p = open(2 + mutf8.size());
     store_be16(p, static_cast<u16>(mutf8.size()));
-    std::memcpy(p + 2, mutf8.data(), mutf8.size());
+    copy_bytes(p + 2, mutf8.data(), mutf8.size());
     b_.commit(p + 2 + mutf8.size());
 }
 
@@ -374,7 +382,7 @@ void Writer::put_string_raw(std::string_view name, std::string_view mutf8) {
 void Writer::put_byte_array(std::string_view name, std::span<const i8> v) {
     u8* p = header(open(3 + name.size() + 4 + v.size()), kByteArray, name);
     store_be32(p, static_cast<u32>(v.size()));
-    std::memcpy(p + 4, v.data(), v.size());
+    copy_bytes(p + 4, v.data(), v.size());
     b_.commit(p + 4 + v.size());
 }
 
@@ -414,7 +422,7 @@ void Writer::begin_list(std::string_view name, Type element, u32 count) {
 
 void Writer::put_raw(std::string_view name, Type type, std::span<const u8> payload) {
     u8* p = header(open(3 + name.size() + payload.size()), type, name);
-    std::memcpy(p, payload.data(), payload.size());
+    copy_bytes(p, payload.data(), payload.size());
     b_.commit(p + payload.size());
 }
 

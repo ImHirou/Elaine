@@ -57,12 +57,14 @@
 
 #include "states.hpp"
 
+#include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 
 using namespace world;
 namespace blk = proto::gen::block;
 namespace gp = proto::gen::physics;
 namespace entity_type = proto::gen::entity_type;
+namespace mobs = proto::gen::mobs;
 
 namespace {
 
@@ -1679,6 +1681,81 @@ TEST(Physics, ASpiderGoesUpWhatItRanInto) {
         zb.climbs = zb.horizontal_collision;  // (were it asked: Kind::wall_climber says whose flag it is)
     }
     EXPECT_EQ(zm.pos[1], -60.0);
+}
+
+TEST(Physics, ABodyOfAnotherSizeHasItsOwnEyesAndShallows) {
+    // Entity.getFluidJumpThreshold: "(double) getEyeHeight() < 0.4 ? 0.0 : 0.4" - as the generated rows were read, of every
+    // type but the Breeze, whose is "(double) getEyeHeight()".
+    for (u32 type = 0; type < entity_type::kCount; ++type) {
+        if (type == entity_type::kBreeze) continue;
+        EXPECT_EQ(phys::fluid_jump_threshold(entity_type::kInfo[type].eye_height), gp::kEntity[type].jump_threshold) << type;
+    }
+    EXPECT_EQ(phys::fluid_jump_threshold(0.4f), 0.4);  // (a fox: as a double that float is a hair over 0.4)
+    EXPECT_EQ(phys::fluid_jump_threshold(std::nextafter(0.4f, 0.0f)), 0.0);
+    // Chicken.BABY_DIMENSIONS: "EntityDimensions.scalable(0.3f, 0.4f).withEyeHeight(0.28125f)" - and what a chick is but for
+    // its size is a chicken.
+    const float* const baby = mobs::kMobs[mobs::kMobOf[entity_type::kChicken]].baby;
+    const phys::Kind& hen = phys::living_kind(entity_type::kChicken);
+    phys::Kind chick = hen;
+    phys::resize(chick, baby[0], baby[1], baby[2]);
+    EXPECT_EQ(chick.width, 0.3f);
+    EXPECT_EQ(chick.height, 0.4f);
+    EXPECT_EQ(chick.eye_height, 0.28125f);
+    EXPECT_EQ(chick.jump_threshold, 0.0);
+    EXPECT_EQ(hen.jump_threshold, 0.4);
+    EXPECT_EQ(chick.gravity, hen.gravity);
+    EXPECT_EQ(chick.fall_kept, hen.fall_kept);
+    EXPECT_EQ(chick.max_up_step, hen.max_up_step);
+    // ...and back: one that grew up is what its type is.
+    const entity_type::Info& grown = entity_type::kInfo[entity_type::kChicken];
+    phys::resize(chick, grown.width, grown.height, grown.eye_height);
+    EXPECT_EQ(chick.width, hen.width);
+    EXPECT_EQ(chick.height, hen.height);
+    EXPECT_EQ(chick.eye_height, hen.eye_height);
+    EXPECT_EQ(chick.jump_threshold, hen.jump_threshold);
+}
+
+TEST(Physics, AChickIsLiftedByWaterItsMotherStandsIn) {
+    // LivingEntity.aiStep, of one that wants to jump: "if (inWaterAndHasFluidHeight && (!onGround() || fluidHeight >
+    // fluidJumpThreshold)) jumpInLiquid(FluidTags.WATER)" - 0.04 up a tick, of one that floats - and else, on the ground,
+    // jumpFromGround: 0.42 up. Water of three eighths (FlowingFluid.getOwnHeight: amount / 9.0f) is a third of a block deep:
+    // shallow to a hen, whose threshold is 0.4, and to no chick, whose is nought. Of four it is 0.444: shallow to neither.
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    phys::Scratch scratch;
+    phys::World world{dim, scratch};
+    const phys::Kind& hen = phys::living_kind(entity_type::kChicken);
+    const float* const baby = mobs::kMobs[mobs::kMobOf[entity_type::kChicken]].baby;
+    phys::Kind chick = hen;
+    phys::resize(chick, baby[0], baby[1], baby[2]);
+    const auto rises = [&](const phys::Kind& kind, std::string_view water) {
+        for (i32 x = 6; x < 11; ++x)  // (as deep all about: no current)
+            for (i32 z = 6; z < 11; ++z) dim.set_block(x, -60, z, state_of(water));
+        dim.update_light();
+        dim.end_tick();
+        phys::Motion m{{8.5, -60.0, 8.5}, {0, 0, 0}};
+        phys::Body b;
+        phys::Steer steer;
+        steer.floats = true;
+        const auto tick = [&] {
+            EXPECT_EQ(phys::living_begin(world, kind, m, b), phys::Fate::kStays);
+            phys::living_move(world, kind, m, b, steer, 0.0f);
+        };
+        for (u32 i = 0; i < 4; ++i) tick();  // (it comes to stand: a body that was just made is in the air)
+        EXPECT_TRUE(b.on_ground);
+        EXPECT_TRUE(b.in_water);
+        EXPECT_EQ(m.pos[1], -60.0);
+        steer.jumping = true;
+        tick();
+        return m.pos[1] - -60.0;
+    };
+    // (Water pulls down what stands in it by a sixteenth of its gravity, 0.005 a tick: of the 0.04 there is 0.035 left. A
+    // jump is as high as it is: "Math.max((double) jumpPower, movement.y)".)
+    EXPECT_NEAR(rises(chick, "minecraft:water[level=5]"), 0.035, 1.0e-6);
+    EXPECT_NEAR(rises(hen, "minecraft:water[level=5]"), 0.42, 1.0e-6);
+    EXPECT_NEAR(rises(chick, "minecraft:water[level=4]"), 0.035, 1.0e-6);
+    EXPECT_NEAR(rises(hen, "minecraft:water[level=4]"), 0.035, 1.0e-6);
 }
 
 TEST(Physics, ACamelThatLiesHoldsStill) {

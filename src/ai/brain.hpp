@@ -23,7 +23,8 @@
 // u32 next_int(bound), float next_float(), i64 time() (Level.getGameTime).
 //
 // What is NOT here: a schedule (Brain.updateActivityFromSchedule: a villager's), a brain that changes its core
-// activities (setCoreActivities: every brain's are {CORE}), a gate's exitErasedMemories (RunOne has none).
+// activities (setCoreActivities: every brain's are {CORE}), a gate's exitErasedMemories (RunOne has none, and the one
+// GateBehavior there is, a frog's, is given none).
 #pragma once
 
 #include <algorithm>
@@ -86,6 +87,28 @@ struct PlaceList {
     Place* items;
     u32 count, cap;
 };
+// A List of UUIDs (UNREACHABLE_TONGUE_TARGETS), as the entities they are of (handles), the oldest first: five of them at
+// the most (ShootTongue.MAX_UNREACHBLE_TONGUE_TARGETS_IN_MEMORY). (One that went with its chunk and came back is another
+// here and the same in vanilla: a frog looks again whether it can get to it before the hundred ticks the list has left.)
+inline constexpr u32 kHandleList = 5;
+struct HandleList {
+    u64 items[kHandleList];
+    u32 count;
+    bool contains(u64 handle) const {
+        for (u32 i = 0; i < count; ++i)
+            if (items[i] == handle) return true;
+        return false;
+    }
+    // "if (size() == 5 && !contains(uuid)) remove(0); if (!contains(uuid)) add(uuid)"
+    void add(u64 handle) {
+        if (contains(handle)) return;
+        if (count == kHandleList) {
+            for (u32 i = 1; i < count; ++i) items[i - 1] = items[i];
+            --count;
+        }
+        items[count++] = handle;
+    }
+};
 union MemoryValue {
     bool flag;
     i32 number;
@@ -98,6 +121,8 @@ union MemoryValue {
     proto::BlockPos pos;
     Remembered who;
     PlaceList places;
+    double place[3];  // a Vec3
+    HandleList handles;
 };
 // MemorySlot
 struct Memory {
@@ -204,6 +229,8 @@ ALWAYS_INLINE void set_remembered(Brain& b, const BrainDef& d, u32 memory, const
 ALWAYS_INLINE void set_pos(Brain& b, const BrainDef& d, u32 memory, proto::BlockPos pos) {
     if (Memory* m = set_memory(b, d, memory)) m->v.pos = pos;
 }
+// "setMemory(type, Unit.INSTANCE)": that it is there is all it says.
+ALWAYS_INLINE void set_unit(Brain& b, const BrainDef& d, u32 memory) { set_memory(b, d, memory); }
 // Brain.getTimeUntilExpiry
 ALWAYS_INLINE i64 time_until_expiry(const Brain& b, const BrainDef& d, u32 memory) {
     const Memory* m = memory_of(b, d, memory);

@@ -587,13 +587,8 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         // "entity instanceof ServerPlayer player && level.matches(player.experienceLevel)"
         if (sel.has_level && !(is_player && sel.level.matches(players_[row].xp.level))) return false;
         const double dx = ents_.x[row] - at[0], dy = ents_.y[row] - at[1], dz = ents_.z[row] - at[2];
-        if (boxed) {  // AABB.intersects(entity.getBoundingBox())
-            const entity_type::Info& info = entity_type::kInfo[type];
-            const double w = static_cast<double>(info.width / 2.0f), h = static_cast<double>(info.height);
-            if (!(ents_.x[row] - w < hi[0] && ents_.x[row] + w > lo[0] && ents_.y[row] < hi[1] && ents_.y[row] + h > lo[1] &&
-                  ents_.z[row] - w < hi[2] && ents_.z[row] + w > lo[2]))
-                return false;
-        }
+        // AABB.intersects(entity.getBoundingBox()): of a calf a calf's, of who sneaks or sleeps that pose's
+        if (boxed && !world::intersects({{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}}, box_of(row))) return false;
         if (sel.has_distance) {  // MinMaxBounds.Doubles.matchesSqr
             const double d2 = dx * dx + dy * dy + dz * dz;
             if (sel.distance.has_min && sel.distance.min * sel.distance.min > d2) return false;
@@ -665,12 +660,7 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
     if (at_slot != kNone) {  // EntityAnchorArgument.Anchor.apply(entity)
         const u32 at = ents_.by_slot(at_slot);
         x = ents_.x[at], y = ents_.y[at], z = ents_.z[at];
-        if (at_eyes) {
-            // Entity.getEyeHeight(): a type's own; a player's follows its pose (Avatar.POSES).
-            const float eyes =
-                at >= players_.size() ? entity_type::kInfo[ents_.type[at]].eye_height : pose_size(ents_.pose[at]).eyes;
-            y = y + static_cast<double>(eyes);
-        }
+        if (at_eyes) y = y + static_cast<double>(size_of(at).eyes);  // Entity.getEyeHeight(), as it is now
     }
     // A player that the same command has just sent to another dimension (teleport_across) stands there, to
     // vanilla, when it is turned: the angles are from where it will stand, and what its client is told of
@@ -699,7 +689,7 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
     }
     ents_.pitch[row] = pitch;
     ents_.yaw[row] = yaw;
-    if (ents_.flags[row] & entity::flag::kLiving) ents_.head_yaw[row] = ents_.yaw[row];  // setYHeadRot
+    set_head_yaw(row, ents_.yaw[row]);
     if (row >= players_.size()) return;
     if (at_slot == kNone)
         send(row, cb::PlayerLookAt{0, x, y, z});
@@ -718,7 +708,7 @@ void Game::force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch
     // (LivingEntity.setYHeadRot takes what setYRot refused; a head turned to no angle at all is left as it was.)
     if (std::isfinite(y)) {
         ents_.yaw[row] = y;
-        if (ents_.flags[row] & entity::flag::kLiving) ents_.head_yaw[row] = y;
+        set_head_yaw(row, y);
     }
     ents_.pitch[row] = std::clamp(std::fmod(x, 360.0f), -90.0f, 90.0f);
     if (row < players_.size()) send(row, cb::PlayerRotation{yaw, relative_yaw, pitch, relative_pitch});
@@ -771,7 +761,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     }
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
-    if (ents_.flags[row] & entity::flag::kLiving) ents_.head_yaw[row] = ents_.yaw[row];  // setYHeadRot
+    set_head_yaw(row, ents_.yaw[row]);
     // The velocity stays along the axes that moved relatively (calculateDelta: the transition's own is zero).
     ents_.vx[row] = relatives & kRelDeltaX ? ents_.vx[row] + 0.0 : 0.0;
     ents_.vy[row] = relatives & kRelDeltaY ? ents_.vy[row] + 0.0 : 0.0;
@@ -819,19 +809,16 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     // TeleportCommand.performTeleport's setOnGround(true), which looks for the block under it.
     const u32 slot = ents_.slot[row];
     wake(slot);
-    {
-        const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
-        wake_touching(world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height), slot);
-    }
+    const PoseSize size = size_of(row);
+    wake_touching(box_of(row, size), slot);
     if (slot < movers_.size()) {
         Mover& mv = movers_[slot];
         if (mv.in_grid) move_in_push_grid(slot, ents_.x[row], ents_.z[row]);
         if (mv.in_still_grid) move_in_still_grid(slot, ents_.x[row], ents_.z[row]);
         if (mv.kind != proto::gen::physics::kMoverNone ||
             row < players_.size()) {  // (a player's body is its connection's to tick)
-            const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
             phys::World w = phys_world();
-            if (lands) phys::set_on_ground(w, info.width, info.height, motion_of(row), mv.body, true);
+            if (lands) phys::set_on_ground(w, size.width, size.height, motion_of(row), mv.body, true);
             if (lands && row < players_.size()) players_[row].own.on_ground = true;
         }
     }

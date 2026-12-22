@@ -96,7 +96,7 @@ void finish_chunk(GenChunk& g, LoadedChunk& out) {
         if (other) std::memcpy(p + 5, had.bytes + 5, other);
         store_le<u32>(p + 5 + other, count + g.entity_count);
         if (rest_len) std::memcpy(p + 9 + other, rest, rest_len);
-        std::memcpy(p + 9 + other + rest_len, g.entities.data(), g.entities.size());
+        copy_bytes(p + 9 + other + rest_len, g.entities.data(), g.entities.size());
     }
     // Block entities are the game's records, written by the game: it is handed what generation
     // made of them as it lies (ChunkParts::made_block_entities).

@@ -50,7 +50,7 @@ inline constexpr u16 kNeverPickUp = 32767;  // ItemEntity.INFINITE_PICKUP_DELAY
 inline void put_counted(base::ByteBuf& out, std::span<const u8> bytes) {
     u8* p = out.reserve(proto::kVarIntMaxBytes + bytes.size());
     p = proto::put_varint(p, static_cast<u32>(bytes.size()));
-    if (!bytes.empty()) p = proto::put_bytes(p, bytes.data(), bytes.size());  // (an empty span may point nowhere)
+    p = proto::put_bytes(p, bytes.data(), bytes.size());
     out.commit(p);
 }
 

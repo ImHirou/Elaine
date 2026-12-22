@@ -264,17 +264,28 @@ ai::NavEnv Game::nav_env() {
             static_cast<i64>(time_),
             (debug_enabled_ >> gen::debug_subscription::kEntityPaths & 1) != 0,
             [](void* game, BlockPos pos) { return static_cast<const Game*>(game)->sees_sky(pos); },
-            this};
+            this,
+            sea_level_};
 }
 
+// phys::resize goes by Entity.getFluidJumpThreshold, which is that of all that think: of a Breeze, whose row says another,
+// there is no mind.
+static_assert([] {
+    for (u32 type = 0; type < entity_type::kCount; ++type)
+        if (mobs::kMobOf[type] != mobs::kNoMob &&
+            gp::kEntity[type].jump_threshold != phys::fluid_jump_threshold(entity_type::kInfo[type].eye_height))
+            return false;
+    return true;
+}());
+
 // The body a living entity is now, to the physics and to its mind: its type's - a Kind that was made once - or,
-// of one whose attributes are its own, that is a young one, or that lies down to dig, its own.
+// of one whose attributes are its own or that is of another size than its type's, its own.
 phys::Kind Game::kind_of(u32 slot, u32 row) const {
     phys::Kind kind =
         movers_[slot].own_physics ? phys::living_kind(ents_.type[row], physics_values(slot)) : phys::living_kind(ents_.type[row]);
     if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && has_own_size(row, *cold)) {
-        const PoseSize size = size_of_ageable(row);
-        kind.width = size.width, kind.height = size.height, kind.eye_height = size.eyes;
+        const PoseSize size = size_of(row);
+        phys::resize(kind, size.width, size.height, size.eyes);
     }
     return kind;
 }
@@ -351,12 +362,25 @@ void Game::think(MobTick& t) {
     if (UNLIKELY(t.type.classes & mobs::kClassBlaze)) blaze_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassZombifiedPiglin)) zombified_piglin_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassVindicator)) vindicator_step(t);  // (mob_vindicator.cpp)
-    if (UNLIKELY(t.type.classes & mobs::kClassCamel)) camel_gets_up_to_go(t);  // Camel.CamelMoveControl
-    ai::move_control(m, t.self, world_);
+    if (UNLIKELY(t.type.classes & mobs::kClassCamel)) camel_gets_up_to_go(t);   // Camel.CamelMoveControl
+    if (UNLIKELY(t.type.smooth.max_turn_y != 0)) {
+        // SmoothSwimmingMoveControl.tick: "if (applyGravity && mob.isInWater())
+        // mob.setDeltaMovement(mob.getDeltaMovement().add(0.0, 0.005, 0.0))", whatever it wants.
+        if (t.type.smooth.gravity && t.self.in_water) {
+            ents_.vx[t.row] = ents_.vx[t.row] + 0.0;
+            ents_.vy[t.row] = ents_.vy[t.row] + gp::kEntity[m.type].control_in_water;
+            ents_.vz[t.row] = ents_.vz[t.row] + 0.0;
+        }
+        ai::smooth_swim_control(m, t.self, t.type.smooth);
+    } else {
+        ai::move_control(m, t.self, world_);
+    }
     if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
-    else
-        ai::look_control(m, t.self);
+    else                  // (Frog.FrogLookControl.resetXRotOnTick: "getTongueTarget().isEmpty()")
+        ai::look_control(m, t.self,
+                         UNLIKELY(t.type.classes & mobs::kClassFrog) && ents_.tongue_target(t.row) != 0 &&
+                             ents_.by_net_id(ents_.tongue_target(t.row)) != kNone);
     ai::jump_control(m);
     // ...and what a polar bear's tick does behind the rest of it: its warning's count, its anger (mob_polar_bear.cpp).
     if (UNLIKELY(t.type.classes & mobs::kClassPolarBear)) polar_bear_step(t);
@@ -390,8 +414,8 @@ bool Game::think_at_rest(u32 slot) {
         picks = (cold->bits & entity::cold::kPickUpLoot) != 0;
         if (has_own_size(row, *cold)) {
             if (kind != &own) own = *kind, kind = &own;
-            const PoseSize size = size_of_ageable(row);
-            own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
+            const PoseSize size = size_of(row);
+            phys::resize(own, size.width, size.height, size.eyes);
         }
     }
     // What a monster's class does before and behind its tick is done of one that stands too: the light it
@@ -400,8 +424,9 @@ bool Game::think_at_rest(u32 slot) {
     const bool before = (classes & (mobs::kClassMonster | mobs::kClassSniffer)) != 0;
     // (a snow golem's: its snow; an iron golem's: its anger; a camel's: a point of health now and then, and the grass; any
     // mob's that may: what lies by it)
-    const bool after = picks || (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
-                                            mobs::kClassAbstractHorse)) != 0;
+    const bool after =
+        picks ||
+        (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem | mobs::kClassAbstractHorse)) != 0;
     u32 at = row;
     if (UNLIKELY(before) && !mob_before(slot, at, m)) return false;
     ambient_sound(at, m);
@@ -414,7 +439,7 @@ bool Game::think_at_rest(u32 slot) {
     if (UNLIKELY(ents_.vx[t.row] != vel[0] || ents_.vy[t.row] != vel[1] || ents_.vz[t.row] != vel[2])) wake(slot);
     // (...or its class counts something down that is shown: that is its tick's, behind the move. Or something
     // woke it while it thought - a blow that threw it back.)
-    bool wakes = m.steer.moves() || m.steer.jumping || m.steer.no_jump_delay != 0 || m.move_op != ai::kMoveWait ||
+    bool wakes = m.steer.moves() || m.steer.jumping || m.steer.no_jump_delay != 0 || !ai::move_control_idle(m, t.type.smooth) ||
                  std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw) || (m.bits & ai::kOwnStep) || !movers_[slot].asleep;
     const bool shulker = UNLIKELY(t.type.classes & mobs::kClassShulker);
     if (!wakes && !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)
@@ -594,7 +619,11 @@ bool Game::has_line_of_sight(const MobTick& t, u32 target) {
 bool Game::can_target(const MobTick& t, u32 target, const Targeting& how) {
     if (target == t.row) return false;
     if (target < players_.size() && (players_[target].spectator() || (ents_.flags[target] & entity::flag::kGone))) return false;
-    if (!alive(target)) return false;  // canBeSeenByAnyone
+    if (!alive(target)) return false;                                // canBeSeenByAnyone
+    if (UNLIKELY(ents_.type[target] == entity_type::kArmorStand)) {  // ...and ArmorStand's: "!isInvisible() && !isMarker()"
+        const entity::Cold* c = ents_.cold(target);
+        if (c && (c->bits & (entity::cold::kInvisible | entity::cold::kMarker))) return false;
+    }
     // Of a fight: "targeter.canAttack(target) && !targeter.isAlliedTo(target)" (there are no teams; an illager is another's
     // ally without one: AbstractIllager.considersEntityAsAlly).
     if (how.combat && !can_attack(t.row, target)) return false;
@@ -938,7 +967,7 @@ u32 Game::last_hurt_by_mob(u32 row) const {
     if (LIKELY(v.by_mob == 0)) return kNone;
     const u32 by = ents_.resolve(v.by_mob);
     if (by == kNone || !living(by) || !(health(by) > 0.0f)) return kNone;
-    return tick_count(row) - v.by_mob_tick > 100 ? kNone : by;
+    return java_sub(tick_count(row), v.by_mob_tick) > 100 ? kNone : by;
 }
 
 // Sensing.hasLineOfSight(target): asked once a tick of each it is asked of - of the one last asked about, here.

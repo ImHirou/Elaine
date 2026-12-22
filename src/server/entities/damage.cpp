@@ -20,20 +20,18 @@
 // (getDamageAfterArmorAbsorb: CombatRules, in server/entities/combat.hpp - and a player's armor wears by
 // it), then the enchantments of that armor (getDamageAfterMagicAbsorb: DAMAGE_PROTECTION).
 //
-// What is NOT here, each left out where vanilla has it:
 // Before any of it, what a player holds up may take the hit (apply_item_blocking: a shield's
-// BLOCKS_ATTACKS).
+// BLOCKS_ATTACKS) - and before that, a hit on a player is what the difficulty makes of it, where its kind scales with
+// it (scales_with_difficulty, hit::by_difficulty); a hit on anything else never does. In a peaceful world such a hit
+// is none: hurt() says false, and whoever dealt it goes on as from a hit that hurt nobody.
 //
 // What an effect keeps off (fire resistance, resistance), the hits it has in store (absorption)
 // and the stack in its hand that keeps it from dying (Game::death_protection) stand where
 // vanilla has them; the effects themselves are server/entities/effects.cpp's.
 //
 // What is NOT here, each left out where vanilla has it:
-//   * a difficulty: damage that scales with it (DamageScaling: an explosion's, a mob's) is what
-//     it is on normal;
 //   * game rules - the damage a player takes of each kind, keepInventory, showDeathMessages: as
 //     they are in a new vanilla world - teams, statistics, advancements, vibrations;
-//   * a mob that minds who hit it (setLastHurtByMob: there is no brain to ask);
 //   * of an armor stand's breaking its particles.
 #include <algorithm>
 #include <cmath>
@@ -122,25 +120,24 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     // Armadillo.getHurtSound: "isScared() ? SoundEvents.ARMADILLO_HURT_REDUCED : SoundEvents.ARMADILLO_HURT"
     if (UNLIKELY(type == entity_type::kArmadillo) && !death && ents_.state(row) != 0)
         return gen::sound::kEntityArmadilloHurtReduced;
+    // Goat.getHurtSound, getDeathSound: of one that screams, GOAT_SCREAMING_HURT and GOAT_SCREAMING_DEATH
+    if (UNLIKELY(type == entity_type::kGoat) && screams(row))
+        return death ? gen::sound::kEntityGoatScreamingDeath : gen::sound::kEntityGoatScreamingHurt;
     // Shulker.getHurtSound: "isClosed() ? SoundEvents.SHULKER_HURT_CLOSED : SoundEvents.SHULKER_HURT"
     if (UNLIKELY(type == entity_type::kShulker) && !death)
         return ents_.state(row) == 0 ? gen::sound::kEntityShulkerHurtClosed : gen::sound::kEntityShulkerHurt;
     bool wet = false;
     if (e.hurt_wet != e.hurt || e.death_wet != e.death) {
         const u32 slot = ents_.slot[row];
-        const entity_type::Info& info = entity_type::kInfo[type];
+        const PoseSize size = size_of(row);
         if (e.flags & dmg::kWetByEyes) {  // isUnderWater(): its eyes
-            wet =
-                world::water_around(world_, world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height),
-                                    ents_.x[row], ents_.y[row] + static_cast<double>(info.eye_height), ents_.z[row])
-                    .eyes;
+            wet = world::water_around(world_, box_of(row, size), ents_.x[row], ents_.y[row] + static_cast<double>(size.eyes),
+                                      ents_.z[row])
+                      .eyes;
         } else if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
             wet = movers_[slot].body.in_water;  // isInWater(), as its last tick found it
         } else {
-            wet =
-                world::water_around(world_, world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height),
-                                    ents_.x[row], ents_.y[row], ents_.z[row])
-                    .in;
+            wet = world::water_around(world_, box_of(row, size), ents_.x[row], ents_.y[row], ents_.z[row]).in;
         }
     }
     return death ? (wet ? e.death_wet : e.death) : (wet ? e.hurt_wet : e.hurt);
@@ -336,6 +333,21 @@ bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {
     return false;
 }
 
+// DamageSource.scalesWithDifficulty, by its type's DamageScaling: never; "causingEntity instanceof LivingEntity &&
+// !(causingEntity instanceof Player)"; always. Who is behind it is the cause, not what hit (a skeleton's arrow
+// scales, one out of a dispenser is its own cause and does not), and a cause that is gone is nobody - as an owner
+// that is removed is null (Projectile.getOwner). One that lies dying is still behind it.
+bool Game::scales_with_difficulty(const DamageSource& source) const {
+    switch (source.kind().scaling) {
+        case dmg::kScalingWhenCausedByLivingNonPlayer: {
+            const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+            return by != kNone && by >= players_.size() && living(by);
+        }
+        case dmg::kScalingAlways: return true;
+        default: return false;  // dmg::kScalingNever
+    }
+}
+
 // Entity.hurtServer, of whatever the entity is. True: it was hurt.
 bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     const u32 type = ents_.type[row];
@@ -383,6 +395,9 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
         // Player.hurtServer
         if ((p.abilities().flags & Abilities::kInvulnerable) && !source.is(dmg::kTagBypassesInvulnerability)) return false;
         if (dead_or_dying(row)) return false;
+        // "if (source.scalesWithDifficulty()) {...}", then "if (damage == 0.0f) return false": in peace it ends here -
+        // it wakes nobody, wears no shield, is neither seen nor heard, and whoever dealt it is told that it hurt nobody.
+        if (scales_with_difficulty(source)) damage = hit::by_difficulty(damage, difficulty_);
         if (damage == 0.0f) return false;
     }
     // LivingEntity.hurtServer
@@ -798,8 +813,11 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
         else
             try_reset_impulse(row);
     }
-    const i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
-                                           ents_.attrs.value(slot, attr::kFallDamageMultiplier));
+    i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
+                                     ents_.attrs.value(slot, attr::kFallDamageMultiplier));
+    // Goat.calculateFallDamage: "super.calculateFallDamage(fallDistance, damageModifier) - 10"; Frog's: "... - 5"
+    if (UNLIKELY(kind == entity_type::kGoat)) damage = static_cast<i32>(static_cast<u32>(damage) - 10u);
+    if (UNLIKELY(kind == entity_type::kFrog)) damage = static_cast<i32>(static_cast<u32>(damage) - 5u);
     if (damage <= 0) return;
     if (row < players_.size()) reset_impulse(row);
     const entity::Cold* cold = ents_.cold(row);
@@ -905,7 +923,7 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
                 change_attribute(row, attr::kOxygenBonus, [](entity::Attributes& at, u32 s) { at.touch(s, attr::kOxygenBonus); });
             bonus = ents_.attrs.value(slot, attr::kOxygenBonus);
         }
-        if (!(bonus > 0.0) || random_double() < 1.0 / (bonus + 1.0)) air = air - 1;
+        if (!(bonus > 0.0) || random_double() < 1.0 / (bonus + 1.0)) air = java_sub(air, 1);
     }
     ents_.set_air(row, air);
     if (air <= -20) {  // shouldTakeDrowningDamage
@@ -1035,9 +1053,9 @@ void Game::tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited) {
     constexpr i32 kTicksToFreeze = 140;  // Entity.getTicksRequiredToFreeze
     const bool can = can_freeze(row);
     i32 frozen = ents_.frozen(row);
-    if (can) frozen = std::min(kTicksToFreeze, frozen + static_cast<i32>(freezes));
+    if (can) frozen = std::min(kTicksToFreeze, java_add(frozen, static_cast<i32>(freezes)));
     if (ignited) frozen = 0;
-    if (!in_powder_snow || !can) frozen = std::max(0, frozen - 2);
+    if (!in_powder_snow || !can) frozen = std::max(0, java_sub(frozen, 2));
     ents_.set_frozen(row, frozen);
     frost_speed(row);
     const u32 slot = ents_.slot[row];
@@ -1295,8 +1313,7 @@ void Game::tick_player_health(u32 pi) {
 }
 
 // MinecraftServer.setDifficulty: everyone is told - here, and by the other games, which hear it from
-// the hub. (Nothing locks it, and nothing but hunger asks it yet: damage that scales with it is what
-// it is on normal, and monsters stay in a peaceful world.)
+// the hub. (Nothing locks it. Whatever goes by it asks `difficulty_` when it comes to it.)
 void Game::set_difficulty(Difficulty difficulty) {
     difficulty_ = difficulty;
     broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty)});
