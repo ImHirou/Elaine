@@ -28,6 +28,10 @@ NoiseWorld::NoiseWorld(i64 seed, u32 preset)
       preset_(&wg::kPresets[preset]),
       noises_(seed, preset),
       cells_(*preset_, noises_) {
+    one_climate_ = preset_->biome_source == wg::BiomeSource::kMultiNoise;
+    for (const u32 node :
+         {preset_->temperature, preset_->vegetation, preset_->continents, preset_->erosion, preset_->depth, preset_->ridges})
+        one_climate_ &= same_either_way(node);
     for (u32 i = 0; i < wg::random_name::kCount; ++i)
         randoms_[i] = noises_.random_factory(wg::kRandomNameText[i], {wg::kRandomNames[i].lo, wg::kRandomNames[i].hi});
     // MaterialSystem.generateBands, drawn from the source of "minecraft:clay_bands" itself.
@@ -221,10 +225,6 @@ void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
     DCHECK(wg::kHeightmaps[stone] & wg::kOceanFloorWg && !(wg::kHeightmaps[world.default_fluid()] & wg::kOceanFloorWg));
     ChunkCells cells(plans, chunk.area().corners, chunk.chunk_x(), chunk.chunk_z());
     const i32 count = cells.cells(), across = cells.across(), shift_xz = std::countr_zero(static_cast<u32>(xz));
-    u64 every[ChunkCells::kMostColumns];
-    std::fill_n(every, cells.columns(), (u64{1} << count) - 1);
-    ChunkCells::Bounds bounds[ChunkCells::kMostColumns];
-    cells.bounds(plans.density, every, bounds);
 
     // Where a structure bends the ground, the density is more than its cells' corners say: what is added there, of the layers
     // of cells it is added in, and in which cells that can be anything.
@@ -257,6 +257,13 @@ void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
         }
     }
 
+    // Which side of nothing each cell lies on - an open one has to be known for what it is only where aquifers ask.
+    u64 every[ChunkCells::kMostColumns];
+    std::fill_n(every, cells.columns(), (u64{1} << count) - 1);
+    ChunkCells::Bounds bounds[ChunkCells::kMostColumns];
+    const i32 open_from = skips_above < v.min_y ? 0 : (skips_above - v.min_y) / ys + 1;
+    cells.sides(plans.density, every, bent, open_from, bounds);
+
     Marks marks;
     i32 top = 0;  // the first layer over everything that is no air
     for (i32 c = 0; c < cells.columns(); ++c) {
@@ -287,12 +294,11 @@ void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
                 least += *std::min_element(lows, lows + 8);
                 most += *std::max_element(highs, highs + 8);
             }
-            // (Well over nothing, and well under it: rounding has no say in it.)
-            if (least > 1e-5f) {
+            if (least > ChunkCells::kPlain) {
                 for (i32 y = 0; y < ys; ++y) fill_layer(y, stone);
                 continue;
             }
-            if (y0 > skips_above && most < -1e-5f) {
+            if (cell >= open_from && most < -ChunkCells::kPlain) {
                 for (i32 y = 0; y < ys; ++y)
                     if (const u16 state = aquifer.open_above(y0 + y); state != world::kAir) fill_layer(y, state);
                 continue;
@@ -307,7 +313,7 @@ void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
                 for (i32 i = 0; i < cells.blocks(); i += 8)
                     _mm256_store_ps(density + i, _mm256_add_ps(_mm256_load_ps(density + i), _mm256_load_ps(more + i)));
             };
-            const bool all_open = most < -1e-5f;
+            const bool all_open = most < -ChunkCells::kPlain;
             if (!all_open) sample();
             for (i32 y = ys - 1; y >= 0; --y) {
                 for (i32 at = 0; at < layer; at += 4) {  // four blocks of a row
@@ -430,14 +436,16 @@ void iterate_column(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, F&&
     const i32 xz = plans.cell_xz, ys = plans.cell_y, column = (x & 15) / xz + (z & 15) / xz * cells.across();
     const i32 in_layer = (z & (xz - 1)) * xz + (x & (xz - 1));
     ChunkCells::Bounds bounds[ChunkCells::kMostColumns];
+    const u64 none[ChunkCells::kMostColumns] = {};
+    const i32 open_from = aquifer.skips_above() < world.min_y() ? 0 : (aquifer.skips_above() - world.min_y()) / ys + 1;
     for (i32 first = cells.cells() - 8; first >= 0; first -= 8) {
         u64 need[ChunkCells::kMostColumns] = {};
         need[column] = u64{0xFF} << first;
-        cells.bounds(plans.density, need, bounds);
+        cells.sides(plans.density, need, none, open_from, bounds);
         for (i32 cell = first + 7; cell >= first; --cell) {
             const i32 y0 = world.min_y() + cell * ys;
-            const bool solid = bounds[column].least[cell] > 1e-5f;
-            const bool open = y0 > aquifer.skips_above() && bounds[column].most[cell] < -1e-5f;
+            const bool solid = bounds[column].least[cell] > ChunkCells::kPlain;
+            const bool open = cell >= open_from && bounds[column].most[cell] < -ChunkCells::kPlain;
             alignas(32) float density[ChunkCells::kMostBlocks];
             if (!solid && !open) cells.values(plans.density, column, cell, density);
             for (i32 y = ys - 1; y >= 0; --y) {

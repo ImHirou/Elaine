@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <random>
@@ -79,10 +80,11 @@ TEST(WorldgenWays, WhatIsWantedOfAColumnOfNoiseIsWhatAVolumeHasThere) {
         noise.add_to_columns(some.data(), c, xz_scale, y_scale, 1.0f);
         for (usize column = 0; column < need.size(); ++column)
             for (i32 y = 0; y < v.size_y; ++y)
-                if (need[column] >> y & 1)
+                if (need[column] >> y & 1) {
                     ASSERT_EQ(bits(some[column * 64 + static_cast<usize>(y)]),
                               bits(whole[column * static_cast<usize>(v.size_y) + static_cast<usize>(y)]))
                         << "noise " << id << ", round " << round;
+                }
     }
 }
 
@@ -97,7 +99,9 @@ TEST(WorldgenWays, AFunctionOfTheSurfaceIsOneNumberHoweverItIsAsked) {
         std::vector<u32> nodes = {p.temperature, p.vegetation, p.continents, p.erosion, p.ridges, p.depth};
         if (p.aquifers) nodes.push_back(wg::root::kAquiferSurfaceLevel);
         for (const u32 node : nodes) {
-            if (p.aquifers) EXPECT_TRUE(same_either_way(node)) << node;
+            if (p.aquifers) {
+                EXPECT_TRUE(same_either_way(node)) << node;
+            }
             if (!same_either_way(node)) continue;
             for (u32 round = 0; round < 12; ++round) {
                 const i32 step = round % 2 ? 4 : 1;
@@ -215,6 +219,60 @@ void expect_same(const Terrain& a, const Terrain& b) {
 
 // A chunk's blocks by its cells, and in a square with others, are what they are if the density of each is sampled and each
 // is asked of the aquifer in vanilla's order.
+// What a noise can come to is what a noise in the terrain is left out by: nothing may ever lie beyond.
+TEST(WorldgenWays, NoNoiseComesToMoreThanItCan) {
+    std::mt19937 random(11);
+    std::uniform_real_distribution<double> anywhere(-500.0, 500.0);
+    for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
+        const NoiseWorld world(kSeed, preset);
+        float nearest = 0.0f;
+        for (u32 id = 0; id < wg::noise::kCount + 3; ++id) {
+            const Noise& noise = world.noises().sampled(id);
+            for (u32 round = 0; round < 3000; ++round) {
+                const float v = std::fabs(noise.get(anywhere(random), anywhere(random), anywhere(random)));
+                ASSERT_LE(v, world.cells().noise_most(id)) << "noise " << id;
+                if (noise.count) nearest = std::max(nearest, v / world.cells().noise_most(id));
+            }
+        }
+        EXPECT_GT(nearest, 0.5f);  // (and it is no idle bound)
+    }
+}
+
+TEST(WorldgenWays, ACornerIsWithinWhatItCanBe) {
+    std::mt19937 random(12);
+    for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
+        const NoiseWorld world(kSeed, preset);
+        const CellPlans& plans = world.cells();
+        ASSERT_TRUE(plans.whole);
+        Sampler sampler(world.noises());
+        u32 known = 0, corners = 0;
+        for (u32 round = 0; round < 40; ++round) {
+            const i32 cx = between(random, -2000, 2000), cz = between(random, -2000, 2000);
+            TerrainArea area;
+            area.begin(world, sampler, cx, cz, 1);
+            const i32 around = area.corners.around(), count = area.corners.corners();
+            const u32 stride = area.corners.limits_stride();
+            std::vector<u64> need(static_cast<usize>(around * around), (u64{1} << count) - 1);
+            for (u32 input = 0; input < plans.inputs; ++input) {
+                std::vector<float> least(need.size() * stride), most(need.size() * stride);
+                area.corners.limits(input, cx, cz, need.data(), least.data(), most.data());
+                area.corners.want(input, cx, cz, need.data());
+                for (i32 z = 0; z < around; ++z)
+                    for (i32 x = 0; x < around; ++x)
+                        for (i32 y = 0; y < count; ++y) {
+                            const usize at = static_cast<usize>(x + z * around) * stride + static_cast<usize>(y);
+                            const float is = area.corners.column(input, cx, cz, x, z)[y];
+                            ASSERT_LE(least[at], is) << "preset " << preset << ", input " << input << ", corner " << y;
+                            ASSERT_GE(most[at], is) << "preset " << preset << ", input " << input << ", corner " << y;
+                            known += most[at] < 0.0f || least[at] > 0.0f;
+                            ++corners;
+                        }
+            }
+        }
+        EXPECT_GT(known, preset == settings::preset::kNether ? 0 : corners / 20) << preset;
+    }
+}
+
 TEST(WorldgenWays, TerrainByCellsIsTerrainByBlocks) {
     std::mt19937 random(7);
     const auto by_blocks = std::make_unique<Terrain>(), by_cells = std::make_unique<Terrain>();

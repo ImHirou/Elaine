@@ -107,8 +107,9 @@ struct Perlin {
     // PerlinNoise.addToVolume, SmearedPerlinNoise.addToVolume
     void add_to_volume(float* buffer, const Volume& v, double xz_scale, double y_scale, float amplitude) const;
     void add_to_volume_smeared(float* buffer, const Volume& v, double xz_scale, double y_scale, float amplitude) const;
-    // ...where not all of it is wanted.
-    void add_to_columns(float* buffer, const Columns& c, double xz_scale, double y_scale, float amplitude, bool smeared) const;
+    // ...where not all of it is wanted: `wanted` of any column.
+    void add_to_columns(float* buffer, const Columns& c, u64 wanted, double xz_scale, double y_scale, float amplitude,
+                        bool smeared) const;
 };
 
 // SimplexNoise, in two dimensions: what a biome's temperature varies by. Its seeds are vanilla's

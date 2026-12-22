@@ -71,6 +71,92 @@ constexpr bool is_unary(Op op) {
         default: return false;
     }
 }
+// What a number can be, eight at a time: the least and the most.
+struct Span {
+    __m256 least, most;
+};
+constexpr float kFar = 1e30f;
+ALWAYS_INLINE Span anything() { return {all(-kFar), all(kFar)}; }
+ALWAYS_INLINE Span either(const Span& a, const Span& b) {
+    return {_mm256_min_ps(a.least, b.least), _mm256_max_ps(a.most, b.most)};
+}
+ALWAYS_INLINE Span chosen(const Span& no, const Span& yes, __m256 mask) {
+    return {_mm256_blendv_ps(no.least, yes.least, mask), _mm256_blendv_ps(no.most, yes.most, mask)};
+}
+ALWAYS_INLINE Span product(const Span& a, const Span& b) {
+    const __m256 p = _mm256_mul_ps(a.least, b.least), q = _mm256_mul_ps(a.least, b.most);
+    const __m256 r = _mm256_mul_ps(a.most, b.least), s = _mm256_mul_ps(a.most, b.most);
+    return {_mm256_min_ps(_mm256_min_ps(p, q), _mm256_min_ps(r, s)), _mm256_max_ps(_mm256_max_ps(p, q), _mm256_max_ps(r, s))};
+}
+// (For what is several operations on the way, each of which rounds.)
+ALWAYS_INLINE Span with_room(const Span& a) {
+    const __m256 room = _mm256_mul_ps(_mm256_add_ps(absolute(a.least), absolute(a.most)), all(1e-5f));
+    return {_mm256_sub_ps(a.least, room), _mm256_add_ps(a.most, room)};
+}
+// Whether it lies in [from, to) for certain, or may.
+ALWAYS_INLINE __m256 surely_within(const Span& a, __m256 from, __m256 to) {
+    return _mm256_and_ps(_mm256_cmp_ps(a.least, from, _CMP_GE_OQ), _mm256_cmp_ps(a.most, to, _CMP_LT_OQ));
+}
+ALWAYS_INLINE __m256 maybe_within(const Span& a, __m256 from, __m256 to) {
+    return _mm256_and_ps(_mm256_cmp_ps(a.most, from, _CMP_GE_OQ), _mm256_cmp_ps(a.least, to, _CMP_LT_OQ));
+}
+ALWAYS_INLINE __m256 is_only(const Span& a, float v) {
+    return _mm256_and_ps(_mm256_cmp_ps(a.least, all(v), _CMP_EQ_OQ), _mm256_cmp_ps(a.most, all(v), _CMP_EQ_OQ));
+}
+
+// What a function can come to, from what those it is made of can. Rounding keeps the order of what it rounds, so where an
+// operation on numbers in their bounds is one that keeps their order (or turns it about), the operation on the bounds bounds
+// it, exactly; what is several operations in one gets a little room.
+ALWAYS_INLINE Span span_of(const Op op, const Span& a, float f0, float f1) {
+    switch (op) {
+        case Op::kConstAdd: return {_mm256_add_ps(a.least, all(f0)), _mm256_add_ps(a.most, all(f0))};
+        case Op::kConstSub: return {_mm256_sub_ps(all(f0), a.most), _mm256_sub_ps(all(f0), a.least)};
+        case Op::kConstMul: return product(a, {all(f0), all(f0)});
+        case Op::kNegate: return {negated(a.most), negated(a.least)};
+        case Op::kAbs:
+            return {_mm256_max_ps(_mm256_setzero_ps(), _mm256_max_ps(a.least, negated(a.most))),
+                    _mm256_max_ps(a.most, negated(a.least))};
+        case Op::kConstMin:
+        case Op::kConstMax:
+        case Op::kClamp:
+        case Op::kCube:
+        case Op::kLeakyRelu:  // (`f0` is a half or a quarter: it keeps the order)
+            return {unary(op, a.least, f0, f1), unary(op, a.most, f0, f1)};
+        case Op::kSqueeze:
+            return {_mm256_sub_ps(unary(op, a.least, f0, f1), all(1e-6f)), _mm256_add_ps(unary(op, a.most, f0, f1), all(1e-6f))};
+        default: return anything();  // (kSquare, kConstDiv: nothing asks)
+    }
+}
+// ...of two others, or three. (Of a min or a max whose left side is beyond `f0` it is the left side alone: the same number.)
+ALWAYS_INLINE Span span_of(const Node& n, const Span& a, const Span& b, const Span& c) {
+    switch (n.op) {
+        case Op::kAdd: return {_mm256_add_ps(a.least, b.least), _mm256_add_ps(a.most, b.most)};
+        case Op::kSub: return {_mm256_sub_ps(a.least, b.most), _mm256_sub_ps(a.most, b.least)};
+        case Op::kMul: return product(a, b);
+        case Op::kMin: return {_mm256_min_ps(a.least, b.least), _mm256_min_ps(a.most, b.most)};
+        case Op::kMax: return {_mm256_max_ps(a.least, b.least), _mm256_max_ps(a.most, b.most)};
+        case Op::kRangeChoice: {
+            const __m256 from = all(n.f0), to = all(n.f1);
+            const Span open = either(b, c), one = chosen(open, b, surely_within(a, from, to));
+            const __m256 never = _mm256_cmp_ps(maybe_within(a, from, to), _mm256_setzero_ps(), _CMP_EQ_OQ);
+            return chosen(one, c, never);
+        }
+        case Op::kLerp:
+        case Op::kLerpConstFirst: {
+            // `a` is how far from the one to the other: between them, where it is between nothing and one - and the one or the
+            // other, where it is known to be that: most of what the terrain slides out by at the top of the world and at the
+            // bottom -; else as far beyond as it says.
+            const Span first = n.op == Op::kLerp ? b : Span{all(n.f0), all(n.f0)}, second = n.op == Op::kLerp ? c : b;
+            const Span way = product(a, {_mm256_sub_ps(second.least, first.most), _mm256_sub_ps(second.most, first.least)});
+            const Span beyond{_mm256_add_ps(first.least, way.least), _mm256_add_ps(first.most, way.most)};
+            const __m256 between = _mm256_and_ps(_mm256_cmp_ps(a.least, _mm256_setzero_ps(), _CMP_GE_OQ),
+                                                 _mm256_cmp_ps(a.most, all(1.0f), _CMP_LE_OQ));
+            const Span some = with_room(chosen(beyond, either(first, second), between));
+            return chosen(chosen(some, first, is_only(a, 0.0f)), second, is_only(a, 1.0f));
+        }
+        default: return anything();
+    }
+}
 // `v[i] = op(v[i])` for a whole number of vectors: the operation is chosen once, outside of the loop.
 template <class F>
 ALWAYS_INLINE void with_unary(Op op, float f0, float f1, F&& loop) {
@@ -152,8 +238,27 @@ bool has_ore_veins(u32 rule) {
 
 // ---------------------------------------------------------------------------- plans
 
+namespace {
+
+// A layer of Perlin's noise is a mean of what its cell's eight corners say, and a corner no more than the two longer of its three
+// ways to the point: 1.036354 at the most, in the middle of a cell's edge or near it. A smeared noise's point is moved along y
+// after the mean was weighed: 1.535276. (Found by going through a cell; a little more, for the rounding of the sums.)
+constexpr double kMostOfPerlin = 1.04, kMostOfSmeared = 1.54;
+
+}  // namespace
+
 CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
     : noises_(noises), min_y_(preset.min_y), height_(preset.height) {
+    for (u32 id = 0; id < wg::noise::kCount + 3; ++id) {
+        const Noise& n = noises.sampled(id);
+        double most = 0.0;
+        for (u32 i = 0; i < n.count; ++i)
+            most += std::fabs(static_cast<double>(n.layers[i].amplitude)) * (n.smeared ? kMostOfSmeared : kMostOfPerlin);
+        noise_most_.push_back(static_cast<float>(most));
+    }
+    noisy_.assign(std::size(wg::kNodes), false);
+    least_.assign(std::size(wg::kNodes), -kFar);
+    most_.assign(std::size(wg::kNodes), kFar);
     const Node& final = wg::kNodes[preset.final_density];
     const Node& bound = wg::kNodes[final.b];
     if (final.op != Op::kAdd || bound.op != Op::kContextBound || bound.i0 != wg::kContextBeardifier) return;
@@ -192,6 +297,7 @@ bool CellPlans::add(CellPlan& out, u32 node, u8& step) {
             if (inputs == kMostInputs) return false;
             input[inputs++] = static_cast<u16>(node);
             if (!find_flats(n.a)) return false;
+            find_noises(n.a);
         }
         s.input = static_cast<u8>(at);
     } else if ((n.op == Op::kGradient && n.axis == 1) || n.op == Op::kSliceXz) {
@@ -243,6 +349,50 @@ bool CellPlans::find_flats(u32 node) {
     return (n.op != Op::kRangeChoice && n.op != Op::kLerp) || find_flats(n.c);
 }
 
+// Whether there is a noise in a node of an input (at_corners() has a way for it), and what it can be wherever it is sampled.
+bool CellPlans::find_noises(u32 node) {
+    const Node& n = wg::kNodes[node];
+    Span span = anything();
+    const auto wide = [&](u32 of) { return Span{all(least_[of]), all(most_[of])}; };
+    bool any = false;
+    switch (n.op) {
+        case Op::kConstant: span = {all(n.f0), all(n.f0)}; break;
+        case Op::kNoise:
+            any = true;
+            span = {all(-noise_most_[n.noise]), all(noise_most_[n.noise])};
+            break;
+        case Op::kGradient: {
+            const float bottom = gradient(n, min_y_), top = gradient(n, min_y_ + height_);  // (it goes one way)
+            span = {all(std::min(bottom, top)), all(std::max(bottom, top))};
+            break;
+        }
+        case Op::kSliceY: break;
+        case Op::kIntervalSelect:
+            any = find_noises(n.a);
+            for (u32 k = 0; k < n.count; ++k) {
+                any |= find_noises(wg::kSelect[n.list + k]);
+                span = k == 0 ? wide(wg::kSelect[n.list]) : either(span, wide(wg::kSelect[n.list + k]));
+            }
+            break;
+        default: {
+            any = find_noises(n.a);
+            if (n.op == Op::kBlendDensity || n.op == Op::kCache) {
+                span = wide(n.a);
+            } else if (is_unary(n.op)) {
+                span = span_of(n.op, wide(n.a), n.f0, n.f1);
+            } else {
+                const bool three = n.op == Op::kRangeChoice || n.op == Op::kLerp;
+                any |= find_noises(n.b);
+                if (three) any |= find_noises(n.c);
+                span = span_of(n, wide(n.a), wide(n.b), three ? wide(n.c) : anything());
+            }
+        }
+    }
+    least_[node] = _mm256_cvtss_f32(span.least);
+    most_[node] = _mm256_cvtss_f32(span.most);
+    return noisy_[node] = any;
+}
+
 // ---------------------------------------------------------------------------- corners
 
 // The columns of corners an input is worked out for at once: a chunk's.
@@ -277,23 +427,25 @@ void CornerGrid::begin(const CellPlans& plans, const Noises& noises, Sampler& fl
     }
 }
 
+// The corners around a chunk, `places` filled in.
+CornerGrid::Batch CornerGrid::batch(i32 chunk_x, i32 chunk_z, u32* places) const {
+    for (i32 z = 0; z < around_; ++z)
+        for (i32 x = 0; x < around_; ++x) places[x + z * around_] = place(chunk_x, chunk_z, x, z);
+    return {around_ * around_,
+            places,
+            {around_, corners_, around_, chunk_x * 16, min_y_, chunk_z * 16, plans_->cell_xz, plans_->cell_y, plans_->cell_xz,
+             stride_, nullptr}};
+}
+
 void CornerGrid::want(u32 input, i32 chunk_x, i32 chunk_z, const u64* need) {
     // A noise is computed for eight corners at a time, so eight are what is asked for.
     const u64 whole = (u64{1} << corners_) - 1;
     u64 missing[kMostAround * kMostAround];
     u32 places[kMostAround * kMostAround];
+    Batch b = batch(chunk_x, chunk_z, places);
     u64 any = 0;
-    for (i32 z = 0; z < around_; ++z)
-        for (i32 x = 0; x < around_; ++x) {
-            const i32 c = x + z * around_;
-            places[c] = place(chunk_x, chunk_z, x, z);
-            any |= missing[c] = whole_vectors(need[c]) & whole & ~have_[input][places[c]];
-        }
+    for (i32 c = 0; c < b.columns; ++c) any |= missing[c] = whole_vectors(need[c]) & whole & ~have_[input][places[c]];
     if (any == 0) return;
-    Batch b{around_ * around_,
-            places,
-            {around_, corners_, around_, chunk_x * 16, min_y_, chunk_z * 16, plans_->cell_xz, plans_->cell_y, plans_->cell_xz,
-             stride_, nullptr}};
     for (std::vector<u64>& have : remembered_) have.clear();
     const Scratch::Mark mark = scratch_.mark();
     float* got = scratch_.take(static_cast<u32>(b.columns) * stride_);
@@ -310,6 +462,15 @@ void CornerGrid::want(u32 input, i32 chunk_x, i32 chunk_z, const u64* need) {
     scratch_.release(mark);
 }
 
+void CornerGrid::limits(u32 input, i32 chunk_x, i32 chunk_z, const u64* need, float* least, float* most) {
+    u32 places[kMostAround * kMostAround];
+    Batch b = batch(chunk_x, chunk_z, places);
+    for (std::vector<u64>& have : remembered_) have.clear();
+    const Scratch::Mark mark = scratch_.mark();
+    limit(wg::kNodes[plans_->input[input]].a, need, least, most, b);
+    scratch_.release(mark);
+}
+
 namespace {
 
 // Every vector of eight a mask has something in: `f(where in the buffer, column, which of the column)`.
@@ -323,6 +484,12 @@ ALWAYS_INLINE void each_vector(const u64* need, i32 columns, u32 stride, F&& f) 
 }
 ALWAYS_INLINE u64 lanes(__m256 mask, u32 which) {
     return static_cast<u64>(static_cast<u32>(_mm256_movemask_ps(mask))) << (8 * which);
+}
+// ...and the other way.
+ALWAYS_INLINE __m256 taken(u64 mask, u32 which) {
+    const __m256i bits = _mm256_setr_epi32(1, 2, 4, 8, 16, 32, 64, 128);
+    const __m256i mine = _mm256_set1_epi32(static_cast<i32>(mask >> (8 * which) & 255));
+    return _mm256_castsi256_ps(_mm256_cmpeq_epi32(_mm256_and_si256(mine, bits), bits));
 }
 
 }  // namespace
@@ -377,17 +544,15 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
                 have.assign(static_cast<usize>(b.columns), 0);
                 held.resize(std::max(held.size(), usize{kMost} * stride));
             }
+            // (Eight at a time, as noise is computed: whoever asks next asks for the others of them.)
             u64 missing[kMost];
-            for (i32 c = 0; c < b.columns; ++c) missing[c] = need[c] & ~have[static_cast<usize>(c)];
+            for (i32 c = 0; c < b.columns; ++c)
+                missing[c] = whole_vectors(need[c] & ~have[static_cast<usize>(c)]) & ((u64{1} << corners_) - 1);
             if (some(missing)) {
                 float* got = buffer();
                 eval(n.a, missing, got, b);
                 each_vector(missing, b.columns, stride, [&](usize at, i32 c, u32 which) {
-                    const u32 fresh = static_cast<u32>(missing[c] >> (8 * which)) & 255;
-                    const __m256i bits = _mm256_setr_epi32(1, 2, 4, 8, 16, 32, 64, 128);
-                    const __m256i take =
-                        _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_set1_epi32(static_cast<i32>(fresh)), bits), bits);
-                    store(&held[at], _mm256_blendv_ps(load(&held[at]), load(got + at), _mm256_castsi256_ps(take)));
+                    store(&held[at], _mm256_blendv_ps(load(&held[at]), load(got + at), taken(missing[c], which)));
                 });
                 for (i32 c = 0; c < b.columns; ++c) have[static_cast<usize>(c)] |= missing[c];
             }
@@ -436,22 +601,35 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
         }
         case Op::kRangeChoice: {
             float* in = buffer();
-            eval(n.a, need, in, b);
-            u64 inside[kMost] = {}, outside[kMost];
             const auto within = [&](__m256 v) {
                 return _mm256_and_ps(_mm256_cmp_ps(v, all(n.f0), _CMP_GE_OQ), _mm256_cmp_ps(v, all(n.f1), _CMP_LT_OQ));
             };
-            each([&](usize at, i32 c, u32 which) { inside[c] |= lanes(within(load(in + at)), which); });
-            for (i32 c = 0; c < b.columns; ++c) {
-                outside[c] = need[c] & ~inside[c];
-                inside[c] &= need[c];
+            u64 inside[kMost] = {}, outside[kMost] = {};
+            if (plans_->noisy(n.a)) {
+                // Where what it can be says that it goes the other way, the noises in it are not asked: under the ground.
+                const Scratch::Mark inner = scratch_.mark();
+                float *least = buffer(), *most = buffer();
+                limit(n.a, need, least, most, b);
+                each([&](usize at, i32 c, u32 which) {
+                    const __m256 may = maybe_within({load(least + at), load(most + at)}, all(n.f0), all(n.f1));
+                    outside[c] |= (~lanes(may, which) & u64{0xFF} << (8 * which)) & need[c];
+                });
+                scratch_.release(inner);
+            }
+            u64 open[kMost];
+            for (i32 c = 0; c < b.columns; ++c) open[c] = need[c] & ~outside[c];
+            if (some(open)) {
+                eval(n.a, open, in, b);
+                each_vector(open, b.columns, stride,
+                            [&](usize at, i32 c, u32 which) { inside[c] |= lanes(within(load(in + at)), which) & open[c]; });
+                for (i32 c = 0; c < b.columns; ++c) outside[c] |= open[c] & ~inside[c];
             }
             if (some(inside)) eval(n.b, inside, out, b);
             if (some(outside)) {
                 float* other = buffer();
                 eval(n.c, outside, other, b);
-                each_vector(outside, b.columns, stride, [&](usize at, i32, u32) {
-                    store(out + at, _mm256_blendv_ps(load(other + at), load(out + at), within(load(in + at))));
+                each_vector(outside, b.columns, stride, [&](usize at, i32 c, u32 which) {
+                    store(out + at, _mm256_blendv_ps(load(out + at), load(other + at), taken(outside[c], which)));
                 });
             }
             break;
@@ -463,29 +641,25 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
             std::copy_n(need, b.columns, left);
             for (u32 k = 0; k < n.count; ++k) {
                 // selectSamplerIndex: the first threshold the input is below; the last sampler has none.
-                u64 taken[kMost] = {};
+                u64 mine[kMost] = {};
                 const bool last = k + 1u == n.count;
                 const __m256 threshold = all(last ? 0.0f : wg::kSelectThresholds[n.list + k]);
                 if (last)
-                    std::copy_n(left, b.columns, taken);
+                    std::copy_n(left, b.columns, mine);
                 else
                     each_vector(left, b.columns, stride, [&](usize at, i32 c, u32 which) {
-                        taken[c] |= lanes(_mm256_cmp_ps(load(in + at), threshold, _CMP_LT_OQ), which);
+                        mine[c] |= lanes(_mm256_cmp_ps(load(in + at), threshold, _CMP_LT_OQ), which);
                     });
-                for (i32 c = 0; c < b.columns; ++c) taken[c] &= left[c];
-                if (!some(taken)) continue;
+                for (i32 c = 0; c < b.columns; ++c) mine[c] &= left[c];
+                if (!some(mine)) continue;
                 const Scratch::Mark inner = scratch_.mark();
                 float* got = buffer();
-                eval(wg::kSelect[n.list + k], taken, got, b);
-                each_vector(taken, b.columns, stride, [&](usize at, i32 c, u32 which) {
-                    const u32 mine = static_cast<u32>(taken[c] >> (8 * which)) & 255;
-                    const __m256i bits = _mm256_setr_epi32(1, 2, 4, 8, 16, 32, 64, 128);
-                    const __m256i take =
-                        _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_set1_epi32(static_cast<i32>(mine)), bits), bits);
-                    store(out + at, _mm256_blendv_ps(load(out + at), load(got + at), _mm256_castsi256_ps(take)));
+                eval(wg::kSelect[n.list + k], mine, got, b);
+                each_vector(mine, b.columns, stride, [&](usize at, i32 c, u32 which) {
+                    store(out + at, _mm256_blendv_ps(load(out + at), load(got + at), taken(mine[c], which)));
                 });
                 scratch_.release(inner);
-                for (i32 c = 0; c < b.columns; ++c) left[c] &= ~taken[c];
+                for (i32 c = 0; c < b.columns; ++c) left[c] &= ~mine[c];
             }
             break;
         }
@@ -523,6 +697,49 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
     scratch_.release(mark);
 }
 
+// What `eval` can come to at the corners that are wanted, whatever the noises in it say. What there is no noise in is what it
+// is. Of what stands second - the right side of a min or a max, the way a choice goes outside of its range - it is not
+// followed how it changes from place to place, only what it can be anywhere: those are the caves, of which nothing is
+// certain without asking.
+void CornerGrid::limit(u32 node, const u64* need, float* least, float* most, Batch& b) {
+    const Node& n = wg::kNodes[node];
+    const u32 stride = stride_;
+    const auto each = [&](auto&& f) {
+        each_vector(need, b.columns, stride, [&](usize at, i32, u32) {
+            const Span span = f(at);
+            store(least + at, span.least), store(most + at, span.most);
+        });
+    };
+    const auto wide = [&](u32 of) { return Span{all(plans_->least(of)), all(plans_->most(of))}; };
+    if (!plans_->noisy(node)) {
+        eval(node, need, least, b);
+        return each([&](usize at) { return Span{load(least + at), load(least + at)}; });
+    }
+    const auto first = [&](usize at) { return Span{load(least + at), load(most + at)}; };
+    if (n.op == Op::kCache || n.op == Op::kBlendDensity) return limit(n.a, need, least, most, b);
+    if (is_unary(n.op)) {
+        limit(n.a, need, least, most, b);
+        return each([&](usize at) { return span_of(n.op, first(at), n.f0, n.f1); });
+    }
+    if (n.op == Op::kNoise || n.op == Op::kIntervalSelect) return each([&](usize) { return wide(node); });
+    limit(n.a, need, least, most, b);
+    if (n.op == Op::kMin || n.op == Op::kMax) {
+        const Span second = wide(n.b);
+        return each([&](usize at) { return span_of(n, first(at), second, second); });
+    }
+    const Scratch::Mark mark = scratch_.mark();
+    const auto buffer = [&] { return scratch_.take(static_cast<u32>(b.columns) * stride); };
+    float *least_b = buffer(), *most_b = buffer(), *least_c = nullptr, *most_c = nullptr;
+    limit(n.b, need, least_b, most_b, b);
+    if (n.op == Op::kLerp) limit(n.c, need, least_c = buffer(), most_c = buffer(), b);
+    const Span outside = n.op == Op::kRangeChoice ? wide(n.c) : anything();
+    each([&](usize at) {
+        const Span third = least_c ? Span{load(least_c + at), load(most_c + at)} : outside;
+        return span_of(n, first(at), {load(least_b + at), load(most_b + at)}, third);
+    });
+    scratch_.release(mark);
+}
+
 // ---------------------------------------------------------------------------- a chunk's cells
 
 ChunkCells::ChunkCells(const CellPlans& plans, CornerGrid& grid, i32 chunk_x, i32 chunk_z)
@@ -539,9 +756,38 @@ void ChunkCells::bounds(const CellPlan& plan, const u64* need, Bounds* out) {
     bound(plan, static_cast<u32>(plan.steps.size()) - 1, need, out);
 }
 
-// Bounds of a step from those of the steps it reads, for a column of cells at a time. Rounding keeps the order of what it
-// rounds, so where an operation on numbers in their bounds is one that keeps their order (or turns it about), the operation on
-// the bounds bounds it, exactly; the two that are several operations in one get a little room.
+void ChunkCells::sides(const CellPlan& plan, const u64* need, const u64* exact, i32 below_from, Bounds* out) {
+    u64 open[kMostColumns], any = 0;
+    for (i32 c = 0; c < columns_; ++c) any |= open[c] = need[c] & ~exact[c];
+    if (any) {
+        by_limits_ = true;
+        bounds(plan, open, out);
+        by_limits_ = false;
+    }
+    const u64 may_be_below = below_from >= cells_ ? 0 : ~u64{0} << std::max(below_from, 0);
+    const __m256 plain = all(kPlain);
+    any = 0;
+    for (i32 c = 0; c < columns_; ++c) {
+        u64 above = 0, below = 0;
+        for (i32 i = 0; i < cells_ && open[c]; i += 8) {
+            above |= lanes(_mm256_cmp_ps(load(out[c].least + i), plain, _CMP_GT_OQ), static_cast<u32>(i) / 8);
+            below |= lanes(_mm256_cmp_ps(load(out[c].most + i), negated(plain), _CMP_LT_OQ), static_cast<u32>(i) / 8);
+        }
+        any |= open[c] = need[c] & ~(open[c] & (above | (below & may_be_below)));
+    }
+    if (!any) return;
+    Bounds found[kMostColumns];
+    bounds(plan, open, found);
+    for (i32 c = 0; c < columns_; ++c)
+        for (u32 v = vectors_of(open[c]); v; v &= v - 1) {
+            const u32 which = static_cast<u32>(std::countr_zero(v)), at = which * 8;
+            const __m256 mine = taken(open[c], which);
+            store(out[c].least + at, _mm256_blendv_ps(load(out[c].least + at), load(found[c].least + at), mine));
+            store(out[c].most + at, _mm256_blendv_ps(load(out[c].most + at), load(found[c].most + at), mine));
+        }
+}
+
+// Bounds of a step from those of the steps it reads (span_of), for a column of cells at a time.
 void ChunkCells::bound(const CellPlan& plan, u32 step, const u64* need, Bounds* out) {
     const CellPlan::Step& s = plan.steps[step];
     const i32 cells = cells_;
@@ -561,6 +807,11 @@ void ChunkCells::bound(const CellPlan& plan, u32 step, const u64* need, Bounds* 
         });
     };
     const __m256 f0 = all(s.f0), f1 = all(s.f1);
+    if (is_unary(s.op))
+        return each([&](__m256& least, __m256& most) {
+            const Span span = span_of(s.op, {least, most}, s.f0, s.f1);
+            least = span.least, most = span.most;
+        });
     switch (s.op) {
         case Op::kInterpolated: {
             const i32 around = grid_.around();
@@ -571,23 +822,29 @@ void ChunkCells::bound(const CellPlan& plan, u32 step, const u64* need, Bounds* 
                     for (const i32 at : {x + z * around, x + 1 + z * around, x + (z + 1) * around, x + 1 + (z + 1) * around})
                         corners[at] |= both;
                 }
-            grid_.want(s.input, chunk_x_, chunk_z_, corners);
+            // What the corners are, or what they can be.
+            constexpr i32 kMost = CornerGrid::kMostAround * CornerGrid::kMostAround * (Columns::kHeights + 8);
+            float can_be_least[kMost], can_be_most[kMost];
+            if (by_limits_)
+                grid_.limits(s.input, chunk_x_, chunk_z_, corners, can_be_least, can_be_most);
+            else
+                grid_.want(s.input, chunk_x_, chunk_z_, corners);
+            const auto column = [&](const float* limits, i32 x, i32 z) {
+                return by_limits_ ? limits + static_cast<usize>(x + z * around) * grid_.limits_stride()
+                                  : grid_.column(s.input, chunk_x_, chunk_z_, x, z);
+            };
             // The least and the most of the eight corners - and what rounding on the way between them can add, which is a few
             // units in the last place: three times `p0 + alpha * (p1 - p0)`, then a step added up to seven times.
             over([&](i32 c, i32 i) {
                 const i32 x = c % across_, z = c / across_;
-                const float* p00 = grid_.column(s.input, chunk_x_, chunk_z_, x, z) + i;
-                const float* p10 = grid_.column(s.input, chunk_x_, chunk_z_, x + 1, z) + i;
-                const float* p01 = grid_.column(s.input, chunk_x_, chunk_z_, x, z + 1) + i;
-                const float* p11 = grid_.column(s.input, chunk_x_, chunk_z_, x + 1, z + 1) + i;
                 __m256 least = all(1e30f), most = all(-1e30f);
-                for (const i32 up : {0, 1})
-                    for (const float* p : {p00, p10, p01, p11}) {
-                        // (A column has a corner more than it has cells.)
-                        const __m256 v = up == 0 ? load(p) : load(p + 1);
-                        least = _mm256_min_ps(least, v);
-                        most = _mm256_max_ps(most, v);
-                    }
+                for (const i32 at : {0, 1, 2, 3}) {
+                    const float *low = column(can_be_least, x + (at & 1), z + (at >> 1)) + i,
+                                *high = column(can_be_most, x + (at & 1), z + (at >> 1)) + i;
+                    // (A column has a corner more than it has cells.)
+                    least = _mm256_min_ps(least, _mm256_min_ps(load(low), load(low + 1)));
+                    most = _mm256_max_ps(most, _mm256_max_ps(load(high), load(high + 1)));
+                }
                 const __m256 room = _mm256_mul_ps(_mm256_add_ps(absolute(least), absolute(most)), all(1e-5f));
                 store(out[c].least + i, _mm256_sub_ps(least, room));
                 store(out[c].most + i, _mm256_add_ps(most, room));
@@ -604,52 +861,6 @@ void ChunkCells::bound(const CellPlan& plan, u32 step, const u64* need, Bounds* 
             }
             break;
         }
-        case Op::kConstAdd:
-            each([&](__m256& least, __m256& most) { least = _mm256_add_ps(least, f0), most = _mm256_add_ps(most, f0); });
-            break;
-        case Op::kConstSub:
-            each([&](__m256& least, __m256& most) {
-                const __m256 was = least;
-                least = _mm256_sub_ps(f0, most);
-                most = _mm256_sub_ps(f0, was);
-            });
-            break;
-        case Op::kConstMul:
-            each([&](__m256& least, __m256& most) {
-                const __m256 a = _mm256_mul_ps(least, f0), b = _mm256_mul_ps(most, f0);
-                least = _mm256_min_ps(a, b);
-                most = _mm256_max_ps(a, b);
-            });
-            break;
-        case Op::kNegate:
-            each([&](__m256& least, __m256& most) {
-                const __m256 was = least;
-                least = negated(most);
-                most = negated(was);
-            });
-            break;
-        case Op::kAbs:
-            each([&](__m256& least, __m256& most) {
-                const __m256 low = _mm256_max_ps(_mm256_setzero_ps(), _mm256_max_ps(least, negated(most)));
-                most = _mm256_max_ps(most, negated(least));
-                least = low;
-            });
-            break;
-        case Op::kConstMin:
-        case Op::kConstMax:
-        case Op::kClamp:
-        case Op::kLeakyRelu:  // (`f0` is a half or a quarter: it keeps the order)
-            each([&](__m256& least, __m256& most) {
-                least = unary(s.op, least, s.f0, s.f1);
-                most = unary(s.op, most, s.f0, s.f1);
-            });
-            break;
-        case Op::kSqueeze:
-            each([&](__m256& least, __m256& most) {
-                least = _mm256_sub_ps(unary(Op::kSqueeze, least, 0, 0), all(1e-6f));
-                most = _mm256_add_ps(unary(Op::kSqueeze, most, 0, 0), all(1e-6f));
-            });
-            break;
         case Op::kRangeChoiceConst:
             each([&](__m256& least, __m256& most) {
                 const __m256 may = _mm256_and_ps(_mm256_cmp_ps(most, f0, _CMP_GE_OQ), _mm256_cmp_ps(least, f1, _CMP_LT_OQ));

@@ -17,6 +17,10 @@
 //                chunks and functions ask for it, and only if one does. What a function is made of is computed for a column of
 //                corners at a time, of each branch the corners that take it.
 //
+// Before any noise is asked, what a function can come to at a corner is known from what a noise can (`limits`): high over the
+// ground the rest of it is far below nothing, and deep under the ground it goes the way of the caves, whatever the forty
+// octaves of the terrain's own noise say there. Both are left out: they were half of all the noise there is in a chunk.
+//
 // Every number that is computed is computed by vanilla's operations in vanilla's order (those of sampleVolume), so what is
 // decided from it is what vanilla decides, to the bit; what is left out is what vanilla computes and does not look at. That is
 // sound because a function's values depend on the place and on nothing else: over a volume by the volume's way of computing, and
@@ -62,12 +66,22 @@ struct CellPlans {
     CellPlan density;             // the final density less the beard, which is added to it
     CellPlan vein[kVeins], richness[kVeins];
 
+    // The most a noise comes to, to either side of nothing. And of a node of the inputs: whether there is a noise in it, and
+    // what it can be anywhere in the world.
+    float noise_most(u32 noise) const { return noise_most_[noise]; }
+    bool noisy(u32 node) const { return noisy_[node]; }
+    float least(u32 node) const { return least_[node]; }
+    float most(u32 node) const { return most_[node]; }
+
   private:
     bool plan(CellPlan& out, u32 node);
     bool add(CellPlan& out, u32 node, u8& step);
     bool find_flats(u32 node);
+    bool find_noises(u32 node);
     const Noises& noises_;
     i32 min_y_, height_;
+    std::vector<float> noise_most_, least_, most_;
+    std::vector<bool> noisy_;
 };
 
 // The corners of the cells of a square of chunks.
@@ -87,6 +101,10 @@ class CornerGrid {
     i32 corners() const { return corners_; }  // of a column
     // Have an input's corners there: `need`, by column of the chunk's corners (x + z * around()), a bit a corner from the bottom.
     void want(u32 input, i32 chunk_x, i32 chunk_z, const u64* need);
+    // What an input can come to at those corners, found without asking a noise: the least and the most, by column of the
+    // chunk's corners as they are asked for, limits_stride() from one column to the next.
+    void limits(u32 input, i32 chunk_x, i32 chunk_z, const u64* need, float* least, float* most);
+    u32 limits_stride() const { return stride_; }
     // An input's column of corners, by its place among the chunk's.
     const float* column(u32 input, i32 chunk_x, i32 chunk_z, i32 x, i32 z) const {
         return &values_[input][usize{place(chunk_x, chunk_z, x, z)} * stride_];
@@ -94,7 +112,9 @@ class CornerGrid {
 
   private:
     struct Batch;
+    Batch batch(i32 chunk_x, i32 chunk_z, u32* places) const;
     void eval(u32 node, const u64* need, float* out, Batch& b);
+    void limit(u32 node, const u64* need, float* least, float* most, Batch& b);
     u32 place(i32 chunk_x, i32 chunk_z, i32 x, i32 z) const {
         const i32 cells = around_ - 1;
         return static_cast<u32>((chunk_x - chunk_x_) * cells + x + ((chunk_z - chunk_z_) * cells + z) * side_);
@@ -134,7 +154,12 @@ class ChunkCells {
     i32 blocks() const { return blocks_; }    // in a cell: by (y * size_xz + z) * size_xz + x
     // What the function can come to in each cell that is wanted (a bit a cell, from the bottom, by column).
     void bounds(const CellPlan& plan, const u64* need, Bounds* out);
-    // The function at every block of a cell that bounds() was asked about.
+    // The same for whoever wants no more of a cell than to hear that it is above nothing throughout - or below, from the cell
+    // `below_from` up -: such a cell may be known by what its corners can be at all. What `exact` has a bit for is not.
+    void sides(const CellPlan& plan, const u64* need, const u64* exact, i32 below_from, Bounds* out);
+    // By how much a cell has to lie above nothing, or below, for rounding to have no say in it.
+    static constexpr float kPlain = 1e-5f;
+    // The function at every block of a cell that bounds() was asked about, or that sides() could not tell the side of.
     void values(const CellPlan& plan, i32 column, i32 cell, float* out) const;
 
   private:
@@ -150,6 +175,7 @@ class ChunkCells {
     CornerGrid& grid_;
     i32 chunk_x_, chunk_z_;
     i32 across_, columns_, cells_, blocks_;
+    bool by_limits_ = false;  // bound() goes by what the corners can be, not by what they are
     Branches branches_[CellPlan::kMostSteps];
 };
 

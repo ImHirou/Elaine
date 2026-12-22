@@ -61,6 +61,8 @@ class NoiseWorld {
     const u16* clay_bands() const { return clay_bands_; }
     // How its final density and its ore veins are sampled by cells.
     const CellPlans& cells() const { return cells_; }
+    // Whether the climate of a place is the same numbers, sampled there or over a volume.
+    bool one_climate() const { return one_climate_; }
 
   private:
     i64 seed_, zoom_seed_;
@@ -69,6 +71,7 @@ class NoiseWorld {
     WorldPositional randoms_[settings::random_name::kCount];
     u16 clay_bands_[192];
     CellPlans cells_;
+    bool one_climate_ = false;
 };
 
 struct Terrain {
@@ -116,6 +119,13 @@ struct TerrainArea {
     void begin(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, i32 side);
 };
 
+// How deep a chunk's surface goes, by column (x + z * 16): found as it is built, and asked for again where a carver opens it.
+struct SurfaceLevels {
+    bool known = false;
+    i32 depth[256];   // MaterialSystem.getSurfaceDepth
+    i32 lowest[256];  // MaterialRuleContext.getMinSurfaceLevel: how far down it is built
+};
+
 class NoiseChunk {
   public:
     // `sampler` is begun anew: a chunk's context has no memory of another's. `beard`: what the
@@ -133,6 +143,7 @@ class NoiseChunk {
     Sampler& sampler() { return sampler_; }
     TerrainArea& area() { return area_; }
     Aquifer& aquifer() { return aquifer_; }
+    SurfaceLevels& levels() { return levels_; }
 
   private:
     const NoiseWorld& world_;
@@ -141,6 +152,7 @@ class NoiseChunk {
     const Beard* beard_;  // null where nothing is added
     TerrainArea& area_;
     Aquifer aquifer_;
+    SurfaceLevels levels_;
 };
 
 // NoiseBasedChunkGenerator.doFill: the density of every block of the chunk, and for each what

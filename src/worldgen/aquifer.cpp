@@ -5,6 +5,7 @@
 
 #include <limits>
 
+#include "world/block.hpp"
 #include "worldgen/terrain.hpp"
 
 namespace worldgen {
@@ -20,6 +21,9 @@ constexpr i32 grid_xz(i32 block) { return block >> 4; }
 constexpr i32 from_grid_xz(i32 grid, i32 offset) { return (grid << 4) + offset; }
 constexpr i32 grid_y(i32 block) { return floor_div(block, 12); }
 constexpr i32 from_grid_y(i32 grid, i32 offset) { return grid * 12 + offset; }
+
+// So many blocks over the highest level around there is nothing but air (Aquifer::looked_at).
+constexpr i32 kDryOver = 5;
 
 // Aquifer.NoiseBasedAquifer.similarity: 1 where two points are equally far, 0 once the squares
 // of their distances differ by 25.
@@ -83,11 +87,14 @@ Aquifer::Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume
     const i32 max_x = volume.min_x + volume.size_x * volume.step_x - 1, max_z = volume.min_z + volume.size_z * volume.step_z - 1;
     // Above the highest surface - over the columns of the cells around the volume - there is nothing but what the sea is: no
     // cell is asked there.
-    const i32 max_adjusted =
+    const i32 max_surface =
         max_surface_level(from_grid_xz(grid_xz(volume.min_x - 5), 0), from_grid_xz(grid_xz(volume.min_z - 5), 0),
-                          from_grid_xz(grid_xz(max_x - 5) + 1, 9), from_grid_xz(grid_xz(max_z - 5) + 1, 9)) +
-        8;
-    skip_above_y_ = from_grid_y(grid_y(max_adjusted + 12) + 1, 11) - 1;
+                          from_grid_xz(grid_xz(max_x - 5) + 1, 9), from_grid_xz(grid_xz(max_z - 5) + 1, 9));
+    skip_above_y_ = from_grid_y(grid_y(max_surface + 8 + 12) + 1, 11) - 1;
+    // That is some twenty blocks over it, by vanilla's reckoning. But no cell there holds water higher than the sea or the
+    // surface over it (compute_fluid: a level is the sea's, or no higher than the lowest surface around), and five blocks over
+    // the highest of the levels around there is nothing but air, whoever is asked (looked_at).
+    skip_above_y_ = std::min(skip_above_y_, std::max(sea_level_, max_surface) + kDryOver - 1);
 }
 
 // The surface over the sixteen quart columns of a chunk.
@@ -136,7 +143,6 @@ Aquifer::Around& Aquifer::around(i32 gx, i32 gy, i32 gz) {
     if (LIKELY(a.known && a.gx == gx && a.gy == gy && a.gz == gz)) return a;
     a.gx = gx, a.gy = gy, a.gz = gz;
     a.known = true;
-    a.one = false;
     a.asked = 0;
     u32 k = 0;
     for (i32 x1 = 0; x1 <= 1; ++x1)
@@ -180,15 +186,26 @@ class ByDistance {
 
 }  // namespace
 
-// Whether all twelve points hold the same. That takes the fluid of every one of them, where a block asks for that of two or
-// three: it is not looked at before so many blocks have asked that it pays.
-ALWAYS_INLINE bool Aquifer::one_fluid(Around& a, u32 asks) {
-    if (LIKELY(a.asked >= Around::kAsks)) return a.one;
+// Whether it is known what all twelve points hold. That takes the fluid of every one of them, where a block asks for that of
+// two or three: they are not looked at before so many blocks have asked that it pays.
+//
+// Five blocks and more over the highest of their levels there is nothing but air: calculate_pressure gives less than -2 for any
+// two of them there - `towards_middle` is how far the block's middle lies under the higher level -, and then no noise is added
+// to it and no wall comes of it.
+ALWAYS_INLINE bool Aquifer::looked_at(Around& a, u32 asks) {
+    if (LIKELY(a.asked >= Around::kAsks)) return true;
     a.asked += asks;
     if (a.asked < Around::kAsks) return false;
+    const FluidStatus& first = status(a.cell[0]);
     a.one = true;
-    for (u32 k = 1; k < Around::kPoints && a.one; ++k) a.one = status(a.cell[k]) == status(a.cell[0]);
-    return a.one;
+    i32 highest = first.level;
+    for (u32 k = 1; k < Around::kPoints; ++k) {
+        const FluidStatus& s = status(a.cell[k]);
+        a.one &= s == first;
+        highest = std::max(highest, s.level);
+    }
+    a.dry_above = highest + kDryOver;
+    return true;
 }
 
 u32 Aquifer::open_row(i32 x, i32 y, i32 z, i32 count) {
@@ -196,14 +213,27 @@ u32 Aquifer::open_row(i32 x, i32 y, i32 z, i32 count) {
     if (y < lava_below_) return lava_;  // (compute_substance: the global fluid is lava there)
     const i32 ay = grid_y(y + 1), az = grid_xz(z - 5), first = grid_xz(x - 5), last = grid_xz(x + count - 1 - 5);
     Around& a = around(first, ay, az);
-    if (!one_fluid(a, static_cast<u32>(count))) return kMixed;
-    const FluidStatus& s = status(a.cell[0]);
+    if (!looked_at(a, static_cast<u32>(count))) return kMixed;
     if (last != first) {
         Around& b = around(last, ay, az);
-        if (!one_fluid(b, static_cast<u32>(count)) || !(status(b.cell[0]) == s)) return kMixed;
+        if (!looked_at(b, static_cast<u32>(count))) return kMixed;
+        if (y >= a.dry_above && y >= b.dry_above) return world::kAir;
+        if (!b.one || !(status(b.cell[0]) == status(a.cell[0]))) return kMixed;
+    } else if (y >= a.dry_above) {
+        return world::kAir;
     }
-    const u16 fluid = s.at(y);
+    if (!a.one) return kMixed;
+    const u16 fluid = status(a.cell[0]).at(y);
     return fluid == water_ && y - 1 < lava_below_ ? kMixed : fluid;  // (over the lava it flows)
+}
+
+i32 Aquifer::cell_floor(i32 y) { return from_grid_y(grid_y(y + 1), -1); }
+
+i32 Aquifer::air_from(i32 x, i32 y, i32 z) {
+    // (Above the aquifers it is what the sea is.)
+    if (y > skip_above_y_) return y >= sea_level_ ? std::max(skip_above_y_ + 1, sea_level_) : INT32_MAX;
+    Around& a = around(grid_xz(x - 5), grid_y(y + 1), grid_xz(z - 5));
+    return looked_at(a, 1) ? std::max(a.dry_above, lava_below_) : INT32_MAX;
 }
 
 u32 Aquifer::compute_substance(i32 x, i32 y, i32 z, double density) {
@@ -224,11 +254,14 @@ u32 Aquifer::compute_substance(i32 x, i32 y, i32 z, double density) {
     // The four nearest of the twelve points around: two cells along x and z, three along y.
     const i32 ax = grid_xz(x - 5), ay = grid_y(y + 1), az = grid_xz(z - 5);
     Around& a = around(ax, ay, az);
-    if (one_fluid(a, 1)) {
+    if (looked_at(a, 1)) {
+        if (y >= a.dry_above) {
+            should_schedule_ = false;  // (vanilla's may say otherwise, of air: whoever asks has a fluid to let flow)
+            return world::kAir;
+        }
         // Whichever is the nearest, it holds what the next one does: no wall stands between them, and nothing flows - but
         // what lies over the lava, where a second point is near.
-        const u16 fluid = status(a.cell[0]).at(y);
-        if (LIKELY(!over_lava(fluid))) {
+        if (const u16 fluid = status(a.cell[0]).at(y); a.one && LIKELY(!over_lava(fluid))) {
             should_schedule_ = false;
             return fluid;
         }

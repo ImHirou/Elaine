@@ -125,15 +125,16 @@ struct Heights {
     u8 first[kMost / 8], last[kMost / 8];  // of every eight points, the cells the first and the last are in
 };
 
+// (Of the vectors of eight `from` .. `to` - 1, where not all of a column is wanted of any.)
 template <bool kSmeared>
-void find_heights(const Perlin& p, i32 min_y, i32 step_y, i32 count, double y_scale, Heights& h) {
+void find_heights(const Perlin& p, i32 min_y, i32 step_y, i32 count, double y_scale, Heights& h, i32 from = 0, i32 to = 8) {
     alignas(32) i32 fy[Heights::kMost];
     const __m256d scale = _mm256_set1_pd(y_scale), offset = _mm256_set1_pd(p.offset_y);
     const __m256d fudge = _mm256_set1_pd(p.fudge_y_scale);
     const __m128i step = _mm_set1_epi32(step_y);
-    __m128i block = _mm_add_epi32(_mm_set1_epi32(min_y), _mm_mullo_epi32(step, _mm_setr_epi32(0, 1, 2, 3)));
-    const i32 lanes = (count + 7) & ~7;
-    for (i32 i = 0; i < lanes; i += 4) {
+    const i32 begin = from * 8, lanes = std::min((count + 7) & ~7, to * 8);
+    __m128i block = _mm_add_epi32(_mm_set1_epi32(min_y + begin * step_y), _mm_mullo_epi32(step, _mm_setr_epi32(0, 1, 2, 3)));
+    for (i32 i = begin; i < lanes; i += 4) {
         const __m256d original = _mm256_mul_pd(_mm256_cvtepi32_pd(block), scale);
         block = _mm_add_epi32(block, _mm_slli_epi32(step, 2));
         const __m256d y = _mm256_add_pd(wrap4(original), offset);
@@ -154,12 +155,12 @@ void find_heights(const Perlin& p, i32 min_y, i32 step_y, i32 count, double y_sc
         _mm_store_ps(h.up + i, up);
         _mm_store_ps(h.alpha + i, plain);
     }
-    for (i32 i = 0; i < lanes; i += 8) {
+    for (i32 i = begin; i < lanes; i += 8) {
         _mm256_store_ps(h.down + i, _mm256_sub_ps(_mm256_load_ps(h.up + i), _mm256_set1_ps(1.0f)));
         _mm256_store_ps(h.alpha + i, smoothstep8(_mm256_load_ps(h.alpha + i)));
     }
     i32 cells = 0;
-    for (i32 g = 0; g < lanes / 8; ++g) {
+    for (i32 g = from; g < lanes / 8; ++g) {
         i32 i = g * 8;
         const i32 end = std::min(i + 8, count);
         if (cells == 0 || h.floor[cells - 1] != fy[i]) h.floor[cells++] = fy[i];
@@ -344,14 +345,15 @@ void Perlin::add_points(float* sums, const double* px, const double* py, const d
     _mm256_storeu_ps(sums, _mm256_add_ps(_mm256_loadu_ps(sums), value));
 }
 
-void Perlin::add_to_columns(float* buffer, const Columns& c, double xz_scale, double y_scale, float amplitude,
+void Perlin::add_to_columns(float* buffer, const Columns& c, u64 wanted, double xz_scale, double y_scale, float amplitude,
                             bool smeared) const {
     DCHECK(c.size_y > 0 && c.size_y <= Columns::kHeights && c.stride % 8 == 0 && c.stride >= static_cast<u32>(c.size_y));
+    const i32 from = std::countr_zero(wanted) >> 3, to = ((63 - std::countl_zero(wanted)) >> 3) + 1;
     Heights h;
     if (smeared)
-        find_heights<true>(*this, c.min_y, c.step_y, c.size_y, y_scale, h);
+        find_heights<true>(*this, c.min_y, c.step_y, c.size_y, y_scale, h, from, to);
     else
-        find_heights<false>(*this, c.min_y, c.step_y, c.size_y, y_scale, h);
+        find_heights<false>(*this, c.min_y, c.step_y, c.size_y, y_scale, h, from, to);
     add_columns<false>(*this, buffer, c, xz_scale, h, amplitude);
 }
 
@@ -474,9 +476,13 @@ void Noise::get_points(float* out, const double* x, const double* y, const doubl
 }
 
 void Noise::add_to_columns(float* buffer, const Columns& c, double xz_scale, double y_scale, float amplitude) const {
+    u64 wanted = 0;
+    for (i32 i = 0; i < c.size_x * c.size_z; ++i) wanted |= c.need[i];
+    if (wanted == 0) return;
     for (u32 i = 0; i < count; ++i) {
         const Layer& l = layers[i];
-        l.noise.add_to_columns(buffer, c, xz_scale * l.frequency, y_scale * l.frequency, amplitude * l.amplitude, smeared);
+        l.noise.add_to_columns(buffer, c, wanted, xz_scale * l.frequency, y_scale * l.frequency, amplitude * l.amplitude,
+                               smeared);
     }
 }
 

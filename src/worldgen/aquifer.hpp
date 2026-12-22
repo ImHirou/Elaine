@@ -56,7 +56,9 @@ class AquiferCells {
         static constexpr u32 kAsks = 8;
         i32 gx, gy, gz;  // the cell the block's own corner lies in
         bool known;
-        bool one;  // all twelve hold the same: looked at once so many blocks have asked for them that it pays
+        // Of what they hold, once so many blocks have asked for them that it pays to look at all twelve (Aquifer::looked_at):
+        bool one;       // it is the same
+        i32 dry_above;  // from here up it is nothing, and no wall stands between them
         u32 asked;
         u32 cell[kPoints];
         alignas(32) i16 x[16], y[16], z[16];
@@ -94,6 +96,10 @@ class Aquifer {
     // thing whatever their densities are, and none of it flows. kMixed: it is to be asked block by block.
     static constexpr u32 kMixed = 0xFFFFFFFEu;
     u32 open_row(i32 x, i32 y, i32 z, i32 count);
+    // From which height up an open place holds nothing and lets nothing flow - of the places over and under (x, y, z) down to
+    // cell_floor(y), which have the same points around. INT32_MAX: they are to be asked block by block.
+    i32 air_from(i32 x, i32 y, i32 z);
+    static i32 cell_floor(i32 y);
     // Over this height an open place holds open_above() and nothing flows, whatever its density is.
     i32 skips_above() const { return skip_above_y_; }
     u16 open_above(i32 y) const { return global_fluid(y).at(y); }
@@ -107,7 +113,7 @@ class Aquifer {
     void find_surface(i32 cx, i32 cz);
     i32 max_surface_level(i32 min_x, i32 min_z, i32 max_x, i32 max_z);
     Around& around(i32 gx, i32 gy, i32 gz);
-    bool one_fluid(Around& a, u32 asks);
+    bool looked_at(Around& a, u32 asks);
     Cell& placed(u32 index, i32 gx, i32 gy, i32 gz);
     const FluidStatus& status(u32 index);
     FluidStatus compute_fluid(i32 x, i32 y, i32 z);
