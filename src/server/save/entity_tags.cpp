@@ -282,15 +282,15 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     // Cow, Pig, Chicken.readAdditionalSaveData: VariantUtils.readVariant - "variant", by name - and "sound_variant";
     // MushroomCow's: "Type", by its Variant's name. A name the registry has not is as none.
-    if (const entity::Variants v = entity::variants_of(type); v.data != entity::kNoData) {
+    if (const entity::Variants kinds = entity::variants_of(type); kinds.data != entity::kNoData) {
         const bool mooshroom = type == entity_type::kMooshroom;
-        c.variant = named_entry(tag, mooshroom ? "Type" : "variant", v.names, !mooshroom);
-        if (v.sound_data != entity::kNoData) c.sound = named_entry(tag, "sound_variant", v.sound_names, true);
+        c.variant = named_entry(tag, mooshroom ? "Type" : "variant", kinds.names, !mooshroom);
+        if (kinds.sound_data != entity::kNoData) c.sound = named_entry(tag, "sound_variant", kinds.sound_names, true);
         // (A mooshroom's is "orElse(DEFAULT)"; of the others "ifPresent": where none is named it is what it was.)
         out.no_variant = !mooshroom && !c.variant, out.no_sound = !c.sound;
         // (Cold keeps none where it is the one its kind is made as: who is saved whole and read again is as it was.)
-        if (c.variant == v.standard + 1) c.variant = 0;
-        if (c.sound == v.sound_standard + 1) c.sound = 0;
+        if (c.variant == kinds.standard + 1) c.variant = 0;
+        if (c.sound == kinds.sound_standard + 1) c.sound = 0;
     }
     if (type == entity_type::kSheep) {  // Sheep.readAdditionalSaveData: "Sheared" (getBooleanOr), "Color" - or white
         c.wool = static_cast<u8>(dye_or(tag, "Color", 0) | (bool_or(tag, "Sheared", false) ? 16 : 0));
