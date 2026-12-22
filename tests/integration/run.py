@@ -922,6 +922,76 @@ def a_herd_of_polar_bears_has_its_cubs(srv: Server):
     assert bears == [((4075.0, 63.0, -3097.0), (mc.SERIALIZER["kBoolean"], True)), ((4076.0, 63.0, -3095.0), None)], bears
 
 
+@test(heavy=True)
+def a_village_has_its_people():
+    """Whoever a structure comes with is made when its chunk first ticks - in a game that stands still too, and though
+    nothing spawns by itself here (WorldGenRegion.addFreshEntity, then ChunkStatusTasks.postLoadProtoChunk): about the
+    middle of this village of the desert eleven villagers, three cats, two sheep, a camel and an iron golem, each where the
+    jar's own classes put it and looking where they turn it (structure_test's wide site of this village; the next of
+    them stands thirty-four blocks off), and the villagers in what is worn in a desert. They are made once: the world
+    comes back with the same eighteen, by their UUIDs, as they were, and with nobody beside them - and they are all there
+    still when the game has run for a while."""
+    at = (-5212, 4926)
+    people = [("kSheep", (-5225.925000011921, 65.0, 4919.925000011921), 152.29917907714844),
+              ("kSheep", (-5225.074999988079, 65.0, 4919.074999988079), 21.586524963378906),
+              ("kCamel", (-5208.0, 63.0, 4924.0), 0.0), ("kIronGolem", (-5208.45, 64.0, 4927.44), 0.0),
+              ("kCat", (-5208.405911120915, 65.0, 4922.776249782898), 157.4461212158203),
+              ("kCat", (-5210.776249782898, 65.0, 4914.594088879085), 247.4461212158203),
+              ("kCat", (-5226.594088879085, 64.0, 4934.223750217102), 337.44610595703125),
+              ("kVillager", (-5214.279501380915, 64.0, 4927.631455289898), 48.821632385253906),
+              ("kVillager", (-5214.279501380915, 64.0, 4921.631455289898), 48.821632385253906),
+              ("kVillager", (-5202.631455289898, 64.0, 4925.720498619085), 138.82162475585938),
+              ("kVillager", (-5205.368544710102, 65.0, 4916.279501380915), 318.8216247558594),
+              ("kVillager", (-5216.720498619085, 64.0, 4931.368544710102), 228.82162475585938),
+              ("kVillager", (-5231.631455289898, 64.0, 4933.720498619085), 138.82162475585938),
+              ("kVillager", (-5221.279501380915, 64.0, 4931.631455289898), 48.821632385253906),
+              ("kVillager", (-5221.720498619085, 64.0, 4941.368544710102), 228.82162475585938),
+              ("kVillager", (-5210.368544710102, 64.0, 4928.279501380915), 318.8216247558594),
+              ("kVillager", (-5206.279501380915, 64.0, 4935.631455289898), 48.821632385253906),
+              ("kVillager", (-5207.368544710102, 64.0, 4931.279501380915), 318.8216247558594)]
+    world = tempfile.mkdtemp(prefix="world-village-")
+    srv = None
+    try:
+        def who(c: Client) -> dict:     # (a thing that lies about - what fell off a wall - is nobody)
+            return {e.uuid: (e.type, e.pos, e.faced[0], dict(e.data)) for e in c.entities.values() if e.type != mc.ENTITY_TYPE["kItem"]}
+
+        def look(new: bool) -> tuple[Client, dict]:
+            srv.console("tick freeze")
+            srv.wait_log("The game is frozen")
+            c = srv.client()
+            j = join(c, "Alice")
+            c.send("player_loaded")
+            if new:   # (who comes back stands where it stood)
+                c.send("move_player_pos", struct.pack(">dddB", at[0] + 0.5, 200.0, at[1] + 0.5, 0))
+            c.sync_chunks(j["view"], (at[0] >> 4, at[1] >> 4))
+            collect(c, ticks=4)
+            return c, who(c)
+
+        srv = Server(EXE, world=world, level_type="minecraft:normal", level_seed=20261123)
+        _, first = look(True)
+        assert sorted(e[:3] for e in first.values()) == \
+            sorted((mc.ENTITY_TYPE[kind], pos, packed_degrees(yaw)) for kind, pos, yaw in people), first
+        DATA, desert, trades = mc.VILLAGER_DATA["kVillagerData"], mc.VILLAGER_TYPE["kDesert"], mc.VILLAGER_PROFESSION
+        for kind, _, _, data in first.values():
+            if kind == mc.ENTITY_TYPE["kVillager"]:     # (grown, all of them: with no trade yet, or never to have one)
+                assert data[DATA] in [(mc.SERIALIZER["kVillagerData"], (desert, trades[t], 1)) for t in ("kNone", "kNitwit")], data
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        c, again = look(False)
+        assert again == first, (again, first)
+        srv.console("tick step 40")
+        collect(c, ticks=50)
+        assert set(who(c)) == set(first), (who(c), first)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test()
 def join_offline_compressed(srv: Server):
     c = srv.client()

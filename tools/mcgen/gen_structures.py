@@ -317,6 +317,7 @@ PIECE_SETS = {
 PIECE_BIOMES = {
     "kMineshaftBlocking": "mineshaft_blocking",   # MineShaftPiece.isInInvalidLocation
     "kMoreFrequentDrowned": "more_frequent_drowned_spawns",   # Drowned.finalizeSpawn: where a drowned with a trident has no mount
+    "kCoralNautilus": "spawns_coral_variant_zombie_nautilus",   # ...and where that mount is the coral one (zombie_nautilus_variant/warm.json)
     "kMonumentSurrounding": "required_ocean_monument_surrounding",   # OceanMonumentStructure.findGenerationPoint
     "kWaterOnMapOutlines": "water_on_map_outlines",   # MapItem.renderBiomePreviewMap: what a map nobody has been on draws as water
 }
@@ -540,10 +541,11 @@ def piece_state(blocks, text: str) -> int:
     return blocks.state({"id": "minecraft:" + name, "properties": properties})
 
 
-def cat_draws(vanilla) -> tuple[int, int]:
+def cat_draws(vanilla) -> tuple[list[int], int]:
     """What a cat that a swamp hut makes draws from the region's source for what it looks and sounds like: among
-    how many variants (PriorityProvider.pick of data/minecraft/cat_variant/ - the ones of the highest priority whose
-    condition holds for a cat that stands in the hut), and among how many sound variants."""
+    which variants (PriorityProvider.pick of data/minecraft/cat_variant/ - the ones of the highest priority whose
+    condition holds for a cat that stands in the hut, by their ids and in that order: the registry's), and among how
+    many sound variants."""
     def tagged(tag: str) -> set[str]:
         path = f"data/minecraft/tags/worldgen/structure/{strip(tag)}.json"
         if path not in vanilla.names:
@@ -570,7 +572,8 @@ def cat_draws(vanilla) -> tuple[int, int]:
     of_top = [name for priority, name in found if priority == top]
     if "?" in of_top:
         die("gen_structures: which variant a swamp hut's cat is depends on the moon: the draw is among a number src/worldgen cannot know")
-    return len(of_top), len(vanilla.entries("cat_sound_variant"))
+    ids = vanilla.entries("cat_variant")
+    return [ids.index(name) for name in of_top], len(vanilla.entries("cat_sound_variant"))
 
 
 def village_draws(vanilla) -> tuple[int, int, int]:
@@ -622,13 +625,15 @@ def village_draws(vanilla) -> tuple[int, int, int]:
 
 def nautilus_draws(vanilla) -> None:
     """A zombie nautilus a drowned of an ocean ruin rides is one of one variant, whatever the biome
-    (data/minecraft/zombie_nautilus_variant/: of each priority there is one) - which src/worldgen draws among."""
-    priorities: dict[int, int] = {}
+    (data/minecraft/zombie_nautilus_variant/: of each priority there is one) - which src/worldgen draws among: the warm
+    one in the biomes of kCoralNautilus, else the temperate one."""
+    selectors: dict[int, list] = {}
     for name in vanilla.entries("zombie_nautilus_variant"):
         for selector in json.loads(vanilla.zip.read(f"data/minecraft/zombie_nautilus_variant/{strip(name)}.json"))["spawn_conditions"]:
-            priorities[selector["priority"]] = priorities.get(selector["priority"], 0) + 1
-    if not priorities or any(n != 1 for n in priorities.values()):
-        die(f"gen_structures: the variants of a zombie nautilus are {priorities} a priority: src/worldgen draws among one")
+            selectors.setdefault(selector["priority"], []).append((strip(name), selector.get("condition")))
+    coral = {"type": "minecraft:biome", "biomes": "#minecraft:" + PIECE_BIOMES["kCoralNautilus"]}
+    if selectors != {0: [("temperate", None)], 1: [("warm", coral)]}:
+        die(f"gen_structures: the variants of a zombie nautilus are {selectors}: src/worldgen knows a warm one of a tag, and a temperate one")
 
 
 def emit_turns(hdr: str, version: str, blocks) -> dict:
@@ -902,12 +907,13 @@ inline constexpr PortalSetup kPortalSetups[{max(1, len(t.portal_setups))}] = {{
     out.append(f"inline constexpr std::string_view kPortalPlacementNames[{len(PORTAL_PLACEMENTS)}] = {{{', '.join(cstr(n) for n in PORTAL_PLACEMENTS)}}};\n")
     nautilus_draws(vanilla)
     out.append(f"// RuinedPortalStructure.PROBABILITY_OF_GIANT_PORTAL\ninline constexpr float kGiantPortalChance = {cfloat(held['RuinedPortalStructure']['PROBABILITY_OF_GIANT_PORTAL'])};\n")
-    variants, sounds = cat_draws(vanilla)
+    hut_cats, sounds = cat_draws(vanilla)
     out.append(f"""
 // What the cat of a swamp hut is drawn from, by the region's source: so many variants a cat that
 // stands in the hut can be (data/minecraft/cat_variant/: the ones of the highest priority there),
 // and so many sound variants.
-inline constexpr i32 kHutCatVariants = {variants}, kCatSoundVariants = {sounds};
+inline constexpr i32 kHutCatVariants = {len(hut_cats)}, kCatSoundVariants = {sounds};
+inline constexpr u8 kHutCats[kHutCatVariants] = {{{", ".join(map(str, hut_cats))}}};  // ...which, by their ids (cat_variant)
 """)
     cats, cow_sounds, pig_sounds = village_draws(vanilla)
     out.append(f"""

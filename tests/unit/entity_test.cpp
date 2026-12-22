@@ -18,6 +18,7 @@
 #include "proto/packets.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 
 using namespace proto;
 using entity::Store;
@@ -121,9 +122,13 @@ struct Client {
             else if (ser == ed::serializer::kCowVariant || ser == ed::serializer::kCowSoundVariant ||
                      ser == ed::serializer::kPigVariant || ser == ed::serializer::kPigSoundVariant ||
                      ser == ed::serializer::kChickenVariant || ser == ed::serializer::kChickenSoundVariant ||
-                     ser == ed::serializer::kFrogVariant)
+                     ser == ed::serializer::kFrogVariant || ser == ed::serializer::kCatVariant ||
+                     ser == ed::serializer::kCatSoundVariant || ser == ed::serializer::kZombieNautilusVariant)
                 into[accessor] = ser * 100.0 + r.varint();
-            else if (ser == ed::serializer::kLong) {  // ByteBufCodecs.VAR_LONG: seven bits a byte, the lowest first
+            else if (ser == ed::serializer::kVillagerData) {  // VillagerData.STREAM_CODEC: the kind, the trade, the level
+                const u32 kind = r.varint(), trade = r.varint();
+                into[accessor] = kind * 10000.0 + trade * 100.0 + r.varint();
+            } else if (ser == ed::serializer::kLong) {  // ByteBufCodecs.VAR_LONG: seven bits a byte, the lowest first
                 u64 v = 0;
                 u32 shift = 0;
                 u8 b = 0;
@@ -1798,6 +1803,47 @@ TEST(Tracker, ASnifferIsShownWithWhatItDoes) {
     const u32 b = w.add_player(1.5, 64, 0.5, 10);
     w.ticks(2);
     EXPECT_EQ(w.view(b, w.store.by_net_id(digs_id)).data, (std::map<u32, double>{{ed::sniffer::kDropSeedAtTick, 345.0}}));
+}
+
+TEST(Tracker, WhoStandsInAVillageIsShownAsWhatATagSaidOfThem) {
+    // Those of a structure that have no mind yet: a villager's and a zombie villager's kind, trade and level, a cat's and a
+    // horse's coat, a zombie nautilus's variant - and nothing of one nobody said anything about.
+    namespace reg = proto::reg;
+    namespace gen = proto::gen;
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    const u32 plain = w.add(et::kVillager, 2, 64, 2), nitwit = w.add(et::kVillager, 3, 64, 2),
+              child = w.add(et::kVillager, 4, 64, 2);
+    const u32 zombie = w.add(et::kZombieVillager, 5, 64, 2), cat = w.add(et::kCat, 2, 64, 4), horse = w.add(et::kHorse, 3, 64, 4);
+    const u32 nautilus = w.add(et::kZombieNautilus, 4, 64, 4);
+    const auto be = [&](u32 who, u32 kind, u32 trade, i32 level) {
+        entity::Cold& c = w.store.make_cold(who);
+        c.villager_type = static_cast<u8>(kind), c.villager_profession = static_cast<u8>(trade), c.villager_level = level;
+    };
+    be(nitwit, gen::villager_type::kDesert, gen::villager_profession::kNitwit, 1);
+    be(child, gen::villager_type::kTaiga, gen::villager_profession::kNone, 1);
+    w.store.make_cold(child).age = -21359;
+    be(zombie, gen::villager_type::kPlains, gen::villager_profession::kNone, 1);  // (told all the same: a client draws its own)
+    w.store.make_cold(cat).variant = reg::cat_variant::kSiamese + 1;
+    w.store.make_cold(cat).sound = reg::cat_sound_variant::kRoyal + 1;
+    w.store.make_cold(horse).horse_variant = 5 | 2 << 8;
+    w.store.make_cold(nautilus).variant = reg::zombie_nautilus_variant::kWarm + 1;
+    w.tick();
+    const auto as = [](u32 serializer, u32 id) { return serializer * 100.0 + id; };
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_EQ(w.view(a, nitwit).data, (std::map<u32, double>{{ed::villager::kVillagerData, 0 * 10000 + 11 * 100 + 1}}));
+    EXPECT_EQ(w.view(a, child).data,
+              (std::map<u32, double>{{ed::ageable_mob::kBaby, 1.0}, {ed::villager::kVillagerData, 6 * 10000 + 0 * 100 + 1}}));
+    EXPECT_EQ(w.view(a, zombie).data, (std::map<u32, double>{{ed::zombie_villager::kVillagerData, 2 * 10000 + 0 * 100 + 1}}));
+    EXPECT_EQ(
+        w.view(a, cat).data,
+        (std::map<u32, double>{{ed::cat::kVariant, as(ed::serializer::kCatVariant, reg::cat_variant::kSiamese)},
+                               {ed::cat::kSoundVariant, as(ed::serializer::kCatSoundVariant, reg::cat_sound_variant::kRoyal)}}));
+    EXPECT_EQ(w.view(a, horse).data, (std::map<u32, double>{{ed::horse::kIdTypeVariant, 517.0}}));
+    EXPECT_EQ(w.view(a, nautilus).data,
+              (std::map<u32, double>{{ed::zombie_nautilus::kVariant,
+                                      as(ed::serializer::kZombieNautilusVariant, reg::zombie_nautilus_variant::kWarm)}}));
 }
 
 TEST(Tracker, AFarmAnimalIsShownAsWhatItIsOneOf) {

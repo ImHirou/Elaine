@@ -1452,6 +1452,9 @@ class Game {
     void move_spawn_area(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
     void spawn_pending_chunks();
     void spawn_generation_mobs(world::Chunk& c);
+    // ...and who lives in a structure of it (server/mobs/structure_mobs.cpp).
+    void make_generated_entities(const world::Chunk& c, base::ByteBuf& left);
+    bool make_generated_entity(nbt::Tag tag);
     void spawn_category_at(u32 category, world::Chunk& chunk, proto::BlockPos start);
     void build_spawn_grid();
     u32 spawn_grid_head(i32 gx, i32 gz) const;
@@ -2737,6 +2740,8 @@ class Game {
     bool in_portal_dimension() const;                       // BaseFireBlock.inPortalDimension
     bool light_nether_portal(proto::BlockPos pos);          // BaseFireBlock.onPlace's portal
     bool fire_is_portal(proto::BlockPos pos, u32 forward);  // BaseFireBlock.isPortal
+    void random_tick_portal(proto::BlockPos pos);           // NetherPortalBlock.randomTick
+    bool player_near_to_spawn(i32 cx, i32 cz) const;        // ServerLevel.anyPlayerCloseEnoughForSpawning
     friend struct PortalShape;
     void create_portal_blocks(const PortalShape& shape);
     world::BlockState nether_portal_update_shape(world::BlockState state, proto::BlockPos pos, u32 dir,

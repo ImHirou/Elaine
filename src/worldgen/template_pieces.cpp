@@ -204,69 +204,6 @@ TemplateSettings ocean_ruin_settings(u32 rotation, float integrity, bool cold) {
     return s;
 }
 
-// A drowned that an ocean ruin's marker makes (EntityType.create, setPersistenceRequired, snapTo the
-// block's middle, finalizeSpawn), as the tag it is to be made of - and what making it draws from the
-// region's source, which is the mob's whole finalizeSpawn (Mob, Zombie, Drowned): whether it picks
-// things up, is a baby, breaks doors, what it holds. One with a trident may come riding a zombie
-// nautilus; then the nautilus is what the chunk gets, with its rider.
-//
-// As in a world that is young and not peaceful: a peaceful world makes no drowned at all, and draws
-// nothing; and the chances that go by how hard the place is are none (DifficultyInstance's special
-// multiplier is 0 until a world is old or hard).
-void add_drowned(Placing& p, Pos at) {
-    Region& region = p.region;
-    WorldRandom& random = region.random();
-    finalize_mob(random);
-    random.next_float();  // (canPickUpLoot)
-    const bool baby = random.next_float() < 0.05f;
-    if (baby) {
-        // A baby may ride a chicken: one that is near - none is, in a chunk in the making - or a new one.
-        if (!(static_cast<double>(random.next_float()) < 0.05) && static_cast<double>(random.next_float()) < 0.05) {
-            trace_unported("a chicken jockey at x", static_cast<u32>(at.x));
-            region.note_unported_shapes(1);  // (a chicken jockey: one drowned in four hundred; the chicken is not made)
-        }
-    }
-    random.next_float();  // (canBreakDoors)
-    // Drowned.populateDefaultEquipmentSlots, and the chance that what it holds is enchanted.
-    bool trident = false;
-    if (static_cast<double>(random.next_float()) > 0.9) {
-        trident = random.next_int(16) < 10;  // (or a fishing rod)
-        random.next_float();
-    }
-    random.next_float();  // (a nautilus shell in the other hand)
-    const bool mounted =
-        trident && random.next_float() < 0.5f && !baby && !has(st::kMoreFrequentDrowned, region.biome(at.x, at.y, at.z));
-    if (!mounted) {
-        add_mob(region, "minecraft:drowned", at);
-        return;
-    }
-    // ZombieNautilus.finalizeSpawn: its variant - one of one - how long until it attacks, and the mob's own.
-    random.next_int(1);
-    random.next_int(1201);
-    finalize_mob(random);
-    base::ByteBuf tag;
-    nbt::Writer w(tag);
-    const auto mob = [&](std::string_view id) {
-        w.put_string("id", id);
-        w.begin_list("Pos", nbt::kDouble, 3);
-        w.put_double(static_cast<double>(at.x) + 0.5);
-        w.put_double(static_cast<double>(at.y));
-        w.put_double(static_cast<double>(at.z) + 0.5);
-        w.begin_list("Rotation", nbt::kFloat, 2);
-        w.put_float(0.0f);
-        w.put_float(0.0f);
-        w.put_byte("PersistenceRequired", 1);
-    };
-    w.root(nbt::kCompound);
-    mob("minecraft:zombie_nautilus");
-    w.begin_list("Passengers", nbt::kCompound, 1);
-    w.begin_compound();
-    mob("minecraft:drowned");
-    w.end_compound();
-    w.end_compound();
-    region.add_entity(at.x, at.z, {tag.data, tag.len});
-}
-
 // OceanRuinPiece.postProcess: on the sea's floor under its corner - or, where the floor falls away
 // under much of it, on the lowest of it - asked anew in every chunk.
 void place_ocean_ruin(Placing& p, const Piece& piece, bool cold) {
@@ -303,7 +240,9 @@ void place_ocean_ruin(Placing& p, const Piece& piece, bool cold) {
                 set_chest_loot(region, marker, large ? st::loot::kUnderwaterRuinBig : st::loot::kUnderwaterRuinSmall,
                                p.random.next_long());
         } else if (word == "drowned") {
-            add_drowned(p, marker);
+            // (A peaceful world makes no drowned, and draws nothing for one: here the chunk is the same, and the
+            // drowned is not made when it first ticks.)
+            add_mob(region, et::kDrowned, marker);
             region.set_block(marker.x, marker.y, marker.z, marker.y > region.world().sea_level() ? ps::kAir : ps::kWater, 2);
         }
     });
@@ -321,23 +260,8 @@ TemplateSettings mansion_settings(u32 rotation, u32 mirror) {
     return s;
 }
 
-// What a vindicator's own finalizeSpawn makes of one that a structure places (EntitySpawnReason STRUCTURE): the iron axe in
-// its hand (Vindicator.populateDefaultEquipmentSlots), and that it may join a raid (Raider). It leads nothing: that is asked
-// of one that no structure made (PatrollingMonster.finalizeSpawn).
-void vindicator_keys(nbt::Writer& w) {
-    w.put_byte("CanJoinRaid", 1);
-    w.begin_compound("equipment");
-    w.begin_compound("mainhand");
-    w.put_string("id", "minecraft:iron_axe");
-    w.put_int("count", 1);
-    w.end_compound();
-    w.end_compound();
-}
-
 // WoodlandMansionPiece.handleDataMarker: a chest that looks the way the marker says - as the piece
-// is turned - with the mansion's loot; or the mobs that live in the room, as the tags they are to
-// be made of, each with what its finalizeSpawn draws from the region's source (Mob's own; a
-// vindicator's axe, and the chance that it is enchanted - none, in a world that is young).
+// is turned - with the mansion's loot; or the mobs that live in the room (worldgen/mobs.hpp).
 void mansion_marker(Placing& p, u32 rotation, Pos at, std::string_view word) {
     Region& region = p.region;
     if (word.starts_with("Chest")) {
@@ -361,19 +285,13 @@ void mansion_marker(Placing& p, u32 rotation, Pos at, std::string_view word) {
         if (region.block_entity(at.x, at.y, at.z)) set_chest_loot(region, at, st::loot::kWoodlandMansion, p.random.next_long());
         return;
     }
-    WorldRandom& source = region.random();
-    const auto mob = [&](std::string_view id, void (*more)(nbt::Writer&) = nullptr) {
-        add_mob(region, id, at, more);
-        finalize_mob(source);
-    };
     if (word == "Mage") {
-        mob("minecraft:evoker");
+        add_mob(region, et::kEvoker, at);
     } else if (word == "Warrior") {
-        mob("minecraft:vindicator", vindicator_keys);
-        source.next_float();
+        add_mob(region, et::kVindicator, at);
     } else if (word == "Group of Allays") {
-        const i32 allays = source.next_int(3) + 1;
-        for (i32 i = 0; i < allays; ++i) mob("minecraft:allay");
+        const i32 allays = region.random().next_int(3) + 1;
+        for (i32 i = 0; i < allays; ++i) add_mob(region, et::kAllay, at);
     } else {
         return;
     }

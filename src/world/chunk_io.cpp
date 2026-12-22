@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/chunk_io.hpp"
 
+#include "nbt/nbt.hpp"
 #include "world/gen_chunk.hpp"
 #include "world/ticks.hpp"
 
@@ -8,7 +9,8 @@ namespace world {
 
 namespace {
 
-constexpr u8 kVersion = 4, kVersionWithoutPostProcess = 3, kVersionWithoutFluidTicks = 2, kVersionWithoutTicks = 1;
+constexpr u8 kVersion = 5, kVersionWithoutMadeEntities = 4, kVersionWithoutPostProcess = 3, kVersionWithoutFluidTicks = 2,
+             kVersionWithoutTicks = 1;
 constexpr u8 kLit = 1, kModified = 2, kTerrain = 4, kSpawn = 8;
 enum : u8 { kAbsent = 0, kUniform = 1, kFolded = 2, kArray = 3 };
 
@@ -86,6 +88,56 @@ bool post_process_valid(std::span<const u8> marks, u32 sections) {
     return true;
 }
 
+// Chunk::made_entities: whole records, a length and so many bytes.
+bool made_entities_valid(std::span<const u8> records) {
+    In in{records.data(), records.data() + records.size()};
+    while (in.ok && in.p != in.end) in.bytes();
+    return in.ok;
+}
+
+void put_record(base::ByteBuf& out, std::span<const u8> bytes) {
+    u8* p = out.reserve(4 + bytes.size());
+    store_le<u32>(p, static_cast<u32>(bytes.size()));
+    copy_bytes(p + 4, bytes.data(), bytes.size());
+    out.commit(p + 4 + bytes.size());
+}
+
+// A chunk of a version before 5 kept the entities its structures came with among an import's, in Chunk::keep (u8 1,
+// u32 n + the import's other entries, u32 count, count x (u32 n + tag)), and nobody made them. They are told apart by
+// their UUID: an entity that was ever saved has one (Entity.saveWithoutId), and the tag of one that is still to be made
+// never did. These go to where they are made from, once; the import's stay. What does not read as that is left alone.
+void part_made_entities(Chunk& c, ChunkArena& arena) {
+    In in{c.keep.bytes, c.keep.bytes + c.keep.len};
+    if (in.num<u8>() != 1) return;
+    const std::span<const u8> other = in.bytes();
+    const u32 count = in.num<u32>();
+    base::ByteBuf made, imported;
+    u32 stay = 0;
+    nbt::Doc doc;
+    for (u32 i = 0; i < count && in.ok; ++i) {
+        const std::span<const u8> tag = in.bytes();
+        if (!in.ok) return;
+        const bool saved = doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().get("UUID");
+        put_record(saved ? imported : made, tag);
+        stay += saved;
+    }
+    if (!in.ok || in.p != in.end || made.len == 0) return;
+    const std::span<const u8> records = copy_into(arena, {made.data, made.len});
+    c.made_entities = {static_cast<u32>(records.size()), const_cast<u8*>(records.data())};
+    c.keep = {};
+    if (other.empty() && stay == 0) return;
+    base::ByteBuf kept;
+    const u8 version = 1;
+    kept.append(&version, 1);
+    put_record(kept, other);
+    u8* p = kept.reserve(4);
+    store_le<u32>(p, stay);
+    kept.commit(p + 4);
+    if (imported.len) kept.append(imported.data, imported.len);
+    const std::span<const u8> left = copy_into(arena, {kept.data, kept.len});
+    c.keep = {static_cast<u32>(left.size()), const_cast<u8*>(left.data())};
+}
+
 }  // namespace
 
 void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
@@ -134,8 +186,13 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
         put_layer(out, c.sky_layer(li));
         put_layer(out, c.block_layer(li));
     }
-    const std::span<const u8> tail[6] = {parts.block_entities, parts.entities,    {c.keep.bytes, c.keep.len},
-                                         parts.ticks,          parts.fluid_ticks, {c.post_process.bytes, c.post_process.len}};
+    const std::span<const u8> tail[7] = {parts.block_entities,
+                                         parts.entities,
+                                         {c.keep.bytes, c.keep.len},
+                                         parts.ticks,
+                                         parts.fluid_ticks,
+                                         {c.post_process.bytes, c.post_process.len},
+                                         {c.made_entities.bytes, c.made_entities.len}};
     for (const std::span<const u8> part : tail) {
         p = out.reserve(4 + part.size());
         store_le<u32>(p, static_cast<u32>(part.size()));
@@ -145,7 +202,7 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
 }
 
 void encode_kept(const Chunk& c, base::ByteBuf& out) {
-    u8* p = out.reserve(12 + 24 + c.keep.len);  // the header, six lengths, what is kept
+    u8* p = out.reserve(12 + 28 + c.keep.len);  // the header, seven lengths, what is kept
     *p++ = kVersion;
     *p++ = 0;
     store_le<i32>(p, c.x);
@@ -159,7 +216,8 @@ void encode_kept(const Chunk& c, base::ByteBuf& out) {
     store_le<u32>(p + 22 + c.keep.len, 0);  // scheduled ticks
     store_le<u32>(p + 26 + c.keep.len, 0);  // ...of its fluids
     store_le<u32>(p + 30 + c.keep.len, 0);  // what is left to do when it first ticks
-    out.commit(p + 34 + c.keep.len);
+    store_le<u32>(p + 34 + c.keep.len, 0);  // ...and the entities that are to be made then
+    out.commit(p + 38 + c.keep.len);
 }
 
 bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, ChunkGenerator& gen, LoadedChunk& out,
@@ -251,6 +309,13 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
             // (Of a chunk whose blocks the generator has just made, the marks are the generator's.)
             const std::span<const u8> marks = copy_into(out.arena, in.bytes());
             if (terrain) c.post_process = {static_cast<u32>(marks.size()), const_cast<u8*>(marks.data())};
+        }
+        if (version > kVersionWithoutMadeEntities) {  // (...and so are the entities)
+            const std::span<const u8> made = copy_into(out.arena, in.bytes());
+            if (!made_entities_valid(made)) return fail("entities to be made that are none");
+            if (terrain) c.made_entities = {static_cast<u32>(made.size()), const_cast<u8*>(made.data())};
+        } else if (terrain && in.ok && c.keep.len) {
+            part_made_entities(c, out.arena);
         }
         if (!in.ok) return fail("a chunk that ends too early");
         if (!post_process_valid({c.post_process.bytes, c.post_process.len}, l.sections))
