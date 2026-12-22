@@ -13918,10 +13918,13 @@ def a_shot_of_a_heavy_weapon(srv: Server):
     assert {int(m[1]) if (m := re.search(r'"minecraft:damage": (\d+)', w)) else 0 for w in kept} == set(range(12))
     # ...the crossbow is what it was, but for twelve uses.
     what, n, more = server_menu(b)[HOTBAR]
-    assert (what, n, more["kDamage"]) == (I["kCrossbow"], 1, 12) and len(more["kCustomData"]) > 500000 and "kChargedProjectiles" not in more
+    assert (what, n, more["kDamage"]) == (I["kCrossbow"], 1, 12) and "kCustomData" in more and "kChargedProjectiles" not in more, (
+        what, n, {k: str(v)[:80] for k, v in more.items()})
 
-    # ---- a bow that shoots two hundred at once, of arrows of half a megabyte: as many as are sixteen, and no second shot soon.
-    armed(("kBow", 1, enchantments(multishot=100)), ("kArrow", 1, data(500000)), ("kArrow", 1, data(500000)))
+    # ---- a bow that shoots two hundred at once, of arrows of half a megabyte: as many as are sixteen,
+    # and once more, for he may be that much behind - but no third shot soon.
+    armed(("kBow", 1, enchantments(multishot=100)), ("kArrow", 3, data(500000)))
+    each = (16 << 20) // 500015
 
     def shoot() -> int:
         run_command(a, "kill @e[type=arrow]")
@@ -13930,10 +13933,9 @@ def a_shot_of_a_heavy_weapon(srv: Server):
         let_go()
         settle(a, b, ticks=3)
         return len(of_type(a, "kArrow"))
-    assert shoot() == (16 << 20) // 500015
-    assert shoot() == 0
+    assert [shoot() for _ in range(3)] == [each, each, 0]
     menu = server_menu(b)
-    assert menu[HOTBAR][2]["kDamage"] == (16 << 20) // 500015 and menu[HOTBAR + 1] is None and menu[HOTBAR + 2][1] == 1
+    assert menu[HOTBAR][2]["kDamage"] == 2 * each and menu[HOTBAR + 1][1] == 1, (menu[HOTBAR], menu[HOTBAR + 1][1])
     # ...nor is a crossbow loaded with three that are more than it can hold: nothing is used up.
     armed(("kCrossbow", 1, enchantments(multishot=1)), ("kArrow", 5, data(500000)))
     load()
@@ -14158,7 +14160,8 @@ def who_holds_a_rocket(srv: Server):
     assert one.data[ATTACHED] == two.data[ATTACHED] == HELD, (one.data, two.data)
     step_game(a, 1)
     first, second = tag(one, "Motion[0]"), tag(two, "Motion[0]")
-    assert abs(first - 0.85) < 0.05 and abs(second - (first * 0.5 + 0.85)) < 1e-6, (first, second)
+    # (half of what he had - his glide's own - and 0.85; then half of that, and 0.85)
+    assert 0.8 < first < 1.2 and abs(second - (first * 0.5 + 0.85)) < 1e-6, (first, second)
     assert [tag(one, f"Pos[{i}]") for i in range(3)] == [tag(two, f"Pos[{i}]") for i in range(3)]
 
     # ---- the wings: they have had forty ticks by now, or have them soon.

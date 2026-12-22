@@ -177,7 +177,10 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         const bool arrow = shot->what == gen::dispenser::kShootArrow;
         const u32 type = shot_type(shot->what, item);
         const u32 made = shoot_towards(type, at, towards, std::move(one), shot->power, shot->uncertainty);
-        if (arrow) make_arrow(type, made, {}, kPickupAllowed, false);
+        if (arrow)
+            make_arrow(type, made, {}, kPickupAllowed, false);
+        else
+            spawned_of(made, chests_[id].items[slot]);  // applyOnProjectileSpawned(level, stack)
         take_one();
         level_event(kEventLaunch, pos, 0);
         level_event(kEventSmoke, pos, static_cast<i32>(facing));

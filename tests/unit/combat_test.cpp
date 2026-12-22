@@ -356,7 +356,7 @@ ItemStack weighed(const ItemStack& stack, u32 bytes) {
 // AbstractArrow.firedFromWeapon: a copy of the weapon - of one whose copies would be more than kFiredBytes for the arrows of one
 // shot, what is asked of it when they hit.
 TEST(Combat, WhatAnArrowKeepsOfItsWeapon) {
-    const ItemStack bow = item::with_damage(enchanted(it::kBow, {{ench::kPower, 5}, {ench::kFlame, 1}}), 7);
+    const ItemStack bow = item::with_damage(enchanted(it::kBow, {{ench::kFlame, 1}, {ench::kPower, 5}}), 7);
     EXPECT_EQ(bow.enchantment_level(ench::kPower), 5u);
     EXPECT_EQ(item::damage_value(bow), 7);
     const ItemStack light = weighed(bow, 1000), heavy = weighed(bow, 1000000);
