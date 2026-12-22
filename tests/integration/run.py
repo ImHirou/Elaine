@@ -30219,8 +30219,9 @@ def what_hangs_falls_when_its_wall_goes(srv: Server):
 def whatever_moves_what_hangs_takes_it_down(srv: Server):
     """BlockAttachedEntity.push and move: what would send it anywhere takes it down, with what is in it. A blast pushes whether or not
     it hurts (ServerExplosion.hurtEntities: pushFromExplosion): so does the wind that bursts out of who dies wind charged, which hurts
-    nobody, and TNT where the frame is invulnerable; one that is fixed stays. And the lid of a shulker box that opens, and a
-    shulker that does, move what is in their way."""
+    nobody, and TNT where the frame is invulnerable; one that is fixed stays. But not a wind charge's own, which leaves the like
+    of blocks alone (shouldAffectBlocklikeEntities): what that flies into is hit by it, and loses first what is in it. And the lid
+    of a shulker box that opens, and a shulker that does, move what is in their way."""
     a = wet_start(srv)
     run_command(a, "difficulty normal")
     y = -60
@@ -30242,6 +30243,16 @@ def whatever_moves_what_hangs_takes_it_down(srv: Server):
     bursts = len(a.explosions)
     step_game(a, 25)                    # (it is dead for a second, and then gone)
     assert len(a.explosions) == bursts + 1 and fell()
+
+    walled()
+    for x, stays, holds, lies in ((10.5, True, True, []), (8.5, True, False, ["kApple"]), (8.5, False, False, ["kItemFrame"])):
+        bursts = len(a.explosions)
+        _charge(a, (x, y + 1.5, 11.0), "0.0d,0.0d,0.6d")
+        step_game(a, 3)
+        settle(a)
+        assert len(a.explosions) == bursts + 1 and not of_type(a, "kWindCharge"), (x, a.explosions[bursts:])
+        assert bool(of_type(a, "kItemFrame")) == stays and lying(a) == lies, (x, stays)
+        assert not stays or in_frame(hung(a))[0] == (plain("kApple") if holds else None), in_frame(hung(a))
 
     walled()
     setblock(a, (8, y, 11), "shulker_box")
@@ -30268,6 +30279,105 @@ def whatever_moves_what_hangs_takes_it_down(srv: Server):
         assert bool(of_type(a, "kItemFrame")) == stays, more
         assert stays or fell(), more
     run_command(a, "kill @e[type=item_frame]")
+
+
+@test()
+def lightning_breaks_a_cushion_and_lets_its_wool_lie(srv: Server):
+    """Cushion.thunderHit: it is killed and drops itself, and a bolt that broke it hurts what fell of it for a second no more than
+    another does ("itemEntity.setInvulnerableTime(20)"); then a bolt destroys that as it does any item. A frame and a painting
+    beside it stay as they are (BlockAttachedEntity.thunderHit: nothing)."""
+    a, bolt = lightning_start(srv)
+    y = -60
+    run_command(a, f"fill 17 {y} 10 19 {y + 2} 10 stone")
+    run_command(a, f'summon item_frame 18 {y + 1} 9 {{Facing:2b,Item:{{id:"minecraft:apple",count:1}}}}')
+    run_command(a, f'summon painting 19 {y + 1} 9 {{facing:2b,variant:"minecraft:kebab"}}')
+    _mob(a, "kCushion", f'summon cushion 18.5 {y} 8.5 {{color:"red"}}')
+
+    def strike(ticks: int) -> None:
+        """A bolt there, which is taken away after so many ticks: it hits in its first two, and nobody knows when again."""
+        it = bolt(18.5, y, 8.5)
+        step_game(a, ticks)
+        assert it.id in a.entities
+        run_command(a, "kill @e[type=lightning_bolt]")
+        assert it.id not in a.entities
+
+    a.sounds.clear()
+    strike(2)
+    assert not of_type(a, "kCushion") and items_of(a, "kRedCushion"), "it lies there, and the bolt's second tick did nothing to it"
+    assert [s[0] for s in a.sounds].count(mc.SOUND["kEntityCushionBreak"]) == 1, a.sounds
+    step_game(a, 15)
+    strike(2)                           # (its seventeenth and eighteenth ticks)
+    assert items_of(a, "kRedCushion"), "nor does another bolt, within its second"
+    step_game(a, 5)
+    strike(1)
+    assert not of_type(a, "kItem"), of_type(a, "kItem")
+    assert in_frame(hung(a))[0] == plain("kApple") and of_type(a, "kPainting")
+
+
+@test()
+def what_is_done_to_what_hangs_is_told_of(srv: Server):
+    """The game events of what is put up by hand: ENTITY_PLACE where it stands (HangingEntityItem, ArmorStandItem, CushionItem) - once,
+    and of a dispenser's armor stand none -; BLOCK_CHANGE of a frame that is filled, turned, emptied (ItemFrame.interact,
+    hurtServer); ENTITY_DIE of what is taken down (BlockAttachedEntity.kill), and of a frame BLOCK_CHANGE behind it (dropItem) -
+    that one alone where the wall went, for then it is no more than gone (tick: discard)."""
+    a, put, hit, hold, told = ears_start(srv)
+    y = -60
+    put((10, y, 8), "sculk_sensor")
+    run_command(a, f"fill 6 {y} 12 10 {y + 2} 12 stone")
+    put((12, y + 1, 12), "stone")
+    for slot, (item, count) in enumerate((("kItemFrame", 8), ("kStone", 8), ("kPainting", 8), ("kArmorStand", 8), ("kRedCushion", 8))):
+        hold(slot, item, count)
+    settle(a)
+    told()
+
+    def said() -> list:
+        """...of those events (what falls is told of as it lands, and the sensor clicks)."""
+        return [e for e in told() if e[0] in ("EntityPlace", "EntityDie", "BlockChange")]
+
+    def strikes(kind: str) -> list:
+        a.send("attack", varint(hung(a, kind).id))
+        collect(a)
+        return said()
+
+    def touches() -> list:
+        a.send("interact", mc.interact(hung(a).id))
+        collect(a)
+        return said()
+
+    frame, picture, wall = (8, y + 1, 11), (12, y + 1, 11), (8, y + 1, 12)
+    middle = (0.5, 0.5, 0.0)
+    hold(0)
+    hit(wall, NORTH_FACE, cursor=middle)
+    assert said() == [("EntityPlace", frame)]
+    hold(1)
+    assert touches() == [("BlockChange", frame)] and in_frame(hung(a)) == (plain("kStone"), 0)
+    assert touches() == [("BlockChange", frame)] and in_frame(hung(a)) == (plain("kStone"), 1)
+    assert strikes("kItemFrame") == [("BlockChange", frame)] and in_frame(hung(a))[0] is None
+    assert strikes("kItemFrame") == [("EntityDie", frame), ("BlockChange", frame)] and not of_type(a, "kItemFrame")
+    hold(0)
+    hit(wall, NORTH_FACE, cursor=middle)
+    assert said() == [("EntityPlace", frame)]
+    put(wall, "air")
+    step_game(a, 101)
+    assert said() == [("BlockChange", frame)] and not of_type(a, "kItemFrame")
+
+    hold(2)
+    hit((12, y + 1, 12), NORTH_FACE, cursor=middle)     # (one block of wall: a picture of one block)
+    assert said() == [("EntityPlace", picture)]
+    assert strikes("kPainting") == [("EntityDie", picture)] and not of_type(a, "kPainting")
+
+    hold(3)
+    hit((10, y - 1, 10))
+    assert said() == [("EntityPlace", (10, y, 10))] and len(of_type(a, "kArmorStand")) == 1
+    put((5, y, 9), 'dispenser[facing=up]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:1}]}')
+    put((5, y, 10), "redstone_block")
+    step_game(a, 5)
+    assert said() == [] and len(of_type(a, "kArmorStand")) == 2
+
+    hold(4)
+    hit((6, y - 1, 9))
+    assert said() == [("EntityPlace", (6, y, 9))]
+    assert strikes("kCushion") == [("EntityDie", (6, y, 9))] and not of_type(a, "kCushion")
 
 
 @test()

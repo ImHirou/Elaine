@@ -24,7 +24,11 @@ entity table that nothing moves and a `Hung` by its slot (`Game::hung_`, `server
   first, but to a blast. A player's hit is no attack (`skipAttackInteraction`): it comes before the strength, the sweep and the sounds of one
   (`hung_struck`), and only where it could not - a fixed frame - the attack goes on. Pushed or moved by anything it goes as well (`push_hung`:
   `Game::push`, `move_entity`, a piston), and that asks neither whether it can be hurt nor who did it: a blast pushes what it does not
-  hurt, wind and what is invulnerable. So whatever pushes or moves an entity may take its row away: go by slots and handles behind it.
+  hurt, wind and what is invulnerable - but a wind charge's own burst, which leaves the like of blocks alone. So whatever pushes or moves an entity may take its row away: go by slots and handles behind it.
+- **Whoever takes one down says who did it, and how** (`Game::take_down(slot, by, killed)`: `by` is any entity's row, not only a player's; not
+  `killed` is a wall that went), for that is what is told of it (`docs/conventions/game-events.md`): that it died, but not of one that is only gone, and of
+  a frame a change of its block behind that, by whoever did it. `kill_hung` is the death alone, without what falls (`/kill`). Lightning does nothing to
+  a frame or a painting and breaks a cushion (`Game::struck_by_lightning`); what falls of that is hurt by nothing for a second (`Game::spare_item`).
 - **It is found by box**, in `still_grid_`, with what else nothing ticks: `pickable_in` (what flies), `entities_in`, a spear, a piston, an
   explosion. The grid is by the middle of each, and as wide as the widest in it (`Game::side_of`: a painting is four blocks wide).
 - **A map in a frame** (`server/items/map_frames.cpp`) is told once for all who see it. All of them are one holder of the map
