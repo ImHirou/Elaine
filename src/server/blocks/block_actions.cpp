@@ -501,9 +501,11 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
                           : kind == gen::item_kind::kFoodOnAStick ? use_food_on_stick(pi, held, u.hand)
                                                                   : use_fishing_rod(pi, held, u.hand);
         // (kPass and kFail: nothing was done; one that is held up - CONSUME, a trident - swings no arm.)
-        if (used != Used::kSuccess) return;
-        if ((u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]).count() != before) resend_menu(pi);  // (as above)
-        swing(pi, u.hand, {}, false);
+        if (used != Used::kSuccess && used != Used::kSuccessServer) return;
+        // (As above - "if (!player.isUsingItem()) sendAllDataToRemote()": who threw an eye holds its hand up.)
+        if (p.use.remaining <= 0 && (u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]).count() != before)
+            resend_menu(pi);
+        swing(pi, u.hand, {}, used == Used::kSuccessServer);
         dirty_[pi] |= kEquipDirty;
         return;
     }

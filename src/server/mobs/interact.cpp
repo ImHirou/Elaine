@@ -51,6 +51,8 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand) {
     if (entity::is_cart(ents_.type[row])) return cart_interact(pi, row, hand);  // server/entities/minecarts.cpp
     // Mob.interact: "if (!isAlive()) return PASS"; a name tag and a spawn egg come before the mob's own answer.
     if (entity_type::kInfo[ents_.type[row]].mob && row >= players_.size()) {
+        // CamelHusk.interact: "setPersistenceRequired()", whatever comes of the hand - and then Mob's.
+        if (UNLIKELY(ents_.type[row] == entity_type::kCamelHusk)) ents_.make_cold(row).bits |= entity::cold::kPersistent;
         if (dead_or_dying(row)) return Used::kPass;
         const ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
         if (!held.empty() && held.item() == gen::item::kNameTag) {

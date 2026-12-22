@@ -93,8 +93,13 @@ BlockXyz on_pos(const World& w, const Motion& m, const Body& b, float offset) {
     return {floor_i(m.pos[0]), floor_i(m.pos[1] - static_cast<double>(offset)), floor_i(m.pos[2])};
 }
 
-// CollisionContext.of(entity), of what a block here asks of it: who it is to powder snow (world::Who).
+// CollisionContext.of(entity), of what a block here asks of it: who it is to powder snow, and to lava (world::Who).
 ALWAYS_INLINE world::Who who_of(const Kind& k, const Motion& m, const Body& b) {
+    if (UNLIKELY(k.lava_walker))
+        return {b.fall_distance > 2.5 ? world::Who::kSnowFalling
+                : b.leather_boots     ? world::Who::kSnowAbove
+                                      : world::Who::kSnowNone,
+                m.pos[1], true, false, true};
     if (UNLIKELY(b.fall_distance > 2.5)) return {world::Who::kSnowFalling, m.pos[1], true, k.carefully};
     if (UNLIKELY(k.falling_block)) return {world::Who::kSnowFull, m.pos[1], true};
     if (UNLIKELY(k.snow_walker || b.leather_boots) && !k.carefully) return {world::Who::kSnowAbove, m.pos[1], true};
@@ -1009,6 +1014,12 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
 // not in water looks at the fluids around it once more, where it is now (and is pushed once more, if it is in any). Then
 // Entity's: a fall is not counted in water.
 ALWAYS_INLINE void check_fall_damage(World& w, const Kind& k, Motion& m, Body& b, double dy) {
+    // Strider.checkFallDamage: "if (isInLava()) { resetFallDistance(); return; }" - and nothing of LivingEntity's, its look at
+    // the fluids neither.
+    if (UNLIKELY(k.lava_walker) && in_lava(b)) {
+        b.fall_distance = 0;
+        return;
+    }
     if (k.living && !b.in_water) update_fluids(w, k, m, b);
     if (!b.in_water && dy < 0) b.fall_distance = b.fall_distance - static_cast<double>(static_cast<float>(dy));
     if (!b.on_ground) return;
@@ -1127,6 +1138,23 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
     const float slowed = block_speed_factor(w, k, m, b);
     const double factor = static_cast<double>(slowed + static_cast<float>(k.movement_efficiency) * (1.0f - slowed));
     m.vel[0] = m.vel[0] * factor, m.vel[1] = m.vel[1] * 1.0, m.vel[2] = m.vel[2] * factor;
+}
+
+// "if (isInLava()) { CollisionContext context = CollisionContext.of(this); if (context.isAbove(getLiquidCollisionShape(),
+// blockPosition(), true) && !level().getFluidState(blockPosition().above()).is(FluidTags.LAVA)) setOnGround(true); else
+// setDeltaMovement(getDeltaMovement().scale(0.5).add(0.0, 0.05, 0.0)) }".
+bool float_on_lava(World& w, const Kind& k, Motion& m, Body& b) {
+    if (!in_lava(b)) return false;
+    const BlockXyz at{floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2])};
+    // (isAbove: "entityBottom > pos.getY() + shape.max(Y) - 1.0E-5F", of half a block.)
+    if (m.pos[1] > static_cast<double>(at.y) + 0.5 - 9.999999747378752e-6 &&
+        !world::holds_lava(w.blocks.block(at.x, at.y + 1, at.z))) {
+        b.on_ground = true;  // setOnGround: "onGround = true; checkSupportingBlock(true, null)"
+        check_supporting_block(w, k, m, b, true, nullptr);
+        return false;
+    }
+    m.vel[0] = m.vel[0] * 0.5 + 0.0, m.vel[1] = m.vel[1] * 0.5 + 0.05, m.vel[2] = m.vel[2] * 0.5 + 0.0;
+    return true;
 }
 
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]) {
@@ -1733,6 +1761,15 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s
     jump_out_of_fluid(w, k, m, b, old_y);
 }
 
+// LivingEntity.travelInFluid, all of it: what travelInWater or travelInLava did, then floatInLiquidWhileRidden(ENTITY_FLOATABLE)
+// - "if (isVehicle() && is(EntityTypeTags.CAN_FLOAT_WHILE_RIDDEN) && isInFluidDeeperThan(getFluidJumpThreshold(), fluidTag))
+// setDeltaMovement(getDeltaMovement().add(0.0, 0.03999999910593033, 0.0))". (#entity_floatable is #water: gen_mobs looks.)
+void travel_in_a_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float yaw) {
+    travel_in_fluid(w, k, m, b, s, yaw);
+    if (UNLIKELY(k.floats_ridden) && b.water_height > k.jump_threshold)
+        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + 0.03999999910593033, m.vel[2] = m.vel[2] + 0.0;
+}
+
 // LivingEntity.getJumpPower: "(float) JUMP_STRENGTH * getBlockJumpFactor() + getJumpBoostPower()" - the factor of the
 // block it is in, or else of the one it stands on (honey).
 ALWAYS_INLINE float jump_power(const World& w, const Kind& k, const Motion& m, const Body& b) {
@@ -1787,10 +1824,12 @@ void travel_alone(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, f
     // "if (hasEffect(MobEffects.SLOW_FALLING) || hasEffect(MobEffects.LEVITATION)) resetFallDistance()", before it travels.
     if (UNLIKELY(b.slow_falling || b.levitation)) b.fall_distance = 0;
 
-    // travel: in a fluid - LivingEntity.shouldTravelInFluid: it is in water or lava (nothing here
-    // stands on either) - travelInFluid; else travelInAir.
-    if (UNLIKELY(b.in_water || in_lava(b))) {
-        travel_in_fluid(w, k, m, b, s, yaw);
+    // travel: in a fluid - LivingEntity.shouldTravelInFluid: "isInLiquid() && isAffectedByFluids() && !canStandOnFluid(
+    // level().getFluidState(blockPosition()))": it is in water or lava, and does not stand on what is where its feet are (a
+    // strider, on lava) - travelInFluid; else travelInAir.
+    if (UNLIKELY(b.in_water || in_lava(b)) &&
+        !(UNLIKELY(k.lava_walker) && world::holds_lava(block_at(w, {floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2])})))) {
+        travel_in_a_fluid(w, k, m, b, s, yaw);
         return;
     }
     const float block_friction = b.on_ground ? modified_friction(material(block_at(w, on_pos(w, m, b, k.below_offset))).friction,
@@ -2220,6 +2259,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.fall_kept_first = how.fall_kept_first;
     k.wall_climber = how.wall_climber;
     k.never_moves = how.never_moves;
+    k.lava_walker = how.lava_walker;
     k.friction_modifier = v.friction_modifier;
     k.air_drag_modifier = v.air_drag_modifier;
     k.bounciness = v.bounciness;

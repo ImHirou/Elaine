@@ -125,6 +125,9 @@ struct Who {
     // an entity, whose `bottom` then is its y whatever it is to snow.
     bool somebody = false;
     bool sneaks = false;  // isDescending(): it goes down through what it could stand on, of either
+    // ...and lava, which is nothing to anybody but a strider: a source of it with no lava over it is half a block to one whose
+    // feet are above that (LiquidBlock.getCollisionShape; LivingEntity.canStandOnFluid, getLiquidCollisionShape).
+    bool lava = false;
 };
 
 // `near`, in the three queries below: what the caller knows the sections around the box to hold

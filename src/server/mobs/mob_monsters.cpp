@@ -221,6 +221,7 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
 // (Sniffer.tick - no monster's - has its own there too: mob_sniffer.cpp.)
 bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
     if (is_a(m, mobs::kClassSniffer)) return sniffer_before(slot, row);
+    if (is_a(m, mobs::kClassStrider)) return strider_before(slot, row, m), true;  // (an Animal: nothing of a Monster's)
     if (is_a(m, mobs::kClassCreeper) && !creeper_tick(slot, row, m)) return false;
     // Skeleton.tick: "freezingTracker.tick(); super.tick()" - in powder snow, as its last tick left it.
     if (is_a(m, mobs::kClassSkeleton) && !conversion_tick(slot, row, m, kSkeletonFreezes, movers_[slot].body.in_powder_snow))
@@ -272,6 +273,9 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
         update_persistent_anger(row, m, true);
     // AbstractHorse.aiStep, behind Animal's: it mends, and it grazes (mob_camel.cpp).
     if (UNLIKELY(type.classes & mobs::kClassAbstractHorse) && (row = ents_.by_slot(slot)) != kNone) horse_step(row, m);
+    // Strider.tick, behind all of super's: lava bears it (mob_strider.cpp).
+    if (UNLIKELY(type.classes & mobs::kClassStrider) && (row = ents_.by_slot(slot)) != kNone)
+        return strider_after(slot, row) || took;
     return took;
 }
 
@@ -389,7 +393,8 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
         if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kZombie, group.baby = random_float() < 0.05f;
         if (group.kind == SpawnGroup::kZombie && group.baby) {
             set_baby_zombie(row, true);
-            if (!(static_cast<double>(random_float()) < 0.05)) (void)random_float();  // (the jockey that is not made)
+            if (group.can_spawn_jockey && !(static_cast<double>(random_float()) < 0.05))
+                (void)random_float();  // (the jockey that is not made)
         }
         if (random_float() < special * 0.1f) set_can_break_doors(row, true);
         // "if (spawnReason != CONVERSION) { populateDefaultEquipmentSlots(random, difficulty);

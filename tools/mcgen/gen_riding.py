@@ -88,7 +88,7 @@ RIDING = {"getPassengerAttachmentPoint": set(SEAT), "canAddPassenger": set(ROOM)
           "canControlVehicle": set(), "dismountsUnderwater": set(), "ejectPassengers": set(), "dismountTo": set()}
 
 # What a tag of entity types says, and the bit it is.
-TAGS = {"dismounts_underwater": "kDismountsUnderwater", "non_controlling_rider": "kSteersNothing", "can_turn_in_boats": "kTurnsInBoats",
+TAGS = {"can_float_while_ridden": "kFloatsRidden", "dismounts_underwater": "kDismountsUnderwater", "non_controlling_rider": "kSteersNothing", "can_turn_in_boats": "kTurnsInBoats",
         "cannot_be_pushed_onto_boats": "kBoardsNoBoat"}
 FLAGS = ["kCarriesNobody", "kNeverRides", "kTurnsBody", "kBodyOfMount", "kLowInCarts", *TAGS.values()]
 
@@ -210,6 +210,7 @@ def emit(hdr: str, version: str, game: dict, entity_ids: dict[str, int], entity_
     o.append("\n// Row::flags. kCarriesNobody: nobody gets on it (couldAcceptPassenger, EntityType.canSerialize); kNeverRides: it gets on\n"
              "// nothing that is not forced on it (canRide); kTurnsBody: the body of who sits on it is turned as its own (positionRider);\n"
              "// kBodyOfMount: its body is turned as that of the mob it steers (rideTick); kLowInCarts: it sits on the floor of a cart;\n"
+             "// kFloatsRidden: water bears it while it carries somebody (#can_float_while_ridden: LivingEntity.floatInLiquidWhileRidden);\n"
              "// kDismountsUnderwater: who rides it gets off under water (#dismounts_underwater); kSteersNothing: #non_controlling_rider;\n"
              "// kTurnsInBoats: a boat does not turn it (#can_turn_in_boats); kBoardsNoBoat: #cannot_be_pushed_onto_boats.\n")
     o += [f"inline constexpr unsigned short {n} = {1 << i};\n" for i, n in enumerate(FLAGS)]

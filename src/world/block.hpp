@@ -95,6 +95,8 @@ ALWAYS_INLINE BlockState fluid_block(FluidState f) { return fluid::kLegacy[f]; }
 // and FluidState.is(Fluids.WATER): a source of it.
 ALWAYS_INLINE bool holds_water(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kInWater; }
 ALWAYS_INLINE bool holds_water_source(BlockState s) { return fluid::kType[state::kFluid[s]] == fluid::kWater; }
+// FluidState.is(FluidTags.LAVA): lava, still or flowing.
+ALWAYS_INLINE bool holds_lava(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kInLava; }
 // FlowingFluid.canPassThroughWall(dir, from, to): the collision shapes of two blocks that touch
 // do not, between them, cover the face they share - a fluid gets from one to the other.
 ALWAYS_INLINE bool fluid_passes(BlockState from, BlockState to, u32 dir) {

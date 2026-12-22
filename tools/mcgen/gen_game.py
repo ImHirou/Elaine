@@ -1400,6 +1400,10 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.iron_golem.attack", "entity.iron_golem.damage", "entity.iron_golem.repair",
           # (the saddle a dispenser puts on a pig and on a camel - server/mobs/pickup.cpp)
           "entity.pig.saddle", "entity.camel.saddle", "entity.camel_husk.saddle",
+          # (a strider - server/mobs/mob_strider.cpp -, its saddle, and what is ridden: server/mobs/mounts.cpp)
+          "entity.strider.happy", "entity.strider.retreat", "entity.strider.eat", "entity.strider.saddle",
+          "entity.strider.ambient", "entity.camel.dash", "entity.camel.dash_ready", "entity.camel_husk.dash",
+          "entity.camel_husk.dash_ready", "entity.camel_husk.eat", "entity.camel_husk.stand", "entity.camel_husk.sit",
           # (a zombie on a turtle's eggs - server/mobs/goals_blocks.cpp)
           "entity.zombie.destroy_egg",
           # a camel, and how whatever is a horse lands

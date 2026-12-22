@@ -38,7 +38,7 @@
 //
 // What is NOT here:
 //   * what a mob wants: the input a tick moves it by is handed in (Steer - src/ai and the game write it);
-//     swimming; what stands on a fluid (the strider is not moved at all);
+//     swimming;
 //   * health: what a tick did to something that has it - it came down from a height, its head is
 //     in a wall, its eyes are under water, it stands on what burns or in what pricks, it is below
 //     the world - is said (Body::hurts, Body::landed), and no more: its keeper takes it from there;
@@ -81,6 +81,12 @@ struct Kind {
     bool wall_climber = false;
     // A Shulker: it has no velocity at all ("getDeltaMovement() { return Vec3.ZERO; }"), and is where it is put.
     bool never_moves = false;
+    // A Strider: lava is a floor to it (LivingEntity.canStandOnFluid: world::Who::lava), it goes on it as on the ground, and in
+    // it no fall counts (Strider.checkFallDamage).
+    bool lava_walker = false;
+    // (The game's to set.) It carries somebody, and is of #can_float_while_ridden - a horse, a camel: a fluid that is deep enough
+    // bears it (LivingEntity.floatInLiquidWhileRidden).
+    bool floats_ridden = false;
     // ---- what its attributes say, as getAttributeValue answers (AttributeValues): a living
     // entity's own. What is not alive has none, and is moved as by these - which are the values
     // that change nothing.
@@ -406,6 +412,9 @@ struct World {
 
 // Entity.move(MoverType.SELF, delta).
 void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, double dz);
+// Strider.floatStrider, behind the rest of its tick: in lava it stands on what is a floor to it - or, too deep in it, slows down
+// and rises. True: it rises, and is not at rest.
+bool float_on_lava(World& w, const Kind& k, Motion& m, Body& b);
 // Entity.applyEffectsFromBlocks(): what the blocks it passed through this tick, and the one it
 // stands on, do to it. `old_pos`: Entity.oldPosition(), where it was when the tick began.
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);

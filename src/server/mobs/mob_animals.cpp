@@ -131,6 +131,10 @@ u8 Game::random_sheep_color(u32 climate) {
 void Game::finalize_animal(u32 row, SpawnGroup& group) {
     const mobs::Mob* mob = mob_of(ents_.type[row]);
     if (!mob || !(mob->classes & mobs::kClassAnimal)) return;
+    if (UNLIKELY(mob->classes & mobs::kClassStrider)) {  // Strider's: who sits on it (server/mobs/mob_strider.cpp)
+        finalize_strider(row, group);
+        if (row == kNone) return;
+    }
     const u16 biome = biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
     const u32 climate = biome < std::size(mobs::kClimate) ? mobs::kClimate[biome] : mobs::kTemperate;
     // Hoglin.finalizeSpawn, before AgeableMob's: "if (level.getRandom().nextFloat() < 0.2f) setBaby(true)"
@@ -627,17 +631,6 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
 
 // ---------------------------------------------------------------------------- a hand on an animal
 
-namespace {
-
-// Animal.isFood: the item is of its class's tag (gen::mobs::Mob::food).
-bool is_food(const mobs::Mob& mob, u32 item) {
-    for (u32 i = 0; i < mob.food_count; ++i)
-        if (mobs::kItems[mob.food + i] == item) return true;
-    return false;
-}
-
-}  // namespace
-
 // AgeableMob.canAgeUp: "isBaby() && !isAgeLocked()" - and isBaby: "canBeABaby() && getAge() < 0"
 bool Game::can_age_up(u32 row) const {
     const entity::Cold* c = ents_.cold(row);
@@ -780,10 +773,6 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         filled_result(pi, hand, ItemStack(it::kMilkBucket, 1));
         return Used::kSuccess;
     }
-    // ---- Camel.mobInteract: all of it but a golden dandelion's (server/mobs/mob_camel.cpp)
-    if (mob.classes & mobs::kClassCamel)
-        if (const Used used = camel_interact(pi, row, hand, !held.empty() && is_food(mob, item)); used != Used::kPass)
-            return used;
     // ---- Goat.mobInteract: the same, heard as its own voice has it (getMilkingSound)
     const bool goat = (mob.classes & mobs::kClassGoat) != 0;
     if (goat && item == it::kBucket && !baby) {
@@ -802,6 +791,12 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     // stack, which is no food any more.)
     const auto eats = [&](u32 who) {
         if (mob.classes & mobs::kClassSniffer) return sniffer_eats(who);
+        if (UNLIKELY(mob.classes & mobs::kClassStrider)) {
+            // Strider.mobInteract, behind Animal's: "if (hasFood && !isSilent()) level().playSound(null, getX(), getY(), getZ(),
+            // STRIDER_EAT, getSoundSource(), 1.0f, 1.0f + (random.nextFloat() - random.nextFloat()) * 0.2f)"
+            const float pitch = 1.0f + (random_float() - random_float()) * 0.2f;
+            return mob_play_sound(who, gen::sound::kEntityStriderEat, 1.0f, pitch);
+        }
         if (armadillo) return make_sound(who, gen::sound::kEntityArmadilloEat);
         if (goat) {
             goat_eats(who);

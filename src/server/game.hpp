@@ -1774,7 +1774,7 @@ class Game {
     void camel_gets_up_to_go(MobTick& t);
     void camel_step(MobTick& t);
     bool camel_tail(u32 row, const ai::Mind& mind, ai::Self& self);
-    Used camel_interact(u32 pi, u32 row, u32 hand, bool food);
+    Used camel_interact(u32 pi, u32 row, u32 hand);
     bool horse_immobile(u32 row) const { return ents_.horse_flag(row, entity::horse::kEating | entity::horse::kStanding); }
     bool can_parent(u32 row) const;
     void horse_step(u32 row, ai::Mind& mind);
@@ -1928,16 +1928,25 @@ class Game {
     // Its mobInteract, before what is there of it (mob_interact): a rider gets on, a saddle on it. kPass: ask the rest.
     Used mount_interact(u32 pi, u32 row, u32 hand);
     // LivingEntity.tickRidden, of its class: a player steers it, and it has no mind for as long. (What getRiddenInput and
-    // getRiddenSpeed say is its client's: canSimulateMovement is false here.) A camel's asks horse_ridden first, as
-    // AbstractHorse's.
+    // getRiddenSpeed say is its client's: canSimulateMovement is false here.) A camel's is all of it, AbstractHorse's too.
     void mount_ridden(u32 row, u32 driver);
-    void mount_step(u32 slot, u32 row);  // the rest of its aiStep and tick, ridden or not (a camel's dash cools down)
-    void mount_gone(u32 slot);           // it is removed: its Steering, its Dash
+    // Camel.tick, behind super's (tick_living calls it): its dash ends, and what it waits for the next. True: it counts.
+    bool mount_step(u32 slot, u32 row);
+    void mount_gone(u32 slot);               // it is removed: its Steering, its Dash
+    bool mount_eyes_in_lava(u32 row) const;  // isEyeInFluid(LAVA): then nobody gets on (a strider's canAddPassenger)
+    void set_dashing(u32 row, bool on);
     // PlayerRideableJumping: canJump, handleStartJump(power 0..100), handleStopJump.
     bool mount_jumps(u32 row) const;
     void mount_jump(u32 row, i32 power);
     void mount_jump_ends(u32 row);
     Used use_food_on_stick(u32 pi, const ItemStack& held, u32 hand);  // FoodOnAStickItem.use
+    // ...and a strider's own, ridden or not (server/mobs/mob_strider.cpp): the head and the tail of its tick, setSuffocating,
+    // "isPanicking() || isBeingTempted()", and its finalizeSpawn (`row`: where it is behind it; kNone: gone).
+    void strider_before(u32 slot, u32 row, const ai::Mind& m);
+    bool strider_after(u32 slot, u32 row);
+    void set_suffocating(u32 row, bool on);
+    bool strider_quiet(u32 row, const ai::Mind& m) const;
+    void finalize_strider(u32& row, SpawnGroup& group);
 
     // ---- horses (server/mobs/mob_horse.cpp): AbstractHorse and its classes (entity::is_horse, of a type), but a camel's own.
     // (What the class keeps beside its goals: HorseOwn, server/mobs/goals.hpp.) horse_made: one is in the table, before its tag

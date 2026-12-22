@@ -2,14 +2,14 @@
 // The goals of a mob that wants a block (net.minecraft.world.entity.ai.goal, 26.3), each read from the jar:
 //   MoveToBlockGoal                   now and then it looks for one about it, goes to it, and stays a while
 //   RemoveBlockGoal                   ...jumps on it, and it is gone (Zombie$ZombieAttackTurtleEggGoal alone is one)
+//   Strider$StriderGoToLavaGoal       ...a strider that is in no lava: to some, and that is where it stays
 //
 // What a class of MoveToBlockGoal says of itself is a BlockGoal (goals.hpp): which block - as a question of the state
-// alone, `wanted`, and of what is about it, `fits`: the two are isValidTarget -, how far it looks and how near is
-// there. It keeps a MoveToBlockState first in its own; its canUse is made of next_start_tick and find_nearest_block,
-// and its canContinueToUse, start and tick end in the three here. (MoveToBlockGoal's own canUse comes with the first
-// class that asks it: RemoveBlockGoal does not.) What a class overrides besides is nobody's yet, and becomes a field of
-// BlockGoal with the first of them: nextStartTick (CatLieOnBlockGoal), shouldRecalculatePath (Fox.FoxEatBerriesGoal,
-// Turtle.TurtleGoToWaterGoal, Strider.StriderGoToLavaGoal), getMoveToTarget (the strider's).
+// alone, `wanted`, and of what is about it, `fits`: the two are isValidTarget -, how far it looks, how near is there, how
+// often it asks for its way anew (shouldRecalculatePath) and whether it goes into the block or on it (getMoveToTarget).
+// It keeps a MoveToBlockState first in its own, and its canUse, canContinueToUse, start and tick end in the four here
+// (RemoveBlockGoal's canUse is its own, of next_start_tick and find_nearest_block). What a class overrides besides is
+// nobody's yet, and becomes a field of BlockGoal with the first of them: nextStartTick (CatLieOnBlockGoal).
 //
 // The search is a box of blocks - of a zombie's 47 x 47 x 7, fifteen thousand - and vanilla asks each of them, once in
 // a hundred to two hundred looks of the selector. It is the nearest by rings, and draws nothing: so the palettes of the
@@ -31,7 +31,6 @@ namespace {
 constexpr i32 kGiveUpTicks = 1200;        // GIVE_UP_TICKS: it was on its way for that long
 constexpr i32 kStayTicks = 1200;          // STAY_TICKS
 constexpr i32 kIntervalTicks = 200;       // INTERVAL_TICKS
-constexpr i32 kRecalculateEvery = 40;     // shouldRecalculatePath
 constexpr i32 kWaitAfterBlockFound = 20;  // RemoveBlockGoal.WAIT_AFTER_BLOCK_FOUND
 
 // The chunks a search reaches into, a side: of a range of 33 (65 blocks) or less.
@@ -120,6 +119,17 @@ bool Goals::find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const Bloc
     return false;
 }
 
+// MoveToBlockGoal.canUse: "if (nextStartTick > 0) { --nextStartTick; return false; } nextStartTick = nextStartTick(mob);
+// return findNearestBlock()" - whether it finds one or not, it looks again a hundred to two hundred looks later.
+bool Goals::move_to_block_can_use(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal) {
+    if (s.next_start > 0) {
+        --s.next_start;
+        return false;
+    }
+    s.next_start = next_start_tick(t);
+    return find_nearest_block(t, levels, s, goal);
+}
+
 // canContinueToUse: until it has stood there for as long as it stays, was on its way for a minute, or it is no such
 // block any more.
 bool Goals::move_to_block_can_continue(T& t, const MoveToBlockState& s, const BlockGoal& goal) {
@@ -134,17 +144,17 @@ void Goals::move_to_block_start(T& t, double speed, MoveToBlockState& s) {
     s.max_stay = static_cast<i32>(t.next_int(most)) + kStayTicks;
 }
 
-// tick: it is there while it is within acceptedDistance of the middle of the cell above the block
-// (Vec3i.closerToCenterThan), and else goes on - and asks for its way anew every forty ticks.
+// tick: it is there while it is within acceptedDistance of the middle of the cell above the block - or of the block
+// (Vec3i.closerToCenterThan) -, and else goes on, and asks for its way anew every forty ticks, or as often as it says.
 void Goals::move_to_block_tick(T& t, double speed, MoveToBlockState& s, const BlockGoal& goal) {
-    const double x = s.at.x + 0.5, z = s.at.z + 0.5, y = static_cast<double>(s.at.y + 1);  // getMoveToTarget: above()
+    const double x = s.at.x + 0.5, z = s.at.z + 0.5, y = static_cast<double>(goal.itself ? s.at.y : s.at.y + 1);
     const double dx = x - t.self.x, dy = y + 0.5 - t.self.y, dz = z - t.self.z;
     s.reached = dx * dx + dy * dy + dz * dz < goal.accepted * goal.accepted;
     if (s.reached) {
         --s.try_ticks;
         return;
     }
-    if (++s.try_ticks % kRecalculateEvery == 0) ai::nav_move_to(t.mind, t.self, t.env, x, y, z, 1, speed);
+    if (++s.try_ticks % goal.recalculate == 0) ai::nav_move_to(t.mind, t.self, t.env, x, y, z, 1, speed);
 }
 
 // ---------------------------------------------------------------------------- Zombie$ZombieAttackTurtleEggGoal
@@ -248,6 +258,41 @@ void Goals::trample_tick(T& t, const Row& row, void* state) {
         t.row = g.ents_.by_slot(t.slot);
     }
     ++s.ticks_since_reached;
+}
+
+// ---------------------------------------------------------------------------- Strider$StriderGoToLavaGoal
+
+namespace {
+
+// "level.getBlockState(pos).is(Blocks.LAVA)": of any level (no other block holds lava).
+bool lava(world::BlockState s) { return world::holds_lava(s); }
+
+// "super(strider, speedModifier, 8, 2)"; "shouldRecalculatePath() { return tryTicks % 20 == 0; }", "getMoveToTarget() { return
+// blockPos; }".
+constexpr BlockGoal kLava{lava, Goals::under_the_open, 8, 0, 1.0, 20, true};
+
+}  // namespace
+
+// "level.getBlockState(pos.above()).isPathfindable(PathComputationType.LAND)": which lava over it is not.
+bool Goals::under_the_open(T& t, BlockPos pos) { return ai::pathfindable_land(t.g.world_.block(pos.x, pos.y + 1, pos.z)); }
+
+// "!strider.isInLava() && super.canUse()": in lava nothing is counted either.
+bool Goals::to_lava_can_use(T& t, const Row& row, void* state) {
+    return !t.self.in_lava && move_to_block_can_use(t, row.n, *static_cast<MoveToBlockState*>(state), kLava);
+}
+
+// "!strider.isInLava() && isValidTarget(strider.level(), blockPos)": it gives up for no time that passes.
+bool Goals::to_lava_can_continue(T& t, const Row&, void* state) {
+    return !t.self.in_lava && block_goal_valid(t, kLava, static_cast<MoveToBlockState*>(state)->at);
+}
+
+// (moveMobToBlock is MoveToBlockGoal's: to the cell above the block, where its tick goes to the block itself.)
+void Goals::to_lava_start(T& t, const Row& row, void* state) {
+    move_to_block_start(t, row.speed, *static_cast<MoveToBlockState*>(state));
+}
+
+void Goals::to_lava_tick(T& t, const Row& row, void* state) {
+    move_to_block_tick(t, row.speed, *static_cast<MoveToBlockState*>(state), kLava);
 }
 
 }  // namespace server
