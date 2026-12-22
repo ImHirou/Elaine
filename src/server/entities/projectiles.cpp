@@ -175,6 +175,7 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
 
 // Entity.discard.
 void Game::remove_shot(u32 slot) {
+    unride(ents_.by_slot(slot));
     Shot& s = shots_[slot];
     DCHECK(s.kind != kNoShot);
     if (s.in_grid) {
@@ -684,11 +685,7 @@ void Game::tipped_arrow_fades(u32 slot) {
 // whoever sees it (LivingEntity.take), and gone.
 void Game::pick_up_arrows(u32 pi) {
     if (UNLIKELY(players_[pi].spectator())) return;
-    const PoseSize size = pose_size(ents_.pose[pi]);
-    const double half = static_cast<double>(size.width / 2.0f);
-    const world::Aabb area{
-        {ents_.x[pi] - half - 1.0, ents_.y[pi] - 0.5, ents_.z[pi] - half - 1.0},
-        {ents_.x[pi] + half + 1.0, ents_.y[pi] + static_cast<double>(size.height) + 0.5, ents_.z[pi] + half + 1.0}};
+    const world::Aabb area = touch_area(pi);
     shot_scratch_.clear();
     arrow_grid_.for_each(item_cell_of(area.min[0] - 0.25), item_cell_of(area.min[2] - 0.25), item_cell_of(area.max[0] + 0.25),
                          item_cell_of(area.max[2] + 0.25), [&](u32 slot) {

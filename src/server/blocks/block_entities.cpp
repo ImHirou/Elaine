@@ -1116,7 +1116,10 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack, u32 placer)
 Containers Game::containers(const Player& p) {
     Containers c;
     c.world = &menu_world_;
-    if (p.menu.kind() == Menu::Kind::kChest && p.open_ender) {
+    if (p.menu.kind() == Menu::Kind::kChest && UNLIKELY(p.open_entity != 0)) {
+        // (A boat's, a cart's: it is there for as long as the screen is - hold_gone.)
+        c.chest[0] = holds_.find(ents_.slot[ents_.resolve(p.open_entity)])->items;
+    } else if (p.menu.kind() == Menu::Kind::kChest && p.open_ender) {
         c.chest[0] = const_cast<ItemStack*>(p.ender);  // PlayerEnderChestContainer: the player's own
     } else if (p.menu.kind() == Menu::Kind::kChest) {
         c.chest[0] = chests_[p.open_data[0]].items;
@@ -1146,6 +1149,7 @@ void Game::open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8>
     p.menu.open(kind, p.container_counter, rows, slots, crafter, shulker);
     p.open_data[0] = p.open_data[1] = kNone;
     p.open_ender = false;
+    p.open_entity = 0;
     if (kind == Menu::Kind::kCrafting || kind == Menu::Kind::kAnvil || Menu::station(kind)) send_menu(pi);
     dirty_[pi] |= kMenuDirty;  // an open menu is looked at every tick (sync_menus)
 }
@@ -1161,6 +1165,7 @@ void Game::close_menu(u32 pi, bool tell_client) {
     p.menu.close(menu_ctx(pi));
     p.open_data[0] = p.open_data[1] = kNone;
     p.open_ender = false;
+    p.open_entity = 0;
     apply_effects(pi);
     if (kind == Menu::Kind::kChest && p.open_counted) {  // ChestMenu.removed: container.stopOpen, each half for itself
         for (const u32 c : chests)
@@ -1174,6 +1179,8 @@ bool Game::menu_still_valid(u32 pi) {
     const Player& p = players_[pi];
     switch (p.menu.kind()) {
         case Menu::Kind::kChest:  // CompoundContainer.stillValid: both halves
+            // ContainerEntity.isChestVehicleStillValid: "!isRemoved() && player.isWithinEntityInteractionRange(box, 4.0)"
+            if (UNLIKELY(p.open_entity != 0)) return within_entity_reach(pi, ents_.resolve(p.open_entity), 4.0);
             for (const u32 c : p.open_data)
                 if (c != kNone && !within_reach(pi, {chests_[c].x, chests_[c].y, chests_[c].z}, kMenuReach)) return false;
             return true;
