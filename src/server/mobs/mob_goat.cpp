@@ -368,14 +368,16 @@ void Game::goat_cooldowns(u32 row, i32 long_jump, i32 ram) {
     if (!ai::has_memory(*b, d, mobs::kMemoryRamCooldownTicks)) ai::set_number(*b, d, mobs::kMemoryRamCooldownTicks, ram);
 }
 
-// finalizeSpawn, before AgeableMob's: its cooldowns; one in fifty screams; and of the grown ones - which it is asked of:
-// what makes it young comes after - one in ten has lost a horn, the left or the right. (ageBoundaryReached, between the
-// two, gives a grown one the ATTACK_DAMAGE it is made with. What an egg's tag says is put back behind this:
+// finalizeSpawn, before AgeableMob's: its cooldowns; one in fifty screams; its ATTACK_DAMAGE by its age (ageBoundaryReached:
+// an attribute that is asked for is there from then on, and saved); and of the grown ones - which it is asked of: what
+// makes it young comes after - one in ten has lost a horn, the left or the right. (An egg's tag, which vanilla reads behind
+// this, is on the goat already: one that it made young hits as one. What it says of its horns and its voice is put back:
 // take_stack_components.)
 void Game::finalize_goat(u32 row) {
     const i32 long_jump = random_between(kLongJumps.least, kLongJumps.most);
     goat_cooldowns(row, long_jump, random_between(kRams.least, kRams.most));
     set_goat(row, goat::kScreaming, random_double() < 0.02);
+    goat_aged(row, Behaviors::is_baby(*this, row));
     if (static_cast<double>(random_float()) < 0.10000000149011612)
         set_goat(row, random_int(2) != 0 ? goat::kNoLeftHorn : goat::kNoRightHorn, true);
 }

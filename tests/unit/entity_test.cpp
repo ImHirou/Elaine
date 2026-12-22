@@ -1634,6 +1634,36 @@ TEST(Tracker, AGoatIsShownByItsVoiceAndItsHorns) {
     EXPECT_EQ(w.view(b, w.store.by_net_id(plain_id)).data, (std::map<u32, double>{{ed::goat::kHasLeftHorn, 0.0}}));
 }
 
+TEST(Tracker, WhatWasTurnedAsItWasMadeAppearsTurned) {
+    // Entity.load comes before addEntity, and ServerEntity's constructor takes the three angles as they are by then: they are
+    // in the add_entity - a head that is not turned as its body is, too - and nothing says behind it that it turned.
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 loaded = w.add(et::kGoat, 2, 64, 2), other = w.add(et::kGoat, 4, 64, 2);
+    for (const u32 goat : {loaded, other}) {
+        w.store.yaw[goat] = 90.0f;
+        w.store.pitch[goat] = -20.0f;
+        w.store.head_yaw[goat] = 15.0f;
+    }
+    w.tracker.created_turned(loaded);
+    w.ticks(6);
+    const auto turns = [&](u32 goat) {
+        const std::string id = " " + std::to_string(w.store.net_id(goat));
+        u32 n = 0;
+        for (const std::string& line : w.client(a).log) n += line == "rot" + id || line == "posrot" + id || line == "head" + id;
+        return n;
+    };
+    EXPECT_EQ(turns(loaded), 0u);
+    EXPECT_EQ(turns(other), 2u);  // one whose angles nobody noted appears as it was made first, and turns: itself, and its head
+    for (const u32 goat : {loaded, other}) {
+        EXPECT_EQ(pack_degrees(w.view(a, goat).yaw), 0x40);
+        EXPECT_EQ(pack_degrees(w.view(a, goat).pitch), 0xF1);
+        EXPECT_EQ(w.view(a, goat).head, 10);  // (15 * 256 / 360 is 10.67)
+    }
+}
+
 TEST(Tracker, AShulkerIsShownWithItsFaceItsLidAndItsColour) {
     // Shulker.DATA_ATTACH_FACE_ID is a DIRECTION - Direction.STREAM_CODEC: its id, a VarInt - and DATA_PEEK_ID and
     // DATA_COLOR_ID are bytes (the colour a DyeColor's id; sixteen, as it is made, is none). Told when they change,

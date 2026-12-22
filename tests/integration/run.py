@@ -16334,7 +16334,8 @@ def what_is_no_player_crosses():
     keeps of it - a new entity there, made of the old one's saved tag: its UUID, what an item is of,
     what a tag had said of it - and is gone where it was. `execute in ... run tp` sends it; who saw
     it is told that it is gone, who is there sees it appear, a loop or two later. And one that is
-    sent where nobody is waits for its chunk, is that chunk's, and is kept with it."""
+    sent where nobody is waits for its chunk, is that chunk's, and is kept with it. A goat's head comes only as far round as
+    a goat turns it, from the way it was turned where it left."""
     world = tempfile.mkdtemp(prefix="world-cross-")
     srv = None
     try:
@@ -16385,6 +16386,13 @@ def what_is_no_player_crosses():
         e = a.entities[sid]
         assert e.uuid == h and e.spawned[0] == (8.5, -60.0, 12.5) and e.yaw == 90.0, (e.spawned, e.yaw)
         assert not of_type(b, "kArmorStand") and len(of_type(b, "kItem")) == 1
+        # A goat that looked west is made there as it was, and then turned to the east (teleportSetPosition: "setYHeadRot(yRot)"):
+        # its body stays, and its head goes fifteen degrees from that (Goat.setYHeadRot) - to where Bob is shown it.
+        run_command(a, "summon goat 10.5 -60 12.5 {NoAI:1b,Rotation:[90f,0f]}")
+        reaches(a, "execute in minecraft:the_nether run tp @e[type=goat] 42.5 90 38.5 -90 0", (b,))
+        pass_ticks((a, b), lambda _: of_type(b, "kGoat"))
+        (goat,) = of_type(b, "kGoat").values()
+        assert goat.faced == (packed_degrees(-90.0), 0, packed_degrees(75.0)), goat.faced
 
         # Sent where nobody is, into a chunk that is not in the world: it waits for the chunk, and is kept with it.
         run_command(a, f"execute in minecraft:the_end run tp {stand} 1000.5 70 1000.5")
@@ -21545,6 +21553,59 @@ def a_cow_is_milked(srv: Server):
 
 
 @test()
+def a_mob_comes_back_looking_ahead():
+    """Which way a head was turned nothing keeps (Entity.load: "setYHeadRot(getYRot())"): a cow that looked at who held wheat
+    looks the way it is turned when the server starts again, and a goat's head is as far round as a goat turns it from
+    nought (Goat.setYHeadRot), which its body is at until then. So they are shown to whoever sees them first."""
+    world = tempfile.mkdtemp(prefix="world-heads-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        x, y, z = SPAWN
+        give(a, 36, I["kWheat"])
+        hold(a, 0)
+        # The cow is near enough to stand (TemptGoal: two blocks and a half), and looks at her: 109 degrees round.
+        cow = _mob(a, "kCow", f"summon cow {x + 2} {y} {z + 0.7} {{{NO_SPEED},OnGround:1b,Rotation:[0f,0f]}}")
+        goat = _mob(a, "kGoat", f'summon goat {x - 4} {y} {z} {{NoAI:1b,OnGround:1b,Tags:["goat"]}}')
+        # The goat's head goes fifteen degrees from its body, which comes after it within twenty ticks (BodyRotationControl) -
+        # and then fifteen more.
+        run_command(a, "rotate @e[tag=goat,limit=1] 90 0")
+        step_game(a, 24)
+        run_command(a, "rotate @e[tag=goat,limit=1] 90 0")
+        settle(a)
+        looks = packed_degrees(math.degrees(math.atan2(-0.7, -2.0)) - 90.0)
+        assert (cow.yaw, cow.head) == (0.0, looks) and (goat.yaw, goat.head) == (90.0, packed_degrees(30.0)), \
+            (cow.yaw, cow.head, looks, goat.yaw, goat.head)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        srv.console("tick freeze")      # (before anybody comes: a cow that has its turn may look about)
+        srv.wait_log("The game is frozen")
+        c = srv.client()
+        join(c, "Carol")
+        c.send("player_loaded")
+        pass_ticks((c,), lambda _: of_type(c, "kCow") and of_type(c, "kGoat"))
+        settle(c)
+        (cow,), (goat,) = of_type(c, "kCow").values(), of_type(c, "kGoat").values()
+        assert (cow.faced[0], cow.faced[2]) == (0, 0) and cow.head == 0, (cow.faced, cow.head)
+        assert (goat.faced[0], goat.faced[2]) == (packed_degrees(90.0), packed_degrees(15.0)), goat.faced
+        assert goat.head == packed_degrees(15.0), goat.head
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
 def animals_are_kept():
     """What an animal is beside its goals is there when the server starts again: a sheep's colour and that it is
     shorn, a cow's variant and the sound it has, the love it is in and whose hand it was, a calf that is kept
@@ -24333,6 +24394,7 @@ def a_goat_rams(srv: Server):
     nobody to ram - who has everything, another goat, an armor stand nobody sees - its head never goes down, and it
     waits for the least time there is between two rams. One that screams has another voice, and waits less."""
     a = brain_start(srv)
+    a.send("move_player_status_only", b"\x01")     # (Alice stands on the ground, and says so: a throw lifts who does)
     x, y, z = SPAWN
     S = mc.SOUND
     NEUTRAL = 6
@@ -24508,8 +24570,9 @@ def a_goat_jumps_far(srv: Server):
     """Where it could land and has no way to walk to, a goat jumps (LongJumpToRandomPos). From a pillar four blocks high,
     which is more than it climbs down, it looks at a block of the ground about it for two seconds and is off, heard;
     in the air it is in a pose of its own and nothing slows it but its weight (LongJumpMidJump); it comes down there,
-    is heard again, and waits for half a minute at the least. On level ground, all of which it could walk to, it stays
-    where it is and looks again in half that time. What a goat falls hurts it by ten points less (calculateFallDamage)."""
+    is heard again, and waits for half a minute at the least. Off honey it does not jump, and on level ground, all of
+    which it could walk to, it has nowhere to: it stays where it is and is asked again in half that time. What a goat
+    falls hurts it by ten points less (calculateFallDamage)."""
     a = brain_start(srv)
     S = mc.SOUND
     NEUTRAL = 6
@@ -24519,33 +24582,32 @@ def a_goat_jumps_far(srv: Server):
     run_command(a, "fill 14 -61 14 18 -61 18 glass")
     run_command(a, "fill 16 -60 16 16 -57 16 stone")
     up = _mob(a, "kGoat", f'summon goat 16.5 -56.0 16.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["up"]}}')
-    level = _mob(a, "kGoat", f'summon goat -7.5 -60.0 16.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["level"]}}')
+    run_command(a, "fill 16 -60 0 16 -58 0 stone")
+    run_command(a, "setblock 16 -57 0 honey_block")
+    stuck = _mob(a, "kGoat", f'summon goat 16.5 -56.0625 0.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["stuck"]}}')
     # Falls of thirteen blocks and a half and of twenty and a half: ten points and seventeen, behind the three that cost
     # nobody anything (SAFE_FALL_DISTANCE) - and ten less.
     run_command(a, f'summon goat 0.5 -46.5 -7.5 {{{NO_SPEED},{_cooldowns(6000, 1200)},Tags:["low"]}}')
     run_command(a, f'summon goat 6.5 -39.5 -7.5 {{{NO_SPEED},{_cooldowns(6000, 1200)},Tags:["high"]}}')
     step_game(a, 1)
-    # Two goats in three want to stroll first (_ramming), and these cannot. The one on the pillar finds no way down and
-    # gives it up in its third tick; the other is put where it was going.
+
     def middle(block: str) -> tuple:
         """The middle of the floor of a block, as a memory tells of one."""
         bx, by, bz = (int(v) for v in re.fullmatch(r"BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}", block).groups())
         return bx + 0.5, float(by), bz + 0.5
-    stands = level.pos
-    if (walk := _memories(a, level)["walk_target"]) != "-":
-        stands = middle(walk)
-        run_command(a, "tp @e[tag=level,limit=1] %s %s %s" % stands)
+    # Two goats in three want to stroll first (_ramming). These find no way down, and give it up in their third tick.
     began, looks_at, waits = None, None, None
     for tick in range(10):
         step_game(a, 1)
         if began is None and _does(a, up, "LongJumpToRandomPos"):
             began, looks_at = tick, _memories(a, up)["look_target"]
-        if waits is None and (left := _memories(a, level)["long_jump_cooling_down"]) != "-":
+        assert not _does(a, stuck, "LongJumpToRandomPos"), _brain(a, stuck)
+        if waits is None and (left := _memories(a, stuck)["long_jump_cooling_down"]) != "-":
             waits = int(left)
     assert began is not None, _brain(a, up)
     assert "long_jump" in _brain(a, up)["activities"] and _memories(a, up)["long_jump_mid_jump"] == "-", _brain(a, up)
-    # Nothing to jump to: half of what TIME_BETWEEN_LONG_JUMPS, 600 to 1200, gives it.
-    assert waits is not None and 300 <= waits <= 600, (waits, _brain(a, level))
+    # Refused: half of what TIME_BETWEEN_LONG_JUMPS, 600 to 1200, gives it, less the tick it was drawn in.
+    assert waits is not None and 299 <= waits <= 599, (waits, _brain(a, stuck))
 
     # Off, PREPARE_JUMP_DURATION, forty ticks, after it chose.
     del a.entity_sounds[:]
@@ -24581,7 +24643,28 @@ def a_goat_jumps_far(srv: Server):
     assert up.pos[1] == wy == -60.0 and up.on_ground and _flat_distance(up, wx, wz) < 0.9, (up.pos, looks_at)
     # From twelve blocks up at the most: it is nothing to it. Nor is the lower of the falls.
     assert [_entity_tag(a, f"@e[tag={tag},limit=1]", "Health") for tag in ("up", "low", "high")] == ["10.0f", "10.0f", "3.0f"]
-    assert level.pos == stands and not [s for s in a.entity_sounds if s[2] == level.id and s[0] == S["kEntityGoatLongJump"]], level.pos
+    assert stuck.pos == (16.5, -56.0625, 0.5), stuck.pos
+
+    # ---- Level ground: a floor of five blocks by five in the air, too high over the grass to jump there. Two goats in three want
+    # to stroll first, and one that is where it was off to wants to again in that very tick: up here one stroll in
+    # twenty-seven finds a place (LandRandomPos: ten tries, at one of fifteen heights), and none off the floor. While it wants
+    # to be elsewhere it looks for no jump: it is put there.
+    run_command(a, "fill -10 -45 14 -6 -45 18 stone")
+    level = _mob(a, "kGoat", f'summon goat -7.5 -44.0 16.5 {{{NO_SPEED},OnGround:1b,{_cooldowns(6000)},Tags:["level"]}}')
+    stands, waits = level.pos, None
+    for _ in range(40):
+        step_game(a, 1)
+        memories = _memories(a, level)
+        if memories["long_jump_cooling_down"] != "-":
+            waits = int(memories["long_jump_cooling_down"])
+            break
+        if memories["walk_target"] != "-":
+            stands = middle(memories["walk_target"])
+            run_command(a, "tp @e[tag=level,limit=1] %s %s %s" % stands)
+    # (Drawn behind the search, which was in the tick before.)
+    assert waits is not None and 300 <= waits <= 600, (waits, _brain(a, level))
+    assert level.pos == stands, (level.pos, stands)
+    assert {s[2] for s in a.entity_sounds if s[0] == S["kEntityGoatLongJump"]} == {up.id}, a.entity_sounds
 
 
 @test()
@@ -24591,8 +24674,8 @@ def a_hand_and_a_goat(srv: Server):
     when it was the last in the hand. Two that scream and are fed have a young one that screams (getBreedOffspring),
     with both horns, its first jump and its first ram as far off as any goat's (GoatAi.initMemories) and half the
     strength of a grown one, which one has that grows up (ageBoundaryReached). One that is summoned as it is has those
-    two waits as well (finalizeSpawn). A command turns its head no further from its body than fifteen degrees
-    (Goat.setYHeadRot)."""
+    two waits as well, and a grown one's strength (finalizeSpawn). A command turns its head no further from its body than
+    fifteen degrees (Goat.setYHeadRot)."""
     a = brain_start(srv)
     b = srv.client()
     join(b, "Bob")
@@ -24653,8 +24736,12 @@ def a_hand_and_a_goat(srv: Server):
     assert all(0.8 <= s[4] <= 1.2 for s in a.entity_sounds), a.entity_sounds
     assert [eid for name, eid, what in a.entity_log[mark:] if name == "entity_event" and what == 18] == [loud.id, mate.id]
 
-    # ---- one that is made by itself: its waits, a tick on (TIME_BETWEEN_RAMS, TIME_BETWEEN_LONG_JUMPS)
+    # ---- one that is made by itself: its waits, a tick on (TIME_BETWEEN_RAMS, TIME_BETWEEN_LONG_JUMPS); and its strength, which
+    # is there because it was asked for as it was made. (It is given no speed: it would stroll among the others.)
     fresh = _mob(a, "kGoat", f"summon goat {x} {y} {z - 6}")
+    named = "-".join((fresh.uuid[:8], fresh.uuid[8:12], fresh.uuid[12:16], fresh.uuid[16:20], fresh.uuid[20:]))
+    assert _entity_tag(a, named, strength) == "2.0d"
+    run_command(a, f"attribute {named} minecraft:movement_speed base set 0")
     step_game(a, 1)
     memory = _memories(a, fresh)
     assert 600 - 1 <= int(memory["ram_cooldown_ticks"]) < 6000 and 600 - 1 <= int(memory["long_jump_cooling_down"]) < 1200, memory

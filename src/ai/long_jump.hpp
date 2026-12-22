@@ -99,7 +99,7 @@ bool jump_vector(const double from[3], const double to[3], float max_velocity, i
     const double v0_r = v0 * cos_up, v0_y = v0 * sin_up;
     // "Mth.ceil(r / v0r) * 2": twice the ticks it is in the air. (A mob's gravity is an attribute, and a tag may say one
     // that is next to nothing: what would be in the air for longer than 256 ticks - a goat is for some twenty - does not
-    // jump here, where vanilla follows it for as long as that takes.)
+    // jump here. With none at all it does not ask: Entity.move has on the ground only what "delta.y < 0" brought there.)
     const double flight = std::ceil(r / v0_r);
     if (flight > 256.0) return false;
     const i32 samples = proto::java_int(flight) * 2;

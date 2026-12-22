@@ -458,6 +458,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (t.has_rotation) {
         ents_.yaw[row] = t.yaw, ents_.pitch[row] = t.pitch;
         set_head_yaw(row, t.yaw);  // (before its body is: a goat's head goes only so far from where that was)
+        tracker_.created_turned(row);
     }
     // A mob that thinks: its body is turned as it is (Entity.load: "setYBodyRot(getYRot())").
     if (ai::Mind* mind = mind_of(slot)) mind->body_yaw = ents_.yaw[row];

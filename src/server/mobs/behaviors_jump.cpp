@@ -90,7 +90,7 @@ void Behaviors::mid_jump_stop(T& t, const Row& row, void*) {
 bool Behaviors::long_jump_can_start(T& t, const Row& row, void*) {
     const BlockPos at{floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)};
     if (t.self.on_ground && !t.self.in_water && !t.self.in_lava &&
-        world::block_of(t.g.world_.block(at.x, at.y, at.z)) != gen::block::kHoneyBlock)
+        world::block_of(t.g.world_.block(at.x, at.y, at.z)) != world::block_of(gen::block::kHoneyBlock))
         return true;
     ai::set_number(*t.brain, *t.def, mobs::kMemoryLongJumpCooldownTicks, between_jumps(t, row) / 2);
     return false;
