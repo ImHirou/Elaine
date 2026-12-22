@@ -24,7 +24,7 @@
 // of a log beside it (neighborChanged) could change before the tree reads it. Nothing ported does.
 //
 // What is NOT here:
-//   * game events, and the sound of leaves (animateTick is the client's).
+//   * the sound of leaves (animateTick is the client's).
 #include "server/game.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/generator.hpp"

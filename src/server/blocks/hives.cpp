@@ -19,7 +19,7 @@
 //
 // Not here: bees that are angered (a bee with a mind has a target), a bee's own keys (hive_pos, HasNectar,
 // flower_pos... - kept in the hive, not on the entity until the bee mob is there), BEES_STAY_IN_HIVE, a dispenser's
-// shears and bottle, statistics, the advancement, the game events, the honey that drips (the client's).
+// shears and bottle, statistics, the advancement, the honey that drips (the client's).
 #include <algorithm>
 #include <bitset>
 #include <string>
@@ -328,7 +328,10 @@ bool Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, Bee
         if (made.parse({bytes.data, bytes.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
         refused.clear();
         // (LivingEntity's constructor turns it at random - by a number of degrees that is no more than 2π.)
-        if (summon(bee.type, x, y, z, made.root(), refused, random_float() * 6.2831855f) != kNone) return true;
+        if (const u32 out = summon(bee.type, x, y, z, made.root(), refused, random_float() * 6.2831855f); out != kNone) {
+            game_event(events::kBlockChange, pos, ents_.by_slot(out), world_.block(pos.x, pos.y, pos.z));
+            return true;
+        }
         if (!is_bee || age >= 0) break;
     }
     LOG_DEBUG("a bee did not leave its hive at %d, %d, %d: %s", pos.x, pos.y, pos.z, refused.c_str());
@@ -451,6 +454,7 @@ Game::Used Game::use_hive(u32 pi, BlockPos pos, BlockState state, const ItemStac
         for (ItemStack& stack : combs) pop_resource(pos, std::move(stack));
         play_sound(gen::sound::kBlockBeehiveShear, cb::Sound::kSourceBlocks, px, py, pz, 1.0f, 1.0f);
         hurt_and_break(pi, hand, 1);
+        game_event(events::kShear, pos, pi);
     } else if (held.item() == gen::item::kGlassBottle) {
         // "itemStack.shrink(1)" - whoever holds it - and the honey into the hand that is empty now, or the inventory,
         // or onto the ground. Its holder's client hears the bottle by itself.
@@ -463,6 +467,7 @@ Game::Used Game::use_hive(u32 pi, BlockPos pos, BlockState state, const ItemStac
         else if (!p.menu.inv.add(-1, honey, p.instabuild()) || !honey.empty())
             drop(pi, std::move(honey), false, true);  // Prediction.PREDICTED
         touch_inventory(pi);
+        game_event(events::kFluidPickup, pos, pi);
     } else {
         return Used::kPass;
     }

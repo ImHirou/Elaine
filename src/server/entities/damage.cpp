@@ -207,6 +207,7 @@ bool Game::hurt_item(u32 row, const DamageSource& source, float damage) {
     if (source.is(dmg::kTagIsExplosion) && stack.resists(world::item_flag::kExplosionProof)) return false;
     ents_.flags[row] |= flag::kSyncVelocity;  // markHurt
     wake(slot);
+    game_event_of(events::kEntityDamage, row, source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause));
     // "health = (int) ((float) health - damage); ... if (health <= 0) { ... discard(); }"
     const i32 left = java_int(static_cast<double>(static_cast<float>(item_health_[item_of_slot_[slot]]) - damage));
     if (left <= 0)
@@ -245,7 +246,7 @@ bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
                        ents_.z[row], 10, wide, high, wide, 0.05, 0, gen::block::kOakPlanks);
     };
     if (source.is(dmg::kTagBypassesInvulnerability)) {
-        remove_entity(slot);  // kill
+        kill_entity(row, by);
         return false;
     }
     if (invulnerable_to_base(row, source)) return false;
@@ -253,7 +254,7 @@ bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
     if (cold && (cold->bits & entity::cold::kMarker)) return false;
     if (source.is(dmg::kTagIsExplosion)) {
         broken_by_anything();
-        remove_entity(slot);
+        kill_entity(ents_.by_slot(slot), by);
         return false;
     }
     Mover& mv = movers_[slot];
@@ -261,9 +262,10 @@ bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
         const float left = health(row) - amount;
         if (left <= 0.5f) {
             broken_by_anything();
-            remove_entity(slot);
+            kill_entity(ents_.by_slot(slot), by);
         } else {
             set_health(row, left);
+            game_event_of(events::kEntityDamage, row, by);
         }
     };
     if (source.is(dmg::kTagIgnitesArmorStands)) {
@@ -284,7 +286,7 @@ bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
         play_sound(gen::sound::kEntityArmorStandBreak, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
                    1.0f);
         show_breaking();
-        remove_entity(slot);
+        kill_entity(row, by);
         return true;
     }
     // A second hit within five ticks breaks it, and it lies there as an item; a first one shakes it.
@@ -298,9 +300,10 @@ bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
         pop_resource(at, ItemStack(gen::item::kArmorStand, 1, patch));
         broken_by_anything();
         show_breaking();
-        remove_entity(slot);
+        kill_entity(ents_.by_slot(slot), by);
     } else {
         entity_event(row, kEventArmorStandHit);
+        game_event_of(events::kEntityDamage, row, by);
         mv.vitals.last_hit = static_cast<i64>(time_);
     }
     return true;
@@ -699,6 +702,7 @@ void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
     if (!player && UNLIKELY(ents_.absorption(row) != 0.0f)) set_absorption(row, ents_.absorption(row) - damage);
     // Player.actuallyHurt: "causeFoodExhaustion(source.getFoodExhaustion())" - what its type says.
     if (row < players_.size()) cause_exhaustion(row, source.kind().exhaustion);
+    game_event_of(events::kEntityDamage, row);
 }
 
 // Entity.kill: what lives dies of it (LivingEntity.kill: a hit of generic_kill that nothing
@@ -707,7 +711,15 @@ void Game::kill(u32 row) {
     if (living(row) && ents_.type[row] != entity_type::kArmorStand)
         hurt(row, entity::damage_of(dmg::kGenericKill), std::numeric_limits<float>::max());
     else
-        remove_entity(ents_.slot[row]);
+        kill_entity(row, kNone);
+}
+
+// Entity.kill, ArmorStand.kill(level, attributedTo): "remove(KILLED); gameEvent(ENTITY_DIE, attributedTo != null ? attributedTo :
+// this)" - told while it is still here: who listens asks of it no more than vanilla does of one that is gone.
+void Game::kill_entity(u32 row, u32 by) {
+    const u32 slot = ents_.slot[row];
+    game_event_of(events::kEntityDie, row, by != kNone ? by : row);
+    remove_entity(slot);
 }
 
 // ---------------------------------------------------------------------------- death
@@ -730,8 +742,9 @@ void Game::die(u32 row, const DamageSource& source) {
     if ((row = ents_.resolve(self)) == kNone) return;
     // "gameEvent(GameEvent.ENTITY_DIE)", before any of the rest: a sculk catalyst that hears it takes the
     // experience (LivingEntity.skipDropExperience; server/blocks/sculk.cpp).
-    const bool consumed = catalyst_hears_death(row);
+    game_event_of(gen::game_event::kEntityDie, row);
     if ((row = ents_.resolve(self)) == kNone) return;
+    const bool consumed = vitals_of(row).experience_taken;
     drop_death_loot(row, source);
     if ((row = ents_.resolve(self)) == kNone) return;
     if (!consumed) drop_experience(row);
@@ -998,15 +1011,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     }
     // Entity.move ends with its step (applyMovementEmissionAndPlaySound): behind the fall, before the blocks' effects.
     if (phys::Body& now = movers_[ents_.slot[row]].body; now.heard) play_step(row, now);
-    // Block.stepOn of a block that is told who walks on it: redstone ore lights up (server/blocks/clicked.cpp), a turtle's
-    // egg may break (server/blocks/eggs.cpp).
-    if (UNLIKELY(stepped)) {
-        const world::BlockState on = state_for_client(stepped_at);
-        if (world::block_info_of(on).kind == gen::block_kind::kTurtleEgg)
-            trample_egg(row, stepped_at, 100);
-        else
-            light_redstone_ore(on, stepped_at);
-    }
+    if (UNLIKELY(stepped)) stepped_on(row, stepped_at, carefully);
     if ((hurts & phys::kHurtHotFloor) && !strike(dmg::kHotFloor, 1.0f)) return false;
     if ((hurts & phys::kHurtCactus) && !strike(dmg::kCactus, 1.0f)) return false;
     if ((hurts & phys::kHurtBerries) && !strike(dmg::kSweetBerryBush, 1.0f)) return false;
@@ -1246,7 +1251,8 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     }
     // ServerPlayer.die begins with "gameEvent(GameEvent.ENTITY_DIE)": a sculk catalyst that hears it takes the
     // experience the player would have left (server/blocks/sculk.cpp).
-    const bool consumed = catalyst_hears_death(pi);
+    game_event_of(gen::game_event::kEntityDie, pi);
+    const bool consumed = vitals_of(pi).experience_taken;
     const Text message = death_message(pi);
     text_scratch_.clear();
     message.encode(text_scratch_);
@@ -1287,7 +1293,7 @@ void Game::player_gone(u32 pi) {
     apply_effects(pi);
     if (chest_open && p.open_counted) {
         for (const u32 chest : p.open_data)
-            if (chest != kNone && chests_[chest].alive) chest_closed(chest);
+            if (chest != kNone && chests_[chest].alive) chest_closed(chest, pi);
     }
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
@@ -1455,6 +1461,9 @@ void Game::tick_player_body(u32 pi) {
     }
     phys::Body& body = movers_[slot].body;
     if (UNLIKELY(p.own.glides)) p.own.wings = has_wings(pi);
+    // updateFallFlying: "checkFallFlyTicks % 10 == 0", of who can glide still. (That its wings wear by one every twentieth is not
+    // here.)
+    if (UNLIKELY(p.own.glides) && p.own.wings && (p.glide_ticks + 1) % 10 == 0) game_event_of(events::kElytraGlide, pi);
     {
         phys::World w = phys_world();
         if (LIKELY(!uses))
@@ -1466,6 +1475,7 @@ void Game::tick_player_body(u32 pi) {
     // (updateFallFlying, and stopFallFlying at something it holds on to: what that ended, its client goes on with until it is
     // told.)
     ents_.set_shared_flag(pi, entity::shared_flag::kFallFlying, p.own.glides);
+    p.glide_ticks = p.own.glides ? p.glide_ticks + 1 : 0;
     p.leg_count = 0;
     p.heard = 0;
     // LivingEntity.aiStep: "if (hasEffect(SLOW_FALLING) || hasEffect(LEVITATION)) resetFallDistance()".
@@ -1491,6 +1501,10 @@ void Game::tick_player_body(u32 pi) {
     // holds on to the body any more: what a block does about it may make entities.
     const bool told = body.told != 0;
     const Burnt burnt = took_fire(pi, body, m.pos, true);
+    if (UNLIKELY(body.happened)) {  // (a bounce, of its own travel: where that ended, and not where its client is)
+        body.happened = 0;
+        game_event(gen::game_event::kBounce, p.own.at[0], p.own.at[1], p.own.at[2], pi);
+    }
     // Nothing took anything of it, nothing counts down, it has all its breath: nearly always.
     if (LIKELY(!burnt.any() && !body.hurts && !body.stepped && movers_[slot].vitals.at_rest() &&
                ents_.air(pi) == ents_.max_air(pi) && !dead_or_dying(pi) && !body.freezes && !body.melted &&

@@ -17,7 +17,6 @@
 //     begins and when it ends - the entity events 58 and 59;
 //   * the world's border ("level.getWorldBorder().isWithinBounds(target.getBoundingBox())"): it is not built;
 //   * the game rule mob_griefing, which is on: with it, an armor stand is rammed too;
-//   * the game events (nothing listens).
 #include <algorithm>
 #include <cmath>
 

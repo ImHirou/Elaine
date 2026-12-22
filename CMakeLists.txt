@@ -215,6 +215,8 @@ set(MC_GAME_SOURCES
   src/server/blocks/statues.cpp
   src/server/blocks/fire.cpp
   src/server/blocks/sculk.cpp
+  src/server/blocks/sculk_sensors.cpp
+  src/server/blocks/sculk_shriekers.cpp
   src/server/blocks/dripleaf.cpp
   src/server/blocks/decorated_pots.cpp
   src/server/redstone/detectors.cpp
@@ -253,6 +255,8 @@ set(MC_GAME_SOURCES
   src/server/blocks/falling.cpp
   src/server/blocks/fluids.cpp
   src/server/game.cpp
+  src/server/game_events.cpp
+  src/server/vibrations.cpp
   src/server/travel.cpp
   src/server/portals.cpp
   src/server/commands/errands.cpp
@@ -514,6 +518,7 @@ if(MC_TESTS)
       tests/unit/brain_test.cpp
       tests/unit/goat_test.cpp
       tests/unit/light_test.cpp
+      tests/unit/listeners_test.cpp
       tests/unit/entity_test.cpp
       tests/unit/purses_test.cpp
       tests/unit/identity_test.cpp

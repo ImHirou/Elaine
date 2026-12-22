@@ -41,6 +41,7 @@ enum class Setting : u8 {
     kPlayerMovementCheck,
     kElytraMovementCheck,
     kMaxCommandSequenceLength,
+    kSpawnWardens,
     kTickRate,  // `/tick rate`: a float's bits
     // ---- more than a number
     kWorldSpawn,  // SetHeader, then a WorldSpawn (server/save/world_info.hpp): `/setworldspawn`, a new world's first

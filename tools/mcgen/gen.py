@@ -37,6 +37,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   spawning.hpp        what natural spawning reads: the categories, an entity type's rule and what its classes say
                       of a place, what a biome spawns, and a block state's part (state_spawn.bin) (gen_spawning.py)
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
+  game_events.hpp     the game events: how far each is told, its frequency, what muffles it (gen_events.py)
   state_physics.bin   its per-state byte
 
 Inputs beyond the jar itself: `mcgen.py reports` (ids, tags, item components), `mcgen.py blockdata`
@@ -64,6 +65,7 @@ import gen_attributes
 import gen_combat
 import gen_damage
 import gen_effects
+import gen_events
 import gen_experience
 import gen_mobs
 import gen_food
@@ -3795,6 +3797,12 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     stats.update(tables.pop("_stats"))
     tables["steps.hpp"] = gen_steps.emit(hdr, version, game, {n: e["protocol_id"] for n, e in static_regs["minecraft:sound_event"]["entries"].items()},
                                          flatten_tags(data.tags("block"), block_ids, "minecraft:block"), cfloat32, data)
+    event_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:game_event"]["entries"].items()}
+    tables["game_events.hpp"] = gen_events.emit(hdr, version, static_regs,
+                                                flatten_tags(data.tags("game_event"), event_ids, "minecraft:game_event"),
+                                                flatten_tags(data.tags("block"), block_ids, "minecraft:block"),
+                                                flatten_tags(data.tags("item"), item_ids, "minecraft:item"),
+                                                lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"])
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))

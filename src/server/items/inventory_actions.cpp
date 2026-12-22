@@ -346,6 +346,7 @@ void Game::apply_effects(u32 pi) {
         switch (fx.kind) {
             case Effect::kDrop: drop(pi, std::move(fx.stack), fx.thrown, fx.predicted); break;
             case Effect::kEquipSound: play_sound(fx.value, ents_.x[pi], ents_.y[pi], ents_.z[pi]); break;
+            case Effect::kEquipped: game_event_of(fx.value ? events::kEquip : events::kUnequip, pi); break;
             case Effect::kInventorySlot:
                 if (!tells_menu(pi)) break;  // (it differs from what its client is known to hold: sync_menus says so)
                 players_[pi].menu.tell(fx.stack);
@@ -385,8 +386,8 @@ void Game::drop(u32 pi, ItemStack stack, bool thrown, bool predicted) {
     const double y = ents_.y[pi] + static_cast<double>(eye_height(ents_.pose[pi])) - kDropBelowEyes;
     double v[3];
     throw_velocity(pi, v);
-    spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], 40);
-    (void)thrown;  // ItemEntity.thrower: whom nothing that is here asks for (entity_tags.cpp, `Thrower`)
+    const u32 slot = spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], 40);
+    if (thrown && slot != kNone) set_item_thrower(slot, players_[pi].uuid);  // createItemStackToDrop: "setThrower(this)"
 }
 
 // Player.dropEquipment, of one that died: what has the curse of vanishing is gone (destroyVanishingCursedItems, before

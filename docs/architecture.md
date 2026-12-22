@@ -2310,7 +2310,7 @@ tick queue under load and the random pass belong with the first claim that any o
   middle of their cell; and what is not ported is not placed:
   the path, the light block, carved pumpkins, what grows on faces.
 - **Of what opens**: no mob opens a door (`DoorBlock.setOpen` with an entity, `isPathfindable`);
-  no game event is made (`BLOCK_OPEN`, `BLOCK_CLOSE`: nothing listens); the signal is a block
+  the signal is a block
   of redstone's and nothing else's; and in a packet that names several blocks of one section -
   both halves of a door - the order is this server's, where vanilla's is a hash set's.
 - **The weather.** Nothing rains or snows on a block (`tickPrecipitation`), no lightning, and

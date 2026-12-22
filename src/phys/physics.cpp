@@ -364,7 +364,7 @@ void restitute(World& w, const Kind& k, Motion& m, Body& b, bool x_hit, bool z_h
         }
         after[1] = (gravity_back - cur[1]) * drag * restitution;
     }
-    if (bounced) b.sync_position = true;  // (Block.bounceOn, GameEvent.BOUNCE: nothing listens)
+    if (bounced) b.sync_position = true, b.happened |= kBounced;  // (Block.bounceOn: Game::fall_on)
     m.vel[0] = after[0], m.vel[1] = after[1], m.vel[2] = after[2];
 }
 
@@ -855,7 +855,8 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
         const BlockState s = block_at(w, on_pos(w, m, b, 0.2f));
         const u16 flags = material(s).flags;
         if (UNLIKELY(flags & gp::kHotFloor) && k.living && !k.carefully) b.hurts |= kHurtHotFloor;  // MagmaBlock.stepOn
-        if (UNLIKELY(flags & gp::kStepTold) && !k.carefully) {                                      // RedStoneOreBlock.stepOn
+        if (UNLIKELY(flags &
+                     gp::kStepTold)) {  // RedStoneOreBlock, SculkSensorBlock.stepOn: whether it minds who sneaks is its own
             const BlockXyz under = on_pos(w, m, b, 0.2f);
             b.stepped = true, b.stepped_at[0] = under.x, b.stepped_at[1] = under.y, b.stepped_at[2] = under.z;
         }
@@ -962,11 +963,12 @@ ALWAYS_INLINE bool climbable(BlockState s) {
 
 // Entity.applyMovementEmissionAndPlaySound from "if (moveDist > nextStep && !supportingState.isAir())" on: it has come
 // as far as its next step. Is there anything to hear of it? In the air there is not, and the step stays due until it
-// comes down. (Entity.processFlappingMovement, of what is in the air: nothing that moves here is heard to flap.)
+// comes down. (Entity.processFlappingMovement, of what is in the air: fly(), below.)
 //
 // Two blocks are asked, the one it stands on and the one a fifth of a block below its feet, and only the second is
 // heard: a mob on a carpet is heard on what the carpet lies on, and one on a trapdoor with nothing under it takes its
-// step unheard. (What lies on that block is a player's to ask, as it is played: Game::play_player_step.)
+// step unheard. The other is what a game event tells of (Body::step_from). (What lies on that block is a player's to ask, as it
+// is played: Game::play_player_step.)
 // A player's pose and its swimming are asked too (`up`: how far up or down the move went, "clippedMovement.y"). Not asked,
 // for nothing that is moved here does any of it yet: the same of a mob - "isCrouching()" of a cat, an ocelot and a fox that
 // stalk, none of which has a mind here, "isSwimming()" of a drowned that wants to, a cat or an ocelot that sprints under
@@ -987,13 +989,16 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
         const double speed = std::sqrt(x * x * 0.20000000298023224 + y * y + z * z * 0.20000000298023224);
         b.swim_volume = std::min(1.0f, static_cast<float>(speed) * 0.35f);
     };
+    b.step_from = walks_on(standing) ? standing : Body::kNoStep;  // "emission.emitsEvents()", of the block a hair below it alone
     if (walks_on(on)) {
         b.heard = kHeardStep;
         b.step_on = on;
         b.step_at[0] = at.x, b.step_at[1] = at.y, b.step_at[2] = at.z;
         // Player.playStepSound: "if (isInWater()) { waterSwimSound(); playMuffledStepSound(onState); }"
         if (UNLIKELY(k.player) && b.in_water) b.heard = kHeardWade, stroke();
-    } else if (!walks_on(standing)) {
+    } else if (b.step_from != Body::kNoStep) {
+        b.heard = kHeardNothing;
+    } else {
         if (!b.in_water) return;
         b.heard = kHeardSwim;
         stroke();
@@ -1018,12 +1023,24 @@ ALWAYS_INLINE void check_fall_damage(World& w, const Kind& k, Motion& m, Body& b
         b.landed_at[0] = under.x, b.landed_at[1] = under.y, b.landed_at[2] = under.z;
         b.landed_distance = b.fall_distance;
     }
+    if (UNLIKELY(b.fall_distance > 0) && LIKELY(k.lands)) {
+        b.happened |= kHitGround;
+        b.fell_on = b.has_support ? w.blocks.block(b.support[0], b.support[1], b.support[2]) : block_at(w, on_pos(w, m, b, 0.2f));
+    }
     b.fall_distance = 0;
 }
 
 // Entity.applyMovementEmissionAndPlaySound, down to where a step is due: the way it went (`mv`, `len2` its square) counts -
 // without its height, but on what is climbed. (The block is looked up for that alone: with no height the two are one.)
 // Of who sneaks on the ground, nothing: Player.getMovementEmission, "!flying && (!onGround() || !isDiscrete()) ? ALL : NONE".
+//
+// ...and Entity.processFlappingMovement of who flaps its wings by the way it flies (Chicken.isFlapping, onFlap), in the air.
+NOINLINE void fly(const World& w, const Motion& m, Body& b, double len2) {
+    b.fly_dist = b.fly_dist + static_cast<float>(std::sqrt(len2) * 0.6000000238418579);
+    if (!(b.fly_dist > b.next_flap) || !world::is_air(block_at(w, on_pos(w, m, b, 1.0e-5f)))) return;
+    b.next_flap = b.fly_dist + b.flap_speed / 2.0f;
+    b.happened |= kFlapped;
+}
 ALWAYS_INLINE void count_way(const World& w, const Kind& k, const Motion& m, Body& b, const double mv[3], double len2) {
     if (!k.steps || (UNLIKELY(k.carefully) && b.on_ground)) return;
     if (len2 > 0) {
@@ -1032,6 +1049,7 @@ ALWAYS_INLINE void count_way(const World& w, const Kind& k, const Motion& m, Bod
         b.move_dist = b.move_dist + static_cast<float>(way * 0.6000000238418579);
     }
     if (UNLIKELY(b.move_dist > b.next_step)) step_due(w, k, m, b, mv[1]);
+    if (UNLIKELY(k.flaps)) fly(w, m, b, len2);
 }
 
 // Player.canFallAtLeast: with its feet that far on there is nothing under them, so deep.
@@ -1739,8 +1757,11 @@ namespace {
 
 // Chicken.aiStep, behind LivingEntity's: "if (!onGround() && movement.y < 0.0) setDeltaMovement(movement.multiply(1.0,
 // 0.6, 1.0))" - what is left of the tick's fall is cut, every tick it is in the air.
-ALWAYS_INLINE void flutter(const Kind& k, Motion& m, const Body& b) {
-    if (LIKELY(k.fall_kept == 1.0) || b.on_ground || !(m.vel[1] < 0.0)) return;
+ALWAYS_INLINE void flutter(const Kind& k, Motion& m, Body& b) {
+    if (LIKELY(k.fall_kept == 1.0)) return;
+    // "flapSpeed += (onGround() ? -1.0f : 4.0f) * 0.3f; flapSpeed = Mth.clamp(flapSpeed, 0.0f, 1.0f)"
+    b.flap_speed = std::clamp(b.flap_speed + (b.on_ground ? -1.0f : 4.0f) * 0.3f, 0.0f, 1.0f);
+    if (b.on_ground || !(m.vel[1] < 0.0)) return;
     m.vel[0] = m.vel[0] * 1.0, m.vel[1] = m.vel[1] * k.fall_kept, m.vel[2] = m.vel[2] * 1.0;
 }
 
@@ -1977,9 +1998,10 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
         for (u32 a = 0; a < 3; ++a) b.support[a] = t.support[a];
     }
     if (UNLIKELY(t.heard)) {
-        b.heard = t.heard, b.step_on = t.step_on, b.swim_volume = t.swim_volume;
+        b.heard = t.heard, b.step_on = t.step_on, b.swim_volume = t.swim_volume, b.step_from = t.step_from;
         for (u32 a = 0; a < 3; ++a) b.step_at[a] = t.step_at[a], own.heard_at[a] = moved.pos[a];
     }
+    b.happened |= t.happened & kBounced;  // (at own.at)
 }
 
 }  // namespace
@@ -2105,7 +2127,9 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.eye_height = info.eye_height;
     k.pricked_by_bushes = type != proto::gen::entity_type::kFox && type != proto::gen::entity_type::kBee;
     for (const u16 walker : gp::kSnowWalkers) k.snow_walker |= walker == type;
-    k.steps = proto::gen::steps::kRows[type].heard;
+    k.steps = proto::gen::steps::kRows[type].told;
+    k.lands = proto::gen::steps::kRows[type].lands;
+    k.flaps = type == proto::gen::entity_type::kChicken;
     k.step_length = proto::gen::steps::kRows[type].next;
     return k;
 }
@@ -2138,7 +2162,8 @@ bool same_state(const Motion& a, const Body& x, const Motion& b, const Body& y) 
         x.splash_volume != y.splash_volume || !same_bits(x.water_height, y.water_height) ||
         !same_bits(x.lava_height, y.lava_height) || x.fire_ticks != y.fire_ticks || x.fire_immune != y.fire_immune ||
         x.shows_fire != y.shows_fire || x.burned != y.burned || x.extinguished != y.extinguished ||
-        x.lava_hurts != y.lava_hurts || x.fire_hurts != y.fire_hurts || x.soul_fire != y.soul_fire)
+        x.lava_hurts != y.lava_hurts || x.fire_hurts != y.fire_hurts || x.soul_fire != y.soul_fire || x.happened != y.happened ||
+        x.flap_speed != y.flap_speed)
         return false;
     // (Its eyes in water are a state it may rest in - whether it holds its breath there is its keeper's to say.)
     if (((x.hurts ^ y.hurts) & ~kEyesInWater) != 0 || x.landed != y.landed || x.eyes_in_water != y.eyes_in_water ||
@@ -2164,6 +2189,7 @@ bool item_rests(World& w, const Motion& m, const Body& b, u32 tick_count, i32 id
     for (u32 t = 1; t <= 4; ++t) {
         ticked.needs_sync = kept.needs_sync = false;
         if (item_tick(w, real, ticked, tick_count + t, id, drew, &random) == Fate::kGone || random) return false;
+        if (UNLIKELY(ticked.stepped)) return false;  // (what it lies on is told of it in every tick: Block.stepOn)
         kept.needs_sync = item_rest_tick(guess.vel[0], guess.vel[1], guess.vel[2],
                                          static_cast<u32>(static_cast<i32>(tick_count + t) + id) & 3, rest);
         if (!same_state(real, ticked, guess, kept)) return false;

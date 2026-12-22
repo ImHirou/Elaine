@@ -51,17 +51,19 @@ BlockState Game::candle_for_placement(const BlockInfo& block, BlockPos at) const
 }
 
 // AbstractCandleBlock.extinguish: dark, and heard by everybody. ("setBlock(pos, state.setValue(LIT, false), 11)")
-void Game::extinguish_candle(BlockState state, BlockPos pos) {
+void Game::extinguish_candle(BlockState state, BlockPos pos, u32 by) {
     set_block(pos, with_lit(state, world::block_info_of(state), false));
     play_sound(gen::sound::kBlockCandleExtinguish, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+    game_event(events::kBlockChange, pos, by);
 }
 
 // AbstractCandleBlock.onProjectileHit, of what burns: one that can be lit (canBeLit: not lit - and a candle not
 // wet) is ("setBlock(pos, state.setValue(LIT, true), 11)").
-void Game::light_candle(BlockState state, BlockPos pos) {
+bool Game::light_candle(BlockState state, BlockPos pos) {
     const BlockInfo& info = world::block_info_of(state);
-    if (candle_lit(state, info) || (info.kind == block_kind::kCandle && world::fluid_of(state))) return;
+    if (candle_lit(state, info) || (info.kind == block_kind::kCandle && world::fluid_of(state))) return false;
     set_block(pos, with_lit(state, info, true));
+    return true;
 }
 
 // CandleBlock.placeLiquid: water comes into it - it is wet, and out.
@@ -86,14 +88,14 @@ Game::Used Game::use_candle(u32 pi, BlockPos pos, BlockState state, const ItemSt
     if (info.kind == block_kind::kCandle) {
         // An empty hand puts it out - of who may build ("player.getAbilities().mayBuild").
         if (!held.empty() || !p.may_build() || !candle_lit(state, info)) return Used::kPass;
-        extinguish_candle(state, pos);
+        extinguish_candle(state, pos, pi);
         return Used::kSuccess;
     }
     // The cake's: what lights it is the item's to do; an empty hand on the candle - the upper half - puts it out;
     // anything else eats the cake under it, and the candle falls off.
     if (held.item() == gen::item::kFlintAndSteel || held.item() == gen::item::kFireCharge) return Used::kPass;
     if (using_ && static_cast<double>(using_->cursor_y) > 0.5 && held.empty() && candle_lit(state, info)) {
-        extinguish_candle(state, pos);
+        extinguish_candle(state, pos, pi);
         return Used::kSuccess;
     }
     if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
@@ -111,6 +113,7 @@ bool Game::candle_on_cake(u32 pi, BlockPos pos, const ItemStack& held, u32 hand)
     consume(pi, hand);
     play_sound(gen::sound::kBlockCakeAddCandle, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
     set_block(pos, static_cast<BlockState>(candle.alt[0]));
+    game_event(events::kBlockChange, pos, pi);
     return true;
 }
 
@@ -138,12 +141,15 @@ Game::Used Game::use_lighter(u32 pi, const sb::UseItemOn& u, const ItemStack& he
         // client made the sound.
         play_sound(gen::sound::kItemFlintandsteelUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f, random_float() * 0.4f + 0.8f, pi);
         set_block(at, lit);
+        // (Of a fire: "gameEvent(player, BLOCK_PLACE, pos)" - at the block that was clicked, not where the fire is.)
+        game_event(lights ? events::kBlockChange : events::kBlockPlace, u.pos, pi);
         hurt_and_break(pi, u.hand, 1);
     } else {
         // FireChargeItem.playSound: to everybody; "itemStack.shrink(1)" - a creative player's too.
         play_sound(gen::sound::kItemFirechargeUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f,
                    (random_float() - random_float()) * 0.2f + 1.0f);
         set_block(at, lit);
+        game_event(lights ? events::kBlockChange : events::kBlockPlace, at, pi);
         ItemStack& in_hand = u.hand == 0 ? players_[pi].menu.inv.selected_item() : players_[pi].menu.inv.items[inv::kOffhand];
         in_hand.shrink(1);
         touch_inventory(pi);

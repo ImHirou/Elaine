@@ -22,7 +22,6 @@
 //
 // What is NOT here:
 //   * lightning (LightningBolt.spawnFire), fireballs, a campfire: none of them is here to light one;
-//   * the game events of a fire that is lit (BLOCK_PLACE): nothing listens.
 #include <cmath>
 
 #include "server/dimensions.hpp"

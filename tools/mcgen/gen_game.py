@@ -97,6 +97,10 @@ _LEAVES = {"getBlockSupportShape", "getFluidState", "getLightDampening", "isRand
 _STATUE = {"affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getCloneItemStack", "getFluidState", "getMenuProvider",
            "getShape", "hasAnalogOutputSignal", "isPathfindable", "mirror", "rotate", "shouldChangedStateKeepBlockEntity",
            "triggerEvent", "updateShape", "useItemOn", "createBlockStateDefinition", "getStateForPlacement"}
+_SENSOR = {
+    "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getDirectSignal", "getFluidState", "getMenuProvider", "getShape",
+    "hasAnalogOutputSignal", "isPathfindable", "isSignalSource", "onPlace", "ownSignal", "spawnAfterBreak", "tick", "triggerEvent",
+    "updateShape", "useShapeForLightOcclusion", "animateTick", "createBlockStateDefinition", "getStateForPlacement", "stepOn"}
 PORTED_BLOCKS = {
     "ChestBlock": ("kChest", "kPlaceChest", _CHEST),
     # A copper chest joins any other copper chest, and the pair is then of one block: the less
@@ -896,6 +900,21 @@ PORTED_BLOCKS = {
     "EndGatewayBlock": ("kEndGateway", None, {
         "canBeReplaced(BlockState,Fluid)", "entityInside", "getCloneItemStack", "getMenuProvider", "getRenderShape",
         "triggerEvent", "animateTick"}),
+    # ---- what hears (server/blocks/sculk_sensors.cpp, server/blocks/sculk_shriekers.cpp; docs/conventions/game-events.md): the
+    # block entity of each is a listener (VibrationSystem: server/vibrations.cpp).
+    # SculkSensorBlock: active for thirty ticks with the signal of how near what it heard was (SIGNALS), then deaf for ten
+    # (tick); a comparator reads what kind of thing it was. What steps on one is heard whatever it is (stepOn:
+    # gen_physics.PORTED_ENTITY_HOOKS). getMenuProvider and triggerEvent are BaseEntityBlock's (it has neither);
+    # spawnAfterBreak: experience (gen_mining.MINING_HOOKS).
+    "SculkSensorBlock": ("kSculkSensor", "kPlaceWet", _SENSOR),
+    # CalibratedSculkSensorBlock: hears twice as far, and only what the signal at its back says; turned the way its placer
+    # looks, and it gives nothing out of its front (getSignal: SIGNALS).
+    "CalibratedSculkSensorBlock": ("kSculkSensor", "kPlaceRedstone", _SENSOR | {"getSignal", "mirror", "rotate"}),
+    # SculkShriekerBlock: it shrieks for ninety ticks at a player who steps on it or whom a sensor heard, and answers when
+    # that is over (tick) - or when it is broken meanwhile.
+    "SculkShriekerBlock": ("kSculkShrieker", "kPlaceWet", {
+        "getCollisionShape", "getFluidState", "getMenuProvider", "getOcclusionShape", "spawnAfterBreak", "tick", "triggerEvent",
+        "updateShape", "useShapeForLightOcclusion", "createBlockStateDefinition", "getStateForPlacement", "stepOn"}),
 }
 # AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
 # BedRule - the bed asks where it stands (its dimension's value: dimension::Type::bed_rules) - and
@@ -989,7 +1008,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable", "kChiseledBookshelf",
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
                "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive", "kCommandBlock",
-               "kSpawner", "kNetherPortal", "kEndPortal", "kEndGateway"]
+               "kSpawner", "kNetherPortal", "kEndPortal", "kEndGateway", "kSculkSensor", "kSculkShrieker"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -1013,7 +1032,8 @@ WEATHERING_CLASSES = {"WeatheringCopperFullBlock", "WeatheringCopperSlabBlock", 
 # their wet ones do - Game::update_shape asks for that tick for every wet block, whatever its class.
 NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "BarrierBlock", "HeavyCoreBlock", "MangroveRootsBlock",
                  "TrapDoorBlock", "ConduitBlock", "LightBlock", "CandleBlock", "LightningRodBlock", "BaseRailBlock", "ShelfBlock",
-                 "CopperGolemStatueBlock", "DriedGhastBlock", "DecoratedPotBlock", "EnderChestBlock"}
+                 "CopperGolemStatueBlock", "DriedGhastBlock", "DecoratedPotBlock", "EnderChestBlock", "SculkSensorBlock",
+                 "CalibratedSculkSensorBlock", "SculkShriekerBlock"}
 # Classes whose getSoundType says which sounds by the state, and whose placing is heard as the block's own all the
 # same: a decorated pot is cracked only as it breaks, which its client hears of the state it is shown.
 SOUND_BY_STATE = {"DecoratedPotBlock"}
@@ -1072,6 +1092,14 @@ STATE_LAYOUTS = {
     "minecraft:fire": [("age", [str(i) for i in range(16)]), ("east", ["true", "false"]), ("north", ["true", "false"]),
                        ("south", ["true", "false"]), ("up", ["true", "false"]), ("west", ["true", "false"])],
     "minecraft:sculk_catalyst": [("bloom", ["true", "false"])],
+    # (Whose two are laid out alike, but for the way the second is turned: gen_game.STATE_LAYOUTS has both.)
+    "minecraft:sculk_sensor": [("power", [str(i) for i in range(16)]), ("sculk_sensor_phase", ["inactive", "active", "cooldown"]),
+                               ("waterlogged", ["true", "false"])],
+    "minecraft:calibrated_sculk_sensor": [("facing", ["north", "south", "west", "east"]), ("power", [str(i) for i in range(16)]),
+                                          ("sculk_sensor_phase", ["inactive", "active", "cooldown"]),
+                                          ("waterlogged", ["true", "false"])],
+    "minecraft:sculk_shrieker": [("can_summon", ["true", "false"]), ("shrieking", ["true", "false"]),
+                                 ("waterlogged", ["true", "false"])],
     "minecraft:frosted_ice": [("age", ["0", "1", "2", "3"])],
     "minecraft:snow": [("layers", ["1", "2", "3", "4", "5", "6", "7", "8"])],
     # (LivingEntity.trapdoorUsableAsLadder: an open trapdoor over a ladder that hangs as it does)
@@ -1277,6 +1305,11 @@ SIGNALS = {
     ("TestBlock", None, None): None,
     # LecternBlock: every way while a page turns, and strongly into the block under it.
     ("LecternBlock", None, "LecternBlock"): lambda p: (_fifteen(p), lambda d: True, lambda d: d == "up"),
+    # SculkSensorBlock: its power every way, and strongly into what it stands on.
+    ("SculkSensorBlock", None, "SculkSensorBlock"): lambda p: (int(p["power"]), lambda d: True, lambda d: d == "up"),
+    # CalibratedSculkSensorBlock.getSignal: "direction != state.getValue(FACING) ? super.ownSignal(...) : 0"
+    ("SculkSensorBlock", "CalibratedSculkSensorBlock", "SculkSensorBlock"):
+        lambda p: (int(p["power"]), lambda d: d != p["facing"], lambda d: d == "up"),
 }
 # ...and the classes whose answer is the code's though their hooks are a listed tuple's (ComparatorBlock.getOutputSignal).
 SIGNALS_DYNAMIC = {"ComparatorBlock"}
@@ -1351,6 +1384,10 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "block.dried_ghast.place", "block.dried_ghast.place_in_water", "entity.ghastling.spawn",
           # (the sculk catalyst and what spreads from it; what grows there sounds as its block is placed)
           "block.sculk_catalyst.bloom", "block.sculk.spread", "block.sculk_sensor.place", "block.sculk_shrieker.place",
+          # (a sensor that has heard something, and has it behind it; the amethyst beside it; what answers a shriek)
+          "block.sculk_sensor.clicking", "block.sculk_sensor.clicking_stop", "block.amethyst_block.resonate",
+          "entity.warden.nearby_close", "entity.warden.nearby_closer",
+          "entity.warden.nearby_closest", "entity.warden.listening_angry", "entity.warden.agitated",
           # (the chiseled bookshelf, the ender chest's lid)
           "block.chiseled_bookshelf.insert", "block.chiseled_bookshelf.insert.enchanted", "block.chiseled_bookshelf.pickup",
           "block.chiseled_bookshelf.pickup.enchanted", "block.ender_chest.open", "block.ender_chest.close",
@@ -1413,7 +1450,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (a player that goes into water, to the others; its steps and strokes are gen_steps')
           "entity.player.splash", "entity.player.splash.high_speed"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
-             "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
+             "gust_emitter_large", "sculk_soul", "vibration", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
              "item", "block"]
 
 
@@ -2405,7 +2442,7 @@ def emit_static_ids(header: str, static_regs: dict) -> str:
                  "namespace proto::gen {\n"]
     for ns, reg, names in (("menu", "menu", None), ("block_entity_type", "block_entity_type", None),
                            ("sound", "sound_event", SOUNDS), ("particle", "particle_type", PARTICLES),
-                           ("debug_subscription", "debug_subscription", None),
+                           ("debug_subscription", "debug_subscription", None), ("game_event", "game_event", None),
                            ("villager_type", "villager_type", None), ("villager_profession", "villager_profession", None)):
         table = ids(reg)
         o.append(f"\nnamespace {ns} {{  // minecraft:{reg}\n")
@@ -2415,8 +2452,9 @@ def emit_static_ids(header: str, static_regs: dict) -> str:
             o.append(f"inline constexpr unsigned {ident(name)} = {table[name]};\n")
         if names is None:
             o.append(f"inline constexpr unsigned kCount = {len(table)};\n")
-        # By id: what a saved block entity names its type by ("id": "minecraft:chest"), what a villager says of itself (VillagerData).
-        if ns in ("block_entity_type", "villager_type", "villager_profession"):
+        # By id: what a saved block entity names its type by ("id": "minecraft:chest"), what a villager says of itself (VillagerData),
+        # what a sculk sensor has heard (VibrationInfo).
+        if ns in ("block_entity_type", "villager_type", "villager_profession", "game_event"):
             if sorted(table.values()) != list(range(len(table))):
                 die(f"minecraft:{reg}: protocol ids are not 0..n-1")
             o.append("inline constexpr std::string_view kNames[kCount] = {\n")

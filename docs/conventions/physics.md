@@ -157,7 +157,9 @@ included, and stops at one it has no word for - and at one that overrides what i
 
 Left out, and why:
 
-- the game events of the same place (`STEP`, `SWIM`, `FLAP`): nothing here listens to vibrations;
+- of the game events of the same place (`STEP`, `SWIM`, `SPLASH`, `HIT_GROUND`, `BOUNCE`, `FLAP`: `Body::step_from`, `Body::happened`,
+  posted by `Game::tell_step` and `tell_move` whether or not anybody hears the sound - `game-events.md`) the `FLAP` of what flaps by
+  the count of its ticks: nothing here that does so flies;
 - who rides, which takes no step (`isPassenger()`, asked by `Entity.move`), a horse's gallop and what else a rider changes:
   nobody rides;
 - what does not live: most of it is `NONE`, a boat and a minecart `EVENTS` (no sound). A firework that goes along the ground is

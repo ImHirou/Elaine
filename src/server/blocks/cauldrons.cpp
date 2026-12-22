@@ -18,7 +18,7 @@
 //
 // What is NOT here:
 //   * the rest of tickPrecipitation: water that freezes and snow that lies down where it is cold;
-//   * statistics (USE_CAULDRON, FILL_CAULDRON, CLEAN_ARMOR, CLEAN_BANNER, CLEAN_SHULKER_BOX), game events.
+//   * statistics (USE_CAULDRON, FILL_CAULDRON, CLEAN_ARMOR, CLEAN_BANNER, CLEAN_SHULKER_BOX).
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "worldgen/material.hpp"
@@ -104,7 +104,9 @@ bool is_banner(u32 item) {
 
 // LayeredCauldronBlock.lowerFillLevel: a level less - the empty cauldron after the first.
 void Game::lower_cauldron(BlockState state, BlockPos pos) {
-    set_block(pos, level_of(state) == 1 ? kEmptyCauldron : static_cast<BlockState>(state - 1));
+    const BlockState now = level_of(state) == 1 ? kEmptyCauldron : static_cast<BlockState>(state - 1);
+    set_block(pos, now);
+    game_event(events::kBlockChange, pos, kNone, now);
 }
 
 // What burns in a block that minds: powder snow is gone (PowderSnowBlock.entityInside: "level.destroyBlock(pos,
@@ -138,6 +140,7 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
         filled_result(pi, hand, ItemStack(gen::item::kBucket, 1));
         set_block(pos, full);
         sound(heard);
+        game_event(events::kFluidPlace, pos);
         return Used::kSuccess;
     };
     // fillBucket: all of it into the bucket, if the cauldron is full.
@@ -146,6 +149,7 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
         filled_result(pi, hand, ItemStack(bucket, 1));
         set_block(pos, kEmptyCauldron);
         sound(heard);
+        game_event(events::kFluidPickup, pos);
         return Used::kSuccess;
     };
     // isUnderWater: lava and snow go into no cauldron with water over it ("CONSUME").
@@ -161,6 +165,7 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
             filled_result(pi, hand, ItemStack(gen::item::kGlassBottle, 1));
             set_block(pos, water_cauldron(1));
             sound(gen::sound::kItemBottleEmpty);
+            game_event(events::kFluidPlace, pos);
             return Used::kSuccess;
         case kLava:
             return item == gen::item::kBucket ? take(true, gen::item::kLavaBucket, gen::sound::kItemBucketFillLava) : Used::kPass;
@@ -185,6 +190,7 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
         filled_result(pi, hand, water_bottle());
         lower_cauldron(state, pos);
         sound(gen::sound::kItemBottleFill);
+        game_event(events::kFluidPickup, pos);
         return Used::kSuccess;
     }
     if (item == gen::item::kPotion) {
@@ -192,6 +198,7 @@ Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const Item
         filled_result(pi, hand, ItemStack(gen::item::kGlassBottle, 1));
         set_block(pos, static_cast<BlockState>(state + 1));  // "state.cycle(LEVEL)"
         sound(gen::sound::kItemBottleEmpty);
+        game_event(events::kFluidPlace, pos);
         return Used::kSuccess;
     }
     if (is_banner(item)) {  // bannerInteraction: one of them, without its last pattern
@@ -233,10 +240,13 @@ void Game::tick_cauldron(BlockState state, BlockPos pos) {
     const u32 dripped = stalactite_fluid(tip, nullptr);  // getCauldronFillFluidType
     const u32 what = content(state);
     if (dripped == fluid::kWater && (what == kEmpty || (what == kWater && level_of(state) < 3))) {
-        set_block(pos, what == kEmpty ? water_cauldron(1) : static_cast<BlockState>(state + 1));
+        const BlockState now = what == kEmpty ? water_cauldron(1) : static_cast<BlockState>(state + 1);
+        set_block(pos, now);
+        game_event(events::kBlockChange, pos, kNone, now);
         level_event(kLevelEventDripWater, pos, 0);
     } else if (dripped == fluid::kLava && what == kEmpty) {
         set_block(pos, kLavaCauldron);
+        game_event(events::kBlockChange, pos, kNone, kLavaCauldron);
         level_event(kLevelEventDripLava, pos, 0);
     }
 }
@@ -330,6 +340,9 @@ void Game::handle_precipitation(BlockState state, BlockPos pos, bool snow) {
         set_block(pos, snow ? snow_cauldron(1) : water_cauldron(1));
     else if (level_of(state) != 3 && (what == kSnow) == snow)
         set_block(pos, static_cast<BlockState>(state + 1));
+    else
+        return;
+    game_event(events::kBlockChange, pos);
 }
 
 }  // namespace server

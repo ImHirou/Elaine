@@ -60,7 +60,7 @@ Aabb tnt_box(const entity::Store& e, u32 row) {
 
 // TntBlock.prime / wasExploded: the block becomes an entity, hopping up in a random direction.
 // (The caller takes the block away.)
-void Game::prime_tnt(BlockPos pos, i32 fuse, bool sound) {
+void Game::prime_tnt(BlockPos pos, i32 fuse, bool sound, u32 by, u32 event) {
     if (ents_.full()) return;
     const double x = pos.x + 0.5, y = pos.y, z = pos.z + 0.5;
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
@@ -75,7 +75,9 @@ void Game::prime_tnt(BlockPos pos, i32 fuse, bool sound) {
     ents_.set_fuse(row, fuse);
     tnt_.push_back(ents_.slot[row]);
     start_ticking(ents_.slot[row], proto::gen::physics::kMoverTnt);
-    if (sound) play_sound(gen::sound::kEntityTntPrimed, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
+    if (!sound) return;
+    play_sound(gen::sound::kEntityTntPrimed, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
+    game_event(event, pos, by);
 }
 
 // ---------------------------------------------------------------------------- the entity
@@ -94,6 +96,10 @@ void Game::tick_tnt(u32 slot, u32 row) {
     store_motion(row, m, body);
     ents_.flags[row] =
         static_cast<u16>(touching ? ents_.flags[row] | entity::flag::kPrecise : ents_.flags[row] & ~entity::flag::kPrecise);
+    if (UNLIKELY(body.happened | body.stepped)) {  // (before it goes off)
+        tell_ticked(slot);
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+    }
     const i32 fuse = ents_.fuse[row] - 1;
     ents_.set_fuse(row, fuse);
     if (fuse > 0) return;
@@ -155,6 +161,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     const u64 began = base::now_ns();
     const Blast tnt = tnt_blast();
     const Blast& kind = how ? *how : tnt;
+    game_event(events::kExplode, x, y, z, source == kNone ? kNone : ents_.by_slot(source));
     // ---- calculateExplodedPositions (world::blast_positions): the rays, each with a strength
     // drawn here; then Util.shuffle. (A HashSet's order, shuffled, is a random order: so is this.)
     float strengths[world::kBlastRays];

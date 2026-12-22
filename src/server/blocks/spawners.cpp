@@ -12,7 +12,7 @@
 // spawning.md: the same draws, not the same numbers).
 //
 // Not here: what a spawned mob wears (SpawnData.equipment is kept and written, not put on: an EquipmentTable is a
-// loot table's); what rides it (loadEntityRecursive's Passengers); the game event ENTITY_PLACE (nothing listens); the
+// loot table's); what rides it (loadEntityRecursive's Passengers); the
 // delay a client that comes later is shown, which is the one of the spawner's last update (vanilla writes the chunk's
 // packet as it is sent).
 #include <algorithm>
@@ -465,6 +465,7 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
         tracker_.created_turned(ents_.by_slot(slot));
         if (mob && bare) finalize_spawn(slot, nullptr, SpawnReason::kSpawner);
         level_event(kSpawnerSpawns, pos, 0);
+        game_event(events::kEntityPlace, BlockPos{floor_int(x), floor_int(y), floor_int(z)}, ents_.by_slot(slot));
         if (mob) entity_event_of_new(ents_.by_slot(slot), kPoof);  // "mob.spawnAnim()": of one nobody is shown yet
         made = true;
     }
@@ -529,6 +530,7 @@ Game::Used Game::use_egg_on_spawner(u32 pi, BlockPos pos, const EggType& egg) {
     world_.mark_dirty(pos.x, pos.z);  // setChanged
     show_spawner(pos);
     world_.block_changed(pos.x, pos.y, pos.z);  // "level.sendBlockUpdated(pos, blockState, blockState, 3)"
+    game_event(events::kBlockChange, pos, pi);
     return Used::kSuccess;
 }
 

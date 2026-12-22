@@ -60,6 +60,7 @@ struct Vitals {
     i64 last_hit = 0;  // ArmorStand.lastHit: the game time it was last shaken at
     // LivingEntity.lastDamageSource - its damage type - and lastDamageStamp, the game time of it: what a
     // PanicGoal asks for forty ticks (getLastDamageSource). Nothing counts them down: no part of at_rest().
+    bool experience_taken = false;  // skipDropExperience: a sculk catalyst has what it would have left (no part of at_rest())
     bool has_last_damage = false;
     u32 last_damage_type = 0;
     u64 last_damage_stamp = 0;

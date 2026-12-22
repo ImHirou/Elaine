@@ -147,6 +147,21 @@ void Game::stop_ticking(u32 slot) {
     mv.order = kNone;
 }
 
+// Behind an entity's tick, if it is there still: what its move did that is told of (tell_move), and the block it stands on.
+void Game::tell_ticked(u32 slot) {
+    phys::Body& body = movers_[slot].body;
+    const u32 row = movers_[slot].kind != gp::kMoverNone ? ents_.by_slot(slot) : kNone;
+    const bool stepped = body.stepped;
+    const BlockPos at{body.stepped_at[0], body.stepped_at[1], body.stepped_at[2]};
+    body.stepped = false;
+    if (row == kNone) {
+        body.happened = 0;
+        return;
+    }
+    if (body.happened) tell_move(row, body);
+    if (stepped) stepped_on(row, at, false);
+}
+
 // ServerLevel.tick: every entity, in the order it was created.
 void Game::tick_entities() {
     const u32 n = static_cast<u32>(tick_order_.size());  // what is created during the pass ticks from the next one on
@@ -228,6 +243,8 @@ void Game::tick_entities() {
             tick_living(slot, row);
         else
             remove_entity(slot);  // ItemEntity.tick: "if (getItem().isEmpty()) discard()"
+        // What it did that is a game event; Block.stepOn, of what does not live (of what does: tick_health).
+        if (UNLIKELY(movers_[slot].body.happened | movers_[slot].body.stepped)) tell_ticked(slot);
         // BlockBehaviour.entityInside of the blocks that do something about it (a plate, string).
         if (UNLIKELY(movers_[slot].body.told)) {
             if (movers_[slot].kind != gp::kMoverNone)

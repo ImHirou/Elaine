@@ -8,6 +8,7 @@
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
 #include "server/blocks/block_entity.hpp"
+#include "server/game_events.hpp"
 #include "world/collide.hpp"
 #include "world/generator.hpp"
 
@@ -122,6 +123,40 @@ void game_benchmarks() {
         const double from[3] = {8.5, -59.9, 8.5}, to[3] = {14.3, -58.2, 11.7}, under[3] = {12.5, -62.5, 9.5};
         bench("clip: 7 blocks of open air", 1, "M/s", [&] { g_sink = world::clip_hits(dim, from, to); });
         bench("clip: into the ground", 1, "M/s", [&] { g_sink = world::clip_hits(dim, from, under); });
+    }
+    {
+        // What a step, a hit, a block that is set asks of whoever listens (Game::game_event, post_game_event): nobody in the
+        // dimension; a thousand sensors, all of them far away; and fifty of them in the chunks about, each of them too far.
+        const auto step = [](const server::Listeners& l, i32 x, i32 y, i32 z) -> u32 {
+            if (!l.any()) return 0;
+            const i32 cx0 = (x - 16) >> 4, cz0 = (z - 16) >> 4, cx1 = (x + 16) >> 4, cz1 = (z + 16) >> 4;
+            if (!l.about(cx0, cz0, cx1, cz1)) return 0;
+            u32 near = 0;
+            for (i32 cx = cx0; cx <= cx1; ++cx)
+                for (i32 cz = cz0; cz <= cz1; ++cz)
+                    for (const server::Listeners::One& one : l.column(cx, cz)) {
+                        const i64 dx = i64{one.x} - x, dy = i64{one.y} - y, dz = i64{one.z} - z;
+                        near += dx * dx + dy * dy + dz * dz <= i64{one.radius} * one.radius;
+                    }
+            return near;
+        };
+        server::Listeners none, far, about;
+        for (u32 i = 0; i < 1000; ++i) {
+            const i32 x = 256 + static_cast<i32>(i % 32) * 8, z = 256 + static_cast<i32>(i / 32) * 8;
+            far.add({i, x, 64, z, 8, false});
+        }
+        for (u32 i = 0; i < 50; ++i)
+            about.add({i, static_cast<i32>(i % 10) * 4 - 16, 90, static_cast<i32>(i / 10) * 8 - 16, 8, false});
+        i32 at = 0;
+        const auto thousand = [&](const server::Listeners& l) {
+            u32 found = 0;
+            for (i32 i = 0; i < 1000; ++i) found += step(l, (at + i) & 63, 64, (i * 7) & 63);
+            at = (at + 1) & 63;
+            g_sink = found;
+        };
+        bench("game event: nobody listens", 1e3, "M/s", [&] { thousand(none); });
+        bench("game event: 1000 sensors, all far away", 1e3, "M/s", [&] { thousand(far); });
+        bench("game event: 50 sensors about, out of reach", 1e3, "M/s", [&] { thousand(about); });
     }
 }
 

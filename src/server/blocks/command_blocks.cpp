@@ -16,7 +16,7 @@
 // as a success where it does not end in a failure (vanilla's callback: no CommandSyntaxException). Without `execute`
 // a line runs once, so a block's SuccessCount - what a comparator reads - is 0 or 1.
 //
-// Not here: command minecarts (no minecart is), the game events, statistics.
+// Not here: command minecarts (no minecart is), statistics.
 #include <cctype>
 #include <cstdio>
 #include <ctime>

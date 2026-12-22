@@ -131,7 +131,7 @@ void Game::handle_block_break_action(u32 pi, const sb::PlayerAction& a) {
             // EnchantmentHelper.onHitBlock: of the enchantments' hit_block effects there is
             // channeling's, which wants a thunderstorm. BlockState.attack: the dragon egg's and the
             // redstone ore's (server/blocks/clicked.cpp) - the note block's is no class that is ported.
-            attack_block(state, pos);
+            attack_block(pi, state, pos);
             progress = destroy_progress(pi, state);
         }
         if (!world::is_air(state) && progress >= 1.0f) return destroy_and_ack(pi, pos);  // "insta mine"
@@ -197,6 +197,7 @@ void Game::tick_mining() {
     for (u32 pi = 0; pi < n; ++pi) {
         Player::Mining& m = players_[pi].mining;
         ++m.ticks;
+        if (LIKELY(!(ents_.flags[pi] & entity::flag::kGone))) tick_warnings(players_[pi].warnings);  // (behind gameMode.tick)
         if (LIKELY(!m.delayed && !m.destroying)) continue;
         if (UNLIKELY(ents_.flags[pi] & entity::flag::kGone))
             continue;  // (dead and out of the level: ServerPlayer.tick runs no more)
@@ -298,7 +299,7 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
         }
     }
     // Block.spawnDestroyParticles: the others see and hear it break (its own client did that by
-    // itself). Of air too, as vanilla sends it. (Piglins that guard it, the game event: neither is here.)
+    // itself). Of air too, as vanilla sends it. (Piglins that guard it are not here.)
     if (world::block_info_of(state).kind == block_kind::kBed) bed_will_be_destroyed(pi, pos, state);
     if (world::block_info_of(state).kind == block_kind::kShulkerBox) shulker_will_be_destroyed(pi, pos, state);
     if (const u32 kind = world::block_info_of(state).kind;
@@ -317,8 +318,11 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
     // so that its hooks are let go, not set off.
     if (world::block_info_of(state).kind == block_kind::kTripwire &&
         players_[pi].menu.inv.selected_item().item() == gen::item::kShears &&
-        (state - props::tripwire::kFirst) / props::tripwire::kDisarmedStride % 2 != 0)  // (disarmed: true, false)
+        (state - props::tripwire::kFirst) / props::tripwire::kDisarmedStride % 2 != 0) {  // (disarmed: true, false)
         set_block(pos, static_cast<BlockState>(state - props::tripwire::kDisarmedStride), kUpdateAged);
+        game_event(events::kShear, pos, pi);
+    }
+    game_event(events::kBlockDestroy, pos, pi, state);  // (Block's, of every class)
     // BaseFireBlock.playerWillDestroy: a fire that is put out is heard to go out, by its player too
     // ("levelEvent(null, 1009, pos, 0)") - and is not seen to break (its spawnDestroyByEntityParticles is empty).
     if (const u32 kind = world::block_info_of(state).kind; kind == block_kind::kFire || kind == block_kind::kSoulFire) {

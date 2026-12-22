@@ -497,6 +497,8 @@ Game::Used Game::use_equippable(u32 pi, const ItemStack& held, u32 hand) {
     // Player.setItemSlot -> LivingEntity.onEquipItem: what went on is heard, by everybody.
     if (!item::same_item_same_components(before, worn) && worn.equip_slot() == slot)
         play_sound(worn.info().equip_sound, ents_.x[pi], ents_.y[pi], ents_.z[pi]);
+    if (!item::same_item_same_components(before, worn) && item::humanoid_armor(slot))  // (Player.doesEmitEquipEvent)
+        game_event_of(events::kEquip, pi);
     return Used::kSuccess;
 }
 
@@ -646,6 +648,7 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     play_sound(solid_bucket ? static_cast<u32>(gen::sound::kItemBucketEmptyPowderSnow) : placed.place_sound,
                cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5, (placed.sound_volume + 1.0f) / 2.0f,
                placed.sound_pitch * 0.8f, pi);
+    game_event(events::kBlockPlace, at, pi, world_.block(at.x, at.y, at.z));  // (placedState)
     return true;
 }
 

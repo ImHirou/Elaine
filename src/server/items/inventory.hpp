@@ -89,13 +89,14 @@ struct Effect {
         // GrindstoneMenu's result slot, onTake: experience for what was ground off (`value`: what the enchantments
         // cost - half of it and up to as much again lies at the block), and level event 1042
         kGrindstoneTaken,
+        kEquipped,  // LivingEntity.onEquipItem of armor: the game event EQUIP (`value`: 1) or UNEQUIP (0)
     };
     Kind kind;
     bool thrown = false;     // kDrop: thrown from the hand (the item remembers who threw it)
     bool predicted = false;  // kDrop: the client has already swung its arm (Prediction.PREDICTED)
     u8 slot = 0;             // kInventorySlot: inventory index. kSetSlot: container id
     // kEquipSound, kTakeSound: sound_event id. kSetSlot: the menu's new state id. kAnvilTaken: the levels.
-    // kLevelEvent: which. kGrindstoneTaken: what was ground off cost
+    // kLevelEvent: which. kGrindstoneTaken: what was ground off cost. kEquipped: what is there now can be worn
     u16 value = 0;
     ItemStack stack;  // kDrop: what; kInventorySlot, kSetSlot: what the slot holds at that moment
 

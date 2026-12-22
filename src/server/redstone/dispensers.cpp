@@ -101,7 +101,10 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
     u32 odds = 1;
     for (u32 i = 0; i < kSlots; ++i)
         if (!chests_[id].items[i].empty() && random_int(odds++) == 0) slot = static_cast<i32>(i);
-    if (slot < 0) return level_event(kEventFail, pos, 0);
+    if (slot < 0) {
+        if (info.kind != block_kind::kDropper) game_event(events::kBlockActivate, pos, kNone, state);  // (not DropperBlock's)
+        return level_event(kEventFail, pos, 0);
+    }
     const u32 facing = dispenser_facing(state, info);
     const BlockPos front = step(pos, facing);
     const auto dispensed = [&](bool ok) {  // playSound, playAnimation
@@ -133,8 +136,9 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
     }
     const u32 item = chests_[id].items[slot].item();
     namespace it = gen::item;
-    if (item == it::kTnt) {          // a primed TNT at the foot of the block before it
-        prime_tnt(front, 80, true);  // "new PrimedTnt(level, x + 0.5, y, z + 0.5, null)", heard
+    if (item == it::kTnt) {  // a primed TNT at the foot of the block before it
+        // "new PrimedTnt(level, x + 0.5, y, z + 0.5, null)", heard
+        prime_tnt(front, 80, true, kNone, events::kEntityPlace);
         take_one();
         dispensed(true);
     } else if (const gen::dispenser::Shot* shot = dispenser_shot(item)) {
@@ -172,6 +176,7 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
             dispenser_spawn_item(pos, facing, chests_[id].items[slot].with_count(1));
             take_one();
         } else {
+            game_event(events::kFluidPickup, front);
             take_one();
             ItemStack full(filled, 1);
             if (chests_[id].items[slot].empty()) {
@@ -191,11 +196,13 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         const BlockState target = state_for_client(front);
         if (fire_can_be_placed_at(front, facing)) {  // ("canBePlacedAt(level, targetPos, facing)": up and down too)
             set_block(front, fire_state(front));
+            game_event(events::kBlockPlace, front);
         } else if (const u32 kind = world::block_info_of(target).kind;
                    kind == block_kind::kCandle || kind == block_kind::kCandleCake) {
-            light_candle(target, front);          // (CandleBlock.canLight is its own to ask)
+            if (light_candle(target, front)) game_event(events::kBlockChange, front);  // (CandleBlock.canLight is its own to ask)
         } else if (campfire_can_light(target)) {  // CampfireBlock.canLight: "setBlockAndUpdate(.., LIT, true)"
             set_block(front, static_cast<BlockState>(target - props::campfire::kLitStride));
+            game_event(events::kBlockChange, front);
         } else if (kind == block_kind::kTnt) {
             prime_tnt(front, 80, true);
             remove_block(front);

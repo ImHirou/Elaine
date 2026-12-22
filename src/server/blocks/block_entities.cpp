@@ -476,7 +476,9 @@ bool Game::eat_cake(u32 pi, BlockPos pos, BlockState cake) {
     if (!((p.abilities().flags & Abilities::kInvulnerable) || p.food.needs_food())) return false;
     food_eat(p.food, 2, 0.1f);
     const u32 bites = cake - world::block_info_of(cake).first_state;  // (its one property: 0 to 6)
+    game_event(events::kEat, pos, pi);
     set_block(pos, bites < 6 ? static_cast<BlockState>(cake + 1) : world::kAir);
+    if (bites >= 6) game_event(events::kBlockDestroy, pos, pi);
     return true;
 }
 
@@ -496,7 +498,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
     switch (block_kind_now) {
         case block_kind::kTnt:  // TntBlock.useItemOn: lit by flint and steel or a fire charge, in either hand
             if (held.item() != gen::item::kFlintAndSteel && held.item() != gen::item::kFireCharge) return Used::kPass;
-            prime_tnt(pos, 80, true);
+            prime_tnt(pos, 80, true, pi);
             set_block(pos, world::kAir);
             // The flint and steel wears by one, the charge is used up.
             if (held.item() == gen::item::kFlintAndSteel)
@@ -531,6 +533,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                                world::block_info_of(static_cast<BlockState>(gen::block::kCarvedPumpkin)).first_state +
                                (dir - world::kNorth)));
             hurt_and_break(pi, hand, 1);
+            game_event(events::kShear, pos, pi);
             return Used::kSuccess;
         }
         case block_kind::kCake: {
@@ -562,7 +565,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             return use_bookshelf(pi, pos, state, world::block_info_of(state), held, hand);  // server/blocks/bookshelves.cpp
         case block_kind::kEnderChest: return use_ender_chest(pi, pos, hand);                // server/blocks/ender_chests.cpp
         case block_kind::kLectern: return use_lectern(pi, pos, state, held, hand);          // server/blocks/lecterns.cpp
-        case block_kind::kBell: return use_bell(pos, state, hand);                          // server/blocks/bells.cpp
+        case block_kind::kBell: return use_bell(pi, pos, state, hand);                      // server/blocks/bells.cpp
         case block_kind::kBeacon: return use_beacon(pi, pos, hand);                         // server/blocks/beacons.cpp
         case block_kind::kEnchantingTable: return use_enchanting_table(pi, pos, hand);      // server/blocks/enchanting.cpp
         case block_kind::kBeehive: return use_hive(pi, pos, state, held, hand);             // server/blocks/hives.cpp
@@ -709,7 +712,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 return Used::kSuccess;
             }
             if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
-            if (!watching) chest_opened(barrel);  // Container.startOpen comes before the screen opens
+            if (!watching) chest_opened(barrel, pi);  // Container.startOpen comes before the screen opens
             p.open_counted = !watching;
             // (ShulkerBoxMenu: a ChestMenu of three rows in all but its type and what its slots take - no shulker box.)
             open_menu(pi, Menu::Kind::kChest, shulker ? gen::menu::kShulkerBox : gen::menu::kGeneric9x3, title, 3, 0, false,
@@ -777,8 +780,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             }
             if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
             if (!watching) {
-                chest_opened(first);
-                if (second != kNone) chest_opened(second);
+                chest_opened(first, pi);
+                if (second != kNone) chest_opened(second, pi);
             }
             p.open_counted = !watching;
             open_menu(pi, Menu::Kind::kChest, second == kNone ? gen::menu::kGeneric9x3 : gen::menu::kGeneric9x6, title,
@@ -1164,7 +1167,7 @@ void Game::close_menu(u32 pi, bool tell_client) {
     apply_effects(pi);
     if (kind == Menu::Kind::kChest && p.open_counted) {  // ChestMenu.removed: container.stopOpen, each half for itself
         for (const u32 c : chests)
-            if (c != kNone && chests_[c].alive) chest_closed(c);
+            if (c != kNone && chests_[c].alive) chest_closed(c, pi);
     }
     touch_inventory(pi);
 }
@@ -1225,8 +1228,9 @@ void Game::close_menus_on(u32 kind, u32 data) {
 // ChestBlockEntity.playSound: its block's own sound (wood, copper, copper that has weathered),
 // from the middle of the chest - of both halves, for a double one, whose left half stays silent.
 // BarrelBlockEntity: its sound from the middle of the face that opens, and `open` on the block.
-void Game::lid_moved(u32 chest, bool open) {
+void Game::lid_moved(u32 chest, bool open, u32 by) {
     const BlockPos pos{chests_[chest].x, chests_[chest].y, chests_[chest].z};
+    game_event(open ? events::kContainerOpen : events::kContainerClose, pos, by);  // (whatever is there now)
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     const world::BlockInfo& info = world::block_info_of(state);
     const float pitch = random_float() * 0.1f + 0.9f;
@@ -1260,12 +1264,12 @@ void Game::lid_moved(u32 chest, bool open) {
 // ContainerOpenersCounter.incrementOpeners: the first opener is heard and starts the recount;
 // every one moves a chest's lid (ChestBlockEntity.signalOpenCount: a block event with the count -
 // a barrel's openerCountChanged does nothing).
-void Game::chest_opened(u32 chest) {
+void Game::chest_opened(u32 chest, u32 by) {
     const BlockPos pos{chests_[chest].x, chests_[chest].y, chests_[chest].z};
     // (A shulker box counts for itself, and nothing recounts: ShulkerBoxBlockEntity.startOpen.)
-    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kShulkerBox) return shulker_opened(chest);
+    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kShulkerBox) return shulker_opened(chest, by);
     if (chests_[chest].open++ == 0) {
-        lid_moved(chest, true);
+        lid_moved(chest, true, by);
         // ContainerOpenersCounter.scheduleRecheck: a tick of the block (one per chest at a time).
         schedule_tick(pos, world_.block(pos.x, pos.y, pos.z), kRecheckDelay);
     }
@@ -1284,11 +1288,11 @@ void Game::trapped_chest_count_changed(BlockPos pos) {
 }
 
 // ContainerOpenersCounter.decrementOpeners
-void Game::chest_closed(u32 chest) {
+void Game::chest_closed(u32 chest, u32 by) {
     const BlockPos pos{chests_[chest].x, chests_[chest].y, chests_[chest].z};
-    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kShulkerBox) return shulker_closed(chest);
+    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kShulkerBox) return shulker_closed(chest, by);
     const u32 before = chests_[chest].open;
-    if (chests_[chest].open > 0 && --chests_[chest].open == 0) lid_moved(chest, false);
+    if (chests_[chest].open > 0 && --chests_[chest].open == 0) lid_moved(chest, false, by);
     if (is_chest(world_.block(pos.x, pos.y, pos.z)))
         block_event(pos.x, pos.y, pos.z, kEventOpenCount, static_cast<u8>(chests_[chest].open));
     if (before != chests_[chest].open) trapped_chest_count_changed(pos);
@@ -1309,9 +1313,9 @@ void Game::recheck_chest(BlockPos pos) {
     if (const u32 was = chests_[chest].open; open != was) {
         chests_[chest].open = static_cast<u16>(open);
         if (open != 0 && was == 0)
-            lid_moved(chest, true);
+            lid_moved(chest, true, kNone);
         else if (open == 0)
-            lid_moved(chest, false);
+            lid_moved(chest, false, kNone);
         trapped_chest_count_changed(pos);
     }
     if (!barrel) block_event(pos.x, pos.y, pos.z, kEventOpenCount, static_cast<u8>(open));

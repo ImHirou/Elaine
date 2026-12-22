@@ -15,7 +15,7 @@
 // the same geyser keeps the same rhythm, in vanilla's world as here.
 //
 // What is NOT here: the particles, the plume and the gas a client draws (its own tickers: animateTick,
-// CLIENT_NOXIOUS_GAS_TICKER, CLIENT_GEYSER_PLUME_TICKER - and eruptionTick, which only they read); game events; the
+// CLIENT_NOXIOUS_GAS_TICKER, CLIENT_GEYSER_PLUME_TICKER - and eruptionTick, which only they read); the
 // shapes that are a collision context's (scaffolding, powder snow) count as they are to nobody.
 #include "server/game.hpp"
 #include "world/collide.hpp"
@@ -103,6 +103,7 @@ void Game::potent_sulfur_placed(BlockState state, BlockPos pos) {
     play_sound(now == kContinuous ? gen::sound::kBlockPotentSulfurGeyserContinuousEruption
                                   : gen::sound::kBlockPotentSulfurGeyserEruption,
                cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+    game_event(events::kBlockActivate, pos, kNone, state);
 }
 
 // PotentSulfurBlockEntity.findNoxiousGasSourceBlock: the first block over the water above it that the gas can be
@@ -198,7 +199,10 @@ void Game::geyser_countdown(Gadget& g, BlockState state, BlockPos pos, BlockPos 
         }
     }
     if (countdown > 0) --countdown;
-    if (countdown == 0) set_block(pos, with_geyser_state(state, geyser_state(state) == kDormant ? kErupting : kDormant));
+    if (countdown != 0) return;
+    const bool over = geyser_state(state) != kDormant;
+    set_block(pos, with_geyser_state(state, over ? kDormant : kErupting));
+    if (over) game_event(events::kBlockDeactivate, pos, kNone, state);
 }
 
 // LAUNCH_ENTITY_TICKER: what is in the column over it - as high as six blocks for every block of water, while

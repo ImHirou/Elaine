@@ -23,7 +23,7 @@
 // entity is: its client does the same by itself, and the place it then reports is the place it has here.
 //
 // What is NOT here:
-//   * game events, the world border (a piston pushes no further than the build height);
+//   * the world border (a piston pushes no further than the build height);
 //   * the shape of a block on its way is its boxes, each for itself, not the grid Shapes.or makes of them
 //     (world::block_collisions).
 #include <algorithm>
@@ -391,6 +391,7 @@ bool Game::piston_trigger_event(BlockState state, BlockPos pos, u8 b0, u8 b1) {
         if (!piston_move_blocks(pos, direction, true, sticky)) return false;
         set_block(pos, extended_state, kUpdateAll | kUpdateMoveByPiston);
         play_sound(gen::sound::kBlockPistonExtend, cb::Sound::kSourceBlocks, x, y, z, 0.5f, random_float() * 0.25f + 0.6f);
+        game_event(events::kBlockActivate, pos, kNone, extended_state);
     } else if (b0 == kTriggerContract || b0 == kTriggerDrop) {
         const BlockPos arm = step(pos, direction);
         if (MovingPiston* previous = moving_piston_at(arm)) moving_piston_final_tick(static_cast<u32>(previous - moving_.data()));
@@ -423,6 +424,7 @@ bool Game::piston_trigger_event(BlockState state, BlockPos pos, u8 b0, u8 b1) {
             remove_block(arm);
         }
         play_sound(gen::sound::kBlockPistonContract, cb::Sound::kSourceBlocks, x, y, z, 0.5f, random_float() * 0.15f + 0.6f);
+        game_event(events::kBlockDeactivate, pos, kNone, moving);
     }
     return true;
 }
@@ -461,6 +463,7 @@ bool Game::piston_move_blocks(BlockPos piston_pos, u32 direction, bool extending
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         drop_resources(state, pos);
         set_block(pos, world::kAir, kUpdateClients | kUpdateKnownShape);
+        game_event(events::kBlockDestroy, pos, kNone, state);
         to_update.push_back(state);
     }
     for (u32 i = n; i-- > 0;) {
@@ -749,6 +752,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         move_in_push_grid(slot, m.pos[0], m.pos[2]);
         const i32 cx = chunk_of(m.pos[0]), cz = chunk_of(m.pos[2]);
         if (UNLIKELY(cx != pcx_[row] || cz != pcz_[row])) apply_view(row, cx, cz, pview_[row]);
+        if (UNLIKELY(body.happened)) tell_move(row, body);
         if (UNLIKELY(body.heard)) play_step(row, body);
         return;
     }
@@ -802,6 +806,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
     store_motion(row, m, mv.body);
     // What is pushed is heard to go, as what walks is. (Pushed sideways that is a stroke or a climb alone: such a move ends
     // off the ground - "verticalCollisionBelow" of one with no height is false - and its step comes in its own next tick.)
+    if (UNLIKELY(mv.body.happened)) tell_move(row, mv.body);
     if (UNLIKELY(mv.body.heard)) play_step(row, mv.body);
     if (mv.kind == gp::kMoverItem)
         move_item_cell(slot, before[0], before[2]);

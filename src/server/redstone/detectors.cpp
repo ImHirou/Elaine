@@ -22,7 +22,7 @@
 //     flies: server/entities/projectiles.cpp, Game::shot_hits_block);
 //   * an entity that crosses string within one tick is seen only where its tick ends (vanilla clips
 //     its path against the string's shape); a boat or a minecart, which nothing moves here, presses
-//     nothing; game events, statistics, the note's particle (the client's, by the block event).
+//     nothing; statistics, the note's particle (the client's, by the block event).
 #include <cmath>
 #include <cstring>
 
@@ -131,7 +131,7 @@ void Game::entity_inside(u32 row, BlockPos pos) {
     switch (info.kind) {
         case block_kind::kPlate:
         case block_kind::kWeightedPlate:  // BasePressurePlateBlock.entityInside: one that is up looks who is on it
-            if (plate_signal(state, info) == 0) plate_check_pressed(pos, state, info, 0);
+            if (plate_signal(state, info) == 0) plate_check_pressed(pos, state, info, 0, row);
             break;
         case block_kind::kTripwire: {  // TripWireBlock.entityInside: by its own shape, and not while it waits to look again
             if (trip_flag(state, trip::kPoweredStride) || has_scheduled_tick(pos, state)) break;
@@ -168,7 +168,7 @@ u32 Game::plate_signal_strength(BlockPos pos, const BlockInfo& info) {
 }
 
 // BasePressurePlateBlock.checkPressed
-void Game::plate_check_pressed(BlockPos pos, BlockState state, const BlockInfo& info, u32 old_signal) {
+void Game::plate_check_pressed(BlockPos pos, BlockState state, const BlockInfo& info, u32 old_signal, u32 by) {
     const u32 signal = plate_signal_strength(pos, info);
     const bool was = old_signal > 0, is = signal > 0;
     if (old_signal != signal) {
@@ -178,6 +178,7 @@ void Game::plate_check_pressed(BlockPos pos, BlockState state, const BlockInfo& 
         update_neighbors_at({pos.x, pos.y - 1, pos.z}, block);
     }
     if (is != was) play_sound(info.alt[is ? 0 : 1], cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+    if (is != was) game_event(is ? events::kBlockActivate : events::kBlockDeactivate, pos, by);
     if (is) schedule_tick(pos, state, info.kind == block_kind::kWeightedPlate ? 10 : 20);  // getPressedTime
 }
 
@@ -296,12 +297,16 @@ void Game::hook_emit_state(BlockPos pos, bool attached, bool powered, bool was_a
     namespace snd = gen::sound;
     if (powered && !was_powered) {
         play_sound(snd::kBlockTripwireClickOn, cb::Sound::kSourceBlocks, x, y, z, 0.4f, 0.6f);
+        game_event(events::kBlockActivate, pos);
     } else if (!powered && was_powered) {
         play_sound(snd::kBlockTripwireClickOff, cb::Sound::kSourceBlocks, x, y, z, 0.4f, 0.5f);
+        game_event(events::kBlockDeactivate, pos);
     } else if (attached && !was_attached) {
         play_sound(snd::kBlockTripwireAttach, cb::Sound::kSourceBlocks, x, y, z, 0.4f, 0.7f);
+        game_event(events::kBlockAttach, pos);
     } else if (!attached && was_attached) {
         play_sound(snd::kBlockTripwireDetach, cb::Sound::kSourceBlocks, x, y, z, 0.4f, 1.2f / (random_float() * 0.2f + 0.9f));
+        game_event(events::kBlockDetach, pos);
     }
 }
 
@@ -323,9 +328,10 @@ BlockState Game::note_with_instrument_at(BlockState state, BlockPos pos) const {
 }
 
 // NoteBlock.playNote: a block event - unless something that is not a head stands on it.
-void Game::play_note(BlockState state, BlockPos pos) {
-    if (note_instrument(state) >= kNoteBaseInstruments || world::is_air(world_.block(pos.x, pos.y + 1, pos.z)))
-        block_event(pos.x, pos.y, pos.z, 0, 0);
+void Game::play_note(BlockState state, BlockPos pos, u32 by) {
+    if (note_instrument(state) < kNoteBaseInstruments && !world::is_air(world_.block(pos.x, pos.y + 1, pos.z))) return;
+    block_event(pos.x, pos.y, pos.z, 0, 0);
+    game_event(events::kNoteBlockPlay, pos, by);
 }
 
 // ---------------------------------------------------------------------------- the daylight detector
@@ -510,7 +516,7 @@ void Game::tick_detector(BlockState state, const BlockInfo& info, BlockPos pos) 
     switch (info.kind) {
         case block_kind::kPlate:
         case block_kind::kWeightedPlate:  // BasePressurePlateBlock.tick: one that is down looks who is still on it
-            if (const u32 signal = plate_signal(state, info); signal > 0) plate_check_pressed(pos, state, info, signal);
+            if (const u32 signal = plate_signal(state, info); signal > 0) plate_check_pressed(pos, state, info, signal, kNone);
             break;
         case block_kind::kTripwire: {  // TripWireBlock.tick: one that is pressed looks what is in it
             const BlockState now = world_.block(pos.x, pos.y, pos.z);

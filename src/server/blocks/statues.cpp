@@ -16,7 +16,6 @@
 //   * a copper golem that has weathered through and becomes a statue (CopperGolem.turnToStatue): no mob has a
 //     brain, and nothing keeps how weathered a golem is - the one an axe frees is new copper, as vanilla's is;
 //   * what a small happy ghast does: it stays where it comes out (its kind moves by itself: gen_physics);
-//   * game events.
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
@@ -107,6 +106,7 @@ Game::Used Game::use_statue(u32 pi, BlockPos pos, BlockState state, const ItemSt
     const u32 pose = (state - info.first_state) / props::golem_statue::kCopperGolemPoseStride;
     set_block(pos, static_cast<BlockState>(pose + 1 < kPoses ? state + props::golem_statue::kCopperGolemPoseStride
                                                              : state - pose * props::golem_statue::kCopperGolemPoseStride));
+    game_event(events::kBlockChange, pos, pi);
     return Used::kSuccess;
 }
 
@@ -161,13 +161,16 @@ void Game::tick_dried_ghast(BlockState state, BlockPos pos) {
     const BlockInfo& info = world::block_info_of(state);
     const u32 level = hydration(state, info);
     if (!world::fluid_of(state)) {
-        if (level > 0) set_block(pos, static_cast<BlockState>(state - props::dried_ghast::kHydrationStride), kUpdateClients);
+        if (level == 0) return;
+        set_block(pos, static_cast<BlockState>(state - props::dried_ghast::kHydrationStride), kUpdateClients);
+        game_event(events::kBlockChange, pos, kNone, state);
         return;
     }
     if (level < kMaxHydration) {
         play_sound(gen::sound::kBlockDriedGhastTransition, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
                    1.0f);
         set_block(pos, static_cast<BlockState>(state + props::dried_ghast::kHydrationStride), kUpdateClients);
+        game_event(events::kBlockChange, pos, kNone, state);
         return;
     }
     remove_block(pos);

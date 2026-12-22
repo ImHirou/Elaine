@@ -155,6 +155,11 @@ void Game::tick_falling(u32 slot, u32 row) {
             if (row == kNone) return;
         }
     }
+    if (UNLIKELY(movers_[slot].body.happened | movers_[slot].body.stepped)) {  // (before it lands: it is gone then)
+        store_motion(row, m, movers_[slot].body);
+        tell_ticked(slot);
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+    }
     // (By copy: a portal may take it, and what lands then is not among the entities any more.)
     const Falling f = falling_[slot];
     const bool on_ground = movers_[slot].body.on_ground;
@@ -189,11 +194,11 @@ void Game::tick_falling(u32 slot, u32 row) {
     const auto broken_after_fall = [&] {
         if (info.kind == block_kind::kSpeleothem) level_event(info.alt[2], pos, 0);
         if (info.kind == block_kind::kAnvil && !silent) level_event(1029, pos, 0);
-        if (info.kind == block_kind::kBrushable)
-            level_event(2001,
-                        {floor_int(m.pos[0]), floor_int(m.pos[1] + static_cast<double>(phys::kFallingBlock.height) / 2.0),
-                         floor_int(m.pos[2])},
-                        static_cast<i32>(state));
+        if (info.kind == block_kind::kBrushable) {
+            const double middle = m.pos[1] + static_cast<double>(phys::kFallingBlock.height) / 2.0;
+            level_event(2001, {floor_int(m.pos[0]), floor_int(middle), floor_int(m.pos[2])}, static_cast<i32>(state));
+            game_event(events::kBlockDestroy, m.pos[0], middle, m.pos[2]);  // (by the entity, which is no more)
+        }
     };
     if (concrete && m.vel[0] * m.vel[0] + m.vel[1] * m.vel[1] + m.vel[2] * m.vel[2] > 1.0) {
         // Level.clip(from, to, COLLIDER, SOURCE_ONLY): faster than a block a tick it may have
