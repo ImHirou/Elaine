@@ -746,6 +746,30 @@ struct EntityPositionSync {
     }
 };
 
+// ClientboundSetPassengersPacket: who sits on an entity, in order - all of them, each time (writeVarIntArray). An id the client
+// does not know it passes over.
+struct SetPassengers {
+    static constexpr u32 kId = ids::play::cb::kSetPassengers;
+    i32 vehicle;
+    std::span<const i32> passengers;
+    usize bound() const { return 2 * kVarIntMaxBytes + passengers.size() * kVarIntMaxBytes; }
+    u8* encode(u8* p) const {
+        p = put_varint(p, static_cast<u32>(vehicle));
+        p = put_varint(p, static_cast<u32>(passengers.size()));
+        for (const i32 id : passengers) p = put_varint(p, static_cast<u32>(id));
+        return p;
+    }
+};
+
+// ClientboundMoveVehiclePacket, to who steers one: it is there, whatever its client has made of it (PositionAndRotation).
+struct MoveVehicle {
+    static constexpr u32 kId = ids::play::cb::kMoveVehicle;
+    double x, y, z;
+    float yaw, pitch;
+    usize bound() const { return 3 * 8 + 2 * 4; }
+    u8* encode(u8* p) const { return put_f32(put_f32(put_f64(put_f64(put_f64(p, x), y), z), yaw), pitch); }
+};
+
 // ClientboundPlayerLookAtPacket: the player is to turn to a place, by its own reckoning - from
 // its feet or its eyes (EntityAnchorArgument.Anchor as writeEnum: a VarInt, feet 0, eyes 1). With
 // `at_entity` the place is that anchor of an entity, wherever the client has it; the coordinates
@@ -2318,6 +2342,30 @@ struct PlayerCommand {
 struct ChunkBatchReceived {
     float desired_chunks_per_tick;
     static ChunkBatchReceived decode(Reader& r) { return {r.f32()}; }
+};
+
+// ServerboundMoveVehiclePacket: where what it steers is now, by the client's word (PositionAndRotation, and whether that stands).
+struct MoveVehicle {
+    double x, y, z;
+    float yaw, pitch;
+    bool on_ground;
+    static MoveVehicle decode(Reader& r) {
+        MoveVehicle m;
+        m.x = r.f64(), m.y = r.f64(), m.z = r.f64();
+        m.yaw = r.f32(), m.pitch = r.f32();
+        m.on_ground = r.boolean();
+        return m;
+    }
+};
+
+// ServerboundPaddleBoatPacket: which of its two paddles move.
+struct PaddleBoat {
+    bool left, right;
+    static PaddleBoat decode(Reader& r) {
+        PaddleBoat b;
+        b.left = r.boolean(), b.right = r.boolean();
+        return b;
+    }
 };
 
 struct PlayerInput {  // which movement keys are held

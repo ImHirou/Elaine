@@ -343,22 +343,9 @@ bool Game::find_stand_up_position(BlockPos head, u32 forward, float yaw, double 
 // stands in it, or what the block below reaches up to - if a player has room there.
 bool Game::safe_dismount_location(BlockPos at, bool check_dangerous, double out[3]) const {
     namespace st = world::state;
-    // VoxelShape.max(Y) of DismountHelper.nonClimbableShape: -infinity of an empty one.
-    const auto top = [](BlockState s) {
-        double max = -std::numeric_limits<double>::infinity();
-        if (st::kStand[s] & st::kStandNoFloor) return max;
-        bool dynamic = false;
-        for (const world::Box& box : world::collision_boxes(s, dynamic)) max = std::max(max, box.max[1]);
-        return max;
-    };
     const BlockState in = state_for_client(at), below = state_for_client({at.x, at.y - 1, at.z});
     if (check_dangerous && (st::kStand[in] & st::kStandDangerous)) return false;
-    // BlockGetter.getBlockFloorHeight
-    double floor = top(in);
-    if (std::isinf(floor)) {
-        const double under = top(below);
-        floor = under >= 1.0 ? under - 1.0 : -std::numeric_limits<double>::infinity();
-    }
+    const double floor = floor_height(at, true);
     if (std::isinf(floor) || floor >= 1.0) return false;  // isBlockFloorValid
     if (check_dangerous && floor <= 0.0 && (st::kStand[below] & st::kStandDangerous)) return false;
     const double x = static_cast<double>(at.x) + 0.5, y = static_cast<double>(at.y) + floor, z = static_cast<double>(at.z) + 0.5;

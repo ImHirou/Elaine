@@ -13,8 +13,8 @@
 // is a state: it is at work, or it is not (activeLocationDependentEnchantments: Mover::quick), by which it comes and goes once.
 //
 // All of it for whoever lives, has a tick here (Mover) and wears something of the sort at its feet: nobody else is asked more
-// than whether Mover::boots is nought. Who rides something, for whom none of it is, there is none of here (EntityPredicate
-// `vehicle`). Left out: what nothing here ticks (what flies and swims without a mind) has no such tick either.
+// than whether Mover::boots is nought. Who rides something is laid no ice and is not quickened. Left out: what nothing here ticks
+// (what flies and swims without a mind) has no such tick either.
 #include "item/combat.hpp"
 #include "item/tool.hpp"
 #include "server/game.hpp"
@@ -130,9 +130,11 @@ void Game::run_boots(u32 row) {
         const ItemStack& worn = equipment(row, item::equip::kFeet);
         return worn.empty() ? 0u : worn.enchantment_level(enchantment);
     };
+    // "vehicle {}", inverted: of the disk and of what quickens - the wear asks nothing of it.
+    const bool rides = UNLIKELY(ents_.mounted(row)) && is_passenger(row);
     for (const combat::Disk& disk : combat::kDisks) {
         const u32 level = level_of(disk.enchantment);
-        if (level == 0 || !stands_on_ground(row)) continue;
+        if (level == 0 || rides || !stands_on_ground(row)) continue;
         lay_disk(row, disk, level);
         if ((row = ents_.by_slot(slot)) == kNone) return;
     }
@@ -145,7 +147,7 @@ void Game::run_boots(u32 row) {
         // It comes where the block under it is one of those, and stays for as long as it is that or it is in the air: a jump over
         // the edge of the soul sand is as far as its first step was fast.
         const bool was = movers_[slot].quick >> q & 1;
-        const bool is = !flies && (on_quick_ground(row) || (was && !stands_on_ground(row)));
+        const bool is = !rides && !flies && (on_quick_ground(row) || (was && !stands_on_ground(row)));
         if (is == was) continue;
         quicken(row, combat::kQuickens[q], is ? level : 0);
         movers_[slot].quick ^= static_cast<u8>(1u << q);
@@ -197,8 +199,18 @@ void Game::walk_effects(u32 row) {
     // "is_flying" false, "is_on_ground" true, `horizontal_speed` - of Entity.getKnownMovement, twenty times over: what a player's
     // client last moved it by -, `movement_affected_by`, `periodic_tick`: the cheap ones first, for none of them draws.
     const bool player = row < players_.size();
-    const double goes[3] = {player ? players_[row].known[0] : ents_.vx[row], player ? players_[row].known[1] : ents_.vy[row],
-                            player ? players_[row].known[2] : ents_.vz[row]};
+    // (Of who sits on what another steers, that one's: ServerPlayer.getKnownMovement. Of what a player steers, the player's:
+    // Entity.getKnownMovement.)
+    u32 mover = row;
+    if (UNLIKELY(ents_.mounted(row))) {
+        if (const u32 on = vehicle_of(row); player && on != kNone && controlling_passenger(on) != row) mover = on;
+        if (mover >= players_.size() && alive(mover))
+            if (const u32 driver = driver_of(mover); driver != kNone) mover = driver;
+    }
+    const bool known = mover < players_.size();
+    const double goes[3] = {known ? players_[mover].known[0] : ents_.vx[mover],
+                            known ? players_[mover].known[1] : ents_.vy[mover],
+                            known ? players_[mover].known[2] : ents_.vz[mover]};
     const auto walks = [&](u32 enchantment, i32 every, double least) {
         if (ticks % every != 0 || worn.enchantment_level(enchantment) == 0 || !stands_on_ground(row)) return false;
         const double x = goes[0] * 20.0, z = goes[2] * 20.0;

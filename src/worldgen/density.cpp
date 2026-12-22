@@ -100,8 +100,6 @@ bool same_either_way(u32 node) {
         case Op::kSub:
         case Op::kMul:
         case Op::kDiv:
-        case Op::kMin:
-        case Op::kMax:
         case Op::kLerpConstFirst:
         case Op::kFindTopSurface: return same_either_way(n.a) && same_either_way(n.b);
         case Op::kRangeChoice:
@@ -293,7 +291,7 @@ float Sampler::value(u32 id, i32 x, i32 y, i32 z) {
             if (l == 0.0f) return 0.0f;
             return l / value(n.b, x, y, z);
         }
-        case Op::kMin: {  // `f0`: the least the right side can be - at or below it the left side is the answer
+        case Op::kMin: {  // (`f0`: what vanilla takes for the least the right side can be. It can be less: over a volume it is.)
             const float l = value(n.a, x, y, z);
             if (l <= n.f0) return l;
             return java_min(l, value(n.b, x, y, z));

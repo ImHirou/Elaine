@@ -1498,6 +1498,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "particle.soul_escape",
           # (shears on what grows)
           "block.growing_plant.crop"]
+SOUNDS += [f"entity.{frame}.{does}" for frame in ("item_frame", "glow_item_frame")
+           for does in ("add_item", "break", "place", "remove_item", "rotate_item")] + ["entity.armor_stand.place", "entity.painting.break", "entity.painting.place", "entity.cushion.break", "entity.cushion.place", "entity.cushion.sit", "entity.cushion.get_up"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "vibration", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
              "item", "block", "splash", "dragon_breath",
@@ -1556,7 +1558,8 @@ ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMea
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
               "kEmptyMap", "kEnderEye", "kEndCrystal", "kBottle", "kPotion", "kSplashPotion", "kLingeringPotion", "kExperienceBottle",
               "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass",
-              "kTrident", "kWindCharge", "kFishingRod", "kShears"]
+              "kTrident", "kWindCharge", "kFishingRod",
+              "kItemFrame", "kPainting", "kArmorStand", "kCushion", "kBoat", "kMinecart", "kFoodOnAStick", "kShears"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1672,6 +1675,19 @@ PORTED_ITEMS = {
     "WindChargeItem": ("kWindCharge", {"use"}),
     # use: the hook is cast, or drawn in (server/entities/fishing.cpp).
     "FishingRodItem": ("kFishingRod", {"use"}),
+    # useOn: a frame, or a painting, against the face that is clicked (server/entities/hanging.cpp: Game::hang_item).
+    # appendHoverText: the client's tooltip.
+    "ItemFrameItem": ("kItemFrame", {"appendHoverText", "useOn"}),
+    "HangingEntityItem": ("kPainting", {"appendHoverText", "useOn"}),
+    "ArmorStandItem": ("kArmorStand", {"useOn"}),
+    "CushionItem": ("kCushion", {"useOn"}),
+    # use: a boat, or a raft, in the water its holder looks at, or on the ground (server/entities/boats.cpp). A dispenser's:
+    # Game::dispense_boat.
+    "BoatItem": ("kBoat", {"use"}),
+    # useOn: a cart on a rail (server/entities/minecarts.cpp). A dispenser's: Game::dispense_minecart.
+    "MinecartItem": ("kMinecart", {"useOn"}),
+    # use: what its holder rides and steers with it runs (server/mobs/mounts.cpp).
+    "FoodOnAStickItem": ("kFoodOnAStick", {"use"}),
 }
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The

@@ -55,9 +55,9 @@ Box item_box(const entity::Store& e, u32 row) {  // EntityDimensions.makeBoundin
 }  // namespace
 
 // new ItemEntity(level, x, y, z, stack): it hops up, and up to a tenth of a block a tick sideways.
-void Game::spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay, u64 age) {
+u32 Game::spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay, u64 age) {
     const double vx = random_double() * 0.2 - 0.1, vz = random_double() * 0.2 - 0.1;
-    spawn_item(std::move(stack), x, y, z, vx, 0.2, vz, pickup_delay, age);
+    return spawn_item(std::move(stack), x, y, z, vx, 0.2, vz, pickup_delay, age);
 }
 
 // new ItemEntity(level, x, y, z, stack, vx, vy, vz) + Level.addFreshEntity: a random yaw, and
@@ -127,8 +127,21 @@ u32 Game::item_expires(u32 k) const {
     return static_cast<u32>(from + kLifetime - 1);
 }
 
+// Entity.setInvulnerableTime: for so many of its ticks the item is hurt by nothing that does not bypass that (commonTick counts
+// them, at the beginning of each). No file and no other dimension is told of it.
+void Game::spare_item(u32 slot, u32 ticks) {
+    if (slot == kNone || ticks == 0) return;
+    spared_items_.push_back({ents_.handle(ents_.by_slot(slot)), item_born_[item_of_slot_[slot]] + ticks - 1});
+}
+bool Game::item_spared(u32 row) const {
+    const entity::Handle item = ents_.handle(row);
+    return std::any_of(spared_items_.begin(), spared_items_.end(),
+                       [&](const Spared& s) { return s.item == item && entity_tick_ <= s.until; });
+}
+
 // Entity.discard: whoever sees it is told at once, then the entity is gone.
 void Game::remove_item(u32 slot) {
+    unride(ents_.by_slot(slot));
     const u32 k = item_of_slot_[slot], last = static_cast<u32>(item_slot_.size()) - 1;
     DCHECK(k != kNone);
     const u32 row = ents_.by_slot(slot);
@@ -173,6 +186,10 @@ void Game::move_item_cell(u32 slot, double old_x, double old_z) {
 void Game::tick_item(u32 slot, u32 row) {
     u32 k = item_of_slot_[slot];
     if (UNLIKELY(ents_.item[row].empty())) return remove_item(slot);  // "if (getItem().isEmpty()) discard()"
+    if (UNLIKELY(!spared_items_.empty()))                             // (...and with its last tick of that it is spared no more)
+        std::erase_if(spared_items_, [&](const Spared& s) {
+            return s.until < entity_tick_ || (s.until == entity_tick_ && s.item == ents_.handle(row));
+        });
     const double ox = ents_.x[row], oy = ents_.y[row], oz = ents_.z[row];
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
@@ -349,11 +366,8 @@ void Game::merge_item(u32 k) {
 // down, is touched - for an item that is ItemEntity.playerTouch: into the inventory with it.
 void Game::pick_up_items(u32 pi) {
     if (UNLIKELY(players_[pi].spectator())) return;
-    const PoseSize size = pose_size(ents_.pose[pi]);
-    const double height = static_cast<double>(size.height);
-    const double half = static_cast<double>(size.width / 2.0f);
-    const Box area{{ents_.x[pi] - half - 1.0, ents_.y[pi] - 0.5, ents_.z[pi] - half - 1.0},
-                   {ents_.x[pi] + half + 1.0, ents_.y[pi] + height + 0.5, ents_.z[pi] + half + 1.0}};
+    const world::Aabb touches = touch_area(pi);
+    const Box area{{touches.min[0], touches.min[1], touches.min[2]}, {touches.max[0], touches.max[1], touches.max[2]}};
     item_scratch_.clear();
     // The cells are by where an item stands; its box reaches half its width further.
     item_grid_.for_each(item_cell_of(area.min[0] - kItemHalfWidth), item_cell_of(area.min[2] - kItemHalfWidth),

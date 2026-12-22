@@ -2561,6 +2561,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         hotbar("kSculkCatalyst")
         cursors = lambda *each: "minecraft:sculk_catalyst{cursors:[" + ",".join(
             f"{{pos:[I;{p[0]},{p[1]},{p[2]}],charge:{charge}}}" for p, charge in each) + "]}"
+        # (In the middle of a block. Never `f"{x}.5"`: of -7 that is -7.5, the block before it - and where the two servers have us
+        # stand on either side of nought, a pig nine blocks off is eight on one of them.)
+        pig = lambda x, z, tag: console("summon minecraft:pig {} {} {} {{NoAI:1b,Silent:1b,Tags:[\"{}\"]}}".format(
+            at(x, 0, 0)[0] + 0.5, at(0, 1, 0)[1], at(0, 0, z)[2] + 0.5, tag))
         step("B sets a sculk catalyst", lambda: (b.select(0), b.use(at(0, 0, 3))), ticks=4, shown=True)
         step("a catalyst with a charge of one over the grass: a vein, sculk under it, veins around, and it is spent", ticks=6,
              action=lambda: (setblock(at(0, 1, 3), "minecraft:air"), lock.sync(), setblock(at(0, 1, 3), cursors((at(0, 1, 6), 1)))))
@@ -2568,12 +2572,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (setblock(at(0, 1, 3), "minecraft:air"), lock.sync(), setblock(at(0, 1, 3), cursors((at(-3, 4, 6), 1)))))
         step("a pig dies nine blocks from it: nothing", ticks=6,
              action=lambda: (setblock(at(0, 1, 3), "minecraft:air"), lock.sync(), setblock(at(0, 1, 3), "minecraft:sculk_catalyst"), lock.sync(),
-                             console(f"summon minecraft:pig {at(0, 0, 0)[0]}.5 {at(0, 1, 0)[1]} {at(0, 0, 12)[2]}.5 {{NoAI:1b,Silent:1b,Tags:[\"far\"]}}"),
-                             lock.sync(), console("kill @e[tag=far]")),
+                             pig(0, 12, "far"), lock.sync(), console("kill @e[tag=far]")),
              chance=True)
         step("a pig dies four blocks from it: it blooms for eight ticks, and the grass the pig lay on is sculk", ticks=40,
-             action=lambda: (console(f"summon minecraft:pig {at(-4, 0, 0)[0]}.5 {at(0, 1, 0)[1]} {at(0, 0, 3)[2]}.5 {{NoAI:1b,Silent:1b,Tags:[\"near\"]}}"),
-                             lock.sync(), console("kill @e[tag=near]")),
+             action=lambda: (pig(-4, 3, "near"), lock.sync(), console("kill @e[tag=near]")),
              until=lambda blocks: blocks.get(at(0, 1, 3)) == mc.BLOCK["kSculkCatalyst"] and blocks.get(at(-4, 0, 3)) == mc.BLOCK["kSculk"],
              about=[at(0, 1, 3), at(-4, 0, 3)], chance=True)
         step("the console clears the place", ticks=6, loose=True,
@@ -2801,6 +2803,23 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("a dragon that only hangs there is killed", ticks=4, heard=True,
              action=lambda: (setblock(at(1, 0, 2), "minecraft:grass_block"), summon("ender_dragon", 2, 5, 3, " {NoAI:1b,Silent:1b}"), beat(2),
                              console("kill @e[type=minecraft:ender_dragon]")))
+        # (One that hovers sits: its wings go a tenth of their turn a tick, and are heard in the ninth tick and the nineteenth.)
+        step("...and one that hovers beats its wings", ticks=22, heard=True,
+             action=lambda: summon("ender_dragon", 2, 6, 3, " {Silent:1b}"))
+        step("...until it is killed too", ticks=4, heard=True, action=lambda: console("kill @e[type=minecraft:ender_dragon]"))
+        falls = "Motion:[0.0d,-0.5d,0.0d]"
+        step("a trident comes down", ticks=14, heard=True, action=lambda: summon("trident", 2, 4, 6, f" {{{falls}}}"))
+        step("a wind charge comes down, and bursts", ticks=12, heard=True,
+             action=lambda: (console("kill @e[type=minecraft:trident]"), summon("wind_charge", 2, 4, 6, f" {{{falls},acceleration_power:0d}}")))
+        step("a ghast's fireball with no power in it comes down, and goes off", ticks=14, heard=True,
+             action=lambda: summon("fireball", 2, 4, 6, f" {{{falls},acceleration_power:0d,ExplosionPower:0b}}"))
+        step("a rocket goes up, and off", ticks=8, heard=True, action=lambda: summon("firework_rocket", 2, 2, 6, " {LifeTime:3}"))
+        console("gamerule minecraft:fire_spread_radius_around_player 0")
+        idle(3)
+        step("lightning strikes: in its first tick, and lights nothing", ticks=2, heard=True, action=lambda: summon("lightning_bolt", 2, 1, 6))
+        console("kill @e[type=minecraft:lightning_bolt]")       # (how often it is seen again is drawn)
+        console("gamerule minecraft:fire_spread_radius_around_player 128")
+        idle(3)
         step("B has a record played, and takes it out", ticks=6, heard=True, chance=True,
              action=lambda: (setblock(at(1, 1, 2), "minecraft:jukebox"), b.give(36, "kMusicDisc13", 1), lock.sync(), b.use(at(1, 1, 2)), beat(45),
                              b.select(8), b.use(at(1, 1, 2))))
@@ -2858,20 +2877,35 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
             step(f"B breaks and sets the stone: the {time_} warning", ticks=230, heard=True, said=True,
                  action=lambda: (b.dig(at(1, 1, 1)), beat(12), count()))
             step(f"...and it is put back unheard ({time_})", lambda: setblock(at(1, 1, 1), "minecraft:stone"), ticks=2, heard=True)
-        # A warden comes up where a block has a whole top with nothing on it, five blocks about: slabs leave it no room (but where
-        # the two stand, who are in its way). None comes here before it has a mind (docs/conventions/game-events.md).
+        # Twenty tries for a warden, five blocks about, each at a block with a whole top that has nothing on it: one is made there, and
+        # heard, before it is asked whether it has room. So with slabs on all of that ground nobody tries - the two stand beyond it:
+        # a block that somebody stands on is a floor with no room, and how many of the tries fall on it is drawn -; and with a floor
+        # over all of it, and a roof two blocks above, every try is heard. (Where there is room vanilla has its warden, and none comes
+        # here before it has a mind: docs/conventions/game-events.md.) Nobody walks there, which the sensor would hear.
+        about_it = lambda y0, y1: (*at(-5, y0, -2), *at(5, y1, 8))
+        aside = lambda x, z: console("tp {} {} {} {}".format(name_a, at(x, 0, 0)[0] + 0.5, at(0, 1, 0)[1], at(0, 0, z)[2] + 0.5))
         setblock(at(1, 1, 1), "minecraft:air")
-        floor = (((-5, -2), (2, -2)), ((4, -2), (5, -2)), ((-5, -1), (5, -1)), ((-5, 0), (-1, 0)), ((1, 0), (5, 0)), ((-5, 1), (5, 8)))
-        for (x0, z0), (x1, z1) in floor:
-            console("fill {} {} {} {} {} {} minecraft:stone_slab keep".format(*at(x0, 1, z0), *at(x1, 1, z1)))
+        to(0, 1, -4)
+        aside(3, -5)
+        idle(3)
+        console("fill {} {} {} {} {} {} minecraft:stone_slab keep".format(*about_it(1, 1)))
         setblock(at(1, 2, 1), "minecraft:stone")
         idle(3)
-        step("...the fourth, and no room for a warden: it is heard", ticks=110, heard=True, said=True, chance=True,
+        step("...the fourth, and no floor for a warden: what answers is heard", ticks=230, heard=True, said=True, chance=True,
              action=lambda: (b.dig(at(1, 2, 1)), beat(12), count()))
+        setblock(at(1, 2, 1), "minecraft:stone")
+        for y0, y1 in ((3, 3), (6, 7)):
+            console("fill {} {} {} {} {} {} minecraft:stone".format(*about_it(y0, y1)))
+        idle(3)
+        step("...again, and a floor with no room over it: a warden is heard at each of twenty tries, and then what answers", ticks=110,
+             heard=True, said=True, chance=True, action=lambda: (b.dig(at(1, 2, 1)), beat(12), count()))
         step("it is asked for: there is none", ticks=4, said=True,
              action=lambda: b.c.send("chat_command", mc.mc_str("data get entity @e[type=minecraft:warden,limit=1] Health")))
-        for (x0, z0), (x1, z1) in floor:
-            console("fill {} {} {} {} {} {} minecraft:air replace minecraft:stone_slab".format(*at(x0, 1, z0), *at(x1, 1, z1)))
+        console("fill {} {} {} {} {} {} minecraft:air replace minecraft:stone".format(*about_it(3, 7)))
+        console("fill {} {} {} {} {} {} minecraft:air replace minecraft:stone_slab".format(*about_it(1, 1)))
+        to(0, 1, 0)
+        aside(3, -2)
+        idle(3)
         console("difficulty peaceful")
         console(f"effect clear {name_b}")
         console(f"effect clear {name_a}")
@@ -3754,6 +3788,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
     if console and wanted():
         at = place(101)
         near = lambda n: console(f"gamerule minecraft:fire_spread_radius_around_player {n}")
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)        # (copper weathers by a random tick, and a rod is copper)
 
         def strike(dx: int, dy: int, dz: int) -> None:
             """A bolt on top of the block that is there."""
@@ -3762,21 +3798,29 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
 
         step("the console lays stone, and nothing lights a fire", ticks=4,
              action=lambda: (near(0), fill(at(-5, 0, 1), at(5, 0, 10), "minecraft:stone")))
-        # The power is there with the bolt's first tick and over with the eighth after it; the lamp beside it, four later.
-        step("a rod with a lamp beside it", ticks=4,
-             action=lambda: (setblock(at(0, 1, 4), "minecraft:lightning_rod"), setblock(at(1, 1, 4), "minecraft:redstone_lamp")))
-        step("...is struck", lambda: strike(0, 1, 4), ticks=18)
-        for name, facing in (("lies", "east"), ("lies across", "north"), ("hangs", "down")):
-            step(f"a rod that {name}", ticks=4,
-                 action=lambda facing=facing: setblock(at(0, 1, 4), f"minecraft:lightning_rod[facing={facing}]"))
-            step(f"a rod that {name} is struck", lambda: strike(0, 1, 4), ticks=18)
+        # Its power is there with the bolt's first tick - which is told behind that tick, sooner or later: the step of its own - and
+        # over with the eighth after it, and the lamp beside it goes out four later. That is counted from a stone that is set, or
+        # taken away, as they begin: what a step's action does to a block is its tick 0.
+        marks = [0]
+
+        def struck(name: str, dx: int, dy: int, dz: int) -> None:
+            step(f"{name} is struck", lambda: strike(dx, dy, dz), ticks=1)
+            marks[0] += 1
+            step(f"{name}: how long its power lasts", ticks=16,
+                 action=lambda: setblock(at(5, 1, 2), "minecraft:stone" if marks[0] % 2 else "minecraft:air"))
+
+        for name, facing in (("a rod that stands", "up"), ("a rod that lies", "east"), ("a rod that lies across", "north"), ("a rod that hangs", "down")):
+            step(f"{name}, with a lamp beside it", ticks=4,
+                 action=lambda facing=facing: (setblock(at(0, 1, 4), f"minecraft:lightning_rod[facing={facing}]"),
+                                               setblock(at(1, 1, 4), "minecraft:redstone_lamp")))
+            struck(name, 0, 1, 4)
         step("a bolt that comes down beside a rod", lambda: strike(-2, 0, 4), ticks=12)
         # (Copper that has weathered is as new when it is struck, and a rod is copper: it is another block then, whose onPlace asks
         # for the tick that ends its power.)
-        step("a rod that has weathered, and waxed", ticks=4,
+        step("a rod that has weathered, and one that is waxed", ticks=4,
              action=lambda: (setblock(at(0, 1, 4), "minecraft:oxidized_lightning_rod"), setblock(at(3, 1, 7), "minecraft:waxed_oxidized_lightning_rod")))
-        step("...is struck", lambda: strike(0, 1, 4), ticks=18)
-        step("...and the waxed one", lambda: strike(3, 1, 7), ticks=18)
+        struck("a rod that has weathered", 0, 1, 4)
+        struck("a rod that is waxed", 3, 1, 7)
         step("copper that has weathered, stairs of it, and waxed", ticks=4,
              action=lambda: (setblock(at(-3, 1, 4), "minecraft:oxidized_copper"),
                              setblock(at(-3, 1, 7), "minecraft:weathered_cut_copper_stairs[facing=east,half=top]"),
@@ -3797,6 +3841,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place again", ticks=60, loose=True,
              action=lambda: (console("difficulty peaceful"), fill(at(-5, 1, 1), at(5, 3, 10), "minecraft:air"),
                              fill(at(-5, 0, 1), at(5, 0, 10), "minecraft:grass_block")))
+        speed(rest_speed)
 
     # ---- what enchanted boots do where their wearer goes (server/entities/boots.cpp): at night, when no ice melts.
     section("boots")

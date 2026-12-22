@@ -796,6 +796,8 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         if (floor_int(ents_.y[row]) != sent_to && tick_count(row) != 0)
             ents_.set_state(row, 0, proto::gen::entity_data::shulker::kPeek);
     }
+    // BlockAttachedEntity.setPos: what hangs is in the block it is sent to, wherever in it that is.
+    if (UNLIKELY(row >= players_.size() && hangs(row))) hung_goes(ents_.slot[row], ents_.x[row], ents_.y[row], ents_.z[row]);
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
     // (teleportSetPosition: "setYHeadRot(absoluteDestination.yRot())". Whom a block pushes up is put there by snapTo, which
@@ -843,7 +845,8 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     } else if (slot < orbs_.size() && orbs_[slot].alive) {
         move_orb_cell(slot, old_x, old_z);  // ...and so does an orb
     } else if (is_shot(slot)) {
-        move_in_target_grid(slot, ents_.x[row], ents_.z[row]);  // ...and what flies and can be hit
+        move_in_target_grid(slot, ents_.x[row], ents_.z[row]);  // ...and what flies
+        if (UNLIKELY(shot_cells_kept_)) move_in_shot_cells(slot);
     }
     // Where it stands now: the grid of what can be pushed, and - for what moves by itself -
     // TeleportCommand.performTeleport's setOnGround(true), which looks for the block under it.
@@ -932,6 +935,13 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         return add_item_spawner(uuid, x, y, z, yaw, 0);                               // (of nothing, and gone at once)
     if (type == entity_type::kLightningBolt) return add_bolt(uuid, x, y, z, yaw, 0);  // server/lightning.cpp
     if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
+    // (Entity.load of a tag without a `Facing`: a frame faces down, a painting south.)
+    if (UNLIKELY(type == entity_type::kCushion)) {
+        const double at[3] = {x, y, z};
+        return make_cushion(at);
+    }
+    if (UNLIKELY(entity::hangs(type)))
+        return make_hung(type, {floor_int(x), floor_int(y), floor_int(z)}, entity::is_frame(type) ? u32{world::kDown} : 3u);
     entity::Store::Moves moved;
     const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, 0, moved);
     const u32 slot = ents_.slot[row];
@@ -948,6 +958,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         start_ticking(slot, kMoverEmptyItem);  // an item of nothing: gone with its first tick
     } else if (type == entity_type::kEndCrystal) {
         crystal_made(slot);  // server/end/crystals.cpp
+    } else if (entity::is_hull(type)) {
+        vehicle_made(slot);  // server/entities/vehicles.cpp
     } else if (!entity_type::kInfo[type].living) {
         ents_.set_no_gravity(row, true);
         enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
@@ -956,12 +968,20 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
         attr_pending_.push_back(ents_.handle(row));  // it lives, and nothing here ticks it: refresh_pending_attributes
     }
+    if (UNLIKELY(entity::is_horse(type))) horse_made(slot);               // server/mobs/mob_horse.cpp
     if (UNLIKELY(type == entity_type::kZombieVillager)) draw_trade(row);  // (ZombieVillager.defineSynchedData)
     return slot;
 }
 
 // Entity.discard, whatever the entity is.
-void Game::remove_entity(u32 slot) {
+void Game::remove_entity(u32 slot, bool leaves) {
+    unride(ents_.by_slot(slot), leaves);  // setRemoved: it gets off, and whoever sits on it does
+    if (UNLIKELY(holds_.find(slot) != nullptr)) {
+        // AbstractChestBoat, AbstractMinecartContainer.remove: "if (reason.shouldDestroy()) Containers.dropContents(level(),
+        // this, this)", ahead of anything else of it. (What a horse carries falls when it dies.)
+        if (!leaves && entity::is_hull(ents_.type[ents_.by_slot(slot)])) drop_hold(slot);
+        hold_gone(slot);
+    }
     if (slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) return remove_item(slot);
     if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot);
     if (is_shot(slot)) return remove_shot(slot);
@@ -973,9 +993,16 @@ void Game::remove_entity(u32 slot) {
         falling_[slot] = {};
         std::erase(falling_slots_, slot);
     }
+    if (const u32 type = ents_.type[ents_.by_slot(slot)]; UNLIKELY(entity::is_hull(type)))
+        vehicle_gone(slot);
+    else if (UNLIKELY(entity::is_horse(type)))
+        horse_gone(slot), mount_gone(slot);
+    else if (UNLIKELY(type == entity_type::kPig || type == entity_type::kStrider))
+        mount_gone(slot);
     stop_ticking(slot);
     leave_push_grid(slot);
     leave_still_grid(slot);
+    unhang(slot);
     entity::Store::Moves moved;
     tracker_.despawn(ents_.by_slot(slot), out_.data(), moved);
 }

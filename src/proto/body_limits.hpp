@@ -75,6 +75,8 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     read(id::kMovePlayerPosRot, 3 * kDouble + 2 * kFloat + 1);
     read(id::kMovePlayerRot, 2 * kFloat + 1);
     read(id::kMovePlayerStatusOnly, 1);
+    read(id::kMoveVehicle, 3 * kDouble + 2 * kFloat + kBool);
+    read(id::kPaddleBoat, 2 * kBool);
     read(id::kPickItemFromBlock, kPos + kBool);
     read(id::kPickItemFromEntity, kVar + kBool);
     read(id::kPingRequest, kLong);
@@ -109,8 +111,6 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     unread(id::kEntityTagQuery, 2 * kVar);
     unread(id::kJigsawGenerate, kPos + kVar + kBool);
     unread(id::kLockDifficulty, kBool);
-    unread(id::kMoveVehicle, 3 * kDouble + 2 * kFloat + kBool);
-    unread(id::kPaddleBoat, 2 * kBool);
     unread(id::kPong, 4);
     unread(id::kRecipeBookChangeSettings, kVar + 2 * kBool);
     unread(id::kRecipeBookSeenRecipe, kVar);

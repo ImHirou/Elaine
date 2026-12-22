@@ -52,6 +52,7 @@
 #include "entity/attributes.hpp"
 #include "entity/effects.hpp"
 #include "entity/identity.hpp"
+#include "entity/riding.hpp"
 #include "item/stack.hpp"
 #include "proto/gen/current.hpp"
 
@@ -128,7 +129,17 @@ inline constexpr u16 kAttrSync = 1 << 13;            // AttributeMap.attributesT
                                                      // those who are to know are told (Attributes::to_sync)
 inline constexpr u16 kGone = 1 << 14;                // a player that died, when its death is over (Entity.remove(KILLED)):
                                                      // out of the level until it comes back - shown to nobody, shown nothing
+inline constexpr u16 kMounted = 1 << 15;             // it sits on something, or something sits on it: Store::riding says who
+static_assert((kOnGround | kNeedsSync | kSyncVelocity | kMoved | kLiving | kTrackDeltas | kNoGravity | kPrecise |
+               kHorizontalCollision | kVerticalCollision | kSyncPosition | kSpectator | kCameraAway | kAttrSync | kGone |
+               kMounted) == kOnGround + kNeedsSync + kSyncVelocity + kMoved + kLiving + kTrackDeltas + kNoGravity + kPrecise +
+                                kHorizontalCollision + kVerticalCollision + kSyncPosition + kSpectator + kCameraAway + kAttrSync +
+                                kGone + kMounted);
 }  // namespace flag
+
+// Store::dirty, beside the synchronized values: the list of who sits on it is another (ServerEntity.sendChanges looks at that
+// before anything else). No value has an id so high.
+inline constexpr u32 kPassengersDirty = 1u << 31;
 
 // Entity.DATA_SHARED_FLAGS_ID bits (Entity.FLAG_*).
 namespace shared_flag {
@@ -184,6 +195,15 @@ constexpr bool is_zombie_body(u32 type) {
     return type == proto::gen::entity_type::kZombieVillager || type == proto::gen::entity_type::kDrowned;
 }
 
+// "extends ItemFrame"; "extends HangingEntity", which hangs on a wall and faces away from it (Store::hung_dir); "extends
+// BlockAttachedEntity", which is put to a block (Store::hung_at) and goes nowhere: server/entities/hanging.cpp. (A leash's knot
+// is one too, and is nothing here.)
+constexpr bool is_frame(u32 type) {
+    return type == proto::gen::entity_type::kItemFrame || type == proto::gen::entity_type::kGlowItemFrame;
+}
+constexpr bool hangs(u32 type) { return is_frame(type) || type == proto::gen::entity_type::kPainting; }
+constexpr bool is_attached(u32 type) { return hangs(type) || type == proto::gen::entity_type::kCushion; }
+
 // What a tag can say of an entity, and few entities are told (Entity.load and the classes below
 // it): a name, whether it is heard, an armor stand's pose. `bits` are cold::k*.
 namespace cold {
@@ -215,6 +235,10 @@ inline constexpr u16 kAggressive = 1, kBabyZombie = 2, kBreaksDoors = 4, kPowere
 // Cold::horse, as AbstractHorse.DATA_ID_FLAGS has it: tamed, bred by a player, grazing, on its hind legs, its mouth open.
 namespace horse {
 inline constexpr u8 kTame = 2, kBred = 8, kEating = 16, kStanding = 32, kOpenMouth = 64;
+}
+// Cold::mount.
+namespace mount {
+inline constexpr u8 kDash = 1, kSuffocating = 2, kChest = 4;
 }
 // A camel, and a camel husk (CamelHusk extends Camel): the horses that are here - what Cold::horse is written for, and
 // Cold::last_pose_tick.
@@ -314,7 +338,12 @@ struct Cold {
     u8 villager_type = kPlainsVillager, villager_profession = 0;
     bool villager_settled = false;
     i32 villager_level = 0;
-    i32 horse_variant = 0;  // Horse.DATA_ID_TYPE_VARIANT: its coat, and its markings << 8
+    i32 horse_variant = 0;  // Horse.DATA_ID_TYPE_VARIANT: its coat, and its markings << 8; Llama.DATA_VARIANT_ID
+    // What is ridden: Pig.DATA_BOOST_TIME and Strider's (for how long it runs: a client counts it down by itself), and of
+    // mount::k*: Camel.DASH, Strider.DATA_SUFFOCATING, AbstractChestedHorse.DATA_ID_CHEST. Llama.DATA_STRENGTH_ID.
+    i32 boost_time = 0;
+    u8 mount = 0;
+    i32 llama_strength = 0;
     // AreaEffectCloud.DATA_PARTICLE as the wire has it - the particle's type, its options (set_cloud_particle); empty: as it is
     // made.
     std::vector<u8> particle;
@@ -394,6 +423,20 @@ class Store {
     // ...and what few of them have at a time: mob effects, by slot. Read them freely; write
     // them through the game (server/entities/effects.cpp).
     Effects effects;
+
+    // ---- who sits on whom (entity/riding.hpp), by slot. Read it freely; the game alone writes it, by these two - of rows -,
+    // which keep flag::kMounted and tell the tracker (kPassengersDirty). (server/riding.cpp: Game::start_riding, stop_riding.)
+    Riding riding;
+    bool mounted(u32 ei) const { return (flags[ei] & flag::kMounted) != 0; }
+    void board(u32 who, u32 vehicle, bool in_front);
+    void get_off(u32 who);
+    // ...and what boats and carts show of themselves: an entity's, or what one is made as.
+    BySlot<Hull> hulls;
+    const Hull& hull(u32 ei) const {
+        static const Hull kAsMade;
+        const Hull* h = hulls.find(slot[ei]);
+        return h ? *h : kAsMade;
+    }
 
     Handle handle(u32 ei) const { return (static_cast<u64>(slot_gen_[slot[ei]]) << kSlotBits) | slot[ei]; }
     // The row a handle refers to, kNone if that entity is gone.
@@ -578,6 +621,23 @@ class Store {
         make_cold(ei).state = state_now;
         dirty[ei] |= 1u << data;
     }
+    // Horse.setTypeVariant, Llama.setVariant; Llama.setStrength, which says how much it carries.
+    void set_horse_variant(u32 ei, i32 v) {
+        const Cold* c = cold(ei);
+        if ((c ? c->horse_variant : 0) == v) return;
+        make_cold(ei).horse_variant = v;
+        dirty[ei] |= 1u << (is_llama(type[ei]) ? proto::gen::entity_data::llama::kVariant
+                                               : proto::gen::entity_data::horse::kIdTypeVariant);
+    }
+    i32 llama_strength(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c ? c->llama_strength : 0;
+    }
+    void set_llama_strength(u32 ei, i32 v) {
+        if (llama_strength(ei) == v) return;
+        make_cold(ei).llama_strength = v;
+        dirty[ei] |= 1u << proto::gen::entity_data::llama::kStrength;
+    }
     // AbstractHorse.getFlag / setFlag, of DATA_ID_FLAGS: one of horse::k*. (Asked of several: any of them.)
     bool horse_flag(u32 ei, u8 of) const {
         const Cold* c = cold(ei);
@@ -664,6 +724,55 @@ class Store {
         c.sleeping_pos = packed;
         dirty[ei] |= 1u << proto::gen::entity_data::living_entity::kSleepingPos;
     }
+    // ---- what is ridden (server/entities/vehicles.cpp and boats.cpp, minecarts.cpp; server/mobs/mounts.cpp, mob_horse.cpp)
+    // VehicleEntity.setHurtTime, setHurtDir, setDamage.
+    void set_hurt_time(u32 ei, i32 v) { set_hull(ei, &Hull::hurt, v, proto::gen::entity_data::vehicle_entity::kIdHurt); }
+    void set_hurt_dir(u32 ei, i32 v) { set_hull(ei, &Hull::hurt_dir, v, proto::gen::entity_data::vehicle_entity::kIdHurtdir); }
+    void set_damage(u32 ei, float v) { set_hull(ei, &Hull::damage, v, proto::gen::entity_data::vehicle_entity::kIdDamage); }
+    // AbstractBoat.setPaddleState, setBubbleTime.
+    void set_paddles(u32 ei, bool left, bool right) {
+        namespace boat = proto::gen::entity_data::abstract_boat;
+        if (hull(ei).paddles[0] != left) hulls.make(slot[ei]).paddles[0] = left, dirty[ei] |= 1u << boat::kIdPaddleLeft;
+        if (hull(ei).paddles[1] != right) hulls.make(slot[ei]).paddles[1] = right, dirty[ei] |= 1u << boat::kIdPaddleRight;
+    }
+    void set_bubble_time(u32 ei, i32 v) {
+        set_hull(ei, &Hull::bubble_time, v, proto::gen::entity_data::abstract_boat::kIdBubbleTime);
+    }
+    // AbstractMinecart.setCustomDisplayBlockState, setDisplayOffset; MinecartFurnace.setHasFuel; MinecartCommandBlock's command
+    // and what it last answered.
+    void set_display_block(u32 ei, u32 block) {
+        set_hull(ei, &Hull::display_block, block, proto::gen::entity_data::abstract_minecart::kIdCustomDisplayBlock);
+    }
+    void set_display_offset(u32 ei, i32 v) {
+        hulls.make(slot[ei]).offset_set = true;
+        set_hull(ei, &Hull::display_offset, v, proto::gen::entity_data::abstract_minecart::kIdDisplayOffset);
+    }
+    void set_cart_fuel(u32 ei, bool on) { set_hull(ei, &Hull::fuel, on, proto::gen::entity_data::minecart_furnace::kIdFuel); }
+    void set_cart_command(u32 ei, std::vector<u8> text) {
+        set_hull(ei, &Hull::command, std::move(text), proto::gen::entity_data::minecart_command_block::kIdCommandName);
+    }
+    void set_cart_output(u32 ei, std::vector<u8> component) {
+        set_hull(ei, &Hull::last_output, std::move(component), proto::gen::entity_data::minecart_command_block::kIdLastOutput);
+    }
+    // ItemBasedSteering's boost time, of a pig and a strider; the bits of entity::mount, and the value each is told with.
+    void set_boost_time(u32 ei, i32 v) {
+        const Cold* c = cold(ei);
+        if ((c ? c->boost_time : 0) == v) return;
+        make_cold(ei).boost_time = v;
+        static_assert(proto::gen::entity_data::pig::kBoostTime == proto::gen::entity_data::strider::kBoostTime);
+        dirty[ei] |= 1u << proto::gen::entity_data::pig::kBoostTime;
+    }
+    bool mount_bit(u32 ei, u8 bit) const {
+        const Cold* c = cold(ei);
+        return c && (c->mount & bit);
+    }
+    void set_mount_bit(u32 ei, u8 bit, bool on) {
+        if (mount_bit(ei, bit) == on) return;
+        make_cold(ei).mount ^= bit;
+        dirty[ei] |= 1u << (bit == mount::kDash          ? proto::gen::entity_data::camel::kDash
+                            : bit == mount::kSuffocating ? proto::gen::entity_data::strider::kSuffocating
+                                                         : proto::gen::entity_data::abstract_chested_horse::kIdChest);
+    }
     // The stack an item entity is (ItemEntity.setItem). Always dirty: vanilla compares the
     // objects, and a stack that was set is never the one that was there.
     void set_item(u32 ei, item::ItemStack v) {
@@ -744,6 +853,42 @@ class Store {
     Handle shot_owner(u32 ei) const { return start_pos[ei]; }
     void set_shot_owner(u32 ei, Handle owner) { start_pos[ei] = owner; }
 
+    // ---- what hangs on a block (BlockAttachedEntity, HangingEntity; server/entities/hanging.cpp keeps the rest of it)
+    // HangingEntity.DATA_DIRECTION, a Direction by its number, in the column an arrow's flags have; and the block it is in
+    // (BlockAttachedEntity.pos) as the wire packs one, in the one a falling block's start has. Its add_entity carries both.
+    u32 hung_dir(u32 ei) const { return shot_flags[ei]; }
+    u64 hung_at(u32 ei) const { return start_pos[ei]; }
+    void set_hung(u32 ei, u64 packed, u32 dir) {
+        start_pos[ei] = packed;
+        if (shot_flags[ei] == dir) return;
+        shot_flags[ei] = static_cast<u8>(dir);
+        dirty[ei] |= 1u << proto::gen::entity_data::hanging_entity::kDirection;
+    }
+    // ItemFrame.setItem: always dirty, as an item entity's is (ItemStack has no equals) - but of none where there was none
+    // (ItemStack.EMPTY is one object). And setRotation: 0..7, eighths of a turn, in the column a fuse has.
+    void set_framed(u32 ei, item::ItemStack v) {
+        if (v.empty() && item[ei].empty()) return;
+        item[ei] = std::move(v);
+        dirty[ei] |= 1u << proto::gen::entity_data::item_frame::kItem;
+    }
+    void set_framed_turn(u32 ei, i32 v) {
+        if (v == fuse[ei]) return;
+        fuse[ei] = v;
+        dirty[ei] |= 1u << proto::gen::entity_data::item_frame::kRotation;
+    }
+    // Painting.setVariant: which picture it is (reg::painting_variant), in the same column.
+    void set_painting(u32 ei, u32 variant) {
+        if (static_cast<i32>(variant) == fuse[ei]) return;
+        fuse[ei] = static_cast<i32>(variant);
+        dirty[ei] |= 1u << proto::gen::entity_data::painting::kPaintingVariant;
+    }
+    // Cushion.setColor, in that column too.
+    void set_cushion(u32 ei, u32 color) {
+        if (static_cast<i32>(color) == fuse[ei]) return;
+        fuse[ei] = static_cast<i32>(color);
+        dirty[ei] |= 1u << proto::gen::entity_data::cushion::kColor;
+    }
+
     // ---- an end crystal (server/end/crystals.cpp)
     // EndCrystal.setBeamTarget: the block its beam goes to, as the wire packs one, or none - in the column a falling
     // block's start has. And setShowBottom.
@@ -788,15 +933,18 @@ class Store {
                                                          // against a lookup per TNT and tick in the tracker's encode pass.
                                                          // Of an experience orb: ExperienceOrb.DATA_VALUE (set_orb_value);
                                                          // of a cloud its radius (cloud_radius); of a trident its loyalty
-                                                         // and whether it shines (set_trident)
+                                                         // and whether it shines (set_trident);
+                                                         // of a frame how what it holds is turned, of a painting which it is
     u16* block_state = nullptr;                          // FallingBlockEntity.blockState: what its add_entity carries as `data`
                                                          // Of an arrow: its pierce level (arrow_pierce)
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;
                                                          // 0 is BlockPos.ZERO, its default. Written once, when it is made
                                                          // (what flies: who shot it, written again when that is found; an
-                                                         // end crystal: where its beam goes, whenever it turns)
+                                                         // end crystal: where its beam goes, whenever it turns; what
+                                                         // hangs: the block it is in, set_hung)
     u8* shot_flags = nullptr;                            // shot::k*: an arrow's two flags and whether it is in the ground;
-                                                         // whether a cloud waits (an end crystal: crystal::k*)
+                                                         // whether a cloud waits (an end crystal: crystal::k*; what
+                                                         // hangs: the way it faces, hung_dir)
     Uuid* uuid = nullptr;                                // cold: only read when the entity is shown to someone, or looked
                                                          // for (find); written by create and set_uuid alone
 
@@ -807,6 +955,12 @@ class Store {
         f(flags), f(type), f(slot), f(dirty), f(shared_flags), f(pose), f(living_flags), f(skin_parts), f(main_hand), f(item),
             f(fuse), f(uuid);
         f(block_state), f(start_pos), f(shot_flags);
+    }
+    template <class V>
+    void set_hull(u32 ei, V Hull::* of, V v, u32 data) {
+        if (hull(ei).*of == v) return;
+        hulls.make(slot[ei]).*of = std::move(v);
+        dirty[ei] |= 1u << data;
     }
     void grow(u32 cap);
     void move_row(u32 from, u32 to, Moves& moved);

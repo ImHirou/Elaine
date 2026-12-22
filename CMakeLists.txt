@@ -15,6 +15,7 @@ option(MC_TESTS "Build unit tests" ON)
 option(MC_BENCH "Build micro-benchmarks" ON)
 option(MC_FRAME_POINTERS "Keep frame pointers (cheap, makes perf call graphs reliable)" OFF)
 set(MC_SANITIZE "" CACHE STRING "Sanitizers for dev builds, e.g. address,undefined")
+option(MC_SANITIZE_WORLDGEN "With MC_SANITIZE: the terrain's arithmetic too, which is slow and left out else" OFF)
 set(MC_DEBUG_LEVEL "1" CACHE STRING
     "-g level of sanitizer builds: 1 = functions and lines, all a sanitizer report reads; 2 = locals and types too, for gdb")
 
@@ -278,6 +279,9 @@ set(MC_GAME_SOURCES
   src/server/save/persist.cpp
   src/server/entities/physics.cpp
   src/server/entities/steps.cpp
+  src/server/entities/hanging.cpp
+  src/server/entities/cushions.cpp
+  src/server/entities/armor_stands.cpp
   src/server/mobs/mobs.cpp
   src/server/mobs/equipment.cpp
   src/server/mobs/pickup.cpp
@@ -313,6 +317,8 @@ set(MC_GAME_SOURCES
   src/server/mobs/goals_doors.cpp
   src/server/mobs/mob_vindicator.cpp
   src/server/mobs/mob_camel.cpp
+  src/server/mobs/mob_horse.cpp
+  src/server/mobs/mounts.cpp
   src/server/mobs/interact.cpp
   src/server/players.cpp
   src/server/save/saved_tags.cpp
@@ -331,6 +337,7 @@ set(MC_GAME_SOURCES
   src/server/weather.cpp
   src/server/commands/locate.cpp
   src/server/items/maps.cpp
+  src/server/items/map_frames.cpp
 )
 add_library(core STATIC
   ${MC_GAME_SOURCES}
@@ -403,6 +410,7 @@ add_library(core STATIC
   src/worldgen/generator.cpp
   src/phys/physics.cpp
   src/phys/dragon.cpp
+  src/phys/riding.cpp
   src/ai/path_type.cpp
   src/ai/path.cpp
   src/ai/walk_nodes.cpp
@@ -437,11 +445,16 @@ add_library(core STATIC
   src/server/entities/fishing.cpp
   src/server/lightning.cpp
   src/server/precipitation.cpp
+  src/server/riding.cpp
+  src/server/entities/vehicles.cpp
+  src/server/entities/boats.cpp
+  src/server/entities/minecarts.cpp
   src/server/mobs/ageable.cpp
   src/server/entities/effects.cpp
   src/server/items/loot.cpp
   src/entity/store.cpp
   src/entity/purses.cpp
+  src/entity/riding.cpp
   src/entity/tracker.cpp
   src/server/login/prelogin.cpp
   src/server/blocks/block_entity.cpp
@@ -479,14 +492,20 @@ if(MC_SANITIZE)
     PROPERTIES COMPILE_OPTIONS "-O2")
   # The terrain itself - noise, density, biomes, aquifers, the surface, the carvers - is the larger part
   # by far (a chunk of features needs the terrain of 96): with the sanitizers a new world's first chunk
-  # took 9 s where it takes 3 s without them on these seven files, and the scenarios of such worlds,
-  # which run on this build too, held the cores for a minute each. These files read no input but the
-  # seed and index nothing by it; they ran under both sanitizers until trees and caves were here.
+  # took 9 s where it takes 3 s without them on these files, and the scenarios of such worlds, which run
+  # on this build too, held the cores for a minute each. So the build everybody runs leaves them out -
+  # and what it says of them is nothing: they read no input but the seed, but they are vectors, tables
+  # and buffers indexed by hand like any other. Whoever changes one of them builds once with
+  # -DMC_SANITIZE_WORLDGEN=ON, and runs the unit tests of world generation on that (docs/testing.md).
+  set(mc_terrain_options "-O2")
+  if(NOT MC_SANITIZE_WORLDGEN)
+    list(APPEND mc_terrain_options "-fno-sanitize=all")
+  endif()
   set_source_files_properties(
     src/worldgen/noise.cpp src/worldgen/density.cpp src/worldgen/cells.cpp src/worldgen/climate.cpp src/worldgen/aquifer.cpp
     src/worldgen/terrain.cpp
     src/worldgen/material.cpp src/worldgen/carver.cpp
-    PROPERTIES COMPILE_OPTIONS "-O2;-fno-sanitize=all")
+    PROPERTIES COMPILE_OPTIONS "${mc_terrain_options}")
 endif()
 if(MC_PCH)
   target_precompile_headers(core PRIVATE ${CMAKE_SOURCE_DIR}/src/server/game.hpp)
@@ -532,6 +551,7 @@ if(MC_TESTS)
       tests/unit/crypto_test.cpp
       tests/unit/spsc_test.cpp
       tests/unit/workers_test.cpp
+      tests/unit/platform_test.cpp
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
       tests/unit/dimensions_test.cpp
@@ -554,6 +574,7 @@ if(MC_TESTS)
       tests/unit/brain_test.cpp
       tests/unit/goat_test.cpp
       tests/unit/dragon_test.cpp
+      tests/unit/hanging_test.cpp
       tests/unit/light_test.cpp
       tests/unit/listeners_test.cpp
       tests/unit/entity_test.cpp

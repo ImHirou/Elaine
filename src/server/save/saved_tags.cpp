@@ -1460,17 +1460,26 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
 // ---------------------------------------------------------------------------- entities
 
 Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
+    nbt::Writer w(out);
+    w.root(nbt::kCompound);
+    write_saved(row, w, 0);
+    w.end_compound();
+    return Saved::kOk;
+}
+
+// The entries of one, into the compound that is open - and in those of who sits on it, and on those (`depth`: how far down it is
+// already). A tag is no deeper than 512 (NbtAccounter), and a rider is two further down: who is past that is left out.
+void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
     const u32 slot = ents_.slot[row], type = ents_.type[row];
     const bool is_player = row < players_.size();
     const phys::Body* body =
         slot < movers_.size() && (movers_[slot].kind != gp::kMoverNone || is_player) ? &movers_[slot].body : nullptr;
-    nbt::Writer w(out);
-    w.root(nbt::kCompound);
     // ---- Entity.saveWithoutId
-    w.begin_list("Pos", nbt::kDouble, 3);
-    w.put_double(ents_.x[row]);
+    const u32 on = vehicle_of(row);
+    w.begin_list("Pos", nbt::kDouble, 3);  // "if (vehicle != null) new Vec3(vehicle.getX(), getY(), vehicle.getZ())"
+    w.put_double(ents_.x[on == kNone ? row : on]);
     w.put_double(ents_.y[row]);
-    w.put_double(ents_.z[row]);
+    w.put_double(ents_.z[on == kNone ? row : on]);
     w.begin_list("Motion", nbt::kDouble, 3);
     w.put_double(ents_.vx[row]);
     w.put_double(ents_.vy[row]);
@@ -1609,11 +1618,14 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     write_iron_golem_tag(row, w, true);  // ---- IronGolem: who built it, its anger
     write_raider_tag(row, w, true);      // ---- PatrollingMonster, Raider, Vindicator
     write_camel_tag(row, w, true);       // ---- AbstractHorse and Camel: what it is at, when its pose changed
-    write_hoglin_tag(row, w, true);      // ---- Hoglin: whether it becomes a zoglin, how soon, whether it is hunted
-    write_goat_tag(row, w, true);        // ---- Goat: whether it screams, its horns
-    write_dragon_tag(row, w);            // ---- EnderDragon: what it is about, how long it has been dying
-    write_creaking_tag(row, w);          // ---- Creaking: its heart
-    write_monster_tag(row, w, true);     // ---- Zombie, Creeper
+    if (entity::is_horse(type)) write_horse_tag(row, w, true);  // ---- AbstractHorse and the classes below it
+    if (entity::is_boat(type)) write_boat_tag(row, w, true);    // ---- AbstractBoat, AbstractChestBoat
+    if (entity::is_cart(type)) write_cart_tag(row, w, true);    // ---- AbstractMinecart and the classes below it
+    write_hoglin_tag(row, w, true);   // ---- Hoglin: whether it becomes a zoglin, how soon, whether it is hunted
+    write_goat_tag(row, w, true);     // ---- Goat: whether it screams, its horns
+    write_dragon_tag(row, w);         // ---- EnderDragon: what it is about, how long it has been dying
+    write_creaking_tag(row, w);       // ---- Creaking: its heart
+    write_monster_tag(row, w, true);  // ---- Zombie, Creeper
     write_zombie_body_tag(row, w, true);
     write_villager_tag(row, w);  // ---- Villager, ZombieVillager: of which kind it is, its trade, its level
     if (!c.unread.empty()) w.put_raw({c.unread.data() + 1, c.unread.size() - 2});  // ---- a class nothing here reads for
@@ -1683,6 +1695,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));
         put_block_state(w, "block_state", gen::block::kTnt);
+    } else if (entity::is_attached(type)) {  // ---- BlockAttachedEntity, ItemFrame, Painting, Cushion
+        write_hung_tag(row, w);
     } else if (type == gen::entity_type::kEndCrystal) {  // ---- EndCrystal
         write_crystal_tag(row, w);
     } else if (type == gen::entity_type::kArmorStand) {  // ---- ArmorStand
@@ -1746,6 +1760,15 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         // ServerPlayer.storeGameTypes
         w.put_int("playerGameType", static_cast<i32>(p.mode));
         if (p.prev_mode >= 0) w.put_int("previousPlayerGameType", p.prev_mode);
+        if (const u32 root = ents_.riding.root(slot); on != kNone && only_player_on(root) == row) {  // saveParentVehicle
+            w.begin_compound("RootVehicle");
+            put_uuid(w, "Attach", ents_.uuid[on]);
+            w.begin_compound("Entity");
+            w.put_string("id", gen::entity_type::kNames[ents_.type[ents_.by_slot(root)]]);
+            write_saved(ents_.by_slot(root), w, depth + 2);
+            w.end_compound();
+            w.end_compound();
+        }
         w.put_string("Dimension", dim_.name);
         if (p.respawn.set) {  // ServerPlayer.RespawnConfig.CODEC: LevelData.RespawnData's entries, and `forced` when it is
             w.begin_compound("respawn");
@@ -1760,8 +1783,19 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         // NbtPredicate.getEntityTagToCompare
         if (!inv.selected_item().empty()) stack("SelectedItem", inv.selected_item());
     }
-    w.end_compound();
-    return Saved::kOk;
+    // "if (isVehicle())": who sits on it, each with all of this and its id (saveAsPassenger) - but a player.
+    constexpr u32 kDeepest = 500;
+    if (LIKELY(!is_vehicle(row)) || depth + 2 > kDeepest) return;
+    std::vector<u32> riders;
+    for (const u32 who : ents_.riding.passengers(slot))
+        if (ents_.by_slot(who) >= players_.size()) riders.push_back(ents_.by_slot(who));
+    if (riders.empty()) return;
+    w.begin_list("Passengers", nbt::kCompound, static_cast<u32>(riders.size()));
+    for (const u32 who : riders) {
+        w.put_string("id", gen::entity_type::kNames[ents_.type[who]]);
+        write_saved(who, w, depth + 2);
+        w.end_compound();
+    }
 }
 
 }  // namespace server

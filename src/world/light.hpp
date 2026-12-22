@@ -123,7 +123,6 @@ class LightEngine {
 
     // Two chunks side by side whose light was made before they met (Chunk::lit_alone).
     void meet(Chunk& a, Chunk& b, u32 d);
-    void sky_meet_empty_sections(Chunk& a, const Chunk& b, u32 d);
 
     // LightEngine
     u32 run(Kind k);

@@ -231,7 +231,10 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         c.data.push_back(nbt::kCompound);
         c.data.insert(c.data.end(), data.bytes().begin(), data.bytes().end());
     }
-    out.has_uuid = uuid_of(tag.get("UUID"), out.uuid);  // (whether the entity takes it, its maker says: Game::summon)
+    out.has_uuid = uuid_of(tag.get("UUID"), out.uuid);         // (whether the entity takes it, its maker says: Game::summon)
+    if (entity::is_boat(type)) read_boat_tag(type, tag, out);  // (each in its own file: docs/conventions/riding.md)
+    if (entity::is_cart(type)) read_cart_tag(type, tag, out);
+    if (entity::is_horse(type)) read_horse_tag(type, tag, out);
     // ---- LivingEntity, Mob, AgeableMob
     if (info.living) {
         // LivingEntity.readAdditionalSaveData: its attributes, then its health - which is held to
@@ -499,6 +502,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.orb_count = count.numeric() && count.as_int() > 0 ? count.as_int() : 1;  // ExtraCodecs.POSITIVE_INT
     } else if (type == entity_type::kTnt) {
         out.fuse = short_or(tag, "fuse", 80);
+    } else if (entity::is_attached(type)) {
+        if (!read_hung_tag(type, tag, out, why)) return false;  // server/entities/hanging.cpp
     } else if (type == entity_type::kEndCrystal) {
         // EndCrystal.readAdditionalSaveData: "input.read("beam_target", BlockPos.CODEC).orElse(null)", "getBooleanOr(
         // "ShowBottom", true)". (A place no world reaches is kept as the wire packs it: Store::set_crystal_beam.)
@@ -651,6 +656,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     }
     if (t.glowing) ents_.set_shared_flag(row, 6, true);    // Entity.FLAG_GLOWING
     if (t.invisible) ents_.set_shared_flag(row, 5, true);  // FLAG_INVISIBLE
+    if (UNLIKELY(hangs(row))) apply_hung_tag(slot, t);
     if (slot < movers_.size() && movers_[slot].kind != proto::gen::physics::kMoverNone) {
         movers_[slot].body.fall_distance = t.fall_distance;
         movers_[slot].body.fire_ticks = t.cold.fire;  // (from here on the body's: Game::fire_of)
@@ -701,7 +707,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {
-        if (UNLIKELY(ents_.type[ents_.by_slot(slot)] == entity_type::kEnderDragon)) dragon_loaded(ents_.by_slot(slot), t.dragon);
+        const u32 type = ents_.type[ents_.by_slot(slot)];
+        if (UNLIKELY(type == entity_type::kEnderDragon)) dragon_loaded(ents_.by_slot(slot), t.dragon);
+        if (UNLIKELY(entity::is_boat(type))) take_boat_tag(slot, std::move(t.boat));
+        if (UNLIKELY(entity::is_cart(type))) take_cart_tag(slot, std::move(t.cart));
+        if (UNLIKELY(entity::is_horse(type))) take_horse_tag(slot, std::move(t.horse));
         if (UNLIKELY(entity::is_zombie_body(ents_.type[ents_.by_slot(slot)])))
             zombie_body_loaded(ents_.by_slot(slot), (monster.monster & cold::kBabyZombie) != 0, t.cure_time,
                                t.has_cure_starter ? &t.cure_starter : nullptr);
@@ -759,8 +769,15 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         ents_.dirty[row] |= 1u << proto::gen::entity_data::snow_golem::kPumpkin;
     if (ents_.type[row] == entity_type::kIronGolem && (c.monster & cold::kPlayerCreated))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::iron_golem::kFlags;
+    if (entity::is_horse(ents_.type[row])) {  // (what read_horse_tag made of its Cold)
+        namespace ed = proto::gen::entity_data;
+        const bool llama = entity::is_llama(ents_.type[row]);
+        if (c.horse) ents_.dirty[row] |= 1u << ed::abstract_horse::kIdFlags;
+        if (c.mount & entity::mount::kChest) ents_.dirty[row] |= 1u << ed::abstract_chested_horse::kIdChest;
+        if (c.llama_strength) ents_.dirty[row] |= 1u << ed::llama::kStrength;
+        if (c.horse_variant) ents_.dirty[row] |= 1u << (llama ? ed::llama::kVariant : ed::horse::kIdTypeVariant);
+    }
     if (entity::is_camel(ents_.type[row])) {
-        if (c.horse) ents_.dirty[row] |= 1u << proto::gen::entity_data::abstract_horse::kIdFlags;
         if (c.last_pose_tick) ents_.dirty[row] |= 1u << proto::gen::entity_data::camel::kLastPoseChangeTick;
         if (ents_.type[row] == entity_type::kCamelHusk) {
             c.love_below = std::min(t.in_love, 0);
@@ -774,7 +791,6 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (c.last_pose_tick < 0) ents_.set_pose(row, proto::gen::pose::kSitting);
     }
     if (c.villager_level) ents_.dirty[row] |= 1u << entity::villager_data_of(ents_.type[row]);
-    if (c.horse_variant) ents_.dirty[row] |= 1u << proto::gen::entity_data::horse::kIdTypeVariant;
     if (ents_.type[row] == entity_type::kHoglin && (c.monster & cold::kImmuneToZombification))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::hoglin::kImmuneToZombification;
     if (UNLIKELY(ents_.type[row] == entity_type::kCreaking) && (c.state & entity::creaking::kHasHome)) {
@@ -911,6 +927,9 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
         slot = summon(type, x, y, z, yaw);
         if (type == entity_type::kTnt) ents_.set_fuse(ents_.by_slot(slot), read.fuse);
         if (is_shot(slot)) apply_shot_tag(slot, read);
+        // (SummonCommand.createEntity: "e.snapTo(pos.x, pos.y, pos.z, ...)", behind the load. The tag's `block_pos` says
+        // nothing.)
+        if (UNLIKELY(entity::is_attached(type))) read.hung.has_pos = false;
     }
     if (named) ents_.set_uuid(ents_.by_slot(slot), its_own);
     CloudTag cloud = std::move(read.cloud);
@@ -989,7 +1008,9 @@ bool Game::load_over(u32 slot, nbt::Tag over, std::string& why) {
         return false;
     }
     if (at[0] != ents_.x[row] || at[1] != ents_.y[row] || at[2] != ents_.z[row]) {
-        if (type == entity_type::kShulker)
+        if (entity::is_attached(type))
+            hung_goes(slot, at[0], at[1], at[2]);
+        else if (type == entity_type::kShulker)
             shulker_set_pos(row, at[0], at[1], at[2]);  // (reapplyPosition: the middle of a block's floor)
         else
             snap_mob(row, at[0], at[1], at[2]);
@@ -1022,10 +1043,14 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_dragon_tag(row, w);
     write_crystal_tag(row, w);
     write_creaking_tag(row, w);
+    if (entity::is_boat(ents_.type[row])) write_boat_tag(row, w, false);
+    if (entity::is_cart(ents_.type[row])) write_cart_tag(row, w, false);
+    if (entity::is_horse(ents_.type[row])) write_horse_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     write_zombie_body_tag(row, w, false);
     write_villager_tag(row, w);
+    write_hung_tag(row, w);
     write_hurt_by(row, w);
     if (const u32 slot = ents_.slot[row]; is_shot(slot)) write_shot_told(slot, w);
     if (const u32 slot = ents_.slot[row]; ents_.type[row] == entity_type::kItem && slot < item_of_slot_.size() &&
@@ -1042,7 +1067,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
         if (ents_.flags[row] & entity::flag::kNoGravity) w.put_byte("NoGravity", 1);
     }
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);
-    if (c && (c->bits & cold::kInvisible)) w.put_byte("Invisible", 1);
+    if (c && (c->bits & cold::kInvisible) && !hangs(row)) w.put_byte("Invisible", 1);  // (a frame's: write_hung_tag)
     write_effects_tag(row, w);
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     // Its health - also where nothing ever set it, but it may have more or less than its type:

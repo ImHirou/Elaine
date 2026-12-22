@@ -171,6 +171,11 @@ void Store::destroy(u32 ei, Moves& moved) {
     DCHECK(ei < n_);
     moved.n = 0;
     const u32 s = slot[ei];
+    // (Whoever removes it has had it get off, and who sat on it: Game::remove_entity. What was left would name another's slot.)
+    if (UNLIKELY(flags[ei] & flag::kMounted)) {
+        while (!riding.passengers(s).empty()) get_off(slot_dense_[riding.passengers(s).back()]);
+        get_off(ei);
+    }
     slot_dense_[s] = kNone;
     if (s < cold_of_slot_.size() && cold_of_slot_[s]) {  // what a tag said of it goes with it
         cold_[cold_of_slot_[s] - 1] = {};
@@ -179,6 +184,8 @@ void Store::destroy(u32 ei, Moves& moved) {
     }
     attrs.destroy(s);
     effects.destroy(s);
+    riding.forget(s);
+    hulls.drop(s);
     slot_gen_[s] = next_generation(slot_gen_[s]);
     if (UNLIKELY(type[ei] == proto::gen::entity_type::kEnderDragon)) {
         resting_runs_.push_back({s, clock_ms});
@@ -198,6 +205,23 @@ void Store::destroy(u32 ei, Moves& moved) {
     const u32 last = --n_;
     if (hole != last) move_row(last, hole, moved);
     clear_row(last);
+}
+
+void Store::board(u32 who, u32 vehicle, bool in_front) {
+    riding.board(slot[who], slot[vehicle], in_front);
+    flags[who] |= flag::kMounted, flags[vehicle] |= flag::kMounted;
+    dirty[vehicle] |= kPassengersDirty;
+}
+
+void Store::get_off(u32 who) {
+    const u32 on = riding.vehicle(slot[who]);
+    if (on == Riding::kNobody) return;
+    const u32 vehicle = slot_dense_[on];
+    riding.leave(slot[who]);
+    for (const u32 ei : {who, vehicle})
+        if (riding.vehicle(slot[ei]) == Riding::kNobody && riding.passengers(slot[ei]).empty())
+            flags[ei] &= static_cast<u16>(~flag::kMounted);
+    dirty[vehicle] |= kPassengersDirty;
 }
 
 Cold& Store::make_cold(u32 ei) {

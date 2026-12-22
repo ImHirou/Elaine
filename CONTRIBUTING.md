@@ -23,8 +23,8 @@ A change that is elegant and breaks either of them will be asked to change.
 
 Good first contributions are narrow and have vanilla as their judge:
 
-- **a block class** from [docs/blocks-roadmap.md](docs/blocks-roadmap.md) - the entry lists the
-  hooks to port, AGENTS.md ("Architecture rules", 9) the steps;
+- **what an area still lacks** - every row of [docs/status.md](docs/status.md) ends with what is
+  "not there" (every block can be placed by now; what is left is around them);
 - **a command** - one syntax line per way of writing it, a handler, its cases in
   `tools/vanilla/command_probe.py`;
 - **an item component's decoder** in `src/item/components.cpp`;

@@ -21,6 +21,18 @@ const double* moved_collision_box(BlockState s) {
     return physics::kMovedBoxes[physics::kMovedBoxOf[at - physics::kMovedStates]];
 }
 
+std::span<const Box> collision_boxes_at(BlockState s, i32 x, i32 z, Box& own) {
+    bool dynamic = false;
+    const std::span<const Box> boxes = collision_boxes(s, dynamic);
+    if (LIKELY(!dynamic)) return boxes;
+    const double* const b = moved_collision_box(s);  // x0 x1 y0 y1 z0 z1
+    if (!b) return {};
+    double off[3];
+    outline_offset(s, x, z, off);
+    own = {{b[0] + off[0], b[2] + off[1], b[4] + off[2]}, {b[1] + off[0], b[3] + off[1], b[5] + off[2]}};
+    return {&own, 1};
+}
+
 namespace {
 
 namespace physics = proto::gen::physics;
@@ -663,6 +675,41 @@ bool no_collision(const Dimension& w, const Aabb& box, u32 near, Who who) {
     return !block_collisions<false>(w, box, near, who, [](const Collider&) { return true; });
 }
 
+bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, Who who) {
+    return block_collisions<false>(w, box, kAskSections, who, [&](const Collider& c) {
+        if (c.shape == 0) return !intersects(c.box, old);
+        const Voxels v = voxels_of(c.shape, c.x, c.y, c.z);
+        for (u32 x = 0; x < v.n[0]; ++x)
+            for (u32 y = 0; y < v.n[1]; ++y)
+                for (u32 z = 0; z < v.n[2]; ++z)
+                    if (v.full(static_cast<i32>(x), static_cast<i32>(y), static_cast<i32>(z)) &&
+                        intersects({{v.at(0, x), v.at(1, y), v.at(2, z)}, {v.at(0, x + 1), v.at(1, y + 1), v.at(2, z + 1)}}, old))
+                        return false;
+        return true;
+    });
+}
+
+Reach collision_reach(const Dimension& w, i32 x, i32 y, i32 z) {
+    Reach r;
+    const double bx = x, by = y, bz = z;
+    // (Its whole shape, and so whatever of it is over the block's own cube - a fence's, a wall's: only that it meets the cube.)
+    block_collisions<false>(w, {{bx, by, bz}, {bx + 1.0, by + 1.0, bz + 1.0}}, kAskSections, Who{}, [&](const Collider& c) {
+        if (c.x != x || c.y != y || c.z != z) return false;
+        if (c.shape == 0) {
+            r.low = std::min(r.low, c.box.min[1] - by), r.high = std::max(r.high, c.box.max[1] - by);
+            return false;
+        }
+        const Voxels v = voxels_of(c.shape, 0, 0, 0);
+        for (u32 vx = 0; vx < v.n[0]; ++vx)
+            for (u32 vy = 0; vy < v.n[1]; ++vy)
+                for (u32 vz = 0; vz < v.n[2]; ++vz)
+                    if (v.full(static_cast<i32>(vx), static_cast<i32>(vy), static_cast<i32>(vz)))
+                        r.low = std::min(r.low, v.at(1, vy)), r.high = std::max(r.high, v.at(1, vy + 1));
+        return false;
+    });
+    return r;
+}
+
 void block_collision_boxes(const Dimension& w, const Aabb& box, std::vector<Aabb>& out, Who who) {
     block_collisions<false>(w, box, kAskSections, who, [&](const Collider& c) {
         if (c.shape == 0) {
@@ -852,12 +899,13 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
         if (LIKELY(s == kAir)) return false;
         ClipHit block, liquid, inner;
         bool dynamic = false;
-        const std::span<const Box> boxes = shape == ClipBlock::kOutline  ? outline_boxes(s)
-                                           : shape == ClipBlock::kVisual ? visual_boxes(s, dynamic)
-                                                                         : collision_boxes(s, dynamic);
-        // (An outline that vanilla moves by where the block stands - a flower's - is moved. A
-        // collision shape that it moves - bamboo's, a dripstone's - is where it is in the
-        // middle of its cell, as everywhere here.)
+        std::span<const Box> boxes = shape == ClipBlock::kOutline  ? outline_boxes(s)
+                                     : shape == ClipBlock::kVisual ? visual_boxes(s, dynamic)
+                                                                   : collision_boxes(s, dynamic);
+        // (What vanilla moves by where the block stands is moved: an outline, a flower's, and the shape that stops a body -
+        // bamboo's, a dripstone's -, which is what is seen of those, too: BlockBehaviour.getVisualShape.)
+        Box own;
+        if (UNLIKELY(dynamic)) boxes = collision_boxes_at(s, x, z, own);
         double moved[3];
         const bool moves = shape == ClipBlock::kOutline && outline_offset(s, x, z, moved);
         if (clip_shape(boxes, x, y, z, from, to, block, moves ? moved : nullptr) &&
@@ -903,10 +951,8 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
 }
 
 bool clip_hits(const Dimension& w, const double from[3], const double to[3]) {
-    return clip_impl(w, from, to, [](BlockState s, i32, i32, i32) {
-        bool dynamic = false;
-        return collision_boxes(s, dynamic);
-    });
+    Box own;
+    return clip_impl(w, from, to, [&](BlockState s, i32 x, i32, i32 z) { return collision_boxes_at(s, x, z, own); });
 }
 
 bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const double to[3]) {

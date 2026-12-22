@@ -271,12 +271,12 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     // wind charge (Game::push) - and nothing is taken of it (Projectile.hurtServer: markHurt, no more;
     // AbstractHurtingProjectile's: not even that). What is thrown back is from now on of who is behind the blast, or nobody's: of
     // what is in EntityTypeTags.REDIRECTABLE_PROJECTILE and a Projectile, "projectile.setOwner(this.damageSource.getEntity())".
-    for (const u32 slot : shot_slots_) {
-        if (UNLIKELY(slot == source)) continue;
+    shots_near(area, [&](u32 slot) {
+        if (UNLIKELY(slot == source)) return;
         const u32 row = ents_.by_slot(slot);
         const Hit h = hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row],
                           ents_.y[row] + static_cast<double>(entity_type::kInfo[ents_.type[row]].eye_height));
-        if (!h.in_reach) continue;
+        if (!h.in_reach) return;
         const u8 flies = shots_[slot].kind;
         if (!shots_[slot].arrow.in_ground) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
         if (kind.damages && !hurting_kind(flies) && flies != kShotEye)  // (EyeOfEnder.hurtServer: "return false", no markHurt)
@@ -285,7 +285,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             const u32 behind = blast.cause == entity::kNoEntity ? kNone : ents_.by_slot(blast.cause);
             own_shot(slot, behind == kNone ? entity::Ref{} : refer_to(behind));
         }
-    }
+    });
     // Clouds: thrown as anything is, which takes them nowhere (AreaEffectCloud.hurtServer: nothing is taken of one).
     for (const Cloud& c : clouds_) {
         const u32 row = ents_.by_slot(c.slot);
@@ -337,11 +337,26 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     // The living: thrown from where their eyes are, and hurt below - an armor stand is broken by it there
     // (Game::hurt_armor_stand), whether or not the centre can see it. What nothing here moves is hurt like the rest, and stays
     // where it is (Game::push). (What does not live and only stands there, a boat, is not broken yet.)
+    std::vector<entity::Handle> swept;  // what hangs, and is pushed behind the hit (nothing, nearly always)
     if (push_grid_.size() + still_grid_.size() > np) {
         gather_near(area);
         for (const u32 slot : push_scratch_) {
             const u32 row = ents_.by_slot(slot);
-            if (row < np) continue;
+            // What hangs is taken down wherever the blast reaches it: whether or not the centre can see it, and however little
+            // is left of the blast there (BlockAttachedEntity.hurtServer asks no number). Not by one that begins in water, or
+            // that leaves the like of blocks alone (ignoreExplosion). And what is hurt or not - by a burst of wind nobody is, and
+            // what is invulnerable never - is pushed (pushFromExplosion), which takes it down too, if the centre sees any of it.
+            if (UNLIKELY(row >= np && hangs(row))) {
+                if (!blocklike || (source != kNone && source < movers_.size() && movers_[source].body.in_water)) continue;
+                const float eyes = entity_type::kInfo[ents_.type[row]].eye_height;
+                const Hit h =
+                    hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(eyes));
+                if (!h.in_reach) continue;
+                if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);
+                const double p[3] = {h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power};
+                if (p[0] * p[0] + p[1] * p[1] + p[2] * p[2] > 0.0) swept.push_back(ents_.handle(row));
+                continue;
+            }
             // An end crystal within reach is destroyed, whether or not the centre can see it (hurtServer: whatever the damage) -
             // but the one that blows up, which is no part of its own blast.
             if (UNLIKELY(ents_.type[row] == entity_type::kEndCrystal) && slot != source && kind.damages) {
@@ -352,7 +367,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                     struck.emplace_back(ents_.handle(row), h.damage);
                 continue;
             }
-            if (!living(row) || out_of_sections(row, area)) continue;
+            if (row < np || !living(row) || out_of_sections(row, area)) continue;  // (players: above)
             // ArmorStand.ignoreExplosion: "explosion.shouldAffectBlocklikeEntities() ? isInvisible() : true"
             if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&
                 (!blocklike || ((ents_.shared_flags[row] >> entity::shared_flag::kInvisible) & 1)))
@@ -381,6 +396,8 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     for (usize i = 0; i < struck.size(); ++i)  // (by index: an explosion a hit sets off would use the list)
         if (const u32 row = ents_.resolve(struck[i].first); row != kNone)
             hurt_part(row, i < whole ? kNone : parts[i - whole], blast, struck[i].second);
+    for (const entity::Handle h : swept)
+        if (const u32 row = ents_.resolve(h); row != kNone) push_hung(row);
     // A player is pushed behind its hit, as everything is there (Entity.pushFromExplosion): who slept rises by the hit, which
     // leaves it no velocity. It is in its velocity as well as in the packet below - or what it is told next, for it was hurt,
     // would take the packet's push off it again.

@@ -62,7 +62,8 @@ struct GenPipeline::StartsJob {
 GenPipeline::GenPipeline(base::Workers& workers, ChunkGenerator& gen, Made made, void* ctx)
     : workers_(workers), gen_(gen), made_(made), ctx_(ctx), has_starts_(gen.has_starts()) {
     // No more out than the workers will come to soon: what is handed to a worker cannot be
-    // taken back when something more urgent turns up.
+    // taken back when something more urgent turns up. (Nor is it in kept_bytes_, or held to the
+    // budget: sixteen chunks a task, some megabyte.)
     cap_ = 2 * std::max<u32>(1, workers.long_threads());
 }
 

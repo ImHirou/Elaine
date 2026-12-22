@@ -400,6 +400,38 @@ TEST(ScheduledTicks, OverdueOnesRunAtOnceWhateverTheClockSays) {
     later.release(*d);
 }
 
+// What generation left to do in a chunk is done once, and flows over its borders: not before the four beside it take a block.
+TEST(ScheduledTicks, AChunkIsFinishedWhenThoseBesideItTakeWhatFlowsOut) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    Chunk& c = dim.ticking(0, 0);
+    c.post_process = {4, static_cast<u8*>(std::calloc(1, 4))};  // (the chunk's own from here on)
+    dim.simulate(c, 1, 1);
+    const BlockState stone = static_cast<BlockState>(blk::kStone);
+    EXPECT_FALSE(dim.set_block(16, -60, 0, stone));  // the chunk to the east is lit, and takes nothing yet
+    EXPECT_TRUE(dim.to_post_process().empty());
+    dim.ticking(1, 0);
+    dim.ticking(-1, 0);
+    dim.ticking(0, 1);
+    EXPECT_TRUE(dim.to_post_process().empty());
+    dim.ticking(0, -1);
+    EXPECT_EQ(dim.to_post_process(), std::vector<Chunk*>{&c});
+    EXPECT_TRUE(dim.set_block(16, -60, 0, stone) && dim.set_block(-1, -60, 0, stone) && dim.set_block(0, -60, 16, stone) &&
+                dim.set_block(0, -60, -1, stone));
+    // One of them stops before the game has got to it: it waits again, and is on the list once when that one is back.
+    dim.unload(*dim.find(3, 0));
+    EXPECT_TRUE(dim.to_post_process().empty() == !dim.find(1, 0)->ticking);
+    dim.unload(*dim.find(2, 0));
+    EXPECT_FALSE(dim.find(1, 0)->ticking);
+    EXPECT_TRUE(dim.to_post_process().empty());
+    dim.ticking(1, 0);
+    EXPECT_EQ(dim.to_post_process(), std::vector<Chunk*>{&c});
+    dim.post_processed(c);
+    dim.to_post_process().clear();
+    dim.simulate(c, 1, 1);
+    EXPECT_TRUE(dim.to_post_process().empty());
+}
+
 TEST(ScheduledTicks, ComeBackWithTheirChunk) {
     TempDir dir;
     FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);

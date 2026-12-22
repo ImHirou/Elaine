@@ -429,6 +429,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     for (ItemStack& stack : p.ender) stack = {};
     p.open_data[0] = p.open_data[1] = kNone;
     p.open_ender = false;
+    p.open_entity = 0;
     p.camera = Player::kNoCamera;
     p.respawn_waiting = false;
     p.jump_waits = false;

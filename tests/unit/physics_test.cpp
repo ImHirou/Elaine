@@ -1211,6 +1211,23 @@ TEST(Physics, ATridentComesBackThroughEverything) {
         EXPECT_EQ(at.vel[0], static_cast<double>(inertia));
         EXPECT_EQ(f.to[0], 9.5);  // (this tick's way is the one it had)
     }
+    // "if (isInWaterOrRain()) clearFire()", at the head of the tick: the rain puts out one that burns, in the ground and in the
+    // air, and nothing is heard of it - what the end of its way asks (applyEffectsFromBlocks, which hisses) finds no fire.
+    for (const bool lies : {true, false}) {
+        for (const bool rains : {true, false}) {
+            phys::World w{dim, scratch};
+            if (rains) w.rains_at = [](void*, i32, i32, i32) { return true; };
+            phys::Motion at{{0.5, lies ? -58.5 : -50.0, 0.5}, {0, 0, 0}};
+            phys::Body body;
+            body.fire_ticks = 100;
+            phys::Arrow arrow;
+            arrow.in_ground = arrow.has_last_state = lies, arrow.last_state = state_of("minecraft:stone");
+            float rot[2] = {0, 0};
+            phys::arrow_tick(w, at, body, arrow, rot, quarter, nullptr);
+            EXPECT_EQ(body.fire_ticks > 0, !rains) << lies;
+            EXPECT_FALSE(body.extinguished) << lies << rains;
+        }
+    }
 }
 
 // OwnWay::at, of who has no physics (a spectator): its way by itself ends where it is - what is asked of all between the two (a
@@ -1855,6 +1872,47 @@ TEST(Collide, BambooStandsWhereItsPlacePutsIt) {
     EXPECT_EQ(out[1], -0.5);
     EXPECT_FALSE(no_collision(dim, entity_box(x + 0.5 + off[0], -59.5, 8.5 + off[2], 0.0625f, 0.25f)));
     EXPECT_TRUE(no_collision(dim, entity_box(x + 0.5, -59.5, 8.5 + off[2], 0.0625f, 0.25f)));
+}
+
+// ...and is met there by a look at what stops a body, by one that asks what is in the way of seeing, and by what flies: a
+// dripstone was nothing to an arrow once.
+TEST(Collide, ALookMeetsADripstoneWhereItsPlacePutsIt) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    // A tip that stands: six sixteenths wide, eleven high - and here a twelfth of a block east and an eighth north of the middle.
+    const world::BlockState tip = state_of("minecraft:pointed_dripstone[vertical_direction=up]");
+    double off[3];
+    ASSERT_TRUE(outline_offset(tip, 5, 11, off));
+    ASSERT_TRUE(dim.set_block(5, -60, 11, tip));
+    const double west = 5.0 + (0.3125 + off[0]);
+    for (const world::ClipBlock kind : {world::ClipBlock::kCollider, world::ClipBlock::kVisual}) {
+        const double from[3] = {3.5, -59.7, 11.375}, to[3] = {7.5, -59.7, 11.375};
+        const ClipHit h = world::clip(dim, from, to, kind, ClipFluid::kNone);
+        ASSERT_TRUE(h.hit);
+        EXPECT_EQ(std::tie(h.x, h.y, h.z, h.face), std::tuple(5, -60, 11, static_cast<u8>(kWest)));
+        EXPECT_NEAR(h.at[0], west, 1e-12);
+        EXPECT_TRUE(world::clip_hits(dim, from, to));
+        // Beside it, where it would be in the middle of its cell; and over it.
+        const double beside[3] = {3.5, -59.7, 11.625}, past[3] = {7.5, -59.7, 11.625};
+        EXPECT_FALSE(world::clip(dim, beside, past, kind, ClipFluid::kNone).hit);
+        EXPECT_FALSE(world::clip_hits(dim, beside, past));
+        const double over[3] = {3.5, -59.3, 11.375}, there[3] = {7.5, -59.3, 11.375};
+        EXPECT_FALSE(world::clip(dim, over, there, kind, ClipFluid::kNone).hit);
+    }
+    // An arrow stays in it, and stays there.
+    phys::Scratch scratch;
+    phys::Motion m{{3.5, -59.7, 11.375}, {1.0, 0, 0}};
+    phys::Body body;
+    body.no_gravity = true;
+    phys::Arrow arrow;
+    float rot[2] = {90.0f, 0.0f};
+    for (u32 i = 0; i < 10; ++i) {
+        phys::World w{dim, scratch};
+        phys::arrow_tick(w, m, body, arrow, rot, [](void*) { return 0.25f; }, nullptr);
+    }
+    EXPECT_TRUE(arrow.in_ground);
+    EXPECT_NEAR(m.pos[0], west - 0.05, 1e-6);
 }
 
 TEST(Collide, AShapeThatIsItsBlockEntitysIsAskedFor) {

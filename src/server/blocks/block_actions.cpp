@@ -313,11 +313,20 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = use_end_crystal(pi, u);  // server/end/crystals.cpp
             } else if (held.info().kind == gen::item_kind::kBrush) {
                 used = use_brush(pi, u.hand);  // server/blocks/brushing.cpp
+            } else if (held.info().kind == gen::item_kind::kItemFrame || held.info().kind == gen::item_kind::kPainting) {
+                used = hang_item(pi, u, held);  // server/entities/hanging.cpp
+            } else if (held.info().kind == gen::item_kind::kCushion) {
+                used = place_cushion(pi, u, held);  // server/entities/cushions.cpp
+            } else if (held.info().kind == gen::item_kind::kArmorStand) {
+                used = place_armor_stand(pi, u, held);  // server/entities/armor_stands.cpp
             } else if (held.info().kind == gen::item_kind::kPotion || held.info().kind == gen::item_kind::kSplashPotion ||
                        held.info().kind == gen::item_kind::kLingeringPotion) {
                 used = use_potion_on(pi, u, held);  // server/items/bottles.cpp (water makes mud, and it is an empty bottle)
             } else if (held.info().kind == gen::item_kind::kFireworkRocket) {
                 used = use_rocket_on(pi, u, held);  // server/entities/fireworks.cpp
+                if (used == Used::kSuccess) consume(pi, u.hand);
+            } else if (held.info().kind == gen::item_kind::kMinecart) {
+                used = use_minecart_on(pi, u, held);  // server/entities/minecarts.cpp
                 if (used == Used::kSuccess) consume(pi, u.hand);
             } else if (held.info().kind == gen::item_kind::kDebugStick) {
                 used = use_debug_stick(pi, u.hand, pos, true) ? Used::kSuccess : Used::kFail;  // server/items/debug_stick.cpp
@@ -489,15 +498,18 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         dirty_[pi] |= kEquipDirty;
         return;
     }
-    // TridentItem.use, WindChargeItem.use, EnderEyeItem.use, FishingRodItem.use: each in a file of its own, server/entities/.
+    // TridentItem.use, WindChargeItem.use, EnderEyeItem.use, FishingRodItem.use, BoatItem.use: each in a file of its own,
+    // server/entities/; FoodOnAStickItem.use: server/mobs/mounts.cpp.
     if (kind == gen::item_kind::kTrident || kind == gen::item_kind::kWindCharge || kind == gen::item_kind::kEnderEye ||
-        kind == gen::item_kind::kFishingRod) {
+        kind == gen::item_kind::kFishingRod || kind == gen::item_kind::kBoat || kind == gen::item_kind::kFoodOnAStick) {
         if (p.spectator() || on_cooldown(p, held) || !may_use(pi, held)) return;
         const u32 before = held.count();
-        const Used used = kind == gen::item_kind::kTrident      ? use_trident(pi, held, u.hand)
-                          : kind == gen::item_kind::kWindCharge ? use_wind_charge(pi, held, u.hand)
-                          : kind == gen::item_kind::kEnderEye   ? throw_ender_eye(pi, held, u.hand)
-                                                                : use_fishing_rod(pi, held, u.hand);
+        const Used used = kind == gen::item_kind::kTrident        ? use_trident(pi, held, u.hand)
+                          : kind == gen::item_kind::kWindCharge   ? use_wind_charge(pi, held, u.hand)
+                          : kind == gen::item_kind::kEnderEye     ? throw_ender_eye(pi, held, u.hand)
+                          : kind == gen::item_kind::kBoat         ? use_boat(pi, held, u.hand)
+                          : kind == gen::item_kind::kFoodOnAStick ? use_food_on_stick(pi, held, u.hand)
+                                                                  : use_fishing_rod(pi, held, u.hand);
         // (kPass and kFail: nothing was done; one that is held up - CONSUME, a trident - swings no arm.)
         if (used != Used::kSuccess && used != Used::kSuccessServer) return;
         // (As above - "if (!player.isUsingItem()) sendAllDataToRemote()": who threw an eye holds its hand up.)
@@ -976,8 +988,8 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
 
 // handlePickItemFromEntity + Entity.getPickResult: the middle click on an entity. A mob gives its
 // spawn egg (Mob.getPickResult: SpawnEggItem.byId; a mob that has none, nothing), an armor stand
-// its item, an end crystal its own. The other classes that answer - boats, minecarts, item frames,
-// paintings, a leash knot - are nothing this server simulates, and give nothing. (With ctrl an
+// its item, an end crystal its own, what hangs its own (Game::picked_hung). The other classes that answer - boats, minecarts,
+// a leash knot - are nothing this server simulates, and give nothing. (With ctrl an
 // operator would be shown the profile of a player it picked, FetchProfileCommand.printForAvatar:
 // not here.)
 void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
@@ -985,6 +997,10 @@ void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
     u32 part = kNone, row = named_by(pi, pk.id);
     if (row == kNone && (row = part_named_by(pi, pk.id, part)) == kNone) return;
     const u32 type = ents_.type[row];
+    if (UNLIKELY(hangs(row))) {
+        if (within_entity_reach(pi, row, 3.0)) pick_item(pi, picked_hung(row));
+        return;
+    }
     const u32 item = entity_type::kInfo[type].mob       ? world::spawn_egg_of(type)
                      : type == entity_type::kArmorStand ? gen::item::kArmorStand
                      : type == entity_type::kEndCrystal ? gen::item::kEndCrystal

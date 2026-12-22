@@ -191,18 +191,22 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
         s.cell = target_grid_.add(s.gx, s.gz, slot);
         s.in_grid = true;
     }
+    DCHECK(static_cast<double>(entity_type::kInfo[type].width) <= 2 * kTargetReach);  // (shots_near)
+    if (UNLIKELY(shot_cells_kept_)) enter_shot_cells(slot);
     start_ticking(slot, gp::kMoverShot);
     return slot;
 }
 
 // Entity.discard.
 void Game::remove_shot(u32 slot) {
+    unride(ents_.by_slot(slot));
     Shot& s = shots_[slot];
     DCHECK(s.kind != kNoShot);
     if (s.in_grid) {
         const u32 filler = target_kind(s.kind) ? target_grid_.remove(s.gx, s.gz, s.cell) : arrow_grid_.remove(s.gx, s.gz, s.cell);
         if (filler != ~0u) shots_[filler].cell = s.cell;
     }
+    if (UNLIKELY(shot_cells_kept_)) leave_shot_cells(slot);
     forget_pierced(s);
     shot_slots_[s.index] = shot_slots_.back();
     shots_[shot_slots_.back()].index = s.index;
@@ -395,9 +399,35 @@ void Game::move_in_target_grid(u32 slot, double x, double z) {
     s.cell = target_grid_.add(gx, gz, slot);
 }
 
-// Projectile.canHitEntity, and AbstractArrow's: what can be hit at all - but not who shot it until it is clear of
-// them (isPassengerOfSameVehicle: nothing rides here), and no player by a player's arrow where players may not
-// hurt players (Player.canHarmPlayer: the game rule; there are no teams).
+// ...and all that flies (shots_near): in the cells while those are kept, and where it is by now.
+void Game::enter_shot_cells(u32 slot) {
+    Shot& s = shots_[slot];
+    const u32 row = ents_.by_slot(slot);
+    s.px = ShotCells::cell_of(floor_int(ents_.x[row])), s.pz = ShotCells::cell_of(floor_int(ents_.z[row]));
+    s.place = shot_cells_.add(s.px, s.pz, slot);
+}
+void Game::leave_shot_cells(u32 slot) {
+    const Shot& s = shots_[slot];
+    if (const u32 filler = shot_cells_.remove(s.px, s.pz, s.place); filler != ~0u) shots_[filler].place = s.place;
+}
+void Game::move_in_shot_cells(u32 slot) {
+    if (UNLIKELY(!is_shot(slot))) return;  // (its tick was its end)
+    const Shot& s = shots_[slot];
+    const u32 row = ents_.by_slot(slot);
+    if (LIKELY(ShotCells::cell_of(floor_int(ents_.x[row])) == s.px && ShotCells::cell_of(floor_int(ents_.z[row])) == s.pz))
+        return;
+    leave_shot_cells(slot);
+    enter_shot_cells(slot);
+}
+void Game::keep_shot_cells(bool keep) {
+    if (LIKELY(keep == shot_cells_kept_)) return;
+    for (const u32 slot : shot_slots_) keep ? enter_shot_cells(slot) : leave_shot_cells(slot);
+    shot_cells_kept_ = keep;
+}
+
+// Projectile.canHitEntity, and AbstractArrow's: what can be hit at all - but not who shot it, nor what that one sits on and who
+// sits there too, until it is clear of them all, and no player by a player's arrow where players may not hurt players
+// (Player.canHarmPlayer: the game rule; there are no teams).
 bool Game::shot_can_hit(u32 slot, u32 target, u32 owner) const {
     const Shot& s = shots_[slot];
     const u32 np = static_cast<u32>(players_.size());
@@ -406,16 +436,18 @@ bool Game::shot_can_hit(u32 slot, u32 target, u32 owner) const {
     // "piercingIgnoreEntityIds == null || !piercingIgnoreEntityIds.contains(entity.getId())": whom it has gone through.
     if (UNLIKELY(s.pierced_count != 0) && has_pierced(s, ents_.handle(target), kNone)) return false;
     // AbstractHurtingProjectile.canHitEntity: "super.canHitEntity(entity) && !entity.noPhysics" (an armor stand that nothing
-    // holds up).
+    // holds up. A dragon goes through everything too - but what is asked is a part of it, which does not).
     if (UNLIKELY(hurting_kind(s.kind)) && target >= np)
-        if (const u32 its = ents_.slot[target]; its < movers_.size() && movers_[its].body.no_physics) return false;
+        if (const u32 its = ents_.slot[target];
+            its < movers_.size() && movers_[its].body.no_physics && movers_[its].kind != gp::kMoverDragon)
+            return false;
     // AbstractWindCharge's, before it: "if (entity instanceof AbstractWindCharge) return false; if (entity.is(END_CRYSTAL))
     // return false".
     if (UNLIKELY(wind_charge_kind(s.kind)))
         if (const u32 type = ents_.type[target];
             type == entity_type::kWindCharge || type == entity_type::kBreezeWindCharge || type == entity_type::kEndCrystal)
             return false;
-    return !(owner != kNone && !s.left_owner && target == owner);
+    return !(owner != kNone && !s.left_owner && same_vehicle(owner, target));
 }
 
 // AbstractArrow.piercingIgnoreEntityIds, of the arrow `s`.
@@ -451,8 +483,16 @@ void Game::forget_pierced(Shot& s) {
 // (and is something that can be touched: EntitySelector.CAN_BE_PICKED).
 bool Game::shot_outside_owner(u32, u32 row, u32 owner, const double velocity[3]) {
     if (owner == kNone) return true;
-    const bool pickable = owner < players_.size() ? !players_[owner].spectator() : entity_type::kInfo[ents_.type[owner]].pickable;
-    return !(pickable && world::intersects(reach_of(box_of(row), velocity), box_of(owner)));
+    const world::Aabb way = reach_of(box_of(row), velocity);
+    const auto touches = [&](u32 who) {
+        const bool pickable = who < players_.size() ? !players_[who].spectator() : entity_type::kInfo[ents_.type[who]].pickable;
+        return pickable && world::intersects(way, box_of(who));
+    };
+    if (LIKELY(!ents_.mounted(owner))) return !touches(owner);
+    // "getOwner().getRootVehicle().getSelfAndPassengers()"
+    aboard_.assign(1, ents_.riding.root(ents_.slot[owner]));
+    ents_.riding.indirect(aboard_[0], aboard_);
+    return std::none_of(aboard_.begin(), aboard_.end(), [&](u32 who) { return touches(ents_.by_slot(who)); });
 }
 
 // ProjectileUtil.computeMargin: nothing in its first two ticks, then a twentieth of a block more every tick up to 0.3 -
@@ -793,11 +833,7 @@ void Game::tipped_arrow_fades(u32 slot) {
 // player.getInventory().add(getPickupItem())").
 void Game::pick_up_arrows(u32 pi) {
     if (UNLIKELY(players_[pi].spectator())) return;
-    const PoseSize size = pose_size(ents_.pose[pi]);
-    const double half = static_cast<double>(size.width / 2.0f);
-    const world::Aabb area{
-        {ents_.x[pi] - half - 1.0, ents_.y[pi] - 0.5, ents_.z[pi] - half - 1.0},
-        {ents_.x[pi] + half + 1.0, ents_.y[pi] + static_cast<double>(size.height) + 0.5, ents_.z[pi] + half + 1.0}};
+    const world::Aabb area = touch_area(pi);
     shot_scratch_.clear();
     arrow_grid_.for_each(item_cell_of(area.min[0] - 0.25), item_cell_of(area.min[2] - 0.25), item_cell_of(area.max[0] + 0.25),
                          item_cell_of(area.max[2] + 0.25), [&](u32 slot) {
@@ -1331,7 +1367,7 @@ void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     mv.in_still_grid = true;
     const u32 type = ents_.type[ents_.by_slot(slot)];
     count_type(type, 1);
-    still_half_width_ = std::max(still_half_width_, width / 2.0f);
+    still_half_width_ = std::max(still_half_width_, side_of(type, width));
     if (UNLIKELY(entity_type::kInfo[type].solid)) enter_wall_grid(slot), wake_at_wall(ents_.by_slot(slot));  // (a boat)
 }
 

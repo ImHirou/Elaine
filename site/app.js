@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Blocks, Commands and Items pages: a list out of data.js, a search box and a filter over it.
+// The Commands and Items pages: a list out of data.js, a search box and a filter over it.
 (() => {
     const list = document.getElementById("list");
     const count = document.getElementById("count");
@@ -11,11 +11,7 @@
     const norm = (s) => s.trim().toLowerCase().replace(/^\//, "").replace(/'/g, "").replace(/\s+/g, "_");
 
     // One entry: what is shown, what the search looks in, how far it is done (0 not yet, 1 in part, 2 done), its group.
-    const entries = what === "blocks"
-        ? DATA.blocks.map(([name, done, milestone, cls]) => ({
-              name, state: done * 2, group: milestone, hay: name + " " + DATA.classes[cls].toLowerCase(), tip: DATA.classes[cls],
-          }))
-        : what === "items"
+    const entries = what === "items"
         ? DATA.items.map(([name, state, group, note, title]) => ({
               name, state, group, hay: name + " " + norm(title), note: DATA.item_notes[note],
               tip: note ? `${title}: ${DATA.item_notes[note]}` : title,
@@ -23,7 +19,7 @@
         : DATA.commands.map(([name, done, level, other]) => ({
               name: "/" + name, state: done * 2, group: 0, hay: [name, ...other].join(" "), other, level,
           }));
-    const titles = what === "blocks" ? DATA.milestones : what === "items" ? DATA.item_groups : [""];
+    const titles = what === "items" ? DATA.item_groups : [""];
 
     const groups = titles.map((title) => {
         const section = document.createElement("section");
@@ -114,7 +110,7 @@
             (shown < total ? ` Showing ${shown}.` : "");
     }
 
-    // blocks.html?q=stairs: a search that can be linked to.
+    // items.html?q=bucket: a search that can be linked to.
     search.value = new URLSearchParams(location.search).get("q") || "";
     search.addEventListener("input", show);
     for (const b of filters)

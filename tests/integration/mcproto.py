@@ -86,6 +86,9 @@ POSE = _constants("entities.hpp", "proto::gen::pose")
 DATA = {**_constants("entities.hpp", "entity"), **_constants("entities.hpp", "living_entity"),
         **_constants("entities.hpp", "avatar"), **_constants("entities.hpp", "player")}
 ITEM_DATA = _constants("entities.hpp", "item_entity")   # ...and of an item entity: ITEM_DATA["kItem"]
+HANGING_DATA = _constants("entities.hpp", "hanging_entity")  # ...of what hangs on a block: kDirection
+FRAME_DATA, PAINTING_DATA = _constants("entities.hpp", "item_frame"), _constants("entities.hpp", "painting")
+CUSHION_DATA = _constants("entities.hpp", "cushion")
 CRYSTAL_DATA = _constants("entities.hpp", "end_crystal")   # ...of an end crystal: CRYSTAL_DATA["kBeamTarget"]
 COMPONENT = _constants("items.hpp", "proto::gen::component")  # data component type ids: COMPONENT["kDamage"]
 EQUIPMENT_SLOT = _constants("entities.hpp", "proto::gen::equipment_slot")
@@ -660,6 +663,8 @@ class Client:
         self.effect_log: list[tuple] = []
         self.difficulty = None                 # change_difficulty: (id, locked)
         self.cooldowns: list[tuple] = []       # every cooldown: (group, ticks)
+        # Every move_vehicle: (x, y, z, yaw, pitch) - what it steers is there, and not where it said (handleMoveVehicle).
+        self.vehicle_moves: list[tuple] = []
         self.damage_events: list[tuple] = []
         self.fights: list[int] = []            # player_combat_end: how many ticks each fight that is over was long
         self.hurt_from = None
@@ -783,6 +788,10 @@ class Client:
         held = self.chunks.of(chunk, sections)
         return chunk_block(held, x & 15, y, z & 15, low)
 
+    def rides(self) -> int | None:
+        """The entity this client sits on, as it was last told; None: it is on its feet."""
+        return next((eid for eid, e in self.entities.items() if self.entity_id in e.passengers), None)
+
     def send_together(self, *packets: tuple) -> None:
         """Several packets, (name, payload) or (name,), in one write: a server reads them in one
         tick, which separate writes only do nearly always."""
@@ -829,6 +838,9 @@ class Client:
                 self.apply_health_packet(name, r)
             elif name == "boss_event":
                 self.apply_boss_packet(r)
+            elif name == "move_vehicle":
+                self.vehicle_moves.append((r.f64(), r.f64(), r.f64(), r.f32(), r.f32()))
+                r.done()
             elif name == "debug/entity_value":
                 eid, sub, value = read_debug_entity_value(r)
                 r.done()
@@ -1390,7 +1402,7 @@ class Client:
 ENTITY_PACKETS = {"bundle_delimiter", "add_entity", "remove_entities", "set_entity_data", "update_attributes", "move_entity_pos",
                   "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head", "set_entity_motion",
                   "set_equipment", "take_item_entity", "swing_animation", "entity_event", "teleport_entity",
-                  "projectile_power"}
+                  "projectile_power", "set_passengers"}
 CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_with_light", "chunk_batch_finished",
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
@@ -1894,6 +1906,19 @@ def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
     return (unpack(buffer >> 3) * scale, unpack(buffer >> 18) * scale, unpack(buffer >> 33) * scale)
 
 
+def lp_vec3(v: tuple) -> bytes:
+    """LpVec3.write: a vector by its longest side - which is told in whole numbers - and a thirty-two thousandth of it."""
+    longest = max(abs(c) for c in v)
+    if longest < 3.051944088384301e-5:
+        return b"\x00"
+    scale = math.ceil(longest)
+    partial = scale & 3 != scale
+    buffer = scale & 3 | (4 if partial else 0)
+    for shift, c in zip((3, 18, 33), v):
+        buffer |= java_round((c / scale * 0.5 + 0.5) * 32766.0) << shift
+    return bytes([buffer & 0xFF, buffer >> 8 & 0xFF]) + struct.pack(">I", buffer >> 16) + (varint(scale >> 2) if partial else b"")
+
+
 VARIANT_SERIALIZERS = {SERIALIZER[k] for k in ("kCowVariant", "kCowSoundVariant", "kPigVariant", "kPigSoundVariant", "kChickenVariant",
                                                "kChickenSoundVariant", "kFrogVariant", "kCatVariant", "kCatSoundVariant",
                                                "kZombieNautilusVariant")}
@@ -1918,10 +1943,13 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser == SERIALIZER["kLong"]:                # (EntityDataSerializers.LONG: ByteBufCodecs.VAR_LONG)
             value = r.varlong()
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
-                     SERIALIZER["kSnifferState"]):
+                     SERIALIZER["kSnifferState"], SERIALIZER["kDyeColor"]):
             value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
         elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's, a cat's: a registry id (holderRegistry)
             value = r.varint()
+        elif ser == SERIALIZER["kPaintingVariant"]:     # PaintingVariant.STREAM_CODEC (holder): one more than a registry id, 0 for one told in full
+            value = r.varint() - 1
+            assert value >= 0, "a painting's variant told in full: not modelled"
         elif ser == SERIALIZER["kVillagerData"]:        # VillagerData.STREAM_CODEC: the kind and the trade, registry ids, then the level
             value = (r.varint(), r.varint(), r.varint())
         elif ser == SERIALIZER["kItemStack"]:
@@ -1974,6 +2002,7 @@ class Entity:
         self.equipment: dict[int, tuple] = {}   # EquipmentSlot ordinal -> stack, for the slots that hold something
         self.attributes: dict[int, tuple] = {}  # attribute id -> (base, [(modifier id, amount, operation)]), as last told
         self.power = None        # projectile_power: what a client speeds the fireball up by, as last told
+        self.passengers: list[int] = []         # set_passengers: the ids of who sits on it, the first in front, as last told
 
     def delta(self, xa: int, ya: int, za: int) -> None:
         """VecDeltaCodec.decode, then the result becomes the new base."""
@@ -2010,7 +2039,19 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
                 continue
             assert eid in self.entities, f"remove_entities for {eid}, which this client was never shown"
             del self.entities[eid]
+            for e in self.entities.values():     # Entity.setRemoved: it gets off, on this side too
+                if eid in e.passengers:
+                    e.passengers.remove(eid)
             log.append((name, eid, None))
+        return
+    if name == "set_passengers":   # handleSetEntityPassengersPacket: the whole list, in its order; of nobody it knows, nothing
+        eid, on = r.varint(), [r.varint() for _ in range(r.varint())]
+        r.done()
+        if eid in self.entities:
+            for e in self.entities.values():     # (who gets on here has got off whatever it sat on)
+                e.passengers = [who for who in e.passengers if who not in on]
+            self.entities[eid].passengers = on
+        log.append((name, eid, tuple(on)))
         return
     if name == "entity_event":   # the one entity packet whose id is a plain int
         eid, event = r.i32(), r.u8()
@@ -2365,10 +2406,21 @@ def hashed_stack(stack) -> bytes:
     return out + varint(len(removed)) + b"".join(varint(COMPONENT[name]) for name in removed)
 
 
-def interact(entity_id: int, hand: int = 0, secondary: bool = False) -> bytes:
+def interact(entity_id: int, hand: int = 0, secondary: bool = False, at: tuple = (0.0, 0.0, 0.0)) -> bytes:
     """ServerboundInteractPacket: the right button on an entity - its id, the hand (InteractionHand), where on the
-    entity (Vec3.LP_STREAM_CODEC: one zero byte for no offset from it), and whether the player crouches."""
-    return varint(entity_id) + varint(hand) + b"\x00" + (b"\x01" if secondary else b"\x00")
+    entity (Vec3.LP_STREAM_CODEC: as an offset from it), and whether the player crouches."""
+    return varint(entity_id) + varint(hand) + lp_vec3(at) + (b"\x01" if secondary else b"\x00")
+
+
+def move_vehicle(x: float, y: float, z: float, yaw: float = 0.0, pitch: float = 0.0, on_ground: bool = True) -> bytes:
+    """ServerboundMoveVehiclePacket: where the client has taken what it steers - the place, its two angles, and whether it
+    stands there. (The other way, ClientboundMoveVehiclePacket, is the same without the last: Client.vehicle_moves.)"""
+    return struct.pack(">dddff?", x, y, z, yaw, pitch, on_ground)
+
+
+def paddle_boat(left: bool, right: bool) -> bytes:
+    """ServerboundPaddleBoatPacket: which of the two paddles of the boat it steers are moving."""
+    return struct.pack(">??", left, right)
 
 
 def debug_subscription_request(*names: str) -> bytes:
