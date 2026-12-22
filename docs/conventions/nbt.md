@@ -23,6 +23,9 @@ a byte that is not nought (256 is false). What it reads with a codec (`input.rea
 component, is read with `Tag::as_int` and its like: `java.lang.Number`'s, of which a fraction goes toward zero, and whose
 boolean (`Codec.BOOL`, `Tag::as_bool`) is any number but nought (256 is true). Look which of the two the class calls.
 
+A nought that is written has no sign (`DoubleTag.valueOf`, `FloatTag.valueOf`: one `ZERO`): `nbt::Writer` sees to it, and a motion of
+-0.0 is saved and shown as `0.0d`.
+
 What an entity's or a block entity's codec complains of is not thrown away: `TagValueInput.read` takes what the codec made of it
 (`error.partialValue()`). Four ints that are a UUID and three that are a place (`Codec.INT_STREAM` behind `Util.fixedSize`) are an
 array or a list of numbers of any kind, and of more than so many the first: `uuid_of`, `three_ints`, `ints_of`. Three doubles

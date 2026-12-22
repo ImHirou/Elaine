@@ -231,6 +231,10 @@ burns is not hurt for burning, only by each block of fire, lava and cactus it is
 - **TNT**: `lights_tnt` says which hits light one instead of breaking it, `tnt_cart_shot` and `tnt_cart_fell` are asked ahead of a hit and a
   fall. Its blast spares rails and what is under them (`BlastRule::kSparesRails`), and it is out of the world's way while it goes off.
 
+- **What the client of who sits in one is told** is what everybody is who sees the cart: its movement and its place every third tick
+  (`EntityType`: an interval of 3, its deltas tracked), and its client puts them where the cart is. Of themself they are told once, as they
+  get on and as they get off (`player_position`), and nothing while it runs (`ServerEntity.sendChanges`; packet for packet: `cart_probe -k rides`).
+
 Compared by `block_probe -k carts` (what a cart does to rails, hoppers and comparators), `cart_probe` (the seven, who gets in, what breaks
 one, a dispenser) and `physics_probe` (the run).
 
