@@ -22,6 +22,8 @@
 #pragma once
 
 #include <cstring>
+#include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -35,21 +37,26 @@ namespace server {
 // The records of a connection that were read while nobody held its player: its packets in the
 // order they came, and whether it closed behind them.
 struct Strays {
-    // A connection that sends more than this before somebody holds its player is closed: there is
-    // nowhere it could wait, once it has been read out of a ring. It is a loop or two, and more
-    // where the other side of a portal is still loading: an honest client brings some forty bytes
-    // a loop - and, the most there can be, a creative player's saved hotbar: nine stacks of the
-    // largest that is kept (item::kMaxPatchBytes, a megabyte).
-    static constexpr usize kMaxBytes = (9u << 20) + (256u << 10);
+    // A connection that sends more than is kept is closed: there is nowhere its packets could wait, once they
+    // have been read out of a ring. None comes to that, for it is the reactor that hands them on
+    // (Reactor::Port), and the rest waits there:
+    //   kMaxBytes: by an owner that has no player of it yet. It is given 64 KiB and 256 packets, until it has
+    // the player and has said something to it.
+    //   kMaxCrossing: by the game its player leaves, of what came behind the packet that sent it on. That is at
+    // the most the six megabytes one connection can have in a ring, in that loop's drain, and the four of each
+    // of the two drains until the reactor has read that the connection is another's. (Of an honest client some
+    // forty bytes a loop - and, in a creative player's hand, a saved hotbar: nine stacks, each as large as a
+    // frame holds it.)
+    static constexpr usize kMaxBytes = 256u << 10, kMaxCrossing = 16u << 20;
 
     std::vector<u8> bytes;  // a packet after the other: u32 length, the body (id + payload)
     bool left = false;      // InKind::Leave came
     bool full = false;      // it sent more than is kept: whoever owns the connection closes it
 
-    // False: over the bound - this one, or one before it - and not taken.
-    bool add(const u8* body, u32 n) {
-        if (full || bytes.size() + sizeof n + n > kMaxBytes) {
-            full = true;
+    // False: over the bound - this one, or one before it - and not taken. (Nor is anything kept any more: it is not run.)
+    bool add(const u8* body, u32 n, usize most = kMaxBytes) {
+        if (full || bytes.size() + sizeof n + n > most) {
+            refuse();
             return false;
         }
         const usize at = bytes.size();
@@ -57,6 +64,10 @@ struct Strays {
         std::memcpy(bytes.data() + at, &n, sizeof n);
         if (n) std::memcpy(bytes.data() + at + sizeof n, body, n);
         return true;
+    }
+    void refuse() {
+        full = true;
+        std::vector<u8>().swap(bytes);
     }
     // fn(const u8* body, u32 n) -> bool: false ends the walk (whoever it was for is gone).
     template <class F>
@@ -221,6 +232,12 @@ struct Traveller final : Parcel {
     // read behind their arrival and before they were made players - had been read when this one came.)
     u32 owed_from = 0;
 };
+
+// Who waits for the other side of a portal brought what it had sent behind the step into it (Strays::kMaxCrossing): some
+// forty bytes, or a saved hotbar of the heaviest stacks. Of noughts that is a few kilobytes on the line, and a hundred who
+// wait together would keep a gigabyte. There is room for this much of it; whose is over that is closed when it arrives. (Who
+// brought little is not asked.)
+void bound_strays(std::span<const std::unique_ptr<Traveller>> arrivals, usize most = 64u << 20);
 
 // An entity that is no player on its way from one dimension to another (MailKind::kCross to the hub, kCrossed
 // from it): the record a chunk keeps of it (server/save/persist.cpp: Game::write_entity, of the version it names) - as

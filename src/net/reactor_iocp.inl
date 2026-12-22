@@ -215,6 +215,10 @@ void Reactor::arm_recv(Conn& c) {
     ++in_flight_;
 }
 
+// (Nothing to do: a receive here is one, and the next is not armed while the connection is paused. The one in flight ends
+// with what comes next.)
+void Reactor::stop_recv(Conn&) {}
+
 void Reactor::start_send(Conn& c) {
     base::ByteBuf* b = c.send_head;
     Pending& p = ops_[static_cast<usize>(c.slot) * 2 + 1];
@@ -263,7 +267,7 @@ void Reactor::run() {
         publish_ports();  // everything parsed in this batch becomes visible to its owner at once
         for (u32 slot : rearm_) {
             Conn& c = conns_[slot];
-            if (c.open && !c.closing && !c.recv_armed && c.fd >= 0) arm_recv(c);
+            if (c.open && !c.closing && !c.recv_armed && !c.paused && c.fd >= 0) arm_recv(c);
         }
         rearm_.clear();
         if (!accept_armed_) arm_accept();

@@ -20,8 +20,14 @@
 
 namespace proto {
 
-inline constexpr u32 kMaxFrame = (1u << 21) - 1;  // 3-byte VarInt limit on any frame
-inline constexpr u32 kMaxInflated = 1u << 21;     // what we accept from clients after inflate
+// What a frame may come to, deflated or stored: its length is a VarInt of three bytes at the most
+// (Varint21LengthFieldPrepender throws at a longer one, Varint21FrameDecoder closes the connection over it).
+inline constexpr u32 kMaxFrame = (1u << 21) - 1;
+// What a deflated frame may inflate to: CompressionEncoder.encode throws at more (MAXIMUM_UNCOMPRESSED_LENGTH). A
+// vanilla client asks nothing of the kind ("setupCompression(packet.getCompressionThreshold(), false)" turns the test in
+// its CompressionDecoder off).
+inline constexpr u32 kMaxBody = 1u << 23;
+inline constexpr u32 kMaxInflated = 1u << 21;  // what we accept from clients after inflate
 inline constexpr i32 kNoCompression = -1;
 // Largest body bound that gets a one-byte frame length (the length may also count the "stored"
 // marker byte, and must stay below 128).
@@ -134,7 +140,7 @@ ALWAYS_INLINE FrameStatus frame_split(const u8* p, const u8* end, u32 max_len, s
 // Turn a compressed-stream frame body into the packet body. Raw bodies are returned in place;
 // deflated ones are inflated into thread-local scratch (valid until the next call on this thread).
 // Returns false on a malformed or oversized frame.
-bool frame_inflate(std::span<const u8> frame, i32 threshold, std::span<const u8>& body);
+bool frame_inflate(std::span<const u8> frame, i32 threshold, std::span<const u8>& body, u32 most = kMaxInflated);
 
 // How large the body of a frame is, before anything is inflated: what the frame says of it, and frame_inflate holds it to
 // that. 0: the frame is malformed.

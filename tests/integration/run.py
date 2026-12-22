@@ -1046,6 +1046,40 @@ def movement_streams_chunks(srv: Server):
     assert c.expect("pong_response").i64() == 42
 
 
+@test(network_compression_threshold=-1)
+def who_takes_nothing_is_sent_no_more_chunks(srv: Server):
+    """While more than a megabyte waits to be sent to a player, its next batch of chunks does too (Game::send_chunks,
+    kMostUnsentBeforeBatch) - and comes when what waited has gone."""
+    a, b = srv.client(), srv.client()
+    b.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 16)
+    join(a, "Alice", view=6)
+    j = join(b, "Bob", view=2)
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    for _ in range(20):
+        a.send("chat_command", mc.mc_str("summon minecraft:armor_stand ~ ~ ~"))
+    settle(a, b)
+    # Twelve megabytes that are said to Bob, who does not read them: more than the two systems keep between them.
+    line = 'execute as @e[type=minecraft:armor_stand] run tellraw Bob "' + "x" * 30000 + '"'
+    for _ in range(20):
+        a.send("chat_command", mc.mc_str(line))
+    settle(a)
+    # He takes a step into the next chunk. What comes into his view is there - Alice has it -, and has time to go.
+    (cx, cz), (x, y, z) = j["center"], j["teleport"]["pos"]
+    said, mark = len(b.chat), len(b.chunk_log)
+    b.send("move_player_pos", struct.pack(">dddB", x + 8.0, y, z, 1))
+    settle(a, ticks=20)
+    b.send("ping_request", struct.pack(">q", 42))
+    assert b.expect("pong_response").i64() == 42
+    assert len(b.chat) - said == 400, len(b.chat) - said
+    log = [e for e in b.chunk_log[mark:] if e[0] != "forget"]
+    assert log == [("center", cx + 1, cz)], "the step was read, and no batch was sent behind it"
+    b.sync_chunks(2, (cx + 1, cz))
+
+
 @test()
 def tab_list_and_duplicate_login(srv: Server):
     a = srv.client()
@@ -2149,6 +2183,13 @@ def a_hotbar_of_the_heaviest_stacks_closes_nobody(srv: Server):
     assert b.menu_log[before:] == [("container_set_slot", 40 + i, None) for i in range(5)], [m[:2] for m in b.menu_log[before:]]
     # ...and what it sent behind them has come.
     assert a.entities[jb["login"]["entity_id"]].equipment[OFFHAND] == plain("kDirt", 7)
+    # One of three megabytes is more than is read of any packet here, and a client may send it (CompressionDecoder: eight): it
+    # is refused as they were.
+    before = len(b.menu_log)
+    b.send("set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(I["kStone"], 1, {
+        "kCustomModelData": varint(700000) + struct.pack(">f", 1.0) * 700000 + varint(0) * 3}))
+    settle(b, a)
+    assert b.menu_log[before:] == [("container_set_slot", 44, None)], [m[:2] for m in b.menu_log[before:]]
 
 
 @test()

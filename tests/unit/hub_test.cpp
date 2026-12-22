@@ -512,8 +512,10 @@ std::vector<u8> frame(std::string_view body) { return frame({reinterpret_cast<co
 
 struct Client {
     int fd = -1;
-    explicit Client(u16 port) {
+    // `takes`: how much the system keeps for it that it has not read (SO_RCVBUF); 0: as much as it likes.
+    explicit Client(u16 port, int takes = 0) {
         fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (takes) ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &takes, sizeof takes);
         sockaddr_in to{};
         to.sin_family = AF_INET;
         to.sin_port = htons(port);
@@ -574,14 +576,20 @@ struct Client {
     }
 };
 
-// Whoever sends a frame is in play, and the frame is what its login said - but one that says "wait" waits, and one that
-// says "deflate" is in play with compression.
+// Whoever sends a frame is in play, and the frame is what its login said - but one that says "wait" waits, one that says
+// "config" waits in the configuration state, one that says "hello" is told so, and one that says "deflate" is in play with
+// compression.
 struct Sink final : net::PreSink {
     static constexpr i32 kThreshold = 256;
     void on_open(net::Reactor&, net::Conn&) override {}
     void on_frame(net::Reactor& r, net::Conn& c, std::span<const u8> body) override {
         const std::string_view said(reinterpret_cast<const char*>(body.data()), body.size());
         if (said.starts_with("wait")) return;
+        if (said == "config") return r.set_phase(c, net::Phase::Config);
+        if (said == "hello") {
+            r.set_phase(c, net::Phase::Login);
+            return r.send_raw_frames(c, body);
+        }
         if (said == "deflate") r.set_compression(c, kThreshold);
         EXPECT_TRUE(r.promote_to_play(c, body));
     }
@@ -650,11 +658,19 @@ struct Net {
 
 constexpr u32 kGame = 1;
 
-// A client that has logged in, and whose connection is the game's.
+base::ByteBuf* some_bytes(u32 n) {
+    auto* b = new base::ByteBuf(n);
+    std::memset(b->reserve(n), 's', n);
+    b->len = n;
+    b->tag = net::buf_tag(kGame);
+    return b;
+}
+
+// A client that has logged in, whose connection is the game's - and to which the game has said something: it has its player.
 struct Played {
     Client client;
     u32 slot = 0, gen = 0;
-    explicit Played(Net& net, std::string_view login = "login") : client(net.r().port()) {
+    explicit Played(Net& net, std::string_view login = "login", int takes = 0) : client(net.r().port(), takes) {
         client.send(frame(login));
         Record rec;
         EXPECT_TRUE(net.next(net::kHubOwner, rec));
@@ -665,6 +681,8 @@ struct Played {
         EXPECT_EQ(rec.h.kind, net::InKind::Routed);
         EXPECT_TRUE(net.next(kGame, rec));
         EXPECT_EQ(rec.h.kind, net::InKind::Routed);
+        net.post(kGame, {slot, gen, net::OutKind::Send, 0, some_bytes(1)});
+        EXPECT_EQ(client.read(1), "s");
     }
 };
 
@@ -678,6 +696,18 @@ std::vector<u8> many(char who, u32 n) {
         out.insert(out.end(), one.begin(), one.end());
     }
     return out;
+}
+// ...and `n` of a byte each.
+std::vector<u8> tiny(char who, u32 n) {
+    std::vector<u8> out;
+    for (u32 i = 0; i < n; ++i) out.insert(out.end(), {1, static_cast<u8>(who)});
+    return out;
+}
+// Once this returns the reactor has read what was sent to it, and heard who had hung up, before it was called.
+void seen(Net& net) {
+    const Client after(net.r().port());
+    after.send(frame("hello"));
+    EXPECT_EQ(after.read(5), "hello");
 }
 std::string words(const Record& rec) {
     const std::string s = rec.text();
@@ -806,8 +836,9 @@ TEST(ReactorPorts, AConnectionThatClosedIsRoutedAllTheSame) {
 
 // ---------------------------------------------------------------------------- what waits, and who is closed for it
 //
-// The game's ring here holds 64 packets of many(): a connection may have half of it at a time, and the last quarter is for
-// those that send little. A server's is 128 times as large.
+// The game's ring here holds 64 packets of many(): half of that is what one connection may have at a time, and what all of them
+// together may have beside the first 512 bytes of each. The last quarter is for those that sent no more than that. A server's
+// is 128 times as large.
 
 namespace {
 net::ReactorConfig small_ring() {
@@ -817,7 +848,7 @@ net::ReactorConfig small_ring() {
 }
 }  // namespace
 
-// One connection sends what fills the ring, and the game stands. Another's packet finds room all the same; and when the game
+// One connection sends more than its share, and the game stands. Another's packet finds room all the same; and when the game
 // drains, everything the first has sent is there, in its order.
 TEST(ReactorPorts, NobodyPaysForWhatAnotherSends) {
     Net net(2, nullptr, small_ring());
@@ -828,11 +859,11 @@ TEST(ReactorPorts, NobodyPaysForWhatAnotherSends) {
         ASSERT_TRUE(net.next(kGame, rec, false));
         ASSERT_EQ(words(rec), "l" + std::to_string(i));
     }
-    quiet.client.send(frame(std::string(1600, 'q')));
+    quiet.client.send(frame(std::string(500, 'q')));
     ASSERT_TRUE(net.next(kGame, rec, false));
     EXPECT_EQ(rec.h.kind, net::InKind::Packet);
     EXPECT_EQ(rec.h.slot, quiet.slot);
-    EXPECT_EQ(rec.payload.size(), 1600u);
+    EXPECT_EQ(rec.payload.size(), 500u);
 
     net.r().inbound(kGame).release();
     for (u32 i = 32; i < 63; ++i) {
@@ -843,13 +874,15 @@ TEST(ReactorPorts, NobodyPaysForWhatAnotherSends) {
     }
 }
 
-// Five that send more than the ring holds between them: who sends little goes on finding room, and nobody is closed.
-TEST(ReactorPorts, AFullRingClosesNobody) {
+// Five that send much at once share what there is for them; who sends little goes on finding room, and nobody is closed.
+TEST(ReactorPorts, FiveThatSendMuchTakeTurns) {
     Net net(2, nullptr, small_ring());
     std::vector<std::unique_ptr<Played>> loud;
     for (u32 i = 0; i < 5; ++i) loud.push_back(std::make_unique<Played>(net));
     Played quiet(net);
     for (u32 i = 0; i < 5; ++i) loud[i]->client.send(many(static_cast<char>('a' + i), 30));
+    seen(net);
+    quiet.client.send(frame("I am here"));
 
     std::string got[5];  // by who sent it: which of its packets have come
     const auto take = [&](const Record& rec) {
@@ -857,22 +890,16 @@ TEST(ReactorPorts, AFullRingClosesNobody) {
         got[said[0] - 'a'] += said.substr(1) + " ";
     };
     Record rec;
-    u32 seen = 0;
-    for (; seen < 47; ++seen) {
-        ASSERT_TRUE(net.next(kGame, rec, false));
-        take(rec);
-    }
-    quiet.client.send(frame("I am here"));
-    for (;; ++seen) {
+    u32 came = 0;
+    for (;; ++came) {
         ASSERT_TRUE(net.next(kGame, rec, false));
         if (rec.h.slot == quiet.slot) break;
         take(rec);
     }
     EXPECT_EQ(rec.text(), "I am here");
-    EXPECT_LE(seen, 48u);  // three quarters of the ring
-
+    EXPECT_EQ(came, 32u);
     net.r().inbound(kGame).release();
-    for (; seen < 5 * 30; ++seen) {
+    for (; came < 5 * 30; ++came) {
         ASSERT_TRUE(net.next(kGame, rec));
         ASSERT_EQ(rec.h.kind, net::InKind::Packet);
         take(rec);
@@ -882,11 +909,95 @@ TEST(ReactorPorts, AFullRingClosesNobody) {
     for (const std::string& of_one : got) EXPECT_EQ(of_one, all);
 }
 
-// The hub takes little of a connection, as it only keeps it for the game: the rest waits, and is the game's behind its Routed -
-// a packet too that is larger than anything the hub takes.
-TEST(ReactorPorts, WhatWaitsAtTheHubIsTheGames) {
+// However small they are: 256 packets of one connection between two drains.
+TEST(ReactorPorts, APacketIsCountedHoweverSmall) {
+    Net net(2);
+    Played loud(net), quiet(net);
+    loud.client.send(tiny('l', 300));
+    seen(net);
+    quiet.client.send(frame("I am here"));
+    Record rec;
+    for (u32 i = 0; i < 256; ++i) {
+        ASSERT_TRUE(net.next(kGame, rec, false));
+        ASSERT_EQ(rec.h.slot, loud.slot) << i;
+    }
+    ASSERT_TRUE(net.next(kGame, rec, false));
+    EXPECT_EQ(rec.h.slot, quiet.slot);
+    net.r().inbound(kGame).release();
+    for (u32 i = 256; i < 300; ++i) {
+        ASSERT_TRUE(net.next(kGame, rec));
+        ASSERT_EQ(rec.h.slot, loud.slot) << i;
+    }
+}
+
+// The ring is full to the last record. Somebody hangs up, which waits; somebody else's packet waits. When the game has
+// drained both go in, in this order, before anything that comes then - in the pass that sees the drain, and not a drain later.
+TEST(ReactorPorts, WhatWaitedGoesBeforeWhatComes) {
+    net::ReactorConfig rc;
+    rc.inbound_ring_bytes = 8u << 10;
+    Net net(2, nullptr, rc);
+    Played loud(net), small(net), smaller(net), waits(net), leaves(net), late(net);
+    loud.client.send(many('l', 4));  // half of the ring, which is all it may have; and the rest packets of a byte
+    small.client.send(tiny('s', 64));
+    smaller.client.send(tiny('t', 64));
+    seen(net);
+    waits.client.send(frame("I waited"));
+    leaves.client.hang_up();
+    seen(net);
+    Record rec;
+    u32 came = 0;
+    for (; net.next(kGame, rec, false, 0); ++came) ASSERT_EQ(rec.h.kind, net::InKind::Packet);
+    ASSERT_GE(came, 4u + 64 + 60);
+    net.r().inbound(kGame).release();
+
+    ASSERT_TRUE(net.next(kGame, rec, false));
+    EXPECT_EQ(rec.h.kind, net::InKind::Leave);
+    EXPECT_EQ(rec.h.slot, leaves.slot);
+    late.client.send(frame("I did not"));
+    for (;;) {
+        ASSERT_TRUE(net.next(kGame, rec, false));
+        if (rec.h.slot != smaller.slot) break;  // (what of its 64 had found no room)
+    }
+    EXPECT_EQ(rec.text(), "I waited");
+    ASSERT_TRUE(net.next(kGame, rec, false));
+    EXPECT_EQ(rec.text(), "I did not");
+}
+
+// Of one that sends without end, and whose game does not read, no more is received than fits: it is held up, as by a slow
+// line - and closed for nothing. When the game reads again everything comes, in its order.
+TEST(ReactorPorts, WhoSendsMoreThanIsReadIsHeldUp) {
+    Net net(2);
+    Played loud(net);
+    // 48 MB: more than the systems of both ends keep between them (tcp_rmem and tcp_wmem: 32 and 4 at the most, where this was
+    // written), and the four in the ring.
+    constexpr u32 kPackets = 3000, kEach = 16000;
+    std::atomic<u32> sent{0};
+    std::thread sender([&] {
+        for (u32 i = 0; i < kPackets; ++i) {
+            std::string body = std::to_string(i);
+            body.resize(kEach, ' ');
+            loud.client.try_to_send(frame(body));
+            sent.store(i + 1);
+        }
+    });
+    Record rec;
+    bool in_order = net.next(kGame, rec, false) && words(rec) == "0";
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_LT(sent.load(), kPackets);
+    net.r().inbound(kGame).release();
+    for (u32 i = 1; i < kPackets && in_order; ++i) in_order = net.next(kGame, rec) && words(rec) == std::to_string(i);
+    EXPECT_TRUE(in_order) << words(rec);
+    if (!in_order) ::shutdown(loud.client.fd, SHUT_RDWR);  // (its thread stands in send)
+    sender.join();
+    EXPECT_TRUE(net.nothing(kGame));  // it has not left
+}
+
+// An owner that has no player of a connection yet only keeps what it reads. It is given little of it, and that once: the rest
+// waits, goes to the next owner behind its Routed, and all of it when that owner says something to it - a packet too that is
+// larger than anything that is kept.
+TEST(ReactorPorts, WhatWaitsForAPlayerWaitsHere) {
     net::ReactorConfig rc = small_ring();
-    rc.hub_ring_bytes = 64u << 10;  // four packets of one connection
+    rc.most_awaited = 4096;  // four packets
     Net net(2, nullptr, rc);
     Client client(net.r().port());
     std::vector<u8> bytes = frame("login");
@@ -896,11 +1007,13 @@ TEST(ReactorPorts, WhatWaitsAtTheHubIsTheGames) {
     Record rec;
     ASSERT_TRUE(net.next(net::kHubOwner, rec));
     ASSERT_EQ(rec.h.kind, net::InKind::Join);
+    const u32 slot = rec.h.slot, gen = rec.h.gen;
     for (u32 i = 0; i < 4; ++i) {
         ASSERT_TRUE(net.next(net::kHubOwner, rec));
         ASSERT_EQ(words(rec), "m" + std::to_string(i));
     }
-    net.post(net::kHubOwner, {rec.h.slot, rec.h.gen, net::OutKind::Route, kGame, nullptr});
+    EXPECT_FALSE(net.next(net::kHubOwner, rec, true, 120 * base::kNsPerMs));  // (however often the hub drains, and for how long)
+    net.post(net::kHubOwner, {slot, gen, net::OutKind::Route, kGame, nullptr});
     ASSERT_TRUE(net.next(net::kHubOwner, rec));
     EXPECT_EQ(rec.h.kind, net::InKind::Routed);
     ASSERT_TRUE(net.next(kGame, rec));
@@ -909,6 +1022,8 @@ TEST(ReactorPorts, WhatWaitsAtTheHubIsTheGames) {
         ASSERT_TRUE(net.next(kGame, rec));
         EXPECT_EQ(words(rec), want);
     }
+    EXPECT_FALSE(net.next(kGame, rec, true, 120 * base::kNsPerMs));
+    net.post(kGame, {slot, gen, net::OutKind::Send, 0, some_bytes(1)});
     ASSERT_TRUE(net.next(kGame, rec));
     EXPECT_EQ(rec.payload.size(), 5000u);
     for (const std::string_view want : {"n0", "n1"}) {
@@ -917,7 +1032,7 @@ TEST(ReactorPorts, WhatWaitsAtTheHubIsTheGames) {
     }
 }
 
-// A login is not turned away because the hub's ring is full just now.
+// A login is not turned away because the hub's ring is full just now. (Sink holds promote_to_play to its word.)
 TEST(ReactorPorts, AJoinWaitsForRoom) {
     net::ReactorConfig rc;
     rc.hub_ring_bytes = 4096;  // three of these at the most
@@ -927,6 +1042,7 @@ TEST(ReactorPorts, AJoinWaitsForRoom) {
         clients.push_back(std::make_unique<Client>(net.r().port()));
         clients.back()->send(frame(std::string(900, who)));
     }
+    seen(net);  // (all of them have logged in before one is read)
     std::string came;
     for (u32 i = 0; i < 8; ++i) {
         Record rec;
@@ -987,22 +1103,73 @@ TEST(ReactorPorts, APacketLongerThanItsIdCanBeIsCut) {
     EXPECT_EQ(came, (std::vector<std::pair<u32, usize>>{{0, 5}, {0, 6}, {1, 1}, {3, 1}, {0xFF, 5}, {2, 3001}}));
 }
 
-// The last resort: whoever goes on sending what there is no room for.
-TEST(ReactorPorts, WhoLetsTooMuchWaitIsClosed) {
-    net::ReactorConfig rc = small_ring();
-    rc.most_waiting = 128u << 10;
+// A packet as large as a vanilla client may send it, which is more than is handed on of any: it is cut, and nobody is closed.
+TEST(ReactorPorts, TheLargestPacketIsCutAndTaken) {
+    static constexpr proto::BodyLimit kLimits[] = {{proto::kMaxInflated, true}};
+    net::ReactorConfig rc;
+    rc.play_limits = kLimits;
     Net net(2, nullptr, rc);
-    Played loud(net);
-    loud.client.try_to_send(many('l', 400));
-    EXPECT_TRUE(loud.client.is_hung_up());
+    Played player(net, "deflate");
+    constexpr u32 kSize = 5u << 20;
+    base::ByteBuf out;
+    u8* const raw = out.reserve(4 + kSize);  // (what proto::frame_compress deflates: the frame's head, and the body)
+    std::memset(raw, 0, 4 + kSize);
+    out.commit(raw + 4 + kSize);
+    proto::frame_compress(out, 0, kSize);
+    ASSERT_LT(out.len, 64u << 10);
+    player.client.send({out.data, out.data + out.len});
+    const u8 behind[] = {3, 0, 0, 7};  // (stored: the id, and a byte)
+    player.client.send({behind, behind + 4});
     Record rec;
-    for (u32 i = 0; i < 32; ++i) {
-        ASSERT_TRUE(net.next(kGame, rec, false));
-        ASSERT_EQ(rec.h.kind, net::InKind::Packet);
+    ASSERT_TRUE(net.next(kGame, rec));
+    ASSERT_EQ(rec.h.kind, net::InKind::Packet);
+    EXPECT_EQ(rec.payload.size(), 1 + proto::kMaxInflated + 1);
+    ASSERT_TRUE(net.next(kGame, rec));
+    EXPECT_EQ(rec.payload, (std::vector<u8>{0, 7}));
+}
+
+// What nobody reads costs what it cost to inflate. Of that there is so much for all connections between two drains - or, where
+// nothing is left to drain, in a twentieth of a second.
+TEST(ReactorPorts, WhatNobodyReadsIsPaidForTogether) {
+    static constexpr proto::BodyLimit kLimits[] = {{8, true}, {proto::kMaxBody, false}};
+    net::ReactorConfig rc = small_ring();
+    rc.play_limits = kLimits;
+    Net net(2, nullptr, rc);
+    Played one(net, "deflate"), other(net, "deflate"), quiet(net);
+    std::vector<u8> unread(20000, 1);
+    const u8 read[] = {3, 0, 0, 7};  // (stored: the id, and a byte)
+    for (Played* p : {&one, &other}) {
+        base::ByteBuf out;
+        proto::frame_raw(out, Sink::kThreshold, unread);
+        out.append(read, sizeof read);
+        p->client.send({out.data, out.data + out.len});
+        seen(net);
     }
-    ASSERT_TRUE(net.next(kGame, rec, false));  // (what waited is nobody's any more)
-    EXPECT_EQ(rec.h.kind, net::InKind::Leave);
-    EXPECT_EQ(rec.h.slot, loud.slot);
+    quiet.client.send({2, 0, 9});
+    Record rec;
+    ASSERT_TRUE(net.next(kGame, rec, false));
+    EXPECT_EQ(rec.h.slot, one.slot);
+    ASSERT_TRUE(net.next(kGame, rec, false));
+    EXPECT_EQ(rec.h.slot, quiet.slot);  // (the other's waits behind its twenty thousand bytes)
+    EXPECT_TRUE(net.nothing(kGame));
+    net.r().inbound(kGame).release();
+    ASSERT_TRUE(net.next(kGame, rec));
+    EXPECT_EQ(rec.h.slot, other.slot);
+}
+
+TEST(ReactorPorts, AnEpochOfAnEmptyRingEndsByTheClock) {
+    static constexpr proto::BodyLimit kLimits[] = {{8, true}, {8, false}};
+    net::ReactorConfig rc;
+    rc.play_limits = kLimits;
+    Net net(2, nullptr, rc);
+    Played player(net);
+    std::vector<u8> bytes;
+    for (u32 i = 0; i < 1100; ++i) bytes.insert(bytes.end(), {1, 1});  // (the id nobody reads: nothing for the game to drain)
+    bytes.insert(bytes.end(), {2, 0, 7});
+    player.client.send(bytes);
+    Record rec;
+    ASSERT_TRUE(net.next(kGame, rec));
+    EXPECT_EQ(rec.payload, (std::vector<u8>{0, 7}));
 }
 
 TEST(ReactorPorts, WhoSendsMuchBeforeItHasJoinedIsClosed) {
@@ -1019,15 +1186,9 @@ TEST(ReactorPorts, WhoSendsMuchBeforeItHasJoinedIsClosed) {
     EXPECT_TRUE(client.is_hung_up());
 }
 
-namespace {
-base::ByteBuf* some_bytes(u32 n) {
-    auto* b = new base::ByteBuf(n);
-    std::memset(b->reserve(n), 's', n);
-    b->len = n;
-    b->tag = net::buf_tag(kGame);
-    return b;
-}
-}  // namespace
+// The system keeps this much for a client of the test that has not read it, and before it is sent four megabytes at the most
+// (tcp_wmem): whatever more is posted waits in the reactor.
+constexpr int kKeptForIt = 64 << 10;
 
 // Of one that takes nothing no more is kept than most_unsent - and what a game posts in the time that decides it.
 TEST(ReactorPorts, WhoTakesNothingOfWhatItIsSentIsClosed) {
@@ -1035,12 +1196,12 @@ TEST(ReactorPorts, WhoTakesNothingOfWhatItIsSentIsClosed) {
     rc.most_unsent = 1u << 20;
     rc.no_progress_ns = 50 * base::kNsPerMs;
     Net net(2, nullptr, rc);
-    Played player(net);
+    Played player(net, "login", kKeptForIt);
     Record rec;
     bool left = false;
     for (u32 i = 0; i < 1000 && !left; ++i) {
-        // (More than the system keeps for a socket, then a tick's little for as long as it takes.)
-        net.post(kGame, {player.slot, player.gen, net::OutKind::Send, 0, some_bytes(i < 32 ? 1u << 20 : 1)});
+        // (More than the server's socket keeps, then a tick's little for as long as it takes.)
+        net.post(kGame, {player.slot, player.gen, net::OutKind::Send, 0, some_bytes(i < 16 ? 1u << 20 : 1)});
         left = net.next(kGame, rec, true, 5 * base::kNsPerMs);
     }
     ASSERT_TRUE(left);
@@ -1054,8 +1215,8 @@ TEST(ReactorPorts, WhoTakesItSlowlyIsNot) {
     rc.most_unsent = 1u << 20;
     rc.no_progress_ns = 5 * base::kNsPerSec;
     Net net(2, nullptr, rc);
-    Played player(net);
-    constexpr u32 kPieces = 24;
+    Played player(net, "login", kKeptForIt);
+    constexpr u32 kPieces = 12;
     for (u32 i = 0; i < kPieces; ++i) net.post(kGame, {player.slot, player.gen, net::OutKind::Send, 0, some_bytes(1u << 20)});
     for (u32 tries = 0; tries < 5000 && net.r().unsent(player.slot) <= rc.most_unsent; ++tries)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -1066,6 +1227,46 @@ TEST(ReactorPorts, WhoTakesItSlowlyIsNot) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     EXPECT_EQ(net.r().unsent(player.slot), 0u);
     EXPECT_TRUE(net.nothing(kGame));  // it has not left
+}
+
+// Who is told to go reads why, behind all that waited for it - though its line takes longer for that than it is given to hang
+// up once it has it all. (The reactor looks once a second whose time is up.)
+TEST(ReactorPorts, WhoIsToldToGoHasTheTimeToReadWhy) {
+    net::ReactorConfig rc;
+    rc.linger_ns = 100 * base::kNsPerMs;
+    Net net(2, nullptr, rc);
+    Played player(net, "login", kKeptForIt);
+    constexpr u32 kPieces = 14;
+    for (u32 i = 0; i < kPieces; ++i) net.post(kGame, {player.slot, player.gen, net::OutKind::Send, 0, some_bytes(1u << 20)});
+    base::ByteBuf* why = some_bytes(3);
+    std::memcpy(why->data, "why", 3);
+    net.post(kGame, {player.slot, player.gen, net::OutKind::SendClose, 0, why});
+    usize came = 0;
+    for (u32 i = 0; i < kPieces; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        came += player.client.read(1u << 20).size();
+    }
+    EXPECT_EQ(came, kPieces << 20);
+    EXPECT_EQ(player.client.read(3), "why");
+}
+
+// What waits for all connections together has a bound too: the one with the most of it goes, and no other.
+TEST(ReactorPorts, OfAllThatTakeNothingWhoHasMostIsClosed) {
+    net::ReactorConfig rc;
+    rc.most_unsent_in_all = 20u << 20;
+    Net net(2, nullptr, rc);
+    Played most(net, "login", kKeptForIt), less(net, "login", kKeptForIt);
+    const auto post = [&](const Played& to, u32 megabytes) {
+        for (u32 i = 0; i < megabytes; ++i) net.post(kGame, {to.slot, to.gen, net::OutKind::Send, 0, some_bytes(1u << 20)});
+    };
+    post(most, 20);
+    post(less, 12);
+    Record rec;
+    ASSERT_TRUE(net.next(kGame, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Leave);
+    EXPECT_EQ(rec.h.slot, most.slot);
+    EXPECT_EQ(less.client.read(12u << 20).size(), 12u << 20);
+    EXPECT_TRUE(net.nothing(kGame));
 }
 
 // Connections that say nothing hold every slot, and have half a minute left: the oldest make way for who logs in.
@@ -1082,6 +1283,42 @@ TEST(ReactorPorts, WhoSaysNothingMakesWayForWhoLogsIn) {
         in = net.next(net::kHubOwner, rec, true, 100 * base::kNsPerMs);
     }
     EXPECT_TRUE(in);
+}
+
+// ...and so do those that have come as far as the configuration state and stay there, before a login that is on its way: one
+// goes for each that comes, whoever has let us wait longest.
+TEST(ReactorPorts, WhoStaysInTheConfigurationStateMakesWayFirst) {
+    Net net(2);
+    std::vector<std::unique_ptr<Client>> staying;
+    for (u32 i = 0; i < 13; ++i) {
+        staying.push_back(std::make_unique<Client>(net.r().port()));
+        staying.back()->send(frame("config"));
+    }
+    seen(net);
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    Client honest(net.r().port());
+    honest.send(frame("hello"));
+    ASSERT_EQ(honest.read(5), "hello");     // its login has begun, and it is its turn
+    for (u32 i = 0; i < 3; ++i) seen(net);  // others come and go
+    honest.send(frame("login"));
+    Record rec;
+    ASSERT_TRUE(net.next(net::kHubOwner, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Join);
+}
+
+// Who was told to go and has not gone is the first of all.
+TEST(ReactorPorts, WhoWasToldToGoMakesWayBeforeAllOthers) {
+    Net net(2);
+    Played told(net);
+    std::vector<std::unique_ptr<Client>> silent;
+    for (u32 i = 0; i < 13; ++i) silent.push_back(std::make_unique<Client>(net.r().port()));
+    net.post(kGame, {told.slot, told.gen, net::OutKind::SendClose, 0, nullptr});
+    EXPECT_EQ(told.client.read(1), "");  // the server's side has ended: it was told, and has five seconds to hang up
+    Client newcomer(net.r().port());     // (the fifteenth: with fewer than two slots free somebody makes way)
+    Record rec;
+    ASSERT_TRUE(net.next(kGame, rec, true, 2 * base::kNsPerSec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Leave);
+    EXPECT_EQ(rec.h.slot, told.slot);
 }
 
 // ---------------------------------------------------------------------------- a join is the first handover

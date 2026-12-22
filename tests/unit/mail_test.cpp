@@ -230,17 +230,37 @@ TEST(Strays, KeepTheOrderAndTheirBound) {
     EXPECT_FALSE(add(strays, big));
     EXPECT_TRUE(strays.full);
     EXPECT_FALSE(add(strays, "small"));
-    EXPECT_EQ(packets(strays).size(), 4u);
+    EXPECT_TRUE(packets(strays).empty());  // (it is closed for it, and nothing of it is run: nothing is kept)
 }
 
-// The most an honest client can bring while its player is on its way: a saved hotbar of the heaviest stacks that are kept,
-// behind it what it says of itself while the other side of a portal loads, here for half a minute.
-TEST(Strays, ASavedHotbarIsNotTooMuch) {
+// What the game a player leaves has read of it behind the packet that sent it on may be a saved hotbar of the heaviest stacks
+// that are kept, and what a client says of itself in a loop or two.
+TEST(Strays, ASavedHotbarGoesAlong) {
     Strays strays;
     const std::string stack(item::kMaxPatchBytes + 16, 'x'), move(34, 'm');
-    for (u32 slot = 0; slot < 9; ++slot) EXPECT_TRUE(add(strays, stack));
-    for (u32 i = 0; i < 40 * 30; ++i) ASSERT_TRUE(add(strays, move));
+    const auto along = [&](const std::string& packet) {
+        return strays.add(reinterpret_cast<const u8*>(packet.data()), static_cast<u32>(packet.size()), Strays::kMaxCrossing);
+    };
+    for (u32 slot = 0; slot < 9; ++slot) EXPECT_TRUE(along(stack));
+    for (u32 i = 0; i < 100; ++i) ASSERT_TRUE(along(move));
     EXPECT_FALSE(strays.full);
+    EXPECT_EQ(packets(strays).size(), 109u);
+}
+
+// Those who wait for the other side of a portal have so much room for what they brought together: whose is over it is closed when
+// it arrives - and never one that brought little, or that does not wait.
+TEST(Strays, ThoseWhoWaitShareWhatIsKeptOfThem) {
+    std::vector<std::unique_ptr<Traveller>> arrivals;
+    const std::string heavy(Strays::kMaxBytes + 1, 'x'), light(Strays::kMaxBytes / 2, 'x');
+    for (u32 i = 0; i < 8; ++i) {
+        Traveller& t = *arrivals.emplace_back(std::make_unique<Traveller>());
+        const std::string& packet = i % 2 ? light : heavy;
+        ASSERT_TRUE(
+            t.strays.add(reinterpret_cast<const u8*>(packet.data()), static_cast<u32>(packet.size()), Strays::kMaxCrossing));
+        t.waits = i != 2;
+    }
+    bound_strays(arrivals, 2 * (Strays::kMaxBytes + 100));
+    for (u32 i = 0; i < 8; ++i) EXPECT_EQ(arrivals[i]->strays.full, i == 6) << i;  // (0, 4 and 6 are heavy and wait)
 }
 
 // The new owner of a connection: its Routed and the packets behind it may come before the player's
@@ -305,7 +325,7 @@ TEST(Routed, AConnectionThatClosedOrSentTooMuchBeforeItsPlayerCame) {
     Strays too_much;
     EXPECT_TRUE(routed.take(greedy, too_much));
     EXPECT_TRUE(too_much.full);
-    EXPECT_EQ(packets(too_much).size(), 1u);
+    EXPECT_TRUE(packets(too_much).empty());
 }
 
 // ---------------------------------------------------------------------------- settings

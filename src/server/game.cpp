@@ -715,6 +715,7 @@ void Game::admit_arrivals() {
     // the tick that sent it reads them where it stands): it stays a traveller for those loops, and what everyone
     // hears is kept for it with the rest (owed_).
     for (const auto& t : arrivals_) t->waits = t->session && t->arrival.by_portal() && place_traveller(*t) == Found::kWaits;
+    bound_strays(arrivals_);
     for (const auto& t : arrivals_)
         if (!t->waits) admit(*t);
     for (const auto& t : arrivals_)
@@ -1850,7 +1851,10 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kSetCreativeModeSlot: {
             // GameProtocols.HAS_INFINITE_MATERIALS: "Not in creative mode" - skipped before a byte of it is read.
             if (!p.instabuild()) return;
+            // (Of a larger one the reactor hands on so much and a byte: no such stack is kept, and it is refused unread.)
+            const bool cut = rd.remaining() > kMaxInflated;
             const auto c = sb::SetCreativeModeSlot::decode(rd);
+            if (UNLIKELY(cut) && rd.ok) return on_creative_slot(pi, c.slot, {}, true);
             ItemStack stack;
             // A heavy stack costs the tick thread its reading: more of them than a client may
             // send in a while is refused unread - as a stack that is not read is.

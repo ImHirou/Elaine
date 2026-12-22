@@ -6,7 +6,7 @@
 //
 // Both keep producer and consumer indices on separate cache lines and cache the other side's
 // index, so an uncontended push/pop touches no shared line. Producers may batch: records become
-// visible to the consumer only at publish().
+// visible to the consumer only at publish(), and the room of what was read to the producer at release().
 #pragma once
 
 #include <atomic>
@@ -107,21 +107,21 @@ class SpscBytes {
     // Make everything committed so far visible to the consumer (one shared-line write per batch).
     ALWAYS_INLINE void publish() { tail_.store(tail_local_, std::memory_order_release); }
 
-    // Producer: whether alloc(n) finds room now, and leaves `spare` bytes free. Never of more than largest().
-    bool has_room(u32 n, u32 spare) {
+    // Producer: looks how far the consumer has come, which moves when a drain ends (release()) - and what was written so
+    // far: the same number when nothing waits to be read.
+    u64 look() {
+        head_cache_ = head_.load(std::memory_order_acquire);
+        return head_cache_;
+    }
+    u64 produced() const { return tail_local_; }
+    // Producer: whether alloc(n) finds room and leaves `spare` bytes free, as far as the consumer had come at the last
+    // look(): who decides whose record is next decides when the room of a drain is there. Never of more than largest().
+    bool has_room(u32 n, u32 spare) const {
         const u32 need = kHdr + ((n + 7u) & ~7u);
         if (UNLIKELY(need > cap_ / 2)) return false;
         const u32 pos = static_cast<u32>(tail_local_ & mask_);
-        const u64 end = tail_local_ + (pos + need > cap_ ? cap_ - pos : 0) + need + spare;
-        if (LIKELY(end - head_cache_ <= cap_)) return true;
-        head_cache_ = head_.load(std::memory_order_acquire);
-        return end - head_cache_ <= cap_;
+        return tail_local_ + (pos + need > cap_ ? cap_ - pos : 0) + need + spare - head_cache_ <= cap_;
     }
-    // Producer: how far the consumer has come - it moves when a drain ends (release()) - and what was written so far: the
-    // same number when nothing waits to be read.
-    u64 consumed() const { return head_.load(std::memory_order_acquire); }
-    u64 produced() const { return tail_local_; }
-    u32 capacity() const { return cap_; }
     // The largest record there is room for whenever the ring has been emptied, wherever its end is.
     u32 largest() const { return cap_ / 2 - kHdr; }
 
@@ -154,12 +154,14 @@ class SpscBytes {
     u8* mem_;
     const u32 cap_;
     const u64 mask_;
+    // Each index the other side reads has a line to itself: beside it its owner counts every record, and the other side may
+    // look oftener than it moves (net::Reactor does, once a pass).
     CACHE_ALIGNED std::atomic<u64> tail_{0};
-    u64 tail_local_ = 0;
+    CACHE_ALIGNED u64 tail_local_ = 0;  // the producer's own
     u64 head_cache_ = 0;
     u32 pending_ = 0;
     CACHE_ALIGNED std::atomic<u64> head_{0};
-    u64 head_local_ = 0;
+    CACHE_ALIGNED u64 head_local_ = 0;  // the consumer's own
     u64 tail_cache_ = 0;
 };
 

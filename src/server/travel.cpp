@@ -48,6 +48,18 @@ constexpr u64 kPatientNs = 5 * base::kNsPerSec;
 
 }  // namespace
 
+void bound_strays(std::span<const std::unique_ptr<Traveller>> arrivals, usize most) {
+    usize kept = 0;
+    for (const auto& t : arrivals) {
+        const usize n = t->strays.bytes.size();
+        if (LIKELY(!t->waits || n <= Strays::kMaxBytes)) continue;
+        if (kept + n > most)
+            t->strays.refuse();
+        else
+            kept += n;
+    }
+}
+
 // ---------------------------------------------------------------------------- which games tick
 
 // Every game counts its loops where any thread may read the count (Mail::Box::looped). This game
@@ -211,7 +223,7 @@ void Game::keep_for_arrival(u32 pi, const u8* body, u32 n) {
     Reader rd(body, n);
     const u32 id = rd.varint();
     if (id == sbid::kKeepAlive || id == sbid::kPingRequest) return on_packet(pi, body, n);
-    if (Departure* d = departure_of(pi)) d->early.add(body, n);  // (too many: closed where it arrives)
+    if (Departure* d = departure_of(pi)) d->early.add(body, n, Strays::kMaxCrossing);  // (too many: closed where it arrives)
 }
 
 Game::Departure* Game::departure_of(u32 pi) {
@@ -417,7 +429,7 @@ bool Game::departed_record(u32 ri, const InHeader& h, const u8* payload, u32 ple
     for (Departed& d : departed_) {
         if (d.routed || !(d.traveller->conn == conn)) continue;
         switch (h.kind) {
-            case InKind::Packet: d.traveller->strays.add(payload, plen); break;  // (too many: closed where it arrives)
+            case InKind::Packet: d.traveller->strays.add(payload, plen, Strays::kMaxCrossing); break;
             case InKind::Leave: d.traveller->closed = true; break;
             case InKind::Routed: d.routed = true; break;
             default: break;
@@ -523,6 +535,8 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     const Arrival& a = t.arrival;
     const bool exact = a.kind == Arrival::kExact && !t.goes_on;
     rebase(c.player, c);
+    // (Its answer to a keep-alive may be among what waits until this game says its first word: it has half a minute from here.)
+    if (c.player.keepalive_pending) c.player.keepalive_sent_ns = base::now_ns();
     c.player.saved_hash = 0;  // (what the disk holds names another dimension: its next save is written)
     // What it may do is what this game's copy of the operators says (MinecraftServer.getProfilePermissions): a
     // word of the hub's that came while it was on its way found it in neither game.
@@ -762,8 +776,8 @@ void Game::settle(Traveller& t) {
         return;
     }
     if (t.strays.full || kept.full) {
-        // It sent more than is kept for one who is on its way (Strays::kMaxBytes): closed. Its Leave follows, and
-        // takes the player out.
+        // It sent more than is kept for one who is on its way (Strays): closed. Its Leave follows, and takes the player
+        // out.
         post(conn.reactor, {conn.slot, conn.gen, OutKind::SendClose, 0, nullptr});
         return;
     }

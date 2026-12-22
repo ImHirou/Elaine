@@ -10,13 +10,21 @@
 namespace net {
 
 namespace {
-constexpr u64 kLingerNs = 5 * base::kNsPerSec;
 constexpr usize kSlotsKeptFree = 16;  // Reactor::make_room
+// ...and how many times sooner than in the configuration state, where it reads the registries, an honest client has done
+// what it is its turn to do in each of the phases before: it sends its first packet with the connection, it asks for the ping
+// when it has read the status, and its login waits for the session server once.
+constexpr u64 kHaste[] = {6, 3, 2, 1};
+static_assert(static_cast<u32>(Phase::Handshake) == 0 && static_cast<u32>(Phase::Status) == 1 &&
+              static_cast<u32>(Phase::Login) == 2 && static_cast<u32>(Phase::Config) == 3);
+// What an owner is handed of one packet at the most: pass_on() cuts the rest.
+constexpr u32 kMostHandedOn = proto::kVarIntMaxBytes + proto::kMaxInflated + 1;
 // What a buffer that has held much keeps of its memory once it is empty.
 constexpr u32 kKeptBytes = 256u << 10;
 
 // Before play a frame, and what it inflates to, is held to what the largest packet of the state comes to. In the
-// configuration state that is a custom_click_action or a payload on a channel with a long name: 164 KB.
+// configuration state that is a custom_click_action or a payload on a channel with a long name, 164 KB - and by its codec
+// a select_known_packs of sixty-four packs with names of 98 KB, but a client names packs that it was offered: one here.
 u32 max_frame_for(Phase p) {
     switch (p) {
         case Phase::Handshake:
@@ -32,8 +40,7 @@ Reactor::Reactor(const ReactorConfig& cfg, PreSink& sink, u32 index)
     : cfg_(cfg), sink_(sink), index_(index), conns_(cfg.max_conns) {
     DCHECK(cfg.owners >= 1 && cfg.owners <= 250);
     for (u32 owner = 0; owner < cfg.owners; ++owner)
-        ports_.push_back(
-            std::make_unique<Port>(owner == kHubOwner ? cfg.hub_ring_bytes : cfg.inbound_ring_bytes, owner == kHubOwner));
+        ports_.push_back(std::make_unique<Port>(owner == kHubOwner ? cfg.hub_ring_bytes : cfg.inbound_ring_bytes));
     unsent_ = std::make_unique<std::atomic<u32>[]>(cfg.max_conns);
     free_slots_.reserve(cfg.max_conns);
     for (u32 i = cfg.max_conns; i-- > 0;) {
@@ -78,45 +85,49 @@ void Reactor::run_on_loop(std::function<void()> fn) {
 
 // ---------------------------------------------------------------------------- loop
 
-// What waits goes on before anything is read that has just come. First whoever has waited longest and got nothing; who
-// got some of it done and waits again stands behind them.
+// Who has drained is seen here and nowhere else in a pass, and what waited for it goes first: the records that found a ring
+// full, then the connections that are held - before anything is read that has just come.
 void Reactor::begin_pass() {
     const u64 now = now_ns_ = base::now_ns();
-    bool drained = false;
-    for (u32 owner = 0; owner < ports_.size(); ++owner) {
-        Port& port = *ports_[owner];
-        const u64 read = port.inbound.consumed();
-        const bool empty = read == port.inbound.produced();
-        drained |= read != port.read;
-        if (read == port.read && !(empty && now - port.began_ns >= kEmptyEpochNs)) continue;
-        port.read = read;
-        port.began_ns = now;
-        if (owner == kHubOwner) continue;         // (one epoch for good: Port::share)
-        if (UNLIKELY(++epochs_ == 0)) ++epochs_;  // (0 is the hub's)
-        port.epoch = epochs_;
+    for (const auto& of_owner : ports_) {
+        Port& port = *of_owner;
+        const u64 read = port.inbound.look();
+        if (read != port.read || (read == port.inbound.produced() && now - port.began_ns >= kEmptyEpochNs)) {
+            port.read = read;
+            port.began_ns = now;
+            port.heavy -= std::min(port.heavy, port.share);
+            port.epoch = ++epochs_;
+            ask_ = true;
+        }
+        if (UNLIKELY(!port.backlog.empty())) send_backlog(port);
     }
-    if (LIKELY(held_.empty())) return;
-    // (While nobody drains, the answer is the one they had. What else changes it - a new owner, a backlog that has gone, the
-    // epoch of an empty ring - is looked for as often as such an epoch ends.)
-    if (!drained && now - asked_ns_ < kEmptyEpochNs) return;
-    asked_ns_ = now;
+    // (Until an epoch ends the answer is the one they had - but for one that has a new owner, or whose player has come:
+    // drain_outbox.)
+    if (UNLIKELY(!held_.empty()) && ask_) ask_held();
+    ask_ = false;
+}
+
+// Whoever is held, again. First who has waited longest and got nothing; who got some of it done and waits again stands
+// behind them.
+void Reactor::ask_held() {
     held_.swap(held_before_);
     for (const Held& h : held_before_) {
         Conn& c = conns_[h.slot];
         if (c.gen != h.gen || !c.held) continue;  // it has closed since
         c.held = false;
-        if (c.closing || c.close_after_send) continue;
-        const u32 waited = c.in.readable();
-        read_kept(c);
-        if (c.held && c.in.readable() != waited) {
-            held_.pop_back();
-            had_some_.push_back(h);
+        if (!c.closing && !c.close_after_send) {
+            const u32 waited = c.in.readable();
+            read_kept(c);
+            if (c.held && c.in.readable() != waited) {
+                held_.pop_back();
+                had_some_.push_back(h);
+            }
         }
+        pace(c);
     }
     held_before_.clear();
     held_.insert(held_.end(), had_some_.begin(), had_some_.end());
     had_some_.clear();
-    publish_ports();
 }
 
 // A stop and the deadlines can wait a quarter of a second. Who waits for room in a ring cannot, and an owner tells nobody
@@ -139,15 +150,7 @@ void Reactor::turn(u64& next_house) {
     }
     dirty_.clear();
 
-    // What found a ring full, in its order - and whatever this pass wrote after the completions
-    // were handled (a Routed, a Leave) becomes visible.
-    for (auto& port : ports_) {
-        if (LIKELY(port->backlog.empty())) continue;
-        usize sent = 0;
-        while (sent < port->backlog.size() && try_record(*port, port->backlog[sent])) ++sent;
-        port->backlog.erase(port->backlog.begin(), port->backlog.begin() + static_cast<std::ptrdiff_t>(sent));
-    }
-    publish_ports();
+    publish_ports();  // what this pass wrote after the completions were handled: a Routed, a Leave
 
     const u64 now = base::now_ns();
     if (now >= next_house) {
@@ -185,16 +188,22 @@ void Reactor::drain_outbox() {
             DCHECK(valid || !c || !c->open || c->gen != m.gen);
             switch (m.kind) {
                 case OutKind::Send:
-                    if (valid && !c->closing && !c->close_after_send)
+                    if (valid && !c->closing && !c->close_after_send) {
+                        // The first word of a game to it: its player is there, and what it sends is read.
+                        if (UNLIKELY(c->awaited) && owner != kHubOwner) {
+                            c->awaited = false;
+                            c->had_bytes = c->had_packets = 0;
+                            ask_ = true;
+                        }
                         queue_send(*c, m.buf);
-                    else
+                    } else {
                         recycle(m.buf);
+                    }
                     break;
                 case OutKind::SendClose:
                     if (valid && !c->closing && !c->close_after_send) {
                         if (m.buf) queue_send(*c, m.buf);
-                        c->close_after_send = true;
-                        c->deadline_ns = base::now_ns() + kLingerNs;
+                        tell_to_go(*c);
                         if (!c->send_busy && !c->send_head) begin_linger(*c);
                     } else if (m.buf) {
                         recycle(m.buf);
@@ -209,7 +218,9 @@ void Reactor::drain_outbox() {
                     // old owner is told first: it passes the player on when it has read this.
                     if (valid && m.to < ports_.size() && m.to != owner) {
                         c->owner = static_cast<u8>(m.to);
+                        c->awaited = true;
                         c->had_bytes = c->had_packets = 0;
+                        ask_ = true;
                         const InHeader routed{m.slot, m.gen, InKind::Routed, 0};
                         push_control(*ports_[owner], routed);
                         push_control(*ports_[m.to], routed);
@@ -221,8 +232,10 @@ void Reactor::drain_outbox() {
 }
 
 bool Reactor::try_record(Port& port, std::span<const u8> record) {
+    if (!port.inbound.has_room(static_cast<u32>(record.size()), 0)) return false;
     u8* rec = port.inbound.alloc(static_cast<u32>(record.size()));
-    if (!rec) return false;
+    DCHECK(rec);
+    if (UNLIKELY(!rec)) return false;
     std::memcpy(rec, record.data(), record.size());
     port.inbound.commit();
     port.unseen = true;
@@ -232,6 +245,12 @@ bool Reactor::try_record(Port& port, std::span<const u8> record) {
 void Reactor::push_record(Port& port, std::span<const u8> record) {
     if (LIKELY(port.backlog.empty()) && LIKELY(try_record(port, record))) return;
     port.backlog.emplace_back(record.begin(), record.end());
+}
+
+void Reactor::send_backlog(Port& port) {
+    usize sent = 0;
+    while (sent < port.backlog.size() && try_record(port, port.backlog[sent])) ++sent;
+    port.backlog.erase(port.backlog.begin(), port.backlog.begin() + static_cast<std::ptrdiff_t>(sent));
 }
 
 void Reactor::publish_ports() {
@@ -255,6 +274,7 @@ void Reactor::adopt(base::Socket fd) {
     c.fd = fd;
     c.open = true;
     sockets_.fetch_add(1, std::memory_order_relaxed);
+    c.told_ns = now_ns_;
     c.deadline_ns = base::now_ns() + cfg_.prelogin_timeout_ns;
     set_phase(c, Phase::Handshake);
 
@@ -264,44 +284,56 @@ void Reactor::adopt(base::Socket fd) {
     if (UNLIKELY(free_slots_.size() < std::min<usize>(kSlotsKeptFree, cfg_.max_conns / 8))) make_room(c);
 }
 
-// The slots are nearly all taken: of the connections that are nobody's yet, the one with the least time left makes way for the
-// next that comes - of those that have not logged in, and only then of the others. Whoever opened connections and said nothing
-// would otherwise keep everyone out for as long as a login may take, with as few as there are slots; now they have to open that
-// many in the second or two an honest login lasts. (Vanilla has no slots and no limit of connections, by address or at all: a
-// thread for each login.) With no more than max_players + 240 connections at a time nobody ever makes way.
+// The slots are nearly all taken: one connection makes way for the next that comes. One that was told to go and has not gone,
+// if there is any, the one told first; else, of those that are no players, the one that has let us wait longest - since it
+// came, or was last told something - for what an honest client does soon (kHaste). Nobody is safe for how far it has come:
+// on an offline server three packets lead into the configuration state, and whoever stood there would keep everyone out
+// for as long as a login may take. So whoever wants to be in the way of an honest login has to open as many connections as
+// there are slots within one round trip of it, and not within half a minute. (Vanilla has no slots, and no limit of
+// connections by address or at all: a thread for each login.) With no more than max_players + 240 connections at a time
+// nobody makes way.
 void Reactor::make_room(const Conn& but) {
     Conn* first = nullptr;
+    u64 most = 0;
     for (Conn& c : conns_) {
-        if (!c.open || c.closing || c.phase == Phase::Play || &c == &but) continue;
-        const bool in = c.phase == Phase::Config;
-        const bool first_in = first && first->phase == Phase::Config;
-        if (!first || (in == first_in ? c.deadline_ns < first->deadline_ns : first_in)) first = &c;
+        if (!c.open || c.closing || &c == &but || (c.phase == Phase::Play && !c.close_after_send)) continue;
+        const u64 waited =
+            c.close_after_send ? ~0ull - c.deadline_ns : (now_ns_ - c.told_ns) * kHaste[static_cast<usize>(c.phase)];
+        if (first && waited <= most) continue;
+        first = &c;
+        most = waited;
     }
     if (!first) return;
     LOG_DEBUG("%s: makes way for others that log in", first->remote.c_str());
     close(*first);
 }
 
-// Whether the ring of its owner takes a packet of this size from this connection now (Port says what the bounds are).
+// Whether the owner of this connection takes a packet of this size from it now (Port says what the bounds are).
 ALWAYS_INLINE bool Reactor::admits(Port& port, Conn& c, u32 size) {
     if (c.epoch != port.epoch) {
         c.epoch = port.epoch;
-        c.had_bytes = c.had_packets = 0;
+        if (LIKELY(!c.awaited)) c.had_bytes = c.had_packets = 0;
     }
     if (UNLIKELY(!port.backlog.empty())) return false;  // (its ring was full a moment ago: nothing goes past what waits there)
+    if (UNLIKELY(c.had_packets >= kSharePackets)) return false;
     const u32 bytes = c.had_bytes + size;
-    if (UNLIKELY(bytes > port.share || c.had_packets >= kSharePackets) && (c.had_packets || &port == ports_[kHubOwner].get()))
-        return false;
-    return port.inbound.has_room(static_cast<u32>(sizeof(InHeader)) + size, LIKELY(bytes <= port.light) ? 0 : port.spare);
+    const u32 room = static_cast<u32>(sizeof(InHeader)) + std::min(size, kMostHandedOn);
+    if (UNLIKELY(c.awaited)) return bytes <= cfg_.most_awaited && port.inbound.has_room(room, port.spare);
+    if (LIKELY(bytes <= port.light)) return port.inbound.has_room(room, 0);
+    // (The first packet of an epoch is taken whatever its size: there is none that could never go.)
+    if (bytes > port.share && c.had_packets) return false;
+    return (port.heavy == 0 || port.heavy + size <= port.share) && port.inbound.has_room(room, port.spare);
 }
 
 // A packet that was admitted, into the ring. Of one that is longer than its id can be, the reader is given a byte more than
 // that, and of an id there is not, the id: either way it finds the packet malformed, and tells the client so
-// (Game::on_packet). One that nobody reads costs what it cost to inflate, and is not copied.
+// (Game::on_packet). One that nobody reads costs what it cost to inflate, and is not copied. (Nor is there a way to that id
+// that costs less: libdeflate inflates a body or says nothing of what it wrote.)
 ALWAYS_INLINE void Reactor::pass_on(Port& port, Conn& c, std::span<const u8> body) {
     u32 n = static_cast<u32>(body.size());
     c.had_bytes += n;
     ++c.had_packets;
+    if (UNLIKELY(c.had_bytes > port.light)) port.heavy += n;
     if (LIKELY(!cfg_.play_limits.empty())) {
         u32 id = 0;
         const u32 head = proto::get_varint(body.data(), body.data() + n, id);
@@ -320,6 +352,7 @@ ALWAYS_INLINE void Reactor::pass_on(Port& port, Conn& c, std::span<const u8> bod
             }
         }
     }
+    n = std::min(n, kMostHandedOn);
     u8* rec = port.inbound.alloc(static_cast<u32>(sizeof(InHeader)) + n);
     DCHECK(rec);  // admits() has seen the room, and nobody else writes here
     if (UNLIKELY(!rec)) return;
@@ -335,6 +368,20 @@ void Reactor::hold(Conn& c) {
     held_.push_back({c.slot, c.gen});
 }
 
+// Of one that is held no more is taken from the system than ReactorConfig::most_waiting: the rest waits where it is, in the
+// system's buffer and then with its sender, as on a line that carries less - until it is held no more. (That it has hung up
+// is heard then too: behind what it sent, which is the order of things.)
+void Reactor::pace(Conn& c) {
+    const bool enough = c.held && c.in.readable() >= cfg_.most_waiting;
+    if (enough == c.paused) return;
+    c.paused = enough;
+    if (enough) {
+        if (c.recv_armed) stop_recv(c);
+    } else if (c.open && !c.closing && !c.recv_armed && c.fd >= 0) {
+        arm_recv(c);
+    }
+}
+
 HOT void Reactor::process(Conn& c, u8* data, u32 n) {
     if (c.encrypted) c.dec.decrypt(data, n);
 
@@ -342,19 +389,15 @@ HOT void Reactor::process(Conn& c, u8* data, u32 n) {
     if (LIKELY(c.in.empty())) {
         const u8* p = data;
         const u8* const end = data + n;
-        if (read_frames(c, p, end) && p != end) c.in.append(p, static_cast<usize>(end - p));
-        return;
+        if (!read_frames(c, p, end)) return;
+        if (p != end) c.in.append(p, static_cast<usize>(end - p));
+    } else {
+        // (Moved to the front when half of the buffer has been read, not sooner: much may wait behind a few packets.)
+        if (c.in.rd >= 4096 && c.in.rd >= c.in.len / 2) c.in.compact();
+        c.in.append(data, n);
+        if (!c.held) read_kept(c);
     }
-    if (UNLIKELY(c.held) && c.in.readable() + n > cfg_.most_waiting) {
-        LOG_WARN("%s: %u bytes of what it sent wait to be read, and more keep coming: dropping connection", c.remote.c_str(),
-                 c.in.readable());
-        close(c);
-        return;
-    }
-    // (Moved to the front when half of the buffer has been read, not sooner: megabytes may wait behind a few packets.)
-    if (c.in.rd >= 4096 && c.in.rd >= c.in.len / 2) c.in.compact();
-    c.in.append(data, n);
-    if (!c.held) read_kept(c);
+    if (UNLIKELY(c.held)) pace(c);
 }
 
 // What has been kept of a connection's bytes, as far as it is whole frames.
@@ -386,13 +429,14 @@ HOT bool Reactor::read_frames(Conn& c, const u8*& p, const u8* end) {
         }
         const bool play = c.phase == Phase::Play;
         const u32 size = proto::body_size(frame, c.threshold);
+        const u32 most = LIKELY(play) ? proto::kMaxBody : c.max_frame;  // (in play what a vanilla client sends at the most)
         std::span<const u8> body = frame;
-        const bool sized = size <= (play ? proto::kMaxInflated : c.max_frame);
+        const bool sized = size <= most;
         if (LIKELY(sized) && LIKELY(play) && UNLIKELY(!admits(*ports_[c.owner], c, size))) {  // (before it is inflated)
             hold(c);
             return true;
         }
-        if (UNLIKELY(!sized) || (c.threshold >= 0 && UNLIKELY(!proto::frame_inflate(frame, c.threshold, body)))) {
+        if (UNLIKELY(!sized) || (c.threshold >= 0 && UNLIKELY(!proto::frame_inflate(frame, c.threshold, body, most)))) {
             LOG_DEBUG("%s: bad compressed frame", c.remote.c_str());
             close(c);
             return false;
@@ -435,6 +479,7 @@ void Reactor::flush_staged(Conn& c) {
     b->rd = 0;
     b->tag = kBufOwnerNet;
     c.out.len = 0;
+    c.told_ns = now_ns_;
     if (c.encrypted) c.enc.encrypt(b->data, b->len);
     queue_send(c, b);
 }
@@ -450,6 +495,7 @@ void Reactor::queue_send(Conn& c, base::ByteBuf* b) {
     }
     c.send_tail = b;
     c.unsent += b->len;
+    unsent_in_all_ += b->len;
     unsent_[c.slot].store(c.unsent, std::memory_order_relaxed);
     if (UNLIKELY(c.unsent > cfg_.most_unsent) &&
         (now_ns_ - c.took_ns > cfg_.no_progress_ns || c.unsent > cfg_.never_more_unsent)) {
@@ -458,6 +504,18 @@ void Reactor::queue_send(Conn& c, base::ByteBuf* b) {
         return;
     }
     if (!c.send_busy) start_send(c);
+    if (UNLIKELY(unsent_in_all_ > cfg_.most_unsent_in_all)) close_who_has_most();
+}
+
+// What waits to be sent to all of them together is more than this server keeps: whoever has the most of it goes.
+void Reactor::close_who_has_most() {
+    Conn* most = nullptr;
+    for (Conn& c : conns_)  // (a player's: before play it is a login's worth)
+        if (c.phase == Phase::Play && !c.closing && c.unsent > (most ? most->unsent : 0)) most = &c;
+    if (!most) return;
+    LOG_WARN("%s: %llu bytes wait to be sent to all connections, and %u of them to it: dropping connection", most->remote.c_str(),
+             static_cast<unsigned long long>(unsent_in_all_), most->unsent);
+    close(*most);
 }
 
 void Reactor::on_send(Conn& c, int res) {
@@ -472,6 +530,7 @@ void Reactor::on_send(Conn& c, int res) {
     }
     c.took_ns = now_ns_;
     c.unsent -= static_cast<u32>(res);
+    unsent_in_all_ -= static_cast<u32>(res);
     unsent_[c.slot].store(c.unsent, std::memory_order_relaxed);
     base::ByteBuf* b = c.send_head;
     b->rd += static_cast<u32>(res);
@@ -526,6 +585,7 @@ bool Reactor::promote_to_play(Conn& c, std::span<const u8> blob) {
     copy_bytes(rec.data() + sizeof h + sizeof t, blob.data(), blob.size());
     push_record(port, rec);  // (a ring that is full just now is no reason to turn a player away)
     c.owner = kHubOwner;
+    c.awaited = true;
     c.had_bytes = c.had_packets = 0;
     set_phase(c, Phase::Play);
     c.pre = nullptr;
@@ -534,9 +594,14 @@ bool Reactor::promote_to_play(Conn& c, std::span<const u8> blob) {
 
 void Reactor::close_after_flush(Conn& c) {
     if (c.closing || c.close_after_send) return;
-    c.close_after_send = true;
-    c.deadline_ns = base::now_ns() + kLingerNs;
+    tell_to_go(c);
     mark_dirty(c);
+}
+
+// What waits for it is the last that it is sent.
+void Reactor::tell_to_go(Conn& c) {
+    c.close_after_send = true;
+    c.deadline_ns = base::now_ns() + cfg_.last_words_ns;
 }
 
 // Half-close: our FIN goes out behind the queued data and we wait for the peer to close. A
@@ -544,6 +609,7 @@ void Reactor::close_after_flush(Conn& c) {
 void Reactor::begin_linger(Conn& c) {
     if (c.lingering || c.closing) return;
     c.lingering = true;
+    c.deadline_ns = std::min(c.deadline_ns, base::now_ns() + cfg_.linger_ns);
     shut(c, false);
 }
 
@@ -551,6 +617,9 @@ void Reactor::close(Conn& c) {
     if (!c.open || c.fd < 0) return;
     if (!c.closing) {
         c.closing = true;
+        unsent_in_all_ -= c.unsent;  // (what waited for it goes with it, as soon as nothing of it is in flight)
+        c.unsent = 0;
+        unsent_[c.slot].store(0, std::memory_order_relaxed);
         shut(c, true);  // makes the armed recv / in-flight send complete
     }
     finish_close(c);
@@ -566,9 +635,7 @@ void Reactor::finish_close(Conn& c) {
         recycle(b);
     }
     c.send_tail = nullptr;
-    c.unsent = 0;
-    unsent_[c.slot].store(0, std::memory_order_relaxed);
-    c.held = false;
+    c.held = c.paused = false;
     // (What waited in it nobody reads: in vanilla too a packet of a connection that has closed is not handled any more,
     // PacketListener.shouldHandleMessage.)
     if (c.in.cap > kKeptBytes) c.in.reset();
@@ -587,7 +654,7 @@ void Reactor::free_slot(Conn& c) {
     c.phase = Phase::Handshake;
     c.encrypted = c.recv_armed = c.send_busy = c.closing = c.close_after_send = false;
     c.owner = 0;
-    c.lingering = c.zombie = c.dirty = c.crypt_switched = c.held = false;
+    c.lingering = c.zombie = c.dirty = c.crypt_switched = c.held = c.awaited = c.paused = false;
     c.had_bytes = c.had_packets = 0;
     c.threshold = proto::kNoCompression;
     c.pre = nullptr;
