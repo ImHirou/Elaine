@@ -168,6 +168,7 @@ void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
     if (!group) group = &alone;
     // (The finalizeSpawn of its class - a variant, a sheep's colour, the young of a herd - before Mob's.)
     finalize_animal(row, *group);
+    finalize_raider(row);  // (...and Raider's and PatrollingMonster's: whether it leads - server/mobs/mob_vindicator.cpp)
     change_attribute(row, attr::kFollowRange, [](entity::Attributes& at, u32 s) { at.give_spawn_bonus(s); });
     // (...and of a monster's, behind Mob's: a zombie's young and its attributes, a skeleton's bow, a spider's effect.)
     if (const u32 now = ents_.by_slot(slot); now != kNone) finalize_monster(now, *group, reason);

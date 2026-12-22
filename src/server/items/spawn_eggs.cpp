@@ -126,6 +126,9 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
         // (NeutralMob.addPersistentAngerSaveData of a fresh one: 0, which read_entity_tag would read as -1 where it
         // is not said - Game::loaded_without_tag.)
         if (neutral_type(type)) w.put_long("anger_end_time", 0);
+        // (Vindicator.addAdditionalSaveData of one that the stack's CUSTOM_NAME has just called Johnny.)
+        if (type == entity_type::kVindicator && name.state == item::Patches::State::kSet && is_johnny(name.value))
+            w.put_byte("Johnny", 1);
         w.end_compound();
     }
     nbt::Doc base_doc, egg_doc, merged_doc, lent_doc;
@@ -194,6 +197,7 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
     // component is taken where the tag has no key for it (take_stack_components), and what the tag says it wears and
     // drops is put over the rest at the end (put_tag_equipment): vanilla's result, by another way to it.
     finalize_spawn(made);
+    if (egg_tag) raider_keys_over(made, egg_tag);
     if (const u32 row = ents_.by_slot(made); row != kNone) take_stack_components(row, held, egg_tag);
     if (egg_tag && !put_tag_equipment(made, egg_tag)) return Used::kSuccess;
     // EntityType.spawn: "level.addFreshEntityWithPassengers(entity); if (entity instanceof Mob mob)

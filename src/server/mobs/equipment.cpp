@@ -8,6 +8,7 @@
 //   enchantSpawnedArmor, enchantSpawnedEquipment, setDropChance), Zombie (populateDefaultEquipmentSlots, the end of
 //   finalizeSpawn), ZombifiedPiglin (populateDefaultEquipmentSlots), AbstractSkeleton (populateDefaultEquipmentSlots,
 //   the end of finalizeSpawn), WitherSkeleton (populateDefaultEquipmentSlots, populateDefaultEquipmentEnchantments),
+//   Vindicator (populateDefaultEquipmentSlots),
 //   EnchantmentHelper.enchantItemFromProvider and updateEnchantments, EnchantmentsByCostWithDifficulty.enchant,
 //   Mth.randomBetweenInclusive, SpecialDates.isHalloween, DropChances (CODEC, filterDefaultValues).
 // Who asks, and in which order with the class's other draws, is Game::finalize_monster (server/mobs/mob_monsters.cpp);
@@ -139,9 +140,9 @@ void Game::look_at_the_date() {
     halloween_ = equipment::halloween(now);
 }
 
-// The populateDefaultEquipmentSlots of the mob's class: WitherSkeleton's and ZombifiedPiglin's put a weapon in its
-// hand and nothing of Mob's; Zombie's and AbstractSkeleton's are Mob's armour, then a weapon. (Of the classes
-// entered in gen_mobs.PORTED_MOBS no other has one, nor calls it from its finalizeSpawn.)
+// The populateDefaultEquipmentSlots of the mob's class: WitherSkeleton's, ZombifiedPiglin's and Vindicator's put a
+// weapon in its hand and nothing of Mob's; Zombie's and AbstractSkeleton's are Mob's armour, then a weapon. (Of the
+// classes entered in gen_mobs.PORTED_MOBS no other has one, nor calls it from its finalizeSpawn.)
 bool Game::populate_equipment(u32 slot, const ai::Mind& m, float special) {
     u32 row = ents_.by_slot(slot);
     if (row == kNone) return false;
@@ -152,6 +153,10 @@ bool Game::populate_equipment(u32 slot, const ai::Mind& m, float special) {
     if (is_a(m, mobs::kClassZombifiedPiglin)) {
         // "setItemSlot(MAINHAND, new ItemStack(random.nextInt(20) == 0 ? Items.GOLDEN_SPEAR : Items.GOLDEN_SWORD))"
         set_mob_item(row, eq::kMainhand, ItemStack(random_int(20) == 0 ? it::kGoldenSpear : it::kGoldenSword, 1));
+        return ents_.by_slot(slot) != kNone;
+    }
+    if (is_a(m, mobs::kClassVindicator)) {  // "if (getCurrentRaid() == null) setItemSlot(MAINHAND, IRON_AXE)"
+        set_mob_item(row, eq::kMainhand, ItemStack(it::kIronAxe, 1));
         return ents_.by_slot(slot) != kNone;
     }
     const bool zombie = is_a(m, mobs::kClassZombie), skeleton = is_a(m, mobs::kClassAbstractSkeleton);

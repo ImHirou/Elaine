@@ -19,7 +19,7 @@
 // What is NOT here:
 //   * a mob that rides or is ridden, or is on a leash (Mob.updateControlFlags disables nothing; no home);
 //   * Sensing as a set: whether a target is seen is kept for the tick of the one last asked about;
-//   * teams (Entity.isAlliedTo: nobody is anybody's ally);
+//   * teams (Entity.isAlliedTo: nobody is anybody's ally but an illager another's, which takes no team: can_target);
 //   * what a mob picks up (Mob.aiStep: canPickUpLoot), and a weapon's reach in a mob's hand (ATTACK_RANGE: a
 //     spear's - it reaches as a fist does);
 //   * a chunk's inhabited time, of how hard a place is (DifficultyInstance: nought);
@@ -331,6 +331,7 @@ void Game::think(MobTick& t) {
     if (UNLIKELY(t.type.classes & mobs::kClassEnderman)) enderman_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassBlaze)) blaze_step(t);
     if (UNLIKELY(t.type.classes & mobs::kClassZombifiedPiglin)) zombified_piglin_step(t);
+    if (UNLIKELY(t.type.classes & mobs::kClassVindicator)) vindicator_step(t);  // (mob_vindicator.cpp)
     ai::move_control(m, t.self, world_);
     if (UNLIKELY(t.type.classes & mobs::kClassShulker))
         shulker_look(t);  // Shulker.ShulkerLookControl
@@ -502,7 +503,10 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
         remove_entity(slot);
         return false;
     }
-    if (!persistent && m.no_action_time > 600 && random_int(800) == 0 && nearest > safe && !type.stays) {
+    // (PatrollingMonster.removeWhenFarAway: "!patrolling || distSqr > 16384.0" - which is further than what goes at once.)
+    if (!persistent && m.no_action_time > 600 && random_int(800) == 0 && nearest > safe && !type.stays &&
+        !(UNLIKELY(type.classes & mobs::kClassRaider) && own<RaiderOwn>(m, mobs::kClassRaider).patrolling &&
+          nearest <= 16384.0)) {
         remove_entity(slot);
         return false;
     }
@@ -538,14 +542,11 @@ double Game::visibility_percent(u32 target, u32 by_type) const {
     return std::clamp(percent, 0.0, 10.0);
 }
 
-// LivingEntity.hasLineOfSight(target): from eye to eye, no block's collision shape in the way, and not
-// further than 128.
+// LivingEntity.hasLineOfSight(target): from eye to eye - each its own (Entity.getEyeY): a young one's are lower than its
+// type's -, no block's collision shape in the way, and not further than 128.
 bool Game::has_line_of_sight(const MobTick& t, u32 target) {
     const double from[3] = {t.self.x, t.self.eye_y(), t.self.z};
-    const double eye = target < players_.size()
-                           ? eye_y(target)
-                           : ents_.y[target] + static_cast<double>(entity_type::kInfo[ents_.type[target]].eye_height);
-    const double to[3] = {ents_.x[target], eye, ents_.z[target]};
+    const double to[3] = {ents_.x[target], ents_.y[target] + static_cast<double>(size_of(target).eyes), ents_.z[target]};
     const double dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
     if (std::sqrt(dx * dx + dy * dy + dz * dz) > 128.0) return false;
     return !world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
@@ -558,8 +559,11 @@ bool Game::can_target(const MobTick& t, u32 target, const Targeting& how) {
     if (target == t.row) return false;
     if (target < players_.size() && (players_[target].spectator() || (ents_.flags[target] & entity::flag::kGone))) return false;
     if (!alive(target)) return false;  // canBeSeenByAnyone
-    // Of a fight: "targeter.canAttack(target) && !targeter.isAlliedTo(target)" (there are no teams).
+    // Of a fight: "targeter.canAttack(target) && !targeter.isAlliedTo(target)" (there are no teams; an illager is another's
+    // ally without one: AbstractIllager.considersEntityAsAlly).
     if (how.combat && !can_attack(t.row, target)) return false;
+    if (UNLIKELY(t.type.classes & mobs::kClassAbstractIllager) && how.combat && listed(mobs::kIllagers, ents_.type[target]))
+        return false;
     if (how.range > 0.0) {
         const double seen = how.test_invisible ? visibility_percent(target, t.mind.type) : 1.0;
         const double reach = std::max(how.range * seen, 2.0);
@@ -828,6 +832,11 @@ void Game::tell_minds() {
 bool Game::can_attack(u32 row, u32 target) const {
     if (UNLIKELY(ents_.type[row] == entity_type::kIronGolem) &&
         ((target < players_.size() && player_created(row)) || ents_.type[target] == entity_type::kCreeper))
+        return false;
+    // AbstractIllager.canAttack, before it: "if (target instanceof AbstractVillager && target.isBaby()) return false".
+    if (UNLIKELY(ents_.type[row] == entity_type::kVindicator) &&
+        (ents_.type[target] == entity_type::kVillager || ents_.type[target] == entity_type::kWanderingTrader) &&
+        age_of(target) < 0)
         return false;
     if (ents_.type[target] == entity_type::kGhast) return false;
     if (target < players_.size()) {

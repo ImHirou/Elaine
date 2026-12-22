@@ -761,7 +761,9 @@ class LootCompiler:
         if "minecraft:vehicle" in p:      # nothing rides anything here
             term("kEntityNever")
         if "minecraft:type_specific/raider" in p:
-            if p["minecraft:type_specific/raider"] != {"is_captain": True}:    # nobody leads a raid here
+            # (Raider.isCaptain: one that leads, with the ominous banner on its head. A vindicator may be one; the table that
+            # asks is a pillager's, the only one that does, and no pillager thinks, nor leads: never.)
+            if p["minecraft:type_specific/raider"] != {"is_captain": True}:
                 die(f"{self.where}: a raider that is asked {p['minecraft:type_specific/raider']}")
             term("kEntityNever")
         if "minecraft:type_specific/cube_mob" in p:
@@ -1308,7 +1310,7 @@ inline constexpr unsigned kMaxPoolEntries = %d;  // the most entries one roll of
 // kChanceEnchanted: a draw below kFloats[`b`], or - with the killer's main hand at a level of enchantment `a` -
 // kFloats[`b` + 1] + kFloats[`b` + 2] for each level past the first. kEntityType: its type is in set `a`
 // (kItemSets, of entity types). kEntityFlag: flag `a` (0 on fire, 1 a baby) is `b`. kEntityNever: what nothing
-// here is (a rider, a raid's captain). kSlimeSize: from `a` to `b` (0xFFFF: no end). kSheep: of colour `a`
+// here is (a rider, a pillager that is a captain). kSlimeSize: from `a` to `b` (0xFFFF: no end). kSheep: of colour `a`
 // (DyeColor; 0xFFFF: any), sheared as `b` says (2: either). kFrogVariant: `a` (0 temperate, 1 warm, 2 cold). kVariant: its own variant is `a` (a chicken's registry id, a mooshroom's id).
 // kMainhandEnchanted: what it holds has an enchantment of set `a`. kDamageTag: the damage type has tag bit `a`
 // (damage.hpp: 1 << a) or, with `b` 0, has it not. kBiome: the container stands in biome `a` (worldgen/biome, by

@@ -88,14 +88,15 @@ float Game::destroy_progress(u32 pi, BlockState state) {
                                     has_correct_tool(pi, state));
 }
 
-// ServerLevel.destroyBlockProgress: to everybody near but the miner, whose client draws its own.
-void Game::destroy_block_progress(u32 pi, BlockPos pos, i32 progress) {
+// ServerLevel.destroyBlockProgress: to everybody near but the miner, whose client draws its own. `row`: who breaks it, a
+// player or a mob at a door (goals_doors.cpp).
+void Game::destroy_block_progress(u32 row, BlockPos pos, i32 progress) {
     scratch_.clear();
-    write_packet(scratch_, s_.compression_threshold, cb::BlockDestruction{ents_.net_id(pi), pos.x, pos.y, pos.z, progress});
+    write_packet(scratch_, s_.compression_threshold, cb::BlockDestruction{ents_.net_id(row), pos.x, pos.y, pos.z, progress});
     const u32 n = static_cast<u32>(players_.size());
     for (u32 i = 0; i < n; ++i) {
         const double dx = pos.x - ents_.x[i], dy = pos.y - ents_.y[i], dz = pos.z - ents_.z[i];
-        if (i != pi && dx * dx + dy * dy + dz * dz < kCracksRange) out(i).append(scratch_.data, scratch_.len);
+        if (i != row && dx * dx + dy * dy + dz * dz < kCracksRange) out(i).append(scratch_.data, scratch_.len);
     }
 }
 

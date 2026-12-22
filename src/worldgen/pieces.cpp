@@ -188,9 +188,10 @@ bool create_dispenser(Placing& p, i32 x, i32 y, i32 z, u16 state, std::string_vi
 // ---------------------------------------------------------------------------- entities
 
 // A mob a piece makes (EntityType.create, setPersistenceRequired, snapTo the middle of a block,
-// looking nowhere): the tag it is to be made of - what it is and where; all else of it is the
-// mob's own, once there are mobs.
-void add_mob(Region& region, std::string_view id, Region::Pos at) {
+// looking nowhere): the tag it is to be made of - what it is and where, and what `more` says of its
+// class; all else of it is the mob's own, once there are mobs. (The chunk keeps the tag -
+// Chunk::keep -, and nothing makes a mob of it yet.)
+void add_mob(Region& region, std::string_view id, Region::Pos at, void (*more)(nbt::Writer&)) {
     base::ByteBuf tag;
     nbt::Writer w(tag);
     w.root(nbt::kCompound);
@@ -203,6 +204,7 @@ void add_mob(Region& region, std::string_view id, Region::Pos at) {
     w.put_float(0.0f);
     w.put_float(0.0f);
     w.put_byte("PersistenceRequired", 1);
+    if (more) more(w);
     w.end_compound();
     region.add_entity(at.x, at.z, {tag.data, tag.len});
 }

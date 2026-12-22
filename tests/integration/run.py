@@ -21807,6 +21807,325 @@ def a_zombie_comes_and_hits(srv: Server):
     assert a.health < had and tick < 25, (tick, a.health)
 
 
+def _door_cell(a: Client, kind: str = "oak_door") -> tuple:
+    """A cell of stone four blocks long beside Alice, roofed, with one way out: a shut door two blocks from her. What is
+    in it goes to her through the door or not at all. The two halves of the door, as (place, state)."""
+    x, y, z = (math.floor(v) for v in SPAWN)
+    run_command(a, f"fill {x + 3} {y} {z - 1} {x + 8} {y + 3} {z + 1} stone")
+    run_command(a, f"fill {x + 4} {y} {z} {x + 7} {y + 2} {z} air")
+    return _hang_door(a, kind)
+
+
+def _hang_door(a: Client, kind: str) -> tuple:
+    x, y, z = (math.floor(v) for v in SPAWN)
+    run_command(a, f"fill {x + 3} {y} {z} {x + 3} {y + 1} {z} air")     # (half a door beside one of another is of that one)
+    for dy, half in ((0, "lower"), (1, "upper")):
+        run_command(a, f"setblock {x + 3} {y + dy} {z} {kind}[facing=west,half={half}]")
+    name = "k" + "".join(part.capitalize() for part in kind.split("_"))
+    return tuple(((x + 3, y + dy, z), door(name, facing="west", half=half)) for dy, half in ((0, "lower"), (1, "upper")))
+
+
+BREAKS_DOORS = (1, "BreakDoorGoal")
+
+
+def _goals_told(a: Client, e) -> list:
+    return [(priority, name) for priority, _, name in a.debug_values[(e.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]]
+
+
+@test()
+def a_zombie_breaks_a_door_down(srv: Server):
+    """A zombie whose tag says CanBreakDoors has a goal more (Zombie.setCanBreakDoors: BreakDoorGoal, behind the others),
+    finds its way through a shut door a hand could open, and where the game is hard breaks it in 240 ticks: the cracks
+    grow a stage each 24 of them - told to who is near by the zombie's id -, it is heard to beat on the door
+    (level event 1019) and swings its arm; then the upper half is removed, the lower one breaks and leaves the door,
+    1021 and an empty 2001 are told, the cracks go, and the zombie comes through."""
+    a = monster_start(srv)
+    run_command(a, "difficulty hard")
+    (lower, lower_state), (upper, upper_state) = _door_cell(a)
+    change_mode(a, "gamemode survival")
+    x, y, z = SPAWN
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{CanBreakDoors:1b,{_hurt_by('Alice')}}}")
+    events = len(a.level_events)
+    # Two blocks to the door at under a fifth of a block a tick; it begins when it runs against it with a look of its own.
+    for tick in range(60):
+        step_game(a, 1)
+        if a.crack_log:
+            break
+    assert _goals_told(a, zombie)[-1] == BREAKS_DOORS, _goals_told(a, zombie)
+    assert {"BreakDoorGoal", "ZombieAttackGoal"} <= set(_running(a, zombie)), _running(a, zombie)
+    assert a.crack_log == [(zombie.id, upper, 0)], a.crack_log     # (breakTime 1: "(int)(1 / 240f * 10f)", which is not -1)
+    # 238 ticks on, breakTime is 239: nine stages more were told, and the door stands.
+    assert not set(step_game(a, 238)) & {lower, upper}
+    assert a.crack_log == [(zombie.id, upper, stage) for stage in range(10)], a.crack_log
+    # (Nought beats in 239 ticks: 0.95 ** 239, once in 200,000.)
+    beats = [e for e in a.level_events[events:] if e[0] == 1019]
+    assert beats and set(beats) == {(1019, upper, 0, False)}, beats
+    assert any(name == "swing_animation" and eid == zombie.id for name, eid, _ in a.entity_log), "its arm did not swing"
+    events = len(a.level_events)
+    got = step_game(a, 1)
+    assert got.get(lower) == AIR and got.get(upper) == AIR, got
+    assert [e for e in a.level_events[events:] if e[0] != 1019] == [
+        (DESTROY_BLOCK, lower, lower_state, False), (1021, upper, 0, False), (DESTROY_BLOCK, upper, AIR, False)], a.level_events[events:]
+    assert len(items_of(a, "kOakDoor")) == 1
+    # Its next look finds the time over: the cracks are taken away.
+    step_game(a, 3)
+    assert a.crack_log[10:] == [(zombie.id, upper, 10), (zombie.id, upper, 255)], a.crack_log[10:]
+    assert "BreakDoorGoal" not in _running(a, zombie)
+    had = a.health
+    for tick in range(60):
+        step_game(a, 1)
+        if a.health < had:
+            break
+    assert a.health < had and zombie.pos[0] < upper[0], (a.health, zombie.pos)
+
+
+@test()
+def a_door_stands_where_a_zombie_may_not_break_it(srv: Server):
+    """A door is let be by a zombie that does not break doors - on hard, too: it finds no way through one, and has no such
+    goal - and by one that does while the game is not hard (Zombie.DOOR_BREAKING_PREDICATE): that one begins as the game
+    gets hard, and as it gets easier again it stops and the cracks go. A door of iron is let be by any."""
+    a = monster_start(srv)
+    run_command(a, "difficulty hard")
+    _, (upper, _) = _door_cell(a)
+    change_mode(a, "gamemode survival")
+    x, y, z = SPAWN
+
+    def begins(zombie, ticks: int) -> bool:
+        for _ in range(ticks):
+            if "BreakDoorGoal" in _running(a, zombie):
+                return True
+            step_game(a, 1)
+        return "BreakDoorGoal" in _running(a, zombie)
+
+    # ---- one that does not: no way through, no goal, no cracks - in the sixty ticks one that does has begun in.
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{{_hurt_by('Alice')}}}")
+    assert not begins(zombie, 60) and not a.crack_log, a.crack_log
+    assert "ZombieAttackGoal" in [name for _, name in _goals_told(a, zombie)] and BREAKS_DOORS not in _goals_told(a, zombie)
+    run_command(a, "kill @e[type=zombie]")
+    step_game(a, 22)
+
+    # ---- one whose tag says it does: on normal it stands at the door and beats on nothing; on hard it begins; on
+    # normal again it stops.
+    run_command(a, "difficulty normal")
+    told = len(a.crack_log)
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{CanBreakDoors:1b,{_hurt_by('Alice')}}}")
+    step_game(a, 40)
+    assert BREAKS_DOORS in _goals_told(a, zombie) and "BreakDoorGoal" not in _running(a, zombie), _running(a, zombie)
+    assert zombie.pos[0] < upper[0] + 1.35 and len(a.crack_log) == told, (zombie.pos, a.crack_log[told:])  # (shut, one that faces west is the east side of its block: 1 + 0.3)
+    run_command(a, "difficulty hard")
+    assert begins(zombie, 4), _running(a, zombie)
+    step_game(a, 1)
+    assert a.crack_log[told:] == [(zombie.id, upper, 0)], a.crack_log[told:]
+    run_command(a, "difficulty normal")
+    step_game(a, 3)
+    assert "BreakDoorGoal" not in _running(a, zombie) and a.crack_log[-1] == (zombie.id, upper, 255), a.crack_log[told:]
+    run_command(a, "kill @e[type=zombie]")
+    step_game(a, 22)
+
+    # ---- a door of iron is no door to it, however hard the game is.
+    run_command(a, "difficulty hard")
+    _hang_door(a, "iron_door")
+    told = len(a.crack_log)
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{CanBreakDoors:1b,{_hurt_by('Alice')}}}")
+    assert not begins(zombie, 40) and len(a.crack_log) == told, a.crack_log[told:]
+
+
+VINDICATOR_GOALS = [
+    (4, "LongDistancePatrolGoal"), (1, "ObtainRaidLeaderBannerGoal"), (3, "PathfindToRaidGoal"), (4, "RaiderMoveThroughVillageGoal"),
+    (5, "RaiderCelebration"), (0, "FloatGoal"), (1, "AvoidEntityGoal"), (2, "VindicatorBreakDoorGoal"), (3, "RaiderOpenDoorGoal"),
+    (4, "HoldGroundAttackGoal"), (5, "MeleeAttackGoal"), (8, "RandomStrollGoal"), (9, "LookAtPlayerGoal"), (10, "LookAtPlayerGoal")]
+
+
+@test()
+def a_vindicator_hits_with_its_axe(srv: Server):
+    """A vindicator is made with an iron axe (Vindicator.populateDefaultEquipmentSlots) and may join a raid, of which
+    there are none; an operator is told its goals as its four classes add them. Of a player who has everything it wants
+    nothing; a survivor it finds by itself, raises its arms - the flag a client shows them by - and hits for thirteen:
+    five of its own and the axe's eight. Then she has everything again: it lets her be, and its arms are crossed."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    vindicator = _mob(a, "kVindicator", f"summon vindicator {x + 5} {y} {z}")
+    one = "@e[type=vindicator,limit=1]"
+    assert vindicator.equipment[MAINHAND][:2] == (I["kIronAxe"], 1), vindicator.equipment
+    assert [_entity_tag(a, one, key) for key in ("CanJoinRaid", "Patrolling", "Wave")] == ["1b", "0b", "0"]
+    step_game(a, 3)
+    assert _goals_told(a, vindicator) == VINDICATOR_GOALS, _goals_told(a, vindicator)
+    step_game(a, 60)
+    assert "MeleeAttackGoal" not in _running(a, vindicator)
+    assert not vindicator.data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] & 4, vindicator.data
+
+    # It is where it strolled to, at most ten blocks from where it was: back, so that she is in its twelve.
+    run_command(a, f"tp {one} {x + 5} {y} {z}")
+    change_mode(a, "gamemode survival")
+    had, arms = a.health, False
+    # One look in five, every other tick, finds her (none of 50: once in 70,000), and its attack asks once in twenty ticks;
+    # then five blocks at over a quarter of a block a tick (0.35 * 0.35 / (1 - 0.546)).
+    for tick in range(160):
+        step_game(a, 1)
+        arms = arms or bool(vindicator.data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] & 4)
+        if a.health < had:
+            break
+    assert a.health == had - 13.0 and arms, (a.health, had, vindicator.data)
+    assert any(name == "swing_animation" and eid == vindicator.id for name, eid, _ in a.entity_log), "its arm did not swing"
+    change_mode(a, "gamemode creative")
+    step_game(a, 6)
+    assert "MeleeAttackGoal" not in _running(a, vindicator) and not vindicator.data[mc.MOB_DATA["kMobFlags"]][1] & 4
+
+
+@test()
+def a_vindicator_lets_a_raider_that_hit_it_be(srv: Server):
+    """A vindicator goes for who hits it (HurtByTargetGoal) - a cow, too - but for no raider: neither an illager nor a
+    witch, which is a raider and no illager."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    for kind, goes in (("pillager", False), ("witch", False), ("cow", True)):
+        run_command(a, f'summon {kind} {x + 5} {y} {z + 3} {{NoAI:1b,Tags:["by"]}}')
+        ints = _entity_tag(a, "@e[tag=by,limit=1]", "UUID").replace(" ", "")
+        vindicator = _mob(a, "kVindicator", f"summon vindicator {x + 5} {y} {z} {{{NO_SPEED},OnGround:1b,last_hurt_by_mob:{ints},"
+                                            "ticks_since_last_hurt_by_mob:1}")
+        assert _entity_tag(a, "@e[type=vindicator,limit=1]", "last_hurt_by_mob").replace(" ", "") == ints, kind
+        step_game(a, 6)
+        assert ("MeleeAttackGoal" in _running(a, vindicator)) == goes, (kind, _running(a, vindicator))
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+
+
+@test()
+def a_vindicator_called_johnny_goes_for_whatever_lives(srv: Server):
+    """A name tag that says Johnny makes a vindicator go for whatever lives (Vindicator.setCustomName,
+    VindicatorJohnnyAttackGoal): the cow, past an armor stand and a pillager that are nearer - its own it lets be, and
+    when the cow is dead there is nobody. It is Johnny whatever it is called then. Another name makes none; nor does that
+    one where a summon's tag gives it (what a tag says of Johnny counts); an egg of that name does."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    run_command(a, f"summon armor_stand {x + 3} {y} {z - 2}")
+    run_command(a, f"summon pillager {x + 5} {y} {z} {{NoAI:1b}}")
+    cow = _mob(a, "kCow", f"summon cow {x + 3} {y} {z + 5} {{NoAI:1b}}")
+    vindicator = _mob(a, "kVindicator", f"summon vindicator {x + 3} {y} {z} {{{NO_SPEED},CustomName:\"Johnny\"}}")
+    one = "@e[type=vindicator,limit=1]"
+
+    def johnny() -> bool:
+        said = run_command(a, f"data get entity {one} Johnny")["said"]
+        if said == [failure(tr("arguments.nbtpath.nothing_found", "Johnny"))]:
+            return False
+        assert shown(said[0]["with"][-1]) == "1b", said
+        return True
+
+    def name_it(name: str) -> None:
+        a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kNameTag"], 1, {"kCustomName": mc.nbt(name)}))
+        hold(a, 0)
+        a.send("interact", mc.interact(vindicator.id))
+        settle(a)
+        assert vindicator.data[mc.DATA["kCustomName"]][1] == name, vindicator.data
+
+    assert not johnny()
+    name_it("johnny")
+    assert not johnny()
+    step_game(a, 30)
+    assert "MeleeAttackGoal" not in _running(a, vindicator)
+    name_it("Johnny")
+    assert johnny()
+    # It looks with every look of its target selector and draws nothing; its attack asks once in twenty ticks whether it has
+    # a target, and asked last when it had none.
+    step_game(a, 24)
+    assert "MeleeAttackGoal" in _running(a, vindicator), _running(a, vindicator)
+    path = a.debug_values[(vindicator.id, mc.DEBUG_SUBSCRIPTION["kEntityPaths"])]
+    assert path["target"] == tuple(math.floor(v) for v in (x + 3, y, z + 5)), path
+    name_it("Bob")
+    assert johnny()
+    # Five a blow without an axe (its tag gave it none), of the cow's ten; and twenty ticks more until it is gone.
+    run_command(a, f"attribute {one} minecraft:movement_speed base set 0.35")
+    for tick in range(160):
+        if cow.id not in a.entities:
+            break
+        step_game(a, 1)
+    assert cow.id not in a.entities, (vindicator.pos, cow.pos)
+    step_game(a, 10)
+    assert "MeleeAttackGoal" not in _running(a, vindicator), _running(a, vindicator)
+    assert _entity_tag(a, "@e[type=pillager,limit=1]", "Health") == "24.0f" and len(of_type(a, "kArmorStand")) == 1
+
+    # ---- of an egg: its name, and what its own tag says over what is drawn.
+    for seq, (line, called, joins) in enumerate((
+            ("", False, "1b"), ('[custom_name="Johnny"]', True, "1b"),
+            ('[entity_data={id:"minecraft:vindicator",CanJoinRaid:0b,Johnny:1b}]', True, "0b"))):
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        run_command(a, "clear @s")
+        run_command(a, f"give @s vindicator_spawn_egg{line}")
+        hold(a, 0)
+        click(a, (math.floor(x) + 2, math.floor(y) - 1, math.floor(z)), 1, seq=8300 + seq)
+        settle(a)
+        assert (johnny(), _entity_tag(a, one, "CanJoinRaid")) == (called, joins), line
+
+
+@test()
+def a_young_ones_eyes_are_its_own(srv: Server):
+    """What looks for a young one's eyes finds them where they are, lower than its kind's (Entity.getEyeY): a vindicator
+    called Johnny lets a calf be that stands behind a wall one block high, and goes for a cow there; and a shulker that
+    sits on a wall, whose head turns by how high the eyes of its target are, turns it as far as a calf's want it - and
+    another way for a cow."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    # From a vindicator's eyes (1.6575) to a calf's (0.69), five blocks on, the line is 0.98 up where the wall begins,
+    # after three and a half, and falls; to a cow's (1.3) it is still 1.33 up where the wall ends, a block further.
+    run_command(a, f"setblock {math.floor(x) + 3} {math.floor(y)} {math.floor(z) + 4} stone")
+    for age, seen in ((-24000, False), (0, True)):
+        run_command(a, f"summon cow {x + 3} {y} {z + 5} {{NoAI:1b,Age:{age}}}")
+        vindicator = _mob(a, "kVindicator", f"summon vindicator {x + 3} {y} {z} {{{NO_SPEED},OnGround:1b,Johnny:1b}}")
+        step_game(a, 24)
+        assert ("MeleeAttackGoal" in _running(a, vindicator)) == seen, (age, _running(a, vindicator))
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+    # On the south side of a block (it sits on the one north of it: 2) a shulker turns its head about the line out of that
+    # face, by atan2(-dx, -dy) (ShulkerLookControl.getYRotD) - from its own eyes, half a block up, to the target's. (Nobody
+    # is within its eight blocks: it looks at a player now and then. And it does not shoot before its twentieth tick.)
+    bx, by, bz = math.floor(x) + 10, math.floor(y) + 3, math.floor(z)
+    run_command(a, f"setblock {bx} {by} {bz - 1} stone")
+    for age, eyes in ((-24000, 0.69), (0, 1.3)):
+        run_command(a, f'summon cow {bx + 3.5} {by} {bz + 0.5} {{NoAI:1b,Age:{age},Tags:["by"]}}')
+        ints = _entity_tag(a, "@e[tag=by,limit=1]", "UUID").replace(" ", "")
+        shulker = _mob(a, "kShulker", f"summon shulker {bx + 0.5} {by} {bz + 0.5} {{AttachFace:2b,last_hurt_by_mob:{ints},"
+                                      "ticks_since_last_hurt_by_mob:1}")
+        step_game(a, 10)
+        assert "ShulkerAttackGoal" in _running(a, shulker), (age, _running(a, shulker))
+        want = packed_degrees(math.degrees(math.atan2(-3.0, -(eyes - 0.5))))        # (-67, and a cow's -75)
+        assert shulker.head == want, (age, shulker.head, want)
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+
+
+@test()
+def a_vindicator_that_leads_wears_the_ominous_banner(srv: Server):
+    """Six in a hundred vindicators lead (PatrollingMonster.finalizeSpawn): such a one has the ominous banner on its head
+    - a white one with eight patterns, its own name and rarity - by a chance of two to drop it, and drops it whoever
+    killed it. The rest have nothing there and lead nobody."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    one = "@e[type=vindicator,limit=1]"
+    for made in range(200):     # (none of them: 0.94 ** 200, once in 230,000)
+        vindicator = _mob(a, "kVindicator", f"summon vindicator {x + 4} {y} {z}")
+        assert set(vindicator.equipment) <= {MAINHAND, HEAD}, vindicator.equipment
+        if HEAD in vindicator.equipment:
+            break
+        if made == 0:
+            assert _entity_tag(a, one, "PatrolLeader") == "0b"
+        run_command(a, "kill @e[type=vindicator]")
+    patterns, dye = mc.load_registry("banner_pattern"), {"gray": 7, "light_gray": 8, "cyan": 9, "black": 15}
+    layers = [("rhombus", "cyan"), ("stripe_bottom", "light_gray"), ("stripe_center", "gray"), ("border", "light_gray"),
+              ("stripe_middle", "black"), ("half_horizontal", "light_gray"), ("circle", "light_gray"), ("border", "black")]
+    banner = (I["kWhiteBanner"], 1, {
+        "kItemName": {"translate": "block.minecraft.ominous_banner"}, "kRarity": 1,
+        "kTooltipDisplay": (False, [mc.COMPONENT["kBannerPatterns"]]),
+        "kBannerPatterns": [(patterns.index("minecraft:" + p), dye[d]) for p, d in layers]})
+    assert vindicator.equipment.get(HEAD) == banner, vindicator.equipment
+    leads = "@e[type=vindicator,nbt={PatrolLeader:1b},limit=1]"
+    assert _entity_tag(a, leads, "PatrolLeader") == "1b" and _entity_tag(a, leads, "drop_chances.head") == "2.0f"
+    assert not items_of(a, "kWhiteBanner")
+    run_command(a, "kill @e[type=vindicator]")
+    step_game(a, 1)
+    assert [e.data[D_ITEM][1] for e in items_of(a, "kWhiteBanner")] == [banner]
+
+
 @test()
 def a_zombies_egg_on_a_zombie_makes_a_baby(srv: Server):
     """The egg of its kind used on a mob that is no AgeableMob (SpawnEggItem.spawnOffspringFromSpawnEgg: a new one,
@@ -23820,10 +24139,12 @@ def what_a_mob_wears_drops_by_its_chances(srv: Server):
 @test()
 def monsters_are_kept():
     """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
-    charge and fuse, the bow a skeleton holds - and with it its bow goal - and the chances it drops what it holds by, a
-    husk that is becoming a zombie and a skeleton a stray, a bogged that was shorn, how long an endermite has lived,
-    whom a zombified piglin - and a polar bear - is angry at and until when - and a snow golem without its pumpkin, an
-    iron golem a player built and whom it is angry at."""
+    charge and fuse, the bow a skeleton holds - and with it its bow goal, as a zombie that breaks doors has the goal
+    that does - and the chances it drops what it holds by, a husk that is becoming a zombie and a skeleton a stray, a
+    bogged that was shorn, how long an endermite has lived, whom a zombified piglin - and a polar bear - is angry at and
+    until when - and a snow golem without its pumpkin, an iron golem a player built and whom it is angry at; of a
+    vindicator that it is Johnny, that it leads, patrols and where to, its raid's wave and that it may join one - and
+    that one is Johnny, or leads, of which a tag said nothing else."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -23864,12 +24185,22 @@ def monsters_are_kept():
         # monsters about it, and angry at them.
         run_command(a, f'summon iron_golem {x + 6} {y} {z - 6} {{NoAI:1b,PlayerCreated:1b,AngerTime:6000,'
                        'angry_at:[I;5,6,7,8],Tags:["i"]}')
+        # ...and a vindicator, which does not think either: it would be after the golem.
+        run_command(a, f'summon vindicator {x} {y} {z + 6} {{NoAI:1b,PersistenceRequired:1b,Johnny:1b,PatrolLeader:1b,Patrolling:1b,'
+                       'CanJoinRaid:1b,Wave:3,patrol_target:[I;1,-2,3],Tags:["v"]}')
         step_game(a, 5)
         until = _entity_tag(a, "@e[tag=p,limit=1]", "anger_end_time")
         assert until.endswith("L") and until != "-1L", until
         bear_until = _entity_tag(a, "@e[tag=pb,limit=1]", "anger_end_time")
         assert bear_until.endswith("L") and bear_until != "-1L", bear_until
         golem_until = _entity_tag(a, "@e[tag=i,limit=1]", "anger_end_time")
+        # ...and two vindicators of which nothing is told but what is a vindicator's own. (They think: shut in, they see
+        # nobody to go for - and near enough to who comes back to be kept.)
+        vx, vz = math.floor(x), math.floor(z) + 20
+        run_command(a, f"fill {vx - 1} -60 {vz - 1} {vx + 2} -58 {vz + 1} stone")
+        run_command(a, f"fill {vx} -60 {vz} {vx + 1} -59 {vz} air")
+        run_command(a, f"summon vindicator {vx + 0.5} -60 {vz + 0.5} {{Johnny:1b}}")
+        run_command(a, f"summon vindicator {vx + 1.5} -60 {vz + 0.5} {{PatrolLeader:1b,Wave:3}}")
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
 
@@ -23915,12 +24246,17 @@ def monsters_are_kept():
         assert _entity_tag(c, "@e[tag=i,limit=1]", "PlayerCreated") == "1b"
         assert _entity_tag(c, "@e[tag=i,limit=1]", "angry_at") == "[I; 5, 6, 7, 8]"
         assert _entity_tag(c, "@e[tag=i,limit=1]", "anger_end_time") == golem_until
+        assert [_entity_tag(c, "@e[tag=v,limit=1]", key) for key in (
+            "Johnny", "PatrolLeader", "Patrolling", "CanJoinRaid", "Wave", "patrol_target")] == ["1b", "1b", "1b", "1b", "3", "[I; 1, -2, 3]"]
         step_game(c, 3)
         assert [_entity_tag(c, "@e[tag=s,limit=1]", f"drop_chances.{slot}") for slot in ("mainhand", "head")] == ["2.0f", "0.0f"]
         none = run_command(c, "data get entity @e[tag=s,limit=1] drop_chances.feet")["said"]
         assert none[0]["extra"][0].get("translate") == "arguments.nbtpath.nothing_found", none
         told = c.debug_values[(skeleton.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
         assert (4, "RangedBowAttackGoal") in [(priority, name) for priority, _, name in told], told
+        assert _goals_told(c, zombie)[-1] == BREAKS_DOORS, _goals_told(c, zombie)     # (...and the zombie's, of its tag)
+        assert _entity_tag(c, "@e[type=vindicator,tag=!v,nbt={Johnny:1b},limit=1]", "Johnny") == "1b"
+        assert _entity_tag(c, "@e[type=vindicator,tag=!v,nbt={PatrolLeader:1b},limit=1]", "Wave") == "3"
     finally:
         if srv is not None:
             srv.stop()

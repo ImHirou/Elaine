@@ -289,9 +289,9 @@ bool create_chest_in(Placing& p, i32 x, i32 y, i32 z, std::string_view loot);
 bool create_dispenser(Placing& p, i32 x, i32 y, i32 z, u16 state, std::string_view loot);
 // RandomizableContainerBlockEntity.setLootTable, of a chest that stands: what it saves from then on.
 void set_chest_loot(Region& region, Region::Pos at, std::string_view loot, i64 seed);
-// A mob a piece makes, as the tag it is to be made of; and what Mob.finalizeSpawn draws from the
-// region's source.
-void add_mob(Region& region, std::string_view id, Region::Pos at);
+// A mob a piece makes, as the tag it is to be made of - `more` writes what its class has beside that -;
+// and what Mob.finalizeSpawn draws from the region's source.
+void add_mob(Region& region, std::string_view id, Region::Pos at, void (*more)(nbt::Writer&) = nullptr);
 void finalize_mob(WorldRandom& region_random);
 
 // What a note of a piece is kept under (world::GenNote): the start, and which of its pieces.

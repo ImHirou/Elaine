@@ -447,3 +447,103 @@ TEST(Mind, ANavigationKeepsThePathItHas) {
     EXPECT_EQ(mind.nav.path, nullptr);
     EXPECT_TRUE(mind.nav.done());
 }
+
+// WalkNodeEvaluator.getPathTypeWithinMobBB: a shut door that a hand opens is a way (WALKABLE_DOOR) to a mob whose
+// navigation opens doors (Zombie.setCanBreakDoors: "navigation.setCanOpenDoors(canBreakDoors)") and to no other - and
+// one of iron to nobody.
+TEST(Mind, AShutDoorIsAWayToWhoOpensDoors) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 cx = -2; cx <= 2; ++cx)
+        for (i32 cz = -2; cz <= 2; ++cz) dim.ticking(cx, cz);
+    // Four walls about (6, 0), three blocks high, and a door in the one towards the mob.
+    for (i32 x = 5; x <= 7; ++x)
+        for (i32 z = -1; z <= 1; ++z)
+            for (i32 y = -60; y <= -58; ++y)
+                if (x != 6 || z != 0) dim.set_block(x, y, z, blk::kStone);
+    const auto hang = [&](BlockState lower) {
+        dim.set_block(5, -60, 0, lower);
+        dim.set_block(5, -59, 0, static_cast<BlockState>(lower - 8));  // (half: the upper one's eight come first)
+    };
+    ai::PathScratch scratch;
+    ai::PathPool pool;
+    ai::Self self{};
+    self.x = 0.5, self.y = -60.0, self.z = 0.5;
+    self.width = 0.6f, self.height = 1.95f, self.max_up_step = 0.6f, self.follow_range = 35.0f;
+    self.on_ground = true, self.max_fall = 3;
+    self.malus = proto::gen::mobs::kMalus[0];
+    self.who.somebody = true, self.who.bottom = self.y;
+    ai::NavEnv env{dim, scratch, pool, 100};
+    // The type of the path's node in the doorway; -1: no path gets to the middle of the four walls.
+    const auto doorway = [&](bool opens) {
+        ai::Mind mind;
+        ai::nav_init(mind.nav, 35.0);
+        mind.nav.can_open_doors = opens;
+        ai::Path* path = ai::nav_create_path(mind, self, env, {6, -60, 0}, 0);
+        i32 type = -1;
+        for (u32 i = 0; path && path->reached && i < path->count; ++i)
+            if (path->nodes()[i].x == 5) type = path->nodes()[i].type;
+        pool.drop(path);
+        return type;
+    };
+    hang(blk::kOakDoor);
+    EXPECT_EQ(doorway(false), -1);
+    EXPECT_EQ(doorway(true), proto::gen::path::kWalkableDoor);
+    hang(blk::kIronDoor);
+    EXPECT_EQ(doorway(false), -1);
+    EXPECT_EQ(doorway(true), -1);
+}
+
+// Zombie.breakDoorGoal: "new BreakDoorGoal(this, DOOR_BREAKING_PREDICATE)" - on hard alone, and in 240 ticks
+// (BreakDoorGoal.getDoorBreakTime: "Math.max(240, doorBreakTime)", which is -1) - is the last goal of all that are one,
+// and is not there until it is said to be (Mob::late).
+TEST(Mind, AZombieHasAGoalToBreakDoorsThatComesAndGoes) {
+    namespace mobs = proto::gen::mobs;
+    namespace type = proto::gen::entity_type;
+    for (const u32 zombie : {u32{type::kZombie}, u32{type::kHusk}, u32{type::kZombifiedPiglin}}) {
+        ASSERT_NE(mobs::kMobOf[zombie], mobs::kNoMob);
+        const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[zombie]];
+        const mobs::GoalRow& row = mobs::kRows[mob.goals + mob.goal_count - 1];
+        EXPECT_EQ(mob.late, 1);
+        EXPECT_EQ(row.kind, mobs::kGoalBreakDoor);
+        EXPECT_EQ(row.priority, 1);
+        EXPECT_EQ(row.flags, 0);
+        EXPECT_EQ(row.n, 1u << 3);  // (Difficulty.HARD's id)
+        EXPECT_EQ(row.f[0], 240.0f);
+    }
+}
+
+// A vindicator's rows that are like no other's (Vindicator.registerGoals): a hit of its own - Raider.class - it lets be; one
+// that is called Johnny looks for whatever lives, with every look and with no draw (NearestAttackableTargetGoal's interval of
+// nought); it looks at a player with every look, and at any mob (Mob.class) now and then. And the goals of raids and patrols
+// are there, to be told of, and do nothing: they have no flag to hold.
+TEST(Mind, AVindicatorLooksForWhateverLivesAndLetsRaidersBe) {
+    namespace mobs = proto::gen::mobs;
+    namespace type = proto::gen::entity_type;
+    ASSERT_NE(mobs::kMobOf[type::kVindicator], mobs::kNoMob);
+    const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[type::kVindicator]];
+    ASSERT_EQ(mob.goal_count, 14);
+    ASSERT_EQ(mob.target_count, 5);
+    const std::span<const mobs::GoalRow> goals{mobs::kRows + mob.goals, mob.goal_count};
+    const std::span<const mobs::GoalRow> targets{mobs::kRows + mob.targets, mob.target_count};
+    EXPECT_EQ(targets[0].kind, mobs::kGoalHurtByTarget);
+    EXPECT_EQ(targets[0].opts & (mobs::kOptIgnoreRaiders | mobs::kOptAlert), mobs::kOptIgnoreRaiders | mobs::kOptAlert);
+    EXPECT_EQ(targets[4].kind, mobs::kGoalVindicatorJohnnyAttack);
+    EXPECT_EQ(targets[4].priority, 4);
+    EXPECT_EQ(targets[4].n, 0);
+    EXPECT_EQ(targets[4].opts & (mobs::kOptLiving | mobs::kOptPlayers), mobs::kOptLiving);
+    EXPECT_EQ(goals[12].kind, mobs::kGoalLookAtPlayer);
+    EXPECT_EQ(goals[12].f[0], 3.0f);
+    EXPECT_EQ(goals[12].f[1], 1.0f);
+    EXPECT_EQ(goals[12].opts & mobs::kOptMobs, 0);
+    EXPECT_EQ(goals[13].f[0], 8.0f);
+    EXPECT_EQ(goals[13].f[1], 0.02f);
+    EXPECT_EQ(goals[13].opts & mobs::kOptMobs, mobs::kOptMobs);
+    u32 left_out = 0;
+    for (const mobs::GoalRow& row : goals)
+        if (row.kind >= mobs::kGoalLongDistancePatrol && row.kind <= mobs::kGoalHoldGroundAttack) {
+            EXPECT_EQ(row.flags, 0) << row.name;
+            ++left_out;
+        }
+    EXPECT_EQ(left_out, 8u);
+}

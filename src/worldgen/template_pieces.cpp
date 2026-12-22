@@ -321,6 +321,19 @@ TemplateSettings mansion_settings(u32 rotation, u32 mirror) {
     return s;
 }
 
+// What a vindicator's own finalizeSpawn makes of one that a structure places (EntitySpawnReason STRUCTURE): the iron axe in
+// its hand (Vindicator.populateDefaultEquipmentSlots), and that it may join a raid (Raider). It leads nothing: that is asked
+// of one that no structure made (PatrollingMonster.finalizeSpawn).
+void vindicator_keys(nbt::Writer& w) {
+    w.put_byte("CanJoinRaid", 1);
+    w.begin_compound("equipment");
+    w.begin_compound("mainhand");
+    w.put_string("id", "minecraft:iron_axe");
+    w.put_int("count", 1);
+    w.end_compound();
+    w.end_compound();
+}
+
 // WoodlandMansionPiece.handleDataMarker: a chest that looks the way the marker says - as the piece
 // is turned - with the mansion's loot; or the mobs that live in the room, as the tags they are to
 // be made of, each with what its finalizeSpawn draws from the region's source (Mob's own; a
@@ -349,14 +362,14 @@ void mansion_marker(Placing& p, u32 rotation, Pos at, std::string_view word) {
         return;
     }
     WorldRandom& source = region.random();
-    const auto mob = [&](std::string_view id) {
-        add_mob(region, id, at);
+    const auto mob = [&](std::string_view id, void (*more)(nbt::Writer&) = nullptr) {
+        add_mob(region, id, at, more);
         finalize_mob(source);
     };
     if (word == "Mage") {
         mob("minecraft:evoker");
     } else if (word == "Warrior") {
-        mob("minecraft:vindicator");
+        mob("minecraft:vindicator", vindicator_keys);
         source.next_float();
     } else if (word == "Group of Allays") {
         const i32 allays = source.next_int(3) + 1;

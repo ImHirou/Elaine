@@ -1572,6 +1572,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     write_snow_golem_tag(row, w, true);  // ---- SnowGolem: its pumpkin
     write_polar_bear_tag(row, w, true);  // ---- PolarBear: its anger
     write_iron_golem_tag(row, w, true);  // ---- IronGolem: who built it, its anger
+    write_raider_tag(row, w, true);      // ---- PatrollingMonster, Raider, Vindicator
     write_monster_tag(row, w, true);     // ---- Zombie, Creeper
     if (is_item) {                       // ---- ItemEntity
         const u32 k = item_of_slot_[slot];
