@@ -2030,11 +2030,13 @@ void Game::kick_malformed(u32 pi, u32 id) {
     kick(pi, Text::translatable("disconnect.genericReason").arg(undecodable(ids::play::sb::kNames, id)));
 }
 
-// ServerGamePacketListenerImpl.tick: who has done nothing for player-idle-timeout minutes is thrown out.
+// ServerGamePacketListenerImpl.tick: who has done nothing for player-idle-timeout minutes is thrown out - unless it is
+// shown the credits (wonGame), which take longer than most.
 void Game::kick_idle() {
     const u64 allowed = static_cast<u64>(idle_timeout_) * 60'000u;  // TimeUnit.MINUTES.toMillis
     for (u32 pi = static_cast<u32>(players_.size()); pi-- > 0;)     // backwards: kick() swap-removes
-        if (tick_ms_ - players_[pi].last_action_ms > allowed) kick(pi, Text::translatable("multiplayer.disconnect.idling"));
+        if (tick_ms_ - players_[pi].last_action_ms > allowed && !players_[pi].won_game)
+            kick(pi, Text::translatable("multiplayer.disconnect.idling"));
 }
 
 void Game::keepalives(u64 now) {

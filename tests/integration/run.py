@@ -9212,24 +9212,46 @@ def spectate_command(srv: Server):
 def idle_players_are_thrown_out(srv: Server):
     """player-idle-timeout (ServerGamePacketListenerImpl.tick): who has done nothing for so many minutes is thrown
     out - a keep-alive and a ping are nothing; a step is something (resetLastActionTime), and the minute begins
-    again from there."""
-    c = srv.client(timeout=100)
-    join(c, "Idle")
-    c.send("player_loaded")
-    settle(c)
+    again from there. Not who has won the game: the credits take longer."""
+    c, w = srv.client(timeout=100), srv.client(timeout=100)
+    join(c, "Idle"), join(w, "Winner")
+    c.expect("player_info_update")
+    for cl in (c, w):
+        cl.send("player_loaded")
+    settle(c, w)
+    # Out of the end by its portal, for the first time.
+    w.order = []
+    srv.console("execute in minecraft:the_end run tp Winner 100.5 49 0.5")
+    crossed(w, said=False)
+    srv.console("execute in minecraft:the_end run setblock 100 49 3 minecraft:end_portal")
+    srv.console("execute in minecraft:the_end run tp Winner 100.5 49 3.5")
+    won = []
+
+    def has_won(got: list) -> bool:
+        for cl, name, r in got:
+            if cl is w and name == "game_event":
+                won.append(r.u8())
+            elif cl is w and name == "player_position":
+                accept_teleport(w, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                                    "rot": (r.f32(), r.f32()), "relative": r.i32()})
+        got.clear()
+        return 4 in won                    # WIN_GAME
+    pass_ticks((c, w), has_won)
     t0 = time.time()
     while time.time() - t0 < 20:      # (a minute is a minute: the clock is what is waited for here)
-        settle(c)
+        settle(c, w)
     c.send("move_player_pos", struct.pack(">dddB", 8.75, -60.0, 8.5, 1))
     moved = time.time()
     got, r = c.recv()
     while got != "disconnect":
         if got == "keep_alive":
             c.send("keep_alive", r.take(8))
+        settle(w)
         got, r = c.recv()
     assert r.nbt() == {"translate": "multiplayer.disconnect.idling"}
     assert time.time() - moved >= 60, time.time() - moved
     c.expect_closed()
+    settle(w)
 
 
 @test()
@@ -9559,6 +9581,21 @@ def chat(srv: Server):
     settle(a, d)
     assert spoken(a, mark) == [by_player("Alice", f"news {i}") for i in range(12)]
     assert spoken(d)[-1] == by_player("Alice", "news 11")
+
+
+@test(chat_spam_threshold_seconds=0, command_spam_threshold_seconds=0)
+def a_spam_threshold_of_nothing_is_none(srv: Server):
+    """chat-spam-threshold-seconds and command-spam-threshold-seconds of 0 (TickThrottler.isUnderThreshold: "threshold
+    <= 0"): nobody is ever over it, however much is said at once."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    settle(c)
+    mark = len(c.chat)
+    c.send_together(*[("chat", chat_body(f"word {i}")) for i in range(30)], *[("chat_command", mc.mc_str("list"))] * 30)
+    settle(c)
+    assert spoken(c, mark) == [by_player("Alice", f"word {i}") for i in range(30)], spoken(c, mark)
+    assert len(c.chat) == mark + 60, len(c.chat) - mark
 
 
 @test()

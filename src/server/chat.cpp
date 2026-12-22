@@ -83,7 +83,8 @@ bool Game::detect_spam(u32 pi, bool chat) {
     count -= static_cast<u32>(std::min<u64>(count, tick_ - as_of));  // TickThrottler.tick: one less a tick
     as_of = tick_;
     count += kSpamStep;
-    if (count < kSpamStep * (chat ? s_.chat_spam_threshold : s_.command_spam_threshold) || find_op(p.uuid) != kNone) return false;
+    const u32 threshold = kSpamStep * (chat ? s_.chat_spam_threshold : s_.command_spam_threshold);
+    if (threshold == 0 || count < threshold || find_op(p.uuid) != kNone) return false;  // (0: nobody is ever over it)
     kick(pi, tr("disconnect.spam"));
     return true;
 }
