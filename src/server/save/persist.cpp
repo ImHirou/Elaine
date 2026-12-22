@@ -5,7 +5,8 @@
 //
 // Written with the wire's own primitives (big-endian, VarInts) and read with proto::Reader:
 //
-//   block entities   u8 version (6, which has kind 9; 5 has kinds 6 to 8; each older one is the same without its last kind),
+//   block entities   u8 version (8; 7 has a crafter's ticks in a u8; 6 has no kind 10; 5 none past 8; each older one is the
+//   same without its last kind),
 //   VarInt count, then per block entity
 //                      u8 xz (x << 4 | z in the chunk), i16 y, VarInt block_entity_type, u8 kind
 //                      kind 0 kept:    VarInt n + n bytes - the tag it came with (an import, a feature
@@ -26,7 +27,7 @@
 //                      kind 6 gadget:  i32 - a comparator's output, nothing of a daylight detector, a head or a
 //                                      banner - then a kept tag (a head's and a banner's own entries are in it)
 //                      kind 8 machine: a chest's stacks, then i32 a hopper's cooldown, u16 the slots of a crafter that are
-//                                      shut, u8 the ticks its crafting still shows, u8 held by a signal; then a kept tag
+//                                      shut, i32 the ticks its crafting still shows, u8 held by a signal; then a kept tag
 //                      kind 7 moving:  VarInt the block state a piston is moving, u8 the piston's direction,
 //                                      u8 flags (1 extending, 2 the piston's own part), float progress
 //                      kind 9 catalyst: a kept tag, then u8 n and the n charges that spread from a sculk catalyst
@@ -303,10 +304,10 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
             const Chest& chest = chests_[be.data];
             for (const ItemStack& stack : chest.items) item::write_untrusted(out, stack);
             if (chest.hopper || chest.crafter) {  // kMachine
-                u8* p = out.reserve(8);
+                u8* p = out.reserve(11);
                 p = put_be32(p, static_cast<u32>(chest.timer));
                 p = put_be16(p, chest.disabled);
-                p = put_u8(p, chest.crafting);
+                p = put_be32(p, static_cast<u32>(chest.crafting));
                 out.commit(put_u8(p, chest.triggered ? 1 : 0));
             }
             if (numbered(kind)) {  // kNumbered
@@ -413,7 +414,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             if (record == kMachine) {
                 chest.timer = static_cast<i32>(r.be32());
                 chest.disabled = r.be16();
-                chest.crafting = r.u8v();
+                chest.crafting = version >= 8 ? static_cast<i32>(r.be32()) : r.u8v();
                 chest.triggered = r.u8v() != 0;
             }
             if (record == kNumbered)
@@ -430,10 +431,8 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             }
             if (record == kNumbered && numbered(kind)) {
                 for (u32 n = 0; n < Chest::kNumbers; ++n) chests_[data].num[n] = chest.num[n];
-                // What no game leaves there is not taken: a slot that is none, a song no disc of it has, a time
-                // that is negative.
-                if (kind == block_kind::kChiseledBookshelf)
-                    chests_[data].num[Chest::kLastSlot] = std::clamp(chest.num[Chest::kLastSlot], -1, 5);
+                // What no game leaves there is not taken: a song no disc of it has, a time that is negative. (The slot of a
+                // bookshelf that was touched last is any int: a tag may have said it.)
                 if (kind == block_kind::kJukebox) {
                     chests_[data].num[Chest::kSong] = chests_[data].num[Chest::kSongTicks] = 0;
                     if (chest.num[Chest::kSong] != 0) jukebox_resume(data, std::max(chest.num[Chest::kSongTicks], 0));
@@ -753,8 +752,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         }
         // Shulker.setPos, which a load goes through too: the middle of a block's floor, wherever its record has it (one
         // that was kept before a shulker had a mind).
-        if (UNLIKELY(type == entity_type::kShulker))
-            x = std::floor(x) + 0.5, y = std::floor(y + 0.5), z = std::floor(z) + 0.5, vx = vy = vz = 0.0;
+        if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z), vx = vy = vz = 0.0;
         const double fall = r.f64();
         ItemStack stack;
         u16 fuse = 0;
@@ -914,10 +912,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
         // its body then falls no more (Entity.getGravity).
         // (...but what flies and was kept before anything flew: it had the flag only because nothing moved it.)
-        if ((flags & kNoGravity) && !(record == kOther && shot_kind(type) != kNoShot)) {
-            ents_.set_no_gravity(ents_.by_slot(slot), true);
-            if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) movers_[slot].body.no_gravity = true;
-        }
+        if ((flags & kNoGravity) && !(record == kOther && shot_kind(type) != kNoShot)) take_gravity(slot);
         if (told.empty()) {
             // A record that says nothing is a tag with no keys - and what that reads as is not always what a new one is: an
             // anger that is over, -1, where one that nothing was loaded into has 0.

@@ -13,15 +13,47 @@ bool same_bytes(Tag a, Tag b) {
     return x.size() == y.size() && std::memcmp(x.data(), y.data(), x.size()) == 0;
 }
 
-// How many names a compound holds: an entry that comes twice is one (a Doc of a client's bytes
-// may hold such; what the server writes does not).
-u32 distinct(Tag compound) {
-    u32 n = 0;
-    for (const Tag e : compound.entries()) n += compound.get(e.name()).at == e.at;
-    return n;
+}  // namespace
+
+ByName::ByName(Tag compound, u32 asked) : compound_(compound) {
+    if (compound.type != kCompound || compound.size() <= kFew || asked <= kFew) return;
+    sorted_.reserve(compound.size());
+    for (const Tag e : compound.entries()) sorted_.push_back(e.at);
+    std::sort(sorted_.begin(), sorted_.end(), [&](u32 a, u32 b) {
+        const int c = name_of(a).compare(name_of(b));
+        return c != 0 ? c < 0 : a < b;
+    });
 }
 
-}  // namespace
+Tag ByName::get(std::string_view name) const {
+    if (sorted_.empty()) return compound_.get(name);
+    const auto behind =
+        std::upper_bound(sorted_.begin(), sorted_.end(), name, [&](std::string_view n, u32 at) { return n < name_of(at); });
+    return behind != sorted_.begin() && name_of(behind[-1]) == name ? entry(behind[-1]) : Tag{};
+}
+
+Tag ByName::first(std::string_view name) const {
+    if (compound_.type != kCompound) return {};
+    if (sorted_.empty()) {
+        for (const Tag e : compound_.entries())
+            if (e.name() == name) return e;
+        return {};
+    }
+    const auto at =
+        std::lower_bound(sorted_.begin(), sorted_.end(), name, [&](u32 e, std::string_view n) { return name_of(e) < n; });
+    return at != sorted_.end() && name_of(*at) == name ? entry(*at) : Tag{};
+}
+
+u32 ByName::count() const {
+    if (compound_.type != kCompound) return 0;
+    u32 n = 0;
+    if (sorted_.empty()) {
+        for (const Tag e : compound_.entries()) n += kept(e);
+    } else {
+        for (usize i = 0; i < sorted_.size(); ++i) n += i == 0 || name_of(sorted_[i]) != name_of(sorted_[i - 1]);
+    }
+    return n;
+}
 
 bool equal(Tag a, Tag b) {
     if (a.type != b.type) return false;
@@ -44,12 +76,12 @@ bool equal(Tag a, Tag b) {
             return true;
         }
         case kCompound: {
-            if (distinct(a) != distinct(b)) return false;
+            const ByName mine(a), others(b);
+            if (mine.count() != others.count()) return false;
             for (const Tag e : a.entries()) {
-                const Tag mine = a.get(e.name());
-                if (mine.at != e.at) continue;  // shadowed by a later entry of the same name
-                const Tag other = b.get(e.name());
-                if (!other || !equal(mine, other)) return false;
+                if (!mine.kept(e)) continue;  // shadowed by a later entry of the same name
+                const Tag other = others.get(e.name());
+                if (!other || !equal(e, other)) return false;
             }
             return true;
         }
@@ -61,12 +93,10 @@ bool matches(Tag expected, Tag actual, bool partial_lists) {
     if (!expected) return true;
     if (!actual || expected.type != actual.type) return false;
     if (expected.type == kCompound) {
-        if (distinct(actual) < distinct(expected)) return false;
-        for (const Tag e : expected.entries()) {
-            const Tag asked = expected.get(e.name());
-            if (asked.at != e.at) continue;
-            if (!matches(asked, actual.get(e.name()), partial_lists)) return false;
-        }
+        // (compareNbt first asks whether `actual` has as many names: one with fewer lacks one of those that are asked for.)
+        const ByName asked(expected), have(actual, expected.size());
+        for (const Tag e : expected.entries())
+            if (asked.kept(e) && !matches(e, have.get(e.name()), partial_lists)) return false;
         return true;
     }
     if (expected.type == kList && partial_lists) {
@@ -89,9 +119,10 @@ bool matches(Tag expected, Tag actual, bool partial_lists) {
 
 void merge(Tag into, Tag from, base::ByteBuf& out) {
     Writer w(out);
+    const ByName mine(into), theirs(from);
     for (const Tag e : into.entries()) {
-        if (into.get(e.name()).at != e.at) continue;
-        const Tag over = from.get(e.name());
+        if (!mine.kept(e)) continue;
+        const Tag over = theirs.get(e.name());
         if (!over) {
             w.put_raw(e.name(), e.type, e.bytes());
         } else if (over.type == kCompound && e.type == kCompound) {
@@ -102,7 +133,7 @@ void merge(Tag into, Tag from, base::ByteBuf& out) {
         }
     }
     for (const Tag e : from.entries()) {
-        if (from.get(e.name()).at != e.at || into.get(e.name())) continue;
+        if (!theirs.kept(e) || mine.get(e.name())) continue;
         w.put_raw(e.name(), e.type, e.bytes());
     }
     w.end_compound();
@@ -120,13 +151,12 @@ void map_order(Tag compound, std::vector<Tag>& out) {
         Tag tag;
     };
     std::vector<Slot> slots;
+    slots.reserve(compound.size());
+    const ByName names(compound);
     for (const Tag e : compound.entries()) {
         const std::string_view name = e.name();
-        const Tag kept = compound.get(name);
-        bool seen = false;  // put() of a name that is there keeps its place and takes the value
-        for (const Slot& s : slots) seen |= s.tag.at == kept.at;
-        if (seen) continue;
-        u32 h = 0;  // String.hashCode: over UTF-16 units, each of which is one sequence here
+        if (names.first(name).at != e.at) continue;  // put() of a name that is there keeps its place and takes the value
+        u32 h = 0;                                   // String.hashCode: over UTF-16 units, each of which is one sequence here
         const u8* p = reinterpret_cast<const u8*>(name.data());
         const u8* const end = p + name.size();
         while (p < end) {
@@ -140,7 +170,7 @@ void map_order(Tag compound, std::vector<Tag>& out) {
             }
             h = 31 * h + unit;
         }
-        slots.push_back({h ^ (h >> 16), kept});  // HashMap.hash
+        slots.push_back({h ^ (h >> 16), names.get(name)});  // HashMap.hash
     }
     // The table starts with 16 buckets and doubles when more than three quarters are in use.
     u32 mask = 15;

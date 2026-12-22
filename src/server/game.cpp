@@ -73,26 +73,66 @@ void Game::find_spawn() {
     save_time();
 }
 
-// Where players appear (PlayerSpawnFinder.findSpawn, with no radius around the spot: vanilla
-// draws one of the columns ten blocks around it): on top of what stands at the world's spawn -
-// its chunk is read for it, here and now, as /fill reads its own - or where the world says when
-// nothing stands there.
-void Game::place_spawn() {
-    const i32 sx = world_spawn_.has ? world_spawn_.pos[0] : 8, sz = world_spawn_.has ? world_spawn_.pos[2] : 8;
+// LevelData.RespawnData.pos: the world's spawn - and of a world that has none (a flat one, a void) a block over the floor its
+// generator makes, in the middle of the first chunk.
+BlockPos Game::world_begins() const {
+    if (world_spawn_.has) return {world_spawn_.pos[0], world_spawn_.pos[1], world_spawn_.pos[2]};
+    return {8, generator_.spawn_height(), 8};
+}
+
+// PlayerSpawnFinder.noCollisionNoLiquid: is there room for a player who stands in this block's middle - among the blocks, a
+// liquid's own as whole as any (LiquidBlock.getCollisionShape: "context.alwaysCollideWithFluid()"), and beside who is a wall?
+bool Game::room_to_appear(BlockPos at) const {
+    for (const i32 y : {at.y, at.y + 1})
+        if (world::block_info_of(world_.block(at.x, y, at.z)).kind == gen::block_kind::kLiquid) return false;
+    const gen::entity_type::Info& player = gen::entity_type::kInfo[gen::entity_type::kPlayer];
+    return no_collision(world::entity_box(at.x + 0.5, at.y, at.z + 0.5, player.width, player.height));
+}
+
+// Where players appear: PlayerSpawnFinder.findSpawn, with no radius about the world's spawn (vanilla draws one of the columns
+// ten blocks around it). On the ground of the spawn's column, if one has room there (getLevelRespawnPos); if not, and where
+// players are adventurers from the start, on what is under the first place with room from the spawn itself up
+// (fixupSpawnHeight). It is looked for anew for whoever appears - a house stands there by now, a boat lies there - while its
+// chunk is in the world; a chunk that is not is as it was when it left, and was asked then (tend_chunks). `read`: the chunk is
+// read for it, here and now, as /fill reads its own: when a game begins, and when the spawn is another.
+void Game::place_spawn(bool read) {
+    const BlockPos begin = world_begins();
+    spawn_[0] = begin.x + 0.5, spawn_[2] = begin.z + 0.5;
     // The world's spawn is a place in one dimension: who is new, and who comes back without a place of
     // its own, is that dimension's game's (Hub::game_of, Game::respawn). A game of another has one use
     // for it - a player whose file names this dimension and cannot be read begins anew here - and reads
     // no chunk for that: the same column, at the spawn's own height.
     if (world_spawn_.dimension != dimension_) {
-        spawn_[0] = sx + 0.5, spawn_[1] = world_spawn_.has ? world_spawn_.pos[1] : generator_.spawn_height(),
-        spawn_[2] = sz + 0.5;
+        spawn_[1] = begin.y;
         return;
     }
-    const world::Chunk& at_spawn = world_.load(sx >> 4, sz >> 4);
-    const u32 top = at_spawn.motion_blocking.get(static_cast<u32>(sx & 15) + static_cast<u32>(sz & 15) * 16);
-    spawn_[0] = sx + 0.5;
-    spawn_[1] = top ? world_.min_y() + static_cast<i32>(top) : world_spawn_.has ? world_spawn_.pos[1] : generator_.spawn_height();
-    spawn_[2] = sz + 0.5;
+    if (read) world_.load(begin.x >> 4, begin.z >> 4);
+    if (!world_.find(begin.x >> 4, begin.z >> 4)) return;
+    BlockPos at = begin;
+    const i32 under_ceiling = type_of(dim_).has_ceiling ? generator_.spawn_height() : worldgen::kNoCeiling;
+    const auto block = [this](i32 x, i32 y, i32 z) { return world_.block(x, y, z); };
+    if (default_mode_ == GameType::kAdventure ||
+        !worldgen::spawn_in_column(at.x, at.z, world_.min_y(), static_cast<i32>(world_.sections() * 16), under_ceiling, block,
+                                   at.y) ||
+        !room_to_appear(at)) {
+        at = begin;
+        // (The way down from a spawn that somebody put a million blocks over the world begins where there is anything in it: over
+        // what reaches out of the highest block that is nobody but who is a wall.)
+        if (const i32 over = world_.max_y() + 2; UNLIKELY(at.y > over)) {
+            const gen::entity_type::Info& player = gen::entity_type::kInfo[gen::entity_type::kPlayer];
+            world::Aabb column = world::entity_box(at.x + 0.5, over, at.z + 0.5, player.width, player.height);
+            column.max[1] = at.y + 2.0;
+            std::vector<world::Aabb>& walls = phys_scratch_.walls;
+            walls.clear();
+            walls_in(column, kNone, &walls);
+            i32 from = over;
+            for (const world::Aabb& wall : walls) from = std::max(from, floor_int(wall.max[1]) + 1);
+            at.y = std::min(at.y, from);
+        }
+        while (!room_to_appear(at) && at.y < world_.max_y()) ++at.y;
+        while (at.y > world_.min_y() + 1 && room_to_appear({at.x, at.y - 1, at.z})) --at.y;
+    }
+    spawn_[1] = at.y;
 }
 
 // MinecraftServer.setRespawnData (/setworldspawn): a spawn that differs from what it was, in its
@@ -109,17 +149,15 @@ void Game::set_world_spawn(BlockPos pos, float yaw, float pitch) {
     world_spawn_.pos[0] = pos.x, world_spawn_.pos[1] = pos.y, world_spawn_.pos[2] = pos.z;
     world_spawn_.yaw = yaw, world_spawn_.pitch = pitch;
     broadcast(spawn_position());  // PlayerList.broadcastAll
-    place_spawn();
+    place_spawn(true);
     tell_hub(Setting::kWorldSpawn, {reinterpret_cast<const u8*>(&world_spawn_), sizeof world_spawn_});
 }
 
-// LevelData.RespawnData as a client is told it: the world's spawn and how one faces there - or,
-// for a world that has none, where players appear.
+// LevelData.RespawnData as a client is told it: the world's spawn and how one faces there.
 cb::SetDefaultSpawnPosition Game::spawn_position() const {
     const WorldSpawn& at = world_spawn_;
-    const std::string_view in = kDimensions[at.dimension].name;
-    if (at.has) return {in, at.pos[0], at.pos[1], at.pos[2], at.yaw, at.pitch};
-    return {in, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0.0f, 0.0f};
+    const BlockPos begin = world_begins();
+    return {kDimensions[at.dimension].name, begin.x, begin.y, begin.z, at.yaw, at.pitch};
 }
 
 Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 dimension,
@@ -194,7 +232,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     load_portals();
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
-    place_spawn();
+    place_spawn(true);
     pump_chunks(0);  // (what the spawn chunk holds of the game's)
     pcx_.reserve(s.max_players);
     pcz_.reserve(s.max_players);
@@ -999,6 +1037,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     }
     // ServerPlayer.load: where it was and how it looked about, or the world's spawn and the way
     // one faces there (PrepareSpawnTask: "new Vec2(respawnData.yaw(), respawnData.pitch())").
+    if (!saved) place_spawn(false);
     const double x = saved ? saved->x : spawn_[0], y = saved ? saved->y : spawn_[1], z = saved ? saved->z : spawn_[2];
     const float yaw = saved ? saved->yaw : world_spawn_.yaw, pitch = saved ? saved->pitch : world_spawn_.pitch;
     // ChunkMap.getPlayerViewDistance: what the client asked for, within 2 and the server's own.
@@ -1185,6 +1224,7 @@ void Game::respawn(u32 pi) {
     // The blocks there are asked: a place whose chunks are not in the world waits for them
     // (vanilla loads them where it stands; here a worker does, and the player's tick asks again).
     // (TeleportTransition.createDefault, missingRespawnBlock: turned as the world's spawn says.)
+    place_spawn(false);
     double place[3] = {spawn_[0], spawn_[1], spawn_[2]};
     float place_yaw = world_spawn_.yaw, place_pitch = world_spawn_.pitch;
     bool missing_respawn_block = players_[pi].no_respawn_block;  // (said by the dimension its place was in)
@@ -1685,7 +1725,7 @@ void Game::hear_setting(std::span<const u8> record) {
             if (value.size() != sizeof world_spawn_) break;
             std::memcpy(&world_spawn_, value.data(), sizeof world_spawn_);
             broadcast(spawn_position());
-            place_spawn();
+            place_spawn(true);
             break;
         case Setting::kOperator: {
             OpValue op;
@@ -1891,10 +1931,12 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             if (!p.instabuild()) return;
             const auto c = sb::SetCreativeModeSlot::decode(rd);
             ItemStack stack;
-            // A heavy stack costs the tick thread its reading: more of them than a client may
-            // send in a while is refused unread - as a stack that is not read is.
-            if (rd.ok && rd.remaining() > item::kHeavyPatchBytes && !admit_heavy(p, static_cast<u32>(rd.remaining()))) {
-                LOG_DEBUG("%s sends heavy item stacks too fast, one refused", p.name.c_str());
+            // A stack's components cost the tick thread their reading, small ones by the byte as much as heavy ones: more
+            // of them than a client may send in a while are refused unread - as a stack that is not read is. (A stack
+            // without any is six bytes, and never refused. The creative inventory's own are under a hundred; a drag over all
+            // the slots of stacks just short of heavy is 184 KiB, a twentieth of what may come at once.)
+            if (rd.ok && rd.remaining() > 16 && !admit_heavy(p, static_cast<u32>(rd.remaining()))) {
+                LOG_DEBUG("%s sends item stacks with components too fast, one refused", p.name.c_str());
                 return on_creative_slot(pi, c.slot, {}, true);
             }
             const item::Verdict v = rd.ok ? item::read_untrusted(rd, stack) : item::Verdict::kMalformed;

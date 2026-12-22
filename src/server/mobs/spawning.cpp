@@ -342,7 +342,7 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
             }
             if (!listed) continue;
             if (!spawn_position_ok(type, pos) || !check_spawn_rules(type, SpawnReason::kNatural, pos)) continue;
-            if (!spawn_box_free(type, xx, yy, zz)) continue;
+            if (!spawn_box_free(type, SpawnReason::kNatural, xx, yy, zz)) continue;
             // getMobForSpawn, "mob.snapTo(xx, y, zz, random.nextFloat() * 360, 0)", and isValidPositionForMob -
             // what the mob says of its place is asked of its type, and the mob made only where it stays. (Its
             // "type.create(level, NATURAL)" makes one in peace too: a monster was refused by the rules above -
@@ -427,7 +427,7 @@ void Game::spawn_generation_mobs(world::Chunk& c) {
                                                  static_cast<double>(zo) + 16.0 - width);
                     const double fy = static_cast<double>(pos.y);
                     // (Neither of these moves on before the next attempt: the same place is asked again.)
-                    if (!spawn_box_free(type, fx, fy, fz)) continue;
+                    if (!spawn_box_free(type, SpawnReason::kChunkGeneration, fx, fy, fz)) continue;
                     if (!check_spawn_rules(type, SpawnReason::kChunkGeneration, {floor_i(fx), pos.y, floor_i(fz)})) continue;
                     const float yaw = random.next_float() * 360.0f;
                     if (mob_may_spawn(type, SpawnReason::kChunkGeneration, fx, fy, fz)) {

@@ -702,6 +702,37 @@ TEST(Worldgen, AWorldBeginsWhereVanillasDoes) {
     EXPECT_EQ(in.p, in.end);
 }
 
+// PlayerSpawnFinder.getLevelRespawnPos, of columns written out by hand: from the lowest block up, as many of each.
+TEST(Worldgen, OneStandsOnTheGroundOfAColumn) {
+    namespace blk = proto::gen::block;
+    constexpr i32 kMinY = -64, kHeight = 384, kNowhere = -1000;
+    using Column = std::vector<std::pair<i32, unsigned>>;
+    const auto stands = [&](const Column& column, i32 under_ceiling = kNoCeiling) {
+        const auto block = [&](i32, i32 y, i32) -> u16 {
+            i32 top = kMinY;
+            for (const auto& [count, state] : column)
+                if (y < (top += count)) return static_cast<u16>(state);
+            return world::kAir;
+        };
+        i32 y = kNowhere;
+        return spawn_in_column(3, 5, kMinY, kHeight, under_ceiling, block, y) ? y : kNowhere;
+    };
+    EXPECT_EQ(stands({}), kNowhere);
+    EXPECT_EQ(stands({{10, blk::kStone}}), -54);
+    EXPECT_EQ(stands({{384, blk::kStone}}), 320);
+    EXPECT_EQ(stands({{10, blk::kStone}, {1, blk::kShortGrass}}), -54);                   // what stops nobody is not the ground
+    EXPECT_EQ(stands({{10, blk::kStone}, {4, world::kAir}, {1, blk::kOakLeaves}}), -49);  // a tree is
+    EXPECT_EQ(stands({{10, blk::kStone}, {1, blk::kStoneSlab}}), -54);                // half a block: in it, over the whole one
+    EXPECT_EQ(stands({{10, blk::kStone}, {1, blk::kWater}}), kNowhere);               // its ground is a water's bed
+    EXPECT_EQ(stands({{10, blk::kStone}, {1, blk::kWater}, {1, blk::kStone}}), -52);  // (...but not under a bridge)
+    EXPECT_EQ(stands({{10, blk::kStone}, {1, blk::kWater}, {1, blk::kStoneSlab}}), kNowhere);
+    // A world with a ceiling: from its generator's height down, whatever is over that.
+    const Column cave = {{40, blk::kNetherrack}, {60, world::kAir}, {28, blk::kNetherrack}};
+    EXPECT_EQ(stands(cave), 64);
+    EXPECT_EQ(stands(cave, 0), -24);
+    EXPECT_EQ(stands({{40, blk::kNetherrack}, {10, blk::kLava}, {50, world::kAir}, {28, blk::kNetherrack}}, 0), kNowhere);
+}
+
 // The biomes a chunk's surface is made by are its own and a ring of its neighbours' - each
 // neighbour's as the neighbour itself is filled, which the grid finds without filling it.
 TEST(Worldgen, BiomeGridIsWhatTheNeighboursAreFilledWith) {

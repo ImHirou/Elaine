@@ -221,7 +221,7 @@ Game::Used Game::use_lectern(u32 pi, BlockPos pos, BlockState state, const ItemS
     open_menu(pi, Menu::Kind::kLectern, gen::menu::kLectern, title_lectern_, 0);
     p.open_pos = pos;
     p.open_data[0] = ref->data;
-    p.menu.send_all(out(pi), p.threshold, containers(p));
+    send_menu(pi);
     return Used::kSuccess;
 }
 
@@ -254,7 +254,7 @@ void Game::lectern_button(u32 pi, i32 button) {
     } else {
         return;
     }
-    p.menu.send_changes(out(pi), p.threshold, containers(p));
+    tell_menu(pi);
 }
 
 }  // namespace server

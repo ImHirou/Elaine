@@ -304,8 +304,9 @@ bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool sh
         nbt::Writer mw(map);
         mw.root(nbt::kCompound);
         u32 n = 0;
+        const nbt::ByName names(given);
         for (const nbt::Tag e : given.entries()) {
-            if (given.get(e.name()).at != e.at) continue;
+            if (!names.kept(e)) continue;
             const std::string key = nbt::to_utf8(e.name());
             const u32 type = item::find_component(key);
             if (type == item::kNoComponent || item::transient(type)) continue;
@@ -334,8 +335,9 @@ bool read_components(nbt::Tag given, base::ByteBuf& rest) {
     nbt::Writer mw(map);
     mw.root(nbt::kCompound);
     u32 n = 0;
+    const nbt::ByName names(given);
     for (const nbt::Tag e : given.entries()) {
-        if (given.get(e.name()).at != e.at) continue;
+        if (!names.kept(e)) continue;
         const std::string key = nbt::to_utf8(e.name());
         const u32 type = item::find_component(key);
         if (type == item::kNoComponent || item::transient(type)) continue;
@@ -461,7 +463,7 @@ void machine_from_tag(Chest& c, nbt::Tag tag) {
     if (tag.type != nbt::kCompound) return;
     if (c.hopper) c.timer = int_or(tag, "TransferCooldown", -1);
     if (!c.crafter) return;
-    c.crafting = static_cast<u8>(std::clamp(int_or(tag, "crafting_ticks_remaining", 0), 0, 255));
+    c.crafting = int_or(tag, "crafting_ticks_remaining", 0);
     c.disabled = 0;
     if (const nbt::Tag shut = tag.get("disabled_slots"); shut.type == nbt::kIntArray)
         for (const nbt::Tag v : shut.elements())

@@ -37,7 +37,8 @@ tick - lying still, and drawn to a player - what a player that takes one has the
 that dies leaves and comes back with - and /clear (section clear): what it counts and takes from the
 inventory, the crafting grid and the cursor, the slots that change and the grid's result after them -
 and the world's spawn (section spawn): /setworldspawn, who is told, where the dead come back and how
-they face there (vanilla's respawn_radius is 0 for it, and each world's spawn is given back after) - and another
+they face there - on open ground, in a boat's place, on a slab, on water, on and under a roof (vanilla's respawn_radius is 0
+for it, and each world's spawn is given back after) - and another
 dimension (section dimension): `execute in ... run tp`, all a player who goes is told in its order, what the one it
 leaves is shown, and the dead who come back in the dimension of their place - and /version, /rotate (a
 player told player_rotation), /swing (whose arm, which, how and for how long; a mob's in the first half of a swing
@@ -699,7 +700,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             ("cow", "Age:-2147483648,ForcedAge:-2147483648", ("Age", "ForcedAge")),
             ("cow", "TicksFrozen:-2147483648", ("TicksFrozen",)),
             ("cow", "TicksFrozen:-5", ("TicksFrozen",)),
+            ("cow", "TicksFrozen:300", ("TicksFrozen",)),
+            ("cow", "InLove:-5", ("InLove",)),
+            ("cow", "InLove:600,Age:6000", ("InLove",)),
+            ("cow", "InLove:600,Age:1", ("InLove", "Age")),
+            ("camel_husk", "InLove:-5", ("InLove",)),
+            ("chicken", "EggLayTime:-2147483648", ("EggLayTime",)),
+            # (A block is named by its `id`: the first two of these name none, and are sand.)
             ("falling_block", 'BlockState:{Name:"sand"},NoGravity:1b,Time:2147483647', ("Time",)),
+            ("falling_block", 'BlockState:{Name:"gravel"},NoGravity:1b,Time:5,DropItem:0b,CancelDrop:1b',
+             ("BlockState", "DropItem", "CancelDrop")),
+            ("falling_block", 'BlockState:{id:"gravel"},NoGravity:1b,Time:2147483647', ("BlockState", "Time")),
             ("pig", 'active_effects:[{id:"minecraft:speed",amplifier:2,duration:1000,hidden_effect:{amplifier:1,duration:2000,'
              'hidden_effect:{duration:-2147483648}}}]', ("active_effects",)),
             # ...and so many ints, of a list or of more than so many.
@@ -720,6 +731,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     beef = 'Items:[{Slot:0b,id:"beef",count:1}]'
     for block, paths in (
             ("hopper{TransferCooldown:-2147483648}", ("TransferCooldown",)),
+            ("crafter{crafting_ticks_remaining:-2147483648}", ("crafting_ticks_remaining",)),
+            ("crafter{crafting_ticks_remaining:-5}", ("crafting_ticks_remaining",)),
+            ("crafter{crafting_ticks_remaining:300}", ("crafting_ticks_remaining",)),
             (f"furnace{{{lit},cooking_time_spent:2147483647,cooking_total_time:200,{stones}}}", ("cooking_time_spent",)),
             (f"furnace{{{lit},speed_multiplier:1e-30f,cooking_time_spent:199,cooking_total_time:200,{stones}}}",
              ("cooking_time_spent", "cooking_total_time", "Items")),
@@ -1951,6 +1965,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     dies(f"kill {name_b}", near=True)                 # B comes back where the world begins, turned as it says
     run(f"setworldspawn {ox + 6} {oy} {oz + 2} -135.5 30")
     dies(f"kill {name_b}", near=True)
+    # ...and where there is no room for one on the ground of that column (PlayerSpawnFinder.noCollisionNoLiquid)
+    run(f'summon oak_boat {ox + 6.5} {oy} {oz + 2.5} {{Tags:["dp"]}}')
+    dies(f"kill {name_b}", near=True)
+    run("kill @e[tag=dp]")
+    for block in ("stone_slab", "water", "oak_leaves", "scaffolding", "powder_snow"):
+        run(f"setblock {ox + 6} {oy} {oz + 2} {block}")
+        dies(f"kill {name_b}", near=True)
+        run(f"setblock {ox + 6} {oy} {oz + 2} air")
+    run(f"fill {ox - 2} {oy} {oz - 6} {ox + 14} {oy} {oz + 10} air replace water")
+    run(f"setblock {ox + 6} {oy + 4} {oz + 2} stone")
+    dies(f"kill {name_b}", near=True)
+    run("defaultgamemode adventure")
+    dies(f"kill {name_b}", near=True)
+    run("defaultgamemode creative")
+    run(f"setblock {ox + 6} {oy + 4} {oz + 2} air")
     if wanted():
         type_on_console("gamerule minecraft:respawn_radius 10")
         dimension, (x, y, z), yaw, pitch = world_spawn

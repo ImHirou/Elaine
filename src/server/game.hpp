@@ -126,6 +126,11 @@ constexpr PoseSize pose_size(u32 pose_now) {
 // The chunk a block coordinate is in (SectionPos.blockToSectionCoord).
 inline i32 chunk_of(double v) { return proto::floor_int(v) >> 4; }
 
+// EntitySectionStorage.forEachAccessibleNonEmptySection: who is asked for in a box is looked for in the sections up to the one
+// its top is in ("posToSectionCoord(bb.maxY + 0.0)"), and is kept in the one its feet are in. So who reaches down out of its
+// own section - a shulker alone, which opens downwards from a ceiling - is not there for whoever is wholly under the border.
+inline bool out_of_search(double feet, double top) { return chunk_of(feet) > chunk_of(top); }
+
 // What a feature of world generation is placed with in the live world (server/blocks/trees.cpp).
 struct LiveFeatures;
 struct LiveFeaturesFree {
@@ -172,8 +177,9 @@ class Game {
     static constexpr u32 kOutInitial = 8192;  // first size of a player's per-tick output buffer
     static constexpr u64 kNever = ~0ull;      // a tick that does not come
 
-    // dirty_ bits: what a player's tick has to look at again.
+    // dirty_ bits: what a player's tick has to look at again. (A new one is named in the assertion beside dirty_ as well.)
     static constexpr u8 kMenuDirty = 1;   // slots may differ from what the client was told (Menu::send_changes)
+    static constexpr u8 kMenuTold = 128;  // a packet of this loop has had all of a menu told: the next waits for the loop's end
     static constexpr u8 kEquipDirty = 2;  // hands or armour may differ from what viewers were told
     static constexpr u8 kAttrDirty = 4;   // ServerPlayer.updatePlayerAttributes has something to look at
     static constexpr u8 kAttrFresh = 8;   // its first tick of its own is still to come (LivingEntity.aiStep)
@@ -276,7 +282,7 @@ class Game {
         // stack thrown out of the creative inventory, -1 a tick.
         u32 drop_spam = 0;
         u64 drop_spam_tick = 0;
-        // Bytes of heavy stacks this client sent of late, as of heavy_inflow_tick (admit_heavy).
+        // Bytes of stacks with components this client sent of late, as of heavy_inflow_tick (admit_heavy).
         u32 heavy_inflow = 0;
         u64 heavy_inflow_tick = 0;
         MapThrottle maps_made;  // the maps it made of late, of empty ones and on tables
@@ -299,6 +305,9 @@ class Game {
         // one it opens - and whether the menu that is open shows it (open_data[0] is then the chest whose lid is up).
         ItemStack ender[Chest::kSlots];
         bool open_ender = false;
+        // Bytes of components that what it did has copied of late, as of copied_tick (admit_copy) - and when what its client was
+        // told of its menus was last forgiven (menu_in_time).
+        u64 copied = 0, copied_tick = 0, menu_told_tick = 0;
         // What is on disk of this player (save_player): the tick it was last looked at for
         // saving, and a hash of the bytes that were written then.
         u64 saved_tick = 0;
@@ -594,6 +603,9 @@ class Game {
     nbt::Tag kept_entry(u32 keep, std::string_view name, nbt::Doc& doc) const;
     // BaseContainerBlockEntity.canOpen: does what the player holds open the lock, if there is one?
     bool unlocks(u32 keep, const ItemStack& held) const;
+    // The entry of opaque_ beside a block entity whose block is of this kind (kNone: none), and how many bytes that is.
+    u32 kept_of(const world::BlockEntityRef& ref, u32 kind) const;
+    u32 kept_bytes(const world::BlockEntityRef& ref, u32 kind) const;
     // sendChestLockedNotifications: "<name> is locked!" over the hotbar, and the rattle.
     void chest_locked(u32 pi, double x, double y, double z, const text::Text& name);
 
@@ -745,7 +757,7 @@ class Game {
     // ---- the inventory (server/items/inventory_actions.cpp)
     void on_creative_slot(u32 pi, i32 slot, ItemStack stack, bool unsupported);
     // ---- heavy stacks (item::kHeavyPatchBytes): what one client may make the server read and hold
-    static constexpr u32 kHeavyInflowLimit = 4u << 20;     // bytes of them a client may send in a burst...
+    static constexpr u32 kHeavyInflowLimit = 4u << 20;     // bytes of components a client may send in a burst...
     static constexpr u32 kHeavyInflowPerTick = 64u << 10;  // ...and what a tick forgives: 1.25 MiB a second
     // What a player may come to carry of them by creative slots, /give and picking up. (Out of
     // a chest somebody else filled it can be more: a stack is never lost to this.)
@@ -759,6 +771,34 @@ class Game {
     void on_container_click(u32 pi, const proto::sb::ContainerClick& c);
     void on_container_close(u32 pi);
     void on_container_slot_state(u32 pi, const proto::sb::ContainerSlotStateChanged& s);
+    // What a stack is used for copies its components: into the block entity or the mob it makes, into the stack a crafting grid
+    // makes of it. A packet of twenty bytes may so copy a mebibyte, to be kept - and the next one another. So a client may have
+    // that many copied at once, and that many more with every tick; what is beyond is not done. (A held button places one
+    // block in four ticks: stacks of half a mebibyte, for ever; a shulker box of enchanted gear is two kilobytes.)
+    static constexpr u64 kCopiedAtOnce = 16u << 20, kCopiedPerTick = 128u << 10;
+    // What a menu makes is copied and not read, and made anew with every change of what it is made of: it counts for an
+    // eighth. (An anvil makes its result once for each letter of a name: fifty of them, for a box of 700 KiB, are 34 MiB in
+    // as long as it takes to type them. That is the most an honest client brings: to dye the same box is two, and the
+    // shift-click that copies a full book eight times over is three.)
+    static constexpr u64 kMadeShare = 8;
+    bool admit_copy(Player& p, u64 bytes) { return LIKELY(bytes == 0) || count_copy(p, bytes); }
+    bool count_copy(Player& p, u64 bytes);
+    void pay_copy(Player& p, u64 bytes);
+    bool may_use(u32 pi, const ItemStack& held);
+    // ...a click on this slot of the open menu (a button, a name: -1), which is paid for with its effects (Menu::worked).
+    bool may_work(Player& p, i32 slot) { return LIKELY(p.menu.at_work(slot, containers(p)) == 0) || count_copy(p, 0); }
+    // What a client is told of a menu because of what it sent (server/items/inventory_actions.cpp). Vanilla answers each packet:
+    // a click on an older state of the menu with all of it, and a client that lags sends a second of them at once. What counts
+    // for its client is the last answer; so the first packet of a loop is answered at once, and the rest of them together, at its
+    // end. And of heavy stacks a client is told so much at once, so much more with every tick, and the rest later.
+    static constexpr u64 kMenuAtOnce = 16u << 20, kMenuPerTick = 128u << 10;  // (8 MiB: the most it may come to carry)
+    bool menu_in_time(Player& p);                                             // it has not been told more than that
+    void owe_menu(u32 pi);       // all of the one that is open is to be told, when the loop ends or later
+    bool tells_menu(u32 pi);     // what changed may go out now; else it does with sync_menus, in this loop or a later one
+    void tell_menu(u32 pi);      // broadcastChanges
+    void tell_own_menu(u32 pi);  // ...of the player's own, whichever is open
+    void send_menu(u32 pi);      // sendAllDataToRemote, of a menu that opens
+    void resend_menu(u32 pi);    // ...and of one that is open: broadcastFullState
     // The menus without a block entity: server/blocks/stations.cpp.
     static constexpr u32 kStationCount = 5;
     void on_container_button(u32 pi, const proto::sb::ContainerButtonClick& c);
@@ -1218,7 +1258,7 @@ class Game {
     bool in_love(u32 row);
     i32 love_time(u32 row) const;
     bool love_cause(u32 row, Uuid& cause) const;
-    void set_love_time(u32 row, i32 ticks, const Uuid* cause = nullptr);
+    void set_love_time(u32 row, i32 ticks, const Uuid* cause = nullptr, bool aged = false);
     void set_in_love(u32 row, u32 pi);
     void reset_love(u32 row);
     bool panicking(u32 row) const;
@@ -1417,6 +1457,7 @@ class Game {
     void set_raw_peek(u32 row, i32 amount);
     bool shulker_can_stay(u32 row, proto::BlockPos target, u32 face) const;
     u32 shulker_surface(u32 row, proto::BlockPos target) const;
+    static void shulker_middle(double& x, double& y, double& z);
     void shulker_set_pos(u32 row, double x, double y, double z);
     bool shulker_teleport(u32 row);
     bool shulker_step(u32 slot, u32 row, ai::Mind& mind);
@@ -1544,7 +1585,8 @@ class Game {
     proto::BlockPos top_spawn_pos(u32 type, const world::Chunk& c, i32 x, i32 z) const;
     bool dark_enough_to_spawn(proto::BlockPos pos);
     bool check_spawn_rules(u32 type, SpawnReason why, proto::BlockPos pos);
-    bool spawn_box_free(u32 type, double x, double y, double z) const;
+    bool spawn_no_collision(SpawnReason why, const world::Aabb& box) const;
+    bool spawn_box_free(u32 type, SpawnReason why, double x, double y, double z) const;
     bool mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules = true,
                        const PoseSize* size = nullptr);
     float spawn_walk_value(u32 type, proto::BlockPos at) const;
@@ -1859,7 +1901,9 @@ class Game {
     bool thundering() const { return is_thundering(rain_level_, thunder_level_); }  // Level.isThundering
     bool raining_at(proto::BlockPos pos) const;                                     // Level.isRainingAt
     void find_spawn();
-    void place_spawn();
+    proto::BlockPos world_begins() const;
+    bool room_to_appear(proto::BlockPos at) const;
+    void place_spawn(bool read);
     void set_world_spawn(proto::BlockPos pos, float yaw, float pitch);
     proto::cb::SetDefaultSpawnPosition spawn_position() const;
     void on_command_suggestion(u32 pi, const proto::sb::CommandSuggestion& c);
@@ -2076,6 +2120,7 @@ class Game {
     static bool read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);
     static void rebase(EntityTag& tag, i64 ahead);  // (of a record another game wrote: server/portals.cpp)
     void apply_entity_tag(u32 slot, EntityTag&& tag);
+    void take_gravity(u32 slot);
     void apply_shot_tag(u32 slot, EntityTag& tag);
     // `named`: it has the UUID the tag gives it, and is refused, with no `why`, where somebody here has that already.
     u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f, bool named = false);
@@ -2742,7 +2787,7 @@ class Game {
     void mossy_placed(proto::BlockPos pos, world::BlockState state);
     u32 scaffolding_distance(proto::BlockPos pos) const;
     bool scaffolding_bottom(proto::BlockPos pos, u32 distance) const;
-    bool scaffolding_place_at(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held, proto::BlockPos& at) const;
+    bool scaffolding_place_at(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held, proto::BlockPos& at);
     bool meal_hanging_moss(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool meal_mossy_carpet(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool meal_lichen(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
@@ -3304,6 +3349,7 @@ class Game {
     // ---- blocks (server/blocks/block_actions.cpp)
     void on_player_action(u32 pi, const proto::sb::PlayerAction& a);
     void on_use_item_on(u32 pi, const proto::sb::UseItemOn& u);
+    void build_limit_message(u32 pi, bool too_high);
     void on_use_item(u32 pi, const proto::sb::UseItem& u);
     void on_pick_block(u32 pi, const proto::sb::PickItemFromBlock& pk);
     void on_pick_entity(u32 pi, const proto::sb::PickItemFromEntity& pk);
@@ -3493,7 +3539,7 @@ class Game {
     world::ChunkGenerator& generator_;
     i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
-    double spawn_[3] = {8.5, 0, 8.5};  // where a player joins (place_spawn), turned as world_spawn_ says
+    double spawn_[3] = {8.5, 0, 8.5};  // where a player appears, as place_spawn last found it; turned as world_spawn_ says
 
     // Every entity of the world; rows [0, players_.size()) are the players, in our order.
     entity::Store ents_;
@@ -3508,6 +3554,9 @@ class Game {
     std::vector<u32> chat_index_;
     std::vector<u8> chat_visibility_;
     std::vector<u8> dirty_;            // k*Dirty bits: almost always 0, so a tick skips the inventories
+    // (A bit each: two branches that take the same one for two things merge without a word.)
+    static_assert(kMenuDirty + kEquipDirty + kAttrDirty + kAttrFresh + kLeaving + kViewBehind + kSwingOwed + kMenuTold ==
+                  (kMenuDirty | kEquipDirty | kAttrDirty | kAttrFresh | kLeaving | kViewBehind | kSwingOwed | kMenuTold));
     std::vector<base::ByteBuf*> out_;  // this tick's output, never null
     // cold, same index
     std::vector<ChunkSender> senders_;

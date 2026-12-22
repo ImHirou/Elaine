@@ -56,21 +56,95 @@ u64 Game::carried_heavy(const Player& p) {
     return bytes;
 }
 
+// The same of the components that what a client did has copied - paid afterwards: a use is done while the last ones are
+// within what it may, whatever this one costs, so that none is too large to be done at all.
+void Game::pay_copy(Player& p, u64 bytes) {
+    p.copied -= std::min(p.copied, (tick_ - p.copied_tick) * kCopiedPerTick);
+    p.copied_tick = tick_;
+    p.copied += bytes;
+}
+bool Game::count_copy(Player& p, u64 bytes) {
+    pay_copy(p, 0);
+    if (p.copied > kCopiedAtOnce) {
+        LOG_DEBUG("%s: heavy item stacks are used too fast, one use is passed over", p.name.c_str());
+        return false;
+    }
+    p.copied += bytes;
+    return true;
+}
+
+// ...of the stack in a player's hand. Where that is not done, the client that has foreseen it is shown what it holds.
+bool Game::may_use(u32 pi, const ItemStack& held) {
+    Player& p = players_[pi];
+    if (LIKELY(admit_copy(p, item::patch_bytes(held)))) return true;
+    owe_menu(pi);
+    return false;
+}
+
+// ...and of what its client is told of its menus.
+bool Game::menu_in_time(Player& p) {
+    const u64 forgiven = (tick_ - p.menu_told_tick) * kMenuPerTick;
+    p.menu_told_tick = tick_;
+    return LIKELY(p.menu.told(forgiven) <= kMenuAtOnce);
+}
+
+void Game::owe_menu(u32 pi) {
+    players_[pi].menu.owe_all();
+    dirty_[pi] |= kMenuDirty;
+}
+
+bool Game::tells_menu(u32 pi) {
+    Player& p = players_[pi];
+    if (LIKELY(!p.menu.owed() && menu_in_time(p))) return true;
+    dirty_[pi] |= kMenuDirty;  // (what is not told now still differs from what is known to be: sync_menus finds it)
+    return false;
+}
+void Game::tell_menu(u32 pi) {
+    Player& p = players_[pi];
+    if (tells_menu(pi)) p.menu.send_changes(out(pi), p.threshold, containers(p));
+}
+// (Not now: beneath a menu that is open the player's own is looked at where it owes, and only there - sync_menus.)
+void Game::tell_own_menu(u32 pi) {
+    Player& p = players_[pi];
+    if (tells_menu(pi))
+        p.menu.send_own_changes(out(pi), p.threshold);
+    else if (p.menu.kind() != Menu::Kind::kInventory)
+        p.menu.owe_all(Menu::kContainerId);
+}
+void Game::send_menu(u32 pi) {
+    Player& p = players_[pi];
+    if (LIKELY(menu_in_time(p))) return p.menu.send_all(out(pi), p.threshold, containers(p));
+    owe_menu(pi);
+}
+// Between the first answer of a loop and its end nothing goes out: every packet that comes in that time was sent before its
+// client had seen the first. In vanilla it is sent an answer to each, and each puts another state in the place of the one
+// before - slots, cursor, state id -, so the last is what it has; and that is the one that is sent here.
+void Game::resend_menu(u32 pi) {
+    if (LIKELY(!(dirty_[pi] & kMenuTold))) {
+        dirty_[pi] |= kMenuTold;
+        return send_menu(pi);
+    }
+    owe_menu(pi);
+}
+
 // handleSetCreativeModeSlot. The creative inventory lives on the client; this is how the server
 // learns what is in a slot, or that a stack was thrown out of the window (a negative slot).
 void Game::on_creative_slot(u32 pi, i32 slot, ItemStack stack, bool unsupported) {
     Player& p = players_[pi];
     if (!p.instabuild()) return;  // hasInfiniteMaterials: of anyone else it is passed over
     const bool valid_slot = slot >= 1 && slot <= menu_slot::kOffhand;
-    // More heavy stacks than a player may bring into being: refused like one that is not read.
+    // More heavy stacks than a player may bring into being: refused like one that is not read. (And one for a crafting grid that
+    // makes something heavy too often.)
     if (!unsupported && valid_slot && !may_carry(p, stack)) unsupported = true;
+    if (!unsupported && valid_slot && slot < menu_slot::kCraftEnd && p.menu.own_at_work(slot) && !count_copy(p, 0))
+        unsupported = true;
     if (unsupported) {
         // A stack with a component the server cannot vouch for (item/components.hpp): it is not
         // taken. The client shows it in the slot already, so the slot is sent back as it is here.
         LOG_DEBUG("%s: an item stack with components that are not supported yet was refused", p.name.c_str());
         if (valid_slot) {
             p.menu.own_remote_is_unknown(slot);
-            p.menu.send_own_changes(out(pi), p.threshold);
+            tell_own_menu(pi);
         }
         return;
     }
@@ -78,7 +152,7 @@ void Game::on_creative_slot(u32 pi, i32 slot, ItemStack stack, bool unsupported)
     if (valid_slot) {
         p.menu.set_creative(slot, std::move(stack), menu_ctx(pi));
         apply_effects(pi);
-        p.menu.send_own_changes(out(pi), p.threshold);  // broadcastChanges: nothing, unless something else was pending
+        tell_own_menu(pi);  // broadcastChanges: nothing, unless something else was pending
         dirty_[pi] |= kEquipDirty;
     } else if (slot < 0) {
         p.drop_spam -= static_cast<u32>(std::min<u64>(p.drop_spam, tick_ - p.drop_spam_tick));  // TickThrottler.tick, caught up
@@ -98,10 +172,8 @@ void Game::on_container_click(u32 pi, const sb::ContainerClick& c) {
     Player& p = players_[pi];
     Menu& menu = p.menu;
     if (c.container_id != menu.container_id()) return;  // not the menu that is open
-    if (p.spectator() || p.dead) {  // a spectator's click does nothing, nor one of the dead: the menu is sent as it is
-        menu.send_all(out(pi), p.threshold, containers(p));
-        return;
-    }
+    // A spectator's click does nothing, nor one of the dead: the menu is sent as it is.
+    if (p.spectator() || p.dead) return resend_menu(pi);
     // containerMenu.stillValid: a click on a chest that is out of reach by now does nothing.
     if (menu.kind() != Menu::Kind::kInventory && !menu_still_valid(pi)) return;
     // AbstractContainerMenu.isValidSlotIndex: -1 and -999 pass by name, the other negatives by oversight.
@@ -113,6 +185,11 @@ void Game::on_container_click(u32 pi, const sb::ContainerClick& c) {
     };
     bool ok = decodable(c.carried);
     for (u32 i = 0; i < c.changed_count; ++i) ok &= decodable(c.changed[i].stack);
+    // (A click that would have something heavy made too often does nothing, and its client is shown that.)
+    if (UNLIKELY(ok && !may_work(p, c.slot))) {
+        menu.end_drag();
+        return resend_menu(pi);
+    }
     const bool resync = c.state_id != menu.state_id();  // the client clicked on something older than what it was sent
     if (ok) ok = menu.click(c.slot, c.button, c.input, menu_ctx(pi));
     if (!ok) {
@@ -169,9 +246,9 @@ void Game::on_container_click(u32 pi, const sb::ContainerClick& c) {
     else
         menu.remote_carried_is_unknown();
     if (resync)
-        menu.send_all(out(pi), p.threshold, containers(p));  // broadcastFullState
+        resend_menu(pi);  // broadcastFullState
     else
-        menu.send_changes(out(pi), p.threshold, containers(p));
+        tell_menu(pi);
     dirty_[pi] |= kEquipDirty;
 }
 
@@ -213,11 +290,19 @@ void Game::sync_menus() {
         if (UNLIKELY(dirty_[pi] & kLeaving)) continue;
         // (ServerPlayer.tick ends with updatePlayerAttributes: here, where its tick is.)
         if (UNLIKELY(dirty_[pi] & kAttrDirty)) update_player_attributes(pi);
-        if (LIKELY(!(dirty_[pi] & kMenuDirty))) continue;
-        dirty_[pi] &= static_cast<u8>(~kMenuDirty);
+        if (LIKELY(!(dirty_[pi] & (kMenuDirty | kMenuTold)))) continue;
+        dirty_[pi] &= static_cast<u8>(~kMenuTold);  // (what this loop's packets still owe goes out here)
+        if (!(dirty_[pi] & kMenuDirty)) continue;
         Player& p = players_[pi];
-        p.menu.send_changes(out(pi), p.threshold, containers(p));
+        if (LIKELY(menu_in_time(p))) {  // (told more than it may be: in a later loop)
+            dirty_[pi] &= static_cast<u8>(~kMenuDirty);
+            p.menu.send_changes(out(pi), p.threshold, containers(p));
+        }
         if (p.menu.kind() == Menu::Kind::kInventory) continue;
+        // What a crafter's screen shows was made anew if its nine changed, whoever changed them: paid for as it is made, and not
+        // an hour of it at the next click. And beneath the menu that is open the player's own may owe.
+        if (const u64 bytes = p.menu.worked(); UNLIKELY(bytes)) pay_copy(p, bytes / kMadeShare);
+        if (UNLIKELY(p.menu.owed()) && menu_in_time(p)) p.menu.send_own_changes(out(pi), p.threshold);
         if (menu_still_valid(pi))
             dirty_[pi] |= kMenuDirty;
         else
@@ -253,14 +338,26 @@ void Game::show_equipment(u32 pi) {
 // ---------------------------------------------------------------------------- into the world
 
 void Game::apply_effects(u32 pi) {
+    if (const u64 bytes = players_[pi].menu.worked(); UNLIKELY(bytes)) pay_copy(players_[pi], bytes / kMadeShare);
     // By index: nothing below adds to the list, but drop() is far from here.
     for (usize i = 0; i < effects_.size(); ++i) {
         Effect& fx = effects_[i];
         switch (fx.kind) {
             case Effect::kDrop: drop(pi, std::move(fx.stack), fx.thrown, fx.predicted); break;
             case Effect::kEquipSound: play_sound(fx.value, ents_.x[pi], ents_.y[pi], ents_.z[pi]); break;
-            case Effect::kInventorySlot: send(pi, cb::SetPlayerInventory{fx.slot, item::view(fx.stack)}); break;
-            case Effect::kSetSlot: send(pi, cb::ContainerSetSlot{fx.slot, fx.value, 0, item::view(fx.stack)}); break;
+            case Effect::kInventorySlot:
+                if (!tells_menu(pi)) break;  // (it differs from what its client is known to hold: sync_menus says so)
+                players_[pi].menu.tell(fx.stack);
+                send(pi, cb::SetPlayerInventory{fx.slot, item::view(fx.stack)});
+                break;
+            case Effect::kSetSlot:
+                if (!tells_menu(pi)) {  // (the menu takes it for told, state id and all)
+                    players_[pi].menu.owe_all(fx.slot);
+                    break;
+                }
+                players_[pi].menu.tell(fx.stack);
+                send(pi, cb::ContainerSetSlot{fx.slot, fx.value, 0, item::view(fx.stack)});
+                break;
             case Effect::kFurnaceTaken:  // AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience(player): where it stands
                 if (const Player& p = players_[pi]; p.menu.kind() == Menu::Kind::kFurnace && p.open_data[0] != kNone)
                     pop_furnace_experience(furnaces_[p.open_data[0]], ents_.x[pi], ents_.y[pi], ents_.z[pi]);

@@ -892,9 +892,11 @@ def potent_sulfur_of_a_spring_is_kept():
 def a_new_chunk_has_its_animals():
     """A chunk is generated with animals (NaturalSpawner.spawnMobsForChunkGeneration): which, how many and where
     is drawn from the seed and the chunk's place, so the herd is vanilla's - these seven cows were recorded on a
-    vanilla server in a world of this seed (tools/vanilla/structure_probe.py herds), each where it is here. They
-    are made when the chunk first ticks, in a game that stands still too, and once: the world comes back with
-    the same seven, and with none beside them."""
+    vanilla server in a world of this seed (tools/vanilla/structure_probe.py herds), each where it is here. Nobody is
+    in their way: what is generated asks a WorldGenRegion, which has no entities - not the boats that lie where each of
+    them comes to stand, though a boat is a wall to every other mob that spawns. They are made when the chunk first
+    ticks, in a game that stands still too, and once: the world comes back with the same seven, and with none beside
+    them."""
     world = tempfile.mkdtemp(prefix="world-herd-")
     at = (355, -1219)
     herd = [(346.0, 64.0, -1198.0), (347.0, 64.0, -1197.0), (347.0, 64.0, -1197.0), (350.0, 64.0, -1196.0),
@@ -916,6 +918,8 @@ def a_new_chunk_has_its_animals():
 
         args = {"level_type": "minecraft:normal", "level_seed": 20261123, "generate_structures": "false", "spawn_mobs": "true"}
         srv = Server(EXE, world=world, **args)
+        for x, y, z in sorted(set(herd)):      # (before there is a chunk; `look` waits for what is typed behind them)
+            srv.console(f"summon oak_boat {x} {y} {z}")
         assert look("Alice", True) == herd
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
@@ -2551,6 +2555,120 @@ def a_hotbar_of_the_heaviest_stacks_closes_nobody(srv: Server):
     assert a.entities[jb["login"]["entity_id"]].equipment[OFFHAND] == plain("kDirt", 7)
 
 
+@test(tick_rate=50)      # (what is forgiven is forgiven by the tick)
+def heavy_stacks_are_used_at_a_measure(srv: Server):
+    """A barrel whose stack has a tag of nine hundred kilobytes keeps that tag. Sixteen mebibytes may be copied so at once,
+    and an eighth of one more with every tick: of twenty-eight that one write sets nineteen stand. Where one was refused there
+    is no block and the stack is in the hand; what has no such tag is set all the while; and a little later the next one is.
+    What is told of a menu with such stacks in it is measured in the same way: told later, and nothing of it lost - by whatever
+    has it told, an orb of experience too."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    wire = mc.item_stack(I["kBarrel"], 1, {"kCustomData": mc.nbt({"a": mc.ByteArray(900_000)})})
+    c.send("set_creative_mode_slot", struct.pack(">h", 36) + wire)
+    give(c, 45, I["kStone"], 1)
+    settle(c)
+
+    def use(at: tuple, seq: int, hand: int = 0) -> tuple:
+        return "use_item_on", varint(hand) + mc.pack_block_pos(*at) + varint(1) + struct.pack(">fff", 0.5, 1.0, 0.5) + b"\x00\x00" + varint(seq)
+
+    def above(at: tuple) -> tuple:
+        return at[0], at[1] + 1, at[2]
+
+    ground = [(x, -61, z) for z in (10, 11, 12, 13) for x in range(5, 12)]
+    mark = len(c.menu_log)
+    c.send_together(*[use(at, i + 1) for i, at in enumerate(ground)], use((8, -61, 7), 40, hand=1))
+    changes = collect(c)
+    stand = [changes[above(at)] != AIR for at in ground]
+    n = sum(stand)
+    assert n in (19, 20) and stand == [True] * n + [False] * (28 - n), stand     # (20: the write came in more loops than one)
+    assert changes[(8, -60, 7)] == mc.BLOCK["kStone"]
+    told = [m[0] for m in c.menu_log[mark:]]
+    assert told and set(told) == {"container_set_content"} and len(told) <= 3, told
+    assert c.slots[36][:2] == (I["kBarrel"], 1) and c.slots[45] == plain("kStone")
+    settle(c, ticks=12)
+    click(c, ground[-1], 1, seq=41)
+    assert collect(c)[above(ground[-1])] != AIR
+
+    # Four of the stack: a whole menu is more than a frame holds, and comes slot by slot and with the cursor behind them.
+    # Sixteen times that, for clicks on a state of it that never was, a loop apart: five, and then one in some thirty ticks.
+    # (She stands in a hundred orbs meanwhile, and takes one every other tick: each has what changed told at once.)
+    for slot in (37, 38, 39):
+        c.send("set_creative_mode_slot", struct.pack(">h", slot) + wire)
+    srv.console("summon experience_orb 8.5 -60 8.5 {Value:1,Count:100}")
+    srv.wait_log("Summoned new Experience Orb")
+    for _ in range(50):
+        settle(c, ticks=1)
+        if c.xp and c.xp[1]:
+            break
+    assert c.xp[1], c.xp
+
+    def wholes() -> int:
+        return sum(m[0] == "set_cursor_item" for m in c.menu_log[mark:])
+
+    mark = len(c.menu_log)
+    for _ in range(16):
+        menu_click(c, -1, 0, PICKUP, state=(c.state_id + 1000) & 32767)
+        settle(c, ticks=1)
+    n = wholes()
+    assert 4 <= n <= 10, n
+    menu_click(c, 45, 0, PICKUP, state=(c.state_id + 1000) & 32767)      # the last is done at once, and shown when its time comes
+    for _ in range(80):
+        if wholes() > n and c.cursor:
+            break
+        settle(c, ticks=1)
+    assert c.cursor == plain("kStone") and c.slots[45] is None, (wholes(), n, c.cursor)
+    assert [c.slots[k][:2] for k in (36, 37, 38, 39)] == [(I["kBarrel"], 1)] * 4
+
+
+@test(tick_rate=50)
+def a_heavy_stack_is_named(srv: Server):
+    """An anvil makes its result anew with every letter that is typed, and copies all the stack holds. Fifty letters at a run, the
+    longest name there is, are taken for a stack of nine hundred kilobytes. Of four hundred names that come at once some hundred
+    are, and the rest are not: the client, whose own anvil has made each of them, is shown its menu as it is here - and the
+    next name is taken again."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    wire = mc.item_stack(I["kBarrel"], 1, {"kCustomData": mc.nbt({"a": mc.ByteArray(900_000)})})
+    c.send("set_creative_mode_slot", struct.pack(">h", 36) + wire)
+    give(c, 37, I["kAnvil"])
+    c.send("set_carried_item", struct.pack(">h", 1))
+    click(c, (8, -61, 11), 1, seq=1)
+    click(c, (8, -60, 11), 1, seq=2)
+    collect(c)
+    assert c.window and c.window["type"] == "kAnvil"
+    menu_click(c, 3 + 27, 0, QUICK_MOVE)
+    settle(c)
+
+    def name() -> str | None:
+        """What the client is shown it would get."""
+        made = c.window["slots"][2]
+        return made and made[2].get("kCustomName")
+
+    def shown_as(done, ticks: int = 60) -> str | None:
+        for _ in range(ticks):
+            if done():
+                break
+            settle(c, ticks=1)
+        return name()
+
+    def wholes() -> int:
+        return sum(m[0] == "container_set_content" for m in c.menu_log[mark:])
+
+    mark = len(c.menu_log)
+    c.send_together(*[("rename_item", mc.mc_str("b" * (n + 1))) for n in range(50)])
+    assert shown_as(lambda: name() == "b" * 50) == "b" * 50
+    assert not wholes()                 # (what changed, and nothing else)
+    c.send_together(*[("rename_item", mc.mc_str(f"c{n}")) for n in range(400)])
+    last = shown_as(lambda: wholes())
+    assert wholes() and re.fullmatch(r"c\d+", last) and 50 <= int(last[1:]) < 200, last
+    settle(c, ticks=3)                  # (a tick forgives one name and more)
+    c.send("rename_item", mc.mc_str("done"))
+    assert shown_as(lambda: name() == "done") == "done"
+
+
 @test()
 def equipment_is_shown(srv: Server):
     """What Bob holds and wears, as Alice sees it."""
@@ -3239,6 +3357,60 @@ def menu_clicks_with_components(srv: Server):
     # ...and said as it is once more: silence.
     assert click(21, 0, PICKUP, changed={21: (sword, 1, values)}, carried=None) == []
 
+    # In a list {"": x} stands for x, and {"": x, more} for itself: what begins so is looked into to its end, once - and not
+    # once to see and once more to hash, at each of sixty levels.
+    deep = 7
+    for _ in range(60):
+        deep = [{"": deep, "x": 1}]
+    give_stack(c, 10, "kStone", {"kCustomData": mc.nbt({"l": deep})})
+    settle(c)
+    nested = (I["kStone"], 1, {"kCustomData": {"l": deep}})
+    assert click(10, 0, PICKUP, changed={10: None}, carried=nested) == []
+    assert click(10, 0, PICKUP, changed={10: nested}, carried=None) == []
+
+
+@test()
+def clicks_that_come_at_once(srv: Server):
+    """A client that hangs for a moment sends all its clicks in one go, and once the first is answered the others are clicks on
+    a state of the menu that is no more. Vanilla answers each of those with the whole menu; what counts for its client is the
+    last. So the first is answered at once, and the rest together when all of them are done: with what the menu is then."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    give(c, 9, I["kStone"], 64)
+    c.slots[9] = plain("kStone", 64)
+    settle(c)
+
+    def click_on(slot: int, state: int) -> tuple:
+        return "container_click", varint(0) + varint(state) + struct.pack(">hb", slot, 0) + varint(PICKUP) + varint(0) + mc.hashed_stack(None)
+
+    # Taken from slot 9, laid into 10, taken from 10, laid into 11...: thirty steps on, in one write. (A write may still come
+    # in two loops, and each of them answers for itself.)
+    along = [9 + (k + 1) // 2 for k in range(60)]
+    mark = len(c.menu_log)
+    c.send_together(*[click_on(slot, (c.state_id + 1000) & 32767) for slot in along])
+    settle(c, ticks=2)
+    told = [m[0] for m in c.menu_log[mark:]]
+    assert set(told) == {"container_set_content"} and 2 <= len(told) <= 4, told
+    assert {i: s for i, s in enumerate(c.slots) if s} == {39: plain("kStone", 64)} and c.cursor is None, c.slots
+
+    # The first of them on the state it is in: answered with what it changed, and with that the others are too late.
+    mark = len(c.menu_log)
+    c.send_together(*[click_on(slot, c.state_id) for slot in reversed(along)])
+    settle(c, ticks=2)
+    told = [m[0] for m in c.menu_log[mark:]]
+    assert told[:2] == ["container_set_slot", "set_cursor_item"] and set(told[2:]) == {"container_set_content"} and len(told) <= 6, told
+    assert {i: s for i, s in enumerate(c.slots) if s} == {9: plain("kStone", 64)} and c.cursor is None, c.slots
+
+    # One by one, a loop apart: as ever.
+    for slot, answer in ((9, [("container_set_slot", 9, None), ("set_cursor_item", plain("kStone", 64))]),
+                         (12, [("container_set_slot", 12, plain("kStone", 64))])):
+        mark = len(c.menu_log)
+        menu_click(c, slot, 0, PICKUP)
+        settle(c, ticks=2)
+        assert c.menu_log[mark:] == answer, c.menu_log[mark:]
+    assert server_menu(c)[12] == plain("kStone", 64)
+
 
 # ----------------------------------------------------------------------------- chests, furnaces, crafting, TNT
 
@@ -3419,6 +3591,83 @@ def picking_up_with_a_chest_open(srv: Server):
             break
     assert a.window and plain("kStone", 1) in a.window["slots"][27:], a.window["slots"][27:]
     assert not of_type(a, "kItem")
+
+
+@test()
+def using_the_hand_with_a_chest_open(srv: Server):
+    """What a client asks for while a screen is open - its own never does, the screen has the keys - is done as it always is, and
+    the screen is told what it changed of the inventory. (Each of these stopped the server: the menu was told without
+    the chest behind it.)"""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    give(c, 36, I["kChest"])
+    click(c, (8, -61, 10), 1, seq=1)
+    collect(c)
+    give(c, 36, I["kDiamondHelmet"])
+    give(c, 37, I["kMap"])
+    settle(c)
+    click(c, (8, -60, 10), 1, seq=2)
+    collect(c)
+    assert c.window and c.window["type"] == "kGeneric9x3"
+    hotbar = 27 + 27        # where the hotbar begins on this screen
+    assert c.window["slots"][hotbar] == plain("kDiamondHelmet")
+
+    use(c, 3, 0.0, 0.0)     # the helmet goes on (creative: and stays in the hand)
+    collect(c)
+    c.send("pick_item_from_block", mc.pack_block_pos(8, -61, 8) + b"\x00")     # grass, which creative makes: in the next free slot
+    settle(c)
+    assert plain("kGrassBlock") in c.window["slots"][hotbar:], c.window["slots"][hotbar:]
+    c.send("set_carried_item", struct.pack(">h", 1))
+    use(c, 4, 0.0, 0.0)     # an empty map becomes a map
+    collect(c)
+    assert I["kFilledMap"] in [s[0] for s in c.window["slots"][hotbar:] if s], c.window["slots"][hotbar:]
+    # The screen is as good as before: the helmet, taken out of the hotbar and laid into the chest.
+    menu_click(c, hotbar, 0, PICKUP)
+    menu_click(c, 0, 0, PICKUP)
+    settle(c)
+    assert c.window["slots"][0] == plain("kDiamondHelmet") and c.window["slots"][hotbar] is None
+    close_window(c)
+    settle(c)
+    assert server_menu(c)[5] == plain("kDiamondHelmet")
+
+
+@test(tick_rate=50)
+def the_menu_beneath_an_open_one_is_told(srv: Server):
+    """What a creative player writes is its own menu, whichever is open, and a stack that is refused is shown as the slot is here:
+    at once - or later, where the client has been told more of its menus than it is at once, and with the chest open still.
+    (The off hand is in no chest's menu: nothing but its own says what is in it.)"""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    give(c, 36, I["kChest"])
+    click(c, (8, -61, 10), 1, seq=1)
+    collect(c)
+    heavy = mc.item_stack(I["kBarrel"], 1, {"kCustomData": mc.nbt({"a": mc.ByteArray(900_000)})})
+    for slot in (36, 37, 38):
+        c.send("set_creative_mode_slot", struct.pack(">h", slot) + heavy)
+    settle(c)
+    click(c, (8, -60, 10), 1, seq=2)
+    collect(c)
+    assert c.window and c.window["type"] == "kGeneric9x3"
+    refused = mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"selector": "@a"})})
+
+    def shown_within(ticks: int) -> bool:
+        """The client has the stack in its off hand, as it wrote it. Does it learn that there is none?"""
+        c.slots[45] = plain("kStone")
+        c.send("set_creative_mode_slot", struct.pack(">h", 45) + refused)
+        for _ in range(ticks):
+            settle(c, ticks=1)
+            if c.slots[45] is None:
+                return True
+        return False
+
+    assert shown_within(4)
+    for _ in range(8):      # (almost three megabytes each: after six of them it waits, for some twenty ticks each)
+        menu_click(c, -1, 0, PICKUP, state=(c.state_id + 1000) & 32767)
+        settle(c, ticks=1)
+    assert shown_within(200)
+    assert c.window and [c.slots[k][:2] for k in (36, 37, 38)] == [(I["kBarrel"], 1)] * 3
 
 
 @test()
@@ -7977,6 +8226,14 @@ def a_spawner_spawns(srv: Server):
         collect(a, ticks=5)
         (one,) = of_type(a, kind).values()
         assert tuple(one.spawned[0]) == (x, -60.0, z), one.spawned
+    # A shulker is asked about in the middle of the block it will sit in, wherever in that its tag puts it (Shulker.setPos): a hen
+    # in the next block is not in its way, though it would be where the tag says; one in its own block is, though it is not there.
+    for x, hen, beside, made in ((16.9, 17.25, 14, [(16.5, -60.0, 1.5)]), (20.9, 20.15, 18, [])):
+        run_command(a, f"summon chicken {hen} -60 1.5 {{NoAI:1b}}")
+        known = set(of_type(a, "kShulker"))
+        put((beside, -61, 1), tag(f'{{id:"minecraft:shulker",NoAI:1b,Pos:[{x}d,-60.0d,1.5d]}},custom_spawn_rules:{{}}'))
+        collect(a, ticks=5)
+        assert [tuple(e.spawned[0]) for eid, e in of_type(a, "kShulker").items() if eid not in known] == made, (x, of_type(a, "kShulker"))
     # An egg on a spawner: its mob is the egg's.
     put((9, -61, 12), "spawner{RequiredPlayerRange:1s}")
     run_command(a, "gamerule minecraft:spawner_blocks_work false")
@@ -7988,6 +8245,13 @@ def a_spawner_spawns(srv: Server):
     run_command(a, "gamerule minecraft:spawner_blocks_work true")
     hit((9, -61, 12))
     assert block_data(srv, (9, -61, 12), "SpawnData.entity.id") == '"minecraft:cow"'
+    # What the tag in an egg says beside its type goes into the spawner too, an operator's: but no other type
+    # (TypedEntityData.stripId takes "id" out of a client's tag, where a client may have put it).
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(
+        I["kPigSpawnEgg"], 1, {"kEntityData": varint(mc.ENTITY_TYPE["kPig"]) + mc.nbt({"id": "minecraft:creeper", "NoAI": mc.Byte(1)})}))
+    hit((9, -61, 12))
+    assert block_data(srv, (9, -61, 12), "SpawnData.entity.id") == '"minecraft:pig"'
+    assert block_data(srv, (9, -61, 12), "SpawnData.entity.NoAI") == "1b"
 
 
 @test()
@@ -9600,6 +9864,72 @@ def setworldspawn_command(srv: Server):
     for cl in (a, b, c):
         cl.expect("player_info_update")
     assert jd["teleport"]["pos"] == (2000.5, -60.0, -2999.5) and jd["teleport"]["rot"] == (0.0, 0.0), jd["teleport"]
+
+
+@test(chunk_unload_seconds=1)
+def a_newcomer_appears_where_there_is_room(srv: Server):
+    """Where somebody appears who has no place of their own (PlayerSpawnFinder.findSpawn): on the ground of the column the world
+    begins in, as that is when they come - and if there is no room for a player there, in a liquid or in a boat that lies on it
+    (noCollisionNoLiquid), on what is under the first place with room from the spawn up. Always there, under any roof, where
+    players are adventurers by default. The column is asked for the last time as its chunk leaves the world."""
+    a = srv.client()
+    ja = join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    came = []
+
+    def appears() -> tuple:
+        """Somebody comes for the first time, and goes: where they stood."""
+        name = f"Guest{len(came)}"
+        c = srv.client()
+        came.append(join(c, name)["teleport"]["pos"])
+        c.close()
+        srv.wait_log(f"{name} left the game")
+        run_command(a, "list")          # (she is told of both)
+        return came[-1]
+
+    where = "20 -60 4"
+    run_command(a, f"setworldspawn {where}")
+    assert appears() == (20.5, -60.0, 4.5)
+    # A boat, half a block high; half a block; water, which is as good as a block.
+    run_command(a, "summon oak_boat 20.5 -60 4.5")
+    assert appears() == (20.5, -59.0, 4.5)
+    run_command(a, "kill @e[type=oak_boat]")
+    assert appears() == (20.5, -60.0, 4.5)
+    for block in ("stone_slab", "water"):
+        run_command(a, f"setblock {where} {block}")
+        assert appears() == (20.5, -59.0, 4.5), block
+        if block == "water":        # (...and from however high up the world begins it is down to that)
+            run_command(a, "setworldspawn 20 19999999 4")
+            assert appears() == (20.5, -59.0, 4.5)
+            run_command(a, f"setworldspawn {where}")
+        run_command(a, "fill 10 -60 -6 30 -60 14 air")
+    # A house: on its roof - and under that who is an adventurer.
+    run_command(a, "fill 19 -56 3 21 -56 5 stone")
+    assert appears() == (20.5, -55.0, 4.5)
+    run_command(a, "defaultgamemode adventure")
+    assert appears() == (20.5, -60.0, 4.5)
+    run_command(a, "defaultgamemode creative")
+    # Who comes back from death stands there, too - on what was built since anybody last did.
+    run_command(a, "setblock 20 -55 4 stone")
+    a.send("chat_command", mc.mc_str("kill @s"))
+    pass_ticks((a,), lambda _: a.death_message is not None)
+    a.mark_chat_read()
+    assert come_back(a)["teleport"]["pos"] == (20.5, -54.0, 4.5)
+    a.send("player_loaded")
+    settle(a)
+    # One more, and away with everybody, until the chunk has left the world - the cow in it is not found any more.
+    run_command(a, "setblock 20 -54 4 stone")
+    run_command(a, "summon cow 24.5 -60 8.5 {NoAI:1b}")
+    ja["teleport"]["pos"] = (20.5, -54.0, 4.5)
+    walk_to_chunk(a, ja, 16 * 40 + 8.5, 4.5, 2)
+    for _ in range(1000):
+        if reaches(a, "data get entity @e[type=cow,limit=1] UUID") == [failure(tr("argument.entity.notfound.entity"))]:
+            break
+    else:
+        raise AssertionError("the chunk is there still")
+    assert appears() == (20.5, -53.0, 4.5)
 
 
 def command_told(c: Client, line: str, names: tuple = (), ticks: int = 3) -> tuple[list, list]:
@@ -15784,6 +16114,13 @@ def an_items_delay_and_age_are_any_short(srv: Server):
     assert not of_type(a, "kCreeper") and weak.id not in a.entities, a.entities
     assert told("tough", "Health") == "164s" and told("hard", "Health") == "5s", (told("tough", "Health"), told("hard", "Health"))
 
+    # ---- a fire: of two that have no health, the one that burns is gone with its first tick in it, and the one that does not is not
+    # asked for it ("if (!getItem().canBeHurtBy(source)) return false" comes first).
+    run_command(a, f"setblock {int(x) + 4} {int(y)} {int(z) + 4} fire")
+    burns, proof = lay("burns", 4.0, "Health:0", "bone", 0.0, 4.0), lay("proof", 4.0, "Health:0", "netherite_ingot", 0.0, 4.0)
+    step_game(a, 2)
+    assert burns.id not in a.entities and proof.id in a.entities and told("proof", "Health") == "0s", a.entities
+
 
 @test()
 def an_items_shorts_are_kept():
@@ -15857,6 +16194,11 @@ def a_blocks_counters_are_any_int(srv: Server):
         # ...cooldownTick, of one that is out: the furnace's clamp.
         ((6, y, 15), "campfire[lit=false]{%s,CookingTimes:[I;10,0,0,0],CookingTotalTimes:[I;-5,0,0,0]}" % beef(0),
          {"CookingTimes": "[I; -5, 0, 0, 0]"}),
+        # CrafterBlockEntity.serverTick: "int craftingTicksRemaining = entity.craftingTicksRemaining - 1; if (craftingTicksRemaining < 0)
+        # return" - of the least int, of one that is below nought and stays, of one that is more than a byte;
+        ((16, y, 12), "crafter{crafting_ticks_remaining:-2147483648}", {"crafting_ticks_remaining": "2147483647"}),
+        ((18, y, 12), "crafter{crafting_ticks_remaining:-5}", {"crafting_ticks_remaining": "-5"}),
+        ((16, y, 15), "crafter{crafting_ticks_remaining:300}", {"crafting_ticks_remaining": "299"}),
         # BaseSpawner.delay: "minSpawnDelay + random.nextInt(maxSpawnDelay - minSpawnDelay)", of two whose difference is -1 (which
         # stops a vanilla server: here it is the least - and all three are shorts to a tag) and of two whose is the most there is;
         ((8, y, 15), "spawner{Delay:-1s,MinSpawnDelay:-2147483648,MaxSpawnDelay:2147483647}",
@@ -15918,8 +16260,8 @@ def a_blocks_counters_are_any_int(srv: Server):
 @test()
 def an_entitys_counters_are_any_int(srv: Server):
     """The same of an entity's: its breath, its frost, a husk's way to a zombie, an armadillo's scutes, a falling block's time,
-    how long ago it was hurt, its age, an effect that waits under another, an experience orb that is many. And what names
-    somebody, or a place, is so many ints - of an array or of a list, and of more the first."""
+    how long ago it was hurt, its love, a hen's next egg, its age, an effect that waits under another, an experience orb that is
+    many. And what names somebody, or a place, is so many ints - of an array or of a list, and of more the first."""
     a = monster_start(srv)
     x, y, z = SPAWN
 
@@ -15947,11 +16289,24 @@ def an_entitys_counters_are_any_int(srv: Server):
          {"InWaterTime": "-2147483648", "DrownedConversionTime": "-1"}),
         # LivingEntity.aiStep: "Math.max(0, ticksFrozen - 2)";
         ("frozen", f"cow {x - 6} {y} {z + 3} {{{NO_SPEED},Tags:[frozen],TicksFrozen:-2147483648}}", {"TicksFrozen": "2147483646"}),
+        ("chilled", f"cow {x - 9} {y} {z + 6} {{{NO_SPEED},Tags:[chilled],TicksFrozen:300}}", {"TicksFrozen": "298"}),
+        # Animal: "if (inLove > 0) inLove--" - and before it "if (getAge() != 0) inLove = 0";
+        ("cold", f"cow {x - 9} {y} {z} {{NoAI:1b,Tags:[cold],InLove:-5}}", {"InLove": "-5"}),
+        ("bred", f"cow {x - 9} {y} {z + 3} {{NoAI:1b,Tags:[bred],InLove:600,Age:6000}}", {"InLove": "0", "Age": "5999"}),
+        # ...which customServerAiStep asks as well, before the age has moved on: of one with an AI, and of one without;
+        ("grown", f"mooshroom {x - 12} {y} {z} {{{NO_SPEED},Tags:[grown],InLove:600,Age:1}}", {"InLove": "0", "Age": "0"}),
+        ("still", f"sheep {x - 12} {y} {z + 3} {{NoAI:1b,Tags:[still],InLove:600,Age:1}}", {"InLove": "599", "Age": "0"}),
+        # Chicken.aiStep: "--eggTime <= 0" lays one;
+        ("hen", f"chicken {x - 9} {y} {z - 3} {{NoAI:1b,Tags:[hen],EggLayTime:-2147483648}}", {"EggLayTime": "2147483647"}),
         # Armadillo.customServerAiStep: "--scuteTime <= 0";
         ("scutes", f"armadillo {x - 6} {y} {z + 6} {{{NO_SPEED},Tags:[scutes],scute_time:-2147483648}}", {"scute_time": "2147483647"}),
-        # FallingBlockEntity.tick: "++time", and it is gone past six hundred;
-        ("sand", f'falling_block {x} {y + 30} {z} {{BlockState:{{Name:"minecraft:sand"}},NoGravity:1b,Tags:[sand],Time:2147483647}}',
-         {"Time": "-2147483648"}),
+        # FallingBlockEntity.tick: "++time", and it is gone past six hundred. Where its `BlockState` is none - StateHolder.codec asks for
+        # a block's `id`, not its `Name` - it is sand, and all else it says is read just the same;
+        ("sand", f'falling_block {x} {y + 30} {z} {{BlockState:{{Name:"minecraft:sand"}},NoGravity:1b,Tags:[sand],Time:2147483647,'
+                 'DropItem:0b,CancelDrop:1b}',
+         {"Time": "-2147483648", "BlockState": '"minecraft:sand"', "DropItem": "0b", "CancelDrop": "1b"}),
+        ("gravel", f'falling_block {x} {y + 30} {z + 3} {{BlockState:{{id:"minecraft:gravel"}},NoGravity:1b,Tags:[gravel],Time:2147483647}}',
+         {"Time": "-2147483648", "BlockState": '"minecraft:gravel"', "DropItem": "1b", "CancelDrop": "0b"}),
         # LivingEntity: "lastHurtByMobTimestamp = tickCount - ticks", and "tickCount - lastHurtByMobTimestamp" is what is told (and
         # forgotten when it is above a hundred): 1 - (0 - 2147483647), and 1 - (0 - -2147483648);
         ("long", f"pig {x - 6} {y} {z - 3} {{NoAI:1b,Tags:[long],last_hurt_by_mob:{by},ticks_since_last_hurt_by_mob:2147483647}}",
@@ -15969,7 +16324,20 @@ def an_entitys_counters_are_any_int(srv: Server):
     step_game(a, 1)
     for tag, line, want in rows:
         assert dict(zip(want, told(tag, *want))) == want, (line, told(tag, *want))
-    assert not of_type(a, "kZombie") and not items_of(a, "kArmadilloScute")
+    assert not of_type(a, "kZombie") and not items_of(a, "kArmadilloScute") and not items_of(a, "kEgg")
+    # ("resetLove()" of whoever is hurt: Animal.actuallyHurt.)
+    run_command(a, "damage @e[tag=cold,limit=1] 1")
+    assert told("cold", "InLove") == ["0"]
+
+    # ---- A hundred and forty is what powder snow holds frost to (InsideBlockEffectType.FREEZE), and nothing else: it thaws from
+    # wherever it is by two a tick - and hurts each fortieth of them on which it is a hundred and forty still: of three hundred on
+    # the fortieth (220) and on the eightieth (140), and no more on the next (60).
+    step_game(a, 1)
+    assert told("frozen", "TicksFrozen") == ["2147483644"], told("frozen", "TicksFrozen")
+    for ticks, left in ((37, "10.0f"), (1, "9.0f"), (39, "9.0f"), (1, "8.0f"), (40, "8.0f")):
+        step_game(a, ticks)
+        assert told("chilled", "Health") == [left], (ticks, told("chilled", "Health", "TicksFrozen"))
+    assert told("chilled", "TicksFrozen") == ["60"]
 
     # ---- A calf of the least age there is: fed, it is "(int) ((float) (-age / 20) * 0.1f)" seconds older, and as old as that comes
     # to is above nought - it grows up. By how much it was brought on, 0 - -2147483648, is its forced age, which it then is.
@@ -16495,17 +16863,19 @@ def the_world_is_kept():
         settle(a)
         made = build_something(a)
         made |= build_more(a)
-        # What redstone keeps beside its blocks: the slots of a crafter that are shut, what a comparator gives.
-        srv.console('setblock 40 -60 40 crafter{disabled_slots:[I;1,7],Items:[{Slot:0b,id:"minecraft:stone",count:3}]}')
+        # What redstone keeps beside its blocks: the slots of a crafter that are shut and its count - any int, and one below
+        # nought does not go down -, what a comparator gives.
+        srv.console('setblock 40 -60 40 crafter{disabled_slots:[I;1,7],crafting_ticks_remaining:-1000,'
+                    'Items:[{Slot:0b,id:"minecraft:stone",count:3}]}')
         srv.console('setblock 44 -60 40 barrel{Items:[{Slot:0b,id:"minecraft:stone",count:64}]}')
         srv.console("setblock 44 -60 41 comparator[facing=north]")
         srv.console("setblock 44 -60 42 redstone_wire")
         # A shelf: what it holds is in its chunk's packet.
         srv.console('setblock 46 -60 40 oak_shelf{Items:[{Slot:2b,id:"minecraft:stone",count:3}]}')
-        # What is a few stacks and a few numbers: a chiseled bookshelf and the slot touched last, a campfire that is
+        # What is a few stacks and a few numbers: a chiseled bookshelf and the slot touched last (any int), a campfire that is
         # out and how far what lies on it had cooked, a jukebox in the middle of its song.
         srv.console('setblock 48 -60 40 chiseled_bookshelf[slot_4_occupied=true]{Items:[{Slot:4b,id:"minecraft:book",count:1}],'
-                    'last_interacted_slot:4}')
+                    'last_interacted_slot:400}')
         srv.console('setblock 50 -60 40 campfire[lit=false]{Items:[{Slot:2b,id:"minecraft:beef",count:1}],'
                     'CookingTimes:[I;0,0,0,0],CookingTotalTimes:[I;0,0,600,0]}')
         srv.console('setblock 52 -60 40 jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_13",count:1},'
@@ -16616,9 +16986,10 @@ def the_world_is_kept():
             (made["barrel"], mc.BLOCK_ENTITY["kBarrel"], None)])
         srv.console("data get block 40 -60 40 disabled_slots")
         srv.wait_log("40, -60, 40 has the following block data: [I; 1, 7]")
+        assert block_data(srv, (40, -60, 40), "crafting_ticks_remaining") == "-1000"
         srv.console("data get block 44 -60 41 OutputSignal")
         srv.wait_log("44, -60, 41 has the following block data: 1")
-        assert block_data(srv, (48, -60, 40), "last_interacted_slot") == "4"
+        assert block_data(srv, (48, -60, 40), "last_interacted_slot") == "400"
         books = block_data(srv, (48, -60, 40), "Items")
         assert "Slot: 4b" in books and 'id: "minecraft:book"' in books and books.count("Slot") == 1, books
         assert block_data(srv, (50, -60, 40), "CookingTotalTimes") == "[I; 0, 0, 600, 0]"
@@ -17008,6 +17379,26 @@ def the_nether_and_the_end_of_a_vanilla_world_are_imported():
         a.close()
         assert srv.stop() == 0, srv.read_log()
         srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_vanilla_worlds_spawn_is_taken_whole_or_not_at_all():
+    """PrimaryLevelData.parse: "input.get("spawn").read(RespawnData.CODEC).result()" - the dimension, the place and the two angles, each
+    as its codec has it, or none of them. Of four ints for the place its codec got three, and complained: so the world finds its
+    spawn anew, as a flat one that was made here does, and nobody faces the way that was written beside them."""
+    world = tempfile.mkdtemp(prefix="world-anvil4-")
+    srv = None
+    try:
+        anvil_world(world, facing=(135.0, 5.0), spawn=("minecraft:overworld", (4, -60, 4, 4)))
+        srv = Server(EXE, world=world, start_timeout=30)
+        ja = join(srv.client(), "Alice")
+        assert ja["spawn"] == ("minecraft:overworld", (8, -60, 8), 0.0, 0.0), ja["spawn"]
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
     finally:
         if srv:
             srv.stop()
@@ -19262,7 +19653,8 @@ def three_dimensions():
         c = srv.client()
         jc = join(c, "Carol")
         assert jc["login"]["dimension"] == "minecraft:the_nether" and jc["spawn"] == there, (jc["login"], jc["spawn"])
-        assert jc["teleport"]["pos"] == (5.5, 70.0, 5.5), jc["teleport"]      # (nothing stands there: where the spawn says)
+        # (Nothing stands there: from where the spawn says down to the bottom of the world - PlayerSpawnFinder.fixupSpawnHeight.)
+        assert jc["teleport"]["pos"] == (5.5, 1.0, 5.5), jc["teleport"]
         assert [t["name"] for t in jc["tab"]] == ["Bob", "Alice", "Carol"], jc["tab"]
         c.close()
         pass_ticks((a, b), lambda got: announced("left", "Carol") in a.chat and announced("left", "Carol") in b.chat)
@@ -19471,6 +19863,52 @@ def experience_orbs(srv: Server):
     assert not orbs() and a.xp[1] == 31 and server_menu(a)[36][2].get("kDamage", 0) == 0, (a.xp, server_menu(a)[36])
 
 
+@test()
+def a_furnace_pays_whatever_it_owes(srv: Server):
+    """RecipesUsed is what a tag says it is: an int for each recipe there is. What that comes to lies there as orbs to
+    the last point, whether it is what a furnace may have earned or a million and a half of the largest - which are
+    made in lots: at one place there are some forty of a size, and each counts how many it stands for. Of one recipe that
+    is worth more than an int holds a vanilla server pays nothing, and so does this one."""
+    a = wet_start(srv)      # (nothing moves, and nobody picks up)
+
+    def paid(owes: dict) -> tuple:
+        """How many orbs lie where a furnace that owes this was broken, and what they are worth together."""
+        used = ",".join(f'"minecraft:{recipe}":{times}' for recipe, times in owes.items())
+        said_one(a, f"setblock 10 -60 10 furnace{{RecipesUsed:{{{used}}}}}")
+        said_one(a, "setblock 10 -60 10 air destroy")
+        settle(a, ticks=2)
+        orbs = list(of_type(a, "kExperienceOrb").values())
+        if not orbs:
+            return 0, 0
+        counts = [int(shown(said["with"][-1])) for said in _ask_all(a, [f"data get entity {_dashed(e)} Count" for e in orbs])]
+        worth = sum(e.data[mc.ORB_DATA["kValue"]][1] * n for e, n in zip(orbs, counts))
+        said_one(a, "kill @e[type=experience_orb]")
+        settle(a, ticks=2)
+        assert not of_type(a, "kExperienceOrb")
+        return len(orbs), worth
+
+    # Twenty pieces of glass: two points. Eighteen days of the best ore in a blast furnace: 256 of the largest orb, for which
+    # award_experience takes 191 steps; and one piece more, which is 86 lots and two points. (No more orbs than steps: how many they
+    # are is chance. One joins another whose number is a drawn one modulo forty, and numbers are given out as they are free.)
+    n, worth = paid({"glass": 20})
+    assert n in (1, 2) and worth == 2, (n, worth)
+    n, worth = paid({"netherite_scrap_from_blasting": 317_056})
+    assert n <= 191 and worth == 634_112, (n, worth)
+    n, worth = paid({"netherite_scrap_from_blasting": 317_057})
+    assert n <= 88 and worth == 634_114, (n, worth)
+    # As many as an int holds, of four recipes: a float's product each (0.7f is 11744051 * 2^-24, 0.1f 13421773 * 2^-27), of which
+    # a point for each is 2^31 and floored to the largest int. A hundred and twenty-eight lots, and eleven orbs of what is left.
+    most = 2**31 - 1
+    n, worth = paid({"diamond_from_smelting_diamond_ore": most, "iron_ingot_from_smelting_iron_ore": most, "stone": most, "glass": most})
+    assert n <= 139 and worth == most + 1503238528 + 214748368 + 214748368, (n, worth)
+    # Two points for each are 2^32: floored to the largest int as well, what is behind the point is 2^31 then, one is added for it
+    # by any chance, and the sum is the least int there is.
+    assert paid({"netherite_scrap": most}) == (0, 0)
+    n, worth = paid({"netherite_scrap": most, "stone": most})
+    assert n <= 139 and worth == 214748368, (n, worth)
+    assert paid({"glass": -5}) == (0, 0)
+
+
 @test(gamemode="survival")
 def experience_from_mobs_and_furnaces(srv: Server):
     """Where experience comes from besides ore (what_a_mined_block_gives): a mob a player killed leaves what its kind
@@ -19650,6 +20088,83 @@ def block_start(srv: Server) -> tuple:
             give(a, 36 + slot, I[item], count)
         a.send("set_carried_item", struct.pack(">h", slot))
     return a, put, hit, hold
+
+
+@test()
+def who_builds_past_the_world_is_told_how_far_one_may(srv: Server):
+    """Where a click would put a block over the top of the world or under its bottom none is put, and whoever clicked reads over
+    their hotbar, in red, how high one may build, or how low (ServerPlayer.sendBuildLimitMessage) - of the top twice, which
+    both of the two branches of handleUseItemOn that ask about the click say. Not whose click did something, nor who holds
+    nothing to build with. Of a click on a block that is past the world, or that comes before the answer to a teleport, it is
+    said once."""
+    a, put, hit, hold = block_start(srv)
+    B, high, low = mc.BLOCK, 319, -64
+    HIGH, LOW = {**tr("build.tooHigh", high), "color": "red"}, {**tr("build.tooLow", low), "color": "red"}
+
+    def click_on(pos: tuple, face: int = 1, cursor: tuple = (0.5, 1.0, 0.5)) -> tuple:
+        """What the click says over her hotbar, and the blocks it tells of."""
+        mark = len(a.chat)
+        got = hit(pos, face, cursor=cursor)
+        said = [component for kind, component, overlay in a.chat[mark:] if overlay]
+        a.mark_chat_read()
+        return said, got
+
+    top, table, stack = (10, high, 8), (8, high, 10), (6, high, 8)
+    run_command(a, f"tp @s 8.5 {high + 1} 8.5")
+    put(top, "stone")
+    put(table, "crafting_table")
+    put((stack[0], high - 1, stack[2]), "stone")
+    put(stack, "scaffolding")
+    for item, count, builds in (("kStick", 1, False), ("kBucket", 1, False), ("kWaterBucket", 1, True), ("kPowderSnowBucket", 1, True),
+                                ("kStone", 64, True)):
+        hold(0, item, count)
+        said, got = click_on(top)
+        assert said == ([HIGH, HIGH] if builds else []), (item, said)
+        assert got == {top: B["kStone"], (10, high + 1, 8): B["kVoidAir"]}, (item, got)
+    # On its side there is room; and a table takes the click for itself.
+    said, got = click_on(top, 5, (1.0, 0.5, 0.5))
+    assert (said, got.get((11, high, 8))) == ([], B["kStone"]), (said, got)
+    assert click_on(table)[0] == [] and a.window, a.window
+    close_window(a)
+    assert click_on((10, high + 1, 8)) == ([HIGH], {})
+    # Scaffolding goes to the end of its row: up from the piece that is clicked on its side, or on its top by one who sneaks.
+    hold(0, "kScaffolding")
+    assert click_on(stack, 5, (1.0, 0.5, 0.5))[0] == [HIGH]
+    a.send("player_input", bytes([0x20]))
+    settle(a)
+    assert click_on(stack)[0] == [HIGH] * 3
+    a.send("player_input", bytes([0]))
+    settle(a)
+    # A spectator places nothing anywhere; the table's menu is shown to one.
+    change_mode(a, "gamemode spectator")
+    assert click_on(top)[0] == [HIGH, HIGH]
+    assert click_on(table)[0] == [] and a.window, a.window
+    close_window(a)
+    change_mode(a, "gamemode creative")
+    # The bottom.
+    run_command(a, "tp @s 8.5 -60 8.5")
+    under = (9, low, 8)
+    said, got = click_on(under, 0, (0.5, 0.0, 0.5))
+    assert said == [LOW] and got == {under: B["kBedrock"], (9, low - 1, 8): B["kVoidAir"]}, (said, got)
+    assert click_on((9, low - 1, 8)) == ([LOW], {})
+    hold(0, "kStick", 1)
+    assert click_on(under, 0, (0.5, 0.0, 0.5))[0] == []
+    # A teleport that is not answered yet.
+    a.send("chat_command", mc.mc_str("tp @s 8.5 -60 8.5"))
+    while True:
+        name, r = a.recv()
+        if name == "player_position":
+            break
+    at = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()), "rot": (r.f32(), r.f32()),
+          "relative": r.i32()}
+    r.done()
+    hold(0, "kStone")
+    said, got = click_on((10, -61, 8))
+    assert said == [HIGH] and got[(10, -60, 8)] == AIR, (said, got)
+    accept_teleport(a, at)
+    settle(a)
+    said, got = click_on((10, -61, 8))
+    assert said == [] and got[(10, -60, 8)] == B["kStone"], (said, got)
 
 
 @test()
@@ -20230,6 +20745,24 @@ def twelve_eyes_make_an_end_portal(srv: Server):
     assert on_it() == [-59.0, -59.0], on_it()
     run_command(a, "kill @e[type=tnt]")
     run_command(a, "kill @e[type=minecart]")
+    # ...as it was turned: the head of a pig that looks at Alice for her carrot does so still, though the pig faces west
+    # (Entity.teleportRelative -> snapTo: its yaw and its pitch, and nothing of its head). She is a block to its east and two
+    # to its south: 26.6 degrees from south, nineteen of 256.
+    put((4, -60, 30), "end_portal_frame[facing=south]")
+    go_to(a, 5, 32)
+    give(a, 45, I["kCarrot"])
+    run_command(a, f"summon pig 4.5 -59.1875 30.5 {{{NO_SPEED},Rotation:[90f,0f]}}")
+    (pig,) = of_type(a, "kPig").values()
+    until(a, lambda _: pig.head == -19, ticks=80)
+    run_command(a, "tick freeze")
+    assert _entity_tag(a, "@e[type=pig,limit=1]", "Rotation[0]") == "90.0f"
+    mark = len(a.entity_log)
+    hit((4, -60, 30))
+    collect(a, ticks=6)
+    assert pig.pos == (4.5, -59.0, 30.5) and pig.head == -19, (pig.pos, pig.head)
+    assert "rotate_head" not in [name for name, eid, _ in a.entity_log[mark:] if eid == pig.id], a.entity_log[mark:]
+    run_command(a, "tick unfreeze")
+    run_command(a, "kill @e[type=pig]")
     # The twelve, each side's middle frame the last: the nine inside it are the end portal.
     for n, last in enumerate([(9, -60, 3), (9, -60, 7), (7, -60, 5), (11, -60, 5)]):
         x0, z0 = 8 + 12 * n, 4
@@ -22195,6 +22728,44 @@ def crafter_crafts_what_its_grid_makes(srv: Server):
     step_game(a, 4)
     settle(a)
     assert a.window["slots"][0] is None and a.window["slots"][45] is None, (a.window["slots"][0], a.window["slots"][45])
+
+
+@test()
+def a_crafter_is_watched_while_it_is_fed(srv: Server):
+    """The screen of a crafter shows what its nine make, and that is made anew whenever one of them changes - by a hopper,
+    by somebody else -, of all they hold. Whoever looks on pays for what that copies as it is copied: a stack of a
+    megabyte that is copied a hundred and forty times counts for seventeen mebibytes, an eighth of each; at a change a
+    tick that is what a tick forgives, and the clicks that follow are done. (Counted at one go it is more than may be had.)"""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    give(a, 36, I["kCrafter"])
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(I["kBarrel"], 1, {"kCustomData": mc.nbt({"a": mc.ByteArray(1_040_000)})}))
+    give(b, 36, I["kStone"])
+    click(a, (8, -61, 10), 1, seq=1)
+    collect(a)
+    for cl in (a, b):
+        click(cl, (8, -60, 10), 1, seq=2)
+        collect(cl)
+        assert cl.window and cl.window["type"] == "kCrafter3x3", cl.window
+    hotbar = 9 + 27
+    menu_click(a, hotbar + 1, 0, QUICK_MOVE)        # the barrel into the first of the nine
+    settle(a, b)
+    assert b.window["slots"][0] and b.window["slots"][0][:2] == (I["kBarrel"], 1)
+    menu_click(b, hotbar, 0, PICKUP)
+    for _ in range(140):                            # a stone in, and out again
+        menu_click(b, 1, 0, PICKUP)
+        settle(b, ticks=1)
+    settle(a, b)
+    menu_click(a, hotbar, 0, PICKUP)
+    settle(a)
+    menu_click(a, 5, 0, PICKUP)
+    settle(a)
+    assert a.window["slots"][5] == plain("kCrafter") and a.window["slots"][hotbar] is None, (a.window["slots"][5], a.window["slots"][hotbar])
 
 
 @test()
@@ -26079,6 +26650,38 @@ def a_web_holds_up_a_lid_and_not_a_piston(srv: Server):
 
 
 @test()
+def a_stand_without_gravity_goes_through_everything(srv: Server):
+    """An armor stand whose tag says NoGravity has no physics (ArmorStand.readAdditionalSaveData: "noPhysics = !hasPhysics()"): a
+    velocity takes it nowhere, a shulker's lid opens through it, an arm pushes it into the wall behind it, and fire does not
+    light it. Any other falls, is lifted, is stopped by the wall, and burns."""
+    a = monster_start(srv)
+    y = -60
+    along = lambda tag, axis: float(_entity_tag(a, f"@e[tag={tag},limit=1]", f"Pos[{axis}]").rstrip("d"))     # noqa: E731
+    for tag, more, z in (("free", "NoGravity:1b,", 3), ("held", "", 12)):
+        # Before an arm that will end at 6, where a wall begins: half a block wide, its side goes a hundredth further than the arm.
+        setblock(a, (4, y, z), "piston[facing=east]")
+        setblock(a, (6, y, z), "stone")
+        setblock(a, (6, y + 1, z), "stone")
+        setblock(a, (15, y - 1, z), "netherrack")
+        setblock(a, (15, y, z), "fire")
+        for line in (f'shulker 11.5 {y} {z + 0.5} {{NoAI:1b,AttachFace:0b,Peek:100b}}',
+                     f'armor_stand 11.5 {y + 1} {z + 0.5} {{{more}Tags:["{tag}_lid"]}}',
+                     f'armor_stand 5.5 {y} {z + 0.5} {{{more}OnGround:1b,Tags:["{tag}_arm"]}}',
+                     f'armor_stand 15.5 {y} {z + 0.5} {{{more}OnGround:1b,Tags:["{tag}_fire"]}}',
+                     f'armor_stand 13.5 {y + 3} {z + 2.5} {{{more}Motion:[0.1d,0.0d,0.0d],Tags:["{tag}_thrown"]}}'):
+            assert run_command(a, "summon " + line, ticks=1)["said"][0]["translate"] == "commands.summon.success", line
+        setblock(a, (3, y, z), "redstone_block")
+    step_game(a, 25)
+    assert abs(along("free_arm", 0) - 6.26) < 1e-3 and abs(along("held_arm", 0) - 5.75) < 1e-3, \
+        (along("free_arm", 0), along("held_arm", 0))
+    assert along("free_lid", 1) == y + 1 and abs(along("held_lid", 1) - (y + 2)) < 1e-3, (along("free_lid", 1), along("held_lid", 1))
+    assert (along("free_thrown", 0), along("free_thrown", 1)) == (13.5, y + 3)
+    assert along("held_thrown", 0) > 13.6 and along("held_thrown", 1) == y, along("held_thrown", 0)
+    burns = lambda tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", "Fire").rstrip("s"))     # noqa: E731
+    assert burns("free_fire") <= 0 < burns("held_fire"), (burns("free_fire"), burns("held_fire"))
+
+
+@test()
 def a_command_finds_what_there_is_of_a_mob(srv: Server):
     """The volume of a selector holds whose box reaches into it (EntitySelector.getPredicate: getBoundingBox), and the eyes a
     command turns somebody to are where they are now (EntityAnchorArgument.Anchor: getEyeHeight): of a young one, of a camel
@@ -26249,6 +26852,16 @@ def a_shulker_and_a_boat_are_walls(srv: Server):
     assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kSwimming"]), a.own_data
     run_command(a, "kill @e[tag=over_her]")
     settle(a)
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]), a.own_data
+    # One that sits in the lowest layer of its section of the chunk, -48, is not there for who is wholly in the section below,
+    # though it opens down to a block over her feet (EntitySectionStorage: as far up as the top of the box that asks, "+ 0.0").
+    setblock(a, (8, -51, 8), "stone")
+    setblock(a, (8, -47, 8), "stone")
+    assert len(run_command(a, "tp @s 8.5 -50 8.5")["teleports"]) == 1
+    run_command(a, 'summon shulker 8.5 -48 8.5 {NoAI:1b,AttachFace:1b,Peek:100b,Tags:["over_her"]}')
+    step_game(a, 25)
+    settle(a)
+    assert _entity_tag(a, "@e[tag=over_her,limit=1]", "Peek") == "100b"
     assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]), a.own_data
 
 
@@ -29992,7 +30605,9 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     made = [(kind, None, None) for kind in kinds]
     made += [(kind, key, value) for kind in kinds for key, value in OWN_KEYS.get(kind, {}).items()]
     # (An egg that was due when nobody looked is due still, and as late as it was said to be.)
-    made += [("chicken", "EggLayTime", "0"), ("chicken", "EggLayTime", "-7")]
+    made += [("chicken", "EggLayTime", "0"), ("chicken", "EggLayTime", "-7"), ("chicken", "EggLayTime", "-2147483648")]
+    # (...and a love below nought is no love, and is that much below still: also of the one that has no mind.)
+    made += [("cow", "InLove", "-5"), ("camel_husk", "InLove", "-5")]
     # In the chunk beside Alice's, a place each: which is which is told by where it is.
     places = [(16.5 + i % 16, SPAWN[1], 0.5 + i // 16) for i in range(len(made))]
     said = _ask_all(a, [f"summon {kind} {x} {y} {z}" + (f" {{{key}:{value}}}" if key else "")

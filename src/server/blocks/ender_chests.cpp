@@ -35,7 +35,7 @@ Game::Used Game::use_ender_chest(u32 pi, BlockPos pos, u32 hand) {
     p.open_pos = pos;
     p.open_data[0] = chest;
     p.open_ender = true;
-    p.menu.send_all(out(pi), p.threshold, containers(p));
+    send_menu(pi);
     return Used::kSuccess;
 }
 

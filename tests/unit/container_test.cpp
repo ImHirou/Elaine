@@ -720,6 +720,142 @@ TEST(ContainerMenu, TheInventorysOwnGrid) {
     EXPECT_EQ(is(m.carried), is(it::kStone, 1));
 }
 
+// ---------------------------------------------------------------------------- what is copied is counted
+
+namespace {
+
+// `s` with a tag of its own of `bytes` bytes and nine more (CUSTOM_DATA as a client sends it: {a:"xxx..."}).
+ItemStack laden(ItemStack s, u16 bytes) {
+    std::vector<u8> tag = {10, 8, 0, 1, 'a', static_cast<u8>(bytes >> 8), static_cast<u8>(bytes)};
+    tag.insert(tag.end(), bytes, 'x');
+    tag.push_back(0);
+    item::PatchBuilder b(s.patch());
+    b.set(item::component::kCustomData, tag);
+    item::PatchId id = 0;
+    EXPECT_EQ(b.build(id), item::Verdict::kOk);
+    return ItemStack(s.item(), s.count(), id);
+}
+
+}  // namespace
+
+// Whatever is made of a stack has its components copied into it, at each change of what lies there. What that came to is what a
+// player pays for (Menu::worked, Game::pay_copy), and whether a click may do it is asked before (Menu::at_work).
+TEST(ContainerMenu, WhatIsMadeOfHeavyStacksIsCounted) {
+    const ItemStack box = laden(ItemStack(it::kShulkerBox, 1), 5000);
+    const u32 bytes = item::patch_bytes(box);
+    ASSERT_GT(bytes, 5000u);
+    Menu m;
+    Effects fx;
+    const Menu::Ctx cx{false, fx};
+    m.inv.items[0] = box;
+    m.inv.items[1] = ItemStack(it::kRedDye, 2);
+    EXPECT_EQ(m.at_work(36), 0u);  // to lie in the inventory, and to be moved there, is no work
+    EXPECT_TRUE(m.click(36, 0, C::kPickup, cx));
+    EXPECT_EQ(m.at_work(37), 0u);
+    EXPECT_EQ(m.at_work(1), bytes);     // to be laid into the grid is
+    EXPECT_EQ(m.at_work(-999), bytes);  // ...and a drag over it ends with a click outside of the window
+    EXPECT_EQ(m.worked(), 0u);
+    EXPECT_TRUE(m.click(1, 0, C::kPickup, cx));
+    EXPECT_EQ(m.worked(), bytes);
+    EXPECT_EQ(m.worked(), 0u);
+    EXPECT_EQ(m.at_work(37), bytes);  // it lies there: a double click elsewhere may take it out
+    EXPECT_TRUE(m.click(37, 0, C::kPickup, cx));
+    EXPECT_EQ(m.worked(), 0u);
+    EXPECT_TRUE(m.click(2, 0, C::kPickup, cx));
+    EXPECT_EQ(m.worked(), bytes);
+    EXPECT_EQ(is(m.at(0)), is(it::kRedShulkerBox, 1));
+    EXPECT_EQ(item::patch_bytes(m.at(0)), bytes);
+    // Taken: the recipe is looked up once more, and then the box is gone.
+    EXPECT_TRUE(m.click(0, 0, C::kQuickMove, cx));
+    EXPECT_EQ(m.worked(), bytes);
+    EXPECT_EQ(m.at_work(37), 0u);
+
+    // A shift-click makes as many as there are, and each of them of all four stacks as each of the four grows less. Three each:
+    // the first two times five looks at four stacks, the last time at four, three, two, one and none.
+    for (ItemStack& cell : m.craft) cell = laden(ItemStack(it::kStone, 3), 1000);
+    const u32 stone = item::patch_bytes(m.craft[0]);
+    EXPECT_TRUE(m.click(1, 1, C::kPickup, cx));  // half of one is taken and put back: the grid sees what lies in it
+    EXPECT_TRUE(m.click(1, 0, C::kPickup, cx));
+    EXPECT_EQ(m.worked(), 8u * stone);
+    EXPECT_EQ(is(m.at(0)), is(it::kStoneBricks, 4));
+    EXPECT_TRUE(m.click(0, 0, C::kQuickMove, cx));
+    EXPECT_EQ(m.worked(), (5u * 4 + 5 * 4 + 4 + 3 + 2 + 1) * stone);
+
+    // The player's own grid is the same one while another menu is open, and that one's work is its own.
+    m.craft[0] = box;
+    m.open(Menu::Kind::kCrafting, 1);
+    EXPECT_EQ(m.at_work(10), 0u);
+    EXPECT_EQ(m.own_at_work(1), bytes);
+    m.carried = box;
+    EXPECT_TRUE(m.click(5, 0, C::kPickup, cx));
+    EXPECT_EQ(m.worked(), bytes);
+    EXPECT_EQ(m.at_work(10), bytes);
+    m.close(cx);
+    m.craft[0] = {};
+    EXPECT_EQ(m.at_work(9), 0u);
+
+    // An anvil, with each name that is typed; a loom, a grindstone with each change and each button.
+    m.open(Menu::Kind::kAnvil, 2);
+    m.carried = laden(ItemStack(it::kDiamondSword, 1), 5000);
+    EXPECT_EQ(m.at_work(-1), bytes);
+    EXPECT_TRUE(m.click(0, 0, C::kPickup, cx));
+    EXPECT_EQ(m.worked(), bytes);
+    EXPECT_TRUE(m.rename("Sting", cx));
+    EXPECT_EQ(m.worked(), bytes);
+    m.close(cx);
+    m.open(Menu::Kind::kLoom, 3);
+    m.carried = laden(ItemStack(it::kWhiteBanner, 1), 5000);
+    EXPECT_TRUE(m.click(0, 0, C::kPickup, cx));
+    m.carried = ItemStack(it::kRedDye, 1);
+    EXPECT_TRUE(m.click(1, 0, C::kPickup, cx));
+    EXPECT_EQ(m.worked(), 2u * bytes);
+    EXPECT_TRUE(m.button(1, cx));
+    EXPECT_EQ(m.worked(), bytes);
+    EXPECT_EQ(m.at_work(-1), bytes);
+    m.close(cx);
+
+    // A chest makes nothing of what it holds.
+    ItemStack items[Chest::kSlots];
+    items[0] = box;
+    Containers c;
+    c.chest[0] = items;
+    m.open(Menu::Kind::kChest, 4, 3);
+    EXPECT_EQ(m.at_work(0, c), 0u);
+}
+
+// CrafterMenu shows what its nine would make. They are looked at every tick; what they make is made when one of them changed.
+TEST(ContainerMenu, WhatACrafterShowsIsMadeOnce) {
+    Fixture f;
+    f.c.chest[0] = f.chest[0].items;
+    f.c.crafter = &f.chest[0];
+    f.m.open(Menu::Kind::kChest, 1, 1, 9, true);
+    const i32 shown = 9 + 36;
+    EXPECT_EQ(f.at(shown), kNothing);
+    const ItemStack box = laden(ItemStack(it::kShulkerBox, 1), 5000);
+    const u32 bytes = item::patch_bytes(box);
+    f.chest[0].items[0] = box;
+    EXPECT_EQ(f.m.at_work(0, f.c), bytes);
+    EXPECT_EQ(f.at(shown), kNothing);  // a box alone makes nothing - which was found out
+    EXPECT_EQ(f.m.worked(), bytes);
+    f.chest[0].items[4] = ItemStack(it::kRedDye, 2);
+    EXPECT_EQ(f.at(shown), is(it::kRedShulkerBox, 1));
+    EXPECT_EQ(f.m.worked(), bytes);
+    for (u32 tick = 0; tick < 20; ++tick) EXPECT_EQ(f.at(shown), is(it::kRedShulkerBox, 1));
+    f.m.send_all(f.scratch, kNoCompression, f.c);
+    EXPECT_EQ(f.m.worked(), 0u);
+    f.chest[0].items[4] = ItemStack(it::kBlueDye, 2);
+    EXPECT_EQ(f.at(shown), is(it::kBlueShulkerBox, 1));
+    EXPECT_EQ(item::patch_bytes(f.m.at(shown)), bytes);
+    EXPECT_EQ(f.m.worked(), bytes);
+    f.chest[0].items[0] = {};
+    EXPECT_EQ(f.at(shown), kNothing);
+    EXPECT_EQ(f.m.worked(), 0u);
+    // Another crafter's: nothing of the last one is left.
+    f.m.close(f.cx());
+    f.m.open(Menu::Kind::kChest, 2, 1, 9, true);
+    EXPECT_EQ(f.at(shown), kNothing);
+}
+
 // ---------------------------------------------------------------------------- the anvil
 
 namespace {

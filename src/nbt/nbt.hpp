@@ -151,14 +151,15 @@ class Doc {
     // an element type (ListTag.write). The entries of a compound go out sorted by name - vanilla
     // writes them in HashMap order, which says nothing to a reader; sorted, equal compounds are
     // equal bytes. Strings are copied as they are: see plain_strings().
-    void write(Tag tag, base::ByteBuf& out);
+    // `without`: the name of an entry that is taken out of the compound first (CompoundTag.remove).
+    void write(Tag tag, base::ByteBuf& out, std::string_view without = {});
 
     const Node& node(u32 i) const { return nodes_[i]; }
     const u8* data() const { return base_; }
 
   private:
     struct Parser;
-    void write_compound(Tag tag, base::ByteBuf& out);
+    void write_compound(Tag tag, base::ByteBuf& out, std::string_view without);
     void write_list(Tag tag, base::ByteBuf& out);
 
     const u8* base_ = nullptr;
