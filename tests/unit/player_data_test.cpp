@@ -116,10 +116,11 @@ Bytes head11(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw
 Bytes head12(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     return Bytes{12, dimension, flags, mode, prev} + f64(x) + f64(y) + f64(z) + f32(yaw) + f32(pitch) + Bytes{selected};
 }
-// ...and of the version that says at its end whether it has seen the credits and how long no portal takes it.
-Bytes head13(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+// ...and of the version that says at its end who hurt it - behind whether it has seen the credits and how long no portal
+// takes it, which stand there since version 13.
+Bytes head14(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     Bytes head = head12(dimension, flags, mode, prev, x, y, z, yaw, pitch, selected);
-    head[0] = 13;
+    head[0] = 14;
     return head;
 }
 Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
@@ -234,6 +235,10 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     d.enchant_seed = -123456789;  // (XpSeed: an int, any)
     d.seen_credits = true;        // it has been through the end's portal home...
     d.portal_cooldown = 7;        // ...and stood in a portal three ticks ago
+    // A player's hit is remembered for sixty ticks more, and what hurt it last did so nine ticks ago. (By their UUIDs: a
+    // handle is of this run of the server.)
+    d.hurt_by_player = {{0x1112131415161718ull, 0x191A1B1C1D1E1F20ull}, 77, true}, d.hurt_by_player_time = 60;
+    d.hurt_by_mob = {{0x2122232425262728ull, 0x292A2B2C2D2E2F30ull}, 78, true}, d.hurt_by_mob_ago = 9;
     Bytes ender;
     for (u32 i = 0; i < 27; ++i) ender = ender + (i == 5 ? plain(it::kStone, 3) : i == 26 ? kUsedSpear : kEmpty);
     const Bytes pearls = Bytes{1} + be64(0x0102030405060708ull) + be64(0x090A0B0C0D0E0F10ull) + f64(4.5) + f64(80.25) +
@@ -241,13 +246,14 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
                          plain(it::kEnderPearl, 1);
     const Bytes rest = Bytes{40, 3, 2} + be32(0xFFFFFFF9u) + be32(64) + be32(300) + f32(-90.5f) + f32(12.25f) + be32(12) +
                        f32(0.25f) + be32(200) + be32(260) + pearls + ender + be32(static_cast<u32>(-123456789)) + Bytes{1} +
-                       be32(7);
+                       be32(7) + Bytes{3} + be64(0x1112131415161718ull) + be64(0x191A1B1C1D1E1F20ull) + be32(60) +
+                       be64(0x2122232425262728ull) + be64(0x292A2B2C2D2E2F30ull) + be32(9);
 
     const Bytes effects = f32(3.5f) + Bytes{2} + Bytes{static_cast<u8>(fx::kStrength), 1, 6} + be32(1200) + Bytes{2} +
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
                           Bytes{static_cast<u8>(fx::kPoison), 255, 1} + be32(90) + Bytes{0};
     const Bytes expected =
-        head13(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head14(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
         vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42) +
         effects + rest;
@@ -307,26 +313,49 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.enchant_seed, -123456789);
     EXPECT_TRUE(back.seen_credits);
     EXPECT_EQ(back.portal_cooldown, 7);
+    EXPECT_TRUE(back.hurt_by_player.some && back.hurt_by_player.id == d.hurt_by_player.id && back.hurt_by_player.at == 0);
+    EXPECT_EQ(back.hurt_by_player_time, 60);
+    EXPECT_TRUE(back.hurt_by_mob.some && back.hurt_by_mob.id == d.hurt_by_mob.id && back.hurt_by_mob.at == 0);
+    EXPECT_EQ(back.hurt_by_mob_ago, 9);
     EXPECT_EQ(written(back), expected);
 
-    // A file of the version before says neither: it has not seen them, and any portal takes it. One that says
-    // more than a yes or a no, or a time that is none, is no file.
+    // A file of the version before says nobody hurt it, and one of the version before that neither whether it has seen the
+    // credits nor of a portal: it has not, and any portal takes it.
+    constexpr usize kHurt = 1 + 2 * (16 + 4), kPortal = 1 + 4;
     Bytes before = expected;
+    before[0] = 13;
+    before.resize(before.size() - kHurt);
+    ASSERT_TRUE(read_player(before, back));  // (into what was read last: none of that survives)
+    EXPECT_FALSE(back.hurt_by_player.some || back.hurt_by_mob.some);
+    EXPECT_EQ(back.hurt_by_player_time | back.hurt_by_mob_ago, 0);
+    EXPECT_TRUE(back.seen_credits);
     before[0] = 12;
-    before.resize(before.size() - 5);
-    back.seen_credits = true, back.portal_cooldown = 3;  // must not survive the read
+    before.resize(before.size() - kPortal);
     ASSERT_TRUE(read_player(before, back));
     EXPECT_FALSE(back.seen_credits);
     EXPECT_EQ(back.portal_cooldown, 0);
+    // What says more than a yes or a no, of somebody else, or a time that is none, is no file.
+    const auto refused = [&](usize from_the_end, u8 byte) {
+        Bytes wrong = expected;
+        wrong[wrong.size() - from_the_end] = byte;
+        return !read_player(wrong, back);
+    };
+    EXPECT_TRUE(refused(kHurt + kPortal, 2));
+    EXPECT_TRUE(refused(kHurt + 4, 0x80));
+    EXPECT_TRUE(refused(kHurt, 4));
+    EXPECT_TRUE(refused(20 + 4, 0x80));
+    EXPECT_FALSE(refused(4, 0x80)) << "how long ago is any int, as a tag's is";
     Bytes wrong = expected;
-    wrong[wrong.size() - 5] = 2;
-    EXPECT_FALSE(read_player(wrong, back));
-    wrong = expected;
-    wrong[wrong.size() - 4] = 0x80;
-    EXPECT_FALSE(read_player(wrong, back));
-    wrong = expected;
     wrong.pop_back();
     EXPECT_FALSE(read_player(wrong, back)) << "cut short";
+    // One that nobody hurt says so in a byte - and one that one of the two did, whose hit it was.
+    d.hurt_by_player.some = false;
+    EXPECT_EQ(written(d).size(), expected.size() - 20);
+    ASSERT_TRUE(read_player(written(d), back));
+    EXPECT_FALSE(back.hurt_by_player.some);
+    EXPECT_TRUE(back.hurt_by_mob.some && back.hurt_by_mob.id == d.hurt_by_mob.id);
+    d.hurt_by_mob.some = false;
+    EXPECT_EQ(written(d).size(), expected.size() - 40);
 }
 
 // A file of before there was more than one dimension says nothing of one: the player is in the
@@ -358,7 +387,7 @@ TEST(PlayerData, AnOlderFileIsOfTheOverworld) {
     EXPECT_FALSE(read_player(now(0, 3), d)) << "a place in a dimension there is none of";
     EXPECT_EQ(player_dimension(now(3, 0)), 0u);
     EXPECT_EQ(player_dimension(Bytes{12}), 0u);
-    EXPECT_EQ(player_dimension(Bytes{14, 1}), 0u) << "a version this server does not read";
+    EXPECT_EQ(player_dimension(Bytes{15, 1}), 0u) << "a version this server does not read";
     EXPECT_EQ(player_dimension({}), 0u);
 }
 

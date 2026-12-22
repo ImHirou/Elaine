@@ -73,16 +73,19 @@ inline std::string_view str_or(nbt::Tag in, std::string_view key, std::string_vi
     return t.type == nbt::kString ? t.str() : fallback;
 }
 
-// Vec3i.CODEC / BlockPos.CODEC: three ints - an array of them, or a list.
-inline bool three_ints(nbt::Tag t, i32 out[3]) {
-    if (!t.collection() || t.size() != 3) return false;
+// Codec.INT_STREAM behind Util.fixedSize: so many ints - an array of them, or a list all of which are numbers. Of more the
+// first: the codec complains, and TagValueInput.read takes what it got of them ("error.partialValue()"). False: fewer.
+inline bool ints_of(nbt::Tag t, std::span<i32> out) {
+    if (!t.collection() || t.size() < out.size()) return false;
     u32 i = 0;
     for (const nbt::Tag e : t.elements()) {
         if (!e.numeric()) return false;
-        out[i++] = e.as_int();
+        if (i < out.size()) out[i++] = e.as_int();
     }
     return true;
 }
+// Vec3i.CODEC / BlockPos.CODEC: three of them.
+inline bool three_ints(nbt::Tag t, i32 out[3]) { return ints_of(t, {out, 3}); }
 
 // Level.isInSpawnableBounds(BlockPos): "isOutsideSpawnableHeight" - y under -20000000 or from 20000000 up - is not,
 // nor what isInWorldBoundsHorizontal is not: x or z under -30000000, or from 30000000 up.
@@ -91,10 +94,11 @@ inline bool in_spawnable_bounds(i32 x, i32 y, i32 z) {
 }
 
 // BlockState.CODEC - a block's default state is its name, any other the block by name and its properties by theirs -
-// and UUIDUtil.CODEC, four ints: as a tag has them (server/save/saved_tags.cpp writes, server/save/entity_tags.cpp reads).
+// and UUIDUtil.CODEC, four ints as ints_of reads them: as a tag has them (server/save/saved_tags.cpp writes,
+// server/save/entity_tags.cpp reads).
 void put_block_state(nbt::Writer& w, std::string_view name, world::BlockState state);
 void put_uuid(nbt::Writer& w, std::string_view name, Uuid id);
 bool block_state_of(nbt::Tag state, world::BlockState& out);  // false: no block of that name
-bool uuid_of(nbt::Tag tag, Uuid& out);                        // false: not four ints
+bool uuid_of(nbt::Tag tag, Uuid& out);                        // false: no four ints
 
 }  // namespace server

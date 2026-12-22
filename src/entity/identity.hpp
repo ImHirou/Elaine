@@ -4,10 +4,11 @@
 // Ref is what somebody else keeps of it (vanilla's EntityReference); UuidIndex is the way back from a UUID to the
 // entity that has it (EntityLookup.byUuid), and is Store::find's.
 //
-// Entities come and go by the thousand - items, orbs, arrows - and hardly anybody asks for one by its UUID: an arrow
-// out of a chunk for who shot it, a mob for who hurt it once that one is gone, a command. Vanilla keeps a hash map of
-// all there are, written by every entity that is made and every one that goes. Here the table pays for nobody but
-// those who ask:
+// Entities come and go by the thousand - items, orbs, arrows. Who asks for one by its UUID is a chunk that is read (of
+// each it holds: is it here already?), a player that comes, an arrow for who shot it and a mob for who hurt it once that
+// one is not where it was, a command: where players walk about somebody does in most ticks, where they stand at their farms
+// nobody for minutes. Vanilla keeps a hash map of all there are, written by every entity that is made and every one that
+// goes. Here the table pays for nobody but those who ask:
 //   * while nobody has asked there is none, and making an entity is one branch;
 //   * the first who asks has it made, of every row;
 //   * from then on an entity that is made is entered. One that goes is not taken out - its slot is another's by and

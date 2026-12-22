@@ -889,6 +889,15 @@ void Game::say_to(u32 pi, MailKind kind, std::span<const u8> record) {
 // entry for.
 u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, float yaw, float pitch, i32 view, u8 chat_visibility,
                       bool body) {
+    // ServerLevel.addPlayer: whatever is in the level with its UUID - a pig that a command gave it while the player was not
+    // here - is put out ("Force-added player with duplicate UUID", remove(DISCARDED)): two of one UUID are one to a client,
+    // which would not be shown the player. (Not copied: vanilla means the player's older self and casts it to one, so with
+    // a pig there it throws - "Couldn't place player in world" -, and nobody of that UUID gets in for as long as it is.)
+    if (const u32 other = ents_.find(made.uuid); UNLIKELY(other != kNone) && other >= players_.size()) {
+        LOG_WARN("%s has the UUID of an entity of type %u that is here: that one is put out", made.name.c_str(),
+                 ents_.type[other]);
+        remove_entity(ents_.slot[other]);
+    }
     const u32 pi = static_cast<u32>(players_.size());
     players_.push_back(std::move(made));
     const Player& p = players_[pi];
@@ -1004,6 +1013,11 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         p.enchant_seed = saved->enchant_seed != 0 ? saved->enchant_seed : static_cast<i32>(static_cast<u32>(random()));
         ents_.set_score(pi, saved->score);
         p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
+    }
+    if (saved) {  // LivingEntity.readAdditionalSaveData: who hurt it - looked for by the UUID when somebody asks
+        entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
+        v.by_player = saved->hurt_by_player, v.by_player_time = saved->hurt_by_player_time;
+        v.by_mob = saved->hurt_by_mob, v.by_mob_tick = java_sub(tick_count(pi), saved->hurt_by_mob_ago);
     }
     if (saved && saved->portal_cooldown > 0) {  // Entity.load: PortalCooldown
         ents_.make_cold(pi).portal_cooldown = saved->portal_cooldown;
@@ -1223,6 +1237,7 @@ void Game::respawn(u32 pi) {
         });
     }
     const float health_was = health(pi);
+    if (!whole) p.back_tick = tick_, p.back_pass = entity_tick_;
     mv.vitals = {};
     mv.body = {};
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
@@ -1458,6 +1473,13 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.enchant_seed = p.enchant_seed;
     d.seen_credits = p.seen_credits;
     d.portal_cooldown = portal_cooldown(pi);
+    {
+        last_hurt_by_mob(pi);  // (one that has died since is forgotten)
+        const entity::Vitals& v = vitals_of(pi);
+        d.hurt_by_player = {v.by_player.id, 0, v.by_player.some}, d.hurt_by_player_time = v.by_player_time;
+        d.hurt_by_mob_ago = java_sub(tick_count(pi), v.by_mob_tick);
+        d.hurt_by_mob = {v.by_mob.id, 0, v.by_mob.some && d.hurt_by_mob_ago <= 100};
+    }
     d.respawn_set = p.respawn.set, d.respawn_forced = p.respawn.forced;
     d.respawn_pos[0] = p.respawn.pos.x, d.respawn_pos[1] = p.respawn.pos.y, d.respawn_pos[2] = p.respawn.pos.z;
     d.respawn_yaw = p.respawn.yaw, d.respawn_pitch = p.respawn.pitch;

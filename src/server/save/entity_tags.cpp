@@ -67,10 +67,10 @@ bool block_state_of(nbt::Tag state, world::BlockState& out) {
 
 // UUIDUtil.CODEC: four ints, the most significant first.
 bool uuid_of(nbt::Tag tag, Uuid& out) {
-    if (tag.type != nbt::kIntArray || tag.size() != 4) return false;
-    u32 parts[4], i = 0;
-    for (const nbt::Tag part : tag.elements()) parts[i++] = static_cast<u32>(part.as_int());
-    out = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
+    i32 parts[4];
+    if (!ints_of(tag, parts)) return false;
+    out = {static_cast<u64>(static_cast<u32>(parts[0])) << 32 | static_cast<u32>(parts[1]),
+           static_cast<u64>(static_cast<u32>(parts[2])) << 32 | static_cast<u32>(parts[3])};
     return true;
 }
 
@@ -255,12 +255,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         read_effects_tag(tag.get("active_effects"), out.effects);
         // "lastHurtByMob = EntityReference.read(input, "last_hurt_by_mob"); lastHurtByMobTimestamp = tickCount -
         // input.getIntOr("ticks_since_last_hurt_by_mob", 0)": who hurt it, by its UUID (four ints), and how long ago.
-        if (const nbt::Tag by = tag.get("last_hurt_by_mob"); by.type == nbt::kIntArray && by.size() == 4) {
-            u32 parts[4], i = 0;
-            for (const nbt::Tag part : by.elements()) parts[i++] = static_cast<u32>(part.as_int());
-            out.hurt_by = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
-            out.has_hurt_by = true;
-        }
+        out.has_hurt_by = uuid_of(tag.get("last_hurt_by_mob"), out.hurt_by);
         out.hurt_by_ticks = number(tag, "ticks_since_last_hurt_by_mob", 0);
         // "lastHurtByPlayer = EntityReference.read(input, "last_hurt_by_player"); lastHurtByPlayerMemoryTime =
         // input.getIntOr("last_hurt_by_player_memory_time", 0)". (Below nought is over, as nought is.)
@@ -306,12 +301,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints). Of
         // each that is one here - a frog and a camel husk too, which are never young and have no age read of them.
         out.in_love = number(tag, "InLove", 0);
-        if (const nbt::Tag cause = tag.get("LoveCause"); cause.type == nbt::kIntArray && cause.size() == 4) {
-            u32 parts[4], i = 0;
-            for (const nbt::Tag part : cause.elements()) parts[i++] = static_cast<u32>(part.as_int());
-            out.love_cause = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
-            out.has_love_cause = true;
-        }
+        out.has_love_cause = uuid_of(tag.get("LoveCause"), out.love_cause);
     }
     // Cow, Pig, Chicken.readAdditionalSaveData: VariantUtils.readVariant - "variant", by name - and "sound_variant";
     // MushroomCow's: "Type", by its Variant's name. A name the registry has not is as none.
@@ -459,7 +449,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             }
         }
     } else if (type == entity_type::kItem) {
-        c.has_taker = uuid_of(tag.get("Owner"), c.taker);  // (`Thrower` is asked by advancements alone: not kept)
+        // (`Thrower` is not kept: who picks it up asks for it for an advancement, a sculk shrieker for whom to warn, and
+        // `/execute on origin` - none of which is here.)
+        c.has_taker = uuid_of(tag.get("Owner"), c.taker);
         if (const nbt::Tag stack = tag.get("Item")) {
             const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
             if (r == item::Verdict::kUnsupported) {
@@ -490,12 +482,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     } else if (const u8 kind = shot_kind(type); kind != kNoShot) {
         // Projectile.readAdditionalSaveData: who shot it (EntityReference: UUIDUtil.CODEC - four ints), whether it
         // is clear of them, whether it has had a tick.
-        if (const nbt::Tag owner = tag.get("Owner"); owner.type == nbt::kIntArray && owner.size() == 4) {
-            u32 parts[4], i = 0;
-            for (const nbt::Tag part : owner.elements()) parts[i++] = static_cast<u32>(part.as_int());
-            out.shot_owner = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
-            out.shot_has_owner = true;
-        }
+        out.shot_has_owner = uuid_of(tag.get("Owner"), out.shot_owner);
         out.shot_left_owner = flag(tag, "LeftOwner");
         out.shot_has_been_shot = flag(tag, "HasBeenShot");
         if (kind == kShotBullet) {
@@ -793,10 +780,11 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
 }
 
 // LivingEntity.addAdditionalSaveData: "last_hurt_by_player" and how long it is that player's, "last_hurt_by_mob" and how
-// long ago that was, each where it has one - of the second while it counts (Game::last_hurt_by_mob).
+// long ago that was, each where it has one - of the second while it counts: whoever writes asks Game::last_hurt_by_mob
+// first, which forgets one that has died.
 void Game::write_hurt_by(u32 row, nbt::Writer& w) const {
     const u32 slot = ents_.slot[row];
-    if (slot >= movers_.size()) return;
+    if (!living(row) || slot >= movers_.size()) return;
     const entity::Vitals& v = movers_[slot].vitals;
     if (v.by_player.some) {
         put_uuid(w, "last_hurt_by_player", v.by_player.id);

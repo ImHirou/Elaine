@@ -389,6 +389,10 @@ class Game {
         // ServerPlayer.isChangingDimension: it came from another dimension and its client has not confirmed where
         // it was put - nothing hurts it until then (isInvulnerableTo; handleAcceptTeleportPacket ends it).
         bool changing_dimension = false;
+        // When it last came back from death, by the loops and by the passes over the entities (kNever: not in this visit).
+        // Whoever it had hurt has forgotten it by then: LivingEntity.baseTick drops an attacker that it finds dead, and a
+        // player is that for some ticks first (Game::last_hurt_by_mob).
+        u64 back_tick = kNever, back_pass = kNever;
         // ServerPlayer.lastDeathLocation: where it died last, for its client's recovery compass.
         bool has_death_pos = false;
         proto::BlockPos death_pos{};
@@ -871,6 +875,7 @@ class Game {
     u32 shot_meets(u32 slot, u32 row, const double from[3], const double to[3], const double velocity[3], u32 owner,
                    double at[3]);
     bool shot_deflected(u32 slot, u32 target);
+    bool shot_may_break(u32 slot);
     void deflect_shot(u32 slot, double power);
     void shot_hit_block(u32 slot, const world::ClipHit& hit);
     void shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);
@@ -1561,12 +1566,13 @@ class Game {
     // here: docs/conventions/dimensions.md, "Ids and handles".)
     u32 entity_with(const Uuid& id) { return in_level(ents_.find(id)); }
     // EntityReference.getEntity: who that is, if it is here - as it was found the last time, or by its UUID, once that one
-    // is gone or where it never was found: its chunk may have come since, or the player be back.
-    u32 referred(entity::Ref& who) {
+    // is gone or where it never was found: its chunk may have come since, or the player be back. `though_gone`: a player who
+    // is out of the level for now as well (flag::kGone).
+    u32 referred(entity::Ref& who, bool though_gone = false) {
         if (!who.some) return kNone;
         u32 row = ents_.resolve(who.at);
         if (row == kNone && (row = ents_.find(who.id)) != kNone) who.at = ents_.handle(row);
-        return in_level(row);
+        return though_gone ? row : in_level(row);
     }
     entity::Ref refer_to(u32 row) const { return {ents_.uuid[row], ents_.handle(row), true}; }  // EntityReference.of(entity)
 
@@ -2245,7 +2251,7 @@ class Game {
     void show_pot(proto::BlockPos pos);
     Used use_decorated_pot(u32 pi, proto::BlockPos pos, const ItemStack& held, u32 hand);
     world::BlockState pot_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
-    void pot_shot(world::BlockState state, proto::BlockPos pos, bool may);
+    void pot_shot(world::BlockState state, proto::BlockPos pos);
     void pot_sherds(proto::BlockPos pos, std::vector<ItemStack>& out) const;
     ItemStack pot_item(proto::BlockPos pos);
     void tick_eyeblossom(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, bool random);
@@ -2797,6 +2803,9 @@ class Game {
     Hive hive_scratch_;
     // The tag of a block entity's record or of an entity's, as a chunk is written (hive_record, write_entity).
     mutable base::ByteBuf record_scratch_;
+    // While the entities of a chunk are read: the first row that is one of theirs (kNone: none are). To vanilla none of them
+    // is in the level before all are made (EntityStorage.loadEntities: a list, which is added afterwards).
+    u32 read_from_ = entity::kNone;
     // ---- the portals as blocks (server/blocks/portal_blocks.cpp): what a nether portal is in its frame (PortalShape), the end
     // portal an eye makes, the end gateway's block entity. What crosses through one is server/portals.cpp's.
     bool in_portal_dimension() const;                       // BaseFireBlock.inPortalDimension

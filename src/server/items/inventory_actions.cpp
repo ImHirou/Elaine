@@ -288,7 +288,7 @@ void Game::drop(u32 pi, ItemStack stack, bool thrown, bool predicted) {
     double v[3];
     throw_velocity(pi, v);
     spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], 40);
-    (void)thrown;  // ItemEntity.thrower: only advancement triggers ask who threw it
+    (void)thrown;  // ItemEntity.thrower: whom nothing that is here asks for (entity_tags.cpp, `Thrower`)
 }
 
 // Inventory.dropAll (Player.dropEquipment, of one that died): everything it carried and wore

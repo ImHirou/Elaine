@@ -454,17 +454,6 @@ bool read_sign_tag(nbt::Tag tag, SignTag& out, std::string& why) {
     return true;
 }
 
-// EntityReference.read(input, "Target"): UUIDUtil.CODEC - four ints, the most significant first; anything else is
-// no target.
-bool read_target(nbt::Tag tag, Uuid& out) {
-    const nbt::Tag target = tag.get("Target");
-    if (target.type != nbt::kIntArray || target.size() != 4) return false;
-    u32 parts[4], i = 0;
-    for (const nbt::Tag v : target.elements()) parts[i++] = static_cast<u32>(v.as_int());
-    out = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
-    return true;
-}
-
 // HopperBlockEntity / CrafterBlockEntity.loadAdditional, what they read beyond a container's: a hopper's cooldown;
 // of a crafter how long it still shows that it made something, the empty slots that are shut, and whether a signal
 // holds it.
@@ -661,7 +650,7 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         }
         save_block_entity(pos.x, pos.y, pos.z, before);
         Conduit& c = conduits_[ref->data];
-        c.hunting = read_target(tag, c.target);
+        c.hunting = uuid_of(tag.get("Target"), c.target);  // EntityReference.read(input, "Target")
         if (with_components) {
             drop_kept(c.keep);
             c.keep = keep_tag({rest.data, rest.len});
@@ -1093,7 +1082,7 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         base::ByteBuf rest;
         if (!read_components(doc.root().get("components"), rest)) return false;
         const u32 data = new_conduit(pos);
-        conduits_[data].hunting = read_target(doc.root(), conduits_[data].target);
+        conduits_[data].hunting = uuid_of(doc.root().get("Target"), conduits_[data].target);
         conduits_[data].keep = keep_tag({rest.data, rest.len});
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
         if (conduits_[data].hunting) show_conduit(data);

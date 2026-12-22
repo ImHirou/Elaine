@@ -110,10 +110,9 @@ BlockState Game::pot_will_be_destroyed(u32 pi, BlockPos pos, BlockState state) {
     return next;
 }
 
-// DecoratedPotBlock.onProjectileHit: cracked, and destroyed with its drops - where the projectile may
-// (Projectile.mayBreak: a player's who may build, anything else's while mobs may grief).
-void Game::pot_shot(BlockState state, BlockPos pos, bool may) {
-    if (!may) return;
+// DecoratedPotBlock.onProjectileHit, by what may break blocks (Game::shot_may_break): cracked, and destroyed with its
+// drops.
+void Game::pot_shot(BlockState state, BlockPos pos) {
     if (!cracked(state)) set_block(pos, static_cast<BlockState>(state - pot::kCrackedStride), kUpdateAged);
     break_block(pos, true);
 }

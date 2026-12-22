@@ -799,17 +799,28 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     thrown_hit(slot);
 }
 
+// Projectile.mayBreak: what is in the type tag #impact_projectiles - an arrow, a snowball, an egg, a small fireball; no
+// pearl, and no shulker's bullet -, by the rule projectiles_can_break_blocks (on, as it is made), and by
+// canBreakBlockInAdventureMode: a player's who is no adventurer, or nobody's where a player that is new would be none
+// ("level.getServer().getDefaultGameType()": /defaultgamemode's). A mob's breaks nothing. (Unless its stack had a
+// `can_break` that names the block, which no projectile keeps here.)
+bool Game::shot_may_break(u32 slot) {
+    const u8 kind = shots_[slot].kind;
+    if (!arrow_kind(kind) && kind != kShotSnowball && kind != kShotEgg && kind != kShotSmallFireball) return false;
+    const u32 owner = shot_owner(slot);
+    if (owner == kNone) return default_mode_ != GameType::kAdventure;
+    return owner < players_.size() && players_[owner].mode != GameType::kAdventure;
+}
+
 // BlockState.onProjectileHit, of the classes that have one and are ported: a target gives a signal - the nearer
-// its middle the hit, the stronger; what burns sets off TNT and lights candles; what breaks blocks (the type tag
-// #impact_projectiles: an arrow, a snowball, an egg - no pearl) breaks a chorus flower; amethyst chimes.
+// its middle the hit, the stronger; what burns sets off TNT and lights candles and campfires; what breaks blocks breaks a
+// chorus flower and a decorated pot; amethyst chimes.
 // (Projectile.mayInteract is true here: there is no spawn protection and no border, and mobs may grief.)
 void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state) {
     const BlockInfo& info = world::block_info_of(state);
     const BlockPos pos{hit.x, hit.y, hit.z};
     const Shot& s = shots_[slot];
     const bool burns = movers_[slot].body.fire_ticks > 0;  // Entity.isOnFire
-    const u32 owner = shot_owner(slot);
-    const bool adventurer = owner != kNone && owner < players_.size() && players_[owner].mode == GameType::kAdventure;
     switch (info.kind) {
         case block_kind::kTarget: {
             // TargetBlock.updateRedstoneOutput -> getRedstoneStrength: by how far from the middle of the face that
@@ -825,40 +836,38 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
             schedule_tick(pos, state, arrow_kind(s.kind) ? 20 : 8);
             break;
         }
-        case block_kind::kTnt:
+        case block_kind::kTnt: {
             // TntBlock.onProjectileHit -> prime(level, pos, owner, the arrow's stack): not by an adventurer's - no
             // stack has a can_break here - "level.removeBlock(pos, false)".
+            const u32 owner = shot_owner(slot);
+            const bool adventurer = owner < players_.size() && players_[owner].mode == GameType::kAdventure;
             if (!burns || adventurer) break;
             prime_tnt(pos, 80, true);
             set_block(pos, world::kAir);
             break;
+        }
         case block_kind::kCandle:
         case block_kind::kCandleCake:  // AbstractCandleBlock.onProjectileHit: "setLit(level, state, pos, true)"
             if (burns) light_candle(state, pos);
             break;
         case block_kind::kCampfire:
-            // CampfireBlock.onProjectileHit: what burns lights one that is out and dry - "mayInteract": where its
-            // shooter may build.
-            if (burns && !adventurer && campfire_can_light(state))
+            // CampfireBlock.onProjectileHit: what burns lights one that is out and dry - where its shooter may interact
+            // ("mayInteract"), which an adventurer may.
+            if (burns && campfire_can_light(state))
                 set_block(pos, static_cast<BlockState>(state - gen::props::campfire::kLitStride));
             break;
-        case block_kind::kChorusFlower: {
-            // ChorusFlowerBlock.onProjectileHit: "mayInteract && mayBreak" - Projectile.canBreakBlockInAdventureMode:
-            // nobody's where the world is not an adventure, a player's who is no adventurer - "destroyBlock(pos, true)".
-            if (s.kind == kShotPearl) break;
-            const bool may = owner == kNone ? s_.gamemode != GameType::kAdventure : owner < players_.size() && !adventurer;
-            if (may) break_block(pos, true);
+        // ChorusFlowerBlock.onProjectileHit: "mayInteract && mayBreak" - "destroyBlock(pos, true)".
+        case block_kind::kChorusFlower:
+            if (shot_may_break(slot)) break_block(pos, true);
             break;
-        }
         case block_kind::kBuddingAmethyst:
         case block_kind::kAmethystCluster: amethyst_chimes(pos); break;
         case block_kind::kBigDripleaf:
             dripleaf_shot(state, pos);
             break;  // server/blocks/dripleaf.cpp
-        // DecoratedPotBlock.onProjectileHit: "mayInteract && mayBreak" - a player's shot unless the player may not
-        // build, anything else's while mobs may grief (they may: the rule is as it is made here).
+        // DecoratedPotBlock.onProjectileHit: "mayInteract && mayBreak".
         case block_kind::kDecoratedPot:
-            pot_shot(state, pos, !adventurer);
+            if (shot_may_break(slot)) pot_shot(state, pos);
             break;  // server/blocks/decorated_pots.cpp
         // BellBlock.onProjectileHit: rung on the side that was hit, as by a hand (server/blocks/bells.cpp).
         case block_kind::kBell: bell_shot(state, pos, hit.face, hit.at[1] - static_cast<double>(pos.y)); break;
@@ -1033,6 +1042,8 @@ void Game::arrow_hurt(u32 slot, entity::Handle target) {
 void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
     Mover& mv = movers_[slot];
+    // (What lives has been given a new one: keep_untickable. A boat has none of what a hit left to who had the slot.)
+    if (!living(ents_.by_slot(slot))) mv = {};
     mv.gx = push_cell_of(x), mv.gz = push_cell_of(z);
     mv.cell = still_grid_.add(mv.gx, mv.gz, slot);
     mv.in_still_grid = true;
