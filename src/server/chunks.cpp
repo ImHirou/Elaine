@@ -44,6 +44,10 @@ constexpr u64 kAdoptBudgetNs = 10 * base::kNsPerMs;
 // PlayerChunkSender
 constexpr float kMinChunksPerTick = 0.01f, kMaxChunksPerTick = 64.0f;
 constexpr i32 kMaxUnacknowledgedBatches = 10;
+// While more than this waits to be sent to a player, no further batch goes. Vanilla has no such rule: for a client that
+// takes little or nothing ten batches wait in its connection, up to 640 chunks. It costs nobody time - a line that takes
+// less than this in a tick has what waits to carry, and of one that takes more nothing waits.
+constexpr u32 kMostUnsentBeforeBatch = 4u << 20;
 
 u64 chunk_key(i32 cx, i32 cz) { return (static_cast<u64>(static_cast<u32>(cx)) << 32) | static_cast<u32>(cz); }
 
@@ -294,6 +298,7 @@ void Game::send_chunks() {
         const float max_batch = std::max(1.0f, cs.desired);
         cs.quota = std::min(cs.quota + cs.desired, max_batch);
         if (cs.quota < 1.0f || cs.pending == 0) continue;
+        if (reactors_[players_[pi].reactor]->unsent(players_[pi].slot) > kMostUnsentBeforeBatch) continue;
         // Nothing goes out before the chunk the player is in: a client waits for that one, and
         // vanilla's loading order (nearest first, strictly) amounts to the same.
         const world::Chunk* own = world_.find(pcx_[pi], pcz_[pi]);

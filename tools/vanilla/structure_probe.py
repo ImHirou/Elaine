@@ -13,6 +13,7 @@
     structure_probe.py locate [-k WORD]... [--places=X:Y:Z,...] <exe>     # `/locate structure` on both servers, their answers
     structure_probe.py herds [--places=X:Y:Z,...] [--keep=FILE | --theirs=FILE] <exe>   # the animals new chunks are made with, on both
     structure_probe.py people [--places=X:Y:Z,...] [--keep=FILE | --theirs=FILE] <exe>  # who lives in the structures of new chunks, on both
+    structure_probe.py spawns [-k WORD]... [--rounds=N] [--keep=FILE | --theirs=FILE] <exe>  # who comes by itself in a structure that says who
 
 feature_probe.py with the world's structures in it (WorldOptions.generateStructures): the same
 world written by hand, the same flight recording, the same replay of the server's order - see
@@ -75,6 +76,12 @@ looks, what a client is told of it that its finalizeSpawn draws or its template 
 young, the coat of a cat, a horse and a sheep, a villager's kind and trade, what it holds and wears. Two that differ there
 stand in chunks a server decorated in another order than ours has (a chunk's draws go on from each other): `window` tells.
 A zombie villager whose trade is the one the server itself drew for it as it was made is told of by nobody on vanilla.
+
+`spawns` is about those that come afterwards, by themselves (NaturalSpawner; Structure.spawnOverrides): a bot hovers some
+forty blocks over a trial chamber, then over a fortress of the nether, the game sprints a few hundred ticks and is cleared, and
+again. Which places are in a piece of the structure, and which in the box around it all, is read of the world vanilla has saved.
+In the rooms of a trial chamber nobody comes on either server; in a fortress's pieces the same types come on both - but for
+those that have no mind on ours, which it does not make. How many of each is chance, and is printed.
 
 `locate` asks both servers where the nearest of every structure and of every tag of structures is,
 from a few places far apart: a player who is an operator is taken there and types `/locate
@@ -914,6 +921,34 @@ def herds_seen(bot: Bot, console, places: list[tuple[int, int, int]], quiet: flo
     return seen
 
 
+@contextlib.contextmanager
+def our_server(exe: str, seed: int, *options: str):
+    """Our server in a new world of that seed, with a view of two chunks: its process, and `console(line)`, which types on its console."""
+    tmp = Path(tempfile.mkdtemp(prefix="structure-probe-"))
+    log = open(tmp / "server.log", "w")
+    proc = subprocess.Popen([str(Path(exe).resolve()), "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--view-distance=2",
+                             "--config=/nonexistent", f"--level-name={tmp / 'world'}", f"--level-seed={seed}", f"--ops-file={tmp / 'ops.json'}", *options],
+                            stdin=subprocess.PIPE, stdout=log, stderr=log, cwd=tmp)
+
+    def console(line: str) -> None:
+        proc.stdin.write((line + "\n").encode())
+        proc.stdin.flush()
+    try:
+        end = time.time() + 120
+        while "the world begins at" not in (tmp / "server.log").read_text():
+            if proc.poll() is not None or time.time() > end:
+                raise SystemExit("our server did not start:\n" + (tmp / "server.log").read_text())
+            time.sleep(0.05)
+        yield proc, console
+    finally:
+        plat.ask_stop(proc)
+        proc.wait(timeout=60)
+        log.close()
+        if proc.returncode != 0:
+            print((tmp / "server.log").read_text()[-3000:])
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def herds(exe: str, seed: int, places: list[tuple[int, int, int]], kept: str | None = None, people: bool = False) -> int:
     """`kept`: a file `--keep` wrote - vanilla's part is taken from it, and only ours is asked again. `people`: who lives in the
     structures, in a world that has them, and not the animals of one without."""
@@ -940,33 +975,12 @@ def herds(exe: str, seed: int, places: list[tuple[int, int, int]], kept: str | N
         finally:
             shutil.rmtree(world, ignore_errors=True)
     t1 = time.time()
-    tmp = Path(tempfile.mkdtemp(prefix="structure-probe-"))
-    log = open(tmp / "server.log", "w")
-    proc = subprocess.Popen([str(Path(exe).resolve()), "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--view-distance=2",
-                             "--config=/nonexistent", f"--level-name={tmp / 'world'}", f"--level-seed={seed}", f"--ops-file={tmp / 'ops.json'}",
-                             f"--generate-structures={'true' if people else 'false'}", f"--spawn-mobs={'false' if people else 'true'}"],
-                            stdin=subprocess.PIPE, stdout=log, stderr=log, cwd=tmp)
-    try:
-        end = time.time() + 120
-        while "the world begins at" not in (tmp / "server.log").read_text():
-            if proc.poll() is not None or time.time() > end:
-                raise SystemExit("our server did not start:\n" + (tmp / "server.log").read_text())
-            time.sleep(0.05)
-
-        def console(line: str) -> None:
-            proc.stdin.write((line + "\n").encode())
-            proc.stdin.flush()
+    with our_server(exe, seed, f"--generate-structures={'true' if people else 'false'}", f"--spawn-mobs={'false' if people else 'true'}") as (
+            proc, console):
         bot = Bot(OUR_PORT, fresh_name("He"))
         bot.join()
         ours = look(bot, console, places, 1.5)
         bot.c.close()
-    finally:
-        plat.ask_stop(proc)
-        proc.wait(timeout=60)
-        log.close()
-        if proc.returncode != 0:
-            print((tmp / "server.log").read_text()[-3000:])
-        shutil.rmtree(tmp, ignore_errors=True)
     differ = 0
     for place in theirs:
         a, b = theirs[place], ours[place]
@@ -984,6 +998,135 @@ def herds(exe: str, seed: int, places: list[tuple[int, int, int]], kept: str | N
     if keep := next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--keep=")), None):
         Path(keep).write_text(json.dumps({"seed": seed, "vanilla": theirs, "ours": ours}, indent=1))
     return 1 if differ or proc.returncode != 0 else 0
+
+
+# ---- spawns: who comes by itself where a structure says who does. The structure, its dimension, and where the bot hovers: over
+# rooms and corridors of the seed's, further than 24 blocks from any (nobody comes nearer) and not as far as 128.
+SPAWN_SITES = [("trial_chambers", "overworld", (8, 15, 72)), ("fortress", "the_nether", (-262, 110, -424))]
+SPAWN_TICKS = 200       # a round: most of what a cap of seventy leaves room for has come by then
+NO_MOB = {"kPlayer", "kItem", "kExperienceOrb", "kArrow", "kFireball", "kSmallFireball", "kFallingBlock", "kTnt", "kChestMinecart", "kItemFrame",
+          "kGlowItemFrame", "kArmorStand", "kSplashPotion", "kLingeringPotion", "kAreaEffectCloud", "kLightningBolt"}
+
+
+def sprinted(bot: Bot, console, ticks: int) -> list[tuple[str, bytes]]:
+    """So many ticks of a game that stands still, as fast as they go: what the bot is sent, until the server says they are over."""
+    console(f"tick sprint {ticks}")
+    sent, end = [], time.time() + 300
+    while time.time() < end:
+        new = raw_pump(bot, 0.1)
+        sent += new
+        if any(kind == "system_chat" and b"commands.tick.sprint.report" in data for kind, data in new):
+            return sent
+    raise SystemExit(f"a sprint of {ticks} ticks was not over in five minutes")
+
+
+def came_up(bot: Bot, console, sites: list, rounds: int) -> dict[str, list]:
+    """By structure, who came by itself about the bot over it, and where: (type, x, y, z)."""
+    names = {v: k for k, v in mc.ENTITY_TYPE.items()}
+    bot.c.send("player_loaded")
+    for line in (f"op {bot.name}", "tick freeze", "gamerule spawn_mobs false", "difficulty normal", "time set 18000"):
+        console(line)
+    raw_pump(bot, 1.0)
+    came = {}
+    for name, dimension, (x, y, z) in sites:
+        console(f"execute in minecraft:{dimension} run tp {bot.name} {x} {y} {z}")
+        chunks, last, begun = 0, time.time(), time.time()
+        while (time.time() - last < 3 or chunks < 25) and time.time() - begun < 180:
+            new = sum(kind == "level_chunk_with_light" for kind, _ in raw_pump(bot, 0.5))
+            chunks, last = chunks + new, time.time() if new else last
+        console("kill @e[type=!player]")        # (who lives there already)
+        sprinted(bot, console, 24)
+        console("gamerule spawn_mobs true")
+        came[name] = []
+        for _ in range(rounds):
+            sent = sprinted(bot, console, SPAWN_TICKS)
+            console("kill @e[type=!player]")
+            for kind, data in sent + sprinted(bot, console, 24):    # (they fall over, and go; who comes meanwhile counts as well)
+                if kind != "add_entity":
+                    continue
+                r = mc.Reader(data)
+                r.varint(), r.uuid()
+                etype = names[r.varint()]
+                if etype not in NO_MOB:
+                    came[name].append((etype, r.f64(), r.f64(), r.f64()))
+        console("gamerule spawn_mobs false")
+        console("kill @e[type=!player]")
+        sprinted(bot, console, 24)
+        print(f"{name}: {len(came[name])} came in {rounds} rounds", flush=True)
+    return came
+
+
+def saved_boxes(world: Path, dimension: str, structure: str) -> dict[str, list]:
+    """Of that structure's starts, as a world vanilla has saved has them: the boxes of their pieces, and the one around each start's."""
+    pieces, around = [], []
+    for path in sorted((world / "dimensions" / "minecraft" / dimension / "region").glob("r.*.mca")):
+        for tag in region_chunks(path) if path.stat().st_size else ():
+            start = ((tag.get("structures") or {}).get("starts") or {}).get(f"minecraft:{structure}") or {}
+            boxes = [tuple(int(v) for v in piece["BB"]) for piece in start.get("Children") or ()]
+            if boxes:
+                pieces += boxes
+                around.append(tuple(f(box[i] for box in boxes) for i, f in enumerate((min, min, min, max, max, max))))
+    return {"pieces": pieces, "around": around}
+
+
+def spawns(exe: str, seed: int, words: list[str], rounds: int, kept: str | None = None) -> int:
+    sites = [site for site in SPAWN_SITES if not words or any(word in site[0] for word in words)]
+    if kept:
+        saved = json.loads(Path(kept).read_text())
+        theirs, boxes = saved["vanilla"], saved["boxes"]
+        sites = [site for site in sites if site[0] in theirs]
+    else:
+        world = SERVER_DIR / WORLD
+        if world.exists():
+            shutil.rmtree(world)
+        try:
+            write_world(world, seed, pack=None, structures=True)
+            v = Vanilla(WORLD, Path(tempfile.gettempdir()) / "structure_probe_vanilla.log")
+            try:
+                v.until(r"Done \(")
+                bot = Bot(PORT, fresh_name("Sp"))
+                bot.join()
+                theirs = came_up(bot, v.cmd, sites, rounds)
+                bot.c.close()
+            finally:
+                v.stop()    # (which saves every chunk)
+            boxes = {name: saved_boxes(world, dimension, name) for name, dimension, _ in sites}
+        finally:
+            shutil.rmtree(world, ignore_errors=True)
+    with our_server(exe, seed, "--generate-structures=true", "--spawn-mobs=false") as (proc, console):
+        bot = Bot(OUR_PORT, fresh_name("Sp"))
+        bot.join()
+        ours = came_up(bot, console, sites, rounds)
+        bot.c.close()
+    inside = lambda box, at: all(box[i] <= math.floor(at[i]) <= box[i + 3] for i in range(3))
+    wrong = 0
+    for name, _, _ in sites:
+        if not boxes[name]["pieces"]:
+            raise SystemExit(f"vanilla has saved no start of {name} about where the bot was: the site is wrong")
+        types = []      # by server, by type: how many came in a piece, how many elsewhere in the box around it all, how many beside
+        for came in (theirs[name], ours[name]):
+            count: dict[str, list[int]] = {}
+            for etype, *at in came:
+                where = 0 if any(inside(box, at) for box in boxes[name]["pieces"]) else 1 if any(inside(box, at) for box in boxes[name]["around"]) else 2
+                count.setdefault(etype, [0, 0, 0])[where] += 1
+            types.append(count)
+        print(f"{name}: in a piece / in the box around it / beside it, on vanilla | on ours")
+        for etype in sorted({*types[0], *types[1]}):
+            a, b = (" / ".join(f"{n:4d}" for n in count.get(etype, (0, 0, 0))) for count in types)
+            print(f"  {etype[1:]:<18} {a} | {b}")
+        # (A mob is shown where it was made, or a step from there: one in fifty that came in at a door is no answer.)
+        there = [{etype for etype, (n, _, _) in count.items() if n > max(1, sum(c[0] for c in count.values()) // 50)} for count in types]
+        want = there[0] & set(mc.MINDS)
+        if not theirs[name] or not ours[name]:
+            wrong += 1
+            print("  WRONG: nobody came at all, in it or beside it: this says nothing")
+        elif there[1] != want:
+            wrong += 1
+            print(f"  WRONG: in the pieces come {sorted(there[1])} on ours, on vanilla {sorted(want)} of those that have a mind")
+    if keep := next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--keep=")), None):
+        Path(keep).write_text(json.dumps({"seed": seed, "vanilla": theirs, "ours": ours, "boxes": boxes}, indent=1))
+    print(f"{len(sites)} structures, {rounds} rounds of {SPAWN_TICKS} ticks: " + (f"{wrong} WRONG" if wrong else "the same types in each"))
+    return 1 if wrong or proc.returncode != 0 else 0
 
 
 def main() -> int:
@@ -1035,6 +1178,8 @@ def main() -> int:
         places = [tuple(int(v) for v in place.split(":")) for place in option("places").split(",")] if option("places") \
             else PEOPLE_PLACES if people else HERD_PLACES
         return herds(args[1], seed, places, option("theirs"), people)
+    elif len(args) >= 2 and args[0] == "spawns":
+        return spawns(args[1], seed, words, int(option("rounds") or 10), option("theirs"))
     elif len(args) >= 3 and args[0] == "jar":
         record_jar(args[1], args[2])
     elif len(args) >= 3 and args[0] == "diff":

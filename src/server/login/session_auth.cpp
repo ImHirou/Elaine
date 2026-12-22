@@ -39,6 +39,7 @@ bool parse_profile_json(const std::string& body, AuthResult& out) {
 
 struct SessionAuth::Pool {
     struct Job {
+        u64 number;
         std::string username, hash;
         std::function<void(AuthResult&&)> done;
     };
@@ -48,6 +49,7 @@ struct SessionAuth::Pool {
     std::mutex mu;
     std::condition_variable cv;
     std::deque<Job> jobs;
+    u64 last = 0;  // the number of the newest
     bool stop = false;
     std::vector<std::thread> threads;
 };
@@ -69,12 +71,20 @@ SessionAuth::~SessionAuth() {
     http::finish();
 }
 
-void SessionAuth::verify(std::string username, std::string server_hash, std::function<void(AuthResult&&)> done) {
+u64 SessionAuth::verify(std::string username, std::string server_hash, std::function<void(AuthResult&&)> done) {
+    u64 number;
     {
         std::lock_guard<std::mutex> lk(pool_->mu);
-        pool_->jobs.push_back({std::move(username), std::move(server_hash), std::move(done)});
+        number = ++pool_->last;
+        pool_->jobs.push_back({number, std::move(username), std::move(server_hash), std::move(done)});
     }
     pool_->cv.notify_one();
+    return number;
+}
+
+void SessionAuth::cancel(u64 request) {
+    std::lock_guard<std::mutex> lk(pool_->mu);
+    std::erase_if(pool_->jobs, [request](const Pool::Job& job) { return job.number == request; });
 }
 
 void SessionAuth::Pool::worker() {

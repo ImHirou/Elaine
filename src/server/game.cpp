@@ -10,6 +10,7 @@
 #include "base/aligned.hpp"
 #include "base/clock.hpp"
 #include "base/log.hpp"
+#include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
 #include "text/text.hpp"
 #include "worldgen/random.hpp"
@@ -644,7 +645,7 @@ void Game::on_record(u32 ri, const InHeader& h, const u8* payload, u32 plen) {
             // Of one that has left for another dimension: it goes along, and is run where it arrives.
         } else if (UNLIKELY(!routed_.none()) && routed_.packet({ri, h.slot, h.gen}, payload, plen) == Routed::Kept::kFull) {
             // Nobody's - a player that was put out - or of one on its way here, for whom it is
-            // kept: and one that sends more than is kept is closed, as one that fills a ring is.
+            // kept: and one that sends more than is kept is closed (Strays::kMaxBytes).
             LOG_WARN("a connection sent too much before its player was here: it is closed");
             post(ri, {h.slot, h.gen, OutKind::SendClose, 0, nullptr});
         }
@@ -896,6 +897,15 @@ void Game::say_to(u32 pi, MailKind kind, std::span<const u8> record) {
 // entry for.
 u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, float yaw, float pitch, i32 view, u8 chat_visibility,
                       bool body) {
+    // ServerLevel.addPlayer: whatever is in the level with its UUID - a pig that a command gave it while the player was not
+    // here - is put out ("Force-added player with duplicate UUID", remove(DISCARDED)): two of one UUID are one to a client,
+    // which would not be shown the player. (Not copied: vanilla means the player's older self and casts it to one, so with
+    // a pig there it throws - "Couldn't place player in world" -, and nobody of that UUID gets in for as long as it is.)
+    if (const u32 other = ents_.find(made.uuid); UNLIKELY(other != kNone) && other >= players_.size()) {
+        LOG_WARN("%s has the UUID of an entity of type %u that is here: that one is put out", made.name.c_str(),
+                 ents_.type[other]);
+        remove_entity(ents_.slot[other]);
+    }
     const u32 pi = static_cast<u32>(players_.size());
     players_.push_back(std::move(made));
     const Player& p = players_[pi];
@@ -1011,6 +1021,11 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         p.enchant_seed = saved->enchant_seed != 0 ? saved->enchant_seed : static_cast<i32>(static_cast<u32>(random()));
         ents_.set_score(pi, saved->score);
         p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
+    }
+    if (saved) {  // LivingEntity.readAdditionalSaveData: who hurt it - looked for by the UUID when somebody asks
+        entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
+        v.by_player = saved->hurt_by_player, v.by_player_time = saved->hurt_by_player_time;
+        v.by_mob = saved->hurt_by_mob, v.by_mob_tick = java_sub(tick_count(pi), saved->hurt_by_mob_ago);
     }
     if (saved && saved->portal_cooldown > 0) {  // Entity.load: PortalCooldown
         ents_.make_cold(pi).portal_cooldown = saved->portal_cooldown;
@@ -1230,6 +1245,7 @@ void Game::respawn(u32 pi) {
         });
     }
     const float health_was = health(pi);
+    if (!whole) p.back_tick = tick_, p.back_pass = entity_tick_;
     mv.vitals = {};
     mv.body = {};
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
@@ -1466,6 +1482,13 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.enchant_seed = p.enchant_seed;
     d.seen_credits = p.seen_credits;
     d.portal_cooldown = portal_cooldown(pi);
+    {
+        last_hurt_by_mob(pi);  // (one that has died since is forgotten)
+        const entity::Vitals& v = vitals_of(pi);
+        d.hurt_by_player = {v.by_player.id, 0, v.by_player.some}, d.hurt_by_player_time = v.by_player_time;
+        d.hurt_by_mob_ago = java_sub(tick_count(pi), v.by_mob_tick);
+        d.hurt_by_mob = {v.by_mob.id, 0, v.by_mob.some && d.hurt_by_mob_ago <= 100};
+    }
     d.respawn_set = p.respawn.set, d.respawn_forced = p.respawn.forced;
     d.respawn_pos[0] = p.respawn.pos.x, d.respawn_pos[1] = p.respawn.pos.y, d.respawn_pos[2] = p.respawn.pos.z;
     d.respawn_yaw = p.respawn.yaw, d.respawn_pitch = p.respawn.pitch;
@@ -1739,26 +1762,29 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
     switch (id) {
         case sbid::kMovePlayerPos: {
             const auto m = sb::MovePlayer::decode_pos(rd);
-            if (rd.ok) on_move(pi, m, true, false);
+            if (rd.done()) on_move(pi, m, true, false);
             break;
         }
         case sbid::kMovePlayerPosRot: {
             const auto m = sb::MovePlayer::decode_pos_rot(rd);
-            if (rd.ok) on_move(pi, m, true, true);
+            if (rd.done()) on_move(pi, m, true, true);
             break;
         }
         case sbid::kMovePlayerRot: {
             const auto m = sb::MovePlayer::decode_rot(rd);
-            if (rd.ok) on_move(pi, m, false, true);
+            if (rd.done()) on_move(pi, m, false, true);
             break;
         }
         case sbid::kMovePlayerStatusOnly: {
             const auto m = sb::MovePlayer::decode_status(rd);
-            if (rd.ok) on_move(pi, m, false, false);
+            if (rd.done()) on_move(pi, m, false, false);
             break;
         }
         case sbid::kKeepAlive:
-            if (rd.be64() == p.keepalive_id && p.keepalive_pending) {
+            // handleKeepAlive: an answer that nobody waits for, or to another question, ends the connection as one that
+            // never comes does. (What is waited for goes along into another dimension: it is the Player's.)
+            if (const u64 answer = rd.be64(); rd.done()) {
+                if (!p.keepalive_pending || answer != p.keepalive_id) return kick(pi, Text::translatable("disconnect.timeout"));
                 p.keepalive_pending = false;
                 const u32 was = p.latency_ms;
                 p.latency_ms = static_cast<u32>((base::now_ns() - p.keepalive_sent_ns) / base::kNsPerMs);
@@ -1767,28 +1793,30 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             break;
         case sbid::kAcceptTeleportation: {
             const auto a = sb::AcceptTeleportation::decode(rd);
-            if (rd.ok) on_accept_teleport(pi, a);
+            if (rd.done()) on_accept_teleport(pi, a);
             break;
         }
         case sbid::kPingRequest: {
             const u64 t = rd.be64();
-            if (rd.ok) send(pi, cb::PlayPong{t});
+            if (rd.done()) send(pi, cb::PlayPong{t});
             break;
         }
-        case sbid::kPlayerLoaded: p.loaded_at_tick = 0; break;
+        case sbid::kPlayerLoaded:
+            if (rd.done()) p.loaded_at_tick = 0;
+            break;
         case sbid::kClientCommand: {
             const auto c = sb::ClientCommand::decode(rd);
-            if (rd.ok) on_client_command(pi, c);
+            if (rd.done()) on_client_command(pi, c);
             break;
         }
         case sbid::kChunkBatchReceived: {
             const auto b = sb::ChunkBatchReceived::decode(rd);
-            if (rd.ok) on_chunk_batch_received(pi, b.desired_chunks_per_tick);
+            if (rd.done()) on_chunk_batch_received(pi, b.desired_chunks_per_tick);
             break;
         }
         case sbid::kPlayerInput: {
             const auto in = sb::PlayerInput::decode(rd);
-            if (rd.ok && client_loaded(p)) {
+            if (rd.done() && client_loaded(p)) {
                 acted(pi);
                 p.shift = (in.flags & sb::PlayerInput::kShift) != 0;
                 ents_.set_shared_flag(pi, entity::shared_flag::kShiftKeyDown, p.shift);  // Entity.setShiftKeyDown
@@ -1797,27 +1825,27 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         }
         case sbid::kPlayerCommand: {
             const auto c = sb::PlayerCommand::decode(rd);
-            if (rd.ok) on_player_command(pi, c);
+            if (rd.done()) on_player_command(pi, c);
             break;
         }
         case sbid::kClientInformation: {
             const auto info = sb::ClientInformation::decode(rd);
-            if (rd.ok) on_client_information(pi, info);
+            if (rd.done()) on_client_information(pi, info);
             break;
         }
         case sbid::kSpectatorAction: {
             const auto a = sb::SpectatorAction::decode(rd);
-            if (rd.ok) on_spectator_action(pi, a);
+            if (rd.done()) on_spectator_action(pi, a);
             break;
         }
         case sbid::kTeleportToEntity: {
             const auto t = sb::TeleportToEntity::decode(rd);
-            if (rd.ok) on_teleport_to_entity(pi, t.uuid);
+            if (rd.done()) on_teleport_to_entity(pi, t.uuid);
             break;
         }
         case sbid::kChangeGameMode: {  // handleChangeGameMode: as the command, of who may use that
             const auto c = sb::ChangeGameMode::decode(rd);
-            if (!rd.ok) break;
+            if (!rd.done()) break;
             if (p.level < cmd::kGamemasters) {
                 LOG_WARN("Player %s tried to change game mode without required permissions", p.name.c_str());
                 break;
@@ -1833,12 +1861,12 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kPlayerAbilities: {
             const auto a = sb::PlayerAbilities::decode(rd);
             // handlePlayerAbilities: only who may fly flies.
-            if (rd.ok) p.flying = (a.flags & sb::PlayerAbilities::kFlying) != 0 && p.may_fly();
+            if (rd.done()) p.flying = (a.flags & sb::PlayerAbilities::kFlying) != 0 && p.may_fly();
             break;
         }
         case sbid::kSetCarriedItem: {  // handleSetCarriedItem
             const auto c = sb::SetCarriedItem::decode(rd);
-            if (rd.ok && c.slot >= 0 && c.slot < static_cast<i16>(inv::kHotbarSize)) {
+            if (rd.done() && c.slot >= 0 && c.slot < static_cast<i16>(inv::kHotbarSize)) {
                 // "if (selected != slot && getUsedItemHand() == MAIN_HAND) stopUsingItem()"
                 if (p.menu.inv.selected != c.slot && p.use.remaining > 0 && p.use.hand == 0) stop_using(pi);
                 p.menu.inv.selected = static_cast<u8>(c.slot);
@@ -1853,75 +1881,62 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             break;
         }
         case sbid::kSetCreativeModeSlot: {
+            // GameProtocols.HAS_INFINITE_MATERIALS: "Not in creative mode" - skipped before a byte of it is read.
+            if (!p.instabuild()) return;
             const auto c = sb::SetCreativeModeSlot::decode(rd);
             ItemStack stack;
             // A heavy stack costs the tick thread its reading: more of them than a client may
             // send in a while is refused unread - as a stack that is not read is.
             if (rd.ok && rd.remaining() > item::kHeavyPatchBytes && !admit_heavy(p, static_cast<u32>(rd.remaining()))) {
                 LOG_DEBUG("%s sends heavy item stacks too fast, one refused", p.name.c_str());
-                on_creative_slot(pi, c.slot, {}, true);
-                break;
+                return on_creative_slot(pi, c.slot, {}, true);
             }
             const item::Verdict v = rd.ok ? item::read_untrusted(rd, stack) : item::Verdict::kMalformed;
             // Vanilla's decoder throws on such a stack, and on bytes left over behind a good one.
-            if (v == item::Verdict::kMalformed || (v == item::Verdict::kOk && !rd.done()))
-                kick(pi, "Invalid item stack");
-            else
-                on_creative_slot(pi, c.slot, std::move(stack), v == item::Verdict::kUnsupported);
-            break;
+            if (v == item::Verdict::kMalformed || (v == item::Verdict::kOk && !rd.done())) return kick_malformed(pi, id);
+            return on_creative_slot(pi, c.slot, std::move(stack), v == item::Verdict::kUnsupported);
         }
         case sbid::kContainerClick: {
             sb::ContainerClick c;
             sb::ContainerClick::decode(rd, c);
-            if (rd.done())
-                on_container_click(pi, c);
-            else
-                kick(pi, "Invalid container click");
+            if (rd.done()) on_container_click(pi, c);  // (may kick)
             break;
         }
-        // What the screens of a game master's blocks send (server/blocks/game_master.cpp): one that does not decode - a name that
-        // is no identifier, an enum out of range, bytes left over - closes the connection, as vanilla's decoder does.
+        // What the screens of a game master's blocks send (server/blocks/game_master.cpp): a name that is no identifier, an
+        // enum out of range do not decode.
         case sbid::kSetJigsawBlock: {
             const auto j = sb::SetJigsawBlock::decode(rd);
-            if (!rd.done()) return kick(pi, "Invalid jigsaw block");
-            on_set_jigsaw_block(pi, j);
+            if (rd.done()) on_set_jigsaw_block(pi, j);
             break;
         }
         case sbid::kSetStructureBlock: {
             const auto s = sb::SetStructureBlock::decode(rd);
-            if (!rd.done()) return kick(pi, "Invalid structure block");
-            on_set_structure_block(pi, s);
+            if (rd.done()) on_set_structure_block(pi, s);
             break;
         }
         case sbid::kSetCommandBlock: {
             const auto c = sb::SetCommandBlock::decode(rd);
-            if (!rd.done()) return kick(pi, "Invalid command block");
-            on_set_command_block(pi, c);  // server/blocks/command_blocks.cpp
+            if (rd.done()) on_set_command_block(pi, c);  // server/blocks/command_blocks.cpp
             break;
         }
         case sbid::kSetCommandMinecart: {
-            const auto c = sb::SetCommandMinecart::decode(rd);
-            if (!rd.done()) return kick(pi, "Invalid command minecart");
-            (void)c;
-            on_set_command_minecart(pi);
+            sb::SetCommandMinecart::decode(rd);
+            if (rd.done()) on_set_command_minecart(pi);
             break;
         }
         case sbid::kSetTestBlock: {
             const auto t = sb::SetTestBlock::decode(rd);
-            if (!rd.done()) return kick(pi, "Invalid test block");
-            on_set_test_block(pi, t);
+            if (rd.done()) on_set_test_block(pi, t);
             break;
         }
         case sbid::kTestInstanceBlockAction: {
             const auto t = sb::TestInstanceBlockAction::decode(rd);
-            if (!rd.done()) return kick(pi, "Invalid test instance");  // (its error message is the rest: on_test_instance_action)
-            on_test_instance_action(pi, t);
+            if (rd.done()) on_test_instance_action(pi, t);  // (its error message is the rest, read there: may kick)
             break;
         }
         case sbid::kSetBeacon: {  // (an effect that is no registry's: the packet does not decode)
             const auto b = sb::SetBeacon::decode(rd);
-            if (!rd.done()) return kick(pi, "Invalid beacon");
-            on_set_beacon(pi, b);
+            if (rd.done()) on_set_beacon(pi, b);
             break;
         }
         case sbid::kRenameItem: {
@@ -1941,37 +1956,37 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         }
         case sbid::kContainerClose: {
             sb::ContainerClose::decode(rd);
-            if (rd.ok) on_container_close(pi);
+            if (rd.done()) on_container_close(pi);
             break;
         }
         case sbid::kContainerSlotStateChanged: {
             const auto s = sb::ContainerSlotStateChanged::decode(rd);
-            if (rd.ok) on_container_slot_state(pi, s);
+            if (rd.done()) on_container_slot_state(pi, s);
             break;
         }
         case sbid::kPlayerAction: {
             const auto a = sb::PlayerAction::decode(rd);
-            if (rd.ok) on_player_action(pi, a);
+            if (rd.done()) on_player_action(pi, a);
             break;
         }
         case sbid::kUseItemOn: {
             const auto u = sb::UseItemOn::decode(rd);
-            if (rd.ok) on_use_item_on(pi, u);
+            if (rd.done()) on_use_item_on(pi, u);
             break;
         }
         case sbid::kUseItem: {
             const auto u = sb::UseItem::decode(rd);
-            if (rd.ok) on_use_item(pi, u);
+            if (rd.done()) on_use_item(pi, u);
             break;
         }
         case sbid::kPickItemFromBlock: {
             const auto pk = sb::PickItemFromBlock::decode(rd);
-            if (rd.ok) on_pick_block(pi, pk);
+            if (rd.done()) on_pick_block(pi, pk);
             break;
         }
         case sbid::kPickItemFromEntity: {
             const auto pk = sb::PickItemFromEntity::decode(rd);
-            if (rd.ok) on_pick_entity(pi, pk);
+            if (rd.done()) on_pick_entity(pi, pk);
             break;
         }
         case sbid::kChatCommand:
@@ -1992,6 +2007,9 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         }
         case sbid::kCommandSuggestion: {
             const auto c = sb::CommandSuggestion::decode(rd);
+            // ServerboundCommandSuggestionPacket.CHAT_ONLY_STREAM_CODEC, of who may not write into a command block: what does
+            // not decode as a line of chat is skipped.
+            if ((!rd.ok || utf16_length(c.command) > sb::Chat::kMaxChars) && !game_master(pi)) return;
             if (rd.done()) on_command_suggestion(pi, c);
             break;
         }
@@ -2012,7 +2030,7 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             break;
         case sbid::kDebugSubscriptionRequest: {
             const auto r = sb::DebugSubscriptionRequest::decode(rd, gen::debug_subscription::kCount);
-            if (rd.done() && r.ok) on_debug_subscription_request(pi, r);
+            if (rd.ok &= r.ok; rd.done()) on_debug_subscription_request(pi, r);
             break;
         }
         case sbid::kAttack: {
@@ -2029,8 +2047,23 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             sb::Punch::decode(rd);
             if (rd.done()) on_punch(pi);
             break;
-        default: break;  // not handled yet: the packet is skipped, not an error
+        // Neither was asked for. (The first throws, on the network's thread: Connection.exceptionCaught says it.)
+        case sbid::kConfigurationAcknowledged:
+            return kick(pi, Text::translatable("disconnect.genericReason")
+                                .arg("Internal Exception: java.lang.IllegalStateException: Client acknowledged config, "
+                                     "but none was requested"));
+        case sbid::kCookieResponse: return kick(pi, Text::translatable("multiplayer.disconnect.unexpected_query_response"));
+        // An id there is not. What this server does not read yet the reactor leaves out (proto/body_limits.hpp: a new case
+        // here has its line there); it hands on only what is longer than it can be.
+        default: rd.ok = false;
     }
+    // Whatever was not read to its end, and no further, does not decode: vanilla closes the connection over it, and does
+    // nothing of what it says. (Who was put out above had a packet that could be read.)
+    if (UNLIKELY(!rd.done())) kick_malformed(pi, id);
+}
+
+void Game::kick_malformed(u32 pi, u32 id) {
+    kick(pi, Text::translatable("disconnect.genericReason").arg(undecodable(ids::play::sb::kNames, id)));
 }
 
 // ServerGamePacketListenerImpl.tick: who has done nothing for player-idle-timeout minutes is thrown out.
@@ -2044,7 +2077,7 @@ void Game::keepalives(u64 now) {
     for (u32 pi = static_cast<u32>(players_.size()); pi-- > 0;) {  // backwards: kick() swap-removes
         Player& p = players_[pi];
         if (p.keepalive_pending) {
-            if (now - p.keepalive_sent_ns > kKeepAliveTimeoutNs) kick(pi, "Timed out");
+            if (now - p.keepalive_sent_ns > kKeepAliveTimeoutNs) kick(pi, Text::translatable("disconnect.timeout"));
         } else if (now - p.keepalive_sent_ns >= kKeepAliveEveryNs) {
             p.keepalive_pending = true;
             p.keepalive_sent_ns = now;

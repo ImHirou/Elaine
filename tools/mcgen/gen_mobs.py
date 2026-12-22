@@ -739,13 +739,13 @@ PORTED_MOBS = {
             # tracker's state they read and write is ported, a husk's.)
             "isUnderWaterConverting": "ported", "canBreakDoors": "ported", "setCanBreakDoors": "ported", "isBaby": "ported",
             "getBaseExperienceReward": "ported", "setBaby": "ported", "onSyncedDataUpdated": "ported", "convertsInWater": DROWNS,
-            "tick": DROWNS, "convertVillagerToZombieVillager": "left out: villagers", "isSunSensitive": "engine",
+            "tick": DROWNS, "convertVillagerToZombieVillager": "ported", "isSunSensitive": "engine",
             "hurtServer": "ported",
             "doHurtTarget": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "getStepSound": "engine", "getConversionSound": DROWNS, "convertsToWhenDrowning": DROWNS,
             "playStepSound": "engine", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",
             "populateDefaultEquipmentSlots": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
-            "killedEntity": "left out: villagers", "getDefaultDimensions": "engine",
+            "killedEntity": "ported", "getDefaultDimensions": "engine",
             "canHoldItem": "left out: no egg for a young one that rides (nothing rides)", "wantsToPickUp": "ported",
             "finalizeSpawn": "left out: a jockey",
             "onOffspringSpawnedFromEgg": "ported", "setInWaterTime": "ported", "setConversionTime": "ported",
@@ -1935,6 +1935,8 @@ inline constexpr unsigned char kFloor[] = {
     shulker_no_teleport = sorted(block_tags["minecraft:shulker_does_not_teleport_to"])
     repellents = sorted(block_tags.get("minecraft:hoglin_repellents") or die("the block tag #hoglin_repellents is gone (HoglinSpecificSensor)"))
     diggable = sorted(block_tags.get("minecraft:sniffer_diggable_block") or die("the block tag #sniffer_diggable_block is gone"))
+    cures = sorted(block_tags.get("minecraft:speeds_up_zombie_villager_curing")
+                   or die("the block tag #speeds_up_zombie_villager_curing is gone (ZombieVillager.getConversionProgress)"))
     snaps_horn = sorted(block_tags.get("minecraft:snaps_goat_horn")
                         or die("the block tag #snaps_goat_horn is gone: RamTarget.hasRammedHornBreakingBlock asked it"))
     # Goat.createHorn draws one of a tag's instruments (Registry.getRandomElementOf): their order is the tag's.
@@ -2007,6 +2009,7 @@ inline constexpr unsigned char kFloor[] = {
         return members
 
     raiders = sorted(entity_ids[n] for n in of_class("Raider", "a HurtByTargetGoal of Raider.class"))
+    zombies = sorted(entity_ids[n] for n in of_class("Zombie", "Zombie.killedEntity"))
     illagers = sorted(entity_ids[n] for n in of_class("AbstractIllager", "AbstractIllager.considersEntityAsAlly"))
     if illagers != sorted(entity_ids[n] for n in tagged_types("illager_friends", "AbstractIllager.considersEntityAsAlly")):
         die("the entity type tag #illager_friends is not the types of class AbstractIllager any more: Game::can_target asks "
@@ -2382,6 +2385,15 @@ inline constexpr unsigned short kShulkerDoesNotTeleportTo[] = {""" + ", ".join(s
 inline constexpr unsigned short kHoglinRepellents[] = {""" + ", ".join(str(b) for b in repellents) + """};
 // BlockTags.SNIFFER_DIGGABLE_BLOCK: what a sniffer digs in (Sniffer.canDig) - by block id, sorted.
 inline constexpr unsigned short kSnifferDiggable[] = {""" + ", ".join(str(b) for b in diggable) + """};
+// The types that are a Zombie, with a mind here or without one: by whom a villager that is killed becomes a zombie villager
+// (Zombie.killedEntity) - and BlockTags.SPEEDS_UP_ZOMBIE_VILLAGER_CURING, what one that is becoming a villager again likes to have
+// about it (ZombieVillager.getConversionProgress), by block id. Both sorted.
+inline constexpr unsigned short kZombies[] = {""" + ", ".join(str(t) for t in zombies) + """};
+inline constexpr unsigned short kCuresZombieVillager[] = {""" + ", ".join(str(b) for b in cures) + """};
+// EntityTypeTags.BURN_IN_DAYLIGHT, a bit an entity type: whom the sun sets alight (Mob.aiStep: burnUndead), with a mind here
+// (Mob::burns, of its row) or without one.
+inline constexpr unsigned long long kBurnsInDaylight[""" + str((len(entity_ids) + 63) // 64) + """] = {""" + ", ".join(
+        f"0x{sum(1 << (entity_ids[n] & 63) for n in burns if entity_ids[n] >> 6 == word):016X}ull" for word in range((len(entity_ids) + 63) // 64)) + """};
 // BlockTags.SNAPS_GOAT_HORN: the blocks a goat that runs into one breaks a horn off on (RamTarget.hasRammedHornBreakingBlock),
 // and InstrumentTags.REGULAR_GOAT_HORNS, SCREAMING_GOAT_HORNS: what the horn is an instrument of (Goat.createHorn), by
 // minecraft:instrument's id, in the tag's order - it is drawn from.

@@ -264,7 +264,7 @@ void Game::leave_marked() {
                 enter_push_grid(ents_.slot[pi], ents_.x[pi], ents_.z[pi], entity_type::kInfo[entity_type::kPlayer].width);
             }
             // ...and what it sent behind the mark is read here after all.
-            if (UNLIKELY(d.early.full))  // (more than is kept: closed, as a connection that fills a ring is)
+            if (UNLIKELY(d.early.full))  // (more than is kept: closed)
                 post(p.reactor, {p.slot, p.gen, OutKind::SendClose, 0, nullptr});
             else if (!d.early.bytes.empty())
                 run_strays({p.reactor, p.slot, p.gen}, d.early);
@@ -510,6 +510,8 @@ void Game::rebase(Player& p, const Crossing& c) const {
         if (at != kNever) at = at - c.tick + tick_;
     };
     if (p.loaded_at_tick != 0) move(p.loaded_at_tick);
+    move(p.back_tick);
+    if (p.back_pass != kNever) p.back_pass = p.back_pass - c.entity_tick + entity_tick_;
     move(p.swing_tick);
     move(p.jump_tick);
     move(p.quick_said);
@@ -775,8 +777,8 @@ void Game::settle(Traveller& t) {
         return;
     }
     if (t.strays.full || kept.full) {
-        // It sent more than is kept for one who is on its way: closed, as a connection that fills a ring is
-        // (its Leave follows, and takes the player out).
+        // It sent more than is kept for one who is on its way (Strays::kMaxBytes): closed. Its Leave follows, and
+        // takes the player out.
         post(conn.reactor, {conn.slot, conn.gen, OutKind::SendClose, 0, nullptr});
         return;
     }

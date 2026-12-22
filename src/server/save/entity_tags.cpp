@@ -105,18 +105,9 @@ void read_anger(nbt::Tag tag, Tag& out) {
 constexpr std::string_view kVillagerKeys[] = {
     "VillagerData", "VillagerDataFinalized", "Offers",          "Inventory",     "FoodLevel", "Gossips",
     "Xp",           "LastRestock",           "LastGossipDecay", "RestocksToday", "Brain"};
-constexpr std::string_view kZombieVillagerKeys[] = {"VillagerData",
-                                                    "VillagerDataFinalized",
-                                                    "Offers",
-                                                    "Gossips",
-                                                    "ConversionTime",
-                                                    "ConversionPlayer",
-                                                    "Xp",
-                                                    "IsBaby",
-                                                    "CanBreakDoors",
-                                                    "InWaterTime",
-                                                    "DrownedConversionTime"};
-constexpr std::string_view kDrownedKeys[] = {"IsBaby", "CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
+constexpr std::string_view kZombieVillagerKeys[] = {
+    "VillagerData", "VillagerDataFinalized", "Offers", "Gossips", "Xp", "CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
+constexpr std::string_view kDrownedKeys[] = {"CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
 constexpr std::string_view kCatKeys[] = {"Owner", "Sitting", "CollarColor"};
 constexpr std::string_view kNautilusKeys[] = {"Owner", "Sitting", "Brain"};
 constexpr std::string_view kHorseKeys[] = {"EatingHaystack", "Bred", "Temper", "Tame", "Owner", "Variant"};
@@ -365,6 +356,12 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             c.villager_profession == gen::villager_profession::kNone && c.villager_level == 1)
             c.villager_level = 0;
     }
+    // (What a body does something about: server/mobs/mob_zombie_villager.cpp.)
+    if (entity::is_zombie_body(type) && flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
+    if (type == entity_type::kZombieVillager) {
+        out.cure_time = number(tag, "ConversionTime", -1);
+        out.has_cure_starter = uuid_of(tag.get("ConversionPlayer"), out.cure_starter);
+    }
     if (type == entity_type::kHorse) c.horse_variant = int_or(tag, "Variant", 0);  // Horse.readAdditionalSaveData
     keep_unread(type, tag, c.unread);
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
@@ -436,7 +433,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             }
         }
     } else if (type == entity_type::kItem) {
-        c.has_taker = uuid_of(tag.get("Owner"), c.taker);  // (`Thrower` is asked by advancements alone: not kept)
+        // (`Thrower` is not kept: who picks it up asks for it for an advancement, a sculk shrieker for whom to warn, and
+        // `/execute on origin` - none of which is here.)
+        c.has_taker = uuid_of(tag.get("Owner"), c.taker);
         if (const nbt::Tag stack = tag.get("Item")) {
             const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
             if (r == item::Verdict::kUnsupported) {
@@ -616,6 +615,9 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {
+        if (UNLIKELY(entity::is_zombie_body(ents_.type[ents_.by_slot(slot)])))
+            zombie_body_loaded(ents_.by_slot(slot), (monster.monster & cold::kBabyZombie) != 0, t.cure_time,
+                               t.has_cure_starter ? &t.cure_starter : nullptr);
         const ai::Mind* m = mind_of(slot);
         if (!m) return;
         const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[m->type]].classes;
@@ -764,10 +766,11 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
 }
 
 // LivingEntity.addAdditionalSaveData: "last_hurt_by_player" and how long it is that player's, "last_hurt_by_mob" and how
-// long ago that was, each where it has one - of the second while it counts (Game::last_hurt_by_mob).
+// long ago that was, each where it has one - of the second while it counts: whoever writes asks Game::last_hurt_by_mob
+// first, which forgets one that has died.
 void Game::write_hurt_by(u32 row, nbt::Writer& w) const {
     const u32 slot = ents_.slot[row];
-    if (slot >= movers_.size()) return;
+    if (!living(row) || slot >= movers_.size()) return;
     const entity::Vitals& v = movers_[slot].vitals;
     if (v.by_player.some) {
         put_uuid(w, "last_hurt_by_player", v.by_player.id);
@@ -856,6 +859,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_goat_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
+    write_zombie_body_tag(row, w, false);
     write_hurt_by(row, w);
     if (const u32 slot = ents_.slot[row]; is_shot(slot) && shots_[slot].glow != kSpectralDuration)
         w.put_int("Duration", shots_[slot].glow);

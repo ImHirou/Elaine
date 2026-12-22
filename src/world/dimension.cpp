@@ -101,6 +101,7 @@ Dimension::~Dimension() {
         std::free(c.keep.bytes);
         std::free(c.post_process.bytes);
         std::free(c.made_entities.bytes);
+        std::free(c.structure_boxes.bytes);
         light_.release_chunk(c);
     });
 }
@@ -143,6 +144,7 @@ Chunk& Dimension::adopt(LoadedChunk& lc) {
     c->keep = kept_copy(from.keep);
     c->post_process = kept_copy(from.post_process);
     c->made_entities = kept_copy(from.made_entities);
+    c->structure_boxes = kept_copy(from.structure_boxes);
     c->post_listed = false;
     c->spawn_listed = false;
     c->status = ChunkStatus::Generated;
@@ -404,6 +406,7 @@ void Dimension::unload(Chunk& c) {
     std::free(c.keep.bytes);
     std::free(c.post_process.bytes);
     std::free(c.made_entities.bytes);
+    std::free(c.structure_boxes.bytes);
     map_.remove(c.x, c.z);
     c.~Chunk();
     chunk_pool_.free(&c);

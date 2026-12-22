@@ -69,6 +69,12 @@ def load_registry(ns: str) -> list[str]:
     return re.findall(r'^\s+"([^"]+)",$', body, re.M)
 
 
+def load_structures() -> dict[str, int]:
+    """{'fortress': 23, ...}: the structures, each by its place in the registry (which no client is told)."""
+    text = (_gen_dir() / "worldgen_structures.hpp").read_text()
+    return {name: i for i, name in enumerate(re.findall(r'^    \{"(\w+)", Type::', text, re.M))}
+
+
 IDS = load_ids()
 META = load_meta()
 BLOCK = _constants("blocks.hpp", "proto::gen::block")   # default block state id per block: BLOCK["kStone"]
@@ -463,8 +469,8 @@ def offline_uuid(name: str) -> str:
 # What says where a player is: a server cuts off whoever does it twice in one tick of its own
 # (ServerGamePacketListenerImpl.handleMovePlayer, receivedPositionThisTick).
 PLACES = {"move_player_pos", "move_player_pos_rot"}
-# ...and what says whether it stands: the last byte of each of these, bit 0 (ServerboundMovePlayerPacket.packFlags).
-MOVES = PLACES | {"move_player_rot", "move_player_status_only"}
+# ...and what says whether it stands: the last byte of each of these, bit 0 (ServerboundMovePlayerPacket.packFlags). So long is each.
+MOVES = {"move_player_pos": 25, "move_player_pos_rot": 33, "move_player_rot": 9, "move_player_status_only": 1}
 # As far as the first of them in a tick of the server's takes a player that nothing has thrown, from where that tick began
 # (handlePlayerPositionChange, "moved too quickly!": a hundred, squared). Who says that it is further off is put back.
 FARTHEST = 10.0
@@ -668,10 +674,13 @@ class Client:
 
     def _note_feet(self, name: str, payload: bytes) -> None:
         """What this client says of where it is, for _told_again() - and whether a server will believe it. A step that none
-        takes is a mistake in the scenario: said here, and not a page later by whatever comes of a player that was put back."""
+        takes is a mistake in the scenario: said here, and not a page later by whatever comes of a player that was put back.
+        (What is no such packet - too short, or with something behind it - says nothing: the server does not read it.)"""
         if name == "ping_request":
             self._pings += 1
             self._asked.append(next(Client._count))
+        elif name in MOVES and len(payload) != MOVES[name] or name == "accept_teleportation" and len(payload) < 33:
+            pass
         elif name in MOVES:
             if payload[-1] & 1 and self.feet:
                 x, y, z = self.feet            # (as wide as it stands: 0.6f)
@@ -1222,6 +1231,16 @@ class Client:
                   struct.pack(">H", port) + varint(intent))
         self.state = {1: "status", 2: "login", 3: "login"}[intent]
 
+    def answer_key(self, r: Reader) -> dict:
+        """The server's request for encryption answered: from here on both sides encrypt, and the server goes to ask the
+        session server about the player."""
+        server_id, spki, challenge, should_auth = r.str(), r.byte_array(), r.byte_array(), r.bool()
+        r.done()
+        secret = os.urandom(16)
+        self.send("key", varint(128) + rsa_encrypt_pkcs1(spki, secret) + varint(128) + rsa_encrypt_pkcs1(spki, challenge))
+        self.enc, self.dec = Cfb8(secret, True), Cfb8(secret, False)
+        return {"encrypted": True, "should_authenticate": should_auth, "hash": server_hash(server_id, secret, spki)}
+
     def login(self, name: str, online: bool = False) -> dict:
         """Run login up to and including login_acknowledged. Returns the profile the server sent."""
         self.handshake(2)
@@ -1230,12 +1249,7 @@ class Client:
         info: dict = {"encrypted": False}
         if got == "hello":
             assert online, "server asked for encryption in offline mode"
-            server_id, spki, challenge, should_auth = r.str(), r.byte_array(), r.byte_array(), r.bool()
-            r.done()
-            secret = os.urandom(16)
-            info.update(encrypted=True, should_authenticate=should_auth, hash=server_hash(server_id, secret, spki))
-            self.send("key", varint(128) + rsa_encrypt_pkcs1(spki, secret) + varint(128) + rsa_encrypt_pkcs1(spki, challenge))
-            self.enc, self.dec = Cfb8(secret, True), Cfb8(secret, False)
+            info.update(self.answer_key(r))
             got, r = self.recv()
         if got == "login_compression":
             self.threshold = r.varint()

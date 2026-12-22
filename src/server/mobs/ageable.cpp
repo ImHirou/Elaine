@@ -97,6 +97,10 @@ PoseSize Game::young_size(u32 type) {
     if (type == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
     // Villager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.63f)".
     if (type == entity_type::kVillager) return {0.49f, 0.98f, 0.63f};
+    // ZombieVillager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.67f)".
+    if (type == entity_type::kZombieVillager) return {0.49f, 0.98f, 0.67f};
+    // Drowned.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.775f)".
+    if (type == entity_type::kDrowned) return {0.49f, 0.98f, 0.775f};
     // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; anything else's are LivingEntity's: getAgeScale, a half.
     const float scale = type == entity_type::kTurtle ? 0.3f : 0.5f;
     return {info.width * scale, info.height * scale, info.eye_height * scale};

@@ -78,6 +78,14 @@ void finish_chunk(GenChunk& g, LoadedChunk& out) {
         std::memcpy(p, g.entities.data(), g.entities.size());
         c.made_entities = {static_cast<u32>(g.entities.size()), p};
     }
+    c.structure_boxes = {};
+    c.boxes_known = true;
+    if (!g.structure_boxes.empty()) {
+        const u32 bytes = static_cast<u32>(g.structure_boxes.size() * sizeof(StructureBox));
+        u8* p = static_cast<u8*>(out.arena.alloc(bytes));
+        std::memcpy(p, g.structure_boxes.data(), bytes);
+        c.structure_boxes = {bytes, p};
+    }
     // Block entities are the game's records, written by the game: it is handed what generation
     // made of them as it lies (ChunkParts::made_block_entities).
     if (!g.block_entities.empty()) {

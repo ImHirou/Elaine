@@ -4,8 +4,11 @@
 // AbstractNautilus), as the entries of the mob's tag it comes to - see mobs.hpp.
 //
 // Not here, and counted where it would be (Region::note_unported_shapes): the chicken a baby zombie villager or a baby
-// drowned may come riding - one of either in four hundred.
+// drowned may come riding - one of either in four hundred. What it draws is drawn.
 #include "worldgen/mobs.hpp"
+
+#include <algorithm>
+#include <cmath>
 
 #include "entity/variants.hpp"
 #include "nbt/ops.hpp"
@@ -32,15 +35,24 @@ static_assert(st::kCatSoundVariants == reg::cat_sound_variant::kCount);
 static_assert(st::kCowSoundVariants == reg::cow_sound_variant::kCount);
 static_assert(st::kPigSoundVariants == reg::pig_sound_variant::kCount);
 
-constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
+constexpr i32 kBabyAge = -24000;                      // AgeableMob.BABY_START_AGE
+constexpr double kBonusSpread = 0.11485000000000001;  // Mob.finalizeSpawn: "random.triangle(0.0, 0.11485000000000001)"
 
 bool in_biomes(const u64 (&biomes)[2], u32 biome) { return biome < 128 && (biomes[biome >> 6] >> (biome & 63) & 1); }
+
+// Where a mob is finalized: whose dice it rolls ("level.getRandom()"), in which world, and the biome of the block it is in.
+struct Place {
+    WorldRandom& random;
+    const NoiseWorld& world;
+    u32 biome;
+};
+Place place_in(Region& region, Region::Pos at) { return {region.random(), region.world(), region.biome(at.x, at.y, at.z)}; }
 
 // One mob on its way through finalizeSpawn: what is drawn for it, and the entries of its tag that come of that.
 class Finalizing {
   public:
-    Finalizing(Region& region, u32 type, Region::Pos at, const SpawnedBy& by)
-        : region_(region), source_(region.random()), type_(type), at_(at), by_(by), over_(over_bytes_) {
+    Finalizing(const Place& place, u32 type, Region::Pos at, const SpawnedBy& by)
+        : place_(place), source_(place.random), type_(type), at_(at), by_(by), over_(over_bytes_) {
         over_.root(nbt::kCompound);
     }
 
@@ -50,13 +62,19 @@ class Finalizing {
         switch (type_) {
             // Their classes add nothing to Mob's that draws or that a tag says. (AgeableMob draws for a baby from the
             // second of a group on: each mob of a structure is the first of a group of its own. A villager of a template
-            // says which kind it is: finalizeVillagerType leaves it at that. Camel.finalizeSpawn has it stand since 53 ticks
-            // before now, so that it is done getting up: one that says nothing stands since tick nought, and is so too.)
+            // says which kind it is: finalizeVillagerType leaves it at that.)
             case et::kAllay:
-            case et::kCamel:
             case et::kElderGuardian:
             case et::kIronGolem:
             case et::kVillager: mob(); return true;
+            // Camel.finalizeSpawn has it stand since 53 ticks before now, so that it is done getting up: one that says nothing
+            // stands since tick nought, and is so too. And what goes into a chunk in the making is saved there and then
+            // (ProtoChunk.addEntity: entity.save), a camel as a tame one, whatever it was: "Tame" is isTamed(), which Camel
+            // answers yes to. (It is the only key of all of these that says more than the mob did.)
+            case et::kCamel:
+                over_.put_byte("Tame", 1);
+                mob();
+                return true;
             case et::kCat: cat(); return true;
             case et::kCow:
                 farm_animal(reg::cow_variant::kNames, reg::cow_sound_variant::kNames);
@@ -113,8 +131,9 @@ class Finalizing {
         }
     }
 
-    // Drowned.finalizeSpawn: does it come riding a zombie nautilus?
+    // Drowned.finalizeSpawn: does it come riding a zombie nautilus? Zombie.finalizeSpawn: on a chicken?
     bool mounted() const { return mounted_; }
+    bool on_chicken() const { return on_chicken_; }
 
     // What the chunk keeps of the mob: `tag` with all of that put over it, one nameless compound.
     void write(std::span<const u8> tag, base::ByteBuf& out) {
@@ -174,7 +193,7 @@ class Finalizing {
     // left-handed.
     void mob() {
         if (!by_.has_bonus) {
-            const double amount = source_.triangle(0.0, 0.11485000000000001);
+            const double amount = source_.triangle(0.0, kBonusSpread);
             give(attr::kFollowRange, attr::kRandomSpawnBonus, amount, attr::kAddMultipliedBase);
         }
         over_.put_byte("LeftHanded", source_.next_float() < 0.05f ? 1 : 0);
@@ -191,10 +210,7 @@ class Finalizing {
     }
 
     // The climate a farm animal is of where the mob stands (mobs::kClimate, by the biome of the block it is in).
-    u32 climate() const {
-        const u32 biome = region_.biome(at_.x, at_.y, at_.z);
-        return biome < std::size(mobs::kClimate) ? mobs::kClimate[biome] : mobs::kTemperate;
-    }
+    u32 climate() const { return place_.biome < std::size(mobs::kClimate) ? mobs::kClimate[place_.biome] : mobs::kTemperate; }
 
     // Cow.finalizeSpawn, Pig.finalizeSpawn: the one variant of the biome, drawn among one; a sound variant.
     void farm_animal(std::span<const std::string_view> variants, std::span<const std::string_view> sounds) {
@@ -256,7 +272,7 @@ class Finalizing {
         over_.begin_compound("memories");
         over_.begin_compound("minecraft:home");
         over_.begin_compound("value");  // GlobalPos.CODEC
-        over_.put_string("dimension", region_.world().preset().dimension);
+        over_.put_string("dimension", place_.world.preset().dimension);
         const i32 pos[3] = {at_.x, at_.y, at_.z};
         over_.put_int_array("pos", pos);
         over_.end_compound();
@@ -277,10 +293,15 @@ class Finalizing {
         baby_ = source_.next_float() < 0.05f;  // Zombie.getSpawnAsBabyOdds
         if (baby_) {
             over_.put_byte("IsBaby", 1);
-            // On a chicken that is near - none is, in a chunk in the making -, or on a new one, which is not made.
+            // On a chicken that is near - none is, in a chunk in the making -, or on a new one, which is not made; but what
+            // its finalizeSpawn draws is drawn (Chicken's: its variant, one of one, and its sound; Mob's: how much further it
+            // follows, and its hand), as whatever asks this source next in the chunk goes on from there.
             if (!(static_cast<double>(source_.next_float()) < 0.05) && static_cast<double>(source_.next_float()) < 0.05) {
-                trace_unported("a chicken jockey (by its type)", type_);
-                region_.note_unported_shapes(1);
+                source_.next_int(1);
+                source_.next_int(static_cast<i32>(reg::chicken_sound_variant::kCount));
+                source_.triangle(0.0, kBonusSpread);
+                source_.next_float();
+                on_chicken_ = true;
             }
         }
         source_.next_float();
@@ -321,15 +342,14 @@ class Finalizing {
             over_.put_float("offhand", 2.0f);
             over_.end_compound();
         }
-        mounted_ = trident_ && source_.next_float() < 0.5f && !baby_ &&
-                   !in_biomes(st::kMoreFrequentDrowned, region_.biome(at_.x, at_.y, at_.z));
+        mounted_ = trident_ && source_.next_float() < 0.5f && !baby_ && !in_biomes(st::kMoreFrequentDrowned, place_.biome);
     }
 
     // ZombieNautilus.finalizeSpawn: its variant, one of one; then AbstractNautilus's: how long until it attacks
     // (NautilusAi.initMemories: two to three minutes).
     void nautilus() {
         source_.next_int(1);
-        const bool coral = in_biomes(st::kCoralNautilus, region_.biome(at_.x, at_.y, at_.z));
+        const bool coral = in_biomes(st::kCoralNautilus, place_.biome);
         over_.put_string("variant", reg::zombie_nautilus_variant::kNames[coral ? reg::zombie_nautilus_variant::kWarm
                                                                                : reg::zombie_nautilus_variant::kTemperate]);
         over_.begin_compound("Brain");
@@ -401,8 +421,8 @@ class Finalizing {
         over_.end_compound();
     }
 
-    Region& region_;
-    WorldRandom& source_;  // "level.getRandom()": the region's
+    const Place place_;
+    WorldRandom& source_;  // "level.getRandom()"
     const u32 type_;
     const Region::Pos at_;
     const SpawnedBy by_;
@@ -411,7 +431,7 @@ class Finalizing {
     Changed changed_[4];
     Worn worn_[5];
     u32 changed_count_ = 0, worn_count_ = 0;
-    bool baby_ = false, trident_ = false, mounted_ = false;
+    bool baby_ = false, trident_ = false, mounted_ = false, on_chicken_ = false;
 };
 
 // Entity.save of one a piece has made and put in the middle of a block, looking nowhere: what it is, where, and that it
@@ -430,36 +450,98 @@ void begin_mob(nbt::Writer& w, u32 type, Region::Pos at) {
 
 }  // namespace
 
-bool add_spawned(Region& region, u32 type, std::span<const u8> tag, Region::Pos at, const SpawnedBy& by) {
-    if (!et::kInfo[type].mob) {
-        region.add_entity(at.x, at.z, tag);
-        return true;
-    }
-    Finalizing mob(region, type, at, by);
-    if (!mob.run()) {
-        region.add_entity(at.x, at.z, tag);
-        return false;
-    }
-    base::ByteBuf made;
-    mob.write(tag, made);
+namespace {
+
+// finalizeSpawn, of the mob that `tag` makes at `at`: what a chunk keeps of it, into `out` (its nautilus, where it comes riding
+// one). `on_chicken`: it would have come riding a chicken. False: a type this does not know - nothing was drawn, nor written.
+bool finalize(const Place& place, u32 type, std::span<const u8> tag, Region::Pos at, const SpawnedBy& by, base::ByteBuf& out,
+              bool& on_chicken) {
+    Finalizing mob(place, type, at, by);
+    if (!mob.run()) return false;
+    on_chicken = mob.on_chicken();
     if (!mob.mounted()) {
-        region.add_entity(at.x, at.z, {made.data, made.len});
+        mob.write(tag, out);
         return true;
     }
     // Drowned.finalizeSpawn: the nautilus is made where the drowned is, finalized, ridden, and added - with its rider,
     // whom the chunk is not given again (ProtoChunk.addEntity: not one that is a passenger).
-    base::ByteBuf mount, with_rider;
+    base::ByteBuf made, mount;
+    mob.write(tag, made);
     nbt::Writer w(mount);
     w.root(nbt::kCompound);
     begin_mob(w, et::kZombieNautilus, at);
     w.begin_list("Passengers", nbt::kCompound, 1);
     w.put_raw({made.data + 1, made.len - 1});
     w.end_compound();
-    Finalizing nautilus(region, et::kZombieNautilus, at, {});
+    Finalizing nautilus(place, et::kZombieNautilus, at, {});
     nautilus.run();
-    nautilus.write({mount.data, mount.len}, with_rider);
-    region.add_entity(at.x, at.z, {with_rider.data, with_rider.len});
+    nautilus.write({mount.data, mount.len}, out);
     return true;
+}
+
+// Whether it is one of the two villagers in an igloo's cellar, whom nothing finalizes (StructurePlaceSettings.finalizeEntities:
+// the pieces of jigsaws have it set, SinglePoolElement.getSettings, and no other template's). They are clerics; those of the
+// villages have no trade (gen_templates.py looks).
+bool of_an_igloo(nbt::Tag mob) {
+    const nbt::Tag trade = mob.get("VillagerData").get("profession");
+    return trade.type == nbt::kString && trade.str() == "minecraft:cleric";
+}
+
+// Whether Mob.finalizeSpawn's bonus is in the tag already ("hasModifier(RANDOM_SPAWN_BONUS_ID)" of its follow range).
+bool has_bonus(nbt::Tag mob) {
+    const nbt::Tag list = mob.get("attributes");
+    if (list.type != nbt::kList) return false;
+    for (const nbt::Tag e : list.elements()) {
+        const nbt::Tag id = e.get("id"), modifiers = e.get("modifiers");
+        if (id.type != nbt::kString || id.str() != attr::kInfo[attr::kFollowRange].name || modifiers.type != nbt::kList) continue;
+        for (const nbt::Tag m : modifiers.elements())
+            if (const nbt::Tag of = m.get("id"); of.type == nbt::kString && of.str() == attr::kRandomSpawnBonus) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool add_spawned(Region& region, u32 type, std::span<const u8> tag, Region::Pos at, const SpawnedBy& by) {
+    base::ByteBuf made;
+    bool on_chicken = false;
+    const bool mob = et::kInfo[type].mob;
+    if (!mob || !finalize(place_in(region, at), type, tag, at, by, made, on_chicken)) {
+        region.add_entity(at.x, at.z, tag);
+        return !mob;
+    }
+    if (on_chicken) {
+        trace_unported("a chicken jockey (by its type)", type);
+        region.note_unported_shapes(1);
+    }
+    region.add_entity(at.x, at.z, {made.data, made.len});
+    return true;
+}
+
+void finalize_kept(const NoiseWorld& world, WorldRandom& random, StartClimate& climate, std::span<const u8> tag,
+                   base::ByteBuf& out) {
+    nbt::Doc doc;
+    const bool read = doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;
+    const nbt::Tag id = read ? doc.root().get("id") : nbt::Tag{}, pos = read ? doc.root().get("Pos") : nbt::Tag{};
+    const u32 type = id.type == nbt::kString ? world::find_entity_type(id.str()) : world::kNoId;
+    double where[3] = {};
+    u32 numbers = 0;
+    if (pos.type == nbt::kList)
+        for (const nbt::Tag v : pos.elements())  // (no world goes further: Level.isInSpawnableBounds)
+            if (numbers < 3 && v.numeric() && std::fabs(v.as_double()) < 3.0E7) where[numbers++] = v.as_double();
+    bool made = false;
+    if (type != world::kNoId && et::kInfo[type].mob && numbers == 3 && !of_an_igloo(doc.root())) {
+        const Region::Pos at{floor_int(where[0]), floor_int(where[1]), floor_int(where[2])};
+        const QuartCell cell = zoom_cell(world.zoom_seed(), at.x, at.y, at.z);
+        const i32 lowest = world.level_min_y() >> 2, cells = static_cast<i32>(world.level_sections()) * 4;
+        const u32 biome = climate.biome(cell.x, std::clamp(cell.y, lowest, lowest + cells - 1), cell.z);  // (Region::biome)
+        // (Where a hut may stand no village does: a cat there is a hut's.)
+        const SpawnedBy by{.has_bonus = has_bonus(doc.root()),
+                           .in_hut = in_biomes(st::kStructures[st::id::kSwampHut].biomes, biome)};
+        bool on_chicken = false;
+        made = finalize({random, world, biome}, type, tag, at, by, out, on_chicken);
+    }
+    if (!made) out.append(tag.data(), tag.size());
 }
 
 void add_mob(Region& region, u32 type, Region::Pos at, const SpawnedBy& by) {

@@ -690,6 +690,7 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
             const usize nothing = told.len;
+            if (living) last_hurt_by_mob(row);  // (one that has died since is forgotten: write_hurt_by)
             write_cold_tag(row, w);
             if (told.len != nothing)
                 w.end_compound();
@@ -716,8 +717,14 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
         return;
     }
     u32 slot;
+    read_from_ = ents_.size();  // (what is made stands behind what there is)
     while (r.ok && r.remaining() && read_entity(r, version, nullptr, slot)) {}
     if (!r.ok) LOG_ERROR("chunk %d, %d: its entities end too early; the rest is lost", c.x, c.z);
+    // An arrow that was read before who shot it: whoever comes to see it is told whose it is, though it lies there and asks
+    // no more (Projectile.getAddEntityPacket).
+    for (u32 row = read_from_; row < ents_.size(); ++row)
+        if (const u32 read = ents_.slot[row]; is_shot(read)) shot_owner(read);
+    read_from_ = kNone;
 }
 
 // One record of the version `version`, made an entity of this world: `slot` is its slot, or kNone for a record

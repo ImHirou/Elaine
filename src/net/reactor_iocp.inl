@@ -222,8 +222,8 @@ void Reactor::start_send(Conn& c) {
     p.op = kSend;
     p.slot = c.slot;
     // An overlapped send on a stream is done when all of it is sent (or none can be): one
-    // operation covers the buffer, as MSG_WAITALL makes one do on Linux.
-    WSABUF buf{b->len - b->rd, reinterpret_cast<char*>(b->data + b->rd)};
+    // operation covers the buffer, or a piece of a large one, as MSG_WAITALL makes one do on Linux.
+    WSABUF buf{std::min(b->len - b->rd, kSendPiece), reinterpret_cast<char*>(b->data + b->rd)};
     if (WSASend(sock(c.fd), &buf, 1, nullptr, 0, &p.ov, nullptr) != 0 && WSAGetLastError() != WSA_IO_PENDING) fail(p);
     c.send_busy = true;
     ++in_flight_;
@@ -236,7 +236,8 @@ void Reactor::run() {
     while (!stop_.load(std::memory_order_acquire)) {
         OVERLAPPED_ENTRY done[256];
         ULONG n = 0;
-        if (!GetQueuedCompletionStatusEx(port_, done, 256, &n, 250, FALSE)) n = 0;  // (the quarter second passed)
+        if (!GetQueuedCompletionStatusEx(port_, done, 256, &n, wait_ms(), FALSE)) n = 0;  // (the time passed)
+        begin_pass();
 
         for (ULONG i = 0; i < n; ++i) {
             OVERLAPPED* ov = done[i].lpOverlapped;

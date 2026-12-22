@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <fstream>
 #include <string>
@@ -563,6 +564,22 @@ struct Client {
     void send(const std::vector<u8>& bytes) const {
         ASSERT_EQ(::send(fd, bytes.data(), bytes.size(), MSG_NOSIGNAL), static_cast<ssize_t>(bytes.size()));
     }
+    // As much of it as is taken: the server may hang up over it.
+    void try_to_send(const std::vector<u8>& bytes) const {
+        for (usize sent = 0; sent < bytes.size();) {
+            const ssize_t n = ::send(fd, bytes.data() + sent, bytes.size() - sent, MSG_NOSIGNAL);
+            if (n <= 0) return;
+            sent += static_cast<usize>(n);
+        }
+    }
+    // The server hangs up, whatever it says first - and whether or not it has read all it was sent.
+    bool is_hung_up() const {
+        char buf[4096];
+        for (;;) {
+            const ssize_t r = ::recv(fd, buf, sizeof buf, 0);
+            if (r <= 0) return r == 0 || errno == ECONNRESET;
+        }
+    }
     // The next `n` bytes; fewer: the server hung up, or said nothing for five seconds.
     std::string read(usize n) const {
         std::string out(n, '\0');
@@ -587,10 +604,17 @@ struct Client {
     }
 };
 
-// Whoever sends a frame is in play, and the frame is what its login said.
+// Whoever sends a frame is in play, and the frame is what its login said - but one that says "wait" waits, and one that
+// says "deflate" is in play with compression.
 struct Sink final : net::PreSink {
+    static constexpr i32 kThreshold = 256;
     void on_open(net::Reactor&, net::Conn&) override {}
-    void on_frame(net::Reactor& r, net::Conn& c, std::span<const u8> body) override { r.promote_to_play(c, body); }
+    void on_frame(net::Reactor& r, net::Conn& c, std::span<const u8> body) override {
+        const std::string_view said(reinterpret_cast<const char*>(body.data()), body.size());
+        if (said.starts_with("wait")) return;
+        if (said == "deflate") r.set_compression(c, kThreshold);
+        EXPECT_TRUE(r.promote_to_play(c, body));
+    }
     void on_close(net::Reactor&, net::Conn&) override {}
 };
 
@@ -606,8 +630,7 @@ struct Net {
     std::vector<std::unique_ptr<net::Reactor>> reactors;
     std::thread thread;
 
-    explicit Net(u32 owners, base::Bell* hub_bell = nullptr) {
-        net::ReactorConfig rc;
+    explicit Net(u32 owners, base::Bell* hub_bell = nullptr, net::ReactorConfig rc = {}) {
         rc.bind_ip = "127.0.0.1";
         rc.port = 0;
         rc.max_conns = 16;
@@ -625,9 +648,10 @@ struct Net {
     }
     net::Reactor& r() { return *reactors[0]; }
 
-    // The next record of an owner's port, waited for (five seconds at most).
-    bool next(u32 owner, Record& out) {
-        const u64 until = base::now_ns() + 5 * base::kNsPerSec;
+    // The next record of an owner's port, waited for (five seconds at most). Not `drained`: the ring does not get its room
+    // back, as from an owner that stands.
+    bool next(u32 owner, Record& out, bool drained = true, u64 patience_ns = 5 * base::kNsPerSec) {
+        const u64 until = base::now_ns() + patience_ns;
         base::SpscBytes& in = r().inbound(owner);
         for (;;) {
             const u8* rec;
@@ -636,7 +660,7 @@ struct Net {
                 std::memcpy(&out.h, rec, sizeof out.h);
                 out.payload.assign(rec + sizeof out.h, rec + n);
                 in.pop(n);
-                in.release();
+                if (drained) in.release();
                 return true;
             }
             if (base::now_ns() > until) return false;
@@ -655,6 +679,40 @@ struct Net {
 };
 
 constexpr u32 kGame = 1;
+
+// A client that has logged in, and whose connection is the game's.
+struct Played {
+    Client client;
+    u32 slot = 0, gen = 0;
+    explicit Played(Net& net, std::string_view login = "login") : client(net.r().port()) {
+        client.send(frame(login));
+        Record rec;
+        EXPECT_TRUE(net.next(net::kHubOwner, rec));
+        EXPECT_EQ(rec.h.kind, net::InKind::Join);
+        slot = rec.h.slot, gen = rec.h.gen;
+        net.post(net::kHubOwner, {slot, gen, net::OutKind::Route, kGame, nullptr});
+        EXPECT_TRUE(net.next(net::kHubOwner, rec));
+        EXPECT_EQ(rec.h.kind, net::InKind::Routed);
+        EXPECT_TRUE(net.next(kGame, rec));
+        EXPECT_EQ(rec.h.kind, net::InKind::Routed);
+    }
+};
+
+// `n` packets in one piece, of 1000 bytes each, that say who sent them and which they are.
+std::vector<u8> many(char who, u32 n) {
+    std::vector<u8> out;
+    for (u32 i = 0; i < n; ++i) {
+        std::string body = who + std::to_string(i);
+        body.resize(1000, ' ');
+        const std::vector<u8> one = frame(body);
+        out.insert(out.end(), one.begin(), one.end());
+    }
+    return out;
+}
+std::string words(const Record& rec) {
+    const std::string s = rec.text();
+    return s.substr(0, s.find(' '));
+}
 
 }  // namespace
 
@@ -774,6 +832,286 @@ TEST(ReactorPorts, AConnectionThatClosedIsRoutedAllTheSame) {
         }
     }
     EXPECT_TRUE(reused);
+}
+
+// ---------------------------------------------------------------------------- what waits, and who is closed for it
+//
+// The game's ring here holds 64 packets of many(): a connection may have half of it at a time, and the last quarter is for
+// those that send little. A server's is 128 times as large.
+
+namespace {
+net::ReactorConfig small_ring() {
+    net::ReactorConfig rc;
+    rc.inbound_ring_bytes = 64u << 10;
+    return rc;
+}
+}  // namespace
+
+// One connection sends what fills the ring, and the game stands. Another's packet finds room all the same; and when the game
+// drains, everything the first has sent is there, in its order.
+TEST(ReactorPorts, NobodyPaysForWhatAnotherSends) {
+    Net net(2, nullptr, small_ring());
+    Played loud(net), quiet(net);
+    loud.client.send(many('l', 63));
+    Record rec;
+    for (u32 i = 0; i < 32; ++i) {
+        ASSERT_TRUE(net.next(kGame, rec, false));
+        ASSERT_EQ(words(rec), "l" + std::to_string(i));
+    }
+    quiet.client.send(frame(std::string(1600, 'q')));
+    ASSERT_TRUE(net.next(kGame, rec, false));
+    EXPECT_EQ(rec.h.kind, net::InKind::Packet);
+    EXPECT_EQ(rec.h.slot, quiet.slot);
+    EXPECT_EQ(rec.payload.size(), 1600u);
+
+    net.r().inbound(kGame).release();
+    for (u32 i = 32; i < 63; ++i) {
+        ASSERT_TRUE(net.next(kGame, rec));
+        ASSERT_EQ(rec.h.kind, net::InKind::Packet);
+        ASSERT_EQ(rec.h.slot, loud.slot);
+        ASSERT_EQ(words(rec), "l" + std::to_string(i));
+    }
+}
+
+// Five that send more than the ring holds between them: who sends little goes on finding room, and nobody is closed.
+TEST(ReactorPorts, AFullRingClosesNobody) {
+    Net net(2, nullptr, small_ring());
+    std::vector<std::unique_ptr<Played>> loud;
+    for (u32 i = 0; i < 5; ++i) loud.push_back(std::make_unique<Played>(net));
+    Played quiet(net);
+    for (u32 i = 0; i < 5; ++i) loud[i]->client.send(many(static_cast<char>('a' + i), 30));
+
+    std::string got[5];  // by who sent it: which of its packets have come
+    const auto take = [&](const Record& rec) {
+        const std::string said = words(rec);
+        got[said[0] - 'a'] += said.substr(1) + " ";
+    };
+    Record rec;
+    u32 seen = 0;
+    for (; seen < 47; ++seen) {
+        ASSERT_TRUE(net.next(kGame, rec, false));
+        take(rec);
+    }
+    quiet.client.send(frame("I am here"));
+    for (;; ++seen) {
+        ASSERT_TRUE(net.next(kGame, rec, false));
+        if (rec.h.slot == quiet.slot) break;
+        take(rec);
+    }
+    EXPECT_EQ(rec.text(), "I am here");
+    EXPECT_LE(seen, 48u);  // three quarters of the ring
+
+    net.r().inbound(kGame).release();
+    for (; seen < 5 * 30; ++seen) {
+        ASSERT_TRUE(net.next(kGame, rec));
+        ASSERT_EQ(rec.h.kind, net::InKind::Packet);
+        take(rec);
+    }
+    std::string all;
+    for (u32 i = 0; i < 30; ++i) all += std::to_string(i) + " ";
+    for (const std::string& of_one : got) EXPECT_EQ(of_one, all);
+}
+
+// The hub takes little of a connection, as it only keeps it for the game: the rest waits, and is the game's behind its Routed -
+// a packet too that is larger than anything the hub takes.
+TEST(ReactorPorts, WhatWaitsAtTheHubIsTheGames) {
+    net::ReactorConfig rc = small_ring();
+    rc.hub_ring_bytes = 64u << 10;  // four packets of one connection
+    Net net(2, nullptr, rc);
+    Client client(net.r().port());
+    std::vector<u8> bytes = frame("login");
+    const std::vector<u8> before = many('m', 6), large = frame(std::string(5000, 'x')), after = many('n', 2);
+    for (const auto& part : {before, large, after}) bytes.insert(bytes.end(), part.begin(), part.end());
+    client.send(bytes);
+    Record rec;
+    ASSERT_TRUE(net.next(net::kHubOwner, rec));
+    ASSERT_EQ(rec.h.kind, net::InKind::Join);
+    for (u32 i = 0; i < 4; ++i) {
+        ASSERT_TRUE(net.next(net::kHubOwner, rec));
+        ASSERT_EQ(words(rec), "m" + std::to_string(i));
+    }
+    net.post(net::kHubOwner, {rec.h.slot, rec.h.gen, net::OutKind::Route, kGame, nullptr});
+    ASSERT_TRUE(net.next(net::kHubOwner, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Routed);
+    ASSERT_TRUE(net.next(kGame, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Routed);
+    for (const std::string_view want : {"m4", "m5"}) {
+        ASSERT_TRUE(net.next(kGame, rec));
+        EXPECT_EQ(words(rec), want);
+    }
+    ASSERT_TRUE(net.next(kGame, rec));
+    EXPECT_EQ(rec.payload.size(), 5000u);
+    for (const std::string_view want : {"n0", "n1"}) {
+        ASSERT_TRUE(net.next(kGame, rec));
+        EXPECT_EQ(words(rec), want);
+    }
+}
+
+// A login is not turned away because the hub's ring is full just now.
+TEST(ReactorPorts, AJoinWaitsForRoom) {
+    net::ReactorConfig rc;
+    rc.hub_ring_bytes = 4096;  // three of these at the most
+    Net net(2, nullptr, rc);
+    std::vector<std::unique_ptr<Client>> clients;
+    for (char who = 'a'; who < 'i'; ++who) {
+        clients.push_back(std::make_unique<Client>(net.r().port()));
+        clients.back()->send(frame(std::string(900, who)));
+    }
+    std::string came;
+    for (u32 i = 0; i < 8; ++i) {
+        Record rec;
+        ASSERT_TRUE(net.next(net::kHubOwner, rec)) << came;
+        ASSERT_EQ(rec.h.kind, net::InKind::Join);
+        came += rec.text().back();
+    }
+    std::sort(came.begin(), came.end());
+    EXPECT_EQ(came, "abcdefgh");
+}
+
+// What a packet inflates to is what counts, and it is counted before it is inflated.
+TEST(ReactorPorts, ADeflatedPacketTakesTheRoomOfWhatItHolds) {
+    Net net(2, nullptr, small_ring());
+    Played player(net, "deflate");
+    const std::vector<u8> body(20000, 7);
+    base::ByteBuf out;
+    for (u32 i = 0; i < 4; ++i) proto::frame_raw(out, Sink::kThreshold, body);
+    ASSERT_LT(out.len, 400u);
+    player.client.send({out.data, out.data + out.len});  // (one segment: read in one pass)
+    Record rec;
+    ASSERT_TRUE(net.next(kGame, rec, false));
+    EXPECT_EQ(rec.payload, body);
+    EXPECT_TRUE(net.nothing(kGame));
+    net.r().inbound(kGame).release();
+    for (u32 i = 0; i < 3; ++i) {
+        ASSERT_TRUE(net.next(kGame, rec));
+        EXPECT_EQ(rec.payload, body);
+    }
+}
+
+// An id's packet can be so long and no longer: of one that says it is, the owner is handed a byte more than that - too much for
+// whoever decodes it -, and of an id there is not, the id. What nobody reads does not come.
+TEST(ReactorPorts, APacketLongerThanItsIdCanBeIsCut) {
+    static constexpr proto::BodyLimit kLimits[] = {{4, true}, {4, false}, {proto::kMaxInflated, true}};
+    net::ReactorConfig rc = small_ring();
+    rc.play_limits = kLimits;
+    Net net(2, nullptr, rc);
+    Played player(net);
+    const auto send = [&](std::vector<u8> head, usize payload) {
+        head.resize(head.size() + payload, 9);
+        player.client.send(frame(head));
+    };
+    send({0}, 4);
+    send({0}, 1000);
+    send({1}, 4);
+    send({1}, 1000);
+    send({3}, 100);
+    send({0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 1}, 100);  // no VarInt
+    send({2}, 3000);
+    Record rec;
+    std::vector<std::pair<u32, usize>> came;  // the first byte, and how many there are
+    for (u32 i = 0; i < 6; ++i) {
+        ASSERT_TRUE(net.next(kGame, rec));
+        ASSERT_EQ(rec.h.kind, net::InKind::Packet);
+        came.emplace_back(rec.payload[0], rec.payload.size());
+    }
+    EXPECT_EQ(came, (std::vector<std::pair<u32, usize>>{{0, 5}, {0, 6}, {1, 1}, {3, 1}, {0xFF, 5}, {2, 3001}}));
+}
+
+// The last resort: whoever goes on sending what there is no room for.
+TEST(ReactorPorts, WhoLetsTooMuchWaitIsClosed) {
+    net::ReactorConfig rc = small_ring();
+    rc.most_waiting = 128u << 10;
+    Net net(2, nullptr, rc);
+    Played loud(net);
+    loud.client.try_to_send(many('l', 400));
+    EXPECT_TRUE(loud.client.is_hung_up());
+    Record rec;
+    for (u32 i = 0; i < 32; ++i) {
+        ASSERT_TRUE(net.next(kGame, rec, false));
+        ASSERT_EQ(rec.h.kind, net::InKind::Packet);
+    }
+    ASSERT_TRUE(net.next(kGame, rec, false));  // (what waited is nobody's any more)
+    EXPECT_EQ(rec.h.kind, net::InKind::Leave);
+    EXPECT_EQ(rec.h.slot, loud.slot);
+}
+
+TEST(ReactorPorts, WhoSendsMuchBeforeItHasJoinedIsClosed) {
+    net::ReactorConfig rc;
+    rc.most_before_play = 32u << 10;
+    Net net(2, nullptr, rc);
+    Client client(net.r().port());
+    std::vector<u8> bytes;
+    for (u32 i = 0; i < 64; ++i) {
+        const std::vector<u8> one = frame("wait" + std::string(996, '.'));
+        bytes.insert(bytes.end(), one.begin(), one.end());
+    }
+    client.try_to_send(bytes);
+    EXPECT_TRUE(client.is_hung_up());
+}
+
+namespace {
+base::ByteBuf* some_bytes(u32 n) {
+    auto* b = new base::ByteBuf(n);
+    std::memset(b->reserve(n), 's', n);
+    b->len = n;
+    b->tag = net::buf_tag(kGame);
+    return b;
+}
+}  // namespace
+
+// Of one that takes nothing no more is kept than most_unsent - and what a game posts in the time that decides it.
+TEST(ReactorPorts, WhoTakesNothingOfWhatItIsSentIsClosed) {
+    net::ReactorConfig rc;
+    rc.most_unsent = 1u << 20;
+    rc.no_progress_ns = 50 * base::kNsPerMs;
+    Net net(2, nullptr, rc);
+    Played player(net);
+    Record rec;
+    bool left = false;
+    for (u32 i = 0; i < 1000 && !left; ++i) {
+        // (More than the system keeps for a socket, then a tick's little for as long as it takes.)
+        net.post(kGame, {player.slot, player.gen, net::OutKind::Send, 0, some_bytes(i < 32 ? 1u << 20 : 1)});
+        left = net.next(kGame, rec, true, 5 * base::kNsPerMs);
+    }
+    ASSERT_TRUE(left);
+    EXPECT_EQ(rec.h.kind, net::InKind::Leave);
+    EXPECT_EQ(net.r().unsent(player.slot), 0u);
+}
+
+// ...and one that takes it slowly gets it all, however much waits.
+TEST(ReactorPorts, WhoTakesItSlowlyIsNot) {
+    net::ReactorConfig rc;
+    rc.most_unsent = 1u << 20;
+    rc.no_progress_ns = 5 * base::kNsPerSec;
+    Net net(2, nullptr, rc);
+    Played player(net);
+    constexpr u32 kPieces = 24;
+    for (u32 i = 0; i < kPieces; ++i) net.post(kGame, {player.slot, player.gen, net::OutKind::Send, 0, some_bytes(1u << 20)});
+    for (u32 tries = 0; tries < 5000 && net.r().unsent(player.slot) <= rc.most_unsent; ++tries)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_GT(net.r().unsent(player.slot), rc.most_unsent);
+    net.post(kGame, {player.slot, player.gen, net::OutKind::Send, 0, some_bytes(1)});  // (looked at whenever more is sent)
+    EXPECT_EQ(player.client.read((kPieces << 20) + 1).size(), (kPieces << 20) + 1);
+    for (u32 tries = 0; tries < 5000 && net.r().unsent(player.slot) != 0; ++tries)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_EQ(net.r().unsent(player.slot), 0u);
+    EXPECT_TRUE(net.nothing(kGame));  // it has not left
+}
+
+// Connections that say nothing hold every slot, and have half a minute left: the oldest make way for who logs in.
+TEST(ReactorPorts, WhoSaysNothingMakesWayForWhoLogsIn) {
+    Net net(2);
+    std::vector<std::unique_ptr<Client>> silent;
+    for (u32 i = 0; i < 16; ++i) silent.push_back(std::make_unique<Client>(net.r().port()));
+    bool in = false;
+    std::vector<std::unique_ptr<Client>> tries;  // (one that comes in the pass of the sixteen finds no slot yet)
+    while (!in && tries.size() < 40) {
+        tries.push_back(std::make_unique<Client>(net.r().port()));
+        tries.back()->try_to_send(frame("login"));
+        Record rec;
+        in = net.next(net::kHubOwner, rec, true, 100 * base::kNsPerMs);
+    }
+    EXPECT_TRUE(in);
 }
 
 // ---------------------------------------------------------------------------- a join is the first handover

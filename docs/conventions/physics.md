@@ -63,10 +63,15 @@ reaches** (`Game::side_of`: half its width; a shulker, open at a wall, a block a
 long as the server runs. An entity that comes to be wider than its type - a slime's size, a `scale` - has to be told to
 `side_of`.
 
+**Whoever looks for who lives in a box** - a blast, a sweep, a smash, an anvil that comes down, a bed - asks both grids
+(`gather_near`; `living_in` for the ones that touch it): an elder guardian or an allay is hurt like anybody. It is not thrown:
+`push`, `knockback` and `add_delta_movement` give no velocity to what nothing here moves (`stays_put`), which would keep it for good.
+
 One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what
 was put there (`wake_touching`: a summon, a teleport, a piston), and what walks there by pushing it (`Game::push`). A shulker
 is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at rest that
-it touches - but not for another shulker, or two that touch would never rest.
+it touches - but not for another shulker, or two that touch would never rest. A body without a mind that the sun burns (a zombie
+villager, a drowned: `gen::mobs::kBurnsInDaylight`) never rests: nobody would wake it at dawn.
 
 ## What is heard of it
 

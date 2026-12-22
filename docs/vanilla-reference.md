@@ -94,7 +94,8 @@ upgrade old worlds before importing them. Rules:
   (on Windows the probes take the JDK mcgen finds, and reach a console through a relay where Linux has a FIFO:
   `tools/vanilla/host.py`, `docs/conventions/platforms.md`).
   The probes in `tools/vanilla/` (`entity_probe.py`, `inventory_probe.py`, `swing_probe.py`,
-  `component_probe.py`, `container_probe.py`, `loot_probe.py`, `command_probe.py`, `shot_probe.py`, `mob_probe.py`) record one scripted session on a server and its console;
+  `component_probe.py`, `container_probe.py`, `loot_probe.py`, `command_probe.py`, `shot_probe.py`, `mob_probe.py`) record one scripted session on a server and its console (`refusal_probe.py`
+  a connection for each packet that should end it, and what the client is told);
   `tools/vanilla/compare.py command_probe component_probe` starts both servers, records
   each probe on the two side by side, diffs and stops them (`-k give -k nbt`: only those parts of a probe; `--noise`:
   all of it twice, and each server against itself - what differs there is the probe's noise, not a difference). A probe
@@ -144,6 +145,9 @@ upgrade old worlds before importing them. Rules:
   `structure_probe.py people <elaine>` sends a bot to seven places with structures, the game frozen and the game rule
   spawn_mobs off on both: who lives there, where, which way each looks and what a client is told of it must be the same (half
   a minute a place on vanilla: `--places=x:y:z,...` for fewer, `--keep=FILE` and then `--theirs=FILE` to ask vanilla once).
+  `structure_probe.py spawns <elaine>` is about who comes there by itself: a bot over a trial chamber and over a fortress, rounds of
+  two hundred ticks at a sprint (`--rounds=N`, ten; `-k fortress`), and the types that came up in the structure's pieces, by the
+  boxes vanilla has saved of it, the same on both.
   `block_probe.py` starts them too (`vanilla <out>`, `ours <elaine> <out>`, then `diff`; `compare.py block_probe` runs
   both at once): vanilla in a world of the probe's own (`--world block-probe`), which it removes and makes anew every
   time. It steps the game a tick at a time and stamps every packet with the tick that brought it. `physics_probe.py` starts the vanilla server itself: `record` steps it tick by tick and writes down

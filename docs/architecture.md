@@ -66,17 +66,31 @@ split is no call on the path of a packet. `docs/conventions/platforms.md`.
 - **Recv**: one multishot recv per connection with a provided-buffer ring (2048 × 2 KiB). There is no
   recv syscall and no per-connection read buffer; a frame is parsed straight out of the kernel-filled
   buffer, and only a frame that straddles two buffers is copied into `Conn::in`.
-- **Send**: one in-flight `send` (`MSG_WAITALL`) per connection, the rest queued as an intrusive list of
-  `ByteBuf`. Short sends are resubmitted. `TCP_NODELAY` is on because the tick flush is already one
-  write per player.
+- **Send**: one in-flight `send` (`MSG_WAITALL`, a mebibyte at the most) per connection, the rest queued as an
+  intrusive list of `ByteBuf`. Short sends are resubmitted. `TCP_NODELAY` is on because the tick flush is
+  already one write per player.
 - **Close**: `shutdown(SHUT_RDWR)` forces the armed recv and any in-flight send to complete; the fd is
   closed only after both completions arrived (so no stale completion can hit a reused slot — and the
   24-bit generation in `user_data` guards anyway). A kick is `close_after_flush`: send what is queued,
   `shutdown(SHUT_WR)`, wait for the peer's FIN or 5 s. A full close with unread input would become a
   RST and could discard the disconnect message before the client reads it.
-- **Limits**: frame size by phase (1 KiB handshake/status, 64 KiB login, 2 MiB − 1 after), inflated size
-  2 MiB, a deadline to reach the play state (`login-timeout`, default 30 s), and a full inbound ring
-  drops the offending connection instead of blocking the loop.
+- **Limits** of what may be sent to us: a frame, and what it inflates to, by phase (1 KiB handshake/status,
+  64 KiB login, 256 KiB configuration, 2 MiB in play); a megabyte in all, and a deadline (`login-timeout`,
+  default 30 s), to reach the play state. In play a body is held against the most its id's codec can read
+  (`proto/body_limits.hpp`) before it is copied: a longer one is cut to a byte more than that, so that whoever
+  reads it finds it malformed and says so; what no handler reads is not copied at all.
+- **Nobody pays for what another sends.** A reactor's ring to a game (8 MiB) is shared by all its connections
+  there. Each may put 4 MiB and 1024 packets into it between two of the game's drains, and the last quarter is
+  for those that sent less than 64 KiB; what is over that, or finds the ring full, waits in its own connection's
+  buffer, in its order, and is read when the game has drained. A loop with somebody waiting looks every 5 ms.
+  So a game that stands closes nobody: the ring holds eight seconds of 500 players who run, each buffer the rest.
+- **Slots**: `max-players` + 256 for each reactor. With fewer than sixteen free, a newcomer sends away the
+  connection that has the least time left to log in.
+- **The last resort** (`ReactorConfig`): closed is who lets 8 MiB of its own wait to be read, or 16 MiB wait to be
+  sent to it while it takes nothing for ten seconds - 256 MiB whatever it takes. An honest client comes to
+  neither. What could pile up for one that reads slowly is its chunks: `Game::send_chunks` begins no batch while
+  more than 4 MiB wait (`Reactor::unsent`), which slows no line down. Who reads nothing at all is put out by the
+  keep-alive, as in vanilla.
 
 ### Connection lifecycle
 
@@ -86,6 +100,13 @@ accept ─▶ Handshake ─▶ Status ─▶ close
 slot:   allocated on accept ─────────────────────────────────────────────────── promote_to_play ──▶
         freed by the reactor on close (pre-play)          Leave record ─▶ tick removes player ─▶ Release ─▶ freed
 ```
+
+An online login waits for the session server, which two threads ask (`SessionAuth`); of a connection that has
+closed meanwhile it is not asked, so no more requests wait than connections do.
+
+A packet that does not decode - cut short, with bytes left over, of an id there is not - ends its connection, in
+every state, and an answer to what nobody asked (a keep-alive, a cookie) does too: vanilla's words, one line in the
+log (`Game::on_packet`, `Prelogin::config`).
 
 Before `promote_to_play`, `Prelogin` (reactor thread) owns the protocol and writes to `Conn::out`. The
 promotion emits a Join record `[InHeader][JoinTransport{cipher, threshold}][profile blob]` into the hub's
@@ -257,8 +278,10 @@ whoever asks, asks again. `Game::entity_with` is `ServerLevel.getEntity(UUID)`; 
 (`docs/conventions/dimensions.md`, "Ids and handles").
 
 The way from a UUID to its entity is an index, and the question is who pays for it. Vanilla enters every entity in a hash map
-as it is added and takes it out as it goes; here entities come and go by the thousand - items, orbs, arrows - and a second
-without a lookup is the rule. So `entity::UuidIndex` is made when somebody asks, of all there are, and kept while somebody does:
+as it is added and takes it out as it goes; and entities come and go by the thousand - items, orbs, arrows. Who asks is a
+chunk that is read (of each entity it holds: is it here already?), a player that comes, an arrow whose shooter is not where it
+was, a command: where players walk about somebody does in most ticks, where they stand at their farms nobody for minutes. So
+`entity::UuidIndex` is made when somebody asks, of all there are, and kept while somebody does:
 
 - Nobody asks: there is none, and an entity that is made costs one branch.
 - Somebody asked: what is made is entered (a hash and a store into a flat table of 4-byte entries: the slot, eight bits of the
@@ -273,7 +296,16 @@ leaves out what a selector, a camera and a tag's `Owner` may name; one made in e
 thousand hashes a tick for as long as one arrow flies.
 
 A UUID is in a level once (`PersistentEntitySectionManager.addEntityUuid`): `/summon` refuses a second, a spawner waits
-again, and a record in a chunk of one that is here already is passed over with a word in the log.
+again, a record in a chunk of one that is here already is passed over with a word in the log - and for a player who comes,
+whatever has its UUID is put out (`Game::seat_player`: `ServerLevel.addPlayer`).
+
+A chunk's entities are none of the level's until all of them are made (`EntityStorage.loadEntities`: a list, added afterwards):
+what is looked for as it is read (`NeutralMob`'s `angry_at`) is not found in its own chunk (`Game::read_from_`), and what is
+looked for when somebody asks is.
+
+Who hurt an entity (`Vitals::by_mob`) it forgets after a hundred of its ticks, and when that one is dead - which vanilla looks
+at in every tick of every entity, and `Game::last_hurt_by_mob` when it is asked: one that is dead then, or a player that has
+come back from its death since the hit (`Player::back_pass`), is dropped; so whoever writes an entity down asks first.
 
 ### Wax and the axe (`server/items/transformers.cpp`)
 
@@ -3471,8 +3503,8 @@ a world that is not kept: nothing is written, and no chunk ever leaves memory.
 What is kept of a player is one small file, `<level-name>/playerstate/<uuid>.bin`: where it
 stood, how it looked about, whether it was on the ground or flying, its game mode and the one
 before, the slot in hand and the inventory, its attributes, its health with what a fire and the
-water left of it, its hunger - a version byte (5; the files of the versions before, each of which
-has less to say, are read: a player has all the health and food a new one has where its file
+water left of it, its hunger, who hurt it a moment ago - a version byte (`record::kPlayerVersion`; the files of the
+versions before, each of which has less to say, are read: a player has all the health and food a new one has where its file
 says nothing of them), then the fields, the stacks in the form a client sends them in, the attributes as
 `entity::Attributes` writes them (`server/save/player_data.hpp` has the layout). Vanilla keeps its own under `players/`, which an
 imported world brings along; this directory is ours alone.
@@ -3558,7 +3590,8 @@ block state is saved as its block's name alone when it is the default one and as
   fluid's tick in this world, in which case it is kept as the tag it is.
 - **Entities**, and **the rest of a chunk's tag** (structures, the scheduled ticks of blocks, `InhabitedTime`...):
   kept as tags, with the chunk (`Chunk::keep`). No entity of an imported world is in the game yet - those a structure of our own
-  generator comes with are a part of the chunk apart (`Chunk::made_entities`), and are made.
+  generator comes with are a part of the chunk apart (`Chunk::made_entities`), and are made. Of the structures one thing is
+  read besides: the boxes of those that say themselves what spawns in them (`server/save/import_structures.cpp`).
 - **The generator**: a flat world goes on as it was made (its layers and biome are read from
   `world_gen_settings.dat`). For vanilla's terrain there is no generator here: beyond what was
   explored there, the world ends (`world::EmptyGenerator`). What a stand-in generates is marked as
@@ -4593,6 +4626,14 @@ Whatever lives is made. What has no mind here - a villager, a witch, a cat, an e
 stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. What does not live and has no entity
 here - a minecart with a chest, an item frame, an end crystal, a cushion - stays a tag in the chunk, and is asked about again whenever
 the chunk begins to tick, so the day it can be made it is. Nothing rides: a drowned stands beside the nautilus it came on.
+
+**What comes by itself in a structure** (`worldgen/spawn_boxes.*`, `Chunk::structure_boxes`; `Game::spawns_at`). Vanilla keeps every
+start in the chunk it begins in and a reference to it in each chunk it reaches, for as long as the world is there, and its
+`NaturalSpawner` goes through their pieces at every attempt. Here a start is gone when the chunks about it are made. Six structures
+have lists of mobs of their own, and what is asked of them is only where they are: so a chunk keeps the boxes of those six, cut to
+itself, eight bytes each - nothing is looked up in another chunk, and a chunk that has none, as most, costs an attempt one test. They
+are a function of the seed like the blocks, so a world that was made before chunks kept them is told them by its generator, chunk by
+chunk as they are read; what a vanilla world says of its own is read when it is imported.
 
 **Held to a server.** `compare.py structure_probe` holds all of it to a vanilla server: every start as the tag a chunk saves,
 every list of references, the entities by kind and place, and the blocks of every chunk the server saved before it was a chunk

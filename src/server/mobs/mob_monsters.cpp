@@ -26,8 +26,9 @@
 // creeper's fuse, how long a skeleton has drawn - is behind its mind (goals.hpp: CreeperOwn, SkeletonOwn).
 //
 // What is NOT here:
-//   * a zombie under water that becomes a drowned (the drowned does not think); the villager a zombie turns, its jockey -
-//     and a husk's, a camel husk with a parched on it (what decides it is drawn);
+//   * a zombie under water that becomes a drowned (the drowned does not think); a zombie's jockey - and a husk's, a
+//     camel husk with a parched on it (what decides it is drawn);
+//   * the villager a zombie turns (server/mobs/mob_zombie_villager.cpp);
 //   * the reinforcements a zombie calls when it is hurt (server/mobs/reinforcements.cpp), and the doors it breaks
 //     (server/mobs/goals_doors.cpp);
 //   * what a mob picks up (server/mobs/pickup.cpp; what it is made holding and wearing is server/mobs/equipment.cpp);
@@ -257,7 +258,7 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
         water_hurts(row);
         if ((row = ents_.by_slot(slot)) == kNone) return false;
     }
-    if (type.burns) burn_undead(row, m);
+    if (type.burns) burn_undead(row);
     // (A silverfish that went into a stone is discarded, and picks up nothing more.)
     if (UNLIKELY(type.classes & mobs::kClassSilverfish) && own<SilverfishOwn>(m, mobs::kClassSilverfish).merged &&
         ents_.by_slot(slot) != kNone)
@@ -281,8 +282,8 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
 
 // Mob.burnUndead: under the sun (isSunBurnTick: while monsters burn, in light over a half, by a draw that the
 // light makes likelier, dry, with the sky over its eyes) it is set alight for eight seconds - unless something
-// is on its head, which wears for it one time in two.
-void Game::burn_undead(u32 row, ai::Mind&) {
+// is on its head, which wears for it one time in two. (Of a body without a mind too: tick_living.)
+void Game::burn_undead(u32 row) {
     if (dead_or_dying(row) || !monsters_burn()) return;
     const float br = brightness_of(row);
     if (!(br > 0.5f)) return;
@@ -299,9 +300,12 @@ void Game::burn_undead(u32 row, ai::Mind&) {
     if (!(random_float() * 30.0f < (br - 0.4f) * 2.0f)) return;
     if (sheltered) return;
     if (!sees_sky({floor_i(x), floor_i(y + static_cast<double>(size.eyes)), floor_i(z)})) return;
-    // (sunProtectionSlot: its head.)
-    if (const ItemStack& on_head = equipment(row, item::equip::kHead); !on_head.empty()) {
-        if (on_head.damageable()) wear(row, item::equip::kHead, static_cast<i32>(random_int(2)));
+    // sunProtectionSlot: its head - of ZombieHorse and ZombieNautilus, which have none of their own to cover, what lies on them.
+    const u32 type = ents_.type[row];
+    const bool rideable = type == entity_type::kZombieHorse || type == entity_type::kZombieNautilus;
+    const u32 covered = rideable ? item::equip::kBody : item::equip::kHead;
+    if (const ItemStack& cover = equipment(row, covered); !cover.empty()) {
+        if (cover.damageable()) wear(row, covered, static_cast<i32>(random_int(2)));
         return;
     }
     ignite(row, 8.0f);
@@ -535,22 +539,26 @@ void Game::explode_creeper(u32 slot) {
 }
 
 // Entity.killedEntity of who killed a mob ("source.getEntity()", which LivingEntity.die asks before the gameEvent
-// ENTITY_DIE and the mob's own loot) - of the classes here only Creeper's does anything (Zombie's, of villagers, is
-// left out): "if (shouldDropLoot(level) && isPowered() && !droppedSkulls) entity.dropFromLootTable(level, source,
+// ENTITY_DIE and the mob's own loot). False: nothing more of its death happens - of a villager that is a zombie villager
+// now (Zombie's: server/mobs/mob_zombie_villager.cpp). Creeper's answers true, as Entity's does: "if (shouldDropLoot(level)
+// && isPowered() && !droppedSkulls) entity.dropFromLootTable(level, source,
 // false, BuiltInLootTables.CHARGED_CREEPER, itemStack -> { entity.spawnAtLocation(level, itemStack); droppedSkulls =
 // true; })" - a charged creeper's blast gives the head of the first it kills whose type the table names, and no
 // other. (Its shouldDropLoot is Monster's: "return level.getGameRules().get(GameRules.MOB_DROPS)" - and mob_drops is
-// as it is made here. Every killedEntity here answers true: the death goes on.)
-void Game::killed_entity(u32 row, const DamageSource& source) {
-    if (source.cause == entity::kNoEntity) return;
+// as it is made here.)
+bool Game::killed_entity(u32 row, const DamageSource& source) {
+    if (source.cause == entity::kNoEntity) return true;
+    const u32 killer = ents_.by_slot(source.cause);
+    if (killer == kNone) return true;
+    if (std::binary_search(std::begin(mobs::kZombies), std::end(mobs::kZombies), ents_.type[killer]))
+        return zombie_killed(killer, row);
     const ai::Mind* m = mind_of(source.cause);
-    if (LIKELY(!m || !is_a(*m, mobs::kClassCreeper))) return;
-    const u32 creeper = ents_.by_slot(source.cause);
-    if (creeper == kNone || !ents_.monster(creeper, cold::kPowered) || own<CreeperOwn>(*m, mobs::kClassCreeper).dropped_skulls)
-        return;
-    if (drop_from_loot_table(row, source, false, gen::loot::kChargedCreeper) == 0) return;
+    if (LIKELY(!m || !is_a(*m, mobs::kClassCreeper))) return true;
+    if (!ents_.monster(killer, cold::kPowered) || own<CreeperOwn>(*m, mobs::kClassCreeper).dropped_skulls) return true;
+    if (drop_from_loot_table(row, source, false, gen::loot::kChargedCreeper) == 0) return true;
     if (ai::Mind* now = mind_of(source.cause); now && is_a(*now, mobs::kClassCreeper))  // (the stacks are entities)
         own<CreeperOwn>(*now, mobs::kClassCreeper).dropped_skulls = true;
+    return true;
 }
 
 // Creeper.causeFallDamage, behind LivingEntity's: a fall shortens its fuse - "swell += (int) (fallDistance *

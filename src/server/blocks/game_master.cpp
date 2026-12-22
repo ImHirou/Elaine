@@ -638,7 +638,7 @@ void Game::on_test_instance_action(u32 pi, const sb::TestInstanceBlockAction& p)
         nbt::Doc doc;
         if (doc.parse(p.error, nbt::Form::kNameless, nbt::kUntrusted) != nbt::Error::kNone || doc.size() != p.error.size() ||
             text::transcode(doc.root(), error) != text::Result::kOk)
-            return kick(pi, "Invalid test instance");
+            return kick_malformed(pi, proto::ids::play::sb::kTestInstanceBlockAction);
     }
     base::ByteBuf old_bytes;
     nbt::Doc old;
