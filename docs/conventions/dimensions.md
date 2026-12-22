@@ -422,9 +422,10 @@ is put.
   game's `entity::Store` the player's slot is its seat: slots below `max-players` are players' in every store, and
   other entities take slots from there up (`Store::room()` is how many are left of those). So the id is the same
   in whichever dimension, and no other entity a client is shown can have it. (Other ids are a dimension's own: a
-  client forgets every entity at `respawn`.) The cost on the wire: the 127 ids of one byte are players' alone, so
-  with `max-players` above 127 (it is 500 by default) nothing that is not a player has one - where today the first
-  127 slots are whoever came first. Two bytes reach to 16383, as before.
+  client forgets every entity at `respawn`. What it clicked before it read that comes behind it, and names nothing
+  there: `Game::named_by`, until the client has answered where it was put.) The cost on the wire: the 127 ids of one
+  byte are players' alone, so with `max-players` above 127 (it is 500 by default) nothing that is not a player has
+  one - where today the first 127 slots are whoever came first. Two bytes reach to 16383, as before.
 - **A handle names its dimension**: two bits of its generation are the dimension's index (`Store::dimension()`,
   `entity::handle_dimension`). A handle that strays into
   another game - in a `Player` that was moved, in a plugin's message - resolves to nothing there, never to

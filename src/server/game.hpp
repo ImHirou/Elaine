@@ -3151,6 +3151,10 @@ class Game {
     // ServerGamePacketListenerImpl.hasClientLoaded: it said so, or a while has passed - and it is
     // not dead, waiting to come back.
     bool client_loaded(const Player& p) const { return !p.dead && tick_ >= p.loaded_at_tick; }
+    // The row of what a packet of player `pi` names (Level.getEntityOrPart). A number is an entity's of one dimension
+    // here, where vanilla's are the server's: until a client has said that its player stands in this one, it names
+    // what it saw in the one before - nothing that is here.
+    u32 named_by(u32 pi, i32 id) const { return UNLIKELY(players_[pi].changing_dimension) ? entity::kNone : ents_.by_net_id(id); }
     bool crouching(const Player& p) const { return p.shift && !p.flying; }
     bool within_reach(u32 pi, proto::BlockPos pos, double buffer = 1.0) const;
     static u32 horizontal_direction(float yaw);

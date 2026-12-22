@@ -12116,6 +12116,26 @@ def a_player_hits(srv: Server):
 
 
 @test(gamemode="survival")
+def who_hits_what_is_gone_hits_nothing(srv: Server):
+    """A client goes on seeing, and hitting, what is gone for as long as its line takes to say so. The number it names is
+    nobody's by then: it rests (entity::Store::kRestMs; ServerLevel.getNextEntityId gives none twice) - and is not that of
+    a stone which fell where the pig stood, for which whoever hits it is put out (handleAttack)."""
+    a, b, ida, idb, pig = fight_start(srv, "iron_sword")
+
+    def stones() -> list:      # (beside them lies what the pig left)
+        return [i for i, e in of_type(b, "kItem").items() if e.data.get(D_ITEM, (0, (0,)))[1][0] == I["kStone"]]
+    srv.console("kill @e[type=pig]")
+    pass_ticks((a, b), lambda got: pig not in b.entities)
+    for _ in range(6):
+        srv.console('summon item {} {} {} {{PickupDelay:32767,Item:{{id:"minecraft:stone",count:1}}}}'.format(*PIG_AT))
+    pass_ticks((a, b), lambda got: len(stones()) == 6)
+    assert pig not in b.entities, b.entities[pig]
+    b.send_together(("attack", varint(pig)), ("punch",), ("interact", mc.interact(pig)))
+    settle(a, b)
+    assert len(stones()) == 6 and idb in a.entities
+
+
+@test(gamemode="survival")
 def an_enchanted_weapon(srv: Server):
     """What a weapon's enchantments do to a hit (EnchantmentHelper.modifyDamage, modifyKnockback,
     doPostAttackEffects - the jar's enchantments as tables, item/combat.cpp): sharpness adds to
@@ -16465,6 +16485,45 @@ def two_cross_at_once(srv: Server):
     settle(a, b, ticks=4)
     assert a.entities[idb].pos == (6.5, 80.0, 5.5) and b.entities[ida].pos == (5.5, 80.0, 5.5)
     assert run_command(b, "list")["said"] == [both]
+
+
+@test()
+def a_click_from_the_other_world_names_nothing(srv: Server):
+    """A number is an entity's of one dimension here (vanilla's are the server's). What a client clicked before it read that
+    it is elsewhere comes behind it, and names what it saw where it was: nothing that is where it is now
+    (Game::named_by) - least of all an item, for which whoever hits it is put out (handleAttack)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    settle(a, b)
+    # Bob stands in the nether, and sees a stone there: its number.
+    b.order = []
+    srv.console("execute in minecraft:the_nether run tp Bob 20.5 80 24.5")
+    crossed(b, said=False)
+    srv.console("execute in minecraft:the_nether run summon item 20.5 80 21.5 "
+                '{NoGravity:1b,PickupDelay:32767,Item:{id:"minecraft:stone",count:1}}')
+    pass_ticks((a, b), lambda got: of_type(b, "kItem"))
+    (stone,) = of_type(b, "kItem")
+    # Where Alice is something has the same number: each dimension counts for itself.
+    for _ in range(20):
+        if stone in a.entities:
+            break
+        run_command(a, "summon minecraft:armor_stand ~ ~ ~1")
+    assert stone in a.entities, (stone, list(a.entities))
+    a.order = []
+    a.send_together(("chat_command", mc.mc_str("execute in minecraft:the_nether run tp @s 20.5 80 20.5")),
+                    ("attack", varint(stone)), ("interact", mc.interact(stone)))
+    crossed(a)
+    settle(a, b)
+    assert a.entities[stone].type == mc.ENTITY_TYPE["kItem"], "she is there, and so is the stone"
+    # ...and since she has said that she stands there, the number is the stone's.
+    a.send("attack", varint(stone))
+    assert a.expect("disconnect").nbt() == tr("multiplayer.disconnect.invalid_entity_attacked")
+    a.expect_closed()
 
 
 @test()

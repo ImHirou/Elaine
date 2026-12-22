@@ -195,8 +195,11 @@ A dense index is only valid until the next create/destroy. Everything that outli
 **slot**: a stable index, reused once its entity is gone, with a generation. `Handle` packs both
 into 53 bits (it survives being a Lua number); the **network entity id is slot + 1**, so ids stay
 one or two VarInt bytes for the whole uptime - they are in every movement packet - and "which
-entity is id N" is an array lookup. Reuse is safe because a despawn tells its viewers at once, in
-order, before the slot can be handed out again. The slots below max-players are seats: a player's
+entity is id N" is an array lookup. A despawn tells its viewers at once, in order, before the slot can
+be handed out again; but a client goes on hitting what is gone for as long as its line takes to say so,
+and by then the number must not be an arrow's (vanilla never gives one twice, and puts out who hits an
+arrow). So a freed slot rests: half a minute, the first freed the first given again, while the table
+grows - and no more than 65,536 at a time (`Store::kRestMs`). The slots below max-players are seats: a player's
 slot is the seat it was given (`entity::Seats`, the lowest free), what is not a player takes a slot
 above them, and two bits of a handle's generation name the store's dimension
 (`docs/conventions/dimensions.md`, "Ids and handles").

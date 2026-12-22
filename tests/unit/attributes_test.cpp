@@ -570,6 +570,7 @@ TEST(Attributes, GoWithTheirEntity) {
     w.s.attrs.add_modifier(slot, attr::kArmor, entity::make_modifier("probe:x", 1.0, attr::kAddValue), true);
     w.s.destroy(ei, w.mv);
     EXPECT_FALSE(w.s.attrs.living(slot));
+    w.s.clock_ms += entity::Store::kRestMs;
     // The slot is another entity's now: what it is by its type, and nothing more.
     const u32 next = w.s.create(et::kCow, false, {2, 2}, 0, 0, 0, 0, 0, w.mv);
     ASSERT_EQ(w.s.slot[next], slot);
@@ -579,6 +580,8 @@ TEST(Attributes, GoWithTheirEntity) {
     EXPECT_EQ(w.s.attrs.instance(slot, attr::kGravity), nullptr);
     // ...and an item's slot has none at all.
     w.s.destroy(next, w.mv);
+    w.s.clock_ms += entity::Store::kRestMs;
     const u32 item = w.s.create(et::kItem, false, {3, 3}, 0, 0, 0, 0, 0, w.mv);
-    EXPECT_FALSE(w.s.attrs.living(w.s.slot[item]));
+    ASSERT_EQ(w.s.slot[item], slot);
+    EXPECT_FALSE(w.s.attrs.living(slot));
 }
