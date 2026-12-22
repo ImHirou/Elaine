@@ -1412,7 +1412,8 @@ class Game {
     // Who is near (docs/conventions/mob-ai.md, "What a goal may ask"): the players within two chunks of a
     // chunk - whoever is within 32 blocks of anything in it is one of them - found once a tick a chunk that
     // asks, and whether any is within eight. It holds at whatever time of a loop it is asked for: a player who comes,
-    // goes or enters another chunk makes every list void (forget_near).
+    // goes, enters another chunk, is out of the level (flag::kGone), is back in it or changes its game mode makes every
+    // list void (forget_near).
     struct Near {
         std::span<const u32> players;  // their rows
         bool within8;

@@ -1241,6 +1241,7 @@ void Game::player_gone(u32 pi) {
     }
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
+    forget_near();                  // (players_near: it is nobody's nearest player any more)
     update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingEnd
 }
 

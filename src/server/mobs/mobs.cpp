@@ -470,7 +470,10 @@ void Game::play_ambient_sound(u32 row, const ai::Mind& m) {
 // chunk that asks in a tick, however many mobs of it ask. A list is made of the players' rows and of the chunk each
 // is in, and of nothing else, so it stands until one of these changes: Game::move_simulation is told of every such chunk
 // (a walk over a border, a teleport, a pearl in the middle of the entities' tick), and seat_player and drop_player_row
-// change the rows. Each of them says so (forget_near).
+// change the rows. Whether there is anybody at all is of the game modes besides, and of who is in the level
+// (set_game_mode, player_gone, take_out, show_end_credits). Each of them says so (forget_near): the first to ask in a loop
+// may be a player's step, in the middle of the packets - and a "yes" that the next packet, or the portal it steps into,
+// made untrue would have despawn_check find nobody, take everybody for infinitely far, and remove every mob there is.
 Game::Near Game::players_near(i32 cx, i32 cz) {
     if (UNLIKELY(near_tick_ != tick_)) {
         near_tick_ = tick_;

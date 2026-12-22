@@ -648,6 +648,7 @@ void Game::show_end_credits(u32 pi) {
     stop_using(pi);
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
+    forget_near();
     close_menus_to_leave(pi);
     if (p.camera != Player::kNoCamera) set_camera(pi, pi);
     update_sleeping_player_list();
