@@ -687,16 +687,19 @@ void Game::move_entity_by_piston(u32 row, u32 noclip, u32 movement, double delta
     if (slot >= movers_.size()) return;
     Mover& mv = movers_[slot];
     double d[3] = {delta * world::kStepX[movement], delta * world::kStepY[movement], delta * world::kStepZ[movement]};
-    // Entity.limitPistonMovement: what pistons have moved it this tick, a signed sum an axis, stops at 0.51.
-    if (mv.piston_tick != time_) mv.piston_tick = time_, mv.piston_delta[0] = mv.piston_delta[1] = mv.piston_delta[2] = 0;
-    for (u32 a = 0; a < 3; ++a) {
-        if (d[a] == 0) continue;
-        const double total = std::clamp(d[a] + mv.piston_delta[a], -0.51, 0.51);
-        d[a] = total - mv.piston_delta[a];
-        mv.piston_delta[a] = total;
-        if (std::fabs(d[a]) <= 9.999999747378752e-6) d[a] = 0;
+    // Entity.limitPistonMovement: what pistons have moved it this tick, a signed sum an axis, stops at 0.51. (Not of what goes
+    // through blocks, as an item that is in one: "if (noPhysics)" stands before it in Entity.move, and returns.)
+    if (LIKELY(!mv.body.no_physics)) {
+        if (mv.piston_tick != time_) mv.piston_tick = time_, mv.piston_delta[0] = mv.piston_delta[1] = mv.piston_delta[2] = 0;
+        for (u32 a = 0; a < 3; ++a) {
+            if (d[a] == 0) continue;
+            const double total = std::clamp(d[a] + mv.piston_delta[a], -0.51, 0.51);
+            d[a] = total - mv.piston_delta[a];
+            mv.piston_delta[a] = total;
+            if (std::fabs(d[a]) <= 9.999999747378752e-6) d[a] = 0;
+        }
+        if (d[0] == 0 && d[1] == 0 && d[2] == 0) return;
     }
-    if (d[0] == 0 && d[1] == 0 && d[2] == 0) return;
     piston_noclip_ = noclip;
     move_entity(row, d[0], d[1], d[2], true);
     piston_noclip_ = kNone;
@@ -752,6 +755,13 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
     phys::Motion m = motion_of(row);
     phys::World w = phys_world(slot);
     const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    // Entity.move: "if (moverType != MoverType.PISTON) delta = delta.multiply(stuckSpeedMultiplier)", and whoever the mover is,
+    // it is stuck no longer and has no velocity: a cobweb takes its part of what a lid pushes - a shulker box's, a shulker's -
+    // and does not hold a piston back.
+    if (double* const stuck = mv.body.stuck; UNLIKELY(stuck[0] != 0) && !mv.body.no_physics) {
+        if (!effects) dx = dx * stuck[0], dy = dy * stuck[1], dz = dz * stuck[2];
+        for (u32 a = 0; a < 3; ++a) stuck[a] = m.vel[a] = 0;
+    }
     // (A shulker that is open at a wall or a ceiling is no upright body: what stops the box it has - getBoundingBox - stops it.
     // The body that is moved then is as much of that box as stands upright where it is.)
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) {

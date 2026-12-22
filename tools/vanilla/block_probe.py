@@ -2055,6 +2055,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              sets((at(2, 2, 4), "air"))))
         step("an item on the slime, and its piston gets a signal: thrown up", ticks=200, follow="ends",
              action=lambda: (item_at(corner[0] + 2.5, corner[1] + 3, corner[2] + 7.5), lock.sync(), sets((at(3, 1, 7), "redstone_block"))))
+        # (A cobweb slows whatever moves in it but what a piston moves: Entity.move, MoverType.PISTON.)
+        step("an armor stand in a cobweb, before the arm of a piston", ticks=10, follow=True,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"),
+                             sets((at(-3, 1, 9), "piston[facing=east]"), (at(-1, 1, 9), "cobweb")), lock.sync(),
+                             console(f"summon minecraft:armor_stand {corner[0] - 1.15} {corner[1] + 1} {corner[2] + 9.5}"), lock.step(3),
+                             sets((at(-4, 1, 9), "redstone_block"))))
+        step("...and one before the lid of a shulker box", ticks=14, follow=True,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"),
+                             sets((at(1, 1, 1), "shulker_box[facing=east]"), (at(2, 1, 1), "cobweb")), lock.sync(),
+                             console(f"summon minecraft:armor_stand {corner[0] + 2.4} {corner[1] + 1} {corner[2] + 1.5}"), lock.step(3),
+                             b.use(at(1, 1, 1), face=1)))
+        step("B closes it", b.close, ticks=14, follow=True)
         step("the console takes B before the face of a piston", ticks=4,
              action=lambda: (console("kill @e[type=minecraft:item]"), console("kill @e[type=minecraft:armor_stand]"),
                              fill(at(-5, 1, 1), at(5, 4, 9), "minecraft:air"),

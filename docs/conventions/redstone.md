@@ -34,7 +34,8 @@ as `ServerLevel.runBlockEvents` does; `trigger_event` is the block's answer (a p
 way is a block entity of its own (`MovingPiston`, ticked in the order they were made); its shape is where it is, which
 `Game::supports_rigid` knows - ask that, not `state::kRigidTop`, for what a rail or a diode lies on. What is in a
 moving block's way is pushed by one function whoever it is (`Game::move_entity_by_piston`: an item, a mob, a player -
-whose place is the server's until its client reports another); what the block is to an entity's collision is its
+whose place is the server's until its client reports another) - and no cobweb slows that push, as it does a lid's and any other
+move (`Entity.move`: all but `MoverType.PISTON`); what the block is to an entity's collision is its
 block entity's to say (`Game::moving_piston_shape`, which `world::block_collisions` asks through
 `Dimension::moving_shape` - as it asks for a shulker box's lid), and `piston_noclip_` is vanilla's `NOCLIP`: set
 around a push and nowhere else. A move from outside an entity's tick sets no sync flag: the tracker tells of it in its turn.

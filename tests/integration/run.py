@@ -22801,6 +22801,34 @@ def a_piston_pushes_what_there_is_of_a_mob(srv: Server):
 
 
 @test()
+def a_web_holds_up_a_lid_and_not_a_piston(srv: Server):
+    """A cobweb takes three quarters off any way of what is in it but the one that a piston pushes it (Entity.move: "if (moverType
+    != MoverType.PISTON) delta = delta.multiply(stuckSpeedMultiplier)"): before an arm a cow goes as far as it would without the
+    web, before the lid of a shulker box a quarter as far."""
+    a = monster_start(srv)
+    y = -60
+    along = lambda tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Pos[0]").rstrip("d"))     # noqa: E731
+    # The arm will end at 12, where the web begins: the cow, 0.9 wide, is in that by a fifth of a block. It ends a hundredth ahead
+    # of the arm, and half its width.
+    setblock(a, (10, y, 4), "piston[facing=east]")
+    setblock(a, (12, y, 4), "cobweb")
+    run_command(a, f'summon cow 11.75 {y} 4.5 {{{NO_SPEED},OnGround:1b,Tags:["arm"]}}')
+    # The lid goes west, through a tenth of a block a tick, ten ticks; in the first it does not reach the cow yet, whose side is at
+    # 5.85. In each of the nine others that is moved by a quarter of the tenth and a hundredth: 0.2475 in all.
+    setblock(a, (6, y, 9), "shulker_box[facing=west]")
+    setblock(a, (5, y, 9), "cobweb")
+    run_command(a, f'summon cow 5.4 {y} 9.5 {{{NO_SPEED},OnGround:1b,Tags:["lid"]}}')
+    step_game(a, 3)
+    setblock(a, (9, y, 4), "redstone_block")
+    click(a, (6, y, 9), 2, seq=1, cursor=(0.5, 0.5, 0.0))
+    collect(a)
+    assert a.window and a.window["type"] == "kShulkerBox", a.window
+    step_game(a, 12)
+    assert abs(along("arm") - 12.46) < 1e-3 and abs(along("lid") - 5.1525) < 1e-3, (along("arm"), along("lid"))
+    close_window(a)
+
+
+@test()
 def a_command_finds_what_there_is_of_a_mob(srv: Server):
     """The volume of a selector holds whose box reaches into it (EntitySelector.getPredicate: getBoundingBox), and the eyes a
     command turns somebody to are where they are now (EntityAnchorArgument.Anchor: getEyeHeight): of a young one, of a camel
