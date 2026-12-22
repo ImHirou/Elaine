@@ -204,7 +204,9 @@ void Game::on_container_click(u32 pi, const sb::ContainerClick& c) {
     // ...and BlockEntity.setChanged goes on to Level.updateNeighbourForOutputSignal: the comparators that read
     // them look again. (Vanilla says so slot by slot; a comparator that is told twice of one content does
     // nothing the second time, and what a click does to a container fills it or empties it, never both.)
-    if (menu.kind() == Menu::Kind::kChest && p.open_ender) {
+    if (menu.kind() == Menu::Kind::kChest && UNLIKELY(p.open_entity != 0)) {
+        hold_changed(ents_.slot[ents_.resolve(p.open_entity)]);
+    } else if (menu.kind() == Menu::Kind::kChest && p.open_ender) {
         // (The player's own stacks: no block entity changed, and no chunk.)
     } else if (menu.kind() == Menu::Kind::kChest) {
         for (const u32 chest : p.open_data) {
@@ -316,8 +318,9 @@ void Game::sync_menus() {
     }
 }
 
-// LivingEntity.detectEquipmentUpdates, for a player: what is in its hands and on its body.
-void Game::show_equipment(u32 pi) {
+// LivingEntity.detectEquipmentUpdates, for a player: what is in its hands and on its body. `ticks`: in its own tick - else what
+// new boots do where it stands waits for that.
+void Game::show_equipment(u32 pi, bool ticks) {
     const Inventory& inv = players_[pi].menu.inv;
     ItemStack now[equip::kCount];
     now[equip::kMainhand] = inv.selected_item();  // PlayerEquipment: the main hand is the selected hotbar slot
@@ -338,6 +341,10 @@ void Game::show_equipment(u32 pi) {
     }
     // collectEquipmentChanges: what the stacks give its attributes, before anybody is shown them.
     equipment_changed(pi, tracker_.shown_equipment(pi), now);
+    if (UNLIKELY(ticks && (movers_[ents_.slot[pi]].boots & Mover::kBootsFresh))) {
+        run_boots(pi);
+        now[equip::kFeet] = inv.items[inv::kFeet];  // (they may have worn by it: that is no other pair with the next tick)
+    }
     tracker_.show_equipment(pi, now, out_.data());
 }
 

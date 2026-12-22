@@ -14,12 +14,13 @@
 //
 //   and ProjectileDispenseBehavior, of what flies here: an arrow of any kind, a snowball, an egg of any colour, a potion that is
 //   thrown, a bottle o' enchanting, a firework rocket, a wind charge (gen::dispenser::kShots: the item, and its DispenseConfig)
-//   ...and of a glass bottle, which it fills, and a bottle of water, which makes mud (server/items/bottles.cpp)
+//   ...and of a glass bottle, which it fills, and a bottle of water, which makes mud (server/items/bottles.cpp),
+//   and of an armor stand, which it puts up before it (server/entities/armor_stands.cpp)
 //
 // What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
 //   * what else flies (fire charges), boats and minecarts: there are no such entities. (A
 //     pearl is no ProjectileItem: it is dropped, as in vanilla.)
-//   * a full bucket, bone meal, a spawn egg, an armor stand, shears, glowstone, a brush, honeycomb: each is a behaviour of
+//   * a full bucket, bone meal, a spawn egg, shears, glowstone, a brush, honeycomb: each is a behaviour of
 //     its own that is not ported yet. (A shulker box is: ShulkerBoxDispenseBehavior, below - dispense_shulker_box.) Which
 //     items have one is the jar's (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial).
 //     What is worn has none of its own but for that pumpkin and that skull: it is put on who stands before it, or
@@ -258,6 +259,10 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         }
         wear_stack(chests_[id].items[slot], 1);
         dispensed(true);
+    } else if (item == it::kArmorStand) {
+        const ItemStack held = chests_[id].items[slot];
+        if (dispense_armor_stand(front, facing, held)) take_one();
+        dispensed(true);
     } else if (item == it::kCarvedPumpkin || item == it::kWitherSkeletonSkull) {
         // Two OptionalDispenseItemBehaviors: the head of a golem or of a wither that lacks nothing else
         // (server/blocks/golems.cpp), or "setSuccess(EquipmentDispenseItemBehavior.dispenseEquipment(source, dispensed))" - on
@@ -267,6 +272,25 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
             dispense_head(front, item, facing) || (held.equip_slot() != gen::kNoEquipSlot && dispense_equipment(front, held));
         if (gone) take_one();
         dispensed(gone);
+    } else if (const u32 kind = chests_[id].items[slot].info().kind;
+               kind == gen::item_kind::kBoat || kind == gen::item_kind::kMinecart) {
+        // BoatDispenseItemBehavior, MinecartDispenseItemBehavior: it stands before it, on water, on a rail - or, where it cannot,
+        // is dropped by "defaultDispenseItemBehavior.dispense(source, dispensed)", which is heard and seen itself, and then this
+        // is.
+        const ItemStack held = chests_[id].items[slot].with_count(1);
+        if (!(kind == gen::item_kind::kBoat ? dispense_boat(pos, facing, held) : dispense_minecart(pos, facing, held))) {
+            dispenser_spawn_item(pos, facing, held);
+            dispensed(true);
+        }
+        take_one();
+        dispensed(true);
+    } else if (item == it::kChest) {
+        // An OptionalDispenseItemBehavior: onto a tame donkey, mule or llama before it that has none; else "super.execute(source,
+        // dispensed)": it is dropped, and that is no success.
+        const bool worn = dispense_chest(front);
+        if (!worn) dispenser_spawn_item(pos, facing, chests_[id].items[slot].with_count(1));
+        take_one();
+        dispensed(worn);
     } else if (!std::binary_search(std::begin(gen::dispenser::kSpecial), std::end(gen::dispenser::kSpecial),
                                    static_cast<u16>(item)) &&
                chests_[id].items[slot].info().kind != gen::item_kind::kSpawnEgg) {

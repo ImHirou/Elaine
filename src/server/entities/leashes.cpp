@@ -15,11 +15,9 @@
 //
 // What is NOT here:
 //   * a boat on a lead (AbstractBoat is a Leashable: its tick would call tick_leash) and a llama's caravan;
-//   * who rides: a mob that gets on something is let go of (Mob.startRiding), one that is put on a lead gets off (setLeashedTo),
-//     and what is ridden moves as its rider does (getKnownMovement);
 //   * HappyGhast.notifyLeashHolder and its onElasticLeashPull: it has no mind here; what four leads hold (a camel, a sniffer: by
 //     one that can hold four) is pulled as it is there;
-//   * a knot that a piston moves (BlockAttachedEntity.move), and mob_griefing, whose rule is as it is made;
+//   * mob_griefing, whose rule is as it is made;
 //   * the statistic and the advancement of who used the item.
 #include "server/entities/leashes.hpp"
 
@@ -66,12 +64,17 @@ bool Game::can_be_leashed(u32 row) const {
     const u32 type = ents_.type[row];
     const leashes::Row& r = leashes::kRows[type];
     if (!(r.flags & leashes::kMob)) return false;
+    const auto mob_sits_on = [&](u32 on) {  // isMobControlled: "getFirstPassenger() instanceof Mob"
+        const u32 who = ents_.mounted(on) ? first_passenger(on) : kNone;
+        return who != kNone && entity_type::kInfo[ents_.type[who]].mob;
+    };
     switch (r.can) {
         case leashes::kCanAlways: return true;
         // Wolf.isAngry, AbstractNautilus.isAggravated: none of them has a mind here to be angry with.
-        case leashes::kCanUnlessAngry: return true;
-        case leashes::kCanUnlessMobRides: return true;  // isMobControlled: nothing rides
-        case leashes::kCanWithBody: {                   // SulfurCube.hasBodyItem
+        case leashes::kCanUnlessAngry: return type != entity_type::kZombieNautilus || !mob_sits_on(row);
+        case leashes::kCanUnlessMobRides:  // "!isMobControlled()" - and ZombieHorse's: "isTamed() || ..."
+            return !mob_sits_on(row) || (type == entity_type::kZombieHorse && ents_.horse_flag(row, entity::horse::kTame));
+        case leashes::kCanWithBody: {  // SulfurCube.hasBodyItem
             const entity::Cold* c = ents_.cold(row);
             return c && !c->worn[item::equip::kBody].empty();
         }
@@ -152,8 +155,10 @@ void Game::lead_to(u32 slot, u32 holder) {
     const BlockPos at = block_at(ents_.x[holder], ents_.y[holder], ents_.z[holder]);
     lead.block[0] = at.x, lead.block[1] = at.y, lead.block[2] = at.z;
     if (old != 0 && old != now) led_no_more(old);
-    tell_lead(ents_.by_slot(slot), holder_id);
+    const u32 row = ents_.by_slot(slot);
+    tell_lead(row, holder_id);
     wake(slot);
+    if (UNLIKELY(is_passenger(row))) stop_riding(row);  // "if (entity.isPassenger()) entity.stopRiding()"
 }
 
 // Leashable.dropLeash - and removeLeash, which leaves no lead behind (`item`). False: nobody holds it.
@@ -183,6 +188,15 @@ bool Game::hand_over(std::span<const entity::Handle> led, u32 holder) {
         any = true;
     }
     return any;
+}
+
+// Who holds the one in `slot`, and whoever sits on it, by a lead: what is to be told once they are gone from here (removeLeash).
+void Game::holders_of(u32 slot, std::vector<entity::Handle>& out) {
+    std::vector<u32> all;
+    group_of(slot, all);
+    for (const u32 who : all)
+        if (const entity::Lead* lead = ents_.leads.find(who); lead && lead->at == entity::Lead::kHeld && lead->holder != 0)
+            out.push_back(lead->holder);
 }
 
 // ---------------------------------------------------------------------------- the tick
@@ -264,6 +278,24 @@ void Game::home_at_holder(u32 slot, u32 holder, const double elastic) {
     home.radius = static_cast<i32>(elastic) - 1;
 }
 
+// Entity.getKnownMovement: how fast it is - `own` -, or the player who steers it goes; and ServerPlayer's: how it last said it
+// went, but where it sits on what another steers, as that does.
+void Game::known_movement(u32 row, const double own[3], double out[3]) const {
+    if (UNLIKELY(ents_.mounted(row))) {
+        if (row < players_.size()) {
+            const u32 on = vehicle_of(row);
+            if (on != kNone && controlling_passenger(on) != row) {
+                const double its[3] = {ents_.vx[on], ents_.vy[on], ents_.vz[on]};
+                return known_movement(on, its, out);  // (which is no player: at most once more, for who steers that)
+            }
+        } else if (const u32 driver = driver_of(row); driver != kNone && alive(row)) {
+            row = driver;
+        }
+    }
+    const double* const v = row < players_.size() ? players_[row].known : own;
+    for (u32 a = 0; a < 3; ++a) out[a] = v[a];
+}
+
 // Leashable.tickLeash, of one that moves: `m` is its motion as its base tick left it. Rows and Movers may have moved.
 void Game::tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, phys::Motion& m) {
     const u32 holder = lead_holder(slot);
@@ -282,16 +314,18 @@ void Game::tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, ph
         phys::Body& b = movers_[slot].body;
         const PoseSize held = size_of(holder);
         ai::Mind* const mind = mind_of(slot);
-        // Leashable.getHolderMovement: "mob.isNoAi() ? Vec3.ZERO : getKnownMovement()" - a player's what its client last said.
+        // Leashable.getHolderMovement: "mob.isNoAi() ? Vec3.ZERO : getKnownMovement()"
         const auto movement = [&](u32 who, const double v[3], double out[3]) {
-            const bool still = who >= players_.size() && no_ai(who) && (leashes::kRows[ents_.type[who]].flags & leashes::kMob);
-            for (u32 a = 0; a < 3; ++a) out[a] = still ? 0.0 : v[a];
+            if (who >= players_.size() && no_ai(who) && (leashes::kRows[ents_.type[who]].flags & leashes::kMob))
+                out[0] = out[1] = out[2] = 0.0;
+            else
+                known_movement(who, v, out);
         };
         phys::LeashEnd led{{m.pos[0], m.pos[1], m.pos[2]}, {}, kind.width, kind.height, ents_.yaw[row]};
         phys::LeashEnd end{{ents_.x[holder], ents_.y[holder], ents_.z[holder]}, {}, held.width, held.height, ents_.yaw[holder]};
         const double of_holder[3] = {ents_.vx[holder], ents_.vy[holder], ents_.vz[holder]};
         movement(row, m.vel, led.moves);
-        movement(holder, holder < players_.size() ? players_[holder].known : of_holder, end.moves);
+        movement(holder, of_holder, end.moves);
         const bool quad = (type.flags & leashes::kQuad) && (leashes::kRows[ents_.type[holder]].flags & leashes::kQuadHolder);
         double add[3];
         if (distance > type.elastic - static_cast<double>(held.width) - static_cast<double>(kind.width) &&
@@ -409,7 +443,7 @@ Game::Used Game::leash_interact(u32 pi, u32 row, u32 hand) {
         hurt_and_break(pi, hand, 1);
         return Used::kSuccess;
     }
-    // (A Mob whose equipment shears take - a saddle, a harness: Mob.canShearEquipment - stands here.)
+    // (Here shears take what a Mob wears: Game::shear_equipment, which interact_on asks behind this. No shears untie or tie.)
     if (!alive(row) || row < players_.size()) return Used::kPass;
     const entity::Lead* lead = ents_.leads.find(slot);
     if (lead && lead->at == entity::Lead::kHeld && lead->holder == ents_.handle(pi)) {

@@ -225,7 +225,7 @@ struct Chunk {
     // What came with an imported chunk and nobody here reads - the rest of its NBT, its entities - kept
     // so that nothing of a world is lost on the way in (server/save/import.hpp).
     KeptData keep;
-    // What generation left to be done when the chunk first ticks (ProtoChunk.postProcessing): the
+    // What generation left to be done when the chunk and those beside it first tick (ProtoChunk.postProcessing): the
     // blocks whose fluid is to be let flow, 4 bytes each - section << 12 | x | y << 4 | z << 8,
     // little-endian, in the order they were marked within a section, sections from the bottom.
     // Gone once it is done (Dimension::post_processed); kept with the chunk until then.
@@ -236,7 +236,7 @@ struct Chunk {
     // nameless NBT compound (GenChunk::entities). The game makes them when the chunk first ticks
     // (Dimension::to_spawn, server/mobs/structure_mobs.cpp), and then they are entities like any other; what it
     // has no entity for yet - a minecart with a chest - stays, and is asked about again when the chunk next
-    // begins to tick. (An import's are in `keep`, and are not made.)
+    // begins to tick. (An import's are in `keep`; those of them that are made come here as the chunk is read: chunk_io.cpp.)
     KeptData made_entities;
     // The boxes of the structures that say themselves what spawns in them (boxes_of): the chunk's for good, as a structure's
     // place is - whatever became of its blocks. Most chunks have none. `boxes_known` false: whether it has any, nobody knows -
@@ -270,7 +270,8 @@ struct Chunk {
     // ---- block ticks. Which chunks are simulated is the game's to say, by the players' simulation
     // distance: how many of them have this chunk within it (ChunkLevel.isEntityTicking: where mobs come, and random
     // ticks - Dimension::ticks_at_random), and how many within one chunk more (scheduled ticks: isBlockTicking).
-    u16 sim_refs = 0, block_refs = 0;
+    // The third is what of the two its random ticks go by (Dimension::simulate).
+    u16 sim_refs = 0, block_refs = 0, random_refs = 0;
     bool block_ticking() const { return ticking && block_refs != 0; }
     ChunkTicks* block_ticks = nullptr;  // its scheduled ticks; null while it never had one
     ChunkTicks* fluid_ticks = nullptr;  // ...and those of its fluids: a list of its own (LevelChunk.fluidTicks)

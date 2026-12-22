@@ -13,7 +13,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   dimension_types.hpp height / skylight per dimension type, in network id order
   chat_types.hpp      the translation and its arguments for each chat type, in network id order
   timelines.hpp       world clocks, timelines and their time markers; the overworld's sky light by time
-  entities.hpp        entity type ids + tracking parameters, entity-data serializer / accessor ids, poses
+  entities.hpp        entity type ids + tracking parameters, entity-data serializer / accessor ids, poses, the paintings' sizes
   block_data.hpp      HOT per-state tables (#embed of state_*.bin) + the light occlusion matrix
   state_*.bin         one table per file, indexed by block state id
   block_info.hpp      layout + flag bits of the cold tables
@@ -40,6 +40,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
   game_events.hpp     the game events: how far each is told, its frequency, what muffles it (gen_events.py)
   leashes.hpp         who can be put on a lead, and how it is led (gen_leashes.py)
+  riding.hpp          who can sit on whom, and where: attachments, room, who steers, where one gets off (gen_riding.py)
   state_physics.bin   its per-state byte
 
 Inputs beyond the jar itself: `mcgen.py reports` (ids, tags, item components), `mcgen.py blockdata`
@@ -77,6 +78,7 @@ import gen_game
 import gen_leashes
 import gen_mining
 import gen_physics
+import gen_riding
 import gen_spawning
 import gen_steps
 import gen_worldgen
@@ -3185,6 +3187,35 @@ struct Decoration {
     return "".join(out)
 
 
+def emit_paintings(regs: list[tuple[str, list[str]]], vanilla: "VanillaData") -> str:
+    """Every painting variant's size in blocks, and whether one that is hung may come out as it (#placeable): what is
+    appended to entities.hpp."""
+    entries = dict(regs)["painting_variant"]
+    placeable = set(flatten_tags(vanilla.tags("painting_variant"), {n: i for i, n in enumerate(entries)},
+                                 "minecraft:painting_variant")["minecraft:placeable"])
+    out = ["""
+// The pictures (reg::painting_variant), in network id order: PaintingVariant.width and height, in blocks, and whether it is
+// one of those a painting that is hung is drawn from (#placeable). From data/minecraft/painting_variant/*.json.
+namespace proto::gen::painting {
+
+struct Variant {
+    unsigned char width, height;
+    bool placeable;
+};
+
+"""]
+    rows, widest = [], 0
+    for i, name in enumerate(entries):
+        one = json.loads(vanilla.zip.read(f"data/minecraft/painting_variant/{name.split(':', 1)[1]}.json"))
+        if not (1 <= one["width"] <= 16 and 1 <= one["height"] <= 16):
+            die(f"{name}: {one['width']} x {one['height']} blocks - PaintingVariant.DIRECT_CODEC has changed")
+        widest = max(widest, one["width"])
+        rows.append(f"    {{{one['width']}, {one['height']}, {str(i in placeable).lower()}}},  // {name}\n")
+    out.append(f"inline constexpr unsigned kCount = {len(entries)}, kWidest = {widest};\n")
+    out.append("inline constexpr Variant kVariants[kCount] = {\n" + "".join(rows) + "};\n\n}  // namespace proto::gen::painting\n")
+    return "".join(out)
+
+
 def emit_timelines(v: dict, regs: list[tuple[str, list[str]]], vanilla: "VanillaData") -> str:
     """World clocks and the timelines that run on them: what `/time` names, and how dark the
     overworld's sky is at a clock's time (Level.updateSkyBrightness)."""
@@ -3410,6 +3441,16 @@ ENTITY_DATA_CLASSES = [
     ("abstract_nautilus", "net.minecraft.world.entity.animal.nautilus.AbstractNautilus", "tamable_animal"),
     ("zombie_nautilus", "net.minecraft.world.entity.animal.nautilus.ZombieNautilus", "abstract_nautilus"),
     ("horse", "net.minecraft.world.entity.animal.equine.Horse", "abstract_horse"),
+    ("abstract_chested_horse", "net.minecraft.world.entity.animal.equine.AbstractChestedHorse", "abstract_horse"),
+    ("llama", "net.minecraft.world.entity.animal.equine.Llama", "abstract_chested_horse"),
+    # What is ridden and lives no more than that: how it shakes of a hit, a boat's paddles, what a cart carries. And a strider: how
+    # long it runs for a fungus on a stick, whether it shivers.
+    ("vehicle_entity", "net.minecraft.world.entity.vehicle.VehicleEntity", "entity"),
+    ("abstract_boat", "net.minecraft.world.entity.vehicle.boat.AbstractBoat", "vehicle_entity"),
+    ("abstract_minecart", "net.minecraft.world.entity.vehicle.minecart.AbstractMinecart", "vehicle_entity"),
+    ("minecart_furnace", "net.minecraft.world.entity.vehicle.minecart.MinecartFurnace", "abstract_minecart"),
+    ("minecart_command_block", "net.minecraft.world.entity.vehicle.minecart.MinecartCommandBlock", "abstract_minecart"),
+    ("strider", "net.minecraft.world.entity.monster.Strider", "ageable_mob"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),
@@ -3429,13 +3470,20 @@ ENTITY_DATA_CLASSES = [
     ("ominous_item_spawner", "net.minecraft.world.entity.OminousItemSpawner", "entity"),
     # A creaking: whether it may move, whether it is after somebody, whether it falls to pieces, and where its heart is.
     ("creaking", "net.minecraft.world.entity.monster.creaking.Creaking", "mob"),
+    # What hangs on a wall: the way it faces, what a frame holds and how that is turned, which picture a painting is. (A cushion
+    # lies: its colour. BlockAttachedEntity, between Entity and them, defines nothing: ENTITY_DATA_NONE.)
+    ("hanging_entity", "net.minecraft.world.entity.decoration.HangingEntity", "entity"),
+    ("item_frame", "net.minecraft.world.entity.decoration.ItemFrame", "hanging_entity"),
+    ("painting", "net.minecraft.world.entity.decoration.painting.Painting", "hanging_entity"),
+    ("cushion", "net.minecraft.world.entity.decoration.Cushion", "entity"),
 ]
 ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
                     "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",
                     "net.minecraft.world.entity.animal.cow.AbstractCow", "net.minecraft.world.entity.monster.Monster",
                     "net.minecraft.world.entity.monster.skeleton.AbstractSkeleton",
                     "net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile",
-                    "net.minecraft.world.entity.animal.golem.AbstractGolem"]
+                    "net.minecraft.world.entity.animal.golem.AbstractGolem",
+                    "net.minecraft.world.entity.decoration.BlockAttachedEntity"]
 # Entity.isPickable - what a look, and what flies, can hit (Entity.canBeHitByProjectile): the classes that say,
 # as of the version the port was written against, and what each says. A class that appears here or goes stops
 # the generator: read it. (An armor stand that is a marker and a player that is a spectator are not: the game
@@ -3815,7 +3863,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     stats = {"registries": len(regs), "entries": sum(len(e) for _, e in regs), "tags": 0, "packets": packets_src}
     static_regs = json.loads(reg_report.read_text())
     entities, stats["entity_types"] = emit_entities(v, version, static_regs, d)
-    save("entities.hpp", entities)
+    save("entities.hpp", entities + emit_paintings(regs, data))
     synced = {p: {e: i for i, e in enumerate(entries)} for p, entries in regs}
     for path in data.tag_dirs():
         key = f"minecraft:{path}"
@@ -3878,6 +3926,10 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                                                 flatten_tags(data.tags("block"), block_ids, "minecraft:block"),
                                                 flatten_tags(data.tags("item"), item_ids, "minecraft:item"),
                                                 lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"])
+    entity_ids = {n.split(":", 1)[1]: e["protocol_id"] for n, e in static_regs["minecraft:entity_type"]["entries"].items()}
+    tables["riding.hpp"] = gen_riding.emit(hdr, version, game, entity_ids,
+                                           flatten_tags(data.tags("entity_type"), {f"minecraft:{n}": i for n, i in entity_ids.items()},
+                                                        "minecraft:entity_type"), gen_physics.cdouble)
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))

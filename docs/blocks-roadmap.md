@@ -1,9 +1,9 @@
-# Blocks: what is simulated, and what is next
+# Blocks: what is simulated, and what is left around them
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1281 blocks today. This file is that list, block class by block class,
-in the order the missing systems are meant to be built.
+of what is **done**: 1286 blocks today. This file is that list, block class by block class,
+in the order of the systems the classes lean on.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
 generator's own rule for "placeable" (`tools/mcgen/gen.py`: `placement_kind`). Do not tick boxes
@@ -17,10 +17,9 @@ prove irrelevant. A class marked *block entity* also needs its `BlockEntity` cla
 A box is ticked when every block of the class can be placed; `(n of m)` says how far it is.
 
 Some blocks that are ticked still do less than in vanilla, because a system around them is
-missing; those gaps are listed under "Systems" below and in docs/architecture.md, never
-silently: ice does not melt (it would leave water), concrete powder meets no water that
-flows, the water in a waterlogged slab or fence stays where it is, a fence takes no lead, ores
-give no experience, an amethyst block does not chime.
+missing; those gaps are listed under "Systems" below, in docs/status.md and in docs/architecture.md,
+never silently: ice does not melt beside a light, rain does not wet farmland, a fence takes no lead, a
+rail carries no minecart.
 
 ## Systems
 
@@ -32,24 +31,28 @@ What the block classes lean on. A milestone below is workable once the systems i
 - [x] Entity physics for one kind (primed TNT): gravity, collision with blocks, bounce, speed factor
 - [x] Explosions: rays, exposure, block drops, chain reactions
 - [x] Mining: a block broken over time, the tool's speed and wear, block drops through loot tables with a tool and enchantments
-- [ ] Survival: health, damage, hunger, experience
+- [x] Survival: health, damage, hunger, experience
 - [x] Neighbour updates: `neighborChanged` and `updateShape` in vanilla's order (`CollectingNeighborUpdater`), blocks that break when what holds them goes
 - [x] Scheduled block ticks (`LevelTicks`), saved with their chunk
 - [x] Random block ticks, at the simulation distance
 - [x] Falling blocks (`FallingBlockEntity`)
 - [x] The particles and the sound of a block breaking, for the others (level event 2001)
 - [x] The sound of a block being placed, for the others (`sound`)
-- [ ] Fluids: water and lava that flow, fluid ticks, waterlogged blocks that ask for them
+- [x] Fluids: water and lava that flow, fluid ticks, waterlogged blocks that ask for them
 - [x] Redstone signals (`SignalGetter`), dust in vanilla's order, block events, pistons
-- [x] The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`)
-- [ ] Experience orbs: a furnace's stored experience, ores blown up by a player's TNT
+- [x] The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`), lightning
+- [ ] Ice that melts beside a light, farmland that rain wets
+- [x] Experience orbs: ores that are mined, a furnace's stored experience
+- [ ] The experience of ores blown up by a player's TNT (who lit it is not kept)
 - [x] Item physics: dropped and spilled items fall and are pushed by explosions
-- [ ] What blocks do to entities inside them (`entityInside`): cobweb, honey, bubble columns, portals, pressure plates
+- [x] What blocks do to entities inside them (`entityInside`): cobweb, honey, bubble columns, portals, pressure plates
 - [ ] The recipe book (`recipe_book_add`, `place_recipe`) and recipe unlocking
 - [x] Special crafting recipes: dyed armour, banner and book copies, fireworks, map extending, repairing, shield decoration, tipped arrows, decorated pots
-- [ ] Block entity names and locks (a chest named on an anvil), saved block entity data on placed items (ctrl + pick block)
-- [ ] Comparator output of containers (`getAnalogOutputSignal`)
+- [x] Block entity names and locks (a chest named on an anvil), saved block entity data on placed items (ctrl + pick block)
+- [x] Comparator output of containers (`getAnalogOutputSignal`)
 - [x] Persistence of block entities with their chunk
+- [x] Game events and what listens to them (`GameEvent`, vibrations)
+- [ ] What a dispenser does with every item that has a use of its own
 
 ## 0. Plain blocks (303 of 303 blocks)
 
@@ -121,7 +124,7 @@ Needs: Menus over containers, recipes, a furnace's tick, primed TNT and explosio
 
 ## 2. Shapes: a state from how the block is placed and what stands beside it (307 of 307 blocks)
 
-Needs: BlockPlaceContext - the clicked face and where on it, the player's look, a block replaced by more of itself - and `updateShape` for every neighbour change are there (`server/blocks/block_shapes.cpp`: slabs, stairs, fences, panes, walls, lanterns, chains). What is left has a rule of its own: a path that turns to dirt, a pumpkin that makes a golem, what grows on the faces of other blocks.
+Needs: BlockPlaceContext - the clicked face and where on it, the player's look, a block replaced by more of itself - and `updateShape` for every neighbour change are there (`server/blocks/block_shapes.cpp`: slabs, stairs, fences, panes, walls, lanterns, chains).
 
 - [x] **SlabBlock** (97) - `canBeReplaced(BlockState,BlockPlaceContext)`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   white_wool_slab, orange_wool_slab, magenta_wool_slab, light_blue_wool_slab, yellow_wool_slab, lime_wool_slab, pink_wool_slab, gray_wool_slab, light_gray_wool_slab, cyan_wool_slab, purple_wool_slab, blue_wool_slab, brown_wool_slab, green_wool_slab, red_wool_slab, black_wool_slab, resin_brick_slab, prismarine_slab, prismarine_brick_slab, dark_prismarine_slab, oak_slab, spruce_slab, birch_slab, jungle_slab, acacia_slab, cherry_slab, dark_oak_slab, pale_oak_slab, mangrove_slab, poplar_slab, bamboo_slab, bamboo_mosaic_slab, stone_slab, sandstone_slab, cut_sandstone_slab, petrified_oak_slab, cobblestone_slab, brick_slab, stone_brick_slab, mud_brick_slab, nether_brick_slab, quartz_slab, red_sandstone_slab, cut_red_sandstone_slab, smooth_stone_slab, purpur_slab, white_concrete_slab, orange_concrete_slab, magenta_concrete_slab, light_blue_concrete_slab, yellow_concrete_slab, lime_concrete_slab, pink_concrete_slab, gray_concrete_slab, light_gray_concrete_slab, cyan_concrete_slab, purple_concrete_slab, blue_concrete_slab, brown_concrete_slab, green_concrete_slab, red_concrete_slab, black_concrete_slab, polished_granite_slab, smooth_red_sandstone_slab, mossy_stone_brick_slab, polished_diorite_slab, mossy_cobblestone_slab, end_stone_brick_slab, smooth_sandstone_slab, smooth_quartz_slab, granite_slab, andesite_slab, red_nether_brick_slab, polished_andesite_slab, diorite_slab, crimson_slab, warped_slab, blackstone_slab, polished_blackstone_brick_slab, polished_blackstone_slab, tuff_slab, polished_tuff_slab, tuff_brick_slab, sulfur_slab, polished_sulfur_slab, sulfur_brick_slab, cinnabar_slab, polished_cinnabar_slab, cinnabar_brick_slab, waxed_cut_copper_slab, waxed_exposed_cut_copper_slab, waxed_weathered_cut_copper_slab, waxed_oxidized_cut_copper_slab, cobbled_deepslate_slab, polished_deepslate_slab, deepslate_tile_slab, deepslate_brick_slab
@@ -249,7 +252,7 @@ Needs: `canSurvive` and the break-and-drop when the support goes are there (`Gam
 
 ## 4. Scheduled ticks and falling blocks (26 of 26 blocks)
 
-Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: sand, gravel, concrete powder. What is left hurts what it lands on (anvils: damage), teleports (the dragon egg) or has a block entity.
+Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: sand, gravel, concrete powder; anvils hurt what they land on, the dragon egg teleports.
 
 - [x] **ConcretePowderBlock** (16) - `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   white_concrete_powder, orange_concrete_powder, magenta_concrete_powder, light_blue_concrete_powder, yellow_concrete_powder, lime_concrete_powder, pink_concrete_powder, gray_concrete_powder, light_gray_concrete_powder, cyan_concrete_powder, purple_concrete_powder, blue_concrete_powder, brown_concrete_powder, green_concrete_powder, red_concrete_powder, black_concrete_powder
@@ -319,7 +322,7 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
 
 ## 6. Random ticks: growth, spread and decay (128 of 128 blocks)
 
-Needs: Random block ticks are there, and sections whose ticks could do nothing are passed by: a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "Block updates"). Still needed: bone meal, tree and mushroom features for what grows into a structure, fire's spread.
+Needs: Random block ticks are there, and sections whose ticks could do nothing are passed by: a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "Block updates"); with bone meal, the tree and mushroom features for what grows into a structure, and fire's spread.
 
 - [x] **WeatheringCopperFullBlock** (12) - `isRandomlyTicking`, `randomTick`  
   copper_block, exposed_copper, weathered_copper, oxidized_copper, cut_copper, exposed_cut_copper, weathered_cut_copper, oxidized_cut_copper, chiseled_copper, exposed_chiseled_copper, weathered_chiseled_copper, oxidized_chiseled_copper
@@ -523,7 +526,7 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
 - [x] **TrappedChestBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   trapped_chest
 
-## 10. Block entities: what a client is shown (127 of 132 blocks)
+## 10. Block entities: what a client is shown (132 of 132 blocks)
 
 Needs: Block entities whose data travels to the client: `getUpdateTag` in the chunk packet, `block_entity_data` on change (`nbt::Writer` is there), text through `text::transcode`.
 
@@ -553,9 +556,9 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
   beacon
 - [x] **BellBlock** (1, *block entity*) - `canSurvive`, `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `onProjectileHit`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   bell
-- [ ] **CalibratedSculkSensorBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getSignal`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `onPlace`, `ownSignal`, `spawnAfterBreak`, `stepOn`, `tick`, `triggerEvent`, `updateShape`  
+- [x] **CalibratedSculkSensorBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getSignal`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `onPlace`, `ownSignal`, `spawnAfterBreak`, `stepOn`, `tick`, `triggerEvent`, `updateShape`  
   calibrated_sculk_sensor
-- [ ] **CreakingHeartBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `onExplosionHit`, `playerWillDestroy`, `tick`, `triggerEvent`, `updateShape`  
+- [x] **CreakingHeartBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `onExplosionHit`, `playerWillDestroy`, `tick`, `triggerEvent`, `updateShape`  
   creaking_heart
 - [x] **EnchantingTableBlock** (1, *block entity*) - `getMenuProvider`, `triggerEvent`, `useWithoutItem`  
   enchanting_table
@@ -569,13 +572,13 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
   player_wall_head
 - [x] **PotentSulfurBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `onPlace`, `triggerEvent`, `updateShape`  
   potent_sulfur
-- [ ] **SculkSensorBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `onPlace`, `ownSignal`, `spawnAfterBreak`, `stepOn`, `tick`, `triggerEvent`, `updateShape`  
+- [x] **SculkSensorBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `onPlace`, `ownSignal`, `spawnAfterBreak`, `stepOn`, `tick`, `triggerEvent`, `updateShape`  
   sculk_sensor
-- [ ] **SculkShriekerBlock** (1, *block entity*) - `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `spawnAfterBreak`, `stepOn`, `tick`, `triggerEvent`, `updateShape`  
+- [x] **SculkShriekerBlock** (1, *block entity*) - `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `spawnAfterBreak`, `stepOn`, `tick`, `triggerEvent`, `updateShape`  
   sculk_shrieker
 - [x] **SpawnerBlock** (1, *block entity*) - `getMenuProvider`, `spawnAfterBreak`, `triggerEvent`  
   spawner
-- [ ] **TrialSpawnerBlock** (1, *block entity*) - `getMenuProvider`, `triggerEvent`  
+- [x] **TrialSpawnerBlock** (1, *block entity*) - `getMenuProvider`, `triggerEvent`  
   trial_spawner
 - [x] **VaultBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `triggerEvent`, `useItemOn`  
   vault
@@ -586,7 +589,7 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
 
 ## 11. Redstone (52 of 52 blocks)
 
-Needs: Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are not there: what rides (a detector rail feels nothing), and what a dispenser does with an item besides shooting an arrow, a snowball or an egg, putting on what is worn, and dropping the rest.
+Needs: Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are not there: what rides (a detector rail feels nothing), and the items a dispenser has a use for and does not use yet (docs/status.md, "Redstone").
 
 - [x] **ButtonBlock** (15) - `affectNeighborsAfterRemoval`, `canSurvive`, `entityInside`, `getDirectSignal`, `getStateForPlacement`, `isSignalSource`, `onExplosionHit`, `ownSignal`, `tick`, `updateShape`, `useWithoutItem`  
   stone_button, oak_button, spruce_button, birch_button, jungle_button, acacia_button, cherry_button, dark_oak_button, pale_oak_button, mangrove_button, poplar_button, bamboo_button, crimson_button, warped_button, polished_blackstone_button

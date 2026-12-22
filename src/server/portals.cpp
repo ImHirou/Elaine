@@ -85,16 +85,16 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     if (arrival.kind != Arrival::kExact) describe_arrival(row, one.arrival);
     take_spectators(ents_.handle(row), dimension, one.arrival);  // Entity.teleportSpectators
     cross_scratch_.clear();
-    write_entity(slot, cross_scratch_);
+    write_group(slot, cross_scratch_);
     one.record.assign(cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
     one.time = time_;
     // removeAfterChangingDimensions: "setRemoved(...); leashable.removeLeash()" - nobody sees it any more who could be told, no
     // lead is left behind, and what it was tied to hears of it. (The one that arrives has the lead in its tag, and looks there
     // for who holds it.)
-    const entity::Lead* const lead = ents_.leads.find(slot);
-    const entity::Handle holder = lead && lead->at == entity::Lead::kHeld ? lead->holder : 0;
-    remove_entity(slot);
-    if (UNLIKELY(holder != 0)) led_no_more(holder);
+    std::vector<entity::Handle> holders;
+    if (UNLIKELY(!ents_.leads.none())) holders_of(slot, holders);
+    take_group(slot);
+    for (const entity::Handle holder : holders) led_no_more(holder);
     return true;
 }
 
@@ -450,7 +450,7 @@ void Game::place_crossers(bool at_once) {
         u32 slot = kNone;
         // (What a bounce brings back is of this game's own clock: it never left.)
         const i64 ahead = c.one.arrival.kind == Arrival::kBounce ? 0 : static_cast<i64>(time_ - c.one.time);
-        if (!read_entity(r, c.version, at.as_saved ? nullptr : &at, slot, ahead)) {
+        if (!read_group(r, c.version, at.as_saved ? nullptr : &at, slot, ahead)) {
             LOG_ERROR("an entity came from another dimension and the world is full: lost");
             continue;
         }
@@ -1002,7 +1002,7 @@ bool Game::chunk_held(i32 cx, i32 cz) {
     if (!world_.find(cx, cz)) return false;
     for (u32 pi = 0; pi < players_.size(); ++pi)
         if (std::abs(pcx_[pi] - cx) <= s_.view_distance && std::abs(pcz_[pi] - cz) <= s_.view_distance) return true;
-    return ticketed(cx, cz);
+    return ticketed(cx, cz, true);
 }
 
 // PortalForcer.createPortal(origin, portalAxis): a frame of obsidian, two by three inside, as near `origin` as
@@ -1245,31 +1245,7 @@ void Game::create_end_platform(BlockPos origin) {
 // PortalForcer.TICKET_RADIUS: "addTicketWithRadius(TicketType.PORTAL, ChunkPos.containing(pos), 3)" - the chunks
 // about where something came through a portal stay in the world for a while with nobody near (TicketType.PORTAL:
 // 300 ticks), so that what came is not left standing in a chunk that does not tick.
-void Game::place_portal_ticket(i32 cx, i32 cz) {
-    constexpr u64 kPortalTicketTicks = 300;
-    for (Ticket& t : tickets_) {
-        if (t.cx != cx || t.cz != cz) continue;
-        t.until = tick_ + kPortalTicketTicks;
-        return;
-    }
-    tickets_.push_back({cx, cz, tick_ + kPortalTicketTicks});
-    for (i32 z = cz - 3; z <= cz + 3; ++z)
-        for (i32 x = cx - 3; x <= cx + 3; ++x)
-            if (!world_.find(x, z)) world_.request(x, z);
-}
-
-bool Game::ticketed(i32 cx, i32 cz) {
-    for (usize i = 0; i < tickets_.size();) {
-        if (tickets_[i].until <= tick_) {
-            tickets_[i] = tickets_.back();
-            tickets_.pop_back();
-            continue;
-        }
-        if (std::abs(tickets_[i].cx - cx) <= 3 && std::abs(tickets_[i].cz - cz) <= 3) return true;
-        ++i;
-    }
-    return false;
-}
+void Game::place_portal_ticket(i32 cx, i32 cz) { place_ticket(cx, cz, 3, 300); }
 
 // ---------------------------------------------------------------------------- a portal that leads here
 

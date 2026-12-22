@@ -89,6 +89,9 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     if (d.hurt_by_mob.some) p = proto::put_be32(proto::put_uuid(p, d.hurt_by_mob.id), static_cast<u32>(d.hurt_by_mob_ago));
     for (const i32 v : {d.warnings.since, d.warnings.level, d.warnings.cooldown}) p = proto::put_be32(p, static_cast<u32>(v));
     out.commit(p);
+    p = proto::put_varint(out.reserve(proto::kVarIntMaxBytes + d.vehicle.size()), static_cast<u32>(d.vehicle.size()));
+    if (!d.vehicle.empty()) p = proto::put_bytes(p, d.vehicle.data(), d.vehicle.size());
+    out.commit(p);
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -284,6 +287,12 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
     if (version >= 15) {  // WardenSpawnTracker.CODEC: three NON_NEGATIVE_INTs
         for (i32* v : {&out.warnings.since, &out.warnings.level, &out.warnings.cooldown}) *v = static_cast<i32>(r.be32());
         if (!r.ok || (out.warnings.since | out.warnings.level | out.warnings.cooldown) < 0) return false;
+    }
+    out.vehicle.clear();
+    if (version >= 16) {
+        const std::span<const u8> vehicle = r.bytes(r.varint());
+        if (!r.ok) return false;
+        out.vehicle.assign(vehicle.begin(), vehicle.end());
     }
     return r.done();
 }

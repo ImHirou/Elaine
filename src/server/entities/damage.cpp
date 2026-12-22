@@ -342,7 +342,9 @@ bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {
     const u32 np = static_cast<u32>(players_.size());
     if (ents_.flags[row] & flag::kGone) return true;  // isRemoved
     const entity::Cold* cold = ents_.cold(row);
-    if (cold && (cold->bits & entity::cold::kInvulnerable) && !source.is(dmg::kTagBypassesInvulnerability)) {
+    // isInvulnerable: for good, or for a while yet
+    if (((cold && (cold->bits & entity::cold::kInvulnerable)) || (UNLIKELY(!spared_items_.empty()) && item_spared(row))) &&
+        !source.is(dmg::kTagBypassesInvulnerability)) {
         // "...&& !source.isCreativePlayer()": a creative player's hit gets by it
         const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
         if (!(by != kNone && by < np && players_[by].instabuild())) return true;
@@ -373,7 +375,9 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (!living(row)) {
         if (type == entity_type::kExperienceOrb) return hurt_orb(row, source, damage);
         if (UNLIKELY(type == entity_type::kShulkerBullet)) return hurt_bullet(row);         // ShulkerBullet.hurtServer
+        if (UNLIKELY(hangs(row))) return hurt_hung(row, source);                            // (server/entities/hanging.cpp)
         if (UNLIKELY(type == entity_type::kEndCrystal)) return hurt_crystal(row, source);   // (server/end/crystals.cpp)
+        if (entity::is_hull(type)) return hurt_vehicle(row, source, damage);                // (server/entities/vehicles.cpp)
         if (UNLIKELY(type == entity_type::kLeashKnot)) return hurt_knot(row, source);       // (server/entities/leashes.cpp)
         if (type != entity_type::kItem || invulnerable_to_base(row, source)) return false;  // (a falling block, a TNT: nothing)
         return hurt_item(row, source, damage);
@@ -752,6 +756,8 @@ void Game::kill(u32 row) {
         hurt(row, entity::damage_of(dmg::kGenericKill), std::numeric_limits<float>::max());
     else if (ents_.type[row] == entity_type::kEndCrystal)
         kill_crystal(row);
+    else if (UNLIKELY(row >= players_.size() && hangs(row)))
+        kill_hung(row, kNone);
     else
         kill_entity(row, kNone);
 }
@@ -876,6 +882,13 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
         creeper_fell(row, distance);  // Creeper.causeFallDamage: its fuse is shorter for it
     if (e.flags & dmg::kFallImmune) return;
     if (UNLIKELY(entity::is_camel(kind))) return horse_fell(row, distance, modifier, type);  // AbstractHorse.causeFallDamage
+    // Entity.causeFallDamage: who sits on it falls as far, and is hurt first - which of what does not live, a cart, is all.
+    if (UNLIKELY(ents_.mounted(row))) {
+        const entity::Handle self = ents_.handle(row);
+        fall_to_passengers(row, distance, modifier, type);
+        if ((row = ents_.resolve(self)) == kNone) return;
+    }
+    if (UNLIKELY(!living(row))) return;
     // Player.causeFallDamage: "if (abilities.mayfly) return false" - not even the thud.
     if (row < players_.size() && (players_[row].abilities().flags & Abilities::kMayFly)) return;
     // LivingEntity.causeFallDamage: under an impulse - a mace's blow, a burst of wind - a fall counts
@@ -1060,6 +1073,10 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
     if (landed) {
+        if (UNLIKELY(movers_[ents_.slot[row]].boots)) {  // LivingEntity.checkFallDamage: "onChangedBlock(level, pos)"
+            run_boots(row);
+            if ((row = ents_.resolve(self)) == kNone) return false;
+        }
         fall_on(row, landed_on, landed_at, landed_distance, carefully);
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
@@ -1341,6 +1358,7 @@ void Game::player_dies(u32 pi, const DamageSource&) {
 // the level - nobody sees it, it sees nobody - and its menus go with it (Player.remove: what was
 // on a cursor or in a crafting grid falls where it lay, a chest loses an opener).
 void Game::player_gone(u32 pi) {
+    unride(pi);  // Entity.setRemoved
     Player& p = players_[pi];
     const bool chest_open = p.menu.kind() == Menu::Kind::kChest;
     p.menu.leave(effects_);
@@ -1486,6 +1504,13 @@ void Game::tick_player_body(u32 pi) {
     const u32 slot = ents_.slot[pi];
     const bool spectator = p.spectator();
     movers_[slot].body.no_physics = spectator;  // ServerPlayer.tick: "noPhysics = isSpectator()"
+    // Player.tick: "if (isSpectator() || isPassenger()) setOnGround(false)" - and nothing holds it up
+    if (UNLIKELY(spectator || (ents_.mounted(pi) && is_passenger(pi)))) {
+        phys::Body& body = movers_[slot].body;
+        p.own.on_ground = body.on_ground = body.has_support = body.on_ground_no_blocks = false;
+        ents_.flags[pi] &= static_cast<u16>(~flag::kOnGround);
+    }
+    if (UNLIKELY(movers_[slot].boots)) tick_boots(pi);
     phys::Kind kind = player_kind(pi);
     phys::Motion m = motion_of(pi);
     world::BlockState in = world::kAir;  // the block its feet are in, but for who flies or watches
@@ -1519,7 +1544,7 @@ void Game::tick_player_body(u32 pi) {
         look(true);
     }
     if (UNLIKELY(p.own.glides)) {
-        p.own.wings = has_wings(pi);
+        p.own.wings = !is_passenger(pi) && has_wings(pi);  // LivingEntity.canGlide
         // LivingEntity.updateFallFlying: "int checkFallFlyTicks = fallFlyTicks + 1; if (checkFallFlyTicks % 10 == 0) { ... if
         // (freeFallInterval % 2 == 0) ... gameEvent(ELYTRA_GLIDE) }" - of one that goes on gliding (canGlide): it is heard, and
         // with every other time what it glides with wears.

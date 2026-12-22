@@ -280,6 +280,8 @@ void Game::horse_fell(u32 row, double distance, float modifier, u32 type) {
     const entity::Handle self = ents_.handle(row);
     hurt(row, entity::damage_of(type), static_cast<float>(damage));
     if ((row = ents_.resolve(self)) == kNone) return;
+    fall_to_passengers(row, distance, modifier, type);  // (behind its own hurt, and of a fall that hurts it alone)
+    if ((row = ents_.resolve(self)) == kNone) return;
     cold = ents_.cold(row);
     if (!(cold && (cold->bits & entity::cold::kSilent))) play_block_fall_sound(row, kNone);
 }

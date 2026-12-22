@@ -77,6 +77,8 @@ struct Span {
 };
 constexpr float kFar = 1e30f;
 ALWAYS_INLINE Span anything() { return {all(-kFar), all(kFar)}; }
+// (A bound without an end would make the next product no number, where it is nought times that.)
+ALWAYS_INLINE Span not_endless(const Span& a) { return {_mm256_max_ps(a.least, all(-kFar)), _mm256_min_ps(a.most, all(kFar))}; }
 ALWAYS_INLINE Span either(const Span& a, const Span& b) {
     return {_mm256_min_ps(a.least, b.least), _mm256_max_ps(a.most, b.most)};
 }
@@ -86,7 +88,8 @@ ALWAYS_INLINE Span chosen(const Span& no, const Span& yes, __m256 mask) {
 ALWAYS_INLINE Span product(const Span& a, const Span& b) {
     const __m256 p = _mm256_mul_ps(a.least, b.least), q = _mm256_mul_ps(a.least, b.most);
     const __m256 r = _mm256_mul_ps(a.most, b.least), s = _mm256_mul_ps(a.most, b.most);
-    return {_mm256_min_ps(_mm256_min_ps(p, q), _mm256_min_ps(r, s)), _mm256_max_ps(_mm256_max_ps(p, q), _mm256_max_ps(r, s))};
+    return not_endless(
+        {_mm256_min_ps(_mm256_min_ps(p, q), _mm256_min_ps(r, s)), _mm256_max_ps(_mm256_max_ps(p, q), _mm256_max_ps(r, s))});
 }
 // (For what is several operations on the way, each of which rounds.)
 ALWAYS_INLINE Span with_room(const Span& a) {
@@ -119,15 +122,15 @@ ALWAYS_INLINE Span span_of(const Op op, const Span& a, float f0, float f1) {
         case Op::kConstMin:
         case Op::kConstMax:
         case Op::kClamp:
-        case Op::kCube:
         case Op::kLeakyRelu:  // (`f0` is a half or a quarter: it keeps the order)
             return {unary(op, a.least, f0, f1), unary(op, a.most, f0, f1)};
+        case Op::kCube: return not_endless({unary(op, a.least, f0, f1), unary(op, a.most, f0, f1)});
         case Op::kSqueeze:
             return {_mm256_sub_ps(unary(op, a.least, f0, f1), all(1e-6f)), _mm256_add_ps(unary(op, a.most, f0, f1), all(1e-6f))};
         default: return anything();  // (kSquare, kConstDiv: nothing asks)
     }
 }
-// ...of two others, or three. (Of a min or a max whose left side is beyond `f0` it is the left side alone: the same number.)
+// ...of two others, or three.
 ALWAYS_INLINE Span span_of(const Node& n, const Span& a, const Span& b, const Span& c) {
     switch (n.op) {
         case Op::kAdd: return {_mm256_add_ps(a.least, b.least), _mm256_add_ps(a.most, b.most)};
@@ -577,15 +580,18 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
         }
         case Op::kMin:
         case Op::kMax: {
-            // `f0`: the least the right side can be, or the most. Where the left side is there or beyond, it is the answer.
+            // Where the left side is no more than the least the right one can be - of a max, no less than the most -, it is the
+            // answer. (What the right one *can* be: `f0` is vanilla's own figure for it, and no bound. It is six deviations of
+            // a noise (NormalNoise.range), and the one of the caves' entrances can go beyond that by half. Vanilla stops at it
+            // where it asks for one value; over a volume BinaryFunction.MinSampler asks both sides everywhere.)
             const bool min = n.op == Op::kMin;
+            const __m256 bound = all(min ? plans_->least(n.b) : plans_->most(n.b));
+            const auto open = [&](__m256 left) {
+                return min ? _mm256_cmp_ps(left, bound, _CMP_GT_OQ) : _mm256_cmp_ps(left, bound, _CMP_LT_OQ);
+            };
             eval(n.a, need, out, b);
             u64 second[kMost] = {};
-            each([&](usize at, i32 c, u32 which) {
-                const __m256 left = load(out + at);
-                second[c] |=
-                    lanes(min ? _mm256_cmp_ps(left, all(n.f0), _CMP_GT_OQ) : _mm256_cmp_ps(left, all(n.f0), _CMP_LT_OQ), which);
-            });
+            each([&](usize at, i32 c, u32 which) { second[c] |= lanes(open(load(out + at)), which); });
             for (i32 c = 0; c < b.columns; ++c) second[c] &= need[c];
             if (!some(second)) break;
             float* r = buffer();
@@ -593,9 +599,8 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
             each_vector(second, b.columns, stride, [&](usize at, i32, u32) {
                 // (Where the right side was not asked for it may be anything: the left one is kept.)
                 const __m256 left = load(out + at), right = load(r + at);
-                const __m256 asked =
-                    min ? _mm256_cmp_ps(left, all(n.f0), _CMP_GT_OQ) : _mm256_cmp_ps(left, all(n.f0), _CMP_LT_OQ);
-                store(out + at, _mm256_blendv_ps(left, min ? _mm256_min_ps(right, left) : _mm256_max_ps(right, left), asked));
+                store(out + at,
+                      _mm256_blendv_ps(left, min ? _mm256_min_ps(right, left) : _mm256_max_ps(right, left), open(left)));
             });
             break;
         }
@@ -885,7 +890,10 @@ void ChunkCells::bound(const CellPlan& plan, u32 step, const u64* need, Bounds* 
         }
         case Op::kMin:
         case Op::kMax: {
-            // (CornerGrid::eval's: beyond `f0` the left side is the answer.)
+            // Beyond `f0` the left side is the answer. (Vanilla's own figure, which is no bound at every corner -
+            // CornerGrid::eval - and is one here: what stands on the right over the interpolated functions are the noodles and
+            // the ridges of the veins, noises of one octave, whose figure is 1.91 and which come to 1.73 at the most.
+            // WorldgenWays.WhereAMinStopsAtItsLeftSideTheRightOneIsNoLess holds every one of a preset's to that.)
             const bool min = s.op == Op::kMin;
             bound(plan, s.a, need, out);
             u64* second = branches_[step].second;

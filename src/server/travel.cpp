@@ -419,6 +419,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
         c->move_dist = mv.body.move_dist, c->next_step = mv.body.next_step;
         c->in_water = mv.body.in_water, c->came_down = mv.body.vertical_collision_below;
         c->chimed = mv.chimed, c->chime = mv.chime;
+        c->quick = mv.quick, std::copy_n(mv.boots_at, 3, c->boots_at);
     }
     // (Who hurt it is an entity of this world, whose handle names nobody where it goes. The two that vanilla keeps as a
     // reference it is still hurt by: found there by their UUID, if they come after it - or here, if it comes back.)
@@ -433,6 +434,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     for (ItemStack& stack : p.ender) stack = {};
     p.open_data[0] = p.open_data[1] = kNone;
     p.open_ender = false;
+    p.open_entity = 0;
     p.camera = Player::kNoCamera;
     p.respawn_waiting = false;
     p.jump_waits = false;
@@ -622,6 +624,10 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     mv.body.in_water = c.in_water, mv.body.first_tick = false;
     mv.body.vertical_collision_below = c.came_down;
     mv.chimed = c.chimed, mv.chime = c.chime;
+    // Its boots are the ones it wore (show_equipment took them for new): what they do to it they do still - the modifiers came
+    // with the others -, and are run where it is in another block than it was in there.
+    mv.boots &= static_cast<u8>(~Mover::kBootsFresh);
+    mv.quick = c.quick, std::copy_n(c.boots_at, 3, mv.boots_at);
     ents_.shared_flags[pi] = c.shared_flags;
     ents_.pose[pi] = c.pose;
     if (UNLIKELY(p.spin.ticks > 0)) ents_.living_flags[pi] |= entity::living_flag::kSpinAttack;  // (the same trident takes it on)

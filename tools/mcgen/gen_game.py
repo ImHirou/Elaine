@@ -250,6 +250,8 @@ PORTED_BLOCKS = {
     # Frosted ice (what the frost walker leaves; no item): four ages, older every second or two where it is light
     # and few of its kind are around, and water at the end - or at once, when the ice beside it went and too
     # little is left (server/blocks/ice.cpp). IceBlock.randomTick is not its own: it does not tick at random.
+    # Ice itself melts by a random tick, beside a light (the same file); what a player's breaking makes of it: gen_mining.
+    "IceBlock": ("kIce", "kPlaceDefault", {"playerDestroy", "randomTick", "skipRendering"}),
     "FrostedIceBlock": ("kFrostedIce", None, {
         "getCloneItemStack", "neighborChanged", "onPlace", "randomTick", "skipRendering", "tick", "createBlockStateDefinition",
         "playerDestroy"}),
@@ -1023,17 +1025,17 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
                "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive", "kCommandBlock",
                "kSpawner", "kNetherPortal", "kEndPortal", "kEndGateway", "kTrialSpawner", "kCreakingHeart",
-               "kSculkSensor", "kSculkShrieker"]
+               "kSculkSensor", "kSculkShrieker", "kIce"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
             "kChorusFlower", "kSapling", "kPropagule", "kLeaves", "kFlowerPot"}
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer",
                      "kRedstoneOre", "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid", "kEyeblossom",
-                     "kNetherPortal"} | _GROWERS
+                     "kNetherPortal", "kIce"} | _GROWERS
 RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer", "kRedstoneOre",
                       "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid", "kEyeblossom",
-                      "kNetherPortal"} | _GROWERS
+                      "kNetherPortal", "kIce"} | _GROWERS
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
 # else the class is: it weathers into WeatheringCopper.NEXT_BY_BLOCK's block with the same
 # properties (BlockInfo::next_stage), and may do so whatever stands around it.
@@ -1074,7 +1076,7 @@ SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045)
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
 # here so that a new one stops the generator.
-RANDOM_TICK_GAPS = {"IceBlock": "melts into water where a light is near: not ported, ice stays ice"}
+RANDOM_TICK_GAPS: dict[str, str] = {}
 
 # NoteBlockInstrument, in the order of its constants: the values of a note block's `instrument`, and what a state
 # is as the block over or under one (the gamedata column `instrument`). The first twenty are played by the block
@@ -1492,11 +1494,17 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.creaking.ambient", "entity.creaking.activate", "entity.creaking.deactivate", "entity.creaking.attack",
           "entity.creaking.death", "entity.creaking.freeze", "entity.creaking.unfreeze", "entity.creaking.spawn",
           "entity.creaking.sway", "entity.creaking.twitch", "block.creaking_heart.hurt", "block.creaking_heart.spawn",
-          "block.resin.place"]
+          "block.resin.place",
+          # (soul speed - server/entities/boots.cpp plays it by its table's number, the tests by this name)
+          "particle.soul_escape",
+          # (shears on what grows)
+          "block.growing_plant.crop"]
+SOUNDS += [f"entity.{frame}.{does}" for frame in ("item_frame", "glow_item_frame")
+           for does in ("add_item", "break", "place", "remove_item", "rotate_item")] + ["entity.armor_stand.place", "entity.painting.break", "entity.painting.place", "entity.cushion.break", "entity.cushion.place", "entity.cushion.sit", "entity.cushion.get_up"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "vibration", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
              "item", "block", "splash", "dragon_breath",
-             "trail", "block_crumble"]
+             "trail", "block_crumble", "soul"]
 
 
 def load_gamedata(d) -> dict:
@@ -1551,7 +1559,8 @@ ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMea
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
               "kEmptyMap", "kEnderEye", "kEndCrystal", "kBottle", "kPotion", "kSplashPotion", "kLingeringPotion", "kExperienceBottle",
               "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass",
-              "kTrident", "kWindCharge", "kFishingRod", "kLead"]
+              "kTrident", "kWindCharge", "kFishingRod",
+              "kItemFrame", "kPainting", "kArmorStand", "kCushion", "kBoat", "kMinecart", "kFoodOnAStick", "kShears", "kLead"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1657,6 +1666,9 @@ PORTED_ITEMS = {
     # useOn: bound to the lodestone it is used on; inventoryTick: a lodestone that is gone is pointed at no more
     # (server/items/compasses.cpp). getName: item::computed_name_key; isFoil: its client's.
     "CompassItem": ("kCompass", {"getName", "inventoryTick", "isFoil", "useOn"}),
+    # useOn: a head of kelp or of a vine that grows on grows no more (Game::use_shears, server/blocks/growers.cpp). mineBlock: when
+    # they wear (gen_mining.ITEM_HOOKS).
+    "ShearsItem": ("kShears", {"mineBlock", "useOn"}),
     # canDestroyBlock (the left button: the block stays), useOn: handleInteraction (server/items/debug_stick.cpp).
     "DebugStickItem": ("kDebugStick", {"canDestroyBlock", "useOn"}),
     # use, releaseUsing, finishUsingItem: heard, and held up for a minute at the most (server/items/held_up.cpp).
@@ -1667,6 +1679,19 @@ PORTED_ITEMS = {
     "WindChargeItem": ("kWindCharge", {"use"}),
     # use: the hook is cast, or drawn in (server/entities/fishing.cpp).
     "FishingRodItem": ("kFishingRod", {"use"}),
+    # useOn: a frame, or a painting, against the face that is clicked (server/entities/hanging.cpp: Game::hang_item).
+    # appendHoverText: the client's tooltip.
+    "ItemFrameItem": ("kItemFrame", {"appendHoverText", "useOn"}),
+    "HangingEntityItem": ("kPainting", {"appendHoverText", "useOn"}),
+    "ArmorStandItem": ("kArmorStand", {"useOn"}),
+    "CushionItem": ("kCushion", {"useOn"}),
+    # use: a boat, or a raft, in the water its holder looks at, or on the ground (server/entities/boats.cpp). A dispenser's:
+    # Game::dispense_boat.
+    "BoatItem": ("kBoat", {"use"}),
+    # useOn: a cart on a rail (server/entities/minecarts.cpp). A dispenser's: Game::dispense_minecart.
+    "MinecartItem": ("kMinecart", {"useOn"}),
+    # use: what its holder rides and steers with it runs (server/mobs/mounts.cpp).
+    "FoodOnAStickItem": ("kFoodOnAStick", {"use"}),
 }
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The

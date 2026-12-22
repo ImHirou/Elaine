@@ -7256,7 +7256,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             """What there is of the one of that tag - whatever it is by now -, and what else has come."""
             facts = {key: of_tag(tag, key) for key in KEYS}
             facts["is"] = sorted(TYPE_NAME.get(a.mobs[eid][0], "?") for eid in {first, *a.added[known:]}
-                                 if eid in a.mobs and a.mobs[eid][0] != TYPE["kLightningBolt"] and a.mobs[eid][1][1] > FLOOR - 8)
+                                 if eid in a.mobs and a.mobs[eid][0] not in (TYPE["kLightningBolt"], TYPE["kItem"]) and a.mobs[eid][1][1] > FLOOR - 8)
+            # (What lies there, but for a turtle's seagrass: none, one or two.)
+            facts["leaves"] = sorted(set(items_of(known)) - {ITEM_NAME[mc.ITEM["kSeagrass"]]})
             # (What a zombified piglin holds is drawn: a sword, or a spear.)
             facts["holds"] = (of_tag(tag, "equipment.mainhand.id") or "nothing").replace("golden_spear", "golden_sword")
             return facts

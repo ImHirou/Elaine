@@ -343,7 +343,10 @@ __m128i levels_of(const LightLayer& layer, u32 at, bool along_x) {
 
 // A chunk that has its light, or has just been told where it comes from, and one beside it - on its side `d` - that may have
 // light of its own already: where one is brighter than the other by more than the one level a step costs, it shines into it.
-// (Whatever it finds there: `run` looks.)
+// (Whatever it finds there: `run` looks. And only where both store light: what the empty sections of a chunk that floats show
+// beside it (sky_propagate_from_empty_sections) is nothing to one that came with its light. The blocks of that one go up from
+// the lowest section without a gap (light_alone), and both chunks store light for all of those; a section it stores and the
+// other does not lies over its highest block, as bright as the sky.)
 void LightEngine::meet(Chunk& a, Chunk& b, u32 d) {
     const bool along_x = d == kNorth || d == kSouth;
     // The first block of a row of the face, in each of them.
@@ -377,43 +380,6 @@ void LightEngine::meet(Chunk& a, Chunk& b, u32 d) {
                 shine(k, a, at, b, beside, y, p, static_cast<u32>(_mm_movemask_epi8(_mm_cmpgt_epi8(p, _mm_add_epi8(q, one)))), d);
                 shine(k, b, beside, a, at, y, q, static_cast<u32>(_mm_movemask_epi8(_mm_cmpgt_epi8(q, _mm_add_epi8(p, one)))),
                       opposite(d));
-            }
-        }
-    }
-    if (has_sky_ && a.lit_alone && b.status == ChunkStatus::Lit) sky_meet_empty_sections(a, b, d);
-}
-
-// Where `b` has no sections under one of its own - it floats -, those are as bright as the bottom of that one, and shine into
-// whatever `a` has beside them. Vanilla has that happen as the light of `b` first crosses into `a`, which is dark
-// then (sky_propagate_from_empty_sections); here `a` had its own by that time, and nothing may have crossed.
-void LightEngine::sky_meet_empty_sections(Chunk& a, const Chunk& b, u32 d) {
-    const bool along_x = d == kNorth || d == kSouth;
-    const u32 at = d == kSouth ? 15 << 4 : d == kEast ? 15 : 0, beside = d == kNorth ? 15 << 4 : d == kWest ? 15 : 0;
-    u32 above = light_sections_;  // the section of `b` that the empty ones are as bright as
-    for (u32 li = light_sections_; li-- > 0;) {
-        if (b.sky[li].present()) {
-            above = li;
-            continue;
-        }
-        if (above == light_sections_ || !a.sky[li].present() || !a.sky[above].present()) continue;
-        alignas(16) u8 level[16];
-        _mm_store_si128(reinterpret_cast<__m128i*>(level), levels_of(b.sky[above], beside, along_x));
-        const i32 bottom = (static_cast<i32>(above) + min_light_section_) * 16;
-        for (u32 i = 0; i < 16; ++i) {
-            const u32 to = at + (along_x ? i : i << 4), from = beside + (along_x ? i : i << 4);
-            const i32 x = a.x * 16 + static_cast<i32>(to & 15), z = a.z * 16 + static_cast<i32>(to >> 4);
-            const BlockState into = state_in(&a, x, bottom, z);
-            const i32 crossed = static_cast<i32>(level[i]) - static_cast<i32>(opacity(into));
-            if (crossed <= 0) continue;
-            const BlockState out =
-                state_in(&b, b.x * 16 + static_cast<i32>(from & 15), bottom, b.z * 16 + static_cast<i32>(from >> 4));
-            if (shape_occludes(out, into, opposite(d))) continue;
-            const u32 now = static_cast<u32>(crossed);
-            for (i32 y = 15; y >= 0; --y) {
-                const i32 by = (static_cast<i32>(li) + min_light_section_) * 16 + y;
-                if (a.sky[li].get(static_cast<u32>(y) << 8 | to) >= now) continue;
-                set_level(kSky, &a, li, x, by, z, now);
-                if (now > 1) inc_[kSky].push(x, by, z, increase_skip_one(now, true, d));
             }
         }
     }
@@ -770,15 +736,12 @@ void LightEngine::sky_propagate_from_empty_sections(i32 x, i32 y, i32 z, u32 dir
     if (!crossed) return;
     Chunk* c = chunk_at(x >> 4, z >> 4);
     if (!c) return;
-    const bool ahead = c->lit_alone && c->status != ChunkStatus::Lit;
     const i32 first = (y >> 4) - 1;
     for (i32 sy = first; sy > first - static_cast<i32>(empty_below); --sy) {
         const u32 li = static_cast<u32>(sy - min_light_section_);
         if (li >= light_sections_ || !c->sky[li].present()) continue;
         for (i32 ly = 15; ly >= 0; --ly) {
             const i32 by = sy * 16 + ly;
-            // (Light a worker made for the chunk, which for vanilla would not be there yet: it is not put out.)
-            if (increase && ahead && c->sky[li].get(nibble(x, by, z)) >= level) continue;
             if (increase) {
                 set_level(kSky, c, li, x, by, z, level);
                 if (level > 1) inc_[kSky].push(x, by, z, increase_skip_one(level, true, opposite(dir)));

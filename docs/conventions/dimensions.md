@@ -979,8 +979,7 @@ Each step leaves the server whole and the gate green. Steps 1 to 8 are built (20
    and where each is described. `a_pearl_brings_its_owner_from_another_dimension`,
    `a_spectator_follows_into_another_dimension`, `a_map_is_shown_in_another_dimension`; compared with a vanilla
    server: the pearl's and the spectator's steps of `command_probe -k dimension`, 0 differ - the map is read from
-   the jar and not compared. Left out: a pearl keeps no chunk in the world (`registerAndUpdateEnderPearlTicket`:
-   not in one dimension either), and the pearls of one who leaves the server from another dimension are not put
+   the jar and not compared. Left out: the pearls of one who leaves the server from another dimension are not put
    into its file - they fly on, and land for nobody if it is not back; a cartography table makes nothing of a map
    of another dimension; a stack's own marks (`MAP_DECORATIONS`) are put on a map where it is the dimension's own.)
 9. Measure, and write the numbers here.

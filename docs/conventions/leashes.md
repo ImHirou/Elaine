@@ -41,7 +41,13 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
 - **`Entity.interact` comes before the mob's own answer** (`interact_on` -> `leash_interact`), and posts its own events: an answer of
   it is final. It is asked of everything that can be clicked: shears cut the leads a player holds, too.
 - **The knot** stands in the still grid at the middle of its block, is shown at the block's corner, is not saved, and is no thing of
-  the fence's: nobody tells it that the fence is gone. It looks in every hundred and first tick (`tick_knots`).
+  the fence's: nobody tells it that the fence is gone. It looks in every hundred and first tick (`tick_knots`). It is a
+  `BlockAttachedEntity` as a frame is - a blow, a blast, a spear, a push takes it down - but has no `Hung`: it is **not**
+  `entity::is_attached`, nor `Game::hangs`. What may push or hit either asks `Game::attached`, and calls `knock_off`.
+- **Who rides and who is led**: a mob that gets on something is let go of (`start_riding`, behind all else: rows have moved), one that is
+  put on a lead gets off (`lead_to`); what a player steers has its lead's part in the tick as well (`begin()` in `tick_living`), and
+  how fast either end goes is `known_movement` (`getKnownMovement`: of what is steered, who steers it). Who goes to another
+  dimension with riders on it lets go of all their leads there (`holders_of`, `take_group`, `led_no_more`: in that order).
 
 ## Who else calls it
 
@@ -53,12 +59,10 @@ and an armadillo, who do some things only when they are on no lead (`leashed`); 
 
 - **A boat.** `AbstractBoat` is a `Leashable` with four leads: its row is there; `can_be_leashed` refuses what is no `Mob`, its tick
   does not call `tick_leash`, and its tag's `leash` is not read.
-- **Who rides.** `Mob.startRiding` ends with `dropLeash`; `setLeashedTo` has a passenger get off; what is ridden moves as its rider
-  does (`getKnownMovement`).
 - **A llama's caravan**, and a wandering trader's llamas, which it leads from the start.
 - **A happy ghast as a holder**: `notifyLeashHolder` has it hold still for a while; its elastic pull too. What it leads is pulled.
-- A knot that a piston or a spear reaches; a bee that is let go of as it goes into its hive; a dispenser's shears (it would call
-  `shear_leads(row, kNone)`).
+- A bee that is let go of as it goes into its hive; a dispenser's shears (`shear_leads(row, kNone)` of each it finds, ahead of its
+  wool); a mob in a bucket (`let_go(slot, true)`).
 
 ## Tests
 

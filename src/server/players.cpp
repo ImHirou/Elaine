@@ -31,7 +31,6 @@ namespace flag = entity::flag;
 namespace shared_flag = entity::shared_flag;
 
 namespace {
-constexpr double kMaxHorizontal = 3.0E7, kMaxVertical = 2.0E7;  // clampHorizontal / clampVertical
 // Avatar.POSES: every pose is 0.6 wide; what a player on foot can be in differs by height.
 constexpr float kWidth = 0.6f, kStandingHeight = 1.8f, kCrouchingHeight = 1.5f, kSwimmingHeight = 0.6f;
 constexpr double kDeflate = 1.0e-7;       // canPlayerFitWithinBlocksAndEntitiesWhen shrinks the box by this
@@ -91,6 +90,14 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
         set_camera(pi, pi);
     else
         stop_using(pi);  // (a spectator uses nothing: "stopUsingItem()")
+    // "EnchantmentHelper.stopLocationBasedEffects(this)" of who is a spectator from now on, runLocationChangedEffects of who was
+    // one.
+    if (UNLIKELY(movers_[ents_.slot[pi]].boots)) {
+        if (mode == GameType::kSpectator)
+            stop_boots(pi);
+        else if (p.prev_mode == static_cast<i8>(GameType::kSpectator))
+            run_boots(pi);
+    }
 
     send_abilities(pi);
     touch_inventory(pi);       // what a menu does with a click is the mode's
@@ -162,6 +169,12 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     // (hasClientLoaded: who is dead moves no more. Vanilla takes no move either of a client that has
     // not said it has loaded its level, for sixty ticks at most; here that one's are taken.)
     if (UNLIKELY(p.dead)) return;
+    // "if (player.isPassenger()) { player.absSnapTo(player.getX(), player.getY(), player.getZ(), targetYRot, targetXRot);
+    // chunkSource.move(player); return; }": how it is turned is all that is its own to say. Where it is its vehicle says.
+    if (UNLIKELY(is_passenger(pi))) {
+        ents_.flags[pi] |= flag::kMoved;
+        return;
+    }
     const double to[3] = {has_pos ? std::clamp(m.x, -kMaxHorizontal, kMaxHorizontal) : ents_.x[pi],
                           has_pos ? std::clamp(m.y, -kMaxVertical, kMaxVertical) : ents_.y[pi],
                           has_pos ? std::clamp(m.z, -kMaxHorizontal, kMaxHorizontal) : ents_.z[pi]};
@@ -246,9 +259,14 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     if (UNLIKELY(b.landed)) {
         // Block.fallOn. The fall is the body's until the hit is taken: what it died of says how far it fell.
         const world::BlockState on = b.landed_on;
+        const BlockPos at{b.landed_at[0], b.landed_at[1], b.landed_at[2]};
+        const double fell = b.landed_distance;
         b.landed = false;
-        b.fall_distance = b.landed_distance;
-        fall_on(pi, on, {b.landed_at[0], b.landed_at[1], b.landed_at[2]}, b.landed_distance, p.shift);
+        b.fall_distance = fell;
+        // LivingEntity.checkFallDamage: "if (onGround && fallDistance > 0.0) { onChangedBlock(level, pos); ..." (`b` is not good
+        // behind it: ice may make something of what grew in the water.)
+        if (UNLIKELY(movers_[slot].boots) && !p.spectator()) run_boots(pi);
+        fall_on(pi, on, at, fell, p.shift);
         movers_[slot].body.fall_distance = 0;  // (a death drops things: the Movers may have moved)
     }
     if (UNLIKELY(movers_[slot].body.happened)) tell_move(pi, movers_[slot].body);
@@ -342,7 +360,7 @@ void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground,
     }
 }
 
-// handlePlayerCommand. What acts on a mount is not here: nothing is ridden.
+// handlePlayerCommand. (What acts on a mount: on_riding_command, server/riding.cpp.)
 void Game::on_player_command(u32 pi, const sb::PlayerCommand& c) {
     if (!client_loaded(players_[pi])) return;
     acted(pi);
@@ -352,14 +370,18 @@ void Game::on_player_command(u32 pi, const sb::PlayerCommand& c) {
         set_sprinting(pi, false);
     else if (c.action == sb::PlayerCommand::kStopSleeping && sleeping(pi))
         stop_sleep_in_bed(pi, false, true);  // (and "awaitingPositionFromClient = position()": the teleport it ends with)
+    else if (c.action == sb::PlayerCommand::kStartRidingJump || c.action == sb::PlayerCommand::kStopRidingJump ||
+             c.action == sb::PlayerCommand::kOpenInventory)
+        on_riding_command(pi, c);
     else if (c.action == sb::PlayerCommand::kStartFallFlying) {
         // "if (!player.tryToStartFallFlying()) player.stopFallFlying()": not on the ground, in water or lava, flying, or
-        // levitating, nor without wings (canGlide) - or whoever says that it glides would never fall far -, nor twice.
+        // levitating, nor without wings, nor riding (canGlide) - or whoever says that it glides would never fall far -, nor
+        // twice.
         phys::OwnWay& own = players_[pi].own;
         const u32 slot = ents_.slot[pi];
         const phys::Body& body = movers_[slot].body;
-        own.glides = !own.glides && !own.on_ground && !players_[pi].flying && !body.in_water && !(body.lava_height > 0) &&
-                     !ents_.effects.has(slot, gen::effect::kLevitation) && has_wings(pi);
+        own.glides = !own.glides && !own.on_ground && !is_passenger(pi) && !players_[pi].flying && !body.in_water &&
+                     !(body.lava_height > 0) && !ents_.effects.has(slot, gen::effect::kLevitation) && has_wings(pi);
         // Whether it glides everybody knows by a flag of it (LivingEntity.isFallFlying), its own client too - which sets that as
         // it asks for this, and never takes it back by itself, not on the ground either: the server says when it is over. So one
         // that may not is told so though nothing has changed here (stopFallFlying: "setSharedFlag(7, true); setSharedFlag(7,
@@ -451,6 +473,7 @@ void Game::tick_players() {
         if (UNLIKELY(players_[pi].take_xp_delay > 0)) --players_[pi].take_xp_delay;  // Player.tick begins with it...
         tick_sleep(pi);                                                              // ...and goes on with this
         tick_player_health(pi);
+        if (UNLIKELY(ents_.mounted(pi))) leave_underwater(pi);
         // Player.tick, after its LivingEntity's: "if (!isEyeInFluid(FluidTags.WATER) && isEquipped(Items.TURTLE_HELMET))
         // turtleHelmetTick()" - ten seconds of water breathing, given anew every tick it is out of the
         // water (and told anew: the one it has is a tick shorter).
@@ -472,7 +495,7 @@ void Game::tick_players() {
         // inventory something touched since the last look.
         if (UNLIKELY(dirty_[pi] & kEquipDirty)) {
             dirty_[pi] &= static_cast<u8>(~kEquipDirty);
-            show_equipment(pi);
+            show_equipment(pi, true);
         }
         if (UNLIKELY(dirty_[pi] & kSwingOwed)) show_owed_swing(pi);
         // Inventory.tick, of what ticks there: a map, a compass on a lodestone (and nothing, in a world that has neither).
@@ -518,6 +541,7 @@ void Game::tick_players() {
         // ServerPlayer.updatePlayerAttributes asks whether it crouches: with its next tick.
         if (UNLIKELY((pose_before == pose::kCrouching) != (ents_.pose[pi] == pose::kCrouching))) dirty_[pi] |= kAttrDirty;
         if (UNLIKELY(players_[pi].goes_back)) go_back(pi);
+        if (UNLIKELY(ents_.mounted(pi) || players_[pi].steers != 0)) note_steered(pi);
     }
 }
 
@@ -666,7 +690,7 @@ void Game::update_swimming(u32 pi) {
     const bool sprinting = (flags >> shared_flag::kSprinting) & 1;
     bool swimming = (flags >> shared_flag::kSwimming) & 1;
     if (LIKELY(!sprinting && !swimming)) return;
-    if (p.flying)
+    if (p.flying || is_passenger(pi))
         swimming = false;
     else if (swimming)
         swimming = sprinting && p.in_water;
@@ -674,6 +698,20 @@ void Game::update_swimming(u32 pi) {
         swimming = sprinting && was_eyes_in_water && p.in_water &&
                    world::holds_water(world_.block(floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])));
     ents_.set_shared_flag(pi, shared_flag::kSwimming, swimming);
+}
+
+// Player.aiStep, "pickupArea": what a player touches - a block to each side of it and half of one up and down; of one that rides,
+// a block to each side of it and what it sits on, taken together.
+world::Aabb Game::touch_area(u32 pi) const {
+    world::Aabb area = box_of(pi);
+    double up = 0.5;
+    if (const u32 vehicle = vehicle_of(pi); UNLIKELY(vehicle != kNone)) {
+        const world::Aabb its = box_of(vehicle);
+        for (u32 a = 0; a < 3; ++a)
+            area.min[a] = std::min(area.min[a], its.min[a]), area.max[a] = std::max(area.max[a], its.max[a]);
+        up = 0.0;
+    }
+    return world::inflated(area, 1.0, up, 1.0);
 }
 
 // Player.updatePlayerPose, with the poses a player on foot, in the water or on wings can ask for.
@@ -691,7 +729,7 @@ void Game::update_pose(u32 pi) {
         return;
     }
     const u8 desired = static_cast<u8>(crouching(players_[pi]) ? pose::kCrouching : pose::kStanding);
-    if (UNLIKELY(players_[pi].spectator())) {  // ...whose pose is the one it wants, wherever it is
+    if (UNLIKELY(players_[pi].spectator() || is_passenger(pi))) {  // ...whose pose is the one it wants, wherever it is
         if (fits(pi, kSwimmingHeight)) ents_.set_pose(pi, desired);
         return;
     }

@@ -1024,7 +1024,8 @@ TEST(Blocks, WhatAChangeAndATickAskOfAState) {
     EXPECT_EQ(st::kRandom[blk::kOxidizedCopper] & st::kRandomTick, 0);  // nothing comes after it
     EXPECT_EQ(st::kRandom[blk::kWaxedCopperBlock] & st::kRandomTick, 0);
     EXPECT_TRUE(st::kRandom[blk::kBuddingAmethyst] & st::kRandomAlways);
-    EXPECT_EQ(st::kRandom[blk::kIce] & st::kRandomTick, 0);  // ticks at random in vanilla; its tick is not ported
+    EXPECT_EQ(st::kRandom[blk::kIce] & (st::kRandomTick | st::kRandomAlways), st::kRandomTick | st::kRandomAlways);  // it melts
+    EXPECT_EQ(st::kRandom[blk::kFrostedIce] & st::kRandomTick, 0);  // FrostedIceBlock.isRandomlyTicking: its ticks are scheduled
     EXPECT_TRUE(flags_of(blk::kIce) & st::kRandomTicks);
     const u32 over = st::kSmothers | st::kNoSpread | st::kSmothersNylium;
     EXPECT_EQ(st::kRandom[kAir] & over, 0);

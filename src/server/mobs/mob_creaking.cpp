@@ -16,8 +16,7 @@
 //
 // What is NOT here:
 //   * attackAnimationRemainingTicks, its eyes that glow and flicker, its animations: a client's (entity events 4 and 66);
-//   * isAlliedTo: nobody is of a team;
-//   * the game events (ENTITY_ACTION as it stops, goes on, is hit): nothing listens.
+//   * isAlliedTo: nobody is of a team.
 #include <algorithm>
 
 #include "server/mobs/behaviors.hpp"
@@ -73,6 +72,7 @@ void Game::creaking_looks(MobTick& t) {
     if (o.invulnerable > 0) --o.invulnerable;
     const bool could = !ents_.creaking(t.row, creaking::kFrozen), can = creaking_can_move(t);
     if (can != could) {
+        game_event_of(events::kEntityAction, t.row);
         if (!can) {
             ai::nav_stop(m.nav, path_pool_);
             m.steer.xxa = m.steer.yya = m.steer.zza = 0.0f;  // (Mob.setSpeed: "super.setSpeed(speed); setZza(speed)")
@@ -119,11 +119,13 @@ bool Game::creaking_can_move(MobTick& t) {
 // Creaking.activate / deactivate
 void Game::creaking_activates(MobTick& t, u32 pi) {
     ai::set_entity(*t.brain, *t.def, mobs::kMemoryAttackTarget, ents_.handle(pi));
+    game_event_of(events::kEntityAction, t.row);
     make_sound(t.row, gen::sound::kEntityCreakingActivate);
     ents_.set_creaking(t.row, creaking::kActive, true);
 }
 void Game::creaking_deactivates(MobTick& t) {
     ai::erase_memory(*t.brain, *t.def, mobs::kMemoryAttackTarget);
+    game_event_of(events::kEntityAction, t.row);
     make_sound(t.row, gen::sound::kEntityCreakingDeactivate);
     ents_.set_creaking(t.row, creaking::kActive, false);
 }
@@ -179,6 +181,7 @@ bool Game::creaking_hurt(u32 row, const DamageSource& source, float damage) {
     o.invulnerable = kInvulnerableTicks;
     wake(ents_.slot[row]);
     entity_event(row, kEventInvulnerable);
+    game_event_of(events::kEntityAction, row);
     const entity::Cold& c = *ents_.cold(row);
     if (const CreakingHeart* h = heart_at({c.home_pos[0], c.home_pos[1], c.home_pos[2]});
         h && heart_protector(h->gadget) == row) {

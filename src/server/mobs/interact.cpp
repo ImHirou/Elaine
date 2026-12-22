@@ -5,8 +5,8 @@
 // What the mob itself makes of the hand is its classes' (Game::mob_interact, server/mobs/mob_animals.cpp).
 //
 // What is NOT here:
-//   * of Entity.interact (server/entities/leashes.cpp: leash_interact) what shears take of what a mob wears;
-//   * what is no mob - an armor stand's slots, a boat or a minecart to board, a frame's item, a villager's trades;
+//   * of Entity.interact (server/entities/leashes.cpp: leash_interact) what shears take of what a mob wears (shear_equipment);
+//   * what is no mob, but a boat, a cart, a stand, a knot and what hangs - a villager's trades;
 //   * a spawn egg on a mob whose class is not ported - an AgeableMob's young one is made by getBreedOffspring, a
 //     drowned's, a zombie villager's or a piglin's by EntityType.create and its class's setBaby -, and what else an
 //     item does to something that lives (a saddle);
@@ -37,16 +37,31 @@ void Game::on_interact(u32 pi, const sb::Interact& i) {
     ents_.set_shared_flag(pi, entity::shared_flag::kShiftKeyDown, p.shift);
     if (row == kNone || row == pi) return;
     if (!within_entity_reach(pi, row, 3.0)) return;  // isWithinEntityInteractionRange(target.getBoundingBox(), 3.0)
-    const Used used = interact_on(pi, row, i.hand);
+    const Used used = interact_on(pi, row, i.hand, i.y);
     if (used == Used::kSuccess || used == Used::kSuccessServer) swing(pi, i.hand, {}, used == Used::kSuccessServer);
 }
 
 // Player.interactOn: Entity.interact first - of a mob, Mob.interact - and, where that passes, what the stack in
 // the hand does to something that lives. A spectator does nothing to anything.
-Game::Used Game::interact_on(u32 pi, u32 row, u32 hand) {
+// `y`: how far over its feet it was clicked.
+Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
     Player& p = players_[pi];
     if (p.spectator()) return Used::kPass;
     const u32 slot = ents_.slot[row];
+    if (entity::is_boat(ents_.type[row])) {
+        // AbstractBoat.interact begins with "super.interact(player, hand, location)": it can be put on a lead, once
+        // Game::can_be_leashed lets it. (A cart's, a frame's, a cushion's do not ask Entity's.)
+        if (const Used used = leash_interact(pi, row, hand); used != Used::kPass) return used;
+        if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
+        return boat_interact(pi, row, hand);  // server/entities/boats.cpp
+    }
+    if (entity::is_cart(ents_.type[row])) return cart_interact(pi, row, hand);  // server/entities/minecarts.cpp
+    if (UNLIKELY(row >= players_.size() && hangs(row)))                         // (server/entities/hanging.cpp; a painting: PASS)
+        return entity::is_frame(ents_.type[row])                      ? use_frame(pi, row, hand)
+               : ents_.type[row] == entity_type::kCushion && !p.shift ? sit_on_cushion(pi, row)
+                                                                      : Used::kPass;
+    if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand))  // (server/entities/armor_stands.cpp)
+        if (const Used used = use_armor_stand(pi, row, hand, y); used != Used::kPass) return used;
     // Mob.interact, where the answer is one that consumes the action: "gameEvent(GameEvent.ENTITY_INTERACT, player)".
     const auto told = [&](Used used) {
         if (const u32 now = ents_.by_slot(slot); used != Used::kFail && now != kNone)
@@ -64,9 +79,12 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand) {
             if (const Used used = egg_on_mob(pi, row, hand); used != Used::kPass) return told(used);
         }
         if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
-        // "InteractionResult superReaction = super.interact(player, hand, location)": Entity's, which tells of itself.
+        // "InteractionResult superReaction = super.interact(player, hand, location); if (superReaction != PASS) return
+        // superReaction": Entity's, which tells of itself - a lead (server/entities/leashes.cpp), and what shears take of what
+        // it wears: they cut the leads first, and where there are none nothing else of a lead's is asked of shears.
         if (const Used used = leash_interact(pi, row, hand); used != Used::kPass) return used;
         if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
+        if (const Used used = shear_equipment(pi, row, hand); used != Used::kPass) return used;
         if (const Used used = mob_interact(pi, row, hand); used != Used::kPass) {
             // Hoglin.mobInteract: "if (interactionSucceeded.consumesAction()) setPersistenceRequired()" - one that was fed stays.
             if (used != Used::kFail && (row = ents_.by_slot(slot)) != kNone && ents_.type[row] == entity_type::kHoglin)
@@ -85,6 +103,7 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand) {
     if (held.empty() || !living(row)) return Used::kPass;
     // ("gameEvent(ENTITY_INTERACT, entity.position(), Context.of(this))": the same, of what the stack does.)
     const auto by_stack = [&](Used used) { return used == Used::kPass ? used : told(used); };
+    if (const Used used = equip_on_target(pi, row, hand); used != Used::kPass) return told(used);
     if (held.item() == gen::item::kNameTag) return by_stack(name_with_tag(pi, row, hand));
     if (item::default_of(held.item(), item::component::kDye).has) return by_stack(dye_sheep(pi, row, hand));
     return Used::kPass;

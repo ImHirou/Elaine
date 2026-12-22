@@ -1130,21 +1130,43 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
     const bool moved_vertically = std::fabs(dy) > 0;
     // (On the server every entity but a player's own body is "authoritative": always judged. A player's stays on the
     // ground, or off it, by a move with no height in it.)
-    if (LIKELY(!k.player) || moved_vertically) {
+    if (LIKELY(!k.player && !k.steered) || moved_vertically) {
         b.vertical_collision = dy != mv[1];
         b.vertical_collision_below = b.vertical_collision && dy < 0;
         b.on_ground = b.vertical_collision_below;
         check_supporting_block(w, k, m, b, b.on_ground, mv);
     }
-    // "if (isLocalInstanceAuthoritative()) checkFallDamage(...)": a player's is counted by its client's moves (player_moved).
-    if (LIKELY(!k.player)) check_fall_damage(w, k, m, b, mv[1]);
-    if ((moved_vertically && b.vertical_collision) || b.horizontal_collision) restitute(w, k, m, b, x_hit, z_hit, mv);
+    // "if (isLocalInstanceAuthoritative()) checkFallDamage(...)": a player's is counted by its client's moves (player_moved), and
+    // so is that of what it steers (steered_moved) - which nothing throws back here ("if (canSimulateMovement() && ...)").
+    if (LIKELY(!k.player && !k.steered)) check_fall_damage(w, k, m, b, mv[1]);
+    if (((moved_vertically && b.vertical_collision) || b.horizontal_collision) && LIKELY(!k.steered))
+        restitute(w, k, m, b, x_hit, z_hit, mv);
     count_way(w, k, m, b, mv, len2);
     // LivingEntity.getBlockSpeedFactor: Mth.lerp((float) MOVEMENT_EFFICIENCY, Entity's, 1) - which is
     // Entity's own for an efficiency of none, to the bit.
     const float slowed = block_speed_factor(w, k, m, b);
     const double factor = static_cast<double>(slowed + static_cast<float>(k.movement_efficiency) * (1.0f - slowed));
     m.vel[0] = m.vel[0] * factor, m.vel[1] = m.vel[1] * 1.0, m.vel[2] = m.vel[2] * factor;
+}
+
+world::Who who_is(const Kind& k, const Motion& m, const Body& b) { return who_of(k, m, b); }
+
+void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double went[3], bool on_ground) {
+    b.on_ground = on_ground;
+    check_supporting_block(w, k, m, b, on_ground, went);
+    check_fall_damage(w, k, m, b, went[1]);
+}
+
+bool steered_astray(World& w, const Kind& k, const Motion& was, const Body& b, const double to[3], bool wrong) {
+    const Aabb old_box = box_of(k, was.pos);
+    const world::Who who = who_of(k, was, b);
+    if (wrong && world::no_collision(w.blocks, old_box, world::kAskSections, who) && !wall_in(w, old_box)) return true;
+    constexpr double kLess = -9.999999747378752e-6;  // AABB.deflate(1.0E-5f), of either box
+    const Aabb now = world::inflated(box_of(k, to), kLess, kLess, kLess), old = world::inflated(old_box, kLess, kLess, kLess);
+    if (UNLIKELY(w.walls_in != nullptr))
+        for (const Aabb& wall : walls_about(w, now))
+            if (world::intersects(wall, now) && !world::intersects(wall, old)) return true;
+    return world::collides_anew(w.blocks, now, old, who);
 }
 
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]) {
@@ -1575,6 +1597,32 @@ void hurting_move(World& w, const Kind& k, Motion& m, Body& b, const double from
     apply_effects_from_blocks(w, k, m, b, from);
 }
 
+namespace {
+
+// AbstractArrow.shouldFall, of one that is in the ground: "level().noCollision(new AABB(position(), position()).inflate(0.06))".
+bool arrow_should_fall(World& w, const Motion& m) {
+    const Aabb about{{m.pos[0] - 0.06, m.pos[1] - 0.06, m.pos[2] - 0.06}, {m.pos[0] + 0.06, m.pos[1] + 0.06, m.pos[2] + 0.06}};
+    return (w.open || world::no_collision(w.blocks, about, w.near)) && !wall_in(w, about);
+}
+
+// AbstractArrow.startFalling: three draws, each a fifth at the most of what it has of a velocity.
+void arrow_start_falling(Motion& m, Arrow& a, float (*random_float)(void*), void* rng) {
+    a.in_ground = false;
+    const float x = random_float(rng), y = random_float(rng), z = random_float(rng);
+    m.vel[0] = m.vel[0] * static_cast<double>(x * 0.2f);
+    m.vel[1] = m.vel[1] * static_cast<double>(y * 0.2f);
+    m.vel[2] = m.vel[2] * static_cast<double>(z * 0.2f);
+    a.life = 0;
+}
+
+}  // namespace
+
+bool arrow_pushed(World& w, Motion& m, Arrow& a, float (*random_float)(void*), void* rng) {
+    if (!a.in_ground || !arrow_should_fall(w, m)) return false;
+    arrow_start_falling(m, a, random_float, rng);
+    return true;
+}
+
 ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flight& f, float (*random_float)(void*), void* rng) {
     const double movement[3] = {m.vel[0], m.vel[1], m.vel[2]};
     const bool physics = LIKELY(!b.no_physics);  // "boolean physicsEnabled = !isNoPhysics()"
@@ -1586,9 +1634,9 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
     const i32 bx = floor_i(m.pos[0]), by = floor_i(m.pos[1]), bz = floor_i(m.pos[2]);
     const BlockState in = block_at(w, {bx, by, bz});
     if (UNLIKELY(!world::is_air(in)) && physics) {
-        bool dynamic = false;
+        world::Box own;
         const double origin[3] = {static_cast<double>(bx), static_cast<double>(by), static_cast<double>(bz)};
-        for (const world::Box& box : world::collision_boxes(in, dynamic)) {
+        for (const world::Box& box : world::collision_boxes_at(in, bx, bz, own)) {
             // "aabb.move(blockPos).contains(position)"
             bool contains = true;
             for (u32 axis = 0; axis < 3; ++axis)
@@ -1600,24 +1648,16 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
         }
     }
     if (a.shake > 0) --a.shake;
-    // "if (isInWaterOrRain()) clearFire()" - of the rain, where the blocks' effects do not say so already (apply_effects).
-    if (b.in_water || (UNLIKELY(!physics) && b.fire_ticks > 0 && w.rains_at != nullptr && in_rain(w, kArrow, m)))
+    // "if (isInWaterOrRain()) clearFire()": ahead of what the blocks and the rain do to it at the end of its way (apply_effects),
+    // which find nothing left that burns - so the rain puts one out unheard.
+    if (b.in_water || (UNLIKELY(b.fire_ticks > 0) && w.rains_at != nullptr && in_rain(w, kArrow, m)))
         b.fire_ticks = std::min(0, b.fire_ticks);
     if (a.in_ground && physics) {
         ArrowTick tick = ArrowTick::kInGround;
         // "if (lastState != blockState && shouldFall()) startFalling(); else tickDespawn();" - the block it is
         // in against the one it hit, which it stands a twentieth of a block out of: nearly always another.
-        // shouldFall: "level().noCollision(new AABB(position(), position()).inflate(0.06))".
-        const Aabb about{{m.pos[0] - 0.06, m.pos[1] - 0.06, m.pos[2] - 0.06},
-                         {m.pos[0] + 0.06, m.pos[1] + 0.06, m.pos[2] + 0.06}};
-        if (!(a.has_last_state && a.last_state == in) && (w.open || world::no_collision(w.blocks, about, w.near)) &&
-            !wall_in(w, about)) {
-            a.in_ground = false;  // startFalling
-            const float x = random_float(rng), y = random_float(rng), z = random_float(rng);
-            m.vel[0] = m.vel[0] * static_cast<double>(x * 0.2f);
-            m.vel[1] = m.vel[1] * static_cast<double>(y * 0.2f);
-            m.vel[2] = m.vel[2] * static_cast<double>(z * 0.2f);
-            a.life = 0;
+        if (!(a.has_last_state && a.last_state == in) && arrow_should_fall(w, m)) {
+            arrow_start_falling(m, a, random_float, rng);
         } else if (LIKELY(!a.stays) && ++a.life >= 1200) {  // tickDespawn
             tick = ArrowTick::kGone;
         }
@@ -2401,6 +2441,10 @@ bool block_in_reach(const Motion& m, float width, float height, i32 x, i32 y, i3
         if (at[a] < floor_i(low) - 2 || at[a] > floor_i(high) + 2) return false;
     }
     return true;
+}
+
+world::BlockState block_that_affects(const World& w, const Motion& m, const Body& b) {
+    return block_at(w, on_pos(w, m, b, 0.500001f));
 }
 
 void set_on_ground(World& w, float width, float height, const Motion& m, Body& b, bool on_ground) {

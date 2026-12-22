@@ -105,6 +105,9 @@ struct Kind {
     bool swims = false;      // Player.isSwimming(): it has strokes, and no steps
     bool flies = false;      // Abilities.flying
     bool backs_off = false;  // ...and in that travel, while it sneaks: over no edge (Player.maybeBackOffFromEdge)
+    // What a player sits on and steers, as its client's word moves it (Entity.isLocalInstanceAuthoritative: not the server's):
+    // the ground under it, how far it has fallen and what it bounces off are the client's to say (steered_moved).
+    bool steered = false;
     // ---- who it is to powder snow (PowderSnowBlock.getCollisionShape)
     bool eyes = false;           // its tick asks whether its eyes are in water without its being alive (an orb's)
     bool falling_block = false;  // a FallingBlockEntity: the snow is a block to it
@@ -142,6 +145,18 @@ inline constexpr Kind kOrb = [] {  // EntityTypes.EXPERIENCE_ORB, ExperienceOrb:
 }();
 // EntityTypes.END_CRYSTAL, EndCrystal: it goes nowhere by itself; a piston or a lid moves it (Game::move_entity).
 inline constexpr Kind kCrystal{2.0f, 2.0f, 0.0f, 0.0, 0.500001f, false};
+// Every boat and raft, every cart (EntityTypes, AbstractBoat and AbstractMinecart.getDefaultGravity - of a cart in water it is
+// 0.005, which its tick sees to). Neither is heard as it moves (getMovementEmission: EVENTS).
+inline constexpr Kind kBoat = [] {
+    Kind k{1.375f, 0.5625f, 0.0f, 0.04, 0.500001f, false};
+    k.eye_height = 0.5625f;
+    return k;
+}();
+inline constexpr Kind kMinecart = [] {
+    Kind k{0.98f, 0.7f, 0.0f, 0.04, 0.500001f, false};
+    k.eye_height = 0.595f;
+    return k;
+}();
 // What flies. EntityTypes.SNOWBALL, EGG (ThrowableProjectile: gravity 0.03) -
 inline constexpr Kind kThrown = [] {
     Kind k{0.25f, 0.25f, 0.0f, 0.03, 0.500001f, false};
@@ -425,6 +440,15 @@ struct World {
 
 // Entity.move(MoverType.SELF, delta).
 void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, double dz);
+// ...and of what a client steers (Kind::steered), behind that: it is where the client says, `went` from where it was, and stands
+// there or does not (setOnGroundWithMovement, doCheckFallDamage of ServerGamePacketListenerImpl.handleMoveVehicle).
+void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double went[3], bool on_ground);
+// ...and whether that word is taken at all: "if (fail && level.noCollision(vehicle, oldAABB) ||
+// isEntityCollidingWithAnythingNew(level, vehicle, oldAABB, targetX, targetY, targetZ))" - true: it is put back where it `was`.
+// `wrong`: the server's own move of it, that way, ended somewhere else.
+bool steered_astray(World& w, const Kind& k, const Motion& was, const Body& b, const double to[3], bool wrong);
+// CollisionContext.of(entity), of a body that asks for itself what it would be in somewhere (DismountHelper.canDismountTo).
+world::Who who_is(const Kind& k, const Motion& m, const Body& b);
 // Entity.applyEffectsFromBlocks(): what the blocks it passed through this tick, and the one it
 // stands on, do to it. `old_pos`: Entity.oldPosition(), where it was when the tick began.
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);
@@ -715,6 +739,9 @@ enum class ArrowTick : u8 { kFlies, kInGround, kGone };
 // anything to it, nothing pulls it down; and it is turned the way it came from.
 ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flight& f, float (*random_float)(void*), void* rng);
 void arrow_move(World& w, Motion& m, Body& b, const double from[3], const double at[3]);
+// AbstractArrow.move, behind Entity's, of one that something else moves (a piston, a lid: "moverType != MoverType.SELF"): does it
+// come loose - "if (shouldFall()) startFalling()"?
+bool arrow_pushed(World& w, Motion& m, Arrow& a, float (*random_float)(void*), void* rng);
 void arrow_stick(Motion& m, Arrow& a, world::BlockState hit);
 Fate arrow_end(World& w, Motion& m, Body& b, const Arrow& a);
 // ...of one with nobody about, whatever it hits (Projectile.hitTargetOrDeflectSelf: a block that is air by
@@ -764,6 +791,9 @@ bool same_state(const Motion& a, const Body& x, const Motion& b, const Body& y);
 // Never false when it does: every block a tick at rest reads is within this reach, and so are
 // the neighbours of those, whose shapes may change with a block set beside them.
 bool block_in_reach(const Motion& m, float width, float height, i32 x, i32 y, i32 z);
+
+// The block at Entity.getBlockPosBelowThatAffectsMyMovement ("getOnPos(0.500001f)"), of what lives.
+world::BlockState block_that_affects(const World& w, const Motion& m, const Body& b);
 
 // Entity.setOnGround(onGround): the flag, and the block it then stands on (a teleport does this).
 void set_on_ground(World& w, float width, float height, const Motion& m, Body& b, bool on_ground);

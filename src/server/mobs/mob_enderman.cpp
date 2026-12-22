@@ -220,6 +220,7 @@ void Game::forgive_dead_player(u32 pi) {
 // Mob.isPersistenceRequired or requiresCustomPersistence: who is on a lead, and an enderman that carries a block, is not taken
 // for being far from everybody, and is none of those a place has enough of.
 bool Game::persistent(u32 row) const {
+    if (UNLIKELY(ents_.mounted(row)) && is_passenger(row)) return true;
     const entity::Cold* c = ents_.cold(row);
     return (c && ((c->bits & cold::kPersistent) || c->carried != 0)) || leashed(row);
 }
@@ -227,18 +228,12 @@ bool Game::persistent(u32 row) const {
 // Entity.teleportTo(x, y, z), of a mob: "snapTo(x, y, z, getYRot(), getXRot())" - there at once, turned and moving as
 // it was, and its last place is this one too (setOldPosAndRot).
 void Game::snap_mob(u32 row, double x, double y, double z) {
-    ents_.x[row] = x, ents_.y[row] = y, ents_.z[row] = z;
+    put_at(row, x, y, z);
     ents_.flags[row] |= entity::flag::kMoved;
     const u32 slot = ents_.slot[row];
     wake(slot);
     const PoseSize size = size_of(row);
     wake_touching(world::entity_box(x, y, z, size.width, size.height), slot);
-    if (slot < movers_.size()) {
-        const Mover& mv = movers_[slot];
-        if (mv.in_grid) move_in_push_grid(slot, x, z);
-        if (mv.in_still_grid) move_in_still_grid(slot, x, z);
-        if (UNLIKELY(mv.wall != kNone)) wake_at_wall(row);
-    }
 }
 
 // The tail of LivingEntity.aiStep: "if (isSensitiveToWater() && isInWaterOrRain()) hurtServer(level,

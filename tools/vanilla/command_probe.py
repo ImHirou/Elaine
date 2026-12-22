@@ -2769,6 +2769,23 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step(f"a pearl of B's lands beside A{REACHES}", lambda: a.say(pearl), ticks=12, until=lands(b) if wanted() else None)
     step("B is sent home from its pearl", lambda: burst(f"execute in minecraft:overworld run tp {name_b} {home[b]}", b), ticks=10,
          until=loaded(b) if wanted() else None)
+    # ...and in its own, two hundred blocks from anybody: it holds the chunks it flies through. (How many ticks it waits for those
+    # is each server's own: what is compared is where it takes B.)
+    if wanted():
+        mark = len(b.log)
+        a.say(f"execute in minecraft:overworld run summon minecraft:ender_pearl {ox + 2}.5 {oy + 200} {oz}.5 "
+              f"{{Owner:[I;{owner}],LeftOwner:1b,Motion:[3.0d,0.0d,0.0d]}}")
+        end = time.time() + 60
+        while not any(name == "player_position" for name, _ in b.log[mark:]):
+            if time.time() > end:
+                raise SystemExit("a pearl that flies far away never landed")
+            lock.step(10)
+        steps.append({"step": "a pearl of B's lands far from anybody", "section": current[0], "A": [],
+                      "B": [x for x in b.log[mark:] if x[0] == "player_position"]})
+        lock.chunks(b)
+    run(f"execute in minecraft:overworld run tp {name_b} {home[b]}")
+    if wanted():
+        lock.chunks(b)
     run(f"setblock {nx - 302} {ny - 1} {nz} minecraft:air")
     cross(f"execute in minecraft:overworld run tp @s {home_a(11)}")
     run("effect clear @a")

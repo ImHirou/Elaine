@@ -19,7 +19,7 @@
 //
 // What is NOT here: that the block it hits has it inside once more than its way says (onHitBlock: BlockState.entityInside - of
 // the blocks that stop a rocket honey alone does anything about it then: it would slow one that comes down along its side for
-// good); the game events and the statistic.
+// good); the statistic.
 #include <algorithm>
 #include <cmath>
 
