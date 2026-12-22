@@ -33933,7 +33933,8 @@ def a_mineshaft_has_its_carts():
             if new:                         # (between the two: nobody is shown what is further than its view, two chunks here)
                 a.send("move_player_pos", struct.pack(">dddB", -20.5, 200.0, 21.5, 0))
             a.sync_chunks(j["view"], (-2, 1))
-            collect(a, ticks=4)
+            # (They are made as their chunk first ticks, which is when the chunks about it are there: whenever its workers are done.)
+            until(a, lambda _: set(carts) <= {e.pos for e in of_type(a, "kChestMinecart").values()}, ticks=3000)
             make_op(srv, a, "Alice")        # (every server here has a list of its own)
             made = {e.pos for e in of_type(a, "kChestMinecart").values()}
             assert set(carts) <= made and len(made) == len(of_type(a, "kChestMinecart")), (new, made)
