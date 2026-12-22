@@ -46,8 +46,10 @@ inline constexpr i32 kNoLeaf = -1;
 
 // Climate.RTree.search: the leaf nearest to `target`. `last` is the leaf the search before
 // found (kNoLeaf: there was none): it stays unless another is strictly nearer. `root`: the tree -
-// a multi-noise preset's `climate_root` (the overworld's by default).
+// a multi-noise preset's `climate_root` (the overworld's by default). Found without the tree (ClimateIndex, climate.cpp).
 i32 climate_search(const ClimateTarget& target, i32 last, u32 root = 0);
+// The same by the tree, node by node as vanilla goes through it: what the other is held to.
+i32 climate_search_tree(const ClimateTarget& target, i32 last, u32 root = 0);
 // The biome a leaf gives: its network id in worldgen/biome.
 u16 climate_biome(i32 leaf);
 
@@ -88,9 +90,30 @@ struct BiomeGrid {
     bool has(u32 biome) const { return (present[biome >> 6] >> (biome & 63)) & 1; }
 };
 
-// The grid of a chunk, and - as fill_biomes - the chunk's own cells into `own`. A neighbour's
-// cell is what the neighbour's own filling makes of it: where two biomes are equally near there,
-// the neighbour is filled as it would be, for its answer depends on the cell before.
+// The biomes of a square of chunks and of the ring of cells around it: a column of cells once, whichever chunks read it -
+// four of its nine a chunk that stands alone, a tenth more than its own in a square of four.
+class BiomeColumns {
+  public:
+    static constexpr i32 kMostChunks = 4;  // a side
+
+    // The chunks (chunk_x, chunk_z) .. `chunks` a side. `sampler` is a context of the climate's own, begun anew.
+    void begin(Sampler& sampler, const proto::gen::worldgen::Preset& preset, i32 chunk_x, i32 chunk_z, i32 chunks, i32 min_y,
+               u32 sections);
+    // The grid of one of the chunks, and - as fill_biomes - the chunk's own cells into `own`. A neighbour's cell is what the
+    // neighbour's own filling makes of it: where two biomes are equally near there, the neighbour is filled as it would be,
+    // for its answer depends on the cell before.
+    void grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, BiomeGrid& grid, u16* own) const;
+
+  private:
+    static constexpr i32 kWidth = kMostChunks * 4 + 2;
+
+    const proto::gen::worldgen::Preset* preset_ = nullptr;
+    i32 qx0_ = 0, qz0_ = 0, width_ = 0, min_y_ = 0, height_ = 0;  // the first column, the columns a side; the cells of one
+    u16 cells_[kWidth * kWidth * 96];                             // by (x * width + z) * height + y
+    bool unsure_[kWidth * kWidth];  // a column in which another biome is somewhere exactly as near as the one it has here
+};
+
+// The grid of a chunk that stands alone.
 void fill_biome_grid(Sampler& sampler, const proto::gen::worldgen::Preset& preset, i32 chunk_x, i32 chunk_z, i32 min_y,
                      u32 sections, BiomeGrid& grid, u16* own);
 
@@ -104,6 +127,40 @@ inline u16 zoomed_biome(const BiomeGrid& grid, i64 zoom_seed, i32 x, i32 y, i32 
     const QuartCell cell = zoom_cell(zoom_seed, x, y, z);
     return grid.at(cell.x, cell.y, cell.z);
 }
+
+// BiomeManager.getBiome of the blocks of one chunk, over and over. Nearly everywhere the eight cells around a block are of one
+// biome, and which of them is the nearest does not matter: that is looked up. Where it does, how far the corners of a cell
+// are moved is worked out once for the 64 blocks between them.
+class ZoomedBiomes {
+  public:
+    static constexpr u16 kSeveral = 0xFFFF;
+
+    ZoomedBiomes(const BiomeGrid& grid, i64 zoom_seed);
+
+    u16 at(i32 x, i32 y, i32 z) const {
+        const u16 one = around(x, y, z);
+        return LIKELY(one != kSeveral) ? one : nearest(x, y, z);
+    }
+    // The biome of all the cells around a block - or kSeveral. (y: up to a block above the world.)
+    u16 around(i32 x, i32 y, i32 z) const {
+        return one_[((((x - 2) >> 2) - grid_.qx0) * kAcross + ((z - 2) >> 2) - grid_.qz0) * kHeights + ((y - 2) >> 2) + 1 -
+                    grid_.qy0];
+    }
+
+  private:
+    static constexpr i32 kAcross = BiomeGrid::kWidth - 1, kHeights = 104;
+    struct Corners {
+        i32 px, py, pz;
+        bool known;
+        alignas(32) double x[8], y[8], z[8];  // how far each is moved, by (x << 2 | y << 1 | z)
+    };
+    u16 nearest(i32 x, i32 y, i32 z) const;
+
+    const BiomeGrid& grid_;
+    i64 seed_;
+    u16 one_[kAcross * kAcross * kHeights];  // by the lower corner's cell: (x * across + z) * heights + y + 1
+    mutable Corners near_[32];               // those last asked for, by where they are
+};
 
 // NoiseSpawnFinder.findSpawnPosition: the block a world begins at - where, within two thousand
 // blocks of 0, 0, the climate is nearest to what the overworld's settings ask of a place to begin
