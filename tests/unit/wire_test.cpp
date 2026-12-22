@@ -1228,6 +1228,12 @@ TEST(Packets, BlockUpdateLayoutsAreTheJars) {
     end = cb::put_entity_optional_block_pos(entry, entity_data::living_entity::kSleepingPos, false, 0);
     ASSERT_EQ(end - entry, 3);
     EXPECT_EQ(entry[2], 0);
+    // Villager.DATA_VILLAGER_DATA: accessor 19, serializer 18 (VILLAGER_DATA) - the kind, the trade and the level, a VarInt
+    // each: a desert's nitwit (0, 11) of the first level, and one of a level no villager reaches.
+    end = cb::put_entity_villager_data(entry, entity_data::villager::kVillagerData, 0, 11, 1);
+    EXPECT_EQ(std::vector<u8>(entry, const_cast<u8*>(end)), (std::vector<u8>{19, 18, 0, 11, 1}));
+    end = cb::put_entity_villager_data(entry, entity_data::zombie_villager::kVillagerData, 6, 14, 300);
+    EXPECT_EQ(std::vector<u8>(entry, const_cast<u8*>(end)), (std::vector<u8>{20, 18, 6, 14, 0xAC, 0x02}));
     // A falling block's add_entity carries its block state where other entities carry 0.
     const std::string add = body_hex(cb::AddEntity{7, {1, 2}, entity_type::kFallingBlock, 0.5, 70.0, 0.5, 0, 0, 0, 0, 0, 0, 121});
     EXPECT_EQ(add.substr(add.size() - 2), "79");

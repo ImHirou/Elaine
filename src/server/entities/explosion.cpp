@@ -15,8 +15,8 @@
 // disagree on shows as a jump at the next position update.
 //
 // What is NOT here:
-//   * where a player goes when it is thrown is its client's to say (the velocity its body travels by on the server is
-//     thrown too: Game::throw_player);
+//   * where a player goes when it is thrown is its client's to say: it is told, and its body here, which has the same
+//     velocity, goes nowhere (Game::tick_player_body);
 //   * blocks that give experience when blown up by a player's TNT give none (who lit a TNT is not kept);
 // (Its fire - Explosion.fire: a respawn anchor's - is server/blocks/fire.cpp's, explosion_fire.)
 #include <algorithm>
@@ -216,7 +216,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         return h;
     };
 
-    // Players: hurt (Game::hurt knows who cannot be), and the push goes into the packet below, for
+    // Players: hurt (Game::hurt knows who cannot be), and pushed - which goes into the packet below too, for
     // those who are not flying (ServerExplosion.hitPlayers). Not who is a spectator, or dead and gone.
     const u32 np = static_cast<u32>(players_.size());
     knock_.assign(np, Knock{});
@@ -232,10 +232,10 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         // and nothing here is one: what grace an impulse had is over.
         players_[pi].impulse_grace = 0;
         if (kind.flying_unmoved && players_[pi].flying) h.power = 0.0;
-        throw_player(pi, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);  // pushFromExplosion
-        // "if (!player.isSpectator() && (!player.isCreative() || !player.getAbilities().flying))"
-        if (players_[pi].flying && players_[pi].mode == GameType::kCreative) continue;
-        knock_[pi] = {true, {h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power}};
+        // "if (!player.isSpectator() && (!player.isCreative() || !player.getAbilities().flying)) hitPlayers.put(player,
+        // knockback)"
+        const bool told = !(players_[pi].flying && players_[pi].mode == GameType::kCreative);
+        knock_[pi] = {true, told, {h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power}};
     }
     // Primed TNT: never hurt, pushed (Entity.pushFromExplosion: the velocity, and viewers hear it at once).
     for (const u32 slot : tnt_) {
@@ -331,6 +331,11 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     }
     for (usize i = 0; i < struck.size(); ++i)  // (by index: an explosion a hit sets off would use the list)
         if (const u32 row = ents_.resolve(struck[i].first); row != kNone) hurt(row, blast, struck[i].second);
+    // A player is pushed behind its hit, as everything is there (Entity.pushFromExplosion): who slept rises by the hit, which
+    // leaves it no velocity. It is in its velocity as well as in the packet below - or what it is told next, for it was hurt,
+    // would take the packet's push off it again.
+    for (u32 pi = 0; pi < np; ++pi)
+        if (UNLIKELY(knock_[pi].pushed)) push(pi, knock_[pi].v[0], knock_[pi].v[1], knock_[pi].v[2]);
 
     const u64 entities_done = base::now_ns();
 
@@ -403,7 +408,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     for (u32 pi = 0; pi < np; ++pi) {
         const double dx = ents_.x[pi] - x, dy = ents_.y[pi] - y, dz = ents_.z[pi] - z;
         if (dx * dx + dy * dy + dz * dz >= kExplodePacketRange2) continue;
-        if (!knock_[pi].hit) {
+        if (!knock_[pi].told) {
             out(pi).append(scratch_.data, scratch_.len);
             continue;
         }

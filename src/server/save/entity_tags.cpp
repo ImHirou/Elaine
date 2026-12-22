@@ -3,8 +3,8 @@
 // of an entity, and a spawn egg's tag over the mob it has made. The keys are those of Entity.load and of
 // readAdditionalSaveData of LivingEntity, Mob, AgeableMob, ItemEntity, PrimedTnt,
 // FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3), and of the classes below
-// them of what thinks here (a pig's variant) and of a camel husk; what the others save (a villager's trades) is not read,
-// and is nobody's here.
+// them of what thinks here (a pig's variant) and of a camel husk. What the others save (a villager's trades) is not read;
+// of those a structure comes with it is kept as the tag said it (kUnread).
 //
 // What a tag says that every entity has a place for goes there - its motion into the table,
 // its fuse into the fuse. The rest - a name, tags, whether it is heard, an armor stand's pose -
@@ -27,6 +27,7 @@
 
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
 
@@ -108,6 +109,69 @@ void read_anger(nbt::Tag tag, Tag& out) {
     else if (const nbt::Tag time = tag.get("AngerTime"); time.numeric())
         out.anger_time = time.int_value(), out.has_anger_time = true;
     out.has_angry_at = uuid_of(tag.get("angry_at"), out.angry_at);
+}
+
+// What the classes of the mobs that a structure comes with and that have no mind yet save of themselves, and nothing here
+// reads (26.3: addAdditionalSaveData of each, and of what is between it and Mob or AgeableMob). It is kept with the entity
+// as the tag said it (entity::Cold::unread), so that a village that stands today has its trades on the day there are minds
+// to trade with: whoever gets one reads its keys itself, and leaves this list.
+constexpr std::string_view kVillagerKeys[] = {
+    "VillagerData", "VillagerDataFinalized", "Offers",          "Inventory",     "FoodLevel", "Gossips",
+    "Xp",           "LastRestock",           "LastGossipDecay", "RestocksToday", "Brain"};
+constexpr std::string_view kZombieVillagerKeys[] = {"VillagerData",
+                                                    "VillagerDataFinalized",
+                                                    "Offers",
+                                                    "Gossips",
+                                                    "ConversionTime",
+                                                    "ConversionPlayer",
+                                                    "Xp",
+                                                    "IsBaby",
+                                                    "CanBreakDoors",
+                                                    "InWaterTime",
+                                                    "DrownedConversionTime"};
+constexpr std::string_view kDrownedKeys[] = {"IsBaby", "CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
+constexpr std::string_view kCatKeys[] = {"Owner", "Sitting", "CollarColor"};
+constexpr std::string_view kNautilusKeys[] = {"Owner", "Sitting", "Brain"};
+constexpr std::string_view kHorseKeys[] = {"EatingHaystack", "Bred", "Temper", "Tame", "Owner", "Variant"};
+constexpr std::string_view kAllayKeys[] = {"Inventory", "listener", "DuplicationCooldown", "Brain"};
+constexpr std::string_view kPiglinKeys[] = {
+    "IsImmuneToZombification", "TimeInOverworld", "IsBaby", "CannotHunt", "Inventory", "Brain"};
+constexpr std::string_view kRaiderKeys[] = {"patrol_target", "PatrolLeader", "Patrolling", "Wave",
+                                            "CanJoinRaid",   "RaidId",       "SpellTicks"};
+constexpr struct {
+    u32 type;
+    std::span<const std::string_view> keys;
+} kUnread[] = {
+    {entity_type::kAllay, kAllayKeys},
+    {entity_type::kCat, kCatKeys},
+    {entity_type::kDrowned, kDrownedKeys},
+    {entity_type::kEvoker, kRaiderKeys},
+    {entity_type::kHorse, kHorseKeys},
+    {entity_type::kPiglin, kPiglinKeys},
+    {entity_type::kPiglinBrute, kPiglinKeys},
+    {entity_type::kVillager, kVillagerKeys},
+    {entity_type::kWitch, kRaiderKeys},
+    {entity_type::kZombieNautilus, kNautilusKeys},
+    {entity_type::kZombieVillager, kZombieVillagerKeys},
+};
+static_assert(std::all_of(std::begin(kUnread), std::end(kUnread),
+                          [](const auto& e) { return mobs::kMobOf[e.type] == mobs::kNoMob; }),
+              "a type that has a mind now reads what its class saves by itself: take its row out");
+
+void keep_unread(u32 type, nbt::Tag tag, std::vector<u8>& out) {
+    for (const auto& of : kUnread) {
+        if (of.type != type) continue;
+        base::ByteBuf kept;
+        nbt::Writer w(kept);
+        w.root(nbt::kCompound);
+        const usize none = kept.len;
+        for (const std::string_view key : of.keys)
+            if (const nbt::Tag t = tag.get(key)) w.put_raw(key, t.type, t.bytes());
+        if (kept.len == none) return;
+        w.end_compound();
+        out.assign(kept.data, kept.data + kept.len);
+        return;
+    }
 }
 
 }  // namespace
@@ -304,6 +368,23 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.time_in_overworld = number(tag, "TimeInOverworld", 0);
         out.cannot_be_hunted = bool_or(tag, "CannotBeHunted", false);
     }
+    // Villager, ZombieVillager.readAdditionalSaveData: "input.read("VillagerData", VillagerData.CODEC)" - {type, profession,
+    // level}, each "orElse" what one is made with: plains, none, 1. (A zombie villager is made of any trade, by each client for
+    // itself: so what a tag says of one is always told. Its record's constructor: "Math.max(1, level)".)
+    if (const nbt::Tag data = tag.get("VillagerData");
+        data.type == nbt::kCompound && entity::villager_data_of(type) != entity::kNoData) {
+        const u8 kind = named_entry(data, "type", gen::villager_type::kNames, true);
+        const u8 trade = named_entry(data, "profession", gen::villager_profession::kNames, true);
+        c.villager_type = kind ? static_cast<u8>(kind - 1) : static_cast<u8>(gen::villager_type::kPlains);
+        c.villager_profession = trade ? static_cast<u8>(trade - 1) : static_cast<u8>(gen::villager_profession::kNone);
+        const nbt::Tag level = data.get("level");
+        c.villager_level = level.numeric() ? std::max(level.as_int(), 1) : 1;
+        if (type == entity_type::kVillager && c.villager_type == gen::villager_type::kPlains &&
+            c.villager_profession == gen::villager_profession::kNone && c.villager_level == 1)
+            c.villager_level = 0;
+    }
+    if (type == entity_type::kHorse) c.horse_variant = int_or(tag, "Variant", 0);  // Horse.readAdditionalSaveData
+    keep_unread(type, tag, c.unread);
     // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
     // makeBrain(packed))" - of a kind that thinks with one.
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].brain != mobs::kNoBrain)
@@ -474,6 +555,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                    c.horse || c.temper || c.last_pose_tick || (husk && out.in_love > 0) ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance);
+    if (c.villager_level || c.horse_variant || !c.unread.empty()) out.has_cold = true;
     return true;
 }
 
@@ -538,10 +620,10 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const i32 time_in_overworld = t.time_in_overworld;
     const bool cannot_be_hunted = t.cannot_be_hunted;
     // Who hurt it (LivingEntity.lastHurtByMob), if that is here - found by its UUID, a player first - and since when,
-    // in its own ticks: of which it has had none (Entity.tickCount is nought as it is read).
+    // in its own ticks ("tickCount - input.getIntOr(...)": of which one that is read has had none).
     if (entity_type::kInfo[ents_.type[row]].living && slot < movers_.size()) {
         entity::Vitals& v = movers_[slot].vitals;
-        v.by_mob_tick = java_sub(tick_count(row) - 1, t.hurt_by_ticks);
+        v.by_mob_tick = java_sub(tick_count(row), t.hurt_by_ticks);
         if (t.has_hurt_by)
             for (u32 other = 0; other < ents_.size(); ++other)
                 if (ents_.uuid[other] == t.hurt_by && other != row && living(other)) {
@@ -579,7 +661,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const i32 age_before = age_of(row);  // (nought, of one just made)
     entity::Cold& c = ents_.make_cold(row);
     c = std::move(t.cold);
-    if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
+    if (c.portal_cooldown > 0) watch_portal(row);  // (it counts down from its next tick on: handle_portals)
+    if (healthy) c.health = health;                // (as it is made: whoever comes to see it is shown it with the entity)
     // AgeableMob.readAdditionalSaveData: "setAge(...)" - a baby grows up from here on, one that was bred counts
     // down, and one that crosses nought by it has reached a boundary (ageBoundaryReached: a hoglin hits as hard as it is
     // old) - and what a farm animal is one of, to whoever sees it already.
@@ -600,11 +683,16 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (entity::is_camel(ents_.type[row])) {
         if (c.horse) ents_.dirty[row] |= 1u << proto::gen::entity_data::abstract_horse::kIdFlags;
         if (c.last_pose_tick) ents_.dirty[row] |= 1u << proto::gen::entity_data::camel::kLastPoseChangeTick;
-        if (ents_.type[row] == entity_type::kCamelHusk && t.in_love > 0) c.love_until = next_pass() + static_cast<u64>(t.in_love);
+        if (ents_.type[row] == entity_type::kCamelHusk && t.in_love > 0) {
+            c.love_until = next_pass() + static_cast<u64>(t.in_love);
+            count_apart(row);
+        }
         // Camel.readAdditionalSaveData: "if (lastPoseTick < 0L) setPose(Pose.SITTING)" - its first tick is still before it,
         // and it is moved nowhere for the size of that.
         if (c.last_pose_tick < 0) ents_.set_pose(row, proto::gen::pose::kSitting);
     }
+    if (c.villager_level) ents_.dirty[row] |= 1u << entity::villager_data_of(ents_.type[row]);
+    if (c.horse_variant) ents_.dirty[row] |= 1u << proto::gen::entity_data::horse::kIdTypeVariant;
     if (ents_.type[row] == entity_type::kHoglin && (c.monster & cold::kImmuneToZombification))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::hoglin::kImmuneToZombification;
     if (ents_.type[row] == entity_type::kGoat) {  // (each of the three that is not as it is made)
@@ -827,6 +915,8 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
         }
         w.end_compound();
     }
+    if (!c->unread.empty())
+        w.put_raw({c->unread.data() + 1, c->unread.size() - 2});  // (its entries, without the type and the end)
 }
 
 }  // namespace server

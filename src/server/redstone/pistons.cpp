@@ -562,8 +562,8 @@ void Game::move_collided_entities(u32 data, float new_progress) {
     for (usize e = 0; e < piston_entities_.size(); ++e) {
         u32 row = ents_.resolve(piston_entities_[e]);
         if (row == kNone) continue;
-        // (A player's velocity is its client's: the same block throws it there.)
-        if (bounce && row >= players_.size()) {  // a block of slime throws what it pushes: its speed along the way is one
+        // (A player too - "entity.canSimulateMovement()": its velocity on the server, as its client's by the same block.)
+        if (bounce) {  // a block of slime throws what it pushes: its speed along the way is one
             if (movement == world::kWest || movement == world::kEast)
                 ents_.vx[row] = world::kStepX[movement];
             else if (movement < world::kNorth)
@@ -719,7 +719,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         phys::Body body = mv.body;
         body.no_physics = players_[row].spectator();
         body.on_ground = own.on_ground;
-        phys::Motion m = player_motion(row);
+        phys::Motion m = motion_of(row);
         // "if (moverType != MoverType.PISTON) delta = delta.multiply(stuckSpeedMultiplier)": a cobweb does not hold a piston
         // back - and lets go, as of any move.
         if (UNLIKELY(body.stuck[0] != 0) && effects)
@@ -729,7 +729,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         keep_velocity(row, m);
         for (u32 a = 0; a < 3; ++a) own.heard_at[a] = m.pos[a], mv.body.stuck[a] = body.stuck[a];
         own.on_ground = body.on_ground;
-        own.stands = false;  // (its next travel finds what is under it there)
+        own.stands = own.said = own.held = false;  // (its next travel finds what is under it there)
         mv.body.move_dist = body.move_dist, mv.body.next_step = body.next_step;
         ents_.x[row] = m.pos[0], ents_.y[row] = m.pos[1], ents_.z[row] = m.pos[2];
         ents_.flags[row] |= entity::flag::kMoved;

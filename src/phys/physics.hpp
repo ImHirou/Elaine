@@ -360,31 +360,43 @@ enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the
 // checked here), and what is left for it to do is ask what that did to the body - where it
 // landed and from how far, what it stands on and in, whether it burns, breathes, is in a wall.
 //
-// Vanilla does more, and the others hear it. Every tick it lets the body travel by itself (LivingEntity.travel,
+// Vanilla does more, and it is seen and heard. Every tick it lets the body travel by itself (LivingEntity.travel,
 // with no input) and then puts it back where the client had it (ServerGamePacketListenerImpl.tickPlayer:
 // absSnapTo(firstGood...)). So a player on a vanilla server is moved twice a tick, by its client's word and by this
 // travel; both ways count towards its next step (Entity.moveDist), and either may be the one that takes it. That
-// travel is made here too - for what it leaves behind, which is OwnWay, the count and a step. Of nearly everybody,
+// travel is made here too - for what it leaves behind: its velocity, OwnWay, the count and a step. Of nearly everybody,
 // nearly always, it is a tick of gravity against the ground, and costs a few comparisons.
 
 // What a vanilla server has of a player by letting it travel, kept from tick to tick - beside its velocity, which is in
 // Motion like anybody's: Entity.deltaMovement, what gravity, its jumps, hits, currents and what it climbs have made of
 // it on the server, which has no input of it. (One that walks has nothing sideways, however fast it goes.) It moves
-// nobody: it decides when a step is heard, and how loud a stroke and a splash are.
+// nobody: it is what a client is told to go by when something has hit it, half of it is kept by the next blow, and it
+// decides when a step is heard, and how loud a stroke and a splash are.
 struct OwnWay {
     bool on_ground = false;  // Entity.onGround(), as its last travel, or its client's word since, left it
     bool stands = false;     // there is a block right under its feet where its client last put it: its travel ends on that
+    bool said = false;       // it was its client that said it is on the ground there, and not a teleport that put it on it
+    bool held = false;       // no block is there, and its client stands there all the same: on what has no collision here
+    // Where its last travel ended, before it was put back: there it pushes what it touches (LivingEntity.pushEntities).
+    double at[3] = {0, 0, 0};
     // Where it was as it took the step that is Body::heard: in the middle of its packet's move, or at the end of its
     // travel - it is somewhere else by the time that is played.
     double heard_at[3] = {0, 0, 0};
-    // (The game's to set.) LivingEntity.isFallFlying, by its client's word: nothing else of a glider is here.
+    // (The game's to set.) LivingEntity.isFallFlying, by its client's word: what a glider takes for flying into a wall
+    // (handleFallFlyingCollisions) and what wears of its wings are not here.
     bool glides = false;
 };
 
 // As far as a packet takes a player on a vanilla server, squared: "moved too quickly" is a hundred, and three hundred of who
-// glides. No way is refused here, but one that is longer counts towards no step and is nobody's velocity: what a client
-// says is any number, and a travel looks at every block on its way.
+// glides. No way is refused here, but one that is longer counts towards no step and is nobody's velocity (a teleport's,
+// that leaves its client's last move: Game::put_down): what a client says is any number, and a travel looks at every block
+// on its way.
 inline constexpr double kFarthestSquared = 300.0;
+
+// As fast as a player is ever taken to go along an axis, in blocks a tick: a tick looks at every block on the way, and there is
+// no other end to what a client makes of its own velocity (each jump of one that sprints is 0.2 more, and nothing comes
+// off between two packets). A blast may well throw it further than a packet may take it.
+inline constexpr double kFastest = 63.0;
 
 // The legs a body is asked about in one tick: more packets than this in a tick are one leg.
 inline constexpr u32 kPlayerLegs = 4;
@@ -395,16 +407,24 @@ inline constexpr u32 kPlayerLegs = 4;
 // its look ahead of a fast fall, the leg (Entity.movementThisTick: `leg`) -, setOnGroundWithMovement, and
 // doCheckFallDamage - the splash as it comes into water, a fall that ended (Body::landed) - and no fall is left to
 // one that went up. m.vel: its velocity on the server (OwnWay), before and after; m.pos is not changed.
-void player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], bool on_ground, float yaw,
+// True: it was a jump (ServerPlayer.jumpFromGround), which costs something - and gave it a velocity its viewers are to
+// hear of (Body::needs_sync), if it is not too weak for one.
+bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], bool on_ground, float yaw,
                   Movement& leg);
 
 // ServerPlayer.doTick -> LivingEntity.tick: Entity.baseTick and LivingEntity's (Body::hurts, burned), and of
 // aiStep its own travel - which leaves it where it is, and may take a step (Body::heard) - and applyEffectsFromBlocks
 // over the legs its packets made since the last tick (lava_hurts, hurts). `known`: ServerPlayer.getKnownMovement,
-// the last of them - what a berry bush asks. `pitch`: where one that swims is headed. m.vel is its velocity on the server,
-// by which it travels, before and after; m.pos is where its client has it, and stays that.
+// the last of them - what a berry bush asks. `yaw`, `pitch`: where one that glides, or swims, is headed. m.vel is its
+// velocity on the server, by which it travels, before and after; m.pos is where its client has it, and stays that.
 void player_tick(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const Movement* legs, u32 count, const double known[3],
-                 float pitch);
+                 float yaw, float pitch);
+// The two halves of it, of a player that is using something: what comes of that (LivingEntity.updatingUsingItem) - a draught
+// of harming throws who drinks it, a fruit takes its eater elsewhere - comes behind the base tick and before aiStep. The second
+// is handed a World of its own, and what the player is by then.
+void player_base_tick(World& w, const Kind& k, Motion& m, Body& b);
+void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const Movement* legs, u32 count,
+                   const double known[3], float yaw, float pitch);
 
 // ItemEntity.tick: gravity - or the way up, in a fluid - the way out of a block it is stuck in,
 // the move, friction. Not the stack's business (merging, age, pickup, what lava does to it). `tick_count`: Entity.tickCount, 1 in

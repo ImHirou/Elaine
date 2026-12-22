@@ -323,7 +323,7 @@ struct Walkers : Sim {
                 Walker& w = walkers[e];
                 phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
                 const double known[3] = {w.leg.to[0] - w.leg.from[0], w.leg.to[1] - w.leg.from[1], w.leg.to[2] - w.leg.from[2]};
-                phys::player_tick(world, kind, m, w.body, w.own, &w.leg, w.legs, known, 0.0f);
+                phys::player_tick(world, kind, m, w.body, w.own, &w.leg, w.legs, known, store.yaw[e], 0.0f);
                 store.vx[e] = m.vel[0], store.vy[e] = m.vel[1], store.vz[e] = m.vel[2];
                 if (w.body.heard) step(e);
             }

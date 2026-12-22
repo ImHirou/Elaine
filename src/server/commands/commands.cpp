@@ -690,6 +690,9 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
     ents_.pitch[row] = pitch;
     ents_.yaw[row] = yaw;
     set_head_yaw(row, ents_.yaw[row]);
+    // LivingEntity.lookAt: "yBodyRot = yHeadRot" - its body with its head, which goes back to where the body is turned
+    // (LookControl): it is what holds a mob to the place. (What only turns it - a rotation - leaves its body.)
+    if (ai::Mind* m = mind_of(ents_.slot[row])) m->body_yaw = ents_.head_yaw[row];
     if (row >= players_.size()) return;
     if (at_slot == kNone)
         send(row, cb::PlayerLookAt{0, x, y, z});
@@ -720,7 +723,11 @@ void Game::force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch
 // falls on as it fell, and stands if it stood.
 bool Game::perform_teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch) {
     const bool glides = row < players_.size() && players_[row].own.glides;
-    return teleport(row, x, y, z, relatives, yaw, pitch, true, nullptr, !glides);
+    if (!teleport(row, x, y, z, relatives, yaw, pitch, true, nullptr, !glides)) return false;
+    // "if (victim instanceof PathfinderMob mob) mob.getNavigation().stop()": it goes nowhere from there by a way it had (whatever
+    // thinks here is one).
+    if (ai::Mind* m = mind_of(ents_.slot[row])) ai::nav_stop(m->nav, path_pool_);
+    return true;
 }
 
 // Entity.teleportTo(level, x, y, z, relatives, yRot, xRot): `x`, `y`, `z` and the rotation are where the entity is to be;
@@ -745,27 +752,31 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     const float rpitch = wrap_degrees(relatives & kRelXRot ? pitch - ents_.pitch[row] : pitch);
     // PositionMoveRotation.calculateAbsolute
     const double old_x = ents_.x[row], old_z = ents_.z[row];
-    const i32 old_block_y = floor_int(ents_.y[row]);
     ents_.x[row] = relatives & kRelX ? ents_.x[row] + rx : rx;
     ents_.y[row] = relatives & kRelY ? ents_.y[row] + ry : ry;
     ents_.z[row] = relatives & kRelZ ? ents_.z[row] + rz : rz;
     // Shulker.setPos: the middle of a block's floor - and one that has had a tick and is in another block for it is
-    // shut, as far as anybody sees.
+    // shut, as far as anybody sees. But teleportSetPosition has put it where it goes before it asks that (setPosRaw, then
+    // reapplyPosition): it stays as open as it was wherever it is sent, unless the floor it is nearest to is the next one up.
     if (UNLIKELY(row >= players_.size() && ents_.type[row] == entity_type::kShulker)) {
+        const i32 sent_to = floor_int(ents_.y[row]);
         ents_.x[row] = static_cast<double>(floor_int(ents_.x[row])) + 0.5;
         ents_.y[row] = static_cast<double>(floor_int(ents_.y[row] + 0.5));
         ents_.z[row] = static_cast<double>(floor_int(ents_.z[row])) + 0.5;
-        if (tick_count(row) != 0 && (floor_int(ents_.x[row]) != floor_int(old_x) || floor_int(ents_.y[row]) != old_block_y ||
-                                     floor_int(ents_.z[row]) != floor_int(old_z)))
+        if (floor_int(ents_.y[row]) != sent_to && tick_count(row) != 0)
             ents_.set_state(row, 0, proto::gen::entity_data::shulker::kPeek);
     }
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
     set_head_yaw(row, ents_.yaw[row]);
-    // The velocity stays along the axes that moved relatively (calculateDelta: the transition's own is zero).
-    ents_.vx[row] = relatives & kRelDeltaX ? ents_.vx[row] + 0.0 : 0.0;
-    ents_.vy[row] = relatives & kRelDeltaY ? ents_.vy[row] + 0.0 : 0.0;
-    ents_.vz[row] = relatives & kRelDeltaZ ? ents_.vz[row] + 0.0 : 0.0;
+    // The velocity stays along the axes that moved relatively (calculateDelta: the transition's own is zero) - which of a
+    // player is what its client's last move was (PositionMoveRotation.of: getKnownMovement).
+    const bool player = row < players_.size();
+    const double had[3] = {player ? players_[row].known[0] : ents_.vx[row], player ? players_[row].known[1] : ents_.vy[row],
+                           player ? players_[row].known[2] : ents_.vz[row]};
+    ents_.vx[row] = relatives & kRelDeltaX ? had[0] + 0.0 : 0.0;
+    ents_.vy[row] = relatives & kRelDeltaY ? had[1] + 0.0 : 0.0;
+    ents_.vz[row] = relatives & kRelDeltaZ ? had[2] + 0.0 : 0.0;
     if (moves) ents_.vx[row] = moves[0], ents_.vy[row] = moves[1], ents_.vz[row] = moves[2];
     // Entity.sendTeleportTransitionToPlayers: whoever sees an entity that clients move by
     // themselves (an item, a primed TNT), or one that is never updated otherwise, is told at
@@ -789,12 +800,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     ents_.flags[row] |= entity::flag::kMoved;
 
     if (row < players_.size()) {  // ServerGamePacketListenerImpl.teleport
-        const double* const known = players_[row].known;
-        if (moves)
-            put_down(row, moves[0], moves[1], moves[2]);
-        else
-            put_down(row, relatives & kRelDeltaX ? known[0] : 0.0, relatives & kRelDeltaY && !lands ? known[1] : 0.0,
-                     relatives & kRelDeltaZ ? known[2] : 0.0);
+        put_down(row, ents_.vx[row], ents_.vy[row], ents_.vz[row]);
         Player& p = players_[row];
         if (++p.teleport_id == 0x7FFFFFFF) p.teleport_id = 0;
         p.awaiting_teleport = true;

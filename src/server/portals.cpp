@@ -434,8 +434,7 @@ void Game::place_crossers(bool at_once) {
         }
         if (slot == kNone) continue;
         const u32 row = ents_.by_slot(slot);
-        if (portal_cooldown(row) > 0) watch_portal(row);  // (Entity.restoreFrom: "portalCooldown = oldEntity.portalCooldown")
-        after_arrival(row, at);
+        after_arrival(row, at);  // (its cooldown came with its tag, and counts on: apply_entity_tag)
     }
 }
 
@@ -530,7 +529,9 @@ void Game::handle_portals(bool players) {
             continue;
         }
         // (A player that a command has just sent on is out of this level: its next tick is the other one's.)
-        if ((row < players_.size()) != players || (players && (dirty_[row] & kLeaving))) {
+        // Nor does anything of what is no player count where its chunk does not tick: it has no tick there (passed_by).
+        if ((row < players_.size()) != players || (players && (dirty_[row] & kLeaving)) ||
+            (!players && UNLIKELY(!ticks_where_it_is(row)))) {
             ++i;
             continue;
         }

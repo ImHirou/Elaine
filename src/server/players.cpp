@@ -5,14 +5,17 @@
 //   ServerGamePacketListenerImpl.handleMovePlayer / handlePlayerPositionChange / handlePlayerCommand
 //   / handleClientInformation, Entity.absSnapTo / absSnapRotationTo, Player.aiStep / updatePlayerPose
 //
+// In 26.x a player's movement is simulated on both sides (Player.getMoveSimulationType() is AUTHORITATIVE_SIDE_AND_SERVER):
+// the server lets the body travel by a velocity of its own and puts it back where its client has it (phys::player_moved,
+// phys::player_tick). That velocity is the entity table's, as anybody's is, and what a client is told when something has
+// thrown it.
+//
 // What is NOT here yet, all of it physics:
 //   * movement checks ("moved too quickly", "moved wrongly", flying);
-//   * most of the server's own simulation of the player. In 26.x a player's movement is simulated on both
-//     sides (Player.getMoveSimulationType() is AUTHORITATIVE_SIDE_AND_SERVER): vanilla knows a
-//     player is on the ground before the client says so, and infers jumps (Player.jumpFromGround
-//     gives a velocity that viewers get as set_entity_motion). Here that travel is made for what is heard of
-//     it and no more (phys::OwnWay): to the rest of the game "on the ground" is the flag of
-//     the client's last movement packet, and a player's velocity (the entity table's) stays zero.
+//   * of that travel, the ground: vanilla knows a player is on it before the client says so. Here it is so to its velocity
+//     and its steps (phys::OwnWay::on_ground); to the rest of the game, and to whoever sees it, "on the ground" is the flag of
+//     the client's last movement packet;
+//   * players that push each other (push_entities, server/entities/physics.cpp).
 // (Its attributes are server/entities/attributes.cpp's: who sprints has the modifier vanilla gives it.)
 #include <algorithm>
 #include <cmath>
@@ -107,8 +110,8 @@ void Game::on_accept_teleport(u32 pi, const sb::AcceptTeleportation& a) {
     p.awaiting_teleport = false;
     p.changing_dimension = false;  // "if (player.isChangingDimension()) player.hasChangedDimension()"
     // Vanilla takes the player off the ground here (isOnGround is false) and its own simulation
-    // of the player has it land again in the tick; this server moves no player, so the ground a
-    // teleport put it on stays under it - but for the travel that is its body's own.
+    // of the player has it land again in the tick. So does its body's own travel here; to the rest of
+    // the game the ground a teleport put it on stays under it.
     p.own.on_ground = false;
     const u16 on_ground = ents_.flags[pi] & flag::kOnGround;
     on_move(pi, sb::MovePlayer{a.x, a.y, a.z, a.yaw, a.pitch, 0}, true, true, false);
@@ -158,7 +161,6 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         return;
     }
 
-    const bool was_on_ground = (ents_.flags[pi] & flag::kOnGround) != 0;
     u16 f = static_cast<u16>(ents_.flags[pi] & ~flag::kOnGround);
     if (m.flags & sb::MovePlayer::kOnGround) f |= flag::kOnGround;  // Entity.setOnGroundWithMovement
     // ChunkMap.move runs for every movement packet, moved or not: who sees whom is re-evaluated.
@@ -182,18 +184,19 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     const bool on_ground = (m.flags & sb::MovePlayer::kOnGround) != 0;
     const u32 slot = ents_.slot[pi];
     const bool sprinting = (ents_.shared_flags[pi] >> shared_flag::kSprinting) & 1;
-    // "if (player.onGround() && !isOnGround && movedUpwards) player.jumpFromGround()", of which
-    // there is what a jump costs (ServerPlayer.jumpFromGround).
-    if (was_on_ground && !on_ground && ents_.y[pi] - from[1] > 0)
-        cause_exhaustion(pi, sprinting ? food::kExhaustionSprintJump : food::kExhaustionJump);
     phys::Body& b = movers_[slot].body;
     b.no_physics = p.spectator();
     phys::Movement leg;
     {
         phys::World w = phys_world();
-        phys::Motion goes = player_motion(pi);
-        phys::player_moved(w, player_kind(pi), goes, b, p.own, from, on_ground, yaw_before, leg);
+        phys::Motion goes = motion_of(pi);
+        const bool jumped = phys::player_moved(w, player_kind(pi), goes, b, p.own, from, on_ground, yaw_before, leg);
         keep_velocity(pi, goes);
+        // ServerPlayer.jumpFromGround: what a jump costs. Whom a hit took off the ground has not jumped, though its client goes
+        // up from it: the server's own body was off it before (Entity.onGround). And whoever sees it is told how it goes.
+        if (UNLIKELY(jumped)) cause_exhaustion(pi, sprinting ? food::kExhaustionSprintJump : food::kExhaustionJump);
+        if (UNLIKELY(b.needs_sync)) ents_.flags[pi] |= flag::kNeedsSync;
+        b.needs_sync = false;
     }
     // What the others hear of it, in the order of handlePlayerPositionChange: the step that Entity.move ended with, the
     // splash of a player that is in water now (doCheckFallDamage) - and then what its fall did, below.
@@ -316,30 +319,21 @@ phys::Kind Game::player_kind(u32 pi) const {
     return k;
 }
 
-phys::Motion Game::player_motion(u32 pi) const {
-    const Player& p = players_[pi];
-    return {{ents_.x[pi], ents_.y[pi], ents_.z[pi]}, {p.vel[0], p.vel[1], p.vel[2]}};
-}
-
 void Game::keep_velocity(u32 pi, const phys::Motion& m) {
-    for (u32 a = 0; a < 3; ++a) players_[pi].vel[a] = m.vel[a];
-}
-
-void Game::throw_player(u32 pi, double x, double y, double z) {
-    double (&v)[3] = players_[pi].vel;
-    v[0] += x, v[1] += y, v[2] += z;
+    ents_.vx[pi] = m.vel[0], ents_.vy[pi] = m.vel[1], ents_.vz[pi] = m.vel[2];
 }
 
 // Entity.teleportSetPosition, what of it is its velocity: what the teleport gives it - nothing, but along what it is relative
 // in: there it goes on as its client last went (PositionMoveRotation.of asks getKnownMovement) - and no more than a
-// packet may (phys::kFarthestSquared). The ground is for its next travel to find; what a hit made of the entity
-// table's velocity before this is over.
+// packet may (phys::kFarthestSquared). The ground is for its next travel to find; what a hit made of its velocity
+// before this is over. (Called where the player already is at its new place.)
 void Game::put_down(u32 pi, double vx, double vy, double vz) {
-    Player& p = players_[pi];
     const bool goes = vx * vx + vy * vy + vz * vz <= phys::kFarthestSquared;
-    p.vel[0] = goes ? vx : 0.0, p.vel[1] = goes ? vy : 0.0, p.vel[2] = goes ? vz : 0.0;
-    p.thrown[0] = ents_.vx[pi], p.thrown[1] = ents_.vy[pi], p.thrown[2] = ents_.vz[pi];
-    p.own.stands = false;
+    ents_.vx[pi] = goes ? vx : 0.0, ents_.vy[pi] = goes ? vy : 0.0, ents_.vz[pi] = goes ? vz : 0.0;
+    phys::OwnWay& own = players_[pi].own;
+    own.stands = own.said = own.held = false;
+    players_[pi].leg_count = 0;  // Entity.teleportSetPosition: clearMovementThisTick() - it touches nothing on the way there
+    own.at[0] = ents_.x[pi], own.at[1] = ents_.y[pi], own.at[2] = ents_.z[pi];
     movers_[ents_.slot[pi]].body.has_support = false;
 }
 
@@ -400,9 +394,9 @@ void Game::tick_players() {
             if (UNLIKELY(players_[pi].xp.total != players_[pi].sent_xp)) send_experience(pi);
         }
     }
-    // LivingEntity.aiStep ends with pushEntities: what a player stands in is pushed away from
-    // it. (Only asked while there is anything but players to push.)
-    if (UNLIKELY(push_grid_.size() > n)) {
+    // LivingEntity.aiStep ends with pushEntities: what a player stands in is pushed away from it, and it from that. (Only
+    // asked while there is anything but players to push - and not while the game stands: ServerPlayer.pushEntities.)
+    if (UNLIKELY(push_grid_.size() > n) && rate_.runs_normally()) {
         for (u32 pi = 0; pi < n; ++pi) {
             if (players_[pi].spectator() || !touches(pi)) continue;  // Player.aiStep: a spectator touches nothing
             const PoseSize size = pose_size(ents_.pose[pi]);

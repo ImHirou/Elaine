@@ -84,8 +84,9 @@ inline constexpr u64 kMovingEffects = (1ull << fx::kLevitation) | (1ull << fx::k
 // ...as they will be when this tick's tickEffects has run. An entity's effects are ticked before
 // it moves (LivingEntity.baseTick, then aiStep): one in its last tick moves nothing any more, and
 // what comes up from under it moves by its own strength. The game ticks the effects after the
-// move (with the tick's other hurts, in their order: Game::tick_health), so the move asks ahead.
-Moving moving_after_tick(std::span<const Active> effects);
+// move (with the tick's other hurts, in their order: Game::tick_health), so the move asks ahead -
+// but where they have had their turn already (`ticked`: a player that uses something).
+Moving moving_after_tick(std::span<const Active> effects, bool ticked = false);
 
 // DATA_EFFECT_PARTICLES, an element: the particle type, and the colour of the one that has one (ARGB).
 struct EffectParticle {

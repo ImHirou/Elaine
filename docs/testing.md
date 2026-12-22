@@ -62,7 +62,12 @@ The whole of them; AGENTS.md has the gate.
 - Scenarios run side by side (`run.py -j`, which ctest and `tools/check.py` use), each in a process of its own:
   a scenario shares nothing with another - no fixed port, no file outside its own world - and waits for events
   (`settle()`, `wait_log()`), not for an amount of time - and what one dimension's game says to the players of
-  another is an event too (`pass_ticks`: it is there a loop or two later, through the hub, never in a counted tick). A player
+  another is an event too (`pass_ticks`: it is there a loop or two later, through the hub, never in a counted tick). So is what
+  a line of the console does (`srv.console` goes through the hub: what follows waits for its answer in the log, or for what it
+  changes), and one round of `settle(a, b)` is answered in two ticks as often as in one: what `b` was told `a` may not have
+  read yet. How long something took is counted in round trips from above alone - none is less than a tick, and one may be ten
+  where the cores are busy -, and what is asked while something lasts is asked in a game that stands still, or, of a player
+  (whose ticks go on in it), at twenty ticks a second (`a_player_eats`). A player
   that goes to another dimension is waited for the same way (`cross_over()` sends the line, `crossed()` reads up to the `respawn`
   and the answer behind it; `Client.order`, set to a list, keeps the names of the play packets in the order they came, which is
   how a scenario holds a burst to the order of the vanilla method it was read from). One that measures the server's ticks with every core

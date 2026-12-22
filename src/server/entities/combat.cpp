@@ -22,10 +22,6 @@
 // hand - kept as the tick it was last nought in (Player::attack_reset).
 //
 // What is NOT here, each left out where vanilla has it:
-//   * a player's own velocity: this server moves no player, so one that is thrown back is thrown
-//     from rest (Game::rest_velocity), and an attacker has nothing to lose "0.6 of" (see
-//     docs/architecture.md, "Combat"). The velocity its body travels by on the server (Game::player_motion) is
-//     told of the hit, and not asked;
 //   * Player.deflectProjectile (a fireball or a wind charge that is hit back): neither flies here;
 //   * teams (isAlliedTo), statistics, advancements, and a mob that minds who hit it.
 #include <algorithm>
@@ -212,10 +208,7 @@ void Game::mace_hurt_enemy(u32 pi, entity::Handle target) {
     Player& p = players_[pi];
     const double fall = movers_[ents_.slot[pi]].body.fall_distance;
     const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
-    // "getDeltaMovement().with(Direction.Axis.Y, 0.01f)": in what its client is told, and in what its body falls by here.
-    phys::Motion falls = player_motion(pi);
-    falls.vel[1] = ents_.vy[pi] = p.thrown[1] = 0.009999999776482582;
-    keep_velocity(pi, falls);
+    ents_.vy[pi] = 0.009999999776482582;  // "getDeltaMovement().with(Direction.Axis.Y, 0.01f)"
     // calculateImpactPosition: where an impulse it is still under began, if that is not above it.
     if (!(p.impulse && p.impulse_y <= y)) p.impulse_y = y;
     p.impulse = true;
@@ -345,8 +338,7 @@ void Game::attack(u32 pi, u32 row) {
 
 // Player.causeExtraKnockback: what is hit is thrown the way its attacker looks - what lives by
 // LivingEntity.knockback, anything else by a push - and the attacker stops sprinting. A player
-// that was hit is told its velocity at once, and has what it had before again (the server moves
-// no player by it; its client does).
+// that was hit is told its velocity at once, and has what it had before again: its client goes by it, its body here does not.
 void Game::extra_knockback(u32 pi, u32 row, float amount, const double old[3]) {
     if (amount > 0.0f) {
         const double yaw = radians(ents_.yaw[pi]);
@@ -358,21 +350,13 @@ void Game::extra_knockback(u32 pi, u32 row, float amount, const double old[3]) {
                 push(row, static_cast<double>(-phys::mth_sin(yaw) * amount), 0.1,
                      static_cast<double>(phys::mth_cos(yaw) * amount));
         }
-        // "getDeltaMovement().multiply(0.6, 1.0, 0.6)": of what its client is told, if it was hit itself, and of its body's here
-        ents_.vx[pi] = ents_.vx[pi] * 0.6, ents_.vz[pi] = ents_.vz[pi] * 0.6;
-        players_[pi].thrown[0] *= 0.6, players_[pi].thrown[2] *= 0.6;
-        phys::Motion goes = player_motion(pi);
-        goes.vel[0] = goes.vel[0] * 0.6, goes.vel[2] = goes.vel[2] * 0.6;
-        keep_velocity(pi, goes);
+        ents_.vx[pi] = ents_.vx[pi] * 0.6, ents_.vz[pi] = ents_.vz[pi] * 0.6;  // "getDeltaMovement().multiply(0.6, 1.0, 0.6)"
         set_sprinting(pi, false);
     }
     if (row != kNone && row < players_.size() && (ents_.flags[row] & flag::kSyncVelocity)) {
         send(row, cb::SetEntityMotion{ents_.net_id(row), ents_.vx[row], ents_.vy[row], ents_.vz[row]});
         ents_.flags[row] &= static_cast<u16>(~flag::kSyncVelocity);
         ents_.vx[row] = old[0], ents_.vy[row] = old[1], ents_.vz[row] = old[2];
-        // (So its body here is not thrown either: nothing is left over for its tick to add.)
-        if (old[0] == 0.0 && old[1] == 0.0 && old[2] == 0.0)
-            players_[row].thrown[0] = players_[row].thrown[1] = players_[row].thrown[2] = 0.0;
     }
 }
 
@@ -821,11 +805,11 @@ void Game::post_piercing_attack(u32 pi) {
         const double ry = e.direction[1] * cx - e.direction[2] * sx, rz = e.direction[1] * sx + e.direction[2] * cx;
         const double thrown[3] = {e.direction[0] * cy + rz * sy, ry, -e.direction[0] * sy + rz * cy};
         const double magnitude = static_cast<double>(item::level_value(e.magnitude, level));
-        rest_velocity(pi);
         ents_.vx[pi] += thrown[0] * e.scale[0] * magnitude;
         ents_.vy[pi] += thrown[1] * e.scale[1] * magnitude;
         ents_.vz[pi] += thrown[2] * e.scale[2] * magnitude;
         send(pi, cb::SetEntityMotion{ents_.net_id(pi), ents_.vx[pi], ents_.vy[pi], ents_.vz[pi]});
+        ents_.flags[pi] &= static_cast<u16>(~flag::kSyncVelocity);  // "entity.syncVelocity = false": it has been told
         players_[pi].impulse_grace = std::max<u8>(players_[pi].impulse_grace, 10);
         // PlaySoundEffect: the sound of its level, where it stands, to everyone.
         play_sound(e.sounds[std::clamp(level - 1, 0, 2)], cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi],

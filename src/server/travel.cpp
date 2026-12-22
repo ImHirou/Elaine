@@ -515,7 +515,6 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.chat_spam_tick);
     move(p.take_sound_tick);
     move(p.saved_tick);
-    move(p.woke_tick);
     move(p.last_damage_tick);
     move(p.combat_start_tick);
     move(p.combat_end_tick);
@@ -590,13 +589,13 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     // the one that is there is the very one it would put, and puts it anew, and tells of it, where it is not.
     update_player_attributes(pi);
     if (exact) {
-        ents_.vx[pi] = a.vx, ents_.vy[pi] = a.vy, ents_.vz[pi] = a.vz;
         put_down(pi, a.vx, a.vy, a.vz);
         p.own.on_ground = on_ground;
         ents_.head_yaw[pi] = a.yaw;
         ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kOnGround) |
                                            (on_ground ? entity::flag::kOnGround : 0) | entity::flag::kMoved);
         tracker_.created_on_ground(pi);
+        tracker_.created_with_velocity(pi);  // (a new ServerEntity: whoever sees it come is told how it moves)
     }
     // What its client knows of it, it knows: the same entity as a loop ago, to its client (`respawn` keeps
     // its data and its attributes: dataToKeep 3) and to vanilla, where no data is dirty because a level

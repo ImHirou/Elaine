@@ -26,7 +26,7 @@ struct Self {
     double movement_speed;       // getAttributeValue(MOVEMENT_SPEED)
     bool on_ground;              // onGround()
     bool in_water, in_lava;      // isInWater() - which is isInFloatableFluid(): the tag is #water - and isInLava()
-    i32 max_fall;                // Mob.getMaxFallDistance()
+    i32 max_fall;                // Mob.getMaxFallDistance(), of one nobody answers for (NavEnv::max_fall: the game does)
     const float* malus;          // getPathfindingMalus by PathType
     // ...and those a search goes by, where they are others: what the mob makes of its own as NodeEvaluator.prepare begins
     // one (Mob.onPathfindingStart) and takes back as it is done (onPathfindingDone). Null: `malus`.
