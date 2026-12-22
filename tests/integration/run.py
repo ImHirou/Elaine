@@ -1295,12 +1295,9 @@ def who_takes_nothing_is_sent_no_more_chunks(srv: Server):
         cl.send("player_loaded")
     settle(a, b)
     make_op(srv, a, "Alice")
-    for _ in range(20):
-        a.send("chat_command", mc.mc_str("summon minecraft:armor_stand ~ ~ ~"))
-    settle(a, b)
     # Twelve megabytes that are said to Bob, who does not read them: more than the two systems keep between them.
-    line = 'execute as @e[type=minecraft:armor_stand] run tellraw Bob "' + "x" * 30000 + '"'
-    for _ in range(20):
+    line = 'tellraw Bob "' + "x" * 30000 + '"'
+    for _ in range(400):
         a.send("chat_command", mc.mc_str(line))
     settle(a)
     # He takes a step into the next chunk. What comes into his view is there - Alice has it -, and has time to go.
@@ -21784,7 +21781,8 @@ def what_is_thrown_across_the_world_is_no_search(srv: Server):
     hold(a, 1)
     collect(a, ticks=30)     # (an arm that has rested all a spear asks)
     a.send_together(*step, ("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)))   # STAB
-    until(a, lambda _: golem in a.entities and a.entities[golem].data[D_HEALTH][1] < 100.0)
+    until(a, lambda _: golem in a.entities and D_HEALTH in a.entities[golem].data)     # (told of one that is not whole)
+    assert 0 < a.entities[golem].data[D_HEALTH][1] < 100.0, a.entities[golem].data
 
 
 @test()
