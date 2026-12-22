@@ -32392,7 +32392,9 @@ def what_lies_on_a_plate_holds_it_down(srv: Server):
 @test()
 def a_comparator_reads_the_frame_on_the_block_behind_it(srv: Server):
     """ComparatorBlock.getInputSignal: behind a block that conducts it reads the item frame that hangs there and faces as it
-    does: nothing when it is empty, else one more than its thing is turned - and of two of them nothing."""
+    does: nothing when it is empty, else one more than its thing is turned. On every side of a block; of a frame that glows,
+    too; and of one that was full before the comparator was put down by hand (DiodeBlock.setPlacedBy) - by who looks away from
+    the block: a comparator is read from the side it was put down from."""
     a = wet_start(srv)
     y = -60
     setblock(a, (8, y, 12), "stone")
@@ -32414,6 +32416,36 @@ def a_comparator_reads_the_frame_on_the_block_behind_it(srv: Server):
     a.send("attack", varint(hung(a).id))
     beat(a)
     assert step_game(a, 4)[(10, y, 12)] == line(0)
+    a.send("attack", varint(hung(a).id))
+    beat(a)
+    # The other sides, the frame first and the comparator behind it later.
+    give(a, 38, I["kComparator"], 4)
+    give(a, 36, I["kGlowItemFrame"], 4)
+    seq = 1
+    for face, dx, dz, yaw in ((5, 1, 0, 90.0), (2, 0, -1, 0.0), (3, 0, 1, 180.0)):
+        stone, behind, dust_at = ((9 - k * dx, y, 9 - k * dz) for k in range(3))
+        setblock(a, stone, "stone")
+        setblock(a, dust_at, "redstone_wire")
+        a.send("set_carried_item", struct.pack(">h", 0))
+        click(a, stone, face, seq=seq + 1)
+        beat(a)
+        a.send("set_carried_item", struct.pack(">h", 1))
+        for _ in range(3):
+            a.send("interact", mc.interact(hung(a, "kGlowItemFrame").id))
+        a.send("set_carried_item", struct.pack(">h", 2))
+        look(a, yaw, 60.0)
+        click(a, (behind[0], y - 1, behind[2]), 1, seq=seq + 2)
+        beat(a)
+        got = step_game(a, 4)
+        assert got[dust_at] == line(3, "x" if dx else "z"), (face, got)
+        a.send("attack", varint(hung(a, "kGlowItemFrame").id))
+        beat(a)
+        assert step_game(a, 4)[dust_at] == line(0, "x" if dx else "z"), face
+        a.send("attack", varint(hung(a, "kGlowItemFrame").id))
+        beat(a)
+        for at in (dust_at, behind, stone):
+            setblock(a, at, "air")
+        seq += 2
 
 
 def with_kept_entities(*tags: dict):
