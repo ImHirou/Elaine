@@ -28463,7 +28463,7 @@ def a_mineshaft_has_its_carts():
             made = {e.pos for e in of_type(a, "kChestMinecart").values()}
             assert set(carts) <= made and len(made) == len(of_type(a, "kChestMinecart")), (new, made)
             for (x, y, z), seed in carts.items():
-                at = f"@e[type=chest_minecart,x={x},y={y},z={z},distance=..0.5]"
+                at = f"@e[type=chest_minecart,x={x},y={y},z={z},distance=..0.5,limit=1]"
                 assert _entity_tag(a, at, "LootTableSeed") == seed
                 assert "minecraft:chests/abandoned_mineshaft" in _entity_tag(a, at, "LootTable")
             assert srv.stop() == 0, srv.read_log()
