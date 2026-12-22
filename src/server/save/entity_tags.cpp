@@ -2,16 +2,17 @@
 // An entity out of a tag: `/summon pig ~ ~ ~ {CustomName:"Bob",NoAI:1b}`, what a chunk kept
 // of an entity, and a spawn egg's tag over the mob it has made. The keys are those of Entity.load and of
 // readAdditionalSaveData of LivingEntity, Mob, AgeableMob, ItemEntity, PrimedTnt,
-// FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3); what a
-// class below those saves (a pig's variant, a villager's trades) is not read, and is nobody's here.
+// FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3), and of the classes below
+// them of what thinks here (a pig's variant) and of a camel husk; what the others save (a villager's trades) is not read,
+// and is nobody's here.
 //
 // What a tag says that every entity has a place for goes there - its motion into the table,
 // its fuse into the fuse. The rest - a name, tags, whether it is heard, an armor stand's pose -
 // is cold (entity::Cold): few entities have any, and it is read when one is shown or saved.
 //
-// A tag is read whole before anything is made of it: what this server cannot do - a baby, whose
-// size the physics does not know; a small armor stand or a marker; a text it does not read - is
-// refused in words of our own, and no entity appears.
+// A tag is read whole before anything is made of it: what this server cannot do - a young one of a type whose young have
+// no size here (can_be_baby); a small armor stand or a marker; a text it does not read - is refused in words of our own,
+// and no entity appears.
 #include <algorithm>
 #include <cmath>
 
