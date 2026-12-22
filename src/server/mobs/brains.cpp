@@ -613,7 +613,8 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
             }
             if (m->ttl != ai::kNeverExpires) line += " (ttl: " + std::to_string(time_) + ")";
         }
-        if (line.size() > 255) line.resize(255), line += "...";  // StringUtil.truncateStringIfNecessary(.., 255, true)
+        // StringUtil.truncateStringIfNecessary(description, 255, true): the dots are of the 255
+        if (line.size() > 255) line.resize(252), line += "...";
         lines.push_back(std::move(line));
     }
     std::sort(lines.begin(), lines.end());

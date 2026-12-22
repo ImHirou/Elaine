@@ -6,20 +6,24 @@
 // follows:
 //   Sniffer.transitionTo, onScentingStart, onDiggingStart    its seven states, with their sounds and its two sizes
 //   Sniffer.canSniff, canDig, calculateDigPosition           what it asks before it does any of it
-//   Sniffer.storeExploredPosition                            the last places it dug at, at none of which it digs again
+//   Sniffer.storeExploredPosition                            the last twenty-one blocks it stood on as it got up: in none of
+//                                                            them does it dig
 //   SnifferAi.Digging ... Sniffing, resetSniffing, SnifferAi$1..$3   the inner classes, and the one-liners among them
 //   Sniffer.dropSeed                                         the hundred and twentieth tick of its digging
 //   Sniffer.spawnChildFromBreeding, playEatingSound          an egg to carry off, and its meals
 // (its jump: phys::Steer::pushes_off; water, while it searches for a path: Game::self_of)
 //
-// A state is not kept in its tag, as in vanilla: what is, is what its Brain remembers - that it digs, what it has
-// dug at, and how long it does not sniff again.
+// Its tag says nothing of what it is doing, as in vanilla: not its state, and not that it digs (SNIFFER_DIGGING has no
+// codec). What is kept is what its Brain keeps - that it panics, how long it is not tempted again, those blocks, and how
+// long it does not sniff.
 //
 // What is NOT here:
 //   * the particles and the sound of digging, and the sound of searching: a client's own, off the state it is shown
 //     (emitDiggingParticles, playSearchingSound) - as is what event 63 starts;
 //   * the game event of its digging (ENTITY_ACTION: nothing listens);
-//   * its footsteps, its four leashes, and anything that rides: canSniff and canDig ask of the last two.
+//   * its footsteps;
+//   * leashes, of which it takes four, and what it could sit in: canSniff asks isLeashed() and isPassenger(), canDig
+//     isPassenger() alone - nothing is led here, and nothing rides.
 #include <algorithm>
 #include <cmath>
 
@@ -139,7 +143,7 @@ bool Behaviors::sniffer_can_dig(T& t) {
     return sniffer_can_dig(t, at);
 }
 
-// Sniffer.canDig(position): a block of #sniffer_diggable_block, none of those it dug at last, and a path leads to
+// Sniffer.canDig(position): a block of #sniffer_diggable_block, none of those it remembers, and a path leads to
 // within a block of it. (The path is asked for as vanilla asks: the navigation goes on from it - ai::nav_create_path.)
 bool Behaviors::sniffer_can_dig(T& t, BlockPos pos) {
     const u32 block = world::block_of(t.env.blocks.block(pos.x, pos.y, pos.z));

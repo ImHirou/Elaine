@@ -949,7 +949,9 @@ class Game {
         // What a hit left behind (LivingEntity's cooldown, flinch and death counters): of what
         // lives, a player too. At rest for nearly all - and what is not, is not asleep.
         entity::Vitals vitals;
-        u64 born = 0;  // the (entity) tick it was made in: Entity.tickCount is tick - born + 1 as it ticks
+        // The (entity) tick it was made in, and as many later as went by where its chunk did not tick: Entity.tickCount
+        // is tick - born + 1 as it ticks.
+        u64 born = 0;
     };
     // What the tick of an item at rest reads, and all it reads: by entity slot like movers_, but
     // 32 bytes to the item where a Mover is over 200. With ten thousand items lying about the pass

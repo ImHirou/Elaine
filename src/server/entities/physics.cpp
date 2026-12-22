@@ -182,7 +182,14 @@ void Game::tick_entities() {
         const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
         const u8 kind = movers_[slot].kind;
         if (UNLIKELY(!chunk || !chunk->ticking)) {
-            if (kind == gp::kMoverItem) freeze_item(slot);
+            // ...and what is passed by is no older for it: Entity.tickCount goes up in commonTick, behind that question
+            // (ServerLevel.tickNonPassenger), and what counts by it waits - the seed a sniffer digs for, a bow that is
+            // drawn, an effect that lasts for ever. (What rests without a mind has gone by above, wherever it is: while
+            // it rests nothing counts by its age.)
+            if (kind == gp::kMoverItem)
+                freeze_item(slot);
+            else
+                ++movers_[slot].born;
             // Thrown past everything that is loaded: the chunk it is over is brought in, so that
             // there is a chunk to keep it - an entity is saved with the chunk it stands in.
             if (UNLIKELY(!chunk)) world_.request(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
