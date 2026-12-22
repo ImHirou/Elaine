@@ -32601,13 +32601,14 @@ def water_out_of_a_bottle_puts_out_fire_and_hurts_what_water_hurts(srv: Server):
     for tag, what in summon.items():
         run_command(a, f'summon {what} {{NoAI:1b,Tags:["{tag}"]{extra.get(tag, "")}}}')
     settle(a)
-    (enderman,) = of_type(a, "kEnderman").values()
-    stood = enderman.pos
+    # (Asked of the server: thirty blocks off is out of its client's sight, for whom it stands where it stood.)
+    stands = lambda: _entity_tag(a, "@e[tag=e,limit=1]", "Pos")
+    stood = stands()
     broken("water")
     settle(a)
     healths = {tag: _entity_tag(a, f"@e[tag={tag},limit=1]", "Health") for tag in "bep"}
     assert healths == {"b": "19.0f", "e": "39.0f", "p": "10.0f"}, healths
-    assert math.dist(enderman.pos, stood) > 0.5, (enderman.pos, stood)
+    assert stands() != stood, stood
     assert _entity_tag(a, "@e[tag=p,limit=1]", "Fire") in ("0s", "-1s")
     air = _entity_tag(a, "@e[tag=x,limit=1]", "Air")
     assert _about(air, 1880, 1930), air
