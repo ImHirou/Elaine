@@ -1299,7 +1299,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     section("glide")
 
     def b_asks(what: str, action: int) -> None:
-        step(what, lambda: b.c.send("player_command", mc.varint(b.c.entity_id) + mc.varint(action) + mc.varint(0)), ticks=0, loops=4)
+        step(what, lambda: b.c.send("player_command", mc.varint(b.entity_id) + mc.varint(action) + mc.varint(0)), ticks=0, loops=4)
 
     def b_is_up(what: str, high: float, ground: int) -> None:
         step(what, lambda: b.c.send_together(("move_player_pos", struct.pack(">dddB", ox + 2.5, oy + high, oz + 0.5, ground)),
