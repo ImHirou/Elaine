@@ -252,13 +252,18 @@ u32 Game::shulker_surface(u32 row, BlockPos target) const {
     return kNoFace;
 }
 
-// Shulker.setPos: the middle of the block's floor - "super.setPos(Mth.floor(x) + 0.5, Mth.floor(y + 0.5), Mth.floor(z)
-// + 0.5)" - and, of one that has had a tick and is in another block for it, shut as far as anybody sees ("entityData
-// .set(DATA_PEEK_ID, 0)": no sound, and its shell is as it was) and told anew.
-void Game::shulker_set_pos(u32 row, double x, double y, double z) {
-    const i32 ox = floor_int(ents_.x[row]), oy = floor_int(ents_.y[row]), oz = floor_int(ents_.z[row]);
+// Shulker.setPos: wherever one is put it is in the middle of a block's floor - "super.setPos(Mth.floor(x) + 0.5,
+// Mth.floor(y + 0.5), Mth.floor(z) + 0.5)".
+void Game::shulker_middle(double& x, double& y, double& z) {
     x = static_cast<double>(floor_int(x)) + 0.5, y = static_cast<double>(floor_int(y + 0.5)),
     z = static_cast<double>(floor_int(z)) + 0.5;
+}
+
+// ...and one that has had a tick and is in another block for it is shut, as far as anybody sees ("entityData
+// .set(DATA_PEEK_ID, 0)": no sound, and its shell is as it was), and told anew.
+void Game::shulker_set_pos(u32 row, double x, double y, double z) {
+    const i32 ox = floor_int(ents_.x[row]), oy = floor_int(ents_.y[row]), oz = floor_int(ents_.z[row]);
+    shulker_middle(x, y, z);
     if (x != ents_.x[row] || y != ents_.y[row] || z != ents_.z[row]) snap_mob(row, x, y, z);
     if (tick_count(row) == 0) return;
     if (floor_int(x) == ox && floor_int(y) == oy && floor_int(z) == oz) return;

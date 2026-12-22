@@ -12,9 +12,9 @@
 // spawning.md: the same draws, not the same numbers).
 //
 // Not here: what a spawned mob wears (SpawnData.equipment is kept and written, not put on: an EquipmentTable is a
-// loot table's); what rides it (loadEntityRecursive's Passengers); the game event ENTITY_PLACE (nothing listens);
-// the delay a client that comes later is
-// shown, which is the one of the spawner's last update (vanilla writes the chunk's packet as it is sent).
+// loot table's); what rides it (loadEntityRecursive's Passengers); the game event ENTITY_PLACE (nothing listens); the
+// delay a client that comes later is shown, which is the one of the spawner's last update (vanilla writes the chunk's
+// packet as it is sent).
 #include <algorithm>
 #include <cmath>
 
@@ -413,7 +413,7 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
             spawner_delay(s, pos);
             return;
         }
-        if (!spawn_box_free(type, x, y, z)) continue;  // "level.noCollision(entityType.getSpawnAABB(...))"
+        if (!spawn_box_free(type, SpawnReason::kSpawner, x, y, z)) continue;  // "level.noCollision(entityType.getSpawnAABB(...))"
         const BlockPos at{static_cast<i32>(std::floor(x)), static_cast<i32>(std::floor(y)), static_cast<i32>(std::floor(z))};
         if (next->custom) {
             // CustomSpawnRules.isValidPosition - and nothing unfriendly in peace
@@ -444,9 +444,12 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
         const float yaw = random_float() * 360.0f;
         const bool mob = sp::kTypes[type].flags & sp::kMob;
         // Mob.checkSpawnRules (not where the spawner has rules of its own) and Mob.checkSpawnObstruction - which asks
-        // getBoundingBox of the mob its tag has been read into.
+        // getBoundingBox of the mob its tag has been read into: as large as that says, and where it was put, which of a
+        // shulker is the middle of the block (loadEntityRecursive: "e.snapTo(spawnPos.x, spawnPos.y, spawnPos.z, ...)").
         const PoseSize size = size_to_be(type, read.cold);
-        if (mob && !mob_may_spawn(type, SpawnReason::kSpawner, x, y, z, !next->custom, &size)) continue;
+        double at_x = x, at_y = y, at_z = z;
+        if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(at_x, at_y, at_z);
+        if (mob && !mob_may_spawn(type, SpawnReason::kSpawner, at_x, at_y, at_z, !next->custom, &size)) continue;
         // "hasNoConfiguration": a tag that is its id and nothing more - such a mob is finished as a new one
         const bool bare = doc.root().size() == 1 && doc.root().get("id").type == nbt::kString;
         // "if (!level.tryAddFreshEntityWithPassengers(entity)) { delay(level, pos); return; }": what its tag gives a UUID it

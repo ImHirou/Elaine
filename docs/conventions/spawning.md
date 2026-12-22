@@ -89,7 +89,8 @@ every chunk of the area       that ticks, has a player within 128 blocks and tic
 - **A mob is made only where it stays**: vanilla creates it, asks it (`checkSpawnRules`, `checkSpawnObstruction`)
   and throws it away; here its type is asked (`mob_may_spawn`), with the draws in vanilla's order (the yaw before the
   question). Who stands in its way is asked of the world - and not at all where a chunk is generated: vanilla asks a
-  `WorldGenRegion` there, which has no entities, and a herd may stand in itself.
+  `WorldGenRegion` there, which has no entities, and a herd may stand in itself, or in a boat that lies over the chunk's
+  border (`spawn_no_collision`: of a new chunk the blocks alone, or its herd would not be the seed's).
 - **The draws are the level's random** (`Game::random`), which is not vanilla's generator: the same number of draws
   in the same order, and no more can be compared than how often and how many.
 - **Cost.** A world at its caps pays the pass over the entities and nothing else. Below a cap it is a few draws and
@@ -163,8 +164,9 @@ axis, and one more of its type at the first that passes. A place is asked, in th
   by a monster's light, a husk's by that and the open sky, a zombified piglin's by no light at all (a drowned's, once it has
   a mind, by that light and its water, and not by the draw and the depth a natural one is let by);
 - for a player who lives and is no spectator within seven blocks (`alive_player_within`): there is none;
-- for room: no block in the box it would have (`spawn_box_free`), nobody and no liquid (`mob_may_spawn(..., rules =
-  false)`). It is made at the block's corner, not in its middle: the box is in the three blocks west and north of it too.
+- for room: no block in the box it would have, no shulker and no boat (`spawn_box_free`), nobody and no liquid
+  (`mob_may_spawn(..., rules = false)`). It is made at the block's corner, not in its middle: the box is in the three
+  blocks west and north of it too.
 
 It is after whom the caller is after, or else after who hurt it. The rules `spawn_mobs` and `spawn_monsters` stop it as they
 stop a tick's. It is made **inside `Game::hurt`**: whoever hurts something holds no row, no record of a mover and no span

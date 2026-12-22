@@ -759,15 +759,15 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     // reapplyPosition): it stays as open as it was wherever it is sent, unless the floor it is nearest to is the next one up.
     if (UNLIKELY(row >= players_.size() && ents_.type[row] == entity_type::kShulker)) {
         const i32 sent_to = floor_int(ents_.y[row]);
-        ents_.x[row] = static_cast<double>(floor_int(ents_.x[row])) + 0.5;
-        ents_.y[row] = static_cast<double>(floor_int(ents_.y[row] + 0.5));
-        ents_.z[row] = static_cast<double>(floor_int(ents_.z[row])) + 0.5;
+        shulker_middle(ents_.x[row], ents_.y[row], ents_.z[row]);
         if (floor_int(ents_.y[row]) != sent_to && tick_count(row) != 0)
             ents_.set_state(row, 0, proto::gen::entity_data::shulker::kPeek);
     }
     ents_.yaw[row] = (relatives & kRelYRot ? ents_.yaw[row] : 0.0f) + ryaw;
     ents_.pitch[row] = std::clamp((relatives & kRelXRot ? ents_.pitch[row] : 0.0f) + rpitch, -90.0f, 90.0f);
-    set_head_yaw(row, ents_.yaw[row]);
+    // (teleportSetPosition: "setYHeadRot(absoluteDestination.yRot())". Whom a block pushes up is put there by snapTo, which
+    // leaves its head as it was - but for a player: ServerPlayer.teleportRelative goes through connection.teleport.)
+    if (LIKELY(row < players_.size() || lands || moves)) set_head_yaw(row, ents_.yaw[row]);
     // The velocity stays along the axes that moved relatively (calculateDelta: the transition's own is zero) - which of a
     // player is what its client's last move was (PositionMoveRotation.of: getKnownMovement).
     const bool player = row < players_.size();
@@ -887,10 +887,7 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         const double still[3] = {0, 0, 0};
         return add_shot(type, uuid, x, y, z, still, yaw, 0, default_shot_item(kind), kNone);
     }
-    // Shulker.setPos: it is made in the middle of a block's floor.
-    if (UNLIKELY(type == entity_type::kShulker))
-        x = static_cast<double>(floor_int(x)) + 0.5, y = static_cast<double>(floor_int(y + 0.5)),
-        z = static_cast<double>(floor_int(z)) + 0.5;
+    if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
     entity::Store::Moves moved;
     const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, 0, moved);
     const u32 slot = ents_.slot[row];

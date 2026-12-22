@@ -31,8 +31,12 @@ declares a fluid method it has no word for. A mob with a mind is moved by what t
 `living_tick` is the two with nothing wanted, and what the recordings above replay), and what a walk is - the input
 turned and scaled (`moveRelative`, `getFrictionInfluencedSpeed`), the jump and its ten ticks, a step - is held by
 the walks a vanilla server's cows took (`tests/unit/walk_test.cpp`, `docs/conventions/mob-ai.md`). A `Mob` whose tag
-says `NoAI` is not moved (`living_stay`): it neither falls nor is thrown. `phys` says what a tick did to an entity's fire and what lava and fire
-took of it (`Body::burned`, `lava_hurts`, `fire_hurts`: a block of fire it was in, `physics_probe.py`'s lot `block_fire_` and the `hurt_fire_block_` ones); whose health that is, is the game's business (`Game::took_fire`: an item's).
+says `NoAI` is not moved (`living_stay`): it neither falls nor is thrown. Neither is an armor stand whose tag says
+`NoGravity`, which has no physics at all (`Body::no_physics`, `Game::take_gravity`): a piston and a shulker box's lid push it
+through whatever is in its way, a shulker's lid passes it by, and no block does anything to it. `phys` says what a tick
+did to an entity's fire and what lava and fire took of it (`Body::burned`, `lava_hurts`, `fire_hurts`: a block of fire it
+was in, `physics_probe.py`'s lot `block_fire_` and the `hurt_fire_block_` ones); whose health that is, is the game's
+business (`Game::took_fire`: an item's).
 
 ## Who is a wall
 
@@ -44,13 +48,19 @@ declare the method). They are in a grid of their own beside the one they are in 
 a move pays a test. Rules that go with it:
 
 - **what `Level.noCollision` is asked for goes through `Game::no_collision`** (the blocks, and who is a wall; the slot of who
-  asks, so that it is not in its own way) - never `world::no_collision`, which is `noBlockCollision` and right only where vanilla
-  calls that (a camel's pose, a place to get out of bed). A path search asks the blocks alone, as vanilla's does.
+  asks, so that it is not in its own way): room for a mob that spawns, for a lid that opens, a jump, a teleport, a pose, and
+  for whoever appears at the world's spawn (`Game::room_to_appear`, to which a liquid is a block) - never
+  `world::no_collision`, which is `noBlockCollision` and right only where vanilla calls that (a camel's pose, a place to get
+  out of bed) or asks a world that has no entities (a new chunk's herd: `Game::spawn_no_collision`). A path search asks the
+  blocks alone, as vanilla's does.
 - **nothing is at rest that a wall has to do with** (`World::walled`: a query of this tick found one): it goes on being ticked, and
   so falls when the shulker shuts, teleports or dies, and nobody has to wake it. What *comes* wakes: whoever puts such an entity
   anywhere calls `Game::wake_at_wall` (what is made, `snap_mob` and `teleport` do), for an item it now stands in.
 - the block under who stands on one is the air that the shulker sits in: the friction of a plain block, a fall that hurts as on
   one and thuds on none, no step to be heard, and no supporting block (`Body::on_ground_no_blocks`).
+- one that hangs from a ceiling opens down out of the section of the chunk it is in, and whoever is wholly in the section below
+  does not find it (`EntitySectionStorage` looks up to the section the asking box ends in). Whatever asks who is in a box asks
+  `out_of_search` of each: `walls_in`, `entities_in`, `anybody_in`, `collect_entities`.
 
 What it does is compared by `mob_probe.py -k placing`.
 

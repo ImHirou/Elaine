@@ -81,7 +81,9 @@ void Game::call_reinforcement(entity::Handle self, const DamageSource& source) {
         // "level.isUnobstructed(reinforcement) && level.noCollision(reinforcement) && (reinforcement.canSpawnInLiquids()
         // || !level.containsAnyLiquid(reinforcement.getBoundingBox()))": the first and the last are what the
         // checkSpawnObstruction of these classes asks - a drowned's, which may spawn in liquids, the first alone.
-        if (!spawn_box_free(type, px, py, pz) || !mob_may_spawn(type, SpawnReason::kReinforcement, px, py, pz, false)) continue;
+        if (!spawn_box_free(type, SpawnReason::kReinforcement, px, py, pz) ||
+            !mob_may_spawn(type, SpawnReason::kReinforcement, px, py, pz, false))
+            continue;
 
         // (LivingEntity's constructor: "setYRot(random.nextFloat() * 6.2831855f)" - degrees, and so hardly a turn.)
         const u32 slot = summon(type, px, py, pz, random_float() * 6.2831855f);

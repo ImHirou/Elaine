@@ -402,7 +402,7 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
             c.bits =
                 static_cast<u16>(random_float() < 0.55f * special ? c.bits | cold::kPickUpLoot : c.bits & ~cold::kPickUpLoot);
             if (reason == SpawnReason::kNatural &&
-                spawn_box_free(entity_type::kCamelHusk, at.x + 0.5, static_cast<double>(at.y), at.z + 0.5))
+                spawn_box_free(entity_type::kCamelHusk, reason, at.x + 0.5, static_cast<double>(at.y), at.z + 0.5))
                 (void)random_float();
         }
     } else if (is_a(*m, mobs::kClassAbstractSkeleton)) {

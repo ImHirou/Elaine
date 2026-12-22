@@ -90,7 +90,8 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
     const u32 np = static_cast<u32>(players_.size());
     const auto add = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
-        if ((row >= np || !players_[row].spectator()) && world::intersects(box_of(row), box)) rows.push_back(row);
+        if (row < np && players_[row].spectator()) return;
+        if (!out_of_search(ents_.y[row], box.max[1]) && world::intersects(box_of(row), box)) rows.push_back(row);
     };
     const auto of_pushed = [&](const PushGrid& grid, float half_width) {
         const double reach = static_cast<double>(half_width);
@@ -117,15 +118,18 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
 bool Game::anybody_in(std::span<const world::Box> boxes, const double origin[3]) const {
     if (boxes.empty()) return false;
     // "getEntities(source, shape.bounds())": the cells to look in.
-    double lo[2], hi[2];
+    double lo[2], hi[2], top = boxes[0].max[1];
     for (u32 i = 0; i < 2; ++i) {
         const u32 a = i * 2;  // x, z
         lo[i] = boxes[0].min[a], hi[i] = boxes[0].max[a];
         for (const world::Box& b : boxes) lo[i] = std::min(lo[i], b.min[a]), hi[i] = std::max(hi[i], b.max[a]);
         lo[i] += origin[a], hi[i] += origin[a];
     }
+    for (const world::Box& b : boxes) top = std::max(top, b.max[1]);
+    top += origin[1];
     // "Shapes.joinIsNotEmpty(shape, Shapes.create(entity.getBoundingBox()), BooleanOp.AND)"
     const auto in_the_way = [&](u32 row) {
+        if (out_of_search(ents_.y[row], top)) return false;
         const world::Aabb box = box_of(row);
         for (const world::Box& b : boxes) {
             bool overlap = true;
@@ -224,6 +228,13 @@ void Game::on_player_action(u32 pi, const sb::PlayerAction& a) {
 
 // ---------------------------------------------------------------------------- placing
 
+// ServerPlayer.sendBuildLimitMessage: over the hotbar, in red, how high one may build, or how low.
+void Game::build_limit_message(u32 pi, bool too_high) {
+    text::Text said = text::Text::translatable(too_high ? "build.tooHigh" : "build.tooLow");
+    said.arg(too_high ? world_.max_y() : world_.min_y()).color(text::Color::kRed);
+    system_message(pi, said, true);
+}
+
 // handleUseItemOn + ServerPlayerGameMode.useItemOn
 void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
     Player& p = players_[pi];
@@ -238,9 +249,12 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
     const double hz = (static_cast<double>(pos.z) + static_cast<double>(u.cursor_z)) - (static_cast<double>(pos.z) + 0.5);
     if (std::fabs(hx) >= kHitLimit || std::fabs(hy) >= kHitLimit || std::fabs(hz) >= kHitLimit) return;
     acted(pi);
-    if (pos.y > world_.max_y() || pos.y < world_.min_y()) return;  // vanilla also shows "height limit" on the action bar
+    if (pos.y > world_.max_y() || pos.y < world_.min_y()) return build_limit_message(pi, pos.y > world_.max_y());
 
-    if (!p.awaiting_teleport) {
+    if (UNLIKELY(p.awaiting_teleport)) {
+        // (The one thing handleUseItemOn has to say of any click it passes over, wherever that was.)
+        build_limit_message(pi, true);
+    } else {
         const Inventory& inv = p.menu.inv;
         // A copy: a block that opens a menu puts what the old menu held back into the inventory.
         const ItemStack held = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
@@ -270,7 +284,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         using_ = nullptr;
         // A spectator: the menu of a block that has one opens (CONSUME), and nothing else comes
         // of the click - no arm swings (ServerPlayerGameMode.useItemOn).
-        if (p.spectator()) used = Used::kPass;
+        if (p.spectator() && used != Used::kPass) used = Used::kConsume;
         // ...then the item's useOn: of a block item BlockItem.place, of an egg SpawnEggItem.useOn,
         // of a honeycomb its own - and of any other Item.useOn, which asks the stack's transformer.
         // ItemStack.useOn: not of who may not build - an adventurer, a spectator (no stack has a
@@ -325,6 +339,17 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         // Only a Success swings - SUCCESS, or SUCCESS_SERVER: the client did not know it would (a sign
         // whose editor opens) and is shown its own arm with everybody else. CONSUME does not.
         if (used == Used::kSuccess || used == Used::kSuccessServer) swing(pi, u.hand, {}, used == Used::kSuccessServer);
+        // ...and who would have put something over the top of the world or under its bottom, and nothing came of the click, is
+        // told how far one may build - of the top twice over: that is asked in both of the branches that stand twice.
+        const bool over = u.direction == world::kUp && pos.y >= world_.max_y();
+        const bool under = u.direction == world::kDown && pos.y <= world_.min_y();
+        if (UNLIKELY(over || under) && (used == Used::kPass || used == Used::kFail)) {
+            // wasBlockPlacementAttempt: a BlockItem, or a BucketItem that is not empty, and not on its cooldown. (One with a
+            // fish in it is such a bucket, too: MobBucketItem, of which no use is ported.)
+            const bool bucket = held.info().kind == gen::item_kind::kBucket && held.item() != gen::item::kBucket;
+            if (!held.empty() && (held.info().block != gen::kNoBlock || bucket) && !on_cooldown(p, held))
+                for (u32 i = 0; i < (over ? 2u : 1u); ++i) build_limit_message(pi, over);
+        }
     }
     // Whatever happened, the client predicted something: tell it what the two blocks it may have
     // touched really are.

@@ -126,6 +126,11 @@ constexpr PoseSize pose_size(u32 pose_now) {
 // The chunk a block coordinate is in (SectionPos.blockToSectionCoord).
 inline i32 chunk_of(double v) { return proto::floor_int(v) >> 4; }
 
+// EntitySectionStorage.forEachAccessibleNonEmptySection: who is asked for in a box is looked for in the sections up to the one
+// its top is in ("posToSectionCoord(bb.maxY + 0.0)"), and is kept in the one its feet are in. So who reaches down out of its
+// own section - a shulker alone, which opens downwards from a ceiling - is not there for whoever is wholly under the border.
+inline bool out_of_search(double feet, double top) { return chunk_of(feet) > chunk_of(top); }
+
 // What a feature of world generation is placed with in the live world (server/blocks/trees.cpp).
 struct LiveFeatures;
 struct LiveFeaturesFree {
@@ -1424,6 +1429,7 @@ class Game {
     void set_raw_peek(u32 row, i32 amount);
     bool shulker_can_stay(u32 row, proto::BlockPos target, u32 face) const;
     u32 shulker_surface(u32 row, proto::BlockPos target) const;
+    static void shulker_middle(double& x, double& y, double& z);
     void shulker_set_pos(u32 row, double x, double y, double z);
     bool shulker_teleport(u32 row);
     bool shulker_step(u32 slot, u32 row, ai::Mind& mind);
@@ -1551,7 +1557,8 @@ class Game {
     proto::BlockPos top_spawn_pos(u32 type, const world::Chunk& c, i32 x, i32 z) const;
     bool dark_enough_to_spawn(proto::BlockPos pos);
     bool check_spawn_rules(u32 type, SpawnReason why, proto::BlockPos pos);
-    bool spawn_box_free(u32 type, double x, double y, double z) const;
+    bool spawn_no_collision(SpawnReason why, const world::Aabb& box) const;
+    bool spawn_box_free(u32 type, SpawnReason why, double x, double y, double z) const;
     bool mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules = true,
                        const PoseSize* size = nullptr);
     float spawn_walk_value(u32 type, proto::BlockPos at) const;
@@ -1866,7 +1873,9 @@ class Game {
     bool thundering() const { return is_thundering(rain_level_, thunder_level_); }  // Level.isThundering
     bool raining_at(proto::BlockPos pos) const;                                     // Level.isRainingAt
     void find_spawn();
-    void place_spawn();
+    proto::BlockPos world_begins() const;
+    bool room_to_appear(proto::BlockPos at) const;
+    void place_spawn(bool read);
     void set_world_spawn(proto::BlockPos pos, float yaw, float pitch);
     proto::cb::SetDefaultSpawnPosition spawn_position() const;
     void on_command_suggestion(u32 pi, const proto::sb::CommandSuggestion& c);
@@ -2083,6 +2092,7 @@ class Game {
     static bool read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);
     static void rebase(EntityTag& tag, i64 ahead);  // (of a record another game wrote: server/portals.cpp)
     void apply_entity_tag(u32 slot, EntityTag&& tag);
+    void take_gravity(u32 slot);
     void apply_shot_tag(u32 slot, EntityTag& tag);
     // `named`: it has the UUID the tag gives it, and is refused, with no `why`, where somebody here has that already.
     u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f, bool named = false);
@@ -2749,7 +2759,7 @@ class Game {
     void mossy_placed(proto::BlockPos pos, world::BlockState state);
     u32 scaffolding_distance(proto::BlockPos pos) const;
     bool scaffolding_bottom(proto::BlockPos pos, u32 distance) const;
-    bool scaffolding_place_at(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held, proto::BlockPos& at) const;
+    bool scaffolding_place_at(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held, proto::BlockPos& at);
     bool meal_hanging_moss(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool meal_mossy_carpet(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool meal_lichen(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
@@ -3310,6 +3320,7 @@ class Game {
     // ---- blocks (server/blocks/block_actions.cpp)
     void on_player_action(u32 pi, const proto::sb::PlayerAction& a);
     void on_use_item_on(u32 pi, const proto::sb::UseItemOn& u);
+    void build_limit_message(u32 pi, bool too_high);
     void on_use_item(u32 pi, const proto::sb::UseItem& u);
     void on_pick_block(u32 pi, const proto::sb::PickItemFromBlock& pk);
     void on_pick_entity(u32 pi, const proto::sb::PickItemFromEntity& pk);
@@ -3497,7 +3508,7 @@ class Game {
     world::ChunkGenerator& generator_;
     i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
-    double spawn_[3] = {8.5, 0, 8.5};  // where a player joins (place_spawn), turned as world_spawn_ says
+    double spawn_[3] = {8.5, 0, 8.5};  // where a player appears, as place_spawn last found it; turned as world_spawn_ says
 
     // Every entity of the world; rows [0, players_.size()) are the players, in our order.
     entity::Store ents_;

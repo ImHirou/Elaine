@@ -411,6 +411,8 @@ void Game::tend_chunks() {
         c->unloading = false;
     }
     for (world::Chunk* c : leaving_) {
+        // (Who appears at the world's spawn while its chunk is away does so where there is room for one now.)
+        if (const BlockPos begin = world_begins(); UNLIKELY(c->x == begin.x >> 4 && c->z == begin.z >> 4)) place_spawn(false);
         save_chunk(*c, true);
         world_.unload(*c);
     }

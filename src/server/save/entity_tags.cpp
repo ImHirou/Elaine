@@ -537,6 +537,18 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     return true;
 }
 
+// Entity.setNoGravity(true), of whom a tag or a record says it: it falls no more (Entity.getGravity), if it moves here. An armor
+// stand is without physics for it (ArmorStand.readAdditionalSaveData: "noPhysics = !hasPhysics()", which is "!isMarker() &&
+// !isNoGravity()", and no marker is made here): what pushes it pushes it through everything, a shulker's lid leaves it where it
+// is, blocks do nothing to it, and it goes nowhere by itself (Game::tick_living).
+void Game::take_gravity(u32 slot) {
+    namespace gp = proto::gen::physics;
+    ents_.set_no_gravity(ents_.by_slot(slot), true);
+    if (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone) return;
+    movers_[slot].body.no_gravity = true;
+    if (movers_[slot].kind == gp::kMoverArmorStand) movers_[slot].body.no_physics = true;
+}
+
 // What a tag said, onto the entity that was made for it - or onto one that is more than made: a spawn egg's mob, which
 // finalizeSpawn has drawn over and dressed (load_over). What the tag's keys are the whole of is replaced: its Cold, its
 // effects, its own state behind its mind; and what is put over what is there, as vanilla puts it, stays under that: its
@@ -560,10 +572,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (t.has_yaw || t.has_pitch) tracker_.created_turned(row);
     if (t.on_ground) ents_.flags[row] |= entity::flag::kOnGround;
     tracker_.created_on_ground(row);
-    if (t.no_gravity) {  // ...and for what moves here, its body: Entity.getGravity is 0 for it
-        ents_.set_no_gravity(row, true);
-        if (slot < movers_.size() && movers_[slot].kind != proto::gen::physics::kMoverNone) movers_[slot].body.no_gravity = true;
-    }
+    if (t.no_gravity) take_gravity(slot);
     if (t.glowing) ents_.set_shared_flag(row, 6, true);    // Entity.FLAG_GLOWING
     if (t.invisible) ents_.set_shared_flag(row, 5, true);  // FLAG_INVISIBLE
     if (slot < movers_.size() && movers_[slot].kind != proto::gen::physics::kMoverNone) {

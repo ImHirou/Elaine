@@ -892,9 +892,11 @@ def potent_sulfur_of_a_spring_is_kept():
 def a_new_chunk_has_its_animals():
     """A chunk is generated with animals (NaturalSpawner.spawnMobsForChunkGeneration): which, how many and where
     is drawn from the seed and the chunk's place, so the herd is vanilla's - these seven cows were recorded on a
-    vanilla server in a world of this seed (tools/vanilla/structure_probe.py herds), each where it is here. They
-    are made when the chunk first ticks, in a game that stands still too, and once: the world comes back with
-    the same seven, and with none beside them."""
+    vanilla server in a world of this seed (tools/vanilla/structure_probe.py herds), each where it is here. Nobody is
+    in their way: what is generated asks a WorldGenRegion, which has no entities - not the boats that lie where each of
+    them comes to stand, though a boat is a wall to every other mob that spawns. They are made when the chunk first
+    ticks, in a game that stands still too, and once: the world comes back with the same seven, and with none beside
+    them."""
     world = tempfile.mkdtemp(prefix="world-herd-")
     at = (355, -1219)
     herd = [(346.0, 64.0, -1198.0), (347.0, 64.0, -1197.0), (347.0, 64.0, -1197.0), (350.0, 64.0, -1196.0),
@@ -916,6 +918,8 @@ def a_new_chunk_has_its_animals():
 
         args = {"level_type": "minecraft:normal", "level_seed": 20261123, "generate_structures": "false", "spawn_mobs": "true"}
         srv = Server(EXE, world=world, **args)
+        for x, y, z in sorted(set(herd)):      # (before there is a chunk; `look` waits for what is typed behind them)
+            srv.console(f"summon oak_boat {x} {y} {z}")
         assert look("Alice", True) == herd
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
@@ -8141,6 +8145,14 @@ def a_spawner_spawns(srv: Server):
         collect(a, ticks=5)
         (one,) = of_type(a, kind).values()
         assert tuple(one.spawned[0]) == (x, -60.0, z), one.spawned
+    # A shulker is asked about in the middle of the block it will sit in, wherever in that its tag puts it (Shulker.setPos): a hen
+    # in the next block is not in its way, though it would be where the tag says; one in its own block is, though it is not there.
+    for x, hen, beside, made in ((16.9, 17.25, 14, [(16.5, -60.0, 1.5)]), (20.9, 20.15, 18, [])):
+        run_command(a, f"summon chicken {hen} -60 1.5 {{NoAI:1b}}")
+        known = set(of_type(a, "kShulker"))
+        put((beside, -61, 1), tag(f'{{id:"minecraft:shulker",NoAI:1b,Pos:[{x}d,-60.0d,1.5d]}},custom_spawn_rules:{{}}'))
+        collect(a, ticks=5)
+        assert [tuple(e.spawned[0]) for eid, e in of_type(a, "kShulker").items() if eid not in known] == made, (x, of_type(a, "kShulker"))
     # An egg on a spawner: its mob is the egg's.
     put((9, -61, 12), "spawner{RequiredPlayerRange:1s}")
     run_command(a, "gamerule minecraft:spawner_blocks_work false")
@@ -9771,6 +9783,72 @@ def setworldspawn_command(srv: Server):
     for cl in (a, b, c):
         cl.expect("player_info_update")
     assert jd["teleport"]["pos"] == (2000.5, -60.0, -2999.5) and jd["teleport"]["rot"] == (0.0, 0.0), jd["teleport"]
+
+
+@test(chunk_unload_seconds=1)
+def a_newcomer_appears_where_there_is_room(srv: Server):
+    """Where somebody appears who has no place of their own (PlayerSpawnFinder.findSpawn): on the ground of the column the world
+    begins in, as that is when they come - and if there is no room for a player there, in a liquid or in a boat that lies on it
+    (noCollisionNoLiquid), on what is under the first place with room from the spawn up. Always there, under any roof, where
+    players are adventurers by default. The column is asked for the last time as its chunk leaves the world."""
+    a = srv.client()
+    ja = join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    came = []
+
+    def appears() -> tuple:
+        """Somebody comes for the first time, and goes: where they stood."""
+        name = f"Guest{len(came)}"
+        c = srv.client()
+        came.append(join(c, name)["teleport"]["pos"])
+        c.close()
+        srv.wait_log(f"{name} left the game")
+        run_command(a, "list")          # (she is told of both)
+        return came[-1]
+
+    where = "20 -60 4"
+    run_command(a, f"setworldspawn {where}")
+    assert appears() == (20.5, -60.0, 4.5)
+    # A boat, half a block high; half a block; water, which is as good as a block.
+    run_command(a, "summon oak_boat 20.5 -60 4.5")
+    assert appears() == (20.5, -59.0, 4.5)
+    run_command(a, "kill @e[type=oak_boat]")
+    assert appears() == (20.5, -60.0, 4.5)
+    for block in ("stone_slab", "water"):
+        run_command(a, f"setblock {where} {block}")
+        assert appears() == (20.5, -59.0, 4.5), block
+        if block == "water":        # (...and from however high up the world begins it is down to that)
+            run_command(a, "setworldspawn 20 19999999 4")
+            assert appears() == (20.5, -59.0, 4.5)
+            run_command(a, f"setworldspawn {where}")
+        run_command(a, "fill 10 -60 -6 30 -60 14 air")
+    # A house: on its roof - and under that who is an adventurer.
+    run_command(a, "fill 19 -56 3 21 -56 5 stone")
+    assert appears() == (20.5, -55.0, 4.5)
+    run_command(a, "defaultgamemode adventure")
+    assert appears() == (20.5, -60.0, 4.5)
+    run_command(a, "defaultgamemode creative")
+    # Who comes back from death stands there, too - on what was built since anybody last did.
+    run_command(a, "setblock 20 -55 4 stone")
+    a.send("chat_command", mc.mc_str("kill @s"))
+    pass_ticks((a,), lambda _: a.death_message is not None)
+    a.mark_chat_read()
+    assert come_back(a)["teleport"]["pos"] == (20.5, -54.0, 4.5)
+    a.send("player_loaded")
+    settle(a)
+    # One more, and away with everybody, until the chunk has left the world - the cow in it is not found any more.
+    run_command(a, "setblock 20 -54 4 stone")
+    run_command(a, "summon cow 24.5 -60 8.5 {NoAI:1b}")
+    ja["teleport"]["pos"] = (20.5, -54.0, 4.5)
+    walk_to_chunk(a, ja, 16 * 40 + 8.5, 4.5, 2)
+    for _ in range(1000):
+        if reaches(a, "data get entity @e[type=cow,limit=1] UUID") == [failure(tr("argument.entity.notfound.entity"))]:
+            break
+    else:
+        raise AssertionError("the chunk is there still")
+    assert appears() == (20.5, -53.0, 4.5)
 
 
 def command_told(c: Client, line: str, names: tuple = (), ticks: int = 3) -> tuple[list, list]:
@@ -19470,7 +19548,8 @@ def three_dimensions():
         c = srv.client()
         jc = join(c, "Carol")
         assert jc["login"]["dimension"] == "minecraft:the_nether" and jc["spawn"] == there, (jc["login"], jc["spawn"])
-        assert jc["teleport"]["pos"] == (5.5, 70.0, 5.5), jc["teleport"]      # (nothing stands there: where the spawn says)
+        # (Nothing stands there: from where the spawn says down to the bottom of the world - PlayerSpawnFinder.fixupSpawnHeight.)
+        assert jc["teleport"]["pos"] == (5.5, 1.0, 5.5), jc["teleport"]
         assert [t["name"] for t in jc["tab"]] == ["Bob", "Alice", "Carol"], jc["tab"]
         c.close()
         pass_ticks((a, b), lambda got: announced("left", "Carol") in a.chat and announced("left", "Carol") in b.chat)
@@ -19904,6 +19983,83 @@ def block_start(srv: Server) -> tuple:
             give(a, 36 + slot, I[item], count)
         a.send("set_carried_item", struct.pack(">h", slot))
     return a, put, hit, hold
+
+
+@test()
+def who_builds_past_the_world_is_told_how_far_one_may(srv: Server):
+    """Where a click would put a block over the top of the world or under its bottom none is put, and whoever clicked reads over
+    their hotbar, in red, how high one may build, or how low (ServerPlayer.sendBuildLimitMessage) - of the top twice, which
+    both of the two branches of handleUseItemOn that ask about the click say. Not whose click did something, nor who holds
+    nothing to build with. Of a click on a block that is past the world, or that comes before the answer to a teleport, it is
+    said once."""
+    a, put, hit, hold = block_start(srv)
+    B, high, low = mc.BLOCK, 319, -64
+    HIGH, LOW = {**tr("build.tooHigh", high), "color": "red"}, {**tr("build.tooLow", low), "color": "red"}
+
+    def click_on(pos: tuple, face: int = 1, cursor: tuple = (0.5, 1.0, 0.5)) -> tuple:
+        """What the click says over her hotbar, and the blocks it tells of."""
+        mark = len(a.chat)
+        got = hit(pos, face, cursor=cursor)
+        said = [component for kind, component, overlay in a.chat[mark:] if overlay]
+        a.mark_chat_read()
+        return said, got
+
+    top, table, stack = (10, high, 8), (8, high, 10), (6, high, 8)
+    run_command(a, f"tp @s 8.5 {high + 1} 8.5")
+    put(top, "stone")
+    put(table, "crafting_table")
+    put((stack[0], high - 1, stack[2]), "stone")
+    put(stack, "scaffolding")
+    for item, count, builds in (("kStick", 1, False), ("kBucket", 1, False), ("kWaterBucket", 1, True), ("kPowderSnowBucket", 1, True),
+                                ("kStone", 64, True)):
+        hold(0, item, count)
+        said, got = click_on(top)
+        assert said == ([HIGH, HIGH] if builds else []), (item, said)
+        assert got == {top: B["kStone"], (10, high + 1, 8): B["kVoidAir"]}, (item, got)
+    # On its side there is room; and a table takes the click for itself.
+    said, got = click_on(top, 5, (1.0, 0.5, 0.5))
+    assert (said, got.get((11, high, 8))) == ([], B["kStone"]), (said, got)
+    assert click_on(table)[0] == [] and a.window, a.window
+    close_window(a)
+    assert click_on((10, high + 1, 8)) == ([HIGH], {})
+    # Scaffolding goes to the end of its row: up from the piece that is clicked on its side, or on its top by one who sneaks.
+    hold(0, "kScaffolding")
+    assert click_on(stack, 5, (1.0, 0.5, 0.5))[0] == [HIGH]
+    a.send("player_input", bytes([0x20]))
+    settle(a)
+    assert click_on(stack)[0] == [HIGH] * 3
+    a.send("player_input", bytes([0]))
+    settle(a)
+    # A spectator places nothing anywhere; the table's menu is shown to one.
+    change_mode(a, "gamemode spectator")
+    assert click_on(top)[0] == [HIGH, HIGH]
+    assert click_on(table)[0] == [] and a.window, a.window
+    close_window(a)
+    change_mode(a, "gamemode creative")
+    # The bottom.
+    run_command(a, "tp @s 8.5 -60 8.5")
+    under = (9, low, 8)
+    said, got = click_on(under, 0, (0.5, 0.0, 0.5))
+    assert said == [LOW] and got == {under: B["kBedrock"], (9, low - 1, 8): B["kVoidAir"]}, (said, got)
+    assert click_on((9, low - 1, 8)) == ([LOW], {})
+    hold(0, "kStick", 1)
+    assert click_on(under, 0, (0.5, 0.0, 0.5))[0] == []
+    # A teleport that is not answered yet.
+    a.send("chat_command", mc.mc_str("tp @s 8.5 -60 8.5"))
+    while True:
+        name, r = a.recv()
+        if name == "player_position":
+            break
+    at = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()), "rot": (r.f32(), r.f32()),
+          "relative": r.i32()}
+    r.done()
+    hold(0, "kStone")
+    said, got = click_on((10, -61, 8))
+    assert said == [HIGH] and got[(10, -60, 8)] == AIR, (said, got)
+    accept_teleport(a, at)
+    settle(a)
+    said, got = click_on((10, -61, 8))
+    assert said == [] and got[(10, -60, 8)] == B["kStone"], (said, got)
 
 
 @test()
@@ -20451,6 +20607,24 @@ def twelve_eyes_make_an_end_portal(srv: Server):
     assert on_it() == [-59.0, -59.0], on_it()
     run_command(a, "kill @e[type=tnt]")
     run_command(a, "kill @e[type=minecart]")
+    # ...as it was turned: the head of a pig that looks at Alice for her carrot does so still, though the pig faces west
+    # (Entity.teleportRelative -> snapTo: its yaw and its pitch, and nothing of its head). She is a block to its east and two
+    # to its south: 26.6 degrees from south, nineteen of 256.
+    put((4, -60, 30), "end_portal_frame[facing=south]")
+    go_to(a, 5, 32)
+    give(a, 45, I["kCarrot"])
+    run_command(a, f"summon pig 4.5 -59.1875 30.5 {{{NO_SPEED},Rotation:[90f,0f]}}")
+    (pig,) = of_type(a, "kPig").values()
+    until(a, lambda _: pig.head == -19, ticks=80)
+    run_command(a, "tick freeze")
+    assert _entity_tag(a, "@e[type=pig,limit=1]", "Rotation[0]") == "90.0f"
+    mark = len(a.entity_log)
+    hit((4, -60, 30))
+    collect(a, ticks=6)
+    assert pig.pos == (4.5, -59.0, 30.5) and pig.head == -19, (pig.pos, pig.head)
+    assert "rotate_head" not in [name for name, eid, _ in a.entity_log[mark:] if eid == pig.id], a.entity_log[mark:]
+    run_command(a, "tick unfreeze")
+    run_command(a, "kill @e[type=pig]")
     # The twelve, each side's middle frame the last: the nine inside it are the end portal.
     for n, last in enumerate([(9, -60, 3), (9, -60, 7), (7, -60, 5), (11, -60, 5)]):
         x0, z0 = 8 + 12 * n, 4
@@ -26107,6 +26281,38 @@ def a_web_holds_up_a_lid_and_not_a_piston(srv: Server):
 
 
 @test()
+def a_stand_without_gravity_goes_through_everything(srv: Server):
+    """An armor stand whose tag says NoGravity has no physics (ArmorStand.readAdditionalSaveData: "noPhysics = !hasPhysics()"): a
+    velocity takes it nowhere, a shulker's lid opens through it, an arm pushes it into the wall behind it, and fire does not
+    light it. Any other falls, is lifted, is stopped by the wall, and burns."""
+    a = monster_start(srv)
+    y = -60
+    along = lambda tag, axis: float(_entity_tag(a, f"@e[tag={tag},limit=1]", f"Pos[{axis}]").rstrip("d"))     # noqa: E731
+    for tag, more, z in (("free", "NoGravity:1b,", 3), ("held", "", 12)):
+        # Before an arm that will end at 6, where a wall begins: half a block wide, its side goes a hundredth further than the arm.
+        setblock(a, (4, y, z), "piston[facing=east]")
+        setblock(a, (6, y, z), "stone")
+        setblock(a, (6, y + 1, z), "stone")
+        setblock(a, (15, y - 1, z), "netherrack")
+        setblock(a, (15, y, z), "fire")
+        for line in (f'shulker 11.5 {y} {z + 0.5} {{NoAI:1b,AttachFace:0b,Peek:100b}}',
+                     f'armor_stand 11.5 {y + 1} {z + 0.5} {{{more}Tags:["{tag}_lid"]}}',
+                     f'armor_stand 5.5 {y} {z + 0.5} {{{more}OnGround:1b,Tags:["{tag}_arm"]}}',
+                     f'armor_stand 15.5 {y} {z + 0.5} {{{more}OnGround:1b,Tags:["{tag}_fire"]}}',
+                     f'armor_stand 13.5 {y + 3} {z + 2.5} {{{more}Motion:[0.1d,0.0d,0.0d],Tags:["{tag}_thrown"]}}'):
+            assert run_command(a, "summon " + line, ticks=1)["said"][0]["translate"] == "commands.summon.success", line
+        setblock(a, (3, y, z), "redstone_block")
+    step_game(a, 25)
+    assert abs(along("free_arm", 0) - 6.26) < 1e-3 and abs(along("held_arm", 0) - 5.75) < 1e-3, \
+        (along("free_arm", 0), along("held_arm", 0))
+    assert along("free_lid", 1) == y + 1 and abs(along("held_lid", 1) - (y + 2)) < 1e-3, (along("free_lid", 1), along("held_lid", 1))
+    assert (along("free_thrown", 0), along("free_thrown", 1)) == (13.5, y + 3)
+    assert along("held_thrown", 0) > 13.6 and along("held_thrown", 1) == y, along("held_thrown", 0)
+    burns = lambda tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", "Fire").rstrip("s"))     # noqa: E731
+    assert burns("free_fire") <= 0 < burns("held_fire"), (burns("free_fire"), burns("held_fire"))
+
+
+@test()
 def a_command_finds_what_there_is_of_a_mob(srv: Server):
     """The volume of a selector holds whose box reaches into it (EntitySelector.getPredicate: getBoundingBox), and the eyes a
     command turns somebody to are where they are now (EntityAnchorArgument.Anchor: getEyeHeight): of a young one, of a camel
@@ -26277,6 +26483,16 @@ def a_shulker_and_a_boat_are_walls(srv: Server):
     assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kSwimming"]), a.own_data
     run_command(a, "kill @e[tag=over_her]")
     settle(a)
+    assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]), a.own_data
+    # One that sits in the lowest layer of its section of the chunk, -48, is not there for who is wholly in the section below,
+    # though it opens down to a block over her feet (EntitySectionStorage: as far up as the top of the box that asks, "+ 0.0").
+    setblock(a, (8, -51, 8), "stone")
+    setblock(a, (8, -47, 8), "stone")
+    assert len(run_command(a, "tp @s 8.5 -50 8.5")["teleports"]) == 1
+    run_command(a, 'summon shulker 8.5 -48 8.5 {NoAI:1b,AttachFace:1b,Peek:100b,Tags:["over_her"]}')
+    step_game(a, 25)
+    settle(a)
+    assert _entity_tag(a, "@e[tag=over_her,limit=1]", "Peek") == "100b"
     assert a.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]), a.own_data
 
 

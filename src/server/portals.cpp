@@ -286,7 +286,7 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
             // ...out of it, what is no player: "Vec3.atBottomCenterOf(entity.adjustSpawnLocation(newLevel,
             // respawnData.pos()))" - on top of what stands at the world's spawn (Entity.adjustSpawnLocation:
             // MOTION_BLOCKING_NO_LEAVES) - turned by what the spawn says ("Relative.union(DELTA, ROTATION)").
-            const i32 sx = floor_int(spawn_[0]), sz = floor_int(spawn_[2]);  // (spawn_position: the block a client is told)
+            const i32 sx = world_begins().x, sz = world_begins().z;
             if (!chunks_here(sx, sz, sx, sz, at_once)) return Found::kWaits;
             const world::Chunk* c = world_.find(sx >> 4, sz >> 4);
             const u32 top = c ? c->motion_blocking_no_leaves.get(static_cast<u32>(sx & 15) + static_cast<u32>(sz & 15) * 16) : 0;
@@ -319,6 +319,7 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
                 out.on_kind = missing ? Arrival::kHomeMissing : Arrival::kHome;
                 return Found::kGoesOn;
             }
+            place_spawn(false);
             out.x = spawn_[0], out.y = spawn_[1], out.z = spawn_[2];
             out.yaw = out.told_yaw = world_spawn_.yaw, out.pitch = out.told_pitch = world_spawn_.pitch;
             out.keep_ground = true;

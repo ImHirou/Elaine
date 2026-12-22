@@ -3875,12 +3875,16 @@ the search needs chunks that are finished, and those are the dimension's to make
 From then on the spawn is what `/setworldspawn` makes it (`Game::set_world_spawn`:
 `MinecraftServer.setRespawnData`): a block and the way one faces there (`LevelData.RespawnData`),
 kept in world.json beside the rest, everyone told where it changed. Where a newcomer - or whoever
-comes back with no place of its own - stands is `Game::place_spawn`: on top of what stands in the
-spawn's column, turned as the spawn says. Vanilla's `PlayerSpawnFinder.findSpawn` draws one of the
+comes back with no place of its own - stands is `Game::place_spawn`: on the ground of the spawn's
+column (`worldgen::spawn_in_column`), turned as the spawn says - and where there is no room for a
+player there, in a liquid, a slab or a boat, on what is under the first place with room from the spawn
+up (`PlayerSpawnFinder.noCollisionNoLiquid`, `fixupSpawnHeight`). It is looked for whenever somebody
+appears, as the column is then. Vanilla's `PlayerSpawnFinder.findSpawn` draws one of the
 columns within `respawn_radius` (ten blocks) instead, in an order of a random draw of its own, and
-waits for their chunks; here the column is the spawn's alone, and its chunk is read when the spawn
-is set, the way `/fill` reads its own. (`command_probe.py`, section spawn, sets vanilla's radius to
-0 to compare where the dead come back.)
+waits for their chunks; here the column is the spawn's alone, and nobody waits: its chunk is read when
+the spawn is set, the way `/fill` reads its own, and looked at once more as it leaves the world - what
+is not in the world does not change. (`command_probe.py`, section spawn, sets vanilla's radius to 0 to
+compare where the dead come back.)
 
 ### Features: what a decoration is, before any is ported
 
