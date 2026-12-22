@@ -1248,6 +1248,7 @@ void Game::respawn(u32 pi) {
     p.take_xp_delay = 0;
     p.sent_food = -1;  // lastSentFood
     p.sent_saturation_zero = true;
+    p.support_sent -= p.ticks;  // (the connection's, which goes on counting)
     p.ticks = 0;
     p.sleep_counter = 0;
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)

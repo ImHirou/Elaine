@@ -2719,7 +2719,9 @@ the formulas of those. The velocity is the entity table's, as anybody's is, and 
   sees it. Whether it stood is a flag of the server's own body, so a second one before that is down
   again is none, and costs nothing;
 - who stands or walks on the flat has a tick of gravity for all its velocity, which ends on the block
-  under it: that travel is a handful of compares, and asks nothing of the world.
+  under it: that travel is a handful of compares, and asks nothing of the world. Where its client says
+  it stands and there is no block, it falls - unless a shulker is under its feet: no travel here sees
+  an entity, so the game asks for one (`Game::stands_on_somebody`);
 - who sneaks is thrown over no edge (`Player.maybeBackOffFromEdge`: a part of `phys::move`), and who
   glides goes on through a vine, and no further than a ladder, the ground, or the end of its wings;
 - no axis of it goes faster than 63 blocks a tick, and what is no number is nought
@@ -2740,6 +2742,14 @@ What else vanilla takes from that travel is taken by rule (`Game::on_move`, `Gam
   that one's client is told where it is to be, and it is there when it has answered (`Player::awaited`,
   `Game::go_back`).
 
+The connection asks one thing of that travel: what the last move of the body ended on
+(`Entity.verticalCollisionBelow`, kept in its `phys::Body`). A client that says it stands where that was
+nothing is told once more what is under the four corners of its box, and what the block entities there
+show, every two hundred ticks at most (`Game::send_support_blocks`: `forceSendPlayerSupportBlocks`) - so
+that a block which is there for it alone goes. (Whoever lands says so in a packet, and its body, which
+falls by itself, need not have come down by then: now and then that is sent to a player who stands on the
+ground it sees, as on a vanilla server.)
+
 Left out: what one that glides runs into (`fly_into_wall`), what its wings wear, and its velocity told
 with every update of it; a teleport told again to a client that has not answered it for twenty ticks
 (`updateAwaitingTeleport`); the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel
@@ -2753,8 +2763,8 @@ and a return bring to the one it happens to and to one who watches. They are the
 - which of a loot table's draws come up: vanilla draws them from a sequence by the world's seed and
   the table's name (`RandomSequences`), here they are the game's. And an item a death made is
   shown at once there, here with the tick's other entities - a row that moves a step, at times;
-- `forceSendPlayerSupportBlocks`: vanilla sends the blocks under a player again when its client
-  says it stands where the server's own body does not. A movement check, and not here;
+- in which step the blocks under a player are told again (`forceSendPlayerSupportBlocks`): it is two hundred
+  loops at the least since they were told last, and each server has had loops of its own;
 - the saturation a client is told, in these two sections: a peaceful world - the one the other
   sections are played in - adds a point of it every twentieth tick a player has had, which is as
   many as each server took. (Hunger has sections of its own: "Hunger and eating".) For both, the
@@ -2856,7 +2866,7 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
 
 - of an entity it merely sees a client is told fewer attributes here ("Attributes"): a vanilla
   server tells everyone the attack speed of whoever changes weapon;
-- the blocks vanilla sends again to one that hits from the air (`forceSendPlayerSupportBlocks`);
+- in which step the blocks under one that hits from the air are told again ("A player's body");
 - what the tracker tells in one tick comes entity by entity in an order that is each server's own;
 - a pig on a vanilla server grunts and, now and then, hops: its own doing is left out, and a hop
   in the very tick of a hit shows as a difference - run it again.
@@ -2960,7 +2970,7 @@ nothing and starves, on normal, easy and hard, and comes back; after every step 
 are read (`/data get`), and every `set_health` is compared with its saturation. Section
 `difficulty`: `/difficulty` and the game rule, every answer. They are the same, but for:
 
-- the blocks under a player that are sent again ("Health and damage");
+- in which step the blocks under a player are told again ("Health and damage");
 - a peaceful world heals by the player's `tickCount` and FoodData by a timer of its own: how
   the two fall together is each run's chance, so of that step only "healed whole" is compared.
 

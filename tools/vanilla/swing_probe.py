@@ -1015,8 +1015,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     rows.append((name, f"event {holder - 1} source {source} volume {r.f32():g} pitch {r.f32():g}"))
             elif name == "block_update":
                 pos = mc.unpack_block_pos(r.u64())
-                # (A hit changes no block: what a vanilla server sends here is the blocks under a player whose
-                # client stands where its own body of it does not - one that hits from the air.)
+                # (A hit changes no block: what is sent here is the blocks under a player whose client stands where the
+                # server's own body of it does not - one that hits from the air -, every two hundred ticks at most.)
                 if near(pos) and not hits:
                     rows.append((name, f"state {r.varint()}"))
             elif name == "level_event":

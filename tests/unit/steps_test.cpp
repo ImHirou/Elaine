@@ -329,7 +329,7 @@ struct Goer : Walk {
     // Game::put_down: what a teleport leaves of it, wherever that takes it.
     void put_down() {
         m.vel[0] = m.vel[1] = m.vel[2] = 0;
-        own.stands = own.said = own.held = b.has_support = false;
+        own.stands = b.has_support = false;
     }
     // A player that has done nothing yet.
     void put(double x, double y, double z) {
@@ -917,21 +917,27 @@ TEST(PlayerThrow, SlimeDoesNotHoldWhoIsPushedOffIt) {
     EXPECT_NEAR(w.m.vel[0], 0.2 * 0.8 * 0.91 * (0.4 + 0.0784 * 0.2), 1e-7);
 }
 
-// Its client stands on what has no collision here (a shulker): the first tick it falls, and then that holds it as well - so
-// that a blow finds it on the ground, and lifts it.
-TEST(PlayerThrow, WhatItsClientStandsOnHoldsIt) {
+// Its client stands where there is no block: on one of its own, and here it falls, faster every tick, as on a vanilla server - or
+// on somebody (a shulker), which no travel sees and the game says: then that holds it here too, so that a blow finds it on the
+// ground, and lifts it. Entity.verticalCollisionBelow, which its connection asks before its next packet, says which.
+TEST(PlayerThrow, WhomItsClientStandsOnHoldsIt) {
     Goer w;
     w.put(2.5, -55.0, 5.5);
     w.m.vel[1] = kFalls;
     w.packet(0, 0, 0, true);
-    w.tick();
-    EXPECT_FALSE(w.own.on_ground);
-    EXPECT_NEAR(w.m.vel[1], (kFalls - 0.08) * 0.98, 1e-7);
+    for (double falls = kFalls; falls > -0.3;) {
+        w.tick();
+        falls = (falls - 0.08) * 0.98;
+        EXPECT_NEAR(w.m.vel[1], falls, 1e-6);
+        EXPECT_FALSE(w.own.on_ground || w.b.vertical_collision_below) << falls;
+    }
+    w.own.held = true;
     for (u32 i = 0; i < 4; ++i) {
         w.tick();
-        EXPECT_TRUE(w.own.on_ground) << i;
+        EXPECT_TRUE(w.own.on_ground && w.b.vertical_collision_below) << i;
         EXPECT_EQ(w.m.vel[1], kFalls) << i;
     }
+    w.own.held = false;
     // Where it says it does not, it falls.
     w.go(0, -0.1, 0, 2, false);
     EXPECT_FALSE(w.own.on_ground);

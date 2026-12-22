@@ -3220,10 +3220,10 @@ def _dimension_rows(name: str, hexdata: str, st: dict, bots: set, origin):
         # Near the spot: what a command did. Elsewhere: the terrain of vanilla's nether and end, which ours has not -
         # what flows and burns there as it is made.
         changed = dict([mc.parse_block_update(r)]) if name == "block_update" else mc.parse_section_blocks_update(r)
-        # ...and a block by itself in a step that sets none: the blocks under a player, which a vanilla server sends
-        # again when a client says it stands on the ground and the server's player was not seen to land there
+        # ...and a block by itself in a step that sets none: the blocks under a player, which are sent again when a
+        # client says it stands on the ground and the server's player was not seen to land there
         # (forceSendPlayerSupportBlocks: "standing on air - force-sending blocks below", once in 200 ticks a
-        # connection - in which step is drawn). This server keeps no body of a player to ask.
+        # connection - and each server has had ticks of its own: in which step is chance).
         if name == "block_update" and not st["step"].startswith("/setblock"):
             return [("  (not compared)", "the blocks under a player, sent again")], []
         near = {tuple(p - o for p, o in zip(pos, origin)): state for pos, state in changed.items()

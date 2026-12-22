@@ -362,6 +362,7 @@ class Game {
         // (Game::reset_position). There its tick ends as well, wherever that took it (`goes_back`: Game::go_back).
         std::array<double, 3> first_good{};
         bool goes_back = false;
+        u32 support_sent = 0;  // lastSupportedBlocksSend, of its `ticks` (Game::send_support_blocks)
         // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
         // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
         phys::OwnWay own;
@@ -432,7 +433,7 @@ class Game {
         // Entity.moveDist and nextStep, wasTouchingWater, lastCrystalSoundPlayTick and crystalSoundIntensity: it goes on
         // walking where it left off.
         float move_dist = 0, next_step = 1;
-        bool in_water = false;
+        bool in_water = false, came_down = false;  // (Entity.wasTouchingWater, verticalCollisionBelow)
         i32 chimed = 0;
         float chime = 0;
         // Entity.portalProcess, which the same ServerPlayer keeps through a change of level: the kind of portal
@@ -1347,6 +1348,7 @@ class Game {
     void shulker_sound(u32 row, u32 sound, float volume, float pitch);
     void set_raw_peek(u32 row, i32 amount);
     bool shulker_touches(const world::Aabb& box, u32 but) const;
+    bool stands_on_somebody(u32 pi) const;
     bool shulker_can_stay(u32 row, proto::BlockPos target, u32 face) const;
     u32 shulker_surface(u32 row, proto::BlockPos target) const;
     void shulker_set_pos(u32 row, double x, double y, double z);
@@ -3008,6 +3010,8 @@ class Game {
     bool sleeping(u32 row) const { return ents_.sleeping(row); }
     void resend_position(u32 pi);
     void await_answer(u32 pi);
+    void send_support_blocks(u32 pi, const double from[3]);
+    bool block_entity_shows(proto::BlockPos pos, proto::cb::BlockEntityData& out) const;
     void reset_position(u32 pi);
     void go_back(u32 pi);
     bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, double out[3]) const;

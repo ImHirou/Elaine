@@ -729,7 +729,8 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         keep_velocity(row, m);
         for (u32 a = 0; a < 3; ++a) own.heard_at[a] = m.pos[a], mv.body.stuck[a] = body.stuck[a];
         own.on_ground = body.on_ground;
-        own.stands = own.said = own.held = false;  // (its next travel finds what is under it there)
+        own.stands = false;  // (its next travel finds what is under it there)
+        mv.body.vertical_collision_below = body.vertical_collision_below;
         mv.body.move_dist = body.move_dist, mv.body.next_step = body.next_step;
         ents_.x[row] = m.pos[0], ents_.y[row] = m.pos[1], ents_.z[row] = m.pos[2];
         ents_.flags[row] |= entity::flag::kMoved;

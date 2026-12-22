@@ -18,7 +18,8 @@
 //
 // What is NOT here:
 //   * a shulker as something to stand on or to walk into (canBeCollidedWith): nothing collides with an entity here -
-//     a player's client does that by itself; another shulker in the way of one is asked (CollisionGetter.noCollision);
+//     a player's client does that by itself, and one that stands on a shulker is held there here too
+//     (stands_on_somebody); another shulker in the way of one is asked (CollisionGetter.noCollision);
 //   * Shulker.ShulkerDefenseAttackGoal: its canUse asks for the shulker's team, and there are no teams;
 //   * a world border to hold a teleport within; a shulker that rides (a boat, a minecart);
 //   * the blocks an open shulker's lid is in, where it does not sit on a floor: the physics asks the blocks of a box
@@ -232,6 +233,18 @@ bool Game::shulker_touches(const world::Aabb& box, u32 but) const {
                             found |= world::intersects(wide, shulker_box(row));
                         });
     return found;
+}
+
+// ...and of the travel of a player that stands on no block, which sees none but blocks: whether one is under its feet for it to
+// come down on, as fast as it falls now. (A shape met by less than 1.0E-7 of its side is beside it: Shapes.collide.) Of whom
+// else can be collided with there is no boat, and no happy ghast that holds still under a player (isOnStillTimeout: a mind's).
+bool Game::stands_on_somebody(u32 pi) const {
+    const PoseSize size = pose_size(ents_.pose[pi]);
+    world::Aabb under = world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], size.width, size.height);
+    for (const u32 a : {0u, 2u}) under.min[a] += 2.0E-7, under.max[a] -= 2.0E-7;
+    under.max[1] = under.min[1];
+    under.min[1] += std::min(ents_.vy[pi], 0.0);
+    return shulker_touches(under, kNone);
 }
 
 // Shulker.canStayAt(target, face): the block it would be in is air (isPositionBlocked - or a block a piston is

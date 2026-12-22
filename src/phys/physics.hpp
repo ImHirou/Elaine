@@ -376,8 +376,7 @@ enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the
 struct OwnWay {
     bool on_ground = false;  // Entity.onGround(), as its last travel, or its client's word since, left it
     bool stands = false;     // there is a block right under its feet where its client last put it: its travel ends on that
-    bool said = false;       // it was its client that said it is on the ground there, and not a teleport that put it on it
-    bool held = false;       // no block is there, and its client stands there all the same: on what has no collision here
+    bool held = false;       // (the game's to set) none is, but somebody to stand on, whom no travel sees (canBeCollidedWith)
     // Where its last travel ended, before it was put back: there it pushes what it touches (LivingEntity.pushEntities).
     double at[3] = {0, 0, 0};
     // Where it was as it took the step that is Body::heard: in the middle of its packet's move, or at the end of its

@@ -1429,6 +1429,7 @@ void Game::tick_player_body(u32 pi) {
     }
     phys::Body& body = movers_[slot].body;
     if (UNLIKELY(p.own.glides)) p.own.wings = has_wings(pi);
+    p.own.held = UNLIKELY(body.on_ground && !p.own.stands) && stands_on_somebody(pi);
     {
         phys::World w = phys_world();
         if (LIKELY(!uses))

@@ -1795,6 +1795,7 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     leg.z_first = std::fabs(d[0]) < std::fabs(d[2]);
     if (b.no_physics) {  // (a spectator: Entity.move sets its position, and no more)
         own = {};
+        b.vertical_collision_below = false;
         m.vel[0] = m.vel[1] = m.vel[2] = 0;
         return false;
     }
@@ -1830,6 +1831,7 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     // "if (movedVertically || isLocalInstanceAuthoritative()) setOnGroundWithMovement(verticalCollisionBelow, ...)": by a way
     // with no height it stays on the ground, and on the block that held it up where it came from - which is the one that is
     // heard; by any other it is off it, for its client stopped where the ground is and there is no collision left to find.
+    if (mv[1] != 0) b.vertical_collision_below = false;
     b.on_ground = own.on_ground && mv[1] == 0;
     if (!b.on_ground) check_supporting_block(w, k, at, b, false, nullptr);
     if (LIKELY(len2 <= kFarthestSquared)) count_way(w, k, at, b, mv, mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2]);
@@ -1841,9 +1843,8 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     }
     for (u32 a = 0; a < 3; ++a) at.pos[a] = m.pos[a];  // absSnapTo(target)
     // setOnGroundWithMovement(isOnGround, horizontalCollision, clientDeltaMovement)
-    b.on_ground = own.on_ground = own.said = on_ground;
+    b.on_ground = own.on_ground = on_ground;
     own.stands = check_supporting_block(w, k, at, b, on_ground, d);
-    own.held = false;
     check_fall_damage(w, k, at, b, d[1]);  // doCheckFallDamage
     if (d[1] > 0) b.fall_distance = 0;     // "if (movedUpwards) player.resetFallDistance()"
     for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
@@ -1891,12 +1892,11 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
     // on the block under it, and the next begins from nought.
     if (LIKELY(b.on_ground && m.vel[0] == 0 && m.vel[2] == 0 && m.vel[1] <= 0 &&
                !(fluid | stuck | b.climbs | b.slow_falling | k.flies | own.glides) && !b.levitation)) {
-        // (Where its client says it stands and there is no block, for the second tick in a row, it stands on what has no
-        // collision here - a shulker: that holds its body as well, until its client says otherwise. Where a teleport put it on
-        // no ground it falls, faster every tick, until its client answers.)
-        const bool slowly = m.vel[1] >= -k.gravity;
-        if (LIKELY(own.stands ? slowly : own.said && (own.held || !slowly))) {
-            own.held = !own.stands;
+        // (Whom somebody holds comes down on that, however fast. Where there is neither, it falls, faster every tick, whatever
+        // its client says of the ground or a teleport has: until that answers, or is told what is there -
+        // Game::send_support_blocks.)
+        if (LIKELY(own.stands ? m.vel[1] >= -k.gravity : own.held)) {
+            b.vertical_collision_below |= m.vel[1] < 0;  // (Entity.move: of a way with a height in it)
             own.on_ground = true;
             if (UNLIKELY(b.move_dist > b.next_step) && k.steps && !k.carefully) {
                 step_due(w, k, m, b, 0);
@@ -1949,6 +1949,7 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
     }
     for (u32 a = 0; a < 3; ++a) m.vel[a] = moved.vel[a], b.stuck[a] = t.stuck[a], own.at[a] = moved.pos[a];
     own.on_ground = t.on_ground;
+    b.vertical_collision_below = t.vertical_collision_below;
     b.move_dist = t.move_dist, b.next_step = t.next_step;
     // It came down right where it is, of which its client has not said a word yet (it was put there): that block it stands on.
     if (!own.stands && t.on_ground && t.has_support && moved.pos[0] == m.pos[0] && moved.pos[2] == m.pos[2] &&
@@ -2013,6 +2014,7 @@ void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, con
         if (UNLIKELY(k.flies)) b.stuck[0] = b.stuck[1] = b.stuck[2] = 0;
     } else {
         own = {};
+        b.vertical_collision_below = false;
         for (u32 a = 0; a < 3; ++a) m.vel[a] = b.stuck[a] = 0;
     }
 }

@@ -8826,6 +8826,53 @@ def a_uuid_is_in_a_level_once(srv: Server):
 
 
 @test()
+def who_stands_on_air_is_told_what_is_there(srv: Server):
+    """A client says that it is on the ground where the last move of the server's player ended on nothing
+    (Entity.verticalCollisionBelow): what is under the four corners of its box is sent to it once more, each with what its block
+    entity shows (ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks) - which is how a block goes that is there for that
+    client alone. Every two hundred ticks of its connection at most, and not to who stands on a block, or on a shulker, which
+    is none. (What says nothing new is kept by the client itself: Client.told_again.)"""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    setblock(a, (7, -41, 8), "stone")
+    setblock(a, (8, -41, 8), 'oak_wall_sign[facing=east]{front_text:{messages:["here","","",""]}}')
+    run_command(a, "summon shulker 12.5 -60 12.5 {NoAI:1b,AttachFace:0b}")
+
+    def says(x: float, y: float, z: float, ground: int) -> None:
+        a.send("move_player_pos", struct.pack(">dddB", x, y, z, ground))
+        settle(a)
+
+    # On the ground there is nothing to tell, however long she has been here.
+    settle(a, ticks=200)
+    says(8.5, -60.0, 10.5, 1)
+    says(8.5, -60.0, 10.5, 1)
+    assert a.told_again == [], a.told_again
+    # Twenty blocks up, over the corner of four, she says that she stands: on a sign on a wall, which holds nobody, and on air
+    # three times.
+    says(9.0, -40.0, 9.0, 0)
+    shown = len(a.block_entity_data)
+    says(9.0, -40.0, 9.0, 1)
+    under = [(8, -41, 8), (9, -41, 8), (8, -41, 9), (9, -41, 9)]
+    sign = a.block_at(under[0])
+    assert sign not in (AIR, None) and a.told_again == list(zip(under, (sign, AIR, AIR, AIR))), a.told_again
+    ((pos, kind, tag),) = a.block_entity_data[shown:]
+    assert pos == under[0] and "here" in mc.snbt(tag), (pos, kind, tag)
+    # Again at once: not before two hundred ticks are over. By then she stands on a shulker's shell, where she may stay.
+    says(9.0, -40.0, 9.0, 1)
+    says(12.5, -59.0, 12.5, 1)
+    settle(a, ticks=200)
+    says(12.5, -59.0, 12.5, 1)
+    assert len(a.told_again) == 4, a.told_again
+    # In the middle of a block of air it is that one, and told at once.
+    says(14.5, -40.0, 12.5, 0)
+    says(14.5, -40.0, 12.5, 1)
+    assert a.told_again[4:] == [((14, -41, 12), AIR)], a.told_again
+
+
+@test()
 def a_teleport_is_no_way_through_what_lies_between(srv: Server):
     """The blocks on a player's way do to it what they do (Entity.applyEffectsFromBlocks, over the moves of its tick), and a
     teleport is no way: Entity.teleportSetPosition ends with clearMovementThisTick(). A survivor who takes a step and is sent

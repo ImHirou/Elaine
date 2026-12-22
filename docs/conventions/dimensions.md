@@ -792,8 +792,8 @@ their order; every id a client is told.
   the chunk it stands in waits to be sent - `ChunkMap.move` asks `isChunkTracked` - which is a matter of when
   that chunk is ready on either server); where among a respawned player's own packets its neighbours appear (a
   vanilla server shows them with the client's next movement packet, this one with the tracker's next look when
-  the chunk has gone out); and the blocks under a player that a vanilla server sends again
-  (`forceSendPlayerSupportBlocks`: this server keeps no body of a player). A vanilla server unloads a level's
+  the chunk has gone out); and the blocks under a player that are told again (`forceSendPlayerSupportBlocks`:
+  every two hundred ticks of its connection, which each server counts for itself). A vanilla server unloads a level's
   chunks as its last player leaves and this one keeps them for `chunk-unload-seconds`: a step that sends two
   players into chunks "nobody had" goes to a place the probe has not been to.
 - The gate gains a build with ThreadSanitizer for the scenarios that cross: ASan does not see a game reading

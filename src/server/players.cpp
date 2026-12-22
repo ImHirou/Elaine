@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "base/log.hpp"
 #include "server/game.hpp"
 
 namespace server {
@@ -116,7 +117,7 @@ void Game::on_accept_teleport(u32 pi, const sb::AcceptTeleportation& a) {
         ents_.flags[pi] |= flag::kMoved;
         move_in_push_grid(ents_.slot[pi], p.awaited[0], p.awaited[2]);
     }
-    p.own.stands = p.own.said = p.own.held = false;
+    p.own.stands = false;
     movers_[ents_.slot[pi]].body.has_support = false;
     // Vanilla takes the player off the ground here (isOnGround is false) and its own simulation
     // of the player has it land again in the tick. So does its body's own travel here; to the rest of
@@ -201,6 +202,8 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     const bool sprinting = (ents_.shared_flags[pi] >> shared_flag::kSprinting) & 1;
     phys::Body& b = movers_[slot].body;
     b.no_physics = p.spectator();
+    // "if (isOnGround && !playerStandsOnSomething) forceSendPlayerSupportBlocks()", by the last move its body made here
+    if (UNLIKELY(on_ground && !b.vertical_collision_below)) send_support_blocks(pi, from);
     phys::Movement leg;
     {
         phys::World w = phys_world();
@@ -242,6 +245,31 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     }
     if (on_ground) players_[pi].climbed = 0;  // LivingEntity.checkFallDamage: lastClimbablePos is no more
     moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting);
+}
+
+// ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks: its client says that it stands, and the last move of its body here
+// ended on nothing (Entity.verticalCollisionBelow: its own travel's, or a packet's before this one in the same tick). So what
+// is under the four corners of where it was is told it once more, with what the block entities there show - and a block that
+// is its client's alone is gone. Every two hundred ticks at most: who lands comes down here in another tick often enough.
+void Game::send_support_blocks(u32 pi, const double from[3]) {
+    Player& p = players_[pi];
+    if (p.ticks - p.support_sent < 200) return;
+    p.support_sent = p.ticks;
+    LOG_DEBUG("Player %s standing on air - force-sending blocks below", p.name.c_str());
+    const PoseSize size = pose_size(ents_.pose[pi]);
+    const world::Aabb box = world::entity_box(from[0], from[1], from[2], size.width, size.height);
+    const i32 y = floor_int(box.min[1] - 9.999999747378752E-6);
+    BlockPos sent[4];
+    u32 n = 0;
+    for (const double z : {box.min[2], box.max[2]}) {
+        for (const double x : {box.min[0], box.max[0]}) {
+            const BlockPos pos{floor_int(x), y, floor_int(z)};
+            if (std::find(sent, sent + n, pos) != sent + n) continue;  // distinct()
+            sent[n++] = pos;
+            send(pi, cb::BlockUpdate{pos.x, pos.y, pos.z, state_for_client(pos)});
+            if (cb::BlockEntityData shows; block_entity_shows(pos, shows)) send(pi, shows);
+        }
+    }
 }
 
 // ServerPlayer.checkMovementStatistics, of which there is what a way costs: swimming and wading
@@ -346,7 +374,7 @@ void Game::put_down(u32 pi, double vx, double vy, double vz) {
     const bool goes = vx * vx + vy * vy + vz * vz <= phys::kFarthestSquared;
     ents_.vx[pi] = goes ? vx : 0.0, ents_.vy[pi] = goes ? vy : 0.0, ents_.vz[pi] = goes ? vz : 0.0;
     phys::OwnWay& own = players_[pi].own;
-    own.stands = own.said = own.held = false;
+    own.stands = false;
     players_[pi].leg_count = 0;  // Entity.teleportSetPosition: clearMovementThisTick() - it touches nothing on the way there
     own.at[0] = ents_.x[pi], own.at[1] = ents_.y[pi], own.at[2] = ents_.z[pi];
     movers_[ents_.slot[pi]].body.has_support = false;
@@ -455,7 +483,7 @@ void Game::go_back(u32 pi) {
     if (UNLIKELY(ents_.flags[pi] & flag::kGone)) return;  // (it is on its way into another dimension)
     ents_.x[pi] = p.first_good[0], ents_.y[pi] = p.first_good[1], ents_.z[pi] = p.first_good[2];
     move_in_push_grid(ents_.slot[pi], ents_.x[pi], ents_.z[pi]);
-    p.own.stands = p.own.said = p.own.held = false;  // (how fast it goes, and whether it stands, is as the other place left it)
+    p.own.stands = false;  // (how fast it goes, and whether it is on the ground, is as the other place left it)
     std::copy_n(p.first_good.data(), 3, p.own.at);
     movers_[ents_.slot[pi]].body.has_support = false;
 }
