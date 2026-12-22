@@ -140,7 +140,7 @@ u8 Game::random_sheep_color(u32 climate) {
 // The finalizeSpawn of a farm animal's class, before Mob's: a sheep's colour by the biome it stands in; a
 // cow's, a pig's, a chicken's variant by it (VariantUtils.selectVariantToSpawn: of the variants whose
 // conditions hold, those of the highest priority - which is one, drawn all the same) and a sound variant
-// drawn from all there are. (What a tag said of it stays: a spawn egg's tag is on the entity already.)
+// drawn from all there are.
 void Game::finalize_animal(u32 row, SpawnGroup& group) {
     const mobs::Mob* mob = mob_of(ents_.type[row]);
     if (!mob || !(mob->classes & mobs::kClassAnimal)) return;
@@ -149,18 +149,11 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     // Hoglin.finalizeSpawn, before AgeableMob's: "if (level.getRandom().nextFloat() < 0.2f) setBaby(true)"
     // (PROBABILITY_OF_SPAWNING_AS_BABY).
     if ((mob->classes & mobs::kClassHoglin) && random_float() < 0.2f) set_age(row, kBabyAge);
-    const entity::Cold* c = ents_.cold(row);
-    if (mob->classes & mobs::kClassSheep) {
-        // (Drawn over what a tag left white, shorn or not: a tag's own white an egg puts back - take_stack_components.)
-        const u8 color = random_sheep_color(climate);
-        if (!c || !(c->wool & 15)) set_wool(row, static_cast<u8>((c ? c->wool & 16 : 0) | color));
-    }
+    if (mob->classes & mobs::kClassSheep) set_wool(row, random_sheep_color(climate));  // (one just made: it has its wool)
     if (mob->variants != mobs::kVariantsNone) {
         random_int(1);  // Util.getRandomSafe(selected, random)
-        if (!c || !c->variant) set_variant(row, mobs::kVariantOf[climate]);
-        const u32 sound = random_int(mob->sound_count);  // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
-        c = ents_.cold(row);
-        if (!c || !c->sound) set_sound_variant(row, sound);
+        set_variant(row, mobs::kVariantOf[climate]);
+        set_sound_variant(row, random_int(mob->sound_count));  // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
     }
     // AgeableMob.finalizeSpawn, behind its class's: of the animals that spawn together (AgeableMobGroupData),
     // each one after the first is a young one on a draw in twenty - of polar bears, every one after the first:

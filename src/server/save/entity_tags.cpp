@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// An entity out of a tag: `/summon pig ~ ~ ~ {CustomName:"Bob",NoAI:1b}`, and what a chunk kept
-// of an entity. The keys are those of Entity.load and of
+// An entity out of a tag: `/summon pig ~ ~ ~ {CustomName:"Bob",NoAI:1b}`, what a chunk kept
+// of an entity, and a spawn egg's tag over the mob it has made. The keys are those of Entity.load and of
 // readAdditionalSaveData of LivingEntity, Mob, AgeableMob, ItemEntity, PrimedTnt,
 // FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3); what a
 // class below those saves (a pig's variant, a villager's trades) is not read, and is nobody's here.
@@ -136,6 +136,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     if (out.glowing) c.bits |= cold::kGlowing;  // Entity.hasGlowingTag: what an effect leaves alone when it ends
     c.fire = static_cast<i16>(number(tag, "Fire", 0));
     c.air = number(tag, "Air", entity::kFullAir);  // (getIntOr("Air", getMaxAirSupply()))
+    if (c.air == entity::Store::max_air_of(type)) c.air = entity::kFullAir;
     c.portal_cooldown = number(tag, "PortalCooldown", 0);
     c.ticks_frozen = number(tag, "TicksFrozen", 0);
     if (flag(tag, "Invulnerable")) c.bits |= cold::kInvulnerable;
@@ -243,6 +244,11 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         const bool mooshroom = type == entity_type::kMooshroom;
         c.variant = named_entry(tag, mooshroom ? "Type" : "variant", v.names, !mooshroom);
         if (v.sound_data != entity::kNoData) c.sound = named_entry(tag, "sound_variant", v.sound_names, true);
+        // (A mooshroom's is "orElse(DEFAULT)"; of the three others "ifPresent": where none is named it is what it was.)
+        out.no_variant = !mooshroom && !c.variant, out.no_sound = !c.sound;
+        // (Cold keeps none where it is the one its kind is made as: who is saved whole and read again is as it was.)
+        if (c.variant == v.standard + 1) c.variant = 0;
+        if (c.sound == v.sound_standard + 1) c.sound = 0;
     }
     if (type == entity_type::kSheep) {  // Sheep.readAdditionalSaveData: "Sheared" (getBooleanOr), "Color" - or white
         c.wool = static_cast<u8>(dye_or(tag, "Color", 0) | (bool_or(tag, "Sheared", false) ? 16 : 0));
@@ -461,7 +467,10 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     return true;
 }
 
-// What a tag said, onto the entity that was made for it.
+// What a tag said, onto the entity that was made for it - or onto one that is more than made: a spawn egg's mob, which
+// finalizeSpawn has drawn over and dressed (load_over). What the tag's keys are the whole of is replaced: its Cold, its
+// effects, its own state behind its mind; and what is put over what is there, as vanilla puts it, stays under that: its
+// attributes.
 void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const u32 row = ents_.by_slot(slot);
     if (t.has_motion) {
@@ -496,10 +505,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
             attributes_loaded(row);
         }
         const float most = max_health(row);
-        if (t.has_health)
-            health = std::clamp(t.health, 0.0f, most), healthy = true;
-        else if (most != type_health(ents_.type[row]))
-            health = most, healthy = true;
+        health = t.has_health ? std::clamp(t.health, 0.0f, most) : most;
+        healthy = health != type_health(ents_.type[row]);  // (else it is as its type is made: nothing to keep)
     }
     // "activeEffects.put(...)" of each, with no hook: their modifiers came with the attributes.
     std::vector<entity::Active> effects = std::move(t.effects);
@@ -538,21 +545,28 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (classes & mobs::kClassRaider) raider_loaded(ents_.by_slot(slot), t.raider);
         if (classes & mobs::kClassHoglin) hoglin_loaded(ents_.by_slot(slot), time_in_overworld, cannot_be_hunted);
     };
-    if (!t.has_cold && !healthy) {
-        if (!effects.empty()) load_effects(row, std::move(effects));
+    // "activeEffects.clear()", then each of them put.
+    const bool affected = !effects.empty() || ents_.effects.any(slot);
+    if (!t.has_cold && !healthy && !ents_.cold(row)) {
+        if (affected) load_effects(row, std::move(effects));
         of_its_class();
         return;
     }
     const bool worn = std::any_of(std::begin(t.cold.worn), std::end(t.cold.worn), [](const ItemStack& s) { return !s.empty(); });
+    if (const entity::Cold* had = ents_.cold(row)) {
+        if (t.no_variant) t.cold.variant = had->variant;
+        if (t.no_sound) t.cold.sound = had->sound;
+    }
+    const i32 age_before = age_of(row);  // (nought, of one just made)
     entity::Cold& c = ents_.make_cold(row);
     c = std::move(t.cold);
     if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
     // AgeableMob.readAdditionalSaveData: "setAge(...)" - a baby grows up from here on, one that was bred counts
-    // down - and what a farm animal is one of, to whoever sees it already.
-    if (c.age != 0) {
-        const i32 age = c.age;
-        c.age = 0;
-        set_age(row, age);
+    // down, and one that crosses nought by it has reached a boundary (ageBoundaryReached: a hoglin hits as hard as it is
+    // old) - and what a farm animal is one of, to whoever sees it already.
+    if (const i32 age = c.age; age != 0 || age_before != 0) {
+        c.age = age_before;
+        set_age(row, age, true);
     }
     if (const entity::Cold& now = *ents_.cold(row); now.variant | now.sound | now.wool) {
         const entity::Variants v = entity::variants_of(ents_.type[row]);
@@ -575,11 +589,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         ents_.dirty[row] |= 1u << proto::gen::entity_data::hoglin::kImmuneToZombification;
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
-    if (worn) {
+    if (worn || tracker_.shown_equipment(row)) {
         equipment_changed(row, tracker_.shown_equipment(row), c.worn);  // (its attributes, as with its first tick)
-        tracker_.show_equipment(row, c.worn, out_.data());
+        if (!tracker_.show_equipment(row, c.worn, out_.data())) worn_pending_.push_back(ents_.handle(row));
     }
-    if (!effects.empty()) load_effects(row, std::move(effects));
+    if (affected) load_effects(row, std::move(effects));
     of_its_class();
     wake(slot);
 }
@@ -645,6 +659,60 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
     }
     apply_entity_tag(slot, std::move(read));
     return slot;
+}
+
+// Entity.load's "Pos": three finite numbers, held to the world ("Mth.clamp(pos.x, -3.0000512E7, 3.0000512E7)", y to
+// 2.0E7) - `at` where the tag has it, and as it was where it has none. False: it names no place. (Vanilla reads what is no
+// Vec3 as (0, 0, 0) and throws at a number that is none; here nothing is made of either.)
+bool Game::place_in_tag(nbt::Tag tag, double at[3]) {
+    const nbt::Tag pos = tag.get("Pos");
+    if (!pos) return true;
+    double v[3];
+    if (!numbers(pos, 3, v) || !std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) return false;
+    at[0] = std::clamp(v[0], -3.0000512E7, 3.0000512E7), at[1] = std::clamp(v[1], -2.0E7, 2.0E7);
+    at[2] = std::clamp(v[2], -3.0000512E7, 3.0000512E7);
+    return true;
+}
+
+// TypedEntityData.loadInto(entity), of a mob that was made in this loop and that nobody has been shown yet: what it saves
+// (saveWithoutId: every key, as `/data get` shows them) with `over` merged over it (CompoundTag.merge), loaded into it again
+// (Entity.load). It is the same entity, so what no save holds is as it was: its id, the tick it was made in, the attributes
+// and the modifiers `over` does not name, what its finalizeSpawn did to its navigation - and its UUID, which vanilla puts
+// back whatever `over` says of it ("setUUID(uuid)"). `Passengers` is not Entity.load's to read. With nothing in `over` it is
+// saved and loaded all the same, and not everything comes back as it was: a camel says that it is tame, and is shown so from
+// then on; the tracker of a husk in the dry, or of a skeleton in the warm, counts from -1.
+// False, and `why`: `over` asks for what this server cannot do, and the mob is what it was.
+bool Game::load_over(u32 slot, nbt::Tag over, std::string& why) {
+    const u32 row = ents_.by_slot(slot), type = ents_.type[row];
+    base::ByteBuf saved, merged;
+    nbt::Doc saved_doc, merged_doc;
+    save_entity(row, saved);
+    if (saved_doc.parse({saved.data, saved.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
+    nbt::Tag tag = saved_doc.root();
+    if (over) {
+        nbt::Writer(merged).root(nbt::kCompound);
+        nbt::merge(tag, over, merged);
+        if (merged_doc.parse({merged.data, merged.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
+        tag = merged_doc.root();
+    }
+    EntityTag read;
+    if (!read_entity_tag(type, tag, read, why)) return false;
+    // "Rotation": Vec2.CODEC, "orElse(Vec2.ZERO)" - and of two numbers one of which is none, an exception.
+    double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]}, turned[2];
+    if (!place_in_tag(tag, at) || (!read.has_rotation && numbers(tag.get("Rotation"), 2, turned))) {
+        why = "Entities that are nowhere, or turned nowhere";
+        return false;
+    }
+    read.has_rotation = true;
+    if (at[0] != ents_.x[row] || at[1] != ents_.y[row] || at[2] != ents_.z[row]) {
+        if (type == entity_type::kShulker)
+            shulker_set_pos(row, at[0], at[1], at[2]);  // (reapplyPosition: the middle of a block's floor)
+        else
+            snap_mob(row, at[0], at[1], at[2]);
+    }
+    apply_entity_tag(slot, std::move(read));
+    tracker_.created_as_it_is(row);
+    return true;
 }
 
 // What a tag said of an entity, as a tag again: the keys read_entity_tag reads of what is cold.

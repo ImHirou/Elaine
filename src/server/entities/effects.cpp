@@ -613,7 +613,7 @@ void Game::load_effects(u32 row, std::vector<Active>&& effects) {
         put.hidden = std::move(a.hidden);
     }
     effects_dirty(row);
-    if (row >= players_.size() && !effects.empty()) {
+    if (row >= players_.size() && !(effects.empty() && had.empty())) {
         if (slot < movers_.size() && movers_[slot].kind == gp::kMoverNone) effects_pending_.push_back(ents_.handle(row));
         effect_moves(row, 0);
     }

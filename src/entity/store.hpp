@@ -357,10 +357,11 @@ class Store {
     }
     // Entity.getMaxAirSupply / getAirSupply / setAirSupply (DATA_AIR_SUPPLY_ID: told to the
     // entity's own client and nobody else - the tracker says why).
-    i32 max_air(u32 ei) const {
-        const u32 most = proto::gen::damage::kEntity[type[ei]].max_air;
+    static i32 max_air_of(u32 kind) {
+        const u32 most = proto::gen::damage::kEntity[kind].max_air;
         return most ? static_cast<i32>(most) : 300;  // (what does not live: Entity's)
     }
+    i32 max_air(u32 ei) const { return max_air_of(type[ei]); }
     i32 air(u32 ei) const {
         const Cold* c = cold(ei);
         return c && c->air != kFullAir ? c->air : max_air(ei);

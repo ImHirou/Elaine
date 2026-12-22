@@ -97,6 +97,10 @@ class Tracker {
         sent_[e].my = s_.vy[e];
         sent_[e].mz = s_.vz[e];
     }
+    // ...or one that was changed after spawn() and before the next tick(), which nobody was shown yet (a spawn egg's tag goes
+    // onto the mob the egg has just made): the ServerEntity is made as an entity is added to its level, and takes what it is
+    // then - where it stands, how it is turned, how it moves. (Its section is looked at by tick(), as of whatever moved.)
+    void created_as_it_is(u32 e);
 
     // ChunkMap.getPlayerViewDistance: a player is shown nothing further than its view distance.
     void set_view_distance(u32 player, u32 chunks);

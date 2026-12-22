@@ -3,8 +3,10 @@
 //
 // An egg names what it makes in its ENTITY_DATA. Every egg has one of its own ({id:
 // "minecraft:pig"}); a stack may name another type, carry more of a tag, or have none - and then
-// it makes nothing. What appears is what /summon makes of the same tag (server/save/entity_tags.cpp),
-// finished by Game::finalize_spawn (what of Mob.finalizeSpawn and its class's is done there).
+// it makes nothing. A mob is made as a new one, finished by Game::finalize_spawn (what of Mob.finalizeSpawn and its
+// class's is done there), takes what the stack's components are of (Game::take_stack_components), and is then loaded
+// with the egg's tag over what it saves (Game::load_over) - in EntityType.create's order, so that the tag has the last word on
+// every key it names. What is no mob is what /summon makes of the same tag (server/save/entity_tags.cpp).
 //
 // What hatches is heard (EntityType.spawn: "mob.playAmbientSound()") - of a type that has a mind here.
 //
@@ -107,99 +109,65 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
     }
     const float yaw = wrap_degrees(random_float() * 360.0f);
 
-    // Its tag (updateCustomEntityTag -> TypedEntityData.loadInto): what the new entity would
-    // save, the egg's tag merged over it, loaded. Of what a fresh one saves, all that is not
-    // what read_entity_tag assumes anyway is what the stack gave it (applyComponentsFromItemStack:
-    // Entity's CUSTOM_NAME, CUSTOM_DATA; what its class takes - a variant, a colour - is put on behind
-    // finalize_spawn, under the egg's tag: take_stack_components). The egg's own tag counts for
-    // an operator only on the types vanilla keeps to them (EntityType.onlyOpCanSetNbt).
-    base::ByteBuf given;
-    {
-        nbt::Writer w(given);
-        w.root(nbt::kCompound);
-        const item::Patches::Found name = item::effective(held, item::component::kCustomName);
-        if (name.state == item::Patches::State::kSet && !name.value.empty())
-            w.put_raw("CustomName", static_cast<nbt::Type>(name.value[0]), name.value.subspan(1));
-        const item::Patches::Found custom = item::effective(held, item::component::kCustomData);
-        if (custom.state == item::Patches::State::kSet && !custom.value.empty())
-            w.put_raw("data", nbt::kCompound, custom.value.subspan(1));
-        // (NeutralMob.addPersistentAngerSaveData of a fresh one: 0, which read_entity_tag would read as -1 where it
-        // is not said - Game::loaded_without_tag.)
-        if (neutral_type(type)) w.put_long("anger_end_time", 0);
-        // (Vindicator.addAdditionalSaveData of one that the stack's CUSTOM_NAME has just called Johnny.)
-        if (type == entity_type::kVindicator && name.state == item::Patches::State::kSet && is_johnny(name.value))
-            w.put_byte("Johnny", 1);
-        w.end_compound();
-    }
-    nbt::Doc base_doc, egg_doc, merged_doc, lent_doc;
-    if (base_doc.parse({given.data, given.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return Used::kPass;
-    nbt::Tag tag = base_doc.root(), egg_tag;
-    base::ByteBuf merged;
+    // The egg's own tag (its type's id is no part of it). It counts for an operator only on the types vanilla keeps to them
+    // (EntityType.onlyOpCanSetNbt).
+    nbt::Doc egg_doc;
+    nbt::Tag over;
     if (!rest.empty() && (!info.op_only_data || players_[pi].level > 0) &&
-        egg_doc.parse(rest, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && egg_doc.root().type == nbt::kCompound &&
-        egg_doc.root().size() > 0) {
-        // What it wears and the chances it drops it by are put over what finalize_spawn made of it, as vanilla puts
-        // the whole tag (Game::put_tag_equipment): here the tag lends the rest, and those two wait. (One whose stacks
-        // hold what this server does not read is not made, as read_entity_tag would refuse it.)
-        nbt::Tag lent = egg_doc.root();
-        if (const nbt::Tag worn = lent.get("equipment"); worn.type == nbt::kCompound)
-            for (const nbt::Tag e : worn.entries()) {
-                ItemStack probe;
-                if (e.type == nbt::kCompound && item::stack_from_nbt(e, probe, true) == item::Verdict::kUnsupported) {
-                    LOG_DEBUG("%s: a spawn egg of items with components this server does not read", players_[pi].name.c_str());
-                    return Used::kPass;
-                }
-            }
-        base::ByteBuf rest_of_it;
-        if (lent.get("equipment") || lent.get("drop_chances")) {
-            nbt::Writer w(rest_of_it);
-            w.root(nbt::kCompound);
-            for (const nbt::Tag e : lent.entries())
-                if (e.name() != "equipment" && e.name() != "drop_chances") w.put_raw(e.name(), e.type, e.bytes());
-            w.end_compound();
-            if (lent_doc.parse({rest_of_it.data, rest_of_it.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
-                return Used::kPass;
-            lent = lent_doc.root();
-        }
-        nbt::Writer(merged).root(nbt::kCompound);
-        nbt::merge(tag, lent, merged);
-        if (merged_doc.parse({merged.data, merged.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
-            return Used::kPass;
-        tag = merged_doc.root();
-        egg_tag = egg_doc.root();
-        // Entity.load takes Pos from it too: the egg's tag may put what it makes elsewhere.
-        // (One that names no place, or no finite one, vanilla answers with (0, 0, 0) or an
-        // exception; nothing is made of it here.)
-        if (const nbt::Tag p = tag.get("Pos")) {
-            double v[3];
-            u32 n = 0;
-            if (p.collection() && p.size() == 3)
-                for (const nbt::Tag e : p.elements())
-                    if (e.numeric() && std::isfinite(v[n] = e.as_double())) ++n;
-            if (n != 3) {
-                LOG_DEBUG("%s: a spawn egg whose tag puts what it makes nowhere", players_[pi].name.c_str());
-                return Used::kPass;
-            }
-            x = std::clamp(v[0], -3.0000512E7, 3.0000512E7), y = std::clamp(v[1], -2.0E7, 2.0E7);
-            z = std::clamp(v[2], -3.0000512E7, 3.0000512E7);
-        }
+        egg_doc.parse(rest, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && egg_doc.root().type == nbt::kCompound)
+        over = egg_doc.root();
+    // Entity.load takes Pos from it too: the egg's tag may put what it makes elsewhere.
+    double to[3] = {x, y, z};
+    if (!place_in_tag(over, to)) {
+        LOG_DEBUG("%s: a spawn egg whose tag puts what it makes nowhere", players_[pi].name.c_str());
+        return Used::kPass;
     }
     if (ents_.full()) return Used::kPass;
     std::string why;
-    const u32 made = summon(type, x, y, z, tag, why, yaw);
+    u32 made = kNone;
+    if (info.mob) {
+        // EntityType.create: "mob.finalizeSpawn(level, level.getCurrentDifficultyAt(mob.blockPosition()), reason, null)" where
+        // it was set; then postSpawnConfig (createDefaultStackConfig) - "entity.applyComponentsFromItemStack(itemStack)"
+        // (appendComponentsConfig), and updateCustomEntityTag -> TypedEntityData.loadInto (appendCustomEntityStackConfig).
+        // Nobody has been told of it yet: what a client is shown first is what comes of all three.
+        made = summon(type, x, y, z, yaw);
+        finalize_spawn(made);
+        if (const u32 row = ents_.by_slot(made); row != kNone) {
+            take_stack_components(row, held);
+            if (!load_over(made, over, why)) remove_entity(made), made = kNone;
+        }
+    } else {
+        // What is no mob has no finalizeSpawn, and what a new one saves is what a tag without the key reads as - but for what
+        // the stack gave it, under the egg's tag: Entity's CUSTOM_NAME and CUSTOM_DATA.
+        base::ByteBuf given, merged;
+        {
+            nbt::Writer w(given);
+            w.root(nbt::kCompound);
+            const item::Patches::Found name = item::effective(held, item::component::kCustomName);
+            if (name.state == item::Patches::State::kSet && !name.value.empty())
+                w.put_raw("CustomName", static_cast<nbt::Type>(name.value[0]), name.value.subspan(1));
+            const item::Patches::Found custom = item::effective(held, item::component::kCustomData);
+            if (custom.state == item::Patches::State::kSet && !custom.value.empty())
+                w.put_raw("data", nbt::kCompound, custom.value.subspan(1));
+            w.end_compound();
+        }
+        nbt::Doc given_doc, merged_doc;
+        if (given_doc.parse({given.data, given.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
+            return Used::kPass;
+        nbt::Tag tag = given_doc.root();
+        if (over) {
+            nbt::Writer(merged).root(nbt::kCompound);
+            nbt::merge(tag, over, merged);
+            if (merged_doc.parse({merged.data, merged.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
+                return Used::kPass;
+            tag = merged_doc.root();
+        }
+        made = summon(type, to[0], to[1], to[2], tag, why, yaw);
+    }
     if (made == kNone) {
         LOG_DEBUG("%s: a spawn egg of what this server cannot make: %s", players_[pi].name.c_str(), why.c_str());
         return Used::kPass;
     }
-    // EntityType.create: Mob.finalizeSpawn and its class's, then what its class takes of the stack's components
-    // (appendComponentsConfig), then the egg's tag put over all of it (appendCustomEntityStackConfig). Here the tag
-    // is read first - but for what it wears - and finalize_spawn then draws what it draws as on a new one, each
-    // component is taken where the tag has no key for it (take_stack_components), and what the tag says it wears and
-    // drops is put over the rest at the end (put_tag_equipment): vanilla's result, by another way to it.
-    finalize_spawn(made);
-    if (egg_tag) raider_keys_over(made, egg_tag);
-    if (const u32 row = ents_.by_slot(made); row != kNone) take_stack_components(row, held, egg_tag);
-    if (egg_tag && !put_tag_equipment(made, egg_tag)) return Used::kSuccess;
     // EntityType.spawn: "level.addFreshEntityWithPassengers(entity); if (entity instanceof Mob mob)
     // mob.playAmbientSound()" - what its class says, of a type that thinks here (of one that does not,
     // nothing is known of its sound: it is silent). A sound at a place, which a client hears whether or

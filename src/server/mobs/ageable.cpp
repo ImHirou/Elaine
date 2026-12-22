@@ -89,7 +89,9 @@ i32 Game::age_of(u32 row) const {
 // AgeableMob.setAge: its age, and whether it is a baby - which whoever sees it is told (DATA_BABY_ID). One below
 // nought that nothing holds back counts up a tick a pass, from its next one on; one above nought counts down.
 // One that is a baby no more is as large as its kind is, where that fits (Entity.refreshDimensions).
-void Game::set_age(u32 row, i32 age) {
+// `loaded`: by a tag, before it had its first tick ("if (... !firstTick ...) fudgePositionAfterSizeChange(oldDim)") - one that
+// was made a baby, and whose spawn egg says that it is grown, stands where it was made.
+void Game::set_age(u32 row, i32 age, bool loaded) {
     const PoseSize before = size_of_ageable(row);
     entity::Cold& c = ents_.make_cold(row);
     const bool was = c.age < 0;
@@ -105,7 +107,7 @@ void Game::set_age(u32 row, i32 age) {
     }
     if (was == (age < 0)) return;
     ents_.dirty[row] |= 1u << ed::ageable_mob::kBaby;
-    if (was) grown(row, before);
+    if (was && !loaded) grown(row, before);
     wake(ents_.slot[row]);
     age_changed(row, was);
 }

@@ -118,11 +118,9 @@ void Game::camel_stand_up_instantly(u32 row) {
     ents_.set_last_pose_tick(row, std::max<i64>(0, static_cast<i64>(time_) - kStandupTicks - 1));
 }
 
-// Camel.finalizeSpawn: "resetLastPoseChangeTickToFullStand(level.getLevel().getGameTime())". (A spawn egg's tag is on it
-// already where vanilla puts it over this: what it says of its pose stays.)
+// Camel.finalizeSpawn: "resetLastPoseChangeTickToFullStand(level.getLevel().getGameTime())".
 void Game::camel_finalized(u32 row) {
-    if (ents_.last_pose_tick(row) == 0)
-        ents_.set_last_pose_tick(row, std::max<i64>(0, static_cast<i64>(time_) - kStandupTicks - 1));
+    ents_.set_last_pose_tick(row, std::max<i64>(0, static_cast<i64>(time_) - kStandupTicks - 1));
 }
 
 // ---------------------------------------------------------------------------- its mind and its body

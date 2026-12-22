@@ -445,6 +445,42 @@ TEST(Attributes, TheSpawnBonusIsAModifierOnceItIsAskedFor) {
     EXPECT_EQ(a.touched(player), 0u);
 }
 
+TEST(Attributes, TheSpawnBonusSaidBackIsTheBonusStill) {
+    // What a mob saves of FOLLOW_RANGE loaded into it again (TypedEntityData.loadInto: a spawn egg's mob): the same base and
+    // the same modifier, and nothing of its own to keep them in. Any other base, amount or modifier is one.
+    World w;
+    const u32 pig = w.make(et::kPig, false, {0x1234, 0x5678}), cow = w.make(et::kCow, false, {0x1234, 0x9999}),
+              sheep = w.make(et::kSheep, false, {3, 4}), hen = w.make(et::kChicken, false, {5, 6});
+    Attributes& a = w.s.attrs;
+    double amount[4] = {};
+    const u32 all[4] = {pig, cow, sheep, hen};
+    for (u32 i = 0; i < 4; ++i) {
+        a.give_spawn_bonus(all[i]);
+        ASSERT_TRUE(a.modifier_value(all[i], attr::kFollowRange, attr::kRandomSpawnBonus, amount[i]));
+    }
+    const auto said = [](double by) {
+        return std::vector<Modifier>{entity::make_modifier(attr::kRandomSpawnBonus, by, attr::kAddMultipliedBase)};
+    };
+    a.apply(pig, attr::kFollowRange, 16.0, said(amount[0]));
+    EXPECT_TRUE(a.implicit_bonus(pig));
+    EXPECT_EQ(a.instance(pig, attr::kFollowRange), nullptr);
+    EXPECT_EQ(bits(a.value(pig, attr::kFollowRange)), bits(16.0 + 16.0 * amount[0]));
+    // Another amount under its id: that one.
+    a.apply(cow, attr::kFollowRange, 16.0, said(0.25));
+    EXPECT_FALSE(a.implicit_bonus(cow));
+    EXPECT_EQ(a.value(cow, attr::kFollowRange), 20.0);
+    // Another base under it.
+    a.apply(sheep, attr::kFollowRange, 32.0, said(amount[2]));
+    EXPECT_FALSE(a.implicit_bonus(sheep));
+    EXPECT_EQ(a.value(sheep, attr::kFollowRange), 32.0 + 32.0 * amount[2]);
+    // A modifier of another id goes beside it, as vanilla's puts it over what is there: nothing is taken off.
+    const Modifier more[] = {entity::make_modifier("probe:far", 4.0, attr::kAddValue)};
+    a.apply(hen, attr::kFollowRange, 16.0, more);
+    EXPECT_FALSE(a.implicit_bonus(hen));
+    EXPECT_TRUE(a.has_modifier(hen, attr::kFollowRange, attr::kRandomSpawnBonus));
+    EXPECT_EQ(a.value(hen, attr::kFollowRange), 20.0 + 20.0 * amount[3]);
+}
+
 TEST(Attributes, AreKeptAsTheyWere) {
     World w;
     const u32 pig = w.make(et::kPig, false, {0x1234, 0x5678});

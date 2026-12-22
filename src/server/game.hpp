@@ -899,7 +899,7 @@ class Game {
     // The pass over the entities that what is set now is first counted in: this one's, if none is under way.
     u64 next_pass() const { return entity_tick_ + (entities_ticked_ ? 1 : 0); }
     i32 age_of(u32 row) const;
-    void set_age(u32 row, i32 age);
+    void set_age(u32 row, i32 age, bool loaded = false);
     void grown(u32 row, PoseSize small);
     void age_up(u32 row, i32 seconds, bool forced);
     bool can_age_up(u32 row) const;
@@ -1169,7 +1169,6 @@ class Game {
     bool populate_equipment(u32 slot, const ai::Mind& mind, float special);
     bool enchant_spawn_equipment(u32 slot, const ai::Mind& mind, float special);
     bool halloween_head(u32 slot);
-    bool put_tag_equipment(u32 slot, nbt::Tag over);  // a spawn egg's equipment and drop_chances, after finalize_spawn
     void look_at_the_date();                          // halloween_, from the clock
     void zombie_attributes(u32 row, float special, SpawnReason reason);
     bool conversion_tick(u32 slot, u32 row, ai::Mind& mind, const Conversion& how, bool afflicted);
@@ -1212,11 +1211,9 @@ class Game {
     };
     static RaiderTag read_raider_tag(nbt::Tag tag);
     void raider_loaded(u32 row, const RaiderTag& tag);
-    void raider_keys_over(u32 slot, nbt::Tag over);
     void write_raider_tag(u32 row, nbt::Writer& w, bool all) const;
     void finalize_raider(u32 row);
     void vindicator_step(MobTick& t);
-    static bool is_johnny(std::span<const u8> name);
     void mob_named(u32 row);
     // ---- what is neutral, and an enderman (server/mobs/mob_enderman.cpp)
     struct NeutralOwn* neutral_of(ai::Mind& mind);
@@ -1257,7 +1254,6 @@ class Game {
     void enderman_loaded(u32 row, ai::Mind& mind, const MonsterTag& tag);
     void anger_loaded(u32 row, ai::Mind& mind, const MonsterTag& tag);
     void loaded_without_tag(u32 slot);
-    static bool neutral_type(u32 type);
     // ---- a shulker, and what it shoots (server/mobs/mob_shulker.cpp)
     static world::Aabb shulker_progress_box(u32 dir, float from, float to, const double at[3]);
     world::Aabb shulker_box(u32 row) const;
@@ -1843,6 +1839,7 @@ class Game {
         i32 time_in_overworld = 0;
         bool cannot_be_hunted = false;
         bool has_love_cause = false, has_egg_time = false;
+        bool no_variant = false, no_sound = false;  // its registry has none of what the tag names: what the entity is, it stays
         Uuid love_cause{};
         std::vector<TagAttribute> attributes;  // `attributes`
         std::vector<entity::Active> effects;   // `active_effects`
@@ -1882,6 +1879,8 @@ class Game {
     void apply_entity_tag(u32 slot, EntityTag&& tag);
     void apply_shot_tag(u32 slot, EntityTag& tag);
     u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f);
+    static bool place_in_tag(nbt::Tag tag, double at[3]);       // Entity.load's Pos; false: it names no place
+    bool load_over(u32 slot, nbt::Tag over, std::string& why);  // TypedEntityData.loadInto: a spawn egg's
     void write_cold_tag(u32 row, nbt::Writer& w) const;
 
     // ---- what the game holds, as the tags vanilla saves it as (server/save/saved_tags.cpp)
@@ -2950,7 +2949,7 @@ class Game {
     };
     static EggType egg_type(const ItemStack& held);
     bool can_spawn(u32 type) const;
-    void take_stack_components(u32 row, const ItemStack& stack, nbt::Tag over);
+    void take_stack_components(u32 row, const ItemStack& stack);
     Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up);
     Used use_egg_on_spawner(u32 pi, proto::BlockPos pos, const EggType& egg);  // server/blocks/spawners.cpp
     // ---- signs (server/blocks/signs.cpp)

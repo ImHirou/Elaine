@@ -22334,7 +22334,10 @@ def a_vindicator_called_johnny_goes_for_whatever_lives(srv: Server):
     # ---- of an egg: its name, and what its own tag says over what is drawn.
     for seq, (line, called, joins) in enumerate((
             ("", False, "1b"), ('[custom_name="Johnny"]', True, "1b"),
-            ('[entity_data={id:"minecraft:vindicator",CanJoinRaid:0b,Johnny:1b}]', True, "0b"))):
+            ('[entity_data={id:"minecraft:vindicator",CanJoinRaid:0b,Johnny:1b}]', True, "0b"),
+            # (...the tag has the last word on who is Johnny; and one that a tag names so is none, as above.)
+            ('[custom_name="Johnny",entity_data={id:"minecraft:vindicator",Johnny:0b}]', False, "1b"),
+            ('[entity_data={id:"minecraft:vindicator",CustomName:"Johnny"}]', False, "1b"))):
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)
         run_command(a, "clear @s")
@@ -22677,6 +22680,151 @@ def what_hatches_takes_the_eggs_components(srv: Server):
     a.send("interact", mc.interact(zombie.id))
     settle(a)
     assert _entity_tag(a, "@e[type=zombie,nbt={IsBaby:1b},limit=1]", "data") == "{b: 2b}"
+
+
+def _dashed(e) -> str:
+    """An entity's UUID as a command is told it."""
+    return "-".join((e.uuid[:8], e.uuid[8:12], e.uuid[12:16], e.uuid[16:20], e.uuid[20:]))
+
+
+def _attribute(a: Client, made: list, what: str) -> list:
+    """What /attribute tells of `what` ("movement_speed get") of each of these."""
+    return [float(said["with"][-1]) for said in _ask_all(a, [f"attribute {_dashed(e)} minecraft:{what}" for e in made])]
+
+
+def _brood(a: Client, kind: str, tag: str, n: int, seq: int, wide: int = 4, deep: int = 5) -> list:
+    """Alice's egg of `kind`, with `tag` in its entity_data, used `n` times on the grass beside her, on so many blocks -
+    whatever else was there is gone -: what she was shown of it, `n` of them."""
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    run_command(a, "clear @s")
+    run_command(a, f'give @s {kind}_spawn_egg[entity_data={{id:"minecraft:{kind}"{tag}}}]')
+    hold(a, 0)
+    x, y, z = SPAWN
+    for i in range(n):
+        click(a, (math.floor(x) + 2 + i % wide, math.floor(y) - 1, math.floor(z) - 2 + i // wide % deep), 1, seq=seq + i)
+    collect(a)
+    made = list(of_type(a, "k" + "".join(p.capitalize() for p in kind.split("_"))).values())
+    assert len(made) == n, (kind, tag, len(made))
+    return made
+
+
+def _many(a: Client, kind: str, tag: str) -> int:
+    """How many of `kind` are saved with what `tag` says: as many as a /swing finds."""
+    said = said_one(a, f"swing @e[type={kind},nbt={tag}]")
+    if said == failure(tr("argument.entity.notfound.entity")):
+        return 0
+    assert said["translate"].startswith("commands.swing.success."), said
+    return said["with"][0] if said["translate"].endswith(".multiple") else 1
+
+
+@test()
+def what_an_egg_says_of_its_mob_goes_over_what_was_drawn(srv: Server):
+    """EntityType.create finishes a mob (Mob.finalizeSpawn) and loads the egg's tag over what that saves
+    (TypedEntityData.loadInto), so the tag has the last word on every key it names. On hard in an old world: of the zombies
+    whose egg says no to it none picks up loot, breaks doors or is young - of those whose egg says nothing half pick up loot -,
+    and those whose egg says yes are fast babies, all of them; no spider has an effect that its egg's list has not; no hoglin
+    is young, and none hits as a young one does, but those whose egg says that they are; and no vindicator leads."""
+    a = monster_start(srv)
+    run_command(a, "difficulty hard")
+    run_command(a, "time set 1554000")      # (the special multiplier is 0.875 there)
+
+    speeds = lambda made: {round(v, 3) for v in _attribute(a, made, "movement_speed get")}       # noqa: E731
+    young = lambda made: sum(e.data.get(mc.ZOMBIE_DATA["kBaby"], (0, False))[1] for e in made)       # noqa: E731
+    # "random.nextFloat() < 0.55f * difficultyModifier": 0.48 of them. (None, or all, of sixty: never.)
+    _brood(a, "zombie", "", 60, 10000)
+    assert 0 < _many(a, "zombie", "{CanPickUpLoot:1b}") < 60
+    # (...0.0875 of them break doors, and 0.04 lead, who do so too; 0.05 are young.)
+    made = _brood(a, "zombie", ",CanPickUpLoot:0b,CanBreakDoors:0b,IsBaby:0b", 60, 10100)
+    assert [_many(a, "zombie", tag) for tag in ("{CanPickUpLoot:1b}", "{CanBreakDoors:1b}", "{IsBaby:1b}")] == [0, 0, 0]
+    assert young(made) == 0 and speeds(made) == {0.23}, (young(made), speeds(made))
+    made = _brood(a, "zombie", ",CanPickUpLoot:1b,CanBreakDoors:1b,IsBaby:1b", 10, 10200)
+    assert [_many(a, "zombie", tag) for tag in ("{CanPickUpLoot:1b}", "{CanBreakDoors:1b}", "{IsBaby:1b}")] == [10, 10, 10]
+    assert young(made) == 10 and speeds(made) == {0.345}, (young(made), speeds(made))
+    # A spider draws an effect one time in eleven: "activeEffects.clear()", and what the list has. (None of sixty: 0.004.)
+    _brood(a, "spider", ",active_effects:[]", 60, 10300)
+    assert _many(a, "spider", "{active_effects:[{}]}") == 0
+    # A hoglin is young one time in five: "setAge" of the tag's nought crosses it, so it hits as a grown one does - and stands
+    # where it was made, though a stone beside it leaves one that has grown no room (refreshDimensions: "!this.firstTick").
+    of_young = '{attributes:[{id:"minecraft:attack_damage",base:0.5d}]}'
+    x, y, z = (math.floor(v) for v in SPAWN)
+    setblock(a, (x + 3, y, z - 2), "stone")
+    made = _brood(a, "hoglin", ",Age:0", 40, 10400, 1, 1)
+    assert (_many(a, "hoglin", "{Age:0}"), _many(a, "hoglin", of_young)) == (40, 0)
+    assert {e.spawned[0] for e in made} == {(x + 2.5, float(y), z - 1.5)}, {e.spawned[0] for e in made}
+    setblock(a, (x + 3, y, z - 2), "air")
+    _brood(a, "hoglin", ",Age:-100", 10, 10500)
+    assert (_many(a, "hoglin", "{Age:-100}"), _many(a, "hoglin", of_young)) == (10, 10)
+    # A vindicator leads six times in a hundred. (None of sixty: one time in forty.)
+    _brood(a, "vindicator", ",PatrolLeader:0b", 60, 10600)
+    assert _many(a, "vindicator", "{PatrolLeader:1b}") == 0
+    _brood(a, "vindicator", ",PatrolLeader:1b", 5, 10700)
+    assert _many(a, "vindicator", "{PatrolLeader:1b}") == 5
+
+
+@test()
+def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
+    """TypedEntityData.loadInto loads into the entity that finalizeSpawn finished, and what no key of the egg's tag says of it
+    stays: the attributes that were drawn, where the tag names others - one it names has its base and its modifier, put over
+    those of the same id -, the health it was made with, though the most is twice that now, and its UUID, whatever the tag
+    says that is. A camel lies whose tag says so, and stands of an egg that says nothing; a skeleton whose tag gives it a
+    sword goes for its enemies with that. A tag that turns it nowhere, or puts it nowhere, or asks for a young horse makes
+    nothing: nobody is shown anything, nor hears it, and no arm swings."""
+    a, b = monster_start(srv), srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    settle(a, b)
+    run_command(a, "difficulty hard")
+    run_command(a, "time set 1554000")
+    x, y, z = SPAWN
+    # Zombie.handleAttributes: a base for the reinforcements ("nextDouble() * 0.1"), a bonus on the knockback resistance
+    # ("nextDouble() * 0.05"), a longer sight ("nextDouble() * 1.5 * special", where that is more than one).
+    made = _brood(a, "zombie", ',attributes:[{id:"minecraft:spawn_reinforcements",base:0.5d},{id:"minecraft:follow_range",base:20d,'
+                  'modifiers:[{id:"minecraft:zombie_random_spawn_bonus",amount:0.5d,operation:"add_multiplied_total"}]}]', 20, 11000)
+    assert set(_attribute(a, made, "spawn_reinforcements base get")) == {0.5}
+    assert set(_attribute(a, made, "follow_range base get")) == {20.0}
+    assert set(_attribute(a, made, "follow_range modifier value get minecraft:zombie_random_spawn_bonus")) == {0.5}
+    drawn = _attribute(a, made, "knockback_resistance get")
+    assert all(0 < v < 0.0501 for v in drawn) and len(set(drawn)) > 10, drawn
+    # "setHealth(input.getFloatOr("Health", getMaxHealth()))": what it saved. (/summon's tag has no Health: all of the most.)
+    twice = 'attributes:[{id:"minecraft:max_health",base:20d}]'
+    _brood(a, "cow", "," + twice, 1, 11100)
+    assert _entity_tag(a, "@e[type=cow,limit=1]", "Health") == "10.0f"
+    run_command(a, "kill @e[type=cow]")
+    step_game(a, 22)
+    _mob(a, "kCow", f"summon cow {x + 3} {y} {z} {{{twice}}}")
+    assert _entity_tag(a, "@e[type=cow,limit=1]", "Health") == "20.0f"
+    (pig,) = _brood(a, "pig", ',UUID:[I;1,2,3,4],Tags:["it"]', 1, 11110)
+    assert _entity_tag(a, "@e[tag=it,limit=1]", "UUID") != "[I; 1, 2, 3, 4]" and pig.uuid != "00000001000000020000000300000004"
+    # A camel: one that has lain down since a tick before the world's first, and one that stands.
+    (camel,) = _brood(a, "camel", ",LastPoseTick:-50L", 1, 11120)
+    assert _posed(camel) == (mc.POSE["kSitting"], -50), camel.data
+    (camel,) = _brood(a, "camel", "", 1, 11130)
+    assert _posed(camel)[0] == mc.POSE["kStanding"] and _posed(camel)[1] >= 0, camel.data
+    # AbstractSkeleton.readAdditionalSaveData: "reassessWeaponGoal()". (Each is made with a bow, and the goal for it.)
+    for tag, goal in (("", "RangedBowAttackGoal"), (',equipment:{mainhand:{id:"minecraft:iron_sword"}}', "MeleeAttackGoal")):
+        (skeleton,) = _brood(a, "skeleton", tag, 1, 11140)
+        step_game(a, 2)
+        told = [name for _, name in _goals_told(a, skeleton) if name in ("RangedBowAttackGoal", "MeleeAttackGoal")]
+        assert told == [goal], (tag, told)
+
+    # ---- nothing - and, last, what an egg of the same makes that is turned somewhere: heard once, and the arm swings.
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    turned = {"Rotation": [mc.Float(float("nan")), mc.Float(0.0)]}
+    for i, (kind, tag) in enumerate((("kPig", turned), ("kPig", {"Pos": [mc.Double(x), mc.Double(float("inf")), mc.Double(z)]}),
+                                     ("kHorse", {"Age": -100}), ("kPig", {"Rotation": [mc.Float(90.0), mc.Float(0.0)]}))):
+        a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(
+            I["kPigSpawnEgg"], 1, {"kEntityData": varint(mc.ENTITY_TYPE[kind]) + mc.nbt(tag)}))
+        hold(a, 0)
+        settle(a, b)
+        del a.ambient_sounds[:]
+        mark = len(b.entity_log)
+        click(a, (math.floor(x) + 2, math.floor(y) - 1, math.floor(z)), 1, seq=11200 + i)
+        collect(a)
+        settle(b)
+        made, swung = of_type(b, kind), any(n == "swing_animation" for n, _, _ in b.entity_log[mark:])
+        assert (len(made), swung, len(a.ambient_sounds)) == ((1, True, 1) if i == 3 else (0, False, 0)), (kind, tag, made, swung)
 
 
 @test()
@@ -25265,7 +25413,7 @@ def what_is_a_mobs_own_is_kept(srv: Server):
                         for (kind, key, value), (x, y, z) in zip(made, places)])
     assert all(m["translate"] == "commands.summon.success" for m in said), said
     settle(a)
-    at = {e.pos: "-".join((e.uuid[:8], e.uuid[8:12], e.uuid[12:16], e.uuid[16:20], e.uuid[20:])) for e in a.entities.values()}
+    at = {e.pos: _dashed(e) for e in a.entities.values()}
     ids = [at[place] for place in places]
 
     def tags() -> list:
