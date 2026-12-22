@@ -12915,6 +12915,268 @@ def a_bow_shoots(srv: Server):
     assert a.own_data[ARROWS] == (INT, 1) and b.entities[ida].data[ARROWS] == (INT, 1)
 
 
+def _crossbow_range(srv: Server) -> tuple:
+    """Alice, an operator, and Bob, who looks east at a wall of stone six blocks off, both survivors in a game that stands
+    still. Hands back them, Bob's place, and what he does: `press(hand)` - the right button goes down -, `let_go()`, and
+    `load(hand)`, which holds it for as long as a crossbow takes and lets go."""
+    a, b, _, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "game_event", "player_abilities",
+                           "player_info_update", "player_info_remove"}
+    at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
+    seq = [1700]
+
+    def press(hand: int = 0, pitch: float = 0.0) -> None:
+        seq[0] += 1
+        use(b, seq[0], -90.0, pitch, hand)
+
+    def let_go() -> None:
+        b.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # RELEASE_USE_ITEM
+
+    def load(hand: int = 0, ticks: int = 28) -> None:
+        press(hand)
+        settle(a, b, ticks=ticks)       # (a player ticks once a loop, in a game that stands too)
+        let_go()
+        settle(a, b, ticks=3)
+
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    wall = int(at[0]) + 6
+    said_one(a, f"fill {wall} {int(at[1])} {int(at[2]) - 3} {wall} {int(at[1]) + 3} {int(at[2]) + 3} stone")
+    b.send("move_player_rot", struct.pack(">ffB", -90.0, 0.0, 1))
+    b.send("client_tick_end")
+    settle(a, b)
+    return a, b, idb, at, press, let_go, load
+
+
+@test(gamemode="survival")
+def a_crossbow_is_loaded_and_shoots(srv: Server):
+    """CrossbowItem: held down by who has an arrow, it is heard as it is drawn, and after a second and a quarter it is loaded: the
+    arrow is in its stack (CHARGED_PROJECTILES), which everybody sees; let go of before, it is not. The next click shoots it - a
+    critical arrow of 3.15 blocks a tick, its shooter's -, and it is empty and one use worn; no arm swings. The arrow sounds of a
+    crossbow where it hits, and of an arrow from then on. It is used from the other hand as well, a creative player's costs
+    nothing and is nobody's to pick up, and one that shoots its last use breaks."""
+    a, b, idb, (bx, by, bz), press, let_go, load = _crossbow_range(srv)
+    BYTE, USING, ARROW_FLAGS = mc.SERIALIZER["kByte"], mc.DATA["kLivingEntityFlags"], mc.ARROW_DATA["kIdFlags"]
+    HOTBAR, S, C = 36, mc.SOUND, mc.COMPONENT
+    LOADING = (S["kItemCrossbowLoadingStart"], S["kItemCrossbowLoadingMiddle"], S["kItemCrossbowLoadingEnd"])
+    ONE = "@e[type=arrow,limit=1]"
+
+    def using() -> int:
+        return a.entities[idb].data.get(USING, (BYTE, 0))[1]
+
+    # ---- no arrow: not drawn at all.
+    said_one(a, "give Bob crossbow")
+    settle(a, b)
+    press()
+    settle(a, b, ticks=4)
+    assert using() & 1 == 0
+    said_one(a, "give Bob arrow 16")
+    settle(a, b)
+
+    # ---- let go of at once: drawn, not loaded, no arrow gone.
+    press()
+    settle(a, b, ticks=2)
+    assert using() & 1, "Alice sees him draw"
+    let_go()
+    settle(a, b, ticks=3)
+    menu = server_menu(b)
+    assert using() & 1 == 0 and menu[HOTBAR] == plain("kCrossbow") and menu[HOTBAR + 1] == plain("kArrow", 16), menu[HOTBAR:HOTBAR + 2]
+
+    # ---- held for as long as it takes: heard three times - at a fifth of the way, at half, and as it is loaded.
+    heard = len(a.sounds)
+    load()
+    sounds = [x for x in a.sounds[heard:] if x[0] in LOADING]
+    assert [x[0] for x in sounds] == list(LOADING), sounds
+    assert [x[3] for x in sounds] == [0.5, 0.5, 1.0] and sounds[0][4] == sounds[1][4] == 1.0, sounds
+    assert 1 / 1.5 + 0.2 - 1e-6 <= sounds[2][4] <= 1.2 + 1e-6 and all(x[1] == 7 for x in sounds), sounds
+    loaded = (I["kCrossbow"], 1, {"kChargedProjectiles": [(I["kArrow"], 1, {})]})
+    menu = server_menu(b)
+    assert menu[HOTBAR] == loaded and menu[HOTBAR + 1] == plain("kArrow", 15), menu[HOTBAR:HOTBAR + 2]
+    assert a.entities[idb].equipment[0] == loaded, a.entities[idb].equipment
+
+    # ---- the next click: shot. (The client has predicted it and is told its whole menu; nobody sees an arm swing.)
+    heard, mark = len(a.sounds), len(a.entity_log)
+    press()
+    settle(a, b, ticks=3)
+    (arrow,) = of_type(a, "kArrow")
+    e = a.entities[arrow]
+    assert e.object_data == idb and e.data.get(ARROW_FLAGS) == (BYTE, 1), (e.object_data, e.data)
+    eyes = by + struct.unpack(">f", struct.pack(">f", 1.62))[0] - 0.10000000149011612
+    assert e.spawned[0] == (bx, eyes, bz), e.spawned
+    assert all(abs(got - want) < 3.15 * 0.0172275 + 1e-3 for got, want in zip(e.spawned[1], (3.15, 0.0, 0.0))), e.spawned
+    assert a.sounds[heard:] == [(S["kItemCrossbowShoot"], 7, (bx, by, bz), 1.0, 1.0)], a.sounds[heard:]
+    assert not [x for x in a.entity_log[mark:] if x[0] == "swing_animation"] and using() & 1 == 0
+    assert server_menu(b)[HOTBAR] == (I["kCrossbow"], 1, {"kDamage": 1})
+    assert _entity_tag(a, ONE, "SoundEvent") == '"minecraft:item.crossbow.hit"' and _entity_tag(a, ONE, "pickup") == "1b"
+    # ...it hits the wall, and is heard as a crossbow's; from then on it is an arrow like any other.
+    heard = len(a.sounds)
+    step_game(a, 3)
+    assert [x[0] for x in a.sounds[heard:]] == [S["kItemCrossbowHit"]], a.sounds[heard:]
+    assert _entity_tag(a, ONE, "SoundEvent") == '"minecraft:entity.arrow.hit"'
+    # What is empty is drawn again by the next click, and not shot.
+    press()
+    settle(a, b, ticks=2)
+    assert using() & 1 and len(of_type(a, "kArrow")) == 1
+    let_go()
+    run_command(a, "kill @e[type=arrow]")
+
+    # ---- from the other hand, of a creative player: the arrow stays, and the one that was shot is nobody's but such a player's.
+    b.send("player_action", varint(7) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # SWAP_ITEM_WITH_OFFHAND
+    run_command(a, "gamemode creative Bob")
+    settle(a, b)
+    load(1)
+    menu = server_menu(b)
+    (shot,) = menu[45][2]["kChargedProjectiles"]
+    assert shot[:2] == (I["kArrow"], 1) and list(shot[2]) == ["kIntangibleProjectile"], shot
+    assert menu[HOTBAR + 1] == plain("kArrow", 15), menu[HOTBAR + 1]
+    assert a.entities[idb].equipment[1][2]["kChargedProjectiles"] == [shot]
+    press(1)
+    settle(a, b, ticks=3)
+    assert len(of_type(a, "kArrow")) == 1 and _entity_tag(a, ONE, "pickup") == "2b"
+    assert server_menu(b)[45] == (I["kCrossbow"], 1, {"kDamage": 1}), "a creative player's does not wear"
+    run_command(a, "kill @e[type=arrow]")
+    run_command(a, "gamemode survival Bob")
+
+    # ---- one that has a use left shoots, and is gone.
+    said_one(a, "clear Bob crossbow")
+    said_one(a, 'give Bob crossbow[damage=464,charged_projectiles=[{id:"minecraft:spectral_arrow"}]]')
+    settle(a, b)
+    press()
+    settle(a, b, ticks=3)
+    assert len(of_type(a, "kSpectralArrow")) == 1 and server_menu(b)[HOTBAR] is None
+
+
+@test(gamemode="survival")
+def multishot_piercing_and_quick_charge(srv: Server):
+    """Multishot: three arrows for one, ten degrees apart, of which only the first is anybody's to pick up, and three uses of
+    the crossbow; the two at the sides sound higher and lower. Piercing: an arrow goes through as many as its level says and
+    one - each of them hurt, none of them with an arrow in it - and ends at the next, whom it does not hurt; it stays in a wall
+    as any other, and goes through nothing from then on. Quick charge is heard as such."""
+    a, b, idb, (bx, by, bz), press, let_go, load = _crossbow_range(srv)
+    BYTE, INT = mc.SERIALIZER["kByte"], mc.SERIALIZER["kInt"]
+    PIERCES, ARROWS, IN_GROUND = mc.ARROW_DATA["kPierceLevel"], mc.DATA["kArrowCount"], mc.ARROW_DATA["kInGround"]
+    HOTBAR, S = 36, mc.SOUND
+
+    def arm(enchantment: str) -> None:
+        """Bob's hotbar: this crossbow, and sixteen arrows."""
+        run_command(a, "kill @e[type=arrow]")
+        run_command(a, "clear Bob")
+        said_one(a, f"give Bob crossbow[enchantments={{{enchantment}}}]")
+        said_one(a, "give Bob arrow 16")
+        settle(a, b)
+
+    # ---- multishot.
+    arm('"minecraft:multishot":1')
+    load()
+    menu = server_menu(b)
+    charge = menu[HOTBAR][2]["kChargedProjectiles"]
+    assert [(what, n, list(more)) for what, n, more in charge] == [
+        (I["kArrow"], 1, []), (I["kArrow"], 1, ["kIntangibleProjectile"]), (I["kArrow"], 1, ["kIntangibleProjectile"])], charge
+    assert menu[HOTBAR + 1] == plain("kArrow", 15)
+    heard = len(a.sounds)
+    press()
+    settle(a, b, ticks=3)
+    arrows = [e.spawned[1] for _, e in sorted(of_type(a, "kArrow").items(), key=lambda kv: kv[1].spawned[1][2])]
+    side = math.sin(math.radians(10)) * 3.15        # (to the left of who looks east is north: -z)
+    assert len(arrows) == 3 and all(abs(v[2] - want) < 0.06 and abs(v[1]) < 0.06 for v, want in zip(arrows, (-side, 0.0, side))), arrows
+    pitches = [x[4] for x in a.sounds[heard:] if x[0] == S["kItemCrossbowShoot"]]
+    low, high = 1 / 2.3, 1 / 1.8
+    assert len(pitches) == 3 and pitches[0] == 1.0 and low + 0.63 - 1e-6 <= pitches[1] <= high + 0.63 + 1e-6, pitches
+    assert low + 0.43 - 1e-6 <= pitches[2] <= high + 0.43 + 1e-6, pitches
+    assert server_menu(b)[HOTBAR][2]["kDamage"] == 3
+    step_game(a, 1)
+    assert sorted(_entity_tag(a, f"@e[type=arrow,limit=1,sort=nearest,x={bx + 3},y={by + 1.5},z={bz + dz}]", "pickup")
+                  for dz in (-3, 0, 3)) == ["1b", "2b", "2b"]
+
+    # ---- piercing II: through three, up to the fourth.
+    arm('"minecraft:piercing":2')
+    pigs = [_mob(a, "kPig", f'summon pig {bx + 1.5 + i} {by + 1} {bz} {{NoGravity:1b,Tags:["p{i}"],Health:100f,attributes:['
+                            f'{{id:"minecraft:max_health",base:100d}},{{id:"minecraft:knockback_resistance",base:1d}},{NO_SPEED_ATTRIBUTE}]}}')
+            for i in range(4)]
+    load()
+    press()
+    settle(a, b, ticks=3)
+    (arrow,) = of_type(a, "kArrow").values()
+    assert arrow.data[PIERCES] == (BYTE, 2), arrow.data
+    hits = len(a.damage_events)
+    step_game(a, 3)
+    assert [e[:4] for e in a.damage_events[hits:]] == [
+        (pig.id, mc.DAMAGE_TYPE["minecraft:arrow"], idb, arrow.id) for pig in pigs[:3]], a.damage_events[hits:]
+    assert not of_type(a, "kArrow"), "gone where it met the fourth"
+    assert _entity_tag(a, "@e[tag=p3,limit=1]", "Health") == "100.0f"
+    assert all(ARROWS not in pig.data for pig in pigs), [pig.data for pig in pigs]
+
+    # ...two of them, and the wall: it is in it as any other, and heard of a crossbow three times.
+    run_command(a, "kill @e[tag=p2]")
+    run_command(a, "kill @e[tag=p3]")
+    step_game(a, 22)
+    load()
+    heard, hits = len(a.sounds), len(a.damage_events)
+    press()
+    settle(a, b, ticks=3)
+    step_game(a, 4)
+    (arrow,) = of_type(a, "kArrow").values()
+    assert [e[0] for e in a.damage_events[hits:]] == [pigs[0].id, pigs[1].id]
+    assert arrow.data[IN_GROUND][1] is True and arrow.data[PIERCES] == (BYTE, 0), arrow.data
+    assert [x[0] for x in a.sounds[heard:]].count(S["kItemCrossbowHit"]) == 3
+
+    # ---- quick charge III: the start of it is its own, and there is no middle.
+    run_command(a, "kill @e[type=pig]")
+    arm('"minecraft:quick_charge":3')
+    heard = len(a.sounds)
+    load(ticks=12)
+    loading = [x[0] for x in a.sounds[heard:]]
+    assert len(loading) == 2 and loading[1] == S["kItemCrossbowLoadingEnd"], loading
+    assert loading[0] not in (S["kItemCrossbowLoadingStart"], S["kItemCrossbowLoadingMiddle"]), loading
+    assert "kChargedProjectiles" in server_menu(b)[HOTBAR][2]
+
+
+@test(gamemode="survival", chunk_unload_seconds=1)
+def an_arrow_that_pierces_is_a_tags_and_a_files(srv: Server):
+    """`PierceLevel` and `SoundEvent` of an arrow (AbstractArrow.readAdditionalSaveData): a command's arrow goes through a pig and
+    a shield that stops another; both are kept with its chunk; and a level under nought goes through nobody."""
+    a, b, _, (bx, by, bz), press, let_go, load = _crossbow_range(srv)
+    ONE = "@e[type=arrow,limit=1]"
+    still = f'Health:100f,attributes:[{{id:"minecraft:max_health",base:100d}},{NO_SPEED_ATTRIBUTE}]'
+
+    # ---- a shield: Bob holds one up, and an arrow comes from before him.
+    said_one(a, "give Bob shield")
+    settle(a, b)
+    press()
+    settle(a, b, ticks=8)
+    level = f"summon arrow {bx + 2} {by + 1} {bz} {{Motion:[-1.5d,0.0d,0.0d]"
+    was = b.health
+    run_command(a, level + "}")
+    step_game(a, 2)
+    settle(b)
+    assert b.health == was, b.health
+    run_command(a, "kill @e[type=arrow]")
+    run_command(a, level + ",PierceLevel:1b}")
+    step_game(a, 2)
+    settle(b)
+    assert b.health < was, "no shield stops one that pierces"
+    let_go()
+    run_command(a, "kill @e[type=arrow]")
+    run_command(a, "effect give Bob instant_health 1 10")
+
+    # ---- what a tag says of it, it says; and less than nought is no level.
+    run_command(a, f'summon arrow {bx} {by + 2} {bz + 4} {{NoGravity:1b,PierceLevel:-5b,SoundEvent:"block.bell.use"}}')
+    assert _entity_tag(a, ONE, "PierceLevel") == "-5b" and _entity_tag(a, ONE, "SoundEvent") == '"minecraft:block.bell.use"'
+    run_command(a, "kill @e[type=arrow]")
+    run_command(a, f'summon arrow {bx} {by + 2} {bz + 4} {{NoGravity:1b,PierceLevel:3b,SoundEvent:"item.crossbow.hit"}}')
+    # Away until their chunk has left, and back: it is what it was.
+    b.close()
+    settle(a, ticks=6)
+    run_command(a, f"tp @s 1000.5 {by} {bz}")
+    a.sync_chunks(2, (62, 0))
+    until(a, lambda _: run_command(a, f"data get entity {ONE} PierceLevel")["said"][0].get("translate") != "commands.data.entity.query", ticks=1000)
+    run_command(a, f"tp @s {bx} {by} {bz}")
+    a.sync_chunks(2, (0, 0))
+    until(a, lambda _: of_type(a, "kArrow"), ticks=1000)
+    assert _entity_tag(a, ONE, "PierceLevel") == "3b" and _entity_tag(a, ONE, "SoundEvent") == '"minecraft:item.crossbow.hit"'
+    (arrow,) = of_type(a, "kArrow").values()
+    assert arrow.data[mc.ARROW_DATA["kPierceLevel"]] == (mc.SERIALIZER["kByte"], 3), arrow.data
+
+
 @test()
 def whose_a_shot_is(srv: Server):
     """Projectile.getOwner is an EntityReference: whoever has the UUID that its tag says, a mob as well as a player - and one

@@ -1343,6 +1343,9 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (what flies: thrown, shot, where it hits; who a pearl takes with it)
           "entity.arrow.hit", "entity.arrow.shoot", "entity.snowball.throw", "entity.egg.throw", "entity.ender_pearl.throw",
           "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime",
+          # (a crossbow - server/items/ranged_weapons.cpp -: what quick charge has in the place of the first is its table's)
+          "item.crossbow.loading_start", "item.crossbow.loading_middle", "item.crossbow.loading_end", "item.crossbow.shoot",
+          "item.crossbow.hit",
           # (eggs, and what a shelf mushroom sounds like under what lands on it)
           "entity.turtle.egg_break", "entity.turtle.egg_crack", "entity.turtle.egg_hatch", "block.sniffer_egg.crack",
           "block.sniffer_egg.hatch", "block.frogspawn.hatch", "block.shelf_mushroom.bounce",
@@ -1467,7 +1470,7 @@ def ported_block(game_block: dict):
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
-              "kEmptyMap", "kEnderEye"]
+              "kEmptyMap", "kEnderEye", "kCrossbow"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1523,6 +1526,10 @@ PORTED_ITEMS = {
     # use: drawn, for as long as the button is down (getUseDuration: an hour of ticks) - releaseUsing: and shot, as
     # hard as it was drawn (server/entities/projectiles.cpp: Game::release_bow). getUseAnimation: its client's.
     "BowItem": ("kBow", {"getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
+    # use: shot, if it is loaded; else drawn (getUseDuration: an hour) - onUseTick: heard as it is, and loaded when it is drawn
+    # in full. releaseUsing does nothing, and useOnRelease has it one tick more as the button comes up
+    # (server/items/ranged_weapons.cpp). getUseAnimation: its client's.
+    "CrossbowItem": ("kCrossbow", {"getUseAnimation", "getUseDuration", "onUseTick", "releaseUsing", "use", "useOnRelease"}),
     # useOn: held to a block, for ten seconds at the most (getUseDuration) - onUseTick: every tenth tick of that the
     # block it is held to is brushed: heard, and a BrushableBlock gives a little more (server/blocks/brushing.cpp).
     # getUseAnimation: its client's.

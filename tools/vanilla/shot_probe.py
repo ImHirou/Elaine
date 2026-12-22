@@ -4,7 +4,7 @@
 on ours, and diff.
 
     tools/vanilla/compare.py shot_probe                 # both servers, both recordings, the diff
-    tools/vanilla/compare.py shot_probe -k throw        # only that part: fly, whose, throw, bow, dispense, blocks
+    tools/vanilla/compare.py shot_probe -k throw        # only that part: fly, whose, throw, bow, crossbow, dispense, blocks
     shot_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
     shot_probe.py diff <vanilla.json> <ours.json>
 
@@ -21,6 +21,8 @@ on ours, and diff.
             a second - eggs; as a creative player, a survivor, an adventurer, a spectator.
   bow       B shoots: a bow drawn for so many ticks, with and without arrows, with enchantments; the arrow
             is picked up again.
+  crossbow  B loads crossbows and shoots them: a plain one, multishot, piercing, quick charge, one that breaks, from
+            the other hand, and one that was given to it loaded.
   dispense  a dispenser the console fills and powers: arrows, snowballs, eggs - and a pearl, which it drops.
   blocks    what an arrow does to the blocks it hits: a target, a wooden button, a plate.
 
@@ -290,11 +292,56 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("a spectral arrow for the other hand", lambda: b.give(45, "kSpectralArrow", 1), ticks=10)
     step("a survivor again, the bow of flame in its hand; a pig three blocks east of it", lambda: (
         lock.console(f"gamemode survival {name_b}"), b.select(2), b.look(EAST, 20.0),
-        summon("pig", 3, 0, 0, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]')), ticks=10)
+        summon("pig", 3, 0, 0, 'NoAI:1b,Health:100f,attributes:[{id:"minecraft:movement_speed",base:0d},{id:"minecraft:max_health",base:100d}]')),
+         ticks=10)       # (a critical hit is drawn: one of ten points would die of some)
     step("the bow of flame shot at the pig: hit by a spectral arrow", {0: b.use, 26: lambda: b.action(RELEASE_USE)},
          ticks=30, run=3, drawn=True)
-    step("nothing is left of it", lambda: (clear(), lock.console("kill @e[type=arrow]"), lock.console("kill @e[type=item]"),
+    step("nothing is left of the bow's", lambda: (clear(), lock.console("kill @e[type=arrow]"), lock.console("kill @e[type=item]"),
                                            lock.console(f"gamemode creative {name_b}"), b.give(45, None), b.select(0)), ticks=10)
+
+    # ---- shot by B out of a crossbow: loaded for as long as that takes and more, let go of, and shot by the next click.
+    section[0] = "crossbow"
+    step("B is creative, with arrows and crossbows: a plain one, of multishot, of piercing, of quick charge", lambda: (
+        lock.console("difficulty normal"), lock.console(f"gamemode creative {name_b}"), b.give(36, "kCrossbow", 1),
+        b.give(37, "kArrow", 9), b.give(38, "kCrossbow", 1, ench(multishot=1)), b.give(39, "kCrossbow", 1, ench(piercing=1)),
+        b.give(40, "kCrossbow", 1, ench(quick_charge=2)), b.give(41, "kCrossbow", 1, {"kDamage": varint(464)}), b.give(45, None),
+        b.select(0), b.look(EAST, 30.0)), ticks=10)
+    step("...and a survivor, who has to load them", lambda: lock.console(f"gamemode survival {name_b}"), ticks=10)
+    held = {0: b.use, 32: lambda: b.action(RELEASE_USE)}
+    step("let go of a third of the way: heard once, not loaded", {0: b.use, 8: lambda: b.action(RELEASE_USE)}, ticks=12)
+    step("held for as long as it takes: an arrow is in it", held, ticks=36)
+    step("...the next click shoots it: heard, worn, empty", b.use, drawn=True)
+    step("...its arrow is in the ground before B", run=12, drawn=True)
+    step("B walks to that: picked up", lambda: b.move(dx=2.0), drawn=True)
+    step("B walks back, the one of multishot in its hand", lambda: (b.move(dx=-2.0), b.select(2)), ticks=10)
+    step("multishot is loaded: three for one", held, ticks=36)
+    step("...shot: three uses", b.use, drawn=True)
+    step("...they are in the ground", run=12, drawn=True)
+    step("piercing in its hand; two pigs east of it, one behind the other", lambda: (
+        lock.console("kill @e[type=arrow]"), b.select(3), b.look(EAST, 10.0),
+        [summon("pig", dx, 0.6, 0, 'NoAI:1b,NoGravity:1b,Health:100f,attributes:[{id:"minecraft:movement_speed",base:0d},'
+                                             '{id:"minecraft:max_health",base:100d}]') for dx in (2, 3.2)]), ticks=10)
+    step("piercing is loaded", held, ticks=36)
+    step("...shot through both of them", b.use, run=4, drawn=True)
+    step("nothing is left of it; quick charge in its hand", lambda: (
+        clear(), lock.console("kill @e[type=arrow]"), lock.console("kill @e[type=item]"), b.select(4)), ticks=10)
+    step("quick charge is loaded: heard twice", held, ticks=36)
+    step("...and put away, loaded; one that has a use left in its hand", lambda: b.select(5), ticks=10)
+    step("that one is loaded", held, ticks=36)
+    step("...shot: it breaks", b.use, drawn=True)
+    step("...its arrow is in the ground", run=12, drawn=True)
+    # (A command is run ahead of the packets of its loop: a mode and what is given in it are a step each.)
+    step("B is creative again", lambda: (lock.console("kill @e[type=arrow]"), lock.console(f"gamemode creative {name_b}")), ticks=10)
+    step("...a crossbow in its other hand, one arrow with a name", lambda: (
+        b.give(45, "kCrossbow", 1), b.give(37, "kArrow", 1, {"kCustomName": mc.nbt("Sting")}), b.select(8)), ticks=10)
+    step("the other hand's is loaded: the arrow stays", {0: lambda: b.use(1), 32: lambda: b.action(RELEASE_USE)}, ticks=36)
+    step("...shot: nobody's to pick up", lambda: b.use(1), drawn=True)
+    step("...it flies, and lands", run=12, drawn=True)
+    step("one that was given loaded with what is no arrow: an arrow, and stone when it is picked up", {
+        0: lambda: b.give(36, "kCrossbow", 1, {"kChargedProjectiles": varint(1) + varint(mc.ITEM["kStone"]) + varint(1) + varint(0) + varint(0)}),
+        3: lambda: b.select(0), 6: b.use}, ticks=12, run=12, drawn=True)
+    step("nothing is left of all that", lambda: (
+        lock.console("kill @e[type=arrow]"), lock.console("kill @e[type=item]"), [b.give(i, None) for i in (36, 37, 38, 39, 40, 41, 45)]), ticks=10)
 
     # ---- a dispenser two blocks south of B, facing south, with one thing in it, and a block of redstone beside it.
     section[0] = "dispense"
@@ -383,6 +430,8 @@ class Seen:
         self.own_attributes: dict = {}
         self.own_velocity = None
         self.permission_level = 0
+        self.vanished: set = set()
+        self.left_behind: set = set()
 
     apply = mc._apply_entity_packet
 
@@ -483,7 +532,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     continue
                 volume, pitch = r.f32(), r.f32()
                 fixed = event in ("entity.player.teleport",) or (
-                    event.startswith(("block.", "entity.item.pickup", "entity.tnt")) and not event.startswith("block.amethyst"))
+                    event.startswith(("block.", "entity.item.pickup", "entity.tnt", "item.crossbow.loading_start",
+                                      "item.crossbow.loading_middle", "item.crossbow.quick")) and not event.startswith("block.amethyst"))
                 happened.append((name, f"{event} source {source} volume {volume:g}" + (f" pitch {pitch:g}" if fixed else "")))
             elif name == "damage_event":
                 eid, kind, cause, direct = r.varint(), r.varint(), r.varint() - 1, r.varint() - 1
@@ -527,7 +577,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 # (Where B throws no block changes: what a vanilla server sends there is the blocks about a player
                 # whose client stands where the server's own body of it does not.)
                 # (Nor the ground: grass under a block that was put on it is dirt after a random tick, some time.)
-                if near(pos[0], pos[2]) and st["part"] not in ("throw", "bow") and pos[1] >= math.floor(hy):
+                if near(pos[0], pos[2]) and st["part"] not in ("throw", "bow", "crossbow") and pos[1] >= math.floor(hy):
                     happened.append((name, f"{rel(pos)} state {r.varint()}"))
             elif name == "disconnect":
                 happened.append((name, h[:40]))

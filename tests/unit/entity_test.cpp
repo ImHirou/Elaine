@@ -1914,6 +1914,25 @@ TEST(Tracker, AnArrowIsNotWhatItIsPickedUpAs) {
     }
 }
 
+// AbstractArrow.PIERCE_LEVEL: whoever comes to see an arrow is told how many it goes through, if that is any, and whoever sees it
+// that it goes through no more (Tracker::put_data; a byte, and what a tag says of it may be less than nought).
+TEST(Tracker, AnArrowSaysHowManyItGoesThrough) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10);
+    w.ticks(2);
+    const u32 plain = w.add(et::kArrow, 2, 64, 2), piercing = w.add(et::kArrow, 2, 64, 3);
+    w.store.set_arrow_pierce(piercing, 4);
+    EXPECT_EQ(w.store.arrow_pierce(piercing), 4);
+    w.tick();
+    EXPECT_EQ(w.view(a, plain).data.count(ed::abstract_arrow::kPierceLevel), 0u);
+    EXPECT_EQ(w.view(a, piercing).data.at(ed::abstract_arrow::kPierceLevel), 4);
+    w.store.set_arrow_pierce(piercing, 0);
+    w.tick();
+    EXPECT_EQ(w.view(a, piercing).data.at(ed::abstract_arrow::kPierceLevel), 0);
+    w.store.set_arrow_pierce(piercing, -5);
+    EXPECT_EQ(w.store.arrow_pierce(piercing), -5);
+}
+
 TEST(Tracker, ItemEntitiesCarryTheirStack) {
     World w;
     const u32 a = w.add_player(0, 64, 0, 10);

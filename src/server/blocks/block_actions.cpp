@@ -415,7 +415,13 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // BowItem.use: drawn - "player.startUsingItem(hand); return CONSUME" - by who has an arrow to shoot, or
     // everything (FAIL otherwise: nothing).
     if (kind == gen::item_kind::kBow) {
-        if (!p.spectator() && !on_cooldown(p, held) && find_arrows(pi) != kNoArrows) start_using(pi, u.hand, 72000);
+        if (!p.spectator() && !on_cooldown(p, held) && find_arrows(pi, held) != kNoArrows)
+            start_using(pi, u.hand, static_cast<u32>(kWeaponUse));
+        return;
+    }
+    // CrossbowItem.use: shot if it is loaded, drawn if it is not (server/items/ranged_weapons.cpp).
+    if (kind == gen::item_kind::kCrossbow) {
+        if (!p.spectator() && !on_cooldown(p, held)) use_crossbow(pi, held, u.hand);
         return;
     }
     // What is thrown - a snowball, an egg, a pearl - by anybody who is no spectator: a throw is no building.

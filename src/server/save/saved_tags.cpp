@@ -1583,8 +1583,10 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             w.put_byte("pickup", static_cast<i8>(shot.pickup));
             w.put_double("damage", shot.base_damage);
             w.put_byte("crit", (ents_.shot_flags[row] & entity::shot::kCritical) != 0);
-            w.put_byte("PierceLevel", 0);
-            w.put_string("SoundEvent", "minecraft:entity.arrow.hit");
+            w.put_byte("PierceLevel", static_cast<i8>(ents_.arrow_pierce(row)));
+            w.put_string(
+                "SoundEvent",
+                gen::static_registry::kSoundEventNames[shot.sound == kNone ? u32{gen::sound::kEntityArrowHit} : shot.sound]);
             stack("item", ents_.item[row]);
             if (!shot.weapon.empty()) stack("weapon", shot.weapon);
             if (shot.kind == kShotSpectral) w.put_int("Duration", shot.glow);  // SpectralArrow

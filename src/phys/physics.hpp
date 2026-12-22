@@ -543,6 +543,13 @@ void shoot(Motion& m, float rot[2], double x, double y, double z, float power, f
 // not stand).
 void shoot_from_rotation(Motion& m, float rot[2], float x_rot, float y_rot, float y_offset, float power, float uncertainty,
                          const double drawn[6], const double known[3], bool source_on_ground);
+// The way a crossbow shoots (CrossbowItem.shootProjectile), for `shoot`: the way who holds it looks (`x_rot`, `y_rot`: its
+// getViewVector, which of what lives goes by its head), turned by `angle` degrees about what is up to it - in float, as JOML
+// has it.
+void crossbow_way(float x_rot, float y_rot, float angle, float way[3]);
+// ...of one that shoots at somebody, a mob (getProjectileShotVector): the way `to`, turned about what is up to that way - and,
+// where that is straight up or down, to who shoots.
+void crossbow_way_to(const double to[3], float x_rot, float y_rot, float angle, float way[3]);
 // ProjectileDeflection.REVERSE: back the way it came at half of `power` its speed, turned about by 170 to 190
 // degrees. `drawn`: RandomSource.nextFloat().
 void deflect_reverse(Motion& m, float rot[2], double power, float drawn);

@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What a weapon that shoots holds, and what its enchantments make of a shot: the projectiles a crossbow is loaded with
+// (CHARGED_PROJECTILES), what is nobody's to pick up again (INTANGIBLE_PROJECTILE), and the values of EnchantmentHelper
+// that a bow and a crossbow ask for (tools/mcgen/gen_combat.py: ShotAdd, ChargeSounds). Pure: who shoots is the game's
+// (server/items/ranged_weapons.cpp).
+#pragma once
+
+#include <span>
+#include <vector>
+
+#include "base/types.hpp"
+#include "item/combat.hpp"
+#include "item/stack.hpp"
+
+namespace item {
+
+// ItemStack.has(DataComponents.INTANGIBLE_PROJECTILE), and .set(..., Unit.INSTANCE): it was shot for nothing, and only who has
+// everything picks it up again (AbstractArrow.Pickup.CREATIVE_ONLY).
+bool intangible(const ItemStack& stack);
+ItemStack with_intangible(const ItemStack& stack);
+
+// CrossbowItem.isCharged: "!stack.getOrDefault(CHARGED_PROJECTILES, ChargedProjectiles.EMPTY).isEmpty()"
+bool charged(const ItemStack& crossbow);
+// ChargedProjectiles.itemCopies: what it is loaded with, behind what `out` holds. (A template that says what no stack may be
+// is none, and is left out: ItemStackTemplate.create.)
+void charged_projectiles(const ItemStack& crossbow, std::vector<ItemStack>& out);
+// ItemStack.set(CHARGED_PROJECTILES, ChargedProjectiles.ofNonEmpty(projectiles)): the first 1024 of them that are any. False,
+// and `crossbow` is what it was: that would be more components than a stack may have here (kMaxPatchBytes, kMaxPatchDepth).
+bool load(ItemStack& crossbow, std::span<const ItemStack> projectiles);
+// ...and ChargedProjectiles.EMPTY: which is what every crossbow has by itself.
+void unload(ItemStack& crossbow);
+
+// EnchantmentHelper.processProjectileCount(weapon, count) - PROJECTILE_COUNT (multishot): how many are shot for one.
+i32 projectile_count(const ItemStack& weapon, i32 count);
+// EnchantmentHelper.processProjectileSpread(weapon, angle) - PROJECTILE_SPREAD: degrees from the middle to the outermost.
+float projectile_spread(const ItemStack& weapon, float angle);
+// EnchantmentHelper.getPiercingCount(weapon, ammo) - PROJECTILE_PIERCING: how many more an arrow hits behind the first.
+i32 piercing_count(const ItemStack& weapon);
+// CrossbowItem.getChargeDuration - CROSSBOW_CHARGE_TIME (quick charge): the ticks a crossbow takes to load. May be none.
+i32 crossbow_charge_ticks(const ItemStack& crossbow);
+// CrossbowItem.getChargingSounds - CROSSBOW_CHARGING_SOUNDS: sound events, combat::kNoSound for none.
+struct ChargingSounds {
+    u32 start, mid, end;
+};
+ChargingSounds crossbow_charging_sounds(const ItemStack& crossbow);
+
+}  // namespace item

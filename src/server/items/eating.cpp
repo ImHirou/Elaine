@@ -147,6 +147,10 @@ void Game::tick_use(u32 pi) {
                     // BrushItem.onUseTick: a stroke now and then, for ten seconds or until nothing is before it.
                     brush_tick(pi, p.use.hand, p.use.remaining);
                     if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) stop_using(pi);
+                } else if (stack.info().kind == gen::item_kind::kCrossbow) {
+                    // CrossbowItem.onUseTick: heard as it is drawn, and loaded (server/items/ranged_weapons.cpp).
+                    crossbow_tick(pi, p.use.hand, p.use.remaining);
+                    if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) stop_using(pi);
                 } else if (item::blocks_of(stack) || stack.info().kind == gen::item_kind::kBow) {
                     // What is held up - and a bow that is drawn (BowItem.getUseDuration) - is so for as long as
                     // the button is down (an hour of ticks at most).

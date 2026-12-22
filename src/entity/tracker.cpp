@@ -438,6 +438,7 @@ u32 Tracker::non_default(u32 e) const {
         if (s_.fuse[e] != 0) mask |= bit_of(ed::experience_orb::kValue);  // (ExperienceOrb.DEFAULT_VALUE)
     } else if (is_arrow(s_.type[e])) {
         if (s_.shot_flags[e] & (shot::kCritical | shot::kNoPhysics)) mask |= bit_of(ed::abstract_arrow::kIdFlags);
+        if (UNLIKELY(s_.block_state[e] != 0)) mask |= bit_of(ed::abstract_arrow::kPierceLevel);
         if (s_.shot_flags[e] & shot::kInGround) mask |= bit_of(ed::abstract_arrow::kInGround);
         if (s_.type[e] == entity_type::kArrow && s_.fuse[e] != shot::kNoColor) mask |= bit_of(ed::arrow::kIdEffectColor);
     } else if (is_thrown_item(s_.type[e])) {
@@ -657,9 +658,11 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
             p = cb::put_entity_block_pos(p, ed::falling_block::kStartPos, s_.start_pos[e]);
         return p;
     }
-    if (is_arrow(s_.type[e])) {  // (its pierce level is nothing here: nothing that pierces shoots)
+    if (is_arrow(s_.type[e])) {
         if (mask & bit_of(ed::abstract_arrow::kIdFlags))
             p = cb::put_entity_byte(p, ed::abstract_arrow::kIdFlags, s_.shot_flags[e] & (shot::kCritical | shot::kNoPhysics));
+        if (mask & bit_of(ed::abstract_arrow::kPierceLevel))
+            p = cb::put_entity_byte(p, ed::abstract_arrow::kPierceLevel, static_cast<u8>(s_.block_state[e]));
         if (mask & bit_of(ed::abstract_arrow::kInGround))
             p = cb::put_entity_bool(p, ed::abstract_arrow::kInGround, (s_.shot_flags[e] & shot::kInGround) != 0);
         if ((mask & bit_of(ed::arrow::kIdEffectColor)) && s_.type[e] == entity_type::kArrow)

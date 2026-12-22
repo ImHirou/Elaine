@@ -617,6 +617,14 @@ class Store {
             dirty[ei] |= 1u << proto::gen::entity_data::arrow::kIdEffectColor;
         }
     }
+    // AbstractArrow.PIERCE_LEVEL: how many more it goes through behind the first it hits - in the column a falling block's state
+    // has. (A byte: what a tag says of it may be less than nought.)
+    i32 arrow_pierce(u32 ei) const { return static_cast<i8>(block_state[ei]); }
+    void set_arrow_pierce(u32 ei, i8 v) {
+        if (static_cast<u8>(v) == block_state[ei]) return;
+        block_state[ei] = static_cast<u8>(v);
+        dirty[ei] |= 1u << proto::gen::entity_data::abstract_arrow::kPierceLevel;
+    }
     // Projectile.owner, as the handle of who it is (0: nobody, or nobody that is here) - in the column a falling
     // block's start has: what its add_entity carries as `data` is that entity's id while it is there.
     Handle shot_owner(u32 ei) const { return start_pos[ei]; }
@@ -646,6 +654,7 @@ class Store {
                                                          // against a lookup per TNT and tick in the tracker's encode pass.
                                                          // Of an experience orb: ExperienceOrb.DATA_VALUE (set_orb_value)
     u16* block_state = nullptr;                          // FallingBlockEntity.blockState: what its add_entity carries as `data`
+                                                         // Of an arrow: its pierce level (arrow_pierce)
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;
                                                          // 0 is BlockPos.ZERO, its default. Written once, when it is made
     u8* shot_flags = nullptr;                            // shot::k*: an arrow's two flags and whether it is in the ground

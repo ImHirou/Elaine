@@ -1097,6 +1097,45 @@ TEST(Physics, AShotGoesTheWayItIsThrown) {
     EXPECT_EQ(phys::clamp_pitch(370.0f), 10.0f);
 }
 
+// CrossbowItem.shootProjectile: the way its holder looks, turned about what is up to it - to the left first, by a positive
+// angle -, whichever way that is; and a mob's (getProjectileShotVector), the way to its target.
+TEST(Physics, ACrossbowsWayIsTurnedAboutWhatIsUpToIt) {
+    float way[3];
+    phys::crossbow_way(0.0f, -90.0f, 0.0f, way);  // straight ahead: east
+    EXPECT_NEAR(way[0], 1.0f, 1e-3f);
+    EXPECT_NEAR(way[1], 0.0f, 1e-3f);
+    EXPECT_NEAR(way[2], 0.0f, 1e-3f);
+    phys::crossbow_way(0.0f, -90.0f, 10.0f, way);  // ten degrees to the left of east is north of it
+    EXPECT_NEAR(way[0], 0.98481f, 1e-3f);
+    EXPECT_NEAR(way[1], 0.0f, 1e-3f);
+    EXPECT_NEAR(way[2], -0.17365f, 1e-3f);
+    // Whoever looks up or down has them side by side all the same: as far from ahead as the angle says, and as steep but for
+    // that.
+    const float turn = 0.017453292f;
+    for (const float pitch : {-89.0f, -45.0f, 0.0f, 30.0f, 90.0f}) {
+        for (const float yaw : {-170.0f, 0.0f, 33.0f}) {
+            float ahead[3], up[3];
+            phys::crossbow_way(pitch, yaw, 0.0f, ahead);
+            phys::crossbow_way(pitch - 90.0f, yaw, 0.0f, up);
+            for (const float angle : {-10.0f, 10.0f, 200.0f}) {
+                phys::crossbow_way(pitch, yaw, angle, way);
+                EXPECT_NEAR(way[0] * ahead[0] + way[1] * ahead[1] + way[2] * ahead[2], std::cos(angle * turn), 2e-3f)
+                    << pitch << ' ' << yaw;
+                EXPECT_NEAR(way[0] * up[0] + way[1] * up[1] + way[2] * up[2], 0.0f, 2e-3f) << pitch << ' ' << yaw << ' ' << angle;
+            }
+        }
+    }
+    const double to[3] = {6.0, 0.0, 0.0}, above[3] = {0.0, 5.0, 0.0};
+    phys::crossbow_way_to(to, 0.0f, 0.0f, 0.0f, way);
+    EXPECT_NEAR(way[0], 1.0f, 1e-6f);
+    phys::crossbow_way_to(to, 0.0f, 0.0f, 10.0f, way);
+    EXPECT_NEAR(way[0], 0.98481f, 1e-5f);
+    EXPECT_NEAR(way[1], 0.0f, 1e-5f);
+    EXPECT_NEAR(std::fabs(way[2]), 0.17365f, 1e-5f);
+    phys::crossbow_way_to(above, -90.0f, 0.0f, 10.0f, way);  // (straight up, where it looks: about what is up to it then)
+    EXPECT_NEAR(way[1], 0.98481f, 1e-3f);
+}
+
 // ...and the same with what may rest resting: nothing in a column of bubbles is skipped that would have moved.
 TEST(Physics, WhatIsInBubblesAtRestOrNotComesOutTheSame) {
     Ticking ticking;

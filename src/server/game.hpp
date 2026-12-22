@@ -970,6 +970,12 @@ class Game {
         i32 glow = kSpectralDuration;     // SpectralArrow.duration: for how many ticks what it hurt glows
         double old_pos[3] = {0, 0, 0};    // Entity.oldPosition: where it was as its tick began (where a pearl takes its owner)
         ItemStack weapon;                 // AbstractArrow.firedFromWeapon
+        // AbstractArrow.soundEvent: what is heard where it hits (a crossbow's has one of its own, until it is in a block);
+        // kNone: ARROW_HIT. And piercingIgnoreEntityIds, of one that pierces (its level is the entity table's: arrow_pierce):
+        // whom it has gone through - the first of them in pierced_, and how many there are.
+        u32 sound = kNone;
+        u32 pierced = kNone;
+        u8 pierced_count = 0;
         // ShulkerBullet: whom it is after (finalTarget), the way it goes now (currentMoveDirection, a Direction;
         // kNoBulletDir: none) and for how many ticks more (flightSteps), and what its velocity is drawn towards
         // (targetDeltaX, Y, Z).
@@ -1000,11 +1006,12 @@ class Game {
     bool shot_outside_owner(u32 slot, u32 row, u32 owner, const double velocity[3]);
     u32 shot_meets(u32 slot, u32 row, const double from[3], const double to[3], const double velocity[3], u32 owner,
                    double at[3]);
+    static float shot_margin(const Shot& s);
     bool shot_deflected(u32 slot, u32 target);
     bool shot_may_break(u32 slot);
     void deflect_shot(u32 slot, double power);
     void shot_hit_block(u32 slot, const world::ClipHit& hit);
-    void shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);
+    bool shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // true: it was deflected
     void thrown_hit(u32 slot);
     void egg_hit(u32 slot);
     void pearl_hit(u32 slot);
@@ -1012,16 +1019,29 @@ class Game {
     void pearl_takes_other(u32 owner, const double to[3]);
     void pearl_lands_with(u32 pi, const double at[3]);
     void pull_owner(u32 slot, const double to[3]);
-    u32 shoot_from(u32 type, u32 shooter, ItemStack stack, float y_offset, float power, float uncertainty);
+    u32 shoot_from(u32 type, u32 shooter, ItemStack stack, float y_offset, float power, float uncertainty, float angle = 0.0f);
     Used throw_item(u32 pi, const ItemStack& held, u32 hand);
-    u32 shoot_towards(u32 type, const double at[3], const double towards[3], ItemStack stack, float power, float uncertainty);
+    u32 shoot_towards(u32 type, const double at[3], const double towards[3], ItemStack stack, float power, float uncertainty,
+                      u32 owner = kNone);
     void shot_hits_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
     void amethyst_chimes(proto::BlockPos pos);
     void button_check_pressed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    // ---- what shoots (server/items/ranged_weapons.cpp): a bow and a crossbow
     static constexpr i32 kNoArrows = -1, kCreativeArrow = -2;  // find_arrows: where there are none in the inventory
-    i32 find_arrows(u32 pi) const;
+    static constexpr i32 kWeaponUse = 72000;                   // BowItem.getUseDuration, CrossbowItem.getUseDuration
+    i32 find_arrows(u32 pi, const ItemStack& weapon) const;
     void release_using(u32 pi);
     void release_bow(u32 pi, u32 hand, i32 held_for);
+    u32 draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemStack>& drawn) const;
+    void shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> projectiles, float power, float uncertainty,
+                           bool critical, u32 target);
+    void use_crossbow(u32 pi, const ItemStack& held, u32 hand);
+    void crossbow_tick(u32 pi, u32 hand, i32 remaining);
+    bool load_crossbow(u32 pi, u32 hand);
+    void shoot_crossbow(u32 row, u32 hand, float power, float uncertainty, u32 target);
+    // CrossbowItem.startSoundPlayed, midLoadSoundPlayed: fields of the item and not of whoever loads one, so that two who do it
+    // at once take each other's sounds away - as on a vanilla server. (There one pair is all the dimensions'.)
+    bool crossbow_start_heard_ = false, crossbow_mid_heard_ = false;
     u32 make_arrow(u32 type, u32 slot, const ItemStack& weapon, u8 pickup, bool critical);
     bool name_after_stack(u32 row, const ItemStack& stack);
     void arrow_hurt(u32 slot, entity::Handle victim);
@@ -1029,6 +1049,24 @@ class Game {
     void pick_up_arrows(u32 pi);
     void tipped_arrow_fades(u32 slot);
     void arrow_hit_entity(u32 slot, entity::Handle target);
+    // Whom an arrow's way in one tick goes through, the one that stands nearest first: AbstractArrow.stepMoveAndHit's
+    // `entitiesHit`.
+    struct ArrowMeets {
+        entity::Handle who;
+        double at[3], order;  // where, and how far from where the arrow was the entity stands, squared
+    };
+    void arrow_meets(u32 slot, u32 row, const double from[3], const double to[3], const double velocity[3], u32 owner);
+    std::vector<ArrowMeets> arrow_meets_;
+    // Whom the arrows in the air have gone through: a list an arrow, of nodes that are kept (no arrow allocates).
+    struct Pierced {
+        entity::Handle who;
+        u32 next;
+    };
+    std::vector<Pierced> pierced_;
+    u32 pierced_free_ = kNone;
+    bool has_pierced(const Shot& s, entity::Handle who) const;
+    void pierce(Shot& s, entity::Handle who);
+    void forget_pierced(Shot& s);
     void arrow_hit_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
     void enter_still_grid(u32 slot, double x, double z, float width);
     void leave_still_grid(u32 slot);
@@ -2227,13 +2265,15 @@ class Game {
         i32 falling_time = 0;
         // What flies. Projectile's: Owner, LeftOwner, HasBeenShot; what is thrown has its Item in `item`, and so has
         // a fireball (its acceleration_power is cold); an arrow's: item (in `item` too), weapon, inGround, crit, shake,
-        // life, pickup, damage, inBlockState; a spectral one's Duration.
+        // life, pickup, damage, inBlockState, PierceLevel, SoundEvent; a spectral one's Duration.
         bool shot_has_owner = false, shot_left_owner = false, shot_has_been_shot = false;
         Uuid shot_owner{};
         bool arrow_in_ground = false, arrow_crit = false, arrow_has_block = false;
         i32 arrow_shake = 0, arrow_life = 0, arrow_pickup = 0;
         double arrow_damage = 2.0;
         i32 arrow_duration = kSpectralDuration;
+        i8 arrow_pierce = 0;      // `PierceLevel`
+        u32 arrow_sound = kNone;  // `SoundEvent`; kNone: ARROW_HIT
         world::BlockState arrow_block = 0;
         ItemStack arrow_weapon;
         // A ShulkerBullet's: `Target`, `Dir`, `Steps`, `TXD`, `TYD`, `TZD`.
@@ -2248,6 +2288,9 @@ class Game {
     void apply_entity_tag(u32 slot, EntityTag&& tag);
     void take_gravity(u32 slot);
     void apply_shot_tag(u32 slot, EntityTag& tag);
+    void shot_told(u32 slot, const EntityTag& tag);
+    bool shot_tells(u32 slot) const;
+    void write_shot_told(u32 slot, nbt::Writer& w) const;
     // `named`: it has the UUID the tag gives it, and is refused, with no `why`, where somebody here has that already.
     u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f, bool named = false);
     static bool place_in_tag(nbt::Tag tag, double at[3]);       // Entity.load's Pos; false: it names no place

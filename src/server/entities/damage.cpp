@@ -536,6 +536,10 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
     // getItemBlockingWith: "getUseDuration() - useItemRemaining >= blocksAttacks.blockDelayTicks()"
     if (!b || 72000 - p.use.remaining < static_cast<i32>(std::lround(b->block_delay_seconds * 20.0f))) return 0.0f;
     if (b->bypassed_by && source.is(b->bypassed_by)) return 0.0f;
+    // "source.getDirectEntity() instanceof AbstractArrow arrow && arrow.getPierceLevel() > 0": no shield stops that one.
+    if (UNLIKELY(source.direct != entity::kNoEntity && is_shot(source.direct)) && arrow_kind(shots_[source.direct].kind) &&
+        ents_.arrow_pierce(ents_.by_slot(source.direct)) > 0)
+        return 0.0f;
     // DamageSource.getSourcePosition: the place it names, or where what hit is.
     const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
     double angle = 3.1415927410125732;  // (double) (float) Math.PI: from nowhere is from behind

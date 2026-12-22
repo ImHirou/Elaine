@@ -1345,6 +1345,84 @@ void shoot_from_rotation(Motion& m, float rot[2], float x_rot, float y_rot, floa
     m.vel[2] = m.vel[2] + known[2];
 }
 
+namespace {
+
+// Entity.calculateViewVector, and Vec3.toVector3f of it.
+void view_of(float x_rot, float y_rot, float out[3]) {
+    const double x = static_cast<double>(x_rot * 0.017453292f), y = static_cast<double>(-y_rot * 0.017453292f);
+    const float y_cos = mth_cos(y), y_sin = mth_sin(y), x_cos = mth_cos(x), x_sin = mth_sin(x);
+    out[0] = y_sin * x_cos, out[1] = -x_sin, out[2] = y_cos * x_cos;
+}
+
+// org.joml.Math.cosFromSin(sin, angle), of doubles and of floats: the root, and its sign by where the angle is.
+template <class T>
+T cos_from_sin(T sin, T angle, T half_pi, T pi, T two_pi) {
+    const T root = std::sqrt(T{1} - sin * sin), a = angle + half_pi;
+    T b = a - std::trunc(a / two_pi) * two_pi;
+    if (b < T{0}) b = two_pi + b;
+    return b >= pi ? -root : root;
+}
+
+// Vector3f.rotateAxis(angle, x, y, z), as rotateAxisInternal has it. (About an axis of the world, which is a case of its own
+// there, that is the same turn but for the last bit.)
+void rotate_axis(float v[3], float angle, const float axis[3]) {
+    const float half = angle * 0.5f;
+    const float sin = static_cast<float>(std::sin(static_cast<double>(half)));
+    const float qx = axis[0] * sin, qy = axis[1] * sin, qz = axis[2] * sin;
+    const float qw = cos_from_sin(sin, half, 1.5707964f, 3.1415927f, 6.2831855f);
+    const float w2 = qw * qw, x2 = qx * qx, y2 = qy * qy, z2 = qz * qz, zw = qz * qw, xy = qx * qy, xz = qx * qz, yw = qy * qw,
+                yz = qy * qz, xw = qx * qw;
+    const float x = v[0], y = v[1], z = v[2];
+    v[0] = (w2 + x2 - z2 - y2) * x + (-zw + xy - zw + xy) * y + (yw + xz + xz + yw) * z;
+    v[1] = (xy + zw + zw + xy) * x + (y2 - z2 + w2 - x2) * y + (yz + yz - xw - xw) * z;
+    v[2] = (xz - yw + xz - yw) * x + (yz + yz + xw + xw) * y + (z2 - y2 - x2 + w2) * z;
+}
+
+}  // namespace
+
+void crossbow_way(float x_rot, float y_rot, float angle, float way[3]) {
+    float view[3], up[3];
+    view_of(x_rot, y_rot, view);
+    view_of(x_rot - 90.0f, y_rot, up);  // Entity.calculateUpVector
+    // "new Quaternionf().setAngleAxis((double) (angle * 0.017453292f), up.x, up.y, up.z)"
+    const double half = static_cast<double>(angle * 0.017453292f) * 0.5, sin = std::sin(half);
+    const double cos = cos_from_sin(sin, half, 1.5707963267948966, 3.141592653589793, 6.283185307179586);
+    const float x = static_cast<float>(static_cast<double>(up[0]) * sin),
+                y = static_cast<float>(static_cast<double>(up[1]) * sin),
+                z = static_cast<float>(static_cast<double>(up[2]) * sin), w = static_cast<float>(cos);
+    // "viewVec.toVector3f().rotate(upQuaternion)": Quaternionf.transform, whose fma is a product and a sum (joml.useMathFma:
+    // off).
+    const float xx = x * x, yy = y * y, zz = z * z, ww = w * w, xy = x * y, xz = x * z, yz = y * z, xw = x * w, zw = z * w,
+                yw = y * w;
+    const float k = 1.0f / (xx + yy + zz + ww);
+    way[0] = (xx - yy - zz + ww) * k * view[0] + (2.0f * (xy - zw) * k * view[1] + 2.0f * (xz + yw) * k * view[2]);
+    way[1] = 2.0f * (xy + zw) * k * view[0] + ((yy - xx - zz + ww) * k * view[1] + 2.0f * (yz - xw) * k * view[2]);
+    way[2] = 2.0f * (xz - yw) * k * view[0] + (2.0f * (yz + xw) * k * view[1] + (zz - xx - yy + ww) * k * view[2]);
+}
+
+void crossbow_way_to(const double to[3], float x_rot, float y_rot, float angle, float way[3]) {
+    const auto cross = [](const float a[3], const float b[3], float out[3]) {
+        const float x = a[1] * b[2] + -a[2] * b[1], y = a[2] * b[0] + -a[0] * b[2], z = a[0] * b[1] + -a[1] * b[0];
+        out[0] = x, out[1] = y, out[2] = z;
+    };
+    float v[3] = {static_cast<float>(to[0]), static_cast<float>(to[1]), static_cast<float>(to[2])};
+    const float scale =
+        1.0f /
+        static_cast<float>(std::sqrt(static_cast<double>(v[0] * v[0] + (v[1] * v[1] + v[2] * v[2]))));  // Vector3f.normalize
+    for (float& c : v) c = c * scale;
+    static constexpr float kUp[3] = {0, 1, 0};
+    float right[3], up[3] = {v[0], v[1], v[2]};
+    cross(v, kUp, right);
+    if (!(static_cast<double>(right[0] * right[0] + (right[1] * right[1] + right[2] * right[2])) > 1.0E-7)) {
+        float own[3];
+        view_of(x_rot - 90.0f, y_rot, own);
+        cross(v, own, right);
+    }
+    rotate_axis(up, 1.5707964f, right);
+    for (u32 a = 0; a < 3; ++a) way[a] = v[a];
+    rotate_axis(way, angle * 0.017453292f, up);
+}
+
 void deflect_reverse(Motion& m, float rot[2], double power, float drawn) {
     const float rotation = 170.0f + drawn * 20.0f;
     const double scale = -power * 0.5;

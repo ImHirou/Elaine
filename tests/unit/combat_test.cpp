@@ -8,6 +8,7 @@
 #include <limits>
 #include <vector>
 
+#include "item/ammo.hpp"
 #include "item/combat.hpp"
 #include "item/components.hpp"
 #include "item/stack.hpp"
@@ -17,6 +18,7 @@
 #include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 
 using item::ItemStack;
 namespace it = proto::gen::item;
@@ -263,6 +265,74 @@ TEST(Combat, WhatEnchantmentsKeepOff) {
 // Player.hurtServer, of a hit that scales with the difficulty: nothing in a peaceful world; on easy half of it and one
 // more, and never more than it was ("Math.min(damage / 2.0f + 1.0f, damage)": two and less stay what they are); on
 // hard half as much again.
+// EnchantmentHelper.processProjectileCount, processProjectileSpread, getPiercingCount, modifyCrossbowChargingTime and
+// pickHighestLevel, by the values of the jar's multishot.json, piercing.json and quick_charge.json.
+TEST(Combat, WhatEnchantmentsMakeOfAShot) {
+    const ItemStack plain(it::kCrossbow, 1);
+    EXPECT_EQ(item::projectile_count(plain, 1), 1);
+    EXPECT_EQ(item::projectile_spread(plain, 0.0f), 0.0f);
+    EXPECT_EQ(item::piercing_count(plain), 0);
+    EXPECT_EQ(item::crossbow_charge_ticks(plain), 25);  // a second and a quarter
+    const ItemStack multishot = enchanted(it::kCrossbow, {{ench::kMultishot, 1}});
+    EXPECT_EQ(item::projectile_count(multishot, 1), 3);
+    EXPECT_EQ(item::projectile_spread(multishot, 0.0f), 10.0f);
+    EXPECT_EQ(item::projectile_count(enchanted(it::kCrossbow, {{ench::kMultishot, 100}}), 1), 201);
+    EXPECT_EQ(item::piercing_count(enchanted(it::kCrossbow, {{ench::kPiercing, 4}})), 4);
+    // Quick charge: a quarter of a second less a level - "Mth.floor(duration * 20.0f)" -, and none at all from the fifth on.
+    const i32 ticks[] = {20, 15, 10, 5, 0, 0};
+    for (u32 level = 1; level <= 6; ++level)
+        EXPECT_EQ(item::crossbow_charge_ticks(enchanted(it::kCrossbow, {{ench::kQuickCharge, level}})), ticks[level - 1])
+            << level;
+    // What is heard as it loads: its own three, or by the level the start of quick charge's - which has no middle; a level past
+    // the third is the third's.
+    namespace snd = proto::gen::sound;
+    const auto own = item::crossbow_charging_sounds(multishot);
+    EXPECT_EQ(own.start, snd::kItemCrossbowLoadingStart);
+    EXPECT_EQ(own.mid, snd::kItemCrossbowLoadingMiddle);
+    EXPECT_EQ(own.end, snd::kItemCrossbowLoadingEnd);
+    u32 before = 0;
+    for (u32 level = 1; level <= 4; ++level) {
+        const auto quick = item::crossbow_charging_sounds(enchanted(it::kCrossbow, {{ench::kQuickCharge, level}}));
+        EXPECT_EQ(quick.mid, item::combat::kNoSound) << level;
+        EXPECT_EQ(quick.end, snd::kItemCrossbowLoadingEnd) << level;
+        EXPECT_NE(quick.start, own.start) << level;
+        EXPECT_EQ(quick.start == before, level == 4) << level;
+        before = quick.start;
+    }
+}
+
+// CHARGED_PROJECTILES: a crossbow is loaded with stacks, each as it was, and is as it was made when they are gone.
+TEST(Combat, ACrossbowHoldsWhatItIsLoadedWith) {
+    ItemStack bow = enchanted(it::kCrossbow, {{ench::kPiercing, 1}});
+    const ItemStack as_made = bow;
+    EXPECT_FALSE(item::charged(bow));
+    EXPECT_FALSE(item::charged(ItemStack(it::kCrossbow, 1)));
+    std::vector<ItemStack> held;
+    item::charged_projectiles(bow, held);
+    EXPECT_TRUE(held.empty());
+    // An arrow, and one that is nobody's: with INTANGIBLE_PROJECTILE beside what it had.
+    const ItemStack arrow(it::kArrow, 1), free = item::with_intangible(arrow);
+    EXPECT_FALSE(item::intangible(arrow));
+    EXPECT_TRUE(item::intangible(free));
+    EXPECT_EQ(item::with_intangible(free).patch(), free.patch());
+    const ItemStack shots[] = {arrow, free, ItemStack{}, ItemStack(it::kSpectralArrow, 1)};
+    ASSERT_TRUE(item::load(bow, shots));
+    EXPECT_TRUE(item::charged(bow));
+    EXPECT_EQ(bow.enchantment_level(ench::kPiercing), 1u);
+    item::charged_projectiles(bow, held);
+    ASSERT_EQ(held.size(), 3u);  // (nothing is no projectile)
+    EXPECT_TRUE(item::matches(held[0], arrow));
+    EXPECT_TRUE(item::matches(held[1], free));
+    EXPECT_EQ(held[2].item(), it::kSpectralArrow);
+    // On the wire: how many, then of each the item, how many, and its patch (ItemStackTemplate.STREAM_CODEC).
+    const auto f = item::patches().find(bow.patch(), comp::kChargedProjectiles);
+    ASSERT_EQ(f.state, item::Patches::State::kSet);
+    EXPECT_EQ(f.value[0], 3u);
+    item::unload(bow);
+    EXPECT_FALSE(item::charged(bow));
+    EXPECT_EQ(bow.patch(), as_made.patch());
+}
+
 TEST(Combat, WhatADifficultyMakesOfAHit) {
     using server::Difficulty;
     struct Row {
