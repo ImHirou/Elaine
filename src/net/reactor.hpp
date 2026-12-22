@@ -345,10 +345,10 @@ class Reactor {
         // it. The rest waits here, for whoever will read it.
         const u32 share, light, spare;
         // What this loop does for all of them together is bounded beside it. A packet that nobody reads takes no room in the
-        // ring, nor does what is cut off one that is too long - but each was inflated, two megabytes of noughts from two
-        // kilobytes. So what connections send over their `light` part is `heavy` whatever becomes of it, and there is `share`
-        // of it for all of them in an epoch, 4 MiB: a few milliseconds. One larger packet goes when there is none, and is
-        // taken from the epochs behind it.
+        // ring, nor does what is cut off one that is too long - but each was inflated, up to eight megabytes of noughts from
+        // eight kilobytes. So what connections send over their `light` part is `heavy` whatever becomes of it, and there is
+        // `share` of it for all of them in an epoch, 4 MiB (what that takes: bench, "inflate 2 MiB of noughts"). One larger
+        // packet goes when there is none, and is taken from the epochs behind it.
         u32 heavy = 0;
         u32 epoch = 0;  // no two ports are in one epoch, so a connection that changes hands begins anew
         u64 read = 0;   // where its owner had come to when it began
