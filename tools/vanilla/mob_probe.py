@@ -6778,7 +6778,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             before is no business of DoNothing's.)"""
             for _ in range(60):
                 eid, tag = made("goat", (9, 0, 9), STILL + waits(25, 6000))
-                a.values.pop((eid, PATHS), None)        # (what was told of another, whose id it has)
+                a.values.pop((eid, PATHS), None)        # (what was told of another, whose id it has: its way, and what its head did)
+                a.events[:] = [told_of for told_of in a.events if told_of[0] != eid]
                 for _ in range(3):
                     step()
                 off = a.values.get((eid, PATHS)) is not None
