@@ -5741,13 +5741,15 @@ def buckets(srv: Server):
     water, lava = mc.BLOCK["kWater"], mc.BLOCK["kLava"]
     feet, DOWN_AT_FEET = (8, -60, 8), (0.0, 90.0)
     BLOCKS, PLAYERS = 4, 7              # SoundSource
+    SPLASH, splashes = mc.SOUND["kEntityPlayerSplash"], []
     for slot, item in enumerate(("kWaterBucket", "kBucket", "kLavaBucket")):
         give(a, 36 + slot, I[item])
         a.slots[36 + slot] = plain(item)        # (a client knows what it put there)
     settle(a, b)
 
     def used(slot: int, seq: int, looks: tuple, hand: int = 0, ticks: int = 3) -> tuple:
-        """Alice uses what is in that hotbar slot: the blocks that changed, what Bob heard, whether he saw her arm."""
+        """Alice uses what is in that hotbar slot: the blocks that changed, what Bob heard - but for her splash, where water has
+        come to be about her (Entity.doWaterSplashEffect, in her next tick: `splashes`) -, whether he saw her arm."""
         mark = len(b.entity_log)
         b.sounds.clear()
         hold(a, slot)
@@ -5755,13 +5757,16 @@ def buckets(srv: Server):
         changed = collect(a, ticks=ticks)
         settle(b)
         swung = [what for name, e, what in b.entity_log[mark:] if name == "swing_animation" and e == ida]
-        return changed, [(s[0], s[1], s[2]) for s in b.sounds], len(swung)
+        heard = [(s[0], s[1], s[2]) for s in b.sounds]
+        splashes[:] = [h for h in heard if h[0] == SPLASH]
+        return changed, [h for h in heard if h[0] != SPLASH], len(swung)
 
     # Water, looking at her feet: it is met by the ground, and goes on top of it - where she stands.
     assert used(0, 1, DOWN_AT_FEET) == ({feet: water}, [(mc.SOUND["kItemBucketEmpty"], BLOCKS, (8.5, -59.5, 8.5))], 1)
+    assert splashes == [(SPLASH, PLAYERS, (8.5, -60.0, 8.5))], splashes
     assert a.slots[36] == plain("kWaterBucket")                      # still full
     # ...and once more into the source: nothing changes, and it sounds all the same.
-    assert used(0, 2, DOWN_AT_FEET) == ({}, [(mc.SOUND["kItemBucketEmpty"], BLOCKS, (8.5, -59.5, 8.5))], 1)
+    assert used(0, 2, DOWN_AT_FEET) == ({}, [(mc.SOUND["kItemBucketEmpty"], BLOCKS, (8.5, -59.5, 8.5))], 1) and splashes == []
     # The empty bucket: its look is stopped by the source. The water is gone; a full bucket is in the inventory already.
     assert used(1, 3, DOWN_AT_FEET) == ({feet: AIR}, [(mc.SOUND["kItemBucketFill"], PLAYERS, (8.5, -60.0, 8.5))], 1)
     assert a.slots[36:39] == [plain("kWaterBucket"), plain("kBucket"), plain("kLavaBucket")]
@@ -23360,7 +23365,7 @@ def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
         assert a.damage_events[hits:] == [(alice, mc.DAMAGE_TYPE["minecraft:mob_attack"], zombie.id, zombie.id, None)]
         told = (-0.4 * friction * 0.91, (0.3608 - 0.08) * 0.98, 0.0)
         assert all(abs(v - w) < 1e-4 for v, w in zip(a.own_velocity, told)), (ground, a.own_velocity, told)
-        settle(b)
+        collect(b)
         assert b.entities[alice].velocity == a.own_velocity, (b.entities[alice].velocity, a.own_velocity)
         run_command(a, "kill @e[type=zombie]")
         step_game(a, 22)
@@ -23369,8 +23374,10 @@ def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
     # A draught of harming: six points, dealt by herself, from where she stands - and what hits from no side at all throws any
     # way there is (LivingEntity.knockback draws one), as hard as the zombie did.
     run_command(a, "fill 0 -61 0 15 -61 15 stone")
+    run_command(a, "clear @s")      # (what the zombies left she has picked up)
     run_command(a, 'give @s potion[potion_contents={potion:"minecraft:harming"}]')
     hold(a, 0)
+    collect(b)
     settle(a, b, ticks=30)      # (nothing is left of the last blow: 0.8918 of it a tick on the ice it was dealt on)
     a.own_velocity, had = None, a.health
     use(a, 1, 0.0, 0.0)
@@ -24071,10 +24078,12 @@ def what_hatches_from_an_egg_is_heard(srv: Server):
         collect(a)
         return a.ambient_sounds + a.sounds
 
-    (heard,) = hatched("kZombieSpawnEgg")
-    sound, source, at, volume, pitch = heard
-    assert sound == mc.SOUND["kEntityZombieAmbient"] and source == 5 and volume == 1.0 and 0.8 <= pitch <= 1.2, heard
-    assert at == (ground[0] + 0.5, ground[1] + 1.0, ground[2] + 0.5), heard
+    for data in (None, {"IsBaby": mc.Byte(0)}):     # (one in twenty of a plain egg is a baby: Zombie.finalizeSpawn)
+        (heard,) = hatched("kZombieSpawnEgg", data)
+        sound, source, at, volume, pitch = heard
+        assert sound == mc.SOUND["kEntityZombieAmbient"] and source == 5 and volume == 1.0, heard
+        assert 0.8 <= pitch <= 1.2 or (data is None and 1.3 <= pitch <= 1.7), (data, heard)
+        assert at == (ground[0] + 0.5, ground[1] + 1.0, ground[2] + 0.5), heard
     (heard,) = hatched("kZombieSpawnEgg", {"IsBaby": mc.Byte(1)})
     assert heard[0] == mc.SOUND["kEntityZombieAmbient"] and 1.3 <= heard[4] <= 1.7, heard
     assert hatched("kZombieSpawnEgg", {"Silent": mc.Byte(1)}) == []
