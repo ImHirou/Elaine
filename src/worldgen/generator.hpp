@@ -50,35 +50,45 @@ class NoiseGenerator final : public world::ChunkGenerator {
     StructurePlacements placements_;
 };
 
-// PlayerSpawnFinder.getSpawnPosInChunk, getLevelRespawnPos: the first column of a chunk - x, then
-// z - with ground on top of it that is no water's bed, and above that ground a block to stand on.
-// `block(x, y, z)`: the chunk's blocks, by x and z within it; `min_y`, `height`: the dimension's.
-// True: `spawn` is that place.
+// PlayerSpawnFinder.getLevelRespawnPos: where one could stand in a column - on top of the first block, from the ground
+// down, whose upper face is whole, if that ground is no water's bed. `block(x, y, z)`: the blocks, by the same x and z;
+// `min_y`, `height`: the dimension's; `under_ceiling`: where the look begins in one that has a ceiling (its generator's
+// spawn height), and not at its highest block - kNoCeiling, of any other. False: nowhere.
+inline constexpr i32 kNoCeiling = INT32_MIN;
 template <class BlockAt>
-bool spawn_in_chunk(i32 chunk_x, i32 chunk_z, i32 min_y, i32 height, BlockAt&& block, i32 spawn[3]) {
+bool spawn_in_column(i32 x, i32 z, i32 min_y, i32 height, i32 under_ceiling, BlockAt&& block, i32& stands) {
     namespace wg = proto::gen::worldgen;
     const i32 top_of_world = min_y + height - 1;
+    // ChunkAccess.getHeight of three heightmaps: the highest block that counts for each.
+    const auto highest = [&](u8 bit) {
+        i32 y = top_of_world;
+        while (y >= min_y && !(wg::kHeightmaps[block(x, y, z)] & bit)) --y;
+        return y;
+    };
+    const i32 top = under_ceiling == kNoCeiling ? highest(wg::kMotionBlocking) : under_ceiling;
+    if (top < min_y) return false;
+    const i32 surface = highest(wg::kWorldSurface);
+    if (surface <= top && surface > highest(wg::kOceanFloor)) return false;
+    for (i32 y = top + 1; y >= min_y; --y) {
+        const u16 state = y > top_of_world ? world::kAir : block(x, y, z);
+        if (world::flags_of(state) & world::state::kHasFluid) return false;
+        if (!world::collision_face_full(state, 1)) continue;  // (Direction.UP)
+        stands = y + 1;
+        return true;
+    }
+    return false;
+}
+
+// PlayerSpawnFinder.getSpawnPosInChunk: the first column of a chunk - x, then z - where one could stand. `block(x, y, z)`: the
+// chunk's blocks, by x and z within it. True: `spawn` is that place.
+template <class BlockAt>
+bool spawn_in_chunk(i32 chunk_x, i32 chunk_z, i32 min_y, i32 height, BlockAt&& block, i32 spawn[3]) {
     for (i32 x = 0; x < 16; ++x) {
         for (i32 z = 0; z < 16; ++z) {
-            // ChunkAccess.getHeight of three heightmaps: the highest block that counts for each.
-            const auto highest = [&](u8 bit) {
-                i32 y = top_of_world;
-                while (y >= min_y && !(wg::kHeightmaps[block(x, y, z)] & bit)) --y;
-                return y;
-            };
-            const i32 top = highest(wg::kMotionBlocking);
-            if (top < min_y) continue;
-            const i32 surface = highest(wg::kWorldSurface);
-            if (surface <= top && surface > highest(wg::kOceanFloor)) continue;
-            for (i32 y = top + 1; y >= min_y; --y) {
-                const u16 state = y > top_of_world ? world::kAir : block(x, y, z);
-                if (world::flags_of(state) & world::state::kHasFluid) break;
-                if (!world::collision_face_full(state, 1)) continue;  // (Direction.UP)
-                spawn[0] = chunk_x * 16 + x;
-                spawn[1] = y + 1;
-                spawn[2] = chunk_z * 16 + z;
-                return true;
-            }
+            if (!spawn_in_column(x, z, min_y, height, kNoCeiling, block, spawn[1])) continue;
+            spawn[0] = chunk_x * 16 + x;
+            spawn[2] = chunk_z * 16 + z;
+            return true;
         }
     }
     return false;

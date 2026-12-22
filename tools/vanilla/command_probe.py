@@ -37,7 +37,8 @@ tick - lying still, and drawn to a player - what a player that takes one has the
 that dies leaves and comes back with - and /clear (section clear): what it counts and takes from the
 inventory, the crafting grid and the cursor, the slots that change and the grid's result after them -
 and the world's spawn (section spawn): /setworldspawn, who is told, where the dead come back and how
-they face there (vanilla's respawn_radius is 0 for it, and each world's spawn is given back after) - and another
+they face there - on open ground, in a boat's place, on a slab, on water, on and under a roof (vanilla's respawn_radius is 0
+for it, and each world's spawn is given back after) - and another
 dimension (section dimension): `execute in ... run tp`, all a player who goes is told in its order, what the one it
 leaves is shown, and the dead who come back in the dimension of their place - and /version, /rotate (a
 player told player_rotation), /swing (whose arm, which, how and for how long; a mob's in the first half of a swing
@@ -1889,6 +1890,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     dies(f"kill {name_b}", near=True)                 # B comes back where the world begins, turned as it says
     run(f"setworldspawn {ox + 6} {oy} {oz + 2} -135.5 30")
     dies(f"kill {name_b}", near=True)
+    # ...and where there is no room for one on the ground of that column (PlayerSpawnFinder.noCollisionNoLiquid)
+    run(f'summon oak_boat {ox + 6.5} {oy} {oz + 2.5} {{Tags:["dp"]}}')
+    dies(f"kill {name_b}", near=True)
+    run("kill @e[tag=dp]")
+    for block in ("stone_slab", "water", "oak_leaves", "scaffolding", "powder_snow"):
+        run(f"setblock {ox + 6} {oy} {oz + 2} {block}")
+        dies(f"kill {name_b}", near=True)
+        run(f"setblock {ox + 6} {oy} {oz + 2} air")
+    run(f"fill {ox - 2} {oy} {oz - 6} {ox + 14} {oy} {oz + 10} air replace water")
+    run(f"setblock {ox + 6} {oy + 4} {oz + 2} stone")
+    dies(f"kill {name_b}", near=True)
+    run("defaultgamemode adventure")
+    dies(f"kill {name_b}", near=True)
+    run("defaultgamemode creative")
+    run(f"setblock {ox + 6} {oy + 4} {oz + 2} air")
     if wanted():
         type_on_console("gamerule minecraft:respawn_radius 10")
         dimension, (x, y, z), yaw, pitch = world_spawn

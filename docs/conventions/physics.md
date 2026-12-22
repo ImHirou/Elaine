@@ -48,8 +48,11 @@ declare the method). They are in a grid of their own beside the one they are in 
 a move pays a test. Rules that go with it:
 
 - **what `Level.noCollision` is asked for goes through `Game::no_collision`** (the blocks, and who is a wall; the slot of who
-  asks, so that it is not in its own way) - never `world::no_collision`, which is `noBlockCollision` and right only where vanilla
-  calls that (a camel's pose, a place to get out of bed). A path search asks the blocks alone, as vanilla's does.
+  asks, so that it is not in its own way): room for a mob that spawns, for a lid that opens, a jump, a teleport, a pose, and
+  for whoever appears at the world's spawn (`Game::room_to_appear`, to which a liquid is a block) - never
+  `world::no_collision`, which is `noBlockCollision` and right only where vanilla calls that (a camel's pose, a place to get
+  out of bed) or asks a world that has no entities (a new chunk's herd: `Game::spawn_no_collision`). A path search asks the
+  blocks alone, as vanilla's does.
 - **nothing is at rest that a wall has to do with** (`World::walled`: a query of this tick found one): it goes on being ticked, and
   so falls when the shulker shuts, teleports or dies, and nobody has to wake it. What *comes* wakes: whoever puts such an entity
   anywhere calls `Game::wake_at_wall` (what is made, `snap_mob` and `teleport` do), for an item it now stands in.

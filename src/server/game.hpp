@@ -1798,7 +1798,9 @@ class Game {
     bool thundering() const { return is_thundering(rain_level_, thunder_level_); }  // Level.isThundering
     bool raining_at(proto::BlockPos pos) const;                                     // Level.isRainingAt
     void find_spawn();
-    void place_spawn();
+    proto::BlockPos world_begins() const;
+    bool room_to_appear(proto::BlockPos at) const;
+    void place_spawn(bool read);
     void set_world_spawn(proto::BlockPos pos, float yaw, float pitch);
     proto::cb::SetDefaultSpawnPosition spawn_position() const;
     void on_command_suggestion(u32 pi, const proto::sb::CommandSuggestion& c);
@@ -3416,7 +3418,7 @@ class Game {
     world::ChunkGenerator& generator_;
     i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
-    double spawn_[3] = {8.5, 0, 8.5};  // where a player joins (place_spawn), turned as world_spawn_ says
+    double spawn_[3] = {8.5, 0, 8.5};  // where a player appears, as place_spawn last found it; turned as world_spawn_ says
 
     // Every entity of the world; rows [0, players_.size()) are the players, in our order.
     entity::Store ents_;

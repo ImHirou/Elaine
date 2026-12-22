@@ -9064,6 +9064,72 @@ def setworldspawn_command(srv: Server):
     assert jd["teleport"]["pos"] == (2000.5, -60.0, -2999.5) and jd["teleport"]["rot"] == (0.0, 0.0), jd["teleport"]
 
 
+@test(chunk_unload_seconds=1)
+def a_newcomer_appears_where_there_is_room(srv: Server):
+    """Where somebody appears who has no place of their own (PlayerSpawnFinder.findSpawn): on the ground of the column the world
+    begins in, as that is when they come - and if there is no room for a player there, in a liquid or in a boat that lies on it
+    (noCollisionNoLiquid), on what is under the first place with room from the spawn up. Always there, under any roof, where
+    players are adventurers by default. The column is asked for the last time as its chunk leaves the world."""
+    a = srv.client()
+    ja = join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    came = []
+
+    def appears() -> tuple:
+        """Somebody comes for the first time, and goes: where they stood."""
+        name = f"Guest{len(came)}"
+        c = srv.client()
+        came.append(join(c, name)["teleport"]["pos"])
+        c.close()
+        srv.wait_log(f"{name} left the game")
+        run_command(a, "list")          # (she is told of both)
+        return came[-1]
+
+    where = "20 -60 4"
+    run_command(a, f"setworldspawn {where}")
+    assert appears() == (20.5, -60.0, 4.5)
+    # A boat, half a block high; half a block; water, which is as good as a block.
+    run_command(a, "summon oak_boat 20.5 -60 4.5")
+    assert appears() == (20.5, -59.0, 4.5)
+    run_command(a, "kill @e[type=oak_boat]")
+    assert appears() == (20.5, -60.0, 4.5)
+    for block in ("stone_slab", "water"):
+        run_command(a, f"setblock {where} {block}")
+        assert appears() == (20.5, -59.0, 4.5), block
+        if block == "water":        # (...and from however high up the world begins it is down to that)
+            run_command(a, "setworldspawn 20 19999999 4")
+            assert appears() == (20.5, -59.0, 4.5)
+            run_command(a, f"setworldspawn {where}")
+        run_command(a, "fill 10 -60 -6 30 -60 14 air")
+    # A house: on its roof - and under that who is an adventurer.
+    run_command(a, "fill 19 -56 3 21 -56 5 stone")
+    assert appears() == (20.5, -55.0, 4.5)
+    run_command(a, "defaultgamemode adventure")
+    assert appears() == (20.5, -60.0, 4.5)
+    run_command(a, "defaultgamemode creative")
+    # Who comes back from death stands there, too - on what was built since anybody last did.
+    run_command(a, "setblock 20 -55 4 stone")
+    a.send("chat_command", mc.mc_str("kill @s"))
+    pass_ticks((a,), lambda _: a.death_message is not None)
+    a.mark_chat_read()
+    assert come_back(a)["teleport"]["pos"] == (20.5, -54.0, 4.5)
+    a.send("player_loaded")
+    settle(a)
+    # One more, and away with everybody, until the chunk has left the world - the cow in it is not found any more.
+    run_command(a, "setblock 20 -54 4 stone")
+    run_command(a, "summon cow 24.5 -60 8.5 {NoAI:1b}")
+    ja["teleport"]["pos"] = (20.5, -54.0, 4.5)
+    walk_to_chunk(a, ja, 16 * 40 + 8.5, 4.5, 2)
+    for _ in range(1000):
+        if reaches(a, "data get entity @e[type=cow,limit=1] UUID") == [failure(tr("argument.entity.notfound.entity"))]:
+            break
+    else:
+        raise AssertionError("the chunk is there still")
+    assert appears() == (20.5, -53.0, 4.5)
+
+
 def command_told(c: Client, line: str, names: tuple = (), ticks: int = 3) -> tuple[list, list]:
     """Type a command and let `ticks` server ticks pass: the packets of these names it brought, in order -
     (name, Reader), a teleport as (name, its fields), which is accepted - and what it said (system messages,
@@ -18136,7 +18202,8 @@ def three_dimensions():
         c = srv.client()
         jc = join(c, "Carol")
         assert jc["login"]["dimension"] == "minecraft:the_nether" and jc["spawn"] == there, (jc["login"], jc["spawn"])
-        assert jc["teleport"]["pos"] == (5.5, 70.0, 5.5), jc["teleport"]      # (nothing stands there: where the spawn says)
+        # (Nothing stands there: from where the spawn says down to the bottom of the world - PlayerSpawnFinder.fixupSpawnHeight.)
+        assert jc["teleport"]["pos"] == (5.5, 1.0, 5.5), jc["teleport"]
         assert [t["name"] for t in jc["tab"]] == ["Bob", "Alice", "Carol"], jc["tab"]
         c.close()
         pass_ticks((a, b), lambda got: announced("left", "Carol") in a.chat and announced("left", "Carol") in b.chat)
