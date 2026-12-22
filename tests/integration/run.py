@@ -24068,13 +24068,23 @@ def what_comes_after_the_dragon(srv: Server):
     types(a, "kill @e[type=ender_dragon]", b, ticks=10)
     assert not a.bars and not podium_is(a, foot, lit=True), a.bars
 
-    # ---- the egg
-    types(a, f"tp @s 3.5 {foot + 2} 2.5", b)
-    click(a, (0, foot + 4, 0), 1, 1, cursor=(0.5, 0.5, 0.5))
-    hears(60, a, b)
-    ((x, y, z),) = lies(a, "kDragonEgg")
-    assert (x, z) != (0, 0) and abs(x) < 16 and abs(z) < 16 and 2015 in [e[0] for e in a.level_events], (x, y, z)
-    types(a, f"tp @s {x + 5.5} {y + 1} {z + 0.5}", b)
+    # ---- the egg: touched until it lies off the way home, for one time in seven its draws put it down on that again
+    # (She stands over it: beside it she might stand in the portal.)
+    x, y, z = 0, foot + 4, 0
+    for touch in range(1, 30):
+        types(a, f"tp @s {x + 0.5} {y + 2} {z + 0.5}", b)
+        a.level_events.clear()
+        click(a, (x, y, z), 1, touch, cursor=(0.5, 0.5, 0.5))
+        hears(60, a, b)
+        ((nx, ny, nz),) = lies(a, "kDragonEgg")
+        assert (nx, ny, nz) != (x, y, z) and max(abs(nx - x), abs(nz - z)) < 16, ((x, y, z), (nx, ny, nz))
+        assert [e[1] for e in a.level_events if e[0] == 2015] == [(x, y, z)], a.level_events
+        x, y, z = nx, ny, nz
+        if max(abs(x), abs(z)) > 4:
+            break
+    else:
+        raise AssertionError(f"it lies on the way home still: {(x, y, z)}")
+    types(a, f"tp @s {x + (5.5 if x >= 0 else -4.5)} {y + 1} {z + 0.5}", b)      # (away from the way home, and from what falls)
     types(a, "kill @e[type=item]", b)
     types(a, f"setblock {x} {y - 2} {z} torch", b)
     types(a, f"setblock {x} {y - 1} {z} air", b, ticks=40)
