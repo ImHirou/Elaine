@@ -537,6 +537,7 @@ if(MC_TESTS)
       tests/unit/fluid_test.cpp
       tests/unit/redstone_test.cpp
       tests/unit/physics_test.cpp
+      tests/unit/boat_test.cpp
       tests/unit/steps_test.cpp
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp

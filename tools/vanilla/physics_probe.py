@@ -27,7 +27,7 @@ file): the plain ones (physics_vectors.bin), falling blocks, what is in a fluid 
 no life in a block of fire (`--only '^block_fire_'` into physics_fire.bin), what
 has attributes of its own, experience orbs (`--only '^orb_'` into physics_orbs.bin: the bot stands
 where a recording's orbs are drawn to it, and one it takes is cut off the recording a little before
-that), and - physics_hurt.bin - what a tick takes of something that has
+that), boats with nobody in them (`--only '^boat_'` into physics_boats.bin), and - physics_hurt.bin - what a tick takes of something that has
 health: there every state has `Health`, `Air`, `HurtTime` and `DeathTime` too, the mobs are
 summoned so that nothing but the world hurts them, and one that dies is gone from the recording
 in that tick (no selector finds the dying). Where the world is peaceful the probe puts the
@@ -1088,6 +1088,87 @@ def scenarios() -> list[Sc]:
     rk("shot_fluid_pool", (-0.5, 4.0, 0.5), (0.05, -0.3, 0.02), blocks=pool(1, 3), ticks=40)
     rk("shot_fluid_fire_block", (-2.5, 0.3, 0.5), (0.3, 0.0, 0.0), blocks=((0, 0, 0, "minecraft:fire"),), ticks=16)
     rk("shot_fluid_fire_out", (0.5, 4.5, 0.5), (0.0, -0.3, 0.0), blocks=pool(1, 3), nbt="Fire:200s", ticks=40)
+
+    # ------------------------------------------------------------------ boats
+    # (`--only '^boat_'` into physics_boats.bin, which tests/unit/boat_test.cpp replays.) One in a plot, with nobody in it: it
+    # floats, slides and falls by itself. Each stays in its own plot - a kerb stands about what slides -, for one that met another
+    # would push it.
+    def bo(name, pos, motion=(0.0, 0.0, 0.0), kind="oak_boat", **kw):
+        S.append(Sc("boat_" + name, kind, pos, motion, **kw))
+
+    kerb = tuple((x, 0, z, stone) for x in range(-3, 4) for z in range(-3, 4) if max(abs(x), abs(z)) == 3)
+    on_water = 2.0 + 0.8888889 - 0.35
+    # ---- on land
+    bo("drop", (0.5, 3.0, 0.5), ticks=50)
+    bo("drop_offcentre", (0.31, 2.7, 0.83), (0.01, 0.0, -0.02), ticks=50)
+    bo("drop_fast", (0.5, 9.0, 0.5), (0.0, -1.3, 0.0), ticks=40)
+    bo("still", (0.5, 0.0, 0.5), ticks=12)
+    for block in (stone, ice, "minecraft:packed_ice", "minecraft:blue_ice", "minecraft:slime_block", "minecraft:soul_sand",
+                  "minecraft:honey_block", "minecraft:mud"):
+        name = block.split(":")[1]
+        bo("slide_" + name, (-1.2, 0.0, 0.3), (0.31, 0.0, 0.07), blocks=kerb, floor=block, ticks=90)
+    bo("slide_two_grounds", (-1.2, 0.0, 0.5), (0.3, 0.0, 0.02), floor=ice, ticks=90,        # (the mean of what it lies on)
+       blocks=kerb + tuple((x, -1, z, stone) for x in range(-3, 4) for z in range(-3, 1)))
+    bo("slide_on_carpet", (-1.2, 0.0625, 0.5), (0.3, 0.0, 0.0), ticks=50,
+       blocks=kerb + tuple((x, 0, z, "minecraft:white_carpet") for x in range(-2, 3) for z in range(-2, 3)), floor=ice)
+    bo("against_a_wall", (-0.3, 0.0, 0.5), (0.5, 0.0, 0.05), blocks=wall_e, floor=ice, ticks=30)
+    bo("against_a_slab", (-1.0, 0.0, 0.5), (0.4, 0.0, 0.0), blocks=kerb + ((1, 0, 0, "minecraft:stone_slab[type=bottom]"),), ticks=30)
+    bo("on_a_slab", (0.5, 2.0, 0.5), blocks=((0, 0, 0, "minecraft:stone_slab[type=bottom]"),), ticks=40)
+    bo("on_stairs", (0.5, 2.0, 0.5), (0.03, 0.0, 0.0), blocks=((0, 0, 0, "minecraft:oak_stairs[facing=east,half=bottom]"),), ticks=60)
+    bo("on_a_fence", (0.5, 3.0, 0.5), blocks=((0, 0, 0, "minecraft:oak_fence"),), ticks=50)
+    bo("on_a_corner", (1.0, 3.0, 1.0), blocks=((0, 0, 0, stone),), ticks=60)
+    bo("off_an_edge", (0.2, 1.0, 0.5), (0.2, 0.0, 0.0), blocks=kerb + ((0, 0, 0, ice), (-1, 0, 0, ice)), ticks=70)
+    bo("slime_drop", (0.5, 5.0, 0.5), (0.01, 0.0, 0.0), floor="minecraft:slime_block", blocks=kerb, ticks=160)
+    bo("slime_ceiling", (0.5, 0.4, 0.5), (0.0, 0.9, 0.0), blocks=((0, 3, 0, "minecraft:slime_block"),), ticks=60)
+    bo("honey_wall", (0.31, 6.0, 0.5), (0.1, 0.0, 0.0), blocks=column(2, 0, 0, 7, "minecraft:honey_block"), ticks=90)
+    bo("cobweb", (0.5, 3.0, 0.5), blocks=((0, 1, 0, "minecraft:cobweb"),), ticks=120)
+    bo("powder_snow", (0.5, 2.0, 0.5), blocks=((0, 0, 0, "minecraft:powder_snow"), (1, 0, 0, "minecraft:powder_snow")), ticks=60)
+    bo("powder_snow_fast", (0.5, 9.0, 0.5), (0.0, -0.5, 0.0), ticks=50,
+       blocks=tuple((x, 0, z, "minecraft:powder_snow") for x in range(-1, 2) for z in range(-1, 2)))
+    bo("ground_goes", (0.5, 0.0, 0.5), blocks=tuple((x, -4, z, stone) for x in range(-2, 3) for z in range(-2, 3)), ticks=60,
+       events=tuple((20, x, -1, z, "minecraft:air") for x in range(-1, 2) for z in range(-1, 2)))
+    bo("no_gravity", (-0.8, 3.0, 0.5), (0.1, 0.02, 0.01), nbt="NoGravity:1b", ticks=60)
+    bo("cactus", (-0.5, 0.0, 0.5), (0.3, 0.0, 0.0), blocks=((1, 0, 0, "minecraft:cactus strict"),), ticks=20)        # it breaks
+    bo("burning", (0.5, 0.0, 0.5), nbt="Fire:70s", ticks=80)
+    bo("in_fire", (0.5, 1.5, 0.5), blocks=((0, 0, 0, "minecraft:fire"),), floor="minecraft:netherrack", ticks=30)
+    bo("lily_pads_on_stone", (0.5, 2.0, 0.5), blocks=tuple((x, 0, 0, "minecraft:lily_pad strict") for x in (-1, 0, 1)), ticks=40)
+    bo("raft_drop", (0.5, 3.0, 0.5), kind="bamboo_raft", ticks=40)
+    # ---- on water and in it
+    calm = pool(2, 2)
+    bo("fluid_drop", (0.5, 5.0, 0.5), blocks=calm, ticks=110)
+    bo("fluid_drop_low", (0.4, 2.6, 0.6), blocks=calm, ticks=90)
+    bo("fluid_drop_fast", (0.5, 9.0, 0.5), (0.0, -1.2, 0.0), blocks=pool(2, 3), ticks=110)         # (out of the air into the deep of it)
+    bo("fluid_drop_through", (0.5, 9.0, 0.5), (0.0, -2.9, 0.0), blocks=pool(2, 3), ticks=110)
+    bo("fluid_drop_one_deep", (0.5, 4.0, 0.5), (0.0, -0.8, 0.0), blocks=pool(2, 1), ticks=90)
+    bo("fluid_afloat", (0.5, on_water, 0.5), blocks=calm, ticks=100)
+    bo("fluid_afloat_slides", (-0.4, on_water, 0.3), (0.3, 0.0, 0.06), blocks=calm, ticks=100)
+    bo("fluid_chest_boat", (-0.4, on_water, 0.3), (-0.2, 0.0, 0.1), "oak_chest_boat", blocks=calm, ticks=60)
+    bo("fluid_afloat_no_gravity", (0.5, on_water, 0.5), blocks=calm, nbt="NoGravity:1b", ticks=80)
+    bo("fluid_deep", (0.5, 0.3, 0.5), blocks=pool(2, 3), ticks=200)                                  # (it comes up from the bottom)
+    bo("fluid_deep_slides", (-0.4, 0.8, 0.5), (0.3, 0.1, 0.05), blocks=pool(2, 3), ticks=120)
+    bo("fluid_off_the_shore", (-1.8, 1.0, 0.5), (0.35, 0.0, 0.0), blocks=pool(2, 1), ticks=80)
+    bo("fluid_against_the_shore", (0.2, 0.6, 0.5), (0.4, 0.0, 0.0), blocks=pool(2, 1), ticks=80)
+    bo("fluid_under_a_lid", (0.5, 1.2, 0.5), blocks=calm + lid(2, 2), ticks=80)
+    bo("fluid_lid_over_the_air", (0.5, 3.5, 0.5), (0.0, -1.1, 0.0), ticks=80,                         # (no room to be put on top)
+       blocks=pool(2, 3) + tuple((x, 3, 0, "minecraft:stone_slab[type=bottom]") for x in (-2, 2)))
+    stream = (tuple((x, 0, z, stone) for x in range(-3, 4) for z in range(-3, 4) if abs(z) >= 2 or abs(x) == 3) +
+              tuple((-2 + i, 0, z, f"{W}[level={i}]") for i in range(5) for z in (-1, 0, 1)))
+    bo("fluid_stream", (-1.3, 0.7, 0.5), blocks=stream, ticks=140)
+    bo("fluid_stream_upstream", (1.6, 0.6, 0.5), (-0.4, 0.0, 0.0), blocks=stream, ticks=120)
+    bo("fluid_room", (1.2, 0.6, -0.4), blocks=room(), ticks=120)
+    falls = pool(1, 3, f"{W}[level=8]") + tuple((x, 3, z, W) for x in (-1, 0, 1) for z in (-1, 0, 1)) + tuple(
+        (x, 3, z, stone) for x in range(-2, 3) for z in range(-2, 3) if max(abs(x), abs(z)) == 2)
+    bo("fluid_falls", (0.5, 1.4, 0.5), blocks=falls, ticks=120)
+    bo("fluid_falls_from_above", (0.5, 6.0, 0.5), blocks=falls, ticks=120)
+    bo("fluid_fire_out", (0.5, 4.0, 0.5), blocks=calm, nbt="Fire:200s", ticks=60)
+    bo("fluid_lava", (0.5, 3.0, 0.5), blocks=pool(2, 1, L), ticks=40)                                 # it burns, and breaks
+    # ---- over a column of bubbles: three seconds, and it is thrown up, or goes down
+    bo("fluid_bubbles_up", (0.5, 3.4, 0.5), blocks=pool(2, 3, up), floor=sand, ticks=180)
+    bo("fluid_bubbles_down", (0.4, 3.4, 0.6), blocks=pool(2, 3, down), floor=hot, ticks=180)
+    bo("fluid_bubbles_inside", (0.5, 0.4, 0.5), blocks=pool(2, 4, up), floor=sand, ticks=140)
+    bo("fluid_bubbles_inside_down", (0.5, 1.4, 0.5), blocks=pool(2, 4, down), floor=hot, ticks=140)
+    bo("fluid_bubbles_one", (0.5, 2.9, 0.5), ticks=140,                                                # (one column under a part of it)
+       blocks=tuple(b for b in calm if not (b[0] == 0 and b[2] == 0)) + ((0, 0, 0, up), (0, 1, 0, up), (0, -1, 0, sand)))
     return S
 
 
@@ -1316,7 +1397,7 @@ def record(out_path: str, only: str | None) -> None:
         # the bot is told of every change.
         steady = [sc for sc in scs if sc.name.startswith(("fluid_", "orb_fluid_", "shot_arrow_fluid_", "shot_ball_fluid_",
                                                           "shot_pearl_fluid_", "shot_splash_fluid_", "shot_bottle_fluid_",
-                                                          "rocket_fluid_", "rocket_shot_fluid_"))]
+                                                          "rocket_fluid_", "rocket_shot_fluid_", "boat_fluid_"))]
 
         def flowed() -> None:
             with bot.lock:
