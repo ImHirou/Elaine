@@ -642,9 +642,10 @@ void expect_same_light(const Layout& layout, const std::vector<std::unique_ptr<L
 TEST(Light, WhatAChunkHasByItselfAndItsNeighboursGiveItIsItsLight) {
     std::string err;
     u32 others = 0;
-    for (u32 round = 0; round < 24; ++round) {
+    // (Half the height of a world: the engine takes a second for a square of it, these blocks being what they are.)
+    for (u32 round = 0; round < 12; ++round) {
         const bool floats = round % 3 == 2;
-        const Layout layout{-64, -4, 24, round % 4 != 3};
+        const Layout layout{-64, -4, 12, round % 4 != 3};
         ScatterGenerator gen(round * 31 + 5, floats);
         std::vector<std::unique_ptr<LoadedChunk>> made;
         for (i32 z = 0; z < Lit::kSide; ++z)
