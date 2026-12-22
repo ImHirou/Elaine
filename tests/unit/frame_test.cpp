@@ -64,6 +64,7 @@ TEST(Frame, CompressedRoundTrip) {
         ASSERT_EQ(frame_split(p, end, kMaxFrame, frame, used), FrameStatus::Ok) << i;
         const bool stored = frame[0] == 0;
         EXPECT_EQ(stored, body_of(blobs[i]).size() < 256) << i;
+        EXPECT_EQ(body_size(frame, 256), body_of(blobs[i]).size()) << i;  // known before it is inflated
         ASSERT_TRUE(frame_inflate(frame, 256, body)) << i;
         EXPECT_EQ(std::string(body.begin(), body.end()), body_of(blobs[i])) << i;
         p += used;
@@ -92,6 +93,18 @@ TEST(Frame, SplitRejectsBadLengths) {
     EXPECT_EQ(frame_split(long_len, long_len + 3, kMaxFrame, body, used), FrameStatus::Bad);
     const u8 big[16] = {0xFF, 0x7F};  // 16383 > limit 1024
     EXPECT_EQ(frame_split(big, big + 16, 1024, body, used), FrameStatus::Bad);
+}
+
+TEST(Frame, BodySizeOfOddFrames) {
+    const u8 raw[] = {0x80, 0x00, 1, 2};  // without compression all of it is the body; with it, a nought in two bytes: stored
+    EXPECT_EQ(body_size(raw, kNoCompression), 4u);
+    EXPECT_EQ(body_size(raw, 256), 2u);
+    std::span<const u8> body;
+    ASSERT_TRUE(frame_inflate(raw, 256, body));
+    EXPECT_EQ(body.size(), 2u);
+    const u8 cut[] = {0x80, 0x80};  // half a number, which frame_inflate refuses
+    EXPECT_EQ(body_size(cut, 256), 0u);
+    EXPECT_FALSE(frame_inflate(cut, 256, body));
 }
 
 TEST(Frame, InflateRejectsLies) {

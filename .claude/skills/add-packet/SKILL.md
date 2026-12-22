@@ -40,10 +40,15 @@ the jar, not memory, the source of every byte.
 
 3. **Send or handle it.**
    - Pre-play (handshake/status/login/configuration): `src/server/login/prelogin.cpp`, on the reactor thread, via
-     `r.send(c, pkt)`. Check `rd.ok` and the expected stage before acting; on violation `r.close(c)`.
-   - Play: `src/server/game.cpp`, on the tick thread. Inbound: add a `case` in `Game::on_packet`, check `rd.ok`,
-     ignore or kick on bad values (never abort). Outbound: `send(pi, pkt)` to one player, `broadcast(pkt)` to all —
-     if several players get the same bytes, they must come from one serialization.
+     `r.send(c, pkt)`. Check `rd.done()` and the expected stage before acting; on violation `r.close(c)`, or `refuse` where
+     vanilla says a reason.
+   - Play: `src/server/game.cpp`, on the tick thread. Inbound: add a `case` in `Game::on_packet` that acts only
+     `if (rd.done())` - what is not read to its end closes the connection behind the switch, as vanilla's decoder does -
+     and ignores or kicks on bad values (never aborts). **Move the id's line in `src/proto/body_limits.hpp` from
+     `unread` to `read`**: until then the reactor drops the packet. The number there is the most the codec can read
+     (a VarInt 5 bytes, a char 3); `TheWidestOfEachIsWithinItsLimit` (wire_test.cpp) holds the reader against it.
+     Outbound: `send(pi, pkt)` to one player, `broadcast(pkt)` to all — if several players get the same bytes, they
+     must come from one serialization.
    - Never touch `Conn` from the tick thread or game state from the reactor thread.
 
 4. **Unit test the layout** in `tests/unit/wire_test.cpp`: encode with every optional branch exercised and read it
@@ -84,8 +89,8 @@ the jar, not memory, the source of every byte.
 - Item stacks have two wire forms. Clientbound: `proto::ItemView` + `put_item` / `item_bound` (the patch bytes
   come ready-made from `item::view(stack)`). Serverbound: never decode one in `packets.hpp` - call
   `item::read_untrusted(reader, stack)`, kick on `kMalformed` and on bytes left over, refuse on `kUnsupported`.
-- Vanilla's packet decoder throws on bytes left over behind a packet. New handlers check `rd.done()`, not `rd.ok`,
-  where a wrong length would otherwise go unnoticed.
+- Vanilla's packet decoder throws on bytes left over behind a packet, and here they close the connection too: a reader
+  that is stricter than the codec, or stops short of its end, throws honest players out.
 - `entity_event` carries its entity id as a plain int, every other entity packet as a VarInt.
 - A handler that kicks must return at once: `kick()` swaps the last player into the freed index, so `p` and `pi`
   now name somebody else.

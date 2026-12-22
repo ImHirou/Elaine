@@ -163,6 +163,12 @@ struct ConfigDisconnect {
     usize bound() const { return nbt_text_bound(text); }
     u8* encode(u8* p) const { return put_nbt_text(p, text); }
 };
+struct ConfigDisconnectComponent {
+    static constexpr u32 kId = ids::configuration::cb::kDisconnect;
+    std::span<const u8> component;
+    usize bound() const { return component.size(); }
+    u8* encode(u8* p) const { return put_bytes(p, component.data(), component.size()); }
+};
 struct ConfigKeepAlive {
     static constexpr u32 kId = ids::configuration::cb::kKeepAlive;
     u64 id;
@@ -2217,9 +2223,13 @@ struct SpectatorAction {
 // client_command (ServerboundClientCommandPacket): one enum - PERFORM_RESPAWN (the death
 // screen's button), REQUEST_STATS, REQUEST_GAMERULE_VALUES.
 struct ClientCommand {
-    static constexpr u32 kPerformRespawn = 0;
+    static constexpr u32 kPerformRespawn = 0, kActionCount = 3;
     u32 action;
-    static ClientCommand decode(Reader& r) { return {r.varint()}; }
+    static ClientCommand decode(Reader& r) {
+        const ClientCommand c{r.varint()};
+        if (c.action >= kActionCount) r.ok = false;  // readEnum throws
+        return c;
+    }
 };
 
 // teleport_to_entity: a spectator's pick in its menu of players - by UUID.

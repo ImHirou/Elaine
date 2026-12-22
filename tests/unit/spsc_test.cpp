@@ -87,6 +87,43 @@ TEST(SpscBytes, FullThenRecovers) {
     EXPECT_NE(q.alloc(24), nullptr);
 }
 
+// What the producer can know before it writes: whether a record finds room, wherever the arena's end is, and how far the
+// consumer has come - which it says once a drain.
+TEST(SpscBytes, TheProducerSeesRoomAndHowFarTheConsumerIs) {
+    SpscBytes q(256);
+    EXPECT_EQ(q.largest(), 120u);
+    for (u32 round = 0; round < 200; ++round) {
+        EXPECT_EQ(q.consumed(), q.produced());
+        const u64 before = q.consumed();
+        u32 records = 0;
+        for (;; ++records) {
+            const u32 n = 1 + (round * 7 + records * 13) % 60;
+            const bool room = q.has_room(n, 0);
+            if (q.has_room(n, 64)) {
+                EXPECT_TRUE(room);
+            }
+            u8* w = q.alloc(n);
+            ASSERT_EQ(w != nullptr, room) << round << " " << records;
+            if (!w) break;
+            q.commit();
+        }
+        q.publish();
+        ASSERT_GT(records, 1u);
+        EXPECT_FALSE(q.has_room(q.largest(), 0));
+        const u8* r;
+        u32 n;
+        while (q.front(r, n)) {
+            q.pop(n);
+            EXPECT_EQ(q.consumed(), before);
+        }
+        q.release();
+        EXPECT_EQ(q.consumed(), q.produced());
+        EXPECT_TRUE(q.has_room(q.largest(), 0));
+        EXPECT_FALSE(q.has_room(q.largest() + 1, 0));
+        EXPECT_FALSE(q.has_room(1, 256));
+    }
+}
+
 TEST(SpscBytes, TwoThreadsVariableRecords) {
     SpscBytes q(1 << 16);
     constexpr u32 kN = 500'000;

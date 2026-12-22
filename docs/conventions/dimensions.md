@@ -91,9 +91,12 @@ no longer one.
 **A reactor has a port for each owner** (built: `Reactor::Port` - `inbound`, `outbox`, `recycled`, the three rings
 it had, once for the hub and once for each game). A connection has an owner (`Conn::owner`), and that is whose
 `inbound` its records go to. `ByteBuf::tag` names the owner whose pool a sent buffer goes back to
-(`net::buf_tag`), so `recycled` is the same road it was. A full `inbound` still drops the connection that filled
-it; the loop still never waits - a record that is not a packet (`Leave`, `Routed`) waits on a list of the port's
-instead, and nothing is written past what waits there, so a port's order is the order things happened in.
+(`net::buf_tag`), so `recycled` is the same road it was. The loop never waits for an owner: a packet that finds
+`inbound` full, or its connection's share of it used up, stays in that connection's own buffer until the owner has
+drained (`Reactor::hold`) - and goes to whoever owns the connection by then, behind its `Routed`. A record that is
+not a packet (`Join`, `Leave`, `Routed`) waits on a list of the port's instead, and nothing is written past what
+waits there, so a port's order is the order things happened in. The hub's share is small (64 KiB for as long as it
+owns the connection): it only keeps what it reads for the game.
 
 **Mail** (built: `server/mail.hpp`): an `SpscBytes` each way between any two of the hub and the games - twelve
 rings. An owner has a `Mail::Box`, which is what it sends and reads with. A record is a header (kind, the loop it
@@ -178,8 +181,9 @@ leave, the rest           read the reactors on - into the carry - until each Rou
   `Routed` that came later in the next loop; a conducted game waits until it has come, so that a probe's
   recording does not depend on a reactor's hurry.
 - The game that is arrived in may read `Routed` and the packets behind it before the traveller's mail, or after:
-  the records of a connection it was routed and does not hold yet are kept (bounded: one that fills its bound is
-  closed, as a ring that is full closes one). Records of a slot it was never routed are dropped, as today.
+  the records of a connection it was routed and does not hold yet are kept (bounded, `Strays::kMaxBytes`: a
+  crossing's packets and a creative player's saved hotbar of the heaviest stacks; one that sends more is closed). Records of a slot it was
+  never routed are dropped, as today.
 - The hub is an owner like the others: a join is a handover from the hub.
 
 **Built** (step 3: the hub to a game - since step 4 the one of the player's dimension; `server/travel.hpp` says the order, `server/hub.cpp` and
@@ -187,7 +191,7 @@ leave, the rest           read the reactors on - into the carry - until each Rou
 for one profile, the earlier), has whoever is online under the profile put out by its game and waits for that
 game's word (`MailKind::kLeft`, with the bytes of its file), reads the file, gives the player its seat and a row
 of the roster, posts `Route`, and mails the `Traveller` when it has read its own `Routed` - with the strays it
-read on the way (`Strays`, 256 KiB at most). The game keeps what its port brings of a connection whose player is
+read on the way (`Strays`; the reactor hands the hub 64 KiB of a connection at most). The game keeps what its port brings of a connection whose player is
 not here yet (`server::Routed`), makes the player where `admit_joining()` was - behind the loop's packets - and
 runs the strays, then what it kept, through `on_packet`. A connection that closed on the way was never a player:
 whoever owns it last gives the slot back.
