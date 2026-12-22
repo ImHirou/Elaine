@@ -2590,7 +2590,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
     if console and wanted():
         at = place(94)
         listen()
-        hotbar("kSculkSensor", "kGlass", "kWhiteWool", "kCalibratedSculkSensor", "kAmethystBlock", "kSnowball", "kComparator", "kRedstone")
+        hotbar("kSculkSensor", "kGlass", "kWhiteWool", "kCalibratedSculkSensor", "kAmethystBlock")
         step("B sets a sculk sensor: it does not hear itself", lambda: (b.select(0), b.use(at(0, 0, 3))), ticks=6, heard=True)
         step("B sets glass two blocks from it: it clicks for thirty ticks and is deaf for ten", ticks=50, heard=True,
              action=lambda: (b.select(1), b.use(at(2, 0, 3))))
@@ -2654,7 +2654,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
     if console and wanted():
         at = place(96)
         listen()
-        hotbar("kStone", "kLever", None, None, "kSnowball", None, None, None, "kOakDoor")
+        hotbar("kStone", "kLever", None, None, None, None, None, None, "kOakDoor")
+        b.give(40, "kSnowball", 16)
         for slot, item in ((2, "kWaterBucket"), (3, "kFlintAndSteel"), (5, "kShears"), (6, "kIronHelmet"), (7, "kShield")):
             b.give(36 + slot, item, 1)      # (one: a stack of more is refused)
         step("the console sets a sensor", lambda: setblock(at(0, 1, 5), "minecraft:sculk_sensor"), ticks=6, heard=True)
@@ -2706,6 +2707,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("B holds a shield up, and lets it down", ticks=6, heard=True,
              action=lambda: (b.select(7), b.c.send("use_item", mc.varint(0) + mc.varint(903) + struct.pack(">ff", 0.0, 0.0)), beat(2),
                              b.action(6)))
+        # From here on a shrieker is who is near enough: it hears none of this, so nothing of one step is left to the next (what a
+        # sensor makes of a drop that lands somewhere is chance). Sixteen kinds of event, each by what is always the same.
+        step("a shrieker stands where the sensor did", ticks=4, action=lambda: setblock(at(0, 1, 5), "minecraft:sculk_shrieker"))
         step("B holds the shield up, and throws it away", ticks=6, heard=True, chance=True,
              action=lambda: (b.c.send("use_item", mc.varint(0) + mc.varint(904) + struct.pack(">ff", 0.0, 0.0)), beat(2), b.action(5)))
         console("kill @e[type=minecraft:item]")
@@ -2714,6 +2718,35 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (setblock(at(-3, 1, 5), "minecraft:stone"), setblock(at(-3, 1, 6), "minecraft:piston[facing=north]"), lock.sync(),
                              setblock(at(-3, 1, 7), "minecraft:redstone_block"), beat(4),
                              setblock(at(-3, 1, 7), "minecraft:air")))
+        use_item = lambda n, pitch=0.0: b.c.send("use_item", mc.varint(0) + mc.varint(n) + struct.pack(">ff", 0.0, pitch))
+        step("the console hangs a string between two hooks, and takes it", ticks=14, heard=True,
+             action=lambda: (setblock(at(-4, 1, 2), "minecraft:stone"), setblock(at(0, 1, 2), "minecraft:stone"), lock.sync(),
+                             setblock(at(-3, 1, 2), "minecraft:tripwire_hook[facing=east]"), lock.sync(),
+                             setblock(at(-1, 1, 2), "minecraft:tripwire_hook[facing=west]"), lock.sync(),
+                             setblock(at(-2, 1, 2), "minecraft:tripwire"), beat(2), setblock(at(-2, 1, 2), "minecraft:air")))
+        step("an armor stand comes down on slime, and is thrown up", ticks=40, heard=True,
+             action=lambda: (setblock(at(2, 1, 6), "minecraft:slime_block"), lock.sync(), stand(2, 5, 6)))
+        step("...another into the water", ticks=20, heard=True,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"), setblock(at(2, 1, 6), "minecraft:air"), lock.sync(),
+                             setblock(at(3, 0, 6), "minecraft:water"), lock.sync(), stand(3, 4, 6)))
+        step("a chicken comes down, and beats its wings", ticks=20, heard=True,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"), setblock(at(3, 0, 6), "minecraft:grass_block"), lock.sync(),
+                             summon("chicken", 1, 8, 5, " {Silent:1b}")))
+        step("B lets a pig out of its egg, and the console kills both", ticks=4, heard=True, chance=True,
+             action=lambda: (console("kill @e[type=minecraft:chicken]"), b.give(36, "kPigSpawnEgg", 1), b.select(0), b.use(at(1, 0, 2)), lock.sync(),
+                             console("kill @e[type=minecraft:pig]")))
+        step("B fills a bucket with water", ticks=4, heard=True,
+             action=lambda: (setblock(at(0, 0, 1), "minecraft:water"), b.give(36, "kBucket", 1), b.look(0.0, 60.0), lock.sync(), use_item(905, 60.0),
+                             lock.sync(), b.look(0.0, 0.0), setblock(at(0, 0, 1), "minecraft:grass_block")))
+        step("B has a record played, and takes it out", ticks=6, heard=True, chance=True,
+             action=lambda: (setblock(at(1, 1, 2), "minecraft:jukebox"), b.give(36, "kMusicDisc13", 1), lock.sync(), b.use(at(1, 1, 2)), beat(45),
+                             b.select(8), b.use(at(1, 1, 2))))
+        console("kill @e[type=minecraft:item]")
+        idle(2)
+        step("B has trousers on, and has none again", ticks=4, heard=True,
+             action=lambda: (b.give(7, "kIronLeggings", 1), lock.sync(), b.give(7, None)))
+        step("B drinks a bucket of milk", ticks=4, heard=True,      # (by its own ticks, which are loops: over with the action)
+             action=lambda: (b.give(36, "kMilkBucket", 1), b.select(0), use_item(906), *(lock.sync() for _ in range(40))))
         step("sand comes down from three blocks up, and an armor stand", ticks=30, heard=True,
              action=lambda: (setblock(at(3, 4, 5), "minecraft:sand"),
                              stand(2, 3, 6)))
@@ -2727,6 +2760,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         at = place(98)
         listen()
         hotbar("kSculkShrieker", "kStone")
+        b.give(38, "kSnowball", 16)
         console("difficulty easy")
         idle(3)
         count = lambda: b.c.send("chat_command", mc.mc_str("data get entity @s warden_spawn_tracker.warning_level"))
@@ -2735,8 +2769,19 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              to(0, 1, 0), count()))     # (a player's own tick goes on in a game that stands)
         step("an armor stand on it: nothing", ticks=20, heard=True,
              action=lambda: stand(0, 3, 3))
+        # (What /tp takes somewhere is "on the ground" until it moves, and an item at rest moves every fourth tick, by its id: it asks
+        # the shrieker at once, hanging over it, or when it has come down. Either is over with the action.)
+        step("a stone that B threw comes down on it: it shrieks for B", ticks=20, heard=True, chance=True,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"), b.select(1), b.action(5), lock.sync(),
+                             console("tp @e[type=minecraft:item] {} {} {}".format(at(0, 0, 0)[0] + 0.5, at(0, 2, 0)[1], at(0, 0, 3)[2] + 0.5)), beat(8)))
+        step("...and is over", ticks=100, about=[at(0, 1, 3)], action=lambda: console("kill @e[type=minecraft:item]"))
+        step("a snowball of B's lands by a sensor: the shrieker hears that click, for B", ticks=110, heard=True,
+             action=lambda: (setblock(at(1, 1, 5), "minecraft:sculk_sensor"), setblock(at(0, 2, 6), "minecraft:stone"), b.select(2), b.look(0.0, 0.0),
+                             lock.sync(), b.c.send("use_item", mc.varint(0) + mc.varint(905) + struct.pack(">ff", 0.0, 0.0))))
+        step("the console takes the sensor and the stone", ticks=4,
+             action=lambda: (setblock(at(1, 1, 5), "minecraft:air"), lock.sync(), setblock(at(0, 2, 6), "minecraft:air")))
         step("the console sets one that may summon, and a sensor beside it", ticks=6, heard=True,
-             action=lambda: (console("kill @e[type=minecraft:armor_stand]"), setblock(at(0, 1, 3), "minecraft:air"), lock.sync(),
+             action=lambda: (setblock(at(0, 1, 3), "minecraft:air"), lock.sync(),
                              setblock(at(0, 1, 3), "minecraft:sculk_shrieker[can_summon=true]"), setblock(at(3, 1, 3), "minecraft:sculk_sensor")))
         step("glass breaks by itself: the sensor clicks, and the shrieker is still", ticks=50, heard=True,
              action=lambda: (setblock(at(5, 1, 3), "minecraft:glass"), lock.sync(), smash(at(5, 1, 3))))
@@ -3691,8 +3736,6 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     r.take(2)
                     where = tuple(math.floor(v) for v in (r.f64(), r.f64(), r.f64()))
                     rows.append((name, f"+{ms}t a vibration from {_rel(where, origin)} to {_rel(to, origin)} in {ticks} ticks"))
-                elif st.get("heard") and particle == mc.PARTICLE["kShriek"]:
-                    rows.append((name, f"+{ms}t a shriek {r.d[r.i:].hex()[:4]}"))
             elif name == "update_mob_effect":
                 if st.get("heard") and r.varint() == rec["ids"][who]:
                     rows.append((name, f"+{ms}t effect {r.varint()}: {r.d[r.i:].hex()}"))

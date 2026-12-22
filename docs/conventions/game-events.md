@@ -61,7 +61,10 @@ no EMERGING pose, and as long as it does nobody about is warned again.
   `sculk_shriekers` (four warnings and the warden), and `sculk` (the catalyst).
   Its steps with `heard=True` take each tick with a loop of a standing game behind it: what a block entity changed is shown a
   loop later. Whom a *player's own* tick makes heard (a step in the water, a bite) is counted in loops, not in ticks: keep the
-  bots out of it, or let it be over within a step's action.
+  bots out of it, or let it be over within a step's action. A stack of more than an item allows is refused to a bot, and a step
+  that has nothing in its hand compares nothing: look with `-v` that the event is there on both sides.
+  **Posted here and seen by no step**: `STEP` and `SWIM` (whose sounds `mob_probe -k steps` compares: the same place in the code),
+  `BLOCK_DETACH`, `ELYTRA_GLIDE`, and `ENTITY_ACTION` and `TELEPORT` (what does those two draws when, or where to).
 - **How to see events**: the debug subscription `game_events`. An operator who asks for it (`mc.debug_subscription_request("kGameEvents")`)
   is told of every event that somebody was near enough to hear, by either server: put a sensor down, do the thing, and diff
   (a step with `heard=True`). New events are compared that way before they are called done.
