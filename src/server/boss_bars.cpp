@@ -16,28 +16,32 @@ namespace server {
 using namespace proto;
 using proto::cb::BossEvent;
 
-namespace {
-
-BossEvent event_of(const BossBar& bar, BossEvent::Operation operation) {
-    const u8 properties = static_cast<u8>((bar.darkens_screen ? BossEvent::kDarken : 0) |
-                                          (bar.plays_music ? BossEvent::kMusic : 0) | (bar.makes_fog ? BossEvent::kFog : 0));
-    return {bar.id, operation, bar.name, bar.progress, bar.color, bar.overlay, properties};
+u8 Game::bar_properties_of(const BossBar& bar) {
+    return static_cast<u8>((bar.darkens_screen ? BossEvent::kDarken : 0) | (bar.plays_music ? BossEvent::kMusic : 0) |
+                           (bar.makes_fog ? BossEvent::kFog : 0));
 }
 
-}  // namespace
+BossEvent Game::bar_event(const BossBar& bar, u8 operation) {
+    return {bar.id,
+            static_cast<BossEvent::Operation>(operation),
+            bar.name,
+            bar.progress,
+            bar.color,
+            bar.overlay,
+            bar_properties_of(bar)};
+}
 
 // To one player. (A name that no frame holds is a bar that is not shown, and one that is not there takes no change: the
 // owner of a bar sees to it that its name is no such name.)
 void Game::bar_send(const BossBar& bar, u32 pi, u8 operation) {
-    try_write_packet(out(pi), players_[pi].threshold, event_of(bar, static_cast<BossEvent::Operation>(operation)));
+    try_write_packet(out(pi), players_[pi].threshold, bar_event(bar, operation));
 }
 
 // ServerBossEvent.broadcast
 void Game::bar_tell(const BossBar& bar, u8 operation) {
     if (!bar.visible || bar.players.empty()) return;
     scratch_.clear();
-    if (!try_write_packet(scratch_, s_.compression_threshold, event_of(bar, static_cast<BossEvent::Operation>(operation))))
-        return;
+    if (!try_write_packet(scratch_, s_.compression_threshold, bar_event(bar, operation))) return;
     for (const entity::Handle who : bar.players)
         if (const u32 pi = ents_.resolve(who); pi < players_.size()) out(pi).append(scratch_.data, scratch_.len);
 }

@@ -30,6 +30,7 @@
 #include "base/types.hpp"
 #include "net/reactor.hpp"
 #include "proto/wire.hpp"
+#include "server/boss_bars.hpp"
 #include "server/mail.hpp"
 
 namespace server {
@@ -224,6 +225,9 @@ struct Traveller final : Parcel {
         u8 mode;
     };
     std::vector<Listed> tab;
+    // The bars of /bossbar on its screen, as they were when it left: a client keeps them, and is told what is otherwise by
+    // now where it arrives (Game::follow_bars).
+    std::vector<BarSeen> bars;
     // The hub, as it hands a player on: how many records of what everyone hears it had read of the game the
     // player goes to. What that game said behind them, it said to its own players before this one was one -
     // and says to this one as it arrives (Game::arrive).

@@ -35,7 +35,8 @@ constexpr u32 bit(u32 dimension) { return 1u << dimension; }
 
 // The selectors of a line in the order they stand in it, a message's own among them - the same count in every
 // game, which is what an Errand's lists go by. Whom a command is about and whom it only reads is its argument's
-// name: a teleport's destination, what somebody is turned to, who dealt a `/damage`, whom a spectator watches.
+// name: a teleport's destination, what somebody is turned to, who dealt a `/damage`, whom a spectator watches, who the
+// players of a bar are.
 void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const {
     out.clear();
     if (first >= parsed.steps.size()) return;
@@ -50,7 +51,7 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
             case cmd::Type::kPlayers: {
                 const std::string_view name = commands_.node_name(s.node);
                 const bool read = name == "destination" || name == "facingEntity" || name == "cause" || name == "entity" ||
-                                  (root == "spectate" && name == "target");
+                                  (root == "spectate" && name == "target") || root == "bossbar";
                 out.push_back({&s.value.selector, s.value.type == cmd::Type::kPlayer || s.value.type == cmd::Type::kPlayers,
                                s.value.type == cmd::Type::kEntity || s.value.type == cmd::Type::kPlayer, !read});
                 break;

@@ -231,6 +231,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     world_.keep_adopted(true);
     load_maps();
     load_portals();
+    load_bars(world.kept.bars);
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
     place_spawn(true);
@@ -1185,6 +1186,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // ServerLevel.addNewPlayer -> ChunkMap.updatePlayerStatus: the view is the player's from here
     // on. Its chunks go out batch by batch, from the end of this tick on (send_chunks).
     apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
+    bars_for(pi);             // "server.getCustomBossEvents().onPlayerConnect(player)"
     send_active_effects(pi);  // PlayerList.sendActivePlayerEffects
     // ServerPlayer.initInventoryMenu: the whole menu.
     p.menu.send_all(out(pi), p.threshold);
@@ -1733,6 +1735,7 @@ void Game::hear_setting(std::span<const u8> record) {
     if (h.setting == Setting::kClock && h.key_lo < kClocks) ++clock_changes_[h.key_lo];
     if (!unheard_.heard(h.setting, h.key_hi, h.key_lo, h.from == owner_)) return;
     const std::span<const u8> value = record.subspan(sizeof h);
+    if (of_a_bar(h.setting)) return hear_bar(h.setting, {h.key_hi, h.key_lo}, value);
     switch (h.setting) {
         case Setting::kClock: {  // ServerClockManager.modifyClock, in another game: everyone is told of the clock
             ClockWord word;

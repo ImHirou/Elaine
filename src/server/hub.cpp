@@ -653,6 +653,7 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
     if (record.size() < sizeof h) return;
     std::memcpy(&h, record.data(), sizeof h);
     const std::span<const u8> value = record.subspan(sizeof h);
+    if (of_a_bar(h.setting)) kept_.bars.apply(h.setting, {h.key_hi, h.key_lo}, value);  // (written with the rest: on_world)
     switch (h.setting) {
         case Setting::kWorldSpawn:
             // (world.json has it when the game next hands over what it keeps there, as level.dat has.)
@@ -703,6 +704,10 @@ void Hub::write_world() {
     if (info_.dir.empty()) return;
     shared_.copy_to(kept_);
     const std::string json = world_json(info_, spawn_, kept_);
+    if (UNLIKELY(json.empty())) {  // (a string in it that is no text: the file that is there is better than none)
+        LOG_ERROR("%s/world.json could not be written: it is what it was", info_.dir.c_str());
+        return;
+    }
     files_.write(info_.dir + "/world.json", {reinterpret_cast<const u8*>(json.data()), json.size()});
 }
 

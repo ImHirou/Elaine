@@ -38,6 +38,7 @@
 #include "server/commands/command.hpp"
 #include "server/commands/errand.hpp"
 #include "server/console.hpp"
+#include "server/custom_bars.hpp"
 #include "server/end/end.hpp"
 #include "server/entities/experience.hpp"
 #include "server/everyone.hpp"
@@ -493,9 +494,10 @@ class Game {
         entity::Handle who = 0;
         u32 to = 0;  // the owner it goes to
         Arrival arrival;
-        base::ByteBuf before;  // framed packets of its leaving this level: behind `respawn` and the permission level
-        base::ByteBuf after;   // framed packets its client is to have behind what its arrival sends
-        Strays early;          // what its connection sent behind the mark, in this loop: read where it arrives
+        base::ByteBuf before;       // framed packets of its leaving this level: behind `respawn` and the permission level
+        base::ByteBuf after;        // framed packets its client is to have behind what its arrival sends
+        Strays early;               // what its connection sent behind the mark, in this loop: read where it arrives
+        std::vector<BarSeen> bars;  // the bars of /bossbar its client has: Traveller::bars
     };
     // PlayerChatMessage, of a sender without a chat session (there are no others here): whose it
     // is, what was typed, and - where a command made something else of it (the selectors in a
@@ -1692,13 +1694,30 @@ class Game {
     void bar_style(BossBar& bar, u8 color, u8 overlay);
     void bar_properties(BossBar& bar, bool darkens_screen, bool plays_music, bool makes_fog);
     void bar_visible(BossBar& bar, bool visible);
-    void bar_send(const BossBar& bar, u32 pi, u8 operation);  // (proto::cb::BossEvent::Operation)
+    static u8 bar_properties_of(const BossBar& bar);
+    static proto::cb::BossEvent bar_event(const BossBar& bar, u8 operation);  // (proto::cb::BossEvent::Operation)
+    void bar_send(const BossBar& bar, u32 pi, u8 operation);
     void bar_tell(const BossBar& bar, u8 operation);
     bool bar_joins(BossBar& bar, u32 pi);
     bool bar_parts(BossBar& bar, u32 pi);
     void leave_bars(u32 pi);
     void drop_from_bars(u32 pi);
     std::vector<BossBar*> shown_bars_;  // those that somebody sees: who goes is taken off each
+    // ---- the bars of /bossbar (server/commands/bossbar.cpp): this game's copy of them all (server/custom_bars.hpp; docs/
+    // conventions/dimensions.md, "What everyone hears"), and each as its own players are shown it.
+    CustomBars custom_bars_;
+    std::vector<std::unique_ptr<BossBar>> custom_shown_;
+    void load_bars(const CustomBars& kept);
+    BossBar& shown_of(const CustomBar& bar);
+    void bar_changed(const CustomBar* bar, Setting what);
+    void hear_bar(Setting what, const Uuid& key, std::span<const u8> value);
+    void write_bar(CustomBar& bar, Setting what, i64 number);
+    void bars_for(u32 pi);
+    void bars_seen(u32 pi, std::vector<BarSeen>& out);
+    void follow_bars(u32 pi, std::span<const BarSeen> seen, base::ByteBuf& to);
+    void suggest_bars(std::string_view typed, std::vector<std::string>& out) const;
+    std::vector<text::Text> bar_players_online(const CustomBar& bar) const;
+    i32 run_bossbar(cmd::Invocation& in);
 
     // ---- where a mob may spawn (server/mobs/spawn_rules.cpp; docs/conventions/spawning.md): SpawnPlacements and what
     // a mob's classes say of a place, by the tables of its type.

@@ -39,4 +39,12 @@ struct BossBar {
     std::vector<entity::Handle> players;  // whom it is shown to, in no order: of one that is gone from this game nothing is left
 };
 
+// A bar as somebody's client has it: what goes along with a player from one dimension to another (Traveller::bars).
+struct BarSeen {
+    Uuid id{};
+    std::vector<u8> name;
+    float progress = 0.0f;
+    u8 color = 0, overlay = 0, properties = 0;
+};
+
 }  // namespace server

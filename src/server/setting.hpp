@@ -54,8 +54,20 @@ enum class Setting : u8 {
     // The weather: SetHeader, then a WeatherWord - `/weather` (MinecraftServer.setWeatherParameters).
     // The game that has weather (can_have_weather) takes it; the others have none to set.
     kWeather,
+    // The bars of `/bossbar` (server/custom_bars.hpp: what follows the SetHeader of each, and what its key is): that there is
+    // one of an id, or none - and what is set of one, each by itself.
+    kBossBar,
+    kBossBarName,
+    kBossBarColor,
+    kBossBarStyle,
+    kBossBarValue,
+    kBossBarMax,
+    kBossBarVisible,
+    kBossBarPlayers,
     kCount,
 };
+
+constexpr bool of_a_bar(Setting s) { return s >= Setting::kBossBar && s <= Setting::kBossBarPlayers; }
 
 // MailKind::kSet begins with this.
 struct SetHeader {
