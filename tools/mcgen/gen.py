@@ -3377,6 +3377,8 @@ ENTITY_DATA_CLASSES = [
     ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
     # (AbstractHurtingProjectile, between Projectile and it, defines nothing.)
     ("fireball", "net.minecraft.world.entity.projectile.hurtingprojectile.Fireball", "entity"),
+    # A fishing hook: whom it is in, and whether something bites.
+    ("fishing_hook", "net.minecraft.world.entity.projectile.FishingHook", "entity"),
     # A crystal of the end: where its beam goes, and whether it stands on its slab.
     ("end_crystal", "net.minecraft.world.entity.boss.enderdragon.EndCrystal", "entity"),
     # A cloud of an effect: how wide it is, whether it waits, the particle it is made of.
@@ -3413,8 +3415,8 @@ PORTAL_DELAY = {"Entity": 300, "Player": 10, "Projectile": 2, "VehicleEntity": 1
 NO_PORTAL = {"Marker", "Interaction", "Display", "BlockAttachedEntity"}
 # Entity.canUsePortal, which a portal asks of whoever is in it before anything else: the classes that say. LivingEntity's asks
 # whether it sleeps besides, a ThrowableProjectile's nothing at all: Game::can_use_portal, which is all that anything here needs.
-# An EnderDragon no portal ever takes ("return false").
-# FOR WHOEVER PORTS THEM - none of the others has a tick here yet, so nobody asks: a WitherBoss and a FishingHook no portal
+# An EnderDragon no portal ever takes ("return false"), nor a FishingHook.
+# FOR WHOEVER PORTS THEM - none of the others has a tick here yet, so nobody asks: a WitherBoss no portal
 # takes either, and a Creaking none while it is heart-bound ("!isHeartBound() && super.canUsePortal(ignorePassenger)").
 # can_use_portal has to say so before one of them moves.
 CAN_USE_PORTAL = {"Entity", "LivingEntity", "ThrowableProjectile", "EnderDragon", "WitherBoss", "FishingHook", "Creaking"}

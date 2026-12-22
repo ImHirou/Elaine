@@ -1,13 +1,413 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Fishing (FishingRodItem, FishingHook): not written yet.
+// Fishing: the rod, and the hook on its line. Ports of (26.3):
+//   FishingRodItem.use, FishingHook (its constructor, tick, shouldStopFishing, checkCollision, canHitEntity, onHitEntity,
+//   onHitBlock, setHookedEntity, retrieve, pullEntity, onSyncedDataUpdated, updateOwnerInfo), LootTable.getRandomItems of
+//   BuiltInLootTables.FISHING. What bites and when, and whether the water is open: server/entities/fishing.hpp; how a hook flies
+//   and floats: phys::hook_*.
+//
+// A hook is a Shot (server/entities/projectiles.cpp): add_shot makes it, tick_shot hands it its tick, remove_shot ends it; the
+// rest of it is a FishingHook by its slot (hooks_). It is one player's, who has one at a time (Player::fishing), and it is gone
+// in the tick that one is: dead, a spectator, without a rod in either hand, further than 32 blocks from it, or out of this
+// level. No chunk keeps one (its type says noSave: server/save/persist.cpp), no command makes one (noSummon), no portal takes
+// it (canUsePortal: Game::can_use_portal), and a tag says nothing of it and is told nothing (its own two are empty).
+//
+// The line, how its holder stands with it, and the hook's flight between two updates are the client's own, by whose the hook is
+// - which its add_entity says -, whom it is in, and whether something bites (entity data 8 and 9). Its client runs the same tick,
+// with the same random source where that shows: syncronizedRandom is seeded anew every tick, from the hook's UUID and the
+// level's game time, so that a hook that is pulled under goes as deep on both sides.
+//
+// Whom it is in it pulls on both sides as well: here all that is not steered by a client gets its velocity (canSimulateMovement;
+// a player too, whose client is told nothing of that), and entity event 31 has every client that sees the hook do the same -
+// which is how a player that is hooked comes flying.
+//
+// What is NOT here: the statistics (ITEM_USED, FISH_CAUGHT), the criterion fishing_rod_hooked, the game events; a hook at the
+// world border. And one whose owner has gone to another dimension: in vanilla it stays for as long as the coordinates its owner
+// has there are within 32 blocks of its own, and is drawn in from there; here it is gone (a game has nobody else's players - as
+// a rocket lets go of whom it was attached to, server/entities/fireworks.cpp).
+#include "server/entities/fishing.hpp"
+
+#include <cmath>
+#include <optional>
+
+#include "item/ammo.hpp"
 #include "server/game.hpp"
+#include "server/items/loot.hpp"
+#include "server/shared.hpp"
+#include "world/fluid.hpp"
+#include "worldgen/random.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_LOOT_HPP
+#include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
 
-Game::Used Game::use_fishing_rod(u32, const ItemStack&, u32) { return Used::kPass; }
+using namespace proto;
+using world::BlockState;
+namespace entity_type = proto::gen::entity_type;
+namespace gp = proto::gen::physics;
 
-void Game::tick_fishing_hook(u32 slot, u32) { remove_shot(slot); }
+namespace {
 
-void Game::fishing_hook_gone(u32) {}
+constexpr u8 kEventPulled = 31;  // EntityEvent.FISHING_ROD_REEL_IN: whoever sees the hook pulls what it is in, as is done here
+constexpr i32 kMostLife = 1200;
+constexpr double kLongestLine = 1024.0;                               // squared
+constexpr std::string_view kSequence = "minecraft:gameplay/fishing";  // LootTable.randomSequence of the table
+
+// FishingHook.getOpenWaterTypeForBlock
+OpenWater open_water_of(BlockState s) {
+    if (world::is_air(s) || world::block_of(s) == world::block_of(static_cast<BlockState>(gen::block::kLilyPad)))
+        return OpenWater::kAbove;
+    // "fluidState.is(FluidTags.WATER) && fluidState.isSource() && state.getCollisionShape(level, pos).isEmpty()"
+    bool dynamic = false;
+    return world::holds_water_source(s) && world::collision_boxes(s, dynamic).empty() ? OpenWater::kInside : OpenWater::kInvalid;
+}
+
+double distance2(const double a[3], const double b[3]) {
+    const double dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    return dx * dx + dy * dy + dz * dz;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------- the rod
+
+// Player.fishing: the slot of the hook the player has out, kNone for none.
+u32 Game::hook_of(u32 pi) const {
+    const u32 row = ents_.resolve(players_[pi].fishing);
+    if (LIKELY(row == kNone)) return kNone;
+    const u32 slot = ents_.slot[row];
+    return is_shot(slot) && shots_[slot].kind == kShotHook ? slot : kNone;
+}
+
+// FishingRodItem.use: the hook that is out is drawn in, and the rod wears by what that did; or one is cast. Its sound either way.
+Game::Used Game::use_fishing_rod(u32 pi, const ItemStack& held, u32 hand) {
+    const auto heard = [&](u32 sound, float volume) {
+        play_sound(sound, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi], volume,
+                   0.4f / (random_float() * 0.4f + 0.8f));
+    };
+    if (const u32 hook = hook_of(pi); hook != kNone) {
+        hurt_and_break(pi, hand, draw_in_hook(pi, hook, held));
+        heard(gen::sound::kEntityFishingBobberRetrieve, 1.0f);
+        return Used::kSuccess;
+    }
+    if (UNLIKELY(ents_.full())) return Used::kFail;
+    heard(gen::sound::kEntityFishingBobberThrow, 0.5f);
+    // new FishingHook(player, level, luck, lureSpeed) - which takes nothing of how fast its player goes.
+    const double from[3] = {ents_.x[pi], eye_y(pi), ents_.z[pi]};
+    double drawn[6];
+    for (double& d : drawn) d = random_double();
+    phys::Motion m{};
+    float rot[2];
+    phys::hook_cast(m, rot, from, ents_.pitch[pi], ents_.yaw[pi], drawn);
+    const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
+    const u32 slot =
+        add_shot(entity_type::kFishingBobber, uuid, m.pos[0], m.pos[1], m.pos[2], m.vel, rot[0], rot[1], ItemStack{}, pi);
+    FishingHook& h = *hooks_.find(slot);
+    h.luck = item::fishing_luck(held);
+    h.lure = item::fishing_lure_ticks(held);
+    // Projectile.applyOnProjectileSpawned(level, rod): one with flame - by a command - has a hook that burns.
+    spawned_of(slot, held);
+    return Used::kSuccess;
+}
+
+// ---------------------------------------------------------------------------- made and gone
+
+// ...of a hook that add_shot makes: what it has beside its Shot, and whose it is - "setOwner(player)": "updateOwnerInfo(this)".
+void Game::fishing_hook_made(u32 slot, u32 owner) {
+    hooks_.make(slot) = {};
+    const u32 row = ents_.by_slot(slot);
+    ents_.fuse[row] = 0;  // DATA_HOOKED_ENTITY: nobody, as a client assumes it
+    if (owner < players_.size()) players_[owner].fishing = ents_.handle(row);
+}
+
+// ...and of one that is going, by remove_shot: "remove(reason): updateOwnerInfo(null)" - its player has none out, whichever it
+// had.
+void Game::fishing_hook_gone(u32 slot) {
+    if (const u32 owner = shot_owner(slot, true); owner < players_.size()) players_[owner].fishing = 0;
+    hooks_.drop(slot);
+}
+
+// FishingHook.shouldStopFishing, of the hook in `row`: its owner is dead or a spectator (canInteractWithLevel), holds no rod in
+// either hand, or stands more than 32 blocks from it.
+bool Game::stops_fishing(u32 row, u32 owner) const {
+    if (!alive(owner) || players_[owner].spectator()) return true;
+    const Inventory& inv = players_[owner].menu.inv;
+    if (inv.selected_item().item() != gen::item::kFishingRod && inv.items[inv::kOffhand].item() != gen::item::kFishingRod)
+        return true;
+    const double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]}, his[3] = {ents_.x[owner], ents_.y[owner], ents_.z[owner]};
+    return distance2(at, his) > kLongestLine;
+}
+
+// ---------------------------------------------------------------------------- the tick
+
+// FishingHook.tick.
+void Game::tick_fishing_hook(u32 slot, u32 row) {
+    using State = FishingHook::State;
+    // "syncronizedRandom.setSeed(getUUID().getLeastSignificantBits() ^ level().getGameTime())"
+    worldgen::LegacyRandom together(static_cast<i64>(ents_.uuid[row].lo ^ time_));
+    phys::Motion m = motion_of(row);
+    phys::World w = phys_world(slot);
+    const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    float rot[2] = {ents_.yaw[row], ents_.pitch[row]};  // yRotO, xRotO
+    const u32 owner = shot_owner(slot);
+    if (Shot& s = shots_[slot]; !s.left_owner) s.left_owner = shot_outside_owner(slot, row, owner, m.vel);  // checkLeftOwner
+    if (UNLIKELY(phys::shot_base_tick(w, phys::kHook, m, movers_[slot].body) == phys::Fate::kGone)) return remove_shot(slot);
+    if (owner >= players_.size() || stops_fishing(row, owner)) return remove_shot(slot);
+    FishingHook* h = hooks_.find(slot);
+    // (It lies on the ground every other tick: one that does is moved by nothing, which is to be off it - Entity.move. So the
+    // twelve hundred in a row that would be its end do not come.)
+    if (movers_[slot].body.on_ground) {
+        h->life = h->life + 1;
+        if (h->life >= kMostLife) return remove_shot(slot);
+    } else {
+        h->life = 0;
+    }
+    const BlockPos at{floor_int(m.pos[0]), floor_int(m.pos[1]), floor_int(m.pos[2])};
+    const world::FluidState fluid = world::fluid_of(world_.block(at.x, at.y, at.z));
+    const bool water = fluid && world::fluid_family(fluid) == world::fluid::kWaterFamily;
+    const float height = water ? world::fluid_height(world_, fluid, at.x, at.y, at.z) : 0.0f;
+    const bool in_water = height > 0.0f;
+    const auto stays = [&] {
+        store_motion(row, m, movers_[slot].body);
+        shot_took_fire(slot, began);
+    };
+    if (h->state == State::kFlying) {
+        if (h->hooked != 0) {
+            m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
+            h->state = State::kHookedInEntity;
+            return stays();
+        }
+        if (in_water) {
+            m.vel[0] = m.vel[0] * 0.3, m.vel[1] = m.vel[1] * 0.2, m.vel[2] = m.vel[2] * 0.3;
+            h->state = State::kBobbing;
+            return stays();
+        }
+        // checkCollision
+        phys::Flight f;
+        phys::hook_look(w, m, f);
+        double where[3];
+        const u32 met = hook_meets(slot, row, f, m.vel, owner, where);
+        if (met != kNone || f.block.hit) {
+            store_motion(row, m, movers_[slot].body);  // (what is hit finds the hook as it is by now)
+            if (met != kNone)
+                shot_hit_entity(slot, ents_.handle(met), where);
+            else
+                shot_hit_block(slot, f.block);
+            if (!is_shot(slot)) return;
+            // (What a block does about it may have made entities: nothing from before is good now.)
+            row = ents_.by_slot(slot);
+            h = hooks_.find(slot);
+            m = motion_of(row);
+            rot[0] = ents_.yaw[row], rot[1] = ents_.pitch[row];  // (what deflects it turns both: "projectile.yRotO += rotation")
+        }
+    } else if (h->state == State::kHookedInEntity) {
+        if (h->hooked != 0) {
+            const u32 on = in_level(ents_.resolve(h->hooked));
+            // "hookedIn.isRemoved() || !hookedIn.canInteractWithLevel() || hookedIn.level().dimension() != level().dimension()"
+            // (a part of a dragon is there for as long as the dragon is, dying or not)
+            const bool part = h->part != kNone;
+            if (on == kNone || (!part && !alive(on)) || (on < players_.size() && players_[on].spectator())) {
+                h->hooked = 0, h->part = kNone, h->in_item = false;  // setHookedEntity(null)
+                ents_.set_hooked(row, 0);
+                h->state = State::kFlying;
+            } else {
+                // "setPos(hookedIn.getX(), hookedIn.getY(0.8), hookedIn.getZ())"
+                const double* const his = part ? dragon_of(on).body.part[h->part] : nullptr;
+                const float tall = part ? phys::kDragonPart[h->part].height : size_of(on).height;
+                m.pos[0] = part ? his[0] : ents_.x[on];
+                m.pos[1] = (part ? his[1] : ents_.y[on]) + static_cast<double>(tall) * 0.8;
+                m.pos[2] = part ? his[2] : ents_.z[on];
+            }
+        }
+        return stays();
+    } else {
+        // How far over the water it would come by what it goes up: a random part of a fifth of that is taken off its way.
+        phys::hook_bobs(m, m.pos[1] + m.vel[1] - static_cast<double>(at.y) - static_cast<double>(height), random_float());
+        if (h->nibble > 0 || h->until_hooked > 0)
+            h->open_water = h->open_water && h->out_of_water < 10 && in_open_water([&](i32 dx, i32 dy, i32 dz) {
+                                return open_water_of(world_.block(at.x + dx, at.y + dy, at.z + dz));
+                            });
+        else
+            h->open_water = true;
+        if (in_water) {
+            h->out_of_water = std::max(0, h->out_of_water - 1);
+            if (ents_.biting(row)) {
+                // "add(0.0, -0.1 * (double) syncronizedRandom.nextFloat() * (double) syncronizedRandom.nextFloat(), 0.0)"
+                const double down = -0.1 * static_cast<double>(together.next_float());
+                m.vel[0] = m.vel[0] + 0.0, m.vel[2] = m.vel[2] + 0.0;
+                m.vel[1] = m.vel[1] + down * static_cast<double>(together.next_float());
+            }
+            struct Level {
+                Game& game;
+                u32 row;
+                BlockPos over;
+                const phys::Motion& at;
+                worldgen::LegacyRandom& together;
+                double& down;
+                float next_float() { return game.random_float(); }
+                double next_double() { return game.random_double(); }
+                u32 next_int(u32 bound) { return game.random_int(bound); }
+                bool rains() const { return game.raining_at(over); }
+                bool sees_sky() const { return game.sees_sky(over); }
+                bool is_water(double x, double y, double z) const {
+                    return world::block_of(game.world_.block(floor_int(x), floor_int(y), floor_int(z))) ==
+                           world::block_of(static_cast<BlockState>(gen::block::kWater));
+                }
+                void bubble(double x, double y, double z, i32 count, double xd, double yd, double zd, double speed) {
+                    game.send_particles(gen::particle::kBubble, x, y, z, count, xd, yd, zd, speed);
+                }
+                void wake(double x, double y, double z, i32 count, double xd, double yd, double zd, double speed) {
+                    game.send_particles(gen::particle::kFishing, x, y, z, count, xd, yd, zd, speed);
+                }
+                void splash(double x, double y, double z, i32 count, double xd, double yd, double zd, double speed) {
+                    game.send_particles(gen::particle::kSplash, x, y, z, count, xd, yd, zd, speed);
+                }
+                void heard(float pitch) {
+                    game.play_sound(gen::sound::kEntityFishingBobberSplash, gp::kEntity[entity_type::kFishingBobber].sound_source,
+                                    at.pos[0], at.pos[1], at.pos[2], 0.25f, pitch);
+                }
+                // onSyncedDataUpdated(DATA_BITING): one that something bites goes down with it - "(double) (-0.4f *
+                // Mth.nextFloat(syncronizedRandom, 0.6f, 1.0f))".
+                void bites(bool on) {
+                    game.ents_.set_biting(row, on);
+                    if (on) down = static_cast<double>(-0.4f * (together.next_float() * (1.0f - 0.6f) + 0.6f));
+                }
+            } level{*this, row, {at.x, at.y + 1, at.z}, m, together, m.vel[1]};
+            catch_fish(*h, m.pos, level);
+        } else {
+            h->out_of_water = std::min(10, h->out_of_water + 1);
+        }
+    }
+    phys::hook_move(w, m, movers_[slot].body, !water && h->hooked == 0, h->state == State::kFlying, began, rot);
+    ents_.yaw[row] = rot[0], ents_.pitch[row] = rot[1];
+    stays();
+    // (The blocks it was in are told behind this: tick_entities.)
+}
+
+// ProjectileUtil.getHitResultOnMoveVector's look for who is in the way, by FishingHook.canHitEntity: whom any projectile can
+// hit (shot_meets) - and an item, whoever threw that ("super.canHitEntity(entity) || entity.isAlive() && entity instanceof
+// ItemEntity").
+u32 Game::hook_meets(u32 slot, u32 row, const phys::Flight& f, const double velocity[3], u32 owner, double at[3]) {
+    u32 found = shot_meets(slot, row, f.from, f.to, velocity, owner, at);
+    if (LIKELY(item_slot_.empty())) return found;
+    double nearest = found == kNone ? 1.7976931348623157e308 : distance2(f.from, at);
+    const double margin = static_cast<double>(shot_margin(shots_[slot]));
+    const world::Aabb area =
+        world::inflated(world::expand_towards(box_of(row), velocity[0], velocity[1], velocity[2]), 1.0, 1.0, 1.0);
+    const double half = static_cast<double>(phys::kItem.width / 2.0f);
+    item_grid_.for_each(item_cell_of(area.min[0] - half), item_cell_of(area.min[2] - half), item_cell_of(area.max[0] + half),
+                        item_cell_of(area.max[2] + half), [&](u32 item) {
+                            const u32 lies = ents_.by_slot(item);
+                            const world::Aabb box = box_of(lies);
+                            double where[3];
+                            if (!world::intersects(area, box) ||
+                                !world::clip_box(world::inflated(box, margin, margin, margin), f.from, f.to, where))
+                                return;
+                            const double order = distance2(f.from, where);
+                            if (!(order < nearest)) return;
+                            nearest = order, found = lies, shots_[slot].met_part = kNone;
+                            at[0] = where[0], at[1] = where[1], at[2] = where[2];
+                        });
+    return found;
+}
+
+// FishingHook.onHitEntity: "setHookedEntity(hitResult.getEntity())".
+void Game::hook_hits_entity(u32 slot, u32 target) {
+    const u32 row = ents_.by_slot(slot), part = shots_[slot].met_part;
+    FishingHook& h = *hooks_.find(slot);
+    h.hooked = ents_.handle(target), h.part = part;
+    h.in_item = ents_.type[target] == entity_type::kItem;
+    const i32 shown = static_cast<i32>(ents_.net_id(target)) + (part == kNone ? 0 : static_cast<i32>(part) + 1) + 1;
+    // What the value is set to is looked up at once ("hookedIn = level().getEntity(id - 1)": onSyncedDataUpdated) - and nobody
+    // has the number of a part of a dragon there: the hook is in one only when it hits it a second time, which changes no value.
+    if (UNLIKELY(part != kNone) && ents_.fuse[row] != shown) h.hooked = 0, h.part = kNone;
+    ents_.set_hooked(row, shown);
+}
+
+// FishingHook.onHitBlock, behind Projectile's (the block has been told): it goes no further than there.
+void Game::hook_hits_block(u32 slot, const world::ClipHit& hit) {
+    const u32 row = ents_.by_slot(slot);
+    phys::Motion m = motion_of(row);
+    phys::hook_stops_short(m, hit.at);
+    ents_.vx[row] = m.vel[0], ents_.vy[row] = m.vel[1], ents_.vz[row] = m.vel[2];
+}
+
+// ---------------------------------------------------------------------------- drawn in
+
+// FishingHook.retrieve(rod): what it is in is pulled along; else what bites comes out of the water, and a little experience with
+// it. How much the rod wears by that: three for an item, five for anybody else, one for a catch, two where the hook lay on the
+// ground whatever else - and nothing where it was drawn in with nothing on it, or is gone by itself.
+i32 Game::draw_in_hook(u32 pi, u32 slot, const ItemStack& rod) {
+    const u32 row = ents_.by_slot(slot);
+    if (stops_fishing(row, pi)) {
+        remove_shot(slot);
+        return 0;
+    }
+    const FishingHook h = *hooks_.find(slot);
+    const double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
+    const double his[3] = {ents_.x[pi], ents_.y[pi], ents_.z[pi]};
+    const double xa = his[0] - at[0], ya = his[1] - at[1], za = his[2] - at[2];
+    i32 wear = 0;
+    if (h.hooked != 0) {
+        // pullEntity: "if (owner != null && entity.canSimulateMovement())" - what a player steers is its client's to move.
+        // (A part of a dragon has a velocity that takes it nowhere.)
+        const u32 on = in_level(ents_.resolve(h.hooked));
+        if (on != kNone && h.part == kNone && driver_of(on) == kNone) add_delta_movement(on, xa * 0.1, ya * 0.1, za * 0.1);
+        entity_event(row, kEventPulled);
+        wear = h.in_item ? 3 : 5;
+    } else if (h.nibble > 0) {
+        std::vector<ItemStack> caught;
+        const float luck =
+            static_cast<float>(h.luck) + static_cast<float>(ents_.attrs.value(ents_.slot[pi], entity::attr::kLuck));
+        roll_fishing(rod, at, h.open_water, luck, caught);
+        for (ItemStack& stack : caught) {
+            // "new ItemEntity(...)": taken as soon as it is there; thrown so that it comes down about where its owner is.
+            spawn_item(std::move(stack), at[0], at[1], at[2], xa * 0.1,
+                       ya * 0.1 + std::sqrt(std::sqrt(xa * xa + ya * ya + za * za)) * 0.08, za * 0.1, 0);
+            spawn_orb(his[0], his[1] + 0.5, his[2] + 0.5, static_cast<i32>(random_int(6)) + 1);
+        }
+        wear = 1;
+    }
+    if (movers_[slot].body.on_ground) wear = 2;
+    remove_shot(slot);
+    return wear;
+}
+
+// "getLootTable(BuiltInLootTables.FISHING).getRandomItems(params)": what comes out of the water at `at`, by the world's sequence
+// of the table (MinecraftServer.getRandomSequence: server/shared.hpp).
+void Game::roll_fishing(const ItemStack& rod, const double at[3], bool open_water, float luck, std::vector<ItemStack>& out) {
+    Shared::Held held(shared_);
+    RandomSequence& kept = held.sequence(kSequence);
+    worldgen::XoroshiroRandom random(kept.lo, kept.hi);
+    loot::Context ctx{
+        world::kAir,
+        &rod,
+        true,
+        &random,
+        [](void*, i32) { return world::kAir; },
+        [](void* user) { return static_cast<worldgen::XoroshiroRandom*>(user)->next_float(); },
+        [](void* user, u32 bound) {
+            return static_cast<u32>(static_cast<worldgen::XoroshiroRandom*>(user)->next_int(static_cast<i32>(bound)));
+        }};
+    ctx.next_bool = [](void* user) { return static_cast<worldgen::XoroshiroRandom*>(user)->next_boolean(); };
+    ctx.biome = biome_at(floor_int(at[0]), floor_int(at[1]), floor_int(at[2]));
+    ctx.luck = luck;
+    loot::Who hook;
+    hook.type = entity_type::kFishingBobber;
+    hook.open_water = open_water ? 1 : 0;
+    ctx.who[0] = &hook;
+    loot::Drop made[loot::kMaxDrops];
+    const u32 n = loot::table_loot(ctx, gen::loot::kFishing, made);
+    for (u32 i = 0; i < n; ++i) {  // LootTable.createStackSplitter
+        if (made[i].item == 0) continue;
+        const ItemStack stack = loot::stack_of(made[i]);
+        const i32 most = static_cast<i32>(stack.max_stack());
+        for (i32 left = made[i].count; left > 0; left -= most)
+            out.push_back(stack.with_count(static_cast<u32>(std::min(left, most))));
+    }
+    kept.lo = random.lo, kept.hi = random.hi;
+}
 
 }  // namespace server

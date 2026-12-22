@@ -1350,6 +1350,7 @@ void Game::respawn(u32 pi) {
     if (InPortal* st = in_portal(pi); st && !whole) st->process = false;
     forget_exit(pi);
     p.sleep_counter = 0;
+    p.fishing = 0;
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
     p.cooldowns.clear();
     ents_.set_living_flags(pi, 0);

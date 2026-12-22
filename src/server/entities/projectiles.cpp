@@ -18,8 +18,8 @@
 // Every one is made by add_shot, whoever asks: a hand, a bow, a dispenser, a command, a chunk that comes back.
 //
 // What is NOT here:
-//   * the other projectiles - a trident, a ghast's fireball, a hook: they stay where they are put (a firework rocket:
-//     server/entities/fireworks.cpp);
+//   * the other projectiles - a trident, a ghast's fireball: they stay where they are put (a firework rocket:
+//     server/entities/fireworks.cpp; a fishing hook: server/entities/fishing.cpp);
 //   * the world border, vehicles (who rides with whom), game events.
 #include <algorithm>
 #include <cmath>
@@ -122,6 +122,7 @@ const phys::Kind& Game::body_of_shot(u8 kind) {
         case kShotExperienceBottle: return phys::kExperienceBottle;
         case kShotSmallFireball: return phys::kHurting;
         case kShotDragonFireball: return phys::kDragonFireball;
+        case kShotHook: return phys::kHook;
         default: return phys::kThrown;
     }
 }
@@ -170,6 +171,7 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
     shot_slots_.push_back(slot);
     if (UNLIKELY(kind == kShotBullet)) bullets_.push_back(slot);
     start_ticking(slot, gp::kMoverShot);
+    if (UNLIKELY(kind == kShotHook)) fishing_hook_made(slot, owner);
     return slot;
 }
 
@@ -182,6 +184,7 @@ void Game::remove_shot(u32 slot) {
         if (filler != ~0u) shots_[filler].cell = s.cell;
     }
     if (UNLIKELY(s.kind == kShotBullet)) std::erase(bullets_, slot);
+    if (UNLIKELY(s.kind == kShotHook)) fishing_hook_gone(slot);
     forget_pierced(s);
     shot_slots_[s.index] = shot_slots_.back();
     shots_[shot_slots_.back()].index = s.index;
@@ -762,6 +765,7 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
     if (arrow_kind(kind)) return arrow_hit_entity(slot, target), false;
     if (kind == kShotSmallFireball) return fireball_hit_entity(slot, row), false;  // (server/mobs/mob_blaze.cpp)
     if (kind == kShotRocket) return explode_rocket(slot), false;                   // (server/entities/fireworks.cpp)
+    if (kind == kShotHook) return hook_hits_entity(slot, row), false;              // (server/entities/fishing.cpp)
     if (kind == kShotTrident) return trident_hit_entity(slot, target, at);
     if (wind_charge_kind(kind)) return wind_charge_hit(slot, target, at, nullptr), false;
     // (Of these none has an onHitEntity: what is hit is not hurt by the bottle.)
@@ -884,6 +888,7 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     if (!is_shot(slot)) return;
     const u8 kind = shots_[slot].kind;
     if (arrow_kind(kind)) return arrow_hit_block(slot, hit, state);
+    if (kind == kShotHook) return hook_hits_block(slot, hit);
     if (kind == kShotDragonFireball) return dragon_fireball_hit(slot, 0);
     if (potion_kind(kind)) return potion_hit(slot, 0, hit.at, &hit);
     if (kind == kShotExperienceBottle) return experience_bottle_hit(slot, hit.at, &hit);

@@ -48,6 +48,11 @@ i32 projectile_count(const ItemStack& weapon, i32 count);
 float projectile_spread(const ItemStack& weapon, float angle);
 // EnchantmentHelper.getPiercingCount(weapon, ammo) - PROJECTILE_PIERCING: how many more an arrow hits behind the first.
 i32 piercing_count(const ItemStack& weapon);
+// FishingRodItem.use: what a hook that is cast with this rod knows of it - "(int)
+// (EnchantmentHelper.getFishingTimeReduction(level, rod, player) * 20.0f)", FISHING_TIME_REDUCTION (lure): how many ticks sooner
+// something comes; and getFishingLuckBonus, FISHING_LUCK_BONUS (luck of the sea).
+i32 fishing_lure_ticks(const ItemStack& rod);
+i32 fishing_luck(const ItemStack& rod);
 // CrossbowItem.getChargeDuration - CROSSBOW_CHARGE_TIME (quick charge): the ticks a crossbow takes to load. May be none.
 i32 crossbow_charge_ticks(const ItemStack& crossbow);
 // CrossbowItem.getChargingSounds - CROSSBOW_CHARGING_SOUNDS: sound events, combat::kNoSound for none.

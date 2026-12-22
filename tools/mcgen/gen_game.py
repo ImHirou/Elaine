@@ -1345,6 +1345,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime",
           "entity.splash_potion.throw", "entity.lingering_potion.throw", "entity.experience_bottle.throw",
           "item.bottle.fill_dragonbreath",
+          # (a fishing rod - server/entities/fishing.cpp)
+          "entity.fishing_bobber.throw", "entity.fishing_bobber.retrieve", "entity.fishing_bobber.splash",
           # (a crossbow - server/items/ranged_weapons.cpp -: what quick charge has in the place of the first is its table's)
           "item.crossbow.loading_start", "item.crossbow.loading_middle", "item.crossbow.loading_end", "item.crossbow.shoot",
           "item.crossbow.hit", "entity.firework_rocket.launch",
@@ -1425,7 +1427,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.player.splash", "entity.player.splash.high_speed"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
-             "item", "block", "splash", "dragon_breath"]
+             "item", "block", "splash", "bubble", "fishing", "dragon_breath"]
 
 
 def load_gamedata(d) -> dict:

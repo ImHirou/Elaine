@@ -467,7 +467,9 @@ COND_KINDS = ["kAllOf", "kAnyOf", "kInverted", "kSurvivesExplosion", "kMatchBloc
               "kKilledByPlayer", "kChanceEnchanted", "kEntityType", "kEntityFlag", "kEntityNever", "kSlimeSize", "kSheep",
               "kFrogVariant", "kVariant", "kMainhandEnchanted", "kDamageTag",
               # ...and a container's: of the place it stands at
-              "kBiome"]
+              "kBiome",
+              # ...and what is fished: of the hook it bit
+              "kOpenWater"]
 FUNC_KINDS = ["kSetCount", "kApplyBonus", "kLimitCount", "kExplosionDecay", "kCopyName", "kCopyUnread",
               "kLootingBonus", "kSmelt", "kSetPotion", "kOminousAmplifier",
               # ...and what the tables of containers shape a stack with
@@ -492,6 +494,9 @@ MOB_TABLES = {"kShearSheep": ("minecraft:shearing/sheep", "minecraft:shearing"),
               "kArmadilloBrush": ("minecraft:brush/armadillo", "minecraft:entity_interact"),
               "kChargedCreeper": ("minecraft:charged_creeper/root", "minecraft:entity"),
               "kSnifferDigging": ("minecraft:gameplay/sniffer_digging", "minecraft:gift")}
+# ...and what a fishing rod draws out of the water (FishingHook.retrieve: BuiltInLootTables.FISHING), whose three tables name no
+# mob, and which has a quality by which luck weighs them.
+MOB_TABLES["kFishing"] = ("minecraft:gameplay/fishing", "minecraft:fishing")
 # The tables a block entity names and is filled from: a container's, and what a brush brings out of a
 # BrushableBlock (LootContextParamSets.ARCHAEOLOGY: one stack, of a table that asks nothing).
 CONTAINER_TYPES = ("minecraft:chest", "minecraft:archaeology")
@@ -669,6 +674,9 @@ class LootCompiler:
             self.keys(c, {"type", "predicate"}, kind)
             biomes = self.vanilla.entries("worldgen/biome")
             spec = c["predicate"]["biomes"]
+            if isinstance(spec, list) and len(spec) > 1 and all(n in biomes for n in spec):     # (a HolderSet: any of them)
+                terms = [self.intern(self.conds, ("kBiome", 0, biomes.index(n), 0, 0)) for n in spec]
+                return self.intern(self.conds, ("kAnyOf", len(terms), self.run(self.refs, terms), 0, 0))
             if not isinstance(spec, str) or spec not in biomes:
                 die(f"{self.where}: a location_check of the biomes {spec}: one biome by its name is what server/items/loot.cpp reads")
             return self.intern(self.conds, ("kBiome", 0, biomes.index(spec), 0, 0))
@@ -740,7 +748,8 @@ class LootCompiler:
         """An EntityPredicate over the entity `who`, as the condition that holds for it: all of its parts. No entity,
         no match - which every part says by itself."""
         self.keys(p, {"minecraft:entity_type", "minecraft:flags", "minecraft:vehicle", "minecraft:equipment", "minecraft:components",
-                      "minecraft:type_specific/cube_mob", "minecraft:type_specific/sheep", "minecraft:type_specific/raider"},
+                      "minecraft:type_specific/cube_mob", "minecraft:type_specific/sheep", "minecraft:type_specific/raider",
+                      "minecraft:type_specific/fishing_hook"},
                   "an entity predicate")
         terms = []
 
@@ -767,6 +776,11 @@ class LootCompiler:
             if p["minecraft:type_specific/raider"] != {"is_captain": True}:
                 die(f"{self.where}: a raider that is asked {p['minecraft:type_specific/raider']}")
             term("kEntityNever")
+        if "minecraft:type_specific/fishing_hook" in p:     # FishingHookPredicate: a hook, and whether it is in open water
+            hook = p["minecraft:type_specific/fishing_hook"]
+            if set(hook) != {"in_open_water"} or not isinstance(hook["in_open_water"], bool):
+                die(f"{self.where}: a fishing hook that is asked {hook}")
+            term("kOpenWater", int(hook["in_open_water"]))
         if "minecraft:type_specific/cube_mob" in p:
             size = p["minecraft:type_specific/cube_mob"]
             self.keys(size, {"size"}, "a cube mob predicate")
@@ -1022,11 +1036,16 @@ class LootCompiler:
     # ---- entries, pools, tables
     def entry(self, e: dict) -> int:
         kind = e["type"]
-        if "conditions" in e or "functions" in e or e.get("quality", 0) != 0:
-            die(f"{self.where}: an entry with a quality, or the loot table format changed")
+        quality = e.get("quality", 0)
+        e = {k: v for k, v in e.items() if k != "quality"}
+        if "conditions" in e or "functions" in e:
+            die(f"{self.where}: the loot table format changed")
         weight = e.get("weight", 1)
         if not isinstance(weight, int) or not 1 <= weight <= 255:
             die(f"{self.where}: an entry that weighs {weight}")
+        if not isinstance(quality, int) or not -128 <= quality <= 127:
+            die(f"{self.where}: an entry of the quality {quality}")
+        weight |= (quality & 0xFF) << 8     # (what an entry weighs, and by how much more for a point of luck: one number of its row)
         cond = self.cond(e.get("condition"))
         if kind == "minecraft:item":
             self.keys(e, {"type", "name", "condition", "modifier", "weight"}, kind)
@@ -1168,8 +1187,10 @@ class LootCompiler:
         return self.table_ids[name]
 
     def mob_table(self, name: str, kind: str) -> int:
-        """A table the game's code names for what a mob gives while it lives (MOB_TABLES): shears, a gift."""
+        """A table the game's code names for what a mob gives while it lives (MOB_TABLES): shears, a gift - and what is fished."""
         self.nested = (kind,)
+        if kind == "minecraft:fishing" and self.read("loot_table", name).get("random_sequence") != name:
+            die(f"{name}: its random sequence is not its name's, which server/entities/fishing.cpp takes it to be")
         return self.named_table(name, self.nested)
 
     def makes_maps(self, table: int, seen: tuple = ()) -> bool:
@@ -1315,7 +1336,7 @@ inline constexpr unsigned kMaxPoolEntries = %d;  // the most entries one roll of
 // (DyeColor; 0xFFFF: any), sheared as `b` says (2: either). kFrogVariant: `a` (0 temperate, 1 warm, 2 cold). kVariant: its own variant is `a` (a chicken's registry id, a mooshroom's id).
 // kMainhandEnchanted: what it holds has an enchantment of set `a`. kDamageTag: the damage type has tag bit `a`
 // (damage.hpp: 1 << a) or, with `b` 0, has it not. kBiome: the container stands in biome `a` (worldgen/biome, by
-// name) - and nowhere, never.
+// name) - and nowhere, never. kOpenWater: `n` is a fishing hook, and in open water as `a` says (FishingHookPredicate).
 struct Cond {
     unsigned char kind, n;
     unsigned short a, b, c;
@@ -1345,11 +1366,13 @@ struct Func {
 // An entry, which is drawn by its `weight` where a pool has several. kItem: item `a`, with `n` functions of
 // kRefs from `refs`. kAlternatives: the first of the `n` entries of kRefs from `refs` whose condition holds.
 // kEmpty: nothing. kTable: what table `a` makes, with `n` functions. kTagItems: each of the `n` items of kRefs
-// from `refs` an entry of its own.
+// from `refs` an entry of its own. It weighs `quality` more for each point of luck (LootContext.getLuck), and what weighs
+// nothing is not there.
 struct Entry {
     unsigned char kind, n;
     unsigned short cond, a, refs;
     unsigned char weight;
+    signed char quality;
 };
 // A pool: from `rolls_min` to `rolls_max` rolls (one draw, unless they are the same) over the `nentries`
 // entries of kRefs from `entries`.
@@ -1410,7 +1433,8 @@ struct Chest {
         o.extend(f"    {{func::{k}, number::{how}, {'true' if add else 'false'}, {cond}, {a}, {b}, {c}}},\n"
                  for k, how, add, cond, a, b, c in self.funcs)
         o.append(f"}};\ninline constexpr Entry kEntries[{max(len(self.entries), 1)}] = {{\n")
-        o.extend(f"    {{entry::{k}, {n}, {cond}, {a}, {refs}, {w}}},\n" for k, n, cond, a, refs, w in self.entries)
+        o.extend(f"    {{entry::{k}, {n}, {cond}, {a}, {refs}, {w & 0xFF}, {((w >> 8) ^ 0x80) - 0x80}}},\n"
+                 for k, n, cond, a, refs, w in self.entries)
         o.append(f"}};\ninline constexpr Pool kPools[{max(len(self.pools), 1)}] = {{\n")
         o.extend(f"    {{{cond}, {entries}, {funcs}, {ne}, {n}, {lo}, {hi}}},\n" for cond, entries, ne, lo, hi, funcs, n in self.pools)
         o.append(f"}};\n// [0]: no table, or one without pools.\ninline constexpr Table kTables[{len(self.tables)}] = {{\n")

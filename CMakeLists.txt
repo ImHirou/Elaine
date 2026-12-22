@@ -558,6 +558,7 @@ if(MC_TESTS)
       tests/unit/food_test.cpp
       tests/unit/clouds_test.cpp
       tests/unit/experience_test.cpp
+      tests/unit/fishing_test.cpp
       tests/unit/sleep_test.cpp
       tests/unit/spawning_test.cpp
       tests/unit/combat_test.cpp

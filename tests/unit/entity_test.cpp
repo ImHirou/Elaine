@@ -2055,6 +2055,27 @@ TEST(Tracker, ARocketSaysWhomItPullsAlong) {
     EXPECT_EQ(w.view(a, held).data.count(rocket::kShotAtAngle), 0u);
 }
 
+// A fishing hook: whom it is in, as the id and one (INT; nobody: 0, which a client assumes), and whether something bites.
+TEST(Tracker, AHookSaysWhomItIsInAndWhatBites) {
+    World w;
+    const u32 a = w.add_player(0, 64, 0, 10);
+    w.ticks(2);
+    const u32 hook = w.add(et::kFishingBobber, 2, 64, 2), in_her = w.add(et::kFishingBobber, 0, 64, 0);
+    w.store.fuse[hook] = w.store.fuse[in_her] = 0;
+    w.store.set_hooked(in_her, w.store.net_id(a) + 1);
+    w.tick();
+    EXPECT_TRUE(w.view(a, hook).data.empty());
+    EXPECT_EQ(w.view(a, in_her).data, (std::map<u32, double>{{ed::fishing_hook::kHookedEntity, w.store.net_id(a) + 1.0}}));
+    w.store.set_biting(hook, true);
+    w.store.set_hooked(in_her, 0);
+    w.tick();
+    EXPECT_EQ(w.view(a, hook).data, (std::map<u32, double>{{ed::fishing_hook::kBiting, 1.0}}));
+    EXPECT_EQ(w.view(a, in_her).data.at(ed::fishing_hook::kHookedEntity), 0.0);
+    w.store.set_biting(hook, false);
+    w.tick();
+    EXPECT_EQ(w.view(a, hook).data.at(ed::fishing_hook::kBiting), 0.0);
+}
+
 TEST(Tracker, ItemEntitiesCarryTheirStack) {
     World w;
     const u32 a = w.add_player(0, 64, 0, 10);

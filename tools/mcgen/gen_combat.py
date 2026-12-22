@@ -32,6 +32,8 @@ LEFT_OUT = {
 # What an enchantment does to what a weapon shoots, by the kinds that are read: a bow's (PROJECTILE_SPAWNED, AMMO_USE) and a
 # crossbow's - each an AddValue with no requirement -, and what loads one. Another kind of either stops the generator.
 SHOT_ADDS = {
+    "minecraft:fishing_time_reduction": "kFishingTimes",    # lure: so many seconds sooner something comes to a rod's hook
+    "minecraft:fishing_luck_bonus": "kFishingLuck",         # luck of the sea: so much more luck in what that is
     "minecraft:projectile_count": "kShotCounts",       # multishot: three for one
     "minecraft:projectile_spread": "kShotSpreads",     # ...ten degrees apart
     "minecraft:projectile_piercing": "kShotPierces",   # piercing: so many more are hit behind the first
@@ -604,7 +606,8 @@ struct Value {
                                            for eid, item, v, name in ammo_uses]))
     o.append("\n// What an enchantment adds to a weapon that shoots, a level: how many are shot of one (PROJECTILE_COUNT), how many\n"
              "// degrees apart the outermost are from the middle (PROJECTILE_SPREAD), how many more an arrow hits behind the first\n"
-             "// (PROJECTILE_PIERCING), how many seconds a crossbow takes to load (CROSSBOW_CHARGE_TIME).\n"
+             "// (PROJECTILE_PIERCING), how many seconds a crossbow takes to load (CROSSBOW_CHARGE_TIME). And to a fishing rod: how many\n"
+             "// seconds sooner something is lured (FISHING_TIME_REDUCTION), how much luck it has (FISHING_LUCK_BONUS).\n"
              "struct ShotAdd {\n    unsigned short enchantment;\n    Level value;\n};\n")
     for table_name, rows_ in shot_adds.items():
         o.append(table("ShotAdd", table_name, [f"    {{{eid}, {lv(v)}}},  // {name.split(':', 1)[1]}\n" for eid, v, name in rows_]))

@@ -543,6 +543,7 @@ void Game::set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos) {
 bool Game::can_use_portal(u32 row) const {
     if (row < players_.size() && ((ents_.flags[row] & entity::flag::kGone) || players_[row].dead)) return false;
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) return false;
+    if (UNLIKELY(ents_.type[row] == entity_type::kFishingBobber)) return false;  // FishingHook.canUsePortal: "return false"
     return alive(row) && !sleeping(row);
 }
 

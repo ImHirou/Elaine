@@ -148,6 +148,14 @@ i32 piercing_count(const ItemStack& weapon) {
     return std::max(0, static_cast<i32>(add(combat::kShotPierces, combat::kShotPiercesCount, weapon, 0.0f)));
 }
 
+i32 fishing_lure_ticks(const ItemStack& rod) {
+    // (A level is 255 at the most: five seconds each.)
+    return static_cast<i32>(std::max(0.0f, add(combat::kFishingTimes, combat::kFishingTimesCount, rod, 0.0f)) * 20.0f);
+}
+i32 fishing_luck(const ItemStack& rod) {
+    return std::max(0, static_cast<i32>(add(combat::kFishingLuck, combat::kFishingLuckCount, rod, 0.0f)));
+}
+
 i32 crossbow_charge_ticks(const ItemStack& crossbow) {
     // "Mth.floor(EnchantmentHelper.modifyCrossbowChargingTime(crossbow, user, 1.25f) * 20.0f)", of what is no less than nought
     const float seconds = std::max(0.0f, add(combat::kChargeTimes, combat::kChargeTimesCount, crossbow, 1.25f));

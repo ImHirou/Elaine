@@ -1568,7 +1568,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_short("Age", static_cast<i16>(orb.age));
         w.put_short("Value", static_cast<i16>(ents_.fuse[row]));
         w.put_int("Count", orb.count);
-    } else if (is_shot(slot)) {  // ---- Projectile, ThrowableItemProjectile, AbstractArrow
+    } else if (is_shot(slot) && shots_[slot].kind == kShotHook) {  // ---- FishingHook: "addAdditionalSaveData(output) {}"
+    } else if (is_shot(slot)) {                                    // ---- Projectile, ThrowableItemProjectile, AbstractArrow
         const Shot& shot = shots_[slot];
         if (shot.has_owner) put_uuid(w, "Owner", shot.owner_uuid);
         if (shot.left_owner) w.put_byte("LeftOwner", 1);

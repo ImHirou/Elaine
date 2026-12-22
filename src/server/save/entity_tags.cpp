@@ -778,6 +778,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
 void Game::apply_shot_tag(u32 slot, EntityTag& t) {
     const u32 row = ents_.by_slot(slot);
     Shot& s = shots_[slot];
+    if (UNLIKELY(s.kind == kShotHook)) return;  // (FishingHook.readAdditionalSaveData is empty: a tag's is nobody's)
     s.has_owner = t.shot_has_owner, s.owner_uuid = t.shot_owner;
     s.left_owner = t.shot_left_owner, s.has_been_shot = t.shot_has_been_shot;
     shot_owner(slot);  // (found now, if it is here: who comes to see the projectile is told whose it is)

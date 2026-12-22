@@ -45,6 +45,7 @@
 #include "server/end/end.hpp"
 #include "server/entities/boats.hpp"
 #include "server/entities/experience.hpp"
+#include "server/entities/fishing.hpp"
 #include "server/entities/minecarts.hpp"
 #include "server/entities/vehicles.hpp"
 #include "server/everyone.hpp"
@@ -401,6 +402,7 @@ class Game {
             u32 left;
         };
         std::vector<Cooldown> cooldowns;
+        entity::Handle fishing = 0;  // Player.fishing: the hook it has out (Game::hook_of), 0 for none
         // It died: its client shows the death screen, and nothing it sends acts until it asks to
         // come back (ServerGamePacketListenerImpl.waitingForRespawn).
         bool dead = false;
@@ -1135,10 +1137,20 @@ class Game {
     // ---- the eye of ender that is thrown (server/entities/ender_eyes.cpp).
     Used throw_ender_eye(u32 pi, const ItemStack& held, u32 hand);
     void tick_ender_eye(u32 slot, u32 row);
-    // ---- fishing (server/entities/fishing.cpp): the rod, and the hook on its line.
+    // ---- fishing (server/entities/fishing.cpp): the rod, and the hook on its line. A FishingHook is what one has beside its
+    // Shot, by its slot: made by add_shot, let go of by remove_shot.
+    entity::BySlot<FishingHook> hooks_;
     Used use_fishing_rod(u32 pi, const ItemStack& held, u32 hand);
-    void tick_fishing_hook(u32 slot, u32 row);
+    u32 hook_of(u32 pi) const;
+    void fishing_hook_made(u32 slot, u32 owner);
     void fishing_hook_gone(u32 slot);
+    bool stops_fishing(u32 row, u32 owner) const;
+    void tick_fishing_hook(u32 slot, u32 row);
+    u32 hook_meets(u32 slot, u32 row, const phys::Flight& f, const double velocity[3], u32 owner, double at[3]);
+    void hook_hits_entity(u32 slot, u32 target);
+    void hook_hits_block(u32 slot, const world::ClipHit& hit);
+    i32 draw_in_hook(u32 pi, u32 slot, const ItemStack& rod);  // how much the rod wears by it
+    void roll_fishing(const ItemStack& rod, const double at[3], bool open_water, float luck, std::vector<ItemStack>& out);
     // ---- lightning (server/lightning.cpp). strike_lightning: a bolt that comes down there - of whom it is, for what it kills
     // and for channeling (LightningBolt.setCause), kNone: nobody's; `visual`: it hurts and lights nothing (setVisualOnly). Its
     // row, kNone where there is no room. struck_by_lightning: Entity.thunderHit, by class.

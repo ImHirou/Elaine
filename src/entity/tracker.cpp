@@ -491,6 +491,9 @@ u32 Tracker::non_default(u32 e) const {
         mask |= bit_of(ed::firework_rocket_entity::kIdFireworksItem);  // (set by whatever makes one: as above)
         if (s_.fuse[e] != 0) mask |= bit_of(ed::firework_rocket_entity::kAttachedToTarget);
         if (s_.shot_flags[e] & shot::kAtAngle) mask |= bit_of(ed::firework_rocket_entity::kShotAtAngle);
+    } else if (s_.type[e] == entity_type::kFishingBobber) {
+        if (s_.fuse[e] != 0) mask |= bit_of(ed::fishing_hook::kHookedEntity);
+        if (s_.biting(e)) mask |= bit_of(ed::fishing_hook::kBiting);
     } else if (s_.type[e] == entity_type::kEndCrystal) {
         if (s_.shot_flags[e] & crystal::kBeam) mask |= bit_of(ed::end_crystal::kBeamTarget);
         if (s_.shot_flags[e] & crystal::kNoBottom) mask |= bit_of(ed::end_crystal::kShowBottom);
@@ -818,6 +821,12 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
                                       static_cast<u32>(s_.fuse[e]));
         if (mask & bit_of(rocket::kShotAtAngle))
             p = cb::put_entity_bool(p, rocket::kShotAtAngle, (s_.shot_flags[e] & shot::kAtAngle) != 0);
+        return p;
+    }
+    if (s_.type[e] == entity_type::kFishingBobber) {
+        if (mask & bit_of(ed::fishing_hook::kHookedEntity))
+            p = cb::put_entity_varint(p, ed::fishing_hook::kHookedEntity, ed::serializer::kInt, static_cast<u32>(s_.fuse[e]));
+        if (mask & bit_of(ed::fishing_hook::kBiting)) p = cb::put_entity_bool(p, ed::fishing_hook::kBiting, s_.biting(e));
         return p;
     }
     if (s_.type[e] == entity_type::kEndCrystal) {
@@ -1201,6 +1210,11 @@ void Tracker::write_bundle(u32 e, u32 owed) {
                         is_hurting(s_.type[e]) || s_.type[e] == entity_type::kFireworkRocket)) {
         if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone && !(s_.flags[owner] & flag::kGone))
             data = static_cast<u32>(s_.net_id(owner));
+    } else if (UNLIKELY(s_.type[e] == entity_type::kFishingBobber)) {
+        // (FishingHook.getAddEntityPacket: "owner == null ? this.getId() : owner.getId()". A client takes one away at once whose
+        // owner it does not know, or is no player: recreateFromPacket.)
+        const u32 owner = s_.resolve(s_.shot_owner(e));
+        data = static_cast<u32>(s_.net_id(owner != kNone && !(s_.flags[owner] & flag::kGone) ? owner : e));
     }
     write_packet(
         bundles_, threshold_,
