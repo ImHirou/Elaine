@@ -130,6 +130,7 @@ struct Conn {
     base::ByteBuf out;    // staged pre-play output (plaintext until flushed)
     u64 deadline_ns = 0;  // must reach play (or finish closing) by then
     u64 told_ns = 0;      // when it was last told something, or came: since then it is its turn
+    bool ours = false;    // ...or since then it is ours: its login waits for the session server, which we have asked
     void* pre = nullptr;  // PreSink's per-connection state
     std::string remote;   // "ip:port", for logs
 };
@@ -181,17 +182,17 @@ struct ReactorConfig {
     // For what it sent before it plays, as it inflates. A vanilla client's login is half a kilobyte.
     u32 most_before_play = 1u << 20;
     // Of what is to be sent to it, while none of it goes: a piece of kSendPiece not taken in `no_progress_ns`. At that pace
-    // the 16 MiB would take 160 seconds, and the keep-alive gives a client 30: this only spares what a tick after the other
+    // the 16 MiB would take 160 seconds, and the keep-alive gives a client 15: this only spares what a tick after the other
     // would have piled up until then. An honest client on a line that carries little has a megabyte of chunks and one batch
     // more waiting at the most, whatever its view distance (Game::send_chunks), and what goes on around it: with 500 players
     // in view 100 KB a second (measured: crowd_500). So one whose line stands still for ten seconds, and then carries again,
     // is far from this too.
     u32 most_unsent = 16u << 20;
     u64 no_progress_ns = 10ull * 1'000'000'000ull;
-    // ...and whatever goes: what a line of 50 megabits carries in the 45 seconds that an unanswered keep-alive can take.
+    // ...and whatever goes: what a line of 70 megabits carries in the 30 seconds that an unanswered keep-alive can take.
     u32 never_more_unsent = 256u << 20;
-    // ...and of all connections together: then whoever has the most is closed. When it is the server's own line that stands
-    // still, everybody's waits: of 500 honest clients in one crowd, after half a minute of it, five megabytes each.
+    // ...and of all connections of a reactor together: then whoever has the most is closed. When it is the server's own line that
+    // stands still, everybody's waits: of 500 honest clients in one crowd, after half a minute of it, five megabytes each.
     u64 most_unsent_in_all = 4ull << 30;
 };
 
@@ -260,6 +261,8 @@ class Reactor {
     void set_phase(Conn& c, Phase p);
     void close(Conn& c);              // drop now
     void close_after_flush(Conn& c);  // send what is staged/queued, then drop
+    // Whose turn it is with one that is no player yet: ours, while its login waits for the session server (make_room).
+    void is_ours(Conn& c, bool yes) { c.ours = yes, c.told_ns = now_ns_; }
     // Hand the connection to the hub: emits a Join record [InHeader][JoinTransport][blob] into
     // its port. From here on the reactor never writes this connection's outbound stream again.
     // False: the blob is larger than the hub's ring can ever take.

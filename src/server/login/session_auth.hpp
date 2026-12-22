@@ -27,7 +27,7 @@ struct AuthResult {
 
 class SessionAuth {
   public:
-    explicit SessionAuth(std::string base_url, unsigned threads = 2);
+    explicit SessionAuth(std::string base_url, unsigned threads = 4);
     ~SessionAuth();
     SessionAuth(const SessionAuth&) = delete;
     SessionAuth& operator=(const SessionAuth&) = delete;

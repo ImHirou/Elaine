@@ -127,6 +127,24 @@ TEST(Packets, PlayerInfoGameModeLayout) {
     EXPECT_TRUE(r.done());
 }
 
+// ...and with UPDATE_LATENCY alone: an entry is a UUID and the milliseconds as a VarInt.
+TEST(Packets, PlayerInfoLatencyLayout) {
+    const cb::PlayerLatency entries[] = {{Uuid{1, 2}, 0}, {Uuid{0x0102030405060708ull, 0x090A0B0C0D0E0F10ull}, 300}};
+    const cb::PlayerInfoLatency pkt{entries};
+    u8 buf[64];
+    const u8* end = pkt.encode(buf);
+    ASSERT_LE(static_cast<usize>(end - buf), pkt.bound());
+    Reader r(buf, static_cast<usize>(end - buf));
+    EXPECT_EQ(r.u8v(), 0b10000);
+    EXPECT_EQ(r.varint(), 2u);
+    EXPECT_EQ(r.uuid(), (Uuid{1, 2}));
+    EXPECT_EQ(r.varint(), 0u);
+    EXPECT_EQ(r.be64(), 0x0102030405060708ull);
+    EXPECT_EQ(r.be64(), 0x090A0B0C0D0E0F10ull);
+    EXPECT_EQ(r.varint(), 300u);
+    EXPECT_TRUE(r.done());
+}
+
 // ClientboundProjectilePowerPacket: "output.writeVarInt(id); output.writeDouble(accelerationPower)" - a small
 // fireball's 0.1 (AbstractHurtingProjectile.INITAL_ACCELERATION_POWER), and half of it after a deflection.
 TEST(Packets, ProjectilePowerLayout) {

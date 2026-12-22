@@ -550,6 +550,8 @@ class Client:
         self.rain_level = 0.0
         self.thunder_level = 0.0
         self.weather_log: list[tuple] = []
+        # player_info_update with nothing but latencies, which comes every six hundred ticks: {uuid: milliseconds} of each.
+        self.latency_log: list[dict] = []
         self.block_events: list[tuple] = []    # ((x, y, z), b0, b1, block id)
         self.test_statuses: list[tuple] = []   # test_instance_block_status: (component, (x, y, z) or None)
         self.level_events: list[tuple] = []    # (type, (x, y, z), data, global)
@@ -744,6 +746,10 @@ class Client:
                 self.apply_time_packet(r)
             elif name == "game_event" and r.d[r.i] in WEATHER_EVENTS:
                 self.apply_weather_packet(r)
+            elif name == "player_info_update" and r.d[r.i] == UPDATE_LATENCY:
+                r.u8()
+                self.latency_log.append({r.uuid(): r.varint() for _ in range(r.varint())})
+                r.done()
             elif name == "map_item_data":
                 self.apply_map_packet(r)
             elif name in TICK_PACKETS:
@@ -1255,6 +1261,7 @@ CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
 # ClientboundGameEventPacket's types that are the weather's - the client's model takes them (recv).
 START_RAINING, STOP_RAINING, RAIN_LEVEL_CHANGE, THUNDER_LEVEL_CHANGE = 1, 2, 7, 8
+UPDATE_LATENCY = 1 << 4     # ClientboundPlayerInfoUpdatePacket.Action's, alone
 WEATHER_EVENTS = (START_RAINING, STOP_RAINING, RAIN_LEVEL_CHANGE, THUNDER_LEVEL_CHANGE)
 HEALTH_PACKETS = {"set_health", "set_experience", "update_mob_effect", "remove_mob_effect", "change_difficulty", "cooldown", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
                   "respawn"}

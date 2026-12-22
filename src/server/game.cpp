@@ -29,8 +29,6 @@ using net::OutMsg;
 using text::Text;
 
 namespace {
-constexpr u64 kKeepAliveEveryNs = 15 * base::kNsPerSec;
-constexpr u64 kKeepAliveTimeoutNs = 30 * base::kNsPerSec;
 // ServerGamePacketListenerImpl: a client that never sends player_loaded counts as loaded after 60 ticks.
 constexpr u64 kClientLoadTimeoutTicks = 60;
 constexpr std::string_view kServerStops = "multiplayer.disconnect.server_shutdown";  // PlayerList.removeAll
@@ -395,6 +393,7 @@ void Game::run() {
         if (UNLIKELY(portal_players_ != 0)) handle_portals(true);  // (a player's own tick, in a game that stands too)
         tick_players();
         if (UNLIKELY(idle_timeout_ > 0)) kick_idle();  // (ServerGamePacketListenerImpl.tick: after the player's own)
+        if (UNLIKELY(++latencies_told_ > 600)) tell_latencies();
         // DedicatedServer.tickConnection: the console's lines after the connections' tick - so
         // what a line changes is shown by the next tick, and a `/tick` typed there is that tick's.
         run_console();
@@ -404,9 +403,7 @@ void Game::run() {
         if (UNLIKELY(!watched_.empty() || !map_gone_.empty())) tend_watched();
         autosave_players();
         if (UNLIKELY((tick_ + 1) % ticks_of(s_.autosave_seconds) == 0)) save_time();  // (with the autosave: what time it is)
-        // Not t0: a player who joined during drain() has keepalive_sent_ns > t0, and the unsigned
-        // difference would wrap and send a keep-alive at once. Looked at once a second.
-        if (++tick_ % ticks_of(1) == 0) keepalives(base::now_ns());
+        if (++tick_ % ticks_of(1) == 0) keepalives(base::now_ns());                   // looked at once a second
         // The date once a minute: it changes once a day, and localtime_r takes glibc's lock of the time zone - in each
         // game's loop, a lock for nothing every second. (A mob made in the minute after midnight is made as the day
         // before would have made it.)
@@ -1016,9 +1013,9 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     made.enc = t.transport.enc;
     made.encrypted = t.transport.encrypted != 0;
     made.threshold = t.transport.threshold;
-    made.keepalive_sent_ns = base::now_ns();  // first keep-alive one interval from now
-    made.listed_ns = made.keepalive_sent_ns;  // PlayerList.placeNewPlayer: "players.add(player)"
-    made.last_action_ms = tick_ms_;           // (new ServerPlayer: "lastActionTime = Util.getMillis()")
+    made.listed_ns = base::now_ns();  // PlayerList.placeNewPlayer: "players.add(player)"
+    made.keepalive_due_ns = made.listed_ns + kKeepAliveEveryNs;
+    made.last_action_ms = tick_ms_;  // (new ServerPlayer: "lastActionTime = Util.getMillis()")
     made.loaded_at_tick = tick_ + kClientLoadTimeoutTicks;
     if (const u32 op = find_op(made.uuid); op != kNone) made.level = ops_[op].level;  // MinecraftServer.getProfilePermissions
     made.saved_tick = tick_;
@@ -1671,8 +1668,21 @@ void Game::hear_roster(std::span<const u8> record) {
         }
         case RosterWord::kGone: broadcast(cb::PlayerInfoRemove{row->uuid}); break;
         case RosterWord::kMode: broadcast(cb::PlayerInfoGameMode{row->uuid, row->mode}); break;
-        default: break;  // (a latency: what the next newcomer is told)
+        default: break;  // (a latency: tell_latencies)
     }
+}
+
+// PlayerList.tick, behind the connections': "if (++sendAllPlayerInfoIn > 600) { broadcastAll(new
+// ClientboundPlayerInfoUpdatePacket( EnumSet.of(UPDATE_LATENCY), players)); sendAllPlayerInfoIn = 0; }" - the bars beside the
+// names in the list, of everyone on the server. Each game counts its own ticks, and tells its own players.
+void Game::tell_latencies() {
+    latencies_told_ = 0;
+    if (players_.empty()) return;
+    std::vector<cb::PlayerLatency> all;
+    all.reserve(players_.size() + others_.count());
+    for (const Player& p : players_) all.push_back({p.uuid, p.latency_ms});
+    others_.each([&](const Roster::Row& row) { all.push_back({row.uuid, row.latency_ms}); });
+    broadcast(cb::PlayerInfoLatency{all});
 }
 
 // ---------------------------------------------------------------------------- what the server is set to
@@ -1828,9 +1838,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             if (const u64 answer = rd.be64(); rd.done()) {
                 if (!p.keepalive_pending || answer != p.keepalive_id) return kick(pi, Text::translatable("disconnect.timeout"));
                 p.keepalive_pending = false;
+                // "int time = (int) (Util.getMillis() - keepAliveTime); latency = (latency * 3 + time) / 4"
                 const u32 was = p.latency_ms;
-                p.latency_ms = static_cast<u32>((base::now_ns() - p.keepalive_sent_ns) / base::kNsPerMs);
-                if (p.latency_ms != was) report_roster(pi, RosterWord::kLatency);  // (what a newcomer elsewhere is told of it)
+                const u32 time = static_cast<u32>((base::now_ns() - p.keepalive_sent_ns) / base::kNsPerMs);
+                p.latency_ms = (was * 3 + time) / 4;
+                if (p.latency_ms != was) report_roster(pi, RosterWord::kLatency);  // (what those elsewhere are told of it)
             }
             break;
         case sbid::kAcceptTeleportation: {
@@ -2123,17 +2135,27 @@ void Game::kick_idle() {
             kick(pi, Text::translatable("multiplayer.disconnect.idling"));
 }
 
+// ServerCommonPacketListenerImpl.keepConnectionAlive: a question every fifteen seconds, and who has not answered the last one
+// when it is time for the next is out.
 void Game::keepalives(u64 now) {
+    // While a game stands still it reads nothing, and what has come in the meantime it does not read in one go either
+    // (net::kSharePackets): an answer may wait behind that. So the time it stood is not the client's.
+    const u64 since = now - std::exchange(keepalives_ns_, now);
+    const u64 stood = since > 2 * base::kNsPerSec ? since : 0;
     for (u32 pi = static_cast<u32>(players_.size()); pi-- > 0;) {  // backwards: kick() swap-removes
         Player& p = players_[pi];
+        if (UNLIKELY(stood != 0) && p.keepalive_pending)
+            p.keepalive_due_ns = std::min(p.keepalive_due_ns + stood, now + kKeepAliveEveryNs);
+        if (now < p.keepalive_due_ns) continue;
         if (p.keepalive_pending) {
-            if (now - p.keepalive_sent_ns > kKeepAliveTimeoutNs) kick(pi, Text::translatable("disconnect.timeout"));
-        } else if (now - p.keepalive_sent_ns >= kKeepAliveEveryNs) {
-            p.keepalive_pending = true;
-            p.keepalive_sent_ns = now;
-            p.keepalive_id = now / base::kNsPerMs;
-            send(pi, cb::KeepAlive{p.keepalive_id});
+            kick(pi, Text::translatable("disconnect.timeout"));
+            continue;
         }
+        p.keepalive_pending = true;
+        p.keepalive_sent_ns = now;
+        p.keepalive_due_ns = now + kKeepAliveEveryNs;
+        p.keepalive_id = now / base::kNsPerMs;
+        send(pi, cb::KeepAlive{p.keepalive_id});
     }
 }
 

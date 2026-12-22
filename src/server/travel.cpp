@@ -542,8 +542,9 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     const Arrival& a = t.arrival;
     const bool exact = a.kind == Arrival::kExact && !t.goes_on;
     rebase(c.player, c);
-    // (Its answer to a keep-alive may be among what waits until this game says its first word: it has half a minute from here.)
-    if (c.player.keepalive_pending) c.player.keepalive_sent_ns = base::now_ns();
+    // (Its answer to a keep-alive may be among what waits until this game says its first word: it has another fifteen seconds
+    // from here. What its latency is worked out of, when it was asked, stays.)
+    if (c.player.keepalive_pending) c.player.keepalive_due_ns = base::now_ns() + kKeepAliveEveryNs;
     c.player.saved_hash = 0;  // (what the disk holds names another dimension: its next save is written)
     // What it may do is what this game's copy of the operators says (MinecraftServer.getProfilePermissions): a
     // word of the hub's that came while it was on its way found it in neither game.

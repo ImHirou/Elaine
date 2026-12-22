@@ -11605,23 +11605,54 @@ def many_players(srv: Server):
         time.sleep(0.05)
 
 
-@test(slow=True)
+@test(slow=True, tick_rate=100)
 def keepalive(srv: Server):
+    """A keep-alive every fifteen seconds; how long its answer took is a quarter of what the list of players shows
+    (handleKeepAlive: "latency = (latency * 3 + time) / 4"), and that is told every 601 ticks."""
     c = srv.client(timeout=20)
     join(c, "Patient")
     t0 = time.time()
     ka = c.expect("keep_alive").i64()
     assert 13 < time.time() - t0 < 17, time.time() - t0
+    me = mc.offline_uuid("Patient")
+    assert c.latency_log and all(told == {me: 0} for told in c.latency_log), c.latency_log
+    time.sleep(0.4)
     c.send("keep_alive", struct.pack(">q", ka))
+    mark = len(c.latency_log)
     c.expect("keep_alive")  # still connected one interval later
+    assert len(c.latency_log) >= mark + 2 and 100 <= c.latency_log[-1][me] < 200, c.latency_log[mark:]
+
+
+@test(tick_rate=400)
+def the_list_of_players_says_how_far_each_is(srv: Server):
+    """PlayerList.tick: every six hundred and first tick everybody is told of everybody's latency, whichever dimension they are
+    in (ClientboundPlayerInfoUpdatePacket, UPDATE_LATENCY alone)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    make_op(srv, a, "Alice")
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 -3.5"))
+    crossed(b, said=False)
+    both = {mc.offline_uuid("Alice"): 0, mc.offline_uuid("Bob"): 0}
+    marks = [len(cl.latency_log) for cl in (a, b)]
+    pass_ticks((a, b), lambda got: all(len(cl.latency_log) > mark + 1 for cl, mark in zip((a, b), marks)), ticks=3000)
+    for cl, mark in zip((a, b), marks):
+        assert cl.latency_log[mark:] == [both] * (len(cl.latency_log) - mark), cl.latency_log[mark:]
 
 
 @test(slow=True)
 def keepalive_timeout_kicks(srv: Server):
+    """Who has not answered when it is time for the next question - fifteen seconds later - is out (keepConnectionAlive)."""
     c = srv.client(timeout=50)
     join(c, "Silent")
     c.expect("keep_alive")  # never answered
+    t0 = time.time()
     assert c.expect("disconnect").nbt() == tr("disconnect.timeout")
+    assert 13 < time.time() - t0 < 17, time.time() - t0
     c.expect_closed()
 
 

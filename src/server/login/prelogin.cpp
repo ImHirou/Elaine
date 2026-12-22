@@ -252,6 +252,7 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         if (n != 16) return illegal("Protocol error");
         r.enable_encryption(c, secret);
         pre.stage = Stage::Auth;
+        r.is_ours(c, true);
         const std::string hash = crypto::server_hash("", {secret, 16}, key_->public_der());
         Reactor* rp = &r;
         const u32 slot = c.slot, gen = c.gen;
@@ -261,6 +262,7 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
                 if (!conn || !conn->pre) return;  // gone while we were asking
                 Pre& p = *static_cast<Pre*>(conn->pre);
                 if (p.stage != Pre::Stage::Auth) return;
+                rp->is_ours(*conn, false);
                 if (!res.ok) {
                     LOG_INFO("%s: login of '%s' refused: %s", conn->remote.c_str(), p.name.c_str(), res.error.c_str());
                     disconnect(*rp, *conn,

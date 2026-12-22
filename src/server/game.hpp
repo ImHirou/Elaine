@@ -223,7 +223,8 @@ class Game {
         std::array<double, 3> awaited{};  // awaitingPositionFromClient: where that put it, and it is once it has answered
         bool keepalive_pending = false;
         u64 keepalive_id = 0;
-        u64 keepalive_sent_ns = 0;
+        u64 keepalive_sent_ns = 0;  // when it was last asked
+        u64 keepalive_due_ns = 0;   // when it is asked again, or must have answered (Game::keepalives)
         u32 latency_ms = 0;
         // ServerPlayer.lastActionTime: Util.getMillis() when it last did something (resetLastActionTime) - what
         // player-idle-timeout is counted from.
@@ -712,6 +713,7 @@ class Game {
     // AbstractFurnaceBlockEntity's recipeType, by the type of the block entity.
     static item::Cooker cooker_of(u32 block_entity_type);
     void keepalives(u64 now);
+    static constexpr u64 kKeepAliveEveryNs = 15 * base::kNsPerSec;  // ...and so long a client has to answer one
     // ServerPlayer.resetLastActionTime: the player did something (what each packet's handler counts as such is
     // vanilla's); player-idle-timeout is counted from here. (The time the tick began, not the clock's now: a
     // movement packet is one of these, and a minute is not measured to the millisecond.)
@@ -3421,6 +3423,7 @@ class Game {
     void hear_chat(std::span<const u8> tail);
     void hear_roster(std::span<const u8> record);
     void report_roster(u32 pi, RosterWord::What what);
+    void tell_latencies();
     void hear_clocks(std::span<const u8> record);
     void sync_clocks();
     void await_start();
@@ -3528,6 +3531,8 @@ class Game {
     std::vector<std::string> console_lines_;  // the console's lines of this loop's mail, until they are run
     Unheard unheard_;                         // the settings this game changed and the hub has not passed back yet
     Roster others_;                           // the roster's rows of the players that are in other games
+    u32 latencies_told_ = 0;                  // PlayerList.sendAllPlayerInfoIn: so many ticks ago (tell_latencies)
+    u64 keepalives_ns_ = 0;                   // when keepalives() last looked
     u32 clock_changes_[kClocks] = {};         // how many changes of each clock the hub has passed on (ClockSync)
     WorldSpawn world_spawn_;                  // the world's spawn: the hub's, and this is this game's copy
     bool made_by_world_;                      // its chunks are made by the world's own generator (DimensionRow::kWorld)

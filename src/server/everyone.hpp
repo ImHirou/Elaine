@@ -52,7 +52,7 @@ struct RosterWord {
         kArrived,  // a game: this player of mine is one now; the hub, to the others: the row whole
         kGone,     // the hub to the others: it left the server
         kMode,     // its game mode changed (ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE)
-        kLatency,  // its latency was measured anew (told to nobody: it is what a newcomer's tab list begins with)
+        kLatency,  // its latency was measured anew (told to nobody by itself: Game::tell_latencies has it with everybody's)
         // The hub, to the games that neither sent it nor take it: it is in another dimension now. No client is told:
         // the tab list is the server's.
         kMoved,

@@ -101,7 +101,8 @@ split is no call on the path of a packet. `docs/conventions/platforms.md`.
   for ten seconds, or 256 MiB whatever it takes - and who has the most, when all together have four gigabytes. An
   honest client comes to none of them. What could pile up for one that reads slowly is its chunks:
   `Game::send_chunks` begins no batch while more than a megabyte waits (`Reactor::unsent`), which slows no line
-  down. Who reads nothing at all is put out by the keep-alive, as in vanilla.
+  down. Who reads nothing at all is put out by the keep-alive, as in vanilla: fifteen seconds after a question that it has
+  not answered (`Game::keepalives`; the time that a game stands still is not counted against anybody).
 
 ### Connection lifecycle
 
@@ -112,7 +113,7 @@ slot:   allocated on accept ─────────────────�
         freed by the reactor on close (pre-play)          Leave record ─▶ tick removes player ─▶ Release ─▶ freed
 ```
 
-An online login waits for the session server, which two threads ask (`SessionAuth`); of a connection that has
+An online login waits for the session server, which four threads ask (`SessionAuth`); of a connection that has
 closed meanwhile it is not asked, so no more requests wait than connections do.
 
 A packet that does not decode - cut short, with bytes left over, of an id there is not - ends its connection, in

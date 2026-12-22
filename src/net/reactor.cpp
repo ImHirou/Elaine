@@ -13,7 +13,7 @@ namespace {
 constexpr usize kSlotsKeptFree = 16;  // Reactor::make_room
 // ...and how many times sooner than in the configuration state, where it reads the registries, an honest client has done
 // what it is its turn to do in each of the phases before: it sends its first packet with the connection, it asks for the ping
-// when it has read the status, and its login waits for the session server once.
+// when it has read the status, and its login is two answers (what waits for the session server is not its own to do: Conn::ours).
 constexpr u64 kHaste[] = {6, 3, 2, 1};
 static_assert(static_cast<u32>(Phase::Handshake) == 0 && static_cast<u32>(Phase::Status) == 1 &&
               static_cast<u32>(Phase::Login) == 2 && static_cast<u32>(Phase::Config) == 3);
@@ -289,16 +289,17 @@ void Reactor::adopt(base::Socket fd) {
 // came, or was last told something - for what an honest client does soon (kHaste). Nobody is safe for how far it has come:
 // on an offline server three packets lead into the configuration state, and whoever stood there would keep everyone out
 // for as long as a login may take. So whoever wants to be in the way of an honest login has to open as many connections as
-// there are slots within one round trip of it, and not within half a minute. (Vanilla has no slots, and no limit of
-// connections by address or at all: a thread for each login.) With no more than max_players + 240 connections at a time
-// nobody makes way.
+// there are slots within one round trip of it - or, in online mode, within the second or so that the session server takes to
+// answer for it, which is counted from when it was asked and weighs the least -, and not within half a minute. (Vanilla has
+// no slots, and no limit of connections by address or at all: a thread for each login.) With no more than max_players + 240
+// connections at a time nobody makes way.
 void Reactor::make_room(const Conn& but) {
     Conn* first = nullptr;
     u64 most = 0;
     for (Conn& c : conns_) {
         if (!c.open || c.closing || &c == &but || (c.phase == Phase::Play && !c.close_after_send)) continue;
-        const u64 waited =
-            c.close_after_send ? ~0ull - c.deadline_ns : (now_ns_ - c.told_ns) * kHaste[static_cast<usize>(c.phase)];
+        const u64 waited = c.close_after_send ? ~0ull - c.deadline_ns
+                                              : (now_ns_ - c.told_ns) * (c.ours ? 1 : kHaste[static_cast<usize>(c.phase)]);
         if (first && waited <= most) continue;
         first = &c;
         most = waited;
@@ -654,7 +655,7 @@ void Reactor::free_slot(Conn& c) {
     c.phase = Phase::Handshake;
     c.encrypted = c.recv_armed = c.send_busy = c.closing = c.close_after_send = false;
     c.owner = 0;
-    c.lingering = c.zombie = c.dirty = c.crypt_switched = c.held = c.awaited = c.paused = false;
+    c.lingering = c.zombie = c.dirty = c.crypt_switched = c.held = c.awaited = c.paused = c.ours = false;
     c.had_bytes = c.had_packets = 0;
     c.threshold = proto::kNoCompression;
     c.pre = nullptr;

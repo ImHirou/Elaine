@@ -609,6 +609,22 @@ struct PlayerInfoGameMode {
     usize bound() const { return 1 + 1 + 16 + 1; }
     u8* encode(u8* p) const { return put_varint(put_uuid(put_varint(put_u8(p, kActions), 1), uuid), game_mode); }
 };
+// ...and with UPDATE_LATENCY alone: how long the answers of those in the list take, of any number of them.
+struct PlayerLatency {
+    Uuid uuid;
+    u32 latency_ms;
+};
+struct PlayerInfoLatency {
+    static constexpr u32 kId = ids::play::cb::kPlayerInfoUpdate;
+    static constexpr u8 kActions = 1 << 4;
+    std::span<const PlayerLatency> entries;
+    usize bound() const { return 1 + 5 + entries.size() * (16 + 5); }
+    u8* encode(u8* p) const {
+        p = put_varint(put_u8(p, kActions), static_cast<u32>(entries.size()));
+        for (const PlayerLatency& e : entries) p = put_varint(put_uuid(p, e.uuid), e.latency_ms);
+        return p;
+    }
+};
 struct PlayerInfoRemove {
     static constexpr u32 kId = ids::play::cb::kPlayerInfoRemove;
     Uuid uuid;
