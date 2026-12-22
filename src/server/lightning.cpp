@@ -22,8 +22,6 @@
 //
 // What is NOT here:
 //   * CopperGolem.thunderHit, behind Entity's: a stage less weathered - none weathers here, and none is shown weathered;
-//   * a boat and a minecart: VehicleEntity.hurtServer has ten times the five points, and one bolt breaks either. Whoever brings
-//     them has it from Game::hurt, which knows no such entity yet and says no;
 //   * the criteria (CHANNELED_LIGHTNING, LIGHTNING_STRIKE).
 #include <algorithm>
 #include <limits>

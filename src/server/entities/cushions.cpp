@@ -8,8 +8,7 @@
 //
 // Lightning breaks one (Game::struck_by_lightning), and what falls of it is not hurt for a second: Game::keep_safe.
 //
-// What is NOT here: sitting on one (interact: "player.startRiding(this)") - nothing rides anything here yet -, so the sounds of
-// that, and a hand on one does nothing.
+// Who sits on one is on it as on any vehicle: server/riding.cpp.
 #include <algorithm>
 #include <cmath>
 #include <limits>
