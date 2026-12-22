@@ -702,6 +702,16 @@ void Game::shear_mooshroom(u32 row, const ItemStack& tool) {
 // paragraph): what the stack in the hand does to it.
 Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     if (UNLIKELY(ents_.type[row] == entity_type::kZombieVillager)) return zombie_villager_interact(pi, row, hand);  // (no mind)
+    // What is ridden: a rider gets on, a saddle on it - a horse's own (mob_horse.cpp), and a pig's, a strider's, a camel's
+    // (mounts.cpp); where that passes, the rest is asked.
+    if (const u32 type = ents_.type[row];
+        UNLIKELY(entity::is_horse(type) || type == entity_type::kPig || type == entity_type::kStrider)) {
+        const u32 its_slot = ents_.slot[row];
+        const Used used =
+            entity::is_horse(type) && !entity::is_camel(type) ? horse_interact(pi, row, hand) : mount_interact(pi, row, hand);
+        if (used != Used::kPass) return used;
+        if ((row = ents_.by_slot(its_slot)) == kNone) return Used::kPass;
+    }
     const mobs::Mob* mob_ptr = mob_of(ents_.type[row]);
     if (!mob_ptr) return Used::kPass;
     const mobs::Mob& mob = *mob_ptr;

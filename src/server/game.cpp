@@ -12,6 +12,7 @@
 #include "base/log.hpp"
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
+#include "server/save/persist.hpp"
 #include "text/text.hpp"
 #include "worldgen/random.hpp"
 
@@ -342,7 +343,7 @@ void Game::run() {
         // TickRateManager.tick, the first thing of tickServer: a `/tick freeze` among this tick's
         // packets holds this tick already, one from the console (below) the next. What a frozen
         // game leaves out is what ServerLevel.tick and Level.tickBlockEntities ask runsNormally()
-        // for; a player is no frozen entity (isEntityFrozen), and nothing rides one here.
+        // for; a player is no frozen entity (isEntityFrozen), nor is what one rides (tick_steered_frozen).
         rate_.tick();
         const bool runs = rate_.runs_normally();
         tick_clocks(runs);  // MinecraftServer.tickChildren: the clocks, then (every 20th tick) the time to everyone
@@ -386,6 +387,8 @@ void Game::run() {
             // an entity has had.
             ++entity_tick_;
             entities_ticked_ = false;
+        } else {
+            tick_steered_frozen();
         }
         move_ns += base::now_ns() - t_entities;
         tick_mining();  // ServerPlayer.tick begins with its game mode's tick - in a game that stands too
@@ -1212,6 +1215,32 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // ServerPlayer.initInventoryMenu: the whole menu.
     p.menu.send_all(out(pi), p.threshold);
     update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingStart
+    // PrepareSpawnTask.Ready.spawn, behind placeNewPlayer: what it rode is there again, and it rides that.
+    if (saved && UNLIKELY(!saved->vehicle.empty())) bring_vehicle(pi, saved->vehicle);
+}
+
+// ServerPlayer.loadAndSpawnParentVehicle. One that is in the world already - of a file older than the chunk that kept it - is
+// that one, and its rider is on its feet ("!serverLevel.addWithUUID(e) ? null : e").
+void Game::bring_vehicle(u32 pi, std::span<const u8> kept) {
+    Reader r(kept.data(), kept.size());
+    const u8 version = r.u8v();
+    const Uuid attach = r.uuid();
+    if (!r.ok || version < 1 || version > record::kEntitiesVersion) {
+        LOG_ERROR("what %s rode is of a version this server does not read", players_[pi].name.c_str());
+        return;
+    }
+    u32 slot = kNone;
+    if (!read_group(r, version, nullptr, slot)) LOG_ERROR("what %s rode ends too early", players_[pi].name.c_str());
+    if (slot == kNone) return;
+    std::vector<u32> all;
+    group_of(slot, all);
+    std::vector<Uuid>& has = players_[pi].kept_vehicle;  // (its file has them)
+    for (const u32 who : all) has.push_back(ents_.uuid[ents_.by_slot(who)]);
+    if (const auto on = std::find(has.begin(), has.end(), attach); on != has.end())
+        start_riding(pi, ents_.by_slot(all[static_cast<usize>(on - has.begin())]), true, false);
+    if (is_passenger(pi)) return;
+    LOG_WARN("Couldn't reattach entity to player");
+    for (usize i = all.size(); i-- > 0;) remove_entity(all[i]);  // "discard", of them all
 }
 
 // PlayerList.sendLevelInfo: every clock, then the spawn, then the rain if there is any, that the level
@@ -1452,7 +1481,15 @@ void Game::remove_player(u32 pi) {
     if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, false);
     // The hub is told: it writes what is kept of the player - one owner of the file, so that whoever
     // comes back under this profile reads what was written - and the seat is free when it has heard.
+    vehicle_let_go(pi);  // (what it got off goes into its chunk's bytes with the next loop: this file waits for nothing)
     box_.send_as(kHub, MailKind::kLeft, Left{ents_.slot[pi], {p.reactor, p.slot, p.gen}}, {}, save_player(pi));
+    // "if (player.getRootVehicle().hasExactlyOnePlayerPassenger()) { player.stopRiding(); vehicle.getPassengersAndSelf()
+    // .forEach(e -> e.setRemoved(UNLOADED_WITH_PLAYER)); }": it is in the file, and leaves with it.
+    if (UNLIKELY(is_passenger(pi)) && keeps_players())
+        if (const u32 root = ents_.riding.root(ents_.slot[pi]); only_player_on(root) == pi) {
+            unride(pi, true);
+            take_group(root);
+        }
     // "for (ThrownEnderpearl pearl : player.getEnderPearls()) pearl.setRemoved(UNLOADED_WITH_PLAYER)": its pearls
     // leave with it - they are in its file - and are in the air again when it comes back.
     if (UNLIKELY(!shot_slots_.empty())) {
@@ -1481,6 +1518,7 @@ void Game::remove_player(u32 pi) {
 // every table: whoever saw it is told that its entity is gone, its view is given up. The store fills the
 // row with its last player, as we do with ours.
 void Game::drop_player_row(u32 pi) {
+    unride(pi, true);
     const bool had_view = senders_[pi].has_view;
     const i32 view_x = pcx_[pi], view_z = pcz_[pi], view = pview_[pi];
     if (had_view) move_simulation(true, pcx_[pi], pcz_[pi], false, 0, 0);  // DistanceManager.removePlayer
@@ -1527,6 +1565,11 @@ std::unique_ptr<Bytes> Game::save_player(u32 pi) {
     p.saved_tick = tick_;
     PlayerData d;
     fill_player_data(pi, d, true);
+    p.kept_vehicle.clear();
+    if (UNLIKELY(!d.vehicle.empty())) {
+        group_of(ents_.riding.root(ents_.slot[pi]), aboard_);
+        for (const u32 who : aboard_) p.kept_vehicle.push_back(ents_.uuid[ents_.by_slot(who)]);
+    }
     player_scratch_.clear();
     write_player(player_scratch_, d);
     u64 hash = 0xCBF29CE484222325ull;  // FNV-1a: only ever compared with the one before
@@ -1540,13 +1583,21 @@ std::unique_ptr<Bytes> Game::save_player(u32 pi) {
 }
 
 // A player as its file has it (ServerPlayer.saveWithoutId). `pearls`: with the pearls of its that are in the
-// air - which leave the world with it when it leaves the server, and stay when it goes to another dimension.
+// air - which leave the world with it when it leaves the server, and stay when it goes to another dimension - and with what it
+// rides, if that is its alone (saveParentVehicle: RootVehicle).
 void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     const Player& p = players_[pi];
     d.dimension = static_cast<u8>(dimension_);
-    d.x = ents_.x[pi];
+    const u32 on = vehicle_of(pi);  // ("Pos": "new Vec3(vehicle.getX(), getY(), vehicle.getZ())" of who rides)
+    d.x = ents_.x[on == kNone ? pi : on];
     d.y = ents_.y[pi];
-    d.z = ents_.z[pi];
+    d.z = ents_.z[on == kNone ? pi : on];
+    if (const u32 root = ents_.riding.root(ents_.slot[pi]); pearls && UNLIKELY(on != kNone) && only_player_on(root) == pi) {
+        player_scratch_.clear();
+        player_scratch_.commit(put_uuid(put_u8(player_scratch_.reserve(17), record::kEntitiesVersion), ents_.uuid[on]));
+        write_group(root, player_scratch_);
+        d.vehicle.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
+    }
     d.yaw = ents_.yaw[pi];
     d.pitch = ents_.pitch[pi];
     d.on_ground = ents_.flags[pi] & entity::flag::kOnGround;
@@ -1612,11 +1663,55 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
 // is autosave-seconds old. (The cold Player is touched for one of them, not for all.)
 void Game::autosave_players() {
     if (players_.empty() || !keeps_players()) return;
+    if (UNLIKELY(!ents_.riding.none()) && tick_ % ticks_of(1) == 0) keep_vehicles();
     if (++autosave_at_ >= players_.size()) autosave_at_ = 0;
     if (tick_ - players_[autosave_at_].saved_tick < ticks_of(s_.autosave_seconds)) return;
-    const Uuid uuid = players_[autosave_at_].uuid;
-    if (std::unique_ptr<Bytes> bytes = save_player(autosave_at_))
+    if (LIKELY(vehicle_let_go(autosave_at_))) mail_player(autosave_at_);
+}
+
+void Game::mail_player(u32 pi) {
+    const Uuid uuid = players_[pi].uuid;
+    if (std::unique_ptr<Bytes> bytes = save_player(pi))
         box_.send_as(kHub, MailKind::kSave, Save{uuid.hi, uuid.lo}, {}, std::move(bytes));
+}
+
+// Is what it rides in its file, as that was last written - that one, and everybody else who is on it now? Then it is in no
+// chunk's bytes (collect_entities); until then its chunk keeps it, as it keeps what nobody rides.
+bool Game::file_has_vehicle(u32 pi) {
+    const std::vector<Uuid>& has = players_[pi].kept_vehicle;
+    if (has.empty()) return false;
+    group_of(ents_.riding.root(ents_.slot[pi]), aboard_);
+    return std::equal(aboard_.begin(), aboard_.end(), has.begin(), has.end(),
+                      [&](u32 who, const Uuid& id) { return ents_.uuid[ents_.by_slot(who)] == id; });
+}
+
+// Vanilla writes all chunks and all players in one go; here each has a time of its own, minutes apart. So whoever got on
+// something has its file written soon - but not oftener than every five seconds, for who gets on and off all day.
+void Game::keep_vehicles() {
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        if (LIKELY(!is_passenger(pi)) || tick_ - players_[pi].saved_tick < ticks_of(5)) continue;
+        if (only_player_on(ents_.riding.root(ents_.slot[pi])) == pi && !file_has_vehicle(pi) && vehicle_let_go(pi))
+            mail_player(pi);
+    }
+}
+
+// Its file is about to be written without whom it has as what this player rode: are they in a chunk's bytes? False: with the next
+// loop, whose own ask again. (In both for a while, then: whoever is read second is passed over, for there is one of a UUID.
+// And one that walks from chunk to chunk meanwhile is kept as any other that does.)
+bool Game::vehicle_let_go(u32 pi) {
+    Player& p = players_[pi];
+    const u64 asked = std::exchange(p.let_go_tick, 0);
+    for (const Uuid& id : p.kept_vehicle) {
+        const u32 row = ents_.find(id);
+        if (row == kNone) continue;  // (it is dead, or in another dimension)
+        const u32 root = ents_.riding.root(ents_.slot[row]), at = ents_.by_slot(root);
+        if (const u32 one = only_player_on(root); one != kNone && (one == pi || file_has_vehicle(one))) continue;
+        world::Chunk* const c = world_.find(chunk_of(ents_.x[at]), chunk_of(ents_.z[at]));
+        if (!c || (asked && c->saved_tick >= asked && c->saved_tick != world::Chunk::kSaveNow)) continue;
+        c->saved_tick = world::Chunk::kSaveNow, save_now_ = true;
+        p.let_go_tick = tick_ + 1;
+    }
+    return p.let_go_tick == 0;
 }
 
 // ---------------------------------------------------------------------------- what everyone hears
@@ -1927,11 +2022,18 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         }
         case sbid::kPlayerInput: {
             const auto in = sb::PlayerInput::decode(rd);
-            if (rd.done() && client_loaded(p)) {
-                acted(pi);
-                p.shift = (in.flags & sb::PlayerInput::kShift) != 0;
-                ents_.set_shared_flag(pi, entity::shared_flag::kShiftKeyDown, p.shift);  // Entity.setShiftKeyDown
-            }
+            if (rd.done()) on_player_input(pi, in.flags);  // server/riding.cpp
+            break;
+        }
+        case sbid::kMoveVehicle: {
+            const auto m = sb::MoveVehicle::decode(rd);
+            if (rd.done()) on_move_vehicle(pi, m);
+            break;
+        }
+        case sbid::kPaddleBoat: {
+            const auto b = sb::PaddleBoat::decode(rd);
+            if (const u32 boat = rd.done() ? controlled_vehicle(pi) : kNone; boat != kNone && entity::is_boat(ents_.type[boat]))
+                boat_paddles(pi, boat, b.left, b.right);
             break;
         }
         case sbid::kPlayerCommand: {

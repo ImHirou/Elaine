@@ -675,6 +675,41 @@ bool no_collision(const Dimension& w, const Aabb& box, u32 near, Who who) {
     return !block_collisions<false>(w, box, near, who, [](const Collider&) { return true; });
 }
 
+bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, Who who) {
+    return block_collisions<false>(w, box, kAskSections, who, [&](const Collider& c) {
+        if (c.shape == 0) return !intersects(c.box, old);
+        const Voxels v = voxels_of(c.shape, c.x, c.y, c.z);
+        for (u32 x = 0; x < v.n[0]; ++x)
+            for (u32 y = 0; y < v.n[1]; ++y)
+                for (u32 z = 0; z < v.n[2]; ++z)
+                    if (v.full(static_cast<i32>(x), static_cast<i32>(y), static_cast<i32>(z)) &&
+                        intersects({{v.at(0, x), v.at(1, y), v.at(2, z)}, {v.at(0, x + 1), v.at(1, y + 1), v.at(2, z + 1)}}, old))
+                        return false;
+        return true;
+    });
+}
+
+Reach collision_reach(const Dimension& w, i32 x, i32 y, i32 z) {
+    Reach r;
+    const double bx = x, by = y, bz = z;
+    // (Its whole shape, and so whatever of it is over the block's own cube - a fence's, a wall's: only that it meets the cube.)
+    block_collisions<false>(w, {{bx, by, bz}, {bx + 1.0, by + 1.0, bz + 1.0}}, kAskSections, Who{}, [&](const Collider& c) {
+        if (c.x != x || c.y != y || c.z != z) return false;
+        if (c.shape == 0) {
+            r.low = std::min(r.low, c.box.min[1] - by), r.high = std::max(r.high, c.box.max[1] - by);
+            return false;
+        }
+        const Voxels v = voxels_of(c.shape, 0, 0, 0);
+        for (u32 vx = 0; vx < v.n[0]; ++vx)
+            for (u32 vy = 0; vy < v.n[1]; ++vy)
+                for (u32 vz = 0; vz < v.n[2]; ++vz)
+                    if (v.full(static_cast<i32>(vx), static_cast<i32>(vy), static_cast<i32>(vz)))
+                        r.low = std::min(r.low, v.at(1, vy)), r.high = std::max(r.high, v.at(1, vy + 1));
+        return false;
+    });
+    return r;
+}
+
 void block_collision_boxes(const Dimension& w, const Aabb& box, std::vector<Aabb>& out, Who who) {
     block_collisions<false>(w, box, kAskSections, who, [&](const Collider& c) {
         if (c.shape == 0) {

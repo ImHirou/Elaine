@@ -215,6 +215,10 @@ void Game::equip_in_world(u32 row, u32 slot, ItemStack stack) {
     wake(its);             // (boots of leather stand on powder snow: Body::leather_boots is read by a tick in full)
 }
 
+Game::Used Game::equip_on_target(u32, u32, u32) { return Used::kPass; }
+
+Game::Used Game::shear_equipment(u32, u32, u32) { return Used::kPass; }
+
 // ---------------------------------------------------------------------------- what lies by a mob
 
 // Mob.aiStep, "looting", of a mob that may (`canPickUpLoot()`, the caller's to ask): every item whose box touches its

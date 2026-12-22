@@ -141,6 +141,7 @@ bool Game::item_spared(u32 row) const {
 
 // Entity.discard: whoever sees it is told at once, then the entity is gone.
 void Game::remove_item(u32 slot) {
+    unride(ents_.by_slot(slot));
     const u32 k = item_of_slot_[slot], last = static_cast<u32>(item_slot_.size()) - 1;
     DCHECK(k != kNone);
     const u32 row = ents_.by_slot(slot);
@@ -365,11 +366,8 @@ void Game::merge_item(u32 k) {
 // down, is touched - for an item that is ItemEntity.playerTouch: into the inventory with it.
 void Game::pick_up_items(u32 pi) {
     if (UNLIKELY(players_[pi].spectator())) return;
-    const PoseSize size = pose_size(ents_.pose[pi]);
-    const double height = static_cast<double>(size.height);
-    const double half = static_cast<double>(size.width / 2.0f);
-    const Box area{{ents_.x[pi] - half - 1.0, ents_.y[pi] - 0.5, ents_.z[pi] - half - 1.0},
-                   {ents_.x[pi] + half + 1.0, ents_.y[pi] + height + 0.5, ents_.z[pi] + half + 1.0}};
+    const world::Aabb touches = touch_area(pi);
+    const Box area{{touches.min[0], touches.min[1], touches.min[2]}, {touches.max[0], touches.max[1], touches.max[2]}};
     item_scratch_.clear();
     // The cells are by where an item stands; its box reaches half its width further.
     item_grid_.for_each(item_cell_of(area.min[0] - kItemHalfWidth), item_cell_of(area.min[2] - kItemHalfWidth),

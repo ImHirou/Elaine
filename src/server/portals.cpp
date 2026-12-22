@@ -85,10 +85,10 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     if (arrival.kind != Arrival::kExact) describe_arrival(row, one.arrival);
     take_spectators(ents_.handle(row), dimension, one.arrival);  // Entity.teleportSpectators
     cross_scratch_.clear();
-    write_entity(slot, cross_scratch_);
+    write_group(slot, cross_scratch_);
     one.record.assign(cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
     one.time = time_;
-    remove_entity(slot);
+    take_group(slot);
     return true;
 }
 
@@ -444,7 +444,7 @@ void Game::place_crossers(bool at_once) {
         u32 slot = kNone;
         // (What a bounce brings back is of this game's own clock: it never left.)
         const i64 ahead = c.one.arrival.kind == Arrival::kBounce ? 0 : static_cast<i64>(time_ - c.one.time);
-        if (!read_entity(r, c.version, at.as_saved ? nullptr : &at, slot, ahead)) {
+        if (!read_group(r, c.version, at.as_saved ? nullptr : &at, slot, ahead)) {
             LOG_ERROR("an entity came from another dimension and the world is full: lost");
             continue;
         }

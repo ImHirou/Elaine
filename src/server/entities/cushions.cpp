@@ -269,6 +269,18 @@ bool Game::check_cushion(u32 slot) {
     return burn_cushion(slot);
 }
 
+// Cushion.interact, of who does not sneak: who clicks on one that nobody sits on sits down on it, which is heard; one that is
+// taken answers nothing.
+Game::Used Game::sit_on_cushion(u32 pi, u32 row) {
+    const u32 slot = ents_.slot[row];
+    if (!ents_.riding.passengers(slot).empty()) return Used::kPass;
+    if (!start_riding(pi, row)) return Used::kConsume;
+    if (const u32 now = ents_.by_slot(slot); now != kNone)
+        play_sound(gen::sound::kEntityCushionSit, cb::Sound::kSourceNeutral, ents_.x[now], ents_.y[now], ents_.z[now], 1.0f,
+                   1.0f);
+    return Used::kSuccessServer;
+}
+
 // Cushion.getCushionItemStackWithData, and getPickResult (without the name)
 ItemStack Game::cushion_item(u32 row) const { return ItemStack(gen::item::kWhiteCushion + static_cast<u32>(ents_.fuse[row]), 1); }
 

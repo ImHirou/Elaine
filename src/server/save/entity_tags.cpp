@@ -231,7 +231,10 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         c.data.push_back(nbt::kCompound);
         c.data.insert(c.data.end(), data.bytes().begin(), data.bytes().end());
     }
-    out.has_uuid = uuid_of(tag.get("UUID"), out.uuid);  // (whether the entity takes it, its maker says: Game::summon)
+    out.has_uuid = uuid_of(tag.get("UUID"), out.uuid);         // (whether the entity takes it, its maker says: Game::summon)
+    if (entity::is_boat(type)) read_boat_tag(type, tag, out);  // (each in its own file: docs/conventions/riding.md)
+    if (entity::is_cart(type)) read_cart_tag(type, tag, out);
+    if (entity::is_horse(type)) read_horse_tag(type, tag, out);
     // ---- LivingEntity, Mob, AgeableMob
     if (info.living) {
         // LivingEntity.readAdditionalSaveData: its attributes, then its health - which is held to
@@ -704,7 +707,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {
-        if (UNLIKELY(ents_.type[ents_.by_slot(slot)] == entity_type::kEnderDragon)) dragon_loaded(ents_.by_slot(slot), t.dragon);
+        const u32 type = ents_.type[ents_.by_slot(slot)];
+        if (UNLIKELY(type == entity_type::kEnderDragon)) dragon_loaded(ents_.by_slot(slot), t.dragon);
+        if (UNLIKELY(entity::is_boat(type))) take_boat_tag(slot, std::move(t.boat));
+        if (UNLIKELY(entity::is_cart(type))) take_cart_tag(slot, std::move(t.cart));
+        if (UNLIKELY(entity::is_horse(type))) take_horse_tag(slot, std::move(t.horse));
         if (UNLIKELY(entity::is_zombie_body(ents_.type[ents_.by_slot(slot)])))
             zombie_body_loaded(ents_.by_slot(slot), (monster.monster & cold::kBabyZombie) != 0, t.cure_time,
                                t.has_cure_starter ? &t.cure_starter : nullptr);
@@ -762,8 +769,15 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         ents_.dirty[row] |= 1u << proto::gen::entity_data::snow_golem::kPumpkin;
     if (ents_.type[row] == entity_type::kIronGolem && (c.monster & cold::kPlayerCreated))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::iron_golem::kFlags;
+    if (entity::is_horse(ents_.type[row])) {  // (what read_horse_tag made of its Cold)
+        namespace ed = proto::gen::entity_data;
+        const bool llama = entity::is_llama(ents_.type[row]);
+        if (c.horse) ents_.dirty[row] |= 1u << ed::abstract_horse::kIdFlags;
+        if (c.mount & entity::mount::kChest) ents_.dirty[row] |= 1u << ed::abstract_chested_horse::kIdChest;
+        if (c.llama_strength) ents_.dirty[row] |= 1u << ed::llama::kStrength;
+        if (c.horse_variant) ents_.dirty[row] |= 1u << (llama ? ed::llama::kVariant : ed::horse::kIdTypeVariant);
+    }
     if (entity::is_camel(ents_.type[row])) {
-        if (c.horse) ents_.dirty[row] |= 1u << proto::gen::entity_data::abstract_horse::kIdFlags;
         if (c.last_pose_tick) ents_.dirty[row] |= 1u << proto::gen::entity_data::camel::kLastPoseChangeTick;
         if (ents_.type[row] == entity_type::kCamelHusk) {
             c.love_below = std::min(t.in_love, 0);
@@ -777,7 +791,6 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (c.last_pose_tick < 0) ents_.set_pose(row, proto::gen::pose::kSitting);
     }
     if (c.villager_level) ents_.dirty[row] |= 1u << entity::villager_data_of(ents_.type[row]);
-    if (c.horse_variant) ents_.dirty[row] |= 1u << proto::gen::entity_data::horse::kIdTypeVariant;
     if (ents_.type[row] == entity_type::kHoglin && (c.monster & cold::kImmuneToZombification))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::hoglin::kImmuneToZombification;
     if (UNLIKELY(ents_.type[row] == entity_type::kCreaking) && (c.state & entity::creaking::kHasHome)) {
@@ -1030,6 +1043,9 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_dragon_tag(row, w);
     write_crystal_tag(row, w);
     write_creaking_tag(row, w);
+    if (entity::is_boat(ents_.type[row])) write_boat_tag(row, w, false);
+    if (entity::is_cart(ents_.type[row])) write_cart_tag(row, w, false);
+    if (entity::is_horse(ents_.type[row])) write_horse_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     write_zombie_body_tag(row, w, false);

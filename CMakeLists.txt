@@ -317,6 +317,8 @@ set(MC_GAME_SOURCES
   src/server/mobs/goals_doors.cpp
   src/server/mobs/mob_vindicator.cpp
   src/server/mobs/mob_camel.cpp
+  src/server/mobs/mob_horse.cpp
+  src/server/mobs/mounts.cpp
   src/server/mobs/interact.cpp
   src/server/players.cpp
   src/server/save/saved_tags.cpp
@@ -408,6 +410,7 @@ add_library(core STATIC
   src/worldgen/generator.cpp
   src/phys/physics.cpp
   src/phys/dragon.cpp
+  src/phys/riding.cpp
   src/ai/path_type.cpp
   src/ai/path.cpp
   src/ai/walk_nodes.cpp
@@ -441,11 +444,16 @@ add_library(core STATIC
   src/server/entities/fishing.cpp
   src/server/lightning.cpp
   src/server/precipitation.cpp
+  src/server/riding.cpp
+  src/server/entities/vehicles.cpp
+  src/server/entities/boats.cpp
+  src/server/entities/minecarts.cpp
   src/server/mobs/ageable.cpp
   src/server/entities/effects.cpp
   src/server/items/loot.cpp
   src/entity/store.cpp
   src/entity/purses.cpp
+  src/entity/riding.cpp
   src/entity/tracker.cpp
   src/server/login/prelogin.cpp
   src/server/blocks/block_entity.cpp

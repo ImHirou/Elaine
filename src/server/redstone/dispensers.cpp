@@ -272,6 +272,25 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
             dispense_head(front, item, facing) || (held.equip_slot() != gen::kNoEquipSlot && dispense_equipment(front, held));
         if (gone) take_one();
         dispensed(gone);
+    } else if (const u32 kind = chests_[id].items[slot].info().kind;
+               kind == gen::item_kind::kBoat || kind == gen::item_kind::kMinecart) {
+        // BoatDispenseItemBehavior, MinecartDispenseItemBehavior: it stands before it, on water, on a rail - or, where it cannot,
+        // is dropped by "defaultDispenseItemBehavior.dispense(source, dispensed)", which is heard and seen itself, and then this
+        // is.
+        const ItemStack held = chests_[id].items[slot].with_count(1);
+        if (!(kind == gen::item_kind::kBoat ? dispense_boat(pos, facing, held) : dispense_minecart(pos, facing, held))) {
+            dispenser_spawn_item(pos, facing, held);
+            dispensed(true);
+        }
+        take_one();
+        dispensed(true);
+    } else if (item == it::kChest) {
+        // An OptionalDispenseItemBehavior: onto a tame donkey, mule or llama before it that has none; else "super.execute(source,
+        // dispensed)": it is dropped, and that is no success.
+        const bool worn = dispense_chest(front);
+        if (!worn) dispenser_spawn_item(pos, facing, chests_[id].items[slot].with_count(1));
+        take_one();
+        dispensed(worn);
     } else if (!std::binary_search(std::begin(gen::dispenser::kSpecial), std::end(gen::dispenser::kSpecial),
                                    static_cast<u16>(item)) &&
                chests_[id].items[slot].info().kind != gen::item_kind::kSpawnEgg) {

@@ -133,9 +133,9 @@ By event; the methods are `gen_events.POSTS`'s.
 | `entity_action` | mobs/mob_armadillo.cpp; mobs/mob_camel.cpp; mobs/mob_creaking.cpp; mobs/mob_sniffer.cpp | no leash is here (Entity.interact); nothing rides (Camel.handleStartJump, AbstractNautilus.handleStartJump); it has no mind here (Turtle.aiStep, Wolf.tick, Ravager.roar) |
 | `entity_damage` | entities/damage.cpp; mobs/mob_shulker.cpp | no boat, no minecart (VehicleEntity.hurtServer) |
 | `entity_die` | entities/damage.cpp; end/dragon.cpp; end/crystals.cpp; entities/item_spawners.cpp | - |
-| `entity_dismount` | - | nothing rides (Entity.removeVehicle) |
+| `entity_dismount` | riding.cpp | - |
 | `entity_interact` | mobs/interact.cpp; mobs/mob_armadillo.cpp; blocks/shelves.cpp | no leash is here (Entity.interact); it has no mind here (SulfurCube.mobInteract) |
-| `entity_mount` | - | nothing rides (Entity.startRiding) |
+| `entity_mount` | riding.cpp | - |
 | `entity_place` | redstone/dispensers.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp | a dispenser does nothing with a spawn egg (SpawnEggItemBehavior.execute); it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting); its item does nothing here (MobBucketItem.checkExtraContent); no boat, no minecart (BoatItem.use, MinecartItem.useOn) |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
 | `explode` | entities/explosion.cpp; entities/fireworks.cpp | - |

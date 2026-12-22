@@ -4380,9 +4380,11 @@ AIR = 0
 INPUT_SHIFT = 0x20   # player_input: the sneak key
 
 
-def collect(c: Client, ticks: int = 3) -> dict:
+def collect(c: Client, ticks: int = 3, teleports: list | None = None) -> dict:
     """Let `ticks` server ticks pass and return the block changes they brought: {pos: state}.
-    (Menus, entities, sounds, block events and explosions go into the client's model as always.)"""
+    (Menus, entities, sounds, block events and explosions go into the client's model as always.)
+    `teleports`: a list, of who is about to be put somewhere - it gets on something, or off: each player_position is answered
+    (accept_teleport) and put there. Without one none is expected."""
     out = {}
     for i in range(ticks):
         token = 0xB10C00 + i
@@ -4399,6 +4401,12 @@ def collect(c: Client, ticks: int = 3) -> dict:
                 out.update(mc.parse_section_blocks_update(r))
             elif name == "keep_alive":       # a scenario that watches a furnace outlasts the 15 seconds
                 c.send("keep_alive", r.take(8))
+            elif name == "player_position" and teleports is not None:
+                tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                      "rot": (r.f32(), r.f32()), "relative": r.i32()}
+                r.done()
+                teleports.append(tp)
+                accept_teleport(c, tp)
             else:
                 assert name in ("block_changed_ack", "light_update", "player_info_update"), f"unexpected {name}"
     return out
@@ -31072,7 +31080,7 @@ def a_cushion_lies_where_it_is_put(srv: Server):
     """CushionItem.useOn and Cushion, of a survivor: on the top of what was clicked, at that height, in the middle of the block,
     turned the way its owner looks by quarters; not on a side, not where one lies, not where something is over all of it. Any hit
     takes it away and leaves it as an item of its colour; whether it still lies on something is looked at in its hundred and first
-    tick. Fire burns it, and an adventurer does nothing to it. A hand on it does nothing: nobody sits here yet."""
+    tick. Fire burns it, and an adventurer does nothing to it. Who clicks on it sits on it, till they sneak."""
     a = wet_start(srv)
     b = srv.client()
     join(b, "Bob")
@@ -31099,8 +31107,15 @@ def a_cushion_lies_where_it_is_put(srv: Server):
     click(a, (12, y, 12), 2, seq=3, cursor=(0.5, 0.25, 0.0))    # a side
     click(a, (8, y - 1, 12), 1, seq=30, cursor=(0.5, math.nan, 0.5))    # nowhere: no number passes for one on the block
     a.send("interact", mc.interact(e.id))
-    beat(a, b)
-    assert len(of_type(b, "kCushion")) == 1 and hands(0) == 4 and newly_heard(b) == []
+    collect(a, ticks=4, teleports=[])
+    beat(b)
+    assert len(of_type(b, "kCushion")) == 1 and hands(0) == 4 and newly_heard(b) == ["kEntityCushionSit"]
+    assert e.passengers == [a.entity_id] and a.rides() == e.id, e.passengers
+    a.send("player_input", bytes([INPUT_SHIFT]))
+    collect(a, ticks=4, teleports=[])
+    beat(b)
+    assert e.passengers == [] and newly_heard(b) == ["kEntityCushionGetUp"], e.passengers
+    a.send("player_input", bytes([0]))
     a.send("attack", varint(e.id))
     beat(a, b)
     assert not of_type(b, "kCushion") and lying(a) == ["kRedCushion"] and newly_heard(b) == ["kEntityCushionBreak"]

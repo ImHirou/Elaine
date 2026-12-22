@@ -792,6 +792,8 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
                              : mv.kind == gp::kMoverFallingBlock ? phys::kFallingBlock
                              : mv.kind == gp::kMoverOrb          ? phys::kOrb
                              : mv.kind == kMoverCrystal          ? phys::kCrystal
+                             : mv.kind == gp::kMoverBoat         ? phys::kBoat
+                             : mv.kind == gp::kMoverMinecart     ? phys::kMinecart
                              : own_body                          ? own
                                                                  : phys::living_kind(ents_.type[row]);
     phys::Motion m = motion_of(row);

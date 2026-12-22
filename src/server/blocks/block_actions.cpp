@@ -325,6 +325,9 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
             } else if (held.info().kind == gen::item_kind::kFireworkRocket) {
                 used = use_rocket_on(pi, u, held);  // server/entities/fireworks.cpp
                 if (used == Used::kSuccess) consume(pi, u.hand);
+            } else if (held.info().kind == gen::item_kind::kMinecart) {
+                used = use_minecart_on(pi, u, held);  // server/entities/minecarts.cpp
+                if (used == Used::kSuccess) consume(pi, u.hand);
             } else if (held.info().kind == gen::item_kind::kDebugStick) {
                 used = use_debug_stick(pi, u.hand, pos, true) ? Used::kSuccess : Used::kFail;  // server/items/debug_stick.cpp
             } else if (held.info().kind == gen::item_kind::kMap) {
@@ -492,15 +495,18 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         dirty_[pi] |= kEquipDirty;
         return;
     }
-    // TridentItem.use, WindChargeItem.use, EnderEyeItem.use, FishingRodItem.use: each in a file of its own, server/entities/.
+    // TridentItem.use, WindChargeItem.use, EnderEyeItem.use, FishingRodItem.use, BoatItem.use: each in a file of its own,
+    // server/entities/; FoodOnAStickItem.use: server/mobs/mounts.cpp.
     if (kind == gen::item_kind::kTrident || kind == gen::item_kind::kWindCharge || kind == gen::item_kind::kEnderEye ||
-        kind == gen::item_kind::kFishingRod) {
+        kind == gen::item_kind::kFishingRod || kind == gen::item_kind::kBoat || kind == gen::item_kind::kFoodOnAStick) {
         if (p.spectator() || on_cooldown(p, held) || !may_use(pi, held)) return;
         const u32 before = held.count();
-        const Used used = kind == gen::item_kind::kTrident      ? use_trident(pi, held, u.hand)
-                          : kind == gen::item_kind::kWindCharge ? use_wind_charge(pi, held, u.hand)
-                          : kind == gen::item_kind::kEnderEye   ? throw_ender_eye(pi, held, u.hand)
-                                                                : use_fishing_rod(pi, held, u.hand);
+        const Used used = kind == gen::item_kind::kTrident        ? use_trident(pi, held, u.hand)
+                          : kind == gen::item_kind::kWindCharge   ? use_wind_charge(pi, held, u.hand)
+                          : kind == gen::item_kind::kEnderEye     ? throw_ender_eye(pi, held, u.hand)
+                          : kind == gen::item_kind::kBoat         ? use_boat(pi, held, u.hand)
+                          : kind == gen::item_kind::kFoodOnAStick ? use_food_on_stick(pi, held, u.hand)
+                                                                  : use_fishing_rod(pi, held, u.hand);
         // (kPass and kFail: nothing was done; one that is held up - CONSUME, a trident - swings no arm.)
         if (used != Used::kSuccess && used != Used::kSuccessServer) return;
         // (As above - "if (!player.isUsingItem()) sendAllDataToRemote()": who threw an eye holds its hand up.)

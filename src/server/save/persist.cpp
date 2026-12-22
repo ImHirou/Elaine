@@ -33,8 +33,11 @@
 //                      kind 9 catalyst: a kept tag, then u8 n and the n charges that spread from a sculk catalyst
 //                                      (SculkSpreader.ChargeCursor): i32 x, y, z, u16 charge, u8 decay delay,
 //                                      i32 update delay, u8 the faces it came by (a bit a Direction; 0xFF: none yet)
-//   entities         u8 version (7; 6 has an item's health in an i8, 5 no kind 6, 4 no kind 5, 3 no attributes, 2 no tag
-//                      behind a record either, 1 no kind 4), then until the end
+//   entities         u8 version (8; 7 has nobody's riders, 6 an item's health in an i8, 5 no kind 6, 4 no kind 5, 3 no
+//                      attributes, 2 no tag behind a record either, 1 no kind 4), then until the end a record - of what rides
+//                      nothing - and behind it VarInt n and n times VarInt whom it sits on (0: that one, i: the i-th of
+//                      these, who came before it) and the record of who does: everybody on it and on those, but players.
+//                      A record:
 //                      u8 kind, VarInt entity type, uuid, 3 doubles position, 3 doubles velocity,
 //                      float yaw, pitch, head yaw (passed over: vanilla keeps none), u8 flags (1 on the ground,
 //                      2 no gravity), double fall distance
@@ -636,7 +639,90 @@ void Game::write_entities(u64 chunk, base::ByteBuf& out) {
     if (first == entities_at_.end() || first->chunk != chunk) return;
     out.commit(put_u8(out.reserve(1), kEntitiesVersion));
     for (auto it = first; it != entities_at_.end() && it->chunk == chunk; ++it)
-        if (LIKELY(!never_saved(ents_.type[ents_.by_slot(it->slot)]))) write_entity(it->slot, out);
+        if (LIKELY(!never_saved(ents_.type[ents_.by_slot(it->slot)]))) write_group(it->slot, out);
+}
+
+void Game::group_of(u32 slot, std::vector<u32>& out) const {
+    out.assign(1, slot);
+    ents_.riding.indirect(slot, out);
+    std::erase_if(out, [&](u32 who) { return ents_.by_slot(who) < players_.size(); });
+}
+
+// Entity.saveWithoutId's "Passengers" - one list and not a list in a list: a stack of a thousand is a thousand records long, and
+// nothing goes a thousand deep to write or to read it. A player is in its own file (saveAsPassenger: getEncodeId is null), and
+// nobody sits on one.
+void Game::write_group(u32 slot, base::ByteBuf& out) {
+    write_entity(slot, out);
+    if (LIKELY(ents_.riding.passengers(slot).empty())) return out.commit(put_u8(out.reserve(1), 0));
+    std::vector<u32> all;
+    group_of(slot, all);
+    out.commit(put_varint(out.reserve(kVarIntMaxBytes), static_cast<u32>(all.size() - 1)));
+    for (usize i = 1; i < all.size(); ++i) {
+        usize on = i - 1;  // (as a rule the one before it, or near that)
+        for (const u32 vehicle = ents_.riding.vehicle(all[i]); all[on] != vehicle;) --on;
+        out.commit(put_varint(out.reserve(kVarIntMaxBytes), static_cast<u32>(on)));
+        write_entity(all[i], out);
+    }
+}
+
+// ...made again (EntityType.loadEntityRecursive): the vehicle, then who sits on it, each as it is read ("passenger.startRiding(
+// entity, true, false)"). What cannot be made in this world - a monster, in peace - is not, and nor is who sat on it. Of one that
+// is here already whoever sat on it and is not stands by itself: nobody is lost for it.
+bool Game::read_group(Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead) {
+    if (!read_entity(r, version, at, slot, ahead)) return false;
+    if (version < 8) return true;
+    const u32 riders = r.varint();
+    if (LIKELY(riders == 0)) return r.ok;
+    struct There {
+        entity::Handle who;
+        bool made, twin;
+    };
+    std::vector<There> there;
+    const auto note = [&](u32 who) {
+        there.push_back({who == kNone ? entity::Handle{0} : ents_.handle(ents_.by_slot(who)), who != kNone, twin_read_});
+    };
+    note(slot);
+    for (u32 i = 0; i < riders; ++i) {  // (as many as there are bytes for, whatever it says)
+        const u32 on = r.varint();
+        if (!r.ok || on > i) return r.ok = false;
+        u32 who;
+        if (!read_entity(r, version, nullptr, who, ahead)) return false;
+        const There vehicle = there[on];
+        if (who != kNone && !vehicle.made && !vehicle.twin) {
+            remove_entity(who, true);
+            who = kNone;
+        }
+        note(who);
+        if (who == kNone || !vehicle.made) continue;
+        if (const u32 its = ents_.resolve(vehicle.who); its != kNone) start_riding(ents_.by_slot(who), its, true, false);
+    }
+    if (at && slot != kNone) position_passengers(ents_.by_slot(slot));  // (their records have them where they came from)
+    return true;
+}
+
+// Out of the world with everybody on it, and nothing falls: it is in a chunk's bytes, a player's file or another dimension's
+// mail. (A player who sits there stays.)
+void Game::take_group(u32 slot) {
+    if (LIKELY(ents_.riding.passengers(slot).empty())) return remove_entity(slot, true);
+    std::vector<u32> all;
+    group_of(slot, all);
+    for (usize i = all.size(); i-- > 0;) remove_entity(all[i], true);
+}
+
+// "hasExactlyOnePlayerPassenger()", of what rides nothing itself: the player, where one and no more sits on it or on who does -
+// whose it is then: it comes and goes with that one, and is in that one's file (ServerPlayer.saveParentVehicle, shouldBeSaved).
+u32 Game::only_player_on(u32 slot) {
+    u32 one = kNone;
+    if (LIKELY(ents_.riding.passengers(slot).empty())) return one;
+    aboard_.clear();
+    ents_.riding.indirect(slot, aboard_);
+    for (const u32 who : aboard_) {
+        const u32 row = ents_.by_slot(who);
+        if (row >= players_.size()) continue;
+        if (one != kNone) return kNone;
+        one = row;
+    }
+    return one;
 }
 
 // One entity's record, as the top of this file lays it out (of the version kEntitiesVersion). What a chunk keeps
@@ -659,7 +745,8 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
                                                   : kOther);
         p = put_varint(p, type);
         p = proto::put_uuid(p, ents_.uuid[row]);
-        p = put_f64(put_f64(put_f64(p, ents_.x[row]), ents_.y[row]), ents_.z[row]);
+        const u32 on = vehicle_of(row);  // ("Pos": "new Vec3(vehicle.getX(), getY(), vehicle.getZ())" of who rides)
+        p = put_f64(put_f64(put_f64(p, ents_.x[on == kNone ? row : on]), ents_.y[row]), ents_.z[on == kNone ? row : on]);
         p = put_f64(put_f64(put_f64(p, ents_.vx[row]), ents_.vy[row]), ents_.vz[row]);
         p = put_f32(put_f32(put_f32(p, ents_.yaw[row]), ents_.pitch[row]), ents_.head_yaw[row]);
         p = put_u8(p, static_cast<u8>(((ents_.flags[row] & entity::flag::kOnGround) ? kOnGround : 0) |
@@ -757,7 +844,7 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
     }
     u32 slot;
     read_from_ = ents_.size();  // (what is made stands behind what there is)
-    while (r.ok && r.remaining() && read_entity(r, version, nullptr, slot)) {}
+    while (r.ok && r.remaining() && read_group(r, version, nullptr, slot)) {}
     if (!r.ok) LOG_ERROR("chunk %d, %d: its entities end too early; the rest is lost", c.x, c.z);
     // An arrow that was read before who shot it: whoever comes to see it is told whose it is, though it lies there and asks
     // no more (Projectile.getAddEntityPacket).
@@ -776,6 +863,7 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
 // `ahead`: how far this game's clock is ahead of the one the record's game times are of (rebase).
 bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead) {
     slot = kNone;
+    twin_read_ = false;
     {
         const u8 record = r.u8v();
         const u32 type = r.varint();
@@ -881,6 +969,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             // (The fight's dragon as it was at another time: these bytes are to go, too.)
             if (UNLIKELY(fight_ != nullptr) && !at && fight_->has_dragon && fight_->dragon == uuid)
                 dragon_kept(chunk_key(floor_int(x) >> 4, floor_int(z) >> 4), true, false);
+            twin_read_ = true;
             return true;
         }
         if (record == kItem) {
@@ -967,9 +1056,12 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                      told.empty() && entity::is_frame(type) ? u32{world::kDown} : 3u);
             } else if (type == entity_type::kEndCrystal) {
                 crystal_made(slot);
+            } else if (entity::is_hull(type)) {
+                vehicle_made(slot);
             } else if (type != entity_type::kItem) {
                 enter_still_grid(slot, x, z, entity_type::kInfo[type].width);  // (what nothing moves: Game::summon)
             }
+            if (UNLIKELY(entity::is_horse(type))) horse_made(slot);
         }
         if (slot == kNone) return true;
         // Its attributes, before what a tag said of it: its health is held to what they allow.
@@ -1032,11 +1124,16 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
 }
 
 // The entities of the chunks the upkeep pass picked (Chunk::unloading) - or, with `all`, of every
-// loaded chunk - by chunk: what write_entities walks.
+// loaded chunk - by chunk: what write_entities walks. Entity.shouldBeSaved: who rides goes with what it sits on, whichever
+// chunk it is over itself, and what one player rides goes with that player - from when its file has it (file_has_vehicle).
 void Game::collect_entities(bool all) {
     entities_at_.clear();
     const u32 n = ents_.size();
     for (u32 row = static_cast<u32>(players_.size()); row < n; ++row) {
+        if (UNLIKELY(ents_.mounted(row))) {
+            if (is_passenger(row)) continue;
+            if (const u32 pi = only_player_on(ents_.slot[row]); pi != kNone && file_has_vehicle(pi)) continue;
+        }
         const i32 cx = chunk_of(ents_.x[row]), cz = chunk_of(ents_.z[row]);
         const world::Chunk* c = world_.find(cx, cz);
         if (!c || !(all || c->unloading)) continue;

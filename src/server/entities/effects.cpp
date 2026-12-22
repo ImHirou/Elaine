@@ -103,10 +103,12 @@ i32 Game::tick_count(u32 row) const {
     if (row < players_.size())
         return static_cast<i32>(players_[row].ticks + (entities_ticked_ && movers_[slot].order < ticked_ ? 1u : 0u));
     if (slot >= movers_.size()) return 0;
-    if (entities_ticked_ && (movers_[slot].order == kNone || movers_[slot].order < ticked_))
+    if ((entities_ticked_ && (movers_[slot].order == kNone || movers_[slot].order < ticked_)) || UNLIKELY(slot == in_turn_))
         return static_cast<i32>(tick_count_in_turn(slot));
-    // (What was made in this pass has its first tick in the next.)
-    return entity_tick_ > movers_[slot].born ? static_cast<i32>(entity_tick_ - movers_[slot].born) : 0;
+    // (What was made in this pass has its first tick in the next. And who rides may have had more ticks than there were passes:
+    // tick_out_of_turn.)
+    const i64 had = static_cast<i64>(entity_tick_ - movers_[slot].born);
+    return had > 0 ? static_cast<i32>(had) : 0;
 }
 
 void Game::effects_dirty(u32 row) { effects_dirty_.push_back(ents_.handle(row)); }
@@ -506,10 +508,13 @@ void Game::update_dirty_effects() {
 
 // PlayerList.sendActivePlayerEffects: every effect a player has, to its client - as it joins, as
 // it comes back, with nothing fading in.
-void Game::send_active_effects(u32 pi) {
-    for (const Active& a : ents_.effects.list(ents_.slot[pi]))
+void Game::send_active_effects(u32 pi) { tell_effects(pi, pi); }
+
+// PlayerList.sendActiveEffects(livingEntity, connection): those of what it gets on, too.
+void Game::tell_effects(u32 pi, u32 of) {
+    for (const Active& a : ents_.effects.list(ents_.slot[of]))
         send(pi,
-             cb::UpdateMobEffect{ents_.net_id(pi), a.now.effect, a.now.amplifier, a.now.duration, packet_flags(a.now, false)});
+             cb::UpdateMobEffect{ents_.net_id(of), a.now.effect, a.now.amplifier, a.now.duration, packet_flags(a.now, false)});
 }
 
 // MobEffect.onMobRemoved(level, mob, amplifier, KILLED): what an effect does when its holder's death
