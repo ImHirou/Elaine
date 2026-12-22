@@ -263,6 +263,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/goals_animals.cpp
   src/server/mobs/goals_attack.cpp
   src/server/mobs/goals_target.cpp
+  src/server/mobs/goals_blocks.cpp
   src/server/mobs/mob_animals.cpp
   src/server/mobs/mob_armadillo.cpp
   src/server/mobs/mob_blaze.cpp
@@ -273,6 +274,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/behaviors_fight.cpp
   src/server/mobs/mob_monsters.cpp
   src/server/mobs/mob_mites.cpp
+  src/server/mobs/reinforcements.cpp
   src/server/mobs/mob_shulker.cpp
   src/server/mobs/mob_snow_golem.cpp
   src/server/mobs/mob_iron_golem.cpp

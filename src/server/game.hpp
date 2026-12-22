@@ -1265,6 +1265,10 @@ class Game {
     // InfestedBlock.infestedStateByHost of a host, hostStateByInfested of what is infested; kAir: it is not one.
     static world::BlockState infested_by_host(world::BlockState host);
     static world::BlockState host_by_infested(world::BlockState infested);
+    // ---- what a hurt zombie calls (server/mobs/reinforcements.cpp)
+    bool zombie_hurt(u32 row, const entity::DamageSource& source, float damage);
+    void call_reinforcement(entity::Handle self, const entity::DamageSource& source);
+    bool alive_player_within(double x, double y, double z, double range) const;
     // ---- a zombified piglin (server/mobs/mob_zombified_piglin.cpp)
     void zombified_piglin_set_target(u32 row, ai::Mind& mind, u32 target);
     void zombified_piglin_step(MobTick& t);
@@ -1511,7 +1515,9 @@ class Game {
     void item_attack_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, bool apply,
                                  u32 slot = item::equip::kMainhand);
     void post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon);
-    void send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed);
+    // (`item`: what an ITEM particle is a crumb of - ItemParticleOption.)
+    void send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
+                        u32 item = 0);
     void animate(u32 pi, i32 target_id, u8 action);
     void look_of(u32 pi, float yaw, double view[3]) const;
     void entities_along(u32 pi, const ItemStack& weapon, std::vector<entity::Handle>& hit);

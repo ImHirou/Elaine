@@ -1388,9 +1388,12 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (an iron golem - server/mobs/mob_iron_golem.cpp)
           "entity.iron_golem.attack", "entity.iron_golem.damage", "entity.iron_golem.repair",
           # (what a dispenser puts on a pig - server/mobs/pickup.cpp)
-          "entity.pig.saddle"]
+          "entity.pig.saddle",
+          # (a zombie on a turtle's eggs - server/mobs/goals_blocks.cpp)
+          "entity.zombie.destroy_egg"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",
-             "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth"]
+             "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth",
+             "item"]
 
 
 def load_gamedata(d) -> dict:

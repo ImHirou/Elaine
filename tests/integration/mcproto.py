@@ -480,6 +480,7 @@ class Client:
         # spread, speeds, count).
         self.animations: list[tuple] = []
         self.particles: list[tuple] = []
+        self.particle_items: list[tuple] = []  # of each ITEM particle among them: (item id, count, patch)
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
         # very slots 9..44 of self.slots, as in the client, where both menus show one Inventory.
@@ -1492,7 +1493,11 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         # ClientboundLevelParticlesPacket (26.x): the particle (its id; the ones a hit makes have no
         # options), overrideLimiter, alwaysShow, the place as doubles, the spread and the three
         # speeds as floats, the count as a VarInt, the RandomizationType's id.
-        particle, _, _ = r.varint(), r.bool(), r.bool()
+        # (An ITEM's option: an ItemStackTemplate, behind its id - listed beside the particles, by itself.)
+        particle = r.varint()
+        if particle == PARTICLE["kItem"]:
+            self.particle_items.append(_template(r))
+        r.bool(), r.bool()
         self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
                                (r.f32(), r.f32(), r.f32()), r.varint()))
         assert r.varint() < 3, "a RandomizationType there is none of"

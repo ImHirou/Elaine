@@ -251,6 +251,7 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
     if (sp::kState[world_.block(start.x, start.y, start.z)] & sp::kConductor) return;
     const i32 y = start.y;
     const cb::SetDefaultSpawnPosition respawn = spawn_position();
+    const bool begins_here = world_spawn_.dimension == dimension_;  // "respawnData.dimension() == level.dimension()"
     u32 cluster = 0;
     for (u32 group = 0; group < 3; ++group) {
         i32 x = start.x, z = start.z;
@@ -265,12 +266,12 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
             const double xx = static_cast<double>(x) + 0.5, yy = static_cast<double>(y), zz = static_cast<double>(z) + 0.5;
             const double nearest = nearest_spawn_player(xx, yy, zz);
             if (nearest < 0.0) continue;
-            // isRightDistanceToPlayerAndSpawnPoint: over 24 blocks from everybody and from where the world
-            // begins, and in a chunk that ticks its entities.
+            // isRightDistanceToPlayerAndSpawnPoint: over 24 blocks from everybody and - in the dimension it is in -
+            // from where the world begins, and in a chunk that ticks its entities.
             if (nearest <= 576.0) continue;
             const double sx = static_cast<double>(respawn.x) + 0.5 - xx, sy = static_cast<double>(respawn.y) + 0.5 - yy,
                          sz = static_cast<double>(respawn.z) + 0.5 - zz;
-            if (sx * sx + sy * sy + sz * sz < 576.0) continue;
+            if (begins_here && sx * sx + sy * sy + sz * sz < 576.0) continue;
             const i32 cx = x >> 4, cz = z >> 4;
             if (cx != chunk.x || cz != chunk.z) {
                 const world::Chunk* other = world_.find(cx, cz);

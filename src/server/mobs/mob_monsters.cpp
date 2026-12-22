@@ -26,9 +26,10 @@
 // creeper's fuse, how long a skeleton has drawn - is behind its mind (goals.hpp: CreeperOwn, SkeletonOwn).
 //
 // What is NOT here:
-//   * a zombie under water that becomes a drowned (the drowned does not think); a zombie's reinforcements, the
-//     villager it turns, its jockey - and a husk's, a camel husk with a parched on it (what
-//     decides it is drawn);
+//   * a zombie under water that becomes a drowned (the drowned does not think); the villager a zombie turns, its jockey -
+//     and a husk's, a camel husk with a parched on it (what decides it is drawn);
+//   * the reinforcements a zombie calls when it is hurt (server/mobs/reinforcements.cpp), and the doors it breaks
+//     (server/mobs/goals_doors.cpp);
 //   * what a mob picks up (server/mobs/pickup.cpp; what it is made holding and wearing is server/mobs/equipment.cpp);
 //   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
 //     the decay of what its blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule

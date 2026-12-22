@@ -2866,9 +2866,117 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         zombified_piglins()
         polar_bears()
         dressed()
+        out.extend(zombies_call(begin, answer))
+        out.extend(zombies_on_eggs(begin))
 
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
+        return out
+
+    def zombies_call(begin, answer) -> list:
+        """Reinforcements (Zombie.hurtServer), step by step: (name, {fact: value}). Where the one that is called stands is
+        drawn: compared is that it is where one may be, and what both have paid. Mobs may spawn (the rules) for no longer
+        than the hit takes - the game stands still, and nothing comes up by itself."""
+        out = []
+        cx, cy, cz = w(START)
+        CHANCE = "minecraft:spawn_reinforcements"
+        ROOTED = (',attributes:[{id:"minecraft:movement_speed",base:0d},{id:"minecraft:knockback_resistance",base:1d},'
+                  '{id:"%s",base:%sd}]')
+
+        def paid(selector: str) -> dict:
+            return {whose: answer(f"attribute {selector} {CHANCE} modifier value get minecraft:reinforcement_{whose}_charge",
+                                  "commands.attribute.modifier.value.get.success") for whose in ("caller", "callee")}
+
+        def calls(mob: str, by: str, hits: int, chance: float = 5.0, rule: str = "true", damage: int = 1) -> dict:
+            """One of `mob` is hurt up to `hits` times, until another of its type is there: whether it came, where, and
+            what the two have paid."""
+            begin("creative")
+            lock.console(f"kill @e[type={mob}]")
+            lock.run(22)
+            _, tag = summon_even(mob, cx + 0.5, float(cy), cz + 0.5, ROOTED % (CHANCE, chance))
+            called = f"@e[type={mob},tag=!mp,limit=1]"
+            for _ in range(hits):
+                lock.console(f"gamerule minecraft:spawn_mobs {rule}")
+                lock.console(f"damage @e[tag={tag},limit=1] {damage} minecraft:player_attack{by}")
+                lock.console("gamerule minecraft:spawn_mobs false")
+                lock.sync()
+                told = query(called, "Pos")
+                if told:
+                    break
+                lock.run(11)
+            facts = {"came": told is not None}
+            if told:
+                off = [float(v.strip().rstrip("d")) - c for v, c in zip(told.strip("[]").split(","), (cx, cy, cz))]
+                facts["where"] = all(d == 0 or d == int(d) and 7 <= abs(d) <= 40 for d in off)
+                facts["the caller paid"] = paid(f"@e[tag={tag},limit=1]")
+                facts["the called one paid"] = paid(called)
+            lock.console(f"kill @e[type={mob}]")
+            lock.run(22)
+            return facts
+
+        by = f" by {name_b}"
+        lock.console("difficulty hard")
+        for mob in ("zombie", "husk", "zombified_piglin"):
+            out.append((f"a {mob} is hurt and calls another", calls(mob, by, 12)))
+        out.append(("a zombified_piglin is killed and calls another", calls("zombified_piglin", by, 1, damage=100)))
+        out.append(("a zombie is hurt by nobody", calls("zombie", "", 4)))
+        out.append(("a zombie has no chance of another", calls("zombie", by, 4, chance=0.0)))
+        out.append(("a zombie is hurt where no mobs spawn", calls("zombie", by, 4, rule="false")))
+        lock.console("difficulty normal")
+        out.append(("a zombie is hurt on normal", calls("zombie", by, 4)))
+        return out
+
+    def zombies_on_eggs(begin) -> list:
+        """Zombie$ZombieAttackTurtleEggGoal, step by step: (name, {fact: value}). Which eggs it goes for, tick by tick how
+        it comes and hops on them, and what is heard and seen of it. (An egg of the block may break under its step before -
+        one time in a hundred of them -: how often one is heard to break is not compared, nor where its body is turned: it
+        looks about while it stands.)"""
+        out = []
+        GOAL = "ZombieAttackTurtleEggGoal"
+        (cx, cy, cz), eggs = w(START), "minecraft:turtle_egg[eggs=4]"
+        SOUTH, NORTH, EAST = ((START[0], 0, START[2] + 4), (START[0], 0, START[2] - 4), (START[0] + 4, 0, START[2]))
+
+        def comes(mob: str, *build, ticks: int = 220) -> dict:
+            begin("creative")
+            for place, block in build:
+                lock.console(f"setblock {at(place)} {block}")
+            lock.sync()
+            eid, tag = summon_even(mob, cx + 0.5, float(cy), cz + 0.5, ",OnGround:1b")
+            sounds, crumbs = len(a.sounds), len(a.particles)
+            states, facts = [], {}
+            for tick in range(1, ticks + 1):
+                lock.run(1)
+                a.absorb()
+                if tick == 6:
+                    facts["goes for them"] = GOAL in running(eid)
+                    path = a.values.get((eid, PATHS))
+                    facts["to"] = tuple(v - o for v, o in zip(path["target"], w((0, 0, 0)))) if path else None
+                    if not facts["goes for them"]:
+                        break
+                st = asked(tag)
+                states.append(st and (tuple(st["pos"]), tuple(st["vel"]), st["ground"]))
+                gone = [place for place, block in build if block == eggs and a.block(*w(place)) == 0]
+                if gone:
+                    facts["gone"] = (tick, gone)
+                    break
+            facts.update({f"tick {i + 1}": st for i, st in enumerate(states)} if facts["goes for them"] else {})
+            facts["heard"] = a.sounds[sounds:].count(mc.SOUND["kEntityZombieDestroyEgg"])
+            facts["crumbs"] = a.particles[crumbs:].count(mc.PARTICLE["kItem"])
+            facts["puffs"] = a.particles[crumbs:].count(mc.PARTICLE["kPoof"])
+            facts["the last heard to break"] = mc.SOUND["kEntityTurtleEggBreak"] in a.sounds[sounds:]
+            return facts
+
+        # (B stands at GOAL, given everything: it is after nobody.)
+        out.append(("a zombie and turtle eggs", comes("zombie", (SOUTH, eggs))))
+        out.append(("a husk and turtle eggs", comes("husk", (EAST, eggs))))
+        out.append(("a zombified piglin and turtle eggs", comes("zombified_piglin", (SOUTH, eggs))))
+        out.append(("a zombie and eggs as far to the north, the south and the east",
+                    comes("zombie", (EAST, eggs), (NORTH, eggs), (SOUTH, eggs))))
+        out.append(("a zombie and eggs under a stone", comes("zombie", ((SOUTH[0], 2, SOUTH[2]), "minecraft:stone"), (SOUTH, eggs))))
+        out.append(("a zombie and eggs two above its feet",
+                    comes("zombie", ((SOUTH[0], 1, SOUTH[2]), "minecraft:stone"), ((SOUTH[0], 2, SOUTH[2]), eggs), ticks=6)))
+        out.append(("a zombie and eggs three above its feet",
+                    comes("zombie", ((SOUTH[0], 2, SOUTH[2]), "minecraft:stone"), ((SOUTH[0], 3, SOUTH[2]), eggs))))
         return out
 
     def iron_golems(begin, flag, goals) -> list:

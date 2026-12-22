@@ -347,6 +347,10 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     // A class whose hurtServer is its own around LivingEntity's: an enderman's (server/mobs/mob_enderman.cpp), a
     // silverfish's (server/mobs/mob_mites.cpp), an iron golem's.
     if (UNLIKELY(type == entity_type::kEnderman)) return enderman_hurt(row, source, damage);
+    // (Zombie's: also a husk's and a zombified piglin's - server/mobs/reinforcements.cpp.)
+    namespace mobs = proto::gen::mobs;
+    if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZombie))
+        return zombie_hurt(row, source, damage);
     if (UNLIKELY(type == entity_type::kShulker)) return shulker_hurt(row, source, damage);  // (server/mobs/mob_shulker.cpp)
     if (UNLIKELY(type == entity_type::kSilverfish)) return silverfish_hurt(row, source, damage);
     if (UNLIKELY(type == entity_type::kIronGolem)) return iron_golem_hurt(row, source, damage);  // (mob_iron_golem.cpp)

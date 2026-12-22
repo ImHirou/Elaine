@@ -202,7 +202,11 @@ GOALS = {
     "Shulker$ShulkerDefenseAttackGoal": {"left_out": "no entity is of a team yet (its canUse asks the shulker's)"},
     "SpearUseGoal": {"left_out": "no mob uses a spear yet"},
     "MoveThroughVillageGoal": {"left_out": "villages: there are no points of interest yet"},
-    "Zombie$ZombieAttackTurtleEggGoal": {"left_out": "no turtle egg is trampled yet (RemoveBlockGoal)"},
+    # (...and this one, whose id stands here, does: goals_blocks.cpp.)
+    "Zombie$ZombieAttackTurtleEggGoal": {"flags": "MOVE JUMP", "every_tick": True,
+                                         "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                                         "digest": {ENTITY_ + "monster.zombie.Zombie$ZombieAttackTurtleEggGoal": "fcdfbddc7147",
+                                                    "RemoveBlockGoal": "35e0422d4252", "MoveToBlockGoal": "82c14b21f458"}},
     # ---- what an endermite and a silverfish do beside the others' (goals_idle.cpp; server/mobs/mob_mites.cpp)
     "ClimbOnTopOfPowderSnowGoal": {"flags": "JUMP", "every_tick": True, "declares": {"canUse", "requiresUpdateEveryTick", "tick"},
                                    "digest": {"ClimbOnTopOfPowderSnowGoal": "aa28882b876a"}},
@@ -693,7 +697,7 @@ PORTED_MOBS = {
         "class": ENTITY + "monster.zombie.Zombie",
         "ambient": "entity.zombie.ambient", "baby": (0.49, 0.98, 0.775),
         "goals": [
-            ("goal", 4, "Zombie$ZombieAttackTurtleEggGoal", "this, 1, 3", {}),
+            ("goal", 4, "Zombie$ZombieAttackTurtleEggGoal", "this, 1, 3", {"speed": 1.0, "levels": 3}),
             ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
             ("goal", 8, "RandomLookAroundGoal", "", {}),
             # (addBehaviourGoals)
@@ -718,7 +722,7 @@ PORTED_MOBS = {
             "isUnderWaterConverting": "ported", "canBreakDoors": "ported", "setCanBreakDoors": "ported", "isBaby": "ported",
             "getBaseExperienceReward": "ported", "setBaby": "ported", "onSyncedDataUpdated": "ported", "convertsInWater": DROWNS,
             "tick": DROWNS, "convertVillagerToZombieVillager": "left out: villagers", "isSunSensitive": "engine",
-            "hurtServer": "left out: reinforcements (the rules of where a mob may spawn are natural spawning's)",
+            "hurtServer": "ported",
             "doHurtTarget": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "getStepSound": "left out: footsteps", "getConversionSound": DROWNS, "convertsToWhenDrowning": DROWNS,
             "playStepSound": "left out: footsteps", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",
@@ -1034,7 +1038,7 @@ PORTED_MOBS = {
         "ambient": "entity.zombified_piglin.ambient", "baby": (0.49, 0.98, 0.78),
         "ambient_lines": ["if (!this.isAngry()) goto L13;", "goto L16;  // carrying SoundEvents.ZOMBIFIED_PIGLIN_ANGRY"],
         "goals": [
-            ("goal", 4, "Zombie$ZombieAttackTurtleEggGoal", "this, 1, 3", {}),
+            ("goal", 4, "Zombie$ZombieAttackTurtleEggGoal", "this, 1, 3", {"speed": 1.0, "levels": 3}),
             ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
             ("goal", 8, "RandomLookAroundGoal", "", {}),
             # (addBehaviourGoals)
@@ -1923,6 +1927,10 @@ inline constexpr unsigned char kFloor[] = {
             # the ticks a door takes - "Math.max(240, doorBreakTime)", which is -1 where none is given (getDoorBreakTime).
             n = sum(1 << ("PEACEFUL", "EASY", "NORMAL", "HARD").index(d) for d in params["difficulties"])
             f[0] = 240.0
+        if "MoveToBlockGoal" in kind.get("digest", {}):
+            # MoveToBlockGoal(mob, speedModifier, searchRange, verticalSearchRange) and its classes: goals_blocks.cpp has the
+            # range each gives it.
+            speed, n = params["speed"], params["levels"]
         if "selector" in params:
             opts.append(SELECTORS[params["selector"]])
         return (f"    {{kGoal{goal_id(cls)}, {prio}, {flag_bits}, {bits}, {{{', '.join(cfloat32(v) for v in f)}}}, "

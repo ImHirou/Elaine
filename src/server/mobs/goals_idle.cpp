@@ -531,7 +531,10 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalShulkerDefenseAttack */ {},
     /* kGoalSpearUse */ {},
     /* kGoalMoveThroughVillage */ {},
-    /* kGoalZombieAttackTurtleEgg */ {},
+    // (goals_blocks.cpp)
+    /* kGoalZombieAttackTurtleEgg */
+    {Goals::trample_can_use, Goals::trample_can_continue, Goals::trample_start, Goals::trample_stop, Goals::trample_tick,
+     Goals::kTrampleState, nullptr},
     // (an endermite's and a silverfish's)
     /* kGoalClimbOnTopOfPowderSnow */ {Goals::climb_snow_can_use, nullptr, nullptr, nullptr, Goals::climb_snow_tick, 0, nullptr},
     // (mob_mites.cpp: a silverfish's - its MergeWithStoneGoal stops as a RandomStrollGoal does)
