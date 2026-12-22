@@ -21993,12 +21993,14 @@ def who_waits_for_a_portals_other_side_is_online(srv: Server):
     a.send("chat_command", mc.mc_str("setblock 20 -60 8 nether_portal"))
     # (Bob is not asked for a ping's answer: nobody has him who would give it.)
     pass_ticks((a,), lambda got: not of_type(a, "kPlayer") and a.said(mark))
-    assert reaches(a, "bossbar set x players @a") == [tr("commands.bossbar.set.players.success.some", x, 2, both)]
-    assert reaches(a, "bossbar set x players @a[gamemode=survival]") == [tr("commands.bossbar.set.players.success.none", x)]
-    assert reaches(a, "bossbar set x players @a[gamemode=creative,name=Bob]") == [tr("commands.bossbar.set.players.success.some", x, 1, bob)]
-    assert reaches(a, "bossbar set x players Bob") == [failure(tr("commands.bossbar.set.players.unchanged"))]
-    assert reaches(a, "bossbar set x players @a[limit=1]") == [tr("commands.bossbar.set.players.success.some", x, 1, alice)]
-    assert reaches(a, "bossbar set x players @a") == [tr("commands.bossbar.set.players.success.some", x, 2, both)]
+    # (All in one write: the other side is made in a tenth of a second, which six answers waited for one by one took too.)
+    some, none = "commands.bossbar.set.players.success.some", "commands.bossbar.set.players.success.none"
+    asked = [("@a", tr(some, x, 2, both)), ("@a[gamemode=survival]", tr(none, x)), ("@a[gamemode=creative,name=Bob]", tr(some, x, 1, bob)),
+             ("Bob", failure(tr("commands.bossbar.set.players.unchanged"))), ("@a[limit=1]", tr(some, x, 1, alice)), ("@a", tr(some, x, 2, both))]
+    mark = len(a.chat)
+    a.send_together(*[("chat_command", mc.mc_str(f"bossbar set x players {who}")) for who, _ in asked])
+    pass_ticks((a,), lambda got: len(a.said(mark)) >= len(asked))
+    assert a.said(mark) == [said for _, said in asked], a.said(mark)
     assert "Bob arrives" not in srv.read_log(), "the other side was there at once: this says nothing"
     pass_ticks((a, b), lambda got: bool(b.bars), ticks=6000)
     assert len(b.respawns) == 1 and bars_of(b) == bars_of(a) == [bar("X", 0.0)], (b.respawns, b.bar_log)
