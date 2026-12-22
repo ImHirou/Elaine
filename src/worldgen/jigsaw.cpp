@@ -92,9 +92,10 @@ void element_jigsaws(u32 element, Pos at, u32 rotation, StartRandom& random, std
         case ElementType::kLegacySingle:
             template_jigsaws(e->a, at, rotation, out);
             shuffle(out, 0, random);
-            std::stable_sort(out.begin(), out.end(), [](const TemplateJigsaw& a, const TemplateJigsaw& b) {
-                return a.selection_priority > b.selection_priority;
-            });
+            // (By insertion: they are few, and of one priority as a rule.)
+            for (usize i = 1; i < out.size(); ++i)
+                for (usize k = i; k > 0 && out[k].selection_priority > out[k - 1].selection_priority; --k)
+                    std::swap(out[k], out[k - 1]);
             return;
         case ElementType::kFeature:
             // One that looks down, at the feature's place: what looks up at it from below takes it.
