@@ -353,6 +353,7 @@ class Game {
         // it last climbed (LivingEntity.lastClimbablePos, as a FallLocation; 0 once it has landed).
         phys::Movement legs[phys::kPlayerLegs];
         u8 leg_count = 0;
+        u8 heard = 0;  // how often the others have heard it since then: steps, strokes, splashes (Game::may_be_heard)
         u8 climbed = 0;
         double known[3] = {0, 0, 0};
         // The server's part in how it goes, beside what its client says. Entity.deltaMovement, which Game::player_motion,
@@ -1005,6 +1006,7 @@ class Game {
     // makes a player's: they are the others'.
     void play_step(u32 row, phys::Body& b);
     void play_player_step(u32 pi, phys::Body& b);
+    bool may_be_heard(u32 pi);
     void chime(u32 row, double x, double y, double z, bool unheard, u32 but);
     void splash(u32 row, double x, double y, double z, float volume);
     void hiss(u32 row, phys::Body& b);

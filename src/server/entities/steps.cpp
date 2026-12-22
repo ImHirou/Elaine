@@ -14,6 +14,8 @@
 // not its own to judge). Its step is taken either by a packet of its client's, in the middle of reading it, or by
 // the travel its body has by itself on a server (phys::OwnWay), in its tick.
 //
+// What differs from vanilla: one player is heard eight times in a tick of the server at the most (may_be_heard).
+//
 // The tick is the entity's, so the sound leaves behind the movement the tracker told of the tick before and ahead of
 // what it will tell of this one, as in vanilla (ServerLevel.tick: the chunk source's tick, then the entities').
 //
@@ -106,6 +108,19 @@ void Game::play_step(u32 row, phys::Body& b) {
     if (UNLIKELY(rings)) chime(row, x, y, z, unheard, kNone);
 }
 
+// Whether this player is heard once more in this tick - a step, a stroke, a splash -, which is counted. Vanilla has no such
+// bound: every packet that takes a step is a sound for everybody near, and a client that has been changed may bring as many
+// packets in one loop as its line carries, each properly in a tick of its own (Game::on_move). Eight is over two seconds
+// of sprinting - a step every sixth tick -, which an unmodified client brings in one loop only if it, its line or the
+// server has stood still for that long. How far it went counts in full: its next step is where it would have been.
+bool Game::may_be_heard(u32 pi) {
+    static constexpr u8 kInATick = 8;
+    Player& p = players_[pi];
+    if (UNLIKELY(p.heard == kInATick)) return false;
+    ++p.heard;
+    return true;
+}
+
 // Player.playStepSound, played and taken: from where it was as it took the step (OwnWay::heard_at), which is not where it
 // is by now if that was in the middle of a packet, or at the end of a travel that has been undone.
 void Game::play_player_step(u32 pi, phys::Body& b) {
@@ -118,7 +133,7 @@ void Game::play_player_step(u32 pi, phys::Body& b) {
     const std::span<const u32> near = players_near(chunk_of(x), chunk_of(z)).players;
     const bool unheard = near.empty() || (near.size() == 1 && near[0] == pi);
     const bool rings = heard != phys::kHeardSwim && one_of(steps::kCrystal, world::block_of(b.step_on));
-    if (unheard && LIKELY(!rings)) return;
+    if (unheard ? LIKELY(!rings) : !may_be_heard(pi)) return;
     const auto play = [&](u32 sound, float volume, float pitch) {
         if (!unheard) play_sound_near(sound, gp::kEntity[entity_type::kPlayer].sound_source, x, y, z, volume, pitch, pi);
     };
@@ -160,9 +175,11 @@ void Game::chime(u32 row, double x, double y, double z, bool unheard, u32 but) {
 // server). A player's is the others' - and a spectator has none (Player.doWaterSplashEffect).
 void Game::splash(u32 row, double x, double y, double z, float volume) {
     const bool player = row < players_.size();
-    if (player && players_[row].spectator()) return;
-    const entity::Cold* cold = ents_.cold(row);
-    if (cold && (cold->bits & entity::cold::kSilent)) return;  // Entity.playSound: "if (!isSilent())"
+    if (player) {
+        if (players_[row].spectator() || !may_be_heard(row)) return;
+    } else if (const entity::Cold* cold = ents_.cold(row); cold && (cold->bits & entity::cold::kSilent)) {
+        return;  // Entity.playSound: "if (!isSilent())" - which Player.playSound does not ask
+    }
     static constexpr u32 kSplash[] = {gen::sound::kEntityGenericSplash, gen::sound::kEntityHostileSplash,
                                       gen::sound::kEntityAxolotlSplash, gen::sound::kEntityPlayerSplash};
     static_assert(gp::kSplashGeneric == 0 && gp::kSplashHostile == 1 && gp::kSplashAxolotl == 2 && gp::kSplashPlayer == 3);

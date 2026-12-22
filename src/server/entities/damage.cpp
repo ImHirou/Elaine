@@ -1375,6 +1375,7 @@ void Game::tick_player_body(u32 pi) {
         keep_velocity(pi, m);
     }
     p.leg_count = 0;
+    p.heard = 0;
     // LivingEntity.aiStep: "if (hasEffect(SLOW_FALLING) || hasEffect(LEVITATION)) resetFallDistance()".
     if (const u64 effects = ents_.effects.mask(slot);
         UNLIKELY(effects & ((1ull << fx::kSlowFalling) | (1ull << fx::kLevitation))))

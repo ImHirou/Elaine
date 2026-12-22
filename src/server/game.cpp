@@ -1232,7 +1232,7 @@ void Game::respawn(u32 pi) {
     mv.attr_update = false;
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
-    p.leg_count = 0, p.climbed = 0;
+    p.leg_count = 0, p.heard = 0, p.climbed = 0;
     p.known[0] = p.known[1] = p.known[2] = 0;
     p.combat.clear();
     p.taking_damage = p.in_combat = false;
