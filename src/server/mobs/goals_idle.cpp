@@ -69,12 +69,13 @@ constexpr u32 kNone = entity::kNone;
 constexpr i32 kNoVillageNear = 7;
 ALWAYS_INLINE i32 sections_to_village(i32, i32, i32) { return kNoVillageNear; }
 
-// RandomStrollGoal.canUse, of an interval and whether it asks how long nobody was near: "if (!forceTrigger) { if
-// (checkNoActionTime && mob.getNoActionTime() >= 100) return false; if (mob.getRandom().nextInt(reducedTickDelay(
-// interval)) != 0) return false; }" - then its class's getPosition, and "forceTrigger = false".
+// RandomStrollGoal.canUse, of an interval and whether it asks how long nobody was near: "if (mob.hasControllingPassenger())
+// return false; if (!forceTrigger) { if (checkNoActionTime && mob.getNoActionTime() >= 100) return false; if (mob.getRandom()
+// .nextInt(reducedTickDelay(interval)) != 0) return false; }" - then its class's getPosition, and "forceTrigger = false".
 template <class Position>
 ALWAYS_INLINE bool random_stroll_draws(Game::MobTick& t, StrollState& s, i32 interval, bool check_no_action,
                                        Position&& position) {
+    if (UNLIKELY(Goals::steered(t))) return false;
     if (!s.force_trigger) {
         if (check_no_action && t.mind.no_action_time >= 100) return false;
         if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(interval))) != 0) return false;
@@ -86,6 +87,9 @@ ALWAYS_INLINE bool random_stroll_draws(Game::MobTick& t, StrollState& s, i32 int
 
 }  // namespace
 
+// Entity.hasControllingPassenger: somebody sits on it and steers it.
+bool Goals::steered(const T& t) { return UNLIKELY(t.g.ents_.mounted(t.row)) && t.g.controlling_passenger(t.row) != kNone; }
+
 // What a place is worth to the mob that looks for one (PathfinderMob.getWalkTargetValue), and the question a
 // place is asked with.
 float Goals::walk_value(void* ctx, BlockPos pos) {
@@ -95,7 +99,7 @@ float Goals::walk_value(void* ctx, BlockPos pos) {
     if (UNLIKELY(t.type.walk_value == mobs::kWalkValueHoglin) && Behaviors::near_repellent(t, pos)) return -1.0f;
     return t.g.walk_target_value(t.type.walk_value, pos);
 }
-ai::PosAsk Goals::pos_ask(T& t) { return {t.env.blocks, t.self, t.mind.nav, t.random(), walk_value, &t}; }
+ai::PosAsk Goals::pos_ask(T& t) { return {t.env.blocks, t.self, t.way().nav, t.random(), walk_value, &t}; }
 
 // ---------------------------------------------------------------------------- FloatGoal
 
@@ -174,13 +178,13 @@ bool Goals::panic_can_use(T& t, const Row& row, void* state) {
 
 void Goals::panic_start(T& t, const Row& row, void* state) {
     PanicState& s = *static_cast<PanicState*>(state);
-    ai::nav_move_to(t.mind, t.self, t.env, s.pos[0], s.pos[1], s.pos[2], 1, row.speed);
+    ai::nav_move_to(t.way(), t.goer(), t.env, s.pos[0], s.pos[1], s.pos[2], 1, row.speed);
     s.running = true;
 }
 
 void Goals::panic_stop(T&, const Row&, void* state) { static_cast<PanicState*>(state)->running = false; }
 
-bool Goals::panic_can_continue(T& t, const Row&, void*) { return !t.mind.nav.done(); }
+bool Goals::panic_can_continue(T& t, const Row&, void*) { return !t.way().nav.done(); }
 
 // ---------------------------------------------------------------------------- TemptGoal
 
@@ -222,7 +226,7 @@ void Goals::tempt_start(T& t, const Row&, void* state) {
 void Goals::tempt_stop(T& t, const Row&, void* state) {
     TemptState& s = *static_cast<TemptState*>(state);
     s.player = 0;
-    ai::nav_stop(t.mind.nav, t.env.pool);  // stopNavigation
+    ai::nav_stop(t.way().nav, t.env.pool);  // stopNavigation
     s.calm_down = ai::reduced_tick_delay(100);
     s.running = false;
 }
@@ -238,17 +242,19 @@ void Goals::tempt_tick(T& t, const Row& row, void* state) {
                     static_cast<float>(t.self.max_head_x));
     constexpr double kStopDistance = 2.5;  // DEFAULT_STOP_DISTANCE: every TemptGoal that is built has it
     if (distance_sqr(t.self, px, py, pz) < kStopDistance * kStopDistance)
-        ai::nav_stop(t.mind.nav, t.env.pool);
+        ai::nav_stop(t.way().nav, t.env.pool);
     else  // navigateTowards: "getNavigation().moveTo(player, speedModifier)"
-        ai::nav_move_to_entity(t.mind, t.self, t.env, {floor_i(px), floor_i(py), floor_i(pz)}, 1, row.speed);
+        ai::nav_move_to_entity(t.way(), t.goer(), t.env, {floor_i(px), floor_i(py), floor_i(pz)}, 1, row.speed);
 }
 
 // ---------------------------------------------------------------------------- WaterAvoidingRandomStrollGoal
 
 bool Goals::stroll_can_use(T& t, const Row& row, void* state) {
     StrollState& s = *static_cast<StrollState*>(state);
-    // RandomStrollGoal.canUse (nothing rides): not of a mob no player has been near for a hundred ticks, and one
-    // time in sixty of the selector's - "nextInt(reducedTickDelay(interval)) != 0", of the 120 it is made with.
+    // RandomStrollGoal.canUse: not of a mob that somebody steers ("if (mob.hasControllingPassenger()) return false"), nor of one
+    // no player has been near for a hundred ticks, and one time in sixty of the selector's - "nextInt(reducedTickDelay(
+    // interval)) != 0", of the 120 it is made with.
+    if (UNLIKELY(Goals::steered(t))) return false;
     if (!s.force_trigger) {
         if (t.mind.no_action_time >= 100) return false;
         if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(120))) != 0) return false;
@@ -278,14 +284,15 @@ bool Goals::random_stroll_can_use(T& t, const Row&, void* state) {
     return random_stroll_draws(t, s, 120, true, [&] { return ai::default_random_pos(pos_ask(t), 10, 7, s.wanted); });
 }
 
-bool Goals::stroll_can_continue(T& t, const Row&, void*) { return !t.mind.nav.done(); }
+// "!mob.getNavigation().isDone() && !mob.hasControllingPassenger()"
+bool Goals::stroll_can_continue(T& t, const Row&, void*) { return !t.way().nav.done() && !steered(t); }
 
 void Goals::stroll_start(T& t, const Row& row, void* state) {
     const StrollState& s = *static_cast<StrollState*>(state);
-    ai::nav_move_to(t.mind, t.self, t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, row.speed);
+    ai::nav_move_to(t.way(), t.goer(), t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, row.speed);
 }
 
-void Goals::stroll_stop(T& t, const Row&, void*) { ai::nav_stop(t.mind.nav, t.env.pool); }
+void Goals::stroll_stop(T& t, const Row&, void*) { ai::nav_stop(t.way().nav, t.env.pool); }
 
 // ---------------------------------------------------------------------------- an iron golem's strolls
 
@@ -357,7 +364,7 @@ bool Goals::look_at_player_can_use(T& t, const Row& row, void* state) {
     if (t.next_float() >= row.f[1]) return false;  // probability: DEFAULT_PROBABILITY, 0.02f, where a goal is given none
     // ("if (mob.getTarget() != null) lookAt = mob.getTarget()" - and then the nearest one takes its place.)
     // "getNearestPlayer(lookAtContext, mob, mob.getX(), mob.getEyeY(), mob.getZ())": forNonCombat().range(lookDistance),
-    // and nobody that rides the mob (nothing rides).
+    // and nobody that sits on the mob, or on who sits on it ("EntitySelector.notRiding(mob)").
     Game::Targeting how;
     how.range = static_cast<double>(row.f[0]);
     u32 found;
@@ -370,7 +377,11 @@ bool Goals::look_at_player_can_use(T& t, const Row& row, void* state) {
             t, [](u32 type) { return entity_type::kInfo[type].mob; }, area, how, t.self.x, t.self.eye_y(), t.self.z,
             [](u32) { return true; });
     } else {
-        found = t.g.nearest_player(t, how, t.self.x, t.self.eye_y(), t.self.z, [](u32) { return true; });
+        found = t.g.nearest_player(t, how, t.self.x, t.self.eye_y(), t.self.z, [&](u32 player) {
+            for (u32 on = player; UNLIKELY(t.g.is_passenger(on));)
+                if ((on = t.g.vehicle_of(on)) == t.row || on == kNone) return on == kNone;
+            return true;
+        });
     }
     s.look_at = found == kNone ? 0 : t.g.ents_.handle(found);
     return found != kNone;
@@ -490,7 +501,7 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     {Goals::melee_can_use, Goals::melee_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
      Goals::kMeleeState, nullptr},
     /* kGoalSpiderAttack */
-    {Goals::melee_can_use, Goals::spider_attack_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
+    {Goals::spider_attack_can_use, Goals::spider_attack_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
      Goals::kMeleeState, nullptr},
     /* kGoalSkeletonMelee */
     {Goals::melee_can_use, Goals::melee_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,

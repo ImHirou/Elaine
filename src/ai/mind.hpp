@@ -31,6 +31,7 @@ struct Self {
     // ...and those a search goes by, where they are others: what the mob makes of its own as NodeEvaluator.prepare begins
     // one (Mob.onPathfindingStart) and takes back as it is done (onPathfindingDone). Null: `malus`.
     const float* search_malus = nullptr;
+    bool rides = false;                                                   // isPassenger()
     world::Who who;                                                       // who it is to a collision shape that asks
     u8 max_head_x = 40, max_head_y = 75, head_rot_speed = 10;             // getMaxHeadXRot(), getMaxHeadYRot(), getHeadRotSpeed()
     double eye_y() const { return y + static_cast<double>(eye_height); }  // getEyeY()

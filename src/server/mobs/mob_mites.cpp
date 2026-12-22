@@ -139,7 +139,7 @@ void Game::wake_friends(MobTick& t) {
 bool Goals::merge_can_use(T& t, const Row&, void* state) {
     MergeState& s = *static_cast<MergeState*>(state);
     if (t.g.target_of(t.row, t.mind) != entity::kNone) return false;
-    if (!t.mind.nav.done()) return false;
+    if (!t.way().nav.done()) return false;
     if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(10))) == 0) {
         s.direction = static_cast<u8>(t.next_int(6));
         const BlockPos pos = merge_place(t.self, s.direction);
@@ -149,8 +149,9 @@ bool Goals::merge_can_use(T& t, const Row&, void* state) {
         }
     }
     s.do_merge = false;
-    // RandomStrollGoal.canUse (nothing rides): not of a mob no player has been near for a hundred ticks, one time in
-    // five, a place DefaultRandomPos finds within ten blocks and seven up or down.
+    // RandomStrollGoal.canUse: not of a mob that somebody steers, nor of one no player has been near for a hundred ticks,
+    // one time in five, a place DefaultRandomPos finds within ten blocks and seven up or down.
+    if (UNLIKELY(steered(t))) return false;
     if (!s.force_trigger) {
         if (t.mind.no_action_time >= 100) return false;
         if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(10))) != 0) return false;
@@ -161,7 +162,7 @@ bool Goals::merge_can_use(T& t, const Row&, void* state) {
 }
 
 bool Goals::merge_can_continue(T& t, const Row&, void* state) {
-    return !static_cast<const MergeState*>(state)->do_merge && !t.mind.nav.done();
+    return !static_cast<const MergeState*>(state)->do_merge && !t.way().nav.done() && !steered(t);
 }
 
 // start: where it strolls - or into the stone, if that is a host still: "level.setBlockAndUpdate(pos,
@@ -170,7 +171,7 @@ bool Goals::merge_can_continue(T& t, const Row&, void* state) {
 void Goals::merge_start(T& t, const Row&, void* state) {
     const MergeState& s = *static_cast<const MergeState*>(state);
     if (!s.do_merge) {
-        ai::nav_move_to(t.mind, t.self, t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, 1.0);
+        ai::nav_move_to(t.way(), t.goer(), t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, 1.0);
         return;
     }
     Game& g = t.g;

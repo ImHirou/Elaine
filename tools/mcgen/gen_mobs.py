@@ -611,7 +611,7 @@ PORTED_MOBS = {
             "findNewAttachment": "ported", "makeBoundingBox": "ported", "getPhysicalPeek": "ported",
             "getDefaultDimensions": "ported", "updatePeekAmount": "ported", "onPeekAmountChange": "ported",
             "getProgressAabb": "ported", "getProgressDeltaAabb": "ported",
-            "startRiding": "left out: nothing rides", "stopRiding": "left out: nothing rides",
+            "startRiding": "ported", "stopRiding": "ported",
             "finalizeSpawn": "ported", "move": "ported", "getDeltaMovement": "engine", "setDeltaMovement": "engine",
             "setPos": "ported", "findAttachableSurface": "ported", "canStayAt": "ported", "isPositionBlocked": "ported",
             "teleportSomewhere": "ported", "createInterpolationHandler": "client", "hurtServer": "ported",
@@ -852,7 +852,7 @@ PORTED_MOBS = {
             "playStepSound": "engine", "onClimbable": "ported", "makeStuckInBlock": "ported", "canBeAffected": "elsewhere",
             "isClimbing": "ported", "setClimbing": "ported",
             "finalizeSpawn": "left out: a jockey",
-            "getVehicleAttachmentPoint": "left out: riding",
+            "getVehicleAttachmentPoint": "ported",
         },
     },
     # A spider of the mines: smaller, its hit poisons, and it is made as nothing at all (its finalizeSpawn says
@@ -861,7 +861,7 @@ PORTED_MOBS = {
         "class": ENTITY + "monster.spider.CaveSpider",
         "declares": {
             "createCaveSpider": "engine", "doHurtTarget": "ported", "finalizeSpawn": "ported",
-            "getVehicleAttachmentPoint": "left out: riding",
+            "getVehicleAttachmentPoint": "ported",
         },
     },
     "AbstractSkeleton": {
@@ -875,7 +875,7 @@ PORTED_MOBS = {
         ],
         "declares": {
             "registerGoals": "ported", "createAttributes": "engine", "playStepSound": "engine",
-            "getStepSound": "engine", "rideTick": "left out: riding", "populateDefaultEquipmentSlots": "ported",
+            "getStepSound": "engine", "rideTick": "ported", "populateDefaultEquipmentSlots": "ported",
             "finalizeSpawn": "ported",
             "reassessWeaponGoal": "ported", "getHardAttackInterval": "ported", "getAttackInterval": "ported",
             "performRangedAttack": "ported", "getArrow": "ported", "canUseNonMeleeWeapon": NO_FIGHT_BRAIN, "getPreferredWeaponType": "ported",

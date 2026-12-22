@@ -1541,6 +1541,14 @@ class Game {
     // ---- a fight (server/mobs/mobs.cpp: whom a mob is after and how it hits; server/mobs/mob_monsters.cpp: what a
     // monster is beside its goals - the sun, a zombie's young, a creeper's fuse, a spider's wall, a skeleton's bow)
     MobTick tick_of(u32 slot, u32 row, ai::Mind& mind, const phys::Kind& kind);
+    // ---- a mob that steers what it sits on (Mob.getNavigation, getMoveControl: MobTick::way, goer), and one that carries a
+    // mob (docs/conventions/riding.md, "Who steers"; server/mobs/mobs.cpp)
+    ai::Mind& way_of(const MobTick& t);
+    const ai::Self& goer_of(const MobTick& t);
+    ai::Self goer_;  // (goer_of's answer)
+    void list_walker(ai::Mind& mind);
+    bool carries_mob(u32 row) const;  // "getFirstPassenger() instanceof Mob"
+    void update_control_flags(u32 row, ai::Mind& mind);
     u32 target_of(u32 row, const ai::Mind& mind) const;
     void set_target(u32 row, ai::Mind& mind, u32 target);
     void alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only = false);
@@ -1835,7 +1843,8 @@ class Game {
     // behind whatever put it elsewhere.
     void position_rider(u32 vehicle, u32 row);
     void position_passengers(u32 row);
-    void riding_position(u32 vehicle, u32 row, double at[3]) const;  // getPassengerRidingPosition less getVehicleAttachmentPoint
+    void seat_of(u32 vehicle, u32 row, double at[3]) const;          // getPassengerRidingPosition
+    void riding_position(u32 vehicle, u32 row, double at[3]) const;  // ...less getVehicleAttachmentPoint
     // getDismountLocationForPassenger, of its class; and what each of those asks: BlockGetter.getBlockFloorHeight (`climbs`: of
     // DismountHelper.nonClimbableShape), DismountHelper.canDismountTo - whoever finds a place in a pose is left in that pose.
     void dismount_location(u32 vehicle, u32 row, double at[3]);

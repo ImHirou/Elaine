@@ -128,7 +128,7 @@ bool Goals::move_to_block_can_continue(T& t, const MoveToBlockState& s, const Bl
 
 // start: "maxStayTicks = nextInt(nextInt(1200) + 1200) + 1200"
 void Goals::move_to_block_start(T& t, double speed, MoveToBlockState& s) {
-    ai::nav_move_to(t.mind, t.self, t.env, s.at.x + 0.5, static_cast<double>(s.at.y + 1), s.at.z + 0.5, 1, speed);
+    ai::nav_move_to(t.way(), t.goer(), t.env, s.at.x + 0.5, static_cast<double>(s.at.y + 1), s.at.z + 0.5, 1, speed);
     s.try_ticks = 0;
     const u32 most = t.next_int(static_cast<u32>(kStayTicks)) + static_cast<u32>(kStayTicks);
     s.max_stay = static_cast<i32>(t.next_int(most)) + kStayTicks;
@@ -144,7 +144,7 @@ void Goals::move_to_block_tick(T& t, double speed, MoveToBlockState& s, const Bl
         --s.try_ticks;
         return;
     }
-    if (++s.try_ticks % kRecalculateEvery == 0) ai::nav_move_to(t.mind, t.self, t.env, x, y, z, 1, speed);
+    if (++s.try_ticks % kRecalculateEvery == 0) ai::nav_move_to(t.way(), t.goer(), t.env, x, y, z, 1, speed);
 }
 
 // ---------------------------------------------------------------------------- Zombie$ZombieAttackTurtleEggGoal

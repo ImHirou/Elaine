@@ -68,8 +68,20 @@ saddled (or holds the item on a stick), else a mob that rides in front of a mob.
   `players_[driver].input`.
 - What the client reads to move it has to be told: attributes (`movement_speed`, `jump_strength`, `step_height`), the boost time, the
   saddle (its equipment), the horse's flags.
-- **A mob steers a mob**: the vehicle's goals that move, jump or look are off (`Mob.updateControlFlags`), and the rider's navigation
-  and controls are its vehicle's.
+- **A mob steers a mob** (`Mob.getControllingPassenger`: whoever sits in front and is no slime, on a mob whose tag does not say NoAI):
+  - *Whom it is asked of.* A goal, a behaviour that goes somewhere asks `getNavigation()` and `getMoveControl()`, which are its
+    vehicle's: `MobTick::way()` is the mind to send there, `goer()` who it is that walks (`mob-ai.md`, "Mind and body"). Its own
+    navigation, controls and head are ticked all the same - its own path, if it had one as it got on, moves what it sits on
+    (`ai::nav_tick`'s `moves`) -, and its head is held to its body while its *vehicle* is on its way. The way is found with the vehicle's
+    maluses, a place to go drawn with the rider's own (`getPathfindingMalus`) - but on a strider, which hands on its own.
+  - *What the vehicle still does.* Its goals that move, jump or look are off (`Game::update_control_flags`, on every fifth of its ticks:
+    so for up to five they are not off yet, nor on again), its targets are not: a spider with a skeleton on it is after whoever it would be,
+    and does nothing about it. A stroll and a leap ask besides (`Goals::steered`), a spider's attack whether anybody sits there at all.
+    Its body does not follow its head (`carries_mob`).
+  - *When.* The vehicle has its tick first: what a rider wants is walked in the next one.
+  - *Who hits.* A rider reaches as far as its vehicle is wide (`getAttackBoundingBox`); who is hit on a mount is hit over the seat
+    (`LivingEntity.getHitbox`): both `within_melee_range`. A shot goes through everybody of its owner's vehicle until it has left them all.
+  - A vehicle that has no mind here is not steered: its rider asks itself, and goes nowhere.
 
 ## What a client says
 

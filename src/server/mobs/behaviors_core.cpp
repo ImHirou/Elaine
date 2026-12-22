@@ -95,12 +95,12 @@ bool try_compute_path(Game::MobTick& t, MoveToTargetState& s, ai::WalkTarget& wa
     ai::Brain& b = *t.brain;
     const ai::BrainDef& d = *t.def;
     const BlockPos target = Behaviors::current_block(t.g, walk.target);
-    ai::Path* path = ai::nav_create_path(t.mind, t.self, t.env, target, 0);
+    ai::Path* path = ai::nav_create_path(t.way(), t.goer(), t.env, target, 0);
     s.speed = walk.speed;
     if (reached_target(t, walk)) {
         ai::erase_memory(b, d, mobs::kMemoryCantReachWalkTargetSince);
         // (The path is nobody's: here it is given back, and the field says only that there was one.)
-        if (path && path != t.mind.nav.path) t.env.pool.drop(path), path = kOtherPath;
+        if (path && path != t.way().nav.path) t.env.pool.drop(path), path = kOtherPath;
         s.path = path;
         return false;
     }
@@ -118,7 +118,7 @@ bool try_compute_path(Game::MobTick& t, MoveToTargetState& s, ai::WalkTarget& wa
     double step[3];
     s.path = nullptr;
     if (!ai::default_random_pos_towards(Goals::pos_ask(t), 10, 7, towards, 1.5707963705062866, step)) return false;
-    s.path = ai::nav_create_path(t.mind, t.self, t.env, {floor_i(step[0]), floor_i(step[1]), floor_i(step[2])}, 0);
+    s.path = ai::nav_create_path(t.way(), t.goer(), t.env, {floor_i(step[0]), floor_i(step[1]), floor_i(step[2])}, 0);
     return s.path != nullptr;
 }
 
@@ -152,15 +152,15 @@ bool Behaviors::move_sink_can_start(T& t, const Row&, void* state) {
 void Behaviors::move_sink_start(T& t, const Row&, void* state) {
     MoveToTargetState& s = *static_cast<MoveToTargetState*>(state);
     ai::set_number(*t.brain, *t.def, mobs::kMemoryPath, static_cast<i32>(s.path->count));
-    ai::nav_move_to(t.mind, t.self, t.env, s.path, static_cast<double>(s.speed));
-    s.path = t.mind.nav.path;  // (one of the nodes it had is not taken: the navigation keeps its own)
+    ai::nav_move_to(t.way(), t.goer(), t.env, s.path, static_cast<double>(s.speed));
+    s.path = t.way().nav.path;  // (one of the nodes it had is not taken: the navigation keeps its own)
 }
 
 bool Behaviors::move_sink_can_still_use(T& t, const Row&, void* state) {
     const MoveToTargetState& s = *static_cast<MoveToTargetState*>(state);
     if (!s.path || !s.has_last) return false;
     ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryWalkTarget);
-    if (!m || t.mind.nav.done()) return false;
+    if (!m || t.way().nav.done()) return false;
     // isWalkTargetSpectator: "target instanceof EntityTracker && entityTracker.getEntity().isSpectator()"
     const u32 walked_to = m->v.walk.target.entity ? t.g.ents_.resolve(m->v.walk.target.entity) : kNone;
     if (walked_to != kNone && walked_to < t.g.players_.size() && t.g.players_[walked_to].spectator()) return false;
@@ -173,7 +173,7 @@ void Behaviors::move_sink_tick(T& t, const Row& row, void* state) {
     MoveToTargetState& s = *static_cast<MoveToTargetState*>(state);
     ai::Brain& b = *t.brain;
     const ai::BrainDef& d = *t.def;
-    ai::Path* now = t.mind.nav.path;
+    ai::Path* now = t.way().nav.path;
     const ai::Memory* kept = ai::memory_of(b, d, mobs::kMemoryPath);
     if (s.path != now || (now && kept && kept->v.number != static_cast<i32>(now->count))) {
         s.path = now;
@@ -199,9 +199,9 @@ void Behaviors::move_sink_stop(T& t, const Row&, void* state) {
     MoveToTargetState& s = *static_cast<MoveToTargetState*>(state);
     ai::Brain& b = *t.brain;
     const ai::BrainDef& d = *t.def;
-    if (ai::Memory* m = ai::memory_of(b, d, mobs::kMemoryWalkTarget); m && !reached_target(t, m->v.walk) && t.mind.nav.stuck)
+    if (ai::Memory* m = ai::memory_of(b, d, mobs::kMemoryWalkTarget); m && !reached_target(t, m->v.walk) && t.way().nav.stuck)
         s.cooldown = static_cast<i32>(t.next_int(40));
-    ai::nav_stop(t.mind.nav, t.env.pool);
+    ai::nav_stop(t.way().nav, t.env.pool);
     ai::erase_memory(b, d, mobs::kMemoryWalkTarget);
     ai::erase_memory(b, d, mobs::kMemoryPath);
     s.path = nullptr;
@@ -295,7 +295,7 @@ bool Behaviors::panic_can_start(T& t, const Row& row, void*) {
 void Behaviors::panic_start(T& t, const Row&, void*) {
     ai::set_flag(*t.brain, *t.def, mobs::kMemoryIsPanicking, true);
     ai::erase_memory(*t.brain, *t.def, mobs::kMemoryWalkTarget);
-    ai::nav_stop(t.mind.nav, t.env.pool);
+    ai::nav_stop(t.way().nav, t.env.pool);
 }
 
 bool Behaviors::panic_can_still_use(T&, const Row&, void*) { return true; }
@@ -303,7 +303,7 @@ bool Behaviors::panic_can_still_use(T&, const Row&, void*) { return true; }
 // tick: with no path, a place to run to - getPanicPos: water, if it burns and there is some near (lookForWater);
 // else "LandRandomPos.getPos(mob, 5, 4)".
 void Behaviors::panic_tick(T& t, const Row& row, void*) {
-    if (!t.mind.nav.done()) return;
+    if (!t.way().nav.done()) return;
     const phys::Body& body = t.g.movers_[t.slot].body;
     if (body.fire_ticks > 0 && !body.fire_immune) {  // isOnFire
         const bool wide = static_cast<i32>(std::ceil(t.self.width)) == 2;
@@ -452,12 +452,13 @@ bool Behaviors::follow_adult_trigger(T& t, const Row& row, void*) {
 // ---------------------------------------------------------------------------- SetEntityLookTarget
 
 // SetEntityLookTarget.create(type, maxDist), its trigger: the nearest it sees of the type and no further than that -
-// "new EntityTracker(mob, true)". (Whoever rides it is not looked at: nothing rides here.)
+// "new EntityTracker(mob, true)". Whoever sits on it is not looked at ("&& !body.hasPassenger(mob)").
 bool Behaviors::look_at_entity_trigger(T& t, const Row& row, void*) {
     Game& g = t.g;
     const double far = static_cast<double>(row.f[0] * row.f[0]);  // "maxDistSqr = maxDist * maxDist", a float
     const u32 target = visible_closest(t, [&](u32 who) {
-        return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && distance_sqr(t, g.ents_, who) <= far;
+        return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && distance_sqr(t, g.ents_, who) <= far &&
+               !(g.is_passenger(who) && g.vehicle_of(who) == t.row);
     });
     if (target == kNone) return false;
     set_look_target(t, entity_tracker(g, target, true));

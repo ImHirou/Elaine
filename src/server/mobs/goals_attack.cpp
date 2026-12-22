@@ -19,8 +19,8 @@
 // A path a goal asks for in its canUse is its navigation's from its start on, which follows in the same look of
 // its selector (ai::nav_lend, nav_take: pathfinding.md, "A path, and whose it is").
 //
-// What is NOT here: a mob that rides (Spider.SpiderAttackGoal: "!mob.isVehicle()"; RangedBowAttackGoal turns its
-// mount); an armadillo that is scared (Spider's AvoidEntityGoal: none is, here).
+// Where a mob goes is where what it steers goes (Mob.getNavigation, getMoveControl: MobTick::way, goer) - but for
+// AvoidEntityGoal, which has the navigation its mob was made with.
 #include <cmath>
 
 #include "server/mobs/goals.hpp"
@@ -93,6 +93,18 @@ ALWAYS_INLINE BlockPos block_of(const entity::Store& e, u32 row) {
     return {floor_i(e.x[row]), floor_i(e.y[row]), floor_i(e.z[row])};
 }
 
+// Mob.lookAt(entity, 30.0f, 30.0f), of one whose eyes the target's are (xd, yd, zd) from: it turns itself, by thirty degrees at
+// the most each way.
+void look_at(double xd, double yd, double zd, float& its_yaw, float& its_pitch) {
+    const double sd = std::sqrt(xd * xd + zd * zd);
+    const float yaw_wanted = static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f;
+    const float pitch_wanted = static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875));
+    const float pitch = its_pitch + ai::clamp_f(ai::wrap_degrees(pitch_wanted - its_pitch), -30.0f, 30.0f);
+    if (std::isfinite(pitch)) its_pitch = phys::clamp_pitch(pitch);  // Entity.setXRot
+    const float yaw = its_yaw + ai::clamp_f(ai::wrap_degrees(yaw_wanted - its_yaw), -30.0f, 30.0f);
+    if (std::isfinite(yaw)) its_yaw = yaw;  // Entity.setYRot
+}
+
 }  // namespace
 
 const u16 Goals::kMeleeState = sizeof(MeleeState);
@@ -116,8 +128,8 @@ bool Goals::melee_can_use(T& t, const Row&, void* state) {
     const u32 target = g.target_of(t.row, t.mind);
     if (target == kNone) return false;  // (and "target.isAlive()": no other is a target)
     // "path = mob.getNavigation().createPath(target, 0)" - with none, it is used all the same from within reach.
-    s.path = ai::nav_create_path(t.mind, t.self, t.env, block_of(g.ents_, target), 0);
-    ai::nav_lend(t.mind.nav, s.path);
+    s.path = ai::nav_create_path(t.way(), t.goer(), t.env, block_of(g.ents_, target), 0);
+    ai::nav_lend(t.way().nav, s.path);
     return s.path || g.within_melee_range(t, target);
 }
 
@@ -125,7 +137,20 @@ bool Goals::melee_can_continue(T& t, const Row& row, void*) {
     if (t.g.target_of(t.row, t.mind) == kNone) return false;
     // "if (!followingTargetEvenIfNotSeen) return !mob.getNavigation().isDone()" - else for as long as the target is
     // one (within its home: it has none; no player who has become a spectator or has everything: no target is).
-    return (row.opts & mobs::kOptFollowUnseen) || !t.mind.nav.done();
+    return (row.opts & mobs::kOptFollowUnseen) || !t.way().nav.done();
+}
+
+// Spider.SpiderAttackGoal.canUse: "super.canUse() && !mob.isVehicle()": one that carries somebody - whoever that is - goes
+// for nobody by itself. (super's looked for a way all the same, twenty ticks from the last time: which is nobody's now.)
+bool Goals::spider_attack_can_use(T& t, const Row& row, void* state) {
+    if (!melee_can_use(t, row, state)) return false;
+    if (LIKELY(!t.g.is_vehicle(t.row))) return true;
+    MeleeState& s = *static_cast<MeleeState*>(state);
+    ai::Nav& nav = t.way().nav;
+    ai::nav_take(nav);
+    if (s.path != nav.path) t.env.pool.drop(s.path);
+    s.path = nullptr;
+    return false;
 }
 
 // Spider.SpiderAttackGoal.canContinueToUse: in the light, one time in a hundred it is asked, the target is let be.
@@ -139,8 +164,8 @@ bool Goals::spider_attack_can_continue(T& t, const Row& row, void* state) {
 
 void Goals::melee_start(T& t, const Row& row, void* state) {
     MeleeState& s = *static_cast<MeleeState*>(state);
-    ai::nav_take(t.mind.nav);
-    ai::nav_move_to(t.mind, t.self, t.env, s.path, row.speed);
+    ai::nav_take(t.way().nav);
+    ai::nav_move_to(t.way(), t.goer(), t.env, s.path, row.speed);
     s.path = nullptr;
     t.g.set_aggressive(t.row, true);
     s.until_recalc = 0;
@@ -154,7 +179,7 @@ void Goals::melee_stop(T& t, const Row& row, void*) {
     // ("if (!EntitySelector.NO_CREATIVE_OR_SPECTATOR.test(mob.getTarget())) mob.setTarget(null)": getTarget answers
     // no such player - nothing.)
     t.g.set_aggressive(t.row, false);
-    ai::nav_stop(t.mind.nav, t.env.pool);
+    ai::nav_stop(t.way().nav, t.env.pool);
 }
 
 void Goals::melee_tick(T& t, const Row& row, void* state) {
@@ -181,7 +206,7 @@ void Goals::melee_tick(T& t, const Row& row, void* state) {
         else if (far > 256.0)
             s.until_recalc += 5;
         // "if (!mob.getNavigation().moveTo(target, 0, speedModifier)) ticksUntilNextPathRecalculation += 15"
-        if (!ai::nav_move_to_entity(t.mind, t.self, t.env, block_of(g.ents_, target), 0, row.speed)) s.until_recalc += 15;
+        if (!ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), 0, row.speed)) s.until_recalc += 15;
         // (adjustedTickDelay: of a goal that asks for every tick, the count itself.)
     }
     s.until_attack = std::max(s.until_attack - 1, 0);
@@ -215,7 +240,7 @@ bool Goals::swell_can_use(T& t, const Row&, void*) {
 }
 
 void Goals::swell_start(T& t, const Row&, void* state) {
-    ai::nav_stop(t.mind.nav, t.env.pool);
+    ai::nav_stop(t.way().nav, t.env.pool);
     const u32 target = t.g.target_of(t.row, t.mind);
     static_cast<SwellState*>(state)->target = target == kNone ? 0 : t.g.ents_.handle(target);
 }
@@ -280,7 +305,7 @@ void Goals::avoid_tick(T& t, const Row& row, void* state) {
     const AvoidState& s = *static_cast<const AvoidState*>(state);
     const u32 from = s.to_avoid ? t.g.ents_.resolve(s.to_avoid) : kNone;
     if (from == kNone) return;
-    ai::nav_set_speed(t.mind.nav, distance_sqr(t, t.g.ents_, from) < 49.0 ? row.speed2 : row.speed);
+    ai::nav_set_speed(t.way().nav, distance_sqr(t, t.g.ents_, from) < 49.0 ? row.speed2 : row.speed);
 }
 
 // ---------------------------------------------------------------------------- LeapAtTargetGoal
@@ -288,7 +313,7 @@ void Goals::avoid_tick(T& t, const Row& row, void* state) {
 bool Goals::leap_can_use(T& t, const Row&, void* state) {
     LeapState& s = *static_cast<LeapState*>(state);
     Game& g = t.g;
-    // (hasControllingPassenger: nothing rides.)
+    if (UNLIKELY(steered(t))) return false;  // "if (mob.hasControllingPassenger()) return false"
     const u32 target = g.target_of(t.row, t.mind);
     s.target = target == kNone ? 0 : g.ents_.handle(target);
     if (target == kNone) return false;
@@ -326,7 +351,7 @@ bool Goals::bow_can_use(T& t, const Row&, void*) {
 
 // "(canUse() || !mob.getNavigation().isDone()) && isHoldingBow()"
 bool Goals::bow_can_continue(T& t, const Row& row, void* state) {
-    return (bow_can_use(t, row, state) || !t.mind.nav.done()) && t.g.mob_holds(t.row, gen::item::kBow);
+    return (bow_can_use(t, row, state) || !t.way().nav.done()) && t.g.mob_holds(t.row, gen::item::kBow);
 }
 
 void Goals::bow_start(T& t, const Row&, void*) { t.g.set_aggressive(t.row, true); }
@@ -353,10 +378,10 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
     i32 strafing = s.strafing_time1 - 1;
     if (far > static_cast<double>(radius_sqr) || s.see_time < 20) {
         // "mob.getNavigation().moveTo(target, speedModifier)": a reach of one.
-        ai::nav_move_to_entity(t.mind, t.self, t.env, block_of(g.ents_, target), 1, row.speed);
+        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), 1, row.speed);
         strafing = -1;
     } else {
-        ai::nav_stop(t.mind.nav, t.env.pool);
+        ai::nav_stop(t.way().nav, t.env.pool);
         ++strafing;
     }
     if (strafing >= 20) {
@@ -370,20 +395,19 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
             s.backwards = false;
         else if (far < static_cast<double>(radius_sqr * 0.25f))
             s.backwards = true;
-        // MoveControl.strafe(forwards, right): at a quarter of its speed
-        t.mind.move_op = ai::kMoveStrafe;
-        t.mind.strafe_forwards = s.backwards ? -0.5f : 0.5f;
-        t.mind.strafe_right = s.clockwise ? 0.5f : -0.5f;
-        t.mind.speed_modifier = 0.25;
-        // "mob.lookAt(target, 30.0f, 30.0f)": Mob.lookAt turns the mob itself, by thirty degrees at the most.
-        const double xd = tx - t.self.x, zd = tz - t.self.z, yd = eyes - t.self.eye_y();
-        const double sd = std::sqrt(xd * xd + zd * zd);
-        const float yaw_wanted = static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f;
-        const float pitch_wanted = static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875));
-        const float pitch = t.self.pitch + ai::clamp_f(ai::wrap_degrees(pitch_wanted - t.self.pitch), -30.0f, 30.0f);
-        if (std::isfinite(pitch)) t.self.pitch = phys::clamp_pitch(pitch);  // Entity.setXRot
-        const float yaw = t.self.yaw + ai::clamp_f(ai::wrap_degrees(yaw_wanted - t.self.yaw), -30.0f, 30.0f);
-        if (std::isfinite(yaw)) t.self.yaw = yaw;  // Entity.setYRot
+        // MoveControl.strafe(forwards, right): at a quarter of its speed - or of what it steers
+        ai::Mind& way = t.way();
+        way.move_op = ai::kMoveStrafe;
+        way.strafe_forwards = s.backwards ? -0.5f : 0.5f;
+        way.strafe_right = s.clockwise ? 0.5f : -0.5f;
+        way.speed_modifier = 0.25;
+        // "if (mob.getControlledVehicle() instanceof Mob vehicle) vehicle.lookAt(target, 30.0f, 30.0f); mob.lookAt(target,
+        // 30.0f, 30.0f)"
+        if (UNLIKELY(g.is_passenger(t.row)))
+            if (const u32 on = g.controlled_vehicle(t.row); on != kNone && entity_type::kInfo[g.ents_.type[on]].mob)
+                look_at(tx - g.ents_.x[on], eyes - (g.ents_.y[on] + static_cast<double>(g.size_of(on).eyes)), tz - g.ents_.z[on],
+                        g.ents_.yaw[on], g.ents_.pitch[on]);
+        look_at(tx - t.self.x, eyes - t.self.eye_y(), tz - t.self.z, t.self.yaw, t.self.pitch);
     } else {
         ai::set_look_at(t.mind, tx, eyes, tz, 30.0f, 30.0f);
     }
@@ -431,7 +455,7 @@ bool Goals::ranged_can_continue(T& t, const Row& row, void* state) {
     if (ranged_can_use(t, row, state)) return true;
     const u64 handle = static_cast<const RangedState*>(state)->target;
     const u32 target = handle ? t.g.ents_.resolve(handle) : kNone;
-    return target != kNone && !t.g.dead_or_dying(target) && !t.mind.nav.done();
+    return target != kNone && !t.g.dead_or_dying(target) && !t.way().nav.done();
 }
 
 void Goals::ranged_stop(T&, const Row&, void* state) {
@@ -453,9 +477,9 @@ void Goals::ranged_tick(T& t, const Row& row, void* state) {
     const float radius = row.f[0];
     if (far > static_cast<double>(radius * radius) || s.see_time < 5)  // attackRadiusSqr
         // "mob.getNavigation().moveTo(target, speedModifier)": a reach of one.
-        ai::nav_move_to_entity(t.mind, t.self, t.env, block_of(g.ents_, target), 1, row.speed);
+        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), 1, row.speed);
     else
-        ai::nav_stop(t.mind.nav, t.env.pool);
+        ai::nav_stop(t.way().nav, t.env.pool);
     ai::set_look_at(t.mind, tx, ty + static_cast<double>(g.size_of(target).eyes), tz, 30.0f, 30.0f);
     // attackIntervalMin and attackIntervalMax: the one interval the four-argument constructor is given
     const i32 least = static_cast<i32>(row.n), most = static_cast<i32>(row.n);
@@ -483,8 +507,8 @@ void Goals::ranged_tick(T& t, const Row& row, void* state) {
 bool Goals::restrict_sun_can_use(T& t, const Row&, void*) {
     return t.g.bright_outside() && t.g.equipment(t.row, item::equip::kHead).empty();
 }
-void Goals::restrict_sun_start(T& t, const Row&, void*) { t.mind.nav.avoid_sun = true; }
-void Goals::restrict_sun_stop(T& t, const Row&, void*) { t.mind.nav.avoid_sun = false; }
+void Goals::restrict_sun_start(T& t, const Row&, void*) { t.way().nav.avoid_sun = true; }
+void Goals::restrict_sun_stop(T& t, const Row&, void*) { t.way().nav.avoid_sun = false; }
 
 bool Goals::flee_sun_can_use(T& t, const Row&, void* state) {
     FleeSunState& s = *static_cast<FleeSunState*>(state);
@@ -510,11 +534,11 @@ bool Goals::flee_sun_can_use(T& t, const Row&, void* state) {
     return false;
 }
 
-bool Goals::flee_sun_can_continue(T& t, const Row&, void*) { return !t.mind.nav.done(); }
+bool Goals::flee_sun_can_continue(T& t, const Row&, void*) { return !t.way().nav.done(); }
 
 void Goals::flee_sun_start(T& t, const Row& row, void* state) {
     const FleeSunState& s = *static_cast<const FleeSunState*>(state);
-    ai::nav_move_to(t.mind, t.self, t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, row.speed);
+    ai::nav_move_to(t.way(), t.goer(), t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, row.speed);
 }
 
 // ---------------------------------------------------------------------------- MoveTowardsTargetGoal
@@ -539,7 +563,7 @@ bool Goals::move_towards_can_use(T& t, const Row& row, void* state) {
 bool Goals::move_towards_can_continue(T& t, const Row& row, void* state) {
     const MoveTowardsState& s = *static_cast<const MoveTowardsState*>(state);
     Game& g = t.g;
-    if (t.mind.nav.done()) return false;
+    if (t.way().nav.done()) return false;
     const u32 target = s.target ? g.ents_.resolve(s.target) : kNone;
     if (target == kNone || !g.alive(target)) return false;  // (one that is gone is not alive: isRemoved)
     const double dx = g.ents_.x[target] - t.self.x, dy = g.ents_.y[target] - t.self.y, dz = g.ents_.z[target] - t.self.z;
@@ -548,7 +572,7 @@ bool Goals::move_towards_can_continue(T& t, const Row& row, void* state) {
 
 void Goals::move_towards_start(T& t, const Row& row, void* state) {  // "getNavigation().moveTo(wantedX, wantedY, wantedZ, speed)"
     const MoveTowardsState& s = *static_cast<const MoveTowardsState*>(state);
-    ai::nav_move_to(t.mind, t.self, t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, row.speed);
+    ai::nav_move_to(t.way(), t.goer(), t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, row.speed);
 }
 
 void Goals::move_towards_stop(T&, const Row&, void* state) { static_cast<MoveTowardsState*>(state)->target = 0; }

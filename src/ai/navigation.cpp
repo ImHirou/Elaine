@@ -23,10 +23,10 @@ ALWAYS_INLINE float max_path_length(const Nav& nav, const Self& self) {
     return std::max(self.follow_range, nav.required_path_length);
 }
 
-// GroundPathNavigation.canUpdatePath: on the ground or in a liquid (nothing rides). AmphibiousPathNavigation's:
+// GroundPathNavigation.canUpdatePath: "mob.onGround() || mob.isInLiquid() || mob.isPassenger()". AmphibiousPathNavigation's:
 // always.
 ALWAYS_INLINE bool can_update_path(const Nav& nav, const Self& self) {
-    return self.on_ground || self.in_water || self.in_lava || amphibious(nav);
+    return self.on_ground || self.in_water || self.in_lava || self.rides || amphibious(nav);
 }
 
 // GroundPathNavigation.getSurfaceY: where it is, to the half block - or, of what floats in water, the first
@@ -333,8 +333,9 @@ bool nav_should_recompute(const Nav& nav, const Self& self, proto::BlockPos pos)
     return dx * dx + dy * dy + dz * dz < reach * reach;
 }
 
-void nav_tick(Mind& m, const Self& self, NavEnv& env) {
+void nav_tick(Mind& m, const Self& self, NavEnv& env, Mind* moves) {
     Nav& nav = m.nav;
+    Mind& to = moves ? *moves : m;  // whose move control is told
     if (UNLIKELY(nav.kind == mobs::kNavWallClimber) && nav.done()) {
         // WallClimberNavigation.tick: no path any more - on to where the last one was asked to, until it is within
         // its own width of the middle of that block, or over it and within that of the block's column.
@@ -348,7 +349,7 @@ void nav_tick(Mind& m, const Self& self, NavEnv& env) {
         if (near(nav.path_to.y) || (self.y > static_cast<double>(nav.path_to.y) && near(floor_i(self.y))))
             nav.has_path_to = false;
         else
-            set_wanted_position(m, static_cast<double>(nav.path_to.x), static_cast<double>(nav.path_to.y),
+            set_wanted_position(to, static_cast<double>(nav.path_to.x), static_cast<double>(nav.path_to.y),
                                 static_cast<double>(nav.path_to.z), nav.speed_modifier);
         return;
     }
@@ -369,10 +370,10 @@ void nav_tick(Mind& m, const Self& self, NavEnv& env) {
     double at[3];
     entity_pos_at(nav.path->nodes()[nav.path->next], self, at);
     // getGroundY: the floor of the cell it walks to, where there is one - AmphibiousPathNavigation's: "target.y".
-    if (UNLIKELY(amphibious(nav))) return set_wanted_position(m, at[0], at[1], at[2], nav.speed_modifier);
+    if (UNLIKELY(amphibious(nav))) return set_wanted_position(to, at[0], at[1], at[2], nav.speed_modifier);
     const i32 bx = floor_i(at[0]), by = floor_i(at[1]), bz = floor_i(at[2]);
     const double ground = world::is_air(env.blocks.block(bx, by - 1, bz)) ? at[1] : floor_level(env.blocks, bx, by, bz);
-    set_wanted_position(m, at[0], ground, at[2], nav.speed_modifier);
+    set_wanted_position(to, at[0], ground, at[2], nav.speed_modifier);
 }
 
 bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos) {

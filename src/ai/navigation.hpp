@@ -78,8 +78,9 @@ bool nav_should_recompute(const Nav& nav, const Self& self, proto::BlockPos pos)
 // tick(): the recomputation that was put off, a node passed or the path given up (followThePath,
 // doStuckDetection), and the place to walk to handed to the move control. A wall climber whose path is done
 // goes on for the place it was last asked a path to (WallClimberNavigation.tick), up whatever is in its way -
-// and that is all of its tick then.
-void nav_tick(Mind& m, const Self& self, NavEnv& env);
+// and that is all of its tick then. `moves`: whose move control it is handed to, where that is not its own: of a mob that
+// steers what it sits on ("mob.getMoveControl()").
+void nav_tick(Mind& m, const Self& self, NavEnv& env, Mind* moves = nullptr);
 // isStableDestination(pos): "level.getBlockState(pos.below()).isSolidRender()".
 bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos);
 // ...of the navigation it has: of what walks and swims "!level.getBlockState(pos.below()).isAir()".

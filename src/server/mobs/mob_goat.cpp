@@ -98,9 +98,9 @@ bool Behaviors::ram_start_position(T& t, const Row& row, BlockPos target, BlockP
         ends[k] = {distance, end};
     }
     for (u32 i = 0; i < n; ++i) {
-        ai::Path* path = ai::nav_create_path(t.mind, t.self, t.env, ends[i].pos, 0);
+        ai::Path* path = ai::nav_create_path(t.way(), t.goer(), t.env, ends[i].pos, 0);
         const bool reached = path && path->reached;
-        if (path && path != t.mind.nav.path) t.env.pool.drop(path);
+        if (path && path != t.way().nav.path) t.env.pool.drop(path);
         if (!reached) continue;
         out = ends[i].pos;
         return true;
@@ -146,7 +146,7 @@ void Behaviors::prepare_ram_tick(T& t, const Row& row, void* state) {
     const BlockPos now{floor_int(g.ents_.x[target]), floor_int(g.ents_.y[target]), floor_int(g.ents_.z[target])};
     if (now != s.at) {
         g.entity_event(t.row, kRaiseHead);
-        ai::nav_stop(t.mind.nav, t.env.pool);
+        ai::nav_stop(t.way().nav, t.env.pool);
         ram_choose(t, row, s, target);
         return;
     }

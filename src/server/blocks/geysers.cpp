@@ -229,8 +229,8 @@ void Game::geyser_launch(BlockPos pos, BlockPos source) {
         // (A player goes up by its own client, which has the same geyser; what is thrown here is its velocity on the server,
         // which says how far it has fallen and what it is told by when something hits it there.)
         if (row < np && players_[row].flying) continue;
-        if (entity_type::kInfo[ents_.type[row]].geyser_immune) continue;  // (and what rides: nothing rides here)
-        if (ents_.vy[row] < slower_than) {                                // addDeltaMovement(new Vec3(0, 0.2f, 0))
+        if (is_passenger(row) || entity_type::kInfo[ents_.type[row]].geyser_immune) continue;
+        if (ents_.vy[row] < slower_than) {  // addDeltaMovement(new Vec3(0, 0.2f, 0))
             wake(slot);
             ents_.vy[row] = ents_.vy[row] + static_cast<double>(0.2f);
         }

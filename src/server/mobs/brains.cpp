@@ -484,7 +484,8 @@ void Behaviors::sense_hurt_by(T& t) {
 }
 
 // TemptingSensor.doTick, of an Animal (forAnimal: what tempts it is its food): the nearest player within its
-// TEMPT_RANGE - seen or not (TEMPT_TARGETING: forNonCombat().ignoreLineOfSight()) - who holds some in a hand.
+// TEMPT_RANGE - seen or not (TEMPT_TARGETING: forNonCombat().ignoreLineOfSight()) - who holds some in a hand, and does not
+// sit on it ("!body.hasPassenger(player)").
 void Behaviors::sense_tempting(T& t) {
     Game& g = t.g;
     Game::Targeting how;
@@ -492,6 +493,7 @@ void Behaviors::sense_tempting(T& t) {
     how.line_of_sight = false;
     const std::span<const unsigned short> food{mobs::kItems + t.type.food, t.type.food_count};
     const u32 found = g.nearest_player(t, how, t.self.x, t.self.y, t.self.z, [&](u32 pi) {
+        if (UNLIKELY(g.is_passenger(pi)) && g.vehicle_of(pi) == t.row) return false;
         for (const u32 hand : {item::equip::kMainhand, item::equip::kOffhand}) {
             const ItemStack& held = g.equipment(pi, hand);
             if (held.empty()) continue;

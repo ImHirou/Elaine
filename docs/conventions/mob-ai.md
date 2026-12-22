@@ -77,7 +77,7 @@ the class's aiStep            its own - Game::own_step, for the ticks a class co
                                 a tick in the light) and what lies by it (pick_up_loot), then what its class does
                                 behind its tick (Spider: is it at a wall; a husk's drowningTracker - it may be
                                 another now, and gone; a horse mends and grazes)
-every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no flag is ever disabled)
+every 5th tick: control flags Mob.tick: updateControlFlags (Game::update_control_flags: of who carries or is carried)
 ```
 
 - **`checkDespawn`** is part of a mind: it is what sets `no_action_time` back (a player within 32 blocks), and a
@@ -116,6 +116,9 @@ every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no fl
 
 ## Mind and body
 
+- **A goal that goes somewhere asks `t.way()` and `t.goer()`**, never `t.mind.nav` and `t.self`: `Mob.getNavigation` and
+  `getMoveControl` are those of what the mob sits on where it steers that (`riding.md`, "Who steers"). `t.self` is where it
+  is, looks from and hits from. What a class does in its constructor (`setCanFloat`) and `AvoidEntityGoal` have its own.
 - **The seam is `phys::Steer`**: `xxa`, `yya`, `zza`, `speed` (`LivingEntity.speed`: what `setSpeed` wrote),
   `jumping`, `no_jump_delay`. The mind writes it and the mob's `yRot`; `phys::living_move` reads them, and knows
   no goal. Everything else of `travel` with an input is `src/phys`'s and is recorded (`physics.md`): `moveRelative`
@@ -603,6 +606,7 @@ test of one has to know are `mob-brains.md`.
 | `steps` | what is heard of a mob as it goes (`physics.md`) |
 | `sizes` | what asks how large a mob is now, of a young one, a camel that lies, an open shulker: a blast, a piston, a selector's volume, farmland, a geyser, a spawner (its young turtle, its camel that lies), water a chick floats in |
 | `placing` | who is in whose way: a stone that B puts where each kind of body is, slabs, a door, a bed, sand, a dispenser's shulker box, a spawner's cow and its shulker; what B is told past the top and the bottom of the world; an eye that goes in under somebody; a shulker and a boat as walls: a pig on a lid that opens, a stick, a cow thrown at one, sand, a shulker box under one, how a player holds itself under one; an armor stand without gravity on a lid, before an arm, in a fire, thrown |
+| `jockeys` | a mob on a mob: how the one steers the other tick by tick, what the other does of its own, how far a rider reaches, whom water puts off |
 | `villager` | a villager that a zombie, a husk, a player kills, by the difficulty: what gets up; a golden apple on one that is weak and on one that is not, and the end of its cure |
 | `ticks` | a hit before a mob's first tick, 100 and 101 ticks ago; a mob turned to a place, turned by angles, sent somewhere as it runs; an open shulker sent elsewhere; whom peace takes |
 | `brain`, `camel`, `sniffer`, `goat`, `frog` | `mob-brains.md` |
@@ -672,7 +676,7 @@ Each step ends compared with vanilla and through `tools/check.py full`.
 6. **Goals, by family.** What has been new in kind so far is done, below; the rest is each a class entered, a row or two
    and what its class overrides, the drowned first, and every navigation and control with its first mob. In nobody yet:
    a zombie's conversion into a drowned, `SpearUseGoal`, `MoveThroughVillageGoal`, a mob with a home
-   (`MoveTowardsRestrictionGoal`), who rides and who is led.
+   (`MoveTowardsRestrictionGoal`), who is led.
 7. **Brains.** `mob-brains.md` says who is in and who is left.
 
 What the next mob does has often been done by one of those that are in:

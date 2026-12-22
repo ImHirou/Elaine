@@ -121,9 +121,9 @@ bool Behaviors::tongue_can_start(T& t, const Row&, void*) {
     const u32 target = attack_target(t, g.ents_);
     if (target == kNone) return false;  // (gone in this tick: StopAttackingIfTargetInvalid lets it be, with its next)
     // canPathfindToTarget: "path = getNavigation().createPath(target, 0); path != null && path.getDistToTarget() < 1.75f"
-    ai::Path* path = ai::nav_create_path(t.mind, t.self, t.env, block_of(g.ents_, target), 0);
+    ai::Path* path = ai::nav_create_path(t.way(), t.goer(), t.env, block_of(g.ents_, target), 0);
     const bool reaches = path && path->dist_to_target < kEatingDistance;
-    if (path && path != t.mind.nav.path) t.env.pool.drop(path);
+    if (path && path != t.way().nav.path) t.env.pool.drop(path);
     if (!reaches) {
         ai::Brain& b = *t.brain;
         const ai::BrainDef& d = *t.def;

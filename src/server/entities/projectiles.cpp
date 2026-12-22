@@ -363,8 +363,8 @@ void Game::pickable_in(const world::Aabb& area, std::vector<u32>& rows) {
 }
 
 // Projectile.canHitEntity, and AbstractArrow's: what can be hit at all - but not who shot it until it is clear of
-// them (isPassengerOfSameVehicle: nothing rides here), and no player by a player's arrow where players may not
-// hurt players (Player.canHarmPlayer: the game rule; there are no teams).
+// them, nor who sits on the same thing as they do ("owner.isPassengerOfSameVehicle(entity)"), and no player by a player's arrow
+// where players may not hurt players (Player.canHarmPlayer: the game rule; there are no teams).
 bool Game::shot_can_hit(u32 slot, u32 target, u32 owner) const {
     const Shot& s = shots_[slot];
     const u32 np = static_cast<u32>(players_.size());
@@ -376,7 +376,7 @@ bool Game::shot_can_hit(u32 slot, u32 target, u32 owner) const {
     // holds up).
     if (UNLIKELY(fireball_kind(s.kind)) && target >= np)
         if (const u32 its = ents_.slot[target]; its < movers_.size() && movers_[its].body.no_physics) return false;
-    return !(owner != kNone && !s.left_owner && target == owner);
+    return !(owner != kNone && !s.left_owner && same_vehicle(owner, target));
 }
 
 // AbstractArrow.piercingIgnoreEntityIds, of the arrow `s`.
@@ -409,11 +409,21 @@ void Game::forget_pierced(Shot& s) {
 }
 
 // Projectile.isOutsideOwnerCollisionRange: nobody shot it, or who did no longer touches the way it is about to go
-// (and is something that can be touched: EntitySelector.CAN_BE_PICKED).
+// (and is something that can be touched: EntitySelector.CAN_BE_PICKED) - nor does anybody of those they sit with, from what
+// is under them all ("owner.getRootVehicle().getSelfAndPassengers()").
 bool Game::shot_outside_owner(u32, u32 row, u32 owner, const double velocity[3]) {
     if (owner == kNone) return true;
-    const bool pickable = owner < players_.size() ? !players_[owner].spectator() : entity_type::kInfo[ents_.type[owner]].pickable;
-    return !(pickable && world::intersects(reach_of(box_of(row), velocity), box_of(owner)));
+    const world::Aabb reach = reach_of(box_of(row), velocity);
+    const auto touches = [&](u32 who) {
+        const bool pickable = who < players_.size() ? !players_[who].spectator() : entity_type::kInfo[ents_.type[who]].pickable;
+        return pickable && world::intersects(reach, box_of(who));
+    };
+    if (LIKELY(!ents_.mounted(owner))) return !touches(owner);
+    const u32 root = ents_.riding.root(ents_.slot[owner]);
+    if (touches(ents_.by_slot(root))) return false;
+    std::vector<u32> all;
+    ents_.riding.indirect(root, all);
+    return std::none_of(all.begin(), all.end(), [&](u32 slot) { return touches(ents_.by_slot(slot)); });
 }
 
 // ProjectileUtil.computeMargin: nothing in its first two ticks, then a twentieth of a block more every tick up to 0.3 -

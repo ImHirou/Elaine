@@ -178,7 +178,7 @@ bool Game::camel_tail(u32 row, const ai::Mind& m, ai::Self& self) {
 bool Behaviors::refuses_to_move(T& t) { return t.g.camel_holds_still(t.row); }
 
 // CamelAi.CamelPanic.start: "camel.standUpInstantly(); super.start(...)". (Its checkExtraStartConditions asks
-// "!isMobControlled()" too: nothing rides it.)
+// "!isMobControlled()" too: which is a camel husk's to be, and that has no mind.)
 void Behaviors::camel_panic_start(T& t, const Row& row, void* state) {
     t.g.camel_stand_up_instantly(t.row);
     t.g.camel_size_changed(t);
@@ -189,6 +189,7 @@ void Behaviors::camel_panic_start(T& t, const Row& row, void* state) {
 // !body.isLeashed() && body.onGround() && !body.hasControllingPassenger() && body.canCamelChangePose()".
 bool Behaviors::random_sitting_can_start(T& t, const Row& row, void*) {
     if (t.self.in_water || t.g.camel_pose_time(t.row) < static_cast<i64>(row.n[0]) * 20) return false;
+    if (UNLIKELY(t.g.ents_.mounted(t.row)) && t.g.controlling_passenger(t.row) != entity::kNone) return false;
     return t.self.on_ground && t.g.camel_can_change_pose(t);
 }
 

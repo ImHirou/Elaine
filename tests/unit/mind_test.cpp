@@ -230,6 +230,36 @@ TEST(Mind, TheBodyFollowsTheWalkAndThenTheHead) {
     EXPECT_EQ(m.body_yaw, 30.0f);
 }
 
+// "if (notCarryingMobPassengers())": the body of what a mob sits on follows its walk, and never the head of one that stands.
+TEST(Mind, TheBodyOfWhatCarriesAMobStaysAsItWalked) {
+    ai::Mind m;
+    ai::Self self{};
+    self.yaw = 90.0f, self.head_yaw = 30.0f, self.x = 1.0;
+    ai::body_rotation(m, self, 0.0, 0.0, true);
+    EXPECT_EQ(m.body_yaw, 90.0f);
+    for (int i = 0; i < 40; ++i) ai::body_rotation(m, self, 1.0, 0.0, true);
+    EXPECT_EQ(m.body_yaw, 90.0f);
+    for (int i = 0; i < 40; ++i) ai::body_rotation(m, self, 1.0, 0.0);
+    EXPECT_EQ(m.body_yaw, 30.0f) << "(and on its own again it does)";
+}
+
+// LookControl.clampHeadRotationToBody: "if (!mob.getNavigation().isDone())" - which of a mob that steers is what it steers has.
+TEST(Mind, TheHeadIsHeldToTheBodyWhileWhatItSteersIsOnItsWay) {
+    ai::Self self{};
+    self.x = 0.5, self.z = 0.5, self.eye_height = 1.0f, self.head_yaw = 170.0f;
+    ai::Mind m;
+    m.body_yaw = 0.0f;
+    ai::look_control(m, self, false, &m.nav);
+    EXPECT_EQ(self.head_yaw, 160.0f) << "ten degrees back to the body, and no path to hold it to";
+    ai::PathPool pool;
+    ai::Mind mount;
+    mount.nav.path = pool.make(1);
+    mount.nav.path->nodes()[0] = {3, 0, 0, {}};
+    ai::look_control(m, self, false, &mount.nav);
+    EXPECT_EQ(self.head_yaw, static_cast<float>(self.max_head_y));
+    ai::nav_stop(mount.nav, pool);
+}
+
 namespace {
 
 // A RandomSource that says what it is told to, in order - and counts what was asked of it.

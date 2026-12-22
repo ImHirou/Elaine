@@ -34499,6 +34499,121 @@ def a_cave_spider_poisons(srv: Server):
     assert none.get("extra", [{}])[0].get("translate") == "commands.attribute.failed.no_modifier", none
 
 
+# ---- a mob on a mob: what sits in front steers what it sits on (Mob.getControllingPassenger; docs/conventions/riding.md)
+
+BOW = 'equipment:{mainhand:{id:"minecraft:bow"}}'
+ITS_OWN_WAY = {"SpiderAttackGoal", "LeapAtTargetGoal", "WaterAvoidingRandomStrollGoal", "LookAtPlayerGoal", "RandomLookAroundGoal",
+               "TemptGoal", "PanicGoal", "AvoidEntityGoal", "FloatGoal"}
+
+
+def _on(more: str, rider: str, its: str = "") -> str:
+    """The tag of a mount with `rider` on it, `more` and `its` what theirs say besides: MOUNT and RIDER ask for them."""
+    return f'{{{more}Tags:["mount"],Passengers:[{{id:"minecraft:{rider}",Tags:["rider"]{"," if its else ""}{its}}}]}}'
+
+
+MOUNT, RIDER = "@e[tag=mount,limit=1]", "@e[tag=rider,limit=1]"
+
+
+@test()
+def a_skeleton_steers_its_spider(srv: Server):
+    """A skeleton on a spider: what it wants of its navigation is asked of the spider's (Mob.getNavigation, getMoveControl), so the
+    spider brings it nearer and round whom it shoots at - and does nothing of its own accord meanwhile, though it is night and
+    there is somebody to be after: its goals that move, jump or look are off (Mob.updateControlFlags, on every fifth of its ticks). What
+    the skeleton shoots goes through the spider (Projectile.canHitEntity: isPassengerOfSameVehicle). Under water it is off."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 100 4 true")
+    spider = _mob(a, "kSpider", f"summon spider {x + 14} {y} {z} " + _on("OnGround:1b,", "skeleton", f"{BOW},{_hurt_by('Alice')}"))
+    (skeleton,) = of_type(a, "kSkeleton").values()
+    assert spider.passengers == [skeleton.id], spider.passengers
+    own, arrows, came = set(), 0, None
+    known = set()
+    for tick in range(1, 81):
+        step_game(a, 1)
+        if tick == 20:          # (until it has seen Alice for twenty ticks it goes for her: RangedBowAttackGoal.seeTime)
+            came = x + 14 - spider.pos[0]
+        if tick > 7:
+            own |= ITS_OWN_WAY & set(_running(a, spider))
+        now = set(of_type(a, "kArrow"))
+        arrows += len(now - known)
+        known = now
+    assert came is not None and came > 1.5, came
+    assert not own, own
+    assert "RangedBowAttackGoal" in _running(a, skeleton) and spider.passengers == [skeleton.id]
+    assert arrows >= 1 and _entity_tag(a, MOUNT, "Health") == "16.0f", arrows
+    # (It goes round her, then: MoveControl.strafe, the spider's. A quarter of its speed, to a side that is drawn.)
+    assert abs(spider.pos[2] - z) > 0.3, spider.pos
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # A pool three deep: a spider is one of #dismounts_underwater, a drowned's own mount is not.
+    bx, bz = math.floor(x) + 6, math.floor(z)
+    run_command(a, f"fill {bx - 1} -61 {bz - 1} {bx + 1} -63 {bz + 1} water")
+    one = _mob(a, "kSpider", f"summon spider {bx + 0.5} -63 {bz + 0.5} " + _on("NoAI:1b,", "skeleton", "NoAI:1b"))
+    step_game(a, 2)
+    assert one.passengers == [], one.passengers
+
+
+@test()
+def a_young_zombie_steers_its_chicken(srv: Server):
+    """A young zombie on a chicken goes for whom it is after on the chicken's legs - at the chicken's pace, by the chicken's way -
+    and hits; and the chicken, which has what it eats before it, is tempted by none of it as long as the zombie sits there, and
+    is again as soon as it does not."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s regeneration 100 4 true")
+    run_command(a, "give @s wheat_seeds")
+    hold(a, 0)
+    chicken = _mob(a, "kChicken", f"summon chicken {x + 8} {y} {z} " + _on("OnGround:1b,", "zombie", f"IsBaby:1b,{_hurt_by('Alice')}"))
+    (zombie,) = of_type(a, "kZombie").values()
+    assert chicken.passengers == [zombie.id]
+    own, hit = set(), None
+    for tick in range(1, 161):
+        had = a.health
+        step_game(a, 1)
+        if tick > 7:
+            own |= ITS_OWN_WAY & set(_running(a, chicken))
+        if a.health < had:
+            hit = tick
+            break
+    assert hit is not None and not own, (hit, own, chicken.pos)
+    assert _flat_distance(chicken, x, z) < 2.0, chicken.pos
+    # (The chicken's 0.25 and not the zombie's 0.23, half as much again of one that is young: eight blocks take it more than thirty ticks.)
+    assert hit > 30, hit
+    run_command(a, f"kill {RIDER}")
+    assert _until(a, lambda: chicken.passengers == [], 30) is not None
+    assert _until(a, lambda: "TemptGoal" in _running(a, chicken), 40) is not None, _running(a, chicken)
+
+
+@test()
+def who_rides_reaches_as_far_as_what_it_sits_on(srv: Server):
+    """A zombie on a spider hits as far as the spider is wide (Mob.getAttackBoundingBox): Alice, 1.7 blocks from the middle of both, whom
+    one on its feet there does not reach. And an enderman that sits on something is hit by what flies, and is where it was
+    (Enderman.hurtServer, teleport: "isPassenger()")."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    hits = {}
+    for name, line in (("on foot", f"summon zombie {x + 1.7} {y} {z} {{{NO_SPEED},{_hurt_by('Alice')}}}"),
+                       ("on a spider", f"summon spider {x + 1.7} {y} {z} " + _on("NoAI:1b,", "zombie", f"{NO_SPEED},{_hurt_by('Alice')}"))):
+        run_command(a, "effect give @s instant_health 1 20 true")
+        step_game(a, 2)
+        had = a.health
+        run_command(a, line)
+        hits[name] = _until(a, lambda: a.health < had, 60) is not None
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+    assert hits == {"on foot": False, "on a spider": True}, hits
+
+    pig = _mob(a, "kPig", f"summon pig {x + 5} {y} {z} " + _on("NoAI:1b,", "enderman"))
+    step_game(a, 2)
+    (enderman,) = of_type(a, "kEnderman")
+    assert run_command(a, f"damage {RIDER} 4 minecraft:arrow")["said"][0]["translate"] == "commands.damage.success"
+    assert _entity_tag(a, RIDER, "Health") == "36.0f" and pig.passengers == [enderman], pig.passengers
+
+
 @test()
 def a_skeleton_shoots(srv: Server):
     """A skeleton with a bow draws on its target for twenty ticks - shown - and shoots: an arrow that is nobody's to

@@ -37,6 +37,14 @@ struct Game::MobTick {
     // Its Brain, of a mob whose class makes one (server/mobs/behaviors.hpp), and the rows it is of.
     ai::Brain* brain = nullptr;
     const ai::BrainDef* def = nullptr;
+    // Mob.getNavigation, Mob.getMoveControl: whose navigation and move control a goal asks to go somewhere - those of what it
+    // sits on, where it steers that ("if (getControlledVehicle() instanceof Mob riding) return riding.getNavigation()"), else
+    // its own - and who it is that walks then. (Its own, too, on a mob that has no mind here. Asked each time: who steers
+    // may change in the middle of a thought.)
+    ALWAYS_INLINE ai::Mind& way() const { return UNLIKELY(row != kNone && g.ents_.mounted(row)) ? g.way_of(*this) : mind; }
+    ALWAYS_INLINE const ai::Self& goer() const {
+        return UNLIKELY(row != kNone && g.ents_.mounted(row)) ? g.goer_of(*this) : self;
+    }
     // RandomSource of the mob: the game's generator, in the form vanilla draws.
     u32 next_int(u32 bound) { return g.random_int(bound); }
     float next_float() { return g.random_float(); }
@@ -298,6 +306,7 @@ struct Goals {
     using Row = mobs::GoalRow;
     using T = Game::MobTick;
     static float walk_value(void* ctx, proto::BlockPos pos);
+    static bool steered(const T& t);
     static ai::PosAsk pos_ask(T& t);
     // ---- goals_idle.cpp: what a mob does that is after nothing
     static bool float_can_use(T& t, const Row& row, void* state);
@@ -352,6 +361,7 @@ struct Goals {
     static bool spider_target_can_use(T& t, const Row& row, void* state);
     // ---- goals_attack.cpp: how it fights, and what it keeps away from
     static bool melee_can_use(T& t, const Row& row, void* state);
+    static bool spider_attack_can_use(T& t, const Row& row, void* state);
     static bool melee_can_continue(T& t, const Row& row, void* state);
     static void melee_start(T& t, const Row& row, void* state);
     static void melee_stop(T& t, const Row& row, void* state);
@@ -417,6 +427,7 @@ struct Goals {
     static void look_for_player_tick(T& t, const Row& row, void* state);
     static bool reset_anger_can_use(T& t, const Row& row, void* state);
     static bool anger_inducing(const T& t, u32 pi);
+    static bool carries(const T& t, u32 who);  // Entity.hasIndirectPassenger
     static const u16 kFreezeState, kLookForPlayerState;
     // ---- mob_shulker.cpp: a shulker's own
     static bool shulker_attack_can_use(T& t, const Row& row, void* state);

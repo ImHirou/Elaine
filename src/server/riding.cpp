@@ -226,10 +226,9 @@ u32 Game::controlled_vehicle(u32 row) const {
 
 // ---------------------------------------------------------------------------- where it sits
 
-// "getPassengerRidingPosition(passenger)" - the vehicle's place and the point of its class (getPassengerAttachmentPoint) - less
-// "passenger.getVehicleAttachmentPoint(this)". (Nothing here is scaled: LivingEntity.getScale is one, and the size of a young one
-// is in its points.)
-void Game::riding_position(u32 vehicle, u32 row, double at[3]) const {
+// Entity.getPassengerRidingPosition(passenger): the vehicle's place and the point of its class (getPassengerAttachmentPoint).
+// (Nothing here is scaled: LivingEntity.getScale is one, and the size of a young one is in its points.)
+void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
     const u32 type = ents_.type[vehicle];
     const gr::Row& v = rides_as(type);
     const gr::Row& r = rides_as(ents_.type[row]);
@@ -237,7 +236,7 @@ void Game::riding_position(u32 vehicle, u32 row, double at[3]) const {
     const float yaw = ents_.yaw[vehicle];
     const u32 on = passenger_count(vehicle);
     const i32 place = ents_.riding.place(ents_.slot[vehicle], ents_.slot[row]);
-    double seat[3] = {0.0, 0.0, 0.0}, own[3];
+    double seat[3] = {0.0, 0.0, 0.0};
     switch (v.seat) {
         case gr::kSeatCamel: {
             phys::CamelBack back;
@@ -282,14 +281,20 @@ void Game::riding_position(u32 vehicle, u32 row, double at[3]) const {
             [[fallthrough]];
         default: phys::passenger_point(young ? v.young : v.grown, place, 1.0f, yaw, seat);
     }
+    at[0] = ents_.x[vehicle] + seat[0], at[1] = ents_.y[vehicle] + seat[1], at[2] = ents_.z[vehicle] + seat[2];
+}
+
+// ...less "passenger.getVehicleAttachmentPoint(this)".
+void Game::riding_position(u32 vehicle, u32 row, double at[3]) const {
+    const gr::Row& r = rides_as(ents_.type[row]);
+    double own[3];
+    seat_of(vehicle, row, at);
     if (r.climbs != 0.0 && size_of(vehicle).width <= size_of(row).width)
         own[0] = 0.0, own[1] = r.climbs, own[2] = 0.0;  // Spider, CaveSpider.getVehicleAttachmentPoint
     else
         phys::vehicle_point(row >= players_.size() && Behaviors::is_baby(*this, row) ? r.young : r.grown, 1.0f, ents_.yaw[row],
                             own);
-    at[0] = ents_.x[vehicle] + seat[0] - own[0];
-    at[1] = ents_.y[vehicle] + seat[1] - own[1];
-    at[2] = ents_.z[vehicle] + seat[2] - own[2];
+    for (u32 a = 0; a < 3; ++a) at[a] = at[a] - own[a];
 }
 
 void Game::position_rider(u32 vehicle, u32 row) {

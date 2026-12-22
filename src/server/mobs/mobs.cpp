@@ -17,7 +17,7 @@
 //   Mob.doHurtTarget, Mob.getMaxFallDistance, DifficultyInstance (a fight: the last part of this file)
 //
 // What is NOT here:
-//   * a mob that rides or is ridden, or is on a leash (Mob.updateControlFlags disables nothing; no home);
+//   * a mob on a leash, and one with a home;
 //   * Sensing as a set: whether a target is seen is kept for the tick of the one last asked about;
 //   * teams (Entity.isAlliedTo: nobody is anybody's ally but an illager another's, which takes no team: can_target);
 //   * what a mob picks up (server/mobs/pickup.cpp); a weapon's reach in a mob's hand (ATTACK_RANGE: a spear's - it
@@ -37,6 +37,7 @@
 
 #include "ai/control.hpp"
 #include "base/aligned.hpp"
+#include "entity/riding.hpp"
 #include "world/block.hpp"
 
 #include "item/combat.hpp"
@@ -254,6 +255,13 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     if (UNLIKELY(mob.classes & mobs::kClassSniffer) &&
         (s.in_water || (mv.body.fire_ticks > 0 && !mv.body.fire_immune)))  // Entity.isOnFire
         s.search_malus = kSnifferWadesMalus.data();
+    if (UNLIKELY(ents_.mounted(row))) {
+        s.rides = is_passenger(row);
+        // Mob.getPathfindingMalus: "if (getControlledVehicle() instanceof Mob riding && riding.shouldPassengersInheritMalus())
+        // inheritFrom = riding" - Strider's: "return true".
+        if (const u32 on = controlled_vehicle(row); on != kNone && ents_.type[on] == entity_type::kStrider)
+            s.malus = mobs::kMalus[mobs::kMalusRow[entity_type::kStrider]];
+    }
     return s;
 }
 
@@ -348,7 +356,7 @@ void Game::think(MobTick& t) {
     }
     // (A goal may have hit something, and what a hit makes or removes moves rows: its own, by its slot again.)
     if (UNLIKELY((t.row = ents_.by_slot(t.slot)) == kNone)) return;
-    ai::nav_tick(m, t.self, t.env);
+    ai::nav_tick(m, t.self, t.env, &t.way());  // (its own navigation, which moves what it steers)
     // customServerAiStep: of a class that thinks with a Brain, the brain's tick and what its class does behind it
     // (server/mobs/brains.cpp). (An Animal's is "if (getAge() != 0) inLove = 0" - asked where its love is: Game::in_love.)
     if (UNLIKELY(t.brain != nullptr)) {
@@ -380,23 +388,63 @@ void Game::think(MobTick& t) {
     else                  // (Frog.FrogLookControl.resetXRotOnTick: "getTongueTarget().isEmpty()")
         ai::look_control(m, t.self,
                          UNLIKELY(t.type.classes & mobs::kClassFrog) && ents_.tongue_target(t.row) != 0 &&
-                             ents_.by_net_id(ents_.tongue_target(t.row)) != kNone);
+                             ents_.by_net_id(ents_.tongue_target(t.row)) != kNone,
+                         &t.way().nav);
     ai::jump_control(m);
     // ...and what a polar bear's tick does behind the rest of it: its warning's count, its anger (mob_polar_bear.cpp).
     if (UNLIKELY(t.type.classes & mobs::kClassPolarBear)) polar_bear_step(t);
-    // Who follows a path is listed: a block that changes asks them (paths_near). (By what the list says: a path
-    // may be gone since the last thought - a goal that was taken away stops its navigation.)
-    if (const bool has_path = !m.nav.done(); UNLIKELY(has_path != (m.walker != ~0u))) {
-        if (has_path) {
-            m.walker = static_cast<u32>(walkers_.size());
-            walkers_.push_back(t.slot);
-        } else {
-            walkers_[m.walker] = walkers_.back();
-            mind_of_slot_[walkers_[m.walker]]->walker = m.walker;
-            walkers_.pop_back();
-            m.walker = ~0u;
-        }
+    list_walker(m);
+    if (ai::Mind& way = t.way(); UNLIKELY(&way != &m)) list_walker(way);  // (whom it steers, which had its own thought before it)
+}
+
+// Who follows a path is listed: a block that changes asks them (paths_near). (By what the list says: a path may be gone since the
+// last thought - a goal that was taken away stops its navigation.)
+void Game::list_walker(ai::Mind& m) {
+    const bool has_path = !m.nav.done();
+    if (LIKELY(has_path == (m.walker != ~0u))) return;
+    if (has_path) {
+        m.walker = static_cast<u32>(walkers_.size());
+        walkers_.push_back(m.slot);
+    } else {
+        walkers_[m.walker] = walkers_.back();
+        mind_of_slot_[walkers_[m.walker]]->walker = m.walker;
+        walkers_.pop_back();
+        m.walker = ~0u;
     }
+}
+
+// ---------------------------------------------------------------------------- a mob that steers, and one that carries
+
+// Mob.getNavigation, getMoveControl: "if (getControlledVehicle() instanceof Mob riding) return riding.getNavigation()" - of what
+// has a mind here.
+ai::Mind& Game::way_of(const MobTick& t) {
+    const u32 on = controlled_vehicle(t.row);
+    ai::Mind* its = on == kNone ? nullptr : mind_of(ents_.slot[on]);
+    return its ? *its : t.mind;
+}
+
+// ...and whose navigation that is ("PathNavigation.mob"): who stands where, and how it walks.
+const ai::Self& Game::goer_of(const MobTick& t) {
+    const u32 on = controlled_vehicle(t.row);
+    if (on == kNone || !mind_of(ents_.slot[on])) return t.self;
+    const u32 slot = ents_.slot[on];
+    return goer_ = self_of(slot, on, kind_of(slot, on));
+}
+
+bool Game::carries_mob(u32 row) const {
+    const u32 first = first_passenger(row);
+    return first != kNone && entity_type::kInfo[ents_.type[first]].mob;
+}
+
+// Mob.updateControlFlags, which Mob.tick ends in on every fifth of its ticks: what a mob steers neither goes, jumps nor looks of
+// its own accord - its goals that would do any of these stop, and are not asked -, and what sits in a boat does not jump. (A
+// raider's, Ravager.updateControlFlags, says it of raiders alone: a ravager has no mind here.)
+void Game::update_control_flags(u32 row, ai::Mind& m) {
+    if (tick_count_in_turn(m.slot) % 5 != 0) return;
+    const u32 by = controlling_passenger(row), on = vehicle_of(row);
+    const bool steered = by != kNone && entity_type::kInfo[ents_.type[by]].mob;
+    const bool in_boat = on != kNone && entity::is_boat(ents_.type[on]);
+    m.disabled = static_cast<u8>((steered ? ai::kFlagMove | ai::kFlagLook | ai::kFlagJump : 0) | (in_boat ? ai::kFlagJump : 0));
 }
 
 // A mob at rest still thinks (docs/conventions/mob-ai.md, "At rest, with a mind"): its tick is the thought
@@ -1015,13 +1063,25 @@ bool Game::sees(MobTick& t, u32 target) {
     return t.seen = has_line_of_sight(t, target);
 }
 
-// Mob.isWithinMeleeAttackRange(target): its box, wider all round by DEFAULT_ATTACK_REACH ("Math.sqrt(2.04f) -
-// 0.6f"), touches the target's (getAttackBoundingBox; nothing rides).
+// Mob.isWithinMeleeAttackRange(target): its box - as wide as what it sits on, too (getAttackBoundingBox) -, wider all round by
+// DEFAULT_ATTACK_REACH ("Math.sqrt(2.04f) - 0.6f"), touches the target's: of one that sits on something, what of it is over
+// its seat (LivingEntity.getHitbox).
 bool Game::within_melee_range(const MobTick& t, u32 target) const {
     static const double kReach = std::sqrt(2.0399999618530273) - 0.6000000238418579;
     world::Aabb own = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
+    if (const u32 on = vehicle_of(t.row); UNLIKELY(on != kNone)) {
+        const world::Aabb mount = box_of(on);
+        for (const u32 a : {0u, 2u})
+            own.min[a] = std::min(own.min[a], mount.min[a]), own.max[a] = std::max(own.max[a], mount.max[a]);
+    }
     own.min[0] -= kReach, own.max[0] += kReach, own.min[2] -= kReach, own.max[2] += kReach;
-    return world::intersects(own, box_of(target));
+    world::Aabb its = box_of(target);
+    if (const u32 on = vehicle_of(target); UNLIKELY(on != kNone)) {
+        double seat[3];
+        seat_of(on, target, seat);
+        its.min[1] = std::max(seat[1], its.min[1]);
+    }
+    return world::intersects(own, its);
 }
 
 // Mob.setAggressive: the bit of DATA_MOB_FLAGS_ID a client raises its arms for.

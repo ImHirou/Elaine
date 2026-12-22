@@ -125,7 +125,7 @@ void smooth_swim_control(Mind& m, Self& self, const proto::gen::mobs::SmoothSwim
     set_speed(m, speed * how.outside_water * factor);
 }
 
-void look_control(Mind& m, Self& self, bool keeps_pitch) {
+void look_control(Mind& m, Self& self, bool keeps_pitch, const Nav* way) {
     if (LIKELY(!keeps_pitch)) self.pitch = 0.0f;  // resetXRotOnTick
     if (m.look_cooldown > 0) {
         --m.look_cooldown;
@@ -145,7 +145,8 @@ void look_control(Mind& m, Self& self, bool keeps_pitch) {
         self.head_yaw = rotate_towards(self.head_yaw, m.body_yaw, 10.0f);
     }
     // clampHeadRotationToBody
-    if (!m.nav.done()) self.head_yaw = rotate_if_necessary(self.head_yaw, m.body_yaw, static_cast<float>(self.max_head_y));
+    if (!(way ? way : &m.nav)->done())
+        self.head_yaw = rotate_if_necessary(self.head_yaw, m.body_yaw, static_cast<float>(self.max_head_y));
 }
 
 void look_control_on_face(Mind& m, Self& self, const float forward[3], const float right[3]) {
@@ -172,7 +173,7 @@ void look_control_on_face(Mind& m, Self& self, const float forward[3], const flo
     // (clampHeadRotationToBody: nothing.)
 }
 
-void body_rotation(Mind& m, Self& self, double xo, double zo) {
+void body_rotation(Mind& m, Self& self, double xo, double zo, bool carries_mob) {
     const double xd = self.x - xo, zd = self.z - zo;
     const float most = static_cast<float>(self.max_head_y);
     if (xd * xd + zd * zd > 2.500000277905201E-7) {  // isMoving
@@ -182,7 +183,7 @@ void body_rotation(Mind& m, Self& self, double xo, double zo) {
         m.head_stable_time = 0;
         return;
     }
-    // (notCarryingMobPassengers: nothing rides.)
+    if (UNLIKELY(carries_mob)) return;  // notCarryingMobPassengers
     if (std::fabs(self.head_yaw - m.last_stable_head) > 15.0f) {
         m.head_stable_time = 0;
         m.last_stable_head = self.head_yaw;

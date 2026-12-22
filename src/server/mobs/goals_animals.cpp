@@ -103,7 +103,7 @@ void Goals::breed_tick(T& t, const Row& row, void* state) {
     // "getLookControl().setLookAt(partner, 10.0f, getMaxHeadXRot())", "getNavigation().moveTo(partner, speedModifier)"
     ai::set_look_at(t.mind, px, py + static_cast<double>(g.size_of(partner).eyes), pz, 10.0f,
                     static_cast<float>(t.self.max_head_x));
-    ai::nav_move_to_entity(t.mind, t.self, t.env, {floor_i(px), floor_i(py), floor_i(pz)}, 1, row.speed);
+    ai::nav_move_to_entity(t.way(), t.goer(), t.env, {floor_i(px), floor_i(py), floor_i(pz)}, 1, row.speed);
     ++s.love_time;
     if (s.love_time >= ai::adjusted_tick_delay(60, (row.bits & mobs::kRowEveryTick) != 0) &&
         distance_sqr(t.self, px, py, pz) < 9.0)
@@ -163,7 +163,7 @@ void Goals::follow_parent_tick(T& t, const Row& row, void* state) {
     Game& g = t.g;
     const u32 parent = g.ents_.resolve(s.parent);
     if (parent == kNone) return;
-    ai::nav_move_to_entity(t.mind, t.self, t.env,
+    ai::nav_move_to_entity(t.way(), t.goer(), t.env,
                            {floor_i(g.ents_.x[parent]), floor_i(g.ents_.y[parent]), floor_i(g.ents_.z[parent])}, 1, row.speed);
 }
 
@@ -200,7 +200,7 @@ bool Goals::eat_block_can_continue(T&, const Row&, void* state) { return static_
 void Goals::eat_block_start(T& t, const Row& row, void* state) {
     static_cast<EatBlockState*>(state)->eat_tick = ai::adjusted_tick_delay(40, (row.bits & mobs::kRowEveryTick) != 0);
     t.g.entity_event(t.row, 10);  // "level.broadcastEntityEvent(mob, 10)": its head goes down, to whoever sees it
-    ai::nav_stop(t.mind.nav, t.env.pool);
+    ai::nav_stop(t.way().nav, t.env.pool);
 }
 
 void Goals::eat_block_stop(T&, const Row&, void* state) { static_cast<EatBlockState*>(state)->eat_tick = 0; }
