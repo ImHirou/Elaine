@@ -796,9 +796,9 @@ Read off a diff against a vanilla 26.3 server (`tools/vanilla/entity_probe.py`: 
 watching the other walk, turn, sneak, sprint, jump, swim, leave and return). Walking, turning, the head
 lagging a tick, sneaking, sprinting flags, swimming (the flag and the pose), options, range, leaving: the same bytes. What differs:
 
-- The locator bar (`waypoint`): not sent. Nor are footsteps (`sound`, to those who hear a
-  player walk). (`update_attributes` is sent, and compared: "Attributes", above - with what a
-  viewer is not told of another's left out of both recordings.)
+- The locator bar (`waypoint`): not sent. (`update_attributes` is, and compared: "Attributes", above -
+  with what a viewer is not told of another's left out of both recordings. So are a player's steps,
+  strokes and splashes, to those who can hear them: `docs/conventions/physics.md`.)
 - Vanilla 26.x simulates a player's movement on the server as well as on the client, and so do we as
   far as its velocity goes ("A player's body"): a jump is told to its viewers as `set_entity_motion`.
   What vanilla knows from that and we do not is the ground: there a player stands on it before its
@@ -1483,9 +1483,6 @@ differs:
 - `update_recipes` at join carries the same nine property sets (which items a furnace takes...)
   and the stonecutter's recipes, byte for byte (a client lists them itself: the server is sent
   the place of one among those of the input);
-- not sent at all, a known gap rather than a difference in what is sent: a player's footsteps.
-  (A block breaking is seen and heard by the others: level event 2001; a block placed is heard
-  by them: `BlockItem.place`'s sound.)
 - ores blown up by a player's TNT give no experience (who lit a TNT is not kept: see below).
   What a furnace has cooked it pays ("Experience");
 - an explosion hurts what lives ("Health and damage") as nothing's: who lit a TNT is not kept, so
@@ -2570,9 +2567,8 @@ latter, and one cache miss an item was two thirds of the pass.
   on a vanilla server, so there is nothing to record), are among those that are not moved.
   What is heard: the splash of what goes into water,
   the hiss of a fire going out, an item burning up in lava - each compared with vanilla's
-  (`block_probe.py`, `afloat`) - but not a player's splash, which is as loud as a velocity the
-  server does not know, nor its strokes and its footsteps (a mob's are: `docs/conventions/physics.md`). Particles: none
-  anywhere.
+  (`block_probe.py`, `afloat`). A player's splash and strokes are as loud as the velocity of its own body here
+  ("A player's body"). Particles: none anywhere.
 - A fall that is faster than a block a tick looks ahead for what breaks it, and water does
   (`ClipContext.Fluid.WATER`). Vanilla keeps the shape of each fluid state as it was first
   asked for (`FlowingFluid.getShape`, a map by state): whether a cell under more water counts
@@ -2735,7 +2731,11 @@ the formulas of those. The velocity is the entity table's, as anybody's is, and 
   sees it. Whether it stood is a flag of the server's own body, so a second one before that is down
   again is none, and costs nothing;
 - who stands or walks on the flat has a tick of gravity for all its velocity, which ends on the block
-  under it: that travel is a handful of compares, and asks nothing of the world;
+  under it: that travel is a handful of compares, and asks nothing of the world. Where its client says
+  it stands and there is no block, it falls - as far as a shulker or a boat, if one is there
+  (`World::walls_in`);
+- who sneaks is thrown over no edge (`Player.maybeBackOffFromEdge`: a part of `phys::move`), and who
+  glides goes on through a vine, and no further than a ladder, the ground, or the end of its wings;
 - no axis of it goes faster than 63 blocks a tick, and what is no number is nought
   (`phys::kFastest`): a client can heap up jumps between two ticks, and a way is paid for by the block.
 
@@ -2747,10 +2747,24 @@ What else vanilla takes from that travel is taken by rule (`Game::on_move`, `Gam
   climb (`handleOnClimbable`), in water, in a cobweb, half as long in lava;
 - its own tick, which is a loop of the server and goes on while the game is frozen, is the base
   ticks and `applyEffectsFromBlocks` over the legs its packets made;
-- the ground is where the client says, to everything but that velocity and the steps that are heard.
+- the ground is where the client says, to everything but that velocity and the steps that are heard;
+- its tick ends with it where it began (`tickPlayer`: `absSnapTo(firstGoodX, ...)`; `Player::first_good`),
+  or where a command, a portal or a pearl has put it since, which tell the connection so
+  (`Game::reset_position`). A chorus fruit does not, nor does whoever rises from its bed in its own tick:
+  that one's client is told where it is to be, and it is there when it has answered (`Player::awaited`,
+  `Game::go_back`).
 
-Left out: what one that glides runs into (`fly_into_wall`), and its velocity told with every update
-of it; the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel
+The connection asks one thing of that travel: what the last move of the body ended on
+(`Entity.verticalCollisionBelow`, kept in its `phys::Body`). A client that says it stands where that was
+nothing is told once more what is under the four corners of its box, and what the block entities there
+show, every two hundred ticks at most (`Game::send_support_blocks`: `forceSendPlayerSupportBlocks`) - so
+that a block which is there for it alone goes. (Whoever lands says so in a packet, and its body, which
+falls by itself, need not have come down by then: now and then that is sent to a player who stands on the
+ground it sees, as on a vanilla server.)
+
+Left out: what one that glides runs into (`fly_into_wall`), what its wings wear, and its velocity told
+with every update of it; a teleport told again to a client that has not answered it for twenty ticks
+(`updateAwaitingTeleport`); the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel
 had taken it, which is from where its client has it here.
 
 ### Compared with vanilla
@@ -2761,8 +2775,8 @@ and a return bring to the one it happens to and to one who watches. They are the
 - which of a loot table's draws come up: vanilla draws them from a sequence by the world's seed and
   the table's name (`RandomSequences`), here they are the game's. And an item a death made is
   shown at once there, here with the tick's other entities - a row that moves a step, at times;
-- `forceSendPlayerSupportBlocks`: vanilla sends the blocks under a player again when its client
-  says it stands where the server's own body does not. A movement check, and not here;
+- in which step the blocks under a player are told again (`forceSendPlayerSupportBlocks`): it is two hundred
+  loops at the least since they were told last, and each server has had loops of its own;
 - the saturation a client is told, in these two sections: a peaceful world - the one the other
   sections are played in - adds a point of it every twentieth tick a player has had, which is as
   many as each server took. (Hunger has sections of its own: "Hunger and eating".) For both, the
@@ -2864,7 +2878,7 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
 
 - of an entity it merely sees a client is told fewer attributes here ("Attributes"): a vanilla
   server tells everyone the attack speed of whoever changes weapon;
-- the blocks vanilla sends again to one that hits from the air (`forceSendPlayerSupportBlocks`);
+- in which step the blocks under one that hits from the air are told again ("A player's body");
 - what the tracker tells in one tick comes entity by entity in an order that is each server's own;
 - a pig on a vanilla server grunts and, now and then, hops: its own doing is left out, and a hop
   in the very tick of a hit shows as a difference - run it again.
@@ -2968,15 +2982,14 @@ nothing and starves, on normal, easy and hard, and comes back; after every step 
 are read (`/data get`), and every `set_health` is compared with its saturation. Section
 `difficulty`: `/difficulty` and the game rule, every answer. They are the same, but for:
 
-- the blocks under a player that are sent again ("Health and damage");
+- in which step the blocks under a player are told again ("Health and damage");
 - a peaceful world heals by the player's `tickCount` and FoodData by a timer of its own: how
   the two fall together is each run's chance, so of that step only "healed whole" is compared.
 
 `swing_probe.py`, section `eat`: an apple by a creative player, what a full survivor may and may
 not eat, a stew, honey, milk, every way a use ends, the off hand, an adventurer, a cake, chorus
-fruit with its teleport and cooldown - and what gives effects (below). No step differs but one that
-is told there. (Vanilla swings the arm twice for a slice
-of cake - the same branch stands twice in `handleUseItemOn` - which the diff counts as once.)
+fruit with its teleport and cooldown - and what gives effects (below). No step differs. (Vanilla swings the arm
+twice for a slice of cake - the same branch stands twice in `handleUseItemOn` - which the diff counts as once.)
 
 ## Mob effects (src/entity/effects.*, src/server/entities/effects.cpp, tools/mcgen/gen_effects.py)
 

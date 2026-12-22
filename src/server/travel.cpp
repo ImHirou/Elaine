@@ -391,7 +391,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
         c->vitals = mv.vitals;
         c->age = entity_tick_ - mv.born;
         c->move_dist = mv.body.move_dist, c->next_step = mv.body.next_step;
-        c->in_water = mv.body.in_water;
+        c->in_water = mv.body.in_water, c->came_down = mv.body.vertical_collision_below;
         c->chimed = mv.chimed, c->chime = mv.chime;
     }
     // (Who hurt it is an entity of this world, whose handle names nobody where it goes. The two that vanilla keeps as a
@@ -583,6 +583,7 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     // (Entity.firstTick).
     mv.body.move_dist = c.move_dist, mv.body.next_step = c.next_step;
     mv.body.in_water = c.in_water, mv.body.first_tick = false;
+    mv.body.vertical_collision_below = c.came_down;
     mv.chimed = c.chimed, mv.chime = c.chime;
     ents_.shared_flags[pi] = c.shared_flags;
     ents_.pose[pi] = c.pose;
@@ -677,8 +678,8 @@ void Game::arrive(Traveller& t) {
         // oldLevel.removePlayerImmediately: what leaving that level told it - of what it saw, of its menus.
         if (!t.before_position.empty()) out(pi).append(t.before_position.data(), t.before_position.size());
         // connection.teleport(PositionMoveRotation.of(transition), transition.relatives())
-        if (++p.teleport_id == 0x7FFFFFFF) p.teleport_id = 0;
-        p.awaiting_teleport = true;
+        await_answer(pi);
+        reset_position(pi);
         send(pi, cb::PlayerPosition{p.teleport_id, a.x, a.y, a.z, 0, 0, 0, a.told_yaw, a.told_pitch, a.relatives});
         // newLevel.addDuringTeleport -> ChunkMap.addEntity: the view is the player's from here on
         // (updatePlayerStatus), and it is shown to whoever is to see it, and shown what it is to see, at once -
