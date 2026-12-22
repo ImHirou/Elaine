@@ -112,6 +112,30 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
   exactly one player goes with that player (`RootVehicle` in its file).
 - To another dimension a vehicle and its riders go together, and arrive together, a loop later (`dimensions.md`).
 
+## A pig, a strider, a camel (`server/mobs/mounts.cpp`)
+
+- **`mount_interact`** answers for a pig and a strider only what is of getting on (saddled, nobody on it, not its food in the hand, not
+  sneaking: `SUCCESS`, whatever comes of `start_riding`), and all of it for a camel and a camel husk (`camel_interact`, `mob_camel.cpp`): there a
+  saddle in the hand comes before getting on, so it asks `equip_on_target` itself.
+- **`mount_ridden`** is all of `tickRidden` for the four of them. A camel's is `AbstractHorse`'s too (`horse_ridden` is not called of one): it is
+  turned as its rider - but while it lies or gets up (`camel_holds_still`), when it stays as it is (`getRiddenRotation`). It does not get up by
+  its rider's pressing forward: `Camel.tickRidden` asks `controller.zza`, which nobody sets of a `ServerPlayer`; the client has its own do so.
+- **What is on a stick** (`use_food_on_stick`): `controlled_vehicle` of its type, `ItemBasedSteering.boost`, the wear. `steering_` holds a row while
+  it runs and is ticked by `mount_ridden` alone (a pig whose rider lets go of the stick waits with it, as vanilla's does); `Cold::boost_time` is
+  only what the client was told. How much faster that is is the client's reckoning (`boostFactor`).
+- **A dash** (`dashes_`): `set_dashing` is the one writer of `mount::kDash`, for a change of it - on or off - begins the cooldown where there is
+  none (`onSyncedDataUpdated`). `mount_step` ends it and counts it down, called by `tick_living` behind the rest of a camel's tick, ridden or not.
+  The server never refuses one for its cooldown: `canJump` is a saddle and that it stands; the client counts for itself.
+- **What a mount of your own needs of its mind**: the goals of a mob that a player steers do not run (`tick_living`); with a mob in front, or a
+  player who does not steer, they do - and `RandomStrollGoal` asks `hasControllingPassenger` (`Goals::steered`), `LookAtPlayerGoal` and
+  `SetEntityLookTarget` leave out who sits on it, a camel's look control and `RandomSitting` who steers it.
+- **Water** bears a horse and a camel that carry somebody (`phys::Kind::floats_ridden`), if nobody steers it: else it is its client's to float.
+- **Happy ghasts and nautiluses** are in `gen_riding`'s rows and nowhere else: nobody gets on one. A happy ghast is not moved
+  (`gen_physics.OWN_MOVEMENT`: it flies), a nautilus sinks for want of a mind; neither class is ported, so neither has its harness or its
+  taming, the still flight and the four seats of the one, the dash and the breath of the other.
+- Compared by `mount_probe.py` (`-k pig|stick|strider|camel|dash|husk`). What carries a player has a tick with every loop, in a frozen game too:
+  what comes of a step is asked once it has come to rest, and what is counted is counted when nobody sits on it.
+
 ## Not here
 
 Leashes; the camel's and the happy ghast's harness (nothing equips one yet); `NewMinecartBehavior` (an experiment that is off).

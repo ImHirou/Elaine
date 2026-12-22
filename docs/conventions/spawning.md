@@ -152,7 +152,9 @@ skips the block below (`checkMobSpawnRules`), the sky of a surface monster and o
 guardian's water at its feet, an endermite's and a silverfish's player near, and a skeleton horse's grass.
 
 Some things a rule asks are of the game a mob is new in: a strider is in no lava on its first tick (`isInLava`), a
-hoglin remembers no repellent, a turtle is not going home. Natural spawning still makes only what has a mind - a rule
+hoglin remembers no repellent, a turtle is not going home. A strider's `finalizeSpawn` makes another mob to sit on it
+(`Game::finalize_strider`): whoever finalizes one asks for its row again, and a mob that is a jockey itself gets none
+(`SpawnGroup::can_spawn_jockey`). Natural spawning still makes only what has a mind - a rule
 entered is not a type that spawns (`mob-ai.md`).
 
 ## The spawner (`server/blocks/spawners.cpp`)
