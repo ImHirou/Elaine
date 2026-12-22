@@ -200,6 +200,8 @@ void Game::release_using(u32 pi) {
                 tick_use(pi);
             else if (stack.info().kind == item_kind::kSpyglass)
                 spyglass_sound(pi, gen::sound::kItemSpyglassStopUsing);  // SpyglassItem.releaseUsing
+            else if (stack.info().kind == item_kind::kTrident)
+                release_trident(pi, hand, kWeaponUse - p.use.remaining);  // (server/entities/tridents.cpp)
         }
     }
     stop_using(pi);

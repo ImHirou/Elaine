@@ -1544,7 +1544,8 @@ def ported_block(game_block: dict):
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
               "kEmptyMap", "kEnderEye", "kEndCrystal", "kBottle", "kPotion", "kSplashPotion", "kLingeringPotion", "kExperienceBottle",
-              "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass"]
+              "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass",
+              "kTrident", "kWindCharge", "kFishingRod"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1651,6 +1652,12 @@ PORTED_ITEMS = {
     "DebugStickItem": ("kDebugStick", {"canDestroyBlock", "useOn"}),
     # use, releaseUsing, finishUsingItem: heard, and held up for a minute at the most (server/items/held_up.cpp).
     "SpyglassItem": ("kSpyglass", {"finishUsingItem", "getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
+    # use: held up; releaseUsing: thrown, or - in water and rain, of one with riptide - who holds it flies (server/entities/tridents.cpp).
+    "TridentItem": ("kTrident", {"getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
+    # use: thrown (server/entities/wind_charges.cpp); a dispenser's is a row of DISPENSER_SHOTS.
+    "WindChargeItem": ("kWindCharge", {"use"}),
+    # use: the hook is cast, or drawn in (server/entities/fishing.cpp).
+    "FishingRodItem": ("kFishingRod", {"use"}),
 }
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The

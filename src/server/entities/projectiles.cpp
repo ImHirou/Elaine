@@ -76,6 +76,11 @@ u8 Game::shot_kind(u32 type) {
         case entity_type::kExperienceBottle: return kShotExperienceBottle;
         case entity_type::kDragonFireball: return kShotDragonFireball;
         case entity_type::kFireworkRocket: return kShotRocket;
+        case entity_type::kTrident: return kShotTrident;
+        case entity_type::kWindCharge: return kShotWindCharge;
+        case entity_type::kBreezeWindCharge: return kShotBreezeWindCharge;
+        case entity_type::kEyeOfEnder: return kShotEye;
+        case entity_type::kFishingBobber: return kShotHook;
         default: return kNoShot;
     }
 }
@@ -95,9 +100,15 @@ ItemStack Game::default_shot_item(u8 kind) {
                                      gen::item::kLingeringPotion,
                                      gen::item::kExperienceBottle,
                                      0,
-                                     gen::item::kFireworkRocket};
-    static_assert(std::size(kItems) == kShotKinds && kShotBullet == 6 && kShotDragonFireball == 11 && kShotRocket == 12);
-    if (!has_item(kind)) return {};  // (a ShulkerBullet is no item's, nor is a DragonFireball)
+                                     gen::item::kFireworkRocket,
+                                     gen::item::kTrident,
+                                     0,
+                                     0,
+                                     gen::item::kEnderEye,
+                                     0};
+    static_assert(std::size(kItems) == kShotKinds && kShotBullet == 6 && kShotDragonFireball == 11 && kShotRocket == 12 &&
+                  kShotTrident == 13 && kShotEye == 16 && kShotHook == 17);
+    if (!has_item(kind)) return {};  // (a ShulkerBullet is no item's, nor is a DragonFireball, a wind charge or a hook)
     return ItemStack(kItems[kind], 1);
 }
 
@@ -497,6 +508,10 @@ void Game::tick_shot(u32 slot, u32 row) {
     }
     if (UNLIKELY(fireball_kind(s.kind))) return tick_fireball(slot, row);  // (server/mobs/mob_blaze.cpp)
     if (UNLIKELY(s.kind == kShotRocket)) return tick_rocket(slot, row);    // (server/entities/fireworks.cpp)
+    if (UNLIKELY(s.kind == kShotTrident)) return tick_trident(slot, row);
+    if (UNLIKELY(wind_charge_kind(s.kind))) return tick_wind_charge(slot, row);
+    if (UNLIKELY(s.kind == kShotEye)) return tick_ender_eye(slot, row);
+    if (UNLIKELY(s.kind == kShotHook)) return tick_fishing_hook(slot, row);
     if (arrow_kind(s.kind))
         tick_arrow(slot, row);
     else
@@ -789,6 +804,15 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
         shot_landed(slot, itself, at[0], at[1], at[2]);
         return false;
     }
+    if (kind == kShotTrident || wind_charge_kind(kind)) {
+        bool turned = false;
+        if (kind == kShotTrident)
+            turned = trident_hit_entity(slot, target, at);  // (server/entities/tridents.cpp)
+        else
+            wind_charge_hit(slot, target, at, nullptr);  // (server/entities/wind_charges.cpp)
+        shot_landed(slot, itself, at[0], at[1], at[2]);
+        return turned;
+    }
     // (Of these none has an onHitEntity: what is hit is not hurt by the bottle. Their onHit begins with
     // "super.onHit(hitResult)".)
     if (kind == kShotDragonFireball || potion_kind(kind) || kind == kShotExperienceBottle) {
@@ -913,6 +937,11 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     if (world::is_air(state)) return;
     if (shots_[slot].kind == kShotSmallFireball) return fireball_hit_block(slot, hit, state);  // (server/mobs/mob_blaze.cpp)
     if (shots_[slot].kind == kShotRocket) return rocket_hit_block(slot, hit, state);           // (server/entities/fireworks.cpp)
+    if (wind_charge_kind(shots_[slot].kind)) {  // (server/entities/wind_charges.cpp)
+        const EventSource itself = shot_source(slot);
+        wind_charge_hit(slot, 0, hit.at, &hit);
+        return shot_landed_in(slot, {hit.x, hit.y, hit.z}, &itself);
+    }
     shot_hits_block(slot, hit, state);
     if (!is_shot(slot)) return;
     const u8 kind = shots_[slot].kind;

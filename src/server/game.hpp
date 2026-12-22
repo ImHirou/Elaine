@@ -994,8 +994,13 @@ class Game {
         kShotExperienceBottle,
         kShotDragonFireball,
         kShotRocket,
+        kShotTrident,           // server/entities/tridents.cpp
+        kShotWindCharge,        // server/entities/wind_charges.cpp
+        kShotBreezeWindCharge,  // ...
+        kShotEye,               // server/entities/ender_eyes.cpp (an EyeOfEnder is no Projectile: it hits nothing)
+        kShotHook,              // server/entities/fishing.cpp
     };
-    static constexpr u32 kShotKinds = kShotRocket + 1;
+    static constexpr u32 kShotKinds = kShotHook + 1;
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
@@ -1049,8 +1054,11 @@ class Game {
         return kind == kShotSmallFireball || kind == kShotDragonFireball;
     }  // AbstractHurtingProjectile
     static bool has_item(u8 kind) {
-        return kind != kShotBullet && kind != kShotDragonFireball;
+        return kind != kShotBullet && kind != kShotDragonFireball && !wind_charge_kind(kind) && kind != kShotHook;
     }  // shown, or picked up, as a stack
+    static bool wind_charge_kind(u8 kind) {
+        return kind == kShotWindCharge || kind == kShotBreezeWindCharge;
+    }  // AbstractWindCharge
     static const phys::Kind& body_of_shot(u8 kind);
     bool is_shot(u32 slot) const { return slot < shots_.size() && shots_[slot].kind != kNoShot; }
     u32 add_shot(u32 type, Uuid uuid, double x, double y, double z, const double velocity[3], float yaw, float pitch,
@@ -1117,6 +1125,28 @@ class Game {
     std::vector<entity::Handle> rocket_near_;  // (explode_rocket's: who is near enough to be hurt)
     void wear_wings(u32 pi);
     void fly_into_wall(u32 pi, float damage);
+    // ---- a trident (server/entities/tridents.cpp): held up, thrown - or whoever holds it flies -, stuck, come back.
+    Used use_trident(u32 pi, const ItemStack& held, u32 hand);
+    void release_trident(u32 pi, u32 hand, i32 held_for);
+    void tick_trident(u32 slot, u32 row);
+    bool trident_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // as shot_hit_entity
+    // ---- wind charges (server/entities/wind_charges.cpp): a player's, a dispenser's, a breeze's.
+    Used use_wind_charge(u32 pi, const ItemStack& held, u32 hand);
+    void tick_wind_charge(u32 slot, u32 row);
+    void wind_charge_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
+    // ---- the eye of ender that is thrown (server/entities/ender_eyes.cpp).
+    Used throw_ender_eye(u32 pi, const ItemStack& held, u32 hand);
+    void tick_ender_eye(u32 slot, u32 row);
+    // ---- fishing (server/entities/fishing.cpp): the rod, and the hook on its line.
+    Used use_fishing_rod(u32 pi, const ItemStack& held, u32 hand);
+    void tick_fishing_hook(u32 slot, u32 row);
+    void fishing_hook_gone(u32 slot);
+    // ---- lightning (server/lightning.cpp). strike_lightning: a bolt that comes down there - of whom it is, for what it kills
+    // and for channeling (LightningBolt.setCause), kNone: nobody's; `visual`: it hurts and lights nothing (setVisualOnly). Its
+    // row, kNone where there is no room. struck_by_lightning: Entity.thunderHit, by class.
+    u32 strike_lightning(double x, double y, double z, u32 cause = kNone, bool visual = false);
+    void struck_by_lightning(u32 row, u32 bolt);
+    void tick_lightning(u32 slot, u32 row);
     void amethyst_chimes(proto::BlockPos pos);
     void button_check_pressed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- what shoots (server/items/ranged_weapons.cpp): a bow and a crossbow

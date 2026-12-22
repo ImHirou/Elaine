@@ -123,6 +123,7 @@ src/server/   one namespace (`server`) in nine directories and what is left besi
               to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
               bundles.cpp, books.cpp, held_up.cpp, compasses.cpp, debug_stick.cpp,
               transformers.cpp, spawn_eggs.cpp, ranged_weapons.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp, fireworks.cpp,
+              tridents.cpp, wind_charges.cpp, ender_eyes.cpp, fishing.cpp,
               item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp, item_spawners.cpp),
               end/ (the end's own: end.hpp, dragon.* - the dragon, its parts and its death -, dragon_phases.* - what it is about -, crystals.cpp,
               fight.cpp, gateways.cpp - where a gateway of the end leads that knows no exit; docs/conventions/end.md),

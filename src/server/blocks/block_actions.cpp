@@ -486,6 +486,22 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         dirty_[pi] |= kEquipDirty;
         return;
     }
+    // TridentItem.use, WindChargeItem.use, EnderEyeItem.use, FishingRodItem.use: each in a file of its own, server/entities/.
+    if (kind == gen::item_kind::kTrident || kind == gen::item_kind::kWindCharge || kind == gen::item_kind::kEnderEye ||
+        kind == gen::item_kind::kFishingRod) {
+        if (p.spectator() || on_cooldown(p, held) || !may_use(pi, held)) return;
+        const u32 before = held.count();
+        const Used used = kind == gen::item_kind::kTrident      ? use_trident(pi, held, u.hand)
+                          : kind == gen::item_kind::kWindCharge ? use_wind_charge(pi, held, u.hand)
+                          : kind == gen::item_kind::kEnderEye   ? throw_ender_eye(pi, held, u.hand)
+                                                                : use_fishing_rod(pi, held, u.hand);
+        // (kPass and kFail: nothing was done; one that is held up - CONSUME, a trident - swings no arm.)
+        if (used != Used::kSuccess) return;
+        if ((u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]).count() != before) resend_menu(pi);  // (as above)
+        swing(pi, u.hand, {}, false);
+        dirty_[pi] |= kEquipDirty;
+        return;
+    }
     // EmptyMapItem.use: a map of where its holder stands, by anybody who is no spectator. BottleItem.use: breath, or water.
     if (kind == gen::item_kind::kEmptyMap || kind == gen::item_kind::kBottle) {
         if (p.spectator() || on_cooldown(p, held)) return;
