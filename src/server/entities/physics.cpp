@@ -170,6 +170,7 @@ void Game::tick_entities() {
     const u32 n = static_cast<u32>(tick_order_.size());  // what is created during the pass ticks from the next one on
     entities_ticked_ = true;
     ticked_ = 0;
+    if (UNLIKELY(shot_cells_kept_) && tick_ - shots_asked_ > kShotCellsKept) keep_shot_cells(false);
     if (UNLIKELY(turned_peaceful_)) take_monsters();
     if (UNLIKELY(!growing_.empty())) grow_up_due();
     if (UNLIKELY(!ages_apart_.empty())) ages_apart_wait();
@@ -241,9 +242,12 @@ void Game::tick_entities() {
             tick_falling(slot, row);
         else if (kind == gp::kMoverOrb)
             tick_orb(slot, row);
-        else if (kind == gp::kMoverShot)
+        else if (kind == gp::kMoverShot) {
+            ticking_shot_ = slot;
             tick_shot(slot, row);
-        else if (kind == gp::kMoverDragon)
+            ticking_shot_ = kNone;
+            if (UNLIKELY(shot_cells_kept_)) move_in_shot_cells(slot);
+        } else if (kind == gp::kMoverDragon)
             tick_dragon(slot, row);
         else if (UNLIKELY(kind == kMoverCrystal))
             tick_crystal(slot, row);  // server/end/crystals.cpp

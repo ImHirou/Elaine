@@ -971,6 +971,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
         which of the two packets said it, the one that is exact or the one that is not, is the tracker's timing."""
         return rel(tuple(mc.java_round(v * 4096.0) / 4096.0 for v in pos))
 
+    def turned(yaw: float, pitch: float) -> str:
+        """...and how it was last said to be turned, as near as a move says that: in 256ths of a turn (Mth.packDegrees: a floor).
+        Of what went further than eight blocks between two updates the exact packet says it, and where an update falls in a
+        flight goes by how many loops the server has had since it was shown."""
+        return " ".join(f"{(math.floor(v * 256.0 / 360.0) & 255) * 360 / 256:g}" for v in (yaw, pitch))
+
     def near(x: float, z: float) -> bool:
         return abs(x - hx) <= 48 and abs(z - hz) <= 48
 
@@ -1014,7 +1020,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     continue
                 if name == "set_entity_data" and (eid == own or names.get(eid, "").startswith(("player", "item"))):
                     continue        # (who throws: its flags are swing_probe's business)
+                was = (tuple(seen.entities[eid].pos), turned(seen.entities[eid].yaw, seen.entities[eid].pitch)) if eid in seen.entities else None
                 seen.apply(name, mc.Reader(bytes.fromhex(h)))
+                # (...and so is where anything is that hangs in the air: a move that takes it nowhere says nothing.)
+                if eid != own and name.startswith(("move_entity", "entity_position_sync")) and (
+                        tuple(seen.entities[eid].pos), turned(seen.entities[eid].yaw, seen.entities[eid].pitch)) == was:
+                    continue
                 # (Where a pig stands that has not moved is told again every sixty loops, in a game that stands too: in which step
                 # that falls is each server's own.)
                 # (...and so is where a rocket is that hangs there: what it shows is told once, and once more as it is changed.)
@@ -1164,7 +1175,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     continue
                 last.append(("told", f"{names[eid]} health " + ("(drawn)" if drawn else f"{health:g}")))
                 continue
-            where = "" if drawn else f" at {told_at(e.pos)} turned {e.yaw:g} {e.pitch:g} moving {e.velocity!r}"
+            where = "" if drawn else f" at {told_at(e.pos)} turned {turned(e.yaw, e.pitch)} moving {e.velocity!r}"
             if e.power is not None:     # (a fireball's: ClientboundProjectilePowerPacket, bundled with its velocity)
                 where += f" power {e.power!r}"
             # (How wide a cloud is by now goes by when the bottle broke that left it, and that is drawn as its flight is.)
