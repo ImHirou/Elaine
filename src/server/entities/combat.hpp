@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A hit by hand, as arithmetic: what Player.attack, CombatRules and MaceItem compute, kept as
 // vanilla (26.3) writes it - in float where it has float, in its order - and free of the game, so
-// that it can be held to numbers (tests/unit/combat_test.cpp).
+// that it can be held to numbers (tests/unit/combat_test.cpp). And what a difficulty makes of a hit.
 #pragma once
 
 #include <algorithm>
 #include <cmath>
 
 #include "base/types.hpp"
+#include "server/game_mode.hpp"
 
 namespace server::hit {
 
@@ -37,6 +38,19 @@ inline bool charge_short(float required, u32 ticker, i32 tolerance, float delay)
 // blocks its holder fell - four a block for the first three, two a block up to eight, one from there.
 inline double smash_damage(double fall) {
     return fall <= 3.0 ? 4.0 * fall : fall <= 8.0 ? 12.0 + 2.0 * (fall - 3.0) : 22.0 + fall - 8.0;
+}
+
+// Player.hurtServer, of a hit that scales with the difficulty (Game::scales_with_difficulty): "PEACEFUL: damage =
+// 0.0f", "EASY: damage = Math.min(damage / 2.0f + 1.0f, damage)" - one of two or less is what it was -, "HARD:
+// damage = damage * 3.0f / 2.0f"; on normal it is what it is.
+inline float by_difficulty(float damage, Difficulty difficulty) {
+    switch (difficulty) {
+        case Difficulty::kPeaceful: return 0.0f;
+        case Difficulty::kEasy: return std::min(damage / 2.0f + 1.0f, damage);
+        case Difficulty::kNormal: break;
+        case Difficulty::kHard: return damage * 3.0f / 2.0f;
+    }
+    return damage;
 }
 
 // CombatRules.getDamageAfterAbsorb, up to what the weapon's enchantments make of it: the share of

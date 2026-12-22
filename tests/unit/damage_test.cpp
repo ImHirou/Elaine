@@ -129,3 +129,16 @@ TEST(Damage, TheTablesAreTheJars) {
     EXPECT_EQ(dmg::kEntity[et::kBat].volume, 0.1f);
     EXPECT_EQ(dmg::kEntity[et::kItem].hurt, 0) << "what does not live has no row";
 }
+
+// DamageType.scaling of every type (Game::scales_with_difficulty asks it): four scale whoever is behind them, all the
+// others where what lives and is no player is - and none of the jar's is "never".
+TEST(Damage, WhichKindsScaleWithTheDifficulty) {
+    u32 always = 0;
+    for (const dmg::Type& type : dmg::kTypes) {
+        const bool blast = type.name == "minecraft:explosion" || type.name == "minecraft:player_explosion" ||
+                           type.name == "minecraft:bad_respawn_point" || type.name == "minecraft:sonic_boom";
+        EXPECT_EQ(type.scaling, blast ? dmg::kScalingAlways : dmg::kScalingWhenCausedByLivingNonPlayer) << type.name;
+        always += blast;
+    }
+    EXPECT_EQ(always, 4u);
+}

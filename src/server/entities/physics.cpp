@@ -182,7 +182,14 @@ void Game::tick_entities() {
         const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
         const u8 kind = movers_[slot].kind;
         if (UNLIKELY(!chunk || !chunk->ticking)) {
-            if (kind == gp::kMoverItem) freeze_item(slot);
+            // ...and what is passed by is no older for it: Entity.tickCount goes up in commonTick, behind that question
+            // (ServerLevel.tickNonPassenger), and what counts by it waits - the seed a sniffer digs for, a bow that is
+            // drawn, an effect that lasts for ever. (What rests without a mind has gone by above, wherever it is: while
+            // it rests nothing counts by its age.)
+            if (kind == gp::kMoverItem)
+                freeze_item(slot);
+            else
+                ++movers_[slot].born;
             // Thrown past everything that is loaded: the chunk it is over is brought in, so that
             // there is a chunk to keep it - an entity is saved with the chunk it stands in.
             if (UNLIKELY(!chunk)) world_.request(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
@@ -368,8 +375,11 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (UNLIKELY(mvp->own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot));
     const entity::Cold* const cold = ents_.cold(row);
     const bool picks = UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kPickUpLoot);  // Mob.canPickUpLoot
-    // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions: a small sniffer).
-    const bool small = UNLIKELY(cold != nullptr) && has_own_size(row, *cold);
+    // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions) - and a sniffer and a goat that of
+    // what they do: its thought may have the one lie down to dig, or get up, the other begin a long jump or end one, and the
+    // rest of this tick is that body's (Entity.refreshDimensions), below.
+    const bool resizes = UNLIKELY(ents_.type[row] == entity_type::kSniffer || ents_.type[row] == entity_type::kGoat);
+    const bool small = resizes || (UNLIKELY(cold != nullptr) && has_own_size(row, *cold));
     if (UNLIKELY(small)) {
         if (!mvp->own_physics) own = phys::living_kind(ents_.type[row]);
         const PoseSize size = size_of_ageable(row);
@@ -426,7 +436,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     phys::Fate fate;
     if (mind) {
         // What its class does before anything else of its tick (Creeper.tick: the fuse) - it may be gone of it.
-        if (!thought && UNLIKELY(mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes & mobs::kClassMonster)) {
+        if (!thought &&
+            UNLIKELY(mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes & (mobs::kClassMonster | mobs::kClassSniffer))) {
             if (!mob_before(slot, row, *mind)) return;
             mvp = &movers_[slot];
         }
@@ -449,6 +460,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                     m.pos[0] = before[0] = ents_.x[row], m.pos[1] = before[1] = ents_.y[row];
                     m.pos[2] = before[2] = ents_.z[row];
                 }
+                if (resizes) {
+                    const PoseSize size = size_of(row);
+                    own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
+                }
                 store_self(row, t.self);
                 wants = std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
                 yaw = t.self.yaw;
@@ -460,7 +475,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             } else {
                 phys::living_move(w, kind, m, mvp->body, mind->steer, yaw);
                 wants |= mind->steer.moves() || mind->steer.jumping || mind->steer.no_jump_delay != 0 ||
-                         mind->move_op != ai::kMoveWait;
+                         !ai::move_control_idle(*mind, mobs::kMobs[mobs::kMobOf[mind->type]].smooth);
             }
         }
     } else if (put) {

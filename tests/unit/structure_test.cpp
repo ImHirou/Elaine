@@ -609,13 +609,49 @@ void expect_entities(In& in, const world::GenChunk& c, const std::string& where,
     }
 }
 
+// The same bytes of a script, passed over: what expect_chunk (golden_chunk.hpp) and expect_entities read of a chunk...
+void skip_chunk(In& in, u32& entities_seen) {
+    in.p += 8 + 8 + (4 + 8) + 3 * 4 + 8;  // blocks, heightmaps, marks, the counts of ticks and block entities, their tags
+    const u32 entities = in.num<u32>();
+    for (u32 e = 0; e < entities; ++e) {
+        in.str();
+        in.p += 3 * sizeof(double) + 2 * sizeof(float);
+    }
+    entities_seen += entities;
+}
+// ...what is read of a site...
+void skip_site(In& in, u32& entities_seen) {
+    in.num<i64>();
+    in.str();
+    in.p += (2 + 4) * sizeof(i32);
+    const u32 starts = in.num<u32>();
+    for (u32 i = 0; i < starts; ++i) {
+        in.p += 3 * sizeof(i32);
+        in.str();
+    }
+    in.p += 4 * sizeof(i64);
+    for (u32 i = 0; i < 16; ++i) skip_chunk(in, entities_seen);
+}
+// ...and of a wide one.
+void skip_wide(In& in, u32& entities_seen) {
+    in.num<i64>();
+    in.str();
+    in.p += 2 * sizeof(i32);
+    const i32 side = 4 * in.num<i32>();
+    const u32 decorated = in.num<u32>();
+    in.p += decorated * (2 * sizeof(i32) + sizeof(i64));
+    for (i32 i = 0; i < side * side; ++i) skip_chunk(in, entities_seen);
+}
+
 // The structures that are ported, each where it starts (WorldgenStructures.sites): in a world
 // that has those structures and no other, what starts in the squares around a site is what
 // vanilla starts there, piece for piece as the tag a chunk saves; and the area of 4 x 4 chunks
 // about the start, its inner four decorated - structures, then features, step by step - is
 // vanilla's: blocks, heightmaps, marks, ticks, block entities with their tags, the entities with
 // their places, and the region's source after each chunk as far on as vanilla's.
-void expect_sites(In& in, u32 preset) {
+// `slice` of `slices`: these sites alone, one in so many, and past the others - all of the overworld's are three minutes
+// of making chunks, and a shard of the tests takes a slice (tools/check.py).
+void expect_sites(In& in, u32 preset, u32 slice = 0, u32 slices = 1) {
     const i32 min_y = settings::kPresets[preset].level_min_y;
     // The dimension's own: the structures of the sets one of whose structures has a biome there.
     u64 of_dimension = 0;
@@ -648,6 +684,13 @@ void expect_sites(In& in, u32 preset) {
     std::unique_ptr<NoiseGenerator> generator;
     u32 starts_seen = 0, entities_seen = 0;
     for (u32 site = 0; site < sites; ++site) {
+        In next = in;
+        u32 theirs = 0;
+        skip_site(next, theirs);
+        if (site % slices != slice) {
+            in = next, entities_seen += theirs;
+            continue;
+        }
         const i64 seed = in.num<i64>();
         const std::string name = in.str();
         const i32 cx = in.num<i32>(), cz = in.num<i32>(), x0 = cx - 1, z0 = cz - 1;
@@ -752,6 +795,7 @@ void expect_sites(In& in, u32 preset) {
             expect_chunk(in, c, where, min_y);
             expect_entities(in, c, where, entities_seen);
         }
+        ASSERT_EQ(in.p, next.p) << where << ": what was read of it is not what is passed over of one";
     }
 
     // The structures that reach further than a site's four chunks, once more and wide
@@ -760,6 +804,13 @@ void expect_sites(In& in, u32 preset) {
     // pass by pass, area by area - with the region's source after each; then every chunk of the square.
     const u32 wide = in.num<u32>();
     for (u32 site = 0; site < wide; ++site) {
+        In next = in;
+        u32 theirs = 0;
+        skip_wide(next, theirs);
+        if (site % slices != slice) {
+            in = next, entities_seen += theirs;
+            continue;
+        }
         const i64 seed = in.num<i64>();
         const std::string name = in.str();
         const i32 x0 = in.num<i32>(), z0 = in.num<i32>(), n = in.num<i32>(), side = 4 * n;
@@ -821,6 +872,7 @@ void expect_sites(In& in, u32 preset) {
             expect_chunk(in, *c, where, min_y);
             expect_entities(in, *c, where, entities_seen);
         }
+        ASSERT_EQ(in.p, next.p) << where << ": what was read of it is not what is passed over of one";
     }
     EXPECT_EQ(in.p, in.end);
     if (!ported.empty()) {
@@ -831,11 +883,14 @@ void expect_sites(In& in, u32 preset) {
     }
 }
 
-TEST(Structure, PortedStructuresAreVanillas) {
+constexpr u32 kSlices = 8;
+class PortedStructures : public testing::TestWithParam<u32> {};
+TEST_P(PortedStructures, AreVanillas) {
     In in;
     in.p = golden().sites;
-    expect_sites(in, settings::preset::kOverworld);
+    expect_sites(in, settings::preset::kOverworld, GetParam(), kSlices);
 }
+INSTANTIATE_TEST_SUITE_P(Structure, PortedStructures, testing::Range(0u, kSlices));
 
 // The same of another dimension (WorldgenStructures.goldenOf): its name, then its sites.
 void expect_sites_of(std::span<const unsigned char> script, std::string_view name) {

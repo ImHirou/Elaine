@@ -4,8 +4,9 @@
 // BodyRotationControl at the tail of LivingEntity.tick. What they write is the mind's Steer (what
 // phys::living_move reads) and the three angles of Self.
 //
-// A class with a control of its own (a rabbit's, a slime's, a fish's, the swimmers' smooth ones) is not
-// moved by these: gen_mobs.CONTROLS (docs/conventions/mob-ai.md, "Mind and body").
+// A class with a control of its own (a rabbit's, a slime's, a fish's) is not moved by these
+// (docs/conventions/mob-ai.md, "Mind and body"); what swims smoothly - a frog - has SmoothSwimmingMoveControl in
+// MoveControl's place.
 #pragma once
 
 #include "ai/mind.hpp"
@@ -40,10 +41,20 @@ ALWAYS_INLINE void set_speed(Mind& m, float speed) { m.steer.speed = speed, m.st
 // speed times the modifier, and jumps where the way goes up more than a step within reach, or the
 // block it stands in is in the way.
 void move_control(Mind& m, Self& self, const world::Dimension& blocks);
+// SmoothSwimmingMoveControl.tick, of a mob whose class makes one (`how`: gen::mobs::Mob::smooth): it turns by no more
+// than so much a tick, and its head and its body with it; in water it goes the way it is pitched, on land the
+// slower the more it has to turn. With no path it wants nothing at all - and it never forgets where it was last
+// told to go (its operation stays MOVE_TO: a path that is taken behind the navigation's tick goes there for a tick).
+// (What it adds to the velocity of one in water is the caller's: a mind has none.)
+void smooth_swim_control(Mind& m, Self& self, const proto::gen::mobs::SmoothSwim& how);
+// Does its move control leave it be? (Game::tick_living: what wants nothing may come to rest.)
+ALWAYS_INLINE bool move_control_idle(const Mind& m, const proto::gen::mobs::SmoothSwim& how) {
+    return UNLIKELY(how.max_turn_y != 0) ? m.nav.done() : m.move_op == kMoveWait;
+}
 // LookControl.tick: the pitch is nought again; while it looks (two ticks a wish) the head goes to what
 // it looks at, else back to the body, ten degrees a tick; while a path is followed it stays within
-// getMaxHeadYRot of the body.
-void look_control(Mind& m, Self& self);
+// getMaxHeadYRot of the body. `keeps_pitch`: resetXRotOnTick says no (a frog's, while its tongue is out).
+void look_control(Mind& m, Self& self, bool keeps_pitch = false);
 // JumpControl.tick: the wish of this tick is LivingEntity.jumping, and is over.
 ALWAYS_INLINE void jump_control(Mind& m) {
     m.steer.jumping = (m.bits & kJumpWish) != 0;

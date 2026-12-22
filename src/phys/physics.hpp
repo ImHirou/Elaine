@@ -256,6 +256,7 @@ struct Body {
     bool eyes_in_water = false;       // EntityFluidInteraction: its eyes were in water when it last looked
     bool climbs = false;              // Spider.isClimbing: it ran into something as its last tick moved it (the game's to set)
     bool holds_still = false;         // Camel.refuseToMove: it lies, or is on its way down or up (the game's to set)
+    bool discard_friction = false;    // LivingEntity.discardFriction: a long jump keeps the speed it has (the game's to set)
     bool in_powder_snow = false;      // Entity.isInPowderSnow, as this tick's blocks left it
     bool was_in_powder_snow = false;  // Entity.wasInPowderSnow: as the tick before left it
     bool leather_boots =
@@ -399,6 +400,9 @@ struct Steer {
     float speed = 0;
     bool jumping = false;
     bool floats = false;  // Mob.jumpInLiquid: "getNavigation().canFloat()" - else a jump in a fluid is 0.3 up, not 0.04
+    // Sniffer.jumpFromGround: one that walks somewhere (its MoveControl's speedModifier is over nought) and hardly moves
+    // is pushed a tenth of a block ahead by its jump.
+    bool pushes_off = false;
     u8 no_jump_delay = 0;
     // getInputVector: an input this short moves nothing ("lengthSqr() < 1.0E-7").
     bool moves() const {

@@ -30,6 +30,7 @@ import struct
 import zipfile
 
 import gen_brains
+import gen_mining
 import gen_physics
 import mcgen
 import pseudo
@@ -68,9 +69,17 @@ PORTED = {
     "net.minecraft.world.entity.ai.control.LookControl": "4d337860f5fe",
     "net.minecraft.world.entity.ai.control.JumpControl": "27fdf17567c8",
     "net.minecraft.world.entity.ai.control.BodyRotationControl": "a25e69c0311e",
+    # ...of what walks and swims, and a frog's classes of it (walk_nodes.cpp, navigation.cpp, control.cpp)
+    "net.minecraft.world.level.pathfinder.AmphibiousNodeEvaluator": "c62b58f5f10a",
+    "net.minecraft.world.entity.ai.navigation.AmphibiousPathNavigation": "adfbfe308338",
+    "net.minecraft.world.entity.ai.control.SmoothSwimmingMoveControl": "bfaee3ed986c",
+    "net.minecraft.world.entity.animal.frog.Frog$FrogNodeEvaluator": "a622744a80ce",
+    "net.minecraft.world.entity.animal.frog.Frog$FrogPathNavigation": "9f0343768508",
+    "net.minecraft.world.entity.animal.frog.Frog$FrogLookControl": "fbf45ff0d5b8",
 }
-# What MoveControl.tick and PathNavigation.trimPath ask of the block a mob stands in or a node lies in: a bit a tag.
-WALK_TAGS = ("doors", "fences", "cauldrons")
+# What MoveControl.tick and PathNavigation.trimPath ask of the block a mob stands in or a node lies in: a bit a tag -
+# and Frog.FrogNodeEvaluator.getPathType of the block below a cell.
+WALK_TAGS = ("doors", "fences", "cauldrons", "frog_prefer_jump_to")
 
 # Mob.setPathfindingMalus as a class's constructor calls it: what a path type costs every mob of that class,
 # where that is not PathType's own. The class nearest the entity's own counts (a constructor runs after its
@@ -107,7 +116,9 @@ MALUS = {
 # ...and who calls it anywhere else: a malus that changes while a mob lives is its port's to make, with the
 # mob (or the goal) - until then the type's row is what its constructors set. {class: the methods}.
 MALUS_ELSEWHERE = {
-    "Sniffer": {"onPathfindingStart", "onPathfindingDone"},      # water costs it nothing for the length of a search
+    # water costs it nothing for the length of a search, where it is in it or burns (ported: Game::self_of gives
+    # the search a row of its own, ai::Self::search_malus - the type's row stays what its constructor sets)
+    "Sniffer": {"onPathfindingStart", "onPathfindingDone"},
     "Creaking": {"setTransient"},                                # one a heart made walks through what hurts
     "FollowMobGoal": {"start", "stop"},                          # water is free while it follows, and its own again
     "FollowOwnerGoal": {"start", "stop"},
@@ -347,7 +358,8 @@ PORTED_MIND = {
 #                 "hoglin" (crimson nylium below, and less than nothing near what repels it: Goals::walk_value)
 #     volume      getSoundVolume
 #     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes
-#     baby        its BABY_DIMENSIONS: (width, height, eye height)
+#     baby        its BABY_DIMENSIONS: (width, height, eye height), ("scale", its type's times that, eye height) - or
+#                 ("half",) of a class that has none: LivingEntity.getAgeScale, half of all three
 #     sitting     its *_SITTING_DIMENSIONS, where a class has any (a camel): as they read - its own code has the numbers
 #     variants    the registry its model's variant is of (DATA_VARIANT_ID), drawn where it spawns by the biome
 #     fall        getMaxFallDistance, where a class has its own: "creeper" (all its health but one point)
@@ -496,7 +508,7 @@ PORTED_MOBS = {
             "onSyncedDataUpdated": "left out: riding", "defineSynchedData": "ported",
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "getAmbientSound": "engine", "getHurtSound": "engine", "getDeathSound": "engine",
-            "playEatingSound": "ported", "playStepSound": "left out: footsteps",
+            "playEatingSound": "ported", "playStepSound": "engine",
             "mobInteract": "left out: a hand that puts a saddle on it, and riding (what is fed to it is Animal's, and is there)", "canUseSlot": "ported",
             "canDispenserEquipIntoSlot": "ported", "getEquipSound": "ported",
             "thunderHit": "left out: lightning", "tickRidden": "left out: riding", "getRiddenInput": "left out: riding",
@@ -896,7 +908,7 @@ PORTED_MOBS = {
         + SKELETON_GOALS,
         "declares": {
             "registerGoals": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "getStepSound": "left out: footsteps", "getPreferredWeaponType": "ported", "canHoldItem": "ported",
+            "getStepSound": "engine", "getPreferredWeaponType": "ported", "canHoldItem": "ported",
             "populateDefaultEquipmentSlots": "ported", "populateDefaultEquipmentEnchantments": "ported",
             "finalizeSpawn": "ported", "doHurtTarget": "ported", "getArrow": "ported", "canBeAffected": "engine",
         },
@@ -1189,7 +1201,7 @@ PORTED_MOBS = {
             "getEquipSound": HORSES,
             # (hurtServer: "if (wasHurt && random.nextInt(3) == 0) standIfPossible()" - a draw, and what rears.)
             "hurtServer": HORSES, "canPerformRearing": HORSES, "getEatingSound": HORSES, "getAngrySound": HORSES,
-            "playStepSound": "left out: footsteps", "isWoodSoundType": "left out: footsteps", "playGallopSound": RIDES,
+            "playStepSound": "engine", "isWoodSoundType": "engine", "playGallopSound": RIDES,
             "createBaseHorseAttributes": "engine", "getMaxSpawnClusterSize": "elsewhere", "getMaxTemper": HORSES,
             "getSoundVolume": "engine", "getAmbientSoundInterval": "engine",
             "openCustomInventoryScreen": "left out: its inventory", "fedFood": "ported", "handleEating": HORSES,
@@ -1234,7 +1246,7 @@ PORTED_MOBS = {
             "getRiddenInput": RIDES, "canJump": RIDES, "onPlayerJump": RIDES, "canSprint": RIDES, "executeRidersJump": RIDES,
             "isDashing": RIDES, "setDashing": RIDES, "handleStartJump": RIDES, "getDashingSound": RIDES,
             "getDashReadySound": RIDES, "handleStopJump": RIDES, "getJumpCooldown": RIDES, "getAmbientSound": "engine",
-            "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "playStepSound": "left out: footsteps",
+            "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "playStepSound": "engine",
             "isFood": "engine", "mobInteract": "ported", "onElasticLeashPull": "left out: leashes",
             "getQuadLeashOffsets": "left out: leashes", "canCamelChangePose": "ported", "handleEating": "ported",
             "canPerformRearing": "ported", "canMate": "ported", "getBreedOffspring": "ported", "getEatingSound": "ported",
@@ -1270,8 +1282,70 @@ PORTED_MOBS = {
             "canBeHunted": "left out: nobody hunts it yet (StartHuntingHoglin is a piglin's, which does not think)",
             "getBreedOffspring": "ported", "canFallInLove": "ported", "getSoundSource": "elsewhere",     # (gen_physics.SOUND_SOURCE)
             "getAmbientSound": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "getSwimSound": "left out: footsteps", "getSwimSplashSound": "elsewhere", "playStepSound": "left out: footsteps",
+            "getSwimSound": "engine", "getSwimSplashSound": "elsewhere", "playStepSound": "engine",
             "getTarget": "ported",
+        },
+    },
+    "Sniffer": {        # server/mobs/mob_sniffer.cpp: a Brain's (gen_brains.BRAINS)
+        "class": ENTITY + "animal.sniffer.Sniffer",
+        "ambient": "entity.sniffer.idle",
+        "ambient_lines": ["if (!Set.of(Sniffer$State.DIGGING, Sniffer$State.SEARCHING).contains(this.getState())) goto L25;",
+                          "goto L28;  // carrying null"],
+        "food": "#sniffer_food", "offspring": "sniffer", "baby": ("half",), "max_head_y": 50,
+        "declares": {
+            "createAttributes": "engine", "defineSynchedData": "ported", "onPathfindingStart": "ported", "onPathfindingDone": "ported",
+            "getBabyStartAge": "ported", "getDefaultDimensions": "ported", "isSearching": "client", "isTempted": "ported",
+            "canSniff": "ported", "canPlayDiggingSound": "client", "getHeadBlock": "ported", "getHeadPosition": "ported",
+            "getState": "ported", "setState": "ported", "onSyncedDataUpdated": "ported", "resetAnimations": "client",
+            "transitionTo": "ported", "onScentingStart": "ported", "onDiggingStart": "ported", "onDiggingComplete": "ported",
+            "calculateDigPosition": "ported", "canDig": "ported", "dropSeed": "ported", "emitDiggingParticles": "client",
+            "storeExploredPosition": "ported", "getExploredPositions": "ported", "jumpFromGround": "ported",
+            "spawnChildFromBreeding": "ported", "die": "ported", "tick": "ported", "mobInteract": "ported", "playEatingSound": "ported",
+            "playSearchingSound": "client", "playStepSound": "engine", "getAmbientSound": "ported",
+            "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getMaxHeadYRot": "engine", "getBreedOffspring": "ported",
+            "canMate": "ported", "isFood": "engine", "makeBrain": "ported", "getBrain": "engine", "customServerAiStep": "ported",
+            "supportQuadLeash": "left out: leashes", "getQuadLeashOffsets": "left out: leashes",
+        },
+    },
+    # server/mobs/mob_goat.cpp: it jumps far, and runs at what stands (GoatAi's activities: gen_brains.BRAINS); a horn
+    # of it breaks off on #snaps_goat_horn. One in fifty screams (`ambient_lines`, and its other sounds).
+    "Goat": {
+        "class": ENTITY + "animal.goat.Goat",
+        "ambient": "entity.goat.ambient",
+        "ambient_lines": ["if (!this.isScreamingGoat()) goto L11;", "return SoundEvents.GOAT_SCREAMING_AMBIENT;"],
+        "food": "#goat_food", "offspring": "goat", "baby": (0.45, 0.65, 0.59375), "max_head_y": 15,
+        "declares": {
+            "createHorn": "ported", "makeBrain": "ported", "createAttributes": "engine", "ageBoundaryReached": "ported",
+            "calculateFallDamage": "ported", "getAmbientSound": "ported", "getHurtSound": "ported", "getDeathSound": "ported",
+            "playStepSound": "engine", "getMilkingSound": "ported", "getBreedOffspring": "ported",
+            "getAgeScale": "client", "getBrain": "engine", "customServerAiStep": "ported", "getMaxHeadYRot": "ported",
+            "setYHeadRot": "ported", "playEatingSound": "ported", "isFood": "engine", "mobInteract": "ported",
+            "finalizeSpawn": "ported", "getDefaultDimensions": "ported", "addAdditionalSaveData": "ported",
+            "readAdditionalSaveData": "ported", "handleEntityEvent": "client", "aiStep": "client", "defineSynchedData": "ported",
+            "hasLeftHorn": "ported", "hasRightHorn": "ported", "dropHorn": "ported", "isScreamingGoat": "ported",
+            "setScreamingGoat": "ported", "getRammingXHeadRot": "client",
+            "checkGoatSpawnRules": "elsewhere",  # (gen_spawning.RULES)
+        },
+    },
+    # server/mobs/mob_frog.cpp: an animal that is never young - what two of them have is frogspawn, which one of them lays
+    # where land meets water -, that swims and walks along one path, catches a small slime with its tongue, and leaps.
+    "Frog": {
+        "class": ENTITY + "animal.frog.Frog",
+        "ambient": "entity.frog.ambient", "food": "#frog_food", "offspring": "frog", "variants": "frog_variant",
+        "max_head_y": 5, "head_rot_speed": 35, "nav": "frog", "smooth_swim": (85, 10, 0.02, 0.1, True),
+        "declares": {
+            "makeBrain": "ported", "getBrain": "engine", "defineSynchedData": "ported", "eraseTongueTarget": "ported",
+            "getTongueTarget": "ported", "setTongueTarget": "ported", "getHeadRotSpeed": "engine", "getMaxHeadYRot": "engine",
+            "getVariant": "ported", "setVariant": "ported", "get": TO_STACK, "applyImplicitComponents": "ported",
+            "applyImplicitComponent": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            # (tick, onSyncedDataUpdated, updateWalkAnimation: what its client shows of its pose and its steps)
+            "customServerAiStep": "ported", "tick": "client", "onSyncedDataUpdated": "client", "updateWalkAnimation": "client",
+            "playEatingSound": "ported", "getBreedOffspring": "ported", "canBeABaby": "ported", "spawnChildFromBreeding": "ported",
+            "finalizeSpawn": "ported", "createAttributes": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere",
+            "getDeathSound": "elsewhere", "playStepSound": "engine",
+            "isPushedByFluid": "elsewhere", "travelInWater": "elsewhere",    # (gen_physics: Kind::pushed_by_fluid, water_travel)
+            "calculateFallDamage": "ported", "canEat": "ported", "createNavigation": "ported", "getTarget": "ported",
+            "isFood": "engine", "checkFrogSpawnRules": "elsewhere",
         },
     },
 }
@@ -1281,10 +1355,14 @@ ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
 MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 1.0, "ambient": None,
                 "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10, "sounds": None, "sound_variants": False, "food": None,
                 "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground", "bow": None, "arrow": None,
-                "water_sensitive": False}
+                "water_sensitive": False,
+                # SmoothSwimmingMoveControl(mob, maxTurnX, maxTurnY, inWaterSpeedModifier, outsideWaterSpeedModifier,
+                # applyGravity), of a class that makes one; None: MoveControl.
+                "smooth_swim": None}
 WALK_VALUES = ["none", "animal", "mooshroom", "monster", "silverfish", "hoglin"]
 FALLS = ["mob", "creeper"]
-NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation"}
+NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation",
+               "amphibious": "AmphibiousPathNavigation", "frog": "Frog$FrogPathNavigation"}
 # What a goal asks of whom it looks at, where its class was made with a selector: a word of the port for the
 # field or the lambda that is entered beside it.
 SELECTORS = {"Turtle.BABY_ON_LAND_SELECTOR": "kSelectBabyOnLand", "not scared": "kSelectNotScared",
@@ -1294,6 +1372,8 @@ SELECTORS = {"Turtle.BABY_ON_LAND_SELECTOR": "kSelectBabyOnLand", "not scared": 
 # of its variants: one of priority 1 a biome tag, the temperate one of priority 0 with no condition).
 SOUND_KEYS = ("ambient_sound", "hurt_sound", "death_sound", "step_sound", "eat_sound")
 VARIANT_BIOMES = {"warm": "#minecraft:spawns_warm_variant_farm_animals", "cold": "#minecraft:spawns_cold_variant_farm_animals"}
+# ...and a frog its own: other biomes.
+FROG_BIOMES = {"warm": "#minecraft:spawns_warm_variant_frogs", "cold": "#minecraft:spawns_cold_variant_frogs"}
 
 
 def _digest(version: str, cls: str) -> str:
@@ -1403,6 +1483,10 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         _, scale, eye = entry["baby"]
         if not m or not re.fullmatch(rf"EntityTypes\.\w+\.getDimensions\(\)\.scale\({scale!r}f\)\.withEyeHeight\({eye!r}f\)", m.group(1)):
             die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
+    elif "baby" in entry and entry["baby"][0] == "half":
+        # (No size of its own for its young: LivingEntity.getDimensions scales the pose's by getAgeScale - "isBaby() ? 0.5f : 1".)
+        if m or "getAgeScale" in methods:
+            die(f"{where}.baby: {entry['class']} has BABY_DIMENSIONS or a getAgeScale of its own")
     elif "baby" in entry:
         w, h, eye = entry["baby"]
         if not m or not m.group(1).startswith(f"EntityDimensions.scalable({w!r}f, {h!r}f).withEyeHeight({eye!r}f)"):
@@ -1414,6 +1498,10 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
             "max_head_y" in entry and methods["getMaxHeadYRot"] != ["if (!this.isScared()) goto L9;", "return 0;"]
             and methods["getMaxHeadYRot"] != [f"return {entry['max_head_y']};"]):
         die(f"{where}.max_head_y: {entry['class']}.getMaxHeadYRot reads {methods.get('getMaxHeadYRot')}")
+    says("head_rot_speed", "getHeadRotSpeed", f"return {entry.get('head_rot_speed')};")
+    # AgeableMob.canBeABaby, where a class of it says no: whatever its age is, it is never a young one (Game::can_be_baby).
+    if "canBeABaby" in methods and die_at != "AgeableMob" and first("canBeABaby") != "return 0;":
+        die(f"{where}: {entry['class']}.canBeABaby reads {methods['canBeABaby']}")
     if ("fall" in entry) != ("getMaxFallDistance" in methods):
         die(f"{where}: `fall` and {entry['class']}.getMaxFallDistance - one is there without the other")
     # isSensitiveToWater: "return 1" - water and rain hurt it (the tail of LivingEntity.aiStep: Game::mob_after).
@@ -1432,6 +1520,14 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     nav = NAVIGATIONS.get(entry.get("nav", ""))
     if ("nav" in entry) != ("createNavigation" in methods) or (nav and first("createNavigation") != f"return new {nav}(this, level);"):
         die(f"{where}.nav: {entry['class']}.createNavigation reads {first('createNavigation')!r}")
+    # The control its constructor makes in the place of Mob's.
+    smooth = re.search(r"^    this\.moveControl = new SmoothSwimmingMoveControl\((.*)\);$", text, re.M)
+    said = None
+    if "smooth_swim" in entry:
+        turn_x, turn_y, wet, dry, gravity = entry["smooth_swim"]
+        said = f"this, {turn_x}, {turn_y}, {wet!r}f, {dry!r}f, {int(gravity)}"
+    if (smooth.group(1) if smooth else None) != said:
+        die(f"{where}.smooth_swim: {entry['class']} makes a SmoothSwimmingMoveControl({smooth.group(1) if smooth else None})")
     if "variants" in entry and "DATA_VARIANT_ID" not in text:
         die(f"{where}.variants: {entry['class']} has no DATA_VARIANT_ID")
     shots = (first("getHardAttackInterval"), first("getAttackInterval"))
@@ -1597,29 +1693,31 @@ def _sound_sets(data, registry: str, sound_ids: dict) -> tuple[list[tuple], int,
     return rows, names.index("minecraft:classic"), bool(young)
 
 
-def _climates(data, biome_tags: dict, biome_count: int) -> tuple[list[int], dict[str, int]]:
+def _climates(data, biome_tags: dict, biome_count: int, registries: tuple = ("cow_variant", "pig_variant", "chicken_variant"),
+              by_tag: dict = VARIANT_BIOMES) -> tuple[list[int], dict[str, int]]:
     """Which of a farm animal's variants a biome gives it - 0 temperate, 1 warm, 2 cold - and the ids of those in
-    the three registries (which must agree: one table serves the cow, the pig and the chicken)."""
+    the three registries (which must agree: one table serves the cow, the pig and the chicken). Of a frog the same,
+    of its own registry and by its own tags."""
     ids = None
-    for registry in ("cow_variant", "pig_variant", "chicken_variant"):
+    for registry in registries:
         names = data.entries(registry)
         for name in names:
             short = name.split(":", 1)[1]
             v = json.loads(data.zip.read(f"data/minecraft/{registry}/{short}.json"))
             want = [{"priority": 0}] if short == "temperate" else \
-                [{"condition": {"type": "minecraft:biome", "biomes": VARIANT_BIOMES.get(short)}, "priority": 1}]
+                [{"condition": {"type": "minecraft:biome", "biomes": by_tag.get(short)}, "priority": 1}]
             if v.get("spawn_conditions") != want:
                 die(f"{registry}/{short}: spawns where {v.get('spawn_conditions')} - VariantUtils.selectVariantToSpawn "
                     "is ported for a temperate variant anywhere and a warm and a cold one by a biome tag (gen_mobs._climates)")
         here = {short: names.index("minecraft:" + short) for short in ("temperate", "warm", "cold")}
         if len(names) != 3 or (ids is not None and here != ids):
-            die(f"{registry}: its variants are not the three, in the order, of the other farm animals' ({names})")
+            die(f"{registry}: its variants are not the three - of a farm animal, in the order of the others' ({names})")
         ids = here
     climate = [0] * biome_count
-    for which, (short, tag) in enumerate(VARIANT_BIOMES.items(), start=1):
+    for which, (short, tag) in enumerate(by_tag.items(), start=1):
         for biome in biome_tags[tag[1:]]:
             if climate[biome]:
-                die(f"a biome is in both {list(VARIANT_BIOMES.values())}: which variant spawns there is a draw nobody ported")
+                die(f"a biome is in both {list(by_tag.values())}: which variant spawns there is a draw nobody ported")
             climate[biome] = which
     return climate, ids
 
@@ -1788,8 +1886,9 @@ inline constexpr unsigned char kFloor[] = {
 """)
     o.append(f"inline constexpr double kFloorTops[{len(tops)}] = {{" + ", ".join(repr(t) for t in tops) + "};\n")
     o.append("// ---- kWalk[state]: the tags of its block that following a path asks about (MoveControl.tick: a door or a\n"
-             "// fence is not jumped at; PathNavigation.trimPath: a node in a cauldron is the cell above it).\n"
-             + "".join(f"inline constexpr unsigned char kWalk{tag.capitalize()} = {1 << bit};  // #{tag}\n" for bit, tag in enumerate(WALK_TAGS))
+             "// fence is not jumped at; PathNavigation.trimPath: a node in a cauldron is the cell above it;\n"
+             "// Frog.FrogNodeEvaluator: the cell over a lily pad or a big dripleaf is open).\n"
+             + "".join(f"inline constexpr unsigned char kWalk{''.join(p.capitalize() for p in tag.split('_'))} = {1 << bit};  // #{tag}\n" for bit, tag in enumerate(WALK_TAGS))
              + "inline constexpr unsigned char kWalk[] = {\n#embed \"state_walk.bin\"\n};\n")
     o.append("\n}  // namespace proto::gen::path\n\nnamespace proto::gen::mobs {\n\n"
              "// ---- Mob.getPathfindingMalus: what each path type costs an entity type - kMalus[kMalusRow[type]] - as the\n"
@@ -1820,6 +1919,13 @@ inline constexpr unsigned char kFloor[] = {
         die("DyeColor is not sixteen colours by id: a sheep keeps its wool's in four bits")
     biome_names = data.entries("worldgen/biome")
     climate, climate_ids = _climates(data, biome_tags, len(biome_names))
+    frog_climate, frog_ids = _climates(data, biome_tags, len(biome_names), ("frog_variant",), FROG_BIOMES)
+    frog_of = [frog_ids[("temperate", "warm", "cold")[c]] for c in frog_climate]
+    # Where TryFindLandNearLiquid is given FluidTags.FROG_TRIES_TO_FIND_LAND_NEAR - of the fluids water, and not
+    # flowing water - the port asks for a source.
+    if fluid_tags.get("minecraft:frog_tries_to_find_land_near") != [static_regs["minecraft:fluid"]["entries"]["minecraft:water"]["protocol_id"]]:
+        die("the fluid tag #frog_tries_to_find_land_near is not minecraft:water alone: server/mobs/behaviors_water.cpp asks "
+            "world::holds_water_source for it")
     dye_mix = _dye_mix(data, colors)
     if "minecraft:edible_for_sheep" not in block_tags:
         die("the block tag #edible_for_sheep is gone: EatBlockGoal asked it - read it again")
@@ -1828,6 +1934,15 @@ inline constexpr unsigned char kFloor[] = {
     no_teleport = sorted(block_tags["minecraft:enderman_does_not_teleport_to"])
     shulker_no_teleport = sorted(block_tags["minecraft:shulker_does_not_teleport_to"])
     repellents = sorted(block_tags.get("minecraft:hoglin_repellents") or die("the block tag #hoglin_repellents is gone (HoglinSpecificSensor)"))
+    diggable = sorted(block_tags.get("minecraft:sniffer_diggable_block") or die("the block tag #sniffer_diggable_block is gone"))
+    snaps_horn = sorted(block_tags.get("minecraft:snaps_goat_horn")
+                        or die("the block tag #snaps_goat_horn is gone: RamTarget.hasRammedHornBreakingBlock asked it"))
+    # Goat.createHorn draws one of a tag's instruments (Registry.getRandomElementOf): their order is the tag's.
+    instruments = {name: i for i, name in enumerate(data.entries("instrument"))}
+    horns = [gen_mining.flatten_ordered(data.tags("instrument"), instruments, f"#minecraft:{tag}", "gen_mobs, Goat.createHorn")
+             for tag in ("regular_goat_horns", "screaming_goat_horns")]
+    if not all(horns):
+        die("a tag of goat horns is empty: Goat.createHorn makes a horn of no instrument then - mob_goat.cpp draws of one that is not")
     disguise = sorted(item_tags.get("minecraft:gaze_disguise_equipment") or die("the item tag #gaze_disguise_equipment is gone"))
     unlockable = data.tags("entity_type").get("minecraft:cannot_be_age_locked")
     if not unlockable or any(not isinstance(v, str) or v.startswith("#") or v.split(":", 1)[1] not in entity_ids for v in unlockable):
@@ -1922,6 +2037,10 @@ inline constexpr unsigned char kFloor[] = {
         if not item_tags.get("minecraft:" + tag):
             die(f"the item tag #{tag} is gone: a skeleton asked it of what it picks up - read AbstractSkeleton and WitherSkeleton again")
         picks[tag] = ", ".join(str(i) for i in sorted(item_tags["minecraft:" + tag]))
+
+    # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one,
+    # which is what every slime and magma cube here is: its `Size` is not kept (Game::frog_eats).
+    frog_eats = sorted(entity_ids[name] for name in tagged_types("frog_food", "a frog"))
 
     burns = data.tags("entity_type").get("minecraft:burn_in_daylight")
     if not burns or any(not isinstance(v, str) or v.startswith("#") for v in burns):
@@ -2142,18 +2261,22 @@ inline constexpr unsigned char kFloor[] = {
         food = item_list(facts["food"], t["name"]) if facts["food"] and facts["food"] != "nothing" else (0, 0)
         if facts["offspring"] and facts["offspring"] not in entity_ids:
             die(f"{t['name']}: its offspring, {facts['offspring']}, is no entity type")
-        if ("Animal" in own) != bool(facts["food"] and facts["offspring"] and facts["baby"]):
+        # (A class whose canBeABaby says no has no BABY_DIMENSIONS: a frog.)
+        never_young = any("canBeABaby" in PORTED_MOBS[c]["declares"] for c in own if c != "AgeableMob")
+        if ("Animal" in own) != bool(facts["food"] and facts["offspring"] and (facts["baby"] or never_young)):
             die(f"{t['name']}: an Animal has a food, an offspring and BABY_DIMENSIONS - and nothing else has them")
         baby = facts["baby"] or (0.0, 0.0, 0.0)
+        f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]     # noqa: E731
         if baby[0] == "scale":      # EntityDimensions.scale: the type's width and height times it, as floats
-            f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]     # noqa: E731
             baby = (f32(f32(t["width"]) * f32(baby[1])), f32(f32(t["height"]) * f32(baby[1])), baby[2])
+        elif baby[0] == "half":     # LivingEntity.getAgeScale: a half of all three
+            baby = tuple(f32(f32(t[key]) * 0.5) for key in ("width", "height", "eye_height"))
         # Its brain: the nearest class of its chain that makes one (makeBrain).
         brain = next((brain_of[c] for c in own if c in brain_of), None)
         if (brain is None) != (not any("makeBrain" in PORTED_MOBS[c]["declares"] for c in own)):
             die(f"{t['name']}: a class of its chain declares makeBrain, and gen_brains.BRAINS has no brain for it")
         variants = {None: "kVariantsNone", "cow_variant": "kVariantsCow", "pig_variant": "kVariantsPig",
-                    "chicken_variant": "kVariantsChicken"}[facts["variants"]]
+                    "chicken_variant": "kVariantsChicken", "frog_variant": "kVariantsFrog"}[facts["variants"]]
         bow = facts["bow"] or (0, 0)
         arrow_effect, arrow_ticks, arrow_fire = "kNoArrowEffect", 0, 0.0
         if facts["arrow"] and facts["arrow"][0] == "fire":
@@ -2162,6 +2285,7 @@ inline constexpr unsigned char kFloor[] = {
             effect_ids = static_regs["minecraft:mob_effect"]["entries"]
             arrow_effect = effect_ids["minecraft:" + facts["arrow"][0]]["protocol_id"]
             arrow_ticks = facts["arrow"][1]
+        turns = facts["smooth_swim"] or (0, 0, 0.0, 0.0, False)
         mob_of[entity_ids[short]] = len(mobs_out)
         thinking.append(short + (" (in part)" if in_part else ""))
         mobs_out.append(
@@ -2177,7 +2301,8 @@ inline constexpr unsigned char kFloor[] = {
             f"{entity_ids[facts['offspring']] if facts['offspring'] else 'kNoOffspring'}, "
             f"{{{', '.join(cfloat32(v) for v in baby)}}}, {sounds}, {sound_count}, {sound_default}, "
             f"{'true' if young_sounds else 'false'}, {variants}, {bow[0]}, {bow[1]}, {arrow_effect}, {arrow_ticks}, "
-            f"{cfloat32(arrow_fire)}, {'kNoBrain' if brain is None else brain}}},  // {short}\n")
+            f"{cfloat32(arrow_fire)}, {'kNoBrain' if brain is None else brain}, "
+            f"{{{turns[0]}, {turns[1]}, {'true' if turns[4] else 'false'}, {cfloat32(turns[2])}, {cfloat32(turns[3])}}}}},  // {short}\n")
     o.append("""
 // ---- a kind of goal: a class of net.minecraft.world.entity.ai.goal (server/mobs/goals_*.cpp has its functions).
 """ + "".join(f"inline constexpr unsigned char kGoal{goal_id(name)} = {i};" + (f"  // (a row that never runs: {GOALS[name]['left_out']})" if "left_out" in GOALS[name] else "") + "\n"
@@ -2228,6 +2353,8 @@ inline constexpr GoalRow kRows[] = {
 // ---- a mob type that thinks: its rows, and what the engine asks of its classes.
 inline constexpr unsigned char kNavGround = 0;       // GroundPathNavigation
 inline constexpr unsigned char kNavWallClimber = 1;  // WallClimberNavigation: a spider's
+inline constexpr unsigned char kNavAmphibious = 2;   // AmphibiousPathNavigation: it walks and swims
+inline constexpr unsigned char kNavFrog = 3;         // ...Frog.FrogPathNavigation, with Frog.FrogNodeEvaluator
 """ + "".join(f"inline constexpr unsigned char kFall{name.capitalize()} = {i};\n" for i, name in enumerate(FALLS)) + """inline constexpr unsigned short kNoSound = 0xFFFF;
 """ + "".join(f"inline constexpr unsigned char kWalkValue{name.capitalize()} = {i};\n" for i, name in enumerate(WALK_VALUES)) + """
 // The mob classes that are ported (gen_mobs.PORTED_MOBS), a bit each in the order they are entered (a new one takes
@@ -2253,6 +2380,14 @@ inline constexpr unsigned short kEndermanDoesNotTeleportTo[] = {""" + ", ".join(
 inline constexpr unsigned short kShulkerDoesNotTeleportTo[] = {""" + ", ".join(str(b) for b in shulker_no_teleport) + """};
 // BlockTags.HOGLIN_REPELLENTS: what a hoglin keeps away from, and is passive for (HoglinSpecificSensor).
 inline constexpr unsigned short kHoglinRepellents[] = {""" + ", ".join(str(b) for b in repellents) + """};
+// BlockTags.SNIFFER_DIGGABLE_BLOCK: what a sniffer digs in (Sniffer.canDig) - by block id, sorted.
+inline constexpr unsigned short kSnifferDiggable[] = {""" + ", ".join(str(b) for b in diggable) + """};
+// BlockTags.SNAPS_GOAT_HORN: the blocks a goat that runs into one breaks a horn off on (RamTarget.hasRammedHornBreakingBlock),
+// and InstrumentTags.REGULAR_GOAT_HORNS, SCREAMING_GOAT_HORNS: what the horn is an instrument of (Goat.createHorn), by
+// minecraft:instrument's id, in the tag's order - it is drawn from.
+inline constexpr unsigned short kSnapsGoatHorn[] = {""" + ", ".join(str(b) for b in snaps_horn) + """};
+inline constexpr unsigned char kRegularGoatHorns[] = {""" + ", ".join(str(i) for i in horns[0]) + """};
+inline constexpr unsigned char kScreamingGoatHorns[] = {""" + ", ".join(str(i) for i in horns[1]) + """};
 // ItemTags.GAZE_DISGUISE_EQUIPMENT: on a player's head, an enderman is not stared at (LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM).
 inline constexpr unsigned short kGazeDisguise[] = {""" + ", ".join(str(i) for i in disguise) + """};
 // ItemTags.CREEPER_IGNITERS: what a hand lights a creeper with (Creeper.mobInteract).
@@ -2293,10 +2428,16 @@ inline constexpr unsigned short kCannotBeAgeLocked[] = {""" + ", ".join(str(t) f
 // warm one, under the same ids - what a biome gives an animal that spawns in it is kClimate, by worldgen/biome's id
 // (VariantUtils.selectVariantToSpawn over their spawn_conditions; SheepColorSpawnRules asks the same two tags).
 inline constexpr unsigned char kVariantsNone = 0, kVariantsCow = 1, kVariantsPig = 2, kVariantsChicken = 3;
+inline constexpr unsigned char kVariantsFrog = 4;  // (a registry of the same three; by its own tags: kFrogVariantOf)
 inline constexpr unsigned char kTemperate = 0, kWarm = 1, kCold = 2;
 inline constexpr unsigned char kVariantOf[3] = {""" + ", ".join(str(climate_ids[k]) for k in ("temperate", "warm", "cold")) + """};  // by climate
 inline constexpr unsigned char kClimate[""" + str(len(climate)) + """] = {
 """ + "".join("    " + ", ".join(str(c) for c in climate[i:i + 32]) + ",\n" for i in range(0, len(climate), 32)) + """};
+// The variant a frog that spawns in a biome is of - an id of minecraft:frog_variant, by worldgen/biome's.
+inline constexpr unsigned char kFrogVariantOf[""" + str(len(frog_of)) + """] = {
+""" + "".join("    " + ", ".join(str(c) for c in frog_of[i:i + 32]) + ",\n" for i in range(0, len(frog_of), 32)) + """};
+// EntityTypeTags.FROG_FOOD: whom a frog catches with its tongue (Frog.canEat), by entity type id, sorted.
+inline constexpr unsigned short kFrogEats[] = {""" + ", ".join(str(t) for t in frog_eats) + """};
 // DyeColor.getMixedColor, of what the recipes say: the colour two dyes make in a crafting grid, by the two
 // colours' ids; kNoMix where no recipe takes the two (then it is one of them, by a draw).
 inline constexpr unsigned char kNoMix = 0xFF;
@@ -2304,6 +2445,15 @@ inline constexpr unsigned char kDyeMix[16][16] = {
 """ + "".join("    {" + ", ".join("kNoMix" if c < 0 else str(c) for c in row) + "},\n" for row in dye_mix) + """};
 
 """ + brain_text + """
+// SmoothSwimmingMoveControl, as a class makes it: how far it turns a tick (up and down; about), what of its speed it
+// has in water and out of it, and whether it is lifted in water (applyGravity: 0.005 a tick - gen::physics has the
+// number, kEntity[type].control_in_water). max_turn_y 0: its mob has a MoveControl like any other.
+struct SmoothSwim {
+    unsigned char max_turn_x, max_turn_y;
+    bool gravity;
+    float in_water, outside_water;
+};
+
 struct Mob {
     unsigned short goals, targets;           // the first row of the goal selector, and of the target selector
     unsigned char goal_count, target_count;
@@ -2340,6 +2490,7 @@ struct Mob {
     unsigned short arrow_ticks;
     float arrow_fire;
     unsigned char brain;                     // kBrains[brain]: the Brain its class makes (makeBrain); kNoBrain
+    SmoothSwim smooth;                       // its MoveControl, of a class that makes a SmoothSwimmingMoveControl
 };
 inline constexpr Mob kMobs[] = {
 """ + "".join(mobs_out) + """};

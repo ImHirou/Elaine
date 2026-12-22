@@ -97,6 +97,7 @@ BOGGED_DATA = _constants("entities.hpp", "bogged")        # ...of a bogged: BOGG
 ARMADILLO_DATA = _constants("entities.hpp", "armadillo")  # ...of an armadillo: ARMADILLO_DATA["kArmadilloState"] (0 idle, 1 rolling, 2 scared, 3 unrolling)
 ZOGLIN_DATA = _constants("entities.hpp", "zoglin")        # ...of a zoglin: ZOGLIN_DATA["kBaby"]
 HOGLIN_DATA = _constants("entities.hpp", "hoglin")        # ...of a hoglin: HOGLIN_DATA["kImmuneToZombification"]
+SNIFFER_DATA = _constants("entities.hpp", "sniffer")      # ...of a sniffer: SNIFFER_DATA["kState"] (a Sniffer.State's id), ["kDropSeedAtTick"]
 ENDERMAN_DATA = _constants("entities.hpp", "enderman")    # ...of an enderman: the block it carries, whether it is creepy, stared at
 SHULKER_DATA = _constants("entities.hpp", "shulker")      # ...of a shulker: the face it sits on, how far it is open, its colour
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]
@@ -108,10 +109,13 @@ POLAR_BEAR_DATA = _constants("entities.hpp", "polar_bear")   # ...of a polar bea
 IRON_GOLEM_DATA = _constants("entities.hpp", "iron_golem")  # ...of an iron golem: IRON_GOLEM_DATA["kFlags"] (1 built by a player)
 HORSE_DATA = _constants("entities.hpp", "abstract_horse")   # ...of a horse of any kind: HORSE_DATA["kIdFlags"] (2 tame, 8 bred, 16 it grazes)
 CAMEL_DATA = _constants("entities.hpp", "camel")          # ...of a camel: CAMEL_DATA["kLastPoseChangeTick"] (less than nothing: it lies since)
+GOAT_DATA = _constants("entities.hpp", "goat")            # ...of a goat: whether it screams (GOAT_DATA["kIsScreamingGoat"]), which horns it has
+FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
 AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith(("Ambient", "AmbientBaby"))}    # Mob.getAmbientSound, of the mobs that think
+AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
@@ -1570,6 +1574,18 @@ def pack_degrees(angle: float) -> int:
     return b - 256 if b >= 128 else b
 
 
+def direction_from_rotation(pitch: float, yaw: float) -> tuple[float, float, float]:
+    """Vec3.directionFromRotation(xRot, yRot) - Entity.getForward - to the bit: in float arithmetic, off Mth's table of
+    65536 sines ("(float) Math.sin(i / 10430.378350470453)")."""
+    import math
+    f32 = lambda v: struct.unpack(">f", struct.pack(">f", v))[0]  # noqa: E731
+    steps = 10430.378350470453
+    sin = lambda v, on=0.0: f32(math.sin((int(v * steps + on) & 65535) / steps))  # noqa: E731    ((long) cuts, & 65535 wraps)
+    about, up = f32(f32(-f32(yaw) * f32(0.017453292)) - f32(3.1415927)), f32(-f32(pitch) * f32(0.017453292))
+    flat = -sin(up, 16384.0)    # (Mth.cos: the sine a quarter of the table further)
+    return f32(sin(about) * flat), sin(up), f32(sin(about, 16384.0) * flat)
+
+
 def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
     """LpVec3.read"""
     lowest = r.u8()
@@ -1585,7 +1601,7 @@ def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
 
 
 VARIANT_SERIALIZERS = {SERIALIZER[k] for k in ("kCowVariant", "kCowSoundVariant", "kPigVariant", "kPigSoundVariant", "kChickenVariant",
-                                               "kChickenSoundVariant")}
+                                               "kChickenSoundVariant", "kFrogVariant")}
 
 
 def read_entity_data(r: Reader) -> dict[int, tuple]:
@@ -1606,9 +1622,10 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = r.svarint()
         elif ser == SERIALIZER["kLong"]:                # (EntityDataSerializers.LONG: ByteBufCodecs.VAR_LONG)
             value = r.varlong()
-        elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"]):
-            value = r.varint()                          # (an armadillo's state, a Direction: ByteBufCodecs.idMapper)
-        elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant: a registry id (holderRegistry)
+        elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
+                     SERIALIZER["kSnifferState"]):
+            value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
+        elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's: a registry id (holderRegistry)
             value = r.varint()
         elif ser == SERIALIZER["kItemStack"]:
             value = read_item(r)
@@ -1622,6 +1639,9 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = unpack_block_pos(r.u64()) if r.bool() else None
         elif ser == SERIALIZER["kOptionalBlockState"]:  # a block state's id - nought for none (an enderman's block)
             value = r.varint() or None
+        elif ser == SERIALIZER["kOptionalUnsignedInt"]:  # one more than the number - nought for none (whom a frog's tongue is out for)
+            told = r.varint()
+            value = told - 1 if told else None
         elif ser == SERIALIZER["kParticles"]:
             # ParticleTypes.STREAM_CODEC, a list of: the type, then its options - of the types an
             # effect shows, the coloured swirl alone has any (ColorParticleOption: an int, ARGB).

@@ -191,9 +191,7 @@ void Tracker::created_as_it_is(u32 e) {
     Sent& t = sent_[e];
     DCHECK(t.viewers == 0);
     t.bx = s_.x[e], t.by = s_.y[e], t.bz = s_.z[e];
-    t.yaw = pack_degrees(s_.yaw[e]);
-    t.pitch = pack_degrees(s_.pitch[e]);
-    t.head = pack_degrees(s_.head_yaw[e]);
+    created_turned(e);
     created_with_velocity(e);
 }
 
@@ -368,11 +366,14 @@ u32 Tracker::non_default(u32 e) const {
             if (c->bits & (cold::kNoAi | cold::kLeftHanded)) mask |= bit_of(ed::mob::kMobFlags);
             if (c->monster) mask |= monster_data(s_.type[e], c->monster);
             if (UNLIKELY(c->carried != 0)) mask |= bit_of(ed::enderman::kCarryState);
+            if (UNLIKELY(c->tongue_target != 0)) mask |= bit_of(ed::frog::kTongueTarget);
             // AgeableMob.DATA_BABY_ID and AGE_LOCKED, and what a farm animal is one of where that is not what its
             // kind is made as (a variant, a sound variant, a sheep's wool).
             if (entity_type::kInfo[s_.type[e]].ageable) {
                 if (c->age < 0) mask |= bit_of(ed::ageable_mob::kBaby);
                 if (c->bits & cold::kAgeLocked) mask |= bit_of(ed::ageable_mob::kAgeLocked);
+            } else if (UNLIKELY(c->age < 0 && s_.type[e] == entity_type::kFrog)) {
+                mask |= bit_of(ed::ageable_mob::kBaby);
             }
             if (c->variant | c->sound | c->wool) {
                 const Variants v = variants_of(s_.type[e]);
@@ -381,6 +382,15 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->wool && s_.type[e] == entity_type::kSheep) mask |= bit_of(ed::sheep::kWool);
             }
             if (c->state && s_.type[e] == entity_type::kArmadillo) mask |= bit_of(ed::armadillo::kArmadilloState);
+            if (UNLIKELY(s_.type[e] == entity_type::kSniffer)) {
+                if (c->state) mask |= bit_of(ed::sniffer::kState);
+                if (c->drop_seed_at) mask |= bit_of(ed::sniffer::kDropSeedAtTick);
+            }
+            if (UNLIKELY(c->state && s_.type[e] == entity_type::kGoat)) {
+                if (c->state & goat::kScreaming) mask |= bit_of(ed::goat::kIsScreamingGoat);
+                if (c->state & goat::kNoLeftHorn) mask |= bit_of(ed::goat::kHasLeftHorn);
+                if (c->state & goat::kNoRightHorn) mask |= bit_of(ed::goat::kHasRightHorn);
+            }
             if (UNLIKELY(s_.type[e] == entity_type::kShulker)) {
                 if (c->attach) mask |= bit_of(ed::shulker::kAttachFace);
                 if (c->state) mask |= bit_of(ed::shulker::kPeek);
@@ -546,6 +556,10 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 if (mask & bit_of(ed::ageable_mob::kBaby)) p = cb::put_entity_bool(p, ed::ageable_mob::kBaby, c->age < 0);
                 if (mask & bit_of(ed::ageable_mob::kAgeLocked))
                     p = cb::put_entity_bool(p, ed::ageable_mob::kAgeLocked, (c->bits & cold::kAgeLocked) != 0);
+            } else if (UNLIKELY(mask & bit_of(ed::ageable_mob::kBaby)) && s_.type[e] == entity_type::kFrog) {
+                // (A frog is never young - canBeABaby -, but it has the value, which AgeableMob.setAge sets by its age
+                // alone: Game::finalize_animal.)
+                p = cb::put_entity_bool(p, ed::ageable_mob::kBaby, c->age < 0);
             }
             if (const Variants v = variants_of(s_.type[e]); v.data != kNoData) {
                 if (mask & bit_of(v.data))
@@ -571,6 +585,29 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             // A hoglin that is safe from becoming a zoglin: Hoglin.DATA_IMMUNE_TO_ZOMBIFICATION.
             if ((mask & bit_of(ed::hoglin::kImmuneToZombification)) && s_.type[e] == entity_type::kHoglin)
                 p = cb::put_entity_bool(p, ed::hoglin::kImmuneToZombification, (c->monster & cold::kImmuneToZombification) != 0);
+            // A sniffer's state: an id (Sniffer.State.STREAM_CODEC: ByteBufCodecs.idMapper) - and the tick its digging gives
+            // a seed at.
+            if (UNLIKELY(s_.type[e] == entity_type::kSniffer)) {
+                if (mask & bit_of(ed::sniffer::kState))
+                    p = cb::put_entity_varint(p, ed::sniffer::kState, ed::serializer::kSnifferState, c->state);
+                if (mask & bit_of(ed::sniffer::kDropSeedAtTick))
+                    p = cb::put_entity_varint(p, ed::sniffer::kDropSeedAtTick, ed::serializer::kInt,
+                                              static_cast<u32>(c->drop_seed_at));
+            }
+            // A goat's: whether it screams, and which of its horns it has.
+            if (UNLIKELY(s_.type[e] == entity_type::kGoat)) {
+                if (mask & bit_of(ed::goat::kIsScreamingGoat))
+                    p = cb::put_entity_bool(p, ed::goat::kIsScreamingGoat, (c->state & goat::kScreaming) != 0);
+                if (mask & bit_of(ed::goat::kHasLeftHorn))
+                    p = cb::put_entity_bool(p, ed::goat::kHasLeftHorn, !(c->state & goat::kNoLeftHorn));
+                if (mask & bit_of(ed::goat::kHasRightHorn))
+                    p = cb::put_entity_bool(p, ed::goat::kHasRightHorn, !(c->state & goat::kNoRightHorn));
+            }
+            // What a frog's tongue is out for (OPTIONAL_UNSIGNED_INT: "VarInt.write(output, value.orElse(-1) + 1)"): an
+            // entity's id and one, 0 for nothing.
+            if ((mask & bit_of(ed::frog::kTongueTarget)) && s_.type[e] == entity_type::kFrog)
+                p = cb::put_entity_varint(p, ed::frog::kTongueTarget, ed::serializer::kOptionalUnsignedInt,
+                                          c->tongue_target != 0 ? static_cast<u32>(c->tongue_target) + 1 : 0);
             return p;
         }
     }

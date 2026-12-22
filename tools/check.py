@@ -85,7 +85,10 @@ def unit(preset: str, pattern: str | None) -> list[Job]:
     if plat.WINDOWS:  # (a program by a relative path is looked for from this process's directory there, not the child's)
         tests = plat.exe(os.path.join(ROOT, tests))
     cmd = [tests, "--gtest_brief=1"] + ([f"--gtest_filter={pattern}"] if pattern else [])
-    return [Job(cmd, dict(os.environ, GTEST_TOTAL_SHARDS=str(shards), GTEST_SHARD_INDEX=str(i))) for i in range(shards)]
+    # (UBSAN_OPTIONS: of a build with sanitizers, that undefined behaviour is a failure and not a line; the scenarios have it
+    # from tests/integration/run.py.)
+    env = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", **os.environ, "GTEST_TOTAL_SHARDS": str(shards)}
+    return [Job(cmd, {**env, "GTEST_SHARD_INDEX": str(i)}) for i in range(shards)]
 
 
 def unit_report(pattern: str | None, jobs: list[Job]) -> bool:

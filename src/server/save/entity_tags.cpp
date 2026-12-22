@@ -229,6 +229,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             why = "Mobs that are not grown up";
             return false;
         }
+    }
+    if (info.ageable || type == entity_type::kFrog) {  // (a frog is an animal too, and never young: no age is read of it)
         // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints).
         out.in_love = number(tag, "InLove", 0);
         if (const nbt::Tag cause = tag.get("LoveCause"); cause.type == nbt::kIntArray && cause.size() == 4) {
@@ -244,7 +246,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         const bool mooshroom = type == entity_type::kMooshroom;
         c.variant = named_entry(tag, mooshroom ? "Type" : "variant", v.names, !mooshroom);
         if (v.sound_data != entity::kNoData) c.sound = named_entry(tag, "sound_variant", v.sound_names, true);
-        // (A mooshroom's is "orElse(DEFAULT)"; of the three others "ifPresent": where none is named it is what it was.)
+        // (A mooshroom's is "orElse(DEFAULT)"; of the others "ifPresent": where none is named it is what it was.)
         out.no_variant = !mooshroom && !c.variant, out.no_sound = !c.sound;
         // (Cold keeps none where it is the one its kind is made as: who is saved whole and read again is as it was.)
         if (c.variant == v.standard + 1) c.variant = 0;
@@ -261,6 +263,11 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.scute_time = scute.as_int(), out.has_scute_time = true;
     } else if (type == entity_type::kPolarBear) {  // PolarBear.readAdditionalSaveData: "readPersistentAngerSaveData"
         read_anger(tag, out);
+    } else if (type == entity_type::kGoat) {
+        // Goat.readAdditionalSaveData: "IsScreamingGoat" (or false), "HasLeftHorn" and "HasRightHorn" (or true)
+        if (bool_or(tag, "IsScreamingGoat", false)) c.state |= entity::goat::kScreaming;
+        if (!bool_or(tag, "HasLeftHorn", true)) c.state |= entity::goat::kNoLeftHorn;
+        if (!bool_or(tag, "HasRightHorn", true)) c.state |= entity::goat::kNoRightHorn;
     } else if (type == entity_type::kShulker) {
         // Shulker.readAdditionalSaveData: "AttachFace" (Direction.LEGACY_ID_CODEC: "from3DDataValue", the byte folded
         // into the six), "Peek" and "Color" as they are - a colour that is none of the sixteen is none.
@@ -477,7 +484,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         ents_.vx[row] = t.motion[0], ents_.vy[row] = t.motion[1], ents_.vz[row] = t.motion[2];
         tracker_.created_with_velocity(row);
     }
-    if (t.has_rotation) ents_.yaw[row] = t.yaw, ents_.pitch[row] = t.pitch, ents_.head_yaw[row] = t.yaw;  // setYHeadRot
+    if (t.has_rotation) {
+        ents_.yaw[row] = t.yaw, ents_.pitch[row] = t.pitch;
+        set_head_yaw(row, t.yaw);  // (before its body is: a goat's head goes only so far from where that was)
+        tracker_.created_turned(row);
+    }
     // A mob that thinks: its body is turned as it is (Entity.load: "setYBodyRot(getYRot())").
     if (ai::Mind* mind = mind_of(slot)) mind->body_yaw = ents_.yaw[row];
     if (t.on_ground) ents_.flags[row] |= entity::flag::kOnGround;
@@ -587,6 +598,12 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     }
     if (ents_.type[row] == entity_type::kHoglin && (c.monster & cold::kImmuneToZombification))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::hoglin::kImmuneToZombification;
+    if (ents_.type[row] == entity_type::kGoat) {  // (each of the three that is not as it is made)
+        namespace ed = proto::gen::entity_data::goat;
+        if (c.state & entity::goat::kScreaming) ents_.dirty[row] |= 1u << ed::kIsScreamingGoat;
+        if (c.state & entity::goat::kNoLeftHorn) ents_.dirty[row] |= 1u << ed::kHasLeftHorn;
+        if (c.state & entity::goat::kNoRightHorn) ents_.dirty[row] |= 1u << ed::kHasRightHorn;
+    }
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
     if (worn || tracker_.shown_equipment(row)) {
@@ -734,6 +751,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_raider_tag(row, w, false);
     write_camel_tag(row, w, false);
     write_hoglin_tag(row, w, false);
+    write_goat_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);
@@ -775,7 +793,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (info.mob) equipment::write_drop_chances(c->drop_chance, w);
     if (c->bits & cold::kLeftHanded) w.put_byte("LeftHanded", 1);
     if (c->bits & cold::kPickUpLoot) w.put_byte("CanPickUpLoot", 1);
-    if (c->age) w.put_int("Age", age_of(row));
+    if (c->age && info.ageable) w.put_int("Age", age_of(row));  // "if (canBeABaby())"
     if (c->variant | c->sound) {
         const entity::Variants v = entity::variants_of(ents_.type[row]);
         if (c->variant && c->variant <= v.names.size())

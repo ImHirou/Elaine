@@ -43,7 +43,7 @@ constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 bool Game::can_be_baby(u32 type) {
     if (!entity_type::kInfo[type].ageable) return false;
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob) return mobs::kMobs[mob].baby[0] != 0.0f;
-    return type == entity_type::kTurtle || type == entity_type::kSniffer || type == entity_type::kHappyGhast;
+    return type == entity_type::kTurtle || type == entity_type::kHappyGhast;
 }
 
 // Entity.getDimensions of anything: a player's are its pose's, a young one's its class's.
@@ -55,18 +55,37 @@ PoseSize Game::size_of(u32 row) const {
     return {info.width, info.height, info.eye_height};
 }
 
+// Entity.getDimensions(Pose.LONG_JUMPING): Goat.getDefaultDimensions has its own - a young one's too - "scale(0.7f)" in
+// that pose; to anything else that jumps far (a frog) it is a pose like any other.
+PoseSize Game::long_jump_size(u32 row) const {
+    if (ents_.type[row] != entity_type::kGoat) return size_of(row);
+    const PoseSize its = size_by_age(row);
+    return {its.width * 0.7f, its.height * 0.7f, its.eyes * 0.7f};
+}
+
 // Entity.getDimensions of what can be a baby: the size it is now.
 PoseSize Game::size_of_ageable(u32 row) const {
     if (UNLIKELY(entity::is_camel(ents_.type[row]))) return camel_size(row);  // (its pose's too: server/mobs/mob_camel.cpp)
+    return jumps_small(row) ? long_jump_size(row) : size_by_age(row);
+}
+
+// ...as large as it is for its age, whatever its pose - and, of a sniffer, for what it is at.
+PoseSize Game::size_by_age(u32 row) const {
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     const entity::Cold* c = ents_.cold(row);
+    // Sniffer.DIGGING_DIMENSIONS: "scalable(SNIFFER.getWidth(), SNIFFER.getHeight() - 0.4f).withEyeHeight(0.81f)" - and
+    // of a young one (none digs by itself) "scale(getAgeScale())", a half.
+    if (UNLIKELY(ents_.type[row] == entity_type::kSniffer) && c && c->state == entity::sniffer::kDigging) {
+        const float scale = is_small(row, *c) ? 0.5f : 1.0f;
+        return {info.width * scale, (info.height - 0.4f) * scale, 0.81f * scale};
+    }
     if (c && is_small(row, *c)) {
         // The BABY_DIMENSIONS of its class (Cow, Pig, Sheep, Chicken, MushroomCow.getDefaultDimensions; Zombie's).
         if (const u8 mob = mobs::kMobOf[ents_.type[row]]; mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
             return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
         // HappyGhast.BABY_DIMENSIONS: "getDimensions().scale(0.2375f).withEyeHeight(0.46875f)".
         if (ents_.type[row] == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
-        // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; a sniffer's are LivingEntity's: getAgeScale, a half.
+        // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; anything else's are LivingEntity's: getAgeScale, a half.
         const float scale = ents_.type[row] == entity_type::kTurtle ? 0.3f : 0.5f;
         return {info.width * scale, info.height * scale, info.eye_height * scale};
     }
@@ -87,7 +106,8 @@ i32 Game::age_of(u32 row) const {
 }
 
 // AgeableMob.setAge: its age, and whether it is a baby - which whoever sees it is told (DATA_BABY_ID). One below
-// nought that nothing holds back counts up a tick a pass, from its next one on; one above nought counts down.
+// nought that nothing holds back counts up a tick a pass, from its next one on (aiStep: "if (canAgeUp())" - of one that
+// can be a baby: a frog's stays what it is); one above nought counts down.
 // One that is a baby no more is as large as its kind is, where that fits (Entity.refreshDimensions).
 // `loaded`: by a tag, before it had its first tick ("if (... !firstTick ...) fudgePositionAfterSizeChange(oldDim)") - one that
 // was made a baby, and whose spawn egg says that it is grown, stands where it was made.
@@ -98,7 +118,7 @@ void Game::set_age(u32 row, i32 age, bool loaded) {
     c.age = age;
     c.grows_at = entity::kNotGrowing;
     const u64 first = next_pass();
-    if (age < 0 && !(c.bits & entity::cold::kAgeLocked)) {
+    if (age < 0 && !(c.bits & entity::cold::kAgeLocked) && can_be_baby(ents_.type[row])) {
         c.grows_at = first + static_cast<u64>(-static_cast<i64>(age)) - 1;
         growing_.push_back({c.grows_at, ents_.handle(row)});
         std::push_heap(growing_.begin(), growing_.end(), [](const GrowingUp& a, const GrowingUp& b) { return a.at > b.at; });

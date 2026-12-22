@@ -3257,6 +3257,9 @@ ENTITY_DATA_CLASSES = [
     ("abstract_horse", "net.minecraft.world.entity.animal.equine.AbstractHorse", "ageable_mob"),
     ("camel", "net.minecraft.world.entity.animal.camel.Camel", "abstract_horse"),
     ("hoglin", "net.minecraft.world.entity.monster.hoglin.Hoglin", "ageable_mob"),
+    ("sniffer", "net.minecraft.world.entity.animal.sniffer.Sniffer", "ageable_mob"),
+    ("goat", "net.minecraft.world.entity.animal.goat.Goat", "ageable_mob"),
+    ("frog", "net.minecraft.world.entity.animal.frog.Frog", "ageable_mob"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),
@@ -3613,7 +3616,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["static_ids.hpp"] = gen_game.emit_static_ids(hdr, static_regs)
     tables["command_data.hpp"] = gen_commands.emit_command_data(hdr, d, static_regs, blocks)
     tables["lang.hpp"] = gen_commands.emit_lang(hdr, version)
-    tables["attributes.hpp"] = gen_attributes.emit(hdr, d, static_regs, game)
+    tables["attributes.hpp"] = gen_attributes.emit(hdr, version, d, static_regs, game)
     tables["damage.hpp"] = gen_damage.emit(hdr, version, data, static_regs, game, flatten_tags)
     tables["effects.hpp"] = gen_effects.emit(hdr, version, d, data, static_regs, game, flatten_tags)
     tables["experience.hpp"] = gen_experience.emit(hdr, version, static_regs, game)

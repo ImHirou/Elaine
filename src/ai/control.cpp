@@ -85,8 +85,48 @@ void move_control(Mind& m, Self& self, const world::Dimension& blocks) {
     m.steer.zza = 0.0f;
 }
 
-void look_control(Mind& m, Self& self) {
-    self.pitch = 0.0f;  // resetXRotOnTick
+void smooth_swim_control(Mind& m, Self& self, const proto::gen::mobs::SmoothSwim& how) {
+    // "if (operation != MOVE_TO || mob.getNavigation().isDone())"
+    if (m.move_op != kMoveTo || m.nav.done()) {
+        set_speed(m, 0.0f);
+        m.steer.xxa = 0.0f, m.steer.yya = 0.0f, m.steer.zza = 0.0f;
+        return;
+    }
+    const double xd = m.wanted[0] - self.x, yd = m.wanted[1] - self.y, zd = m.wanted[2] - self.z;
+    const double dd = xd * xd + yd * yd + zd * zd;
+    if (dd < 2.500000277905201E-7) {
+        m.steer.zza = 0.0f;
+        return;
+    }
+    const float yaw_wanted = static_cast<float>(phys::mth_atan2(zd, xd) * kDegrees) - 90.0f;
+    const float yaw = rotlerp(self.yaw, yaw_wanted, static_cast<float>(how.max_turn_y));
+    if (std::isfinite(yaw)) self.yaw = yaw;  // Entity.setYRot
+    m.body_yaw = self.yaw;
+    self.head_yaw = self.yaw;
+    const float speed = static_cast<float>(m.speed_modifier * self.movement_speed);
+    if (self.in_water) {
+        set_speed(m, speed * how.in_water);
+        const double flat = std::sqrt(xd * xd + zd * zd);
+        if (std::fabs(yd) > 9.999999747378752E-6 || std::fabs(flat) > 9.999999747378752E-6) {
+            const float most = static_cast<float>(how.max_turn_x);
+            const float wanted = clamp_f(wrap_degrees(-static_cast<float>(phys::mth_atan2(yd, flat) * kDegrees)), -most, most);
+            const float pitch = rotate_towards(self.pitch, wanted, 5.0f);
+            if (std::isfinite(pitch)) self.pitch = phys::clamp_pitch(pitch);  // Entity.setXRot
+        }
+        const float cos = phys::mth_cos(static_cast<double>(self.pitch * 0.017453292f));
+        const float sin = phys::mth_sin(static_cast<double>(self.pitch * 0.017453292f));
+        m.steer.zza = cos * speed;
+        m.steer.yya = -sin * speed;
+        return;
+    }
+    // (yya is what it was: what comes out of the water with its nose up keeps lifting until its path is done.)
+    const float left = std::fabs(wrap_degrees(self.yaw - yaw_wanted));
+    const float factor = 1.0f - clamp_f((left - 10.0f) / 50.0f, 0.0f, 1.0f);  // getTurningSpeedFactor
+    set_speed(m, speed * how.outside_water * factor);
+}
+
+void look_control(Mind& m, Self& self, bool keeps_pitch) {
+    if (LIKELY(!keeps_pitch)) self.pitch = 0.0f;  // resetXRotOnTick
     if (m.look_cooldown > 0) {
         --m.look_cooldown;
         // getYRotD, getXRotD: none for what is this near in both.

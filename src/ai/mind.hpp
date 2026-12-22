@@ -28,15 +28,25 @@ struct Self {
     bool in_water, in_lava;      // isInWater() - which is isInFloatableFluid(): the tag is #water - and isInLava()
     i32 max_fall;                // Mob.getMaxFallDistance()
     const float* malus;          // getPathfindingMalus by PathType
-    world::Who who;              // who it is to a collision shape that asks
+    // ...and those a search goes by, where they are others: what the mob makes of its own as NodeEvaluator.prepare begins
+    // one (Mob.onPathfindingStart) and takes back as it is done (onPathfindingDone). Null: `malus`.
+    const float* search_malus = nullptr;
+    world::Who who;                                                       // who it is to a collision shape that asks
     u8 max_head_x = 40, max_head_y = 75, head_rot_speed = 10;             // getMaxHeadXRot(), getMaxHeadYRot(), getHeadRotSpeed()
     double eye_y() const { return y + static_cast<double>(eye_height); }  // getEyeY()
+};
+
+// GlobalPos: a block of a dimension (server::kDimensions) - what a Brain may remember, and its tag keep.
+struct Place {
+    i32 pos[3];
+    u32 dimension;
+    bool operator==(const Place&) const = default;
 };
 
 // MoveControl.Operation
 inline constexpr u8 kMoveWait = 0, kMoveTo = 1, kMoveStrafe = 2, kMoveJumping = 3;
 
-// PathNavigation: what of it is a mob's own. A kind is a byte (gen::mobs::kNav*); the ground kind is built.
+// PathNavigation: what of it is a mob's own. A kind is a byte (gen::mobs::kNav*).
 struct Nav {
     // ---- what a tick with no path reads and writes
     Path* path = nullptr;  // the path it follows; its own, given back when dropped (PathPool)
@@ -48,8 +58,11 @@ struct Nav {
     bool can_float = false, can_open_doors = false, can_pass_doors = true, can_walk_over_fences = false;
     bool below_surface = false;  // canPathToTargetsBelowSurface
     bool avoid_sun = false;      // GroundPathNavigation.avoidSun: a path ends where the sky is over it (RestrictSunGoal)
-    u8 kind = 0;                 // gen::mobs::kNav*: the ground's, or a wall climber's
+    u8 kind = 0;                 // gen::mobs::kNav*: the ground's, a wall climber's, what walks and swims, a frog's
     bool has_path_to = false;    // WallClimberNavigation.pathToPosition is there: where it goes on to once its path is done
+    // It walks and swims, and has searched: water costs it nothing from then on, whatever its type's malus says
+    // (AmphibiousNodeEvaluator.prepare sets it, and done() gives back the other two alone).
+    bool water_free = false;
     // ---- following one
     double speed_modifier = 0;
     i32 last_stuck_check = 0;              // lastStuckCheck

@@ -97,6 +97,12 @@ class Tracker {
         sent_[e].my = s_.vy[e];
         sent_[e].mz = s_.vz[e];
     }
+    // ...and one whose angles were set behind spawn(), before anybody was told of it (Entity.load comes before addEntity).
+    void created_turned(u32 e) {
+        sent_[e].yaw = proto::pack_degrees(s_.yaw[e]);
+        sent_[e].pitch = proto::pack_degrees(s_.pitch[e]);
+        sent_[e].head = proto::pack_degrees(s_.head_yaw[e]);
+    }
     // ...or one that was changed after spawn() and before the next tick(), which nobody was shown yet (a spawn egg's tag goes
     // onto the mob the egg has just made): the ServerEntity is made as an entity is added to its level, and takes what it is
     // then - where it stands, how it is turned, how it moves. (Its section is looked at by tick(), as of whatever moved.)

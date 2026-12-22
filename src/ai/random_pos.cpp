@@ -30,7 +30,9 @@ ALWAYS_INLINE bool outside_limits(const world::Dimension& blocks, i32 y) {
 }
 // GoalUtils.hasMalus: "mob.getPathfindingMalus(WalkNodeEvaluator.getPathTypeStatic(mob, pos)) != 0"
 ALWAYS_INLINE bool has_malus(const PosAsk& ask, proto::BlockPos p) {
-    return ask.self.malus[cell_type(ask.blocks, p.x, p.y, p.z)] != 0.0f;
+    const PathType type = cell_type(ask.blocks, p.x, p.y, p.z);
+    if (UNLIKELY(ask.nav.water_free) && type == path::kWater) return false;
+    return ask.self.malus[type] != 0.0f;
 }
 
 // RandomPos.generateRandomPos: ten tries, the best of what they give - the first of two as good.
@@ -56,7 +58,7 @@ bool default_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double 
     // (GoalUtils.mobRestricted: no mob that is built has a home - a leash, a village's golem.)
     return best_of_ten(ask, out, [&](proto::BlockPos& p) {
         p = random_place(ask, horizontal, vertical);
-        return !outside_limits(ask.blocks, p.y) && nav_stable_destination(ask.blocks, p) && !has_malus(ask, p);
+        return !outside_limits(ask.blocks, p.y) && nav_stable_destination(ask.nav, ask.blocks, p) && !has_malus(ask, p);
     });
 }
 
@@ -85,14 +87,14 @@ bool random_pos_in_direction(const PosAsk& ask, i32 horizontal, i32 vertical, do
                              double out[3]) {
     return best_of_ten(ask, out, [&](proto::BlockPos& p) {
         return place_in_direction(ask, horizontal, vertical, dir_x, dir_z, radians, p) && !outside_limits(ask.blocks, p.y) &&
-               nav_stable_destination(ask.blocks, p) && !has_malus(ask, p);
+               nav_stable_destination(ask.nav, ask.blocks, p) && !has_malus(ask, p);
     });
 }
 // LandRandomPos' two steps behind a place that was drawn: generateRandomPosTowardDirection's refusals (outside the
 // world, no floor to stand on), then movePosUpOutOfSolid - RandomPos.moveUpOutOfSolid(pos, level.getMaxY(),
 // GoalUtils::isSolid), and none in water, nor where the mob would rather not be.
 bool on_land(const PosAsk& ask, proto::BlockPos& p) {
-    if (outside_limits(ask.blocks, p.y) || !nav_stable_destination(ask.blocks, p)) return false;
+    if (outside_limits(ask.blocks, p.y) || !nav_stable_destination(ask.nav, ask.blocks, p)) return false;
     if (world::is_solid(ask.blocks.block(p.x, p.y, p.z))) {
         const i32 max_y = ask.blocks.min_y() + static_cast<i32>(ask.blocks.sections()) * 16 - 1;
         do {

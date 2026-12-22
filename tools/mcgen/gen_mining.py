@@ -490,7 +490,8 @@ MOB_TABLES = {"kShearSheep": ("minecraft:shearing/sheep", "minecraft:shearing"),
               "kChickenLay": ("minecraft:gameplay/chicken_lay", "minecraft:gift"),
               "kArmadilloShed": ("minecraft:gameplay/armadillo_shed", "minecraft:gift"),
               "kArmadilloBrush": ("minecraft:brush/armadillo", "minecraft:entity_interact"),
-              "kChargedCreeper": ("minecraft:charged_creeper/root", "minecraft:entity")}
+              "kChargedCreeper": ("minecraft:charged_creeper/root", "minecraft:entity"),
+              "kSnifferDigging": ("minecraft:gameplay/sniffer_digging", "minecraft:gift")}
 # The tables a block entity names and is filled from: a container's, and what a brush brings out of a
 # BrushableBlock (LootContextParamSets.ARCHAEOLOGY: one stack, of a table that asks nothing).
 CONTAINER_TYPES = ("minecraft:chest", "minecraft:archaeology")

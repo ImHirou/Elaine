@@ -1534,7 +1534,7 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s
 // LivingEntity.aiStep's "jump", of a Mob: in water or lava that is deep enough it rises (Mob.jumpInLiquid: by
 // 0.04 a tick if its navigation floats, else by 0.3), on the ground - or in water no deeper than its
 // threshold - it jumps, and not again for ten ticks.
-void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s) {
+void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw) {
     if (!s.jumping) {
         s.no_jump_delay = 0;
         return;
@@ -1556,6 +1556,14 @@ void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s) {
         if (power > 1.0e-5f) {
             m.vel[1] = std::max(static_cast<double>(power), m.vel[1]);  // (nothing here sprints)
             b.needs_sync = true;
+        }
+        // Sniffer.jumpFromGround, behind its own classes' (which may have been too weak to do anything): "if
+        // (moveControl.getSpeedModifier() > 0.0 && getDeltaMovement().horizontalDistanceSqr() < 0.01) moveRelative(0.1f, new
+        // Vec3(0.0, 0.0, 1.0))".
+        if (UNLIKELY(s.pushes_off) && m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2] < 0.01) {
+            Steer ahead;
+            ahead.zza = 1.0f;
+            move_relative(m, &ahead, 0.1f, yaw);
         }
         s.no_jump_delay = 10;
     }
@@ -1617,6 +1625,13 @@ void travel(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float y
         y += (0.05 * static_cast<double>(b.levitation) - m.vel[1]) * 0.2;
     else
         y -= effective_gravity(k, b, m.vel[1]);
+    // "if (shouldDiscardFriction()) setDeltaMovement(movement.x, movementY, movement.z)": nothing slows it, on the ground
+    // neither (what is in the middle of a long jump).
+    if (UNLIKELY(b.discard_friction)) {
+        m.vel[1] = y;
+        apply_effects_from_blocks(w, k, m, b, old_pos);
+        return;
+    }
     const float drag_modifier = static_cast<float>(k.air_drag_modifier);
     const float air_drag = modified_friction(0.91f, drag_modifier);
     const float friction = block_friction * air_drag;
@@ -1662,7 +1677,7 @@ Fate living_begin(World& w, const Kind& k, Motion& m, Body& b) {
 void living_move(World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw) {
     // (LivingEntity.aiStep begins with it; nothing between there and here reads it.)
     if (s.no_jump_delay > 0) --s.no_jump_delay;
-    jump(w, k, m, b, s);
+    jump(w, k, m, b, s, yaw);
     // What it reads was looked at for the velocity it had: a jump and an input reach further.
     Motion reach = m;
     const double more = static_cast<double>(std::fabs(s.speed)) + 0.02;

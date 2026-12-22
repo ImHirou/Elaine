@@ -98,8 +98,8 @@ Game::Used Game::name_with_tag(u32 pi, u32 row, u32 hand) {
 // ("type.create(level, EntitySpawnReason.SPAWN_ITEM_USE)": no finalizeSpawn, so nothing of a zombie's is drawn) -
 // and then "offspring.setBaby(true); if (!offspring.isBaby()) return Optional.empty()": of the ported classes only
 // Zombie's (and so its subclasses') and Zoglin's setBaby make one young, Mob's own does nothing, and of a creeper,
-// a skeleton, a golem nothing is made. (Piglin's would too: not ported.) PASS where nothing was made, and the mob
-// is asked; SUCCESS_SERVER where something was.
+// a skeleton, a golem nothing is made - nor of a frog, which is an AgeableMob that is never young (canBeABaby).
+// (Piglin's would too: not ported.) PASS where nothing was made, and the mob is asked; SUCCESS_SERVER where something was.
 Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     Player& p = players_[pi];
     const ItemStack held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
@@ -111,11 +111,12 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     const mobs::Mob& mob = mobs::kMobs[mi];
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const bool ageable = (mob.classes & mobs::kClassAgeableMob) != 0;
-    if (ageable ? mob.offspring == mobs::kNoOffspring : !(mob.classes & (mobs::kClassZombie | mobs::kClassZoglin)))
+    if (ageable ? mob.offspring == mobs::kNoOffspring || !can_be_baby(mob.offspring)
+                : !(mob.classes & (mobs::kClassZombie | mobs::kClassZoglin)))
         return Used::kPass;
     // Both end in EntityType.create: "if (!request.ignoreChecks() && !canSpawn(level)) return null" - in peace, no
     // monster - before anything is drawn. (The getBreedOffspring of Cow, Sheep, Chicken, Pig, MushroomCow, Armadillo,
-    // Camel and Hoglin: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
+    // Camel, Hoglin, Sniffer, Goat and Frog: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
     if (!can_spawn(ageable ? mob.offspring : type) || ents_.full()) return Used::kPass;
     u32 slot;
     if (ageable) {
@@ -147,8 +148,8 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
 // Entity.applyComponentsFromItemStack(stack), of a mob an egg makes: over what finalizeSpawn, or its parent, gave it, and
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own - "setCustomName(value)",
 // "this.customData = value" - and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and
-// "<kind>/sound_variant", MushroomCow "mooshroom/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not),
-// Shulker "shulker/color" ("setVariant(Optional.of(color))").
+// "<kind>/sound_variant", MushroomCow "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays
+// shorn or not), Shulker "shulker/color" ("setVariant(Optional.of(color))").
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {
@@ -182,6 +183,7 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
             variants = reg::chicken_variant::kCount, sounds = reg::chicken_sound_variant::kCount;
             break;
         case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
+        case entity_type::kFrog: variant = co::kFrogVariant, variants = reg::frog_variant::kCount; break;
         case entity_type::kSheep: {
             const entity::Cold* c = ents_.cold(row);
             if (const i32 colour = value(co::kSheepColor, 16); colour >= 0)

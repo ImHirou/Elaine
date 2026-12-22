@@ -4,6 +4,8 @@
 // second - worked out by hand from the methods in the 26.3 jar and the jar's item components.
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <limits>
 #include <vector>
 
 #include "item/combat.hpp"
@@ -233,4 +235,25 @@ TEST(Combat, WhatEnchantmentsKeepOff) {
     EXPECT_TRUE(item::damage_immunity(frost, equip::kFeet, magma));
     EXPECT_FALSE(item::damage_immunity(frost, equip::kFeet, fire));
     EXPECT_FALSE(item::damage_immunity(frost, equip::kHead, magma));
+}
+
+// Player.hurtServer, of a hit that scales with the difficulty: nothing in a peaceful world; on easy half of it and one
+// more, and never more than it was ("Math.min(damage / 2.0f + 1.0f, damage)": two and less stay what they are); on
+// hard half as much again.
+TEST(Combat, WhatADifficultyMakesOfAHit) {
+    using server::Difficulty;
+    struct Row {
+        float damage, easy, hard;
+    };
+    for (const Row& r : {Row{3.0f, 2.5f, 4.5f}, Row{6.0f, 4.0f, 9.0f}, Row{43.0f, 22.5f, 64.5f}, Row{2.0f, 2.0f, 3.0f},
+                         Row{1.0f, 1.0f, 1.5f}, Row{0.5f, 0.5f, 0.75f}, Row{0.0f, 0.0f, 0.0f}}) {
+        EXPECT_EQ(hit::by_difficulty(r.damage, Difficulty::kPeaceful), 0.0f) << r.damage;
+        EXPECT_EQ(hit::by_difficulty(r.damage, Difficulty::kEasy), r.easy) << r.damage;
+        EXPECT_EQ(hit::by_difficulty(r.damage, Difficulty::kNormal), r.damage);
+        EXPECT_EQ(hit::by_difficulty(r.damage, Difficulty::kHard), r.hard) << r.damage;
+    }
+    // "damage * 3.0f / 2.0f", in that order: three times 2e38 is no number of a float's, though half as much again is
+    // one. (LivingEntity.hurtServer makes the greatest float of it: entity::finite_damage.)
+    EXPECT_TRUE(std::isinf(hit::by_difficulty(2e38f, Difficulty::kHard)));
+    EXPECT_TRUE(std::isnan(hit::by_difficulty(std::numeric_limits<float>::quiet_NaN(), Difficulty::kEasy)));
 }

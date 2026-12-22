@@ -240,6 +240,68 @@ TEST(Brain, AOneShotIsAskedEveryTick) {
     EXPECT_EQ(h.count("trigger 4"), 1u);
 }
 
+// GateBehavior as it is made in full, with OrderPolicy.ORDERED and RunningPolicy.TRY_ALL (a frog's in water): each of its
+// children is tried, in the order they were given in and with no draw for it - the first that starts keeps none of the
+// others from it -, and none again before all of them have stopped.
+TEST(Brain, AGateMayTryAllOfItsChildren) {
+    Fixture f;
+    Host h;
+    ai::brain_init(f.brain(), f.def, 0, h);
+    mobs::BehaviorRow rows[kRowCount];
+    std::copy(std::begin(kRows), std::end(kRows), rows);
+    rows[3].bits = mobs::kRowGroup;
+    f.def.rows = rows;
+    ai::Brain& b = f.brain();
+    h.starts[0] = h.starts[1] = false;
+    h.floats = {0.9f, 0.1f, 0.5f};
+    tick(f, h);
+    EXPECT_EQ(h.log, (std::vector<std::string>{"trigger 5", "start 6", "tick 6"}));
+    EXPECT_EQ(h.float_at, 0u);
+    EXPECT_NE(b.running >> 3 & 1, 0u);
+    EXPECT_NE(b.running >> 7 & 1, 0u);  // (DoNothing, for thirty ticks)
+    for (i32 i = 0; i < 30; ++i) tick(f, h);
+    EXPECT_EQ(h.count("trigger 5"), 1u);
+    EXPECT_EQ(h.count("start 6"), 1u);
+    EXPECT_EQ(h.count("stop 6"), 1u);
+    tick(f, h);  // (that is over, and with it the gate)
+    EXPECT_EQ(b.running, 0u);
+    tick(f, h);
+    EXPECT_EQ(h.count("trigger 5"), 2u);
+    EXPECT_EQ(h.count("start 6"), 2u);
+}
+
+// A memory that says no more than that it is there (Unit), and a list of whom a frog could not get to (ai::HandleList,
+// ShootTongue.addUnreachableTargetToMemory): five, the oldest of which goes for a sixth, and nobody twice.
+TEST(Brain, AUnitIsThereAndAListForgetsItsOldest) {
+    Fixture f;
+    Host h;
+    ai::brain_init(f.brain(), f.def, 0, h);
+    ai::Brain& b = f.brain();
+    EXPECT_FALSE(ai::has_memory(b, f.def, kCount));
+    ai::set_unit(b, f.def, kCount);
+    ai::set_unit(b, f.def, kAbsent);
+    EXPECT_TRUE(ai::check_memory(b, f.def, kCount, mobs::kStatusPresent));
+    EXPECT_FALSE(ai::has_memory(b, f.def, kAbsent));
+    EXPECT_EQ(ai::time_until_expiry(b, f.def, kCount), ai::kNeverExpires);
+    for (i32 i = 0; i < 40; ++i) tick(f, h);
+    EXPECT_TRUE(ai::has_memory(b, f.def, kCount));
+    ai::erase_memory(b, f.def, kCount);
+    EXPECT_FALSE(ai::has_memory(b, f.def, kCount));
+
+    ai::HandleList list{};
+    const auto holds = [&] { return std::vector<u64>(list.items, list.items + list.count); };
+    EXPECT_FALSE(list.contains(0));
+    for (u64 handle = 11; handle <= 15; ++handle) list.add(handle);
+    list.add(13);
+    EXPECT_EQ(holds(), (std::vector<u64>{11, 12, 13, 14, 15}));
+    list.add(16);
+    EXPECT_EQ(holds(), (std::vector<u64>{12, 13, 14, 15, 16}));
+    EXPECT_FALSE(list.contains(11));
+    EXPECT_TRUE(list.contains(16));
+    list.add(11);
+    EXPECT_EQ(holds(), (std::vector<u64>{13, 14, 15, 16, 11}));
+}
+
 // Activities: the first of a list whose memories are as it needs them is the active one beside the core's; what
 // goes with the one that was is forgotten; a behaviour of an activity that is not active does not start - but
 // one that runs goes on.
@@ -350,4 +412,41 @@ TEST(Brain, APlaceAndWhoWasWhereAreKept) {
     // (A brain that has no such memory keeps nothing.)
     ai::set_remembered(b, f.def, kAbsent, {77, {}});
     EXPECT_EQ(ai::memory_of(b, f.def, kAbsent), nullptr);
+}
+
+// A memory that lists places (SNIFFER_EXPLORED_POSITIONS: a List<GlobalPos>). Sniffer.storeExploredPosition puts the
+// new one first and keeps twenty of those there were: twenty-one, and no more.
+TEST(Brain, PlacesAreListedTheLastOneFirst) {
+    constexpr u32 kPlaces = mobs::kMemorySnifferExploredPositions;
+    ASSERT_EQ(mobs::kMemoryValue[kPlaces], mobs::kValuePlaces);
+    ASSERT_NE(mobs::kMemorySaved >> kPlaces & 1, 0u);
+    Fixture f;
+    f.type.slot_of[kCount] = mobs::kNoSlot, f.type.slot_of[kPlaces] = 3;
+    Host h;
+    ai::brain_init(f.brain(), f.def, 0, h);
+    ai::Brain& b = f.brain();
+    EXPECT_TRUE(ai::places_of(b, f.def, kPlaces).empty());
+    for (i32 i = 0; i < 25; ++i) ai::remember_place(b, f.def, kPlaces, {{i, -61, -i}, 1});
+    std::span<const ai::Place> known = ai::places_of(b, f.def, kPlaces);
+    ASSERT_EQ(known.size(), 21u);
+    for (i32 i = 0; i < 21; ++i) EXPECT_EQ(known[static_cast<usize>(i)], (ai::Place{{24 - i, -61, i - 24}, 1})) << i;
+    EXPECT_NE(known[0], (ai::Place{{24, -61, -24}, 0})) << "the same block of another dimension is another place";
+    // Forgotten, it lists none - and what is remembered after that is the first of a new list.
+    ai::erase_memory(b, f.def, kPlaces);
+    EXPECT_TRUE(ai::places_of(b, f.def, kPlaces).empty());
+    ai::remember_place(b, f.def, kPlaces, {{7, 8, 9}, 0});
+    ASSERT_EQ(ai::places_of(b, f.def, kPlaces).size(), 1u);
+    // What a tag lists is as many as that, the first of them; "setMemory" of an empty list is "eraseMemory".
+    const std::vector<ai::Place> many(300, ai::Place{{1, 2, 3}, 2});
+    ai::set_places(b, f.def, kPlaces, many, 40);
+    EXPECT_EQ(ai::places_of(b, f.def, kPlaces).size(), 21u);
+    EXPECT_EQ(ai::time_until_expiry(b, f.def, kPlaces), 40);
+    ai::set_places(b, f.def, kPlaces, {});
+    EXPECT_FALSE(ai::has_memory(b, f.def, kPlaces));
+    // A brain that has no such memory keeps nothing.
+    ai::free_lists(b, f.def);
+    EXPECT_EQ(ai::memories(b, f.def)[3].v.places.items, nullptr);
+    f.type.slot_of[kPlaces] = mobs::kNoSlot;
+    ai::remember_place(b, f.def, kPlaces, {{7, 8, 9}, 0});
+    EXPECT_TRUE(ai::places_of(b, f.def, kPlaces).empty());
 }

@@ -23,9 +23,11 @@
 // u32 next_int(bound), float next_float(), i64 time() (Level.getGameTime).
 //
 // What is NOT here: a schedule (Brain.updateActivityFromSchedule: a villager's), a brain that changes its core
-// activities (setCoreActivities: every brain's are {CORE}), a gate's exitErasedMemories (RunOne has none).
+// activities (setCoreActivities: every brain's are {CORE}), a gate's exitErasedMemories (RunOne has none, and the one
+// GateBehavior there is, a frog's, is given none).
 #pragma once
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -80,6 +82,33 @@ struct Remembered {
     double at[3];
 };
 static_assert(offsetof(Remembered, entity) == 0);
+// A list of blocks, each of its dimension (ai::Place): the slot's own buffer, as an EntityList's is.
+struct PlaceList {
+    Place* items;
+    u32 count, cap;
+};
+// A List of UUIDs (UNREACHABLE_TONGUE_TARGETS), as the entities they are of (handles), the oldest first: five of them at
+// the most (ShootTongue.MAX_UNREACHBLE_TONGUE_TARGETS_IN_MEMORY). (One that went with its chunk and came back is another
+// here and the same in vanilla: a frog looks again whether it can get to it before the hundred ticks the list has left.)
+inline constexpr u32 kHandleList = 5;
+struct HandleList {
+    u64 items[kHandleList];
+    u32 count;
+    bool contains(u64 handle) const {
+        for (u32 i = 0; i < count; ++i)
+            if (items[i] == handle) return true;
+        return false;
+    }
+    // "if (size() == 5 && !contains(uuid)) remove(0); if (!contains(uuid)) add(uuid)"
+    void add(u64 handle) {
+        if (contains(handle)) return;
+        if (count == kHandleList) {
+            for (u32 i = 1; i < count; ++i) items[i - 1] = items[i];
+            --count;
+        }
+        items[count++] = handle;
+    }
+};
 union MemoryValue {
     bool flag;
     i32 number;
@@ -91,6 +120,9 @@ union MemoryValue {
     EntityList list;
     proto::BlockPos pos;
     Remembered who;
+    PlaceList places;
+    double place[3];  // a Vec3
+    HandleList handles;
 };
 // MemorySlot
 struct Memory {
@@ -197,6 +229,8 @@ ALWAYS_INLINE void set_remembered(Brain& b, const BrainDef& d, u32 memory, const
 ALWAYS_INLINE void set_pos(Brain& b, const BrainDef& d, u32 memory, proto::BlockPos pos) {
     if (Memory* m = set_memory(b, d, memory)) m->v.pos = pos;
 }
+// "setMemory(type, Unit.INSTANCE)": that it is there is all it says.
+ALWAYS_INLINE void set_unit(Brain& b, const BrainDef& d, u32 memory) { set_memory(b, d, memory); }
 // Brain.getTimeUntilExpiry
 ALWAYS_INLINE i64 time_until_expiry(const Brain& b, const BrainDef& d, u32 memory) {
     const Memory* m = memory_of(b, d, memory);
@@ -228,11 +262,50 @@ ALWAYS_INLINE void commit_list(Brain& b, const BrainDef& d, u32 memory, bool kee
     m.ttl = kNeverExpires;
     if (m.v.list.count) std::memset(m.v.list.seen, 0, m.v.list.count);
 }
+// The most places a list of them holds: what Sniffer.storeExploredPosition leaves - the one it puts first and "limit(20)"
+// of those there were. (Brain.Packed's codec has no bound: of a tag's list the first are taken.)
+inline constexpr u32 kPlacesMost = 21;
+// Brain.setMemory of such a list: `places`, of which no more than kPlacesMost are kept; of an empty one, eraseMemory.
+// (They may be the list's own: they are moved.)
+inline void set_places(Brain& b, const BrainDef& d, u32 memory, std::span<const Place> places, i64 ttl = kNeverExpires) {
+    const u8 slot = d.type->slot_of[memory];
+    if (slot == mobs::kNoSlot) return;
+    if (places.empty()) return erase_memory(b, d, memory);
+    PlaceList& list = memories(b, d)[slot].v.places;
+    if (!list.items) {  // (once a brain, as large as it gets)
+        list.items = static_cast<Place*>(std::malloc(kPlacesMost * sizeof(Place)));
+        if (!list.items) std::abort();
+        list.cap = kPlacesMost;
+    }
+    list.count = std::min<u32>(static_cast<u32>(places.size()), kPlacesMost);
+    std::memmove(list.items, places.data(), list.count * sizeof(Place));
+    set_memory(b, d, memory, ttl);
+}
+// The places a memory lists; none where it has no value.
+ALWAYS_INLINE std::span<const Place> places_of(const Brain& b, const BrainDef& d, u32 memory) {
+    const Memory* m = memory_of(b, d, memory);
+    return m ? std::span<const Place>{m->v.places.items, m->v.places.count} : std::span<const Place>{};
+}
+// Sniffer.storeExploredPosition: "getExploredPositions().limit(20).collect(toList()); positions.add(0, pos);
+// setMemory(.., positions)".
+inline void remember_place(Brain& b, const BrainDef& d, u32 memory, const Place& place) {
+    Place places[kPlacesMost];
+    const std::span<const Place> known = places_of(b, d, memory);
+    const u32 kept = std::min<u32>(static_cast<u32>(known.size()), kPlacesMost - 1);
+    places[0] = place;
+    std::copy_n(known.begin(), kept, places + 1);
+    set_places(b, d, memory, {places, kept + 1});
+}
 // A brain that is gone gives back what its lists hold.
 inline void free_lists(Brain& b, const BrainDef& d) {
     for (u32 memory = 0; memory < mobs::kMemoryKinds; ++memory) {
         const u8 slot = d.type->slot_of[memory];
         const u8 kind = mobs::kMemoryValue[memory];
+        if (slot != mobs::kNoSlot && kind == mobs::kValuePlaces) {
+            std::free(memories(b, d)[slot].v.places.items);
+            memories(b, d)[slot].v.places = {};
+            continue;
+        }
         if (slot == mobs::kNoSlot || (kind != mobs::kValueEntities && kind != mobs::kValueVisible)) continue;
         std::free(memories(b, d)[slot].v.list.items);
         memories(b, d)[slot].v.list = {};

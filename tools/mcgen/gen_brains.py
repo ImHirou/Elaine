@@ -60,6 +60,7 @@ PORTED = {
     BEHAVIOR + "declarative.MemoryCondition$Registered": "0c2d8cac7855",
     SENSING + "Sensor": "5cb189974776",
     SENSING + "SensorType": "12d2ae3063f9",
+    SENSING + "NearestVisibleLivingEntitySensor": "9b67ad7164ec",
     "net.minecraft.world.entity.schedule.Activity": "4b598466e741",
     # ...and what an operator is told of one (Game::tell_brain)
     "net.minecraft.util.debug.DebugBrainDump": "fa1fc53d4c46",
@@ -75,7 +76,12 @@ PORTED = {
 #   damage    a DamageSource              entities  a List of entities   visible   NearestVisibleLivingEntities
 #   path      a Path (its navigation's: the memory says that there is one)
 #   pos       a BlockPos
-VALUE_KINDS = ["flag", "number", "time", "entity", "tracker", "walk", "damage", "entities", "visible", "path", "pos"]
+#   unit      Unit (that it is there is all it says)
+#   places    a List of GlobalPos: places, each with the dimension it is in
+#   place     a Vec3
+#   uuids     a List of UUIDs - kept as the entities they are of (ai::HandleList)
+VALUE_KINDS = ["flag", "number", "time", "entity", "tracker", "walk", "damage", "entities", "visible", "path", "pos", "unit",
+               "places", "place", "uuids"]
 MEMORIES = {
     "walk_target": "walk",
     "look_target": "tracker",
@@ -106,16 +112,36 @@ MEMORIES = {
     "visible_adult_hoglin_count": "number",
     "avoid_target": "entity",
     "pacified": "flag",
+    # a sniffer's
+    "sniffer_explored_positions": "places",
+    "sniffer_sniffing_target": "pos",
+    "sniffer_digging": "flag",
+    "sniffer_happy": "flag",
+    "sniff_cooldown": "unit",
+    # (a long jump: behaviors_jump.cpp)
+    "long_jump_cooldown_ticks": "number",
+    "long_jump_mid_jump": "flag",
+    # (a goat's ram: mob_goat.cpp)
+    "ram_cooldown_ticks": "number",
+    "ram_target": "place",
+    "nearest_visible_wanted_item": "entity",
+    # (a frog's: mob_frog.cpp)
+    "nearest_attackable": "entity",
+    "is_in_water": "unit",
+    "is_pregnant": "unit",
+    "unreachable_tongue_targets": "uuids",
 }
 # What MemoryModuleType says a memory's value is, by kind: the type of its field, and - of one that is saved - its codec.
 FIELD_TYPES = {
     "flag": "Boolean", "number": "Integer", "time": "Long",
-    "entity": ("LivingEntity", "Player", "AgeableMob", "Animal", "Mob", "AbstractPiglin"),
+    "entity": ("LivingEntity", "Player", "AgeableMob", "Animal", "Mob", "AbstractPiglin", "ItemEntity"),
     "tracker": "PositionTracker", "walk": "WalkTarget", "damage": "DamageSource",
     "entities": ("List<LivingEntity>", "List<Player>", "List<Hoglin>"),
-    "visible": "NearestVisibleLivingEntities", "path": "Path", "pos": "BlockPos",
+    "visible": "NearestVisibleLivingEntities", "path": "Path", "pos": "BlockPos", "unit": "Unit", "places": "List<GlobalPos>",
+    "place": "Vec3", "uuids": "List<UUID>",
 }
-CODECS = {"flag": "Codec.BOOL", "number": "Codec.INT", "time": "Codec.LONG"}
+CODECS = {"flag": "Codec.BOOL", "number": "Codec.INT", "time": "Codec.LONG", "unit": "Unit.CODEC",
+          "places": "Codec.list(GlobalPos.CODEC)"}
 
 P, A, R = "present", "absent", "registered"
 STATUS = {P: "VALUE_PRESENT", A: "VALUE_ABSENT", R: "REGISTERED"}
@@ -139,6 +165,14 @@ SENSORS = {
     "HOGLIN_SPECIFIC_SENSOR": {"class": "HoglinSpecificSensor", "rate": 20, "digest": "2beee5622b44",    # (server/mobs/mob_hoglins.cpp)
                                "requires": ["nearest_visible_living_entities", "nearest_repellent", "nearest_visible_adult_piglin",
                                             "nearest_visible_adult_hoglins", "visible_adult_piglin_count", "visible_adult_hoglin_count"]},
+    "NEAREST_ITEMS": {"class": "NearestItemSensor", "rate": 20, "digest": "7ded884bc819", "requires": ["nearest_visible_wanted_item"]},
+    # (a frog's: mob_frog.cpp. NearestVisibleLivingEntitySensor's requires(): the memory it sets, and whom it is taken
+    # from; the frog's is that set and the one more it reads.)
+    "FROG_ATTACKABLES": {"class": "FrogAttackablesSensor", "rate": 20, "digest": "61eaa0cfa077",
+                         "requires": ["nearest_attackable", "nearest_visible_living_entities", "unreachable_tongue_targets"]},
+    # (new TemptingSensor(FrogAi.getTemptations()): #frog_food, which is what its Animal says is food.)
+    "FROG_TEMPTATIONS": {"class": "TemptingSensor", "rate": 20, "digest": "9d2c4f0042f9", "requires": ["tempting_player"]},
+    "IS_IN_WATER": {"class": "IsInWaterSensor", "rate": 20, "digest": "6b8990ff8373", "requires": ["is_in_water"]},
 }
 
 # ---- a kind of behaviour: its class - or, of one that a static method makes (BehaviorBuilder.create), the class
@@ -217,12 +251,79 @@ BEHAVIORS = {
     "SetWalkTargetAwayFrom": {"shape": "oneshot", "requires": [("walk_target", R), (OWN, P)],
                               "digest": {"SetWalkTargetAwayFrom": "44c3e98cdf22"}},
     "EraseMemoryIf": {"shape": "oneshot", "requires": [(OWN, P)], "digest": {"EraseMemoryIf": "aaf2c2c86d07"}},
+    # ---- a sniffer's (mob_sniffer.cpp): the inner classes of SnifferAi - three of them anonymous - and, of behaviors_core.cpp,
+    # the look at somebody that asks for no interval. (The warden has a Digging and a Sniffing of its own: hence the ids.)
+    "SetEntityLookTarget": {"shape": "oneshot", "requires": [("look_target", A), ("nearest_visible_living_entities", P)],
+                            "digest": {"SetEntityLookTarget": "f70efdf8ba3f"}},
+    "SnifferAi$1": {"id": "SnifferPanic", "shape": "behavior", "requires": [("is_panicking", R), ("hurt_by", R)], "duration": (100, 120),
+                    "digest": {ENTITY + "animal.sniffer.SnifferAi$1": "3e0267b28885", "AnimalPanic": "7ea32970ee32"}},
+    "SnifferAi$2": {"id": "SnifferMakeLove", "shape": "behavior", "duration": (110, 110),
+                    "requires": [("nearest_visible_living_entities", P), ("breed_target", A), ("walk_target", R),
+                                 ("look_target", R), ("is_panicking", A)],
+                    "digest": {ENTITY + "animal.sniffer.SnifferAi$2": "052695091ad3", "AnimalMakeLove": "d8331ce80933"}},
+    "SnifferAi$3": {"id": "SnifferFollowTemptation", "shape": "behavior", "duration": (60, 60), "no_timeout": True,
+                    "requires": [("look_target", R), ("walk_target", R), ("temptation_cooldown_ticks", A),
+                                 ("tempting_player", P), ("breed_target", A), ("is_panicking", A)],
+                    "digest": {ENTITY + "animal.sniffer.SnifferAi$3": "e97c7ddf4cb1", "FollowTemptation": "11cd28902eb1"}},
+    "SnifferAi$Digging": {"id": "SnifferDigging", "shape": "behavior", "duration": "args",
+                          "requires": [("is_panicking", A), ("walk_target", A), ("sniffer_digging", P), ("sniff_cooldown", A)],
+                          "digest": {ENTITY + "animal.sniffer.SnifferAi$Digging": "080d53a83e6b"}},
+    "SnifferAi$FinishedDigging": {"id": "SnifferFinishedDigging", "shape": "behavior", "duration": "args",
+                                  "requires": [("is_panicking", A), ("walk_target", A), ("sniffer_digging", P), ("sniff_cooldown", P)],
+                                  "digest": {ENTITY + "animal.sniffer.SnifferAi$FinishedDigging": "caad72bfab30"}},
+    "SnifferAi$FeelingHappy": {"id": "SnifferFeelingHappy", "shape": "behavior", "duration": "args", "requires": [("sniffer_happy", P)],
+                               "digest": {ENTITY + "animal.sniffer.SnifferAi$FeelingHappy": "16c68ee13efa"}},
+    "SnifferAi$Scenting": {"id": "SnifferScenting", "shape": "behavior", "duration": "args",
+                           "requires": [("is_panicking", A), ("sniffer_digging", A), ("sniffer_sniffing_target", A),
+                                        ("sniffer_happy", A), ("breed_target", A)],
+                           "digest": {ENTITY + "animal.sniffer.SnifferAi$Scenting": "fc1367817444"}},
+    "SnifferAi$Searching": {"id": "SnifferSearching", "shape": "behavior", "duration": (600, 600),
+                            "requires": [("walk_target", P), ("is_panicking", A), ("sniffer_sniffing_target", P)],
+                            "digest": {ENTITY + "animal.sniffer.SnifferAi$Searching": "635f34a73354"}},
+    "SnifferAi$Sniffing": {"id": "SnifferSniffing", "shape": "behavior", "duration": "args",
+                           "requires": [("walk_target", A), ("sniffer_sniffing_target", A), ("sniff_cooldown", A)],
+                           "digest": {ENTITY + "animal.sniffer.SnifferAi$Sniffing": "0acd1d7b4ff9"}},
+    # ---- a long jump (behaviors_jump.cpp)
+    "LongJumpMidJump": {"shape": "behavior", "requires": [("look_target", R), ("long_jump_mid_jump", P)], "duration": (100, 100),
+                        "digest": {"LongJumpMidJump": "e67b3b8d321e"}},
+    "LongJumpToRandomPos": {"shape": "behavior", "duration": (200, 200),
+                            "requires": [("look_target", R), ("long_jump_cooldown_ticks", A), ("long_jump_mid_jump", A)],
+                            "digest": {"LongJumpToRandomPos": "2cfcf3108aaf", "LongJumpUtil": "c3e3a2eedaf4"}},
+    # ---- a goat's ram (mob_goat.cpp)
+    "RamTarget": {"shape": "behavior", "requires": [("ram_cooldown_ticks", A), ("ram_target", P)], "duration": (200, 200),
+                  "digest": {"RamTarget": "60533cf9ef42"}},
+    "PrepareRamNearestTarget": {"shape": "behavior", "duration": (160, 160),
+                                "requires": [("look_target", R), ("ram_cooldown_ticks", A), ("nearest_visible_living_entities", P),
+                                             ("ram_target", A)],
+                                "digest": {"PrepareRamNearestTarget": "30dd687080ba", "PrepareRamNearestTarget$RamCandidate": "5e51d00a704c"}},
+    # ---- what walks and swims (behaviors_water.cpp), and a frog's own (mob_frog.cpp)
+    "GateBehavior": {"shape": "gate", "digest": {"GateBehavior": "b2a1de1b6e48"}},
+    # (BehaviorBuilder.triggerIf(predicate), of no behaviour: it does nothing, and says whether the predicate holds - in
+    # a RunOne, that is a turn on which nothing else is started. The predicate is the row's `pre`.)
+    "BehaviorBuilder.triggerIf": {"id": "TriggerIf", "shape": "oneshot", "requires": [],
+                                  "digest": {"declarative.BehaviorBuilder": "021070bcbcc7"}},
+    "RandomStroll.swim": {"id": "RandomSwim", "shape": "oneshot", "requires": [("walk_target", A)], "digest": {"RandomStroll": "8f42e028d354"}},
+    "TryFindLand": {"shape": "oneshot", "requires": [("attack_target", A), ("walk_target", A), ("look_target", R)],
+                    "digest": {"TryFindLand": "94f49d1737a5"}},
+    "TryFindLandNearLiquid": {"shape": "oneshot", "requires": [("attack_target", A), ("walk_target", A), ("look_target", R)],
+                              "digest": {"TryFindLandNearLiquid": "d6b2dbe51340"}},
+    "TryLaySpawnOnFluidNearLand": {"shape": "oneshot", "requires": [("attack_target", A), ("walk_target", P), ("is_pregnant", P)],
+                                   "digest": {"TryLaySpawnOnFluidNearLand": "9af4d85f4885"}},
+    "Croak": {"shape": "behavior", "requires": [("walk_target", A)], "duration": (100, 100), "digest": {"Croak": "bca63f510596"}},
+    "ShootTongue": {"shape": "behavior", "duration": (100, 100), "digest": {ENTITY + "animal.frog.ShootTongue": "2dd5c66e9e31"},
+                    "requires": [("walk_target", A), ("look_target", R), ("attack_target", P), ("is_panicking", A)]},
+    "LongJumpToPreferredBlock": {"shape": "behavior", "duration": (200, 200),
+                                 "requires": [("look_target", R), ("long_jump_cooldown_ticks", A), ("long_jump_mid_jump", A)],
+                                 "digest": {"LongJumpToPreferredBlock": "afb1d2f1c6dc", "LongJumpToRandomPos": "2cfcf3108aaf",
+                                            "LongJumpUtil": "c3e3a2eedaf4"}},
 }
 
 # What BehaviorBuilder.triggerIf asks before a one-shot: a word of the port for the method it names.
-PREDICATES = {"": "kPreNone", "isAdult": "kPreAdult", "isBaby": "kPreBaby", "not refuseToMove": "kPreMayMove"}
+PREDICATES = {"": "kPreNone", "isAdult": "kPreAdult", "isBaby": "kPreBaby", "not refuseToMove": "kPreMayMove",
+              "onGround": "kPreOnGround", "isInWater": "kPreInWater"}
 # Whom a StartAttacking takes (its TargetFinder): a word of the port for the method it names.
-FINDERS = {"Zoglin.findNearestValidAttackTarget": "kFinderZoglin", "HoglinAi.findNearestValidAttackTarget": "kFinderHoglin"}
+FINDERS = {"Zoglin.findNearestValidAttackTarget": "kFinderZoglin", "HoglinAi.findNearestValidAttackTarget": "kFinderHoglin",
+           "FrogAi.NEAREST_ATTACKABLE": "kFinderFrog"}
 # What an EraseMemoryIf asks of its mob before it forgets (its Predicate): a word of the port for the method it names.
 FORGETS = {"HoglinAi.isBreeding": "kForgetHoglinBreeding", "HoglinAi.wantsToStopFleeing": "kForgetHoglinStopsFleeing"}
 
@@ -263,15 +364,26 @@ HOGLIN_IDLE_MOVEMENT = run_one([(b("RandomStroll.stroll(0.4f)", "RandomStroll", 
                                 (b("new DoNothing(30, 60)", "DoNothing", duration=(30, 60)), 1)])
 
 
+def gate(children: list, requires: tuple | list) -> dict:
+    """new GateBehavior(entryCondition, no exitErasedMemories, ORDERED, TRY_ALL, [(behaviour, weight) ...]): every one of
+    its children is tried, in the order they are listed in."""
+    listed = ", ".join(f"Pair.of({c['text']}, Integer.valueOf({w}))" for c, w in children)
+    need = ", ".join(f"MemoryModuleType.{m.upper()}, MemoryStatus.{STATUS[s]}" for m, s in requires)
+    text = (f"new GateBehavior(ImmutableMap.of({need}), ImmutableSet.of(), GateBehavior$OrderPolicy.ORDERED, "
+            f"GateBehavior$RunningPolicy.TRY_ALL, ImmutableList.of({listed}))")
+    return {"text": text, "kind": "GateBehavior", "requires": list(requires), "children": children}
+
+
 # ---- the brains: by the mob class that makes one (makeBrain: BRAIN_PROVIDER).
 #   sensors     the provider's SensorTypes, in its order (Brain.tickSensors walks a LinkedHashMap)
+#   memories    the memory types the provider names in front of them (Brain.provider(memories, sensors, activities)), if it does
 #   ai          the class getActivities and updateActivity are of; `ai_digest`: all of it, where it is no mob class
 #               (a mob class's methods have a word each in gen_mobs.PORTED_MOBS)
 #   activities  getActivities()'s list, in its order. Of each: the method that makes it, its Activity, and its
 #               behaviours - `first`: ActivityData.create(activity, first, list) numbers them from there; `pairs`:
 #               each has its priority. `requires`: what the activity asks of the memories to be the active one,
 #               `erases`: the memory types forgotten when another takes its place ("create(.., list, MEMORY)" is both:
-#               `memory`).
+#               `memory`). `set`: the class whose of(...) the bytecode makes them a set with (java.util.Set, if it says none).
 #   update      updateActivity's "setActiveActivityToFirstValid(ImmutableList.of(...))"
 BRAINS = {
     "Armadillo": {
@@ -426,6 +538,172 @@ BRAINS = {
         # (ADULT_FOLLOW_RANGE: what a row above says of it; RETREAT_DURATION: Game::hoglin_avoids.)
         "constants": {"ADULT_FOLLOW_RANGE": "UniformInt.of(5, 16)", "RETREAT_DURATION": "TimeUtil.rangeOfSeconds(5, 20)"},
     },
+    "Sniffer": {
+        "class": ENTITY + "animal.sniffer.Sniffer",
+        "memories": ["sniffer_explored_positions"],
+        "sensors": ["NEAREST_LIVING_ENTITIES", "HURT_BY", "NEAREST_PLAYERS", "FOOD_TEMPTATIONS"],
+        "ai": ENTITY + "animal.sniffer.SnifferAi", "ai_digest": "1b5f53f9ac65",
+        "activities": [
+            {"method": "initCoreActivity", "activity": "core", "first": 0, "rows": [
+                b("new Swim(0.8f)", "Swim", f=[0.8]),
+                b("new SnifferAi$1(2)", "SnifferAi$1", f=[2.0]),
+                b("new MoveToTargetSink(500, 700)", "MoveToTargetSink", duration=(500, 700)),
+                b("new CountDownCooldownTicks(MemoryModuleType.TEMPTATION_COOLDOWN_TICKS)", "CountDownCooldownTicks",
+                  memory="temptation_cooldown_ticks"),
+            ]},
+            {"method": "initIdleActivity", "activity": "idle", "pairs": True, "requires": [("sniffer_digging", A)], "rows": [
+                # ("new AnimalMakeLove(type)": a speed of one, and two blocks are near enough.)
+                (0, b("new SnifferAi$2(EntityTypes.SNIFFER)", "SnifferAi$2", type="sniffer", f=[1.0], n=[2])),
+                # (The two lambdas: "return Float.valueOf(1.25f);" and "isBaby() ? 2.5d : 3.5d".)
+                (1, b("new SnifferAi$3(&SnifferAi.lambda$initIdleActivity$0, &SnifferAi.lambda$initIdleActivity$1)",
+                      "SnifferAi$3", f=[1.25, 2.5, 3.5])),
+                (2, b("new LookAtTargetSink(45, 90)", "LookAtTargetSink", duration=(45, 90))),
+                (3, b("new SnifferAi$FeelingHappy(40, 100)", "SnifferAi$FeelingHappy", duration=(40, 100))),
+                (4, run_one([(b("SetWalkTargetFromLookTarget.create(1, 3)", "SetWalkTargetFromLookTarget", f=[1.0], n=[3]), 2),
+                             (b("new SnifferAi$Scenting(40, 80)", "SnifferAi$Scenting", duration=(40, 80)), 1),
+                             (b("new SnifferAi$Sniffing(40, 80)", "SnifferAi$Sniffing", duration=(40, 80)), 1),
+                             (b("SetEntityLookTarget.create(EntityTypes.PLAYER, 6.0f)", "SetEntityLookTarget", type="player", f=[6.0]), 1),
+                             (b("RandomStroll.stroll(1)", "RandomStroll", f=[1.0]), 1),
+                             (b("new DoNothing(5, 20)", "DoNothing", duration=(5, 20)), 2)])),
+            ]},
+            {"method": "initSniffingActivity", "activity": "sniff", "pairs": True,
+             "requires": [("is_panicking", A), ("sniffer_sniffing_target", P), ("walk_target", P)], "rows": [
+                (0, b("new SnifferAi$Searching()", "SnifferAi$Searching")),
+            ]},
+            {"method": "initDigActivity", "activity": "dig", "pairs": True,
+             "requires": [("is_panicking", A), ("walk_target", A), ("sniffer_digging", P)], "rows": [
+                (0, b("new SnifferAi$Digging(160, 180)", "SnifferAi$Digging", duration=(160, 180))),
+                # ("super(Map.of(..), finishedDiggingDuration, finishedDiggingDuration)")
+                (0, b("new SnifferAi$FinishedDigging(40)", "SnifferAi$FinishedDigging", duration=(40, 40))),
+            ]},
+        ],
+        "update": ["dig", "sniff", "idle"],
+    },
+    "Goat": {
+        "class": ENTITY + "animal.goat.Goat",
+        "sensors": ["NEAREST_LIVING_ENTITIES", "NEAREST_PLAYERS", "NEAREST_ITEMS", "NEAREST_ADULT", "HURT_BY", "FOOD_TEMPTATIONS"],
+        "ai": ENTITY + "animal.goat.GoatAi", "ai_digest": "bc0403b3cb5a",
+        "activities": [
+            {"method": "initCoreActivity", "activity": "core", "first": 0, "rows": [
+                b("new Swim(0.8f)", "Swim", f=[0.8]),
+                b("new AnimalPanic(2)", "AnimalPanic", f=[2.0]),
+                b("new LookAtTargetSink(45, 90)", "LookAtTargetSink", duration=(45, 90)),
+                b("new MoveToTargetSink()", "MoveToTargetSink"),
+                b("new CountDownCooldownTicks(MemoryModuleType.TEMPTATION_COOLDOWN_TICKS)", "CountDownCooldownTicks",
+                  memory="temptation_cooldown_ticks"),
+                b("new CountDownCooldownTicks(MemoryModuleType.LONG_JUMP_COOLDOWN_TICKS)", "CountDownCooldownTicks",
+                  memory="long_jump_cooldown_ticks"),
+                b("new CountDownCooldownTicks(MemoryModuleType.RAM_COOLDOWN_TICKS)", "CountDownCooldownTicks",
+                  memory="ram_cooldown_ticks"),
+            ]},
+            {"method": "initIdleActivity", "activity": "idle", "pairs": True, "set": "ImmutableSet",
+             "requires": [("ram_cooldown_ticks", P), ("long_jump_cooldown_ticks", P)], "rows": [
+                (0, b("SetEntityLookTargetSometimes.create(EntityTypes.PLAYER, 6.0f, UniformInt.of(30, 60))",
+                      "SetEntityLookTargetSometimes", type="player", f=[6.0], n=[30, 60])),
+                # ("AnimalMakeLove(partnerType) { this(partnerType, 1.0f, 2); }")
+                (0, b("new AnimalMakeLove(EntityTypes.GOAT)", "AnimalMakeLove", type="goat", f=[1.0], n=[2])),
+                # (The lambda: "return Float.valueOf(1.25f);" - and "this(speedModifier, mob -> 2.5)": f[1], f[2].)
+                (1, b("new FollowTemptation(&GoatAi.lambda$initIdleActivity$0)", "FollowTemptation", f=[1.25, 2.5, 2.5])),
+                (2, b("BabyFollowAdult.create(ADULT_FOLLOW_RANGE, 1.25f)", "BabyFollowAdult", f=[1.25], n=[5, 16])),
+                (3, run_one([(b("RandomStroll.stroll(1)", "RandomStroll", f=[1.0]), 2),
+                             (b("SetWalkTargetFromLookTarget.create(1, 3)", "SetWalkTargetFromLookTarget", f=[1.0], n=[3]), 2),
+                             (b("new DoNothing(30, 60)", "DoNothing", duration=(30, 60)), 1)])),
+            ]},
+            {"method": "initLongJumpActivity", "activity": "long_jump", "pairs": True, "set": "ImmutableSet",
+             "requires": [("tempting_player", A), ("breed_target", A), ("walk_target", A), ("long_jump_cooldown_ticks", A)], "rows": [
+                (0, b("new LongJumpMidJump(TIME_BETWEEN_LONG_JUMPS, SoundEvents.GOAT_STEP)", "LongJumpMidJump", n=[600, 1200])),
+                (1, b("new LongJumpToRandomPos(TIME_BETWEEN_LONG_JUMPS, 5, 5, 3.5714288f, &GoatAi.lambda$initLongJumpActivity$0)",
+                      "LongJumpToRandomPos", f=[3.5714288, 5.0, 5.0], n=[600, 1200])),
+            ]},
+            # (The lambdas - a screaming goat's times and sounds, a young one's force -: mob_goat.cpp.)
+            {"method": "initRamActivity", "activity": "ram", "pairs": True, "set": "ImmutableSet",
+             "requires": [("tempting_player", A), ("breed_target", A), ("ram_cooldown_ticks", A)], "rows": [
+                (0, b("new RamTarget(&GoatAi.lambda$initRamActivity$0, RAM_TARGET_CONDITIONS, 3.0f, &GoatAi.lambda$initRamActivity$1, "
+                      "&GoatAi.lambda$initRamActivity$2, &GoatAi.lambda$initRamActivity$3)", "RamTarget", f=[3.0, 1.0, 2.5])),
+                (1, b("new PrepareRamNearestTarget(&GoatAi.lambda$initRamActivity$4, 4, 7, 1.25f, RAM_TARGET_CONDITIONS, 20, "
+                      "&GoatAi.lambda$initRamActivity$5)", "PrepareRamNearestTarget", f=[1.25], n=[4, 7, 20])),
+            ]},
+        ],
+        "update": ["ram", "long_jump", "idle"],
+        "constants": {"ADULT_FOLLOW_RANGE": "UniformInt.of(5, 16)", "TIME_BETWEEN_LONG_JUMPS": "UniformInt.of(600, 1200)",
+                      "TIME_BETWEEN_RAMS": "UniformInt.of(600, 6000)", "TIME_BETWEEN_RAMS_SCREAMER": "UniformInt.of(100, 300)",
+                      "RAM_TARGET_CONDITIONS": "TargetingConditions.forCombat().selector(&GoatAi.lambda$static$0)"},
+    },
+    "Frog": {
+        "class": ENTITY + "animal.frog.Frog",
+        "sensors": ["NEAREST_LIVING_ENTITIES", "HURT_BY", "FROG_ATTACKABLES", "FROG_TEMPTATIONS", "IS_IN_WATER"],
+        "ai": ENTITY + "animal.frog.FrogAi", "ai_digest": "99ed975f2543",
+        "activities": [
+            {"method": "initCoreActivity", "activity": "core", "first": 0, "rows": [
+                b("new AnimalPanic(2)", "AnimalPanic", f=[2.0]),
+                b("new LookAtTargetSink(45, 90)", "LookAtTargetSink", duration=(45, 90)),
+                b("new MoveToTargetSink()", "MoveToTargetSink"),
+                b("new CountDownCooldownTicks(MemoryModuleType.TEMPTATION_COOLDOWN_TICKS)", "CountDownCooldownTicks",
+                  memory="temptation_cooldown_ticks"),
+                b("new CountDownCooldownTicks(MemoryModuleType.LONG_JUMP_COOLDOWN_TICKS)", "CountDownCooldownTicks",
+                  memory="long_jump_cooldown_ticks"),
+            ]},
+            {"method": "initIdleActivity", "activity": "idle", "pairs": True, "set": "ImmutableSet",
+             "requires": [("long_jump_mid_jump", A), ("is_in_water", A)], "rows": [
+                (0, b("SetEntityLookTargetSometimes.create(EntityTypes.PLAYER, 6.0f, UniformInt.of(30, 60))",
+                      "SetEntityLookTargetSometimes", type="player", f=[6.0], n=[30, 60])),
+                (0, b("new AnimalMakeLove(EntityTypes.FROG)", "AnimalMakeLove", type="frog", f=[1.0], n=[2])),
+                # (Its lambda: "return Float.valueOf(1.25f);" - and FollowTemptation's own 2.5 for both of its distances.)
+                (1, b("new FollowTemptation(&FrogAi.lambda$initIdleActivity$0)", "FollowTemptation", f=[1.25, 2.5, 2.5])),
+                # (The two lambdas of each: "canAttack(body)" - it is not breeding - and its NEAREST_ATTACKABLE.)
+                (2, b("StartAttacking.create(&FrogAi.lambda$initIdleActivity$1, &FrogAi.lambda$initIdleActivity$2)",
+                      "StartAttacking", finder="FrogAi.NEAREST_ATTACKABLE")),
+                (3, b("TryFindLand.create(6, 1)", "TryFindLand", f=[1.0], n=[6])),
+                (4, run_one([(b("RandomStroll.stroll(1)", "RandomStroll", f=[1.0]), 1),
+                             (b("SetWalkTargetFromLookTarget.create(1, 3)", "SetWalkTargetFromLookTarget", f=[1.0], n=[3]), 1),
+                             (b("new Croak()", "Croak"), 3),
+                             (b("BehaviorBuilder.triggerIf(&Entity.onGround)", "BehaviorBuilder.triggerIf", pre="onGround"), 2)],
+                            requires=[("walk_target", A)])),
+            ]},
+            {"method": "initSwimActivity", "activity": "swim", "pairs": True, "set": "ImmutableSet",
+             "requires": [("long_jump_mid_jump", A), ("is_in_water", P)], "rows": [
+                (0, b("SetEntityLookTargetSometimes.create(EntityTypes.PLAYER, 6.0f, UniformInt.of(30, 60))",
+                      "SetEntityLookTargetSometimes", type="player", f=[6.0], n=[30, 60])),
+                (1, b("new FollowTemptation(&FrogAi.lambda$initSwimActivity$0)", "FollowTemptation", f=[1.25, 2.5, 2.5])),
+                (2, b("StartAttacking.create(&FrogAi.lambda$initSwimActivity$1, &FrogAi.lambda$initSwimActivity$2)",
+                      "StartAttacking", finder="FrogAi.NEAREST_ATTACKABLE")),
+                (3, b("TryFindLand.create(8, 1.5f)", "TryFindLand", f=[1.5], n=[8])),
+                # (stroll(1, 1): stroll(speed, mayStrollFromWater), which is what stroll(speed) is.)
+                (5, gate([(b("RandomStroll.swim(0.75f)", "RandomStroll.swim", f=[0.75]), 1),
+                          (b("RandomStroll.stroll(1, 1)", "RandomStroll", f=[1.0]), 1),
+                          (b("SetWalkTargetFromLookTarget.create(1, 3)", "SetWalkTargetFromLookTarget", f=[1.0], n=[3]), 1),
+                          (b("BehaviorBuilder.triggerIf(&Entity.isInWater)", "BehaviorBuilder.triggerIf", pre="isInWater"), 5)],
+                         requires=[("walk_target", A)])),
+            ]},
+            {"method": "initLaySpawnActivity", "activity": "lay_spawn", "pairs": True, "set": "ImmutableSet",
+             "requires": [("long_jump_mid_jump", A), ("is_pregnant", P)], "rows": [
+                (0, b("SetEntityLookTargetSometimes.create(EntityTypes.PLAYER, 6.0f, UniformInt.of(30, 60))",
+                      "SetEntityLookTargetSometimes", type="player", f=[6.0], n=[30, 60])),
+                (1, b("StartAttacking.create(&FrogAi.lambda$initLaySpawnActivity$0, &FrogAi.lambda$initLaySpawnActivity$1)",
+                      "StartAttacking", finder="FrogAi.NEAREST_ATTACKABLE")),
+                (2, b("TryFindLandNearLiquid.create(8, 1, FluidTags.FROG_TRIES_TO_FIND_LAND_NEAR)", "TryFindLandNearLiquid",
+                      f=[1.0], n=[8])),
+                (3, b("TryLaySpawnOnFluidNearLand.create(Blocks.FROGSPAWN)", "TryLaySpawnOnFluidNearLand")),
+                (4, run_one([(b("RandomStroll.stroll(1)", "RandomStroll", f=[1.0]), 2),
+                             (b("SetWalkTargetFromLookTarget.create(1, 3)", "SetWalkTargetFromLookTarget", f=[1.0], n=[3]), 1),
+                             (b("new Croak()", "Croak"), 2),
+                             (b("BehaviorBuilder.triggerIf(&Entity.onGround)", "BehaviorBuilder.triggerIf", pre="onGround"), 1)])),
+            ]},
+            {"method": "initTongueActivity", "activity": "tongue", "first": 0, "memory": "attack_target", "rows": [
+                b("StopAttackingIfTargetInvalid.create()", "StopAttackingIfTargetInvalid"),
+                b("new ShootTongue(SoundEvents.FROG_TONGUE, SoundEvents.FROG_EAT)", "ShootTongue"),
+            ]},
+            {"method": "initJumpActivity", "activity": "long_jump", "pairs": True, "set": "ImmutableSet",
+             "requires": [("tempting_player", A), ("breed_target", A), ("long_jump_cooldown_ticks", A), ("is_in_water", A)], "rows": [
+                (0, b("new LongJumpMidJump(TIME_BETWEEN_LONG_JUMPS, SoundEvents.FROG_STEP)", "LongJumpMidJump", n=[100, 140])),
+                (1, b("new LongJumpToPreferredBlock(TIME_BETWEEN_LONG_JUMPS, 2, 4, 3.5714288f, &FrogAi.lambda$initJumpActivity$0, "
+                      "BlockTags.FROG_PREFER_JUMP_TO, 0.5f, &FrogAi.isAcceptableLandingSpot)", "LongJumpToPreferredBlock",
+                      f=[3.5714288, 2.0, 4.0], n=[100, 140])),
+            ]},
+        ],
+        "update": ["tongue", "lay_spawn", "long_jump", "swim", "idle"],
+        "constants": {"TIME_BETWEEN_LONG_JUMPS": "UniformInt.of(100, 140)"},
+    },
 }
 
 
@@ -458,7 +736,7 @@ def _activity_line(act: dict) -> str:
         rows = ", ".join(f"Pair.of(Integer.valueOf({prio}), {row['text']})" for prio, row in act["rows"])
         tail = ""
         if act.get("requires"):
-            tail = ", Set.of(" + ", ".join(f"Pair.of(MemoryModuleType.{m.upper()}, MemoryStatus.{STATUS[s]})" for m, s in act["requires"]) + ")"
+            tail = f", {act.get('set', 'Set')}.of(" + ", ".join(f"Pair.of(MemoryModuleType.{m.upper()}, MemoryStatus.{STATUS[s]})" for m, s in act["requires"]) + ")"
         return f"return ActivityData.create(Activity.{name}, ImmutableList.of({rows}){tail});"
     rows = ", ".join(row["text"] for row in act["rows"])
     tail = f", MemoryModuleType.{act['memory'].upper()}" if act.get("memory") else ""
@@ -517,7 +795,8 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
             held(brain["ai"], brain["ai_digest"], f"the brain of {name}")
         text = fields_of(version, brain["class"])
         short = brain["class"].rsplit(".", 1)[1]
-        provider = (f"BRAIN_PROVIDER = Brain.provider(List.of({', '.join('SensorType.' + s for s in brain['sensors'])}), "
+        named = f"List.of({', '.join('MemoryModuleType.' + m.upper() for m in brain['memories'])}), " if "memories" in brain else ""
+        provider = (f"BRAIN_PROVIDER = Brain.provider({named}List.of({', '.join('SensorType.' + s for s in brain['sensors'])}), "
                     f"&{short}.lambda$static$0);")
         found = re.search(r"^    (BRAIN_PROVIDER = .*)$", text, re.M)
         if not found or found.group(1) != provider:
@@ -592,6 +871,7 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
                 if m not in registered:
                     registered.append(m)
 
+        register(brain.get("memories", []))
         for s in brain["sensors"]:
             register(SENSORS[s]["requires"])
         # Every behaviour, with the place its activity is added in and the order within it: the top ones sorted as
@@ -648,7 +928,8 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
                 die(f"{where}: {row['kind']} is no kind of gen_brains.BEHAVIORS")
             shape = kind["shape"]
             cond_first, cond_count = conditions_of(_needs(row))
-            duration = row.get("duration") if kind.get("duration") == "args" else kind.get("duration", (0, 0))
+            # (A row's own goes before its class's: "new MoveToTargetSink(500, 700)" beside "new MoveToTargetSink()".)
+            duration = row.get("duration", (0, 0) if "duration" not in kind else None if kind["duration"] == "args" else kind["duration"])
             if shape in ("behavior", "nothing") and (not duration or not 0 <= duration[0] <= duration[1] <= 0xFFFF):
                 die(f"{where}: {row['text']} runs for {duration} ticks")
             duration = duration or (0, 0)
@@ -688,9 +969,9 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
             erased_first, erased_count = list_of([act["memory"]] if act.get("memory") else [])
             activities_out.append(f"    {{kActivity{camel(act['activity'])}, {cond_first}, {cond_count}, {erased_first}, {erased_count}}},  // {name}\n")
         slots = [registered.index(m) if m in registered else None for m in memories]
-        if len(brain["update"]) > 4 or any(a not in added for a in brain["update"]):
-            die(f"{where}.update: more than four activities, or one the brain has not")
-        update = [f"kActivity{camel(a)}" for a in brain["update"]] + ["0"] * (4 - len(brain["update"]))
+        if len(brain["update"]) > 5 or any(a not in added for a in brain["update"]):
+            die(f"{where}.update: more than five activities, or one the brain has not")
+        update = [f"kActivity{camel(a)}" for a in brain["update"]] + ["0"] * (5 - len(brain["update"]))
         brain_of[name] = len(brains_out)
         brains_out.append(
             f"    {{{first_row}, {len(flat)}, {len(top)}, {first_sensor}, {len(brain['sensors'])}, {first_activity}, "
@@ -750,20 +1031,28 @@ inline constexpr unsigned char kRowChild = 16;      // a gate's child: Brain.tic
 // What BehaviorBuilder.triggerIf(predicate, behaviour) asks of the mob before the behaviour.
 inline constexpr unsigned char kPreNone = 0, kPreAdult = 1, kPreBaby = 2;
 inline constexpr unsigned char kPreMayMove = 3;  // "Predicate.not(Camel::refuseToMove)"
+inline constexpr unsigned char kPreOnGround = 4, kPreInWater = 5;  // Entity.onGround, Entity.isInWater
 // Whom a StartAttacking takes (BehaviorRow::n[0]): its TargetFinder.
 """ + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FINDERS.values())) + """// What an EraseMemoryIf asks before it forgets (BehaviorRow::n[0]): its Predicate.
 """ + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FORGETS.values())) + """inline constexpr unsigned short kAnyType = 0xFFFF;
 // A behaviour of a brain, with what it was made with, by kind:
 //   f   Swim: the chance of a jump a tick. AnimalPanic, RandomStroll, SetWalkTargetFromLookTarget, BabyFollowAdult,
-//       AnimalMakeLove, SetWalkTargetFromAttackTargetIfTargetOutOfReach, SetWalkTargetAwayFrom: the speed modifier.
-//       FollowTemptation: the speed modifier, and how near is near enough to a young one and to a grown one.
-//       SetEntityLookTargetSometimes: how far it looks. RandomLookAround: maxYaw, minPitch, maxPitch.
+//       AnimalMakeLove, SetWalkTargetFromAttackTargetIfTargetOutOfReach, SetWalkTargetAwayFrom, RandomSwim, TryFindLand,
+//       TryFindLandNearLiquid: the speed modifier. FollowTemptation: the speed modifier, and how near is near enough to a
+//       young one and to a grown one. SetEntityLookTargetSometimes: how far it looks. RandomLookAround: maxYaw, minPitch,
+//       maxPitch. (SnifferPanic, SnifferMakeLove, SnifferFollowTemptation: as the class each extends. SetEntityLookTarget:
+//       how far it looks.) LongJumpToRandomPos, LongJumpToPreferredBlock: maxJumpVelocityMultiplier, maxLongJumpHeight and
+//       maxLongJumpWidth (whole numbers). PrepareRamNearestTarget: walkSpeed. RamTarget: the speed modifier, and the force
+//       of its knockback - a young one's, a grown one's.
 //   n   SetEntityLookTargetSometimes, RandomLookAround: the two bounds of its interval. BabyFollowAdult: the two
 //       bounds of the range it follows in. AnimalMakeLove, SetWalkTargetFromLookTarget: closeEnoughDistance.
 //       MeleeAttack: the ticks between two blows. StartAttacking: kFinder*. RandomSitting: the seconds it keeps a pose
 //       at the least. BecomePassiveIfMemoryPresent: the ticks it is passive for. SetWalkTargetAwayFrom: desiredDistance,
-//       and interruptCurrentWalk. EraseMemoryIf: kForget*.
-//   type    SetEntityLookTargetSometimes: the entity type it looks at (kAnyType: anybody). AnimalMakeLove: the partner's.
+//       and interruptCurrentWalk. EraseMemoryIf: kForget*. LongJumpMidJump, LongJumpToRandomPos, LongJumpToPreferredBlock:
+//       the two bounds of timeBetweenLongJumps. PrepareRamNearestTarget: minRamDistance, maxRamDistance, ramPrepareTime.
+//       TryFindLand, TryFindLandNearLiquid: how far.
+//   type    SetEntityLookTargetSometimes, SetEntityLookTarget: the entity type it looks at (kAnyType: anybody).
+//           AnimalMakeLove: the partner's.
 //   memory  CountDownCooldownTicks: which it counts down. BecomePassiveIfMemoryPresent: which makes it so.
 //       SetWalkTargetAwayFrom: what it walks away from - a place (kValuePos) or an entity. EraseMemoryIf: what it forgets.
 // `conditions`: kConditions[conditions .. + condition_count), its entry condition. `children`: of a gate, the rows
@@ -801,7 +1090,7 @@ struct Brain {
     unsigned short sensors, sensor_count;
     unsigned short activities, activity_count;
     unsigned char memory_count;
-    unsigned char update[4], update_count;
+    unsigned char update[5], update_count;
     unsigned char slot_of[kMemoryKinds];
 };
 inline constexpr Brain kBrains[] = {

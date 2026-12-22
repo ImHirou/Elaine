@@ -318,6 +318,33 @@ TEST(Loot, AMobDropsWhatItsTableGives) {
     EXPECT_EQ(dies(et::kItem), Drops{});
 }
 
+TEST(Loot, WhatAFrogEatsGivesWhatTheFrogIs) {
+    // entities/slime.json: of the smallest, one of two entries - nought to two slime balls (and more for looting), or, where
+    // the source's entity is a frog, one of them and no draw. entities/magma_cube.json: of the smallest nothing, but where a
+    // frog killed it the light of its kind: warm pearlescent, cold verdant, temperate ochre.
+    Who frog;
+    frog.type = et::kFrog;
+    frog.living = true;
+    Death eaten;
+    eaten.killer = eaten.direct = &frog;
+    EXPECT_EQ(dies(et::kSlime, {}, eaten), (Drops{{it::kSlimeBall, 1}}));
+    EXPECT_EQ(dies(et::kMagmaCube, {}, eaten), (Drops{{it::kOchreFroglight, 1}}));
+    frog.frog_variant = 1;
+    EXPECT_EQ(dies(et::kMagmaCube, {}, eaten), (Drops{{it::kPearlescentFroglight, 1}}));
+    EXPECT_EQ(dies(et::kSlime, {}, eaten), (Drops{{it::kSlimeBall, 1}}));
+    frog.frog_variant = 2;
+    EXPECT_EQ(dies(et::kMagmaCube, {}, eaten), (Drops{{it::kVerdantFroglight, 1}}));
+    // Whoever else killed it is no frog, whatever kind of one it is said to be.
+    Who wolf = frog;
+    wolf.type = et::kWolf;
+    Death bitten;
+    bitten.killer = bitten.direct = &wolf;
+    EXPECT_EQ(dies(et::kMagmaCube, {}, bitten), Drops{});
+    EXPECT_EQ(dies(et::kSlime, drawn({0}), bitten), Drops{});
+    // And a frog itself leaves nothing.
+    EXPECT_EQ(dies(et::kFrog), Drops{});
+}
+
 TEST(Loot, WhatAMobGivesWhileItLives) {
     // The tables the game names for it (BuiltInLootTables): asked of the mob - its colour, its variant - and no more.
     namespace rows = proto::gen::loot;

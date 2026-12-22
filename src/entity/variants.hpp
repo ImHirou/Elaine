@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What a farm animal is one of - a cow's, a pig's and a chicken's variant and sound variant, a mooshroom's
-// colour - to the wire and to a tag: which synchronized value carries it (Cow.DATA_VARIANT_ID ...), by
+// What a farm animal or a frog is one of - a cow's, a pig's and a chicken's variant and sound variant, a mooshroom's
+// colour, a frog's variant - to the wire and to a tag: which synchronized value carries it (Cow.DATA_VARIANT_ID ...), by
 // which serializer, under which names, and which one an entity is made as. Kept with an entity as its id
 // and one (entity::Cold::variant, sound; 0: what its kind is made as), so that an entity nothing was said
 // of needs nothing kept.
@@ -46,6 +46,15 @@ constexpr Variants variants_of(u32 type) {
                     reg::chicken_variant::kNames, reg::chicken_sound_variant::kNames};
         case et::kMooshroom:  // (an int, by MushroomCow.Variant's id: RED is what one is made as)
             return {ed::mushroom_cow::kType, ed::serializer::kInt, kMooshroomRed, kNoData, 0, 0, kMooshroomNames, {}};
+        case et::kFrog:
+            return {ed::frog::kVariant,
+                    ed::serializer::kFrogVariant,
+                    reg::frog_variant::kTemperate,
+                    kNoData,
+                    0,
+                    0,
+                    reg::frog_variant::kNames,
+                    {}};
         default: return {};
     }
 }
