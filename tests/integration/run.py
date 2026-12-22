@@ -21470,6 +21470,16 @@ def block_data_in(srv: Server, dimension: str, pos: tuple, path: str = "") -> st
     return srv.wait_log(head, since=since)[since:].split(head, 1)[1].splitlines()[0]
 
 
+def answer_of_the_end(c: Client, line: str) -> str:
+    """The key of what she is told of a command that runs in the end, wherever she is herself: from another dimension it is another
+    thread's to answer, and it is waited for."""
+    since = len(c.chat)
+    c.send("chat_command", mc.mc_str(f"execute in minecraft:the_end run {line}"))
+    let(c, lambda: c.said(since), ticks=3000)
+    said = c.said(since)[0]
+    return said.get("translate") or said["extra"][0].get("translate")
+
+
 def to_the_end(srv: Server, c: Client, at: str = "8.5 100 8.5", view: int = 4) -> None:
     """An operator goes to the end, and waits for what it sees there."""
     cross_over(c, f"execute in minecraft:the_end run tp @s {at}", view=view)
@@ -21564,12 +21574,10 @@ def an_end_that_is_left_is_the_same_when_somebody_comes_back(srv: Server):
     a.send("player_loaded")
     settle(a)
     make_op(srv, a, "Alice")
-    far = "execute in minecraft:the_end run setblock 150 100 150"   # (chunk 9, 9: she sees two)
 
-    def there() -> bool:
-        said = run_command(a, f"{far} stone", ticks=6)["said"][0]   # (from the overworld it is another thread's to answer)
-        what = said.get("translate") or said["extra"][0].get("translate")
-        assert what in ("commands.setblock.success", "commands.setblock.failed", "argument.pos.unloaded"), said
+    def there() -> bool:                                            # (chunk 9, 9: she sees two)
+        what = answer_of_the_end(a, "setblock 150 100 150 stone")
+        assert what in ("commands.setblock.success", "commands.setblock.failed", "argument.pos.unloaded"), what
         return what != "argument.pos.unloaded"                      # (failed: there, and stone already)
     to_the_end(srv, a, view=2)
     let(a, lambda: a.bars)
@@ -21786,10 +21794,7 @@ def the_middle_leaves(srv: Server, a: Client, away: str) -> None:
         cross_over(a, away, view=4)
         a.send("player_loaded")
 
-    def gone() -> bool:
-        said = run_command(a, "execute in minecraft:the_end run setblock 0 200 0 air", ticks=6)["said"][0]
-        return (said.get("translate") or said["extra"][0].get("translate")) == "argument.pos.unloaded"
-    let(a, gone, ticks=1500)
+    let(a, lambda: answer_of_the_end(a, "setblock 0 200 0 air") == "argument.pos.unloaded", ticks=1500)
 
 
 def bedrock_in_the_middle(c: Client) -> list:
