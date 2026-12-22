@@ -3928,6 +3928,55 @@ def a_book_is_written_signed_and_read(srv: Server):
         d.close()
 
 
+@test()
+def a_goats_horn_is_blown(srv: Server):
+    """InstrumentItem.use: a horn is held up for as long as its instrument sounds - seven seconds -, heard by the others from where
+    its player is, at a volume of sixteen (256 blocks), and by who blows it from its own client alone; no arm swings. It is on its
+    cooldown for as long, let go of or not, and does nothing while it is; one that has no instrument never does."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack"}
+    D_USING = mc.DATA["kLivingEntityFlags"]
+    using = lambda: a.entities[idb].data.get(D_USING, (BYTE, 0))[1]     # noqa: E731
+    first = mc.SOUND["kItemGoatHornSound0"]
+    INSTRUMENTS = sorted(mc.load_registry("instrument"))
+    assert len(INSTRUMENTS) == 8
+    give(b, 36, I["kGoatHorn"])
+    give_stack(b, 45, "kGoatHorn", {"kInstrument": varint(INSTRUMENTS.index("minecraft:call_goat_horn") + 1)})
+    b.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(I["kGoatHorn"], 1, {}, ("kInstrument",)))
+    settle(a, b)
+
+    def blows(hand: int = 0) -> tuple:
+        heard, own, mark = len(a.entity_sounds), len(b.entity_sounds), len(a.entity_log)
+        use(b, 1, 0.0, 0.0, hand)
+        settle(a, b, ticks=3)
+        assert len(b.entity_sounds) == own and not [e for e in a.entity_log[mark:] if e[0] == "swing_animation"]
+        return [s for s in a.entity_sounds[heard:]], using()
+
+    (sound,), hand = blows()
+    assert sound[1:] == (2, idb, 16.0, 1.0) and first <= sound[0] < first + 8 and hand == 1, (sound, hand)     # RECORDS
+    assert b.cooldowns == [("minecraft:goat_horn", 140)], b.cooldowns
+    b.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+    settle(a, b)
+    assert not using() & 1
+    assert blows() == ([], 0) and blows(1) == ([], 0), "either of them: they are one group"
+    for _ in range(300):
+        if b.cooldowns[-1] == ("minecraft:goat_horn", 0):
+            break
+        settle(a, b, ticks=1)
+    over = lambda: sum(1 for e in b.entity_log if e == ("entity_event", idb, 9))     # noqa: E731
+    before = over()
+    (other,), hand = blows(1)
+    assert other[0] != sound[0] and hand == 3, (other, sound, hand)     # LivingEntity's flags: using, and with the other hand
+    for _ in range(300):
+        if over() != before:
+            break
+        settle(a, b, ticks=1)
+    settle(a, b)
+    assert over() == before + 1 and not using() & 1 and b.cooldowns[-1] == ("minecraft:goat_horn", 0), b.cooldowns
+    hold(b, 1)
+    assert blows() == ([], using()) and not using() & 1 and len(b.cooldowns) == 4, b.cooldowns
+
+
 # ----------------------------------------------------------------------------- chests, furnaces, crafting, TNT
 
 AIR = 0

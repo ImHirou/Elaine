@@ -1358,6 +1358,9 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "item.book.put",
           # (what goes into a bundle and comes out of it - server/items/bundles.cpp)
           "item.bundle.insert", "item.bundle.insert_fail", "item.bundle.remove_one", "item.bundle.drop_contents",
+          # (a compass on a lodestone, a spyglass raised and lowered; what a horn sounds like is its instrument's, gen_food: the
+          # tests name the first)
+          "item.goat_horn.sound.0",
           # (the farm animals: what a hand does to one - server/mobs/mob_animals.cpp - and what the tests hear of them)
           "entity.cow.milk", "entity.sheep.shear", "entity.sheep.ambient", "entity.mooshroom.shear", "entity.mooshroom.milk",
           "entity.chicken.egg", "entity.chicken.ambient", "entity.baby_chicken.ambient", "entity.pig.eat",
@@ -1469,7 +1472,7 @@ def ported_block(game_block: dict):
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
-              "kEmptyMap", "kEnderEye", "kBundle", "kBook"]
+              "kEmptyMap", "kEnderEye", "kBundle", "kBook", "kInstrument"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1544,6 +1547,9 @@ PORTED_ITEMS = {
     # in it when that is closed (edit_book: Game::on_edit_book, server/items/books.cpp).
     "WritableBookItem": ("kBook", {"use"}),
     "WrittenBookItem": ("kBook", {"use"}),
+    # use: held up for as long as it sounds (getUseDuration), heard as far as its instrument is, and on its cooldown
+    # (server/items/held_up.cpp). getUseAnimation: how its client holds it.
+    "InstrumentItem": ("kInstrument", {"getUseAnimation", "getUseDuration", "use"}),
 }
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The
 # pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (potions, charges, fireworks,

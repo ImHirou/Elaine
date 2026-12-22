@@ -2449,6 +2449,8 @@ class Game {
     // ---- books in a hand (server/items/books.cpp)
     void open_book(u32 pi, u32 hand);
     void on_edit_book(u32 pi, const proto::sb::EditBook& e);
+    // ---- what is held up and only seen and heard: a horn (server/items/held_up.cpp)
+    void play_instrument(u32 pi, const ItemStack& held, u32 hand);
     // ---- the chiseled bookshelf (server/blocks/bookshelves.cpp)
     static constexpr u32 kBookshelfSlots = 6;  // ChiseledBookShelfBlockEntity.MAX_BOOKS_IN_STORAGE
     Used use_bookshelf(u32 pi, proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, const ItemStack& held,

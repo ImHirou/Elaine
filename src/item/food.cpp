@@ -279,6 +279,20 @@ bool song_of(const ItemStack& stack, Song& out) {
     return true;
 }
 
+const Instrument* instrument_of(const ItemStack& stack) {
+    if (stack.empty()) return nullptr;
+    const Patches::Found played = effective(stack, component::kInstrument);
+    if (played.state != Patches::State::kSet) return nullptr;
+    const u32 holder = proto::Reader(played.value).varint();  // (a Holder: its id + 1 - one that is written out is not read)
+    static constexpr auto kAll = [] {
+        std::array<Instrument, std::size(gf::kInstruments)> all{};
+        for (usize i = 0; i < all.size(); ++i)
+            all[i] = {gf::kInstruments[i].sound, gf::kInstruments[i].ticks, gf::kInstruments[i].range};
+        return all;
+    }();
+    return holder == 0 || holder > kAll.size() ? nullptr : &kAll[holder - 1];
+}
+
 bool is_note_block_top(u32 item) {
     for (const u16 head : gf::kNoteTops)
         if (head == item) return true;

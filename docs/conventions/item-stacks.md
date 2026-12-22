@@ -36,3 +36,7 @@ destroyed - hurt until nothing is left of it, not taken away - lies there: `Game
 `edit_book`, for a slot of the hotbar or the off hand that has `writable_book_content`, and is paid for as a creative client's stack is
 (`admit_heavy`): a hundred pages are three hundred kilobytes. Its steps, and those of the other things used in a hand, are
 `compare.py swing_probe -k book` (`horn`, `spyglass`, `compass`, `stick`, `map`).
+
+**What is held up and only seen and heard** - a horn, a spyglass - is `server/items/held_up.cpp`: begun by `Game::start_using`, counted down in
+`Game::tick_use`, which every such item has a branch in, and ended by `Game::complete_using`. What an instrument sounds like, how far
+and how long is generated (`gen_food.py`: `item::instrument_of`), by its id in `minecraft:instrument`.

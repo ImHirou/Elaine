@@ -52,8 +52,8 @@ Reading the diff:
     itself while the game runs (a grunt, a hop) is left out, and a hop in the very tick of a hit would
     show as a difference - run it again. What the tracker tells in a step is compared as a set; of an
     entity it merely sees a client is told fewer attributes by ours (docs/architecture.md, "Attributes").
-  * What else is used in a hand has a section each (`--only=book`): books that are written,
-    signed and opened.
+  * What else is used in a hand has a section each (`--only=book`, `horn`): books that are written,
+    signed and opened, a goat's horn.
   * Known differences that remain are listed in docs/architecture.md ("Items", "Compared with
     vanilla"): the spear.
 """
@@ -83,7 +83,7 @@ ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode"}
 # What the last sections bring besides (USED, and compared of their steps alone): a book that opens, what is said over the hotbar.
 OF_USED = {"open_book", "system_chat"}
-USED = {"book"}
+USED = {"book", "horn"}
 LOGGED = ARM | WORLD | ITEMS | OF_HITS | OF_USED | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
                                           "block_changed_ack", "set_entity_data", "cooldown", "update_mob_effect",
                                           "remove_mob_effect", "player_position"}
@@ -896,6 +896,16 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("books: a book and quill with a written one's pages, a stone with them", lambda: (
         b.give(36, "kWritableBook", 1, book(False, "p")), b.give(37, "kStone", 1, book(False, "p")), b.select(0), b.use(), b.select(1), b.use()))
     step("books: nothing is left of them", lambda: ([b.give(slot, None) for slot in range(9, 46)], b.select(0)))
+
+    section[0] = "horn"
+    step("horn: it is blown for seven seconds, and not again before they are over", {
+        0: lambda: b.give(36, "kGoatHorn"), 2: b.use, 60: b.use}, ticks=160)
+    step("horn: let go of early, it waits all the same", {0: b.use, 10: lambda: b.action(RELEASE_USE), 20: b.use, 145: b.use,
+                                                          150: lambda: b.action(RELEASE_USE)}, ticks=300)
+    step("horn: another instrument, in the off hand", {0: lambda: b.give(45, "kGoatHorn", 1, {"kInstrument": varint(8)}), 2: lambda: b.use(1),
+                                                       10: lambda: b.select(1)}, ticks=160)
+    step("horn: one that has none", {0: lambda: without(37, "kGoatHorn", "kInstrument"), 2: b.use}, ticks=12)
+    step("horn: they are put away", lambda: (b.give(36, None), b.give(37, None), b.give(45, None), b.select(0)))
 
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
