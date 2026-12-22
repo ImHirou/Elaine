@@ -34,6 +34,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "base/buf.hpp"
@@ -55,6 +56,9 @@ struct RegionWork {
     std::vector<u64> ticks;  // the (chunk, list, type, block) that have a tick: an open-addressing set
     u32 tick_count = 0;
     base::ByteBuf tag;  // a block entity's tag while the region writes one
+    // The biomes of the chunk that is decorated, once its features ask for them (Region::biome).
+    BiomeGrid biomes;
+    std::optional<ZoomedBiomes> zoomed;
 };
 
 class Region {
@@ -147,8 +151,22 @@ class Region {
         return chunks_[slot]->height[type][(static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4] + min_y_;
     }
 
-    // LevelReader.getBiome: the biome of the cell BiomeManager picks for the block.
-    u16 biome(i32 x, i32 y, i32 z) const;
+    // The highest there is of what OCEAN_FLOOR_WG says of the nine chunks' columns - which no decoration changes. Over it
+    // there is no ground: an ore of the heights, as most are, is seen to be none at once.
+    i32 highest_floor() {
+        if (highest_floor_ == INT32_MIN) find_highest_floor();
+        return highest_floor_;
+    }
+
+    // LevelReader.getBiome: the biome of the cell BiomeManager picks for the block. (Nearly all that is asked is asked of
+    // the chunk that is decorated: some hundred placements and each of its columns.)
+    u16 biome(i32 x, i32 y, i32 z) const {
+        if (LIKELY((x >> 4) == center_x_ && (z >> 4) == center_z_ && static_cast<u32>(y - min_y_) <= height_)) {
+            if (UNLIKELY(!work_.zoomed)) gather_biomes();
+            return work_.zoomed->at(x, y, z);
+        }
+        return biome_around(x, y, z);
+    }
     // The biomes there are in the nine chunks, a bit each (what applyBiomeDecoration collects).
     void possible_biomes(u64 out[2]) const;
 
@@ -222,6 +240,9 @@ class Region {
         return world::kAir;
     }
     NOINLINE u16* spread(u32 section);
+    NOINLINE void find_highest_floor();
+    NOINLINE void gather_biomes() const;
+    u16 biome_around(i32 x, i32 y, i32 z) const;
     NOINLINE void log_write(i32 x, i32 y, i32 z, u16 state);
     void update_height(world::GenChunk& chunk, u32 slot, u32 type, i32 x, i32 y, i32 z, u16 state);
     void put_placeholder(world::GenChunk& chunk, u32 at);
@@ -236,8 +257,9 @@ class Region {
     i32 min_y_;              // the dimension's lowest block...
     u32 height_, sections_;  // ...its height, and the sections a chunk of it has
     i32 center_x_ = 0, center_z_ = 0;
-    u32 nine_ = 0;  // the slot of the chunk at (center - 1, center - 1)
-    u32 used_ = 0;  // sections spread out so far
+    u32 nine_ = 0;                   // the slot of the chunk at (center - 1, center - 1)
+    i32 highest_floor_ = INT32_MIN;  // of the nine, once asked
+    u32 used_ = 0;                   // sections spread out so far
     u16* flat_[RegionWork::kSections];
     u16 non_air_[RegionWork::kSections];  // LevelChunkSection.nonEmptyBlockCount, as it is now
     u32 dirty_[RegionWork::kChunks];      // a bit a section: written to

@@ -46,7 +46,6 @@ struct FeatureWork {
     std::vector<Pos> waiting;     // FeaturePlacer.positions: what is still to go through a placement...
     std::vector<u16> waiting_at;  // ...and which (modifierIndices)
     std::vector<Pos> made;        // modifiedPositions: what the placement at hand made
-    std::vector<u64> tested;      // OreFeature.doPlace: the blocks of its box an ore has looked at
 
     // A tree (tree.cpp). What it set, as TreeFeature.place keeps it - in sets with a Java HashSet's order...
     JavaHashSet roots, trunks, foliage, decorations;
