@@ -6996,18 +6996,16 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console(f"damage {who} 4 minecraft:arrow")
         lock.run(2)
         out.append(("an enderman on a pig, and an arrow", {"health": query(who, "Health"), "sits": seat(tag, who)}))
-        # ---- who comes on whom: as many as it takes until one does - forty at a time, where a stand is, in a game that stands still
+        # ---- who comes on whom: as many as it takes until one does - forty at a time, in a game that stands still
         for name, mount, comes, most in (("a spider that carries somebody", "kSpider", "spider", 1400),
                                          ("a chicken that somebody came on", "kChicken", "zombie", 6000)):
             begin()
-            known, carried = len(a.added), None
-            for i in range(40):
-                lock.console(f'summon minecraft:armor_stand {w((i % 8, 0, 3 + i // 8))[0]!r} {FLOOR} {w((0, 0, 3 + i // 8))[2]!r} '
-                             '{Marker:1b,Tags:["mp","here"]}')
-            lock.sync()
+            carried = None
             for _ in range(most // 40):
                 mark = len(a.sat)
-                lock.console(f"execute at @e[tag=here] run summon minecraft:{comes} ~ ~ ~")
+                for i in range(40):         # (no tag at all: with one nobody is asked who comes with it)
+                    x, _, z = w((i % 8, 0, 3 + i // 8))
+                    lock.console(f"summon minecraft:{comes} {x + 0.5!r} {FLOOR} {z + 0.5!r}")
                 lock.sync()
                 lock.sync()
                 a.absorb()
@@ -7031,21 +7029,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.run(12)
         a.absorb()
         facts = {"laid": items_of(known), "is a jockey": [of_tag(of, "IsChickenJockey") for of in (hen, tag)], "counts": of_tag(tag, "EggLayTime")}
-        lock.console(f"data merge entity @e[tag={tag},limit=1] {{IsChickenJockey:0b}}")
-        lock.sync()
-        lock.run(8)
-        a.absorb()
-        facts["laid as a hen"] = items_of(known)
-        lock.console(f"data merge entity @e[tag={tag},limit=1] {{IsChickenJockey:1b,PersistenceRequired:0b}}")
-        lock.console(f"data merge entity @e[tag={hen},limit=1] {{PersistenceRequired:0b}}")
-        for name in (name_a, name_b):
-            lock.console(f"execute as {name} at @s run tp @s ~ ~140 ~")
+        # (A hundred and fifty blocks over everybody, and not told to stay: "removeWhenFarAway" is asked in its first tick.)
+        x, _, z = w(START)
+        for of, its in (("far", ""), ("rare", ",IsChickenJockey:1b")):
+            lock.console(f'summon minecraft:chicken {x + 0.5!r} {FLOOR + 150} {z + 0.5!r} {{Tags:["mp","{of}"]{its}}}')
         lock.sync()
         lock.run(3)
-        facts["with nobody near"] = [of_tag(of, "IsChickenJockey") is not None for of in (hen, tag)]
-        for name in (name_a, name_b):
-            lock.console(f"execute as {name} at @s run tp @s ~ ~-140 ~")
-        lock.sync()
+        facts["with nobody near"] = [of_tag(of, "IsChickenJockey") is not None for of in ("far", "rare")]
         out.append(("a chicken that is no hen", facts))
         begin()
         _, tag = summon_even("chicken", w(START)[0] + 0.5, float(FLOOR), w(START)[2] + 0.5, STILL + ",IsChickenJockey:1b")

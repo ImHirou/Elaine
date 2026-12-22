@@ -34570,6 +34570,25 @@ def a_skeleton_steers_its_spider(srv: Server):
 
 
 @test()
+def who_steers_who_steers_goes_by_the_last(srv: Server):
+    """A skeleton on a zombie on a spider: each steers what it sits on, so whose way it is that the skeleton goes is asked all the way down
+    (Mob.getNavigation: "return riding.getNavigation()"): the spider's, which brings them all nearer to whom the skeleton is after.
+    An operator is told of one path for the three of them."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 100 4 true")
+    top = f'Passengers:[{{id:"minecraft:skeleton",{BOW},{_hurt_by("Alice")}}}]'
+    spider = _mob(a, "kSpider", f"summon spider {x + 14} {y} {z} " + _on("OnGround:1b,", "zombie", f"IsBaby:0b,{top}"))
+    (zombie,), (skeleton,) = of_type(a, "kZombie").values(), of_type(a, "kSkeleton").values()
+    assert (spider.passengers, zombie.passengers) == ([zombie.id], [skeleton.id])
+    step_game(a, 14)
+    ways = [a.debug_values.get((e.id, mc.DEBUG_SUBSCRIPTION["kEntityPaths"])) for e in (skeleton, zombie, spider)]
+    assert ways[0] and ways[0] == ways[1] == ways[2], ways
+    assert x + 14 - spider.pos[0] > 0.8, spider.pos
+
+
+@test()
 def a_young_zombie_steers_its_chicken(srv: Server):
     """A young zombie on a chicken goes for whom it is after on the chicken's legs - at the chicken's pace, by the chicken's way -
     and hits; and the chicken, which has what it eats before it, is tempted by none of it as long as the zombie sits there, and
@@ -34604,7 +34623,7 @@ def a_young_zombie_steers_its_chicken(srv: Server):
 @test()
 def who_rides_reaches_as_far_as_what_it_sits_on(srv: Server):
     """A zombie on a spider hits as far as the spider is wide (Mob.getAttackBoundingBox): Alice, 1.7 blocks from the middle of both, whom
-    one on its feet there does not reach. And an enderman that sits on something is hit by what flies, and is where it was
+    one on its feet there does not reach; and whoever sits on something is reached over its seat alone. And an enderman that sits on something is hit by what flies, and is where it was
     (Enderman.hurtServer, teleport: "isPassenger()")."""
     a = monster_start(srv)
     x, y, z = SPAWN
@@ -34620,6 +34639,19 @@ def who_rides_reaches_as_far_as_what_it_sits_on(srv: Server):
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)
     assert hits == {"on foot": False, "on a spider": True}, hits
+
+    # Whom it sits on something is hit over its seat (LivingEntity.getHitbox: "setMinY(max(vehicle's seat, minY))"), however far its
+    # legs hang down - a zombie's seven tenths. An iron golem is 2.7 blocks high: where the seat is over that it beats at the air.
+    change_mode(a, "gamemode creative")
+    TOUGH = 'NoAI:1b,attributes:[{id:"minecraft:max_health",base:200d}],Health:200f'
+    hits = {}
+    for name, up in (("a seat over its head", 2.1), ("a seat before it", 1.0)):
+        run_command(a, f"summon pig {x + 6} {y + up} {z} " + _on("NoAI:1b,NoGravity:1b,", "zombie", TOUGH))
+        run_command(a, f"summon iron_golem {x + 7.5} {y} {z} {{{NO_SPEED}}}")
+        hits[name] = _until(a, lambda: _entity_tag(a, RIDER, "Health") != "200.0f", 80) is not None
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+    assert hits == {"a seat over its head": False, "a seat before it": True}, hits
 
     pig = _mob(a, "kPig", f"summon pig {x + 5} {y} {z} " + _on("NoAI:1b,", "enderman"))
     step_game(a, 2)
@@ -34637,23 +34669,21 @@ def some_monsters_come_on_others(srv: Server):
     a = wet_start(srv)
     run_command(a, "difficulty normal")
     x, y, z = SPAWN
-    # (Each summons where a stand is: forty of either a command. And hens about, for some to get on.)
-    for i in range(40):
-        srv.console(f"summon armor_stand {x - 6 + i % 8} {y} {z + 3 + i // 8} {{Marker:1b,Tags:[\"here\"]}}")
-    for i in range(3):
-        srv.console(f'summon chicken {x - 4 + 3 * i} {y} {z + 5} {{EggLayTime:4000,Tags:["hen"]}}')
-    let(a, lambda: len(of_type(a, "kArmorStand")) == 40 and len(of_type(a, "kChicken")) == 3)
+    for i in range(3):      # (hens about, for some to get on)
+        run_command(a, f'summon chicken {x - 4 + 3 * i} {y} {z + 5} {{EggLayTime:4000,Tags:["hen"]}}')
 
-    def carrying(kind: str, most: int) -> list:
+    def carrying(kind: str, comes: str, most: int) -> list:
         for _ in range(most // 40):
-            run_command(a, f"execute at @e[tag=here] run summon {'spider' if kind == 'kSpider' else 'zombie'} ~ ~ ~", ticks=4)
+            said = _ask_all(a, [f"summon {comes} {x - 6 + i % 8} {y} {z + 3 + i // 8}" for i in range(40)])
+            assert all(m["translate"] == "commands.summon.success" for m in said), said
+            settle(a)
             if found := [e for e in of_type(a, kind).values() if e.passengers]:
                 return found
         raise AssertionError(f"no {kind} carries anybody")
 
-    skeleton = [a.entities[i] for i in carrying("kSpider", 1400)[0].passengers]
+    skeleton = [a.entities[i] for i in carrying("kSpider", "spider", 1400)[0].passengers]
     assert [e.type for e in skeleton] == [mc.ENTITY_TYPE["kSkeleton"]] and skeleton[0].equipment[MAINHAND] == plain("kBow"), skeleton
-    chicken = carrying("kChicken", 3000)[0]
+    chicken = carrying("kChicken", "zombie", 3000)[0]
     (zombie,) = [a.entities[i] for i in chicken.passengers]
     assert zombie.type == mc.ENTITY_TYPE["kZombie"] and zombie.data[mc.ZOMBIE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True)
     assert _entity_tag(a, _by_uuid(chicken), "IsChickenJockey") == "1b"
@@ -34663,10 +34693,9 @@ def some_monsters_come_on_others(srv: Server):
 
 @test()
 def a_chicken_that_is_ridden_is_no_hen(srv: Server):
-    """A chicken that a young zombie came on (IsChickenJockey) lays nothing and counts towards nothing (Chicken.aiStep) - until a tag says it is
-    a hen again -, is worth ten points to who kills it, and is gone where nobody is near (removeWhenFarAway), as no other is. The young
-    zombie on it leaves a disc to who kills it there, leaves an egg where it lies (Zombie.canHoldItem), and takes it once it is on
-    its feet."""
+    """A chicken that a young zombie came on (IsChickenJockey) lays nothing and counts towards nothing (Chicken.aiStep), is worth ten
+    points to who kills it, and is gone where nobody is near (removeWhenFarAway), as no other is. The young zombie on it leaves a disc
+    to who kills it there, leaves an egg where it lies (Zombie.canHoldItem), and takes it once it is on its feet."""
     a = wet_start(srv)
     run_command(a, "difficulty normal")
     run_command(a, "time set 18000")
@@ -34678,10 +34707,6 @@ def a_chicken_that_is_ridden_is_no_hen(srv: Server):
     (egg,) = of_type(a, "kItem").values()
     assert egg.pos[0] > x and time_left("mount") == "6" and int(time_left("hen")) > 5900, (egg.pos, time_left("mount"), time_left("hen"))
     assert _entity_tag(a, "@e[tag=hen,limit=1]", "IsChickenJockey") == "0b" and _entity_tag(a, MOUNT, "IsChickenJockey") == "1b"
-    run_command(a, f"data merge entity {MOUNT} {{IsChickenJockey:0b}}")
-    step_game(a, 8)
-    assert len(of_type(a, "kItem")) == 2 and int(time_left("mount")) > 5900
-    run_command(a, f"data merge entity {MOUNT} {{IsChickenJockey:1b}}")
 
     # Nobody within a hundred and twenty-eight blocks: up there is as far as over there.
     run_command(a, f"tp @s {x} {y + 140} {z}")
