@@ -3760,6 +3760,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
     if console and wanted():
         at = place(101)
         near = lambda n: console(f"gamerule minecraft:fire_spread_radius_around_player {n}")
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)        # (copper weathers by a random tick, and a rod is copper)
 
         def strike(dx: int, dy: int, dz: int) -> None:
             """A bolt on top of the block that is there."""
@@ -3768,21 +3770,29 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
 
         step("the console lays stone, and nothing lights a fire", ticks=4,
              action=lambda: (near(0), fill(at(-5, 0, 1), at(5, 0, 10), "minecraft:stone")))
-        # The power is there with the bolt's first tick and over with the eighth after it; the lamp beside it, four later.
-        step("a rod with a lamp beside it", ticks=4,
-             action=lambda: (setblock(at(0, 1, 4), "minecraft:lightning_rod"), setblock(at(1, 1, 4), "minecraft:redstone_lamp")))
-        step("...is struck", lambda: strike(0, 1, 4), ticks=18)
-        for name, facing in (("lies", "east"), ("lies across", "north"), ("hangs", "down")):
-            step(f"a rod that {name}", ticks=4,
-                 action=lambda facing=facing: setblock(at(0, 1, 4), f"minecraft:lightning_rod[facing={facing}]"))
-            step(f"a rod that {name} is struck", lambda: strike(0, 1, 4), ticks=18)
+        # Its power is there with the bolt's first tick - which is told behind that tick, sooner or later: the step of its own - and
+        # over with the eighth after it, and the lamp beside it goes out four later. That is counted from a stone that is set, or
+        # taken away, as they begin: what a step's action does to a block is its tick 0.
+        marks = [0]
+
+        def struck(name: str, dx: int, dy: int, dz: int) -> None:
+            step(f"{name} is struck", lambda: strike(dx, dy, dz), ticks=1)
+            marks[0] += 1
+            step(f"{name}: how long its power lasts", ticks=16,
+                 action=lambda: setblock(at(5, 1, 2), "minecraft:stone" if marks[0] % 2 else "minecraft:air"))
+
+        for name, facing in (("a rod that stands", "up"), ("a rod that lies", "east"), ("a rod that lies across", "north"), ("a rod that hangs", "down")):
+            step(f"{name}, with a lamp beside it", ticks=4,
+                 action=lambda facing=facing: (setblock(at(0, 1, 4), f"minecraft:lightning_rod[facing={facing}]"),
+                                               setblock(at(1, 1, 4), "minecraft:redstone_lamp")))
+            struck(name, 0, 1, 4)
         step("a bolt that comes down beside a rod", lambda: strike(-2, 0, 4), ticks=12)
         # (Copper that has weathered is as new when it is struck, and a rod is copper: it is another block then, whose onPlace asks
         # for the tick that ends its power.)
-        step("a rod that has weathered, and waxed", ticks=4,
+        step("a rod that has weathered, and one that is waxed", ticks=4,
              action=lambda: (setblock(at(0, 1, 4), "minecraft:oxidized_lightning_rod"), setblock(at(3, 1, 7), "minecraft:waxed_oxidized_lightning_rod")))
-        step("...is struck", lambda: strike(0, 1, 4), ticks=18)
-        step("...and the waxed one", lambda: strike(3, 1, 7), ticks=18)
+        struck("a rod that has weathered", 0, 1, 4)
+        struck("a rod that is waxed", 3, 1, 7)
         step("copper that has weathered, stairs of it, and waxed", ticks=4,
              action=lambda: (setblock(at(-3, 1, 4), "minecraft:oxidized_copper"),
                              setblock(at(-3, 1, 7), "minecraft:weathered_cut_copper_stairs[facing=east,half=top]"),
@@ -3803,6 +3813,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place again", ticks=60, loose=True,
              action=lambda: (console("difficulty peaceful"), fill(at(-5, 1, 1), at(5, 3, 10), "minecraft:air"),
                              fill(at(-5, 0, 1), at(5, 0, 10), "minecraft:grass_block")))
+        speed(rest_speed)
 
     section("tnt")
     at = place(6)
