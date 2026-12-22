@@ -33623,6 +33623,20 @@ def a_cart_is_broken_by_blows_that_come_fast(srv: Server):
 
 
 @test()
+def a_cart_in_lava_is_gone_at_once(srv: Server):
+    """Lava counts forty for each time a cart is found in it, thrice in a tick: the second breaks it, and what is gone is still said
+    to burn (Entity.lavaHurt; VehicleEntity.hurtServer: "if (isRemoved()) return true")."""
+    a = wet_start(srv)
+    setblock(a, (8, -61, 11), "lava")
+    heard = len(a.sounds)
+    run_command(a, "summon minecart 8.5 -60.9 11.5")
+    (cart,) = of_type(a, "kMinecart")
+    step_game(a, 1)
+    burns = [s[0] for s in a.sounds[heard:] if s[0] == mc.SOUND["kEntityGenericBurn"]]
+    assert cart not in a.entities and len(burns) == 3, burns
+
+
+@test()
 def a_cart_that_has_rolled_out_rests(srv: Server):
     """A cart on a plain rail loses a twenty-fifth of its speed a tick and never all of it. Once that takes it nowhere any more its
     ticks are left out: what it has of it stays as it is - and a push has it go again."""

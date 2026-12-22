@@ -260,13 +260,15 @@ bool Game::cart_took(u32 slot, const double before[3], u32 pricks) {
     const auto here = [&] { return (row = ents_.resolve(self)) != kNone; };
     for (u32 i = 0; i < pricks && here(); ++i) hurt(row, entity::damage_of(dmg::kCactus), 1.0f);
     for (u32 i = 0; i < burnt.fire && here(); ++i) hurt(row, entity::damage_of(dmg::kInFire), burnt.fire_damage(i));
-    for (u32 i = 0; i < burnt.lava && here(); ++i) {
-        const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-        const bool quiet = silent(row);
-        if (hurt(row, entity::damage_of(dmg::kLava), 4.0f) && !quiet)
+    if (burnt.lava == 0 || !here()) return true;
+    // (What is gone is still told that it burns, as often as it was found in lava: VehicleEntity.hurtServer, "if (isRemoved())
+    // return true".)
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    const bool quiet = silent(row);
+    for (u32 i = 0; i < burnt.lava; ++i)
+        if ((!here() || hurt(row, entity::damage_of(dmg::kLava), 4.0f)) && !quiet)
             play_sound(gen::sound::kEntityGenericBurn, gp::kEntity[entity_type::kMinecart].sound_source, x, y, z, 0.4f,
                        2.0f + random_float() * 0.4f);
-    }
     return true;
 }
 
