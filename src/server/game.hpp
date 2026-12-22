@@ -272,7 +272,9 @@ class Game {
         // Bytes of stacks with components this client sent of late, as of heavy_inflow_tick (admit_heavy).
         u32 heavy_inflow = 0;
         u64 heavy_inflow_tick = 0;
-        MapThrottle maps_made;  // the maps it made of late, of empty ones and on tables
+        MapThrottle maps_made;        // the maps it made of late
+        MapThrottle maps_carried;     // ...and those it began to carry (MapThrottle::kCarry)
+        u16 map_at[inv::kSize] = {};  // where among the holders of the map in each slot it was found last: looked at first
         // ...and commandSpamThrottler: +20 for each command, -1 a tick, up to 20 a second of the threshold.
         u32 command_spam = 0;
         u64 command_spam_tick = 0;
@@ -3228,7 +3230,9 @@ class Game {
     // False: its table makes a map, and where the map leads is still being found - the chest is
     // filled when that is known (`spilling`: and what it holds then falls out where it stood).
     // `slots`: how many of its stacks the container has (Game::container_size) - 0: as the block that stands there says.
-    bool unpack_loot(u32 chest, bool spilling = false, u32 slots = 0);
+    // `by`: the player that opens it or breaks it, whose the maps are that the table makes (MapThrottle); kNone: nobody.
+    bool unpack_loot(u32 chest, bool spilling = false, u32 slots = 0, u32 by = kNone);
+    void loot_will_spill(u32 pi, proto::BlockPos pos);
     Used cannot_watch(u32 pi);
     u16 biome_at(i32 x, i32 y, i32 z) const;  // LevelReader.getBiome, as worldgen/biome's id
     u16 noise_biome_at(i32 x, i32 y, i32 z) const;
@@ -3266,7 +3270,8 @@ class Game {
     Used use_empty_map(u32 pi, u32 hand);
     // What a cartography table's menu asks (MenuWorld): of a map, and to make the map a result was marked to be.
     bool map_facts(const ItemStack& stack, u8& scale, bool& locked) const;
-    void map_crafted(ItemStack& stack, MapThrottle& by, u32 step);
+    bool makes_map(const ItemStack& stack) const;
+    void map_crafted(ItemStack& stack, bool refused = false);
     static bool menu_map_facts(void* game, const ItemStack& map, u8& scale, bool& locked);
     static void menu_crafted(void* game, ItemStack& stack);
     MenuWorld menu_world_{{this, &Game::menu_map_facts}, &Game::menu_crafted};
@@ -3274,12 +3279,14 @@ class Game {
     void load_maps();
     void save_maps();
     u32 row_of(MapData::Holder& h) const;
-    void carry_map(u32 pi, const ItemStack& stack, u32 id);
+    MapData::Holder* hold_map(u32 pi, u32 slot, u32 id);
+    i8 map_rotation(double yrot) const;
+    void carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 id);
     void bring_marks(MapData& map, const ItemStack& stack);
     void send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder);
     void tick_maps(u32 pi);
     void leave_maps(u32 pi, bool crossing = false);
-    bool carry_copy(u32 pi, const ItemStack& stack);
+    void wait_for_word(u32 map, std::string_view name);
     void tend_copies();
     bool drop_stale_holders(u32 id);
     void tend_watched();
@@ -3637,6 +3644,7 @@ class Game {
     MapThrottle crafter_maps_, chest_maps_;                      // the maps that crafters made of late, and loot tables
     std::vector<proto::cb::MapItemData::Decoration> map_marks_;  // send_map: the marks being sent
     bool copies_changed_ = false;
+    u32 copies_wait_ = 0;  // bits of dimensions: whose game stands and is to be told who carries its maps when it ticks again
     bool maps_elsewhere_ = false;  // another game has a map: what this game's players carry is looked at
     bool maps_told_ = false;       // ...and the others were told that this one has
     MapWorkList map_work_;

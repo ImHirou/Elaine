@@ -73,7 +73,7 @@ void Game::show_pot(BlockPos pos) {
 Game::Used Game::use_decorated_pot(u32 pi, BlockPos pos, const ItemStack& held, u32 hand) {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return Used::kPass;
-    if (has_loot_table(ref->data)) unpack_loot(ref->data);  // getTheItem: "unpackLootTable(null)"
+    if (has_loot_table(ref->data)) unpack_loot(ref->data, false, 0, pi);  // getTheItem: "unpackLootTable(null)"
     ItemStack& in = chests_[ref->data].items[0];
     const double x = pos.x + 0.5, y = pos.y + 0.5, z = pos.z + 0.5;
     if (!held.empty() && (in.empty() || (item::same_item_same_components(in, held) && in.count() < in.max_stack()))) {

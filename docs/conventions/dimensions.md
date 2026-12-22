@@ -105,11 +105,14 @@ was sent in) and bytes, or those and one pointer to a thing on the heap that nob
 bytes, or an object whose owner changes with the push. Never a pointer into a world, a buffer of a pool (pools are
 a thread's), an `ItemStack` (below), or anything the sender goes on using. Nothing is seen before the sender's
 `flush()`: what one loop mails becomes visible together, as what it sends its players does.
-**Whatever is sent is taken, however long it is**: of more than `Mail::kMaxBytes` (64 KiB) the ring carries the address
-alone (`Form::kWhole`), which neither the sender nor the reader has to know. A record that never fits its ring would
-hold back everything sent behind it for good, and an owner that stops waits until its last word is out (`settled`).
-What a client can make long is still bounded where it is made: a word to everybody by `kMaxSaid`
-(`server/everyone.hpp`: the hub and the games keep the last of them), the marks of a map by `MapData::kMostBrought`.
+**Whatever is sent is taken, however long it is**: of more than `Mail::kMaxBytes` (4 KiB) the ring carries the address
+alone (`Form::kWhole`: 24 bytes), which neither the sender nor the reader has to know. A record that never fits its ring
+would hold back everything sent behind it for good, and an owner that stops waits until its last word is out
+(`settled`). And a ring is read once a loop, so **what one loop sends has to fit it together**: long records cost it no
+more than short ones, and a sender whose records a client can ask for with a packet each bounds how many those are
+(a map that is carried: below). What a client can make long is bounded where it is made: a word to everybody by
+`kMaxSaid` (`server/everyone.hpp`: the hub and the games keep the last of them), the marks of a map by
+`MapData::kMostBrought`.
 
 - A game reads its mail once a loop, first thing after the chunks the workers finished: the hub's, then the games'
   in the order of dimensions. Nothing in a game waits for mail but a conducted game for its next loop.
@@ -510,9 +513,9 @@ back in the next; here it is always the next.
   meant: everyone, who shows system messages, who shows all chat, the operators) and the frame. The one way to say
   something to the server is still the function that said it to the game (`broadcast_system`, `broadcast_chat`,
   the admins' broadcast, `broadcast_all` for a packet that is everyone's): each ends in `tell_everyone`, and nothing
-  else calls it. The hub passes on, to every game but the one that said it; it reads none of it. (A record of mail
-  has a bound, `Mail::kMaxBytes`: a packet for everyone that is larger - none is, by far - stays in its game and
-  the log says so.)
+  else calls it. The hub passes on, to every game but the one that said it; it reads none of it. (What is kept of
+  it - for who is on the way - has a bound, `kMaxSaid`: a packet for everyone that is larger - none is, by far -
+  stays in its game and the log says so.)
 - A player's chat is not one packet for all - `player_chat` begins with a count per recipient - so it crosses as
   its parts (built: `MailKind::kChat`, a `PlayerChatTail`; `Game::hear_chat`), and each game's `deliver_chat` counts
   for its own players. Nothing else sends `player_chat`, as now.
@@ -651,26 +654,34 @@ Vanilla has one `MapItemSavedData` a map for the whole server: whoever carries t
 in any level (`MapItem.inventoryTick`: `tickCarriedBy` always), and it is drawn only by who holds it in the map's
 own (`update`: "level.dimension() == data.dimension"). Here a map is the game's whose dimension it shows, and:
 
-- The game a holder is in keeps a **copy** (`MapData::foreign`; `Game::carry_copy`), which is no file of its own
-  and which nobody draws on. It tells the other games who of its players carries the map
-  (`Note::kMapWatch`: their names; none - nobody any more). A game looks at what its players carry for maps of
-  other dimensions only once it knows that there are any (`maps_elsewhere_`: a file it passed over at start, a
-  word of another game).
+- The game a holder is in keeps a **copy** (`MapData::foreign`; `Game::hold_map`), which is no file of its own
+  and which nobody draws on. It says who of its players carries the map (`Note::kMapWatch`: their names; none -
+  nobody any more; what there is to say is `MapData::has_word`, `take_word`) - to the game whose the map is, once
+  something has come of it and that is known, and until then to all the others, again every hundredth tick. The hub
+  drops what is said to all of them for a game that stands; to the one that is known nothing is said while it stands,
+  and all of it when it ticks again. A game looks at what its players carry for maps of other dimensions only once it
+  knows that there are any (`maps_elsewhere_`: a file it passed over at start, a word of another game).
 - **A number names a map only if the server gave it out** (`Shared::last_map()`): a stack may name any, and there is a
   place in `Game::maps_` for every number up to the largest that is a map's. And a copy is there **only for as long as
-  somebody carries it** (`Game::tend_copies`): there are never more than the players have among their stacks, so there
-  is no number of them that is too many. What still comes for a copy that is gone, or for the one before this, is
-  passed over (`Game::map_part`); a copy of which nothing has come asks again (`Note::whole`).
-- The game that owns the map has that game as a **holder** from then on (`MapData::Holder::game`): the same
-  marks of what changed as a player's, and what they say is mailed with the loop's end (`Note::kMapPart`,
-  `Game::tend_watched`: the rectangle of colours, the marks - four bytes each, as a client is told them: nobody asks a
-  copy what a mark is called) - at once all of it, then what changes. The copy is
-  that (`Game::map_part`), and its holders are told as any holder is (`send_map`: every tick the colours, every
-  fifth the marks).
+  somebody carries it** (`Game::tend_copies`): of those that are there at a time there are never more than the players
+  have among their stacks. What still comes for a copy that is gone, or for the one before this, is passed over
+  (`Game::map_part`: and the map's game is told that nobody is here).
+- **A player begins to carry so many maps a tick and no more** (`MapThrottle::kCarry`: 128 at once, then one a tick), its
+  own dimension's or another's. With each it is told all of the map, and a copy that is asked for is mailed whole - 16
+  KiB twice, through the hub - for a packet that says what is in a slot. A map that nothing was drawn on is mailed as
+  one word (`MapPart::blank`).
+- The game that owns the map has that game as a **holder** from then on (`MapData::hear_word`, `Holder::game`) -
+  each of the two others by itself, for as long as somebody there carries it: the same marks of what changed as a
+  player's, and what they say is mailed with the loop's end (`Note::kMapPart`, `Game::tend_watched`: the rectangle
+  of colours, the marks - four bytes each, as a client is told them: nobody asks a copy what a mark is called) - at
+  once all of it, then what changes. The copy is that (`Game::map_part`), and its holders are told as any holder is
+  (`send_map`: every tick the colours, every fifth the marks, the first of them at once).
 - **A holder's mark stays where it was when it left the map's dimension** - `tickCarriedBy` adds a mark only for
   who is in the map's own level and takes it off only when the map is carried no more: the owning game keeps the
   mark of a name another game vouches for (`MapData::vouched`, `Holder::away`), and of who left carrying it for
-  five seconds until that word has come (`Game::leave_maps(pi, true)`, `map_gone_`).
+  five seconds until that word has come (`Game::leave_maps(pi, true)`, `map_gone_`) - from its own dimension, or from
+  one of the others to the third: that one's word then says who put the map away and who went on with it
+  (`MapData::kGoneOn`).
 - Who carries a map no more is no holder, wherever it is: vanilla finds that when anybody ticks the map, so each
   game looks at its own holders in every tick in which another game has some, or the map is a copy
   (`Game::drop_stale_holders`).

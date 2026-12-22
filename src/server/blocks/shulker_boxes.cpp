@@ -273,7 +273,7 @@ void Game::shulker_will_be_destroyed(u32 pi, BlockPos pos, BlockState state) {
     const u32 data = ref->data;
     // (RandomizableContainerBlockEntity.isEmpty looks into it, and unpackLootTable(player) does: filled either way.
     // A table whose map is still being looked for fills when it is found - the box is gone by then.)
-    unpack_loot(data);
+    unpack_loot(data, false, 0, pi);
     if (!players_[pi].instabuild()) return;
     const Chest& box = chests_[data];
     if (std::all_of(std::begin(box.items), std::end(box.items), [](const ItemStack& s) { return s.empty(); })) return;

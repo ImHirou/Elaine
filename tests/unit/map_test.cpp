@@ -21,6 +21,7 @@ namespace mc = server::map_color;
 namespace {
 
 u64 key(std::string_view name) { return MapData::key_of(name); }
+i8 turned(double yrot) { return server::map_turn(yrot); }
 
 TEST(Maps, AMapLiesOnTheGridOfItsScale) {
     // createFresh: "size = 128 << scale; area = floor((origin + 64) / size); centre = area * size + size / 2 - 64"
@@ -46,10 +47,10 @@ TEST(Maps, MarksStandWhereVanillaPutsThem) {
     MapData map;
     map.center_x = -192, map.center_z = 64, map.scale = 1;
     MapData::Holder& holder = map.holder(Uuid{1, 2});
-    holder.dirty_decorations = false;
+    holder.marks = map.marks;
     // What a vanilla server showed on this map: its treasure at (-295, 57), and the bot at (-271.5, -15.5) facing south.
-    map.add_decoration(cross, key("+"), -295.0, 57.0, 180.0);
-    map.add_decoration(player, key("Bot"), -271.5, -15.5, 0.0);
+    map.add_decoration(cross, key("+"), -295.0, 57.0, turned(180.0));
+    map.add_decoration(player, key("Bot"), -271.5, -15.5, turned(0.0));
     ASSERT_EQ(map.decorations.size(), 2u);
     EXPECT_EQ(map.decorations[0].shown.type, cross);
     EXPECT_EQ(map.decorations[0].shown.x, -102);
@@ -59,49 +60,49 @@ TEST(Maps, MarksStandWhereVanillaPutsThem) {
     EXPECT_EQ(map.decorations[1].shown.x, -79);
     EXPECT_EQ(map.decorations[1].shown.y, -79);
     EXPECT_EQ(map.decorations[1].shown.rot, 0);
-    EXPECT_TRUE(holder.dirty_decorations);
+    EXPECT_TRUE(map.marks_due(holder));
     // The same again changes nothing, and nobody is told.
-    holder.dirty_decorations = false;
-    map.add_decoration(player, key("Bot"), -271.5, -15.5, 0.0);
-    EXPECT_FALSE(holder.dirty_decorations);
+    holder.marks = map.marks;
+    map.add_decoration(player, key("Bot"), -271.5, -15.5, turned(0.0));
+    EXPECT_FALSE(map.marks_due(holder));
     // calculateRotation: sixteenths of a turn, half a step added the way it turns; "(byte)(int)", and of that
     // MapDecoration keeps "rot & 15"
-    map.add_decoration(player, key("Bot"), -271.5, -15.5, -90.0);
+    map.add_decoration(player, key("Bot"), -271.5, -15.5, turned(-90.0));
     EXPECT_EQ(map.decorations[1].shown.rot, 12);  // (-98 * 16 / 360: -4)
-    map.add_decoration(player, key("Bot"), -271.5, -15.5, 350.0);
+    map.add_decoration(player, key("Bot"), -271.5, -15.5, turned(350.0));
     EXPECT_EQ(map.decorations[1].shown.rot, 15);
-    EXPECT_TRUE(holder.dirty_decorations);
+    EXPECT_TRUE(map.marks_due(holder));
     // Off the map it is a mark at the edge - near by, the small one; far off, on a map that tracks
     // without limit, the smallest; on another, none.
-    map.add_decoration(player, key("Bot"), 0.0, 64.0, 0.0);  // 96 points east of the middle
+    map.add_decoration(player, key("Bot"), 0.0, 64.0, turned(0.0));  // 96 points east of the middle
     EXPECT_EQ(map.decorations[1].shown.type, off_map);
     EXPECT_EQ(map.decorations[1].shown.x, 127);
     EXPECT_EQ(map.decorations[1].shown.y, 0);
-    map.add_decoration(player, key("Bot"), -192.0, -2000.0, 0.0);  // a thousand points north
+    map.add_decoration(player, key("Bot"), -192.0, -2000.0, turned(0.0));  // a thousand points north
     EXPECT_EQ(map.decorations[1].shown.type, off_limits);
     EXPECT_EQ(map.decorations[1].shown.y, -128);
     map.unlimited = false;
-    map.add_decoration(player, key("Bot"), -192.0, -2000.0, 0.0);
+    map.add_decoration(player, key("Bot"), -192.0, -2000.0, turned(0.0));
     ASSERT_EQ(map.decorations.size(), 1u);
     EXPECT_TRUE(map.has(key("+")));
     EXPECT_FALSE(map.has(key("Bot")));
     // ...and a mark that is no player's is only on such a map where it is on the map.
-    map.add_decoration(cross, key("far"), 5000.0, 64.0, 180.0);
+    map.add_decoration(cross, key("far"), 5000.0, 64.0, turned(180.0));
     EXPECT_FALSE(map.has(key("far")));
     map.unlimited = true;
-    map.add_decoration(cross, key("far"), 5000.0, 64.0, 180.0);
+    map.add_decoration(cross, key("far"), 5000.0, 64.0, turned(180.0));
     ASSERT_TRUE(map.has(key("far")));
     EXPECT_EQ(map.decorations.back().shown.x, 127);
     // The order is that of a LinkedHashMap: who is put again keeps its place.
-    map.add_decoration(cross, key("+"), -290.0, 57.0, 180.0);
+    map.add_decoration(cross, key("+"), -290.0, 57.0, turned(180.0));
     EXPECT_EQ(map.decorations[0].key, key("+"));
     EXPECT_EQ(map.decorations[0].shown.x, -97);  // "(byte)(int)(-98 + 0.5)": towards nought
     // Where a mark is found last it is looked for first - and found all the same where it is another's place by now.
     u32 at = 77;
-    map.add_decoration(player, key("Bot"), -271.5, -15.5, 0.0, &at);
+    map.add_decoration(player, key("Bot"), -271.5, -15.5, turned(0.0), &at);
     EXPECT_EQ(at, 2u);
     map.remove_decoration(key("+"));
-    map.add_decoration(player, key("Bot"), -271.5, -15.5, 90.0, &at);
+    map.add_decoration(player, key("Bot"), -271.5, -15.5, turned(90.0), &at);
     EXPECT_EQ(at, 1u);
     ASSERT_EQ(map.decorations.size(), 2u);
     EXPECT_EQ(map.decorations[1].shown.rot, 4);  // (98 * 16 / 360)
@@ -112,13 +113,13 @@ TEST(Maps, AMarkAtNoPlaceAtAllIsStillAMark) {
     const u32 cross = server::map_decoration_type("minecraft:red_x");
     const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
     MapData map;
-    const MapData::Mark nowhere = map.place(cross, nan, nan, nan);
+    const MapData::Mark nowhere = map.place(cross, nan, nan, turned(nan));
     EXPECT_EQ(nowhere, (MapData::Mark{static_cast<u8>(cross), 0, 0, 0}));  // "(int) NaN" is nought
-    const MapData::Mark beyond = map.place(cross, inf, -1e300, 1e30);
+    const MapData::Mark beyond = map.place(cross, inf, -1e300, turned(1e30));
     EXPECT_EQ(beyond, (MapData::Mark{static_cast<u8>(cross), 127, -128, 15}));  // "(byte)(int) 1e30 & 15": the int's highest
-    EXPECT_EQ(map.place(cross, 0.0, 0.0, -inf).rot, 0);
+    EXPECT_EQ(turned(-inf), 0);
     map.unlimited = false;
-    EXPECT_FALSE(map.place(cross, nan, 0.0, 0.0));  // (isInsideMap: no comparison holds of NaN)
+    EXPECT_FALSE(map.place(cross, nan, 0.0, 0));  // (isInsideMap: no comparison holds of NaN)
 }
 
 // tickCarriedBy's last: a stack's marks are put on where the map has none of that name - and the one of a player who
@@ -129,36 +130,36 @@ TEST(Maps, WhatAStackBringsStaysOnTheMap) {
     MapData map;
     MapData::Holder& holder = map.holder(Uuid{1, 2}, "Bot");
     EXPECT_EQ(holder.key, key("Bot"));
-    holder.dirty_decorations = false;
-    EXPECT_TRUE(map.bring_decoration(cross, key("+"), 10.0, 10.0, 0.0));
-    EXPECT_TRUE(holder.dirty_decorations);
-    holder.dirty_decorations = false;
-    EXPECT_FALSE(map.bring_decoration(mansion, key("+"), 20.0, 20.0, 0.0));  // "if (!this.decorations.containsKey(id))"
-    EXPECT_FALSE(holder.dirty_decorations);
+    holder.marks = map.marks;
+    EXPECT_TRUE(map.bring_decoration(cross, key("+"), 10.0, 10.0, turned(0.0)));
+    EXPECT_TRUE(map.marks_due(holder));
+    holder.marks = map.marks;
+    EXPECT_FALSE(map.bring_decoration(mansion, key("+"), 20.0, 20.0, turned(0.0)));  // "if (!this.decorations.containsKey(id))"
+    EXPECT_FALSE(map.marks_due(holder));
     EXPECT_EQ(map.decorations[0].shown.type, cross);
     // A mark that a stack calls "Bot", and Bot himself.
-    EXPECT_TRUE(map.bring_decoration(mansion, key("Bot"), -10.0, 0.0, 0.0));
-    map.add_decoration(player, key("Bot"), 30.0, 0.0, 0.0);
+    EXPECT_TRUE(map.bring_decoration(mansion, key("Bot"), -10.0, 0.0, turned(0.0)));
+    map.add_decoration(player, key("Bot"), 30.0, 0.0, turned(0.0));
     ASSERT_EQ(map.decorations.size(), 2u);
     EXPECT_EQ(map.decorations[1].shown.type, player);
-    EXPECT_FALSE(map.bring_decoration(cross, key("Bot"), 0.0, 0.0, 0.0));
+    EXPECT_FALSE(map.bring_decoration(cross, key("Bot"), 0.0, 0.0, turned(0.0)));
     map.remove_decoration(key("Bot"));
     ASSERT_EQ(map.decorations.size(), 2u);
     EXPECT_EQ(map.decorations[1].shown, (MapData::Mark{static_cast<u8>(mansion), -19, 0, 0}));  // "(byte)(int)(-20 + 0.5)"
     // The other way about: he was there first.
-    map.add_decoration(player, key("Eve"), 30.0, 0.0, 0.0);
-    EXPECT_TRUE(map.bring_decoration(cross, key("Eve"), 0.0, 0.0, 0.0));
+    map.add_decoration(player, key("Eve"), 30.0, 0.0, turned(0.0));
+    EXPECT_TRUE(map.bring_decoration(cross, key("Eve"), 0.0, 0.0, turned(0.0)));
     EXPECT_EQ(map.decorations.back().shown.type, player);
     map.remove_decoration(key("Eve"));
     EXPECT_EQ(map.decorations.back().shown.type, cross);
     // ...and a player who brought none is off the map when he is.
-    map.add_decoration(player, key("Zoe"), 30.0, 0.0, 0.0);
+    map.add_decoration(player, key("Zoe"), 30.0, 0.0, turned(0.0));
     map.remove_decoration(key("Zoe"));
     EXPECT_FALSE(map.has(key("Zoe")));
     EXPECT_EQ(map.decorations.size(), 3u);
     // One that lies beyond the edge of a map that shows nothing there is none.
     map.unlimited = false;
-    EXPECT_FALSE(map.bring_decoration(cross, key("far"), 5000.0, 0.0, 0.0));
+    EXPECT_FALSE(map.bring_decoration(cross, key("far"), 5000.0, 0.0, turned(0.0)));
     EXPECT_FALSE(map.has(key("far")));
 }
 
@@ -183,6 +184,173 @@ TEST(Maps, WhoCarriesAMapIsToldWhatChanged) {
     EXPECT_EQ(map.colors[5 + 6 * 128], 61);
     EXPECT_EQ(&map.holder(Uuid{1, 1}), &a);
     EXPECT_EQ(map.find_holder(Uuid{9, 9}), nullptr);
+}
+
+// The nether's maps: calculateRotation there asks for the game's time and not which way something is turned - "s =
+// (int)(level.getGameTime() / 10L); (byte)(s * s * 34187121 + s * 121 >> 15 & 15)", ints that wrap.
+TEST(Maps, EveryMarkSpinsInTheNether) {
+    EXPECT_EQ(server::map_spin(0), 0);
+    EXPECT_EQ(server::map_spin(9), 0);
+    EXPECT_EQ(server::map_spin(10), 3);   // 34187121 + 121 = 34187242, which is 1043 * 2^15 and more: 1043 = 65 * 16 + 3
+    EXPECT_EQ(server::map_spin(19), 3);   // (ten ticks long)
+    EXPECT_EQ(server::map_spin(20), 13);  // 4 * 34187121 + 2 * 121 = 136748726: 4173 = 260 * 16 + 13
+    EXPECT_EQ(server::map_spin(30), 13);  // 9 * 34187121 + 3 * 121 = 307684452: 9389 = 586 * 16 + 13
+    EXPECT_EQ(server::map_spin(80), 3);   // 64 * 34187121 + 8 * 121 = 2187976712, as an int -2106990584: -64301 = -4019 * 16 + 3
+    EXPECT_EQ(server::map_spin(24000), 8);
+    EXPECT_EQ(server::map_spin(21474836470), 3);  // (the largest int there is, and the next: "(int)" takes the low half)
+    EXPECT_EQ(server::map_spin(21474836480), 0);
+}
+
+// ...and what is drawn on them, for the sky is stone: MapItem.update, where dimensionType().hasCeiling() - "noise = x + z *
+// 231871; noise = noise * noise * 31287121 + noise * 11", dirt where bit 20 of that is 0, stone where it is 1.
+TEST(Maps, UnderACeilingAMapShowsDirtAndStoneByChance) {
+    constexpr u32 dirt = 10, stone = 11;  // MapColor.DIRT, STONE
+    EXPECT_EQ(server::ceiling_color(0, 0), dirt);
+    EXPECT_EQ(server::ceiling_color(1, 0), stone);   // 31287121 + 11 = 31287132, which is 29 * 2^20 and more: odd
+    EXPECT_EQ(server::ceiling_color(2, 0), stone);   // 4 * 31287121 + 22 = 125148506: 119
+    EXPECT_EQ(server::ceiling_color(3, 0), dirt);    // 9 * 31287121 + 33 = 281584122: 268
+    EXPECT_EQ(server::ceiling_color(-1, 0), stone);  // 31287121 - 11 = 31287110: 29
+    // (From here on they wrap: 231871 squared is 53764160641 already.)
+    EXPECT_EQ(server::ceiling_color(0, 1), stone);
+    EXPECT_EQ(server::ceiling_color(0, -1), dirt);
+    EXPECT_EQ(server::ceiling_color(1, 1), dirt);
+    EXPECT_EQ(server::ceiling_color(-64, -64), dirt);
+    EXPECT_EQ(server::ceiling_color(100, -100), stone);
+    EXPECT_EQ(server::ceiling_color(12345, 6789), stone);
+    EXPECT_EQ(server::ceiling_color(29999999, -29999999), stone);
+    u32 stones = 0;
+    for (i32 z = -64; z < 64; ++z)
+        for (i32 x = -64; x < 64; ++x) stones += server::ceiling_color(x, z) == stone;
+    EXPECT_EQ(stones, 8184u);  // (of 16384)
+}
+
+// ---------------------------------------------------------------------------- carried in another dimension
+
+namespace {
+
+// What a game says of a map that `names` carry there, and `gone` went on with.
+std::string word(std::initializer_list<std::string_view> names, std::initializer_list<std::string_view> gone = {}) {
+    std::string out;
+    for (const std::string_view name : names) out.append(name).push_back('\0');
+    for (const std::string_view name : gone) out.append({MapData::kGoneOn}).append(name).push_back('\0');
+    return out;
+}
+
+// A map with a mark for each of these, as players put them on.
+void put_on(MapData& map, std::initializer_list<std::string_view> names) {
+    const u32 player = server::map_decoration_type("minecraft:player");
+    for (const std::string_view name : names) map.add_decoration(player, key(name), 0.0, 0.0, 0);
+}
+
+}  // namespace
+
+// Two games have players that carry a map: when nobody does in the one any more, the other is told as before.
+TEST(Maps, EachGameThatWatchesIsAHolderByItself) {
+    constexpr u8 nether = server::kNetherDimension, end = server::kEndDimension;
+    MapData map;
+    std::vector<std::string> gone_on;
+    put_on(map, {"Ann", "Ben", "Eve"});
+    map.hear_word(nether, word({"Ann", "Ben"}), true, gone_on);
+    map.hear_word(end, word({"Eve"}), true, gone_on);
+    ASSERT_TRUE(map.watcher(nether) && map.watcher(end));
+    EXPECT_TRUE(map.watcher(end)->dirty_data && map.marks_due(*map.watcher(end)));  // (all of it, to begin with)
+    // Ben puts it away: he is off the map, and nobody else is.
+    map.hear_word(nether, word({"Ann"}), false, gone_on);
+    EXPECT_TRUE(map.has(key("Ann")) && map.has(key("Eve")));
+    EXPECT_FALSE(map.has(key("Ben")));
+    // Nobody in the nether has it any more. The end's game still watches, and is told of that.
+    map.watcher(end)->marks = map.marks;
+    map.hear_word(nether, word({}), false, gone_on);
+    EXPECT_EQ(map.watcher(nether), nullptr);
+    ASSERT_NE(map.watcher(end), nullptr);
+    EXPECT_TRUE(map.watched() && map.marks_due(*map.watcher(end)));
+    EXPECT_FALSE(map.has(key("Ann")));
+    EXPECT_TRUE(map.vouched("Eve"));
+    map.hear_word(end, word({}), false, gone_on);
+    EXPECT_FALSE(map.watched() || map.has(key("Eve")));
+    EXPECT_TRUE(gone_on.empty());
+}
+
+// Who takes the map from one dimension to another holds it all the way (vanilla: it is the same ServerPlayer): its mark
+// waits for the word of the game it went to - or does not have to, if that came first.
+TEST(Maps, WhoGoesOnWithAMapStaysOnIt) {
+    constexpr u8 nether = server::kNetherDimension, end = server::kEndDimension;
+    MapData map;
+    std::vector<std::string> gone_on;
+    put_on(map, {"Ann", "Ben"});
+    map.hear_word(nether, word({"Ann", "Ben"}), true, gone_on);
+    map.hear_word(nether, word({}, {"Ann"}), false, gone_on);  // (Ben has put it away)
+    EXPECT_EQ(gone_on, std::vector<std::string>{"Ann"});
+    EXPECT_TRUE(map.has(key("Ann")));
+    EXPECT_FALSE(map.has(key("Ben")) || map.watched());
+    gone_on.clear();
+    map.hear_word(end, word({"Ann"}), true, gone_on);
+    EXPECT_TRUE(map.has(key("Ann")) && map.vouched("Ann"));
+    // Back again, and the nether's word is the first to come.
+    map.hear_word(nether, word({"Ann"}), true, gone_on);
+    map.hear_word(end, word({}, {"Ann"}), false, gone_on);
+    EXPECT_TRUE(gone_on.empty());
+    EXPECT_TRUE(map.has(key("Ann")));
+    // (One that has no mark on the map has none to be kept.)
+    map.hear_word(nether, word({"Ann"}, {"Zoe"}), false, gone_on);
+    EXPECT_TRUE(gone_on.empty());
+}
+
+// A game that says it has nothing of the map is told all of it - one that is a holder already, too: what it had been told
+// was for a copy that it has let go of since.
+TEST(Maps, AGameThatHasNothingOfTheMapIsToldAllOfIt) {
+    MapData map;
+    std::vector<std::string> gone_on;
+    map.hear_word(1, word({"Ann"}), true, gone_on);
+    MapData::Holder& h = *map.watcher(1);
+    h.dirty_data = false, h.marks = map.marks;
+    map.hear_word(1, word({"Ann", "Ben"}), false, gone_on);  // (it has it: one more of its players carries it)
+    EXPECT_FALSE(map.watcher(1)->dirty_data || map.marks_due(*map.watcher(1)));
+    map.update_color(3, 4, 9);
+    EXPECT_EQ(map.watcher(1)->max_x, 3);
+    map.hear_word(1, word({"Ann", "Ben"}), true, gone_on);
+    const MapData::Holder& now = *map.watcher(1);
+    EXPECT_TRUE(now.dirty_data && map.marks_due(now));
+    EXPECT_TRUE(now.min_x == 0 && now.min_y == 0 && now.max_x == 127 && now.max_y == 127);
+}
+
+// The other end: when a copy's game has something to say, and what.
+TEST(Maps, WhoCarriesACopyIsSaidWhenItChanges) {
+    MapData copy;
+    copy.foreign = true;
+    EXPECT_FALSE(copy.has_word(false));
+    copy.holder(Uuid{1, 1}, "Ann");
+    EXPECT_TRUE(copy.has_word(false));
+    EXPECT_EQ(copy.take_word(), word({"Ann"}));
+    EXPECT_FALSE(copy.has_word(false));
+    // Nothing has come of it yet: it is said again when it is asked for again. (Once something has, it is not.)
+    EXPECT_TRUE(copy.has_word(true));
+    EXPECT_EQ(copy.take_word(), word({"Ann"}));
+    copy.known = true;
+    EXPECT_FALSE(copy.has_word(true));
+    copy.holder(Uuid{1, 2}, "Ben");
+    EXPECT_TRUE(copy.has_word(false));
+    EXPECT_EQ(copy.take_word(), word({"Ann", "Ben"}));
+    // Ann leaves for a third dimension: that is said once, and who is still here with it.
+    copy.carried_by.erase(copy.carried_by.begin());
+    copy.gone = word({}, {"Ann"});
+    EXPECT_TRUE(copy.has_word(false));
+    EXPECT_EQ(copy.take_word(), word({"Ben"}, {"Ann"}));
+    EXPECT_FALSE(copy.has_word(false));
+    copy.carried_by.clear();
+    EXPECT_EQ(copy.take_word(), word({}));  // (nobody: the map's game is told that, too)
+}
+
+// Whom a look at the holders finds hidden: two are remembered, which is as many as it takes to know of anybody whether
+// there is another.
+TEST(Maps, ALookKnowsWhetherSomebodyElseIsHidden) {
+    MapData::Look look;
+    EXPECT_FALSE(look.hides_another(1));
+    look.hide(1), look.hide(1);
+    EXPECT_FALSE(look.hides_another(1));
+    EXPECT_TRUE(look.hides_another(2));
+    for (const u64 k : {2u, 3u, 1u, 4u}) look.hide(k);
+    for (u64 k = 1; k <= 5; ++k) EXPECT_TRUE(look.hides_another(k)) << k;
 }
 
 // A map that nothing was drawn on has no colours to hold - and is told, copied and asked as one that shows nothing.
@@ -302,6 +470,27 @@ TEST(Maps, MapsAreMadeAsFastAsAClientAsksAndNoFaster) {
     made = 0;
     for (u32 i = 0; i < 5000; ++i) made += flood.take(1'000'000, step);
     EXPECT_EQ(made, 370u);
+    EXPECT_TRUE(flood.spent(1'000'000));  // (asked beforehand, and nothing taken)
+    EXPECT_FALSE(flood.spent(1'000'001));
+}
+
+// How fast a player begins to carry them. All that an inventory holds comes at once with a player - and again with each
+// dimension it goes to; what is moved by hand is a few a second. A client that changes what every slot names with every
+// tick begins to carry one of them a tick.
+TEST(Maps, AnInventoryOfMapsIsCarriedAtOnce) {
+    using Throttle = server::MapThrottle;
+    Throttle carried;
+    const auto begun = [&](u64 tick, u32 asked) {
+        u32 n = 0;
+        for (u32 i = 0; i < asked; ++i) n += carried.take(tick, Throttle::kCarry, Throttle::kCarryLimit);
+        return n;
+    };
+    for (const u64 tick : {1000u, 1020u, 1040u}) EXPECT_EQ(begun(tick, 37), 37u);  // (three dimensions in three seconds)
+    EXPECT_EQ(begun(2000, 41), 41u);
+    u32 more = 0;
+    for (u64 tick = 2001; tick <= 2200; ++tick) more += begun(tick, 41);
+    EXPECT_EQ(more, 128u - 41 + 200);
+    EXPECT_EQ(begun(2400, 41), 41u);
 }
 
 TEST(Maps, AMapOfAPlaceNobodyHasBeenToShowsItsWaters) {

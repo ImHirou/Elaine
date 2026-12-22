@@ -345,13 +345,15 @@ void Game::crafter_dispense(BlockState state, const BlockInfo& info, BlockPos po
     if (has_loot_table(id) && !unpack_loot(id)) return;
     u32 recipe = item::kNoRecipe;
     ItemStack result = item::craft(chests_[id].items, 3, 3, &menu_world_, &recipe);
-    if (result.empty()) return level_event(kEventCraftFail, pos, 0);
+    // (Where the crafters of a dimension have made more maps of late than there are to be - MapThrottle - one is as a grid
+    // that makes nothing: it clicks, and all that lies in it is there for the next time.)
+    if (result.empty() || (makes_map(result) && !crafter_maps_.take(tick_, MapThrottle::kWorld)))
+        return level_event(kEventCraftFail, pos, 0);
     chests_[id].crafting = kMaxCraftingTicks;
     set_block(pos, static_cast<BlockState>(info.first_state + (state - info.first_state) % crafter::kCraftingStride),
               kUpdateClients);
     const u32 front = crafter_front(state, info);
-    // "results.onCraftedBySystem(level)": a map that was made larger becomes that map
-    map_crafted(result, crafter_maps_, MapThrottle::kWorld);
+    map_crafted(result);  // "results.onCraftedBySystem(level)": a map that was made larger becomes that map
     crafter_dispense_item(id, pos, front, std::move(result));
     // pickedRecipe.getRemainingItems(craftInput): what the ingredients leave, before any of them is used up (a banner
     // copied, a book copied, a bucket), out after the result

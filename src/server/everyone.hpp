@@ -27,9 +27,9 @@
 
 namespace server {
 
-// A record of what everyone hears is at most this long: what a ring of the mail carries itself (Mail::kMaxBytes), less
-// the few bytes that say whom it is for when the hub says it again to one player (For, server/mail.hpp). The mail would
-// take a longer one; but the last of these are kept, by the hub and by every game, for whoever is between two games.
+// A record of what everyone hears is at most this long - far more than a chat message or an advancement is. The mail
+// would take a longer one; but the last of these are kept, 256 by the hub and 64 by every game, for whoever is between two
+// games when they are said (Hub::kSaidKept, Game::kSaidKept).
 inline constexpr u32 kMaxSaid = (64u << 10) - 64;
 
 // MailKind::kTell begins with this; the framed packet follows.

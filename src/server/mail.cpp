@@ -88,16 +88,10 @@ void Mail::Box::send(u32 to, MailKind kind, std::span<const u8> bytes, std::span
 void Mail::Box::flush() {
     for (u32 to = 0; to < out_.size(); ++to) {
         Out& out = out_[to];
-        if (UNLIKELY(!out.kept.empty())) {
-            while (out.kept_at < out.kept.size()) {
-                Kept& k = out.kept[out.kept_at];
-                if (!push(to, k.kind, k.form, k.loop, k.bytes, {}, k.parcel)) break;
-                ++out.kept_at;
-            }
-            if (out.kept_at == out.kept.size()) {
-                out.kept.clear();
-                out.kept_at = 0;
-            }
+        while (UNLIKELY(!out.kept.empty())) {
+            Kept& k = out.kept.front();
+            if (!push(to, k.kind, k.form, k.loop, k.bytes, {}, k.parcel)) break;
+            out.kept.pop_front();
         }
         if (!out.unseen) continue;
         out.unseen = false;
