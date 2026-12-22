@@ -546,7 +546,7 @@ LATER = [
 # What a name of NEXT or LATER does not say by itself: shown under it on the site.
 ROADMAP_NOTES = {
     "The End": "Its islands, cities and ships are made; the dragon and its fight are what is left.",
-    "500 players in online mode": "Encryption moves off the tick thread.",
+    "500 players in online mode": "Encryption moves off the tick threads.",
 }
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
