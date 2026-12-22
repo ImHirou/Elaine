@@ -18,7 +18,11 @@
 // A task goes to the worker with the least outstanding work, by the weights the owners give - one
 // queue per worker means a short task can stand behind a long one, and this keeps that rare. What
 // an owner has out with a worker is a count of its own that the other owners may read, as
-// Reactor::sockets() is read by whoever asks.
+// Reactor::sockets() is read by whoever asks. A task that takes tens of milliseconds - chunks to
+// generate - is said to be long (submit_long), and the last worker of a pool is never given one:
+// what is short finds it free. The others are there for the long ones, and give way to every other
+// thread of the machine (set_thread_background): there may be as many of them as it has processors, and a
+// tick that is due runs when it is due.
 //
 // Workers(0) has no threads: submit() runs the work at once, poll() the `done`s. Tests use it, and
 // so does anything that wants the pipeline without the timing.
@@ -60,6 +64,9 @@ class WorkerPool {
     WorkerPool& operator=(const WorkerPool&) = delete;
 
     u32 threads() const { return static_cast<u32>(workers_.size()); }
+    // Of those, the ones that take long tasks: the first so many.
+    u32 long_threads() const { return long_threads_of(threads()); }
+    static u32 long_threads_of(u32 threads) { return threads > 1 ? threads - 1 : threads; }
     u32 owners() const { return owners_; }
 
   private:
@@ -80,6 +87,7 @@ class WorkerPool {
         std::atomic<bool> stop{false};
         pthread_t thread{};  // (not a std::thread: <thread> is 0.9 s of every file that includes this one)
         u32 index = 0;
+        bool background = false;
     };
     static void run(Worker& w);
 
@@ -99,8 +107,11 @@ class Workers {
     Workers& operator=(const Workers&) = delete;
 
     u32 threads() const { return pool_ ? pool_->threads() : 0; }
+    u32 long_threads() const { return pool_ ? pool_->long_threads() : 0; }
     // Hand a task to a worker. `weight`: how long it will take, in units of the caller's choosing.
-    void submit(Task t, u32 weight = 1);
+    void submit(Task t, u32 weight = 1) { submit_to(t, weight, threads()); }
+    // ...a long one: to one of the workers that are there for those.
+    void submit_long(Task t, u32 weight) { submit_to(t, weight, long_threads()); }
     // Wake the workers that were given tasks since the last call (one futex wake each).
     void kick();
     // Run `done` for tasks that have finished: all of them, or until now_ns() passes `deadline_ns`
@@ -119,6 +130,7 @@ class Workers {
   private:
     using Lane = WorkerPool::Lane;
     Lane& lane(u32 worker) { return *pool_->workers_[worker]->lanes[owner_]; }
+    void submit_to(Task& t, u32 weight, u32 workers);  // the least busy of the first so many
 
     std::unique_ptr<WorkerPool> own_pool_;  // of a port that is nobody else's
     WorkerPool* pool_ = nullptr;            // null: no threads

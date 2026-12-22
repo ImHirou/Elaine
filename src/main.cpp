@@ -53,12 +53,12 @@ int main(int argc, char** argv) {
     item::load_defaults();
 
     // The world before the sockets: opening it may mean importing it, and nobody should be
-    // waiting in a login for that. Workers by the machine: half its threads less a tick thread's,
-    // four at most - they are idle but for bursts, and must not crowd a tick. One pool for every
-    // owner, each with a port of its own: what the workers finish for an owner rings its bell,
-    // which it sleeps on for its mail too.
+    // waiting in a login for that. As many workers as the machine has threads, sixteen at most: all
+    // but one of them make the world, and give way to a tick where there is no processor left for it
+    // (base/workers.hpp). One pool for every owner, each with a port of its own: what the workers
+    // finish for an owner rings its bell, which it sleeps on for its mail too.
     const u32 hw = std::thread::hardware_concurrency();
-    base::WorkerPool pool(s.worker_threads ? s.worker_threads : std::clamp<u32>(hw / 2, 2, 5) - 1, kOwners);
+    base::WorkerPool pool(s.worker_threads ? s.worker_threads : std::clamp<u32>(hw, 2, 16), kOwners);
     std::vector<std::unique_ptr<base::Workers>> workers;  // by owner
     for (u32 owner = 0; owner < kOwners; ++owner)
         workers.push_back(std::make_unique<base::Workers>(pool, owner, &mail.bell(owner)));

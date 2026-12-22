@@ -4,10 +4,12 @@
 #include <poll.h>
 #include <pthread.h>
 #include <sys/eventfd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
@@ -77,6 +79,12 @@ bool file_missing() { return errno == ENOENT; }
 // ---------------------------------------------------------------------------- threads
 
 void set_thread_name(const char* name) { pthread_setname_np(pthread_self(), name); }
+
+void set_thread_background() {
+    // (A thread has a niceness of its own on Linux: 0 is whoever calls. Ten is a tenth of what the others weigh. Not
+    // SCHED_IDLE, which weighs nothing: beside any other busy program a world would not be made at all.)
+    setpriority(PRIO_PROCESS, 0, std::min(getpriority(PRIO_PROCESS, 0) + 10, 19));
+}
 
 namespace {
 long futex(std::atomic<u32>& word, int op, u32 value, const timespec* timeout) {
