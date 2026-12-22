@@ -238,4 +238,17 @@ TEST(Steps, TheBlocksAStepAsksAbout) {
     EXPECT_NE(grass.step_sound, grass.break_sound);
     EXPECT_NE(grass.step_sound, grass.fall_sound);
     EXPECT_NE(grass.step_sound, block_info_of(state_of("minecraft:stone")).step_sound);
+    // AbstractHorse.isWoodSoundType. The stem of a melon (SoundType.HARD_CROP) is none, though a step on it is wood's; the one
+    // that has its melon (WOOD) is.
+    const auto wood = [](const char* name) {
+        const unsigned short placed = block_info_of(state_of(name)).place_sound;
+        return std::find(std::begin(steps::kHorseWood), std::end(steps::kHorseWood), placed) != std::end(steps::kHorseWood);
+    };
+    for (const char* name : {"minecraft:oak_planks", "minecraft:crimson_planks", "minecraft:warped_stem",
+                             "minecraft:cherry_planks", "minecraft:bamboo_planks", "minecraft:attached_melon_stem"})
+        EXPECT_TRUE(wood(name)) << name;
+    for (const char* name : {"minecraft:melon_stem", "minecraft:grass_block", "minecraft:stone", "minecraft:white_wool"})
+        EXPECT_FALSE(wood(name)) << name;
+    EXPECT_EQ(block_info_of(state_of("minecraft:melon_stem")).step_sound,
+              block_info_of(state_of("minecraft:oak_planks")).step_sound);
 }

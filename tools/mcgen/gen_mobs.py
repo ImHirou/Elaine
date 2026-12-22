@@ -516,7 +516,8 @@ PORTED_MOBS = {
             "registerGoals": "ported", "getSoundVariant": "ported", "setSoundVariant": "ported", "getSoundSet": "engine",
             "getDefaultDimensions": "engine", "createAttributes": "engine",
             # aiStep: what it does to its fall is the physics' (gen_physics: kFlutters); its eggs are the game's.
-            "aiStep": "ported", "isFlapping": "client", "onFlap": "client", "getAmbientSound": "engine", "getHurtSound": "engine",
+            "aiStep": "ported", "isFlapping": "left out: the FLAP event, and nothing else comes of it", "onFlap": "left out: the FLAP event",
+            "getAmbientSound": "engine", "getHurtSound": "engine",
             "getDeathSound": "engine", "playStepSound": "engine", "getBreedOffspring": "ported",
             "finalizeSpawn": "ported", "isFood": "engine",
             "getBaseExperienceReward": "left out: a jockey", "defineSynchedData": "ported", "readAdditionalSaveData": "ported",

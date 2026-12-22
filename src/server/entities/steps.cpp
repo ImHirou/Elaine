@@ -77,7 +77,7 @@ void Game::play_step(u32 row, phys::Body& b) {
             const BlockState above = world_.block(b.step_at[0], b.step_at[1] + 1, b.step_at[2]);
             const bool snowed = world::block_of(above) == world::block_of(static_cast<BlockState>(gen::block::kSnow));
             const world::BlockInfo& type = snowed ? world::block_info_of(above) : block;
-            const u32 sound = one_of(steps::kHorseWood, type.step_sound) ? steps::kHorseStepWood : young ? how.other : how.sound;
+            const u32 sound = one_of(steps::kHorseWood, type.place_sound) ? steps::kHorseStepWood : young ? how.other : how.sound;
             mob_play_sound(row, sound, type.sound_volume * how.volume, type.sound_pitch);
             break;
         }

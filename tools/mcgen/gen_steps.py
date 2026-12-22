@@ -11,8 +11,9 @@ moves here is more than what thinks here (a wolf nobody gave a mind to is carrie
 by a piston), and a type's row is the same with a mind and without. A class that thinks here has nothing to enter: its
 methods of STEP_METHODS are `"engine"` in PORTED_MOBS, and this table is what answers them.
 
-Every class of the jar that declares one of STEP_METHODS is in one of the tables below, and what the table says is held
-to the body in the bytecode: a class that is new, is gone, or reads another way stops the generator.
+Every entity class of the jar that declares one of STEP_METHODS is in one of the tables below - what does not live is
+there by name as left out -, and what the table says is held to the body in the bytecode: a class that is new, is gone,
+or reads another way stops the generator. So does one that overrides what is ported of Entity itself (ENGINE).
 """
 from __future__ import annotations
 
@@ -39,7 +40,7 @@ ENGINE = {
 }
 
 # ---- Entity.getMovementEmission: ALL, but for these. EVENTS: game events, and never a sound (Endermite and Silverfish
-# have a playStepSound that nothing ever calls). Whatever is not alive is NONE, and nobody asks this table about it.
+# have a playStepSound that nothing ever calls).
 EMISSION = {
     "Bat": "EVENTS", "Breeze": "EVENTS", "Endermite": "EVENTS", "Guardian": "EVENTS", "Silverfish": "EVENTS", "Squid": "EVENTS",
     "Shulker": "NONE",
@@ -47,6 +48,17 @@ EMISSION = {
 # ...and a player's: "!flying && (!onGround() || !isDiscrete()) ? ALL : NONE". Its steps are another matter (docs/
 # conventions/physics.md, "What is heard of it"): its row says it is not heard.
 PLAYERS = {"Player"}
+# ...and of what does not live, whose row says so of each of them: left out, by name. NONE is not heard in vanilla either;
+# EVENTS is a game event and no sound (and neither a boat nor a minecart is moved here).
+LIFELESS = {
+    "AbstractArrow": "NONE", "EndCrystal": "NONE", "ExperienceOrb": "NONE", "FallingBlockEntity": "NONE", "FishingHook": "NONE",
+    "ItemEntity": "NONE", "PrimedTnt": "NONE",
+    "AbstractBoat": "EVENTS", "AbstractMinecart": "EVENTS",
+}
+# A lifeless class that says nothing has Entity's ALL. Of those that move themselves (Entity.move) there is this one, and it is
+# heard in vanilla where it goes along the ground: left out, as no firework flies here. The rest - a snowball, a painting, a
+# display - are moved so only by what pushes them, a piston or a shulker: left out, what is pushed takes no step for it.
+LIFELESS_HEARD = {"FireworkRocketEntity"}
 
 # ---- nextStep: "(float)((int)moveDist + 1)", but for these: "moveDist + this".
 NEXT_STEP = {"Strider": 0.6, "Turtle": 0.15, "Warden": 0.55}
@@ -87,10 +99,9 @@ STEP_SOUND = {
     "Skeleton": "SKELETON_STEP", "Stray": "STRAY_STEP", "Bogged": "BOGGED_STEP", "Parched": "PARCHED_STEP",
     "WitherSkeleton": "WITHER_SKELETON_STEP",
 }
-# AbstractHorse.isWoodSoundType: these of SoundType's. Told by the step sound a block has, which HARD_CROP has of WOOD's
-# (the stem of a melon, a pumpkin: nothing that is stood on).
+# AbstractHorse.isWoodSoundType: these of SoundType's. Told by the sound a block is placed with, which no other type has (its
+# step would not do: HARD_CROP has WOOD's, and a melon's stem is stood on - under a carpet).
 HORSE_WOOD = ("WOOD", "NETHER_WOOD", "STEM", "CHERRY_WOOD", "BAMBOO_WOOD")
-HORSE_WOOD_TOO = {"HARD_CROP"}
 
 # ---- getSwimSound: entity.generic.swim, but for these. (field, a young one's)
 SWIMS = {
@@ -154,26 +165,40 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
             problems.append(f"{cls}.{method} is {_digest(lines)}, entered as {digest}")
 
     # ---- every class that says anything of it
+    asked = {*STEP_METHODS, *ENGINE}
+    named, movers = [], []
     with zipfile.ZipFile(jar_for(version, client=False)) as z:
-        named = sorted(n[:-6].replace("/", ".") for n in z.namelist() if n.startswith("net/minecraft/world/entity/") and
-                       n.endswith(".class") and any(m.encode() in z.read(n) for m in STEP_METHODS))
+        for n in sorted(z.namelist()):
+            if n.startswith("net/minecraft/world/entity/") and n.endswith(".class"):
+                code, fq = z.read(n), n[:-6].replace("/", ".")
+                named += [fq] if any(m.encode() in code for m in asked) else []
+                movers += [fq] if b"MoverType" in code and b"SELF" in code else []
     declared: dict[str, dict[str, list[str]]] = {}
     for fq in named:
-        said = {m: body for m, body in _bodies(version, fq).items() if m in STEP_METHODS or m in ENGINE}
+        said = {m: body for m, body in _bodies(version, fq).items() if m in asked}
         if said:
             declared[fq.rsplit(".", 1)[1]] = said
     entity = declared.pop("Entity")
     for method, digest in ENGINE.items():
         held("Entity", method, entity.get(method, []), digest)
 
-    living = {c for t in game["entities"]["types"] if "LivingEntity" in t["class"] for c in t["class"]}
-    entered = {"getMovementEmission": set(EMISSION) | PLAYERS, "nextStep": set(NEXT_STEP), "playStepSound": set(STEPS) | PLAYERS,
-               "getStepSound": set(STEP_SOUND) | {"AbstractSkeleton"}, "getSwimSound": set(SWIMS) | PLAYERS,
-               "playSwimSound": set(SWIM_VOLUME), "onFlap": set(FLAPS)}
-    for method, classes in entered.items():
-        has = {c for c, said in declared.items() if method in said and c in living}
+    living = {c for t in game["entities"]["types"] if "LivingEntity" in t["class"] for c in t["class"]} - {"Entity"}
+    lifeless = {c for t in game["entities"]["types"] if "LivingEntity" not in t["class"] for c in t["class"]} - {"Entity"}
+    entered = {"getMovementEmission": set(EMISSION) | PLAYERS | set(LIFELESS), "nextStep": set(NEXT_STEP),
+               "playStepSound": set(STEPS) | PLAYERS, "getStepSound": set(STEP_SOUND) | {"AbstractSkeleton"},
+               "getSwimSound": set(SWIMS) | PLAYERS, "playSwimSound": set(SWIM_VOLUME), "onFlap": set(FLAPS)}
+    for method in sorted(asked):    # (what is ported of Entity itself - a stroke, a flap, which block is asked - nobody has of its own)
+        has, classes = {c for c, said in declared.items() if method in said}, entered.get(method, set())
         if has != classes:
             problems.append(f"{method}: declared by {sorted(has - classes)} and not entered, entered of {sorted(classes - has)} and not declared")
+    if strangers := set(declared) - living - lifeless:
+        problems.append(f"{sorted(strangers)} say something of it and are of no entity type")
+    if wrong := set(LIFELESS) - lifeless:
+        problems.append(f"{sorted(wrong)} are entered as lifeless and are not")
+    moves = {fq.rsplit(".", 1)[1] for fq in movers if fq.rsplit(".", 1)[1] in lifeless and
+             "this.move(MoverType.SELF," in pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [fq]), None, fields=False)}
+    if moves - set(LIFELESS) != LIFELESS_HEARD:
+        problems.append(f"{sorted(moves - set(LIFELESS))} do not live, move themselves and say nothing of being heard: gen_steps.LIFELESS_HEARD")
     if problems:
         die("gen_steps: what is heard of an entity that moves is not what was read (mcgen.py pseudo; then its tables):\n       " +
             "\n       ".join(problems))
@@ -182,7 +207,7 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
         if declared[cls][method] != list(lines):
             problems.append(f"{cls}.{method} reads {declared[cls][method]}, not {list(lines)}")
 
-    for cls, emission in EMISSION.items():
+    for cls, emission in (EMISSION | LIFELESS).items():
         reads(cls, "getMovementEmission", f"return Entity$MovementEmission.{emission};")
     for cls, more in NEXT_STEP.items():
         reads(cls, "nextStep", f"return this.moveDist + {_java(more)};")
@@ -214,17 +239,23 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
         held(cls, "onFlap", declared[cls]["onFlap"], digest)
 
     # ---- the sounds a horse makes on wood
-    made = {}
+    placed = {}     # SoundType: (volume, pitch, broken, walked on, placed, hit, landed on)
     for line in pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, ["net.minecraft.world.level.block.SoundType"]), None,
                               fields=False).splitlines():
-        m = re.fullmatch(r"\s+(\w+) = new SoundType\([^,]+, [^,]+, SoundEvents\.\w+, SoundEvents\.(\w+), .*\);", line)
+        m = re.fullmatch(r"\s+(\w+) = new SoundType\([^,]+, [^,]+, SoundEvents\.\w+, SoundEvents\.\w+, SoundEvents\.(\w+), .*\);", line)
         if m:
-            made[m.group(1)] = m.group(2)
-    if not set(HORSE_WOOD) <= set(made):
+            placed[m.group(1)] = m.group(2)
+    if not set(HORSE_WOOD) <= set(placed):
         die("gen_steps: SoundType is not made the way it is read here")
-    wood = {made[name] for name in HORSE_WOOD}
-    if {name for name, step in made.items() if step in wood} != set(HORSE_WOOD) | HORSE_WOOD_TOO:
-        problems.append("a SoundType has the step sound of one of AbstractHorse.isWoodSoundType's: gen_steps.HORSE_WOOD_TOO")
+    wood = [placed[name] for name in HORSE_WOOD]
+    if {name for name, place in placed.items() if place in wood} != set(HORSE_WOOD):
+        problems.append("a SoundType is placed with the sound of one of AbstractHorse.isWoodSoundType's: it is not told from it (gen_steps.HORSE_WOOD)")
+    horse = _bodies(version, "net.minecraft.world.entity.animal.equine.AbstractHorse")["isWoodSoundType"]
+    if set(re.findall(r"SoundType\.(\w+)", " ".join(horse))) != set(HORSE_WOOD):
+        problems.append(f"AbstractHorse.isWoodSoundType reads {horse}")
+    # (Game::play_step says how loud a block's step can be, before it looks which block: as loud as the row says, at the most.)
+    if max(b["sound"]["volume"] for b in game["blocks"].values()) > 1:
+        problems.append("a block's SoundType is louder than 1")
     if problems:
         die("gen_steps: what is heard of an entity that moves is not what was read (mcgen.py pseudo; then its tables):\n       " +
             "\n       ".join(problems))
@@ -334,8 +365,8 @@ inline constexpr Row kRows[entity_type::kCount] = {
              f"inline constexpr unsigned short kCamelSand{tag('camel_sand_step_sound_blocks')}\n"
              "// #crystal_sound_blocks: a step on one rings as well (Entity.playAmethystStepSound)\n"
              f"inline constexpr unsigned short kCrystal{tag('crystal_sound_blocks')}\n"
-             "// AbstractHorse.isWoodSoundType, by the step sound of the block\n"
-             f"inline constexpr unsigned short kHorseWood[{len(HORSE_WOOD)}] = {{{', '.join(str(sound(made[w])) for w in HORSE_WOOD)}}};\n"
+             "// AbstractHorse.isWoodSoundType, by the sound the block is placed with\n"
+             f"inline constexpr unsigned short kHorseWood[{len(HORSE_WOOD)}] = {{{', '.join(str(sound(w)) for w in wood)}}};\n"
              f"inline constexpr unsigned short kHorseStepWood = {sound('HORSE_STEP_WOOD')};\n\n"
              "// Every sound a step or a stroke makes, by name: the rows' and the blocks' (the tests tell them by it).\n"
              "namespace sound {\n")

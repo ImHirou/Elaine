@@ -1987,7 +1987,7 @@ struct BlockInfo {
                                 //   sixteenths of a block (getSleepHeight), [2] the level event its breaking is seen by
     unsigned short next_stage;  // WeatheringCopper.getNext() of a block that weathers: the first state of the block it
                                 // becomes, with the properties it has (+ state - first_state); 0: it does not
-    unsigned short place_sound, break_sound, fall_sound, step_sound;  // sound_event registry ids (SoundType: placed, broken, landed on, walked on)
+    unsigned short place_sound, break_sound, fall_sound;  // sound_event registry ids (SoundType: placed, broken, landed on)
     float sound_volume, sound_pitch;
     float explosion_resistance; // Block.getExplosionResistance()
     float speed_factor;         // Block.getSpeedFactor(): what an entity in or on it keeps of its horizontal speed
@@ -1997,7 +1997,10 @@ struct BlockInfo {
     unsigned char weather;      // ChangeOverTimeBlock.getAge() of a WeatheringCopper block, ordinal + 1; 0: it is none
     unsigned short wet_stride;  // of a ported SimpleWaterloggedBlock: what its `waterlogged` adds to a state - a wet
                                 // state plus this is the same block dry (the values are true, false); 0: it is none
+    unsigned short step_sound;  // sound_event registry id: SoundType's of a step on it (not beside the others: these two
+                                // bytes were padding)
 };
+static_assert(sizeof(BlockInfo) == 52);
 struct ItemInfo {
     unsigned short block;       // block a BlockItem places, kNoBlock = not a block item
     unsigned short equip_sound; // sound_event id of the default EQUIPPABLE's equip sound (0 without one)
@@ -2476,11 +2479,11 @@ namespace proto::gen {
         snd = b["sound"]
         t.append(f"    {{{first[name]}, {len(blocks[name]['states'])}, {b['default_state']}, {item_ids[b['item']]}, 0x{f:X}, "
                  f"{{{alt[0]}, {alt[1]}, {alt[2]}}}, {next_stage}, {sound(snd['place'])}, {sound(snd['break'])}, {sound(gb['sound']['fall'])}, "
-                 f"{sound(gb['sound']['step'])}, "
                  f"{cfloat(snd['volume'])}f, {cfloat(snd['pitch'])}f, {cfloat(settings['explosionResistance'])}f, "
                  f"{cfloat(settings['speedFactor'])}f, {cfloat(settings['bounceRestitution'])}f, "
                  f"block_kind::{own_kind}, "
-                 f"{be_ids[be] if be is not None else 'kNoBlockEntity'}, {weather}, {wet_stride.get(name, 0)}}},  "
+                 f"{be_ids[be] if be is not None else 'kNoBlockEntity'}, {weather}, {wet_stride.get(name, 0)}, "
+                 f"{sound(gb['sound']['step'])}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     kinds_of_meal = list(dict.fromkeys(gen_game.MEALS.values()))
     meal_table = ["// BoneMealItem.growCrop of the blocks whose kind does not say what bone meal does to them (gen_game.MEALS):\n"
