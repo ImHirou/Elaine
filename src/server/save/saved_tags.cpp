@@ -461,7 +461,7 @@ void machine_from_tag(Chest& c, nbt::Tag tag) {
     if (tag.type != nbt::kCompound) return;
     if (c.hopper) c.timer = int_or(tag, "TransferCooldown", -1);
     if (!c.crafter) return;
-    c.crafting = static_cast<u8>(std::clamp(int_or(tag, "crafting_ticks_remaining", 0), 0, 255));
+    c.crafting = int_or(tag, "crafting_ticks_remaining", 0);
     c.disabled = 0;
     if (const nbt::Tag shut = tag.get("disabled_slots"); shut.type == nbt::kIntArray)
         for (const nbt::Tag v : shut.elements())

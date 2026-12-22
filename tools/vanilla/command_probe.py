@@ -698,7 +698,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             ("cow", "Age:-2147483648,ForcedAge:-2147483648", ("Age", "ForcedAge")),
             ("cow", "TicksFrozen:-2147483648", ("TicksFrozen",)),
             ("cow", "TicksFrozen:-5", ("TicksFrozen",)),
+            ("cow", "TicksFrozen:300", ("TicksFrozen",)),
+            ("cow", "InLove:-5", ("InLove",)),
+            ("cow", "InLove:600,Age:6000", ("InLove",)),
+            ("cow", "InLove:600,Age:1", ("InLove", "Age")),
+            ("camel_husk", "InLove:-5", ("InLove",)),
+            ("chicken", "EggLayTime:-2147483648", ("EggLayTime",)),
+            # (A block is named by its `id`: the first two of these name none, and are sand.)
             ("falling_block", 'BlockState:{Name:"sand"},NoGravity:1b,Time:2147483647', ("Time",)),
+            ("falling_block", 'BlockState:{Name:"gravel"},NoGravity:1b,Time:5,DropItem:0b,CancelDrop:1b',
+             ("BlockState", "DropItem", "CancelDrop")),
+            ("falling_block", 'BlockState:{id:"gravel"},NoGravity:1b,Time:2147483647', ("BlockState", "Time")),
             ("pig", 'active_effects:[{id:"minecraft:speed",amplifier:2,duration:1000,hidden_effect:{amplifier:1,duration:2000,'
              'hidden_effect:{duration:-2147483648}}}]', ("active_effects",)),
             # ...and so many ints, of a list or of more than so many.
@@ -719,6 +729,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     beef = 'Items:[{Slot:0b,id:"beef",count:1}]'
     for block, paths in (
             ("hopper{TransferCooldown:-2147483648}", ("TransferCooldown",)),
+            ("crafter{crafting_ticks_remaining:-2147483648}", ("crafting_ticks_remaining",)),
+            ("crafter{crafting_ticks_remaining:-5}", ("crafting_ticks_remaining",)),
+            ("crafter{crafting_ticks_remaining:300}", ("crafting_ticks_remaining",)),
             (f"furnace{{{lit},cooking_time_spent:2147483647,cooking_total_time:200,{stones}}}", ("cooking_time_spent",)),
             (f"furnace{{{lit},speed_multiplier:1e-30f,cooking_time_spent:199,cooking_total_time:200,{stones}}}",
              ("cooking_time_spent", "cooking_total_time", "Items")),

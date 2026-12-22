@@ -31,6 +31,7 @@
 //   * the game rules mob_drops and mob_griefing: as they are made, on.
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "server/mobs/goals.hpp"
 
@@ -174,12 +175,15 @@ bool Game::in_love(u32 row) {
     return false;
 }
 
-// Animal.getInLoveTime: the ticks of love it has left.
+// Animal.getInLoveTime: the ticks of love it has left - or less than nought, which is none: a tag's `InLove` is any int, and
+// a tick takes one off what is above nought alone.
 i32 Game::love_time(u32 row) const {
     const ai::Mind* m = mind_of(ents_.slot[row]);
-    if (!m || !(m->bits & ai::kInLove)) return 0;
-    const u64 until = own<AnimalOwn>(*m, mobs::kClassAnimal).love_until, next = next_pass();
-    return until > next ? static_cast<i32>(std::min<u64>(until - next, 0x7FFFFFFF)) : 0;
+    if (!m || !is_a(*m, mobs::kClassAnimal)) return 0;
+    const AnimalOwn& own_ = own<AnimalOwn>(*m, mobs::kClassAnimal);
+    if (!(m->bits & ai::kInLove)) return own_.love_below;
+    const u64 next = next_pass();
+    return own_.love_until > next ? static_cast<i32>(std::min<u64>(own_.love_until - next, 0x7FFFFFFF)) : 0;
 }
 
 // Animal.loveCause: whose hand it was that fed it, if anybody's. (Kept as vanilla keeps it: also when the love is over.)
@@ -190,13 +194,17 @@ bool Game::love_cause(u32 row, Uuid& cause) const {
     return true;
 }
 
-// Animal.setInLoveTime, and what a tag says of who it was that fed it (loveCause).
-void Game::set_love_time(u32 row, i32 ticks, const Uuid* cause) {
+// Animal.setInLoveTime, and what a tag says of who it was that fed it (loveCause). `aged`: the tag gives it an age as well, and
+// what has one is in no love - once it has had a tick (own_step).
+void Game::set_love_time(u32 row, i32 ticks, const Uuid* cause, bool aged) {
     ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassAnimal)) return;
     AnimalOwn& own_ = own<AnimalOwn>(*m, mobs::kClassAnimal);
     own_.love_until = ticks > 0 ? next_pass() + static_cast<u64>(ticks) : 0;
+    own_.love_below = std::min(ticks, 0);
     m->bits = static_cast<u8>(ticks > 0 ? m->bits | ai::kInLove : m->bits & ~ai::kInLove);
+    own_.love_ends = aged && ticks != 0;
+    if (own_.love_ends) m->bits |= ai::kOwnStep;
     if (cause) own_.love_cause = *cause, own_.has_cause = true;
 }
 
@@ -204,7 +212,8 @@ void Game::set_love_time(u32 row, i32 ticks, const Uuid* cause) {
 void Game::reset_love(u32 row) {
     ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassAnimal)) return;
-    own<AnimalOwn>(*m, mobs::kClassAnimal).love_until = 0;
+    AnimalOwn& own_ = own<AnimalOwn>(*m, mobs::kClassAnimal);
+    own_.love_until = 0, own_.love_below = 0;
     m->bits &= static_cast<u8>(~ai::kInLove);
 }
 
@@ -344,7 +353,9 @@ void Game::set_egg_time(u32 row, i32 ticks) {
     c.egg_time = ticks;
     c.egg_at = kNever;
     if (cold && cold->age < 0) return;  // (a young one: counted from the tick it is grown - age_changed)
-    c.egg_at = c.entered = next_pass() + static_cast<u64>(std::max(ticks, 1)) - 1;
+    // (The least int, which a tag may say, is the largest once one is taken off it: that is no egg, but one in 2^31 ticks.)
+    const u64 left = ticks == INT32_MIN ? u64{1} << 31 : static_cast<u64>(std::max(ticks, 1));
+    c.egg_at = c.entered = next_pass() + left - 1;
     laying_.push_back({c.egg_at, ents_.handle(row)});
     std::push_heap(laying_.begin(), laying_.end(), [](const Due& a, const Due& b) { return a.at > b.at; });
 }
@@ -353,10 +364,11 @@ i32 Game::egg_time(u32 row) const {
     const ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassChicken)) return 0;
     const ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken);
-    // (What a tag says that is less than one is as due, with its next tick, and until then as it was said.)
-    if (c.egg_at == kNever || c.egg_time <= 0) return c.egg_time;
+    // (What a tag says that is less than one is as due, with its next tick, and until then as it was said - but for the least
+    // int: of that there are 2^31 left, which as an int is the least, and one less with each tick.)
+    if (c.egg_at == kNever || (c.egg_time <= 0 && c.egg_time != INT32_MIN)) return c.egg_time;
     const u64 next = next_pass();
-    return c.egg_at >= next ? static_cast<i32>(std::min<u64>(c.egg_at + 1 - next, 0x7FFFFFFF)) : 0;
+    return c.egg_at >= next ? static_cast<i32>(static_cast<u32>(std::min<u64>(c.egg_at + 1 - next, u64{1} << 31))) : 0;
 }
 
 // AgeableMob.setAge across nought (ageBoundaryReached and what else follows from it): a chicken that is grown
@@ -458,8 +470,14 @@ void Game::cold_waits(u32 row) {
 
 // AgeableMob.aiStep, of what it counts tick by tick for forty ticks at a time (the mind's kOwnStep says there is
 // something): a baby that was fed sparkles every fourth tick, and one a golden dandelion was used on shows
-// every other tick whether it is kept from growing now (makeAgeLockedParticle).
+// every other tick whether it is kept from growing now (makeAgeLockedParticle). And Animal's, of the first tick of one that a
+// tag gave a love and an age: "if (getAge() != 0) inLove = 0", which customServerAiStep asks before the age has moved on - of who
+// has an AI -, and aiStep once it has.
 void Game::own_step(u32 row, ai::Mind& m) {
+    if (is_a(m, mobs::kClassAnimal) && std::exchange(own<AnimalOwn>(m, mobs::kClassAnimal).love_ends, false)) {
+        const entity::Cold* c = ents_.cold(row);
+        if (age_of(row) != 0 || !(c && (c->bits & entity::cold::kNoAi))) reset_love(row);
+    }
     AgeableOwn& a = own<AgeableOwn>(m, mobs::kClassAgeableMob);
     const PoseSize size = size_of(row);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
@@ -831,7 +849,12 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
 
 // Animal.actuallyHurt: "resetLove()" - what is hurt is in love no more.
 void Game::animal_hurt(u32 row) {
-    if (ai::Mind* m = mind_of(ents_.slot[row]); m && (m->bits & ai::kInLove)) reset_love(row);
+    reset_love(row);
+    if (LIKELY(ents_.type[row] != entity_type::kCamelHusk)) return;
+    if (const entity::Cold* c = ents_.cold(row); c && (c->love_until || c->love_below)) {  // (it has no mind to keep it behind)
+        entity::Cold& now = ents_.make_cold(row);
+        now.love_until = 0, now.love_below = 0;
+    }
 }
 
 }  // namespace server

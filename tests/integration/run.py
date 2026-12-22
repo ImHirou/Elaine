@@ -14939,6 +14939,13 @@ def an_items_delay_and_age_are_any_short(srv: Server):
     assert not of_type(a, "kCreeper") and weak.id not in a.entities, a.entities
     assert told("tough", "Health") == "164s" and told("hard", "Health") == "5s", (told("tough", "Health"), told("hard", "Health"))
 
+    # ---- a fire: of two that have no health, the one that burns is gone with its first tick in it, and the one that does not is not
+    # asked for it ("if (!getItem().canBeHurtBy(source)) return false" comes first).
+    run_command(a, f"setblock {int(x) + 4} {int(y)} {int(z) + 4} fire")
+    burns, proof = lay("burns", 4.0, "Health:0", "bone", 0.0, 4.0), lay("proof", 4.0, "Health:0", "netherite_ingot", 0.0, 4.0)
+    step_game(a, 2)
+    assert burns.id not in a.entities and proof.id in a.entities and told("proof", "Health") == "0s", a.entities
+
 
 @test()
 def an_items_shorts_are_kept():
@@ -15012,6 +15019,11 @@ def a_blocks_counters_are_any_int(srv: Server):
         # ...cooldownTick, of one that is out: the furnace's clamp.
         ((6, y, 15), "campfire[lit=false]{%s,CookingTimes:[I;10,0,0,0],CookingTotalTimes:[I;-5,0,0,0]}" % beef(0),
          {"CookingTimes": "[I; -5, 0, 0, 0]"}),
+        # CrafterBlockEntity.serverTick: "int craftingTicksRemaining = entity.craftingTicksRemaining - 1; if (craftingTicksRemaining < 0)
+        # return" - of the least int, of one that is below nought and stays, of one that is more than a byte;
+        ((16, y, 12), "crafter{crafting_ticks_remaining:-2147483648}", {"crafting_ticks_remaining": "2147483647"}),
+        ((18, y, 12), "crafter{crafting_ticks_remaining:-5}", {"crafting_ticks_remaining": "-5"}),
+        ((16, y, 15), "crafter{crafting_ticks_remaining:300}", {"crafting_ticks_remaining": "299"}),
         # BaseSpawner.delay: "minSpawnDelay + random.nextInt(maxSpawnDelay - minSpawnDelay)", of two whose difference is -1 (which
         # stops a vanilla server: here it is the least - and all three are shorts to a tag) and of two whose is the most there is;
         ((8, y, 15), "spawner{Delay:-1s,MinSpawnDelay:-2147483648,MaxSpawnDelay:2147483647}",
@@ -15073,8 +15085,8 @@ def a_blocks_counters_are_any_int(srv: Server):
 @test()
 def an_entitys_counters_are_any_int(srv: Server):
     """The same of an entity's: its breath, its frost, a husk's way to a zombie, an armadillo's scutes, a falling block's time,
-    how long ago it was hurt, its age, an effect that waits under another, an experience orb that is many. And what names
-    somebody, or a place, is so many ints - of an array or of a list, and of more the first."""
+    how long ago it was hurt, its love, a hen's next egg, its age, an effect that waits under another, an experience orb that is
+    many. And what names somebody, or a place, is so many ints - of an array or of a list, and of more the first."""
     a = monster_start(srv)
     x, y, z = SPAWN
 
@@ -15102,11 +15114,24 @@ def an_entitys_counters_are_any_int(srv: Server):
          {"InWaterTime": "-2147483648", "DrownedConversionTime": "-1"}),
         # LivingEntity.aiStep: "Math.max(0, ticksFrozen - 2)";
         ("frozen", f"cow {x - 6} {y} {z + 3} {{{NO_SPEED},Tags:[frozen],TicksFrozen:-2147483648}}", {"TicksFrozen": "2147483646"}),
+        ("chilled", f"cow {x - 9} {y} {z + 6} {{{NO_SPEED},Tags:[chilled],TicksFrozen:300}}", {"TicksFrozen": "298"}),
+        # Animal: "if (inLove > 0) inLove--" - and before it "if (getAge() != 0) inLove = 0";
+        ("cold", f"cow {x - 9} {y} {z} {{NoAI:1b,Tags:[cold],InLove:-5}}", {"InLove": "-5"}),
+        ("bred", f"cow {x - 9} {y} {z + 3} {{NoAI:1b,Tags:[bred],InLove:600,Age:6000}}", {"InLove": "0", "Age": "5999"}),
+        # ...which customServerAiStep asks as well, before the age has moved on: of one with an AI, and of one without;
+        ("grown", f"mooshroom {x - 12} {y} {z} {{{NO_SPEED},Tags:[grown],InLove:600,Age:1}}", {"InLove": "0", "Age": "0"}),
+        ("still", f"sheep {x - 12} {y} {z + 3} {{NoAI:1b,Tags:[still],InLove:600,Age:1}}", {"InLove": "599", "Age": "0"}),
+        # Chicken.aiStep: "--eggTime <= 0" lays one;
+        ("hen", f"chicken {x - 9} {y} {z - 3} {{NoAI:1b,Tags:[hen],EggLayTime:-2147483648}}", {"EggLayTime": "2147483647"}),
         # Armadillo.customServerAiStep: "--scuteTime <= 0";
         ("scutes", f"armadillo {x - 6} {y} {z + 6} {{{NO_SPEED},Tags:[scutes],scute_time:-2147483648}}", {"scute_time": "2147483647"}),
-        # FallingBlockEntity.tick: "++time", and it is gone past six hundred;
-        ("sand", f'falling_block {x} {y + 30} {z} {{BlockState:{{Name:"minecraft:sand"}},NoGravity:1b,Tags:[sand],Time:2147483647}}',
-         {"Time": "-2147483648"}),
+        # FallingBlockEntity.tick: "++time", and it is gone past six hundred. Where its `BlockState` is none - StateHolder.codec asks for
+        # a block's `id`, not its `Name` - it is sand, and all else it says is read just the same;
+        ("sand", f'falling_block {x} {y + 30} {z} {{BlockState:{{Name:"minecraft:sand"}},NoGravity:1b,Tags:[sand],Time:2147483647,'
+                 'DropItem:0b,CancelDrop:1b}',
+         {"Time": "-2147483648", "BlockState": '"minecraft:sand"', "DropItem": "0b", "CancelDrop": "1b"}),
+        ("gravel", f'falling_block {x} {y + 30} {z + 3} {{BlockState:{{id:"minecraft:gravel"}},NoGravity:1b,Tags:[gravel],Time:2147483647}}',
+         {"Time": "-2147483648", "BlockState": '"minecraft:gravel"', "DropItem": "1b", "CancelDrop": "0b"}),
         # LivingEntity: "lastHurtByMobTimestamp = tickCount - ticks", and "tickCount - lastHurtByMobTimestamp" is what is told (and
         # forgotten when it is above a hundred): 1 - (0 - 2147483647), and 1 - (0 - -2147483648);
         ("long", f"pig {x - 6} {y} {z - 3} {{NoAI:1b,Tags:[long],last_hurt_by_mob:{by},ticks_since_last_hurt_by_mob:2147483647}}",
@@ -15124,7 +15149,20 @@ def an_entitys_counters_are_any_int(srv: Server):
     step_game(a, 1)
     for tag, line, want in rows:
         assert dict(zip(want, told(tag, *want))) == want, (line, told(tag, *want))
-    assert not of_type(a, "kZombie") and not items_of(a, "kArmadilloScute")
+    assert not of_type(a, "kZombie") and not items_of(a, "kArmadilloScute") and not items_of(a, "kEgg")
+    # ("resetLove()" of whoever is hurt: Animal.actuallyHurt.)
+    run_command(a, "damage @e[tag=cold,limit=1] 1")
+    assert told("cold", "InLove") == ["0"]
+
+    # ---- A hundred and forty is what powder snow holds frost to (InsideBlockEffectType.FREEZE), and nothing else: it thaws from
+    # wherever it is by two a tick - and hurts each fortieth of them on which it is a hundred and forty still: of three hundred on
+    # the fortieth (220) and on the eightieth (140), and no more on the next (60).
+    step_game(a, 1)
+    assert told("frozen", "TicksFrozen") == ["2147483644"], told("frozen", "TicksFrozen")
+    for ticks, left in ((37, "10.0f"), (1, "9.0f"), (39, "9.0f"), (1, "8.0f"), (40, "8.0f")):
+        step_game(a, ticks)
+        assert told("chilled", "Health") == [left], (ticks, told("chilled", "Health", "TicksFrozen"))
+    assert told("chilled", "TicksFrozen") == ["60"]
 
     # ---- A calf of the least age there is: fed, it is "(int) ((float) (-age / 20) * 0.1f)" seconds older, and as old as that comes
     # to is above nought - it grows up. By how much it was brought on, 0 - -2147483648, is its forced age, which it then is.
@@ -15650,17 +15688,19 @@ def the_world_is_kept():
         settle(a)
         made = build_something(a)
         made |= build_more(a)
-        # What redstone keeps beside its blocks: the slots of a crafter that are shut, what a comparator gives.
-        srv.console('setblock 40 -60 40 crafter{disabled_slots:[I;1,7],Items:[{Slot:0b,id:"minecraft:stone",count:3}]}')
+        # What redstone keeps beside its blocks: the slots of a crafter that are shut and its count - any int, and one below
+        # nought does not go down -, what a comparator gives.
+        srv.console('setblock 40 -60 40 crafter{disabled_slots:[I;1,7],crafting_ticks_remaining:-1000,'
+                    'Items:[{Slot:0b,id:"minecraft:stone",count:3}]}')
         srv.console('setblock 44 -60 40 barrel{Items:[{Slot:0b,id:"minecraft:stone",count:64}]}')
         srv.console("setblock 44 -60 41 comparator[facing=north]")
         srv.console("setblock 44 -60 42 redstone_wire")
         # A shelf: what it holds is in its chunk's packet.
         srv.console('setblock 46 -60 40 oak_shelf{Items:[{Slot:2b,id:"minecraft:stone",count:3}]}')
-        # What is a few stacks and a few numbers: a chiseled bookshelf and the slot touched last, a campfire that is
+        # What is a few stacks and a few numbers: a chiseled bookshelf and the slot touched last (any int), a campfire that is
         # out and how far what lies on it had cooked, a jukebox in the middle of its song.
         srv.console('setblock 48 -60 40 chiseled_bookshelf[slot_4_occupied=true]{Items:[{Slot:4b,id:"minecraft:book",count:1}],'
-                    'last_interacted_slot:4}')
+                    'last_interacted_slot:400}')
         srv.console('setblock 50 -60 40 campfire[lit=false]{Items:[{Slot:2b,id:"minecraft:beef",count:1}],'
                     'CookingTimes:[I;0,0,0,0],CookingTotalTimes:[I;0,0,600,0]}')
         srv.console('setblock 52 -60 40 jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_13",count:1},'
@@ -15771,9 +15811,10 @@ def the_world_is_kept():
             (made["barrel"], mc.BLOCK_ENTITY["kBarrel"], None)])
         srv.console("data get block 40 -60 40 disabled_slots")
         srv.wait_log("40, -60, 40 has the following block data: [I; 1, 7]")
+        assert block_data(srv, (40, -60, 40), "crafting_ticks_remaining") == "-1000"
         srv.console("data get block 44 -60 41 OutputSignal")
         srv.wait_log("44, -60, 41 has the following block data: 1")
-        assert block_data(srv, (48, -60, 40), "last_interacted_slot") == "4"
+        assert block_data(srv, (48, -60, 40), "last_interacted_slot") == "400"
         books = block_data(srv, (48, -60, 40), "Items")
         assert "Slot: 4b" in books and 'id: "minecraft:book"' in books and books.count("Slot") == 1, books
         assert block_data(srv, (50, -60, 40), "CookingTotalTimes") == "[I; 0, 0, 600, 0]"
@@ -28205,7 +28246,9 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     made = [(kind, None, None) for kind in kinds]
     made += [(kind, key, value) for kind in kinds for key, value in OWN_KEYS.get(kind, {}).items()]
     # (An egg that was due when nobody looked is due still, and as late as it was said to be.)
-    made += [("chicken", "EggLayTime", "0"), ("chicken", "EggLayTime", "-7")]
+    made += [("chicken", "EggLayTime", "0"), ("chicken", "EggLayTime", "-7"), ("chicken", "EggLayTime", "-2147483648")]
+    # (...and a love below nought is no love, and is that much below still: also of the one that has no mind.)
+    made += [("cow", "InLove", "-5"), ("camel_husk", "InLove", "-5")]
     # In the chunk beside Alice's, a place each: which is which is told by where it is.
     places = [(16.5 + i % 16, SPAWN[1], 0.5 + i // 16) for i in range(len(made))]
     said = _ask_all(a, [f"summon {kind} {x} {y} {z}" + (f" {{{key}:{value}}}" if key else "")

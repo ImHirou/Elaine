@@ -1064,12 +1064,14 @@ bool Game::can_freeze(u32 row) const {
 // was in powder snow froze it a tick more (InsideBlockEffectType.FREEZE), up to the hundred and
 // forty it takes; out of the snow - or kept warm - two ticks thaw; a fire that is lit ends it
 // (Entity.igniteForTicks: clearFreeze). It is slowed by how frozen it is, and once it is frozen
-// through it is hurt every fortieth tick of its life.
+// through it is hurt every fortieth tick of its life. (Only the snow holds it to a hundred and forty: what a
+// tag says beyond that thaws from there.)
 void Game::tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited) {
     constexpr i32 kTicksToFreeze = 140;  // Entity.getTicksRequiredToFreeze
     const bool can = can_freeze(row);
     i32 frozen = ents_.frozen(row);
-    if (can) frozen = std::min(kTicksToFreeze, java_add(frozen, static_cast<i32>(freezes)));
+    if (can)  // "setTicksFrozen(Math.min(getTicksRequiredToFreeze(), getTicksFrozen() + 1))", once a step
+        for (u32 i = 0; i < freezes; ++i) frozen = std::min(kTicksToFreeze, java_add(frozen, 1));
     if (ignited) frozen = 0;
     if (!in_powder_snow || !can) frozen = std::max(0, java_sub(frozen, 2));
     ents_.set_frozen(row, frozen);

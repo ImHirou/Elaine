@@ -531,7 +531,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
                    c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f || c.power != 0.1 ||
-                   c.horse || c.temper || c.last_pose_tick || (husk && out.in_love > 0) ||
+                   c.horse || c.temper || c.last_pose_tick || (husk && out.in_love != 0) ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance) || c.has_taker;
     if (c.villager_level || c.horse_variant || !c.unread.empty()) out.has_cold = true;
@@ -591,7 +591,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // "activeEffects.put(...)" of each, with no hook: their modifiers came with the attributes.
     std::vector<entity::Active> effects = std::move(t.effects);
     // What its classes keep behind its mind: Animal.inLove, Chicken.eggTime.
-    if (t.in_love > 0 || t.has_love_cause) set_love_time(row, t.in_love, t.has_love_cause ? &t.love_cause : nullptr);
+    if (t.in_love != 0 || t.has_love_cause)
+        set_love_time(row, t.in_love, t.has_love_cause ? &t.love_cause : nullptr, t.cold.age != 0);
     if (t.has_egg_time) set_egg_time(row, t.egg_time);
     if (t.has_brain) load_brain(row, t.memories);
     const bool has_scute_time = t.has_scute_time;
@@ -663,9 +664,12 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (entity::is_camel(ents_.type[row])) {
         if (c.horse) ents_.dirty[row] |= 1u << proto::gen::entity_data::abstract_horse::kIdFlags;
         if (c.last_pose_tick) ents_.dirty[row] |= 1u << proto::gen::entity_data::camel::kLastPoseChangeTick;
-        if (ents_.type[row] == entity_type::kCamelHusk && t.in_love > 0) {
-            c.love_until = next_pass() + static_cast<u64>(t.in_love);
-            count_apart(row);
+        if (ents_.type[row] == entity_type::kCamelHusk) {
+            c.love_below = std::min(t.in_love, 0);
+            if (t.in_love > 0) {
+                c.love_until = next_pass() + static_cast<u64>(t.in_love);
+                count_apart(row);
+            }
         }
         // Camel.readAdditionalSaveData: "if (lastPoseTick < 0L) setPose(Pose.SITTING)" - its first tick is still before it,
         // and it is moved nowhere for the size of that.
@@ -745,9 +749,12 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
         slot = add_item(uuid, yaw, std::move(read.item), x, y, z, 0, 0, 0, 0, 0, 0);
         set_item_state(slot, read.pickup_delay, read.item_age, read.item_health);
-    } else if (type == entity_type::kFallingBlock && read.has_falling) {
+    } else if (type == entity_type::kFallingBlock) {
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
-        slot = add_falling(uuid, read.falling, x, y, z, read.falling_time, false);
+        // "read("BlockState", BlockState.CODEC).orElse(DEFAULT_BLOCK_STATE)": sand where the tag names no block - and all else it
+        // says is read just the same.
+        const auto state = read.has_falling ? read.falling : static_cast<world::BlockState>(proto::gen::block::kSand);
+        slot = add_falling(uuid, state, x, y, z, read.falling_time, false);
         falling_[slot].drop_item = read.drop_item;
         falling_[slot].cancel_drop = read.cancel_drop;
     } else if (type == entity_type::kExperienceOrb) {
@@ -841,7 +848,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     const entity::Cold* c = ents_.cold(row);
     // What its classes keep behind its mind (Animal: "InLove", and "LoveCause" - of a love that is over, too; Chicken:
     // "EggLayTime", which one that is read without it draws).
-    if (const i32 love = love_time(row); love > 0) w.put_int("InLove", love);
+    if (const i32 love = love_time(row); love != 0) w.put_int("InLove", love);
     if (Uuid cause; love_cause(row, cause)) put_uuid(w, "LoveCause", cause);
     if (const ai::Mind* m = mind_of(ents_.slot[row]); m && (mobs::kMobs[mobs::kMobOf[m->type]].classes & mobs::kClassChicken))
         w.put_int("EggLayTime", egg_time(row));

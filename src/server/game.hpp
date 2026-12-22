@@ -1174,7 +1174,7 @@ class Game {
     bool in_love(u32 row);
     i32 love_time(u32 row) const;
     bool love_cause(u32 row, Uuid& cause) const;
-    void set_love_time(u32 row, i32 ticks, const Uuid* cause = nullptr);
+    void set_love_time(u32 row, i32 ticks, const Uuid* cause = nullptr, bool aged = false);
     void set_in_love(u32 row, u32 pi);
     void reset_love(u32 row);
     bool panicking(u32 row) const;

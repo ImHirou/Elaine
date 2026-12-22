@@ -17,7 +17,8 @@ namespace server::record {
 // Version 6 knows a sculk catalyst with the charges that spread from it (kCatalyst).
 // Version 7 knows the block entities that are a few stacks and a few numbers (kNumbered: a chiseled bookshelf, a
 // jukebox, a campfire).
-inline constexpr u8 kVersion = 7;
+// Version 8 has the ticks a crafter still shows that it made something in an i32, as a tag may say any (kMachine).
+inline constexpr u8 kVersion = 8;
 enum : u8 {
     kKept = 0,
     kChest = 1,

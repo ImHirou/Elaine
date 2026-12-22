@@ -185,14 +185,15 @@ void Game::tick_item(u32 slot, u32 row) {
     // none left it is gone, as it would be in the middle of vanilla's tick, the rest of which
     // does not reach it. Lava that hurts is heard (ItemEntity.shouldPlayLavaHurtSound: as it
     // burns up, and every tenth tick of its life). An invulnerable one all of that does nothing to
-    // (isInvulnerableToBase, of any of the three: they are fire alike).
+    // (isInvulnerableToBase, of any of the three: they are fire alike), nor one whose stack does not burn
+    // ("if (!getItem().canBeHurtBy(source)) return false") - which is not asked for its health either.
     const double began[3] = {ox, oy, oz};
     if (const Burnt burnt = took_fire(row, body, began, false);
-        UNLIKELY(burnt.any()) && !invulnerable_to_base(row, entity::damage_of(gen::damage::kLava))) {
+        UNLIKELY(burnt.any()) && !body.fire_immune && !invulnerable_to_base(row, entity::damage_of(gen::damage::kLava))) {
         i32 health = item_health_[k] - (burnt.burned ? 1 : 0);
-        // BaseFireBlock.entityInside: a point for each block of fire it lies in, two for one of soul fire - of
-        // what burns at all ("health = (int) (health - damage)").
-        for (u32 i = 0; i < burnt.fire && !body.fire_immune; ++i) health -= static_cast<i32>(burnt.fire_damage(i));
+        // BaseFireBlock.entityInside: a point for each block of fire it lies in, two for one of soul fire
+        // ("health = (int) (health - damage)").
+        for (u32 i = 0; i < burnt.fire; ++i) health -= static_cast<i32>(burnt.fire_damage(i));
         const entity::Cold* cold = ents_.cold(row);
         const bool silent = cold && (cold->bits & entity::cold::kSilent);
         for (u32 i = 0; i < burnt.lava && health > 0; ++i) {
