@@ -665,9 +665,10 @@ measurement can show, and none that it can rule out.
   `attribute_modifiers` component is not read: a pickaxe's attack speed, a helmet's armor - what
   the stack's *enchantments* give is written, "Mining"),
   what a zombie or a horse draws for
-  itself (`Zombie.handleAttributes`, `AbstractHorse.randomizeAttributes`), what the size of a slime or a
-  magma cube sets (`AbstractCubeMob.setSize`: its `Size` is not kept, every one is the smallest, and the
-  table says what that is made with - one health: `gen_attributes.SMALLEST_CUBE`), a baby's speed. (The
+  itself (`Zombie.handleAttributes`, `AbstractHorse.randomizeAttributes`), what the size of a slime, a
+  magma cube or a sulfur cube sets (`AbstractCubeMob.setSize`: its `Size` is not kept, every one is of size
+  one, and the table says what that is made with - one health, a sulfur cube four:
+  `gen_attributes.SMALLEST_CUBE`), a baby's speed. (The
   frost of powder snow on the speed is written:
   `Game::frost_speed`. And `oxygen_bonus` is asked for when something's eyes are under water and
   it cannot breathe there - `LivingEntity.decreaseAirSupply` - which makes the instance, here as

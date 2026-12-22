@@ -137,16 +137,22 @@ TEST(Attributes, TheTablesAreTheGames) {
     EXPECT_FALSE(a.has(pig, attr::kAttackDamage));
     EXPECT_FALSE(a.living(item));
     EXPECT_FALSE(a.has(item, attr::kGravity));
-    // A slime and a magma cube of size one, which every one here is, and not what their suppliers say (AbstractCubeMob.setSize:
-    // "actualSize * actualSize", "0.2f + 0.1f * (float) actualSize"; MagmaCube.setSize: "actualSize * 3"): a frog's blow of
-    // ten kills one, and so does any other.
-    const u32 slime = w.make(et::kSlime), magma = w.make(et::kMagmaCube), frog = w.make(et::kFrog);
-    EXPECT_EQ(a.value(slime, attr::kMaxHealth), 1.0);
-    EXPECT_EQ(a.value(slime, attr::kMovementSpeed), static_cast<double>(0.2f + 0.1f));
-    EXPECT_EQ(a.value(magma, attr::kMaxHealth), 1.0);
-    EXPECT_EQ(a.value(magma, attr::kMovementSpeed), static_cast<double>(0.2f + 0.1f));
+    // The three cubes at size one, which every one here is, and not what their suppliers say - twenty health, two of damage
+    // (AbstractCubeMob.setSize and setCubeMobHealth: "0.2f + 0.1f * (float) actualSize", "actualSize * actualSize", a sulfur
+    // cube's "4 * actualSize"; Slime.setSize and MagmaCube.setSize: "ATTACK_DAMAGE ... (double) actualSize", a magma cube's
+    // "ARMOR ... (double) (size * 3)"): a frog's blow of ten kills what it eats.
+    const u32 slime = w.make(et::kSlime), magma = w.make(et::kMagmaCube), sulfur = w.make(et::kSulfurCube),
+              frog = w.make(et::kFrog);
+    for (const u32 cube : {slime, magma, sulfur})
+        EXPECT_EQ(a.value(cube, attr::kMovementSpeed), static_cast<double>(0.2f + 0.1f));
+    for (const u32 cube : {slime, magma}) {
+        EXPECT_EQ(a.value(cube, attr::kMaxHealth), 1.0);
+        EXPECT_EQ(a.value(cube, attr::kAttackDamage), 1.0);
+    }
+    EXPECT_EQ(a.value(slime, attr::kArmor), 0.0);
     EXPECT_EQ(a.value(magma, attr::kArmor), 3.0);
-    EXPECT_EQ(a.value(magma, attr::kAttackDamage), 1.0);
+    EXPECT_EQ(a.value(sulfur, attr::kMaxHealth), 4.0);
+    EXPECT_FALSE(a.has(sulfur, attr::kAttackDamage));
     // Frog.createAttributes
     EXPECT_EQ(a.value(frog, attr::kMovementSpeed), 1.0);
     EXPECT_EQ(a.value(frog, attr::kMaxHealth), 10.0);

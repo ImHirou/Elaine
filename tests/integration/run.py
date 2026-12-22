@@ -24479,7 +24479,9 @@ def a_frog_lays_its_spawn_on_water(srv: Server):
         laid = [pos for pos, state in step_game(a, 5).items() if state == B["kFrogspawn"]]
         if laid:
             break
-    assert len(laid) == 1 and laid[0][0] == 15 and laid[0][1] == -60 and 7 <= laid[0][2] <= 9, (laid, mother.pos, _brain(a, mother))
+    # On the pond, from whichever side it came: over water with air above it - not the stone, the lily pad or the first one's spawn.
+    free = {(x, -60, z) for x in range(15, 18) for z in range(7, 10)} - {(16, -60, 8), (16, -60, 7), (17, -60, 8)}
+    assert len(laid) == 1 and laid[0] in free, (laid, mother.pos, _brain(a, mother))
     assert _memories(a, mother)["is_pregnant"] == "-", _memories(a, mother)
     # Neither is fed into love again for five minutes; and of no frog an age is kept, which it has all the same.
     _use_on(a, one, I["kSlimeBall"])

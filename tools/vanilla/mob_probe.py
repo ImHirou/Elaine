@@ -140,16 +140,18 @@ BELOW, ABOVE = 3, 10    # how far down a fixture may dig (to the bedrock), how f
 #   floats  it has a FloatGoal, whose constructor says setCanFloat(true) to its navigation
 #   brain   it has no goals: what leads it is a behaviour of its Brain (FollowTemptation), once its TemptingSensor -
 #           which looks once in twenty ticks - has seen the lure; and it may have set off for somewhere else by then
-#   tag     what the summoned one's tag says besides
+#   tag     what the summoned one's tag says besides (no `attributes`, for a fixture with `follow`: that says its own)
 MOBS = {
     "cow": {"lure": "kWheat", "floats": True},                    # #cow_food
     "chicken": {"lure": "kWheatSeeds", "floats": True},           # #chicken_food
     "pig": {"lure": "kCarrot", "floats": True},                   # #pig_food
     "horse": {"lure": "kGoldenCarrot", "floats": True},           # #horse_tempt_items (AbstractHorse.addBehaviourGoals)
     "iron_golem": {"prey": "husk", "floats": False},              # NearestAttackableTargetGoal: an Enemy that is no creeper
-    # #frog_food; AmphibiousPathNavigation never floats. (One that remembers no leap is about one at once, and does not follow.)
+    # #frog_food; AmphibiousPathNavigation never floats. (One that remembers no leap is about one at once, and does not follow. And
+    # with no speed it is where it was put when it is tempted, wherever it set off for before.)
     "frog": {"lure": "kSlimeBall", "floats": False, "brain": True,
-             "tag": ',Brain:{memories:{"minecraft:long_jump_cooling_down":{value:100000}}}'},
+             "tag": ',Brain:{memories:{"minecraft:long_jump_cooling_down":{value:100000}}}'
+                    ',attributes:[{id:"minecraft:movement_speed",base:0d}]'},
 }
 # Who asks for a path, by the goal that runs when it is there: the reach it asks with, and whether the mob has
 # a target then (Mob.getMaxFallDistance: with one it takes falls it would not take without).
@@ -592,17 +594,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             return out
         eid = made[0]
         if mob.get("brain"):
-            # The first way it is told to go: that has to be to the lure (its sensor looks once in twenty ticks, and an
-            # idle one may have set off before). In water it does not stand still meanwhile - it floats up: where it was
-            # as the tick began that it asked in is where its search began.
+            # The first way it is told to go *to the lure*. Its sensor looks once in twenty ticks - the nineteenth at the latest -
+            # and until then it is about something else: one in water sets off for land in its first tick (TryFindLand), one on
+            # land may stroll. In the tick it is tempted in the way it has is searched again (MoveToTargetSink.tick: its target is
+            # more than two blocks from the last), or in the one after it gets its first. It has no speed, so that is from the cell
+            # it was put in: in water it only floats up meanwhile, two thirds of a block in twenty-one ticks and still in the
+            # water. Where it was as the tick began that it asked in is where its search began.
             stood = asked(tag)
-            for tick in range(1, 40):
+            for tick in range(1, 22):
                 lock.run(1)
                 a.absorb()
                 path = a.values.get((eid, PATHS))
-                if path:
-                    if tuple(path["target"]) != (gx, gy, gz):
-                        return None
+                if path and tuple(path["target"]) == (gx, gy, gz):
                     out.update(ticks=tick, asker="MoveToTargetSink", path=path, start=list(stood["pos"]))
                     out["blocks"] = [[x, y, z, a.block(x, y, z)] for x in range(w(lo)[0], w(hi)[0] + 1)
                                      for y in range(w(lo)[1] - 1, w(hi)[1] + 1) for z in range(w(lo)[2], w(hi)[2] + 1) if a.block(x, y, z) != flat(y)]
