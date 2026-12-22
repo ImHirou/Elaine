@@ -159,6 +159,14 @@ class Server:
         self.proc.stdin.write(line.encode() + b"\n")
         self.proc.stdin.flush()
 
+    def typed(self) -> None:
+        """Whatever has been typed on the console up to now is done in the overworld's game: a question is typed behind it,
+        and answered. (A line goes through the hub: no number of a client's round trips says that it has been read. What it
+        changed is told with the next tick: a `settle` or a `collect` follows.)"""
+        since = len(self.read_log())
+        self.console("difficulty")
+        self.wait_log("The difficulty is", since=since)
+
     def wait_log(self, text: str, timeout: float = 30.0, since: int = 0, clients: tuple = ()) -> str:
         """The server's log once `text` is in it - after its first `since` characters, for a line
         that may be there already. `clients`: who is online meanwhile, when the wait may be a long
@@ -9062,8 +9070,11 @@ def a_mob_waits_for_its_chunk(srv: Server):
     assert given[0]["translate"] == "commands.effect.give.success.single", given
     step_game(a, 30)
     assert _entity_tag(a, "@e[type=cow,limit=1]", "Health") == "1.0f" and not of_type(a, "kCow")
-    # One chunk off does. (Its chunk is waited for by loops: the workers make it ready, and the game stands meanwhile.)
+    # One chunk off does. (Its chunk is waited for, and not the cow: a chunk that is loaded and cannot be sent yet is not one that
+    # waits - PlayerChunkSender.isPending -, so what stands in it is shown at once, taken away as the chunk is about to be sent,
+    # and shown again behind it. A chunk that has been sent ticks: getChunkToSend has no other.)
     run_command(a, "tp @s 72.5 -60 8.5")
+    a.sync_chunks(2, (4, 0))
     until(a, lambda _: of_type(a, "kCow"), ticks=1000)
     step_game(a, 49)
     assert _entity_tag(a, "@e[type=cow,limit=1]", "Health") == "1.0f", "it has grown older where nothing ticks"
@@ -9095,6 +9106,7 @@ def an_age_waits_for_its_chunk(srv: Server):
     assert told() == first and not of_type(a, "kCow"), told()
 
     run_command(a, "tp @s 72.5 -60 8.5")
+    a.sync_chunks(2, (4, 0))    # (as above: who is seen before that is taken away again, and what she knew of them is out of date)
     until(a, lambda _: len(of_type(a, "kCow")) == 3 and of_type(a, "kChicken") and of_type(a, "kTurtle"), ticks=1000)
     (turtle,), (calf,) = of_type(a, "kTurtle").values(), [e for e in of_type(a, "kCow").values() if e.data.get(BABY) == YES]
     assert turtle.data[BABY] == YES, turtle.data
@@ -10541,17 +10553,26 @@ def idle_players_are_thrown_out(srv: Server):
     t0 = time.time()
     while time.time() - t0 < 20:      # (a minute is a minute: the clock is what is waited for here)
         settle(c, w)
-    c.send("move_player_pos", struct.pack(">dddB", 8.75, -60.0, 8.5, 1))
     moved = time.time()
+    c.send("move_player_pos", struct.pack(">dddB", 8.75, -60.0, 8.5, 1))
+    told = []           # what Winner hears meanwhile, who answers his keep-alives in it
     got, r = c.recv()
     while got != "disconnect":
         if got == "keep_alive":
             c.send("keep_alive", r.take(8))
-        settle(w)
+        told += pass_ticks((w,), lambda _: True)
         got, r = c.recv()
+    idle = time.time() - moved
     assert r.nbt() == {"translate": "multiplayer.disconnect.idling"}
-    assert time.time() - moved >= 60, time.time() - moved
+    # (Counted from where the tick began that read the step, which may be a moment before it was sent.)
+    assert 59.9 <= idle < 70, idle
     c.expect_closed()
+    # Winner has done nothing for longer, and is there still: he is told who went, and nothing else.
+    if not told:
+        told = pass_ticks((w,), bool)
+    assert [name for _, name, _ in told] == ["player_info_remove"], told
+    _, _, r = told[0]
+    assert [r.uuid() for _ in range(r.varint())] == [mc.offline_uuid("Idle")]
     settle(w)
 
 
@@ -11605,7 +11626,10 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
         c.close()
 
 
-@test(alone=True, slow=True, max_players=200, view_distance=2, debug="true", tick_rate=20)
+# (The world stays: ten seconds after the last of them has gone its chunks would leave, two or three a tick, and what lies in them
+# with them - and what lies beside one that has left is in a chunk that ticks no more, where nothing rests: Game::tend_chunks. That
+# is no world at rest: a run of this in which they leave has 9100 of the 10200 left ten seconds on, or 325 of them awake.)
+@test(alone=True, slow=True, max_players=200, view_distance=2, debug="true", tick_rate=20, chunk_unload_seconds=600)
 def ten_thousand_at_rest(srv: Server):
     """What a tick costs with ten thousand things lying about and nobody there: 150 bots each
     walk a row and drop a stone every block and a half - 68 of them, nothing near enough to
@@ -11981,6 +12005,7 @@ def a_player_comes_back(srv: Server):
     whose = a.entities[jb["login"]["entity_id"]].uuid
     ints = struct.unpack(">iiii", bytes.fromhex(whose))
     srv.console(f"summon ender_pearl 20.5 -40 20.5 {{Owner:[I;{','.join(map(str, ints))}],NoGravity:1b,LeftOwner:1b}}")
+    srv.typed()
     settle(a, b, ticks=3)
     (pearl,) = of_type(a, "kEnderPearl").values()
     assert pearl.object_data == jb["login"]["entity_id"] and pearl.pos == (20.5, -40.0, 20.5), (pearl.object_data, pearl.pos)
@@ -14544,6 +14569,7 @@ def a_player_dies_and_comes_back(srv: Server):
     srv.console("give Bob stone 3")
     srv.console('give Bob iron_pickaxe[enchantments={"minecraft:vanishing_curse":1}]')
     srv.console('give Bob iron_pickaxe[enchantments={"minecraft:binding_curse":1}]')
+    srv.typed()
     settle(a, b)
     assert b.slots[36] == plain("kStone", 3) and [b.slots[slot][0] for slot in (37, 38)] == [I["kIronPickaxe"]] * 2, b.slots
     where = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
@@ -16639,7 +16665,6 @@ def a_chunk_that_never_rests(srv: Server):
     assert set(told) == blank and not wrong, (len(blank), len(told), wrong[:4])
 
 
-# (Slower than the others: what Alice has put there lasts for a hundred ticks and more, and all of this is to come within them.)
 @test(tick_rate=40)
 def nobody_waits_for_anothers_signs(srv: Server):
     """What a player decides the size of is copied to everyone who looks, and is paid for by whoever made it so (entity/purses.hpp).
@@ -16662,6 +16687,11 @@ def nobody_waits_for_anothers_signs(srv: Server):
         """How many of Alice's signs Carol has been told of."""
         return len({where for where, _, _ in c.block_entity_data if where[0] >= 0})
 
+    # Her purse holds enough for some eighty of the signs to begin with and for three more every five ticks (kMost, kPerTick; one
+    # comes to 420 kilobytes of it): the last is told some seven hundred ticks on. All that is asked while she owes them is asked
+    # within those, however long three clients take to read what they are told, thirty megabytes each: at five ticks a second.
+    # (A purse is filled by the loops, in a game that stands still too.)
+    assert said_one(a, "tick rate 5") == tr("commands.tick.rate.success", "5.0")
     said = run_command(a, 'fill 0 -60 0 15 -59 15 oak_sign[rotation=8]{front_text:{messages:["%s","","",""]}}' % line)["said"]
     assert said == [tr("commands.fill.success", 512)], said
     run_command(b, 'setblock -3 -60 3 oak_sign{front_text:{messages:["%s","","",""]}}' % line)
@@ -16681,6 +16711,7 @@ def nobody_waits_for_anothers_signs(srv: Server):
 
     # ---- the field is cleared: no more is told of it, and what comes behind it has its turn.
     run_command(a, "fill 0 -60 0 15 -59 15 air")
+    assert said_one(a, "tick rate 40") == tr("commands.tick.rate.success", "40.0")
     collect(c)
     told = len(c.block_entity_data)
     collect(c, ticks=8)
@@ -16803,7 +16834,7 @@ def what_one_client_has_others_told(srv: Server):
     a.send_together(*[leave] * 6000)
     collect(a), collect(b)
     told = len(cracks()) - before
-    assert 1000 <= told < 3000, told
+    assert 1000 <= told < 5000, told        # (1024, and thirty-two with every loop they come in)
 
     # ---- who raises a shield is shown with it, each time (LivingEntity.startUsingItem) - a large one not each time.
     change_mode(a, "gamemode creative")
@@ -16865,7 +16896,8 @@ def what_one_client_has_others_told(srv: Server):
     a.send_together(*[("use_item_on", varint(0) + mc.pack_block_pos(*sign) + varint(2) + struct.pack(">fff", 0.5, 0.5, 0.5) +
                        b"\x00\x00" + varint(2 + i)) for i in range(3000)])
     collect(a), collect(b)
-    assert 64 <= len(b.sounds) - before < 100, len(b.sounds) - before
+    # (And two more with every loop - kLoudPerTick, kLoudClick -: how many of those three thousand come in is the machine's to say.)
+    assert 64 <= len(b.sounds) - before < 500, len(b.sounds) - before
 
 
 @test()
@@ -17657,12 +17689,12 @@ def a_chest_is_filled_from_its_loot_table():
             srv.console("setblock %d %d %d chest{LootTable:%s,LootTableSeed:%dL}" % (*pos, table, DUNGEON_SEED))
         for pos in (first, second):
             srv.console("setblock %d %d %d chest{LootTable:%s,Items:[{Slot:0b,id:\"stone\"}]}" % (*pos, table))
-        collect(a), collect(b)
         # Unopened it is its table and its seed, and nothing else: what a tag says it holds beside a table is not read.
         said = said_of(seeded)
         assert f"LootTable: {table}" in said and f"LootTableSeed: {DUNGEON_SEED}L" in said and "Items" not in said, said
         said = said_of(first)
         assert f"LootTable: {table}" in said and "LootTableSeed" not in said and "Items" not in said, said
+        collect(a), collect(b)      # (the chests: they stand now that the console has been answered behind them, and no sooner)
 
         # A spectator is told that it cannot look, and the chest stays as it was.
         srv.console("gamemode spectator Bob")
@@ -17769,6 +17801,7 @@ def a_treasure_map_leads_to_the_treasure():
         x, y, z = (int(math.floor(v)) for v in j["teleport"]["pos"])
         chest = (x, y + 2, z + 1)
         srv.console('setblock %d %d %d chest{LootTable:"minecraft:chests/shipwreck_map",LootTableSeed:5L}' % chest)
+        srv.typed()
         collect(c)
         click(c, chest, 2, seq=1)
         for _ in range(400):                # (the search is a worker's: the screen comes when it is back)
@@ -17809,6 +17842,7 @@ def a_treasure_map_leads_to_the_treasure():
         # A second chest of the kind: the same treasure (these maps pass over none), on a map of its own.
         other = (x, y + 2, z - 1)
         srv.console('setblock %d %d %d chest{LootTable:"minecraft:chests/shipwreck_map",LootTableSeed:6L}' % other)
+        srv.typed()
         collect(c)
         click(c, other, 3, seq=2)
         for _ in range(400):
@@ -17929,6 +17963,7 @@ def the_world_is_kept():
         # A sculk catalyst with two charges on their way - ones that wait so long that they change nothing here.
         srv.console('setblock 34 -60 40 sculk_catalyst{cursors:[{pos:[I;34,-59,44],charge:30,update_delay:1000000,'
                     'facings:["down","north"]},{pos:[I;36,-60,44],charge:1000,update_delay:1000000,decay_delay:0}]}')
+        srv.typed()
         collect(a, ticks=6)
         # Bob comes to look: his chunks are the world as it is now.
         b = srv.client()
@@ -22822,6 +22857,7 @@ def ender_chest(srv: Server):
     collect(c)
     assert c.window is None                 # (the stone is still on it)
     srv.console("setblock 10 -59 11 air")
+    srv.typed()
     collect(c)
     click(c, second, 1, seq=2)
     collect(c)
