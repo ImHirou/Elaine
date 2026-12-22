@@ -942,9 +942,10 @@ void Game::write_horse_tag(u32 row, nbt::Writer& w, bool all) const {
     if (const HorseOwn* h = own_of(mind_of(ents_.slot[row])); h && h->has_owner) put_uuid(w, "Owner", h->owner);
     if (type == entity_type::kHorse || entity::is_llama(type)) number("Variant", c ? c->horse_variant : 0);
     const ai::Mind* const m = mind_of(ents_.slot[row]);
-    if (entity::is_llama(type)) {  // (read as one at the least, whatever it says)
+    if (entity::is_llama(
+            type)) {  // (a tag is read as one at the least, but one of which nothing else is kept has no tag to read)
         const i32 strength = c ? c->llama_strength : 0;
-        if (all || strength > 1) w.put_int("Strength", strength);
+        if (all || strength) w.put_int("Strength", strength);
     }
     if (m && is_a(*m, mobs::kClassSkeletonHorse)) {
         const SkeletonHorseOwn& s = own<SkeletonHorseOwn>(*m, mobs::kClassSkeletonHorse);
