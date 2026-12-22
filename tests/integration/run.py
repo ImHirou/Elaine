@@ -32814,17 +32814,18 @@ def a_clouds_owner_is_its_owner_again(srv: Server):
     one = "@e[type=area_effect_cloud,limit=1]"
 
     def cloud_of(tag: str) -> str:
-        """A lingering bottle of harming with that owner, broken: what its cloud says of an owner."""
-        run_command(a, "kill @e[type=area_effect_cloud]")
+        """A lingering bottle of harming with that owner, broken: what its cloud says of an owner. (Whom `@e` names is asked of every
+        dimension: an answer comes when all have been, some loops later.)"""
+        reaches(a, "kill @e[type=area_effect_cloud]", here)
         srv.console(f'summon lingering_potion {x + 6} {y + 1} {z} {{Motion:[0.0d,-0.5d,0.0d],Owner:[I;{bob}],LeftOwner:1b,'
                     f'Item:{{id:"minecraft:lingering_potion",{_potion("harming")}}}}}')
         pass_ticks((a, *here), lambda _: len(of_type(a, "kAreaEffectCloud")) == 1)
-        m = said_one(a, f"data get entity {one} {tag}")
+        (m,) = reaches(a, f"data get entity {one} {tag}", here)
         return shown(m["with"][-1]) if m.get("translate") == "commands.data.entity.query" else ""
 
     def hurt_by() -> list:
         """A pig in it: by whom it is hurt."""
-        run_command(a, "kill @e[type=pig]")
+        reaches(a, "kill @e[type=pig]", here)
         hits = len(a.damage_events)
         srv.console(f"summon pig {x + 6} {y} {z} {{NoAI:1b}}")
         pass_ticks((a, *here), lambda _: any(e[1] == mc.DAMAGE_TYPE["minecraft:indirect_magic"] for e in a.damage_events[hits:]))
@@ -32848,7 +32849,7 @@ def a_clouds_owner_is_its_owner_again(srv: Server):
     assert hurt_by() == [b.entity_id]
 
     # Off the server: the cloud that is there stays his, and another bottle of his leaves one that is nobody's.
-    run_command(a, "kill @e[type=area_effect_cloud]")
+    reaches(a, "kill @e[type=area_effect_cloud]", here)
     srv.console(f'summon area_effect_cloud {x + 6} {y} {z} {{WaitTime:0,ReapplicationDelay:5,Owner:[I;{bob}],potion_contents:{{potion:"minecraft:harming"}}}}')
     settle(a, b)
     assert hurt_by() == [b.entity_id]
