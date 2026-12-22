@@ -174,7 +174,7 @@ void mind_benchmarks() {
                 for (u32 step = 0; step < 100; ++step) {  // (to where it is to stand)
                     ai::nav_move_to_again(asked[i], minds[i], self, env, goal[0], goal[1], goal[2], 1, 1.0);
                     if (const ai::Path* p = minds[i].nav.path; p && !p->done()) {
-                        const ai::PathNode& n = p->nodes()[p->count - 1];
+                        const ai::PathNode& n = p->nodes()[p->next];  // (node by node: it would not be through with it else)
                         self.x = n.x + 0.5, self.z = n.z + 0.5;
                     }
                     ai::nav_tick(minds[i], self, env);
