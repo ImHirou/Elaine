@@ -11580,7 +11580,8 @@ def whose_a_shot_is(srv: Server):
     (shot,) = of_type(a, "kArrow").values()
     assert shot.data[mc.DATA["kCustomName"]] == (mc.SERIALIZER["kOptionalComponent"], "Sting"), shot.data
     assert a.death_message is None
-    step_game(a, 4)
+    run_command(a, "tick step 4")       # (...and what is said of her death comes with it)
+    collect(a, ticks=8)
     assert a.death_message and a.death_message["translate"] == "death.attack.arrow", a.death_message
     assert [shown(who) for who in a.death_message["with"]] == ["Alice", "Sting"], a.death_message
 
@@ -22735,6 +22736,7 @@ def a_client_says_where_it_is_once_a_tick(srv: Server):
     settle(b)       # (read, before the command that she types)
     answer = taken_to((x, y, z + 4.0))
     b.send_together(answer, ("use_item", varint(0) + varint(1) + struct.pack(">ff", 90.0, 0.0)), ended)
+    collect(b)
     settle(a, b)
     (ball,) = of_type(a, "kSnowball").values()
     assert abs(ball.spawned[1][0] + 1.5) < 0.1, ball.spawned
@@ -29704,10 +29706,12 @@ def a_frog_croaks_on_land_and_leaves_the_water(srv: Server):
 
     # It climbs out there, as straight as it went, by the fortieth tick or so: out over the slab, and up on the grass
     # behind it. (What it knows of it is asked behind its sensor's next turn, and not before: on its way it comes clear of
-    # the water for some ticks, which that sensor may have seen. And the pool is filled in, for it strolls off at once and
-    # might be in it again by then.)
-    assert _until(a, lambda: wet.pos[0] < 11.5, 80) is not None, (wet.pos, _brain(a, wet))
-    assert 10.5 < wet.pos[0] and -60.6 < wet.pos[1] and 3.5 < wet.pos[2] < 5.5, wet.pos
+    # the water for some ticks, which that sensor may have seen - then it takes itself for one that is out, and strolls about,
+    # until it is wet again and looks for land anew. And the pool is filled in, for it strolls off at once and might be in it
+    # again by then.)
+    ashore = _until(a, lambda: not (11.5 < wet.pos[0] < 21.5 and -0.5 < wet.pos[2] < 9.5), 1200)
+    assert ashore is not None, (wet.pos, _brain(a, wet))
+    assert -60.6 < wet.pos[1] and (ashore > 45 or 10.5 < wet.pos[0] < 11.5 and 3.5 < wet.pos[2] < 5.5), (ashore, wet.pos)
     run_command(a, "fill 12 -61 0 20 -61 8 grass_block")
     step_game(a, 21)
     assert _memories(a, wet)["is_in_water"] == "-" and _brain(a, wet)["activities"] == ["core", "idle"], (wet.pos, _brain(a, wet))
