@@ -94,9 +94,9 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             is heard, then what it holds and wears, the chances it drops that by, whether it is kept, what lies there -
             nothing of one that may not, of what is too far or too fresh, a better and a worse weapon, two that are
             worth the same (enchanted, worn, named), helmets, a stack; what a class leaves lying (a glow ink sac, a spear, a
-            wither skeleton's bow), a skeleton's goals with the bow it takes; a saddle on a pig. And what a dispenser
-            puts on who stands before it, and what a blast leaves of an armor stand and of what it wears. What a mob had
-            falls for certain or not at all (drop_chances): nothing is drawn.
+            wither skeleton's bow), a skeleton's goals with the bow it takes; a saddle on a pig and on a camel, not on their
+            young. And what a dispenser puts on who stands before it, and what a blast leaves of an armor stand and of what
+            it wears. What a mob had falls for certain or not at all (drop_chances): nothing is drawn.
 
   steps     what is heard of a mob as it goes, tick by tick - which sound, where, at which volume and pitch: every kind
             that thinks thrown along the grass, a camel on sand, a creeper on other blocks and on a carpet, one in water
@@ -5058,7 +5058,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         CERTAIN = ",drop_chances:{mainhand:2.0f,offhand:2.0f,head:2.0f}"
         EQUIP = {mc.ITEM_INFO[name]["equip_sound"] for name in ("iron_helmet", "leather_helmet", "diamond_helmet", "carved_pumpkin",
                                                                 "shield", "iron_chestplate", "iron_horse_armor")}
-        EQUIP.add(mc.SOUND["kEntityPigSaddle"])
+        EQUIP |= {mc.SOUND[name] for name in ("kEntityPigSaddle", "kEntityCamelSaddle", "kEntityCamelHuskSaddle")}
         SLOTS = ("mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle")
 
         def begin() -> None:
@@ -5166,6 +5166,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         step("a sword by a skeleton with a bow", "skeleton", MAY + holds("bow"), "netherite_sword")
         step("a saddle by a pig", "pig", MAY, "saddle")
         step("a saddle by a piglet", "pig", MAY + ",Age:-24000", "saddle")
+        step("a saddle by a camel", "camel", MAY, "saddle")
+        step("a saddle by a young camel", "camel", MAY + ",Age:-24000", "saddle")
         step("a sword by a shulker", "shulker", MAY, "iron_sword")
 
         # ---- a dispenser, with somebody in the block before it or nobody
@@ -5200,6 +5202,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         dispenses("a saddle on a pig", "saddle", "pig")
         dispenses("a saddle on a piglet", "saddle", "pig", ",Age:-24000")
         dispenses("a helmet on a pig", "iron_helmet", "pig")
+        dispenses("a saddle on a camel", "saddle", "camel")
+        dispenses("a saddle on a camel that has one", "saddle", "camel", ',equipment:{saddle:{id:"minecraft:saddle"}}')
+        dispenses("a saddle on a young camel", "saddle", "camel", ",Age:-24000")
+        dispenses("a saddle on a camel husk", "saddle", "camel_husk")
+        dispenses("a helmet on a camel", "iron_helmet", "camel")
+        dispenses("armour of a horse on a camel", "iron_horse_armor", "camel")
         dispenses("a chestplate on an armor stand", "iron_chestplate", "armor_stand")
         dispenses("a chestplate on an armor stand whose chest is shut", "iron_chestplate", "armor_stand", ",DisabledSlots:8")
         dispenses("a shield on an armor stand without arms", "shield", "armor_stand")

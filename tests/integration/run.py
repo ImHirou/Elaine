@@ -24246,8 +24246,8 @@ def a_helmet_that_wears_stops_no_bow(srv: Server):
 def a_dispenser_puts_on_what_is_worn(srv: Server):
     """EquipmentDispenseItemBehavior: a dispenser puts what is worn - one of a stack, with all it carries - on whoever
     stands before it with that slot empty: a player, an armour stand whose slot is not shut, a mob that may pick things up
-    (Mob.canDispenserEquipIntoSlot), which is then kept and leaves it for certain, a saddle on any grown pig - heard, and
-    drops it where nobody can wear it."""
+    (Mob.canDispenserEquipIntoSlot), which is then kept and leaves it for certain, a saddle on any grown pig and camel -
+    heard, and drops it where nobody can wear it."""
     a = monster_start(srv)
     y = -60
     gun, trigger, front = (12, y, 12), (12, y, 13), (13.5, float(y), 12.5)
@@ -24322,6 +24322,17 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
     assert heard(mc.SOUND["kEntityPigSaddle"], 6), a.sounds                      # (neutral: an animal's)
     pig = stand("kPig", "pig", "NoAI:1b,Age:-24000")
     assert fire("saddle") == 1 and pig.equipment == {}
+    # ...so does a camel (AbstractHorse.canDispenserEquipIntoSlot: "isTamed()", which each is), and a camel husk, each heard by
+    # a sound of its own (getSaddleSound) - and a young one does not, nor is a grown one given a helmet.
+    for kind, name, sound in (("kCamel", "camel", "kEntityCamelSaddle"), ("kCamelHusk", "camel_husk", "kEntityCamelHuskSaddle")):
+        camel = stand(kind, name, "NoAI:1b")
+        assert fire("saddle") == 0 and camel.equipment == {mc.EQUIPMENT_SLOT["kSaddle"]: plain("kSaddle")}, (name, camel.equipment)
+        assert heard(mc.SOUND[sound], 6), (name, a.sounds)
+        assert (tag("drop_chances.saddle"), tag("PersistenceRequired")) == ("2.0f", "1b"), name
+    camel = stand("kCamel", "camel", "NoAI:1b,Age:-24000")
+    assert fire("saddle") == 1 and camel.equipment == {}
+    camel = stand("kCamel", "camel", "NoAI:1b")
+    assert fire("iron_helmet") == 1 and camel.equipment == {}
     # ---- an armour stand, and one whose chest is shut (DisabledSlots: a bit a slot, the chest's the fourth)
     armor_stand = stand("kArmorStand", "armor_stand", "DisabledSlots:0")
     assert fire("iron_chestplate") == 0 and armor_stand.equipment == {CHEST: plain("kIronChestplate")}, armor_stand.equipment

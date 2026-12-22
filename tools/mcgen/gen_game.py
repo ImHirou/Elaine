@@ -1387,8 +1387,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.polar_bear.warning", "entity.polar_bear.ambient", "entity.polar_bear.ambient_baby",
           # (an iron golem - server/mobs/mob_iron_golem.cpp)
           "entity.iron_golem.attack", "entity.iron_golem.damage", "entity.iron_golem.repair",
-          # (what a dispenser puts on a pig - server/mobs/pickup.cpp)
-          "entity.pig.saddle",
+          # (the saddle a dispenser puts on a pig and on a camel - server/mobs/pickup.cpp)
+          "entity.pig.saddle", "entity.camel.saddle", "entity.camel_husk.saddle",
           # (a zombie on a turtle's eggs - server/mobs/goals_blocks.cpp)
           "entity.zombie.destroy_egg",
           # a camel, and how whatever is a horse lands
