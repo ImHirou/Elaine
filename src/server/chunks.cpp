@@ -227,7 +227,7 @@ void Game::forget_view(i32 cx, i32 cz, i32 distance) {
         for (i32 x = cx - reach; x <= cx + reach; ++x)
             if (world_.loading(x, z) && in_view(cx, cz, distance, x, z, kLoadMargin) &&
                 !any_in_view(pcx_.data(), pcz_.data(), pview_.data(), n, x, z, kLoadMargin) &&
-                !(UNLIKELY(!tickets_.empty()) && ticketed(x, z)))
+                !(UNLIKELY(!tickets_.empty()) && ticketed(x, z)) && !arena_holds(x, z))
                 world_.forget(x, z);
 }
 
@@ -275,6 +275,11 @@ void Game::simulate_adopted(world::Chunk& c) {
         const i32 d = std::max(std::abs(c.x - pcx_[pi]), std::abs(c.z - pcz_[pi]));
         sim += d <= r;
         block += d <= r + 1;
+    }
+    if (arena_holds(c.x, c.z)) {  // TicketType.DRAGON: "FLAG_LOADING | FLAG_SIMULATION" (Game::hold_arena)
+        const i32 d = std::max(std::abs(c.x), std::abs(c.z));
+        sim += d <= kArenaEntities;
+        block += d <= kArenaBlocks;
     }
     if (sim | block) world_.simulate(c, sim, block);
 }
@@ -452,7 +457,7 @@ void Game::tend_chunks() {
     const u64 walk_ticks = std::max<u64>(1, idle_ticks / 2);
     world_.scan(static_cast<u32>(world_.chunk_count() / walk_ticks) + 1, [&](world::Chunk& c) {
         const bool wanted = any_in_view(pcx_.data(), pcz_.data(), pview_.data(), n, c.x, c.z, kLoadMargin) ||
-                            (UNLIKELY(!tickets_.empty()) && ticketed(c.x, c.z));
+                            (UNLIKELY(!tickets_.empty()) && ticketed(c.x, c.z)) || arena_holds(c.x, c.z);
         if (wanted) {
             c.idle_tick = 0;
         } else if (c.idle_tick == 0) {
@@ -461,7 +466,7 @@ void Game::tend_chunks() {
             leaving_.push_back(&c);
             return;
         }
-        if (tick_ - c.saved_tick >= save_every) saving_.push_back(&c);
+        if (tick_ - c.saved_tick >= save_every || c.saved_tick == world::Chunk::kSaveSoon) saving_.push_back(&c);
     });
     if (leaving_.empty() && saving_.empty()) return;
     for (world::Chunk* c : leaving_) c->unloading = true;

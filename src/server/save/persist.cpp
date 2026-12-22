@@ -686,7 +686,8 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         base::ByteBuf& told = record_scratch_;
         told.clear();
         const bool living = entity_type::kInfo[type].living;
-        if (living || ents_.cold(row) || fire_of(row) != 0 || (shot && shots_[slot].glow != kSpectralDuration)) {
+        if (living || ents_.cold(row) || fire_of(row) != 0 || type == entity_type::kEndCrystal ||
+            (shot && shots_[slot].glow != kSpectralDuration)) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
             const usize nothing = told.len;
@@ -898,6 +899,8 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 keep_untickable(slot);
                 enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
                 attr_pending_.push_back(ents_.handle(row));  // nothing ticks it: Game::refresh_pending_attributes
+            } else if (type == entity_type::kEndCrystal) {
+                crystal_made(slot);
             } else if (type != entity_type::kItem) {
                 enter_still_grid(slot, x, z, entity_type::kInfo[type].width);  // (what nothing moves: Game::summon)
             }
@@ -912,8 +915,11 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         }
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
         // its body then falls no more (Entity.getGravity).
-        // (...but what flies and was kept before anything flew: it had the flag only because nothing moved it.)
-        if ((flags & kNoGravity) && !(record == kOther && shot_kind(type) != kNoShot)) take_gravity(slot);
+        // (...but what flies and was kept before anything flew: it had the flag only because nothing moved it.
+        // Nor of a crystal of before crystals were anything here - its record says nothing of what it shows.)
+        if ((flags & kNoGravity) && !(record == kOther && shot_kind(type) != kNoShot) &&
+            !(type == entity_type::kEndCrystal && told.empty()))
+            take_gravity(slot);
         if (told.empty()) {
             // A record that says nothing is a tag with no keys - and what that reads as is not always what a new one is: an
             // anger that is over, -1, where one that nothing was loaded into has 0.

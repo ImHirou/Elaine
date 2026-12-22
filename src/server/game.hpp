@@ -14,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -64,6 +65,9 @@
 
 namespace proto::gen::mobs {
 struct SoundSet;
+}
+namespace worldgen {
+class Decorator;  // (worldgen/feature.hpp, which is large)
 }
 namespace server {
 namespace loot {
@@ -1143,6 +1147,8 @@ class Game {
     static_assert(entity::kMaxEntities <= kSlotMask);
     // An item entity without a stack (/summon item): its first tick discards it.
     static constexpr u8 kMoverEmptyItem = 0xFF;
+    // A crystal of the end (server/end/crystals.cpp): it has a tick, in which it goes nowhere.
+    static constexpr u8 kMoverCrystal = 0xFE;
     void start_ticking(u32 slot, u8 mover);
     phys::World phys_world(u32 mover = kNone);
     // Who is a wall to whatever moves (server/entities/physics.cpp): a shulker that lives, a boat.
@@ -1654,9 +1660,45 @@ class Game {
     bool dragon_was_killed_before() const;  // hasPreviouslyKilledDragon(); false: no fight
     void fight_sees_dragon(u32 row);        // updateDragon: the bar has its health and its name
     void fight_dragon_killed(u32 row);      // setDragonKilled: the portal, a gateway, the egg
-    void crystal_destroyed(u32 row,
-                           const entity::DamageSource& source);  // EndCrystal.onDestroyedBy: the crystal is out of the level
-    void try_respawn_dragon();                                   // tryRespawn: a crystal was put down
+    // EndCrystal.onDestroyedBy: the crystal that had this UUID and stood in the block `at` is out of the level - or is about to
+    // be, and is counted still (kill_crystal).
+    void crystal_destroyed(entity::Handle crystal, const Uuid& id, proto::BlockPos at, const entity::DamageSource& source);
+    void try_respawn_dragon();  // tryRespawn: a crystal was put down
+    // ...and what the fight does by itself.
+    void begin_fight();
+    void tick_fight();
+    void save_fight();
+    // TicketType.DRAGON: the chunks this many about the middle of the end are held while somebody is near. Vanilla's ticket
+    // reaches nine and has the chunks within eight run their scheduled ticks, those within seven their entities'; here a chunk
+    // runs any only with two about it in the world.
+    static constexpr i32 kArenaHeld = 10, kArenaBlocks = 8, kArenaEntities = 7;
+    bool arena_holds(i32 cx, i32 cz) const {
+        return UNLIKELY(fight_ != nullptr) && fight_->held && std::abs(cx) <= kArenaHeld && std::abs(cz) <= kArenaHeld;
+    }
+    void hold_arena(bool on);
+    bool arena_loaded();
+    bool load_fight();
+    void fight_changed();
+    void scan_fighters();
+    void scan_for_dragon();
+    void find_or_create_dragon();
+    bool create_dragon();
+    u32 dragon_here() const;
+    void count_crystals();
+    void reset_spike_crystals();
+    void set_respawn_stage(RespawnStage stage);
+    void respawn_tick(std::vector<entity::Handle>& crystals, i32 time);
+    void remake_spike(const worldgen::EndSpike& spike);
+    void abort_respawn();
+    void respawn_dragon(std::vector<Uuid> crystals);
+    void have_chunks_about(i32 x, i32 z);
+    void spawn_exit_portal(bool active);
+    void spawn_gateway();
+    bool active_exit_portal() const;
+    struct PodiumMatch;
+    bool find_exit_portal(PodiumMatch& match);
+    bool podium_at(proto::BlockPos from, PodiumMatch& match) const;
+    std::unique_ptr<DragonFight> fight_;  // null: this end has none, and no other dimension has
     // The dragon (server/end/dragon.cpp: EnderDragon, its parts and its phases).
     u32 spawn_dragon(double x, double y, double z, float yaw, u8 phase);  // its row; kNone: there is no room for one
     // EnderDragon.hurt(level, part, source, damage)
@@ -1667,6 +1709,13 @@ class Game {
     u32 spawn_crystal(double x, double y, double z, float yaw, bool show_bottom, const proto::BlockPos* beam, bool invulnerable);
     void set_beam_target(u32 row, const proto::BlockPos* beam);
     void crystals_in(const world::Aabb& box, std::vector<u32>& rows) const;  // getEntitiesOfClass(EndCrystal.class, box)
+    void set_crystal_invulnerable(u32 row, bool on);
+    void crystal_made(u32 slot);
+    void tick_crystal(u32 slot, u32 row);
+    bool hurt_crystal(u32 row, const entity::DamageSource& source);
+    void kill_crystal(u32 row);
+    Used use_end_crystal(u32 pi, const proto::sb::UseItemOn& u);
+    void write_crystal_tag(u32 row, nbt::Writer& w) const;
     // ---- clouds (server/entities/clouds.cpp: AreaEffectCloud), and what the dragon spits (DragonFireball).
     // What one is made with - the setters vanilla calls before addFreshEntity; the defaults are the class's.
     struct CloudSpec {
@@ -2181,6 +2230,8 @@ class Game {
     // ---- an entity out of a tag (server/save/entity_tags.cpp)
     struct EntityTag {
         entity::Cold cold;
+        bool has_beam = false, show_bottom = true;  // EndCrystal's `beam_target` and `ShowBottom`
+        i32 beam[3] = {0, 0, 0};
         bool has_cold = false;
         i32 in_love = 0, egg_time = 0;  // Animal's `InLove` and `LoveCause`, Chicken's `EggLayTime`
         i32 scute_time = 0;             // Armadillo's `scute_time` (its `state` is Cold::state)
@@ -2665,6 +2716,21 @@ class Game {
     void arrive_here(u32 row, const Arrival& a);
     void forget_exit(u32 row);
     void place_locals();
+    // An end gateway without an exit, while one is looked for (server/end/gateways.cpp).
+    struct GatewaySearch {
+        enum Stage : u8 { kBack, kForward, kLook };
+        proto::BlockPos entry{};
+        Stage stage = kBack;
+        i32 left = 0;             // chunkLimit
+        double way[2] = {0, 0};   // teleportXZDirectionVector, its x and z...
+        double at[2] = {0, 0};    // ...and exitPortalXZPosTentative
+        bool has_ground = false;  // the place of the other gateway is known, once what is under it has been looked at
+        proto::BlockPos ground{};
+    };
+    std::vector<GatewaySearch> gateway_searches_;
+    bool find_gateway_exit(proto::BlockPos entry, proto::BlockPos& exit);
+    bool valid_spawn_in_chunk(const world::Chunk& c, proto::BlockPos& out) const;
+    proto::BlockPos tallest_block(proto::BlockPos around, i32 dist, bool allow_bedrock) const;
     // What is no player crosses to another dimension (server/portals.cpp).
     bool cross_entity(u32 row, u32 dimension, const Arrival& arrival);
     bool teleport_entity_across(u32 row, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
@@ -3203,6 +3269,9 @@ class Game {
     float live_float();
     void live_end();
     bool grow_feature(u32 feature, proto::BlockPos origin);
+    // ...and one no table has a row for, which who asks places itself (the dragon's fight: server/end/fight.cpp).
+    using LivePlacer = std::function<void(worldgen::Decorator& decorator)>;
+    bool live_run(proto::BlockPos around, const LivePlacer& place);
     bool meal_azalea(world::BlockState state, proto::BlockPos pos);
     i32 feature_of(const world::BlockInfo& info, i32* radius) const;
     void meal_grass(world::BlockState state, proto::BlockPos pos);
@@ -3494,6 +3563,9 @@ class Game {
         // What blows up lives, and is its own cause (Explosion.getIndirectSourceEntity of a LivingEntity: itself): the
         // damage is a player_explosion, by it (DamageSources.explosion(direct, causing)) - a creeper's.
         bool by_source = false;
+        u32 cause = kNone;  // ...or somebody else is behind it, by slot (an end crystal's: who destroyed it)
+        // Level.ExplosionInteraction.NONE: what it would have taken of the blocks is worked out and told, and left where it is.
+        bool keeps_blocks = false;
         bool from_centre = false;  // its damage comes from the centre (DamageSources.badRespawnPointExplosion(boomPos))
     };
     static Blast tnt_blast();

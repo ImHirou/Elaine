@@ -113,6 +113,9 @@ struct Arrival {
         // (TheEndGatewayBlockEntity.exitPortal), `axis` whether that is the place itself (exactTeleport) or the
         // highest ground about it is looked for (findExitPosition).
         kGateway,
+        // ...one in the end that knows no exit: `x`, `y`, `z` are its own block, and where it leads is found or made
+        // (Game::find_gateway_exit) before it is a kGateway like any other.
+        kGatewayWithoutExit,
     };
     // It died and comes back: it leaves as the dead leave, with no body where it arrives until it asks again.
     bool comes_back() const { return kind == kRespawn || kind == kSpawn; }

@@ -446,6 +446,9 @@ u32 Tracker::non_default(u32 e) const {
     } else if (s_.type[e] == entity_type::kSmallFireball) {
         // (...and a fireball's is only where a tag set it: one a blaze shot has the stack it was made with.)
         if (s_.shot_flags[e] & shot::kItemSet) mask |= bit_of(ed::fireball::kItemStack);
+    } else if (s_.type[e] == entity_type::kEndCrystal) {
+        if (s_.shot_flags[e] & crystal::kBeam) mask |= bit_of(ed::end_crystal::kBeamTarget);
+        if (s_.shot_flags[e] & crystal::kNoBottom) mask |= bit_of(ed::end_crystal::kShowBottom);
     }
     return mask;
 }
@@ -673,6 +676,15 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
     }
     if (s_.type[e] == entity_type::kSmallFireball) {
         if (mask & bit_of(ed::fireball::kItemStack)) p = cb::put_entity_item(p, ed::fireball::kItemStack, stack_view());
+        return p;
+    }
+    if (s_.type[e] == entity_type::kEndCrystal) {
+        u64 at = 0;
+        const bool beam = s_.crystal_beam(e, at);
+        if (mask & bit_of(ed::end_crystal::kBeamTarget))
+            p = cb::put_entity_optional_block_pos(p, ed::end_crystal::kBeamTarget, beam, at);
+        if (mask & bit_of(ed::end_crystal::kShowBottom))
+            p = cb::put_entity_bool(p, ed::end_crystal::kShowBottom, s_.crystal_bottom(e));
         return p;
     }
     if (mask & bit_of(ed::avatar::kPlayerMainHand))

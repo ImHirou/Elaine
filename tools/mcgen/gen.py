@@ -3358,6 +3358,8 @@ ENTITY_DATA_CLASSES = [
     ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
     # (AbstractHurtingProjectile, between Projectile and it, defines nothing.)
     ("fireball", "net.minecraft.world.entity.projectile.hurtingprojectile.Fireball", "entity"),
+    # A crystal of the end: where its beam goes, and whether it stands on its slab.
+    ("end_crystal", "net.minecraft.world.entity.boss.enderdragon.EndCrystal", "entity"),
 ]
 ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
                     "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",

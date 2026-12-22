@@ -86,6 +86,7 @@ POSE = _constants("entities.hpp", "proto::gen::pose")
 DATA = {**_constants("entities.hpp", "entity"), **_constants("entities.hpp", "living_entity"),
         **_constants("entities.hpp", "avatar"), **_constants("entities.hpp", "player")}
 ITEM_DATA = _constants("entities.hpp", "item_entity")   # ...and of an item entity: ITEM_DATA["kItem"]
+CRYSTAL_DATA = _constants("entities.hpp", "end_crystal")   # ...of an end crystal: CRYSTAL_DATA["kBeamTarget"]
 COMPONENT = _constants("items.hpp", "proto::gen::component")  # data component type ids: COMPONENT["kDamage"]
 EQUIPMENT_SLOT = _constants("entities.hpp", "proto::gen::equipment_slot")
 SWING = _constants("entities.hpp", "proto::gen::swing_animation")   # SwingAnimationType ids: SWING["kWhack"]

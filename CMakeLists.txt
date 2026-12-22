@@ -247,6 +247,7 @@ set(MC_GAME_SOURCES
   src/server/end/crystals.cpp
   src/server/end/dragon.cpp
   src/server/end/fight.cpp
+  src/server/end/gateways.cpp
   src/server/entities/clouds.cpp
   src/server/entities/explosion.cpp
   src/server/items/buckets.cpp
@@ -541,6 +542,7 @@ if(MC_TESTS)
       tests/unit/region_test.cpp
       tests/unit/gen_pipeline_test.cpp
       tests/unit/feature_test.cpp
+      tests/unit/end_test.cpp
       tests/unit/structure_test.cpp
       tests/unit/structure_mobs_test.cpp
       tests/unit/spawn_boxes_test.cpp

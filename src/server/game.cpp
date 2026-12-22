@@ -231,6 +231,9 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     world_.keep_adopted(true);
     load_maps();
     load_portals();
+    // ServerLevel's constructor: "if (dimensionType().hasEnderDragonFight()) dragonFight = ..." - of an end whose generator made
+    // it: over the void there is no arena, and nothing to win (docs/conventions/end.md).
+    if (dimension == kEndDimension && world.nether_and_end) begin_fight();
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
     place_spawn(true);
@@ -368,6 +371,7 @@ void Game::run() {
         handling_tick_ = false;                // (ServerLevel.handlingTick: over, from here to the next tick's scheduled ticks)
         const u64 t_entities = base::now_ns();
         if (LIKELY(runs)) {
+            if (UNLIKELY(fight_ != nullptr)) tick_fight();  // ServerLevel.tick: dragonFight.tick(), ahead of the entities
             if (UNLIKELY(in_portal_.size() != portal_players_)) handle_portals(false);  // Entity.baseTick begins with it
             tick_entities();
             // The pass is done: counted at once, so that whoever asks afterwards - a player that

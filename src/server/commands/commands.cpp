@@ -935,6 +935,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         wake_touching(world::entity_box(x, y, z, entity_type::kInfo[type].width, entity_type::kInfo[type].height), slot);
     } else if (type == entity_type::kItem) {
         start_ticking(slot, kMoverEmptyItem);  // an item of nothing: gone with its first tick
+    } else if (type == entity_type::kEndCrystal) {
+        crystal_made(slot);  // server/end/crystals.cpp
     } else if (!entity_type::kInfo[type].living) {
         ents_.set_no_gravity(row, true);
         enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
