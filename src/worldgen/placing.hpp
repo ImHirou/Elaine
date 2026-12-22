@@ -11,9 +11,11 @@
 #include <vector>
 
 #include "base/buf.hpp"
+#include "worldgen/mobs.hpp"
 #include "worldgen/pieces.hpp"
 #include "worldgen/props.hpp"
 
+#include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_WORLDGEN_STRUCTURES_HPP
 #include PROTO_GEN_WORLDGEN_TURNS_HPP
 
@@ -22,6 +24,7 @@ namespace worldgen {
 namespace st = proto::gen::worldgen::structure;
 namespace wg = proto::gen::worldgen;
 namespace ps = st::ps;
+namespace et = proto::gen::entity_type;
 namespace hm = world::heightmap;
 using st::PieceType;
 
@@ -289,20 +292,6 @@ bool create_chest_in(Placing& p, i32 x, i32 y, i32 z, std::string_view loot);
 bool create_dispenser(Placing& p, i32 x, i32 y, i32 z, u16 state, std::string_view loot);
 // RandomizableContainerBlockEntity.setLootTable, of a chest that stands: what it saves from then on.
 void set_chest_loot(Region& region, Region::Pos at, std::string_view loot, i64 seed);
-// A mob a piece makes, as the tag it is to be made of - `more` writes what its class has beside that -;
-// and what Mob.finalizeSpawn draws from the region's source.
-void add_mob(Region& region, std::string_view id, Region::Pos at, void (*more)(nbt::Writer&) = nullptr);
-void finalize_mob(WorldRandom& region_random);
-
-// What a note of a piece is kept under (world::GenNote): the start, and which of its pieces.
-inline world::GenNote note_key(const Start& start, u32 piece) {
-    world::GenNote key{};
-    key.start_x = start.cx;
-    key.start_z = start.cz;
-    key.structure = start.structure;
-    key.piece = static_cast<u16>(piece);
-    return key;
-}
 
 // ---------------------------------------------------------------------------- stronghold.cpp
 

@@ -92,27 +92,34 @@ last, as in `Structure.generate`) and what placing a piece does (`postProcess`, 
 names, in the piece's own coordinates). The states a piece sets are named in `PIECE_STATES` (gen_structures.py) and nowhere else;
 a set of blocks it asks about is a `PIECE_SETS` row; mirroring and turning a state is the JVM's table (`worldgen_turns.bin`), never
 a rule of ours. A piece is what its structure made it: what placing teaches it and the next chunk needs goes into the chunks
-(`Region::latest_note` / `put_note`), and a piece that fits into one chunk needs none. A mob a piece makes is the tag it is to be
-made of (`add_mob`: id, place, rotation), and what making it draws from the region's source (`Mob.finalizeSpawn`: three draws; a
-cat's look and voice) is drawn where vanilla draws it - the next thing in the chunk that asks that source (the pyramid's cellar, a
-patch of sculk) goes on from there, and the golden holds the source after every chunk. A block of a structure that a tree or a
+(`Region::latest_note` / `put_note`), and a piece that fits into one chunk needs none - but a hut, whose height is asked for once more
+when it stands. **What a chunk keeps of its structures** is the boxes of the six that say themselves what spawns in them
+(`spawn_boxes.*`, `GenChunk::structure_boxes`; `spawning.md`), left there as the chunk is decorated. Everything else of a start is gone
+with its square: whoever needs more of one later has the generator make it again (`find_structure_boxes`, `locate`) or keeps it in the
+chunks the same way. **A mob a piece makes** is the tag it is to be
+made of (`worldgen/mobs.hpp`: `add_mob`, and `add_spawned` for one that has a tag of its own), with what its class's
+`finalizeSpawn` makes of it, drawn from the region's source where vanilla draws it - the next thing in the chunk that asks that
+source (the pyramid's cellar, a patch of sculk) goes on from there, and the golden holds the source after every chunk. A kind is a
+case of `Finalizing::run`, written from its class draw for draw - as where the game is easy: how hard it is, and since when, a chunk
+does not know (`worldgen/mobs.hpp` says what that costs) -, and `tests/unit/structure_mobs_test.cpp` draws each once more by hand, in the jar's order. The tag is a function of the seed
+and the place: what a mob draws from a source of its own is drawn from one made of the place, and nothing here asks the game - whether it
+is peace is asked when the chunk first ticks, where the game makes what lives of these tags (`server/mobs/structure_mobs.cpp`;
+`docs/conventions/spawning.md`, "A new chunk"). A block of a structure that a tree or a
 template comes to stand against is told (`updateShape`), and a template tells every block it sets: its class needs a rule in
 `worldgen/shape.hpp` (stairs, fences, bars, walls and chests have theirs, shared with the game in `world/shapes.hpp`), or the tests'
 `unported_shapes` will say so - `WORLDGEN_UNPORTED=<file>` in the environment has every such thing written down, by block. A rule that
 draws (coral that dies, kelp that grows a head) draws from the level's source. **A structure made of templates** (`template_pieces.cpp`)
 keeps in its piece which template, where and how turned; what its class does around `super.postProcess` - a height asked of the chunk,
-a marker's chest or mob, netherrack - is written where the class has it, and a mob's `finalizeSpawn` is followed draw for draw as in a
-world that is young and not peaceful (a drowned: `add_drowned`). **A jigsaw structure** (`jigsaw.cpp`, tables: `gen_jigsaw.py`) is entered in
+a marker's chest or mob, netherrack - is written where the class has it. **A jigsaw structure** (`jigsaw.cpp`, tables: `gen_jigsaw.py`) is entered in
 `PORTED_STRUCTURES` and nowhere else: its pools - the start pool, and every pool a jigsaw of a template of those names, and the
 fallbacks - their elements, the templates and the processors of those come into the tables by themselves, and an element's saved tag is
 the game's own (`pools.bin`). The assembly is `JigsawPlacement`'s, statement for statement: every list it shuffles is shuffled with the
 start's source in vanilla's order (templates of a pool, the four rotations, an element's jigsaws), room is a box less the boxes taken
 out of it (`Room`: what vanilla's `VoxelShape` is for boxes of whole blocks), and a piece that lies on the ground asks the column of
 terrain. The pools a structure gives other names (`pool_aliases`: trial chambers) are resolved once a start, by a source of the seed
-and the start's place (`Placer::resolve_aliases`). **A mob of a template** is kept as its tag, and what `Mob.finalizeSpawn` of its
-kind draws from the region's source is drawn (`finalize` in `template.cpp`, a kind a branch: Mob's own unless the template saved the
-mob with it, a variant, a colour, a horse's dice, a zombie's chain) - as in a world that is young, not hard and under a full moon; a
-kind that is not written is counted. What a family brings that is new - a mob, a processor, a rule test, a feature a pool places, a
+and the start's place (`Placer::resolve_aliases`). **A mob of a template** is its tag there, moved and turned with the template, and what
+its `finalizeSpawn` makes of it is put over that (`add_spawned`: Mob's own bonus unless the template saved the mob with it); a
+kind that is not written is counted, and goes in as its template has it. What a family brings that is new - a mob, a processor, a rule test, a feature a pool places, a
 block that takes water its own way - stops the generator or is counted (`WORLDGEN_UNPORTED`) until it is written. The terrain gives way to
 a structure that asks for it in `make_base` (`collect_beard`: pieces and junctions in the order the chunk refers to the starts).
 **A structure built by code** keeps vanilla's statics as its start's state (a stronghold's weights: `Building`), its rooms as
@@ -136,7 +143,9 @@ through the one sampler, and looked at: the search finds what the chunk will hav
 taken a step at a time, any step by any worker, and never reads the world; `server/commands/locate.cpp` hands it out and answers. What vanilla
 answers out of a chunk it has saved - an imported world's starts - is not asked: such a world has no structures of this generator.
 Compared with a vanilla server by `structure_probe.py locate <exe>` (`-k village`): an operator on each server, taken to a few places
-far apart, asks for every structure and every tag, and what it is told is compared as the tag it is sent as.
+far apart, asks for every structure and every tag, and what it is told is compared as the tag it is sent as. Who lives in the
+structures is compared by `structure_probe.py people <exe>` (`--places=X:Y:Z`), the game frozen on both: who a bot is shown, where, which
+way each looks, and what a client is told of what was drawn for it.
 **A server's order** is not all one order: a chunk a server read
 back from its file walks its references to one structure's starts in the order of a set made of the saved list
 (`References::collect(..., read_back)`), which no chunk of ours ever is - `structure_probe.py` finds out which chunks a recording

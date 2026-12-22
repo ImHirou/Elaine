@@ -113,14 +113,14 @@ bool Game::face_sturdy_center_at(BlockPos pos, u32 dir) const {
 }
 
 // ShulkerBoxBlock.canOpen: one whose lid is moving or up opens for anybody; one that is shut, where the half
-// block its lid goes into is free of blocks ("level.noCollision(lidOpenBoundingBox)": there are no entities here
-// that are in the way of one).
+// block its lid goes into is free ("level.noCollision(lidOpenBoundingBox)": of blocks, and of who is a wall - a shulker, a
+// boat; anybody else is pushed out of its way).
 bool Game::shulker_can_open(BlockState state, BlockPos pos, const Chest& box) const {
     if (box.lid != Chest::kLidClosed) return true;
     const double bottom_center[3] = {pos.x + 0.5, static_cast<double>(pos.y), pos.z + 0.5};
     const world::Aabb lid =
         world::inflated(progress_delta_aabb(facing_of(state), 0.0f, 0.5f, bottom_center), -1.0e-6, -1.0e-6, -1.0e-6);
-    return world::no_collision(world_, lid);
+    return no_collision(lid);
 }
 
 // ---------------------------------------------------------------------------- the lid

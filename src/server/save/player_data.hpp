@@ -4,7 +4,7 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (12)
+//     u8      version (14)
 //     u8      the dimension it is in, by its index (server/dimensions.hpp)   - not before version 12: the overworld
 //     u8      flags: 1 on the ground, 2 flying
 //     u8      the game mode (GameType's id)                              - not in version 1
@@ -44,6 +44,11 @@
 //               u8 flags (1 clear of who threw it, 2 it has had a tick, 4 nothing pulls it down), the stack it is shown as
 //     27 x    a stack of its ender chest (Player.enderChestInventory), by slot, as the inventory's are  - not before version 10
 //     i32     the enchanting table's seed (Player.enchantmentSeed, XpSeed)                         - not before version 11
+//     u8      1: it has seen the credits (ServerPlayer.seenCredits)                                 - this and what follows
+//     i32     for how many ticks no portal takes it (Entity.portalCooldown)                           not before version 13
+//     u8      who hurt it (LivingEntity): 1 a player that it remembers, 2 whoever hurt it last      - this and what follows
+//             of the first: its uuid, i32 for how many ticks more (lastHurtByPlayerMemoryTime)        not before version 14
+//             of the second: its uuid, i32 how many ticks ago (ticks_since_last_hurt_by_mob)
 //
 // Big-endian, like everything else that is kept (server/save/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -54,6 +59,7 @@
 
 #include "base/buf.hpp"
 #include "entity/effects.hpp"
+#include "entity/identity.hpp"
 #include "server/game_mode.hpp"
 #include "server/items/food.hpp"
 #include "server/items/inventory.hpp"
@@ -110,16 +116,22 @@ struct PlayerData {
     // version before 13).
     bool seen_credits = false;
     i32 portal_cooldown = 0;
+    // LivingEntity's `last_hurt_by_player` and for how long it is that one's yet, `last_hurt_by_mob` and how many of its
+    // ticks ago that was - by their UUIDs, found or not when somebody asks. Nobody, where the file says nothing of them (of a
+    // version before 14).
+    entity::Ref hurt_by_player, hurt_by_mob;
+    i32 hurt_by_player_time = 0, hurt_by_mob_ago = 0;
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 13;
+inline constexpr u8 kPlayerVersion = 14;
 inline constexpr u32 kPlayerPearls = 32;  // the most pearls a file holds: what more there were are not kept
 inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity = 4;
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;
 inline constexpr u32 kPlayerHiddenEffects = 16;      // the most that lie under one effect in a file
 inline constexpr u32 kPlayerAttributeBytes = 65536;  // the most of them a file may hold
 inline constexpr u8 kPlayerOnGround = 1, kPlayerFlying = 2;
+inline constexpr u8 kPlayerHurtByPlayer = 1, kPlayerHurtByMob = 2;
 }  // namespace record
 
 void write_player(base::ByteBuf& out, const PlayerData& d);

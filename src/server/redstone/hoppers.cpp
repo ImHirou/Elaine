@@ -407,7 +407,7 @@ void Game::tick_hoppers() {
         const BlockPos pos{h.x, h.y, h.z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
         if (UNLIKELY(!chunk || !chunk->ticking)) continue;
-        --h.timer;
+        h.timer = java_sub(h.timer, 1);  // (a tag's TransferCooldown is any int, and that of the least comes to the largest)
         h.ticked = time_;
         if (h.timer > 0) continue;
         h.timer = 0;

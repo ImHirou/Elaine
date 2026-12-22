@@ -26,11 +26,13 @@
 //                    stacks without components, no name, lock or loot table - becomes one of ours.
 //                    Every other block entity is kept as its tag (canonical: nbt::Doc::write): a
 //                    client is told that it is there, and it does nothing.
-//   entities         kept as their tags, with the chunk they were saved in. None is in the world:
-//                    there is no reader for an entity's saved form yet.
+//   entities         kept as their tags, with the chunk they were saved in. None is in the world: they are
+//                    not made. (Those our own generator's structures come with are: Chunk::made_entities.)
 //   fluid ticks      `fluid_ticks`, the scheduled ticks of water and lava: read, and due when
 //                    the chunk next ticks - what vanilla saved in the middle of its flow flows on.
-//   the rest         every other entry of the chunk's tag (structures, the scheduled ticks of
+//   structures       the boxes of those that say themselves what spawns in them are the chunk's
+//                    (server/save/import_structures.hpp): no monster comes by itself in a trial chamber here either.
+//   the rest         every other entry of the chunk's tag (structures too, the scheduled ticks of
 //                    blocks, InhabitedTime...) is kept with the chunk. Heightmaps are not: they
 //                    follow from the blocks.
 // Nothing is dropped that a later export could not write back: what is not read is kept, and what
@@ -44,6 +46,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "base/buf.hpp"
 #include "base/workers.hpp"
@@ -67,9 +70,10 @@ struct ImportStats {
 
 // One chunk. `terrain`: the root tag of its entry in region/, or no tag; `entities`: the same of
 // entities/. Appends the chunk's bytes to `out` - nothing, when there is nothing to keep of it.
-// False with `err` for a chunk that is not of this version or names what does not exist.
+// False with `err` for a chunk that is not of this version or names what does not exist. `boxes`:
+// its structures' (ImportedStarts); null: nobody looked.
 bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz, const world::Layout& layout, base::ByteBuf& out,
-                  ImportStats& stats, std::string& err);
+                  ImportStats& stats, std::string& err, const std::vector<world::StructureBox>* boxes = nullptr);
 
 // One region: `mca` and `entities_mca` are the two vanilla files of it (either may be missing),
 // `out` the file of ours to make.

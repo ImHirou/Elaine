@@ -187,12 +187,28 @@ class TemplateBlob:
                     blocks += struct.pack("<3BxHH", x, y, z, state, tag)
             first_entity = len(entities)
             for e in made["entities"]:
+                # What src/worldgen/mobs.cpp (Finalizing) takes for granted of a mob that a template holds.
                 if e["id"] == "minecraft:piglin":
-                    # (src/worldgen/template.cpp, finalize: what a piglin draws as it spawns goes by what it holds and wears)
+                    # (What a piglin draws as it spawns goes by what it holds and wears.)
                     saved = nbt_entries(e["bytes"])
                     if set(saved.get("equipment", {})) != {"mainhand"} or saved.get("IsBaby"):
                         die(f"gen_templates: {name} has a piglin that is young, or holds no weapon, or wears something: "
-                            "src/worldgen/template.cpp draws for one that is grown, armed and bare")
+                            "src/worldgen/mobs.cpp draws for one that is grown, armed and bare")
+                elif e["id"] in ("minecraft:villager", "minecraft:zombie_villager"):
+                    # (VillagerDataHolder.finalizeVillagerType: one that says nothing of its kind is made one of the biome's.
+                    # And an igloo's two are told from a village's by their trade: finalize_kept.)
+                    kind = nbt_entries(e["bytes"]).get("VillagerData")
+                    if kind is None:
+                        die(f"gen_templates: {name} has a {e['id'][10:]} that does not say what it is (VillagerData): "
+                            "src/worldgen/mobs.cpp leaves it at what the template says")
+                    if (kind.get("profession") == "minecraft:cleric") != name.startswith("minecraft:igloo/"):
+                        die(f"gen_templates: {name} has a {e['id'][10:]} whose trade is {kind.get('profession')}: "
+                            "src/worldgen/mobs.cpp takes the clerics for an igloo's, and nobody else")
+                elif e["id"] == "minecraft:camel":
+                    # (Camel.finalizeSpawn has it stand, by the clock of the game, which a chunk in the making does not know.)
+                    if nbt_entries(e["bytes"]).get("LastPoseTick"):
+                        die(f"gen_templates: {name} has a camel that says since when it lies or stands (LastPoseTick): "
+                            "src/worldgen/mobs.cpp takes it to say nothing, which is to stand")
                 entities.append((*e["pos"], *e["block"], e["yaw"], e["pitch"], e["block_pos"], e["bonus"], word(e["id"]), len(held), len(e["bytes"])))
                 held += e["bytes"]
             rows.append((name, *made["size"], len(made["palettes"]), first_palette, first_entity, len(made["entities"]), first_tag))

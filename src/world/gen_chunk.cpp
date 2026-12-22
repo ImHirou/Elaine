@@ -71,32 +71,20 @@ void finish_chunk(GenChunk& g, LoadedChunk& out) {
     base::ByteBuf scratch;
     out.parts.ticks = packed_ticks(g.block_ticks, out.arena, scratch);
     out.parts.fluid_ticks = packed_ticks(g.fluid_ticks, out.arena, scratch);
-    // Entities go with what the chunk keeps unread (Chunk::keep: a version, the tag of whatever else
-    // a vanilla chunk held, the entities as tags) - behind the ones an import left there, if any did.
-    if (g.entity_count != 0) {
-        const KeptData had = c.keep;
-        u32 other = 0, count = 0;
-        const u8* rest = nullptr;
-        usize rest_len = 0;
-        if (had.len >= 9 && had.bytes[0] == 1) {
-            other = load_le<u32>(had.bytes + 1);
-            if (usize{other} + 9 <= had.len) {
-                count = load_le<u32>(had.bytes + 5 + other);
-                rest = had.bytes + 9 + other;
-                rest_len = had.len - 9 - other;
-            } else {
-                other = 0;
-            }
-        }
-        const usize bytes = 9 + other + rest_len + g.entities.size();
+    // The entities stay tags until the chunk ticks (Chunk::made_entities).
+    c.made_entities = {};
+    if (!g.entities.empty()) {
+        u8* p = static_cast<u8*>(out.arena.alloc(g.entities.size()));
+        std::memcpy(p, g.entities.data(), g.entities.size());
+        c.made_entities = {static_cast<u32>(g.entities.size()), p};
+    }
+    c.structure_boxes = {};
+    c.boxes_known = true;
+    if (!g.structure_boxes.empty()) {
+        const u32 bytes = static_cast<u32>(g.structure_boxes.size() * sizeof(StructureBox));
         u8* p = static_cast<u8*>(out.arena.alloc(bytes));
-        c.keep = {static_cast<u32>(bytes), p};
-        *p = 1;
-        store_le<u32>(p + 1, other);
-        if (other) std::memcpy(p + 5, had.bytes + 5, other);
-        store_le<u32>(p + 5 + other, count + g.entity_count);
-        if (rest_len) std::memcpy(p + 9 + other, rest, rest_len);
-        copy_bytes(p + 9 + other + rest_len, g.entities.data(), g.entities.size());
+        std::memcpy(p, g.structure_boxes.data(), bytes);
+        c.structure_boxes = {bytes, p};
     }
     // Block entities are the game's records, written by the game: it is handed what generation
     // made of them as it lies (ChunkParts::made_block_entities).

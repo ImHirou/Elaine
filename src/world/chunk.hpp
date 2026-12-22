@@ -7,6 +7,8 @@
 // dimension types are checked against these limits at compile time (world/dimension.cpp).
 #pragma once
 
+#include <span>
+
 #include "world/bits.hpp"
 #include "world/pool.hpp"
 #include "world/section.hpp"
@@ -136,8 +138,24 @@ struct RandomCounts {
     u16 always = 0, dying = 0, targets = 0;
 };
 
-// Chunk::keep: what came with an imported chunk and nobody here reads - the rest of its NBT, its
-// entities - kept as bytes so that nothing of a world is lost on the way in (world/anvil.hpp).
+// A box of a structure that says itself what spawns in it - in a trial chamber nothing, in a fortress its own monsters -, as
+// far as it lies in the chunk. Which list that is, is the tables' to say (proto::gen::spawning::kOverrides); which boxes a
+// chunk has, whoever made it (worldgen/spawn_boxes.hpp). They are in the order of their structures.
+struct StructureBox {
+    u8 structure;  // its place in vanilla's registry (worldgen::structure_name)
+    u8 whole;      // 0: a piece's box; 1: the one around all the pieces of a start (StructureStart.getBoundingBox)
+    u8 x, z;       // the first block within the chunk | the last << 4
+    i16 y0, y1;    // the lowest block and the highest
+
+    bool contains(u32 bx, i32 y, u32 bz) const {  // (a block of the chunk, by its place in it)
+        return bx >= (x & 15u) && bx <= x >> 4 && bz >= (z & 15u) && bz <= z >> 4 && y >= y0 && y <= y1;
+    }
+    bool operator==(const StructureBox&) const = default;
+};
+static_assert(sizeof(StructureBox) == 8);
+
+// Bytes a chunk keeps for somebody: what came with an imported chunk and nobody here reads (Chunk::keep), what
+// generation left to be done when the chunk first ticks (post_process, made_entities), its StructureBoxes.
 struct KeptData {
     u32 len = 0;
     u8* bytes = nullptr;
@@ -171,7 +189,7 @@ struct Chunk {
     bool loaded_lit = false;
     bool unloading = false;       // picked to leave the world in this pass (Dimension::unload)
     bool saved_entities = false;  // its copy on disk holds entities of the game's: one without them has to replace it
-    // The mobs a chunk is generated with are still to be made (ChunkStatus.SPAWN): they are put where the
+    // The herds a chunk is generated with are still to be made (ChunkStatus.SPAWN): they are put where the
     // light lets them be, and a chunk is lit in the world - so the game makes them when it first ticks
     // (Dimension::to_spawn), and until then the chunk is kept with this said of it.
     bool spawn_pending = false;
@@ -185,6 +203,8 @@ struct Chunk {
     u64 idle_tick = 0;               // when it was first found in nobody's reach; 0 while someone wants it
     BiomeSection* biomes = nullptr;  // [sections_count], or null while every section has one biome
     LightQueue* queued = nullptr;
+    // What came with an imported chunk and nobody here reads - the rest of its NBT, its entities - kept
+    // so that nothing of a world is lost on the way in (server/save/import.hpp).
     KeptData keep;
     // What generation left to be done when the chunk first ticks (ProtoChunk.postProcessing): the
     // blocks whose fluid is to be let flow, 4 bytes each - section << 12 | x | y << 4 | z << 8,
@@ -192,6 +212,18 @@ struct Chunk {
     // Gone once it is done (Dimension::post_processed); kept with the chunk until then.
     KeptData post_process;
     bool post_listed = false;  // it is in Dimension::to_post_process()
+    // The entities generation put into the chunk and that are still to be made (ProtoChunk.getEntities) - a
+    // hut's witch, a village's people -: their tags, one after the other, each u32 length and then one
+    // nameless NBT compound (GenChunk::entities). The game makes them when the chunk first ticks
+    // (Dimension::to_spawn, server/mobs/structure_mobs.cpp), and then they are entities like any other; what it
+    // has no entity for yet - a minecart with a chest - stays, and is asked about again when the chunk next
+    // begins to tick. (An import's are in `keep`, and are not made.)
+    KeptData made_entities;
+    // The boxes of the structures that say themselves what spawns in them (boxes_of): the chunk's for good, as a structure's
+    // place is - whatever became of its blocks. Most chunks have none. `boxes_known` false: whether it has any, nobody knows -
+    // it was made by a generator that has no structures, or its file was written before there were any and nobody could say.
+    KeptData structure_boxes;
+    bool boxes_known = false;
     // The chunk's block entities, in no order. A handful at most in nearly every chunk that has
     // any: finding one by position is a scan of this array.
     BlockEntityRef* block_entities = nullptr;
@@ -263,6 +295,9 @@ struct LightQueue {
     LightLayer sky[kMaxLightSections];
     LightLayer block[kMaxLightSections];
 };
+inline std::span<const StructureBox> boxes_of(const Chunk& c) {
+    return {reinterpret_cast<const StructureBox*>(c.structure_boxes.bytes), c.structure_boxes.len / sizeof(StructureBox)};
+}
 inline const LightLayer& Chunk::sky_layer(u32 li) const { return sky[li].present() || !queued ? sky[li] : queued->sky[li]; }
 inline const LightLayer& Chunk::block_layer(u32 li) const {
     return block[li].present() || !queued ? block[li] : queued->block[li];

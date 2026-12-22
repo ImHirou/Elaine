@@ -166,6 +166,71 @@ TEST(Mail, AFullRingKeepsTheOrder) {
     EXPECT_EQ(freed, static_cast<int>(kSent / 2));
 }
 
+// Whatever is sent arrives, however long it is: a record the ring could never hold would be waited for by everything
+// sent after it, and its sender would never be settled - a game that leaves its loop waits for that.
+TEST(Mail, ARecordLargerThanTheRingArrivesInItsPlace) {
+    int freed = 0;
+    {
+        Mail mail(2, 4 * Mail::kMaxBytes);
+        Mail::Box& game = mail.box(1);
+        Mail::Box& hub = mail.box(kHub);
+        // (the longest a ring carries itself, one byte more, and more than the whole ring holds)
+        const std::vector<usize> sizes{3, Mail::kMaxBytes, Mail::kMaxBytes + 1, 9 * Mail::kMaxBytes, 0, 5 * Mail::kMaxBytes, 4};
+        const auto byte_at = [](usize record, usize i) { return static_cast<char>('a' + (record * 7 + i / 1000) % 26); };
+        for (usize r = 0; r < sizes.size(); ++r) {
+            std::string bytes(sizes[r], ' ');
+            for (usize i = 0; i < bytes.size(); ++i) bytes[i] = byte_at(r, i);
+            // (in two parts, as a struct and what is behind it are sent; every other one with a parcel)
+            const std::string_view all(bytes);
+            game.send(kHub, r + 1 == sizes.size() ? MailKind::kStopped : MailKind::kNote, text(all.substr(0, all.size() / 3)),
+                      text(all.substr(all.size() / 3)), r % 2 ? std::make_unique<Counted>(freed) : nullptr);
+        }
+        usize seen = 0;
+        for (u32 round = 0; round < 64 && seen < sizes.size(); ++round) {
+            game.flush();
+            hub.read(1, Mail::kEverything, [&](MailKind kind, std::span<const u8> bytes, std::unique_ptr<Parcel>& parcel) {
+                ASSERT_LT(seen, sizes.size());
+                EXPECT_EQ(kind, seen + 1 == sizes.size() ? MailKind::kStopped : MailKind::kNote);
+                ASSERT_EQ(bytes.size(), sizes[seen]);
+                bool same = true;
+                for (usize i = 0; i < bytes.size(); ++i) same &= bytes[i] == static_cast<u8>(byte_at(seen, i));
+                EXPECT_TRUE(same) << seen;
+                EXPECT_EQ(parcel != nullptr, seen % 2 == 1);
+                ++seen;
+            });
+        }
+        EXPECT_EQ(seen, sizes.size());
+        EXPECT_TRUE(game.settled());
+        EXPECT_EQ(freed, 3);  // (read, and left where they were)
+        // One that nobody reads is freed with the rings, and its parcel with it: in the ring, and not even flushed.
+        const std::string big(6 * Mail::kMaxBytes, 'x');
+        game.send(kHub, MailKind::kNote, text(big), std::make_unique<Counted>(freed));
+        game.flush();
+        game.send(kHub, MailKind::kNote, text(big), std::make_unique<Counted>(freed));
+    }
+    EXPECT_EQ(freed, 5);
+}
+
+// ...and is of the loop it was sent in, as any other: a game that is led reads it when that is over.
+TEST(Mail, ALongRecordIsReadInItsLoop) {
+    Mail mail(2);
+    Mail::Box& hub = mail.box(kHub);
+    Mail::Box& game = mail.box(1);
+    hub.begin(1, 1);
+    hub.set_loop(1);
+    const std::string big(3u << 20, 'x');  // three of the rings a server has
+    hub.send(1, MailKind::kNote, text(big));
+    hub.send(1, MailKind::kConsole, text("behind it"));
+    hub.flush();
+    EXPECT_TRUE(read_all(game, kHub, game.begun()).empty());
+    hub.begin(1, 2);
+    const std::vector<Got> got = read_all(game, kHub, game.begun());
+    ASSERT_EQ(got.size(), 2u);
+    EXPECT_TRUE(got[0].bytes == big);
+    EXPECT_FALSE(got[0].parcel);
+    EXPECT_EQ(got[1].bytes, "behind it");
+}
+
 TEST(Mail, TwoThreads) {
     Mail mail(2);
     constexpr u32 kN = 200'000;

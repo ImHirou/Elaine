@@ -7,15 +7,12 @@
 //   PortalShape (findEmptyPortalShape, findPortalShape, findAnyShape, calculateBottomLeft, calculateWidth,
 //   getDistanceUntilEdgeAboveFrame, calculateHeight, hasTopFrame, getDistanceUntilTop, isEmpty, isValid, isComplete,
 //   createPortalBlocks), BaseFireBlock (onPlace's portal, inPortalDimension, isPortal), NetherPortalBlock
-//   (updateShape, entityInside), EnderEyeItem.useOn, EndPortalFrameBlock.getOrCreatePortalShape, BlockPattern (find,
+//   (updateShape, entityInside, randomTick), EnderEyeItem.useOn, EndPortalFrameBlock.getOrCreatePortalShape, BlockPattern (find,
 //   matches, translateAndRotate), Block.pushEntitiesUp, ServerLevel.globalLevelEvent, EndPortalBlock.entityInside,
 //   EndGatewayBlock.entityInside, TheEndGatewayBlockEntity (loadAdditional, saveAdditional, getUpdateTag, portalTick,
 //   isSpawning, isCoolingDown, triggerCooldown, triggerEvent).
 //
 // What is NOT here:
-//   * NetherPortalBlock.randomTick, a zombified piglin on the frame now and then (that mob thinks:
-//     mob_zombified_piglin.cpp) - it asks the dimension's nether_portal_spawns_piglins and sets the mob a portal
-//     cooldown, neither of which is here (gen_game.RANDOM_TICK_GAPS);
 //   * Entity.canUsePortal, setAsInsidePortal and everything after it - and the end portal's credits for a player
 //     who has not seen them: server/portals.cpp;
 //   * a gateway's getPortalDestination, findExitPosition, findOrCreateValidTeleportPos: server/portals.cpp, which
@@ -24,10 +21,13 @@
 //   * the game events (BLOCK_CHANGE of an eye): nothing listens.
 //   * ServerLevel.globalLevelEvent to the players of the other dimensions (each is told the event at where it
 //     stands): only this game's players are told - that would be mail, server/portals.cpp's to send.
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
+#include "server/mobs/spawning.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/shapes.hpp"
 
@@ -238,6 +238,47 @@ void Game::portal_entity_inside(u32 row, const BlockInfo& info, BlockPos pos) {
         }
         default: break;
     }
+}
+
+// ServerLevel.anyPlayerCloseEnoughForSpawning(pos), of the chunk (cx, cz): whoever has chunks made around them - a
+// spectator too - and is within five chunks of it ("Mth.floor(8.0f / Mth.SQRT_OF_TWO)": the square inside the circle of
+// eight) is near enough; from there to eight chunks away it is a player who is no spectator and within 128 blocks of the
+// middle of the chunk, flat (DistanceManager.hasPlayersNearby, then ChunkMap.anyPlayerCloseEnoughForSpawningInternal).
+bool Game::player_near_to_spawn(i32 cx, i32 cz) const {
+    bool about = false, near = false;
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        if (ents_.flags[pi] & entity::flag::kGone) continue;
+        const i32 away = std::max(std::abs(pcx_[pi] - cx), std::abs(pcz_[pi] - cz));
+        if (away <= 5) return true;
+        about |= away <= 8;
+        if (players_[pi].spectator()) continue;
+        const double dx = static_cast<double>(cx * 16 + 8) - ents_.x[pi], dz = static_cast<double>(cz * 16 + 8) - ents_.z[pi];
+        near |= dx * dx + dz * dz < 16384.0;
+    }
+    return about && near;
+}
+
+// NetherPortalBlock.randomTick: where the dimension has it - the overworld - a zombified piglin comes out of the portal now
+// and then, three times as often in a hard game as in an easy one: at the foot of the portal's column, where what that
+// stands on is ground for one. It has the cooldown of whoever has just crossed, and does not go straight back in.
+void Game::random_tick_portal(BlockPos pos) {
+    if (!spawning_monsters() || difficulty_ == Difficulty::kPeaceful) return;
+    if (!type_of(kDimensions[dimension_]).nether_portal_spawns_piglins) return;
+    if (random_int(2000) >= static_cast<u32>(difficulty_)) return;  // Difficulty.getId
+    if (!player_near_to_spawn(pos.x >> 4, pos.z >> 4)) return;
+    while (world::block_info_of(state_for_client(pos)).kind == block_kind::kNetherPortal) --pos.y;
+    constexpr u32 kType = gen::entity_type::kZombifiedPiglin;
+    if (!valid_spawn(state_for_client(pos), kType) || ents_.full()) return;
+    // EntityType.spawn(level, pos.above(), STRUCTURE): made at the middle of the block's foot, turned anywhere, finalized,
+    // added, and heard ("mob.playAmbientSound()").
+    const float yaw = wrap_degrees(random_float() * 360.0f);
+    const u32 slot =
+        summon(kType, static_cast<double>(pos.x) + 0.5, static_cast<double>(pos.y + 1), static_cast<double>(pos.z) + 0.5, yaw);
+    finalize_spawn(slot, nullptr, SpawnReason::kStructure);
+    const u32 row = ents_.by_slot(slot);
+    if (row == kNone) return;
+    if (const ai::Mind* m = mind_of(slot)) play_ambient_sound(row, *m);
+    set_portal_cooldown(row);
 }
 
 // ---------------------------------------------------------------------------- the end portal
@@ -456,7 +497,7 @@ void Game::tick_gateways() {
         if (UNLIKELY(!chunk || !chunk->ticking)) continue;
         Gateway& g = gateways_[i];
         const bool spawning = g.age < kGatewaySpawnTime, cooling = g.cooldown > 0;
-        g.age = static_cast<i64>(static_cast<u64>(g.age) + 1);  // (a tag may have said 2^63 - 1: Java's long wraps)
+        g.age = java_add(g.age, i64{1});  // (a tag may have said 2^63 - 1)
         if (cooling)
             --g.cooldown;
         else if (g.age % kGatewayAttentionInterval == 0)

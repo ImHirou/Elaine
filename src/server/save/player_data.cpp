@@ -79,8 +79,14 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         item::write_untrusted(out, pearl.item);
     }
     for (const ItemStack& s : d.ender) item::write_untrusted(out, s);
-    u8* q = proto::put_be32(out.reserve(4 + 1 + 4), static_cast<u32>(d.enchant_seed));
-    out.commit(proto::put_be32(proto::put_u8(q, d.seen_credits ? 1 : 0), static_cast<u32>(d.portal_cooldown)));
+    p = proto::put_be32(out.reserve(4 + 1 + 4 + 1 + 2 * (16 + 4)), static_cast<u32>(d.enchant_seed));
+    p = proto::put_be32(proto::put_u8(p, d.seen_credits ? 1 : 0), static_cast<u32>(d.portal_cooldown));
+    p = proto::put_u8(p, static_cast<u8>((d.hurt_by_player.some ? record::kPlayerHurtByPlayer : 0) |
+                                         (d.hurt_by_mob.some ? record::kPlayerHurtByMob : 0)));
+    if (d.hurt_by_player.some)
+        p = proto::put_be32(proto::put_uuid(p, d.hurt_by_player.id), static_cast<u32>(d.hurt_by_player_time));
+    if (d.hurt_by_mob.some) p = proto::put_be32(proto::put_uuid(p, d.hurt_by_mob.id), static_cast<u32>(d.hurt_by_mob_ago));
+    out.commit(p);
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -164,9 +170,11 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             a.now.flags = r.u8v();
             a.now.duration = static_cast<i32>(r.be32());
             const u32 hidden = r.u8v();
-            // An effect there is, once, shown as an effect can be, for a time that is one.
+            // An effect there is, once, shown as an effect can be - for whatever time, as MobEffectInstance's codec has it: one
+            // of less than none (a potion's custom one, a spectral arrow's) is there until its bearer's next tick, and a file
+            // written in between is a file.
             if (!r.ok || a.now.effect >= entity::fx::kCount || ((seen >> a.now.effect) & 1) || !shown(a.now.flags) ||
-                a.now.duration < entity::Effect::kInfinite || hidden > record::kPlayerHiddenEffects)
+                hidden > record::kPlayerHiddenEffects)
                 return false;
             seen |= 1ull << a.now.effect;
             for (u32 h = 0; h < hidden; ++h) {
@@ -175,7 +183,7 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
                 below.amplifier = r.u8v();
                 below.flags = r.u8v();
                 below.duration = static_cast<i32>(r.be32());
-                if (!r.ok || !shown(below.flags) || below.duration < entity::Effect::kInfinite) return false;
+                if (!r.ok || !shown(below.flags)) return false;
             }
             out.effects.push_back(std::move(a));
         }
@@ -253,6 +261,21 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         out.portal_cooldown = static_cast<i32>(r.be32());
         if (!r.ok || seen > 1 || out.portal_cooldown < 0) return false;
         out.seen_credits = seen != 0;
+    }
+    out.hurt_by_player = out.hurt_by_mob = {};
+    out.hurt_by_player_time = out.hurt_by_mob_ago = 0;
+    if (version >= 14) {
+        const u8 hurt = r.u8v();
+        if (hurt & ~(record::kPlayerHurtByPlayer | record::kPlayerHurtByMob)) return false;
+        if (hurt & record::kPlayerHurtByPlayer) {
+            out.hurt_by_player = {r.uuid(), 0, true};
+            out.hurt_by_player_time = static_cast<i32>(r.be32());
+        }
+        if (hurt & record::kPlayerHurtByMob) {
+            out.hurt_by_mob = {r.uuid(), 0, true};
+            out.hurt_by_mob_ago = static_cast<i32>(r.be32());
+        }
+        if (!r.ok || out.hurt_by_player_time < 0) return false;
     }
     return r.done();
 }

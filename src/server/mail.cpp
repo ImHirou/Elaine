@@ -3,6 +3,18 @@
 
 namespace server {
 
+namespace {
+
+std::vector<u8> joined(std::span<const u8> bytes, std::span<const u8> more) {
+    std::vector<u8> out;
+    out.reserve(bytes.size() + more.size());
+    out.insert(out.end(), bytes.begin(), bytes.end());
+    out.insert(out.end(), more.begin(), more.end());
+    return out;
+}
+
+}  // namespace
+
 Mail::Mail(u32 owners, u32 ring_bytes)
     : owners_(owners),
       bells_(new base::Bell[owners]),
@@ -34,13 +46,14 @@ Mail::~Mail() {
     }
 }
 
-bool Mail::Box::push(u32 to, MailKind kind, u32 loop, std::span<const u8> bytes, std::span<const u8> more,
+bool Mail::Box::push(u32 to, MailKind kind, Form form, u32 loop, std::span<const u8> bytes, std::span<const u8> more,
                      std::unique_ptr<Parcel>& parcel) {
+    DCHECK(bytes.size() + more.size() <= kMaxBytes && (form != Form::kBytes) == (parcel != nullptr));
     base::SpscBytes& ring = mail_->ring(owner_, to);
     const u32 n = static_cast<u32>(sizeof(Header) + (parcel ? sizeof(Parcel*) : 0) + bytes.size() + more.size());
     u8* rec = ring.alloc(n);
     if (UNLIKELY(!rec)) return false;
-    const Header h{static_cast<u16>(kind), static_cast<u16>(parcel ? 1 : 0), loop};
+    const Header h{static_cast<u16>(kind), form, loop};
     std::memcpy(rec, &h, sizeof h);
     rec += sizeof h;
     if (parcel) {
@@ -56,13 +69,20 @@ bool Mail::Box::push(u32 to, MailKind kind, u32 loop, std::span<const u8> bytes,
 }
 
 void Mail::Box::send(u32 to, MailKind kind, std::span<const u8> bytes, std::span<const u8> more, std::unique_ptr<Parcel> parcel) {
-    DCHECK(to != owner_ && to < mail_->owners_ && bytes.size() + more.size() <= kMaxBytes);
+    DCHECK(to != owner_ && to < mail_->owners_);
+    Form form = parcel ? Form::kParcel : Form::kBytes;
+    if (UNLIKELY(bytes.size() + more.size() > kMaxBytes)) {
+        auto whole = std::make_unique<Whole>();
+        whole->bytes = joined(bytes, more);
+        whole->parcel = std::move(parcel);
+        parcel = std::move(whole);
+        bytes = {}, more = {};
+        form = Form::kWhole;
+    }
     Out& out = out_[to];
     // Behind what waits already, if anything does: a record never overtakes one sent before it.
-    if (LIKELY(out.kept.empty()) && LIKELY(push(to, kind, loop_, bytes, more, parcel))) return;
-    std::vector<u8> whole(bytes.begin(), bytes.end());
-    whole.insert(whole.end(), more.begin(), more.end());
-    out.kept.push_back({kind, loop_, std::move(whole), std::move(parcel)});
+    if (LIKELY(out.kept.empty()) && LIKELY(push(to, kind, form, loop_, bytes, more, parcel))) return;
+    out.kept.push_back({kind, form, loop_, joined(bytes, more), std::move(parcel)});
 }
 
 void Mail::Box::flush() {
@@ -71,7 +91,7 @@ void Mail::Box::flush() {
         if (UNLIKELY(!out.kept.empty())) {
             while (out.kept_at < out.kept.size()) {
                 Kept& k = out.kept[out.kept_at];
-                if (!push(to, k.kind, k.loop, k.bytes, {}, k.parcel)) break;
+                if (!push(to, k.kind, k.form, k.loop, k.bytes, {}, k.parcel)) break;
                 ++out.kept_at;
             }
             if (out.kept_at == out.kept.size()) {

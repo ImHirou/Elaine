@@ -10,6 +10,12 @@ The whole of them; AGENTS.md has the gate.
   `c.cursor`), written from the vanilla client's handlers; scenarios assert on that model, and `settle()`
   waits whole server ticks. `server_menu()` in run.py makes the server send its whole menu (a click with
   a stale state id): the way to see what the server holds rather than what the client believes.
+  It has no ticks, and a client that says twice in one of its ticks where it is is put out: every place it sends is the last
+  word of a tick (`Client.ends_ticks`: `client_tick_end` goes out behind it), and a scenario sends one by itself where a tick
+  without a move matters (what a player is known to move by is nothing then). A probe's bot says itself when its tick ends (`Bot.tick_end`).
+  And one that says it stands where the server's body of it came down on nothing - nearly any that is put down by a packet - is
+  told the blocks under it once more, two hundred ticks since the last time: a client has those already, so they are kept in
+  `Client.told_again` and handed to no scenario; an update of them that says something new is, as ever (`Client.block_at`: what it has).
 - Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
   when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
   a flat one, with a nether and an end of nothing (`Server` says `level-type=minecraft:flat` and `generate-nether-and-end=false`; the server's own defaults are terrain, in all three) unless the scenario
@@ -59,7 +65,12 @@ The whole of them; AGENTS.md has the gate.
 - Scenarios run side by side (`run.py -j`, which ctest and `tools/check.py` use), each in a process of its own:
   a scenario shares nothing with another - no fixed port, no file outside its own world - and waits for events
   (`settle()`, `wait_log()`), not for an amount of time - and what one dimension's game says to the players of
-  another is an event too (`pass_ticks`: it is there a loop or two later, through the hub, never in a counted tick). A player
+  another is an event too (`pass_ticks`: it is there a loop or two later, through the hub, never in a counted tick). So is what
+  a line of the console does (`srv.console` goes through the hub: what follows waits for its answer in the log, or for what it
+  changes), and one round of `settle(a, b)` is answered in two ticks as often as in one: what `b` was told `a` may not have
+  read yet. How long something took is counted in round trips from above alone - none is less than a tick, and one may be ten
+  where the cores are busy -, and what is asked while something lasts is asked in a game that stands still, or, of a player
+  (whose ticks go on in it), at twenty ticks a second (`a_player_eats`). A player
   that goes to another dimension is waited for the same way (`cross_over()` sends the line, `crossed()` reads up to the `respawn`
   and the answer behind it; `Client.order`, set to a list, keeps the names of the play packets in the order they came, which is
   how a scenario holds a burst to the order of the vanilla method it was read from). One that measures the server's ticks with every core

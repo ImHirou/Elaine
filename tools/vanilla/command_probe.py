@@ -639,6 +639,27 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("data get entity @e[tag=probe,limit=1] Rotation")
     run("data get entity @e[tag=nope,limit=1]")
     run("kill @e[tag=probe]")
+    # A UUID that a tag gives (one that no vanilla server has seen): the entity has it, a command finds it by it, and no
+    # second one of it is added - nor one of a player's; three ints are no UUID.
+    ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("a pig of " + name_a)))
+    given, his = "[I;%d,%d,%d,%d]" % ints, "[I;%d,%d,%d,%d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name_b)))
+    found = "%s-%s-%s-%s-%s" % re.fullmatch("(.{8})(.{4})(.{4})(.{4})(.{12})", mc.offline_uuid("a pig of " + name_a)).groups()
+    run(f'summon pig ~ ~ ~3 {{Tags:["probe"],NoAI:1b,UUID:{given}}}')
+    run(f"data get entity {found} Tags")
+    run(f"summon cow ~ ~ ~5 {{NoAI:1b,UUID:{given}}}")
+    run(f"summon cow ~ ~ ~5 {{NoAI:1b,UUID:{his}}}")
+    run('summon cow ~ ~ ~5 {Tags:["probe"],NoAI:1b,UUID:[I;1,2,3]}')
+    run("kill @e[tag=probe]")
+    # Whom an entity has in mind is who has the UUID, here or not (EntityReference): who hurt it, whom an item is for.
+    run('summon pig ~ ~ ~3 {Tags:["probe"],NoAI:1b,last_hurt_by_player:[I;1,2,3,4],last_hurt_by_player_memory_time:1000000,'
+        "last_hurt_by_mob:[I;5,6,7,8],ticks_since_last_hurt_by_mob:3}")
+    run("data get entity @e[tag=probe,limit=1] last_hurt_by_player")
+    run("data get entity @e[tag=probe,limit=1] last_hurt_by_mob")
+    run("kill @e[tag=probe]")
+    for owner in ("[I;1,2,3,4]", "[1,2,3,4,5]", "[I;1,2,3]"):       # (a list is as good, and of more than four the first)
+        run('summon item ~ ~ ~3 {Tags:["probe"],Item:{id:"stone",count:1},PickupDelay:32767,Owner:%s}' % owner)
+        run("data get entity @e[tag=probe,limit=1] Owner")
+        run("kill @e[tag=probe]")
     run('summon armor_stand ~ ~ ~3 {Tags:["probe"],ShowArms:1b,NoBasePlate:1b,Invisible:1b,Pose:{Head:[10f,20f,30f],Body:[0f,0f,0f]},'
         'equipment:{head:{id:"diamond_helmet",components:{damage:5}},mainhand:{id:"stone",count:3}}}')
     run("data get entity @e[tag=probe,limit=1] Pose")
@@ -670,7 +691,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             ("armadillo", 'Brain:{memories:{"minecraft:danger_detected_recently":{value:0.5d},"minecraft:gaze_cooldown_ticks":{value:-2.9d}}}',
              ('Brain.memories."minecraft:danger_detected_recently".value', 'Brain.memories."minecraft:gaze_cooldown_ticks".value')),
             ("item", 'PickupDelay:32767,Item:{id:"firework_star",components:{firework_explosion:{shape:"star",has_trail:256,has_twinkle:0.5d}}}',
-             ("Item.components",))):
+             ("Item.components",)),
+            # ...what counts, from an int's or a short's ends: Java's sums wrap (five ticks lie between one line and the next);
+            ("item", 'PickupDelay:40000,Age:-32768,Health:300,Item:{id:"stone",count:1}', ("PickupDelay", "Age", "Health")),
+            ("item", 'PickupDelay:32767,Age:-20,Item:{id:"stone",count:1}', ("PickupDelay", "Age")),
+            ("experience_orb", "Count:2147483647,Age:-20000,Value:40000", ("Count", "Age", "Value")),
+            ("cow", "Age:-2147483648,ForcedAge:-2147483648", ("Age", "ForcedAge")),
+            ("cow", "TicksFrozen:-2147483648", ("TicksFrozen",)),
+            ("cow", "TicksFrozen:-5", ("TicksFrozen",)),
+            ("falling_block", 'BlockState:{Name:"sand"},NoGravity:1b,Time:2147483647', ("Time",)),
+            ("pig", 'active_effects:[{id:"minecraft:speed",amplifier:2,duration:1000,hidden_effect:{amplifier:1,duration:2000,'
+             'hidden_effect:{duration:-2147483648}}}]', ("active_effects",)),
+            # ...and so many ints, of a list or of more than so many.
+            ("arrow", "NoGravity:1b,Owner:[1,2,3,4,5]", ("Owner",)),
+            ("arrow", "NoGravity:1b,Owner:[1,2,3]", ("Owner",)),
+            ("vindicator", "patrol_target:[7,-60.9d,9L]", ("patrol_target",))):
         run(f'summon {mob} ~ ~ ~3 {{Tags:["probe"],{"" if mob == "item" else "NoAI:1b,"}{tag}}}')
         for path in paths:
             run(f"data get entity @e[tag=probe,limit=1] {path}")
@@ -679,6 +714,38 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         run(f"setblock ~ ~ ~3 oak_sign{{is_waxed:{tag}}}")
         run("data get block ~ ~ ~3 is_waxed")
         run("setblock ~ ~ ~3 air")
+    # The same of a block's: counters, times worked out of a speed that is next to nothing, a clamp whose upper end is the lesser.
+    # (None of a spawner whose delays lie further apart than an int: a vanilla server stops at its nextInt.)
+    lit, stones = "lit_time_remaining:1000,lit_total_time:1000", 'Items:[{Slot:0b,id:"cobblestone",count:2}]'
+    beef = 'Items:[{Slot:0b,id:"beef",count:1}]'
+    for block, paths in (
+            ("hopper{TransferCooldown:-2147483648}", ("TransferCooldown",)),
+            (f"furnace{{{lit},cooking_time_spent:2147483647,cooking_total_time:200,{stones}}}", ("cooking_time_spent",)),
+            (f"furnace{{{lit},speed_multiplier:1e-30f,cooking_time_spent:199,cooking_total_time:200,{stones}}}",
+             ("cooking_time_spent", "cooking_total_time", "Items")),
+            ("furnace{cooking_time_spent:10,cooking_total_time:-5}", ("cooking_time_spent",)),
+            ('brewing_stand{Fuel:1,speed_multiplier:1e-30f,Items:[{Slot:0b,id:"potion",components:{potion_contents:{potion:"water"}}},'
+             '{Slot:3b,id:"nether_wart",count:1}]}', ("BrewTime", "total_brew_time")),
+            (f"campfire{{{beef},CookingTimes:[I;2147483647,0,0,0],CookingTotalTimes:[I;600,0,0,0]}}", ("CookingTimes",)),
+            (f"campfire[lit=false]{{{beef},CookingTimes:[I;10,0,0,0],CookingTotalTimes:[I;-5,0,0,0]}}", ("CookingTimes",)),
+            ("beehive{flower_pos:[1,2,3,4]}", ("flower_pos",)),
+            ("beehive{flower_pos:[1,2]}", ("flower_pos",))):
+        run(f"setblock ~ ~ ~3 {block}")
+        for path in paths:
+            run(f"data get block ~ ~ ~3 {path}")
+        run("setblock ~ ~ ~3 air")
+    # What a comparator holds is a signal above nought alone; and it takes in a command block's successes as many as they are.
+    for signal in (-5, 5, 20, -2147483648):
+        run("setblock ~ ~ ~3 redstone_lamp")
+        run(f"setblock ~-1 ~ ~3 comparator[facing=west,powered=true]{{OutputSignal:{signal}}}", ticks=10)
+        run("setblock ~-1 ~ ~3 air")
+        run("setblock ~ ~ ~3 air")
+    run("setblock ~ ~ ~3 comparator[facing=west]")
+    for successes in (20, -3, 2147483647):
+        run(f"setblock ~-1 ~ ~3 command_block{{SuccessCount:{successes}}}")
+        run("data get block ~ ~ ~3 OutputSignal")
+    run("setblock ~-1 ~ ~3 air")
+    run("setblock ~ ~ ~3 air")
     run("summon pig ~ ~ ~3 {")
     run("summon pig ~ ~ ~3 {a:}")
 
@@ -1651,6 +1718,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     back(b)
     run('summon pig ~ ~ ~3 {Tags:["dp"],NoAI:1b,CustomName:"Hamlet"}')
     dies(f"damage {name_b} 100 minecraft:mob_attack by {hog}")
+    dies(f"damage {name_b} 1 minecraft:mob_attack by {hog}", f"damage {name_b} 100 minecraft:lava")          # ...put down to the pig
     dies(f"damage {name_b} 100 minecraft:arrow by {hog} from @s")
     run("kill @e[tag=dp]", ticks=25)
     dies("kill @s", bot=a)                            # the creative die of this too
@@ -1852,8 +1920,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             run(f"data get entity {name_b} {key}")
 
     def b_moves(what: str, places: list, upto=None) -> None:
-        """B's packets, one a loop of its server (two places in one loop are a kick on a vanilla
-        server): (x offset, y offset, on the ground) from where it stands at home. `upto`: the
+        """B's packets, each a tick of its own (two places in one tick of a client's are a kick: `_pongs`
+        ends it): (x offset, y offset, on the ground) from where it stands at home. `upto`: the
         places again and again, until that holds after a round of them - looked at when what the
         round brought has had two loops to come."""
         def go():
@@ -1909,9 +1977,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B sprints no more", lambda: b.c.send("player_command", mc.varint(b.entity_id) + mc.varint(2) + mc.varint(0)))
     b_moves("...walks: nothing", there_and_back)
     b_moves("...jumps", [(0.0, 1.0, False), (0.0, 0.0, True)])
-    # (A vanilla server moves a player's body by itself too, and that one is in the air for a while
-    # after a jump whatever its client says: ours takes the client's word. A bot's jump is no jump
-    # a client could make - so the next one comes when that body has come down.)
+    # (The server lets a player's body travel by itself too, and that one is in the air for seven loops of a jump whatever its
+    # client says: a second one within them is none, and costs nothing. A bot's jump is over sooner than any client's - so the
+    # next one comes when that body has come down.)
     step("...a while passes", None, ticks=1, loops=40)
     b_moves("...goes up while it is in the air: no jump", [(0.0, 1.0, False), (0.0, 2.0, False), (0.0, 0.0, True)])
     hunger()
@@ -2903,6 +2971,13 @@ def _sound_names() -> dict[int, str]:
     return _SOUNDS
 
 
+# How high a jump goes a tick, from its first (LivingEntity.jumpFromGround, travelInAir: gravity, and a fiftieth less), as long as
+# one lasts from thirty blocks up.
+A_JUMP = [0.41999998688697815]
+while len(A_JUMP) < 60:
+    A_JUMP.append((A_JUMP[-1] - 0.08) * 0.9800000190734863)
+
+
 def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
     r = mc.Reader(bytes.fromhex(hexdata))
     rel = lambda pos, digits=3: tuple(round(v - o, digits) for v, o in zip(pos, origin))  # noqa: E731
@@ -2966,7 +3041,12 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
         eid = r.varint()
         if whose(eid) == "another's":
             return [], []
-        return [(name, f"{whose(eid)}: {tuple(round(v, 4) for v in mc.read_lp_vec3(r))}")], []
+        speed = mc.read_lp_vec3(r)
+        # (Who left the ground with its last packet but one has jumped, as far as a server knows, and its body has travelled on in
+        # every loop since: how many those were between two packets is not a probe's to say.)
+        if speed[0] == speed[2] == 0 and any(abs(speed[1] - v) < 2e-4 for v in A_JUMP):
+            return [(name, f"{whose(eid)}: up or down, as a jump goes")], []
+        return [(name, f"{whose(eid)}: {tuple(round(v, 4) for v in speed)}")], []
     if name == "entity_event":
         eid, event = r.i32(), r.u8()
         return None if 24 <= event <= 28 else ([(name, f"{whose(eid)}: {event}")], [])
@@ -3096,10 +3176,6 @@ def _bed_rule_rows(name: str, hexdata: str, st: dict, origin, blocks: dict):
             return [("  (not compared)", "the blocks under a player, sent again")], []
         blocks.update(near)
         return [], []
-    if name == "set_entity_motion" and st["step"].startswith("B clicks"):
-        # (A vanilla server adds the push of a blast to the motion of a player it hurt, and shows that to its viewers
-        # twice - hurt, and pushed. Game::explode puts a player's push in the packet of the blast alone.)
-        return [("  (not compared)", "the motion of a player that a blast pushed")], []
     if name == "explode":
         centre, radius, _count = rel((r.f64(), r.f64(), r.f64())), r.f32(), r.i32()
         knocked = tuple(round(v, 6) for v in (r.f64(), r.f64(), r.f64())) if r.bool() else None
@@ -3203,10 +3279,10 @@ def _dimension_rows(name: str, hexdata: str, st: dict, bots: set, origin):
         # Near the spot: what a command did. Elsewhere: the terrain of vanilla's nether and end, which ours has not -
         # what flows and burns there as it is made.
         changed = dict([mc.parse_block_update(r)]) if name == "block_update" else mc.parse_section_blocks_update(r)
-        # ...and a block by itself in a step that sets none: the blocks under a player, which a vanilla server sends
-        # again when a client says it stands on the ground and the server's player was not seen to land there
+        # ...and a block by itself in a step that sets none: the blocks under a player, which are sent again when a
+        # client says it stands on the ground and the server's player was not seen to land there
         # (forceSendPlayerSupportBlocks: "standing on air - force-sending blocks below", once in 200 ticks a
-        # connection - in which step is drawn). This server keeps no body of a player to ask.
+        # connection - and each server has had ticks of its own: in which step is chance).
         if name == "block_update" and not st["step"].startswith("/setblock"):
             return [("  (not compared)", "the blocks under a player, sent again")], []
         near = {tuple(p - o for p, o in zip(pos, origin)): state for pos, state in changed.items()
@@ -3424,9 +3500,8 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     continue
                 if key == "commands.data.entity.query" and re.fullmatch(r"/data get entity \S+", st["step"]):
                     # An entity as a whole: the entries this server writes are compared, the others listed.
-                    # (A player's Motion: vanilla's stands under one tick of gravity, ours is not moved by the server.)
-                    # ...and what it carries depends on which of the dropped items flew its way.)
-                    compared = ENTITY_KEYS - ({"Motion", "Inventory"} if st["step"].endswith(" @s") else set())
+                    # (What a player carries depends on which of the dropped items flew its way.)
+                    compared = ENTITY_KEYS - ({"Inventory"} if st["step"].endswith(" @s") else set())
                     entries = _entries(_plain(value["with"][-1]))
                     rows.append((name, key + " " + ", ".join(f"{k}: {v}" for k, v in sorted(entries.items()) if k in compared)))
                     rows.append(("  (not compared)", "entries " + " ".join(sorted(k for k in entries if k not in compared))))

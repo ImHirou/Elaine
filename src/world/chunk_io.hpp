@@ -2,13 +2,14 @@
 // A chunk as bytes: what a region file holds for it (deflated there, world/region.hpp), and the
 // chunk outside the world that a worker makes of those bytes.
 //
-//   u8  version (4; a chunk of version 3 is one without the last part, of version 2 without the
-//       last two, of version 1 without the last three)
+//   u8  version (5; a chunk of version 4 is one without the last part, of version 3 without the
+//       last two, of version 2 without the last three, of version 1 without the last four)
 //   u8  flags     1 lit: its light is final, lighting it again is not needed
 //                 2 modified: something changed it since the generator made it
 //                 4 terrain: sections and light follow. Without: nothing was stored of its blocks
 //                   (an import that had only entities for it) - the generator makes them
-//                 8 spawn: the mobs it is generated with are still to be made (Chunk::spawn_pending)
+//                 8 spawn: the herds it is generated with are still to be made (Chunk::spawn_pending)
+//                 16 boxes: which structures' boxes it has is known (Chunk::boxes_known), and the last part follows
 //   i32 x, z
 //   u8  sections, light sections
 //   per section       u8 bits: 0 (u16 state) | 1..8 (u16 n, n x u16 palette, 512 x bits bytes of
@@ -19,12 +20,17 @@
 //                     a chunk comes back with the light it left with
 //   u32 n + bytes     block entities: the game's records (server/save/persist.cpp)
 //   u32 n + bytes     entities: the same
-//   u32 n + bytes     what an import kept and nobody reads (world/anvil.hpp)
+//   u32 n + bytes     what an import kept and nobody reads (server/save/import.hpp)
 //   u32 n + bytes     its scheduled ticks (world/ticks.hpp), as delays from the moment it is saved
 //   u32 n + bytes     the scheduled ticks of its fluids: the same, with a fluid's id for a block's
 //   u32 n + bytes     what generation left to do when the chunk first ticks (Chunk::post_process):
 //                     u32 section << 12 | x | y << 4 | z << 8 a block. Not a part the caller hands in:
 //                     it is the chunk's, as what an import kept is
+//   u32 n + bytes     the entities generation put there that are still to be made (Chunk::made_entities):
+//                     u32 length + one nameless NBT compound each. The chunk's too. A chunk of a version
+//                     without this part had them among what an import kept: load_chunk parts them
+//   u32 n + bytes     where the flag says so: its structures' boxes (StructureBox, 8 bytes each). Of a chunk without the
+//                     flag the generator that made it is asked (ChunkGenerator::find_structure_boxes)
 // Little-endian. State and biome ids are this version's: a world names the data version it was
 // saved by, and another version has to convert it.
 //

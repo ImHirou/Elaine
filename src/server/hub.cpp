@@ -759,10 +759,8 @@ void Hub::conduct(u64 now) {
 void Hub::read_console() {
     if (!console_) return;
     std::string line;
-    while (console_->next(line)) {
-        if (line.size() > Mail::kMaxBytes) continue;
+    while (console_->next(line))
         box_.send(kOverworldGame, MailKind::kConsole, {reinterpret_cast<const u8*>(line.data()), line.size()});
-    }
 }
 
 // Every game begins its first loop when all have opened their worlds: they count their ticks, and

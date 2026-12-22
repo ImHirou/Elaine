@@ -142,6 +142,12 @@ upgrade old worlds before importing them. Rules:
   `structure_probe.py locate <elaine>` is the same pair of worlds asked where things are: an operator on each server is taken
   to three places far apart and types `/locate structure` for every structure and every tag of structures (`-k village`: the
   ones named so; `--places=x:y:z,...`), and what the two are told - the component as it is sent - must be the same.
+  `structure_probe.py people <elaine>` sends a bot to seven places with structures, the game frozen and the game rule
+  spawn_mobs off on both: who lives there, where, which way each looks and what a client is told of it must be the same (half
+  a minute a place on vanilla: `--places=x:y:z,...` for fewer, `--keep=FILE` and then `--theirs=FILE` to ask vanilla once).
+  `structure_probe.py spawns <elaine>` is about who comes there by itself: a bot over a trial chamber and over a fortress, rounds of
+  two hundred ticks at a sprint (`--rounds=N`, ten; `-k fortress`), and the types that came up in the structure's pieces, by the
+  boxes vanilla has saved of it, the same on both.
   `block_probe.py` starts them too (`vanilla <out>`, `ours <elaine> <out>`, then `diff`; `compare.py block_probe` runs
   both at once): vanilla in a world of the probe's own (`--world block-probe`), which it removes and makes anew every
   time. It steps the game a tick at a time and stamps every packet with the tick that brought it. `physics_probe.py` starts the vanilla server itself: `record` steps it tick by tick and writes down

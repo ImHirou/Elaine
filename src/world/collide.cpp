@@ -361,10 +361,10 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                     kind = own_box ? physics::kShapeBox : physics::kShapeCube;
                 } else if (UNLIKELY(kind == physics::kShapeGrid) && who.somebody &&
                            UNLIKELY(physics::kMaterials[p >> physics::kMaterialShift].flags & physics::kAskedShape)) {
-                    // ScaffoldingBlock.getCollisionShape: its whole shape (the table's) to who is above it; to who is
-                    // not, the floor of a piece that hangs with nothing under it - if they are above that - and
-                    // nothing else. (Nothing here descends: only a player sneaks.)
-                    if (!(who.bottom > static_cast<double>(y) + 1.0 - 9.999999747378752e-6)) {
+                    // ScaffoldingBlock.getCollisionShape: its whole shape (the table's) to who is above it and does not
+                    // sneak; to who is not, the floor of a piece that hangs with nothing under it - if they are above
+                    // that - and nothing else.
+                    if (who.sneaks || !(who.bottom > static_cast<double>(y) + 1.0 - 9.999999747378752e-6)) {
                         const u32 at = s - block_info_of(s).first_state;
                         const bool bottom = at / proto::gen::props::scaffolding::kBottomStride % 2 == 0;
                         const u32 distance = at / proto::gen::props::scaffolding::kDistanceStride % 8;
@@ -566,11 +566,17 @@ inline constexpr u32 kMaxStepHeights = 64;
 template <bool kLiteral>
 ALWAYS_INLINE void collide_impl(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground,
                                 double out[3], std::vector<Collider>& colliders, std::vector<Collider>& step_colliders, u32 near,
-                                Who who = {}) {
+                                Who who, std::span<const Aabb> walls) {
     out[0] = move[0], out[1] = move[1], out[2] = move[2];
     if (move[0] * move[0] + move[1] * move[1] + move[2] * move[2] == 0) return;  // movement.lengthSqr() == 0
+    // collectCollidersIgnoringWorldBorder: "entityColliders" - the same ones of the move and of the step up, each
+    // "Shapes.create(entity.getBoundingBox())" -, then the blocks'.
+    const auto begin = [&](std::vector<Collider>& list) {
+        list.clear();
+        for (const Aabb& wall : walls) list.push_back({wall, 0, 0, 0, 0});
+    };
     // collideBoundingBox
-    colliders.clear();
+    begin(colliders);
     block_collisions<kLiteral>(w, expand_towards(box, move[0], move[1], move[2]), near, who, [&](const Collider& c) {
         colliders.push_back(c);
         return false;
@@ -586,7 +592,7 @@ ALWAYS_INLINE void collide_impl(const Dimension& w, const Aabb& box, const doubl
     const Aabb grounded = on_ground_after ? moved(box, 0.0, out[1], 0.0) : box;
     Aabb area = expand_towards(grounded, move[0], static_cast<double>(max_up_step), move[2]);
     if (!on_ground_after) area = expand_towards(area, 0.0, -9.999999747378752e-6, 0.0);
-    step_colliders.clear();
+    begin(step_colliders);
     block_collisions<kLiteral>(w, area, near, who, [&](const Collider& c) {
         step_colliders.push_back(c);
         return false;
@@ -632,12 +638,13 @@ ALWAYS_INLINE bool supporting_impl(const Dimension& w, const Aabb& box, double x
 
 template <bool kLiteral>
 ALWAYS_INLINE double spawn_offset_impl(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, const Aabb& box,
-                                       std::vector<Collider>& colliders) {
+                                       std::vector<Collider>& colliders, std::span<const Aabb> walls) {
     // new AABB(spawnPos), and the block under it as well when moved up
     const double bx = static_cast<double>(x), by = static_cast<double>(y), bz = static_cast<double>(z);
     Aabb cells{{bx, by, bz}, {bx + 1.0, by + 1.0, bz + 1.0}};
     if (moved_up) cells = expand_towards(cells, 0.0, -1.0, 0.0);
     colliders.clear();
+    for (const Aabb& wall : walls) colliders.push_back({wall, 0, 0, 0, 0});  // CollisionGetter.getCollisions: entities first
     block_collisions<kLiteral>(w, cells, kAskSections, Who{}, [&](const Collider& c) {
         colliders.push_back(c);
         return false;
@@ -648,8 +655,8 @@ ALWAYS_INLINE double spawn_offset_impl(const Dimension& w, i32 x, i32 y, i32 z, 
 }  // namespace
 
 void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3],
-             CollideScratch& scratch, u32 near, Who who) {
-    collide_impl<false>(w, box, move, max_up_step, on_ground, out, scratch.colliders, scratch.step_colliders, near, who);
+             CollideScratch& scratch, u32 near, Who who, std::span<const Aabb> walls) {
+    collide_impl<false>(w, box, move, max_up_step, on_ground, out, scratch.colliders, scratch.step_colliders, near, who, walls);
 }
 
 bool no_collision(const Dimension& w, const Aabb& box, u32 near, Who who) {
@@ -676,15 +683,17 @@ bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, d
     return supporting_impl<false>(w, box, x, y, z, out, near, who);
 }
 
-double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, const Aabb& box, CollideScratch& scratch) {
-    return spawn_offset_impl<false>(w, x, y, z, moved_up, box, scratch.colliders);
+double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, const Aabb& box, CollideScratch& scratch,
+                    std::span<const Aabb> walls) {
+    return spawn_offset_impl<false>(w, x, y, z, moved_up, box, scratch.colliders, walls);
 }
 
 namespace slow {
 
-void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3]) {
+void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3],
+             std::span<const Aabb> walls) {
     std::vector<Collider> colliders, step_colliders;
-    collide_impl<true>(w, box, move, max_up_step, on_ground, out, colliders, step_colliders, kAskSections);
+    collide_impl<true>(w, box, move, max_up_step, on_ground, out, colliders, step_colliders, kAskSections, {}, walls);
 }
 
 bool no_collision(const Dimension& w, const Aabb& box) {
@@ -697,7 +706,7 @@ bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, d
 
 double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, const Aabb& box) {
     std::vector<Collider> colliders;
-    return spawn_offset_impl<true>(w, x, y, z, moved_up, box, colliders);
+    return spawn_offset_impl<true>(w, x, y, z, moved_up, box, colliders, {});
 }
 
 }  // namespace slow

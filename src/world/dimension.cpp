@@ -100,11 +100,26 @@ Dimension::~Dimension() {
         std::free(c.biomes);
         std::free(c.keep.bytes);
         std::free(c.post_process.bytes);
+        std::free(c.made_entities.bytes);
+        std::free(c.structure_boxes.bytes);
         light_.release_chunk(c);
     });
 }
 
 // ---------------------------------------------------------------------------- coming
+
+namespace {
+
+// Bytes of a worker's arena, for the chunk to have for its own.
+KeptData kept_copy(const KeptData& from) {
+    if (!from.len) return {};
+    u8* bytes = static_cast<u8*>(std::malloc(from.len));
+    if (UNLIKELY(!bytes)) std::abort();
+    std::memcpy(bytes, from.bytes, from.len);
+    return {from.len, bytes};
+}
+
+}  // namespace
 
 // A chunk a worker made becomes a chunk of the world: its sections and light layers are copied out
 // of the worker's arena into the pools here, and the light engine is told of it - with the layers
@@ -126,18 +141,12 @@ Chunk& Dimension::adopt(LoadedChunk& lc) {
         if (UNLIKELY(!c->biomes)) std::abort();
         std::memcpy(static_cast<void*>(c->biomes), from.biomes, sizeof(BiomeSection) * kMaxSections);
     }
-    if (from.keep.len) {
-        c->keep.bytes = static_cast<u8*>(std::malloc(from.keep.len));
-        if (UNLIKELY(!c->keep.bytes)) std::abort();
-        std::memcpy(c->keep.bytes, from.keep.bytes, from.keep.len);
-    }
+    c->keep = kept_copy(from.keep);
+    c->post_process = kept_copy(from.post_process);
+    c->made_entities = kept_copy(from.made_entities);
+    c->structure_boxes = kept_copy(from.structure_boxes);
     c->post_listed = false;
     c->spawn_listed = false;
-    if (from.post_process.len) {
-        c->post_process.bytes = static_cast<u8*>(std::malloc(from.post_process.len));
-        if (UNLIKELY(!c->post_process.bytes)) std::abort();
-        std::memcpy(c->post_process.bytes, from.post_process.bytes, from.post_process.len);
-    }
     c->status = ChunkStatus::Generated;
     c->frame_version = ++versions_;
     c->saved_tick = tick_;
@@ -186,10 +195,6 @@ void Dimension::status_changed(Chunk& c) {
     // ChunkMap.prepareTickingChunk: what generation left to do in the chunk is done - by the game,
     // which is handed the chunk (to_post_process) - and, ServerLevel.startTickingChunk, the ticks
     // it was loaded with count from now (LevelChunk.unpackTicks: the blocks', then the fluids').
-    if (c.ticking && c.spawn_pending && !c.spawn_listed) {
-        c.spawn_listed = true;
-        spawn_.push_back(&c);
-    }
     if (c.block_ticking()) {
         if (c.post_process.len && !c.post_listed) {
             c.post_listed = true;
@@ -212,6 +217,21 @@ void Dimension::status_changed(Chunk& c) {
     }
 }
 
+void Dimension::spawned(Chunk& c, std::span<const u8> left) {
+    DCHECK(left.size() <= c.made_entities.len);
+    const bool made = left.size() != c.made_entities.len;
+    if (made || c.spawn_pending) c.dirty = true;
+    c.spawn_pending = c.spawn_listed = false;
+    if (!made) return;
+    if (left.empty()) {
+        std::free(c.made_entities.bytes);
+        c.made_entities = {};
+        return;
+    }
+    std::memcpy(c.made_entities.bytes, left.data(), left.size());
+    c.made_entities.len = static_cast<u32>(left.size());
+}
+
 void Dimension::simulate(Chunk& c, i32 sim_delta, i32 block_delta) {
     c.sim_refs = static_cast<u16>(c.sim_refs + sim_delta);
     c.block_refs = static_cast<u16>(c.block_refs + block_delta);
@@ -220,6 +240,13 @@ void Dimension::simulate(Chunk& c, i32 sim_delta, i32 block_delta) {
 
 void Dimension::start_ticking(Chunk& c) {
     c.ticking = true;
+    // What lives in a chunk that was generated is made when the chunk is lit, whoever simulates it. (Here, and not where
+    // anything of its status changes: what nothing could be made of stays, and is not to be read again for every player who
+    // walks by.)
+    if ((c.spawn_pending || c.made_entities.len) && !c.spawn_listed) {
+        c.spawn_listed = true;
+        spawn_.push_back(&c);
+    }
     c.active_sections = active_mask(c);
     status_changed(c);
 }
@@ -376,6 +403,8 @@ void Dimension::unload(Chunk& c) {
     std::free(c.biomes);
     std::free(c.keep.bytes);
     std::free(c.post_process.bytes);
+    std::free(c.made_entities.bytes);
+    std::free(c.structure_boxes.bytes);
     map_.remove(c.x, c.z);
     c.~Chunk();
     chunk_pool_.free(&c);

@@ -317,6 +317,7 @@ PIECE_SETS = {
 PIECE_BIOMES = {
     "kMineshaftBlocking": "mineshaft_blocking",   # MineShaftPiece.isInInvalidLocation
     "kMoreFrequentDrowned": "more_frequent_drowned_spawns",   # Drowned.finalizeSpawn: where a drowned with a trident has no mount
+    "kCoralNautilus": "spawns_coral_variant_zombie_nautilus",   # ...and where that mount is the coral one (zombie_nautilus_variant/warm.json)
     "kMonumentSurrounding": "required_ocean_monument_surrounding",   # OceanMonumentStructure.findGenerationPoint
     "kWaterOnMapOutlines": "water_on_map_outlines",   # MapItem.renderBiomePreviewMap: what a map nobody has been on draws as water
 }
@@ -527,6 +528,20 @@ class StructureTables:
                 preferred, first, len(listed))
 
 
+def spawn_overrides(vanilla, names: list[str]) -> list[dict[str, tuple[str, list]]]:
+    """Structure.spawnOverrides of these structures, one after the other: {category: ("piece" or "full", what spawns there as
+    the file has it)} - what comes by itself in the pieces of a start, or in the box around them all, instead of the biome's
+    mobs of that category. (`vanilla`: gen.VanillaData.)"""
+    out = []
+    for name in names:
+        overrides = json.loads(vanilla.zip.read(f"data/minecraft/worldgen/structure/{name}.json"))["spawn_overrides"]
+        for category, override in overrides.items():
+            if set(override) != {"bounding_box", "spawns"} or override["bounding_box"] not in ("piece", "full"):
+                die(f"gen_structures: {name}: what spawns there of {category} is not what StructureSpawnOverride was: {override}")
+        out.append({category: (override["bounding_box"], override["spawns"]) for category, override in overrides.items()})
+    return out
+
+
 def piece_state(blocks, text: str) -> int:
     """`block[property=value,...]`: the state of that block with those properties, the rest as its default has them."""
     name, _, rest = text.partition("[")
@@ -540,10 +555,11 @@ def piece_state(blocks, text: str) -> int:
     return blocks.state({"id": "minecraft:" + name, "properties": properties})
 
 
-def cat_draws(vanilla) -> tuple[int, int]:
+def cat_draws(vanilla) -> tuple[list[int], int]:
     """What a cat that a swamp hut makes draws from the region's source for what it looks and sounds like: among
-    how many variants (PriorityProvider.pick of data/minecraft/cat_variant/ - the ones of the highest priority whose
-    condition holds for a cat that stands in the hut), and among how many sound variants."""
+    which variants (PriorityProvider.pick of data/minecraft/cat_variant/ - the ones of the highest priority whose
+    condition holds for a cat that stands in the hut, by their ids and in that order: the registry's), and among how
+    many sound variants."""
     def tagged(tag: str) -> set[str]:
         path = f"data/minecraft/tags/worldgen/structure/{strip(tag)}.json"
         if path not in vanilla.names:
@@ -563,21 +579,23 @@ def cat_draws(vanilla) -> tuple[int, int]:
                 if "swamp_hut" in names:
                     found.append((selector["priority"], name))
             elif strip(condition["type"]) == "moon_brightness":
-                found.append((selector["priority"], "?"))   # (whether it holds is the night's: it must not be what decides)
+                found.append((selector["priority"], "?"))   # (always so in a chunk in the making - village_draws -; it decides nothing here)
             else:
                 die(f"gen_structures: the cat variant {name} is conditioned on {condition['type']}: src/worldgen knows structures and the moon")
     top = max(priority for priority, _ in found)
     of_top = [name for priority, name in found if priority == top]
     if "?" in of_top:
-        die("gen_structures: which variant a swamp hut's cat is depends on the moon: the draw is among a number src/worldgen cannot know")
-    return len(of_top), len(vanilla.entries("cat_sound_variant"))
+        die("gen_structures: which variant a swamp hut's cat is goes by the moon: read what src/worldgen draws it from again (village_draws)")
+    ids = vanilla.entries("cat_variant")
+    return [ids.index(name) for name in of_top], len(vanilla.entries("cat_sound_variant"))
 
 
 def village_draws(vanilla) -> tuple[int, int, int]:
     """What the animals of a village's templates are drawn from as they are made (Mob.finalizeSpawn of each): how many
-    variants a cat can be where no structure decides it, under a full moon - a world is made as a young one, and the first
-    of its nights has one; how many sound variants a cow and a pig have. A cow and a pig are of one variant a biome
-    (of each priority the conditions are biomes that no two share, and one variant is for the rest), which is checked."""
+    variants a cat can be where no structure decides it, under a full moon - which it always is in a chunk in the making: a
+    WorldGenRegion's attributes are its dimension's and its biomes' (EnvironmentAttributeSystem.addStaticLayers), no clock's,
+    and MOON_PHASE is its default there -; how many sound variants a cow and a pig have. A cow and a pig are of one variant a
+    biome (of each priority the conditions are biomes that no two share, and one variant is for the rest), which is checked."""
     cats = 0
     for name in vanilla.entries("cat_variant"):
         selectors = json.loads(vanilla.zip.read(f"data/minecraft/cat_variant/{strip(name)}.json"))["spawn_conditions"]
@@ -622,13 +640,15 @@ def village_draws(vanilla) -> tuple[int, int, int]:
 
 def nautilus_draws(vanilla) -> None:
     """A zombie nautilus a drowned of an ocean ruin rides is one of one variant, whatever the biome
-    (data/minecraft/zombie_nautilus_variant/: of each priority there is one) - which src/worldgen draws among."""
-    priorities: dict[int, int] = {}
+    (data/minecraft/zombie_nautilus_variant/: of each priority there is one) - which src/worldgen draws among: the warm
+    one in the biomes of kCoralNautilus, else the temperate one."""
+    selectors: dict[int, list] = {}
     for name in vanilla.entries("zombie_nautilus_variant"):
         for selector in json.loads(vanilla.zip.read(f"data/minecraft/zombie_nautilus_variant/{strip(name)}.json"))["spawn_conditions"]:
-            priorities[selector["priority"]] = priorities.get(selector["priority"], 0) + 1
-    if not priorities or any(n != 1 for n in priorities.values()):
-        die(f"gen_structures: the variants of a zombie nautilus are {priorities} a priority: src/worldgen draws among one")
+            selectors.setdefault(selector["priority"], []).append((strip(name), selector.get("condition")))
+    coral = {"type": "minecraft:biome", "biomes": "#minecraft:" + PIECE_BIOMES["kCoralNautilus"]}
+    if selectors != {0: [("temperate", None)], 1: [("warm", coral)]}:
+        die(f"gen_structures: the variants of a zombie nautilus are {selectors}: src/worldgen knows a warm one of a tag, and a temperate one")
 
 
 def emit_turns(hdr: str, version: str, blocks) -> dict:
@@ -714,7 +734,16 @@ inline constexpr Structure kStructures[kStructureCount] = {{
     out.append("};\n\nnamespace id {\n")
     for i, (name, *_) in enumerate(t.structures):
         out.append(f"inline constexpr u32 k{''.join(part.capitalize() for part in name.split('_'))} = {i};\n")
+    # (NaturalSpawner.isInNetherFortressBounds: on a fortress's bricks the box around all of it is asked too.)
+    boxes = [sum({1 if box == "piece" else 2 for box, _ in overrides.values()}) | (2 if name == "fortress" else 0)
+             for name, overrides in zip((s[0] for s in t.structures), spawn_overrides(vanilla, [s[0] for s in t.structures]))]
     out.append(f"""}}  // namespace id
+
+// Which boxes of a start whoever spawns mobs asks about (Structure.spawnOverrides, NaturalSpawner.isInNetherFortressBounds;
+// proto::gen::spawning::kOverrides says what spawns there): its pieces', and the one around them all. A chunk keeps these
+// (worldgen/spawn_boxes.hpp), and of a structure with none of them nothing.
+inline constexpr u8 kSpawnPieces = 1, kSpawnWhole = 2;
+inline constexpr u8 kSpawnBoxes[kStructureCount] = {{{", ".join(map(str, boxes))}}};
 
 // The structures of each decoration step, in the order a decoration places them.
 inline constexpr u8 kStepFirst[{len(STEPS) + 1}] = {{""")
@@ -902,18 +931,19 @@ inline constexpr PortalSetup kPortalSetups[{max(1, len(t.portal_setups))}] = {{
     out.append(f"inline constexpr std::string_view kPortalPlacementNames[{len(PORTAL_PLACEMENTS)}] = {{{', '.join(cstr(n) for n in PORTAL_PLACEMENTS)}}};\n")
     nautilus_draws(vanilla)
     out.append(f"// RuinedPortalStructure.PROBABILITY_OF_GIANT_PORTAL\ninline constexpr float kGiantPortalChance = {cfloat(held['RuinedPortalStructure']['PROBABILITY_OF_GIANT_PORTAL'])};\n")
-    variants, sounds = cat_draws(vanilla)
+    hut_cats, sounds = cat_draws(vanilla)
     out.append(f"""
 // What the cat of a swamp hut is drawn from, by the region's source: so many variants a cat that
 // stands in the hut can be (data/minecraft/cat_variant/: the ones of the highest priority there),
 // and so many sound variants.
-inline constexpr i32 kHutCatVariants = {variants}, kCatSoundVariants = {sounds};
+inline constexpr i32 kHutCatVariants = {len(hut_cats)}, kCatSoundVariants = {sounds};
+inline constexpr u8 kHutCats[kHutCatVariants] = {{{", ".join(map(str, hut_cats))}}};  // ...which, by their ids (cat_variant)
 """)
     cats, cow_sounds, pig_sounds = village_draws(vanilla)
     out.append(f"""
 // The same of the animals that stand in a village's templates: the variants of a cat that no
-// structure decides, under a full moon (a world is made as a young one: its first night has one);
-// the sound variants of a cow and of a pig. (A cow and a pig are of one variant a biome.)
+// structure decides, under a full moon (it is always full to a chunk in the making: a WorldGenRegion's
+// attributes are no clock's); the sound variants of a cow and of a pig. (A cow and a pig are of one variant a biome.)
 inline constexpr i32 kVillageCatVariants = {cats}, kCowSoundVariants = {cow_sounds}, kPigSoundVariants = {pig_sounds};
 """)
     out.append("""

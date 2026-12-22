@@ -337,7 +337,8 @@ bool Game::command_block_perform(BlockPos pos) {
         const bool succeeded = run_command(source, line);
         c = command_block_at(pos);  // (what the command did may have moved the entries - or taken it away)
         if (!c) return true;
-        if (succeeded) ++c->success;  // (its callback: "if (success) successCount++")
+        // (its callback: "if (success) successCount++" - of what the command itself may have set: a /setblock of its own block)
+        if (succeeded) c->success = java_add(c->success, 1);
     }
     c->last_execution = c->update_last_execution ? now : -1;
     world_.mark_dirty(pos.x, pos.z);

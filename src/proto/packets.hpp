@@ -987,6 +987,13 @@ ALWAYS_INLINE u8* put_entity_particles(u8* p, u32 accessor, const Particles& par
     }
     return p;
 }
+// VILLAGER_DATA (VillagerData.STREAM_CODEC): which kind of villager it is and of which trade - an id each, of
+// villager_type and villager_profession ("ByteBufCodecs.holderRegistry") -, and its level. Nine bytes at most.
+ALWAYS_INLINE u8* put_entity_villager_data(u8* p, u32 accessor, u32 type, u32 profession, i32 level) {
+    p[0] = static_cast<u8>(accessor);
+    p[1] = static_cast<u8>(entity_data::serializer::kVillagerData);
+    return put_varint(put_varint(put_varint(p + 2, type), profession), static_cast<u32>(level));
+}
 // ITEM_STACK: the one value here without a fixed size - 2 + item_bound() bytes.
 ALWAYS_INLINE u8* put_entity_item(u8* p, u32 accessor, const ItemView& v) {
     p[0] = static_cast<u8>(accessor);
@@ -1260,7 +1267,7 @@ struct Animate {
 // and a RandomizationType ends it.
 struct LevelParticles {
     static constexpr u32 kId = ids::play::cb::kLevelParticles;
-    u32 particle;  // particle_type id; only particles without options of their own, and those of an item (`item`)
+    u32 particle;  // particle_type id; only particles without options, and those of an item (`item`) and of a block (`block`)
     bool override_limiter = false, always_show = false;
     double x, y, z;
     float dx, dy, dz;
@@ -1270,10 +1277,14 @@ struct LevelParticles {
     // ItemParticleOption (ITEM: its crumbs), behind the particle: an ItemStackTemplate - the item, how many (1), a
     // patch of nothing. 0, which is air: the particle has no such option.
     u32 item = 0;
-    usize bound() const { return 5 + 8 + 2 + 24 + 24 + 5 + 5; }
+    // BlockParticleOption (BLOCK: its chips), in the same place: the state's id - of which 0, air, is one like any other.
+    static constexpr u32 kNoBlock = ~0u;
+    u32 block = kNoBlock;
+    usize bound() const { return 5 + 8 + 5 + 2 + 24 + 24 + 5 + 5; }
     u8* encode(u8* p) const {
         p = put_varint(p, particle);
         if (item != 0) p = put_varint(put_varint(put_varint(put_varint(p, item), 1), 0), 0);
+        if (block != kNoBlock) p = put_varint(p, block);
         p = put_bool(put_bool(p, override_limiter), always_show);
         p = put_f64(put_f64(put_f64(p, x), y), z);
         p = put_f32(put_f32(put_f32(p, dx), dy), dz);

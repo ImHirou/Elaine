@@ -22,9 +22,6 @@
 // hand - kept as the tick it was last nought in (Player::attack_reset).
 //
 // What is NOT here, each left out where vanilla has it:
-//   * a player's own velocity: this server moves no player, so one that is thrown back is thrown
-//     from rest (Game::rest_velocity), and an attacker has nothing to lose "0.6 of" (see
-//     docs/architecture.md, "Combat");
 //   * Player.deflectProjectile (a fireball or a wind charge that is hit back): neither flies here;
 //   * teams (isAlliedTo), statistics, advancements, and a mob that minds who hit it.
 #include <algorithm>
@@ -54,8 +51,6 @@ namespace equip = item::equip;
 
 namespace {
 
-constexpr float kPlayerWidth = 0.6f, kStandingHeight = 1.8f, kCrouchingHeight = 1.5f, kLowHeight = 0.6f;
-constexpr float kEyeStanding = 1.62f, kEyeCrouching = 1.27f, kEyeLow = 0.4f;
 constexpr double kDefaultKnockback = 0.4000000059604645;  // (double) 0.4f
 
 // "yRot * ((float) Math.PI / 180.0f)", as every knockback of a player's has it.
@@ -63,7 +58,7 @@ ALWAYS_INLINE double radians(float degrees) { return static_cast<double>(degrees
 
 }  // namespace
 
-// Entity.getBoundingBox: a player's is its pose's, anything else's its type's.
+// Entity.getBoundingBox: a player's is its pose's, anything else's its type's - or its own, where it has one (size_of).
 world::Aabb Game::box_of(u32 row) const {
     if (row < players_.size()) {
         const PoseSize size = pose_size(ents_.pose[row]);
@@ -87,12 +82,12 @@ double Game::eye_y(u32 pi) const { return ents_.y[pi] + static_cast<double>(pose
 // ServerLevel.sendParticles(particle, x, y, z, count, xDist, yDist, zDist, speed): to every player
 // whose block is within 32 blocks of the place (BlockPos.closerToCenterThan). One serialization.
 void Game::send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
-                          u32 item) {
+                          u32 item, u32 block) {
     scratch_.clear();
     const float s = static_cast<float>(speed);
     write_packet(scratch_, s_.compression_threshold,
                  cb::LevelParticles{particle, false, false, x, y, z, static_cast<float>(dx), static_cast<float>(dy),
-                                    static_cast<float>(dz), s, s, s, count, 0, item});
+                                    static_cast<float>(dz), s, s, s, count, 0, item, block});
     for (u32 pi = 0, n = static_cast<u32>(players_.size()); pi < n; ++pi) {
         const double cx = static_cast<double>(floor_int(ents_.x[pi])) + 0.5 - x;
         const double cy = static_cast<double>(floor_int(ents_.y[pi])) + 0.5 - y;
@@ -192,9 +187,9 @@ entity::DamageSource Game::attack_source(u32 pi, const ItemStack& weapon) const 
     return source;
 }
 
-// MaceItem.canSmashAttack: "attacker.fallDistance > 1.5f && !attacker.isFallFlying()" - it has
-// come down a block and a half. (Nothing glides here.)
-bool Game::can_smash(u32 pi) const { return movers_[ents_.slot[pi]].body.fall_distance > 1.5; }
+// MaceItem.canSmashAttack: "attacker.fallDistance > 1.5 && !attacker.isFallFlying()" - it has
+// come down a block and a half, and not on its wings.
+bool Game::can_smash(u32 pi) const { return movers_[ents_.slot[pi]].body.fall_distance > 1.5 && !players_[pi].own.glides; }
 
 // MaceItem.getAttackDamageBonus: what a mace adds for the fall behind it - four a block for the
 // first three, two a block up to eight, one a block from there - and what density adds a block.
@@ -265,7 +260,7 @@ bool Game::can_crit(u32 pi, u32 row) const {
     const phys::Body& body = movers_[ents_.slot[pi]].body;
     if (UNLIKELY(ents_.effects.has(ents_.slot[pi], gen::effect::kBlindness))) return false;
     if (!(body.fall_distance > 0.0) || (ents_.flags[pi] & flag::kOnGround)) return false;
-    if (climbable({floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])})) return false;
+    if (on_climbable(pi)) return false;
     if (body.in_water) return false;
     if (!living(row)) return false;
     return !((ents_.shared_flags[pi] >> entity::shared_flag::kSprinting) & 1);
@@ -343,8 +338,7 @@ void Game::attack(u32 pi, u32 row) {
 
 // Player.causeExtraKnockback: what is hit is thrown the way its attacker looks - what lives by
 // LivingEntity.knockback, anything else by a push - and the attacker stops sprinting. A player
-// that was hit is told its velocity at once, and has what it had before again (the server moves
-// no player by it; its client does).
+// that was hit is told its velocity at once, and has what it had before again: its client goes by it, its body here does not.
 void Game::extra_knockback(u32 pi, u32 row, float amount, const double old[3]) {
     if (amount > 0.0f) {
         const double yaw = radians(ents_.yaw[pi]);
@@ -366,15 +360,26 @@ void Game::extra_knockback(u32 pi, u32 row, float amount, const double old[3]) {
     }
 }
 
+// Who may touch `area`, by the cells they are in: what lives and moves, players among them (push_grid_), and what stays where it
+// was put because nothing here moves it (still_grid_: an allay, an elder guardian - and what does not live, a boat). Slots, which
+// stay where rows move, into push_scratch_; whether the box of one touches is for the caller to see.
+void Game::gather_near(const world::Aabb& area) {
+    push_scratch_.clear();
+    const auto in = [&](const PushGrid& grid, float half_width) {
+        const double reach = static_cast<double>(half_width);
+        grid.for_each(push_cell_of(area.min[0] - reach), push_cell_of(area.min[2] - reach), push_cell_of(area.max[0] + reach),
+                      push_cell_of(area.max[2] + reach), [&](u32 slot) { push_scratch_.push_back(slot); });
+    };
+    in(push_grid_, push_half_width_);
+    if (still_grid_.size() != 0) in(still_grid_, still_half_width_);
+}
+
 // Level.getEntitiesOfClass(LivingEntity.class, box): what lives and touches the box, but for
 // spectators (EntitySelector.NO_SPECTATORS) - as handles, since what is done to one may move the
-// rows. In the order of the grid's cells, where vanilla has that of its entity sections.
+// rows. In the order of the grids' cells, where vanilla has that of its entity sections.
 void Game::living_in(const world::Aabb& box, std::vector<entity::Handle>& found) {
     found.clear();
-    const double reach = static_cast<double>(push_half_width_);
-    push_scratch_.clear();
-    push_grid_.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
-                        push_cell_of(box.max[2] + reach), [&](u32 slot) { push_scratch_.push_back(slot); });
+    gather_near(box);
     const u32 np = static_cast<u32>(players_.size());
     for (const u32 slot : push_scratch_) {
         const u32 row = ents_.by_slot(slot);
@@ -541,9 +546,9 @@ void Game::post_attack_effects(entity::Handle victim, const DamageSource& source
             // "new MobEffectInstance(effect, duration, amplifier)": clamped to what an instance holds.
             add_effect(row, {ticks, static_cast<u8>(given), static_cast<u8>(std::min(amplifier, 255))});
         }
-        // ExplodeEffect (wind burst): for a dealer that has come down so far and does not fly, a burst
-        // of wind where the affected stands - it hurts nothing and breaks nothing, and throws what is
-        // about, the dealer first of all, by the enchantment's level.
+        // ExplodeEffect (wind burst): for a dealer that has come down so far and neither flies nor glides
+        // (EntityFlagsPredicate.isFlying is both), a burst of wind where the affected stands - it hurts nothing
+        // and breaks nothing, and throws what is about, the dealer first of all, by the enchantment's level.
         for (u32 i = 0; i < combat::kExplodesCount; ++i) {
             const combat::Explode& e = combat::kExplodes[i];
             if (e.enchanted != combat::kTargetAttacker || !item::enchantment_for_slot(e.enchantment, equip::kMainhand)) continue;
@@ -551,7 +556,8 @@ void Game::post_attack_effects(entity::Handle victim, const DamageSource& source
             if (!level) continue;
             // (the requirement asks the direct attacker: of a blow by hand, the dealer)
             const u32 by = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
-            if (by == kNone || !living(by) || (by < players_.size() && players_[by].flying)) continue;
+            if (by == kNone || !living(by)) continue;
+            if (by < players_.size() && (players_[by].flying || players_[by].own.glides)) continue;
             if (!(movers_[ents_.slot[by]].body.fall_distance >= static_cast<double>(e.fall_min))) continue;
             const u32 at = e.affected == combat::kTargetVictim ? ents_.resolve(victim) : ents_.by_slot(source.cause);
             if (at == kNone) continue;
@@ -797,7 +803,7 @@ void Game::post_piercing_attack(u32 pi) {
         const i32 level = static_cast<i32>(weapon.enchantment_level(e.enchantment));
         if (!level) continue;
         Player& p = players_[pi];
-        if (movers_[ents_.slot[pi]].body.in_water) continue;
+        if (p.own.glides || movers_[ents_.slot[pi]].body.in_water) continue;
         if (p.mode != GameType::kCreative && p.food.level < e.min_food) continue;
         wear(pi, equip::kMainhand, static_cast<i32>(item::level_value(e.wear, level)));  // ChangeItemDamage
         cause_exhaustion(pi, item::level_value(e.exhaustion, level));                    // ApplyExhaustion
@@ -811,11 +817,11 @@ void Game::post_piercing_attack(u32 pi) {
         const double ry = e.direction[1] * cx - e.direction[2] * sx, rz = e.direction[1] * sx + e.direction[2] * cx;
         const double thrown[3] = {e.direction[0] * cy + rz * sy, ry, -e.direction[0] * sy + rz * cy};
         const double magnitude = static_cast<double>(item::level_value(e.magnitude, level));
-        rest_velocity(pi);
         ents_.vx[pi] += thrown[0] * e.scale[0] * magnitude;
         ents_.vy[pi] += thrown[1] * e.scale[1] * magnitude;
         ents_.vz[pi] += thrown[2] * e.scale[2] * magnitude;
         send(pi, cb::SetEntityMotion{ents_.net_id(pi), ents_.vx[pi], ents_.vy[pi], ents_.vz[pi]});
+        ents_.flags[pi] &= static_cast<u16>(~flag::kSyncVelocity);  // "entity.syncVelocity = false": it has been told
         players_[pi].impulse_grace = std::max<u8>(players_[pi].impulse_grace, 10);
         // PlaySoundEffect: the sound of its level, where it stands, to everyone.
         play_sound(e.sounds[std::clamp(level - 1, 0, 2)], cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi],

@@ -294,10 +294,12 @@ namespace {
 
 namespace mobs = proto::gen::mobs;
 
-// The ported classes of a mob type's chain (gen::mobs::kClass*); none of a type that does not think.
+// The ported classes of a mob type's chain (gen::mobs::kClass*); none of a type that does not think - but for what is a
+// zombie to whoever sees it all the same: it may be young, and a zombie villager on the way back to a villager.
 ALWAYS_INLINE mobs::ClassMask classes_of(u32 type) {
     const u8 mob = mobs::kMobOf[type];
-    return mob == mobs::kNoMob ? 0 : mobs::kMobs[mob].classes;
+    if (mob != mobs::kNoMob) return mobs::kMobs[mob].classes;
+    return UNLIKELY(is_zombie_body(type)) ? mobs::kClassZombie : 0;
 }
 // Which synchronized values are not what a monster is made with: Cold::monster, by its class.
 u32 monster_data(u32 type, u16 monster) {
@@ -305,7 +307,9 @@ u32 monster_data(u32 type, u16 monster) {
     const mobs::ClassMask classes = classes_of(type);
     if (classes & mobs::kClassZombie) {
         if (monster & cold::kBabyZombie) mask |= bit_of(ed::zombie::kBaby);
-        if (monster & cold::kConverting) mask |= bit_of(ed::zombie::kDrownedConversion);
+        if (monster & cold::kConverting)
+            mask |=
+                bit_of(type == entity_type::kZombieVillager ? ed::zombie_villager::kConverting : ed::zombie::kDrownedConversion);
     } else if (classes & mobs::kClassCreeper) {
         if (monster & cold::kSwelling) mask |= bit_of(ed::creeper::kSwellDir);
         if (monster & cold::kPowered) mask |= bit_of(ed::creeper::kIsPowered);
@@ -401,6 +405,9 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->horse) mask |= bit_of(ed::abstract_horse::kIdFlags);
                 if (c->last_pose_tick) mask |= bit_of(ed::camel::kLastPoseChangeTick);
             }
+            if (UNLIKELY(c->villager_level) && villager_data_of(s_.type[e]) != kNoData)
+                mask |= bit_of(villager_data_of(s_.type[e]));
+            if (UNLIKELY(c->horse_variant) && s_.type[e] == entity_type::kHorse) mask |= bit_of(ed::horse::kIdTypeVariant);
         }
     }
     if (UNLIKELY(!s_.effects.particles(s_.slot[e]).empty())) mask |= bit_of(ed::living_entity::kEffectParticles);
@@ -499,6 +506,10 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                     p = cb::put_entity_byte(p, ed::shulker::kColor, c->variant ? static_cast<u8>(c->variant - 1) : u8{16});
                 return p;
             }
+            // What a villager and a zombie villager are, where a tag said it. (DATA_VILLAGER_DATA_FINALIZED, which vanilla sets
+            // with it, is read by no client.)
+            if (const u8 at = villager_data_of(s_.type[e]); UNLIKELY(at != kNoData) && (mask & bit_of(at)))
+                p = cb::put_entity_villager_data(p, at, c->villager_type, c->villager_profession, std::max(c->villager_level, 1));
             // A monster's own, by its class (their accessors begin where Mob's end): a zombie that is a baby, or
             // shakes; a creeper's swelling - 1 or -1 -, charge and fuse; a spider at a wall; a skeleton that shakes; a
             // bogged that is shorn; a zoglin that is a baby; a snow golem's pumpkin; an iron golem a player built.
@@ -509,8 +520,9 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 if (classes & mobs::kClassZombie) {
                     if (mask & bit_of(ed::zombie::kBaby))
                         p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
-                    if (mask & bit_of(ed::zombie::kDrownedConversion))
-                        p = cb::put_entity_bool(p, ed::zombie::kDrownedConversion, (c->monster & cold::kConverting) != 0);
+                    const bool villager = s_.type[e] == entity_type::kZombieVillager;
+                    const u32 converting = villager ? ed::zombie_villager::kConverting : ed::zombie::kDrownedConversion;
+                    if (mask & bit_of(converting)) p = cb::put_entity_bool(p, converting, (c->monster & cold::kConverting) != 0);
                 } else if (classes & mobs::kClassCreeper) {
                     if (mask & bit_of(ed::creeper::kSwellDir))
                         p = cb::put_entity_varint(p, ed::creeper::kSwellDir, ed::serializer::kInt,
@@ -583,6 +595,8 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 if (mask & bit_of(ed::camel::kLastPoseChangeTick))
                     p = cb::put_entity_long(p, ed::camel::kLastPoseChangeTick, c->last_pose_tick);
             }
+            if ((mask & bit_of(ed::horse::kIdTypeVariant)) && s_.type[e] == entity_type::kHorse)
+                p = cb::put_entity_varint(p, ed::horse::kIdTypeVariant, ed::serializer::kInt, static_cast<u32>(c->horse_variant));
             // A hoglin that is safe from becoming a zoglin: Hoglin.DATA_IMMUNE_TO_ZOMBIFICATION.
             if ((mask & bit_of(ed::hoglin::kImmuneToZombification)) && s_.type[e] == entity_type::kHoglin)
                 p = cb::put_entity_bool(p, ed::hoglin::kImmuneToZombification, (c->monster & cold::kImmuneToZombification) != 0);
@@ -835,7 +849,8 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
             data = s_.block_state[e];
         } else if (UNLIKELY(is_arrow(s_.type[e]) || is_thrown_item(s_.type[e]) || s_.type[e] == entity_type::kShulkerBullet ||
                             s_.type[e] == entity_type::kSmallFireball)) {
-            if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone) data = static_cast<u32>(s_.net_id(owner));
+            if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone && !(s_.flags[owner] & flag::kGone))
+                data = static_cast<u32>(s_.net_id(owner));
         }
         write_packet(bundles_, threshold_,
                      cb::AddEntity{s_.net_id(e), s_.uuid[e], s_.type[e], t.bx, t.by, t.bz, t.mx, t.my, t.mz, t.pitch, t.yaw,

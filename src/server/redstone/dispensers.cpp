@@ -5,8 +5,9 @@
 //   DefaultDispenseItemBehavior (dispense, execute, spawnItem, consumeWithRemainder,
 //   addToInventoryOrDispense), OptionalDispenseItemBehavior.playSound
 //   and, of DispenseItemBehavior.bootStrap, what a dispenser does with: TNT (a primed one before it), an
-//   empty bucket (the fluid before it is taken up) and flint and steel (FlintAndSteelDispenseItemBehavior: a
-//   fire before it, a candle lit, TNT set off - not the sulfur cube it would set off: no such entity)
+//   empty bucket (the fluid before it is taken up), flint and steel (FlintAndSteelDispenseItemBehavior: a
+//   fire before it, a candle lit, TNT set off - not the sulfur cube it would set off: no such entity), and a
+//   carved pumpkin and a wither skeleton's skull (a golem or a wither gets its head, or somebody there puts it on)
 //
 // Their nine stacks are a Chest's (Game::chests_); a signal that arrives - at the block, or at the one
 // over it - sets them off four ticks later (a scheduled tick), and they stay `triggered` until it leaves.
@@ -17,14 +18,13 @@
 // What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
 //   * what else flies (potions, fire charges, wind charges, fireworks, bottles o' enchanting), boats and
 //     minecarts: there are no such entities. (A pearl is no ProjectileItem: it is dropped, as in vanilla.)
-//   * a full bucket, bone meal, a spawn egg, an armor stand, shears, a carved pumpkin, a wither skeleton's
-//     skull, glowstone, a glass bottle, a brush, honeycomb, a potion of water: each is a behaviour of its own
-//     that is not ported yet. (A shulker box is: ShulkerBoxDispenseBehavior, below - dispense_shulker_box.) Which
+//   * a full bucket, bone meal, a spawn egg, an armor stand, shears, glowstone, a glass bottle, a brush, honeycomb, a
+//     potion of water: each is a behaviour of its own that is not ported yet. (A shulker box is:
+//     ShulkerBoxDispenseBehavior, below - dispense_shulker_box.) Which
 //     items have one is the jar's (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial).
 //     What is worn has none of its own but for that pumpkin and that skull: it is put on who stands before it, or
 //     dropped (EquipmentDispenseItemBehavior: Game::dispense_equipment, server/mobs/pickup.cpp) - the other heads
-//     too. Those two make a golem and a wither first, and where there is none to make vanilla puts them on as well
-//     ("setSuccess(EquipmentDispenseItemBehavior.dispenseEquipment(source, dispensed))"): that is not here either;
+//     too;
 //   * a block that a sulfur cube before it would swallow (SulfurCubeBlockDispenseItemBehavior): it is dropped,
 //     as where there is no cube.
 #include <algorithm>
@@ -202,6 +202,15 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         }
         wear_stack(chests_[id].items[slot], 1);
         dispensed(true);
+    } else if (item == it::kCarvedPumpkin || item == it::kWitherSkeletonSkull) {
+        // Two OptionalDispenseItemBehaviors: the head of a golem or of a wither that lacks nothing else
+        // (server/blocks/golems.cpp), or "setSuccess(EquipmentDispenseItemBehavior.dispenseEquipment(source, dispensed))" - on
+        // somebody's head, and where nobody can wear it, it stays in here with the click.
+        const ItemStack held = chests_[id].items[slot];
+        const bool gone =
+            dispense_head(front, item, facing) || (held.equip_slot() != gen::kNoEquipSlot && dispense_equipment(front, held));
+        if (gone) take_one();
+        dispensed(gone);
     } else if (!std::binary_search(std::begin(gen::dispenser::kSpecial), std::end(gen::dispenser::kSpecial),
                                    static_cast<u16>(item)) &&
                chests_[id].items[slot].info().kind != gen::item_kind::kSpawnEgg) {
@@ -341,7 +350,8 @@ void Game::crafter_dispense(BlockState state, const BlockInfo& info, BlockPos po
     set_block(pos, static_cast<BlockState>(info.first_state + (state - info.first_state) % crafter::kCraftingStride),
               kUpdateClients);
     const u32 front = crafter_front(state, info);
-    map_crafted(result);  // "results.onCraftedBySystem(level)": a map that was made larger becomes that map
+    // "results.onCraftedBySystem(level)": a map that was made larger becomes that map
+    map_crafted(result, crafter_maps_, MapThrottle::kWorld);
     crafter_dispense_item(id, pos, front, std::move(result));
     // pickedRecipe.getRemainingItems(craftInput): what the ingredients leave, before any of them is used up (a banner
     // copied, a book copied, a bucket), out after the result
