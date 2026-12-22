@@ -355,7 +355,7 @@ Game::Used Game::use_beacon(u32 pi, BlockPos pos, u32 hand) {
 // is vanilla's: it is sent away.
 void Game::on_set_beacon(u32 pi, const sb::SetBeacon& s) {
     if ((s.has_primary && s.primary >= fx::kCount) || (s.has_secondary && s.secondary >= fx::kCount))  // (no holder: no decode)
-        return kick(pi, "Invalid beacon");
+        return kick_malformed(pi, proto::ids::play::sb::kSetBeacon);
     Player& p = players_[pi];
     if (p.menu.kind() != Menu::Kind::kBeacon || !menu_still_valid(pi)) return;
     Beacon* b = beacon_of(p.open_data[0]);

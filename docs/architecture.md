@@ -66,17 +66,31 @@ split is no call on the path of a packet. `docs/conventions/platforms.md`.
 - **Recv**: one multishot recv per connection with a provided-buffer ring (2048 × 2 KiB). There is no
   recv syscall and no per-connection read buffer; a frame is parsed straight out of the kernel-filled
   buffer, and only a frame that straddles two buffers is copied into `Conn::in`.
-- **Send**: one in-flight `send` (`MSG_WAITALL`) per connection, the rest queued as an intrusive list of
-  `ByteBuf`. Short sends are resubmitted. `TCP_NODELAY` is on because the tick flush is already one
-  write per player.
+- **Send**: one in-flight `send` (`MSG_WAITALL`, a mebibyte at the most) per connection, the rest queued as an
+  intrusive list of `ByteBuf`. Short sends are resubmitted. `TCP_NODELAY` is on because the tick flush is
+  already one write per player.
 - **Close**: `shutdown(SHUT_RDWR)` forces the armed recv and any in-flight send to complete; the fd is
   closed only after both completions arrived (so no stale completion can hit a reused slot — and the
   24-bit generation in `user_data` guards anyway). A kick is `close_after_flush`: send what is queued,
   `shutdown(SHUT_WR)`, wait for the peer's FIN or 5 s. A full close with unread input would become a
   RST and could discard the disconnect message before the client reads it.
-- **Limits**: frame size by phase (1 KiB handshake/status, 64 KiB login, 2 MiB − 1 after), inflated size
-  2 MiB, a deadline to reach the play state (`login-timeout`, default 30 s), and a full inbound ring
-  drops the offending connection instead of blocking the loop.
+- **Limits** of what may be sent to us: a frame, and what it inflates to, by phase (1 KiB handshake/status,
+  64 KiB login, 256 KiB configuration, 2 MiB in play); a megabyte in all, and a deadline (`login-timeout`,
+  default 30 s), to reach the play state. In play a body is held against the most its id's codec can read
+  (`proto/body_limits.hpp`) before it is copied: a longer one is cut to a byte more than that, so that whoever
+  reads it finds it malformed and says so; what no handler reads is not copied at all.
+- **Nobody pays for what another sends.** A reactor's ring to a game (8 MiB) is shared by all its connections
+  there. Each may put 4 MiB and 1024 packets into it between two of the game's drains, and the last quarter is
+  for those that sent less than 64 KiB; what is over that, or finds the ring full, waits in its own connection's
+  buffer, in its order, and is read when the game has drained. A loop with somebody waiting looks every 5 ms.
+  So a game that stands closes nobody: the ring holds eight seconds of 500 players who run, each buffer the rest.
+- **Slots**: `max-players` + 256 for each reactor. With fewer than sixteen free, a newcomer sends away the
+  connection that has the least time left to log in.
+- **The last resort** (`ReactorConfig`): closed is who lets 8 MiB of its own wait to be read, or 16 MiB wait to be
+  sent to it while it takes nothing for ten seconds - 256 MiB whatever it takes. An honest client comes to
+  neither. What could pile up for one that reads slowly is its chunks: `Game::send_chunks` begins no batch while
+  more than 4 MiB wait (`Reactor::unsent`), which slows no line down. Who reads nothing at all is put out by the
+  keep-alive, as in vanilla.
 
 ### Connection lifecycle
 
@@ -86,6 +100,13 @@ accept ─▶ Handshake ─▶ Status ─▶ close
 slot:   allocated on accept ─────────────────────────────────────────────────── promote_to_play ──▶
         freed by the reactor on close (pre-play)          Leave record ─▶ tick removes player ─▶ Release ─▶ freed
 ```
+
+An online login waits for the session server, which two threads ask (`SessionAuth`); of a connection that has
+closed meanwhile it is not asked, so no more requests wait than connections do.
+
+A packet that does not decode - cut short, with bytes left over, of an id there is not - ends its connection, in
+every state, and an answer to what nobody asked (a keep-alive, a cookie) does too: vanilla's words, one line in the
+log (`Game::on_packet`, `Prelogin::config`).
 
 Before `promote_to_play`, `Prelogin` (reactor thread) owns the protocol and writes to `Conn::out`. The
 promotion emits a Join record `[InHeader][JoinTransport{cipher, threshold}][profile blob]` into the hub's

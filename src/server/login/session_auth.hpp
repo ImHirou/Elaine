@@ -31,8 +31,11 @@ class SessionAuth {
     SessionAuth(const SessionAuth&) = delete;
     SessionAuth& operator=(const SessionAuth&) = delete;
 
-    // `done` runs on a worker thread; hop back with Reactor::run_on_loop.
-    void verify(std::string username, std::string server_hash, std::function<void(AuthResult&&)> done);
+    // `done` runs on a worker thread; hop back with Reactor::run_on_loop. Returned is the request's number, for cancel().
+    u64 verify(std::string username, std::string server_hash, std::function<void(AuthResult&&)> done);
+    // Whoever it was for is gone: a request that waits is not made, and `done` is not called. (One that is under way ends as
+    // it would.) So no more wait than there are connections that do.
+    void cancel(u64 request);
 
   private:
     // The threads, their queue and its lock - in session_auth.cpp: <thread>, <mutex> and

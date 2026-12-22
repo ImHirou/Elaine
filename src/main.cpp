@@ -13,6 +13,7 @@
 #include "item/codec.hpp"
 #include "item/components.hpp"
 #include "net/reactor.hpp"
+#include "proto/body_limits.hpp"
 #include "proto/gen/current.hpp"
 #include "server/console.hpp"
 #include "server/dimensions.hpp"
@@ -85,6 +86,7 @@ int main(int argc, char** argv) {
         rc.max_conns = s.max_players + 256;  // head-room for status pings and logins in progress
         rc.prelogin_timeout_ns = static_cast<u64>(s.login_timeout) * 1'000'000'000ull;
         rc.owners = kOwners;
+        rc.play_limits = proto::kPlayBodyLimits;
         reactors.push_back(std::make_unique<net::Reactor>(rc, prelogin, i));
         // The hub sleeps until there is something for it: a connection that has logged in is.
         // (A game does not: it reads its ports at the top of every loop.)

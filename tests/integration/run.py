@@ -196,10 +196,13 @@ class Server:
 
 
 class MockSessionServer:
-    """Stands in for sessionserver.mojang.com: approves everyone except the user 'Denied'."""
+    """Stands in for sessionserver.mojang.com: approves everyone except the user 'Denied' - while its gate is shut,
+    nobody yet."""
 
     def __init__(self):
         self.requests = []
+        self.gate = threading.Event()
+        self.gate.set()
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -207,6 +210,7 @@ class MockSessionServer:
                 url = urllib.parse.urlparse(self.path)
                 q = urllib.parse.parse_qs(url.query)
                 outer.requests.append((url.path, q))
+                outer.gate.wait(20)
                 name = q.get("username", [""])[0]
                 if name == "Denied":
                     self.send_response(204)
@@ -1234,6 +1238,44 @@ def join_online_encrypted():
 
 
 @test()
+def nobody_asks_about_who_has_hung_up():
+    """The session server is asked about two logins at a time, and the others wait. One that has hung up meanwhile is
+    nobody's any more: it is not asked about, and whoever logs in after it does not wait for it."""
+    mock = MockSessionServer()
+    srv = Server(EXE, online_mode="true", session_server=mock.url)
+    try:
+        def knock(name: str) -> Client:
+            c = srv.client()
+            c.handshake(2)
+            c.send("hello", mc.mc_str(name) + bytes(16))
+            c.answer_key(c.expect("hello"))
+            return c
+
+        mock.gate.clear()
+        asked = [knock("First"), knock("Second")]
+        deadline = time.time() + 30
+        while len(mock.requests) < 2:
+            assert time.time() < deadline, "the session server was not asked"
+            time.sleep(0.01)
+        for c in [knock(f"Gone{i}") for i in range(3)]:
+            c.close()
+        c = srv.client()       # (answered: the server has read that they are gone)
+        c.handshake(1)
+        c.send("status_request")
+        c.expect("status_response")
+        mock.gate.set()
+        check_join(join(srv.client(), "Later", online=True), "Later", online=True)
+        assert sorted(q["username"][0] for _, q in mock.requests) == ["First", "Later", "Second"], mock.requests
+        for c in asked:
+            c.expect("login_compression")
+    finally:
+        mock.gate.set()
+        code = srv.stop()
+        mock.stop()
+        assert code == 0, f"server exit code {code}\n{srv.read_log()}"
+
+
+@test()
 def movement_streams_chunks(srv: Server):
     c = srv.client()
     j = join(c, "Walker", view=3)
@@ -1448,6 +1490,60 @@ def split_and_coalesced_writes(srv: Server):
     c.state = "status"
     c.expect("status_response")
     assert c.expect("pong_response").i64() == 7
+
+
+@test()
+def a_status_is_asked_for_once(srv: Server):
+    """The first status_request is answered, and a second ends the connection (ServerStatusPacketListenerImpl)."""
+    c = srv.client()
+    c.handshake(1)
+    c.send_together(("status_request",), ("status_request",), ("status_request",))
+    c.expect("status_response")
+    c.expect_closed()
+    assert not c.buf, c.buf
+    c = srv.client()
+    c.handshake(1)
+    c.send("status_request", b"\x00")   # goes on behind its end
+    c.expect_closed()
+    assert not c.buf, c.buf
+
+
+def not_decoded(name: str) -> dict:
+    """What a client is told whose packet does not decode: Connection.exceptionCaught, around the exception of
+    IdDispatchCodec.decode."""
+    return tr("disconnect.genericReason", "Internal Exception: io.netty.handler.codec.DecoderException: "
+              f"Failed to decode packet 'serverbound/minecraft:{name}'")
+
+
+@test()
+def before_play_nothing_is_answered_unasked(srv: Server):
+    """An answer to what the server never asked ends a connection that has not joined yet, and so does a packet that does
+    not decode; what may be said at any time may be."""
+    unexpected = tr("multiplayer.disconnect.unexpected_query_response")
+    cookie = mc.mc_str("minecraft:crumb") + b"\x00"
+    for name, body in (("cookie_response", cookie), ("custom_query_answer", varint(0) + b"\x00")):
+        c = srv.client()
+        c.handshake(2)
+        c.send(name, body)
+        assert json.loads(c.expect("login_disconnect").str()) == unexpected, name
+        c.expect_closed()
+    for name, body, told in (("keep_alive", bytes(8), tr("disconnect.timeout")), ("cookie_response", cookie, unexpected),
+                             ("client_information", mc.mc_str("en_us"), not_decoded("client_information")),
+                             ("accept_code_of_conduct", b"", not_decoded("accept_code_of_conduct"))):
+        c = srv.client()
+        c.login("Hasty")
+        c.send(name, body)
+        for said in ("custom_payload", "update_enabled_features", "select_known_packs"):
+            c.expect(said)
+        assert c.expect("disconnect").nbt() == told, name
+        c.expect_closed()
+    c = srv.client()
+    c.login("Chatty")
+    c.send("pong", bytes(4))
+    c.send("resource_pack", bytes(16) + varint(0))
+    c.send("custom_payload", mc.mc_str("minecraft:register") + bytes(32767))
+    c.configure(view_distance=2)
+    c.expect("login")
 
 
 # ----------------------------------------------------------------------------- blocks
@@ -2203,6 +2299,88 @@ def malformed_item_stacks_disconnect(srv: Server):
     check_join(join(c, "Alice"), "Alice")
 
 
+@test()
+def what_does_not_decode_disconnects(srv: Server):
+    """A play packet that is cut short, that goes on behind its end or holds what there is not, one of an id there is not
+    and an answer that nobody asked for: each closes its connection, as on a vanilla server, and no other."""
+    a = srv.client()
+    join(a, "Alice")
+    a.ignore = {"player_info_update", "player_info_remove"}
+    said = 0
+
+    def told(send) -> dict:
+        nonlocal said
+        c = srv.client()
+        join(c, f"Mallory{said}")
+        said += 1
+        send(c)
+        got, r = c.recv()
+        assert got == "disconnect", got
+        c.expect_closed()
+        c.close()
+        return r.nbt()
+
+    for name, body in [
+        ("move_player_pos", struct.pack(">dd", 8.5, -60.0)),
+        ("move_player_rot", struct.pack(">ffB", 90.0, 0.0, 1) + b"\x00"),
+        ("punch", b"\x00"),
+        ("client_tick_end", bytes(100)),
+        ("set_carried_item", struct.pack(">h", 1) + bytes(100000)),
+        ("custom_payload", mc.mc_str("minecraft:x") + bytes(140000)),    # nobody reads it, but it cannot be so long
+        ("keep_alive", bytes(7)),
+        ("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)),   # there are nine actions,
+        ("player_command", varint(0) + varint(7) + varint(0)),                             # seven commands
+        ("client_command", varint(3)),                                                     # and three of these
+        ("debug_subscription_request", varint(1) + varint(99)),
+        ("chat_command", varint(5) + b"list"),
+        ("rename_item", mc.mc_str("x" * 32768)),
+        ("container_click", varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(PICKUP) + varint(129)),
+    ]:
+        assert told(lambda c: c.send(name, body)) == not_decoded(name), name
+    # (0 behind the length: stored, not deflated.)
+    assert told(lambda c: c.send_raw(varint(3) + b"\x00" + varint(0x7E) + b"\x01")) == tr(
+        "disconnect.genericReason", "Internal Exception: io.netty.handler.codec.DecoderException: Received unknown packet id 126")
+    assert told(lambda c: c.send("configuration_acknowledged")) == tr(
+        "disconnect.genericReason",
+        "Internal Exception: java.lang.IllegalStateException: Client acknowledged config, but none was requested")
+    assert told(lambda c: c.send("cookie_response", mc.mc_str("minecraft:crumb") + b"\x00")) == tr(
+        "multiplayer.disconnect.unexpected_query_response")
+    assert told(lambda c: c.send("keep_alive", bytes(8))) == tr("disconnect.timeout")   # ServerCommonPacketListenerImpl
+    settle(a)
+
+
+@test(gamemode="survival")
+def what_vanilla_passes_over_closes_nothing(srv: Server):
+    """The other side of that: two packets that vanilla skips however they look, those that this server does not read yet,
+    and the longest a client may send of what it does."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    wide = "\u4e16"                       # three bytes, and one character
+    stack = b"\x01" + varint(1) + varint(64) + varint(256) + b"".join(varint(i) + bytes(4) for i in range(256)) + varint(0)
+    for name, body in [
+        # Of who has no infinite materials a creative slot is not read (GameProtocols.HAS_INFINITE_MATERIALS), and of who may
+        # not write into a command block no suggestion that is longer than a line of chat (CHAT_ONLY_STREAM_CODEC).
+        ("set_creative_mode_slot", struct.pack(">h", 36) + b"\xff" * 40),
+        ("command_suggestion", varint(1) + mc.mc_str("/" + "x" * 256)),
+        ("command_suggestion", varint(1) + mc.mc_str(wide * 32500)),
+        ("command_suggestion", varint(1) + varint(200) + b"/x"),
+        ("custom_payload", mc.mc_str("minecraft:register") + bytes(32767)),
+        ("edit_book", varint(0) + varint(100) + mc.mc_str(wide * 1024) * 100 + b"\x01" + mc.mc_str(wide * 32)),
+        ("seen_advancements", varint(0) + mc.mc_str("minecraft:story/root")),
+        ("recipe_book_change_settings", varint(0) + b"\x01\x00"),
+        ("bundle_item_selected", varint(36) + varint(0)),
+        ("pong", bytes(4)),
+        ("resource_pack", bytes(16) + varint(0)),
+        ("rename_item", mc.mc_str(wide * 32767)),
+        ("chat_command", mc.mc_str("x" * 32767)),
+        ("container_click", varint(7) + varint(1) + struct.pack(">hb", 9, 0) + varint(PICKUP) + varint(128) +
+         b"".join(struct.pack(">h", i) + stack for i in range(128)) + stack),
+    ]:
+        c.send(name, body)
+        settle(c, ticks=1)
+
+
 # At vanilla's rate: what a client sends is forgiven by the tick, and the burst below has to come
 # within a tick or two. (Megabytes through the test client: it fills a core by itself.)
 @test(tick_rate=20)
@@ -2278,6 +2456,34 @@ def heavy_stacks(srv: Server):
     slots = whole_menu()
     assert [slots[41 + i] for i in range(4)] == [read(225000, 20 + i) for i in range(4)] and slots[9] == read(225000, 30)
     assert slots[10] is None
+
+
+# At vanilla's rate, at which nine megabytes come within one tick: as they are deflated to a few kilobytes.
+@test(tick_rate=20)
+def a_hotbar_of_the_heaviest_stacks_closes_nobody(srv: Server):
+    """Nine stacks of a megabyte at once - a saved hotbar - are more than the ring holds that everyone's packets go
+    through. They wait for their turn: neither their sender nor who speaks beside it is dropped, and nothing is lost."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    jb = join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(b, a)
+    value = varint(260000) + struct.pack(">f", 1.0) * 260000 + varint(0) * 3
+    stack = mc.item_stack(I["kStone"], 1, {"kCustomModelData": value})
+    before = len(b.menu_log)
+    b.send_together(*[("set_creative_mode_slot", struct.pack(">h", 36 + i) + stack) for i in range(9)],
+                    ("set_creative_mode_slot", struct.pack(">h", 45) + mc.item_stack(I["kDirt"], 7)))
+    for i in range(20):
+        a.send("ping_request", struct.pack(">q", i))
+    for i in range(20):
+        assert a.expect("pong_response").i64() == i
+    settle(b, a)
+    # Four megabytes is what a client may send of them in a burst: the others are refused, each with its slot as it is here.
+    assert b.menu_log[before:] == [("container_set_slot", 40 + i, None) for i in range(5)], [m[:2] for m in b.menu_log[before:]]
+    # ...and what it sent behind them has come.
+    assert a.entities[jb["login"]["entity_id"]].equipment[OFFHAND] == plain("kDirt", 7)
 
 
 @test()
@@ -2674,11 +2880,6 @@ def arm_swings(srv: Server):
     punch()
     settle(b, a)
     assert swings(mark) == [default, default], swings(mark)
-    # A packet with something behind it is not a punch.
-    mark = rest()
-    b.send("punch", b"\x00")
-    settle(b, a)
-    assert swings(mark) == []
 
     # ---- placing a block swings the hand that placed it (once: see Game::on_use_item_on).
     give(b, 36, I["kStone"], 64)
@@ -10821,7 +11022,7 @@ def keepalive_timeout_kicks(srv: Server):
     c = srv.client(timeout=50)
     join(c, "Silent")
     c.expect("keep_alive")  # never answered
-    assert c.expect("disconnect").nbt_text() == "Timed out"
+    assert c.expect("disconnect").nbt() == tr("disconnect.timeout")
     c.expect_closed()
 
 
@@ -15329,7 +15530,8 @@ def a_chunk_of_signs():
         write("x" * 384, 1)
         collect(b)
         assert first_line() == '"' + "x" * 384 + '"', first_line()
-        write("y" * 385, 2)     # (whether he is sent away for it is not asked: he is not needed any more)
+        write("y" * 385, 2)     # (a string longer than the codec's limit does not decode: he is put out)
+        assert b.expect("disconnect").nbt() == not_decoded("sign_update")
         run_command(a, "time query gametime")
         assert first_line() == '"' + "x" * 384 + '"', first_line()
         front[at] = ["x" * 384, "", "", ""]
@@ -26935,7 +27137,8 @@ def a_zombie_villager_is_cured(srv: Server):
     run_command(a, "kill @e[type=zombie_villager]")
     step_game(a, 22)
 
-    # Two whose time is nearly up: one that Alice cured, and one cured by who is not here.
+    # Two whose time is nearly up: one that Alice cured, and one cured by who is not here. (What the last one dropped is away.)
+    run_command(a, "kill @e[type=item]")
     olaf = ('CustomName:"Olaf",Xp:70,VillagerData:{type:"minecraft:desert",profession:"minecraft:mason",level:3},'
             'Offers:{Recipes:[{buy:{id:"minecraft:clay_ball",count:10},sell:{id:"minecraft:emerald",count:1}}]},'
             'Gossips:[{Type:"trading",Value:9,Target:[I;1,2,3,4]},{Type:"minor_positive",Value:3,Target:%s}],'

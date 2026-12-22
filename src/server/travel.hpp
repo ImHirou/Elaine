@@ -35,9 +35,12 @@ namespace server {
 // The records of a connection that were read while nobody held its player: its packets in the
 // order they came, and whether it closed behind them.
 struct Strays {
-    // A connection that sends more than this before somebody holds its player is closed, as one
-    // that fills a ring is.
-    static constexpr usize kMaxBytes = 256u << 10;
+    // A connection that sends more than this before somebody holds its player is closed: there is
+    // nowhere it could wait, once it has been read out of a ring. It is a loop or two, and more
+    // where the other side of a portal is still loading: an honest client brings some forty bytes
+    // a loop - and, the most there can be, a creative player's saved hotbar: nine stacks of the
+    // largest that is kept (item::kMaxPatchBytes, a megabyte).
+    static constexpr usize kMaxBytes = (9u << 20) + (256u << 10);
 
     std::vector<u8> bytes;  // a packet after the other: u32 length, the body (id + payload)
     bool left = false;      // InKind::Leave came

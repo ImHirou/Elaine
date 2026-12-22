@@ -2,8 +2,10 @@
 #include "server/login/prelogin.hpp"
 
 #include "base/log.hpp"
+#include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
 #include "proto/static_data.hpp"
+#include "text/text.hpp"
 
 namespace server {
 
@@ -12,8 +14,14 @@ using net::Conn;
 using net::Phase;
 using net::Reactor;
 
+namespace {
+constexpr std::string_view kUnexpectedQuery = "multiplayer.disconnect.unexpected_query_response";
+}  // namespace
+
 struct Prelogin::Pre {
     enum class Stage { Hello, Key, Auth, Ack, KnownPacks, Finish } stage = Stage::Hello;
+    bool asked = false;  // it has asked for the server's status
+    u64 request = 0;     // Stage::Auth: what the session server is asked for it (SessionAuth::cancel)
     std::string name;
     Uuid uuid;
     std::vector<Property> props;
@@ -80,7 +88,9 @@ void Prelogin::stop() { auth_.reset(); }
 void Prelogin::on_open(Reactor&, Conn& c) { c.pre = new Pre(); }
 
 void Prelogin::on_close(Reactor&, Conn& c) {
-    delete static_cast<Pre*>(c.pre);
+    const Pre* pre = static_cast<Pre*>(c.pre);
+    if (pre && pre->stage == Pre::Stage::Auth && auth_) auth_->cancel(pre->request);
+    delete pre;
     c.pre = nullptr;
 }
 
@@ -113,11 +123,35 @@ void Prelogin::config_kick(Reactor& r, Conn& c, std::string_view text) {
     r.close_after_flush(c);
 }
 
+// A disconnect by a key of the client's language file, as vanilla's are, with the one argument that some have.
+void Prelogin::refuse(Reactor& r, Conn& c, std::string_view key, const std::string& with) {
+    LOG_INFO("%s: refused: %.*s %s", c.remote.c_str(), static_cast<int>(key.size()), key.data(), with.c_str());
+    if (c.phase == Phase::Login) {
+        std::string json = "{\"translate\":\"";
+        json += key;
+        if (!with.empty()) {
+            json += "\",\"with\":[\"";
+            json_escape(json, with);
+            json += "\"]}";
+        } else {
+            json += "\"}";
+        }
+        r.send(c, cb::LoginDisconnect{json});
+    } else {
+        text::Text reason = text::Text::translatable(key);
+        if (!with.empty()) reason.arg(with);
+        base::ByteBuf component(256);
+        reason.encode(component);
+        r.send(c, cb::ConfigDisconnectComponent{{component.data, component.len}});
+    }
+    r.close_after_flush(c);
+}
+
 // ---------------------------------------------------------------------------- handshake
 
 void Prelogin::handshake(Reactor& r, Conn& c, u32 id, Reader& rd) {
     const auto h = sb::Handshake::decode(rd);
-    if (id != ids::handshake::sb::kIntention || !rd.ok) {
+    if (id != ids::handshake::sb::kIntention || !rd.done()) {
         r.close(c);
         return;
     }
@@ -142,8 +176,20 @@ void Prelogin::handshake(Reactor& r, Conn& c, u32 id, Reader& rd) {
 
 // ---------------------------------------------------------------------------- status
 
+// ServerStatusPacketListenerImpl: one status_request is answered, and one ping_request, with which the connection ends - as
+// it does over a second status_request. (Its reason, "multiplayer.status.request_handled", no packet of this state can say.)
 void Prelogin::status(Reactor& r, Conn& c, u32 id, Reader& rd) {
+    Pre& pre = *static_cast<Pre*>(c.pre);
     if (id == ids::status::sb::kStatusRequest) {
+        if (!rd.done()) {
+            r.close(c);
+            return;
+        }
+        if (pre.asked) {
+            r.close_after_flush(c);  // (the first may have come in one piece with this, and its answer is on its way)
+            return;
+        }
+        pre.asked = true;
         std::string json = "{\"version\":{\"name\":\"";
         json += gen::kVersionName;
         json += "\",\"protocol\":" + std::to_string(gen::kProtocolVersion);
@@ -155,7 +201,7 @@ void Prelogin::status(Reactor& r, Conn& c, u32 id, Reader& rd) {
         r.send(c, cb::StatusResponse{json});
     } else if (id == ids::status::sb::kPingRequest) {
         const u64 t = rd.be64();
-        if (!rd.ok) {
+        if (!rd.done()) {
             r.close(c);
             return;
         }
@@ -174,7 +220,7 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
 
     if (id == ids::login::sb::kHello) {
         const auto hello = sb::LoginStart::decode(rd);
-        bool valid = rd.ok && pre.stage == Stage::Hello && !hello.name.empty() && hello.name.size() <= 16;
+        bool valid = rd.done() && pre.stage == Stage::Hello && !hello.name.empty() && hello.name.size() <= 16;
         for (const char ch : hello.name) valid = valid && ch > 32 && ch < 127;
         if (!valid) {
             r.close(c);
@@ -191,7 +237,7 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         }
     } else if (id == ids::login::sb::kKey) {
         const auto key = sb::EncryptionResponse::decode(rd);
-        if (!rd.ok || pre.stage != Stage::Key || !s_.online_mode) {
+        if (!rd.done() || pre.stage != Stage::Key || !s_.online_mode) {
             r.close(c);
             return;
         }
@@ -212,7 +258,7 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         const std::string hash = crypto::server_hash("", {secret, 16}, key_->public_der());
         Reactor* rp = &r;
         const u32 slot = c.slot, gen = c.gen;
-        auth_->verify(pre.name, hash, [this, rp, slot, gen](AuthResult&& res) {
+        pre.request = auth_->verify(pre.name, hash, [this, rp, slot, gen](AuthResult&& res) {
             rp->run_on_loop([this, rp, slot, gen, res = std::move(res)]() {
                 Conn* conn = rp->lookup(slot, gen);
                 if (!conn || !conn->pre) return;  // gone while we were asking
@@ -230,7 +276,7 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
             });
         });
     } else if (id == ids::login::sb::kLoginAcknowledged) {
-        if (pre.stage != Stage::Ack) {
+        if (pre.stage != Stage::Ack || !rd.done()) {
             r.close(c);
             return;
         }
@@ -239,8 +285,12 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         r.send(c, cb::EnabledFeatures{});
         r.send(c, cb::SelectKnownPacks{});
         pre.stage = Stage::KnownPacks;
+    } else if (id == ids::login::sb::kCustomQueryAnswer || id == ids::login::sb::kCookieResponse) {
+        // ServerLoginPacketListenerImpl.handleCustomQueryPacket, handleCookieResponse: nothing asks for either.
+        refuse(r, c, kUnexpectedQuery);
+    } else {
+        r.close(c);
     }
-    // custom_query_answer / cookie_response: nothing asks for them yet
 }
 
 void Prelogin::finish_login(Reactor& r, Conn& c) {
@@ -262,19 +312,23 @@ void Prelogin::finish_login(Reactor& r, Conn& c) {
 
 // ---------------------------------------------------------------------------- configuration
 
+// What cannot be read ends the connection, as in play (Game::on_packet) - and so do answers to what nobody asked. The rest
+// a client may say at any time and as often as it likes: it has the time and the bytes of a login (ReactorConfig:
+// prelogin_timeout_ns, most_before_play).
 void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
+    namespace sbid = ids::configuration::sb;
     Pre& pre = *static_cast<Pre*>(c.pre);
     using Stage = Pre::Stage;
+    const auto malformed = [&] { refuse(r, c, "disconnect.genericReason", undecodable(sbid::kNames, id)); };
 
-    if (id == ids::configuration::sb::kClientInformation) {
+    if (id == sbid::kClientInformation) {
         const auto info = sb::ClientInformation::decode(rd);
-        if (rd.ok && info.view_distance >= 2) pre.view_distance = static_cast<u8>(info.view_distance);
-        if (rd.ok) {
-            pre.skin_parts = info.skin_parts;
-            pre.main_hand = info.main_hand == 1 ? 1 : 0;  // HumanoidArm.BY_ID: anything unknown is LEFT
-            pre.chat_visibility = sb::ClientInformation::visibility(info.chat_visibility);
-        }
-    } else if (id == ids::configuration::sb::kSelectKnownPacks) {
+        if (!rd.done()) return malformed();
+        if (info.view_distance >= 2) pre.view_distance = static_cast<u8>(info.view_distance);
+        pre.skin_parts = info.skin_parts;
+        pre.main_hand = info.main_hand == 1 ? 1 : 0;  // HumanoidArm.BY_ID: anything unknown is LEFT
+        pre.chat_visibility = sb::ClientInformation::visibility(info.chat_visibility);
+    } else if (id == sbid::kSelectKnownPacks) {
         if (pre.stage != Stage::KnownPacks) {
             r.close(c);
             return;
@@ -282,15 +336,12 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
         // We send registry entries by name only, which is valid only if the client has the
         // vanilla data of exactly our version.
         bool has_core = false;
-        const u32 n = rd.varint();
+        const u32 n = rd.varint();  // (ServerboundSelectKnownPacks: list(64))
         for (u32 i = 0; i < n && i < 64 && rd.ok; ++i) {
             const auto ns = rd.utf(32767), pid = rd.utf(32767), ver = rd.utf(32767);
             if (ns == "minecraft" && pid == "core" && ver == gen::kVersionName) has_core = true;
         }
-        if (!rd.ok) {
-            r.close(c);
-            return;
-        }
+        if (n > 64 || !rd.done()) return malformed();
         if (!has_core) {
             config_kick(r, c, "This server needs the vanilla data pack of your client (minecraft:core).");
             return;
@@ -298,8 +349,8 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
         r.send_raw_frames(c, {config_burst_.data, config_burst_.len});
         r.send(c, cb::FinishConfiguration{});
         pre.stage = Stage::Finish;
-    } else if (id == ids::configuration::sb::kFinishConfiguration) {
-        if (pre.stage != Stage::Finish) {
+    } else if (id == sbid::kFinishConfiguration) {
+        if (pre.stage != Stage::Finish || !rd.done()) {
             r.close(c);
             return;
         }
@@ -317,11 +368,20 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
         delete &pre;
         c.pre = nullptr;
         if (!r.promote_to_play(c, {blob.data, blob.len})) {
-            LOG_WARN("%s: could not hand '%s' to the game thread (queue full)", c.remote.c_str(), j.name.c_str());
+            LOG_WARN("%s: could not hand '%s' to the hub: its profile is too large", c.remote.c_str(), j.name.c_str());
             r.close(c);
         }
+    } else if (id == sbid::kKeepAlive) {
+        // ServerCommonPacketListenerImpl.handleKeepAlive: an answer to none. (Vanilla sends them here too, for as long as a
+        // resource pack may take: this server has the login's deadline.)
+        refuse(r, c, "disconnect.timeout");
+    } else if (id == sbid::kCookieResponse) {
+        refuse(r, c, kUnexpectedQuery);
+    } else if (id != sbid::kCustomPayload && id != sbid::kPong && id != sbid::kResourcePack && id != sbid::kCustomClickAction) {
+        // An id there is not - or accept_code_of_conduct, at which finishCurrentTask throws where nobody was asked to accept one.
+        malformed();
     }
-    // custom_payload (client brand), keep_alive, pong, resource_pack, cookie_response: ignored for now
+    // (custom_payload - the client's brand -, pong, resource_pack, custom_click_action: nobody reads them.)
 }
 
 }  // namespace server

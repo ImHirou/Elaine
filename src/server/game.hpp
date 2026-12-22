@@ -661,6 +661,7 @@ class Game {
     void autosave_players();
     void on_leave(u32 ri, const net::InHeader& h);
     void on_packet(u32 pi, const u8* body, u32 n);
+    void kick_malformed(u32 pi, u32 id);  // a packet of it, with this id, does not decode
     // A packet of a player of this game, from its port or out of what was kept for it: on_packet - but of one that
     // is marked to go to another dimension, kept to be read where it arrives (server/travel.cpp).
     void take_packet(u32 pi, const u8* body, u32 n) {

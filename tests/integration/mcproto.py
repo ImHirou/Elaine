@@ -469,8 +469,8 @@ def offline_uuid(name: str) -> str:
 # What says where a player is: a server cuts off whoever does it twice in one tick of its own
 # (ServerGamePacketListenerImpl.handleMovePlayer, receivedPositionThisTick).
 PLACES = {"move_player_pos", "move_player_pos_rot"}
-# ...and what says whether it stands: the last byte of each of these, bit 0 (ServerboundMovePlayerPacket.packFlags).
-MOVES = PLACES | {"move_player_rot", "move_player_status_only"}
+# ...and what says whether it stands: the last byte of each of these, bit 0 (ServerboundMovePlayerPacket.packFlags). So long is each.
+MOVES = {"move_player_pos": 25, "move_player_pos_rot": 33, "move_player_rot": 9, "move_player_status_only": 1}
 BLOCK_PACKETS = {"block_update", "section_blocks_update"}
 
 
@@ -653,9 +653,12 @@ class Client:
         self.send_raw(self._said(name, payload))
 
     def _note_feet(self, name: str, payload: bytes) -> None:
-        """What this client says of where it is, for _told_again()."""
+        """What this client says of where it is, for _told_again(). (What is no such packet - too short, or with something
+        behind it - says nothing: the server does not read it.)"""
         if name == "ping_request":
             self._pings += 1
+        elif name in MOVES and len(payload) != MOVES[name] or name == "accept_teleportation" and len(payload) < 33:
+            pass
         elif name in MOVES:
             if payload[-1] & 1 and self._stood:
                 x, y, z = self._stood          # (as wide as it stands: 0.6f)
@@ -1145,6 +1148,16 @@ class Client:
                   struct.pack(">H", port) + varint(intent))
         self.state = {1: "status", 2: "login", 3: "login"}[intent]
 
+    def answer_key(self, r: Reader) -> dict:
+        """The server's request for encryption answered: from here on both sides encrypt, and the server goes to ask the
+        session server about the player."""
+        server_id, spki, challenge, should_auth = r.str(), r.byte_array(), r.byte_array(), r.bool()
+        r.done()
+        secret = os.urandom(16)
+        self.send("key", varint(128) + rsa_encrypt_pkcs1(spki, secret) + varint(128) + rsa_encrypt_pkcs1(spki, challenge))
+        self.enc, self.dec = Cfb8(secret, True), Cfb8(secret, False)
+        return {"encrypted": True, "should_authenticate": should_auth, "hash": server_hash(server_id, secret, spki)}
+
     def login(self, name: str, online: bool = False) -> dict:
         """Run login up to and including login_acknowledged. Returns the profile the server sent."""
         self.handshake(2)
@@ -1153,12 +1166,7 @@ class Client:
         info: dict = {"encrypted": False}
         if got == "hello":
             assert online, "server asked for encryption in offline mode"
-            server_id, spki, challenge, should_auth = r.str(), r.byte_array(), r.byte_array(), r.bool()
-            r.done()
-            secret = os.urandom(16)
-            info.update(encrypted=True, should_authenticate=should_auth, hash=server_hash(server_id, secret, spki))
-            self.send("key", varint(128) + rsa_encrypt_pkcs1(spki, secret) + varint(128) + rsa_encrypt_pkcs1(spki, challenge))
-            self.enc, self.dec = Cfb8(secret, True), Cfb8(secret, False)
+            info.update(self.answer_key(r))
             got, r = self.recv()
         if got == "login_compression":
             self.threshold = r.varint()

@@ -209,9 +209,10 @@ void Reactor::run() {
     u64 next_house = base::now_ns() + base::kNsPerSec;
 
     while (!stop_.load(std::memory_order_acquire)) {
-        __kernel_timespec ts{0, 250 * 1'000'000};
+        __kernel_timespec ts{0, static_cast<long long>(wait_ms()) * 1'000'000};
         io_uring_cqe* cqe = nullptr;
         io_uring_submit_and_wait_timeout(&ring_, &cqe, 1, &ts, nullptr);
+        begin_pass();
 
         unsigned head;
         unsigned seen = 0;
@@ -297,8 +298,9 @@ void Reactor::on_recv(Conn& c, io_uring_cqe* cqe) {
 void Reactor::start_send(Conn& c) {
     base::ByteBuf* b = c.send_head;
     io_uring_sqe* s = sqe();
-    // MSG_WAITALL: the kernel keeps going on short writes, so one SQE normally covers the buffer.
-    io_uring_prep_send(s, c.fd, b->data + b->rd, b->len - b->rd, MSG_NOSIGNAL | MSG_WAITALL);
+    // MSG_WAITALL: the kernel keeps going on short writes, so one SQE covers the buffer - or a piece of a large one, after
+    // which it is known that some of it went (ReactorConfig::most_unsent).
+    io_uring_prep_send(s, c.fd, b->data + b->rd, std::min(b->len - b->rd, kSendPiece), MSG_NOSIGNAL | MSG_WAITALL);
     s->user_data = tag(kSend, c);
     c.send_busy = true;
 }
