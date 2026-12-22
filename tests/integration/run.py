@@ -7254,6 +7254,20 @@ def a_spawner_spawns(srv: Server):
     collect(a, ticks=5)
     (calf,) = of_type(a, "kCow").values()
     assert tuple(calf.spawned[0]) == (16.5, -60.0, 9.5), calf.spawned
+    # So it is with a turtle, 0.4 high, and a young one, 0.12, under a hen a quarter of a block up; and with a camel that stands,
+    # 2.375, and one that lies, 0.945 (LastPoseTick), under one that hangs a block over the grass. (Each spawner has rules of its
+    # own, that ask nothing: a turtle and a camel come by themselves on sand alone.)
+    for mob, kind, small, x, z, up in (("turtle", "kTurtle", "Age:-24000", 2.5, 5.5, 0.25), ("camel", "kCamel", "LastPoseTick:-1L", 2.5, 1.5, 1.0)):
+        run_command(a, f"summon chicken {x} {-60 + up} {z} {{NoAI:1b}}")
+        made = lambda more: (f'{{id:"minecraft:{mob}",{more}Pos:[{x}d,-60.0d,{z}d]}},custom_spawn_rules:{{}}')    # noqa: E731
+        beside = (0, -61, math.floor(z))
+        put(beside, tag(made("")))
+        collect(a, ticks=6)
+        assert not of_type(a, kind) and block_data(srv, beside, "Delay") == "0s", of_type(a, kind)
+        put((-1, -61, math.floor(z)), tag(made(small + ",")))
+        collect(a, ticks=5)
+        (one,) = of_type(a, kind).values()
+        assert tuple(one.spawned[0]) == (x, -60.0, z), one.spawned
     # An egg on a spawner: its mob is the egg's.
     put((9, -61, 12), "spawner{RequiredPlayerRange:1s}")
     run_command(a, "gamerule minecraft:spawner_blocks_work false")
@@ -18077,6 +18091,17 @@ def twelve_eyes_make_an_end_portal(srv: Server):
     a.level_events.clear()
     got = hit((4, -60, 30))
     assert got == {(4, -60, 30): first + 1, (4, -59, 30): AIR} and a.level_events == [], ("a frame with its eye takes none", got)
+    # Whatever is where the eye goes is put on top of it (Block.pushEntitiesUp): not what lives or lies there alone.
+    put((4, -60, 30), "end_portal_frame[facing=south]")
+    run_command(a, "summon tnt 4.5 -59.1875 30.5 {fuse:2000}")
+    run_command(a, "summon minecart 4.5 -59.1875 30.5")
+    on_it = lambda: [e.pos[1] for kind in ("kTnt", "kMinecart") for e in of_type(a, kind).values()]   # noqa: E731
+    assert on_it() == [-59.1875, -59.1875], on_it()
+    hit((4, -60, 30))
+    collect(a, ticks=12)        # (whoever sees a primed TNT hears where it is every tenth tick)
+    assert on_it() == [-59.0, -59.0], on_it()
+    run_command(a, "kill @e[type=tnt]")
+    run_command(a, "kill @e[type=minecart]")
     # The twelve, each side's middle frame the last: the nine inside it are the end portal.
     for n, last in enumerate([(9, -60, 3), (9, -60, 7), (7, -60, 5), (11, -60, 5)]):
         x0, z0 = 8 + 12 * n, 4

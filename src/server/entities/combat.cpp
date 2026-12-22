@@ -54,8 +54,6 @@ namespace equip = item::equip;
 
 namespace {
 
-constexpr float kPlayerWidth = 0.6f, kStandingHeight = 1.8f, kCrouchingHeight = 1.5f, kLowHeight = 0.6f;
-constexpr float kEyeStanding = 1.62f, kEyeCrouching = 1.27f, kEyeLow = 0.4f;
 constexpr double kDefaultKnockback = 0.4000000059604645;  // (double) 0.4f
 
 // "yRot * ((float) Math.PI / 180.0f)", as every knockback of a player's has it.
@@ -63,7 +61,7 @@ ALWAYS_INLINE double radians(float degrees) { return static_cast<double>(degrees
 
 }  // namespace
 
-// Entity.getBoundingBox: a player's is its pose's, anything else's its type's.
+// Entity.getBoundingBox: a player's is its pose's, anything else's its type's - or its own, where it has one (size_of).
 world::Aabb Game::box_of(u32 row) const {
     if (row < players_.size()) {
         const PoseSize size = pose_size(ents_.pose[row]);

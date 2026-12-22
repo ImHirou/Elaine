@@ -896,6 +896,8 @@ class Game {
     static bool can_be_baby(u32 type);
     PoseSize size_of_ageable(u32 row) const;
     PoseSize size_by_age(u32 row) const;
+    static PoseSize young_size(u32 type);
+    static PoseSize size_to_be(u32 type, const entity::Cold& cold);
     PoseSize size_of(u32 row) const;  // Entity.getDimensions of anything: a player's pose, a young one's size, its type's
     // (...as it is now: a camel that lies, a shulker as far as it is open. How large an entity is, is asked of this and of
     // box_of, never of its type.)
@@ -1385,6 +1387,7 @@ class Game {
     void write_iron_golem_tag(u32 row, nbt::Writer& w, bool all) const;
     // ---- a camel, and what it is for being a horse (server/mobs/mob_camel.cpp); of a camel husk, its body
     PoseSize camel_size(u32 row) const;
+    static PoseSize camel_size_in(bool lies, bool young);
     i64 camel_pose_time(u32 row) const;
     bool camel_in_transition(u32 row) const;
     bool camel_holds_still(u32 row) const;
@@ -3181,6 +3184,7 @@ class Game {
                                           proto::BlockPos at, bool replacing_clicked) const;
     void nearest_looking_directions(u32 pi, u32 out[6]) const;
     void placement_directions(u32 pi, u32 face, bool replacing_clicked, u32 out[6]) const;
+    void entities_in(const world::Aabb& box, std::vector<u32>& rows) const;
     bool anybody_in(std::span<const world::Box> boxes, const double origin[3]) const;
     bool obstructed(world::BlockState s, proto::BlockPos pos) const;
     world::BlockState state_for_client(proto::BlockPos pos) const;

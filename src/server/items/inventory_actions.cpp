@@ -32,9 +32,8 @@ namespace {
 constexpr u32 kDropSpamStep = 20, kDropSpamLimit = 1480;
 // LivingEntity.createItemStackToDrop: the item appears this far below the eyes.
 constexpr double kDropBelowEyes = 0.30000001192092896;  // (double) 0.3f
-// Avatar.POSES: eye heights. Entity.eyeHeight follows the pose.
-constexpr float kEyeStanding = 1.62f, kEyeCrouching = 1.27f, kEyeLow = 0.4f;
 
+// Entity.getEyeHeight of a player: its pose's.
 float eye_height(u32 pose) { return pose_size(pose).eyes; }
 
 }  // namespace

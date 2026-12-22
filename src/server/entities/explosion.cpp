@@ -45,9 +45,6 @@ constexpr double kLaunch = 0.20000000298023224;  // (double) 0.2f
 constexpr double kExplodePacketRange2 = 4096.0;  // ServerLevel.explode: 64 blocks
 constexpr i32 kStackCollectorLimit = 16;         // ServerExplosion.StackCollector.tryMerge
 constexpr u64 kPopPickupDelay = 10;              // ItemEntity.setDefaultPickUpDelay
-// Avatar.POSES, as in server/players.cpp.
-constexpr float kPlayerWidth = 0.6f, kStandingHeight = 1.8f, kCrouchingHeight = 1.5f, kLowHeight = 0.6f;
-constexpr float kEyeStanding = 1.62f, kEyeCrouching = 1.27f, kEyeLow = 0.4f;
 
 using world::entity_box;
 using world::intersects;

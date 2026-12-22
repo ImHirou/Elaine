@@ -1167,6 +1167,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.run(6)
         a.absorb()
         out.append(("spawners under hens", {"made at": [[v - o for v, o in zip(a.mobs[eid][1], (X, Y, Z))] for eid in new_of("kCow", known)]}))
+        # ...a turtle and a young one under a hen a quarter of a block up, a camel that stands and one that lies under one a block up.
+        # (Of rules of their own, that ask nothing: by themselves both come on sand alone.)
+        for mob, kind, small, up in (("turtle", "kTurtle", YOUNG, 0.25), ("camel", "kCamel", ",LastPoseTick:-1L", 1.0)):
+            begin()
+            for x in (4.5, 11.5):
+                put("a hen", x, up, 8.5, STILL)
+            known = len(a.added)
+            for x, more in ((4, small), (11, "")):
+                lock.console(f"setblock {at((x, -1, 12))} minecraft:spawner{{Delay:1s,MinSpawnDelay:400s,MaxSpawnDelay:400s,SpawnCount:1s,SpawnData:"
+                             f'{{entity:{{id:"minecraft:{mob}",Pos:[{X + x + 0.5!r}d,{float(Y)!r}d,{Z + 8.5!r}d]{more}}},custom_spawn_rules:{{}}}}}}')
+            lock.sync()
+            lock.run(6)
+            a.absorb()
+            out.append((f"spawners of a {mob} under hens", {"made at": [[v - o for v, o in zip(a.mobs[eid][1], (X, Y, Z))]
+                                                                       for eid in new_of(kind, known)]}))
 
         # ---- a channel a block wide each, five blocks from its source: a third of a block of water. Who is lifted off the floor?
         begin()
@@ -1296,6 +1311,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.console(f"tp @e[tag={tag}] {ox} -300 {oz}")
             lock.sync()
         out.append(("two halves, and what no hand places", facts))
+
+        # ---- an eye goes into its frame: whatever is where it comes is put on top of it (Block.pushEntitiesUp)
+        facts = {}
+        for what, kind, more in (("a pig", "pig", ",NoAI:1b"), ("a minecart", "minecart", ""), ("primed TNT", "tnt", ",fuse:2000s"),
+                                 ("a stick", "item", ',Item:{id:"minecraft:stick",count:1}'), ("an arrow", "arrow", ",NoGravity:1b")):
+            begin()
+            lock.console(f"setblock {at(CELL)} minecraft:end_portal_frame")
+            tag = put(kind, CELL[0] + 0.5, 0.8125, CELL[2] + 0.5, more)
+            click(CELL, "kEnderEye")
+            state = asked(tag)
+            facts[what] = state and [v - o for v, o in zip(state["pos"], (X, Y, Z))]
+        out.append(("an eye goes in under somebody", facts))
 
         # ---- who is a wall: a shulker while it lives, as far as it is open, and a boat
         def watched(name: str, ticks: int, lying: dict | None = None, **tags: str) -> None:

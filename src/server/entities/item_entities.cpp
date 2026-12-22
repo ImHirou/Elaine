@@ -35,8 +35,6 @@ constexpr u32 kMovingMergePeriod = 2;  // ...and one that did, this often
 constexpr i32 kMergeLimit = 64;        // ItemEntity.merge(to, from): never beyond 64, whatever the stack allows
 // EntityTypes.ITEM: 0.25 x 0.25. (Exact in float and double alike.)
 constexpr double kItemHalfWidth = 0.125, kItemHeight = 0.25;
-// Avatar.POSES: 0.6 wide; the heights a player on foot has.
-constexpr float kPlayerWidth = 0.6f, kStandingHeight = 1.8f, kCrouchingHeight = 1.5f, kLowHeight = 0.6f;
 
 struct Box {
     double min[3], max[3];

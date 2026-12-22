@@ -72,6 +72,33 @@ BlockState Game::state_for_client(BlockPos pos) const {
     return world_.block(pos.x, pos.y, pos.z);
 }
 
+// Level.getEntities(null, box): every entity whose box meets `box` - what lies, flies, stands, hangs or is dying - but who
+// watches (NO_SPECTATORS), as rows, in no order that anybody asks about.
+void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
+    rows.clear();
+    const u32 np = static_cast<u32>(players_.size());
+    const auto add = [&](u32 slot) {
+        const u32 row = ents_.by_slot(slot);
+        if ((row >= np || !players_[row].spectator()) && world::intersects(box_of(row), box)) rows.push_back(row);
+    };
+    const auto of_pushed = [&](const PushGrid& grid, float half_width) {
+        const double reach = static_cast<double>(half_width);
+        grid.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
+                      push_cell_of(box.max[2] + reach), add);
+    };
+    of_pushed(push_grid_, push_half_width_);
+    if (still_grid_.size() != 0) of_pushed(still_grid_, still_half_width_);
+    const auto of_lying = [&](const ItemGrid& grid, u32 type) {
+        const double reach = static_cast<double>(entity_type::kInfo[type].width / 2.0f);
+        grid.for_each(item_cell_of(box.min[0] - reach), item_cell_of(box.min[2] - reach), item_cell_of(box.max[0] + reach),
+                      item_cell_of(box.max[2] + reach), add);
+    };
+    of_lying(item_grid_, entity_type::kItem);
+    if (orb_count_ != 0) of_lying(orb_grid_, entity_type::kExperienceOrb);
+    for (const std::vector<u32>* slots : {&tnt_, &falling_slots_, &shot_slots_})
+        for (const u32 slot : *slots) add(slot);
+}
+
 // EntityGetter.isUnobstructed(source, shape), inverted: is somebody who blocks building (Entity.blocksBuilding) where one
 // of the boxes at `origin` is? That is what lives - one that is dying as well, an armor stand -, a boat, a minecart, an end
 // crystal, primed TNT and a block that fell of itself; no item, no orb, nothing that flies or hangs on a wall, and no
