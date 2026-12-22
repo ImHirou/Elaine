@@ -4159,6 +4159,64 @@ def a_compass_is_bound_to_a_lodestone(srv: Server):
             break
     assert b.slots[26] == nowhere, b.slots[26]
 
+    # Nowhere to put the one that is bound: it falls, before who bound it.
+    srv.console(f"setblock {x} {y} {z} lodestone")
+    for slot in range(9, 45):
+        give(b, slot, I["kStone"], 64)
+    give(b, 36, I["kCompass"], 3)
+    settle(a, b)
+    srv.console("gamemode survival Bob")
+    settle(a, b)
+    assert binds(0) == {36: plain("kCompass", 2)}
+    (fell,) = items_of(a, "kCompass")
+    assert fell.data[D_ITEM][1] == compass(here), fell.data
+    # One that says so much else that no place fits in stays what it is: no sound, no arm.
+    srv.console("gamemode creative Bob")
+    settle(a, b)
+    # (A line is a string's tag: three bytes and its letters. Seventeen of them, and a few bytes for what is before them, are within
+    # thirty of a mebibyte: LODESTONE_TRACKER has thirty-one.)
+    lines, left = [], (1 << 20) - 20
+    while left > 0:
+        lines.append(mc.nbt("x" * (min(left, 62000) - 3)))
+        left -= 62000
+    give_stack(b, 36, "kCompass", {"kLore": varint(len(lines)) + b"".join(lines)})
+    settle(a, b)
+    srv.console("gamemode survival Bob")
+    settle(a, b)
+    before = server_menu(b)[36]
+    assert before[0] == I["kCompass"] and len(before[2]["kLore"]) == len(lines), before[:2]
+    assert binds(0) == {}
+    assert server_menu(b)[36] == before
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false")
+def a_compass_is_looked_for_until_it_was_seen(srv: Server):
+    """The chunk a compass points into may not be there, and is asked for (Game::look_for_lodestone) - again, when the view it was in goes and
+    takes with it what it had asked for (Game::forget_view): Bob is far away, is given a compass that points to the edge of what he
+    sees there, and is back before that edge is made. No lodestone is there, and he is told so. (A world of terrain: its chunks take
+    their time.)"""
+    b = srv.client()
+    home = join(b, "Bob")["teleport"]["pos"]
+    b.send("player_loaded")
+    b.ignore = {"block_changed_ack", "light_update", "block_update", "section_blocks_update"}
+    settle(b)
+
+    def sent(*to) -> None:
+        srv.console("tp Bob {} {} {}".format(*to))
+        got = pass_ticks((b,), lambda got: any(p == "player_position" for _, p, _ in got))
+        (t,) = [r for _, p, r in got if p == "player_position"]
+        accept_teleport(b, {"id": t.varint(), "pos": (t.f64(), t.f64(), t.f64()), "delta": (t.f64(), t.f64(), t.f64()), "rot": (t.f32(), t.f32()),
+                            "relative": t.i32()})
+
+    far = (20000 + 16 * 2, 64, 16 * 2)
+    points = lambda to: (I["kCompass"], 1, {"kLodestoneTracker": (to, True)})      # noqa: E731
+    sent(20000.5, 200, 8.5)
+    give_stack(b, 36, "kCompass", {"kLodestoneTracker": b"\x01" + mc.mc_str("minecraft:overworld") + mc.pack_block_pos(*far) + b"\x01"})
+    settle(b, ticks=3)
+    sent(*home)
+    assert server_menu(b)[36] == points(("minecraft:overworld", struct.unpack(">q", mc.pack_block_pos(*far))[0])), b.slots[36]
+    pass_ticks((b,), lambda got: b.slots[36] == points(None), ticks=3000)
+
 
 @test()
 def a_compass_across_dimensions(srv: Server):

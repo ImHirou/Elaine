@@ -291,9 +291,13 @@ class Game {
         u64 heavy_inflow_tick = 0;
         MapThrottle maps_made;     // the maps it made of late
         MapThrottle maps_carried;  // ...and those it began to carry (MapThrottle::kCarry)
-        // The compasses it carries whose lodestone's chunk was not there and has been asked for (look_for_lodestone), and when
-        // last.
-        std::vector<item::PatchId> lodestones_sought;
+        // The compasses it carries whose lodestone's chunk was not there and is asked for until it has been (look_for_lodestone):
+        // whether it was, and when one was asked for last.
+        struct Sought {
+            item::PatchId compass;
+            bool seen;
+        };
+        std::vector<Sought> lodestones_sought;
         u64 lodestone_sought_at = 0;
         u16 map_at[inv::kSize] = {};  // where among the holders of the map in each slot it was found last: looked at first
         // ...and commandSpamThrottler: +20 for each command, -1 a tick, up to 20 a second of the threshold.
@@ -2463,6 +2467,7 @@ class Game {
     Used use_compass(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     void tick_compass(u32 pi, ItemStack& stack);
     void look_for_lodestone(u32 pi, item::PatchId compass, proto::BlockPos pos);
+    static void lodestone_seen(Player& p, item::PatchId compass);
     static void forget_lodestones(Player& p);
     // ---- the debug stick (server/items/debug_stick.cpp)
     bool use_debug_stick(u32 pi, u32 hand, proto::BlockPos pos, bool cycle);
