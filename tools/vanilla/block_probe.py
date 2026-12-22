@@ -3674,7 +3674,8 @@ def record_ours(exe: str, out: str, name_a: str, name_b: str, only: set | None =
     log = open(tmp / "server.log", "w")
     proc = subprocess.Popen([exe, "--server-ip=127.0.0.1", f"--server-port={port}", "--online-mode=false", "--spawn-mobs=false", "--view-distance=2",
                              "--simulation-distance=2", f"--random-tick-speed={RANDOM_TICK_SPEED}", "--config=/nonexistent",
-                             "--level-name=", "--level-type=minecraft:flat", f"--ops-file={tmp / 'ops.json'}"],
+                             "--level-name=", "--level-type=minecraft:flat", f"--ops-file={tmp / 'ops.json'}",
+                             "--difficulty=peaceful"],          # (as server.properties of the other has it)
                             stdin=subprocess.PIPE, stdout=log, stderr=log)
     try:
         end = time.time() + 30
