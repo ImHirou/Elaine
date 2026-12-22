@@ -57,9 +57,12 @@ void Game::creaking_made(ai::Mind& m) {
     m.steer.floats = true;
 }
 
-// Creaking.tick, before all of the rest: one whose heart is gone, or has another creaking, has no health left.
+// Creaking.tick, before all of the rest: one whose heart is gone, or has another creaking, has no health left. (And dies of it in
+// this very tick: one that was at rest is ticked in full from here on.)
 void Game::creaking_before(u32 row) {
-    if (heart_bound(row) && !has_heart(row)) set_health(row, 0.0f);
+    if (!heart_bound(row) || !(health(row) > 0.0f) || has_heart(row)) return;
+    set_health(row, 0.0f);
+    wake(ents_.slot[row]);
 }
 
 // ---------------------------------------------------------------------------- may it move?
