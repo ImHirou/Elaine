@@ -89,8 +89,11 @@ class ChunkStore {
     // Keep these bytes (encode_chunk's) as the chunk at (cx, cz); they replace what was waiting.
     void save(i32 cx, i32 cz, std::span<const u8> bytes);
 
-    // Whatever was saved of that chunk is in its file: nothing of it waits, or is with a worker.
+    // Whatever was saved of that chunk is in its file: nothing of it waits, or is with a worker. (True as well of a region that
+    // cannot be opened: what is saved there is dropped, tick() says so in the log, and nobody is to wait for it.)
     bool written(i32 cx, i32 cz);
+    // What waits for that chunk's region is written with the next tick() that can, not when it has waited its five seconds.
+    void hurry(i32 cx, i32 cz);
 
     // Once a tick: start the writes that are due, close the regions nobody has used for a minute.
     void tick(u64 now);
@@ -124,6 +127,7 @@ class ChunkStore {
         bool writing = false;
         bool listed = false;       // in dirty_
         bool want_create = false;  // the open that is under way may make the file
+        bool urgent = false;       // hurry(): what is pending does not wait for more
         u32 readers = 0;           // load jobs that read its file
         RegionFile* file = nullptr;
         std::unique_ptr<RegionEntry[]> index;  // the file's table, while it is open: kRegionChunks of them, 16 KiB

@@ -867,14 +867,20 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             LOG_DEBUG("an entity of type %u is not made in peace: passed over", type);
             return true;
         }
+        // The dragon of a fight that is over: a server that ended between the writing of the fight's file and of the chunk it
+        // died in - or of an older copy of it - has it here, alive. (Not one that comes from another dimension.)
+        if (UNLIKELY(fight_ != nullptr) && !at && fight_->killed && fight_->has_dragon && fight_->dragon == uuid) {
+            LOG_DEBUG("the dragon of the fight is dead (%s): passed over", text::uuid_string(uuid).c_str());
+            return true;
+        }
         // PersistentEntitySectionManager.addEntity: "if (!addEntityUuid(entity)) return false" - a UUID is in the level once,
         // and the second that comes with it is not added ("UUID of added entity already exists"): one that two chunks kept,
         // as when a server ended between the writing of the one it left and of the one it went to.
         if (UNLIKELY(ents_.find(uuid) != kNone)) {
             LOG_WARN("an entity of type %u is here already (%s): passed over", type, text::uuid_string(uuid).c_str());
-            // (The fight's dragon as it was a while before it was written last: when it is dead these bytes are to go, too.)
-            if (UNLIKELY(fight_ != nullptr) && fight_->has_dragon && fight_->dragon == uuid)
-                dragon_kept(chunk_key(floor_int(x) >> 4, floor_int(z) >> 4), true);
+            // (The fight's dragon as it was at another time: these bytes are to go, too.)
+            if (UNLIKELY(fight_ != nullptr) && !at && fight_->has_dragon && fight_->dragon == uuid)
+                dragon_kept(chunk_key(floor_int(x) >> 4, floor_int(z) >> 4), true, false);
             return true;
         }
         if (record == kItem) {

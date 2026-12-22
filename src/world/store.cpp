@@ -473,8 +473,13 @@ bool ChunkStore::written(i32 cx, i32 cz) {
     return !r || (!find(r->pending, index) && !find(r->in_flight, index));
 }
 
+void ChunkStore::hurry(i32 cx, i32 cz) {
+    if (Region* r = find_region(cx >> 5, cz >> 5)) r->urgent = !r->pending.empty();
+}
+
 void ChunkStore::start_write(Region& r) {
     r.writing = true;
+    r.urgent = false;
     auto* job = new WriteJob{this, &r, r.file, {}, sync_, false, {}};
     job->items.swap(r.pending);
     waiting_ -= job->items.size();
@@ -558,7 +563,7 @@ void ChunkStore::tick(u64 now) {
         }
         ++i;
         if (r.writing || now < r.retry_at) continue;
-        if (!flush_ && now - r.first_pending < kWriteDelay && r.pending.size() < kWriteAtOnce) continue;
+        if (!flush_ && !r.urgent && now - r.first_pending < kWriteDelay && r.pending.size() < kWriteAtOnce) continue;
         switch (r.state) {
             case Region::kNone:
             case Region::kClosed: start_open(r, true); break;
@@ -569,6 +574,7 @@ void ChunkStore::tick(u64 now) {
                 for (const Item& it : r.pending) release(it.blob);
                 waiting_ -= r.pending.size();
                 r.pending.clear();
+                r.urgent = false;
                 break;
         }
     }

@@ -2006,10 +2006,12 @@ class Game {
     bool load_fight();
     void fight_changed();
     void save_with_fight(i32 x0, i32 z0, i32 x1, i32 z1);
-    void dragon_kept(u64 chunk, bool there);
+    bool dragon_kept(u64 chunk, bool there, bool newest = true);
     void keep_fight();
-    void forget_old_dragons(bool all);
-    bool keeps_dragon(const world::Chunk& c) const;
+    void tend_kept_dragon();
+    bool may_be_written(u64 chunk);
+    bool dragon_is_kept();
+    bool chunk_written(u64 chunk);
     void scan_fighters();
     void scan_for_dragon();
     void find_or_create_dragon();

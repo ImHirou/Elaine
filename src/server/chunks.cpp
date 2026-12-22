@@ -431,6 +431,7 @@ void Game::save_chunk(world::Chunk& c, bool leaving) {
     const auto first =
         std::lower_bound(entities_at_.begin(), entities_at_.end(), key, [](const EntityAt& e, u64 k) { return e.chunk < k; });
     const bool has_entities = first != entities_at_.end() && first->chunk == key;
+    bool at_once = c.saved_tick == world::Chunk::kSaveNow;  // (save_with_fight: others of its region are not waited for)
     if (c.dirty || has_entities || c.saved_entities) {
         part_blocks_.clear();
         part_entities_.clear();
@@ -440,10 +441,11 @@ void Game::save_chunk(world::Chunk& c, bool leaving) {
             bool dragon = false;
             for (auto it = first; it != entities_at_.end() && it->chunk == key; ++it)
                 dragon |= fights_with(ents_.by_slot(it->slot));
-            dragon_kept(key, dragon);
+            at_once |= dragon_kept(key, dragon);  // (others wait for these bytes: may_be_written)
         }
         c.saved_entities = has_entities;
         world_.save(c, {{part_blocks_.data, part_blocks_.len}, {part_entities_.data, part_entities_.len}});
+        if (UNLIKELY(at_once)) world_.store().hurry(c.x, c.z);
     } else {
         c.saved_tick = tick_;
     }
@@ -461,6 +463,9 @@ void Game::tend_chunks() {
     saving_.clear();
     const u64 idle_ticks = ticks_of(s_.chunk_unload_seconds), save_every = ticks_of(s_.autosave_seconds);
     const u64 walk_ticks = std::max<u64>(1, idle_ticks / 2);
+    // (Of an end with a dragon: a chunk whose bytes have it waits its turn until they are not the last that do.)
+    if (UNLIKELY(fight_ != nullptr)) tend_kept_dragon();
+    const auto may = [&](const world::Chunk& c) { return LIKELY(fight_ == nullptr) || may_be_written(chunk_key(c.x, c.z)); };
     world_.scan(static_cast<u32>(world_.chunk_count() / walk_ticks) + 1, [&](world::Chunk& c) {
         const bool wanted = any_in_view(pcx_.data(), pcz_.data(), pview_.data(), n, c.x, c.z, kLoadMargin) ||
                             (UNLIKELY(!tickets_.empty()) && ticketed(c.x, c.z)) || arena_holds(c.x, c.z);
@@ -469,20 +474,22 @@ void Game::tend_chunks() {
         } else if (c.idle_tick == 0) {
             c.idle_tick = tick_ + 1;  // (+ 1: 0 says "wanted")
         } else if (tick_ + 1 - c.idle_tick >= idle_ticks) {
-            leaving_.push_back(&c);
+            if (may(c)) leaving_.push_back(&c);
             return;
         }
-        if (tick_ - c.saved_tick >= save_every && !(UNLIKELY(fight_ != nullptr) && keeps_dragon(c))) saving_.push_back(&c);
+        if (tick_ - c.saved_tick >= save_every && may(c)) saving_.push_back(&c);
     });
-    // What goes to disk beside a file that says it is there (Game::save_with_fight): in this loop, wherever the walk is - and it
-    // does not wait for others of its region either (ChunkStore keeps bytes for five seconds, to write many at once).
+    // What goes to disk beside a file that says it is there (Game::save_with_fight): in this loop, wherever the walk is.
     if (UNLIKELY(save_now_)) {
         save_now_ = false;
-        world_.store().flush();
         world_.for_each([&](world::Chunk& c) {
-            if (c.saved_tick == world::Chunk::kSaveNow && std::find(leaving_.begin(), leaving_.end(), &c) == leaving_.end() &&
-                std::find(saving_.begin(), saving_.end(), &c) == saving_.end())
+            if (c.saved_tick != world::Chunk::kSaveNow || std::find(leaving_.begin(), leaving_.end(), &c) != leaving_.end() ||
+                std::find(saving_.begin(), saving_.end(), &c) != saving_.end())
+                return;
+            if (may(c))
                 saving_.push_back(&c);
+            else
+                save_now_ = true;  // (with one of the next loops)
         });
     }
     if (leaving_.empty() && saving_.empty()) return;
@@ -500,7 +507,8 @@ void Game::tend_chunks() {
         sky_chunks_.leave(c->x, c->z);
         world_.unload(*c);
     }
-    if (!leaving_.empty()) LOG_DEBUG("%zu chunk(s) left the world, %zu are loaded", leaving_.size(), world_.chunk_count());
+    if (!leaving_.empty())
+        LOG_DEBUG("%zu chunk(s) left the world, %zu are loaded (%s)", leaving_.size(), world_.chunk_count(), dim_.path.data());
     // The chunks around one that left no longer tick, and nothing rests in such a one: what does would go on ageing - an item,
     // whose tick at rest does not ask where it is, and the living, whom a pass over the entities does not come by. It is
     // ticked in full again, which for a chunk that does not tick means not at all: it is passed by, and what it counts waits.
