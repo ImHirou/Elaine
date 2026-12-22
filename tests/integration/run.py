@@ -10883,7 +10883,7 @@ def command_tree_and_operators(srv: Server):
     tree = a.commands["children"]
     assert sorted(tree) == ["attribute", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
                             "give", "help", "kick", "kill", "list", "locate", "me", "msg",
-                            "op", "playsound", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
+                            "op", "playsound", "ride", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
                             "stopsound", "summon", "swing", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
                             "weather", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
